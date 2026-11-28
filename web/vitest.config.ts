@@ -13,5 +13,6 @@ export default mergeConfig(vite, defineConfig({
     root: '..',
     include: ['tests/web/unit/**/*.test.{ts,tsx}', 'tests/{plugins,agents}/unit/**/*.test.{ts,tsx}'],
     environment: 'jsdom',
+    setupFiles: [here('vitest.setup.ts')],
   },
 }));

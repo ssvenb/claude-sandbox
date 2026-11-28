@@ -1,4 +1,6 @@
 """src/orchestrator/agents.py: which agent runs, its manifest, its version."""
+import json
+
 import pytest
 from support.harness import REPO, orchestrator
 
@@ -72,3 +74,18 @@ def test_agent_without_npm_package_skips_version_lookup(sb, registry, capsys):
     assert agents.resolve_version(agent(sb, AGENT="plain", AGENT_ROOT=sb.tmp / "agents"), {}) == ""
     assert registry.asked == [] and capsys.readouterr().out == ""
     assert sb.bash("agent_host_stage", AGENT="plain", AGENT_ROOT=sb.tmp / "agents").ok().out == ""
+
+
+def test_the_latest_version_is_asked_of_the_registry_and_nothing_on_any_failure(monkeypatch):
+    import io
+
+    asked = []
+
+    def urlopen(url, timeout):
+        asked.append((url, timeout))
+        if "down" in url:
+            raise OSError("unreachable")
+        return io.BytesIO(json.dumps({"version": " 2.0.1 \n"} if "up" in url else {}).encode())
+    monkeypatch.setattr(agents.urllib.request, "urlopen", urlopen)
+    assert [agents.latest_version(p) for p in ("@a/up", "@a/down", "@a/none")] == ["2.0.1", "", ""]
+    assert asked[0] == ("https://registry.npmjs.org/@a/up/latest", 10)

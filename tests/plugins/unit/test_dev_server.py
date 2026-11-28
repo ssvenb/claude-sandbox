@@ -135,6 +135,10 @@ def test_dev_server_demo_takes_the_agents_home_only_when_told_plainly(sb):
     sb.plugin("dev-server").dies("agentHome must be true or false")
 
 
+
+def test_dev_server_shows_each_runs_demo_from_the_file_its_host_stage_writes(sb, described):
+    assert described("dev-server")["live"] == [str(sb.home / ".local/state/claude-sandbox/dev-server/items.json")]
+
 # --- the server in the sandbox: agent-init.sh and bin/sandbox-server -----------------------
 
 @pytest.fixture

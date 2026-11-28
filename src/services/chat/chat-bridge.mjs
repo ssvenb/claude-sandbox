@@ -37,6 +37,7 @@
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline';
+import { spawnSync } from 'node:child_process';
 
 export const emit = event => process.stdout.write('\x1e' + JSON.stringify(event) + '\n');
 
@@ -93,16 +94,25 @@ export function commands(handle) {
   });
 }
 
-// $AGENT_LAUNCH_CMD may be a wrapper with arguments; an SDK wants one executable to start.
-export async function executable(fallback) {
+// The agent's CLI, for its SDK to start: $AGENT_LAUNCH_CMD, which may be a wrapper with arguments
+// (an SDK wants one executable), else `given`, else `name` on the PATH. With none, the page is told
+// and the bridge ends.
+export async function executable(name, given) {
   const cmd = (process.env.AGENT_LAUNCH_CMD || '').trim();
-  if (!cmd) return fallback;
+  if (!cmd) return given || onPath(name);
   if (!/\s/.test(cmd)) return cmd;
   const { mkdtempSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const path = mkdtempSync(tmpdir() + '/agent-launch-') + '/agent';
   writeFileSync(path, `#!/bin/sh\nexec ${cmd} "$@"\n`, { mode: 0o700 });
   return path;
+}
+
+function onPath(name) {
+  const found = spawnSync('sh', ['-c', 'command -v "$1"', 'sh', name], { encoding: 'utf8' }).stdout?.trim();
+  if (found) return found;
+  emit({ type: 'notice', level: 'error', text: `There is no ${name} on the PATH: the agent cannot start.` });
+  process.exit(1);
 }
 
 // Questions wait here until the host answers them (or the agent stops waiting).

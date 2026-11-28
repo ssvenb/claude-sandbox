@@ -3,7 +3,6 @@
 // through the Claude Agent SDK instead of its TUI, speaking the sandbox's chat events on stdio
 // (src/services/chat/chat-bridge.mjs). The SDK drives the same `claude` binary the terminal would, with the
 // same settings, hooks, MCP servers, skills and slash commands; only the screen is ours.
-import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 
 const lib = process.env.SANDBOX_LIB || '/usr/local/lib/sandbox';
@@ -166,7 +165,7 @@ function retryLater() {
 }
 
 const asking = questions();
-const claude = await executable(process.env.CLAUDE_BIN || execFileSync('sh', ['-c', 'command -v claude']).toString().trim());
+const claude = await executable('claude', process.env.CLAUDE_BIN);
 const briefing = process.env.AGENT_PROMPT || '';
 
 async function consult(name, input, { signal }) {

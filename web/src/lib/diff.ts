@@ -9,7 +9,7 @@ export interface DiffRow {
 
 const CONTEXT = 2;
 const KINDS: Record<string, DiffRow['kind']> = { '+': 'add', '-': 'del', ' ': 'same' };
-const lines = (text: string): string[] => text.replace(/\n$/, '').split('\n');
+const lines = (text: string): string[] => (text ? text.replace(/\n$/, '').split('\n') : []);
 
 export function diffRows(before: string, after: string): DiffRow[] {
   const a = lines(before), b = lines(after);
@@ -20,13 +20,12 @@ export function diffRows(before: string, after: string): DiffRow[] {
   const gap = () => rows.push({ kind: 'gap', text: '  ⋯' });
   let reached = 1;  // the first old line not yet shown
   for (const hunk of patch.hunks) {
-    const start = hunk.oldLines ? hunk.oldStart : hunk.oldStart + 1;
-    if (start > reached) gap();
+    if (hunk.oldStart > reached) gap();
     for (const line of hunk.lines) {
       const kind = KINDS[line[0] ?? ''];
       if (kind) rows.push({ kind, text: line.slice(1) });  // not the "\ No newline at end of file" notes
     }
-    reached = start + hunk.oldLines;
+    reached = hunk.oldStart + hunk.oldLines;
   }
   if (rows.length && reached <= a.length) gap();
   return rows;

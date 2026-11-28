@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { endedIn, holder, isLive, listedIn, runningIn, tiedItems } from '@ui/lib/board';
+import { item, project, session, state } from './fixtures';
+
+describe('board', () => {
+  it("finds the run's live session to hold its items, else its latest", () => {
+    const first = session({ id: 'a', exit: 0 }), second = session({ id: 'b', exit: 0 }), live = session({ id: 'c' });
+    expect(holder(state([first, live, second]), 'demo', '0a1b2c')).toBe(live);
+    expect(holder(state([first, second]), 'demo', '0a1b2c')).toBe(second);
+    expect(holder(state([first]), 'other', '0a1b2c')).toBeUndefined();
+  });
+
+  it('says whether any session of a run is running, in any project', () => {
+    expect(isLive(state([session({ project: 'other' })]), '0a1b2c')).toBe(true);
+    expect(isLive(state([session({ exit: 1 })]), '0a1b2c')).toBe(false);
+    expect(isLive(state([session({ run_id: 'ffff' })]), '0a1b2c')).toBe(false);
+  });
+
+  it("puts on the holder's row what plugins tied to its run, then what it carries", () => {
+    const pr = item({ url: 'pr', run_id: '0a1b2c' }), other = item({ url: 'other', run_id: 'ffff' });
+    const port = item({ url: 'port' });
+    const old = session({ id: 'a', exit: 0 }), live = session({ id: 'b', items: [port] });
+    const plugins = { demo: project({ lists: [{ title: 'PRs', items: [pr, other] }] }) };
+    const s = state([old, live]);
+    expect(tiedItems(s, plugins, live).map(i => i.url)).toEqual(['pr', 'port']);
+    expect(tiedItems(s, plugins, old)).toEqual([]);
+    expect(tiedItems(s, {}, live).map(i => i.url)).toEqual(['port']);
+  });
+
+  it('puts the sessions waiting on you first, then the busiest, the latest first among equals', () => {
+    const s = state([
+      session({ id: 'idle', status: 'idle', started: 5 }),
+      session({ id: 'working-old', status: 'working', started: 1 }),
+      session({ id: 'working-new', status: 'working', started: 2 }),
+      session({ id: 'question', status: 'question' }),
+      session({ id: 'starting', status: 'starting' }),
+      session({ id: 'unsaid', status: null, started: 9 }),
+      session({ id: 'ended', exit: 0 }),
+      session({ id: 'elsewhere', project: 'other' }),
+    ]);
+    expect(runningIn(s, 'demo').map(x => x.id)).toEqual(['question', 'working-new', 'working-old', 'starting', 'unsaid', 'idle']);
+  });
+
+  it("lists a project's ended sessions, the latest first", () => {
+    const s = state([session({ id: 'a', exit: 0 }), session({ id: 'live' }), session({ id: 'b', exit: 1 }), session({ id: 'c', project: 'x', exit: 0 })]);
+    expect(endedIn(s, 'demo').map(x => x.id)).toEqual(['b', 'a']);
+  });
+
+  it("leaves out of a project's panel the items on a session's row, and the sections that leaves empty", () => {
+    const said = project({
+      lists: [
+        { title: 'Pull requests', items: [item({ url: 'mine', run_id: '0a1b2c' }), item({ url: 'theirs' })] },
+        { title: 'Only mine', items: [item({ url: 'mine too', run_id: '0a1b2c' })] },
+      ],
+      run_items: [item({ url: 'gone run', run_id: 'ffff', section: 'Orphans' })],
+    });
+    const listed = listedIn(state([session({ exit: 0 })]), 'demo', said);
+    expect(listed).toEqual([
+      { title: 'Pull requests', items: [item({ url: 'theirs' })] },
+      { title: 'Orphans', items: [item({ url: 'gone run', run_id: 'ffff', section: 'Orphans' })] },
+    ]);
+  });
+});

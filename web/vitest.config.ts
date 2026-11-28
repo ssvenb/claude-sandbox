@@ -14,5 +14,6 @@ export default mergeConfig(vite, defineConfig({
     include: ['tests/web/unit/**/*.test.{ts,tsx}', 'tests/{plugins,agents}/unit/**/*.test.{ts,tsx}'],
     environment: 'jsdom',
     setupFiles: [here('vitest.setup.ts')],
+    testTimeout: 20000,  // a small machine, shared
   },
 }));

@@ -1,0 +1,73 @@
+import { act, fireEvent, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { Entries } from '@ui/components/chat/Entries';
+import { Transcript } from '@ui/lib/transcript';
+import { inChat } from './chat';
+import { session } from './fixtures';
+
+const column = (...steps: ((t: Transcript) => void)[]) => {
+  const t = new Transcript();
+  t.session = session({ run_id: 'r1' });
+  for (const step of steps) step(t);
+  return t.log;
+};
+
+describe('Entries', () => {
+  it('draws each record as what it is', () => {
+    const log = column(t => {
+      t.handle({ type: 'user', text: 'Hi' });
+      t.handle({ type: 'delta', id: 'th', kind: 'thinking', text: '…' });
+      t.handle({ type: 'text', id: 'a', text: 'Hello **there**' });
+      t.handle({ type: 'tool', id: 'c', name: 'Read', input: { file_path: 'a.ts' } });
+      t.handle({ type: 'notice', level: 'warn', text: 'Compacted' });
+      t.handle({ type: 'turn', duration: 2000 });
+    });
+    const { container } = inChat(<Entries list={log} />);
+    expect([...container.children].map(c => c.className)).toEqual(['you', 'think', 'say', 'tools', 'note warn', 'turn']);
+    expect(container.querySelector('.say strong')!.textContent).toBe('there');
+    expect(container.querySelector('.think')!.textContent).toBe('Thought');
+  });
+
+  it("shows a message on its way, one queued, and the pictures and files it carries", () => {
+    const log = column(t => {
+      t.outgoing('n1', 'Going', [{ type: 'image/png', data: 'eA==' }], ['a.txt']);
+      t.handle({ type: 'user', text: 'Waiting', queued: true });
+    });
+    const { container } = inChat(<Entries list={log} />);
+    expect(container.querySelector('.you.sending img')).toBeTruthy();
+    expect(container.querySelector('.you.sending .file')!.textContent).toBe('a.txt');
+    expect(screen.getByRole('status').textContent).toBe('Sending…');
+    expect(container.querySelector('.you.queued')!.textContent).toBe('Waiting');
+  });
+
+  it('marks a message that could not be sent, and offers to send it again or change it', () => {
+    const log = column(t => { t.outgoing('n1', 'Hi', [], []); t.sendFailed('n1', 'offline'); });
+    const { actions } = inChat(<Entries list={log} />);
+    expect(screen.getByRole('alert').textContent).toContain('Not sent · offline');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(actions.resend).toHaveBeenCalledWith('n1');
+    expect(actions.edit).toHaveBeenCalledWith('n1');
+  });
+
+  it('says how the session ended, and resumes its run', async () => {
+    const log = column(t => t.handle({ type: 'exit', code: 2 }));
+    const { container, actions } = inChat(<Entries list={log} />);
+    expect(container.querySelector('.over')!.textContent).toBe('Session endedExit status 2Resume');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume' })); });
+    expect(actions.resume).toHaveBeenCalled();
+  });
+
+  it('offers no resume for a session without a run', () => {
+    const t = new Transcript();
+    t.handle({ type: 'exit', code: 0 });
+    inChat(<Entries list={t.log} />);
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+  });
+
+  it('draws a question to answer', () => {
+    const log = column(t => t.handle({ type: 'ask', id: 'q', questions: [{ question: 'Which?', options: [{ label: 'A' }] }] }));
+    inChat(<Entries list={log} />);
+    expect(screen.getByRole('button', { name: 'A' })).toBeTruthy();
+  });
+});

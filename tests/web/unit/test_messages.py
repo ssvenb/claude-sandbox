@@ -1,6 +1,5 @@
 """src/server/domain/messages.py: pictures and files checked, tool calls labelled, streamed events folded."""
 import pytest
-
 from domain import messages
 from support.web import PNG
 

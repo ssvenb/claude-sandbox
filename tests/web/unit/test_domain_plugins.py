@@ -7,7 +7,6 @@ import time
 from types import SimpleNamespace as NS
 
 import pytest
-
 from domain import plugins, sessions, state
 from infra import paths
 
@@ -127,10 +126,18 @@ def test_on_status_tells_each_change_of_the_status_the_page_shows(monkeypatch):
     assert last == {"b": "working"} and len(told) == 1
 
 
+def test_a_web_on_status_command_is_given_the_change_on_stdin(monkeypatch):
+    given = []
+    monkeypatch.setattr(plugins.subprocess, "run", lambda command, **kw: (
+        given.append((command, kw["input"])), subprocess.CompletedProcess(command, 0, "", ""))[1])
+    plugins.run_on_status("agent-status", ["record"], '{"status": "idle"}')
+    assert given == [(["record"], '{"status": "idle"}')]
+
+
 def test_a_web_on_status_command_that_fails_says_so_in_the_log(monkeypatch, capsys):
-    calls = ran(monkeypatch, returncode=3, stderr="oops")
+    ran(monkeypatch, returncode=3, stderr="oops")
     plugins.run_on_status("agent-status", ["record"], "{}")
-    assert calls == [["record"]] and "agent-status's web_on_status exited with 3: oops" in capsys.readouterr().err
+    assert "agent-status's web_on_status exited with 3: oops" in capsys.readouterr().err
     ran(monkeypatch, raises=OSError("no record"))
     plugins.run_on_status("agent-status", ["record"], "{}")
     assert "agent-status's web_on_status failed: no record" in capsys.readouterr().err
@@ -241,7 +248,7 @@ def test_a_runs_row_has_the_items_of_its_run_wherever_its_plugins_listed_them():
 def test_deleting_tidies_up_only_what_a_plugin_offered_for_that_run(monkeypatch):
     """offers(): the run's items with an on_delete, none while another session of the run is
     listed; tidy(): runs `run.sh --web-action` for those of them the page's user said yes to."""
-    close = lambda n: {"plugin": "github-auth", "action": "close-pr", "arg": n}  # noqa: E731
+    close = lambda n: {"plugin": "github-auth", "action": "close-pr", "arg": n}
     state.described["/p"] = {"lists": [], "run_items": [
         {"ref": "#3", "url": "u3", "run_id": "0a1b2c", "on_delete": close("3")},
         {"title": "PR 9", "url": "u9", "run_id": "0a1b2c", "on_delete": close("9")},

@@ -3,7 +3,6 @@ import json
 import os
 
 import pytest
-
 from domain import authentications as a
 
 

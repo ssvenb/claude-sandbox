@@ -2,7 +2,7 @@
 
 FastAPI checks a request against them and an answer too, and publishes them as OpenAPI
 (/api/openapi.json). The page's TypeScript types are generated from that: web/src/api/schema.ts
-(`npm run api-types` in web; tests/test_web.py fails while it is stale).
+(`npm run api-types` in web; tests/test_web_http.py fails while it is stale).
 
 An answer carries only the fields a shape names, and of those only the ones the server set (every
 route answers with exclude_unset), so a field that is optional here is absent rather than null.

@@ -5,11 +5,9 @@
       "enabled": true,
       "readOnly": false
     },
-    "kvm": {
-      "briefing": [
-        "Disk images are mounted read-only at /data/vm-images.",
-        "Boot them through a qcow2 overlay."
-      ]
+    "permissions": {
+      "enabled": true,
+      "kvm": true
     },
     "git-workspace": {
       "branchPrefix": "sandbox"

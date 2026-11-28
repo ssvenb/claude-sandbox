@@ -305,21 +305,22 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
                                        "PUT", **headers)
     got = json.load(ui(f"/api/projects/{ui.project}/config"))
     assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"repo": str(ui.tmp / "proj")})
-    kvm = next(p for p in got["plugins"] if p["name"] == "kvm")  # every plugin, as its manifest says
-    assert kvm["defaultEnabled"] is False and kvm["description"] and "briefing" in kvm["example"]
-    assert [s["key"] for s in kvm["settings"]] == ["briefing"]  # the settings it declares
+    perms = next(p for p in got["plugins"] if p["name"] == "permissions")  # every plugin, as its manifest says
+    assert perms["defaultEnabled"] is False and perms["description"] and perms["example"]["kvm"] is True
+    assert [s["key"] for s in perms["settings"]] == ["sudo", "tools", "homeInstalls", "docker", "kvm"]
     assert any(s["key"] == "agent" for s in got["kernel"]["settings"])  # and the sandbox's own
     claude = next(a for a in got["agents"] if a["name"] == "claude")
     assert any(s["key"] == "effort" for s in claude["settings"])
 
     config = {"repo": "https://github.com/o/r", "agent": "claude", "agents": {"claude": {"effort": "high"}},
-              "plugins": {"kvm": {"enabled": True, "briefing": "VMs"}},
+              "plugins": {"permissions": {"enabled": True, "kvm": True, "tools": ["apt"]}},
               "mine": [1]}  # whatever else the file holds is the page's to keep
     saved = json.load(put(config))
     assert saved["exists"] and saved["config"] == config == json.loads(file.read_text())
     assert file.read_text().endswith("}\n") and list((ui.tmp / "projects").iterdir()) == [file]
 
-    for bad in ([], {"repo": 1}, {"plugins": []}, {"plugins": {"kvm": "on"}}, {"plugins": {"kvm": {"enabled": "maybe"}}},
+    for bad in ([], {"repo": 1}, {"plugins": []}, {"plugins": {"permissions": "on"}}, {"plugins": {"permissions": {"enabled": "maybe"}}},
+                {"plugins": {"permissions": {"docker": "yes"}}},
                 {"agents": []}, {"agents": {"claude": "high"}},
                 # declared settings are checked against their type, wherever their owner keeps them
                 {"agent": ["claude"]}, {"agents": {"claude": {"effort": "huge"}}},

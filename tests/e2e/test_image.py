@@ -252,7 +252,7 @@ def test_ca_certs_joins_the_trust_store(image):
 
 def test_docker_and_device_groups_reach_the_agent(image):
     # No Sysbox here, so the sandbox's own dockerd cannot start: reported, not fatal.
-    b = boot(image, "docker-cli kvm", "id -nG", KVM_DEVICE_GID=100)
+    b = boot(image, "permissions", "id -nG", PERMISSIONS_DOCKER="1", PERMISSIONS_KVM="1", KVM_DEVICE_GID=100)
     assert 100 in b.groups
     assert {"docker", "users"} <= set(b.out.split())
     assert "Docker daemon did not start" in b.log

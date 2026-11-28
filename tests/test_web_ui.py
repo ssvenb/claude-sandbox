@@ -801,7 +801,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
                                 "plugins": {"github-auth": {"auth": "coder"}, "git-workspace": {"branchPrefix": "bot", "extra": 1},
                                             "retired": {"x": 1}}}))
     board.click("button[aria-label='Settings']")
-    board.wait_for_selector("dialog[open] b:has-text('docker-cli')")
+    board.wait_for_selector("dialog[open] b:has-text('permissions')")
     assert board.input_value("input[name='plugins.git-workspace.branchPrefix']") == "bot"
     assert board.input_value("input[name='repo']") == str(board.project)  # the repo it works on
     options = lambda sel: board.eval_on_selector_all(sel + " option", "os => os.map(o => o.value)")  # noqa: E731
@@ -813,13 +813,13 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     assert not board.is_visible("input[name='repo']")  # each card folded to its head
 
     # Plugins: a switch each, its settings shown while it is on.
-    assert board.get_attribute("button[name='enabled-docker-cli']", "aria-checked") == "false"  # the default
-    board.click("button[name='enabled-docker-cli']")
-    assert not board.is_visible("textarea[name='plugins.kvm.briefing']")  # kvm is off by default
-    board.click("button[name='enabled-kvm']")
-    for card in ("plugin-kvm", "agents", "agent-claude", "plugin-github-auth", "plugin-project-setup", "plugin-upstream-proxy"):
+    assert board.get_attribute("button[name='enabled-ca-certs']", "aria-checked") == "false"  # the default
+    board.click("button[name='enabled-ca-certs']")
+    assert not board.is_visible("input[name='plugins.permissions.tools.apt']")  # permissions is off by default
+    board.click("button[name='enabled-permissions']")
+    for card in ("plugin-permissions", "agents", "agent-claude", "plugin-github-auth", "plugin-project-setup", "plugin-upstream-proxy"):
         board.click(f"[data-card='{card}'] > .head .toggle")  # a card shows only its head until clicked
-    board.fill("textarea[name='plugins.kvm.briefing']", "VMs in /data")
+    board.check("input[name='plugins.permissions.tools.apt']")
     board.select_option("select[name='agents.claude.effort']", "max")
     board.select_option("select[name='plugins.github-auth.auth']", "")  # unset
 
@@ -852,7 +852,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     assert json.loads(file.read_text()) == {
         "repo": str(board.project), "agents": {"claude": {"effort": "max"}},
         "plugins": {"git-workspace": {"branchPrefix": "bot", "extra": 1}, "retired": {"x": 1},
-                    "docker-cli": {"enabled": True}, "kvm": {"enabled": True, "briefing": "VMs in /data"},
+                    "ca-certs": {"enabled": True}, "permissions": {"enabled": True, "tools": ["apt"]},
                     "project-setup": {"apt": ["ripgrep"]},
                     "upstream-proxy": {"routes": [{"name": "api", "upstream": "https://api.example.com",
                                                    "allowMethods": ["GET"], "auth": {"credential": "openai", "header": "x-api-key"},
@@ -861,12 +861,12 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
 
     board.click("button[aria-label='Settings']")  # opens on what the file holds now
     board.wait_for_selector("dialog[open]")
-    assert board.get_attribute("button[name='enabled-docker-cli']", "aria-checked") == "true"
+    assert board.get_attribute("button[name='enabled-ca-certs']", "aria-checked") == "true"
     board.click("button.reset-all")  # every plugin back to its defaults: no entries
-    assert board.get_attribute("button[name='enabled-docker-cli']", "aria-checked") == "false"
+    assert board.get_attribute("button[name='enabled-ca-certs']", "aria-checked") == "false"
     board.fill("input[type=search]", "branch prefix")  # the filter keeps the matching settings
     board.wait_for_selector("input[name='plugins.git-workspace.branchPrefix']", state="visible")  # its card unfolded
-    assert not board.is_visible("button[name='enabled-kvm']")
+    assert not board.is_visible("button[name='enabled-permissions']")
 
     # The JSON view edits the whole file; a typo there is reported, not saved.
     board.click(".modes button:has-text('JSON')")

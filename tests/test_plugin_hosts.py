@@ -295,36 +295,7 @@ def test_data_mounts_names_the_directory_after_the_repo_without_a_project_file(s
     assert run.ok().mounts == [f"{data}:/data:rw"]
 
 
-# --- docker-cli, kvm, netbird: host devices and sockets ---------------------------
-
-def test_docker_cli_runs_the_sandbox_under_sysbox_without_the_host_socket(sb):
-    sb.stub("docker", "echo 'io.containerd.runc.v2 runc sysbox-runc '")
-    run = sb.plugin("docker-cli").ok()
-    assert run.args == ["--runtime=sysbox-runc"]
-
-
-@pytest.mark.parametrize("docker", ["echo 'io.containerd.runc.v2 runc '", "exit 1"])
-def test_docker_cli_needs_sysbox(sb, docker):
-    sb.stub("docker", docker)
-    sb.plugin("docker-cli").dies("needs the Sysbox runtime")
-
-
-@pytest.mark.skipif(not os.path.exists("/dev/kvm"), reason="no /dev/kvm on this host")
-@pytest.mark.parametrize("briefing, expected", [
-    (None, None), ("Images are in /data.", "Images are in /data."), (["one", "two"], "one\ntwo")])
-def test_kvm_passes_the_device_and_the_projects_briefing(sb, briefing, expected):
-    if briefing is not None:
-        sb.config({"plugins": {"kvm": {"briefing": briefing}}})
-    run = sb.plugin("kvm").ok()
-    assert run.args[:2] == ["--device", "/dev/kvm"]
-    assert run.env["KVM_DEVICE_GID"] == str(os.stat("/dev/kvm").st_gid)
-    assert run.env.get("KVM_BRIEFING") == expected
-
-
-@pytest.mark.skipif(os.path.exists("/dev/kvm"), reason="this host has /dev/kvm")
-def test_kvm_needs_the_device(sb):
-    sb.plugin("kvm").dies("/dev/kvm not found")
-
+# --- netbird: host devices and sockets ------------------------------------------------
 
 @pytest.mark.skipif(not os.path.exists("/dev/net/tun"), reason="no /dev/net/tun on this host")
 def test_netbird_gets_a_tun_device_and_its_setup_key(sb):
@@ -538,12 +509,12 @@ case $1 in info) echo 'runc sysbox-runc' ;; inspect) echo sha256:img ;; port) ec
     def demo_run(plugins, home=False):
         calls.unlink(missing_ok=True)
         sb.staged(f"ENABLED_PLUGINS='{plugins}'\n" + ("agent_home_stage\n" if home else "") + "plugins_host_stage\n"
-                  f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done').ok()
+                  f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done', PERMISSIONS_DOCKER="1").ok()
         return next(line for line in calls.read_text().splitlines() if line.startswith("run "))
 
-    both = demo_run("docker-cli dev-server")
-    assert "--runtime=sysbox-runc" in both  # docker-cli: Sysbox, and the daemon it starts
-    assert "-e DEMO_SERVER_PLUGINS=docker-cli " in both
+    both = demo_run("permissions dev-server")
+    assert "--runtime=sysbox-runc" in both  # permissions' Docker: Sysbox, and the daemon it starts
+    assert "-e DEMO_SERVER_PLUGINS=permissions " in both
     assert ".claude" not in both  # the agent's home only with .agentHome
     sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "agentHome": True}}})
     copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
@@ -624,11 +595,15 @@ def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_chang
 
 # --- permissions ---------------------------------------------------------------------------
 
+OFF = {"PERMISSIONS_DOCKER": "0", "PERMISSIONS_KVM": "0"}  # neither Docker nor QEMU built in
+
+
 def test_permissions_hand_the_build_and_the_boot_the_tools(sb):
-    assert sb.plugin("permissions").ok().builds == {}
+    run = sb.plugin("permissions").ok()
+    assert run.builds == OFF and run.env == {}
     sb.config({"plugins": {"permissions": {"tools": ["strace", "apt", "apt"]}}})
     run = sb.plugin("permissions").ok()
-    assert run.builds == {"PERMISSIONS_TOOLS": "apt strace"} and run.env == {"PERMISSIONS_TOOLS": "apt strace"}
+    assert run.builds == {"PERMISSIONS_TOOLS": "apt strace", **OFF} and run.env == {"PERMISSIONS_TOOLS": "apt strace"}
 
 
 def test_permissions_hand_the_boot_its_switches(sb):
@@ -640,6 +615,41 @@ def test_permissions_hand_the_boot_its_switches(sb):
 def test_permissions_reject_unknown_tools(sb, value):
     sb.config({"plugins": {"permissions": {"tools": value}}})
     sb.plugin("permissions").dies("must list only")
+
+
+def test_permissions_docker_runs_the_sandbox_under_sysbox_without_the_host_socket(sb):
+    sb.stub("docker", "echo 'io.containerd.runc.v2 runc sysbox-runc '")
+    run = sb.plugin("permissions", PERMISSIONS_DOCKER="1").ok()
+    assert run.args == ["-e", "PERMISSIONS_DOCKER=1", "--runtime=sysbox-runc"]  # never the host's socket
+    assert run.builds == {"PERMISSIONS_DOCKER": "1", "PERMISSIONS_KVM": "0"} and run.env == {"PERMISSIONS_DOCKER": "1"}
+
+
+@pytest.mark.parametrize("docker", ["echo 'io.containerd.runc.v2 runc '", "exit 1"])
+def test_permissions_docker_needs_sysbox(sb, docker):
+    sb.stub("docker", docker)
+    sb.plugin("permissions", PERMISSIONS_DOCKER="1").dies("needs the Sysbox runtime")
+
+
+def test_permissions_docker_off_asks_nothing_of_the_host(sb):
+    sb.stub("docker", "exit 1")  # no Sysbox, and it does not matter
+    assert "--runtime=sysbox-runc" not in sb.plugin("permissions", PERMISSIONS_DOCKER="0").ok().args
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/kvm"), reason="no /dev/kvm on this host")
+def test_permissions_kvm_passes_the_device(sb):
+    run = sb.plugin("permissions", PERMISSIONS_KVM="1").ok()
+    assert run.args[2:4] == ["--device", "/dev/kvm"] and run.builds == {"PERMISSIONS_DOCKER": "0", "PERMISSIONS_KVM": "1"}
+    assert run.env["KVM_DEVICE_GID"] == str(os.stat("/dev/kvm").st_gid)
+
+
+@pytest.mark.skipif(os.path.exists("/dev/kvm"), reason="this host has /dev/kvm")
+def test_permissions_kvm_needs_the_device(sb):
+    sb.plugin("permissions", PERMISSIONS_KVM="1").dies("/dev/kvm not found")
+
+
+def test_permissions_kvm_off_passes_no_device(sb):
+    run = sb.plugin("permissions").ok()
+    assert "/dev/kvm" not in run.args and "KVM_DEVICE_GID" not in run.env
 
 
 # --- project-setup -------------------------------------------------------------------------

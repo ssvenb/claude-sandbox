@@ -174,9 +174,9 @@ def test_pr_review_briefs_only_a_review_session_and_with_its_guardrails(sb):
         assert rule in prompt
 
 
-def test_kvm_briefing_includes_the_projects_own(sb):
-    assert "KVM is available" in stage(sb, "kvm").prompt
-    assert stage(sb, "kvm", KVM_BRIEFING="Images in /data.").prompt.endswith("\nImages in /data.\n")
+def test_permissions_tell_the_agent_about_kvm_only_with_it_on(sb):
+    assert "KVM is available" not in stage(sb, "permissions").prompt
+    assert "KVM is available" in stage(sb, "permissions", PERMISSIONS_KVM="1").prompt
 
 
 @pytest.mark.parametrize("enrolled, phrase", [("1", "NetBird peer named sandbox-abc123"),

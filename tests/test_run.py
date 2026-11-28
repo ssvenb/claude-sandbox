@@ -18,7 +18,7 @@ from conftest import REPO
 # The agent runs on a token: an authentication of the fixture's auth.json the project only names.
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {
     "github-auth": {"enabled": False}, "git-workspace": {"enabled": False},
-    "agent-workspace": {"enabled": False}, "docker-cli": {"enabled": False}}}
+    "agent-workspace": {"enabled": False}}}
 
 
 @pytest.fixture

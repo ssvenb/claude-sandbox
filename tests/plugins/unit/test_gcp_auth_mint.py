@@ -109,6 +109,20 @@ def test_gcp_credential_file_failure_names_the_file(google, monkeypatch, tmp_pat
     assert str(cred) in exc.value.code
 
 
+def test_gcp_credential_file_the_token_service_refuses_names_the_file(google, monkeypatch, tmp_path):
+    (tmp_path / "subject").write_text("host-identity")
+    cred = tmp_path / "wif.json"
+    cred.write_text(json.dumps({
+        "type": "external_account", "audience": "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p/providers/x",
+        "subject_token_type": "urn:ietf:params:oauth:token-type:jwt", "token_url": STS,
+        "credential_source": {"file": str(tmp_path / "subject")}}))
+    monkeypatch.setenv("GCP_CREDENTIAL_FILE", str(cred))
+    google.responses = {("POST", STS): (400, {"error": "invalid_grant", "error_description": "unknown pool"})}
+    with pytest.raises(SystemExit) as exc:
+        run(GCP_MINT)
+    assert exc.value.code.startswith(f"mint-gcp-token: could not federate with {cred}.") and "unknown pool" in exc.value.code
+
+
 def test_gcp_missing_grant_names_the_role(google, adc):
     google.responses = {("POST", OAUTH): (200, {"access_token": "t", "expires_in": 3600}),
                         ("POST", IAM): (403, {"error": {"message": "denied"}})}

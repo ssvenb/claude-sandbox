@@ -2,8 +2,11 @@
 import http.client
 import json
 import os
+import socket
+import sys
 import threading
 import time
+import types
 from http.server import HTTPServer
 
 import pytest
@@ -60,6 +63,8 @@ def test_gce_detection_ping(server):
     ("instance/service-accounts/default/aliases", "default"),
     ("instance/service-accounts/default/scopes", "https://www.googleapis.com/auth/cloud-platform\n"),
     ("instance/service-accounts/", f"default/\n{SA}/\n"),
+    ("", "instance/\nproject/\n"),
+    (f"instance/service-accounts/{SA}/", "aliases\nemail\nscopes\ntoken\n"),
 ])
 def test_identity_endpoints(server, path, expected):
     resp, body = get(server, V1 + path)
@@ -87,6 +92,9 @@ def test_recursive_listing(server):
     accounts = json.loads(body)
     assert set(accounts) == {"default", SA}
     assert accounts["default"]["email"] == SA
+    assert json.loads(get(server, V1 + "?recursive=true")[1]) == {"instance/": None, "project/": None}
+    assert json.loads(get(server, V1 + "instance/service-accounts/default/?recursive=true")[1]) == {
+        "aliases": ["default"], "email": SA, "scopes": ["https://www.googleapis.com/auth/cloud-platform"]}
 
 
 @pytest.mark.parametrize("path", [V1 + "instance/hostname", "/other", V1 + "instance/service-accounts/x/email"])
@@ -102,3 +110,40 @@ def test_missing_token_file_is_503(server, token_file):
 def test_head_has_no_body(server):
     resp, body = get(server, V1 + "project/project-id", method="HEAD")
     assert (resp.status, body, resp.getheader("Content-Length")) == (200, "", "4")
+
+
+def test_a_client_that_stalls_is_given_up_on(token_file):
+    """One request at a time: a connection that sends nothing must not hold up the token requests."""
+    s = metadata.Server(("127.0.0.1", 0), metadata.handler_for(str(token_file), SA, "proj"))
+    with s, socket.create_connection(s.server_address):
+        request, _ = s.get_request()
+        assert request.gettimeout() == 5
+        request.close()
+
+
+@pytest.fixture
+def forked(monkeypatch, tmp_path, token_file):
+    """metadata.py's main() with its fork faked: .child says which side it plays; whether it served,
+    and onto which of its stdio it put which file, are recorded."""
+    did = types.SimpleNamespace(child=False, served=False, dups={}, log=tmp_path / "metadata.log")
+    monkeypatch.setattr(metadata.os, "fork", lambda: 0 if did.child else 4242)
+    monkeypatch.setattr(metadata.os, "setsid", lambda: None)
+    monkeypatch.setattr(metadata.os, "dup2", lambda fd, to: did.dups.__setitem__(to, os.readlink(f"/proc/self/fd/{fd}")))
+    monkeypatch.setattr(metadata.Server, "serve_forever", lambda self: setattr(did, "served", self.server_address))
+    monkeypatch.setattr(sys, "argv", ["metadata.py", "--token-file", str(token_file), "--account", SA,
+                                      "--project", "proj", "--log", str(did.log)])
+    return did
+
+
+def test_its_port_is_printed_before_it_detaches(forked, capsys):
+    assert metadata.main() == 0
+    port = int(capsys.readouterr().out)
+    assert port > 0 and not forked.served and not forked.log.exists()
+
+
+def test_the_detached_child_serves_on_loopback_with_its_output_in_the_log(forked, capsys):
+    forked.child = True
+    assert metadata.main() == 0
+    assert forked.served == ("127.0.0.1", int(capsys.readouterr().out))
+    assert forked.dups == {0: os.devnull, 1: str(forked.log), 2: str(forked.log)}
+    assert forked.log.stat().st_mode & 0o777 == 0o600

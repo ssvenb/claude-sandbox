@@ -1,0 +1,38 @@
+"""plugins/ca-certs: the certificates it mounts and bundles."""
+import subprocess
+
+import pytest
+
+# --- ca-certs ------------------------------------------------------------------------------
+
+def test_ca_certs_needs_certificates(sb):
+    sb.plugin("ca-certs", CA_CERTS_DIR=sb.tmp / "none").dies("its certificates directory is not there")
+    (sb.tmp / "empty").mkdir()
+    sb.plugin("ca-certs", CA_CERTS_DIR=sb.tmp / "empty").dies("No certificates")
+    (sb.tmp / "empty/README").write_text("not a certificate")
+    sb.plugin("ca-certs", CA_CERTS_DIR=sb.tmp / "empty").dies("No certificates")
+
+
+@pytest.fixture
+def ca_dir(sb):
+    d = sb.tmp / "cas"
+    d.mkdir()
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=Test CA",
+                    "-days", "1", "-keyout", sb.tmp / "k.pem", "-out", d / "pem.crt"],
+                   check=True, capture_output=True)
+    subprocess.run(["openssl", "x509", "-in", d / "pem.crt", "-outform", "DER", "-out", d / "der.crt"],
+                   check=True, capture_output=True)
+    return d
+
+
+def test_ca_certs_mounts_and_bundles_pem_and_der(sb, ca_dir):
+    run = sb.plugin("ca-certs", CA_CERTS_DIR=ca_dir).ok()
+    assert run.mounts == [f"{ca_dir}:/opt/ca-certs:ro"]
+    assert run.builds["EXTRA_CA_CERTS"].count("-----BEGIN CERTIFICATE-----") == 2
+
+
+def test_ca_certs_skips_files_that_are_not_certificates(sb, ca_dir):
+    (ca_dir / "README").write_text("not a certificate")
+    run = sb.plugin("ca-certs", CA_CERTS_DIR=ca_dir).ok()
+    assert f"skipping {ca_dir}/README" in run.err
+    assert run.builds["EXTRA_CA_CERTS"].count("-----BEGIN CERTIFICATE-----") == 2

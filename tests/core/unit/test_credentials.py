@@ -1,0 +1,72 @@
+"""src/services/credentials/credentials.sh: register_credential, minting, refreshing, the mount."""
+import os
+import time
+
+import pytest
+
+# --- services/credentials/credentials.sh -------------------------------------------------------------------
+
+@pytest.mark.parametrize("args, message", [
+    ("Bad_Name 60 mint", "must be lowercase letters"),
+    (".hidden 60 mint", "must be lowercase letters"),
+    ("tok 59 mint", "at least 60 seconds"),
+    ("tok soon mint", "at least 60 seconds"),
+    ("tok 60 not_a_function", "is not a shell function"),
+])
+def test_register_credential_validates(sb, args, message):
+    sb.bash(f"mint() {{ echo t; }}\nPLUGIN_NAME=demo\nregister_credential {args}").dies(message)
+
+
+def test_minting_replaces_the_file_and_a_failure_keeps_the_old_one(sb):
+    d = sb.tmp / "creds"
+    d.mkdir()
+    run = sb.bash(f'CREDENTIALS_DIR="{d}"\n'
+                  'good() { echo fresh; }\nbad() { echo partial; return 1; }\nempty() { :; }\n'
+                  'credential_mint tok good\n'
+                  'credential_mint tok bad && echo "bad succeeded"\n'
+                  'credential_mint tok empty && echo "empty succeeded"\n'
+                  'cat "$CREDENTIALS_DIR/tok"; ls -A "$CREDENTIALS_DIR"').ok()
+    assert run.out == "fresh\ntok\n"
+
+
+def test_no_credentials_means_no_mount(sb):
+    assert sb.bash("credentials_start").ok().args == []
+
+
+def test_credentials_are_minted_and_mounted_read_only(sb):
+    run = sb.bash('mint() { echo "token-1"; }\nregister_credential tok 3600 mint\ncredentials_start\n'
+                  'stat -c "%a" "$CREDENTIALS_ROOT" "$CREDENTIALS_DIR" "$CREDENTIALS_DIR/tok"\n'
+                  'echo "root=$CREDENTIALS_ROOT"').ok()
+    root = run.out.split("root=")[1].strip()
+    [mount] = run.mounts
+    assert mount == f"{root}/credentials:/run/credentials:ro"
+    assert "700\n755\n644\n" in run.out
+    assert "🔑 Credentials: tok" in run.out
+    assert not os.path.exists(root), "the credentials dir outlived run.sh"
+
+
+def test_a_credential_that_cannot_be_minted_fails_the_run(sb):
+    sb.bash('mint() { echo "no key here" >&2; return 1; }\nregister_credential tok 60 mint\n'
+            'credentials_start').dies("Could not mint credential 'tok':\nno key here")
+
+
+def test_refresher_follows_the_wall_clock(sb):
+    """sleep is stubbed to return at once and the clock to jump 61s per reading — a run that keeps
+    getting suspended — so each round of the refresher finds the credential due."""
+    clock = sb.tmp / "clock"
+    clock.write_text(str(int(time.time())))
+    sb.stub("sleep", "/bin/sleep 0.05\n")
+    sb.stub("date", f'if [ "$1" = +%s ]; then n=$(( $(cat {clock}) + 61 )); echo $n >{clock}; echo $n; '
+                    'else exec /bin/date "$@"; fi\n')
+    counter = sb.tmp / "count"
+    counter.write_text("0")
+    run = sb.bash(f'mint() {{ n=$(( $(cat {counter}) + 1 )); echo $n >{counter}; '
+                  '[ "$n" -ne 3 ] || return 1; [ "$n" -le 5 ] || n=5; echo "token-$n"; }\n'
+                  'register_credential tok 60 mint\ncredentials_start\n'
+                  'for _ in $(seq 100); do [ "$(cat "$CREDENTIALS_DIR/tok")" = token-5 ] && break; /bin/sleep 0.05; done\n'
+                  'cat "$CREDENTIALS_DIR/tok"; cat "$CREDENTIALS_LOG"').ok()
+    lines = run.out.splitlines()
+    assert "token-5" in lines
+    log = "\n".join(lines)
+    assert "refreshed tok" in log
+    assert "could not refresh tok; retrying in a minute" in log

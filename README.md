@@ -509,7 +509,7 @@ settings and most plugins read theirs. The rest:
 | `when` | Inside an `object`: show (and check) the field only while a sibling has one of these values, e.g. `{"type": ["header", "bearer"]}`. |
 | `title` | On a list's `object` items: the field whose value titles each item. |
 
-`tests/test_manifests.py` keeps the declarations sound: every setting has a key, unique to its
+`tests/plugins/unit/test_manifests.py` keeps the declarations sound: every setting has a key, unique to its
 owner, and no two owners read the same variable.
 
 ### `install.sh` — build stage (root)
@@ -1076,7 +1076,7 @@ The core is grouped by role under `src/`; each folder has one reason to change.
 | [web/](web) | the web UI's pages — a React app (Vite, TypeScript): the dashboard and a session's chat (`src/pages`), their components by feature (`src/components`), `src/hooks`, `src/api`, `src/lib`, `src/styles` |
 | [agents/](agents) | the agents themselves |
 | [plugins/](plugins) | the plugins themselves |
-| [tests/](tests) | pytest suite (`uv run pytest`); `tests/e2e` boots the built image |
+| [tests/](tests) | the tests, by component: `core/`, `plugins/`, `agents/` and `web/`, each with `unit/` (one part, what it talks to stood in for) and `integration/` (parts run together; `web/e2e`: the pages in a browser); `support/` is their shared harness, `stubs/` the stand-ins, `e2e/` boots the built image. `uv run pytest` runs the Python ones, `npm test` in web the page's own (`tests/web/unit/*.test.ts`) |
 
 ## Dependencies
 

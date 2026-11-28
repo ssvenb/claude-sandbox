@@ -1,0 +1,121 @@
+"""What the web server's tests share: its pages built, a server to ask in this process, chat
+sessions on a stand-in run.sh, what a restart does. The fixtures on them are tests/web/conftest.py."""
+import json
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+
+from support.harness import REPO
+
+sys.path.insert(0, str(REPO / "src/server"))
+import main
+from domain import sessions, state
+
+UI = REPO / "web"  # the pages: a React app, built into UI/dist, which the server serves
+
+
+def build_ui():
+    """Makes sure web/dist is there and no older than what it is built from: `npm run build`
+    (after `npm ci`, without node_modules) when it is not. Without npm, a build that is there is
+    used as it is, and with none the test is skipped. Returns dist."""
+    dist = UI / "dist"
+    sources = [f for f in (*(UI / "src").rglob("*"), *(UI / name for name in (
+        "index.html", "package.json", "package-lock.json", "vite.config.ts", "tsconfig.json"))) if f.is_file()]
+    built = (dist / "index.html").stat().st_mtime if (dist / "index.html").exists() else 0
+    if built >= max(f.stat().st_mtime for f in sources):
+        return dist
+    if not shutil.which("npm"):
+        if built:
+            return dist  # stale, but all there is
+        pytest.skip("the web UI is not built and there is no npm to build it: `npm ci && npm run build` in web")
+    steps = ([] if (UI / "node_modules").exists() else [["npm", "ci"]]) + [["npm", "run", "build"]]
+    for step in steps:
+        done = subprocess.run(step, cwd=UI, capture_output=True, text=True)
+        assert done.returncode == 0, f"{' '.join(step)} in web failed:\n{done.stdout}{done.stderr}"
+    return dist
+
+
+def configured(tmp_path, monkeypatch, name="proj", repo=None):
+    """A projects directory holding <name>.json, its repo `repo` (else tmp_path), for this test."""
+    listing = tmp_path / "projects"
+    listing.mkdir(exist_ok=True)
+    (listing / f"{name}.json").write_text(json.dumps({"repo": str(repo or tmp_path)}))
+    monkeypatch.setenv("SANDBOX_PROJECTS_DIR", str(listing))
+    return listing
+
+
+# Stands in for `docker`, whose `run` of VS Code's container serves on WEB_SOCKET: echoes each
+# request's head back as the response body.
+FAKE_DOCKER = r"""#!/usr/bin/env python3
+import os, socket, sys
+args = sys.argv[1:]
+if args[0] != "run":
+    sys.exit(0)  # build, rm
+assert args[-1] == "--serve" and "-e" in args and "WEB_SOCKET" in args
+s = socket.socket(socket.AF_UNIX)
+s.bind(os.environ["WEB_SOCKET"])
+s.listen()
+while True:
+    c, _ = s.accept()
+    head = b""
+    while b"\r\n\r\n" not in head:
+        head += c.recv(65536)
+    c.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + head)
+    c.close()
+"""
+
+
+STUB = REPO / "tests/stubs/chat_run.py"  # a sandbox that boots, then an agent speaking chat events
+
+
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="  # one pixel
+
+
+def sent_prompts(chat):
+    """The prompts the stand-in agents were sent, in order."""
+    commands = chat.tmp / "commands"
+    lines = commands.read_text().splitlines() if commands.exists() else []
+    return [c["text"] for c in map(json.loads, lines) if c["type"] == "prompt"]
+
+
+def restart():
+    """What a restart of the server does to its sessions: this one stops listening (saving what it
+    knew), and a new one takes them back from their holders."""
+    with state.lock:
+        for s in state.sessions.values():
+            s.save()
+            s._data = s._end = s.save = s.close = lambda *_: None  # the old server is gone: it does nothing more
+            if hasattr(s, "sock"):
+                s.sock.shutdown(socket.SHUT_RDWR)
+        state.sessions.clear()
+    sessions.restore()
+    return {s.id: s for s in state.sessions.values()}
+
+
+def api_server(tmp_path, monkeypatch):
+    """This server in-process, on its own port; `call(method, path, body)` answers (status, JSON, headers)."""
+    server = main.serve(0, configured(tmp_path, monkeypatch))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *_):
+            return None
+    opener = urllib.request.build_opener(NoRedirect)
+
+    def call(method, path, body=None):
+        data = None if body is None else body if isinstance(body, bytes) else json.dumps(body).encode()
+        try:
+            got = opener.open(urllib.request.Request(base + path, data, {"Content-Type": "application/json"}, method=method), timeout=10)
+        except urllib.error.HTTPError as e:
+            got = e
+        raw = got.read()
+        return got.status, json.loads(raw) if raw else None, got.headers
+    call.server = server
+    return call

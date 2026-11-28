@@ -1,4 +1,4 @@
-"""The API's shapes: what each route of src/server/server.py takes and answers.
+"""The API's shapes: what each route (api/*.py) takes and answers.
 
 FastAPI checks a request against them and an answer too, and publishes them as OpenAPI
 (/api/openapi.json). The page's TypeScript types are generated from that: web/src/api/schema.ts

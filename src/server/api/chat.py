@@ -2,12 +2,12 @@
 import asyncio
 import json
 
-from api import models as m
-from api.common import Route, dumps, session, tell
+from domain import state
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
-import server as core
+from api import models as m
+from api.common import Route, dumps, session, tell
 
 router = APIRouter(route_class=Route)
 
@@ -34,7 +34,7 @@ async def get_events(sid: str):
     event as it comes."""
     s = session(sid)
     listener = Listener()
-    with core.lock:  # snapshot and subscription in one step, so no event is lost or doubled
+    with state.lock:  # snapshot and subscription in one step, so no event is lost or doubled
         first = json.dumps(s.snapshot())
         if s.exit is None:
             s.listeners.append(listener)
@@ -54,7 +54,7 @@ async def get_events(sid: str):
                     break
                 yield f"data: {json.dumps(event)}\n\n"
         finally:  # the stream ended, or its tab was closed
-            with core.lock:
+            with state.lock:
                 if listener in s.listeners:
                     s.listeners.remove(listener)
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})

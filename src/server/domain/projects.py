@@ -1,0 +1,218 @@
+"""The projects: their files (~/.config/claude-sandbox/projects/<name>.json), their settings checked
+against what the sandbox, its agents and its plugins declare.
+"""
+import json
+import os
+import re
+
+from domain import errors, state
+from infra import paths, storage
+
+from orchestrator import Die, auth
+from orchestrator import config as project_config
+
+
+def projects(directory):
+    """The configured projects' names, a file each in `directory` (a list there is made into them)."""
+    return project_config.project_names(project_config.projects_dir({"SANDBOX_PROJECTS_DIR": str(directory)}))
+
+
+def config_file(project):
+    return project_config.projects_dir(os.environ) / f"{project}.json"
+
+
+def _manifest(path):
+    try:
+        found = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(found, dict):
+        return None
+    try:
+        entries = auth.load(os.environ)
+        problem = ""
+    except Die as e:
+        entries, problem = {}, str(e)
+    found["settings"] = [offered(s, entries, problem) for s in found.get("settings") or [] if isinstance(s, dict)]
+    return found
+
+
+def offered(spec, entries, problem=""):
+    """A setting as the page draws and the server checks it: one of type "auth" becomes the choice
+    of the configured authentications of its type(s) — names only, never what they hold."""
+    if spec.get("type") == "auth":
+        types = [spec.get("auth")] if isinstance(spec.get("auth"), str) else list(spec.get("auth") or [])
+        choices = sorted(n for n, e in entries.items() if e.get("type") in types)
+        note = problem or ("" if choices else f"None of type {' or '.join(types)} in {auth.auth_file(os.environ)} yet.")
+        return {**{k: v for k, v in spec.items() if k not in ("auth", "fills")}, "type": "enum", "choices": choices,
+                "authTypes": types,
+                "description": " ".join(filter(None, [spec.get("description"), note]))}
+    if isinstance(spec.get("items"), dict):
+        spec = {**spec, "items": offered(spec["items"], entries, problem)}
+    if isinstance(spec.get("fields"), list):
+        spec = {**spec, "fields": [offered(f, entries, problem) for f in spec["fields"]]}
+    return spec
+
+
+def plugin_manifests():
+    """Every plugin the sandbox ships, as its manifest says, for the page's configuration dialog:
+    the settings it declares, and its section from the example config."""
+    try:
+        example = json.loads(paths.EXAMPLE.read_text()).get("plugins", {})
+    except (OSError, ValueError):
+        example = {}
+    found = []
+    for manifest in sorted(paths.PLUGINS.glob("*/plugin.json")):
+        meta = _manifest(manifest)
+        if meta is None:
+            continue
+        name = manifest.parent.name
+        found.append({"name": name, "description": meta.get("description", ""),
+                      "defaultEnabled": bool(meta.get("defaultEnabled")),
+                      "requiredAgent": meta.get("requiredAgent"), "example": example.get(name),
+                      "settings": meta.get("settings", [])})
+    return found
+
+
+def agent_manifests():
+    """Every agent the sandbox ships, with the settings it declares."""
+    found = []
+    for manifest in sorted(paths.AGENTS.glob("*/agent.json")):
+        meta = _manifest(manifest)
+        if meta is not None:
+            found.append({"name": manifest.parent.name, "description": meta.get("description", ""),
+                          "settings": meta.get("settings", [])})
+    return found
+
+
+def kernel_manifest():
+    """The settings of the sandbox itself, outside any agent or plugin."""
+    meta = _manifest(paths.KERNEL) or {}
+    return {"description": meta.get("description", ""), "settings": meta.get("settings", [])}
+
+
+def read_config(project):
+    """A project's file: what it holds now ({} without one), and where it is."""
+    path = config_file(project)
+    try:
+        config = json.loads(path.read_text())
+    except FileNotFoundError:
+        config = {}
+    except ValueError as e:
+        raise ValueError(f"{path} is not valid JSON ({e}): fix it by hand first")
+    if not isinstance(config, dict):
+        raise ValueError(f"{path} must hold a JSON object: fix it by hand first")
+    return {"file": str(path), "exists": path.exists(), "config": config, "kernel": kernel_manifest(),
+            "agents": agent_manifests(), "plugins": plugin_manifests()}
+
+
+def check_config(config):
+    """What run.sh would refuse, refused before it lands in the file (it reads the rest itself)."""
+    if not isinstance(config, dict):
+        raise ValueError("the configuration must be a JSON object")
+    if not isinstance(config.get("repo", ""), str):
+        raise ValueError(".repo must be a path on this machine or a git URL, or empty for none")
+    plugins = config.get("plugins", {})
+    if not isinstance(plugins, dict):
+        raise ValueError(".plugins must be an object keyed by plugin name")
+    for name, section in plugins.items():
+        if not isinstance(section, dict):
+            raise ValueError(f".plugins[\"{name}\"] must be an object")
+        if section.get("enabled", True) not in (True, False, 0, 1):
+            raise ValueError(f".plugins[\"{name}\"].enabled must be true or false")
+    agents = config.get("agents", {})
+    if not isinstance(agents, dict) or not all(isinstance(v, dict) for v in agents.values()):
+        raise ValueError(".agents must be an object of objects keyed by agent name")
+    # What the kernel, the agents and the plugins declare is checked against its declared type;
+    # anything else is left to run.sh and the plugins, as before.
+    owners = [((), config, kernel_manifest()["settings"])]
+    owners += [(("agents", a["name"]), agents.get(a["name"], {}), a["settings"]) for a in agent_manifests()]
+    owners += [(("plugins", p["name"]), plugins.get(p["name"], {}), p["settings"]) for p in plugin_manifests()]
+    for where, section, settings in owners:
+        for spec in settings:
+            if "key" in spec and spec["key"] in section:
+                path = (f'.{where[0]}["{where[1]}"]' if where else "") + f'.{spec["key"]}'
+                check_setting(spec, section[spec["key"]], path)
+
+
+def check_setting(spec, value, where):
+    """One value against the type its owner declared for it (see README, "Declaring settings")."""
+    kind = spec.get("type", "string")
+    if value is None:
+        raise ValueError(f"{where} must not be null: leave it out instead")
+    if spec.get("authTypes") and value not in spec.get("choices", []):  # an authentication (offered())
+        raise ValueError(f"{where}: no {' or '.join(spec['authTypes'])} called '{value}' in "
+                         f"{auth.auth_file(os.environ)} (there: {', '.join(spec['choices']) or 'none'})")
+    if kind == "boolean":
+        ok = isinstance(value, bool)
+    elif kind in ("string", "path"):
+        ok = isinstance(value, str) and not (spec.get("pattern") and not re.fullmatch(spec["pattern"], value))
+    elif kind == "text":
+        ok = isinstance(value, str) or (isinstance(value, list) and all(isinstance(v, str) for v in value))
+    elif kind == "integer":
+        ok = isinstance(value, int) and not isinstance(value, bool) \
+            and spec.get("min", value) <= value <= spec.get("max", value)
+    elif kind == "enum":
+        ok = value in spec.get("choices", [])
+    elif kind == "list":
+        if not isinstance(value, list):
+            raise ValueError(f"{where} must be a list")
+        for i, item in enumerate(value):
+            check_setting(spec.get("items", {"type": "string"}), item, f"{where}[{i}]")
+        return
+    elif kind == "map":
+        ok = isinstance(value, dict) and all(isinstance(v, (str, int, float)) and not isinstance(v, bool)
+                                             for v in value.values())
+    elif kind == "object":
+        if not isinstance(value, dict):
+            raise ValueError(f"{where} must be an object")
+        for field in spec.get("fields", []):
+            if not shown(field, value, spec["fields"]):
+                continue
+            key = field["key"]
+            if key in value:
+                check_setting(field, value[key], f"{where}.{key}")
+            elif field.get("required"):
+                raise ValueError(f"{where}.{key} is required")
+        return
+    else:  # json: anything JSON holds
+        ok = True
+    if not ok:
+        raise ValueError(f"{where} is not a valid {kind}" + (
+            f" (one of {', '.join(map(str, spec['choices']))})" if kind == "enum" else ""))
+
+
+def shown(field, siblings, fields):
+    """Whether a field applies, given the object it sits in: its `when` names the values a sibling
+    must have, that sibling's declared default while it is unset."""
+    for key, allowed in field.get("when", {}).items():
+        default = next((f.get("default") for f in fields if f.get("key") == key), None)
+        if siblings.get(key, default) not in allowed:
+            return False
+    return True
+
+
+def write_config(project, config):
+    """Replaces the project's file in one step, so run.sh never reads half a file."""
+    check_config(config)
+    storage.write_json(config_file(project), config)
+
+
+def add_project(name, repo):
+    """A new project: its file, naming its repo, or none (an empty repo in the container)."""
+    if not isinstance(name, str) or not re.fullmatch(r"\w[\w.-]*", name):
+        raise ValueError("a project's name is letters, digits, '.', '-' and '_', not starting with '.' or '-'")
+    if config_file(name).exists():
+        raise errors.Conflict(f"there is a project '{name}' already")
+    config = {} if repo is None or (isinstance(repo, str) and not repo.strip()) else {"repo": repo}
+    check_config(config)
+    storage.write_json(config_file(name), config)
+
+
+def delete_project(name):
+    """A project's file goes; refused while a session of it is listed, which would be left without one."""
+    with state.lock:
+        if any(s.project == name for s in state.sessions.values()):
+            raise errors.Conflict(f"'{name}' still has sessions: delete them first")
+    config_file(name).unlink()
+    state.described.pop(name, None)

@@ -72,7 +72,7 @@ def schema_ts(spec):
 
 
 def openapi():
-    sys.path.insert(0, str(HERE))
+    sys.path[:0] = [str(HERE), str(HERE.parent)]  # this, and src: the orchestrator
     from api.app import app  # noqa: E402
     return app.openapi()
 

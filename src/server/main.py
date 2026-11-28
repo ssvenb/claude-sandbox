@@ -14,7 +14,7 @@ machine: every session is a sandbox, and every session is a chat.
 
 DIR holds a <name>.json per project (default ~/.config/claude-sandbox/projects), its settings and
 the repo it works on, and is re-read on every request. Sessions outlive this process: each
-runs under src/server/holder.py, which keeps its output while no server listens, and a server that starts
+runs under src/server/infra/holder.py, which keeps its output while no server listens, and a server that starts
 takes back the sessions the last one left (STATE), running or ended — a restart cuts nothing off.
 """
 import argparse
@@ -24,15 +24,17 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
 import uvicorn
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # src: the orchestrator, which domain/ reads with
 from api.app import app
 from api.common import Conf
+from domain import plugins, sessions, state
 from front import Front
-
-import server as core
 
 
 def local_names(bind):
@@ -107,9 +109,9 @@ if __name__ == "__main__":
     os.environ["SANDBOX_WEB_BIND"] = web_bind(args.bind)
     if args.bind and os.environ["SANDBOX_WEB_BIND"] != args.bind:
         os.environ["SANDBOX_WEB_NAME"] = args.bind  # a name resolved to its address: links may keep the name
-    core.restore()
-    threading.Thread(target=core.poller, args=(args.projects,), daemon=True).start()
-    threading.Thread(target=core.status_watcher, daemon=True).start()
+    sessions.restore()
+    threading.Thread(target=plugins.poller, args=(args.projects,), daemon=True).start()
+    threading.Thread(target=plugins.status_watcher, daemon=True).start()
     server = serve(args.port, args.projects, args.bind, args.allow_host)
     print(f"Sandboxes: http://127.0.0.1:{server.server_address[1]}  (projects: {args.projects})",
           flush=True)
@@ -122,10 +124,10 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         pass
     finally:
-        with core.lock:  # they run on: what the next server takes them back from
-            for s in list(core.sessions.values()):
+        with state.lock:  # they run on: what the next server takes them back from
+            for s in list(state.sessions.values()):
                 s.save()
-        for proc, path in core.servers.values():
+        for proc, path in plugins.servers.values():
             try:  # what it spawned may outlive it (the `code` CLI leaves its server running)
                 os.killpg(proc.pid, signal.SIGTERM)
             except ProcessLookupError:

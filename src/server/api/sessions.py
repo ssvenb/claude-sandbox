@@ -1,34 +1,34 @@
 """The sessions: started, listed, stopped, deleted (with what of their run to tidy up), and their plugins' commands."""
 from typing import Optional
 
-from api import models as m
-from api.common import Conf, Route, conf, dumps, session
+from domain import plugins, projects, sessions, state
 from fastapi import APIRouter, Depends
 
-import server as core
+from api import models as m
+from api.common import Conf, Route, conf, dumps, session
 
 router = APIRouter(route_class=Route)
 
 
 @router.get("/api/sessions", response_model=m.Sessions)
 def list_sessions():
-    with core.lock:
-        return {"sessions": [s.json() for s in core.sessions.values()]}
+    with state.lock:
+        return {"sessions": [s.json() for s in state.sessions.values()]}
 
 
 @router.post("/api/sessions", response_model=m.Session, status_code=201)
 def create_session(req: m.NewSession, c: Conf = Depends(conf)):
-    if req.project not in core.projects(c.projects_file):
+    if req.project not in projects.projects(c.projects_file):
         raise ValueError("not a configured project")
-    s = core.start(req.project, req.kind, req.run_id, req.task, dumps(req.images))
-    with core.lock:
+    s = sessions.start(req.project, req.kind, req.run_id, req.task, dumps(req.images))
+    with state.lock:
         return s.json()
 
 
 @router.get("/api/sessions/{sid}", response_model=m.Session)
 def get_session(sid: str):
     s = session(sid)
-    with core.lock:
+    with state.lock:
         return s.json()
 
 
@@ -38,10 +38,10 @@ def delete_session(sid: str, req: Optional[m.Tidy] = None):
     the page's user said yes to tidying up too (cleanup-offers). Says which failed."""
     s = session(sid)
     s.stop()
-    with core.lock:
-        offered = core.offers(s)
-        core.drop(s)
-    return {"failed": core.tidy(s, req.tidy if req else [], offered)}
+    with state.lock:
+        offered = plugins.offers(s)
+        sessions.drop(s)
+    return {"failed": plugins.tidy(s, req.tidy if req else [], offered)}
 
 
 @router.post("/api/sessions/{sid}/stop", response_model=m.Ok)
@@ -56,9 +56,9 @@ def cleanup_offers(sid: str):
     """What its page asks about before deleting it, one yes/no each. Described afresh first: the
     pull request a run opened a moment ago is offered too, and one closed or merged since is not."""
     s = session(sid)
-    core.describe(s.project, keep=True)
-    with core.lock:
-        found = core.offers(s)
+    plugins.describe(s.project, keep=True)
+    with state.lock:
+        found = plugins.offers(s)
     return {"offers": [{k: i.get(k) for k in ("url", "ref", "title")}
                        | {"ask": str(i["on_delete"].get("ask") or f"Tidy up {i.get('ref') or i.get('title')} too?")}
                        for i in found]}
@@ -67,4 +67,4 @@ def cleanup_offers(sid: str):
 @router.get("/api/sessions/{sid}/plugins/{plugin}/commands/{name}", response_model=m.PluginResult)
 def run_plugin_command(sid: str, plugin: str, name: str):
     s = session(sid)
-    return {"result": core.plugin_command(s.project, s.run_id, plugin, name)}
+    return {"result": plugins.plugin_command(s.project, s.run_id, plugin, name)}

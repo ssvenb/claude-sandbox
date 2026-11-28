@@ -1,9 +1,8 @@
 """What the API's routes share: the server they run in (Conf), their route class, and finding what a
 request names (a project, a session)."""
+from domain import errors, projects, state
 from fastapi import Request
 from fastapi.routing import APIRoute
-
-import server as core
 
 
 class Conf:
@@ -27,16 +26,16 @@ class Route(APIRoute):
 
 
 def known(c, name):
-    if name not in core.projects(c.projects_file):
-        raise core.NotFound(f"no project {name!r}")
+    if name not in projects.projects(c.projects_file):
+        raise errors.NotFound(f"no project {name!r}")
     return name
 
 
 def session(sid):
-    with core.lock:
-        s = core.sessions.get(sid)
+    with state.lock:
+        s = state.sessions.get(sid)
     if s is None:
-        raise core.NotFound("no such session")
+        raise errors.NotFound("no such session")
     return s
 
 

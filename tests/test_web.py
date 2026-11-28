@@ -1,4 +1,4 @@
-"""src/server/server.py: chats on pipes, streamed to the page; only our own page may drive it."""
+"""The web UI's server (src/server): chats on pipes, streamed to the page; only our own page may drive it."""
 import base64
 import json
 import os
@@ -20,18 +20,27 @@ from pathlib import Path
 from conftest import REPO
 
 sys.path.insert(0, str(REPO / "src/server"))
-import server as web  # noqa: E402
+from api import chat as chat_api  # noqa: E402
+from domain import authentications  # noqa: E402
+from domain import errors  # noqa: E402
+from domain import plugins  # noqa: E402
+from domain import projects  # noqa: E402
+from domain import sessions  # noqa: E402
+from domain import signin  # noqa: E402
+from domain import state  # noqa: E402
+from domain import system  # noqa: E402
+from infra import paths  # noqa: E402
+from infra import processes  # noqa: E402
 import front  # noqa: E402
 import main  # noqa: E402
-from api import chat as chat_api  # noqa: E402
 
 UI = REPO / "web"  # the pages: a React app, built into UI/dist, which the server serves
 
 
 @pytest.fixture(autouse=True)
-def state(tmp_path, monkeypatch):
+def session_folders(tmp_path, monkeypatch):
     """Where sessions' holders keep their sockets and output: one place per test."""
-    monkeypatch.setattr(web, "STATE", tmp_path / "state")
+    monkeypatch.setattr(paths, "STATE", tmp_path / "state")
     return tmp_path / "state"
 
 
@@ -133,13 +142,13 @@ def test_requests_that_must_not_start_anything(ui, body, headers, status):
 
 def test_sandbox_sessions_run_run_sh_under_an_id_the_ui_knows():
     run = [str(REPO / "run.sh"), "--project", "app"]
-    assert web.command("app", "run", "0a1b2c") == [*run, "--run-id", "0a1b2c", "--chat"]  # a chat, its task its first prompt
-    assert web.command("app", "resume", "0a1b2c") == [*run, "--resume", "0a1b2c", "--chat"]
-    assert web.command("app", "run", "0a1b2c", {"GH_AUTH": "reviewer"})[-3:] == ["--chat", "--set", "GH_AUTH=reviewer"]
+    assert processes.command("app", "run", "0a1b2c") == [*run, "--run-id", "0a1b2c", "--chat"]  # a chat, its task its first prompt
+    assert processes.command("app", "resume", "0a1b2c") == [*run, "--resume", "0a1b2c", "--chat"]
+    assert processes.command("app", "run", "0a1b2c", {"GH_AUTH": "reviewer"})[-3:] == ["--chat", "--set", "GH_AUTH=reviewer"]
     for kind, run_id, task in (("resume", "0a1b2c", "x"), ("run", None, 7),
                                ("run", None, "  ")):
         with pytest.raises(ValueError, match="a task starts a new run"):
-            web.start("/p", kind, run_id, task)
+            sessions.start("/p", kind, run_id, task)
 
 
 def test_the_projects_are_the_files_in_their_directory(tmp_path):
@@ -149,13 +158,13 @@ def test_the_projects_are_the_files_in_their_directory(tmp_path):
         (listing / f"{name}.json").write_text("{}")
     (listing / ".alpha.json.x1").write_text("")  # a save in progress
     (listing / "notes.txt").write_text("")
-    assert web.projects(listing) == ["alpha", "beta"]
-    assert web.projects(tmp_path / "none") == []
+    assert projects.projects(listing) == ["alpha", "beta"]
+    assert projects.projects(tmp_path / "none") == []
 
 
 def test_a_network_bind_admits_this_machines_own_names_only():
     names = main.local_names("0.0.0.0")
-    assert {"127.0.0.1", "localhost", web.socket.gethostname()} <= names
+    assert {"127.0.0.1", "localhost", socket.gethostname()} <= names
     assert "evil.example" not in names
     assert main.local_names("127.0.0.1") == {"127.0.0.1", "localhost"}
 
@@ -202,7 +211,7 @@ def test_a_runs_published_port_is_a_subdomain_relayed_without_the_sign_ins_cooki
     threading.Thread(target=serve, daemon=True).start()
     items = tmp_path / "items.json"  # as dev-server's host.sh writes them
     items.write_text(json.dumps([{"run_id": "0a1b2c", "port": 3000, "upstream": ["127.0.0.1", app.getsockname()[1]]}]))
-    monkeypatch.setattr(web, "described", {"proj": {"live": [str(items)]}})
+    monkeypatch.setattr(state, "described", {"proj": {"live": [str(items)]}})
     monkeypatch.setenv("SANDBOX_WEB_SUBDOMAINS", "1")  # as serve-oauth.sh starts it
     server = main.serve(0, tmp_path / "projects", allow_hosts=["box.example.com"])
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -305,13 +314,13 @@ def test_a_plugins_server_is_reached_on_its_socket_never_through_a_planted_link(
     real = socket.socket(socket.AF_UNIX)
     real.bind(str(tmp_path / "real"))
     real.listen()
-    web.connect(str(tmp_path / "real")).close()
+    processes.connect(str(tmp_path / "real")).close()
     (tmp_path / "planted").symlink_to(tmp_path / "real")  # this machine's docker.sock, say
     with pytest.raises(OSError):
-        web.connect(str(tmp_path / "planted"))
+        processes.connect(str(tmp_path / "planted"))
     (tmp_path / "file").write_text("")
     with pytest.raises(OSError, match="not a socket"):
-        web.connect(str(tmp_path / "file"))
+        processes.connect(str(tmp_path / "file"))
 
 
 def test_a_plugins_server_starts_on_first_use_behind_the_guarded_tunnel(ui):
@@ -357,7 +366,7 @@ def test_a_plugins_websocket_and_requests_pass_the_tunnel_as_they_came_and_never
     path = str(tmp_path / "socket")
     plugin = unix_serve(echo, path, subprotocols=["vscode"])
     threading.Thread(target=plugin.serve_forever, daemon=True).start()
-    monkeypatch.setattr(web, "plugin_server", lambda name: path)
+    monkeypatch.setattr(plugins, "plugin_server", lambda name: path)
     call = api_server(tmp_path, monkeypatch)
     port = call.server.server_address[1]
     try:
@@ -403,7 +412,7 @@ def test_an_upload_through_the_tunnel_streams_to_the_plugins_server_as_it_comes(
                 got.extend(c.recv(65536))
             c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
     threading.Thread(target=serve, daemon=True).start()
-    monkeypatch.setattr(web, "plugin_server", lambda name: path)
+    monkeypatch.setattr(plugins, "plugin_server", lambda name: path)
     call = api_server(tmp_path, monkeypatch)
     half = b"x" * (1 << 20)
     try:
@@ -493,7 +502,7 @@ def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_yo
     assert "auth-files" not in json.dumps(got)  # where the files are is never shown
     assert got["types"]["github-app"] == {"required": ["appId", "privateKeyFile"], "optional": ["host", "username"]}
     entries = {"coder": {"type": "github-app", "appId": "1"}, "openai": {"type": "api-key", "key": "sk"}}
-    masked = {"coder": entries["coder"], "openai": {"type": "api-key", "key": web.MASKED}}
+    masked = {"coder": entries["coder"], "openai": {"type": "api-key", "key": authentications.MASKED}}
     # A path is not saved: a file has its one place (auth.file_path), however the entry was sent.
     sent = {**entries, "coder": {**entries["coder"], "privateKeyFile": "~/k.pem"}}
     assert json.load(post("/api/auth", sent, "PUT"))["config"] == masked  # a secret is never sent back
@@ -521,13 +530,13 @@ def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_yo
     for pem, kind in ((b"-----BEGIN OPENSSH PRIVATE KEY-----", "OpenSSH private key"),
                       (b"-----BEGIN RSA PRIVATE KEY-----", "RSA private key"), (b"ssh-rsa AAAA", "Not a PEM key")):
         key.write_bytes(pem)
-        assert web.describe_file(key, "privateKeyFile")["kind"] == kind
+        assert authentications.describe_file(key, "privateKeyFile")["kind"] == kind
     for data, kind in ((b'{"type": "service_account"}', "Service-account key"), (b"{", "Not JSON")):
         key.write_bytes(data)
-        assert web.describe_file(key, "credentialFile")["kind"] == kind
+        assert authentications.describe_file(key, "credentialFile")["kind"] == kind
     key.write_bytes(b"-----BEGIN KEY-----\n")
     for where, data in (("coder/files/appId", b"x"), ("%2E%2E/files/privateKeyFile", b"x"),
-                        ("coder/files/privateKeyFile", b""), ("coder/files/privateKeyFile", b"x" * (web.MAX_AUTH_FILE + 1))):
+                        ("coder/files/privateKeyFile", b""), ("coder/files/privateKeyFile", b"x" * (authentications.MAX_AUTH_FILE + 1))):
         assert upload(where, data).status == 400
     assert upload("..%2Fx/files/privateKeyFile", b"x").status == 404  # a name has no "/": no such path
     assert not (file.parent / "x").exists() and key.read_bytes() == b"-----BEGIN KEY-----\n"
@@ -538,48 +547,48 @@ def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_yo
 
 def test_a_runs_checkout_is_found_where_a_plugin_says_it_is(tmp_path, monkeypatch):
     (tmp_path / "proj-20261112-0a1b2c").mkdir()
-    monkeypatch.setitem(web.described, "/proj", {"checkout": f"{tmp_path}/*-{{run_id}}"})
-    assert web.checkout("/proj", "0a1b2c") == str(tmp_path / "proj-20261112-0a1b2c")
-    assert web.checkout("/proj", "ffffff") is None and web.checkout("/proj", None) is None
-    assert web.checkout("/other", "0a1b2c") is None  # no plugin of that project keeps one
+    monkeypatch.setitem(state.described, "/proj", {"checkout": f"{tmp_path}/*-{{run_id}}"})
+    assert plugins.checkout("/proj", "0a1b2c") == str(tmp_path / "proj-20261112-0a1b2c")
+    assert plugins.checkout("/proj", "ffffff") is None and plugins.checkout("/proj", None) is None
+    assert plugins.checkout("/other", "0a1b2c") is None  # no plugin of that project keeps one
 
 
 def test_a_plugins_command_runs_in_the_runs_checkout(tmp_path, monkeypatch):
     run = tmp_path / "proj-20261112-0a1b2c"
     run.mkdir()
     (run / "said").write_text('[{"path": "a.py"}]')
-    monkeypatch.setitem(web.described, "/proj", {"checkout": f"{tmp_path}/*-{{run_id}}",
+    monkeypatch.setitem(state.described, "/proj", {"checkout": f"{tmp_path}/*-{{run_id}}",
                                                  "commands": {"p": {"list": ["cat", "said"]}}})
-    assert web.plugin_command("/proj", "0a1b2c", "p", "list") == [{"path": "a.py"}]
-    assert web.plugin_command("/proj", "ffffff", "p", "list") is None  # no checkout of that run here
-    assert web.plugin_command("/proj", "0a1b2c", "p", "other") is None  # no such command
-    assert web.plugin_command("/proj", "0a1b2c", "q", "list") is None  # nor plugin
+    assert plugins.plugin_command("/proj", "0a1b2c", "p", "list") == [{"path": "a.py"}]
+    assert plugins.plugin_command("/proj", "ffffff", "p", "list") is None  # no checkout of that run here
+    assert plugins.plugin_command("/proj", "0a1b2c", "p", "other") is None  # no such command
+    assert plugins.plugin_command("/proj", "0a1b2c", "q", "list") is None  # nor plugin
     (run / "said").write_text("not json")
-    assert web.plugin_command("/proj", "0a1b2c", "p", "list") is None
+    assert plugins.plugin_command("/proj", "0a1b2c", "p", "list") is None
 
 
 def test_a_project_run_sh_cannot_describe_says_why(tmp_path, monkeypatch):
     configured(tmp_path, monkeypatch, "bad")
     (tmp_path / "projects/bad.json").write_text("{not json")
-    [note] = web.describe("bad")["notes"]
+    [note] = plugins.describe("bad")["notes"]
     assert "bad.json" in note
     configured(tmp_path, monkeypatch, "gone", tmp_path / "gone")
-    [note] = web.describe("gone")["notes"]
+    [note] = plugins.describe("gone")["notes"]
     assert "is not a directory" in note
 
 
 def test_a_plugins_server_that_will_not_start_says_what_it_printed(tmp_path, monkeypatch):
-    monkeypatch.setitem(web.described, "/proj", {"servers": {"p": [
+    monkeypatch.setitem(state.described, "/proj", {"servers": {"p": [
         "sh", "-c", "echo starting; echo \"error: no such option, base $WEB_BASE\" >&2; exit 2"]}})
-    monkeypatch.setattr(web, "servers", {})
+    monkeypatch.setattr(plugins, "servers", {})
     with pytest.raises(ValueError, match=r"p's server exited with 2: error: no such option, base /plugins/p"):
-        web.plugin_server("p")
-    run_dir = os.path.dirname(web.servers["p"][1])
+        plugins.plugin_server("p")
+    run_dir = os.path.dirname(plugins.servers["p"][1])
     with pytest.raises(ValueError):  # a second try starts afresh, and clears the failed one away
-        web.plugin_server("p")
+        plugins.plugin_server("p")
     assert not os.path.exists(run_dir)
     with pytest.raises(ValueError, match="no project here has a server of the plugin q"):
-        web.plugin_server("q")
+        plugins.plugin_server("q")
 
 
 def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypatch):
@@ -587,15 +596,15 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
     docker.write_text(f'#!/bin/sh\necho "$*" >>"{tmp_path}/docker-calls"\n')
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
-    monkeypatch.setattr(web, "command", lambda *_: ["sleep", "30"])
+    monkeypatch.setattr(processes, "command", lambda *_: ["sleep", "30"])
     monkeypatch.setattr(chat_api, "KEEPALIVE", 0.2)
     server = main.serve(0, configured(tmp_path, monkeypatch))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
     post = lambda path, method="POST": urllib.request.urlopen(urllib.request.Request(  # noqa: E731
         base + path, b"", headers={"Origin": base}, method=method), timeout=5)
-    stopped = web.start(str(tmp_path), "resume", "0a1b2c")
-    deleted = web.start(str(tmp_path), "resume", "3d4e5f")
+    stopped = sessions.start(str(tmp_path), "resume", "0a1b2c")
+    deleted = sessions.start(str(tmp_path), "resume", "3d4e5f")
     try:
         urllib.request.urlopen(f"{base}/api/sessions/{stopped.id}/events", timeout=5).close()
         for _ in range(10):  # a few keepalives: the closed tab is long noticed
@@ -611,13 +620,13 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
                 break
             time.sleep(0.1)
         assert sorted(calls.read_text().splitlines()) == ["rm -f sandbox-0a1b2c", "rm -f sandbox-3d4e5f"]
-        assert list(web.sessions) == [stopped.id]  # the stopped one stays listed, to read and resume
+        assert list(state.sessions) == [stopped.id]  # the stopped one stays listed, to read and resume
         assert not deleted.dir.exists()  # what it held let go of once it had ended
     finally:
         stopped.stop()
         deleted.stop()
         server.shutdown()
-        web.sessions.clear()
+        state.sessions.clear()
 
 
 @pytest.mark.parametrize("event, said", [
@@ -661,8 +670,8 @@ def test_on_status_tells_each_change_of_the_status_the_page_shows(chat, monkeypa
     a session first seen is not a change."""
     told = chat.tmp / "told"
     record = [sys.executable, "-c", f"import sys; open({str(told)!r}, 'a').write(sys.stdin.read() + '\\n')"]
-    monkeypatch.setattr(web, "page_origin", "http://box:8787")
-    monkeypatch.setitem(web.described, str(chat.tmp), {"on_status": {"agent-status": record}})
+    monkeypatch.setattr(state, "page_origin", "http://box:8787")
+    monkeypatch.setitem(state.described, str(chat.tmp), {"on_status": {"agent-status": record}})
     last = {}
 
     def changes(n):
@@ -675,21 +684,21 @@ def test_on_status_tells_each_change_of_the_status_the_page_shows(chat, monkeypa
         raise AssertionError(f"told {said}")
 
     s = chat()
-    web.on_status(last)  # first seen: starting
+    plugins.on_status(last)  # first seen: starting
     chat.until(s, lambda s: s.ready)
-    web.on_status(last)
+    plugins.on_status(last)
     changes(1)  # told before the next change is, or the two threads may write in either order
     s.prompt("run it in the background")
     chat.until(s, lambda s: s.status() == "working")
-    web.on_status(last)
+    plugins.on_status(last)
     chat.until(s, lambda s: s.status() == "idle" and len(s.tasks) == 2)
-    web.on_status(last)  # its turn is over, but two tasks run on: still working
+    plugins.on_status(last)  # its turn is over, but two tasks run on: still working
     assert changes(2) == [("starting", "idle"), ("idle", "working")]
     for task in ("bg1a", "bg1b"):
         s.tell({"type": "task", "id": task})
     chat.until(s, lambda s: not s.tasks)
-    web.on_status(last)
-    web.on_status(last)  # once per change
+    plugins.on_status(last)
+    plugins.on_status(last)  # once per change
     assert changes(3)[2:] == [("working", "idle")]
     event = json.loads(told.read_text().splitlines()[-1])
     assert event == {"project": str(chat.tmp), "run_id": s.run_id, "session": s.id, "url": f"http://box:8787/chat#{s.id}",
@@ -741,9 +750,9 @@ def test_deleting_tidies_up_only_what_a_plugin_offered_for_that_run(tmp_path, mo
     run_sh = tmp_path / "run.sh"
     run_sh.write_text(f'#!/bin/sh\necho "$*" >>"{log}"\n[ "$6" != 9 ] || {{ echo "❌ gh pr close: gone" >&2; exit 1; }}\n')
     run_sh.chmod(0o755)
-    monkeypatch.setattr(web, "RUN_SH", run_sh)
+    monkeypatch.setattr(paths, "RUN_SH", run_sh)
     close = lambda n: {"plugin": "github-auth", "action": "close-pr", "arg": n, "ask": f"Close #{n}?"}  # noqa: E731
-    monkeypatch.setitem(web.described, str(tmp_path), {"lists": [], "run_items": [
+    monkeypatch.setitem(state.described, str(tmp_path), {"lists": [], "run_items": [
         {"ref": "#3", "url": "u3", "run_id": "0a1b2c", "on_delete": close("3")},
         {"ref": "#9", "url": "u9", "run_id": "0a1b2c", "on_delete": close("9")},
         {"ref": "#2", "url": "u2", "run_id": "0a1b2c"},                          # merged: nothing to do
@@ -751,14 +760,14 @@ def test_deleting_tidies_up_only_what_a_plugin_offered_for_that_run(tmp_path, mo
     ]})
     s = NS(id="a", project=str(tmp_path), run_id="0a1b2c")
     other = NS(id="b", project=str(tmp_path), run_id="0a1b2c")
-    monkeypatch.setattr(web, "sessions", {"a": s, "b": other})
-    assert web.offers(s) == []  # the run goes on in its other session
-    monkeypatch.setattr(web, "sessions", {"a": s})
-    offered = web.offers(s)
+    monkeypatch.setattr(state, "sessions", {"a": s, "b": other})
+    assert plugins.offers(s) == []  # the run goes on in its other session
+    monkeypatch.setattr(state, "sessions", {"a": s})
+    offered = plugins.offers(s)
     assert [i["ref"] for i in offered] == ["#3", "#9"]
-    assert web.tidy(s, ["u3", "u4", "u2"], offered) == []  # only #3: u4 is not this run's, u2 offers nothing
+    assert plugins.tidy(s, ["u3", "u4", "u2"], offered) == []  # only #3: u4 is not this run's, u2 offers nothing
     assert log.read_text() == f"--project {tmp_path} --web-action github-auth close-pr 3\n"
-    assert web.tidy(s, ["u9"], offered) == ["#9: ❌ gh pr close: gone"]
+    assert plugins.tidy(s, ["u9"], offered) == ["#9: ❌ gh pr close: gone"]
 
 
 def test_a_demo_is_up_once_its_server_answers_not_once_its_port_is_published(monkeypatch):
@@ -766,10 +775,10 @@ def test_a_demo_is_up_once_its_server_answers_not_once_its_port_is_published(mon
     closes them unanswered: the demo's lamp is lit by an HTTP answer, of any status."""
     def until(item, up):
         for _ in range(100):
-            if web.answering(item)["up"] == up:
+            if plugins.answering(item)["up"] == up:
                 return True
             time.sleep(0.05)
-    monkeypatch.setattr(web, "UP_EVERY", 0)
+    monkeypatch.setattr(plugins, "UP_EVERY", 0)
     published = socket.create_server(("127.0.0.1", 0))  # takes the connection, says nothing
     item = {"run_id": "0a1b2c", "port": 5173, "upstream": ["127.0.0.1", published.getsockname()[1]]}
 
@@ -780,9 +789,9 @@ def test_a_demo_is_up_once_its_server_answers_not_once_its_port_is_published(mon
             except OSError:
                 return
     threading.Thread(target=mute, daemon=True).start()
-    assert web.answering(item) == {**item, "up": False}  # asked in the background: not up until it said so
+    assert plugins.answering(item) == {**item, "up": False}  # asked in the background: not up until it said so
     time.sleep(0.3)
-    assert web.answering(item)["up"] is False
+    assert plugins.answering(item)["up"] is False
     published.close()
     with socket.create_server(("127.0.0.1", 0)) as app:
         item = {**item, "upstream": ["127.0.0.1", app.getsockname()[1]]}
@@ -794,7 +803,7 @@ def test_a_demo_is_up_once_its_server_answers_not_once_its_port_is_published(mon
             c.close()
         threading.Thread(target=answer, daemon=True).start()
         assert until(item, True)
-    assert web.answering({"ref": "#3"}) == {"ref": "#3"}  # no upstream: nothing to ask
+    assert plugins.answering({"ref": "#3"}) == {"ref": "#3"}  # no upstream: nothing to ask
 
 
 def test_a_running_sessions_live_items_are_read_afresh_on_every_poll(tmp_path, monkeypatch):
@@ -802,17 +811,17 @@ def test_a_running_sessions_live_items_are_read_afresh_on_every_poll(tmp_path, m
     re-read for each running session; an ended session shows none."""
     from types import SimpleNamespace as NS
     live = tmp_path / "items.json"
-    monkeypatch.setitem(web.described, str(tmp_path), {"lists": [], "live": [str(live), str(tmp_path / "none")]})
-    assert web.live_items(str(tmp_path), "0a1b2c") == []  # nothing published yet
+    monkeypatch.setitem(state.described, str(tmp_path), {"lists": [], "live": [str(live), str(tmp_path / "none")]})
+    assert plugins.live_items(str(tmp_path), "0a1b2c") == []  # nothing published yet
     port = {"run_id": "0a1b2c", "ref": ":3000", "url": "http://{host}:3000/", "title": "Port 3000"}
     live.write_text(json.dumps([port, {"run_id": "ffffff", "ref": ":3000", "url": "x"}, "junk"]))
-    assert web.live_items(str(tmp_path), "0a1b2c") == [port]
-    assert web.live_items(str(tmp_path), None) == []
+    assert plugins.live_items(str(tmp_path), "0a1b2c") == [port]
+    assert plugins.live_items(str(tmp_path), None) == []
     s = NS(project=str(tmp_path), run_id="0a1b2c", exit=None, kind="resume", id="a", started=0, shown=lambda: None,
            title="", activity="", said="", info={}, cost=None, context=None, waiting=[], todos=[])
-    assert web.Session.json(s)["items"] == [port]
+    assert sessions.Session.json(s)["items"] == [port]
     s.exit = 0
-    assert web.Session.json(s)["items"] == []
+    assert sessions.Session.json(s)["items"] == []
 
 
 # ---- chats: an agent behind its chat bridge, `run.sh --chat` on pipes ----------------------------
@@ -830,31 +839,31 @@ def chat(tmp_path, monkeypatch):
     docker.parent.mkdir()
     docker.write_text("#!/bin/sh\n")
     docker.chmod(0o755)
-    monkeypatch.setattr(web, "RUN_SH", stub)
+    monkeypatch.setattr(paths, "RUN_SH", stub)
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
     monkeypatch.setenv("STUB_BOOT", "0.05")
     started = []
 
     def start(kind="run", run_id=None, task=None):
-        s = web.start(str(tmp_path), kind, run_id, task)
+        s = sessions.start(str(tmp_path), kind, run_id, task)
         started.append(s)
         return s
 
     def until(s, test, within=10):
         for _ in range(within * 50):
-            with web.lock:
+            with state.lock:
                 if test(s):
                     return
             time.sleep(0.02)
         raise AssertionError(f"still {s.status()}: {s.events[-3:]}")
     start.until, start.tmp = until, tmp_path
     yield start
-    started = [web.sessions.get(s.id, s) for s in started]  # the one a restart took it back as
+    started = [state.sessions.get(s.id, s) for s in started]  # the one a restart took it back as
     for s in started:
         s.stop()
     for s in started:
         until(s, lambda s: s.exit is not None)
-    web.sessions.clear()
+    state.sessions.clear()
 
 
 def test_prompts_typed_while_the_sandbox_starts_wait_and_reach_the_agent_in_order(chat, monkeypatch):
@@ -892,7 +901,7 @@ def test_model_and_effort_picked_while_the_sandbox_starts_reach_the_agent_before
     later = chat()  # the next chat of the project offers them from the start
     assert later.status() == "starting" and [m["id"] for m in later.info["models"]][0] == "fable"
     assert later.info["efforts"] == ["low", "medium", "high"] and later.info["commands"]
-    assert web.agent_offers()[str(chat.tmp)]["efforts"] == ["low", "medium", "high"]  # in a file: a restarted server has it
+    assert plugins.agent_offers()[str(chat.tmp)]["efforts"] == ["low", "medium", "high"]  # in a file: a restarted server has it
 
 
 def test_a_chat_keeps_the_conversation_for_a_page_opened_later(chat):
@@ -964,7 +973,7 @@ def test_a_prompt_sent_again_under_the_same_nonce_is_taken_once(chat):
 def test_a_prompt_takes_the_images_pasted_into_it(chat, monkeypatch):
     monkeypatch.setenv("STUB_BOOT", "0.2")
     picture = {"type": "image/png", "data": PNG}
-    s = web.start(str(chat.tmp), "run", None, images=[picture])  # a first message of only a picture
+    s = sessions.start(str(chat.tmp), "run", None, images=[picture])  # a first message of only a picture
     try:
         assert s.json()["title"] == "Image" and s.events[0] == {"type": "user", "id": "u1", "text": "", "images": [picture], "queued": True}
         chat.until(s, lambda s: s.ready)
@@ -1021,7 +1030,7 @@ def test_a_chat_streams_its_events_and_takes_answers_and_interrupts(chat, tmp_pa
         assert s["status"] == "starting" and "ui" not in s  # every session is a chat
         assert json.load(urllib.request.urlopen(f"{base}/api/sessions/{s['id']}"))["id"] == s["id"]
         assert [x["id"] for x in json.load(urllib.request.urlopen(f"{base}/api/sessions"))["sessions"]] == [s["id"]]
-        live = web.sessions[s["id"]]
+        live = state.sessions[s["id"]]
         events = urllib.request.urlopen(f"{base}/api/sessions/{s['id']}/events", timeout=10)
 
         def read(until):
@@ -1037,7 +1046,7 @@ def test_a_chat_streams_its_events_and_takes_answers_and_interrupts(chat, tmp_pa
         assert read(lambda e: e["type"] == "status")["state"] == "question"
         assert post(f"/api/sessions/{s['id']}/questions/{asked['id']}/answer", {"answers": {"Which database?": "SQLite"}}) == 200
         assert read(lambda e: e["type"] == "text" and e["id"] == "a1")["text"] == "Going with **SQLite**."
-        with web.lock:  # the answer is kept with its question, for a page opened later
+        with state.lock:  # the answer is kept with its question, for a page opened later
             assert [(e["answers"], e.get("done")) for e in live.events if e["type"] == "ask"] == [
                 ({"Which database?": "SQLite"}, True)]
         read(lambda e: e["type"] == "status" and e["state"] == "idle")
@@ -1089,7 +1098,7 @@ def test_a_resumed_chat_replays_what_was_said_before(chat):
     s.stop()
     chat.until(s, lambda s: s.exit is not None)
     again = chat("resume", "0a1b2c")  # it takes the ended one's place, and its name: a run stays one session
-    assert list(web.sessions) == [again.id] and again.title == "Fix the board"
+    assert list(state.sessions) == [again.id] and again.title == "Fix the board"
 
 
 def test_a_prompt_written_while_a_resumed_chat_boots_comes_after_the_replayed_conversation(chat):
@@ -1167,14 +1176,14 @@ def test_prompts_and_picks_that_never_reached_a_stopped_chat_reach_its_resumed_o
 def test_a_chat_killed_with_the_machine_is_resumed_by_the_next_server_and_carries_on(chat):
     s = chat(task="long")
     chat.until(s, lambda s: s.status() == "working")
-    with web.lock:  # a reboot: the server, the holder and the sandbox go at once, without a word
+    with state.lock:  # a reboot: the server, the holder and the sandbox go at once, without a word
         s.save()
         s._data = s._end = s.save = s.close = lambda *_: None
         s.sock.shutdown(socket.SHUT_RDWR)
         holder = int(Path(f"/proc/{s.pid}/stat").read_text().rsplit(")", 1)[1].split()[1])  # its child's parent
         os.kill(holder, signal.SIGKILL)  # first, so it cannot say how its child ended
         os.killpg(s.pid, signal.SIGKILL)  # the sandbox: a group of its own
-        web.sessions.clear()
+        state.sessions.clear()
     for _ in range(100):
         try:
             os.kill(s.pid, 0)
@@ -1183,14 +1192,14 @@ def test_a_chat_killed_with_the_machine_is_resumed_by_the_next_server_and_carrie
             break
     assert not (s.dir / "exit").exists()
     s.exit = -1  # what the old server knew of it is gone with it
-    web.restore()
+    sessions.restore()
     for _ in range(250):
-        with web.lock:
-            back = next((b for b in web.sessions.values() if b.run_id == s.run_id and b.exit is None), None)
+        with state.lock:
+            back = next((b for b in state.sessions.values() if b.run_id == s.run_id and b.exit is None), None)
         if back:
             break
         time.sleep(0.02)
-    assert back is not None and back.kind == "resume" and len(web.sessions) == 1  # it took the ended one's place
+    assert back is not None and back.kind == "resume" and len(state.sessions) == 1  # it took the ended one's place
     chat.until(back, lambda s: len(sent_prompts(chat)) == 2)
     assert "while you were working on your turn" in sent_prompts(chat)[1]
     back.stop()
@@ -1199,29 +1208,29 @@ def test_a_chat_killed_with_the_machine_is_resumed_by_the_next_server_and_carrie
 
 def test_a_chat_that_ended_by_itself_while_no_server_listened_stays_ended(chat):
     s = chat(task="now exit")
-    with web.lock:
+    with state.lock:
         s.save()
         s._data = s._end = s.save = s.close = lambda *_: None
         s.sock.shutdown(socket.SHUT_RDWR)
-        web.sessions.clear()
+        state.sessions.clear()
     for _ in range(250):
         if (s.dir / "exit").exists():
             break
         time.sleep(0.02)
-    web.restore()
+    sessions.restore()
     time.sleep(0.3)
-    assert [(b.id, b.exit) for b in web.sessions.values()] == [(s.id, 3)]
+    assert [(b.id, b.exit) for b in state.sessions.values()] == [(s.id, 3)]
 
 
 def test_a_session_under_a_system_unit_goes_into_a_system_scope(tmp_path, monkeypatch):
     """A system unit has no user manager to ask: its sessions must not stay in its cgroup, a restart stops that."""
     spawned = []
-    monkeypatch.setattr(web, "scoped", [])
+    monkeypatch.setattr(processes, "scoped", [])
     monkeypatch.setenv("INVOCATION_ID", "x")
-    monkeypatch.setattr(web.shutil, "which", lambda _: "/usr/bin/systemd-run")
-    monkeypatch.setattr(web.subprocess, "run", lambda cmd, **_: subprocess.CompletedProcess(cmd, int("--user" in cmd)))
-    monkeypatch.setattr(web.subprocess, "Popen", lambda cmd, **_: spawned.append(cmd))
-    web.hold(tmp_path, ["true"], tmp_path)
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/systemd-run")
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **_: subprocess.CompletedProcess(cmd, int("--user" in cmd)))
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **_: spawned.append(cmd))
+    processes.hold(tmp_path, ["true"], tmp_path)
     assert spawned[0][:2] == ["systemd-run", "--scope"]
 
 
@@ -1271,32 +1280,32 @@ def test_a_resumed_chat_has_the_side_chats_its_agent_kept(chat):
 
 def test_sync_pulls_installs_and_restarts_only_under_systemd(monkeypatch):
     ran, spawned = [], []
-    monkeypatch.setattr(web.subprocess, "run", lambda step, **_: ran.append(step) or subprocess.CompletedProcess(step, 0, "", ""))
-    monkeypatch.setattr(web.subprocess, "Popen", lambda cmd, **_: spawned.append(cmd))
+    monkeypatch.setattr(subprocess, "run", lambda step, **_: ran.append(step) or subprocess.CompletedProcess(step, 0, "", ""))
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **_: spawned.append(cmd))
     monkeypatch.delenv("INVOCATION_ID", raising=False)
-    assert web.sync() == {"restarting": False} and not spawned
+    assert system.sync() == {"restarting": False} and not spawned
     assert ran[0][-4:] == ["pull", "--ff-only", "origin", "main"] and ran[1][0].endswith("install.sh")
-    web.sync("claude-box.netbird.cloud")  # a service bound elsewhere stays bound there
+    system.sync("claude-box.netbird.cloud")  # a service bound elsewhere stays bound there
     assert ran[-1][-2:] == ["--bind", "claude-box.netbird.cloud"] and "--bind" not in ran[1]
     monkeypatch.setenv("INVOCATION_ID", "x")
-    assert web.sync() == {"restarting": True} and web.SERVICE in spawned[0][-1]
-    monkeypatch.setattr(web.subprocess, "run", lambda step, **_: subprocess.CompletedProcess(step, 1, "", "not a fast-forward"))
+    assert system.sync() == {"restarting": True} and system.SERVICE in spawned[0][-1]
+    monkeypatch.setattr(subprocess, "run", lambda step, **_: subprocess.CompletedProcess(step, 1, "", "not a fast-forward"))
     with pytest.raises(ValueError, match="not a fast-forward"):
-        web.sync()
+        system.sync()
 
 
 def restart():
     """What a restart of the server does to its sessions: this one stops listening (saving what it
     knew), and a new one takes them back from their holders."""
-    with web.lock:
-        for s in web.sessions.values():
+    with state.lock:
+        for s in state.sessions.values():
             s.save()
             s._data = s._end = s.save = s.close = lambda *_: None  # the old server is gone: it does nothing more
             if hasattr(s, "sock"):
                 s.sock.shutdown(socket.SHUT_RDWR)
-        web.sessions.clear()
-    web.restore()
-    return {s.id: s for s in web.sessions.values()}
+        state.sessions.clear()
+    sessions.restore()
+    return {s.id: s for s in state.sessions.values()}
 
 
 def test_a_chat_runs_on_through_a_restart_of_the_server(chat):
@@ -1320,11 +1329,11 @@ def test_a_chat_runs_on_through_a_restart_of_the_server(chat):
 def test_a_shell_or_terminal_left_from_before_is_ended_not_taken_back(tmp_path, monkeypatch, was):
     """An older server's host shell (never again drivable from the page), or an agent's TUI in a
     terminal (there are none any more): ended, running or not, rather than taken back."""
-    monkeypatch.setattr(web, "command", lambda *_: ["/bin/sh"])
+    monkeypatch.setattr(processes, "command", lambda *_: ["/bin/sh"])
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     (tmp_path / "docker").write_text("#!/bin/sh\n")
     (tmp_path / "docker").chmod(0o755)
-    s = web.start("", "resume", "0a1b2c")
+    s = sessions.start("", "resume", "0a1b2c")
     meta = s.dir / "meta.json"
     meta.write_text(json.dumps({**json.loads(meta.read_text()), **was}))
     try:
@@ -1335,7 +1344,7 @@ def test_a_shell_or_terminal_left_from_before_is_ended_not_taken_back(tmp_path, 
             time.sleep(0.05)
         assert not s.dir.exists()  # its holder ended it, and what it held is let go of
     finally:
-        web.sessions.clear()
+        state.sessions.clear()
 
 
 # ---- what plugins watch and start by themselves: web_poll, web_start -----------------------------
@@ -1353,14 +1362,14 @@ def test_the_poller_describes_each_project_as_often_as_its_plugins_asked(tmp_pat
 
     def sleep(seconds):
         now[0] += seconds
-        if now[0] > 1000 + web.IDLE_POLL + 6:
+        if now[0] > 1000 + plugins.IDLE_POLL + 6:
             raise StopIteration
 
-    monkeypatch.setattr(web, "time", NS(time=lambda: now[0], sleep=sleep))
-    monkeypatch.setattr(web, "describe", lambda project, keep=False: (
+    monkeypatch.setattr(plugins, "time", NS(time=lambda: now[0], sleep=sleep))
+    monkeypatch.setattr(plugins, "describe", lambda project, keep=False: (
         seen.append((project, now[0] - 1000)), {"poll": 60} if project == "watched" else {"poll": None})[1])
     with pytest.raises(StopIteration):
-        web.poller(listing)
+        plugins.poller(listing)
     assert [at for p, at in seen if p == "watched"] == [0, 60, 120, 180, 240, 300]
     assert [at for p, at in seen if p == "quiet"] == [0, 300]
 
@@ -1373,22 +1382,22 @@ def test_a_plugin_starts_a_session_once_per_key_and_it_goes_when_its_agent_has_f
     project = str(chat.tmp)
     want = lambda key, task: {"starts": [{"plugin": "pr-review", "key": key, "task": task,  # noqa: E731
                                            "env": {"GH_AUTH": "reviewer"}, "after_run": "0a1b2c"}]}
-    monkeypatch.setitem(web.sessions, "x", NS(id="x", project=project, run_id="0a1b2c", kind="run", exit=0))
-    web.autostart(project, want("#3@c3", "review it"))
-    assert list(web.sessions) == ["x"]  # the run that opened it is still listed: its work is not over
-    del web.sessions["x"]
-    web.autostart(project, want("#3@c3", "review it"))
-    [s] = web.sessions.values()
+    monkeypatch.setitem(state.sessions, "x", NS(id="x", project=project, run_id="0a1b2c", kind="run", exit=0))
+    plugins.autostart(project, want("#3@c3", "review it"))
+    assert list(state.sessions) == ["x"]  # the run that opened it is still listed: its work is not over
+    del state.sessions["x"]
+    plugins.autostart(project, want("#3@c3", "review it"))
+    [s] = state.sessions.values()
     assert s.once and s.title == "review it"
-    assert web.command(s.project, s.kind, s.run_id, s.sets)[-5:] == ["--chat", "--set", "GH_AUTH=reviewer", "--set", "SANDBOX_STARTED_BY=pr-review"]
-    chat.until(s, lambda s: s.id not in web.sessions and s.exit is not None)  # reviewed: gone, container and all
-    web.autostart(project, want("#3@c3", "review it"))
-    assert not web.sessions  # once per key, however often the project is described
-    web.autostart(project, want("#3@c4", "fail"))  # a new commit is a new key
-    [s] = web.sessions.values()
+    assert processes.command(s.project, s.kind, s.run_id, s.sets)[-5:] == ["--chat", "--set", "GH_AUTH=reviewer", "--set", "SANDBOX_STARTED_BY=pr-review"]
+    chat.until(s, lambda s: s.id not in state.sessions and s.exit is not None)  # reviewed: gone, container and all
+    plugins.autostart(project, want("#3@c3", "review it"))
+    assert not state.sessions  # once per key, however often the project is described
+    plugins.autostart(project, want("#3@c4", "fail"))  # a new commit is a new key
+    [s] = state.sessions.values()
     chat.until(s, lambda s: s.state == "idle" and any(e["type"] == "turn" for e in s.events))
     time.sleep(0.2)
-    assert s.id in web.sessions and s.exit is None  # its turn failed: it stays
+    assert s.id in state.sessions and s.exit is None  # its turn failed: it stays
     s.stop()
     chat.until(s, lambda s: s.exit is not None)
 
@@ -1447,7 +1456,7 @@ def signing_agent(tmp_path, monkeypatch):
     (agents / "a/agent.json").write_text(json.dumps({"signIn": ["cli", "login"]}))
     (agents / "b").mkdir()
     (agents / "b/agent.json").write_text("{}")
-    monkeypatch.setattr(web, "AGENTS", agents)
+    monkeypatch.setattr(paths, "AGENTS", agents)
     cli = tmp_path / "cli"
     cli.write_text("#!/bin/sh\nprintf 'Opening\\nvisit: \\033]8;;https://claude.com/x?a=1\\007https://claude.com/x?a=1\\033]8;;\\007\\n'\n"
                    "printf 'Paste code here if prompted > '\nread c\n[ \"$c\" = good ] || { echo 'Bad code'; exit 1; }\n")
@@ -1457,16 +1466,16 @@ def signing_agent(tmp_path, monkeypatch):
 
 def test_an_agents_sign_in_gives_the_link_and_takes_back_its_code(signing_agent, tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
-    assert web.sign_in("a") == "https://claude.com/x?a=1"
+    assert signin.sign_in("a") == "https://claude.com/x?a=1"
     with pytest.raises(ValueError, match="Bad code"):
-        web.sign_in_code("a", "bad")
+        signin.sign_in_code("a", "bad")
     with pytest.raises(ValueError, match="no sign-in under way"):
-        web.sign_in_code("a", "good")
-    web.sign_in("a")
-    web.sign_in_code("a", " good ")
+        signin.sign_in_code("a", "good")
+    signin.sign_in("a")
+    signin.sign_in_code("a", " good ")
     for agent in ("b", "nope", "../a"):
         with pytest.raises(ValueError, match="has no sign-in"):
-            web.sign_in(agent)
+            signin.sign_in(agent)
 
 
 
@@ -1511,10 +1520,10 @@ def test_each_of_a_chats_commands_is_a_resource_of_its_own(tmp_path, monkeypatch
             if text == "fails":
                 raise OSError("disk full")
             if text == "late":
-                raise web.Conflict("this session has ended: resume it to go on")
+                raise errors.Conflict("this session has ended: resume it to go on")
             told.append(("prompt", text, images, files, nonce))
 
-    monkeypatch.setitem(web.sessions, "c1", Chat())
+    monkeypatch.setitem(state.sessions, "c1", Chat())
     call = api_server(tmp_path, monkeypatch)
     try:
         for method, path, body, want, status, answer in [
@@ -1544,7 +1553,7 @@ def test_each_of_a_chats_commands_is_a_resource_of_its_own(tmp_path, monkeypatch
         assert call("GET", "/api/nothing")[0] == 404
     finally:
         call.server.shutdown()
-        web.sessions.clear()
+        state.sessions.clear()
 
 
 def test_the_api_describes_itself_as_openapi(tmp_path, monkeypatch):
@@ -1572,7 +1581,7 @@ def test_an_item_a_plugin_lists_that_the_page_cannot_draw_is_left_out_with_a_not
     stub = tmp_path / "run.sh"
     stub.write_text(f"#!/bin/sh\ncat <<'EOF'\n{json.dumps(said)}\nEOF\n")
     stub.chmod(0o755)
-    monkeypatch.setattr(web, "RUN_SH", stub)
+    monkeypatch.setattr(paths, "RUN_SH", stub)
     call = api_server(tmp_path, monkeypatch)
     try:
         status, info, _ = call("GET", "/api/projects/proj")
@@ -1585,8 +1594,8 @@ def test_an_item_a_plugin_lists_that_the_page_cannot_draw_is_left_out_with_a_not
         from types import SimpleNamespace as NS
         s = NS(project="proj", run_id="0a1b2c", exit=None, kind="run", id="a", started=0, shown=lambda: None,
                title="", activity="", said="", info={}, cost=None, context=None, waiting=[], todos=[])
-        assert len(web.live_items("proj", "0a1b2c")) == 2  # the server's own, the relay's: as they are
-        assert web.Session.json(s)["items"] == [{**good, "url": "http://{host}:3000/"}]  # the page's
+        assert len(plugins.live_items("proj", "0a1b2c")) == 2  # the server's own, the relay's: as they are
+        assert sessions.Session.json(s)["items"] == [{**good, "url": "http://{host}:3000/"}]  # the page's
     finally:
         call.server.shutdown()
 
@@ -1634,12 +1643,12 @@ def test_an_agents_sign_in_over_http_redirects_to_its_link_and_takes_its_code_on
 def test_an_agents_sign_in_runs_its_after_sign_in_sh_once_signed_in(signing_agent, tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     (tmp_path / "agents/a/after-sign-in.sh").write_text('echo "$0" >> "${0%/*}/ran"\n')
-    web.sign_in("a")
+    signin.sign_in("a")
     with pytest.raises(ValueError, match="Bad code"):
-        web.sign_in_code("a", "bad")
+        signin.sign_in_code("a", "bad")
     assert not (tmp_path / "agents/a/ran").exists()
-    web.sign_in("a")
-    web.sign_in_code("a", "good")
+    signin.sign_in("a")
+    signin.sign_in_code("a", "good")
     assert (tmp_path / "agents/a/ran").read_text() == f"{tmp_path}/agents/a/after-sign-in.sh\n"
 
 
@@ -1647,11 +1656,11 @@ def test_an_agents_sign_in_check_is_its_signed_in_command_exiting_0(signing_agen
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     (tmp_path / "agents/a/agent.json").write_text(json.dumps({"signedIn": ["cli", "status"]}))
     signing_agent.write_text('#!/bin/sh\n[ -e "$0.in" ]\n')
-    assert web.signed_in("a") is False
+    assert signin.signed_in("a") is False
     (tmp_path / "cli.in").touch()
-    assert web.signed_in("a") is True
+    assert signin.signed_in("a") is True
     with pytest.raises(ValueError, match="has no sign-in check"):
-        web.signed_in("b")
+        signin.signed_in("b")
 
 
 def test_an_agents_sign_in_finds_its_cli_in_local_bin_off_the_path(signing_agent, tmp_path, monkeypatch):
@@ -1659,7 +1668,7 @@ def test_an_agents_sign_in_finds_its_cli_in_local_bin_off_the_path(signing_agent
     signing_agent.rename(tmp_path / ".local/bin/cli")
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     monkeypatch.setenv("HOME", str(tmp_path))
-    assert web.sign_in("a") == "https://claude.com/x?a=1"
+    assert signin.sign_in("a") == "https://claude.com/x?a=1"
     monkeypatch.setenv("HOME", str(tmp_path / "none"))
     with pytest.raises(ValueError, match="cli is not installed on the server"):
-        web.sign_in("a")
+        signin.sign_in("a")

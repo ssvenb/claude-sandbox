@@ -5,11 +5,10 @@ import os
 
 import httpx
 from fastapi.responses import JSONResponse
+from infra import processes
 from starlette.concurrency import run_in_threadpool
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import WebSocketException
-
-import server as core
 
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"}
 
@@ -27,7 +26,7 @@ async def relay(scope, receive, send, open_socket, uds=None, drop_cookies=False)
                if k.decode("latin-1").lower() not in HOP]
     if drop_cookies:  # our sign-in's: the demo would sign in as you with them
         kept = "; ".join(c.strip() for k, v in headers if k.lower() == "cookie" for c in v.split(";")
-                         if c.strip() and not c.strip().startswith(core.AUTH_COOKIE))
+                         if c.strip() and not c.strip().startswith(AUTH_COOKIE))
         headers = [(k, v) for k, v in headers if k.lower() != "cookie"] + ([("Cookie", kept)] if kept else [])
     host = next((v for k, v in headers if k.lower() == "host"), "upstream")
     if scope["type"] == "websocket":
@@ -47,7 +46,7 @@ async def relay(scope, receive, send, open_socket, uds=None, drop_cookies=False)
     body = upload() if sent & {"content-length", "transfer-encoding"} else b""
     try:
         if uds:  # a descriptor of the socket file itself, so the path is never followed again
-            fd = await run_in_threadpool(core._socket_fd, uds)
+            fd = await run_in_threadpool(processes._socket_fd, uds)
             transport = httpx.AsyncHTTPTransport(uds=f"/proc/self/fd/{fd}")
             base = "http://plugin"
         else:
@@ -106,3 +105,6 @@ async def _relay_ws(scope, receive, send, open_socket, host, headers):
         _, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for t in pending:
             t.cancel()
+
+
+AUTH_COOKIE = "_oauth2_proxy"  # serve-oauth.sh's sign-in (and its _N, _csrf parts): never for a demo

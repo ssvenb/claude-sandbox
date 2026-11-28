@@ -94,7 +94,7 @@ fi
 if have docker && ! docker info >/dev/null 2>&1; then
   warn "docker is installed but its daemon does not answer: start it, and add yourself to the docker group if needed (sudo usermod -aG docker \$USER, then log in again)."
 fi
-# The docker-cli plugin (on by default) runs every sandbox under Sysbox, for a Docker daemon of its own.
+# The docker-cli plugin (off by default) runs its sandboxes under Sysbox, for a Docker daemon of its own.
 # The same check as plugins/docker-cli/host.sh: the binary alone is not enough, Docker must list the runtime.
 sysbox_registered() { docker info --format '{{range $name, $_ := .Runtimes}}{{$name}} {{end}}' 2>/dev/null | grep -qw sysbox-runc; }
 if have sysbox-runc && sysbox_registered; then ok sysbox-runc
@@ -113,7 +113,7 @@ elif have docker && have dpkg \
   if [ -n "$deb" ] && curl -fsSLo "$tmp/sysbox.deb" "$deb" && chmod 644 "$tmp/sysbox.deb" && $sudo apt-get install -y "$tmp/sysbox.deb" && sysbox_registered; then
     ok "sysbox-runc (installed)"
   else
-    warn "Sysbox did not install (see above): sandboxes will not start until it does, or the docker-cli plugin is switched off in their project."
+    warn "Sysbox did not install (see above): sandboxes with the docker-cli plugin on will not start until it does."
   fi
   rm -rf "$tmp"
 else

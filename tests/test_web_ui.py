@@ -813,7 +813,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     assert not board.is_visible("input[name='repo']")  # each card folded to its head
 
     # Plugins: a switch each, its settings shown while it is on.
-    assert board.get_attribute("button[name='enabled-docker-cli']", "aria-checked") == "true"  # the default
+    assert board.get_attribute("button[name='enabled-docker-cli']", "aria-checked") == "false"  # the default
     board.click("button[name='enabled-docker-cli']")
     assert not board.is_visible("textarea[name='plugins.kvm.briefing']")  # kvm is off by default
     board.click("button[name='enabled-kvm']")
@@ -852,7 +852,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     assert json.loads(file.read_text()) == {
         "repo": str(board.project), "agents": {"claude": {"effort": "max"}},
         "plugins": {"git-workspace": {"branchPrefix": "bot", "extra": 1}, "retired": {"x": 1},
-                    "docker-cli": {"enabled": False}, "kvm": {"enabled": True, "briefing": "VMs in /data"},
+                    "docker-cli": {"enabled": True}, "kvm": {"enabled": True, "briefing": "VMs in /data"},
                     "project-setup": {"apt": ["ripgrep"]},
                     "upstream-proxy": {"routes": [{"name": "api", "upstream": "https://api.example.com",
                                                    "allowMethods": ["GET"], "auth": {"credential": "openai", "header": "x-api-key"},
@@ -861,9 +861,9 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
 
     board.click("button[aria-label='Settings']")  # opens on what the file holds now
     board.wait_for_selector("dialog[open]")
-    assert board.get_attribute("button[name='enabled-docker-cli']", "aria-checked") == "false"
-    board.click("button.reset-all")  # every plugin back to its defaults: no entries
     assert board.get_attribute("button[name='enabled-docker-cli']", "aria-checked") == "true"
+    board.click("button.reset-all")  # every plugin back to its defaults: no entries
+    assert board.get_attribute("button[name='enabled-docker-cli']", "aria-checked") == "false"
     board.fill("input[type=search]", "branch prefix")  # the filter keeps the matching settings
     board.wait_for_selector("input[name='plugins.git-workspace.branchPrefix']", state="visible")  # its card unfolded
     assert not board.is_visible("button[name='enabled-kvm']")

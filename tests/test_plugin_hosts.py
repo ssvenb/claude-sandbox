@@ -501,15 +501,7 @@ def test_github_auth_mint_sees_the_repo_url_set_by_later_plugins(sb):
     assert run.out.endswith(f"7 {key} github.com https://github.com/acme/w.git\n")
 
 
-# --- herdr, dev-server ------------------------------------------------------
-
-@pytest.mark.parametrize("herdr_env, expected", [("1", "HERDR_AGENT=copilot"), (None, "")])
-def test_herdr_labels_the_docker_process_inside_a_herdr_pane(sb, herdr_env, expected):
-    run = sb.bash("ENABLED_PLUGINS=herdr\nplugins_host_stage\nenv | grep '^HERDR_AGENT=' || true",
-                  HERDR_ENV=herdr_env, AGENT="copilot").ok()
-    assert run.out.strip() == expected
-    assert run.args == []
-
+# --- dev-server ------------------------------------------------------
 
 def test_dev_server_passes_its_command_only_when_configured(sb):
     assert sb.plugin("dev-server").ok().args == []
@@ -549,9 +541,9 @@ case $1 in info) echo 'runc sysbox-runc' ;; inspect) echo sha256:img ;; port) ec
                   f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done').ok()
         return next(line for line in calls.read_text().splitlines() if line.startswith("run "))
 
-    both = demo_run("docker-cli herdr dev-server")
+    both = demo_run("docker-cli dev-server")
     assert "--runtime=sysbox-runc" in both  # docker-cli: Sysbox, and the daemon it starts
-    assert "-e DEMO_SERVER_PLUGINS=docker-cli " in both  # herdr declares nothing
+    assert "-e DEMO_SERVER_PLUGINS=docker-cli " in both
     assert ".claude" not in both  # the agent's home only with .agentHome
     sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "agentHome": True}}})
     copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
@@ -689,34 +681,6 @@ def test_project_setup_rejects_anything_but_package_names(sb, key, value):
 def test_project_setup_commands_must_be_an_array_of_strings(sb, value):
     sb.config({"plugins": {"project-setup": {"setup": value}}})
     sb.plugin("project-setup").dies("must be an array of strings")
-
-
-# --- ssh-credentials -----------------------------------------------------------------------
-
-KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaA==\n-----END OPENSSH PRIVATE KEY-----\n"
-
-
-@pytest.mark.parametrize("content, message", [
-    (None, "has no private key yet"),
-    ("ssh-ed25519 AAAA user@host\n", "does not look like a private key"),
-    ("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n", "passphrase-protected"),
-])
-def test_ssh_credentials_validates_the_key(sb, content, message):
-    key = sb.tmp / "key"
-    if content is not None:
-        key.write_text(content)
-    sb.plugin("ssh-credentials", SSH_PRIVATE_KEY_FILE=key).dies(message)
-
-
-def test_ssh_credentials_passes_the_key_config_and_known_hosts(sb):
-    (sb.tmp / "key").write_text(KEY)
-    (sb.tmp / "known").write_text("host ssh-ed25519 AAAA\n")
-    run = sb.plugin("ssh-credentials", SSH_PRIVATE_KEY_FILE=sb.tmp / "key", SSH_HOST_PATTERN="box-*",
-                    SSH_HOST_USER="ops", SSH_KNOWN_HOSTS_FILE=sb.tmp / "known").ok()
-    assert run.env == {"SSH_PRIVATE_KEY": KEY.rstrip("\n"), "SSH_HOST_PATTERN": "box-*",
-                       "SSH_HOST_USER": "ops", "SSH_KNOWN_HOSTS": "host ssh-ed25519 AAAA"}
-    sb.plugin("ssh-credentials", SSH_PRIVATE_KEY_FILE=sb.tmp / "key",
-              SSH_KNOWN_HOSTS_FILE=sb.tmp / "nope").dies("the known_hosts file of authentication")
 
 
 # --- upstream-proxy ------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 # shellcheck shell=sh
 # Agent stage: provision /workspace and the per-run branch: a clone of REPO_URL (whatever
-# credentials the run has authenticate it: github-auth's, ssh-credentials', none for a public repo),
+# credentials the run has authenticate it: github-auth's, none for a public repo),
 # or, for a project with no repo, an empty repository of its own with no remote.
 
 # Prefix and commit identity come from the running agent's manifest, so a copilot run is not signed

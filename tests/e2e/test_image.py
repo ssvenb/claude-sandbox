@@ -91,7 +91,7 @@ def test_a_chat_boots_into_the_agents_bridge_and_its_sdk(image):
 
 
 def test_the_agent_cli_and_every_plugins_tools_are_installed(image):
-    tools = ["/usr/bin/gh", "docker", "gcloud", "qemu-img", "cloud-localds", "ssh", "sudo",
+    tools = ["/usr/bin/gh", "docker", "gcloud", "qemu-img", "cloud-localds", "sudo",
              "terraform", "ruff", "chromium", "/usr/local/bin/netbird", AGENT]
     if AGENT == "claude":
         tools.append("playwright-mcp")
@@ -266,13 +266,6 @@ def test_project_setup_runs_as_the_agent(image):
     assert "setup command failed: false" in b.log
     assert "already run for you in /workspace during boot (id -un > setup-user; false; pwd > setup-cwd)" \
         in b.briefing
-
-
-def test_ssh_credentials_belong_to_the_agent_user(image):
-    b = boot(image, "ssh-credentials", "stat -c '%U %a' ~/.ssh/sandbox_key; ssh -G box | grep -E '^(hostname|user|identityfile) '",
-             SSH_PRIVATE_KEY="-----BEGIN OPENSSH PRIVATE KEY-----\nx\n-----END OPENSSH PRIVATE KEY-----",
-             SSH_HOST_PATTERN="box", SSH_HOST_USER="ops", SSH_HOST_SUFFIX="mesh")
-    assert b.out.splitlines() == ["node 600", "user ops", "hostname box.mesh", "identityfile ~/.ssh/sandbox_key"]
 
 
 def test_entrypoint_hands_the_workspace_to_the_agent(image):

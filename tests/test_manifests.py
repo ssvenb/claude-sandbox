@@ -56,9 +56,14 @@ def test_every_required_variable_is_a_declared_setting(name):
     assert set(manifest(name).get("requiredEnv", [])) <= declared
 
 
-SETTING_VARS = {s["env"] for path in [*REPO.glob("plugins/*/plugin.json"), *REPO.glob("agents/*/agent.json"),
-                                       REPO / "src/orchestrator/kernel.json"]
-                for s in json.loads(path.read_text()).get("settings", []) if "env" in s}
+def setting_vars(settings):
+    """The variables settings are read from: each one's env, and each kind's of a kinds setting."""
+    return [s["env"] for s in settings if "env" in s] + [k["env"] for s in settings for k in s.get("kinds", {}).values()]
+
+
+SETTING_VARS = {v for path in [*REPO.glob("plugins/*/plugin.json"), *REPO.glob("agents/*/agent.json"),
+                               REPO / "src/orchestrator/kernel.json"]
+                for v in setting_vars(json.loads(path.read_text()).get("settings", []))}
 TYPES = {"boolean", "string", "path", "text", "integer", "enum", "list", "map", "object", "json", "auth"}
 # Who declares settings: the kernel, each agent, each plugin.
 OWNERS = ([("kernel", REPO / "src/orchestrator/kernel.json")] + [(f"agents/{a}", REPO / "agents" / a / "agent.json") for a in AGENTS]
@@ -83,6 +88,16 @@ def check_spec(spec, where, top=False):
         assert spec["choices"] and spec.get("default", spec["choices"][0]) in spec["choices"], where
     if spec["type"] == "list":
         check_spec(spec.get("items", {"type": "string"}), where + "[]")
+    if "kinds" in spec:  # {kind, auth} entries, each kind read from a variable of its own (token-auth's tokens)
+        from orchestrator.auth import TYPES as AUTH_TYPES
+        assert spec["type"] == "list" and spec["items"]["type"] == "object", where
+        fields = {f["key"]: f for f in spec["items"]["fields"]}
+        assert fields["kind"]["type"] == "enum" and fields["kind"]["choices"] == list(spec["kinds"]), where
+        assert fields["auth"]["type"] == "auth" and fields["auth"]["auth"] == list(spec["kinds"]), where
+        for kind, declared in spec["kinds"].items():
+            assert kind in AUTH_TYPES and declared["env"], f"{where}: {kind}"
+            assert set(declared["fills"]) <= set(sum(AUTH_TYPES[kind], ())), f"{where}: fills what a {kind} does not hold"
+            assert not set(declared["fills"].values()) & SETTING_VARS, f"{where}: a filled variable must not be a setting"
     if spec["type"] == "object":
         keys = [f["key"] for f in spec["fields"]]
         assert len(keys) == len(set(keys)), where
@@ -105,7 +120,7 @@ def test_declared_settings_are_well_formed(owner, path):
 
 def test_every_settings_variable_is_declared_by_exactly_one_owner():
     """The stages read a setting from its variable, so two owners must not share one."""
-    declared = [s["env"] for _, path in OWNERS for s in json.loads(path.read_text()).get("settings", []) if "env" in s]
+    declared = [v for _, path in OWNERS for v in setting_vars(json.loads(path.read_text()).get("settings", []))]
     assert len(declared) == len(set(declared)), "declared twice"
 
 
@@ -118,15 +133,16 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     """With the authentications its routes name configured: a name auth.json lacks is refused."""
     file = tmp_path / "auth.json"
     file.write_text(json.dumps({"cribl": {"type": "oauth2-client"}, "azure-openai": {"type": "api-key"},
-                                "gcs-reader": {"type": "gcp-service-account"}}))
+                                "gcs-reader": {"type": "gcp-service-account"}, "coder": {"type": "github-app"},
+                                "data": {"type": "gcp-service-account"}}))
     file.chmod(0o600)
     monkeypatch.setenv("SANDBOX_AUTH_FILE", str(file))
     sys.path.insert(0, str(REPO / "src/server"))
     from domain import projects
     example = json.loads((REPO / ".claude-sandbox.example.json").read_text())
     projects.check_config(example)
-    file.write_text(json.dumps({"cribl": {"type": "api-key"}}))
-    with pytest.raises(ValueError, match=r"routes\[1\]\.auth\.credential: no api-key or oauth2-client or gcp-service-account called 'azure-openai' in .* \(there: cribl\)"):
+    file.write_text(json.dumps({"cribl": {"type": "api-key"}, "coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
+    with pytest.raises(ValueError, match=r"routes\[1\]\.auth\.credential: no api-key or oauth2-client or gcp-service-account called 'azure-openai' in .* \(there: cribl, data\)"):
         projects.check_config(example)
 
 
@@ -141,7 +157,8 @@ def test_scripts_run_directly_are_executable_in_git():
                             check=True).stdout
     modes = {line.split("\t")[1]: line.split()[0] for line in listed.splitlines()}
     direct = ["run.sh", "install.sh", "src/server/serve.sh", "src/server/main.py", "src/server/infra/holder.py", "src/boot/agent-setup.sh"] + [
-        path for path in modes if re.match(r"plugins/[^/]+/(host|root|bin)/", path)]
+        path for path in modes if re.match(r"plugins/.+/(host|root|bin)/", path) and not path.endswith(".sh")
+        or re.match(r"plugins/.+/mint\.py$", path)]  # a host/*.sh is sourced (token-auth's credentials.sh)
     for path in direct:  # a symlink runs its target, which is listed too
         assert modes[path] in ("100755", "120000"), path
 

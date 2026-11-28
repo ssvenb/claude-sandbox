@@ -23,7 +23,7 @@ find /workspace -xdev -exec chown node:node {} +
 # Root stage: the setup that needs root (a trust store, a daemon, packages, a device's group).
 # Not a boundary: everything in the container is the agent's, root included (it has the docker
 # group). Tokens derived from long-lived keys are minted on the host and arrive ready-made under
-# /run/credentials (src/services/credentials/credentials.sh).
+# /run/credentials (token-auth's host/credentials.sh).
 plugin_run_stage root-init
 
 # Compose the enterprise policy from the enabled plugins' fragments, at the path the selected

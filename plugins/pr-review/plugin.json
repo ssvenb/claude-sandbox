@@ -4,7 +4,7 @@
   "priority": 25,
   "defaultEnabled": false,
   "provides": [],
-  "requires": ["git-credentials"],
+  "requires": ["token-auth"],
   "requiredEnv": [],
   "settings": [
     {

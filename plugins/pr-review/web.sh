@@ -1,11 +1,15 @@
 # shellcheck shell=bash
-# Web stage: a review session for each pull request that is ready for one. Runs after github-auth
-# listed the open pull requests with their CI and head commit, and git-workspace tied each to the
+# Web stage: a review session for each pull request that is ready for one. Runs after token-auth
+# (its github-app kind) listed the open pull requests with their CI and head commit, and git-workspace tied each to the
 # run whose branch it is on. Ready is: of a sandbox run, not a draft, CI green — and that run's
 # session gone from the page (web_start's `after_run`): while it is listed, its work is not over.
 # Once per head commit, so a push after a rejected review is reviewed again.
 
 pr_review_auth=$(plugin_config '.auth')
+if [ -z "${GH_AUTH:-}" ]; then
+  web_note "pr-review: no github-app token in .plugins[\"token-auth\"].tokens, so no pull requests to review"
+  return 0
+fi
 if [ -z "$pr_review_auth" ]; then
   web_note "pr-review: no reviewer authentication set (.plugins[\"pr-review\"].auth), so nothing is reviewed"
   return 0

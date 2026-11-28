@@ -215,7 +215,7 @@ def test_deleting_tidies_up_only_what_a_plugin_offered_for_that_run(tmp_path, mo
     run_sh.write_text(f'#!/bin/sh\necho "$*" >>"{log}"\n[ "$6" != 9 ] || {{ echo "❌ gh pr close: gone" >&2; exit 1; }}\n')
     run_sh.chmod(0o755)
     monkeypatch.setattr(paths, "RUN_SH", run_sh)
-    close = lambda n: {"plugin": "github-auth", "action": "close-pr", "arg": n, "ask": f"Close #{n}?"}  # noqa: E731
+    close = lambda n: {"plugin": "token-auth", "action": "close-pr", "arg": n, "ask": f"Close #{n}?"}  # noqa: E731
     monkeypatch.setitem(state.described, str(tmp_path), {"lists": [], "run_items": [
         {"ref": "#3", "url": "u3", "run_id": "0a1b2c", "on_delete": close("3")},
         {"ref": "#9", "url": "u9", "run_id": "0a1b2c", "on_delete": close("9")},
@@ -230,7 +230,7 @@ def test_deleting_tidies_up_only_what_a_plugin_offered_for_that_run(tmp_path, mo
     offered = plugins.offers(s)
     assert [i["ref"] for i in offered] == ["#3", "#9"]
     assert plugins.tidy(s, ["u3", "u4", "u2"], offered) == []  # only #3: u4 is not this run's, u2 offers nothing
-    assert log.read_text() == f"--project {tmp_path} --web-action github-auth close-pr 3\n"
+    assert log.read_text() == f"--project {tmp_path} --web-action token-auth close-pr 3\n"
     assert plugins.tidy(s, ["u9"], offered) == ["#9: ❌ gh pr close: gone"]
 
 

@@ -6,7 +6,7 @@
 # $SANDBOX_STAGE_REPORT (NUL-separated lists: docker, build, env; or web.json), and then one line,
 # "done", on $SANDBOX_STAGE_REPORT_FD.
 #
-#   stage.sh host                           the agent's home.sh, plugins' host.sh, the agent's host.sh, credentials;
+#   stage.sh host                           the agent's home.sh, plugins' host.sh, the agent's host.sh, after_host_stages;
 #                                                then waits on stdin, and runs the exit hooks at EOF
 #   stage.sh web                            plugins' web.sh: the page's WEB_JSON
 #   stage.sh web-action <plugin> <action> <arg>
@@ -19,8 +19,6 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=src/contract/host/plugins.sh
 . src/contract/host/plugins.sh
-# shellcheck source=src/services/credentials/credentials.sh
-. src/services/credentials/credentials.sh
 # shellcheck source=src/contract/host/agents.sh
 . src/contract/host/agents.sh
 # shellcheck source=src/contract/host/project-config.sh
@@ -40,8 +38,8 @@ case "${1:-}" in
     agent_home_stage
     plugins_host_stage
     agent_host_stage
-    # After every host stage, so a credential may depend on what any of them set up.
-    credentials_start
+    # What plugins asked to run once every host stage is done (token-auth's minting).
+    plugins_after_host_stages
     { [ ${#DOCKER_ARGS[@]} -eq 0 ] || printf '%s\0' "${DOCKER_ARGS[@]}"; } >"$REPORT/docker"
     { [ ${#BUILD_ARGS[@]} -eq 0 ] || printf '%s\0' "${BUILD_ARGS[@]}"; } >"$REPORT/build"
     env -0 >"$REPORT/env"

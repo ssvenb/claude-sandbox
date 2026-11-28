@@ -1,6 +1,6 @@
 """Container-side stages that need neither root nor /workspace, sourced by `sh` as in the image.
 
-The rest — entrypoint.sh, agent-setup.sh, the root stages, git-workspace and github-auth's
+The rest — entrypoint.sh, agent-setup.sh, the root stages, git-workspace and token-auth's github-app
 agent stages — only make sense inside the real image; tests/e2e boots it.
 """
 import json
@@ -35,7 +35,7 @@ def test_stages_run_in_the_order_the_host_resolved(sb):
 
 
 def test_settings_fragments_of_enabled_plugins(sb):
-    run = sb.sh("plugin_settings_files", ENABLED_PLUGINS="github-auth agent-status netbird gcp-auth").ok()
+    run = sb.sh("plugin_settings_files", ENABLED_PLUGINS="token-auth agent-status netbird").ok()
     assert run.out == f"{REPO}/plugins/agent-status/settings.json\n"
     assert sb.sh("plugin_settings_files", ENABLED_PLUGINS="").ok().out == ""
 
@@ -152,12 +152,21 @@ def stage(sb, plugin, **env):
     return sb.sh(f". {REPO}/plugins/{plugin}/agent-init.sh", **env).ok()
 
 
-def test_gcp_auth_starts_its_metadata_server_and_briefs_the_agent(sb):
-    plugin = sb.tmp / "gcp-auth"
-    shutil.copytree(REPO / "plugins/gcp-auth", plugin)
-    (plugin / "bin/metadata.py").write_text(f"#!/bin/sh\necho \"$@\" > {sb.tmp}/argv\necho 4567\n")
+def test_token_auth_sets_up_only_the_kinds_it_minted_for(sb):
+    """No kinds: no gh login, no metadata server, nothing told; an unknown one is not sourced."""
+    sb.stub("gh", f'echo "gh $*" >>{sb.tmp}/gh-calls\n')
+    for kinds in ("", "gitlab"):
+        run = stage(sb, "token-auth", TOKEN_AUTH_KINDS=kinds, PLUGIN_DIR=REPO / "plugins/token-auth")
+        assert run.prompt == "" and not (sb.tmp / "gh-calls").exists()
+
+
+def test_token_auth_gcp_service_account_starts_its_metadata_server_and_briefs_the_agent(sb):
+    plugin = sb.tmp / "token-auth"
+    shutil.copytree(REPO / "plugins/token-auth", plugin)
+    (plugin / "gcp-service-account/bin/metadata.py").write_text(f"#!/bin/sh\necho \"$@\" > {sb.tmp}/argv\necho 4567\n")
     token = sb.tmp / "gcp-token"
-    env = dict(GCP_SERVICE_ACCOUNT="sa@p.iam.gserviceaccount.com", GCP_PROJECT="p", PLUGIN_DIR=plugin, HOME=sb.home)
+    env = dict(GCP_SERVICE_ACCOUNT="sa@p.iam.gserviceaccount.com", GCP_PROJECT="p", PLUGIN_DIR=plugin, HOME=sb.home,
+               TOKEN_AUTH_KINDS="gcp-service-account")
     sb.sh(f". {plugin}/agent-init.sh", GCP_TOKEN_FILE=token, **env).dies("gcp-token is missing")
     token.write_text("ya29.x")
     run = sb.sh(f". {plugin}/agent-init.sh; echo $GCE_METADATA_HOST $CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", GCP_TOKEN_FILE=token, **env).ok()

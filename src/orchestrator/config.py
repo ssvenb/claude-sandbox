@@ -20,7 +20,10 @@ under the key it declares: the sandbox's own at the top, an agent's under "agent
 
 A setting the stages read as a variable also declares that variable's name ("env"): run.sh hands
 the stages its value under that name, so the plugins' scripts read $BASE_BRANCH as they always
-did, while nothing of the kind is taken from your environment. `run.sh --set NAME=VALUE`, by those
+did, while nothing of the kind is taken from your environment. A list of {kind, auth} entries
+declares "kinds" instead (token-auth's tokens): one variable per kind, holding the name of the
+authentication its entry names, whose fields fill that kind's variables (auth.py), as an "auth"
+setting of its own would. `run.sh --set NAME=VALUE`, by those
 names, sets one for a single run (a plugin's web_start: a review under another authentication).
 
 The file and every key in it are optional. Nothing here is passed to the container — a plugin
@@ -30,7 +33,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import SANDBOX, Die
@@ -61,6 +64,7 @@ class Project:
     cwd: str
     config_file: str
     config: dict | None = None             # the project's file, when there is one
+    migrated: list = field(default_factory=list)  # what migrate() rewrote of it, one note each
 
     def plugin_setting(self, plugin: str, key: str) -> str:
         """One scalar of a plugin's section, "" when unset — as project_plugin_setting reads it."""
@@ -89,8 +93,55 @@ def load_project(env: dict) -> Project:
         if not isinstance(_or(config.get("agents"), {}), dict) \
                 or not all(isinstance(v, dict) for v in _or(config.get("agents"), {}).values()):
             raise Die(f"{where}: .agents must be an object of objects keyed by agent name.")
+        try:
+            project.migrated = migrate(config)
+        except ValueError as e:
+            raise Die(f"{where}: {e}") from None
         project.config = config
     return project
+
+
+# The plugins token-auth replaced: each one's section becomes an entry of its tokens, of this kind.
+# github-auth was on by default, gcp-auth off.
+RETIRED_AUTH = {"github-auth": ("github-app", True), "gcp-auth": ("gcp-service-account", False)}
+
+
+def migrate(config: dict) -> list[str]:
+    """Rewrites, in place, a project's sections of the retired github-auth and gcp-auth plugins
+    into entries of token-auth's tokens. What it did, one note each. ValueError when the file holds
+    both shapes, or an old section run.sh cannot read: what to edit by hand."""
+    plugins = config.get("plugins")
+    if not isinstance(plugins, dict):
+        return []
+    retired = [name for name in RETIRED_AUTH if name in plugins]
+    if not retired:
+        return []
+    token_auth = plugins.get("token-auth")
+    if token_auth is not None and not isinstance(token_auth, dict):
+        raise ValueError('.plugins["token-auth"] must be an object')
+    if isinstance(token_auth, dict) and "tokens" in token_auth:
+        entries = ", ".join(f'.plugins["{n}"]' for n in retired)
+        raise ValueError(f"{entries}: retired (token-auth replaced it), and .plugins[\"token-auth\"].tokens is set too: "
+                         f"move each one's auth into a {{\"kind\": …, \"auth\": …}} entry of the tokens "
+                         f"(github-auth: github-app, gcp-auth: gcp-service-account), then delete {entries}.")
+    tokens, notes = [], []
+    for name in retired:
+        kind, on_by_default = RETIRED_AUTH[name]
+        section = plugins[name]
+        if not isinstance(section, dict):
+            raise ValueError(f'.plugins["{name}"] must be an object')
+        enabled = section.get("enabled", on_by_default)
+        auth = section.get("auth")
+        if enabled not in (False, 0) and isinstance(auth, str) and auth:
+            tokens.append({"kind": kind, "auth": auth})
+            notes.append(f'.plugins["{name}"] → .plugins["token-auth"].tokens: {{"kind": "{kind}", "auth": "{auth}"}}')
+        else:
+            notes.append(f'.plugins["{name}"] dropped: {"it was off" if enabled in (False, 0) else "it named no authentication"}')
+    for name in retired:
+        del plugins[name]
+    if tokens:
+        plugins["token-auth"] = {**(token_auth or {}), "tokens": tokens}
+    return notes
 
 
 def projects_dir(env: dict) -> Path:
@@ -136,6 +187,46 @@ def repo_dir(env: dict, name: str, repo) -> str:
 ON = {"1", "true", "yes", "on"}
 
 
+def kinds_of(spec: dict) -> dict:
+    """What a list setting of {kind, auth} entries declares for each kind: {kind: {env, fills}}."""
+    kinds = spec.get("kinds")
+    return kinds if isinstance(kinds, dict) else {}
+
+
+def expand_kinds(settings: list) -> list:
+    """The settings, and after each one that declares kinds an "auth" setting per kind: an entry of
+    that type alone, named by the kind's variable, filling the kind's variables."""
+    out = []
+    for spec in settings:
+        out.append(spec)
+        for kind, declared in kinds_of(spec).items():
+            out.append({"type": "auth", "auth": kind, "env": declared.get("env"), "fills": declared.get("fills") or {},
+                        "label": f"{spec.get('label') or spec.get('key')} ({kind})"})
+    return out
+
+
+def kind_entries(spec: dict, value, where: str) -> dict:
+    """A kinds setting's value, checked: {kind: authentication name}, one entry per kind at most.
+    ValueError says what is wrong."""
+    kinds = kinds_of(spec)
+    if not isinstance(value, list):
+        raise ValueError(f"{where} must be a list of {{kind, auth}} entries")
+    found = {}
+    for i, item in enumerate(value):
+        at = f"{where}[{i}]"
+        if not isinstance(item, dict):
+            raise ValueError(f"{at} must be an object with a kind and an auth")
+        kind, name = item.get("kind"), item.get("auth")
+        if kind not in kinds:
+            raise ValueError(f"{at}.kind must be one of: {', '.join(kinds)} (got: {kind!r})")
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"{at}.auth must name one of your {kind} authentications")
+        if kind in found:
+            raise ValueError(f"{at}: a second {kind} entry; there is one of each kind at most")
+        found[kind] = name
+    return found
+
+
 @dataclass
 class Owner:
     """The sandbox itself, an agent or a plugin: where its settings sit in a project's file, and
@@ -177,7 +268,7 @@ def owned_names(owners: list[Owner]) -> set[str]:
     names = set()
     for o in owners:
         names.update(o.manifest.get("requiredEnv") or [])
-        for spec in o.settings:
+        for spec in expand_kinds(o.settings):
             names.update(filter(None, [spec.get("env"), *(spec.get("fills") or {}).values()]))
     return names
 
@@ -213,6 +304,15 @@ def apply_settings(env: dict, project: Project, sets: dict | None = None) -> lis
             if spec.get("env") and spec.get("key") in section:
                 env[spec["env"]] = env_value(spec, section[spec["key"]])
                 applied.append(".".join([*owner.where, spec["key"]]))
+            elif kinds_of(spec) and spec.get("key") in section:
+                where = ".".join([*owner.where, spec["key"]])
+                try:
+                    entries = kind_entries(spec, section[spec["key"]], "." + where)
+                except ValueError as e:
+                    raise Die(f"Project config '{project.config_file}': {e}") from None
+                for kind, name in entries.items():
+                    env[kinds_of(spec)[kind]["env"]] = name
+                applied.append(where)
     owned = owned_names(owners)
     for key, value in (sets or {}).items():
         if key not in owned and key != STARTED_BY:

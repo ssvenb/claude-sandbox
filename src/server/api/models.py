@@ -258,6 +258,7 @@ class ProjectConfig(Shape):
     file: str
     exists: bool
     config: Dict[str, Any] = Field(json_schema_extra={"tsType": "JsonObject"}, description="What the project's file holds")
+    migrated: List[str] = Field(description="What of the file's retired sections `config` holds in their new shape, one note each: saved as such on the next save")
     kernel: Kernel
     agents: List[SettingsPart]
     plugins: List[PluginManifest]

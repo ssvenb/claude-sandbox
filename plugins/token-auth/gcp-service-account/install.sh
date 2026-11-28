@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build-time install (root). The Google Cloud CLI, so the agent has gcloud ready to use; the
+# Build-time install (root), gcp-service-account kind (run by ../install.sh). The Google Cloud CLI, so the agent has gcloud ready to use; the
 # client libraries the agent installs itself need nothing from here.
 set -eu
 

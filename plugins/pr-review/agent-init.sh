@@ -1,6 +1,6 @@
 # shellcheck shell=sh
 # Agent stage: the guardrails of a review session, in the agent's briefing (its system prompt),
-# where no project setting and no pull request can reach them. Sourced after github-auth, whose
+# where no project setting and no pull request can reach them. Sourced after token-auth's github-app kind, whose
 # "open a pull request for your work" they replace. Any other session gets nothing.
 
 [ "${PR_REVIEW:-}" = 1 ] && [ -n "${AGENT_PROMPT_FILE:-}" ] || return 0

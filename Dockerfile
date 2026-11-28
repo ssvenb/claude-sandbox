@@ -60,7 +60,8 @@ ENV SANDBOX_NODE=/opt/sandbox-node/bin/node \
 # Plugin dependencies first: they change far less often than the agent CLI's version. Only those
 # in ENABLED_PLUGINS (resolved by run.sh, empty means all) get installed, so flipping a flag
 # rebuilds from here. BUILD_NODE, BUILD_TOOLS and BUILD_TOOLS_APT/_NPM/_PIP are project-setup's (see its host.sh);
-# the default is every recipe it has. PERMISSIONS_TOOLS is permissions' (the tools it may sudo), and
+# the default is every recipe it has. TOKEN_AUTH_KINDS is token-auth's (the kinds of token whose tools
+# it installs; the default is every kind). PERMISSIONS_TOOLS is permissions' (the tools it may sudo), and
 # PERMISSIONS_DOCKER and PERMISSIONS_KVM its switches for Docker Engine and QEMU (1: install; the
 # default is both, as for every plugin, and its host.sh always says which).
 ARG ENABLED_PLUGINS=
@@ -69,6 +70,7 @@ ARG BUILD_NODE=
 ARG BUILD_TOOLS_APT=
 ARG BUILD_TOOLS_NPM=
 ARG BUILD_TOOLS_PIP=
+ARG TOKEN_AUTH_KINDS="github-app gcp-service-account"
 ARG PERMISSIONS_TOOLS=
 ARG PERMISSIONS_DOCKER=1
 ARG PERMISSIONS_KVM=1

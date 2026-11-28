@@ -32,7 +32,7 @@ import re
 from pathlib import Path
 
 from . import Die
-from .config import tostring
+from .config import expand_kinds, tostring
 
 # Each type: its required fields, then its optional ones. A field ending in "File" is a file at its
 # own place (file_path), never a value of the entry.
@@ -121,7 +121,7 @@ def apply_auth(env: dict, owners) -> list[str]:
     variables each of its "auth" settings with `fills` names an entry for. The names used."""
     used, entries = [], None
     for owner, settings in owners:
-        for spec in settings:
+        for spec in expand_kinds(settings):
             if spec.get("type") != "auth" or not spec.get("fills") or not env.get(spec.get("env") or ""):
                 continue
             name = env[spec["env"]]

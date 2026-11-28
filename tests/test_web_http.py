@@ -209,7 +209,7 @@ def test_a_plugins_server_starts_on_first_use_behind_the_guarded_tunnel(ui):
     # What a plugin serves may be a shell on this machine: our own page only.
     assert ui(vscode, Origin="http://evil.example").status == 403
     assert ui(vscode, Host="evil.example").status == 403
-    assert ui("/plugins/github-auth/").status == 502  # serves nothing
+    assert ui("/plugins/token-auth/").status == 502  # serves nothing
     assert ui("/pluginsx").status == 404
 
 
@@ -340,6 +340,35 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
 
     file.write_text("{not json")  # not ours to overwrite: fixed by hand first
     assert "not valid JSON" in json.load(ui(f"/api/projects/{ui.project}/config"))["error"]
+
+
+def test_token_auth_takes_one_token_per_kind_of_its_kind_and_reads_old_files_migrated(ui):
+    """The tokens list, checked as run.sh would: a kind each, of an authentication of that kind. An
+    old file's github-auth section comes back as a token, and is refused when written as such."""
+    auth = ui.tmp / ".config/claude-sandbox/auth.json"
+    auth.parent.mkdir(parents=True, exist_ok=True)
+    auth.write_text(json.dumps({"coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
+    auth.chmod(0o600)
+    file = ui.tmp / "projects/proj.json"
+    put = lambda plugins: ui(f"/api/projects/{ui.project}/config",  # noqa: E731
+                             json.dumps({"repo": "/r", "plugins": plugins}).encode(), "PUT")
+    got = json.load(ui(f"/api/projects/{ui.project}/config"))
+    [tokens] = next(p for p in got["plugins"] if p["name"] == "token-auth")["settings"]
+    assert tokens["kinds"] == ["github-app", "gcp-service-account"]  # their names: the variables are run.sh's
+    good = {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}, {"kind": "gcp-service-account", "auth": "data"}]}}
+    assert put(good).status == 200 and json.loads(file.read_text())["plugins"] == good
+    for bad, says in (([{"kind": "github-app", "auth": "data"}], "'data' is a gcp-service-account, not a github-app"),
+                      ([{"kind": "github-app", "auth": "coder"}, {"kind": "github-app", "auth": "coder"}], "one of each kind"),
+                      ([{"kind": "github-app"}], "auth is required")):
+        refused = put({"token-auth": {"tokens": bad}})
+        assert refused.status == 400 and says in json.load(refused)["error"], bad
+    refused = put({"github-auth": {"auth": "coder"}})
+    assert refused.status == 400 and '.plugins["github-auth"] is retired' in json.load(refused)["error"]
+
+    file.write_text(json.dumps({"repo": "/r", "plugins": {"github-auth": {"auth": "coder"}, "gcp-auth": {"enabled": True, "auth": "data"}}}))
+    got = json.load(ui(f"/api/projects/{ui.project}/config"))
+    assert got["config"]["plugins"] == good and len(got["migrated"]) == 2
+    assert put(got["config"]["plugins"]).status == 200 and json.loads(file.read_text())["plugins"] == good  # saved anew
 
 
 def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_you_alone(ui):

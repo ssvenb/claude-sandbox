@@ -121,6 +121,8 @@ def run(opts: dict) -> int:
     env.pop(STARTED_BY, None)  # only --set says which plugin started this run
     if project.config is not None:
         say(f"📄 Project config: {project.config_file}", file=out)
+    for note in project.migrated:
+        say(f"🔁 Migrated (save the project's settings to keep it): {note}", file=out)
     applied = apply_settings(env, project, opts["set"])
     if applied:
         say(f"⚙️  Project settings: {' '.join(applied)}", file=out)

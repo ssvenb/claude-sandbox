@@ -1,5 +1,11 @@
 """src/server/domain/projects.py: the projects, their files and their plugins' settings."""
-from domain import projects  # noqa: E402
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from domain import errors, projects, state
+from infra import paths
 
 
 def test_the_projects_are_the_files_in_their_directory(tmp_path):
@@ -11,3 +17,192 @@ def test_the_projects_are_the_files_in_their_directory(tmp_path):
     (listing / "notes.txt").write_text("")
     assert projects.projects(listing) == ["alpha", "beta"]
     assert projects.projects(tmp_path / "none") == []
+
+
+@pytest.fixture
+def shipped(tmp_path, monkeypatch):
+    """A sandbox shipping a kernel, one agent and two plugins (one manifest broken), and a projects directory."""
+    def put(path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data if isinstance(data, str) else json.dumps(data))
+    put(tmp_path / "kernel.json", {"description": "The sandbox.", "settings": [{"key": "agent", "type": "enum", "choices": ["claude"]}]})
+    put(tmp_path / "agents/claude/agent.json", {"description": "Claude.", "settings": [{"key": "effort", "type": "enum", "choices": ["low", "high"]}]})
+    put(tmp_path / "agents/broken/agent.json", "{")
+    put(tmp_path / "plugins/kvm/plugin.json", {"description": "VMs.", "settings": [{"key": "briefing", "type": "text"}, "odd"]})
+    put(tmp_path / "plugins/gh/plugin.json", {"defaultEnabled": True, "requiredAgent": "claude",
+                                              "settings": [{"key": "auth", "type": "auth", "auth": "github-app", "fills": {}}]})
+    put(tmp_path / "plugins/list/plugin.json", [])
+    put(tmp_path / "example.json", {"plugins": {"kvm": {"briefing": "VMs"}}})
+    monkeypatch.setattr(paths, "KERNEL", tmp_path / "kernel.json")
+    monkeypatch.setattr(paths, "AGENTS", tmp_path / "agents")
+    monkeypatch.setattr(paths, "PLUGINS", tmp_path / "plugins")
+    monkeypatch.setattr(paths, "EXAMPLE", tmp_path / "example.json")
+    monkeypatch.setenv("SANDBOX_AUTH_FILE", str(tmp_path / "auth.json"))
+    monkeypatch.setenv("SANDBOX_PROJECTS_DIR", str(tmp_path / "projects"))
+    (tmp_path / "projects").mkdir()
+    return tmp_path
+
+
+def test_every_shipped_manifest_is_offered_with_its_settings_and_example(shipped):
+    assert projects.kernel_manifest() == {"description": "The sandbox.", "settings": [{"key": "agent", "type": "enum", "choices": ["claude"]}]}
+    assert projects.agent_manifests() == [{"name": "claude", "description": "Claude.",
+                                           "settings": [{"key": "effort", "type": "enum", "choices": ["low", "high"]}]}]
+    gh, kvm = projects.plugin_manifests()
+    assert kvm == {"name": "kvm", "description": "VMs.", "defaultEnabled": False, "requiredAgent": None,
+                   "example": {"briefing": "VMs"}, "settings": [{"key": "briefing", "type": "text"}]}
+    assert (gh["name"], gh["description"], gh["defaultEnabled"], gh["requiredAgent"], gh["example"]) == ("gh", "", True, "claude", None)
+
+
+def test_without_an_example_or_a_kernel_the_manifests_are_still_offered(shipped):
+    (shipped / "example.json").write_text("{")
+    (shipped / "kernel.json").unlink()
+    assert projects.kernel_manifest() == {"description": "", "settings": []}
+    assert [p["example"] for p in projects.plugin_manifests()] == [None, None]
+
+
+def test_an_auth_setting_is_offered_as_the_names_of_the_authentications_of_its_type(shipped):
+    (shipped / "auth.json").write_text(json.dumps({"b": {"type": "github-app"}, "a": {"type": "github-app"}, "k": {"type": "api-key"}}))
+    (shipped / "auth.json").chmod(0o600)
+    gh = projects.plugin_manifests()[0]
+    assert gh["settings"] == [{"key": "auth", "type": "enum", "choices": ["a", "b"], "authTypes": ["github-app"], "description": ""}]
+    (shipped / "auth.json").chmod(0o644)  # refused by run.sh: the page says why
+    assert "readable by you alone" in projects.plugin_manifests()[0]["settings"][0]["description"]
+
+
+def test_an_auth_setting_without_an_authentication_of_its_type_says_so():
+    spec = {"key": "k", "type": "auth", "auth": ["api-key", "claude-token"], "description": "The key."}
+    got = projects.offered(spec, {"x": {"type": "github-app"}})
+    assert got["choices"] == [] and got["authTypes"] == ["api-key", "claude-token"]
+    assert got["description"].startswith("The key. None of type api-key or claude-token in ")
+
+
+def test_an_auth_setting_inside_a_list_or_an_object_is_offered_too():
+    auth = {"key": "a", "type": "auth", "auth": "api-key"}
+    entries = {"k": {"type": "api-key"}}
+    assert projects.offered({"type": "list", "items": auth}, entries)["items"]["choices"] == ["k"]
+    assert projects.offered({"type": "object", "fields": [auth]}, entries)["fields"][0]["choices"] == ["k"]
+    assert projects.offered({"type": "string"}, entries) == {"type": "string"}
+
+
+@pytest.mark.parametrize("spec, value", [
+    ({"type": "boolean"}, True),
+    ({}, "x"),
+    ({"type": "path"}, "/a"),
+    ({"type": "string", "pattern": "[a-z]+"}, "abc"),
+    ({"type": "text"}, "x"),
+    ({"type": "text"}, ["a", "b"]),
+    ({"type": "integer", "min": 1, "max": 3}, 3),
+    ({"type": "integer"}, -5),
+    ({"type": "enum", "choices": ["a", 1]}, 1),
+    ({"type": "list"}, ["a"]),
+    ({"type": "list", "items": {"type": "integer"}}, [1, 2]),
+    ({"type": "map"}, {"A": "x", "B": 1, "C": 1.5}),
+    ({"type": "json"}, [{"x": None}]),
+    ({"type": "object", "fields": [{"key": "a", "required": True}]}, {"a": "x", "other": 1}),
+    ({"type": "object", "fields": [{"key": "kind", "default": "a"}, {"key": "b", "required": True, "when": {"kind": ["b"]}}]}, {}),
+    ({"type": "enum", "choices": ["k"], "authTypes": ["api-key"]}, "k"),
+])
+def test_a_setting_of_its_declared_type_is_taken(spec, value):
+    projects.check_setting(spec, value, ".s")
+
+
+@pytest.mark.parametrize("spec, value, error", [
+    ({}, None, ".s must not be null"),
+    ({"type": "boolean"}, 1, ".s is not a valid boolean"),
+    ({}, 1, ".s is not a valid string"),
+    ({"type": "string", "pattern": "[a-z]+"}, "abc1", "not a valid string"),
+    ({"type": "text"}, ["a", 1], "not a valid text"),
+    ({"type": "integer"}, True, "not a valid integer"),
+    ({"type": "integer"}, "1", "not a valid integer"),
+    ({"type": "integer", "min": 1, "max": 3}, 4, "not a valid integer"),
+    ({"type": "integer", "min": 1}, 0, "not a valid integer"),
+    ({"type": "enum", "choices": ["a", "b"]}, "c", r"not a valid enum \(one of a, b\)"),
+    ({"type": "list"}, "a", ".s must be a list"),
+    ({"type": "list", "items": {"type": "integer"}}, [1, "2"], r".s\[1\] is not a valid integer"),
+    ({"type": "map"}, {"A": True}, "not a valid map"),
+    ({"type": "map"}, {"A": [1]}, "not a valid map"),
+    ({"type": "map"}, [], "not a valid map"),
+    ({"type": "object"}, [], ".s must be an object"),
+    ({"type": "object", "fields": [{"key": "a", "required": True}]}, {}, ".s.a is required"),
+    ({"type": "object", "fields": [{"key": "a", "type": "integer"}]}, {"a": "x"}, ".s.a is not a valid integer"),
+    ({"type": "enum", "choices": [], "authTypes": ["api-key"]}, "k", "no api-key called 'k' in .* \\(there: none\\)"),
+])
+def test_a_setting_not_of_its_declared_type_is_refused_saying_where(spec, value, error):
+    with pytest.raises(ValueError, match=error):
+        projects.check_setting(spec, value, ".s")
+
+
+@pytest.mark.parametrize("field, siblings, applies", [
+    ({"key": "b"}, {}, True),
+    ({"key": "b", "when": {"kind": ["x"]}}, {"kind": "x"}, True),
+    ({"key": "b", "when": {"kind": ["x"]}}, {"kind": "y"}, False),
+    ({"key": "b", "when": {"kind": ["d"]}}, {}, True),  # the sibling's default
+    ({"key": "b", "when": {"other": ["x"]}}, {}, False),
+])
+def test_a_field_applies_when_its_siblings_have_the_values_it_names(field, siblings, applies):
+    assert projects.shown(field, siblings, [{"key": "kind", "default": "d"}, field]) is applies
+
+
+@pytest.mark.parametrize("config, error", [
+    ([], "must be a JSON object"),
+    ({"repo": 1}, ".repo must be a path"),
+    ({"plugins": []}, ".plugins must be an object"),
+    ({"plugins": {"kvm": "on"}}, r'.plugins\["kvm"\] must be an object'),
+    ({"plugins": {"kvm": {"enabled": "maybe"}}}, "enabled must be true or false"),
+    ({"agents": []}, ".agents must be an object of objects"),
+    ({"agents": {"claude": "high"}}, ".agents must be an object of objects"),
+    ({"agent": "codex"}, ".agent is not a valid enum"),
+    ({"agents": {"claude": {"effort": "huge"}}}, r'.agents\["claude"\].effort is not a valid enum'),
+    ({"plugins": {"kvm": {"briefing": 1}}}, r'.plugins\["kvm"\].briefing is not a valid text'),
+])
+def test_a_configuration_run_sh_would_refuse_is_refused_before_it_is_saved(shipped, config, error):
+    with pytest.raises(ValueError, match=error):
+        projects.write_config("p", config)
+    assert not (shipped / "projects/p.json").exists()
+
+
+def test_a_configuration_is_saved_with_whatever_else_it_holds(shipped):
+    config = {"repo": "/r", "agent": "claude", "agents": {"claude": {"effort": "high"}, "other": {"x": 1}},
+              "plugins": {"kvm": {"enabled": True, "briefing": ["a"]}, "unknown": {"enabled": 0}}, "mine": [1]}
+    projects.write_config("p", config)
+    got = projects.read_config("p")
+    assert (got["file"], got["exists"], got["config"]) == (str(shipped / "projects/p.json"), True, config)
+    assert [a["name"] for a in got["agents"]] == ["claude"] and len(got["plugins"]) == 2 and got["kernel"]["settings"]
+
+
+def test_a_project_without_its_file_holds_nothing_and_one_not_json_is_left_to_be_fixed_by_hand(shipped):
+    got = projects.read_config("none")
+    assert (got["exists"], got["config"]) == (False, {})
+    for text, error in (("{not json", "not valid JSON"), ("[]", "must hold a JSON object")):
+        (shipped / "projects/p.json").write_text(text)
+        with pytest.raises(ValueError, match=error):
+            projects.read_config("p")
+
+
+def test_a_project_is_added_naming_its_repo_or_none(shipped):
+    projects.add_project("new", "~/code/new")
+    projects.add_project("scratch", " ")
+    projects.add_project("bare", None)
+    assert [json.loads((shipped / f"projects/{n}.json").read_text()) for n in ("new", "scratch", "bare")] == [{"repo": "~/code/new"}, {}, {}]
+    with pytest.raises(errors.Conflict):
+        projects.add_project("new", "/r")
+
+
+@pytest.mark.parametrize("name, repo", [("../x", "/r"), (".x", "/r"), ("-x", "/r"), ("", "/r"), (1, "/r"), ("x", 1)])
+def test_a_project_without_a_plain_name_or_a_repo_is_not_added(shipped, name, repo):
+    with pytest.raises(ValueError):
+        projects.add_project(name, repo)
+    assert projects.projects(shipped / "projects") == []
+
+
+def test_a_project_is_deleted_with_what_its_plugins_said_unless_it_has_sessions(shipped, monkeypatch):
+    projects.add_project("p", None)
+    monkeypatch.setattr(state, "described", {"p": {}, "q": {}})
+    monkeypatch.setattr(state, "sessions", {"s": SimpleNamespace(project="p")})
+    with pytest.raises(errors.Conflict, match="still has sessions"):
+        projects.delete_project("p")
+    state.sessions.clear()
+    projects.delete_project("p")
+    assert projects.projects(shipped / "projects") == [] and state.described == {"q": {}}
+    with pytest.raises(FileNotFoundError):
+        projects.delete_project("p")

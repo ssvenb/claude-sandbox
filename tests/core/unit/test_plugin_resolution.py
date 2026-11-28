@@ -115,3 +115,11 @@ def test_host_stage_sources_each_enabled_plugin_with_its_name_and_dir(sb, fake_p
                   ENABLED_PLUGINS="one two").ok()
     assert run.env == {"SEEN_ONE": f"one:{fake_plugins.root}/one"}
     assert "after=[unset]" in run.out
+
+
+@pytest.mark.parametrize("manifest", ["[]", '{"priority": "high"}', '{"conflicts": 5}'])
+def test_a_manifest_must_be_an_object_of_the_right_types(sb, fake_plugins, manifest):
+    fake_plugins.root.mkdir(parents=True)
+    (fake_plugins.root / "odd").mkdir()
+    (fake_plugins.root / "odd/plugin.json").write_text(manifest)
+    assert resolve(sb, fake_plugins.root) == f"❌ Malformed manifest: {fake_plugins.root}/odd/plugin.json"

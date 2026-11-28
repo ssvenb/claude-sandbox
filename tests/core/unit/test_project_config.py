@@ -130,3 +130,84 @@ def test_an_auth_setting_names_an_entry_whose_fields_fill_its_owners_variables(s
     with pytest.raises(orchestrator.Die, match="must be a JSON object"):
         auth.apply_auth(env, owners)
     assert auth.load({**env, "SANDBOX_AUTH_FILE": str(sb.tmp / "none.json")}) == {}  # no file: none configured
+
+
+def test_an_authentications_file_must_be_a_readable_file_and_a_file_field_its_own_place(sb):
+    from orchestrator import auth
+    (sb.tmp / "auth.json").mkdir(mode=0o700)
+    with pytest.raises(orchestrator.Die, match="must be a JSON object"):
+        auth.load({"SANDBOX_AUTH_FILE": str(sb.tmp / "auth.json")})
+    with pytest.raises(orchestrator.Die, match="appId is not a file of an authentication"):
+        auth.file_path({"HOME": str(sb.home)}, "coder", "appId")
+
+
+# --- config.py: its helpers -----------------------------------------------------------------
+
+@pytest.mark.parametrize("value, spelled", [
+    ("s", "s"), (True, "true"), (False, "false"), (None, "null"), (3, "3"), (2.0, "2"), (1.5, "1.5"),
+    (1e20, "1e+20"), ([1, "é"], '[1,"é"]'), ({"a": None}, '{"a":null}'),
+])
+def test_tostring_spells_a_value_as_jq_does(value, spelled):
+    assert config.tostring(value) == spelled
+
+
+@pytest.mark.parametrize("spec, value, held", [
+    ({"type": "boolean"}, True, "1"), ({"type": "boolean"}, "Yes", "1"), ({"type": "boolean"}, "off", "0"),
+    ({"type": "boolean"}, 0, "0"), ({"type": "string"}, 7, "7"), ({}, False, "false"),
+])
+def test_a_switch_is_held_as_1_or_0_and_anything_else_as_spelled(spec, value, held):
+    assert config.env_value(spec, value) == held
+
+
+def test_a_plugins_section_must_be_an_object(sb):
+    sb.config({"plugins": {"demo": 1}})
+    project = config.load_project(sb._env({}))
+    with pytest.raises(orchestrator.Die, match=r'\.plugins\["demo"\] must be an object'):
+        project.plugin_setting("demo", "enabled")
+    assert config.Project(".", "", None).plugin_setting("demo", "x") == ""
+
+
+def test_the_projects_are_the_json_files_of_their_directory(sb):
+    listing = sb.tmp / "projects"
+    listing.mkdir()
+    for name in ("b.json", "a.json", ".hidden.json", "notes.txt"):
+        (listing / name).write_text("{}")
+    (listing / "dir.json").mkdir()
+    assert config.projects_dir({"SANDBOX_PROJECTS_DIR": str(listing)}) == listing
+    assert config.projects_dir({"HOME": str(sb.home)}) == sb.home / ".config/claude-sandbox/projects"
+    assert config.project_names(listing) == ["a", "b"]
+    assert config.project_file({"SANDBOX_PROJECTS_DIR": str(listing)}, "a") == listing / "a.json"
+    for name, message in (("", "is not a project name"), (".hidden", "is not a project name"),
+                          ("x/y", "is not a project name"), ("nope", "No project 'nope': there is no")):
+        with pytest.raises(orchestrator.Die, match=message):
+            config.project_file({"SANDBOX_PROJECTS_DIR": str(listing)}, name)
+
+
+@pytest.mark.parametrize("repo, found", [
+    (None, ""), ("", ""), (" ", ""), ("https://github.com/a/b.git", ""), ("ssh://git@host/a.git", ""),
+    ("git@github.com:a/b.git", ""), ("~/code", "{home}/code"), ("{tmp}/code", "{tmp}/code"),
+    (5, "❌ \"repo\" must be a path on this machine or a git URL."),
+    ("code", "❌ repo 'code' must be an absolute path (or ~/…) or a git URL."),
+    ("{tmp}/none", "❌ repo {tmp}/none is not a directory."),
+])
+def test_a_projects_repo_is_a_directory_here_or_a_url_cloned_in_the_container(sb, monkeypatch, repo, found):
+    monkeypatch.setenv("HOME", str(sb.home))
+    (sb.home / "code").mkdir()
+    (sb.tmp / "code").mkdir()
+    fill = lambda s: s.format(home=sb.home, tmp=sb.tmp) if isinstance(s, str) else s  # noqa: E731
+    try:
+        got = config.repo_dir({}, "app", fill(repo))
+    except orchestrator.Die as e:
+        got = f"❌ {e}".replace("Project 'app': ", "")
+    assert got == fill(found)
+
+
+def test_an_unreadable_manifest_declares_nothing(sb):
+    root = sb.tmp / "plugins"
+    for name, text in (("good", '{"settings": [{"key": "k", "env": "GOOD_K"}, "junk"]}'), ("bad", "{"), ("list", "[]")):
+        (root / name).mkdir(parents=True)
+        (root / name / "plugin.json").write_text(text)
+    owners = {o.where: o for o in config.declared({"PLUGIN_ROOT": str(root)})}
+    assert [o.manifest for w, o in owners.items() if w[0:1] == ("plugins",)] == [{}, {"settings": [{"key": "k", "env": "GOOD_K"}, "junk"]}, {}]
+    assert owners[("plugins", "good")].settings == [{"key": "k", "env": "GOOD_K"}]
+    assert "GOOD_K" in config.owned_names(list(owners.values())) and "AGENT" in config.owned_names(list(owners.values()))

@@ -126,3 +126,100 @@ def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_chang
         assert count(2)
     finally:
         os.killpg(proc.pid, signal.SIGKILL)
+
+
+def test_dev_server_demo_takes_the_agents_home_only_when_told_plainly(sb):
+    (sb.home / ".agent-workspaces/project-20260102-abc123").mkdir(parents=True)
+    sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "agentHome": "yes"}}})
+    sb.plugin("dev-server").dies("agentHome must be true or false")
+
+
+# --- the server in the sandbox: agent-init.sh and bin/sandbox-server -----------------------
+
+@pytest.fixture
+def server(sb):
+    """bin/sandbox-server with its log, pid file and directory in the sandbox; call it with its
+    arguments (and env); the server's processes are killed after."""
+    work = sb.tmp / "work"
+    work.mkdir()
+    env = {"SANDBOX_SERVER_LOG": sb.tmp / "server.log", "SANDBOX_SERVER_PID": sb.tmp / "server.pid",
+           "SANDBOX_SERVER_DIR": work, "DEV_SERVER_COMMAND": f"echo $$ >{sb.tmp}/child; exec sleep 60"}
+
+    def run(*args, **more):
+        done = subprocess.run([REPO / "plugins/dev-server/bin/sandbox-server", *args], env=sb._env({**env, **more}),
+                              capture_output=True, text=True, timeout=30)
+        return done.returncode, done.stdout + done.stderr
+    run.env, run.log, run.pid = env, sb.tmp / "server.log", sb.tmp / "server.pid"
+    yield run
+    if run.pid.exists():
+        try:
+            os.killpg(int(run.pid.read_text()), signal.SIGKILL)
+        except (OSError, ValueError):
+            pass
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    with open(f"/proc/{pid}/stat") as f:  # a zombie is gone too
+        return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def wait_for(path):
+    for _ in range(100):
+        if path.exists() and path.read_text().strip():
+            return path.read_text().strip()
+        time.sleep(0.05)
+    raise AssertionError(f"{path} never written")
+
+
+def test_sandbox_server_starts_once_and_stops_everything_it_started(sb, server):
+    code, said = server("start")
+    pid = int(server.pid.read_text())
+    assert code == 0 and said.startswith(f"Started: echo $$ >{sb.tmp}/child; exec sleep 60 (pid {pid}, log {server.log})")
+    assert int(wait_for(sb.tmp / "child")) == pid  # in a session of its own, of which it is the leader
+    assert server("start") == (0, f"Already running (pid {pid}).\n")
+    assert server("status")[0] == 0 and server("status")[1].startswith(f"Running (pid {pid}): ")
+    assert server("stop") == (0, "Stopped.\n")
+    assert not alive(pid) and not server.pid.exists()
+    assert server("stop") == (0, "Not running.\n")
+    assert server("status") == (3, "Not running.\n")
+    assert server.log.read_text().startswith("--- ") and server.log.read_text().count("--- ") == 1
+
+
+def test_sandbox_server_stop_ends_what_its_command_started(sb, server):
+    server("start", DEV_SERVER_COMMAND=f"sleep 60 & echo $! >{sb.tmp}/child; wait")
+    child = int(wait_for(sb.tmp / "child"))
+    server("stop")
+    assert not alive(child)
+
+
+def test_sandbox_server_restart_logs_and_refuses_without_a_command(sb, server):
+    server("start", DEV_SERVER_COMMAND="echo hello; exec sleep 60")
+    first = int(server.pid.read_text())
+    code, said = server("restart", DEV_SERVER_COMMAND="echo again; exec sleep 60")
+    assert code == 0 and said.startswith("Stopped.\nStarted: echo again")
+    assert int(server.pid.read_text()) != first and not alive(first)
+    for _ in range(100):
+        if server.log.read_text().endswith("\nagain\n"):
+            break
+        time.sleep(0.05)
+    assert server("log", "1") == (0, "again\n")
+    assert server("start", DEV_SERVER_COMMAND="")[0] == 1
+    assert server("bounce") == (2, f"Usage: {REPO}/plugins/dev-server/bin/sandbox-server start|stop|restart|status|log [lines]\n")
+
+
+def test_dev_server_starts_the_server_at_boot_and_briefs_the_agent(sb, server):
+    assert sb.sh(f". {REPO}/plugins/dev-server/agent-init.sh").ok().prompt == ""  # no command: nothing
+    run = sb.sh(f". {REPO}/plugins/dev-server/agent-init.sh", PLUGIN_DIR=REPO / "plugins/dev-server", **server.env).ok()
+    assert server("status")[0] == 0
+    assert "## Dev server" in run.prompt and f"`{REPO}/plugins/dev-server/bin/sandbox-server start|stop|restart|status|log`" in run.prompt
+    assert "with `echo $$ >" in run.prompt
+
+
+def test_dev_server_that_will_not_start_still_boots(sb, server):
+    run = sb.sh(f". {REPO}/plugins/dev-server/agent-init.sh", PLUGIN_DIR=REPO / "plugins/dev-server",
+                **{**server.env, "SANDBOX_SERVER_DIR": sb.tmp / "absent"}).ok()
+    assert "dev-server: could not start" in run.err and "## Dev server" in run.prompt

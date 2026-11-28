@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import types
 
 import pytest
 from support.harness import REPO
@@ -111,3 +112,47 @@ def test_vscode_settings_are_applied_over_the_ones_already_there(tmp_path, vscod
     assert "// mine" in file.read_text()
     user = json.loads((tmp_path / "data/User/settings.json").read_text())
     assert user["security.workspace.trust.startupPrompt"] == "never"  # the agent's folders stay restricted
+
+
+class Exec(Exception):
+    """os.execvp, which never returns."""
+
+
+@pytest.fixture
+def execs(monkeypatch, vscode):
+    """vscode.py's execvp and subprocess.run, recorded: .execvp (file, argv), .runs (argv, stdin's name)."""
+    did = types.SimpleNamespace(runs=[])
+
+    def execvp(file, argv):
+        did.execvp = (file, argv)
+        raise Exec
+    monkeypatch.setattr(vscode.os, "execvp", execvp)
+    monkeypatch.setattr(vscode.subprocess, "run", lambda argv, stdin=None, **kw: did.runs.append((argv, stdin and stdin.name)))
+    return did
+
+
+def test_vscode_builds_its_image_and_replaces_a_server_before_this_one(monkeypatch, tmp_path, vscode, execs):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+    monkeypatch.setenv("WEB_SOCKET", "/tmp/sandbox-x/socket/socket")
+    mirrors = tmp_path / "mirrors"
+    with pytest.raises(Exec):
+        vscode.main([str(mirrors)])
+    store = tmp_path / "share/claude-sandbox/vscode"
+    assert mirrors.is_dir() and store.is_dir()  # made as you, not by docker as root
+    name = f"claude-sandbox-vscode-{os.getuid()}"
+    assert execs.runs == [(["docker", "build", "-q", "-t", "claude-sandbox-vscode", "-"],
+                           str(REPO / "plugins/agent-workspace/vscode.Dockerfile")),
+                          (["docker", "rm", "-f", name], None)]
+    assert execs.execvp == ("docker", vscode.run(str(mirrors), store))
+
+
+def test_vscode_in_its_container_serves_on_the_socket_with_the_settings_applied(monkeypatch, vscode, execs):
+    monkeypatch.setenv("WEB_SOCKET", "/tmp/s/socket")
+    monkeypatch.setenv("WEB_BASE", "/plugins/agent-workspace")
+    monkeypatch.setattr(vscode, "data", lambda d: d / "applied")
+    with pytest.raises(Exec):
+        vscode.main(["--serve"])
+    assert execs.execvp == ("code", ["code", "serve-web", "--socket-path", "/tmp/s/socket", "--without-connection-token",
+                                     "--server-base-path", "/plugins/agent-workspace", "--server-data-dir", "/data/applied",
+                                     "--cli-data-dir", "/data/cli", "--accept-server-license-terms"])
+    assert execs.runs == []

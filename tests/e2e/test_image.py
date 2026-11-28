@@ -111,7 +111,7 @@ def test_the_agent_has_no_node_until_the_project_names_one(image):
 
 def test_project_setups_node_is_the_agents_and_leaves_the_cli_on_its_own(image):
     """What project-setup's install.sh does with "node": "22", here before the boot (as root)."""
-    probe = (f"command -v node npm\nnode --version\nnpm --version >/dev/null 2>&1 && echo npm runs\n"
+    probe = (f"command -v node; command -v npm\nnode --version\nnpm --version >/dev/null 2>&1 && echo npm runs\n"
              f"{AGENT} --version >/dev/null 2>&1 && echo cli runs\n\"$SANDBOX_NODE\" --version")
     b = boot(image, probe=probe, before="/usr/local/lib/sandbox/install-node.sh 22 /opt/node >/dev/null")
     out = b.out.splitlines()

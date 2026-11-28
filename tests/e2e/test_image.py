@@ -268,13 +268,6 @@ def test_project_setup_runs_as_the_agent(image):
         in b.briefing
 
 
-def test_ssh_credentials_belong_to_the_agent_user(image):
-    b = boot(image, "ssh-credentials", "stat -c '%U %a' ~/.ssh/sandbox_key; ssh -G box | grep -E '^(hostname|user|identityfile) '",
-             SSH_PRIVATE_KEY="-----BEGIN OPENSSH PRIVATE KEY-----\nx\n-----END OPENSSH PRIVATE KEY-----",
-             SSH_HOST_PATTERN="box", SSH_HOST_USER="ops", SSH_HOST_SUFFIX="mesh")
-    assert b.out.splitlines() == ["node 600", "user ops", "hostname box.mesh", "identityfile ~/.ssh/sandbox_key"]
-
-
 def test_entrypoint_hands_the_workspace_to_the_agent(image):
     b = boot(image, "", "stat -c %U /workspace/sub /workspace/sub/f",
              before="mkdir /workspace/sub && touch /workspace/sub/f")

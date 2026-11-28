@@ -5,7 +5,6 @@ agent stages — only make sense inside the real image; tests/e2e boots it.
 """
 import json
 import shutil
-import stat
 
 import pytest
 
@@ -197,27 +196,6 @@ def test_permissions_home_installs_and_full_sudo(sb):
     assert path.startswith(f"{sb.home}/.npm-global/bin:{sb.home}/.local/bin:")
     assert (sb.home / ".npm-global/bin").is_dir() and (sb.home / ".local/bin").is_dir()
     assert "passwordless `sudo` for any command" in run.prompt and "npm install -g" in run.prompt
-
-
-def test_ssh_credentials_writes_a_private_key_and_config(sb):
-    run = stage(sb, "ssh-credentials", SSH_PRIVATE_KEY="-----BEGIN KEY-----\nbody\n-----END KEY-----",
-                SSH_HOST_PATTERN="box-*", SSH_HOST_USER="ops", SSH_HOST_SUFFIX="mesh.internal")
-    ssh = sb.home / ".ssh"
-    assert (ssh / "sandbox_key").read_text() == "-----BEGIN KEY-----\nbody\n-----END KEY-----\n"
-    for path, mode in ((ssh, 0o700), (ssh / "sandbox_key", 0o600), (ssh / "config", 0o600)):
-        assert stat.S_IMODE(path.stat().st_mode) == mode, path
-    assert (ssh / "config").read_text() == (
-        "Host box-*\n    HostName %h.mesh.internal\n    User ops\n    IdentityFile ~/.ssh/sandbox_key\n"
-        "    IdentitiesOnly yes\n    StrictHostKeyChecking accept-new\n")
-    assert run.prompt == ("An SSH key for box-* is installed at ~/.ssh/sandbox_key and wired up in "
-                          "~/.ssh/config, logging in as ops.\n")
-
-
-def test_ssh_known_hosts_switch_on_strict_checking(sb):
-    stage(sb, "ssh-credentials", SSH_PRIVATE_KEY="k", SSH_KNOWN_HOSTS="box ssh-ed25519 AAAA")
-    assert (sb.home / ".ssh/known_hosts").read_text() == "box ssh-ed25519 AAAA\n"
-    config = (sb.home / ".ssh/config").read_text()
-    assert config.startswith("Host *\n") and "StrictHostKeyChecking yes" in config
 
 
 def test_upstream_proxy_lists_the_proxied_endpoints(sb):

@@ -54,7 +54,7 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
                   CLAUDE_EFFORT="low")  # your shell's: not read
     assert done.returncode == 0, done.stderr
     [build], [run] = calls(done, "build"), calls(done, "run")
-    plugins = "herdr upstream-proxy project-setup dev-server agent-status"
+    plugins = "upstream-proxy project-setup dev-server agent-status"
     assert build == ["build", "-t", "claude-agent:claude", "--build-arg", "AGENT=claude",
                      "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", f"ENABLED_PLUGINS={plugins}", "."]
     run_id = re.fullmatch(r"RUN_ID=([0-9a-f]{6})", run[4])[1]
@@ -154,7 +154,7 @@ def test_web_describes_the_project_and_starts_nothing(sb, run_sh):
     done = run_sh("--web", config={**BASE, "agents": {"claude": {**BASE["agents"]["claude"], "effort": "high"}}})
     assert done.returncode == 0, done.stderr
     said = json.loads(done.stdout)
-    assert said["agent"] == "claude" and "herdr" in said["plugins"]
+    assert said["agent"] == "claude" and "dev-server" in said["plugins"]
     assert said["live"] == [f"{sb.home}/.local/state/claude-sandbox/dev-server/items.json"]
     assert said["lists"] == [] and "checkout" not in said  # agent-workspace is off in BASE
     assert done.calls == []
@@ -194,15 +194,6 @@ def test_a_plugin_refusing_stops_the_run_before_docker(run_sh):
     done = run_sh(config={**BASE, "agents": {"claude": {"homeMount": False}}})
     assert done.returncode == 1 and done.calls == []
     assert "Claude Code needs credentials: pick a claude-token" in done.stderr and "Traceback" not in done.stderr
-
-
-def test_what_a_host_stage_exports_reaches_docker(sb, run_sh):
-    """herdr's host.sh exports HERDR_AGENT for the docker client itself, as it did when host.sh was
-    sourced into run.sh."""
-    seen = sb.tmp / "herdr"
-    sb.stub("docker", f'[ "$1" != run ] || echo "${{HERDR_AGENT-unset}}" >"{seen}"\n')
-    assert run_sh(HERDR_ENV="1").returncode == 0
-    assert seen.read_text() == "claude\n"
 
 
 def test_the_container_exit_status_is_the_runs(sb, run_sh):

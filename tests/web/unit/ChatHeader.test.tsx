@@ -4,11 +4,12 @@ import { ChatHeader } from '@ui/components/chat/ChatHeader';
 import { item, session } from './fixtures';
 
 function header(over: Partial<Parameters<typeof ChatHeader>[0]> = {}) {
+  const onStop = vi.fn(), onDelete = vi.fn();
   const props = {
     session: session({ project: '/code/demo', run_id: 'r1', title: 'Fix it' }), gone: false, info: { agent: 'claude', model: 'opus' },
-    state: 'working' as const, items: [], bar: null, actions: null, onStop: vi.fn(), onDelete: vi.fn(), ...over,
+    state: 'working' as const, items: [], bar: null, actions: null, onStop, onDelete, ...over,
   };
-  return { ...props, ...render(<ChatHeader {...props} />) };
+  return { onStop, onDelete, ...render(<ChatHeader {...props} />) };
 }
 
 describe('ChatHeader', () => {

@@ -3,8 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Pane, PaneToggle } from '@ui/components/chat/Pane';
 import type { PaneState } from '@ui/hooks/usePane';
 
-const pane = (over: Partial<PaneState> = {}): PaneState =>
-  ({ width: 300, shut: false, min: 200, max: 400, resize: vi.fn(), toggle: vi.fn(), reset: vi.fn(), ...over });
+const pane = () => ({ width: 300, shut: false, min: 200, max: 400, resize: vi.fn(), toggle: vi.fn(), reset: vi.fn() }) satisfies PaneState;
 const splitter = () => screen.getByRole('separator', { name: 'Width of the changed files' });
 
 describe('Pane', () => {

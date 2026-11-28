@@ -2,7 +2,7 @@
 // page code's (tests/plugins/unit, tests/agents/unit), run from here so they import the page's
 // modules (as @ui/…) and its packages as the page does.
 import { defineConfig, mergeConfig } from 'vitest/config';
-import vite from './vite.config.ts';
+import vite from './vite.config';
 
 const here = (path: string) => decodeURIComponent(new URL(path, import.meta.url).pathname);
 

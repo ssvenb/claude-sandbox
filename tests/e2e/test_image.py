@@ -111,13 +111,13 @@ def test_the_agent_has_no_node_until_the_project_names_one(image):
 
 def test_project_setups_node_is_the_agents_and_leaves_the_cli_on_its_own(image):
     """What project-setup's install.sh does with "node": "22", here before the boot (as root)."""
-    probe = f"command -v node npm\nnode --version\nnpm --version >/dev/null && echo npm runs\n" \
-            f"{AGENT} --version >/dev/null && echo cli runs\n\"$SANDBOX_NODE\" --version"
+    probe = (f"command -v node npm\nnode --version\nnpm --version >/dev/null 2>&1 && echo npm runs\n"
+             f"{AGENT} --version >/dev/null 2>&1 && echo cli runs\n\"$SANDBOX_NODE\" --version")
     b = boot(image, probe=probe, before="/usr/local/lib/sandbox/install-node.sh 22 /opt/node >/dev/null")
-    node, npm, version, npm_runs, cli_runs, sandbox = b.out.splitlines()
-    assert (node, npm) == ("/opt/node/bin/node", "/opt/node/bin/npm")
-    assert version.startswith("v22.") and sandbox.startswith("v24.")
-    assert (npm_runs, cli_runs) == ("npm runs", "cli runs")
+    out = b.out.splitlines()
+    assert out[:2] == ["/opt/node/bin/node", "/opt/node/bin/npm"], b.out + b.log
+    assert out[2].startswith("v22.") and out[-1].startswith("v24."), b.out
+    assert out[3:5] == ["npm runs", "cli runs"], b.out
 
 
 def test_the_agent_does_not_edit_its_guardrails_by_accident(image):

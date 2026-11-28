@@ -64,3 +64,17 @@ def described(sb):
                   **env).ok()
         return json.loads(out.read_text())
     return run
+
+
+@pytest.fixture
+def relocated(sb):
+    """A plugin's container stage (its agent-init.sh) as stage() sources it, but with the container's
+    own paths in it (/workspace, /run/credentials, …) swapped for the ones given: {path: instead}."""
+    def run(plugin, paths, **env):
+        script = (REPO / f"plugins/{plugin}/agent-init.sh").read_text()
+        for path, instead in paths.items():
+            script = script.replace(path, str(instead))
+        copy = sb.tmp / f"{plugin}-agent-init.sh"
+        copy.write_text(script)
+        return sb.sh(f". {copy}\n{env.pop('after', '')}", PLUGIN_DIR=REPO / "plugins" / plugin, **env)
+    return run

@@ -232,6 +232,15 @@ def test_claude_home_sign_in_refreshes_the_login_of_the_runs_still_running(sb, c
     assert not outside.exists() and json.loads((state / "planted/.credentials.json").read_text()) == login(100)
 
 
+def test_claude_sign_in_without_a_login_of_yours_touches_no_run(sb):
+    run = sb.home / ".local/state/claude-sandbox/claude-home/run1"
+    run.mkdir(parents=True)
+    (run / ".credentials.json").write_text(json.dumps(login(50)))
+    subprocess.run(["sh", REPO / "agents/claude/after-sign-in.sh"], env={**os.environ, "HOME": str(sb.home)},
+                   check=True, timeout=10)
+    assert json.loads((run / ".credentials.json").read_text()) == login(50)
+
+
 # --- its chat bridge, chat.mjs, against the SDK's stand-in -----------------------------------
 
 def of(events, kind):
@@ -320,3 +329,4 @@ def test_claudes_plan_waits_for_the_pages_go_ahead(tmp_path, bridge, wrapped_sdk
     b.say(type="answer", id=asked["id"], **said)
     assert json.loads(b.until(lambda e: e["type"] == "result")["output"]) == decided
     b.close()
+

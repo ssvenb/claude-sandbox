@@ -82,6 +82,22 @@ def test_refresher_follows_the_wall_clock(sb):
     assert "could not refresh tok; retrying in a minute" in log
 
 
+
+def test_the_refresher_stops_with_the_stages_shell_even_if_it_was_killed(sb):
+    """kill -9 leaves no exit hook to run: the refresher notices its shell is gone."""
+    sb.stub("sleep", "/bin/sleep 0.05\n")
+    pid = sb.tmp / "pid"
+    sb.bash(CREDS + f'mint() {{ echo t; }}\nregister_credential tok 60 mint\ncredentials_start\n'
+            f'echo "$CREDENTIALS_PID" >{pid}\nkill -9 $$')
+    status = f"/proc/{pid.read_text().strip()}/status"
+    for _ in range(100):
+        if not os.path.exists(status) or "\nState:\tZ" in open(status).read():
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError("the refresher outlived its shell")
+
+
 # --- the tokens list: one variable per kind ---------------------------------------------------------
 
 def tokens(sb, value, **env):

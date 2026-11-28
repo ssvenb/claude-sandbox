@@ -194,7 +194,9 @@ def test_a_projects_repo_is_a_directory_here_or_a_url_cloned_in_the_container(sb
     monkeypatch.setenv("HOME", str(sb.home))
     (sb.home / "code").mkdir()
     (sb.tmp / "code").mkdir()
-    fill = lambda s: s.format(home=sb.home, tmp=sb.tmp) if isinstance(s, str) else s  # noqa: E731
+
+    def fill(s):
+        return s.format(home=sb.home, tmp=sb.tmp) if isinstance(s, str) else s
     try:
         got = config.repo_dir({}, "app", fill(repo))
     except orchestrator.Die as e:

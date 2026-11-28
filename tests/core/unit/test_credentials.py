@@ -1,6 +1,7 @@
 """src/services/credentials/credentials.sh: register_credential, minting, refreshing, the mount."""
 import os
 import time
+from pathlib import Path
 
 import pytest
 
@@ -80,7 +81,7 @@ def test_the_refresher_stops_with_the_stages_shell_even_if_it_was_killed(sb):
             f'echo "$CREDENTIALS_PID" >{pid}\nkill -9 $$')
     status = f"/proc/{pid.read_text().strip()}/status"
     for _ in range(100):
-        if not os.path.exists(status) or "\nState:\tZ" in open(status).read():
+        if not os.path.exists(status) or "\nState:\tZ" in Path(status).read_text():
             break
         time.sleep(0.05)
     else:

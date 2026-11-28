@@ -13,10 +13,3 @@ export const project = (over: Partial<ProjectInfo> = {}): ProjectInfo => ({ list
 
 export const state = (sessions: Session[], projects = ['demo']): AppState => ({ projects, projects_file: '', sessions });
 
-/** A fetch that answers `body` with `status`, and remembers what it was asked. */
-export function answering(body: unknown, status = 200) {
-  return Object.assign(
-    async (_url: string, _init?: RequestInit) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }),
-    {},
-  );
-}

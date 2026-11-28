@@ -15,7 +15,7 @@ if [ -n "${PROJECT_SETUP:-}" ] && cd /workspace; then
   done
 
   # Tell the agent what boot already did, so it doesn't spend a turn re-running it.
-  _deps_list=$(printf '%s' "$PROJECT_SETUP" | jq -r 'join("; ")')
+  _deps_list=$(printf '%s' "$PROJECT_SETUP" | jq -r 'map(select(. != "")) | join("; ")')
   printf 'Project setup commands were already run for you in /workspace during boot (%s); do not repeat them unless something is missing.\n' \
     "$_deps_list" >> "$AGENT_PROMPT_FILE"
   unset _cmd _deps_list

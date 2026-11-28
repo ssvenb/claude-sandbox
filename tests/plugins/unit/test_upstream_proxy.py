@@ -28,6 +28,39 @@ def test_upstream_proxy_lists_the_proxied_endpoints(sb):
     assert "placeholder keys" in prompt
 
 
+@pytest.fixture
+def sockets(sb):
+    """The container's /run/upstream-proxy with an api socket in it, and a forward.py that records its
+    arguments (and fails with .fail set)."""
+    path = sb.tmp / "sockets"
+    path.mkdir()
+    sock = socket.socket(socket.AF_UNIX)
+    sock.bind(str(path / "api.sock"))
+    plugin = sb.tmp / "plugin"
+    (plugin / "bin").mkdir(parents=True)
+    (plugin / "bin/forward.py").write_text(f'#!/bin/sh\necho "$*" >"{sb.tmp}/forwarded"\nexit ${{FAIL:-0}}\n')
+    (plugin / "bin/forward.py").chmod(0o755)
+    yield types.SimpleNamespace(path=path, plugin=plugin, forwarded=sb.tmp / "forwarded")
+    sock.close()
+
+
+def test_upstream_proxy_forwards_each_routes_port_to_its_socket(sb, relocated, sockets):
+    run = relocated("upstream-proxy", {"/run/upstream-proxy": sockets.path}, PLUGIN_DIR=sockets.plugin,
+                    UPSTREAM_PROXY_PORTS="api:8081 gone:8082").ok()
+    assert sockets.forwarded.read_text() == f"--log {sb.home}/.cache/upstream-proxy.log 8081={sockets.path}/api.sock\n"
+    assert f"{sockets.path}/gone.sock is missing, skipping gone" in run.err
+    assert "🔌 upstream-proxy: 127.0.0.1:8081 → api" in run.out
+
+
+def test_upstream_proxy_starts_no_forwarder_without_a_socket_and_fails_the_boot_when_it_cannot(sb, relocated, sockets):
+    relocated("upstream-proxy", {"/run/upstream-proxy": sockets.path}, PLUGIN_DIR=sockets.plugin,
+              UPSTREAM_PROXY_PORTS="gone:8082").ok()
+    assert not sockets.forwarded.exists()
+    run = relocated("upstream-proxy", {"/run/upstream-proxy": sockets.path}, PLUGIN_DIR=sockets.plugin,
+                    UPSTREAM_PROXY_PORTS="api:8081", FAIL="1")
+    assert run.code != 0 and sockets.forwarded.exists()  # a port it cannot bind fails the start
+
+
 proxy = load("plugins/upstream-proxy/host/proxy.py")
 
 

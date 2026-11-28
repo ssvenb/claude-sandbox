@@ -1,0 +1,376 @@
+"""src/server/domain/plugins.py: what a project's plugins describe, start, publish and are told."""
+import json
+import socket
+import subprocess
+import threading
+import time
+from types import SimpleNamespace as NS
+
+import pytest
+
+from domain import plugins, sessions, state
+from infra import paths
+
+GOOD = {"url": "https://x/pr/1", "title": "PR 1", "run_id": "0a1b2c"}
+
+
+@pytest.fixture(autouse=True)
+def nothing_described(monkeypatch):
+    monkeypatch.setattr(state, "described", {})
+    monkeypatch.setattr(state, "sessions", {})
+
+
+def ran(monkeypatch, returncode=0, stdout="", stderr="", raises=None):
+    """subprocess.run stood in for: what it was asked to run, each time."""
+    calls = []
+
+    def run(command, **kw):
+        calls.append(command)
+        if raises:
+            raise raises
+        return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+    monkeypatch.setattr(plugins.subprocess, "run", run)
+    return calls
+
+
+class Now:
+    """threading.Thread stood in for: runs its target at once."""
+    def __init__(self, target, args, daemon):
+        self.run = lambda: target(*args)
+
+    def start(self):
+        self.run()
+
+
+@pytest.mark.parametrize("item, fits", [
+    (GOOD, True), ({"url": "u", "title": "t", "port": 3000, "up": True}, True),
+    ({"title": "no url"}, False), ({"url": 1, "title": "t"}, False), ("junk", False), ({**GOOD, "port": "x"}, False),
+])
+def test_an_item_fits_the_page_with_a_url_and_a_title(item, fits):
+    assert plugins.fits(item) is fits
+
+
+def test_an_item_a_plugin_lists_that_the_page_cannot_draw_is_left_out_with_a_note():
+    """What plugins describe comes from their shell scripts: leaving out an item that is not the
+    page's shape keeps every answer it is in whole."""
+    said = {"lists": [{"title": "Pull requests", "items": [GOOD, {"title": "no url"}]}, {"items": "junk"}, "junk"],
+            "notes": ["fine", 7], "run_items": [GOOD, "junk", "junk"], "session_items": [{"url": 1, "title": "t"}], "agent": "claude"}
+    got = plugins.drawable(said)
+    assert got["lists"] == [{"title": "Pull requests", "items": [GOOD]}] and got["run_items"] == [GOOD]
+    assert got["session_items"] == [] and got["agent"] == "claude"
+    assert got["notes"] == ["fine", "1 item of 'Pull requests' left out: not an item the page can draw (a url and a title)",
+                            "2 lists of the project left out: not a list the page can draw (a title and items)",
+                            "2 items of the run items left out: not an item the page can draw (a url and a title)",
+                            "1 item of the session items left out: not an item the page can draw (a url and a title)"]
+    assert plugins.drawable({"notes": "x", "run_items": "junk"})["notes"] == [
+        "1 item of the run items left out: not an item the page can draw (a url and a title)"]
+    assert plugins.drawable({}) == {"lists": [], "run_items": [], "session_items": [], "notes": []}
+
+
+def test_a_project_is_described_by_run_sh_web_and_what_it_starts_is_started(monkeypatch):
+    calls = ran(monkeypatch, stdout=json.dumps({"lists": [], "starts": []}))
+    started = []
+    monkeypatch.setattr(plugins, "autostart", lambda project, found: started.append((project, found)))
+    got = plugins.describe("p")
+    assert calls == [[str(paths.RUN_SH), "--web", "--project", "p"]]
+    assert got == state.described["p"] and got["lists"] == [] and started == [("p", got)]
+
+
+@pytest.mark.parametrize("done, note", [
+    ({"returncode": 1, "stderr": "warning\n❌ No project 'p'\n"}, "❌ No project 'p'"),
+    ({"returncode": 2}, "run.sh --web failed"),
+    ({"stdout": "not json"}, "Expecting value"),
+    ({"stdout": "[]"}, "run.sh --web said no JSON object"),
+    ({"raises": subprocess.TimeoutExpired("run.sh", 120)}, "timed out"),
+    ({"raises": OSError("no run.sh")}, "no run.sh"),
+])
+def test_a_project_run_sh_cannot_describe_says_why(monkeypatch, done, note):
+    ran(monkeypatch, **done)
+    monkeypatch.setattr(plugins, "autostart", lambda *_: None)
+    [said] = plugins.describe("p")["notes"]
+    assert note in said and plugins.describe("p")["lists"] == []
+
+
+def test_a_description_that_fails_again_may_leave_the_last_one_standing(monkeypatch):
+    monkeypatch.setattr(plugins, "autostart", lambda *_: None)
+    ran(monkeypatch, stdout='{"lists": [], "poll": 60}')
+    last = plugins.describe("p")
+    ran(monkeypatch, returncode=1)
+    assert plugins.describe("p", keep=True) is last and state.described["p"] is last
+    assert plugins.describe("p")["notes"] == ["run.sh --web failed"]
+    assert plugins.describe("q", keep=True)["notes"] == ["run.sh --web failed"]  # nothing to keep
+
+
+def test_on_status_tells_each_change_of_the_status_the_page_shows(monkeypatch):
+    """Each change of a session's status, as its dot shows it, runs the project's web_on_status
+    commands with the change on stdin; a session first seen is not a change, nor one that went."""
+    told = []
+    monkeypatch.setattr(plugins, "threading", NS(Thread=Now))
+    monkeypatch.setattr(plugins, "run_on_status", lambda *run: told.append(run))
+    monkeypatch.setattr(state, "page_origin", "http://box:8787")
+    status = ["starting"]
+    s = NS(id="a", project="/p", run_id="0a1b2c", shown=lambda: status[0])
+    other = NS(id="b", project="/q", run_id="ffffff", shown=lambda: status[0])  # its plugins say nothing
+    state.sessions.update(a=s, b=other)
+    state.described.update({"/p": {"on_status": {"agent-status": ["record"], "bad": "not a command"}}, "/q": {"on_status": []}})
+    last = {}
+    plugins.on_status(last)
+    status[0] = "idle"
+    plugins.on_status(last)
+    plugins.on_status(last)  # once per change
+    assert told == [("agent-status", ["record"], json.dumps({
+        "project": "/p", "run_id": "0a1b2c", "session": "a", "url": "http://box:8787/chat#a", "status": "idle", "before": "starting"}))]
+    del state.sessions["a"]
+    monkeypatch.setattr(state, "page_origin", None)
+    status[0] = "working"
+    plugins.on_status(last)
+    assert last == {"b": "working"} and len(told) == 1
+
+
+def test_a_web_on_status_command_that_fails_says_so_in_the_log(monkeypatch, capsys):
+    calls = ran(monkeypatch, returncode=3, stderr="oops")
+    plugins.run_on_status("agent-status", ["record"], "{}")
+    assert calls == [["record"]] and "agent-status's web_on_status exited with 3: oops" in capsys.readouterr().err
+    ran(monkeypatch, raises=OSError("no record"))
+    plugins.run_on_status("agent-status", ["record"], "{}")
+    assert "agent-status's web_on_status failed: no record" in capsys.readouterr().err
+    ran(monkeypatch)
+    plugins.run_on_status("agent-status", ["record"], "{}")
+    assert capsys.readouterr().err == ""
+
+
+def test_the_status_watcher_tells_the_changes_every_second(monkeypatch):
+    seen = []
+    monkeypatch.setattr(plugins, "on_status", seen.append)
+
+    def sleep(seconds):
+        assert seconds == 1
+        if len(seen) > 1:
+            raise StopIteration
+    monkeypatch.setattr(plugins, "time", NS(sleep=sleep))
+    with pytest.raises(StopIteration):
+        plugins.status_watcher()
+    assert len(seen) == 2 and seen[0] is seen[1]
+
+
+def test_the_poller_describes_each_project_as_often_as_its_plugins_asked(tmp_path, monkeypatch):
+    """A project is described again once the shortest web_poll of its plugins has passed (never
+    under 10 s), and one whose plugins asked for none every IDLE_POLL."""
+    listing = tmp_path / "projects"
+    listing.mkdir()
+    for name in ("watched", "quiet", "eager"):
+        (listing / f"{name}.json").write_text("{}")
+    now, seen = [1000.0], []
+
+    def sleep(seconds):
+        now[0] += seconds
+        if now[0] > 1000 + plugins.IDLE_POLL + 6:
+            raise StopIteration
+
+    monkeypatch.setattr(plugins, "time", NS(time=lambda: now[0], sleep=sleep))
+    polls = {"watched": 60, "quiet": None, "eager": 1}
+    monkeypatch.setattr(plugins, "describe", lambda project, keep=False: (seen.append((project, now[0] - 1000)), {"poll": polls[project]})[1])
+    with pytest.raises(StopIteration):
+        plugins.poller(listing)
+    assert [at for p, at in seen if p == "watched"] == [0, 60, 120, 180, 240, 300]
+    assert [at for p, at in seen if p == "quiet"] == [0, 300]
+    assert [at for p, at in seen if p == "eager"][:3] == [0, 10, 20]
+
+
+def test_what_an_agent_offered_is_kept_for_the_next_chat_of_its_project():
+    file = paths.STATE.parent / "offers.json"
+    assert plugins.agent_offers() == {}
+    assert plugins.agent_offers({"model": "opus"}, "/p") == {"/p": {"model": "opus"}}
+    plugins.agent_offers({"model": "opus"}, "/p")  # the same: not written again
+    assert plugins.agent_offers({"effort": "high"}, "/q") == {"/p": {"model": "opus"}, "/q": {"effort": "high"}}
+    assert json.loads(file.read_text()) == plugins.agent_offers()
+    for junk in ("[]", "{"):
+        file.write_text(junk)
+        assert plugins.agent_offers() == {}
+
+
+def test_an_offer_that_cannot_be_kept_is_still_the_projects_now(monkeypatch, tmp_path):
+    (tmp_path / "file").write_text("")
+    monkeypatch.setattr(paths, "STATE", tmp_path / "file/sessions")
+    assert plugins.agent_offers({"model": "opus"}, "/p") == {"/p": {"model": "opus"}}
+
+
+def test_a_plugin_starts_a_session_once_per_key(monkeypatch, capsys):
+    started = []
+    monkeypatch.setattr(sessions, "start", lambda *args, **kw: started.append((args, kw)))
+    found = {"starts": [{"plugin": "ci", "key": "pr-1", "task": "Fix CI", "env": {"PR": 1}},
+                        {"plugin": "ci", "key": "pr-1", "task": "again"},
+                        {"plugin": "ci", "task": "no key"}, "junk", {"plugin": "ci", "key": "x", "task": "t", "env": 3}]}
+    plugins.autostart("/p", found)
+    plugins.autostart("/p", found)  # a restart starts none again
+    assert started == [(("/p", "run", None, "Fix CI"), {"sets": {"PR": "1", "SANDBOX_STARTED_BY": "ci"}, "once": True})]
+    assert json.loads((paths.STATE.parent / "started.json").read_text()) == ["/p\tci\tpr-1"]
+    plugins.autostart("/q", {"starts": [{"plugin": "ci", "key": "pr-1", "task": "t"}]})  # another project's
+    assert len(started) == 2
+    plugins.autostart("/p", {})
+
+
+def test_a_plugin_starts_no_session_while_one_of_its_after_run_is_listed(monkeypatch):
+    started = []
+    monkeypatch.setattr(sessions, "start", lambda *args, **kw: started.append(args))
+    state.sessions["a"] = NS(project="/p", run_id="0a1b2c")
+    want = {"plugin": "review", "key": "r", "task": "Review it", "after_run": "0a1b2c"}
+    plugins.autostart("/p", {"starts": [want]})
+    assert started == []
+    state.sessions.clear()
+    plugins.autostart("/p", {"starts": [want]})
+    assert started == [("/p", "run", None, "Review it")]
+
+
+def test_a_session_a_plugin_could_not_start_is_tried_again_and_says_why(monkeypatch, capsys):
+    def refuse(*_, **__):
+        raise ValueError("a task is text")
+    monkeypatch.setattr(sessions, "start", refuse)
+    plugins.autostart("/p", {"starts": [{"plugin": "ci", "key": "k", "task": 1}]})
+    assert "ci could not start a session in /p: a task is text" in capsys.readouterr().err
+    assert not (paths.STATE.parent / "started.json").exists()
+
+
+def test_a_runs_row_has_the_items_of_its_run_wherever_its_plugins_listed_them():
+    said = {"session_items": [{"run_id": "r1", "ref": "s"}], "run_items": [{"run_id": "r1", "ref": "r"}, {"run_id": "r2"}],
+            "lists": [{"items": [{"run_id": "r1", "ref": "l"}, {"ref": "none"}]}]}
+    assert [i["ref"] for i in plugins.run_items(said, "r1")] == ["s", "r", "l"]
+    assert plugins.run_items(said, None) == [] and plugins.run_items({}, "r1") == []
+
+
+def test_deleting_tidies_up_only_what_a_plugin_offered_for_that_run(monkeypatch):
+    """offers(): the run's items with an on_delete, none while another session of the run is
+    listed; tidy(): runs `run.sh --web-action` for those of them the page's user said yes to."""
+    close = lambda n: {"plugin": "github-auth", "action": "close-pr", "arg": n}  # noqa: E731
+    state.described["/p"] = {"lists": [], "run_items": [
+        {"ref": "#3", "url": "u3", "run_id": "0a1b2c", "on_delete": close("3")},
+        {"title": "PR 9", "url": "u9", "run_id": "0a1b2c", "on_delete": close("9")},
+        {"ref": "#2", "url": "u2", "run_id": "0a1b2c"},                          # merged: nothing to do
+        {"ref": "#4", "url": "u4", "run_id": "ffffff", "on_delete": close("4")},  # another run's
+        {"ref": "#5", "url": "u5", "run_id": "0a1b2c", "on_delete": "junk"},
+    ]}
+    s, other = NS(project="/p", run_id="0a1b2c"), NS(project="/p", run_id="0a1b2c")
+    state.sessions.update(a=s, b=other)
+    assert plugins.offers(s) == []  # the run goes on in its other session
+    del state.sessions["b"]
+    offered = plugins.offers(s)
+    assert [i["url"] for i in offered] == ["u3", "u9"]
+    calls = ran(monkeypatch)
+    assert plugins.tidy(s, ["u3", "u4", "u2"], offered) == []  # only #3: u4 is not this run's, u2 offers nothing
+    assert calls == [[str(paths.RUN_SH), "--project", "/p", "--web-action", "github-auth", "close-pr", "3"]]
+    ran(monkeypatch, returncode=1, stderr="❌ gh pr close: gone\n")
+    assert plugins.tidy(s, ["u3", "u9"], offered) == ["#3: ❌ gh pr close: gone", "PR 9: ❌ gh pr close: gone"]
+    ran(monkeypatch, returncode=1)
+    assert plugins.tidy(s, ["u3"], offered) == ["#3: run.sh --web-action failed"]
+    ran(monkeypatch, raises=subprocess.TimeoutExpired("run.sh", 120))
+    assert plugins.tidy(s, ["u3"], offered)[0].startswith("#3: Command 'run.sh' timed out")
+
+
+def test_a_running_sessions_live_items_are_read_afresh_on_every_poll(tmp_path):
+    """web_live_items: a file a plugin keeps current (the central port proxy's published ports)."""
+    live, other = tmp_path / "items.json", tmp_path / "other.json"
+    state.described["/p"] = {"lists": [], "live": [str(live), str(tmp_path / "none"), str(other)]}
+    assert plugins.live_items("/p", "0a1b2c") == []  # nothing published yet
+    port = {"run_id": "0a1b2c", "ref": ":3000", "url": "http://{host}:3000/", "title": "Port 3000"}
+    live.write_text(json.dumps([port, {"run_id": "ffffff", "url": "x"}, "junk"]))
+    other.write_text('{"run_id": "0a1b2c"}')  # not a list
+    assert plugins.live_items("/p", "0a1b2c") == [port]
+    assert plugins.live_items("/p", None) == [] and plugins.live_items("/q", "0a1b2c") == []
+    live.write_text("[{")  # caught mid-write
+    assert plugins.live_items("/p", "0a1b2c") == []
+
+
+def test_a_runs_port_is_published_where_its_live_item_says(tmp_path):
+    live = tmp_path / "items.json"
+    live.write_text(json.dumps([{"run_id": "0a1b2c", "port": 5173, "upstream": ["127.0.0.1", 40001]},
+                                {"run_id": "0a1b2c", "port": 8000}]))
+    state.described["/p"] = {"live": [str(live)]}
+    assert plugins.published("0a1b2c", 5173) == ("127.0.0.1", 40001)
+    for run_id, port in (("0a1b2c", 8000), ("0a1b2c", 1), ("ffffff", 5173)):
+        with pytest.raises(ValueError, match=f"port {port} of {run_id} is not published"):
+            plugins.published(run_id, port)
+
+
+def test_a_demo_is_up_once_its_server_answers_not_once_its_port_is_published(monkeypatch):
+    """Docker takes a published port's connections before the server in the container listens, and
+    closes them unanswered: the demo's lamp is lit by an HTTP answer, of any status."""
+    def until(item, up):
+        for _ in range(100):
+            if plugins.answering(item)["up"] == up:
+                return True
+            time.sleep(0.05)
+    monkeypatch.setattr(plugins, "UP_EVERY", 0)
+    monkeypatch.setattr(plugins, "_up", {})
+    published = socket.create_server(("127.0.0.1", 0))  # takes the connection, says nothing
+
+    def mute():
+        while True:
+            try:
+                published.accept()[0].close()
+            except OSError:
+                return
+    threading.Thread(target=mute, daemon=True).start()
+    item = {"run_id": "0a1b2c", "port": 5173, "upstream": ["127.0.0.1", published.getsockname()[1]]}
+    assert plugins.answering(item) == {**item, "up": False}  # asked in the background: not up until it said so
+    time.sleep(0.3)
+    assert plugins.answering(item)["up"] is False
+    published.close()
+    with socket.create_server(("127.0.0.1", 0)) as app:
+        item = {**item, "upstream": ["127.0.0.1", app.getsockname()[1]]}
+
+        def answer():
+            c = app.accept()[0]
+            c.recv(1024)
+            c.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+            c.close()
+        threading.Thread(target=answer, daemon=True).start()
+        assert until(item, True)
+    for item in ({"ref": "#3"}, {"upstream": ["h"]}):  # no upstream: nothing to ask
+        assert plugins.answering(item) == item
+
+
+def test_a_servers_answer_is_taken_for_a_while_and_asked_once_at_a_time(monkeypatch):
+    asked = []
+    monkeypatch.setattr(plugins, "threading", NS(Thread=lambda target, args, daemon: NS(start=lambda: asked.append(args))))
+    monkeypatch.setattr(plugins, "_up", {("h", 1): (time.monotonic(), True)})
+    assert plugins.answering({"upstream": ["h", 1]})["up"] is True and asked == []  # fresh
+    plugins._up[("h", 1)] = (-1, True)  # being asked
+    assert plugins.answering({"upstream": ["h", 1]})["up"] is True and asked == []
+    plugins._up[("h", 1)] = (time.monotonic() - plugins.UP_EVERY - 1, True)  # old
+    plugins.answering({"upstream": ["h", 1]})
+    assert asked == [(("h", 1),)] and plugins._up[("h", 1)] == (-1, True)
+
+
+def test_a_runs_checkout_is_found_where_a_plugin_says_it_is(tmp_path):
+    (tmp_path / "proj-20261112-0a1b2c").mkdir()
+    state.described["/proj"] = {"checkout": f"{tmp_path}/*-{{run_id}}"}
+    assert plugins.checkout("/proj", "0a1b2c") == str(tmp_path / "proj-20261112-0a1b2c")
+    assert plugins.checkout("/proj", "ffffff") is None and plugins.checkout("/proj", None) is None
+    assert plugins.checkout("/other", "0a1b2c") is None  # no plugin of that project keeps one
+
+
+def test_a_plugins_command_runs_in_the_runs_checkout(tmp_path, monkeypatch):
+    run = tmp_path / "proj-20261112-0a1b2c"
+    run.mkdir()
+    state.described["/proj"] = {"checkout": f"{tmp_path}/*-{{run_id}}", "commands": {"p": {"list": ["cat", "said"]}}}
+    asked = []
+
+    def run_it(command, cwd, env, **kw):
+        asked.append((command, cwd, env["WEB_RUN_ID"]))
+        return subprocess.CompletedProcess(command, 0, '[{"path": "a.py"}]')
+    monkeypatch.setattr(plugins.subprocess, "run", run_it)
+    assert plugins.plugin_command("/proj", "0a1b2c", "p", "list") == [{"path": "a.py"}]
+    assert asked == [(["cat", "said"], str(run), "0a1b2c")]
+    assert plugins.plugin_command("/proj", "ffffff", "p", "list") is None  # no checkout of that run here
+    assert plugins.plugin_command("/proj", "0a1b2c", "p", "other") is None  # no such command
+    assert plugins.plugin_command("/proj", "0a1b2c", "q", "list") is None  # nor plugin
+    ran(monkeypatch, stdout="not json")
+    assert plugins.plugin_command("/proj", "0a1b2c", "p", "list") is None
+    ran(monkeypatch, raises=subprocess.TimeoutExpired("cat", 20))
+    assert plugins.plugin_command("/proj", "0a1b2c", "p", "list") is None
+
+
+def test_a_plugin_no_project_serves_has_no_server():
+    state.described["/p"] = {"servers": {"p": ["serve"]}}
+    with pytest.raises(ValueError, match="no project here has a server of the plugin q"):
+        plugins.plugin_server("q")

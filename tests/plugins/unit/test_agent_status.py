@@ -1,14 +1,16 @@
 """plugins/agent-status: its web stage, the hook that writes the agent's state to its terminal,
 and notify.py, which posts it to a webhook."""
 import base64
+import io
 import json
 import os
 import re
 import subprocess
+import sys
 import threading
 
 import pytest
-from support.harness import REPO
+from support.harness import REPO, load
 
 
 def test_agent_status_hands_its_webhook_to_the_web_server(sb, described):
@@ -91,3 +93,48 @@ def test_agent_status_posts_idle_and_question_to_its_webhook_but_not_the_boot(tm
     else:
         assert got == [{"text": t, "content": t, "project": "demo", "run_id": "0a1b2c", "status": s, "url": page}
                        for t, s in zip(texts, ["idle", "question"])]
+
+
+notify = load("plugins/agent-status/host/notify.py")
+
+
+@pytest.mark.parametrize("event, text", [
+    ({"status": "working", "before": "idle"}, None),
+    ({"status": "starting"}, None),
+    ({"status": "idle", "before": "starting"}, None),  # the boot
+    ({"status": "idle", "before": "working", "project": "/p/demo"}, "demo: idle, waiting for its next task"),
+    ({"status": "question", "run_id": "0a1b2c"}, "sandbox (0a1b2c): needs you"),  # no project: the sandbox
+    ({"status": "question", "project": "/p/demo", "url": "http://box/chat"}, "demo: needs you\nhttp://box/chat"),
+])
+def test_notify_says_what_a_change_of_status_asks_of_you(event, text):
+    body = notify.message(event, "google-chat")
+    assert (body and body["text"]) == text
+
+
+def test_notify_posts_nothing_for_a_change_it_does_not_tell(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["notify.py", "http://hook.invalid/"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"status": "working"}'))
+    monkeypatch.setattr(notify.urllib.request, "urlopen", lambda *a, **k: pytest.fail("posted"))
+    notify.main()
+
+
+hook = load("plugins/agent-status/bin/agent-status.py")
+
+
+@pytest.mark.parametrize("event, state", [
+    ({"hook_event_name": "Notification", "notification_type": "elicitation_dialog"}, "question"),
+    ({"hook_event_name": "Notification", "message": "Claude needs your permission to use Bash"}, "question"),
+    ({"hook_event_name": "Notification", "notification_type": "auth_success", "message": "signed in"}, None),
+    ({"hook_event_name": "PreToolUse", "tool_name": "ExitPlanMode"}, "question"),
+    ({"hook_event_name": "SubagentStop"}, None),
+])
+def test_the_agent_status_hook_reads_each_event_as_a_state(event, state):
+    assert hook.status(event) == state
+
+
+@pytest.mark.parametrize("stdin", ['{"hook_event_name": "Stop"}', "not json"])
+def test_the_agent_status_hook_without_a_terminal_or_with_a_bad_event_says_nothing(stdin):
+    """No ancestor on a pty (run from a pipeline here) or an event it cannot read: never in the way."""
+    done = subprocess.run([REPO / "plugins/agent-status/bin/agent-status.py"], input=stdin, text=True,
+                          capture_output=True, start_new_session=True)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")

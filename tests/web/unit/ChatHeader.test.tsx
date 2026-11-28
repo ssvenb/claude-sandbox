@@ -1,0 +1,50 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { ChatHeader } from '@ui/components/chat/ChatHeader';
+import { item, session } from './fixtures';
+
+function header(over: Partial<Parameters<typeof ChatHeader>[0]> = {}) {
+  const props = {
+    session: session({ project: '/code/demo', run_id: 'r1', title: 'Fix it' }), gone: false, info: { agent: 'claude', model: 'opus' },
+    state: 'working' as const, items: [], bar: null, actions: null, onStop: vi.fn(), onDelete: vi.fn(), ...over,
+  };
+  return { ...props, ...render(<ChatHeader {...props} />) };
+}
+
+describe('ChatHeader', () => {
+  it('says which session this is, of which project, run and agent, and how it is doing', () => {
+    const { container } = header();
+    expect(container.querySelector('.who')!.textContent).toBe('Fix itdemo / r1 / claude, opus');
+    expect(container.querySelector('.state')!.textContent).toBe('Working');
+  });
+
+  it("stops and deletes the session; an ended one only deletes", () => {
+    const { onStop, onDelete, unmount } = header();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop session' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete session' }));
+    expect([onStop.mock.calls.length, onDelete.mock.calls.length]).toEqual([1, 1]);
+    unmount();
+    const { container } = header({ state: null });
+    expect(container.querySelector('.state')!.textContent).toBe('Ended');
+    expect(screen.queryByRole('button', { name: 'Stop session' })).toBeNull();
+  });
+
+  it("shows the run's items, and what the plugins put in it", () => {
+    header({ items: [item({ ref: '#3', url: 'https://pr' })], bar: <i>bar</i>, actions: <i>act</i>, start: <i>start</i>, end: <i>end</i> });
+    expect(screen.getByRole('link', { name: /#3/ }).getAttribute('href')).toBe('https://pr');
+    for (const t of ['bar', 'act', 'start', 'end']) expect(screen.getByText(t)).toBeTruthy();
+  });
+
+  it('opens the row of buttons on a phone', () => {
+    const { container } = header();
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(container.querySelector('header')!.className).toBe('open');
+  });
+
+  it('says there is no session once it is gone, and nothing before it is known', () => {
+    const { container, unmount } = header({ gone: true });
+    expect(container.querySelector('.who')!.textContent).toBe('No session');
+    unmount();
+    expect(header({ session: null }).container.querySelector('header')!.childElementCount).toBe(0);
+  });
+});

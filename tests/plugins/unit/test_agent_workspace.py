@@ -1,0 +1,113 @@
+"""plugins/agent-workspace: the run's checkout mirror, its cleanup, and VS Code beside it (host/vscode.py)."""
+import importlib.util
+import json
+import os
+
+import pytest
+from support.harness import REPO
+
+# --- agent-workspace -----------------------------------------------------------------------
+
+def test_agent_workspace_mounts_a_fresh_dir_and_removes_it_after(sb):
+    mirrors = sb.tmp / "mirrors"
+    run = sb.plugin("agent-workspace", AGENT_WORKSPACE_DIR=mirrors).ok()
+    run_dir = mirrors / "project-20260102-abc123"
+    assert run.mounts == [f"{run_dir}:/workspace"]
+    assert not run_dir.exists()
+
+
+def _undeletable_mirror(sb):
+    """A run's mirror holding a file your rm cannot delete, as one a container's own user wrote."""
+    run_dir = sb.tmp / "mirrors/project-20260102-abc123"
+    (run_dir / "neo4j/data").mkdir(parents=True)
+    (run_dir / "neo4j/data/store").write_text("x")
+    (run_dir / "neo4j/data").chmod(0o555)
+    return run_dir
+
+
+def test_agent_workspace_removes_what_its_containers_wrote_as_root(sb):
+    run_dir = _undeletable_mirror(sb)
+    calls = sb.tmp / "docker-calls"
+    # Stands in for root in the throwaway container, who may delete anything under the mount.
+    sb.stub("docker", f'''echo "$*" >>"{calls}"
+chmod -R u+w "{run_dir}" && find "{run_dir}" -mindepth 1 -delete
+''')
+    run = sb.plugin("agent-workspace", AGENT_WORKSPACE_DIR=sb.tmp / "mirrors", AGENT="claude", RESUME=1).ok()
+    assert "Clearing" in run.out and "Permission denied" not in run.out + run.err
+    assert not run_dir.exists()  # emptied for the run, then removed on exit
+    call = calls.read_text()
+    assert f"-v {run_dir}:/mirror" in call and "--network none" in call and "claude-agent:claude" in call
+
+
+def test_agent_workspace_says_how_to_remove_what_it_cannot(sb):
+    run_dir = _undeletable_mirror(sb)
+    sb.stub("docker", "exit 1")
+    run = sb.plugin("agent-workspace", AGENT_WORKSPACE_DIR=sb.tmp / "mirrors", RESUME=1).dies("has to be empty")
+    assert f"sudo rm -rf '{run_dir}'" in run.err and "Permission denied" not in run.err
+    (run_dir / "neo4j/data").chmod(0o755)
+
+
+def test_agent_workspace_names_a_url_repos_dir_after_the_repo(sb):
+    for url in ("https://github.com/acme/widgets.git", "git@github.com:widgets.git"):
+        run = sb.plugin("agent-workspace", AGENT_WORKSPACE_DIR=sb.tmp / "m", HOST_CWD="", REPO_URL=url).ok()
+        assert run.mounts == [f"{sb.tmp}/m/widgets-20260102-abc123:/workspace"]
+
+
+def test_agent_workspace_cleanup_can_be_turned_off(sb):
+    mirrors = sb.tmp / "mirrors"
+    sb.plugin("agent-workspace", AGENT_WORKSPACE_DIR=mirrors, AGENT_WORKSPACE_CLEANUP=0).ok()
+    assert (mirrors / "project-20260102-abc123").is_dir()
+
+
+def test_agent_workspace_resume_reuses_and_empties_the_runs_dir(sb):
+    old = sb.tmp / "mirrors/project-20251231-abc123"
+    old.mkdir(parents=True)
+    (old / "uncommitted.txt").write_text("x")
+    run = sb.plugin("agent-workspace", AGENT_WORKSPACE_DIR=sb.tmp / "mirrors", RESUME=1,
+                    AGENT_WORKSPACE_CLEANUP=0).ok()
+    assert run.mounts == [f"{old}:/workspace"]
+    assert "Clearing" in run.out
+    assert list(old.iterdir()) == []
+
+
+def test_agent_workspace_tells_the_page_where_a_runs_checkout_is(sb, described):
+    assert described("agent-workspace")["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
+    sb.config({"plugins": {"agent-workspace": {"dir": "/srv/mirrors"}}})  # the project's own setting, as for a run
+    assert described("agent-workspace")["checkout"] == "/srv/mirrors/*-{run_id}"
+    server, mirrors = described("agent-workspace")["servers"]["agent-workspace"]  # VS Code, on its first use
+    assert server.endswith("/plugins/agent-workspace/host/vscode.py") and mirrors == "/srv/mirrors"
+
+
+@pytest.fixture
+def vscode():
+    """agent-workspace's host/vscode.py, as a module."""
+    spec = importlib.util.spec_from_file_location("vscode", REPO / "plugins/agent-workspace/host/vscode.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_vscode_runs_in_a_container_of_its_own_with_only_the_mirrors(monkeypatch, vscode):
+    monkeypatch.setenv("WEB_SOCKET", "/tmp/sandbox-x/socket/socket")
+    command = vscode.run("/home/me/.agent-workspaces", "/home/me/.local/share/claude-sandbox/vscode")
+    mounts = [command[i + 1] for i, a in enumerate(command) if a == "-v"]
+    assert mounts[:3] == ["/home/me/.local/share/claude-sandbox/vscode:/data",
+                          "/home/me/.agent-workspaces:/home/me/.agent-workspaces",
+                          "/tmp/sandbox-x/socket:/tmp/sandbox-x/socket"]  # not the log next to it
+    assert mounts[3].endswith(":/opt/vscode:ro") and len(mounts) == 4
+    assert {"--cap-drop", "ALL", "no-new-privileges", f"{os.getuid()}:{os.getgid()}"} <= set(command)
+    assert command[-3:] == ["python3", "/opt/vscode/vscode.py", "--serve"]
+
+
+def test_vscode_settings_are_applied_over_the_ones_already_there(tmp_path, vscode):
+    file = tmp_path / "data/Machine/settings.json"
+    assert vscode.data(tmp_path) == tmp_path
+    assert json.loads(file.read_text()) == {"chat.disableAIFeatures": True}
+    file.write_text('{"editor.fontSize": 15, "chat.disableAIFeatures": false}')
+    vscode.data(tmp_path)
+    assert json.loads(file.read_text()) == {"editor.fontSize": 15, "chat.disableAIFeatures": True}
+    file.write_text('{\n  // mine\n  "editor.fontSize": 15\n}')
+    vscode.data(tmp_path)  # with comments it is left as it is
+    assert "// mine" in file.read_text()
+    user = json.loads((tmp_path / "data/User/settings.json").read_text())
+    assert user["security.workspace.trust.startupPrompt"] == "never"  # the agent's folders stay restricted

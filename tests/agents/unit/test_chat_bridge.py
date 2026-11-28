@@ -70,11 +70,11 @@ def test_the_sdk_is_imported_from_where_the_agents_install_put_it():
                  AGENT_SDK_DIR=str(REPO / "tests/stubs/sdk")) == '{"kind":"stdio","path":"p"}'
 
 
-@pytest.mark.parametrize("cmd, kind", [(None, "fallback"), ("  ", "fallback"), ("/bin/agent", "itself"), ("wrap --x /bin/agent", "wrapper")])
+@pytest.mark.parametrize("cmd, kind", [(None, "given"), ("  ", "given"), ("/bin/agent", "itself"), ("wrap --x /bin/agent", "wrapper")])
 def test_a_launch_command_with_arguments_becomes_one_executable(tmp_path, cmd, kind):
     env = {"TMPDIR": str(tmp_path)} | ({"AGENT_LAUNCH_CMD": cmd} if cmd is not None else {})
-    path = json.loads(value("executable('/usr/bin/claude')", **env))
-    if kind == "fallback":
+    path = json.loads(value("executable('claude', '/usr/bin/claude')", **env))
+    if kind == "given":
         assert path == "/usr/bin/claude"
     elif kind == "itself":
         assert path == "/bin/agent"
@@ -82,6 +82,22 @@ def test_a_launch_command_with_arguments_becomes_one_executable(tmp_path, cmd, k
         script = tmp_path.joinpath(path).resolve()
         assert script.read_text() == '#!/bin/sh\nexec wrap --x /bin/agent "$@"\n'
         assert oct(script.stat().st_mode & 0o777) == "0o700"
+
+
+def test_without_a_launch_command_or_a_given_one_the_cli_is_found_on_the_path(tmp_path):
+    for tool in ("node", "sh"):
+        (tmp_path / tool).symlink_to(shutil.which(tool))
+    path = str(tmp_path)  # holding no claude
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "claude").write_text("#!/bin/sh\n")
+    (other / "claude").chmod(0o755)
+    assert json.loads(value("executable('claude', '')", PATH=f"{other}:{path}")) == str(other / "claude")
+    done = subprocess.run(["node", "--input-type=module", "-e", f"import {{ executable }} from {json.dumps(str(REPO / 'src/services/chat/chat-bridge.mjs'))};"
+                           "await executable('claude'); console.log('went on');"], capture_output=True, text=True, timeout=30,
+                          env={"PATH": path, "AGENT_LAUNCH_CMD": ""})
+    assert done.returncode == 1 and "went on" not in done.stdout
+    assert json.loads(done.stdout.lstrip(RS)) == {"type": "notice", "level": "error", "text": "There is no claude on the PATH: the agent cannot start."}
 
 
 def test_commands_are_each_json_line_of_stdin_until_it_closes():

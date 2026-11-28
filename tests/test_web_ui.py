@@ -2,13 +2,13 @@
 dashboard, a session's chat from its first moment, tabs, closing, favicons, CI marks, day and night.
 
 The server runs from a copy of src/server with the built pages (web/dist, built first when
-it is missing or older than its sources: see test_web.build_ui), next to a stand-in run.sh
+it is missing or older than its sources: see web_support.build_ui), next to a stand-in run.sh
 (tests/stubs/chat_run.py):
 `--web` answers with the JSON below (what the plugins would describe, tested on their own in
 test_plugin_hosts.py), `--web-action` is logged to `actions`, and a session is a sandbox that boots
 and then an agent behind a chat bridge, whose turn depends on what it is asked ("ask", "long", …).
 `docker` does nothing (stopping a session removes its container), `code` is the stand-in from
-test_web.py. Skipped without Playwright (pip install playwright, then
+web_support.py. Skipped without Playwright (pip install playwright, then
 `python -m playwright install chromium`, or a chromium on the PATH).
 """
 import base64
@@ -22,7 +22,7 @@ import urllib.request
 import pytest
 
 from conftest import REPO
-from test_web import FAKE_DOCKER, STUB, ui_dist  # noqa: F401 (a fixture)
+from web_support import FAKE_DOCKER, STUB, ui_dist  # noqa: F401 (a fixture)
 
 sync_api = pytest.importorskip("playwright.sync_api")
 
@@ -77,7 +77,7 @@ def board(tmp_path, browser, ui_dist):
     checkout.mkdir(parents=True)
     (tmp_path / "projects").mkdir()
     (tmp_path / "projects/proj.json").write_text(json.dumps({"repo": str(project)}))
-    proc = subprocess.Popen([sys.executable, sandbox / "src/server/server.py", "--port", "0", "--projects", tmp_path / "projects"],
+    proc = subprocess.Popen([sys.executable, sandbox / "src/server/main.py", "--port", "0", "--projects", tmp_path / "projects"],
                             stdout=subprocess.PIPE, text=True,
                             env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
                                  "SHELL": "/bin/sh", "XDG_DATA_HOME": str(tmp_path / "data"), "STUB_BOOT": "0.02"})

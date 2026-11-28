@@ -122,12 +122,12 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     file.chmod(0o600)
     monkeypatch.setenv("SANDBOX_AUTH_FILE", str(file))
     sys.path.insert(0, str(REPO / "src/server"))
-    import server
+    from domain import projects
     example = json.loads((REPO / ".claude-sandbox.example.json").read_text())
-    server.check_config(example)
+    projects.check_config(example)
     file.write_text(json.dumps({"cribl": {"type": "api-key"}}))
     with pytest.raises(ValueError, match=r"routes\[1\]\.auth\.credential: no api-key or oauth2-client or gcp-service-account called 'azure-openai' in .* \(there: cribl\)"):
-        server.check_config(example)
+        projects.check_config(example)
 
 
 def test_settings_fragments_are_json_objects():
@@ -140,7 +140,7 @@ def test_scripts_run_directly_are_executable_in_git():
     listed = subprocess.run(["git", "ls-files", "-s"], cwd=REPO, capture_output=True, text=True,
                             check=True).stdout
     modes = {line.split("\t")[1]: line.split()[0] for line in listed.splitlines()}
-    direct = ["run.sh", "install.sh", "src/server/serve.sh", "src/server/server.py", "src/server/holder.py", "src/boot/agent-setup.sh"] + [
+    direct = ["run.sh", "install.sh", "src/server/serve.sh", "src/server/main.py", "src/server/infra/holder.py", "src/boot/agent-setup.sh"] + [
         path for path in modes if re.match(r"plugins/[^/]+/(host|root|bin)/", path)]
     for path in direct:  # a symlink runs its target, which is listed too
         assert modes[path] in ("100755", "120000"), path

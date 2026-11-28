@@ -45,7 +45,7 @@ claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR, --
 ```
 
 The projects are the `<name>.json` files in `~/.config/claude-sandbox/projects`. `claude-sandbox-web` is
-`src/server/serve.sh`, the server (`src/server/server.py`) in the uv environment.
+`src/server/serve.sh`, the server (`src/server/main.py`) in the uv environment.
 
 The server has no login of its own. To open it beyond this machine, put Google sign-in in front of
 it with `src/server/serve-oauth.sh`, which runs the server on `127.0.0.1:8786` (`SANDBOX_WEB_UPSTREAM_PORT`)
@@ -202,10 +202,31 @@ chat its markdown ([react-markdown](https://github.com/remarkjs/react-markdown),
 diffs ([jsdiff](https://github.com/kpdecker/jsdiff)), all bundled; only the fonts come from a CDN. To work on it, run the server and `npm run dev` in
 `web`, which serves the pages with hot reload and passes `/api` on to the server on port 8787.
 It listens on loopback only and has no login — use an SSH tunnel to reach it from elsewhere.
-Sessions outlive the server: each runs under `src/server/holder.py`, which keeps its output while no server
+Sessions outlive the server: each runs under `src/server/infra/holder.py`, which keeps its output while no server
 listens, and the next server takes them back from `~/.local/state/claude-sandbox/sessions`, running or
 ended, so a restart (the dashboard's update button, say) cuts nothing off. One whose holder went without saying how it ended (the machine rebooted) is resumed, once Docker answers, and carries on as it was. Under systemd each holder
 runs in a scope of its own (`systemd-run --user --scope`), outside the server unit's cgroup.
+
+### How the server is built
+
+[src/server](src/server) is three layers, each calling only the one below it:
+
+- **`api/`** (and `front.py`, `proxy.py`): HTTP and nothing else. A route takes its request
+  (a shape in `api/models.py`), calls the domain and answers; it decides nothing itself.
+  `front.py` comes before the routes: the guard, a plugin's server under `/plugins/<name>/`, a
+  run's demo subdomain.
+- **`domain/`**: what the server is about, as plain Python that knows nothing of HTTP (no
+  FastAPI in it): sessions, projects, plugins, authentications, sign-ins. What does not hold
+  is `errors.NotFound` or `errors.Conflict`, which the API answers with 404 and 409. What
+  everything shares while the server runs is in `domain/state.py` (its sessions, what
+  plugins last said, the lock over them), not scattered over modules.
+- **`infra/`**: what touches the machine: paths, `run.sh` and the holder processes, unix
+  sockets, files written in one step.
+
+A module names another's by its module (`sessions.start(…)`, `state.sessions`), never by
+importing the name alone: where the layers meet stays visible, and a test can replace what a
+module uses. The domain is threads and locks, as the sessions' holders are; `async` is for the
+edge only (a chat's event stream, the proxy). `main.py` starts it all.
 
 ### The API
 
@@ -461,7 +482,7 @@ in its `plugin.json`, an agent in its `agent.json`, the sandbox itself in
 [src/orchestrator/kernel.json](src/orchestrator/kernel.json) — as a `settings` list. It sits with its owner in the file:
 the sandbox's at the top (`"agent": "copilot"`), an agent's under `.agents["<agent>"]`, a
 plugin's in its own section, `.plugins["<plugin>"]`. The web UI draws its settings form from
-these, and `src/server/server.py` checks values against them before it writes the file.
+these, and the web server (`src/server/domain/projects.py`) checks values against them before it writes the file.
 
 ```json
 "settings": [
@@ -1051,7 +1072,7 @@ The core is grouped by role under `src/`; each folder has one reason to change.
 | [src/services/credentials/](src/services/credentials) | `register_credential`: minting on the host, refreshing, the `/run/credentials` mount |
 | [src/services/settings/](src/services/settings) | the agent's managed policy: `merge-settings.py` deep-merges plugin fragments into `settings-base.json` |
 | [src/services/chat/](src/services/chat) | `chat-bridge.mjs`: the chat events the agents' `chat.mjs` speak and the web UI draws |
-| [src/server/](src/server) | **the web UI's server** over `run.sh`: `server.py` (sessions, PRs and issues, a tunnel to `code serve-web`, the pages), `holder.py` (what keeps a session running through a restart of the server), `serve.sh` (starts it in the uv environment), `serve-oauth.sh` (the same behind Google sign-in) |
+| [src/server/](src/server) | **the web UI's server** over `run.sh`: `main.py` (starts it), `api/` (the routes by resource, and their shapes in `api/models.py`), `front.py` and `proxy.py` (the guard, a tunnel to a plugin's server such as `code serve-web`, demo subdomains), `domain/` (sessions, projects, plugins, authentications, sign-ins: what the server is about, HTTP aside), `infra/` (paths, the processes and sockets, `holder.py`: what keeps a session running through a restart of the server), `serve.sh` (starts it in the uv environment), `serve-oauth.sh` (the same behind Google sign-in) |
 | [web/](web) | the web UI's pages — a React app (Vite, TypeScript): the dashboard and a session's chat (`src/pages`), their components by feature (`src/components`), `src/hooks`, `src/api`, `src/lib`, `src/styles` |
 | [agents/](agents) | the agents themselves |
 | [plugins/](plugins) | the plugins themselves |

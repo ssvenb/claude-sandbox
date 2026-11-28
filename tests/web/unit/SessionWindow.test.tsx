@@ -1,0 +1,34 @@
+import { fireEvent, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { SessionWindow } from '@ui/components/dashboard/SessionWindow';
+import type { Session } from '@ui/api/types';
+import { onBoard } from './board';
+import { item, session } from './fixtures';
+
+const doing = (s: Session) => onBoard(<SessionWindow session={s} items={[]} />).container.querySelector('.doing')!.textContent;
+
+describe('SessionWindow', () => {
+  it('is a window named for its session, how it is doing spelled out for a screen reader', () => {
+    const { container } = onBoard(<SessionWindow session={session({ title: 'Fix it', status: 'question' })} items={[]} />);
+    expect(screen.getByRole('article').getAttribute('aria-label')).toBe('Fix it: waiting on your answer');
+    expect(container.querySelector('article')!.className).toBe('window question');
+  });
+
+  it('says what the session is at: messages waiting, the tool it runs, else what it last said', () => {
+    expect(doing(session({ status: 'starting', waiting: 2 }))).toBe('2 messages waiting');
+    expect(doing(session({ status: 'starting', waiting: 1 }))).toBe('1 message waiting');
+    expect(doing(session({ status: 'working', activity: 'Run make' }))).toBe('Run make');
+    expect(doing(session({ status: 'idle', said: '# Done\n\nAll **good**' }))).toBe(' Done All good');
+  });
+
+  it('opens, stops and deletes its session, and opens its items', () => {
+    const s = session();
+    const { actions } = onBoard(<SessionWindow session={s} items={[item({ ref: '#3' })]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Session 0a1b2c' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop session' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete session' }));
+    fireEvent.click(screen.getByRole('link', { name: /#3/ }));
+    expect([actions.show, actions.stop, actions.remove].map(f => f.mock.calls[0])).toEqual([[s], [s], [s]]);
+    expect(actions.openItem.mock.calls[0]![2]).toBe(s);
+  });
+});

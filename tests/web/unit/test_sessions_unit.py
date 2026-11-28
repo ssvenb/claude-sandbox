@@ -415,6 +415,7 @@ def test_a_deleted_session_is_forgotten_and_what_it_held_let_go_of_once_it_has_e
     ended._end(0)
     sessions.remove(ended)
     assert not ended.dir.exists()
+    ended.save()  # nowhere to save it any more: nothing to do
     sessions.drop(ended)  # forgotten already
 
 
@@ -553,7 +554,12 @@ def test_the_next_server_takes_back_every_session_the_last_one_left(monkeypatch,
 
 def test_sessions_that_went_with_the_machine_are_resumed_once_docker_answers(monkeypatch, capsys):
     asked, resumed = [], []
-    monkeypatch.setattr(sessions.subprocess, "run", lambda cmd, **_: (asked.append(cmd), subprocess.CompletedProcess(cmd, int(len(asked) < 3)))[1])
+    def docker(cmd, **_):
+        asked.append(cmd)
+        if len(asked) == 1:
+            raise subprocess.TimeoutExpired(cmd, 30)  # not up yet after a boot
+        return subprocess.CompletedProcess(cmd, int(len(asked) < 3))
+    monkeypatch.setattr(sessions.subprocess, "run", docker)
     monkeypatch.setattr(sessions.time, "sleep", lambda _: None)
 
     def resume(project, kind, run_id, once=False):

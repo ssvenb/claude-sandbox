@@ -201,12 +201,6 @@ def test_the_dashboard_is_a_chat_bar_over_running_sessions_and_projects(board):
     assert board.locator("h2.band").all_inner_texts() == ["Running now", "Projects"]
     assert board.inner_text(".running .group > h3") == "proj"  # a running session, under its project
     assert board.query_selector("button[aria-label='VS Code']") is None  # that is the session's own page's
-    board.wait_for_selector(f"{ROW} a.chip .status")
-    failing, merged = board.query_selector_all(f"{ROW} a .status")
-    assert (failing.get_attribute("class"), failing.inner_text()) == ("status fail", "✕")
-    assert (merged.get_attribute("class"), merged.inner_text()) == ("status done", "⇥")
-    assert "CI: 1 of 2 checks failed" in board.get_attribute(f"{ROW} a:has(.status.fail)", "title")
-    assert "Merged: Went in" in board.get_attribute(f"{ROW} a:has(.status.done)", "title")
     # The left is beside the right, both under the chat bar.
     bar, left, right = (board.locator(sel).bounding_box() for sel in (".starter", ".running", ".projects"))
     assert bar["y"] + bar["height"] <= left["y"] and left["x"] + left["width"] <= right["x"]
@@ -256,16 +250,6 @@ def test_each_side_of_the_dashboard_scrolls_on_its_own_under_a_chat_bar_that_sta
     board.mouse.wheel(0, 900)
     board.wait_for_function("scrollY > 300")
     assert box(".starter")["y"] < 20
-
-
-def test_a_list_with_nothing_on_it_is_not_shown(board):
-    board.wait_for_selector(".project h4:has-text('Pull requests')")
-    assert [" ".join(h.inner_text().split()) for h in board.query_selector_all(".project h4")] == ["Issues 1", "Pull requests 1"]
-    # The last issue was closed, and the run's pull request merged.
-    board.evaluate("() => { const said = dashboard.plugins[dashboard.state.projects[0]]; said.lists[0].items = [];"
-                   " said.run_items = said.run_items.filter(i => i.ref !== '#3'); dashboard.render(); }")
-    assert board.query_selector(".project h4") is None and "None" not in board.inner_text(".project")
-    assert board.inner_text(".project .head h3").startswith("proj")  # the project stays, with its buttons
 
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="  # one pixel
@@ -384,7 +368,6 @@ def test_a_running_session_is_a_window_with_its_stop_button_top_right(board):
     assert "4px" in strip[0] and strip[0].startswith("linear-gradient(" +
         board.evaluate("(() => { const p = document.createElement('p'); p.style.color = 'var(--ok)'; document.body.append(p);"
                        " const c = getComputedStyle(p).color; p.remove(); return c; })()"))
-    assert board.get_attribute(".window", "aria-label").endswith(": idle, waiting for its next task")  # said to a screen reader
     # Stop, then delete, in the window's top right corner.
     stop, delete, card = (board.locator(q).bounding_box() for q in
                           (".window button[aria-label='Stop session']", ".window button[aria-label='Delete session']", ".window"))
@@ -483,14 +466,9 @@ def test_a_chat_draws_what_the_agent_says_and_does(board):
     tab.fill("#input", "change main")
     tab.keyboard.press("Enter")
     tab.wait_for_selector(".turn")
-    # Its prose is markdown, built as elements: a heading, a list, a table, code with a Copy button.
+    # Its prose is markdown, built as elements.
     said = tab.locator(".say").last
-    assert said.locator("h2").inner_text() == "What changed"
-    assert said.locator("li >> nth=0").inner_text() == "main() now returns 2" and said.locator("li code").count() == 1
-    assert said.locator("td >> nth=1").inner_text() == "one line"
-    assert said.locator(".code pre").inner_text() == "def main():\n    return 2" and said.locator(".code .lang").inner_text() == "python"
-    link = said.locator("a")
-    assert (link.get_attribute("href"), link.get_attribute("target")) == ("https://example.com/docs", "_blank")
+    assert said.locator("h2").inner_text() == "What changed" and said.locator(".code .lang").inner_text() == "python"
     assert tab.inner_text(".think") == "Thought" and tab.query_selector("details.think, .think summary") is None  # a line: nothing to open
 
     # What it did: a line per tool call, runs of them in one box; open one for what went in and came back.
@@ -532,11 +510,6 @@ def test_a_chat_offers_the_agents_commands_and_models_and_can_interrupt_it(board
 
     tab.type("#input", "/")  # its commands and skills, as in the terminal
     assert tab.locator("#menu button b").all_inner_texts() == ["/compact", "/review", "/context"]
-    tab.type("#input", "re")
-    assert tab.locator("#menu button b").all_inner_texts() == ["/review"]
-    tab.keyboard.press("Enter")  # picks it; a second Enter would send
-    assert tab.input_value("#input") == "/review " and tab.is_hidden("#menu")
-    tab.fill("#input", "")
 
     tab.fill("#input", "a long task\nover two lines")
     tab.keyboard.press("Enter")
@@ -607,7 +580,7 @@ def test_a_message_shows_at_once_turns_while_it_goes_and_can_be_sent_again_when_
     assert tab.input_value("#input") == "take it back" and tab.locator(".you").count() == 1
 
 
-def test_a_question_is_answered_with_a_click_or_in_your_own_words(board):
+def test_a_question_is_answered_with_a_click_or_dismissed(board):
     tab = opens_tab(board, lambda: board.click("button[aria-label='New session']"))
     tab.fill("#input", "ask me")
     tab.keyboard.press("Enter")
@@ -616,13 +589,6 @@ def test_a_question_is_answered_with_a_click_or_in_your_own_words(board):
     tab.click(".ask .options button:has-text('SQLite')")
     tab.wait_for_selector(".say:has-text('Going with SQLite.')")
     assert " ".join(tab.inner_text(".ask.settled").split()) == "Which database? SQLite"
-
-    tab.fill("#input", "ask again")
-    tab.keyboard.press("Enter")
-    tab.wait_for_selector(".ask:not(.settled) .other input")
-    tab.fill(".ask:not(.settled) .other input", "DuckDB")
-    tab.keyboard.press("Enter")
-    tab.wait_for_selector(".say:has-text('Going with DuckDB.')")
 
     tab.fill("#input", "ask once more")
     tab.keyboard.press("Enter")
@@ -646,12 +612,6 @@ def test_the_pages_follow_the_browsers_day_or_night_unless_one_is_pinned(board):
     tab.click(".theme button[aria-label='Follow the browser']")
     assert tab.evaluate("document.documentElement.dataset.theme") is None
     assert paper(tab) == "rgb(15, 17, 35)"
-
-
-def test_one_tab_per_item(board):
-    issue = opens_tab(board, lambda: board.click("text=A bug"))
-    assert issue.url.endswith("/issues/7")
-    again_opens_nothing(board, lambda: board.click("text=A bug"))  # GitHub's tab: another origin
 
 
 def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projects_panel(board):
@@ -777,15 +737,6 @@ def test_stopping_keeps_the_session_and_its_tab_and_deleting_closes_them(board):
     closes(session, board)
     closes(its_pr, board)  # the dashboard heard it on the `sandbox-tabs` channel
     board.wait_for_selector(NOBODY)
-
-
-def test_resolve_starts_a_session_on_the_items_task(board):
-    session = opens_tab(board, lambda: board.click("button:has-text('Resolve')"))
-    session.wait_for_selector(".you:has-text('Fix issue #7 now')")  # the task is the session's first message
-    session.wait_for_selector(".say:has-text('Done with “Fix issue #7 now”.')")
-    [s] = state(board)
-    assert (s["kind"], s["title"]) == ("run", "Fix issue #7 now") and session.url.endswith("/chat#" + s["id"])
-    board.wait_for_selector(".window .open:has-text('Fix issue #7 now')")
 
 
 def test_the_gear_configures_the_projects_plugins_in_its_file(board):

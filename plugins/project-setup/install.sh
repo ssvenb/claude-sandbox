@@ -2,6 +2,7 @@
 # Build-time install (root, during docker build): the project's Node ($BUILD_NODE, into /opt/node,
 # which the Dockerfile puts on PATH), the recipes in $BUILD_TOOLS, then the packages in
 # $BUILD_TOOLS_APT / _NPM / _PIP. All are build args (see host.sh and the Dockerfile's defaults).
+# The sandbox's own Node is not this one: the Dockerfile copies it from the official image.
 # The lists hold names validated on the host and are expanded unquoted; -f keeps ruff==0.6.* a name.
 set -euf
 
@@ -11,7 +12,55 @@ apt_install() {
   rm -rf /var/lib/apt/lists/*
 }
 
-[ -z "${BUILD_NODE:-}" ] || /usr/local/lib/sandbox/install-node.sh "$BUILD_NODE" /opt/node
+# An official Node.js release, checked against its SHASUMS256.txt, into $2 (replacing what it
+# held). $1 is a major ("22": its latest release) or an exact release ("22.13.0"). NODE_DIST (a
+# mirror; default nodejs.org) and NODE_ARCH (default: this machine's) are for tests.
+install_node() {
+  _n_version=$1 _n_dir=$2
+  # grep -x matches line by line, so a version with a newline in it is none.
+  case "$_n_version" in *"
+"*) _n_version="" ;; esac
+  if printf '%s' "$_n_version" | grep -Eqx '[0-9]+'; then
+    _n_release="latest-v$_n_version.x"
+  elif printf '%s' "$_n_version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then
+    _n_release="v$_n_version"
+  else
+    echo "project-setup: give a Node major (22) or an exact release (22.13.0), not '$1'" >&2
+    return 2
+  fi
+  _n_arch=${NODE_ARCH:-}
+  if [ -z "$_n_arch" ]; then
+    case "$(uname -m)" in
+      x86_64) _n_arch=x64 ;;
+      aarch64 | arm64) _n_arch=arm64 ;;
+      armv7l | ppc64le | s390x) _n_arch=$(uname -m) ;;
+      *) echo "project-setup: no Node build for $(uname -m)" >&2; return 1 ;;
+    esac
+  fi
+  _n_url="${NODE_DIST:-https://nodejs.org/dist}/$_n_release"
+  _n_tmp=$(mktemp -d)
+  if ! curl -fsSL "$_n_url/SHASUMS256.txt" -o "$_n_tmp/SHASUMS256.txt"; then
+    echo "project-setup: no Node release $_n_version at $_n_url" >&2; rm -rf "$_n_tmp"; return 1
+  fi
+  _n_tarball=$(sed -n "s/^[0-9a-f]\{64\}  \(node-v[0-9.]*-linux-$_n_arch\.tar\.gz\)$/\1/p" "$_n_tmp/SHASUMS256.txt" | head -n 1)
+  if [ -z "$_n_tarball" ]; then
+    echo "project-setup: Node $_n_version has no build for linux-$_n_arch" >&2; rm -rf "$_n_tmp"; return 1
+  fi
+  curl -fsSL "$_n_url/$_n_tarball" -o "$_n_tmp/$_n_tarball"
+  if ! (cd "$_n_tmp" && grep "  $_n_tarball\$" SHASUMS256.txt | sha256sum -c - >/dev/null); then
+    echo "project-setup: $_n_tarball does not match its checksum" >&2; rm -rf "$_n_tmp"; return 1
+  fi
+  rm -rf "$_n_dir"
+  mkdir -p "$_n_dir"
+  tar -xzf "$_n_tmp/$_n_tarball" --strip-components=1 --no-same-owner -C "$_n_dir"
+  rm -rf "$_n_tmp"
+  echo "🔧 project-setup: node $("$_n_dir/bin/node" --version) in $_n_dir"
+}
+
+# PROJECT_NODE_DIR is for tests; the Dockerfile puts /opt/node/bin on PATH.
+if [ -n "${BUILD_NODE:-}" ]; then
+  install_node "$BUILD_NODE" "${PROJECT_NODE_DIR:-/opt/node}"
+fi
 
 for tool in ${BUILD_TOOLS:-}; do
   echo "🔧 project-setup: $tool"

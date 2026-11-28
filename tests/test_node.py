@@ -1,8 +1,10 @@
-"""The image's Node helpers: install-node.sh (the sandbox's Node and the project's) and
-sandbox-node-bins.sh (the sandbox's npm-installed commands on PATH, run on its own Node).
+"""The image's two Nodes: the project's, which project-setup's install.sh builds in
+(BUILD_NODE), and the sandbox's own, whose npm-installed commands sandbox-node-bins.sh puts on
+PATH to run on it.
 
-install-node.sh fetches from a stand-in for nodejs.org/dist on disk (NODE_DIST=file://…), so
-nothing here needs the network; tests/e2e installs a real release.
+install.sh runs here as the build runs it, with no recipes or packages, installing into a temp
+dir (PROJECT_NODE_DIR) from a stand-in for nodejs.org/dist on disk (NODE_DIST=file://…), so
+nothing here needs root or the network; tests/e2e installs a real release.
 """
 import hashlib
 import io
@@ -15,7 +17,7 @@ import pytest
 
 from conftest import REPO
 
-INSTALL = REPO / "src/contract/container/install-node.sh"
+INSTALL = REPO / "plugins/project-setup/install.sh"
 BINS = REPO / "src/contract/container/sandbox-node-bins.sh"
 
 
@@ -40,13 +42,15 @@ def release(dist: Path, folder: str, version: str, arch: str = "x64", corrupt: b
         f"{digest}  {name}.tar.gz\n")
 
 
-def install(tmp_path: Path, *args: str, arch: str = "x64"):
-    env = {**os.environ, "NODE_DIST": f"file://{tmp_path / 'dist'}", "NODE_ARCH": arch}
-    return subprocess.run(["sh", str(INSTALL), *args], env=env, capture_output=True, text=True)
+def install(tmp_path: Path, version: str, dest: str, arch: str = "x64"):
+    """project-setup's install.sh with BUILD_NODE=version and nothing else to do."""
+    env = {**os.environ, "NODE_DIST": f"file://{tmp_path / 'dist'}", "NODE_ARCH": arch,
+           "BUILD_TOOLS": "", "BUILD_NODE": version, "PROJECT_NODE_DIR": dest}
+    return subprocess.run(["sh", str(INSTALL)], env=env, capture_output=True, text=True)
 
 
 @pytest.mark.parametrize("version, folder", [("22", "latest-v22.x"), ("22.13.0", "v22.13.0")])
-def test_install_node_takes_a_major_or_an_exact_release(tmp_path, version, folder):
+def test_project_setup_node_takes_a_major_or_an_exact_release(tmp_path, version, folder):
     release(tmp_path / "dist", folder, "22.13.0")
     dest = tmp_path / "opt/node"
     done = install(tmp_path, version, str(dest))
@@ -56,7 +60,7 @@ def test_install_node_takes_a_major_or_an_exact_release(tmp_path, version, folde
     assert f"node v22.13.0 in {dest}" in done.stdout
 
 
-def test_install_node_replaces_what_the_directory_held(tmp_path):
+def test_project_setup_node_replaces_what_the_directory_held(tmp_path):
     release(tmp_path / "dist", "latest-v24.x", "24.1.0")
     dest = tmp_path / "node"
     (dest / "bin").mkdir(parents=True)
@@ -65,7 +69,7 @@ def test_install_node_replaces_what_the_directory_held(tmp_path):
     assert sorted(p.name for p in (dest / "bin").iterdir()) == ["node"]
 
 
-def test_install_node_refuses_a_tarball_that_fails_its_checksum(tmp_path):
+def test_project_setup_node_refuses_a_tarball_that_fails_its_checksum(tmp_path):
     release(tmp_path / "dist", "latest-v22.x", "22.13.0", corrupt=True)
     dest = tmp_path / "node"
     done = install(tmp_path, "22", str(dest))
@@ -73,22 +77,29 @@ def test_install_node_refuses_a_tarball_that_fails_its_checksum(tmp_path):
     assert not dest.exists()
 
 
-def test_install_node_says_when_a_release_has_no_build_for_the_machine(tmp_path):
+def test_project_setup_node_says_when_a_release_has_no_build_for_the_machine(tmp_path):
     release(tmp_path / "dist", "latest-v22.x", "22.13.0")
     done = install(tmp_path, "22", str(tmp_path / "node"), arch="arm64")
     assert done.returncode != 0 and "has no build for linux-arm64" in done.stderr
 
 
-def test_install_node_says_when_there_is_no_such_release(tmp_path):
+def test_project_setup_node_says_when_there_is_no_such_release(tmp_path):
     (tmp_path / "dist").mkdir()
     done = install(tmp_path, "99", str(tmp_path / "node"))
     assert done.returncode != 0 and "no Node release 99" in done.stderr
 
 
-@pytest.mark.parametrize("version", ["", "lts", "22.1", "v22", "22.1.0.1", "22..1", "../x", "22;id", "22\n1"])
-def test_install_node_takes_only_a_major_or_an_exact_release(tmp_path, version):
+@pytest.mark.parametrize("version", ["lts", "22.1", "v22", "22.1.0.1", "22..1", "../x", "22;id", "22\n1"])
+def test_project_setup_node_takes_only_a_major_or_an_exact_release(tmp_path, version):
     done = install(tmp_path, version, str(tmp_path / "node"))
-    assert done.returncode == 2 and done.stderr
+    assert done.returncode == 2 and "give a Node major (22) or an exact release" in done.stderr
+    assert not (tmp_path / "node").exists()
+
+
+def test_project_setup_installs_no_node_unless_asked(tmp_path):
+    done = install(tmp_path, "", str(tmp_path / "node"))
+    assert done.returncode == 0, done.stderr
+    assert not (tmp_path / "node").exists() and done.stdout == ""
 
 
 # --- sandbox-node-bins.sh --------------------------------------------------------------------
@@ -120,3 +131,16 @@ def test_sandbox_node_bins_run_the_sandboxs_node_scripts_on_its_own_node(tmp_pat
 
     # Run again (a rebuilt layer): replaced, not tripped over.
     assert subprocess.run(["sh", str(BINS), str(node_dir), str(bin_dir)]).returncode == 0
+
+
+def test_project_setup_node_fails_the_build_on_a_tarball_that_does_not_unpack(tmp_path):
+    """Checksum fine, contents not a tarball: tar's failure stops the build."""
+    folder = tmp_path / "dist/latest-v22.x"
+    folder.mkdir(parents=True)
+    data = b"not a tarball"
+    (folder / "node-v22.13.0-linux-x64.tar.gz").write_bytes(data)
+    (folder / "SHASUMS256.txt").write_text(
+        f"{hashlib.sha256(data).hexdigest()}  node-v22.13.0-linux-x64.tar.gz\n")
+    done = install(tmp_path, "22", str(tmp_path / "node"))
+    assert done.returncode != 0
+    assert "node v" not in done.stdout

@@ -1,3 +1,7 @@
+# The sandbox's own Node, from the official image of the same Debian release as the base below.
+ARG SANDBOX_NODE_VERSION=24
+FROM node:${SANDBOX_NODE_VERSION}-trixie-slim AS sandbox-node
+
 # Only the install scripts, so the dependency layers below are keyed on them alone: editing any
 # other agent or plugin file reuses them instead of reinstalling everything.
 FROM debian:trixie-slim AS installers
@@ -40,13 +44,16 @@ ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
     REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 
 # The sandbox's own Node: the agent's CLI, its chat bridge and the MCP servers run on it. It stays
-# off PATH, so the agent's shell sees the project's Node (/opt/node, project-setup) or none, never
-# this one; sandbox-node-bins.sh puts the commands its npm installs on PATH. install-node.sh also
-# serves project-setup.
-COPY src/contract/container/install-node.sh src/contract/container/sandbox-node-bins.sh /usr/local/lib/sandbox/
-ARG SANDBOX_NODE_VERSION=24
-RUN chmod 555 /usr/local/lib/sandbox/install-node.sh /usr/local/lib/sandbox/sandbox-node-bins.sh \
-    && /usr/local/lib/sandbox/install-node.sh "$SANDBOX_NODE_VERSION" /opt/sandbox-node
+# off PATH, so the agent's shell sees the project's Node (/opt/node, project-setup's node setting)
+# or none, never this one; sandbox-node-bins.sh puts the commands its npm installs on PATH. Its
+# npm's global prefix is /opt/sandbox-node, next to the node it runs on.
+COPY --from=sandbox-node /usr/local/bin/node /opt/sandbox-node/bin/node
+COPY --from=sandbox-node /usr/local/lib/node_modules /opt/sandbox-node/lib/node_modules
+COPY src/contract/container/sandbox-node-bins.sh /usr/local/lib/sandbox/
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /opt/sandbox-node/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /opt/sandbox-node/bin/npx \
+    && chmod 555 /usr/local/lib/sandbox/sandbox-node-bins.sh \
+    && /opt/sandbox-node/bin/node --version
 ENV SANDBOX_NODE=/opt/sandbox-node/bin/node \
     PATH=/opt/node/bin:$PATH
 

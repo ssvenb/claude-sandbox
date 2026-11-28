@@ -1,4 +1,6 @@
-"""plugins/project-setup: the tools and commands a project's image and boot get."""
+"""plugins/project-setup: the tools and commands a project's image and boot get, and its boot running them."""
+import json
+
 import pytest
 
 # --- project-setup -------------------------------------------------------------------------
@@ -40,3 +42,22 @@ def test_project_setup_rejects_anything_but_package_names(sb, key, value):
 def test_project_setup_commands_must_be_an_array_of_strings(sb, value):
     sb.config({"plugins": {"project-setup": {"setup": value}}})
     sb.plugin("project-setup").dies("must be an array of strings")
+
+
+def test_project_setup_runs_its_commands_in_the_workspace_and_says_so(sb, relocated):
+    ws = sb.tmp / "ws"
+    ws.mkdir()
+    assert relocated("project-setup", {"/workspace": ws}).ok().prompt == ""  # none: nothing run, nothing said
+    cmds = ["pwd >ran", "", "exit 3", "echo again >>ran"]
+    run = relocated("project-setup", {"/workspace": ws}, PROJECT_SETUP=json.dumps(cmds),
+                    after='echo "still booting in $(pwd)"').ok()
+    assert (ws / "ran").read_text() == f"{ws}\nagain\n"  # a failed one reported, the rest still run
+    assert "⚠️  project-setup: setup command failed: exit 3" in run.err
+    assert run.out.splitlines()[-1] == f"still booting in {ws}"  # sourced: the boot goes on
+    assert run.prompt == (f"Project setup commands were already run for you in {ws} during boot "
+                          "(pwd >ran; exit 3; echo again >>ran); do not repeat them unless something is missing.\n")
+
+
+def test_project_setup_without_a_workspace_skips_its_commands(sb, relocated):
+    run = relocated("project-setup", {"/workspace": sb.tmp / "absent"}, PROJECT_SETUP='["touch x"]').ok()
+    assert run.prompt == "" and not (sb.tmp / "x").exists()

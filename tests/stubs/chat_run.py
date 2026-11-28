@@ -55,7 +55,7 @@ if args[:1] == ["--web-action"]:
 BOOT = float(os.environ.get("STUB_BOOT", "0.05"))
 PACE = float(os.environ.get("STUB_PACE", "0"))
 run_id, resumed = args[1], args[0] == "--resume"
-for line in ("🤖 Agent: claude", "🔌 Plugins: github-auth git-workspace", "#1 [internal] load build definition",
+for line in ("🤖 Agent: claude", "🔌 Plugins: token-auth git-workspace", "#1 [internal] load build definition",
              "#2 [5/9] RUN npm install -g @anthropic-ai/claude-code", "#3 exporting to image", "🔐 gh auth login",
              f"📥 Cloning into /workspace on claude-code/20261113-{run_id}"):
     print(line, flush=True)

@@ -1,4 +1,4 @@
-"""plugins/gcp-auth/bin/metadata.py: the stand-in GCE metadata server."""
+"""plugins/token-auth/gcp-service-account/bin/metadata.py: the stand-in GCE metadata server."""
 import http.client
 import json
 import os
@@ -10,7 +10,7 @@ import pytest
 
 from conftest import load
 
-metadata = load("plugins/gcp-auth/bin/metadata.py")
+metadata = load("plugins/token-auth/gcp-service-account/bin/metadata.py")
 SA = "sandbox@proj.iam.gserviceaccount.com"
 V1 = "/computeMetadata/v1/"
 

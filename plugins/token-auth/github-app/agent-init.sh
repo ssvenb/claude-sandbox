@@ -1,5 +1,5 @@
 # shellcheck shell=sh
-# Agent stage: authenticate gh — and through it git — with the installation token the host minted.
+# Agent stage, github-app kind (sourced by ../agent-init.sh): authenticate gh — and through it git — with the installation token the host minted.
 # The App key never enters the container; the host re-mints the token every 40 min and replaces
 # the file, so hand each new one to gh as it arrives.
 

@@ -85,7 +85,7 @@ def board(tmp_path, browser, ui_dist):
     # Items on another origin, as GitHub's are: localhost is the same server, another origin.
     elsewhere = base.replace("127.0.0.1", "localhost")
     (sandbox / "web.json").write_text(json.dumps({"notes": [], "agent": "claude", "checkout": f"{tmp_path}/mirrors/*-{{run_id}}",
-        "plugins": ["agent-workspace", "git-workspace", "github-auth"],
+        "plugins": ["agent-workspace", "git-workspace", "token-auth"],
         "commands": {"git-workspace": {"changes": [str(sandbox / "plugins/git-workspace/host/changes.py")]}},
         "servers": {"agent-workspace": [str(sandbox / "plugins/agent-workspace/host/vscode.py"), str(tmp_path / "mirrors")]},
         "live": [str(tmp_path / "ports.json")],
@@ -93,11 +93,11 @@ def board(tmp_path, browser, ui_dist):
         "run_items": [
             {"ref": "#3", "title": "Agent's work", "url": f"{elsewhere}/pr/3", "run_id": RUN, "section": "Pull requests",
              "status": "fail", "status_text": "CI: 1 of 2 checks failed",
-             "on_delete": {"plugin": "github-auth", "action": "close-pr", "arg": "3", "ask": "Close #3 too?"}},
+             "on_delete": {"plugin": "token-auth", "action": "close-pr", "arg": "3", "ask": "Close #3 too?"}},
             {"ref": "#2", "title": "Went in", "url": f"{elsewhere}/pr/2", "run_id": RUN,
              "note": "Merged", "status": "done", "status_text": "Merged"},
             {"ref": "#4", "title": "By hand", "url": f"{elsewhere}/pr/4", "section": "Pull requests", "status": "ok", "status_text": "CI: 2 checks passed",
-             "on_delete": {"plugin": "github-auth", "action": "close-pr", "arg": "4", "ask": "Close #4 too?"}}],
+             "on_delete": {"plugin": "token-auth", "action": "close-pr", "arg": "4", "ask": "Close #4 too?"}}],
         "lists": [
         {"title": "Issues", "items": [{"ref": "#7", "title": "A bug", "url": f"{elsewhere}/issues/7",
                                        "start": {"label": "Resolve", "task": "Fix issue #7 now"}}]}]}))
@@ -743,7 +743,7 @@ def test_deleting_a_session_asks_before_closing_its_open_pull_request(board):
         if board.actions.exists():
             break
         board.wait_for_timeout(100)
-    assert board.actions.read_text() == "github-auth close-pr 3\n"
+    assert board.actions.read_text() == "token-auth close-pr 3\n"
 
 
 def test_deleting_asks_about_a_pull_request_opened_since_the_page_last_looked(board):
@@ -751,7 +751,7 @@ def test_deleting_asks_about_a_pull_request_opened_since_the_page_last_looked(bo
     board.wait_for_selector(f"{ROW} a.chip.fail")
     said = json.loads(board.web_json.read_text())
     said["run_items"].append({"ref": "#5", "title": "Just opened", "url": "u5", "run_id": RUN,
-                              "on_delete": {"plugin": "github-auth", "action": "close-pr", "arg": "5", "ask": "Close #5 too?"}})
+                              "on_delete": {"plugin": "token-auth", "action": "close-pr", "arg": "5", "ask": "Close #5 too?"}})
     board.web_json.write_text(json.dumps(said))
     delete(board)  # the page has not described the project again, the server does
     board.wait_for_selector(NOBODY)
@@ -801,27 +801,30 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
                                 "plugins": {"github-auth": {"auth": "coder"}, "git-workspace": {"branchPrefix": "bot", "extra": 1},
                                             "retired": {"x": 1}}}))
     board.click("button[aria-label='Settings']")
-    board.wait_for_selector("dialog[open] b:has-text('docker-cli')")
+    board.wait_for_selector("dialog[open] b:has-text('permissions')")
     assert board.input_value("input[name='plugins.git-workspace.branchPrefix']") == "bot"
     assert board.input_value("input[name='repo']") == str(board.project)  # the repo it works on
     options = lambda sel: board.eval_on_selector_all(sel + " option", "os => os.map(o => o.value)")  # noqa: E731
-    assert board.input_value("select[name='plugins.github-auth.auth']") == "coder"
-    assert options("select[name='plugins.github-auth.auth']") == ["", "coder", "reviewer"]  # github-apps only
+    # The retired github-auth's section, as token-auth holds it now (saved so on the next save).
+    assert board.input_value("select[name='plugins.token-auth.tokens.0.kind']") == "github-app"
+    assert board.input_value("select[name='plugins.token-auth.tokens.0.auth']") == "coder"
+    assert options("select[name='plugins.token-auth.tokens.0.auth']") == ["", "coder", "gcs", "reviewer"]  # either kind
     assert "never-shown" not in board.content()  # names, never what they hold
     assert board.input_value("select[name='agents.claude.effort']") == "high"
     assert "extra" in board.text_content(".card:has(button[name='enabled-git-workspace']) .kept")
     assert not board.is_visible("input[name='repo']")  # each card folded to its head
 
     # Plugins: a switch each, its settings shown while it is on.
-    assert board.get_attribute("button[name='enabled-docker-cli']", "aria-checked") == "false"  # the default
-    board.click("button[name='enabled-docker-cli']")
-    assert not board.is_visible("textarea[name='plugins.kvm.briefing']")  # kvm is off by default
-    board.click("button[name='enabled-kvm']")
-    for card in ("plugin-kvm", "agents", "agent-claude", "plugin-github-auth", "plugin-project-setup", "plugin-upstream-proxy"):
+    assert board.get_attribute("button[name='enabled-ca-certs']", "aria-checked") == "false"  # the default
+    board.click("button[name='enabled-ca-certs']")
+    assert not board.is_visible("input[name='plugins.permissions.tools.apt']")  # permissions is off by default
+    board.click("button[name='enabled-permissions']")
+    for card in ("plugin-permissions", "agents", "agent-claude", "plugin-token-auth", "plugin-project-setup", "plugin-upstream-proxy"):
         board.click(f"[data-card='{card}'] > .head .toggle")  # a card shows only its head until clicked
-    board.fill("textarea[name='plugins.kvm.briefing']", "VMs in /data")
+    board.check("input[name='plugins.permissions.tools.apt']")
     board.select_option("select[name='agents.claude.effort']", "max")
-    board.select_option("select[name='plugins.github-auth.auth']", "")  # unset
+    board.click("[data-card='plugin-token-auth'] .item .head .toggle")  # an entry with a title: folded under it
+    board.select_option("select[name='plugins.token-auth.tokens.0.auth']", "reviewer")
 
     # Lists: + Add a row each; one left empty is not saved.
     deps = ".card:has(button[name='enabled-project-setup']) .field:has(label:text-is('apt packages'))"
@@ -852,7 +855,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     assert json.loads(file.read_text()) == {
         "repo": str(board.project), "agents": {"claude": {"effort": "max"}},
         "plugins": {"git-workspace": {"branchPrefix": "bot", "extra": 1}, "retired": {"x": 1},
-                    "docker-cli": {"enabled": True}, "kvm": {"enabled": True, "briefing": "VMs in /data"},
+                    "token-auth": {"tokens": [{"kind": "github-app", "auth": "reviewer"}]}, "ca-certs": {"enabled": True}, "permissions": {"enabled": True, "tools": ["apt"]},
                     "project-setup": {"apt": ["ripgrep"]},
                     "upstream-proxy": {"routes": [{"name": "api", "upstream": "https://api.example.com",
                                                    "allowMethods": ["GET"], "auth": {"credential": "openai", "header": "x-api-key"},
@@ -861,12 +864,12 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
 
     board.click("button[aria-label='Settings']")  # opens on what the file holds now
     board.wait_for_selector("dialog[open]")
-    assert board.get_attribute("button[name='enabled-docker-cli']", "aria-checked") == "true"
+    assert board.get_attribute("button[name='enabled-ca-certs']", "aria-checked") == "true"
     board.click("button.reset-all")  # every plugin back to its defaults: no entries
-    assert board.get_attribute("button[name='enabled-docker-cli']", "aria-checked") == "false"
+    assert board.get_attribute("button[name='enabled-ca-certs']", "aria-checked") == "false"
     board.fill("input[type=search]", "branch prefix")  # the filter keeps the matching settings
     board.wait_for_selector("input[name='plugins.git-workspace.branchPrefix']", state="visible")  # its card unfolded
-    assert not board.is_visible("button[name='enabled-kvm']")
+    assert not board.is_visible("button[name='enabled-permissions']")
 
     # The JSON view edits the whole file; a typo there is reported, not saved.
     board.click(".modes button:has-text('JSON')")
@@ -882,6 +885,9 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     board.fill("textarea[name='json']", "{oops")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog .error:has-text('Not valid JSON')")
+    board.fill("textarea[name='json']", json.dumps({**edited, "plugins": {**edited["plugins"], "gcp-auth": {"auth": "gcs"}}}))
+    board.click("dialog button[type=submit]")  # a retired plugin's section, typed in: refused, saying where it goes
+    board.wait_for_selector("""dialog .error:has-text('.plugins["gcp-auth"] is retired')""")
     board.fill("textarea[name='json']", text)
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")

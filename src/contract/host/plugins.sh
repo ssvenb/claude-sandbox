@@ -53,6 +53,19 @@ pass_mount() {
   DOCKER_ARGS+=(-v "$host_path:$container_path${options:+:$options}")
 }
 
+# after_host_stages <function>: run it once every host stage (every plugin's, then the agent's) is
+# done, still before `docker run` — for what needs a value a plugin of a higher priority sets
+# (token-auth mints its tokens for git-workspace's REPO_URL). It may add to DOCKER_ARGS too.
+PLUGIN_AFTER_HOST=()
+after_host_stages() {
+  declare -F "$1" >/dev/null || die "Plugin '${PLUGIN_NAME:-?}': after_host_stages names '$1', which is not a shell function."
+  PLUGIN_AFTER_HOST+=("$1")
+}
+plugins_after_host_stages() {
+  local fn
+  for fn in ${PLUGIN_AFTER_HOST[@]+"${PLUGIN_AFTER_HOST[@]}"}; do "$fn"; done
+}
+
 # Cleanup a plugin wants run once `docker run` returns (normal exit, failure or Ctrl-C). A plain
 # `trap ... EXIT` would replace whatever an earlier plugin registered, so collect them instead.
 PLUGIN_EXIT_HOOKS=()

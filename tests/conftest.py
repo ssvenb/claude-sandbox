@@ -28,7 +28,7 @@ import orchestrator  # noqa: E402
 from orchestrator import config as host_config  # noqa: E402
 
 HOST_LIBS = "\n".join(f". src/{lib}.sh" for lib in (
-    "contract/host/plugins", "services/credentials/credentials", "contract/host/agents",
+    "contract/host/plugins", "contract/host/agents",
     "contract/host/project-config"))
 
 

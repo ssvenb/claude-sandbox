@@ -1,15 +1,25 @@
 {
   "repo": "https://github.com/owner/repo",
   "plugins": {
+    "token-auth": {
+      "tokens": [
+        {
+          "kind": "github-app",
+          "auth": "coder"
+        },
+        {
+          "kind": "gcp-service-account",
+          "auth": "data"
+        }
+      ]
+    },
     "data-mounts": {
       "enabled": true,
       "readOnly": false
     },
-    "kvm": {
-      "briefing": [
-        "Disk images are mounted read-only at /data/vm-images.",
-        "Boot them through a qcow2 overlay."
-      ]
+    "permissions": {
+      "enabled": true,
+      "kvm": true
     },
     "git-workspace": {
       "branchPrefix": "sandbox"

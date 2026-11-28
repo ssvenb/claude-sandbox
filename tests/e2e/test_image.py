@@ -225,10 +225,10 @@ git push -q --no-verify origin HEAD:main 2>/dev/null; echo "no-verify=$?" """  #
                 BASE_BRANCH="main").out.splitlines() == ["own=0", "main=0", "no-verify=0"]
 
 
-def test_github_auth_logs_gh_in_with_the_minted_token(image):
+def test_token_auth_github_app_logs_gh_in_with_the_minted_token(image):
     probe = ("cat /tmp/gh.log; git config --global --get-all credential.https://github.com.helper; "
              "git config --global --get-all credential.https://github.com/e2e/repo.git.helper")
-    b = boot(image, "github-auth", probe, GH_HOST="github.com", GH_USERNAME="e2e-bot",
+    b = boot(image, "token-auth", probe, TOKEN_AUTH_KINDS="github-app", GH_HOST="github.com", GH_USERNAME="e2e-bot",
              REPO_URL="https://github.com/e2e/repo")
     assert b.out.splitlines() == ["auth login --hostname github.com --with-token | ghs_e2e",
                                   "config set -h github.com user e2e-bot",
@@ -237,6 +237,11 @@ def test_github_auth_logs_gh_in_with_the_minted_token(image):
                                   "", "!/usr/bin/gh auth git-credential"]
     assert b.briefing.startswith(GENERAL_BRIEFING)  # the plugins' briefings follow the general one
     assert "gh pr create" in b.briefing and "until every check is green" in b.briefing and "github-token-all" in b.briefing
+
+
+def test_token_auth_without_kinds_logs_nothing_in(image):
+    b = boot(image, "token-auth", "cat /tmp/gh.log 2>/dev/null; echo done")
+    assert b.out.splitlines() == ["done"] and "GCE_METADATA_HOST" not in b.env
 
 
 def test_ca_certs_joins_the_trust_store(image):
@@ -252,7 +257,7 @@ def test_ca_certs_joins_the_trust_store(image):
 
 def test_docker_and_device_groups_reach_the_agent(image):
     # No Sysbox here, so the sandbox's own dockerd cannot start: reported, not fatal.
-    b = boot(image, "docker-cli kvm", "id -nG", KVM_DEVICE_GID=100)
+    b = boot(image, "permissions", "id -nG", PERMISSIONS_DOCKER="1", PERMISSIONS_KVM="1", KVM_DEVICE_GID=100)
     assert 100 in b.groups
     assert {"docker", "users"} <= set(b.out.split())
     assert "Docker daemon did not start" in b.log
@@ -294,9 +299,9 @@ def test_entrypoint_hands_the_workspace_to_the_agent(image):
     assert b.out.splitlines() == ["node", "node"]
 
 
-def test_gcp_auth_serves_the_hosts_token_as_a_metadata_server(image):
+def test_token_auth_gcp_service_account_serves_the_hosts_token_as_a_metadata_server(image):
     url = "http://$GCE_METADATA_HOST/computeMetadata/v1/instance/service-accounts/default/token"
-    b = boot(image, "gcp-auth", f"curl -sf -H 'Metadata-Flavor: Google' {url}",
+    b = boot(image, "token-auth", f"curl -sf -H 'Metadata-Flavor: Google' {url}", TOKEN_AUTH_KINDS="gcp-service-account",
              GCP_SERVICE_ACCOUNT="sa@e2e-proj.iam.gserviceaccount.com", GCP_PROJECT="e2e-proj")
     token = json.loads(b.out)
     assert token["access_token"] == "ya29.e2e" and 0 < token["expires_in"] <= 3600
@@ -305,9 +310,10 @@ def test_gcp_auth_serves_the_hosts_token_as_a_metadata_server(image):
     assert "`sa@e2e-proj.iam.gserviceaccount.com` (project `e2e-proj`)" in b.briefing
 
 
-def test_gcp_auth_without_a_token_fails_the_boot(image):
-    cmd = ["docker", "run", "--rm", *run_args("gcp-auth", "", {"GCP_SERVICE_ACCOUNT": "sa@p.iam.gserviceaccount.com",
-                                                               "GCP_PROJECT": "p"}),
+def test_token_auth_gcp_service_account_without_a_token_fails_the_boot(image):
+    cmd = ["docker", "run", "--rm", *run_args("token-auth", "", {"TOKEN_AUTH_KINDS": "gcp-service-account",
+                                                                 "GCP_SERVICE_ACCOUNT": "sa@p.iam.gserviceaccount.com",
+                                                                 "GCP_PROJECT": "p"}),
            "--entrypoint", "sh", image, "-c", "rm /run/credentials/gcp-token; exec /usr/local/bin/entrypoint.sh"]
     done = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     assert done.returncode == 1 and "gcp-token is missing" in done.stderr

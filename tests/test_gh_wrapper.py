@@ -1,4 +1,4 @@
-"""github-auth's bin/gh: which token gh runs with, by the repo it acts on (#85)."""
+"""token-auth's github-app/bin/gh: which token gh runs with, by the repo it acts on (#85)."""
 import os
 import subprocess
 
@@ -16,7 +16,7 @@ def gh(tmp_path):
     real.chmod(0o755)
     all_token = tmp_path / "all"
     all_token.write_text("ghs_all\n")
-    script = (REPO / "plugins/github-auth/bin/gh").read_text()
+    script = (REPO / "plugins/token-auth/github-app/bin/gh").read_text()
     script = script.replace("real=/usr/bin/gh", f"real={real}").replace(
         "all=/run/credentials/github-token-all", f"all={all_token}")
     wrapper = tmp_path / "gh"

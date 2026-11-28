@@ -19,14 +19,14 @@ token — and each run works on its own
 # a project is a file: ~/.config/claude-sandbox/projects/<name>.json, its repo (a git URL or a
 # path on this machine) and its settings (the web UI's gear edits the file). It is the only place
 # a project, its agent and its plugins are configured.
-echo '{"repo": "https://github.com/me/my-repo", "plugins": {"github-auth": {"auth": "coder"}}}' \
+echo '{"repo": "https://github.com/me/my-repo", "plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}}' \
   > ~/.config/claude-sandbox/projects/my-repo.json   # see "Authentications"
 claude-sandbox --project my-repo                   # build + fresh run (generates a RUN_ID); the same as <checkout>/run.sh
 claude-sandbox --project my-repo --resume a1b2c3   # re-attach to an existing run: its branch and its conversation
 ```
 
 The host needs Docker with the [Sysbox](https://github.com/nestybox/sysbox) runtime (for the
-`docker-cli` plugin, off by default), `git`, `jq`, `curl` and [uv](https://docs.astral.sh/uv/) (which brings Python),
+`permissions` plugin's `docker` option, off by default), `git`, `jq`, `curl` and [uv](https://docs.astral.sh/uv/) (which brings Python),
 plus Node 20.19+ to build the web UI. `./install.sh` checks for each and offers to install what is
 missing (`--yes`: without asking): `git`, `jq` and `curl` from your package manager, Docker with
 [its script](https://get.docker.com), Sysbox from its latest `.deb` (Debian/Ubuntu hosts), uv
@@ -102,18 +102,18 @@ and each time it comes back into view), the dashboard asks whether to sign in ag
 holds until it is seen signed in once more.
 For a project whose
 `origin` is on GitHub it lists the open pull requests, with their CI status, and issues with a token of
-the project's GitHub App (`GH_AUTH`, which the plugin requires; the App needs read access to issues, checks and commit statuses, and
+the project's GitHub App (`token-auth`'s github-app token; the App needs read access to issues, checks and commit statuses, and
 write to pull requests to close one), each a link to its GitHub page (one tab per item, brought to the front when it
 is already open); a PR on a per-run branch (`<prefix>/<date>-<RUN_ID>`) gets a **Resume** button,
 which is `run.sh --resume <RUN_ID>`; an ended session in the list has one too. An issue's
 **Resolve** starts a new session whose agent begins on it straight away: its first message
 (`run.sh --task`) names the issue and tells it to read it with `gh issue view`, fix it with tests,
 push and open a pull request that closes it. Seeing that pull request's CI through to green is
-in every session's briefing (`github-auth`), not in the task.
+in every session's briefing (`token-auth`'s github-app), not in the task.
 
 What a project shows beyond its sessions comes from its enabled plugins, not from the web UI: the
 page draws what `run.sh --web` prints for the project, which is what each enabled plugin's `web.sh`
-described. `github-auth` lists the pull requests and issues, `git-workspace` recognises its per-run
+described. `token-auth` (with a github-app token) lists the pull requests and issues, `git-workspace` recognises its per-run
 branches among them and lists the files a run changed (left of its chat on a wide screen, behind a
 button in its header on a narrow one), `agent-workspace` says where a run's checkout is — switch one off for a
 project and its part of the page goes with it.
@@ -393,15 +393,13 @@ enabled plugins' `install.sh` execute and a disabled plugin's dependencies stay 
 | Plugin | Priority | Default | Agent | Provides | Requires | Owns |
 |--------|---------:|---------|-------|----------|----------|------|
 | `ca-certs` | 1 | off | any | `ca-certs` | — | installs the host's extra root CAs (or `$CA_CERTS_DIR`) into the container trust store; sets `NODE_EXTRA_CA_CERTS` / `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` |
-| `docker-cli` | 5 | off | any | `docker-cli` | — | Docker Engine, CLI, compose and buildx install; runs the sandbox under the host's [Sysbox](https://github.com/nestybox/sysbox) runtime (`--runtime=sysbox-runc`, refuses to start without it) and starts a Docker daemon of its own inside, so the agent sees neither the host's containers nor another sandbox's |
 | `netbird` | 5 | off | any | `mesh-network` | — | NetBird client install; enrols the container as its own peer (`sandbox-<RUN_ID>`) from the `netbird-setup-key` authentication `NB_AUTH` names, adding `NET_ADMIN` + `/dev/net/tun` |
-| `github-auth` | 10 | on | any | `git-credentials` | — | `gh` CLI install; mints App installation tokens on the host (re-minted every 40 min): `github-token`, scoped to the run's repo (push, pull requests, issues), and `github-token-all`, every repo of the App read-only plus issues; `gh auth login` with the first, and `gh` (`bin/gh`) and git use the second for any other repo; briefs the agent to open a pull request for its work and fix whatever fails until its CI is green |
-| `gcp-auth` | 10 | off | any | `gcp-credentials` | — | Google Cloud CLI install; mints 1h service-account tokens on the host and makes them the container's ambient identity: `gcloud` reads the token file, a stand-in GCE metadata server serves the client libraries |
+| `token-auth` | 10 | on | any | `token-auth` | — | every short-lived token, minted on the host from what never enters the container and refreshed for the life of the run (`plugins/token-auth/host/credentials.sh`), mounted read-only at `/run/credentials`; one entry of `.tokens` per kind, each naming an authentication, and only the configured kinds' tools built in (no tokens: nothing). See [Tokens](#tokens-token-auth). `github-app`: `gh` CLI install; App installation tokens (re-minted every 40 min): `github-token`, scoped to the run's repo (push, pull requests, issues), and `github-token-all`, every repo of the App read-only plus issues; `gh auth login` with the first, and `gh` (`github-app/bin/gh`) and git use the second for any other repo; briefs the agent to open a pull request for its work and fix whatever fails until its CI is green; lists the project's pull requests and issues on the page. `gcp-service-account`: Google Cloud CLI install; 1h service-account tokens made the container's ambient identity: `gcloud` reads the token file, a stand-in GCE metadata server serves the client libraries |
 | `upstream-proxy` | 15 | on | any | `upstream-proxy` | — | credential-injecting reverse proxies on the HOST, one per route from the project config, shared by all of a project's running sandboxes, bind-mounted (read-only) as unix sockets and bridged to loopback ports; no routes configured → does nothing |
-| `pr-review` | 25 | off | any | — | `git-credentials` | has the web UI start a review session for a run's pull request once its CI is green and the run's session is deleted, under another GitHub App (`.plugins["pr-review"].auth`), with guardrails against what the pull request says; see [Reviewing pull requests](#reviewing-pull-requests-with-pr-review) |
+| `pr-review` | 25 | off | any | — | `token-auth` | has the web UI start a review session for a run's pull request once its CI is green and the run's session is deleted, under another GitHub App (`.plugins["pr-review"].auth`), with guardrails against what the pull request says; see [Reviewing pull requests](#reviewing-pull-requests-with-pr-review) |
 | `git-workspace` | 20 | on | any | `workspace` | — | clone the `origin` remote of `run.sh`'s cwd (or the project's URL) into `/workspace` with whatever credentials the run has, or for a project with no repo start an empty one there; per-run branch named after the agent (or `$BRANCH_PREFIX`) and the date, its commit identity, resume briefing; with `branchGuard` (default on) a git `pre-push` hook, for every agent, pushes nothing but that branch |
 | `agent-workspace` | 15 | on | any | `workspace-mirror` | — | bind-mounts `$AGENT_WORKSPACE_DIR/<project>-<date>-<RUN_ID>` (default `~/.agent-workspaces/<project>-<date>-<RUN_ID>`, created if missing) at `/workspace`, so the agent's checkout is visible on the host; removed when the container exits, unless `AGENT_WORKSPACE_CLEANUP=0` (what the agent's own containers wrote there as another user, which your `rm` cannot delete, is removed by root in a throwaway container of the sandbox's image); complements `git-workspace` |
-| `permissions` | 25 | off | any | `permissions` | — | what the agent may run as root, all off by default: `.sudo` gives passwordless `sudo` for everything; `.tools` for chosen tools only — `apt` (`apt`, `apt-get`, `dpkg`), `npm`, `pip` (`pip`, `pip3`), `chown` (`chown`, `chmod`), `mount` (`mount`, `umount`), `network` (`ip`, `iptables`, `ip6tables`), `tcpdump`, `strace` — building into the image those it lacks; `.homeInstalls` points `npm -g`/`pip` at the agent's home, no root needed; briefs the agent on what it may do. Most of these tools can make the agent root, so they are conveniences, not a boundary |
+| `permissions` | 25 | off | any | `permissions` | — | what the agent may run as root, all off by default: `.sudo` gives passwordless `sudo` for everything; `.tools` for chosen tools only — `apt` (`apt`, `apt-get`, `dpkg`), `npm`, `pip` (`pip`, `pip3`), `chown` (`chown`, `chmod`), `mount` (`mount`, `umount`), `network` (`ip`, `iptables`, `ip6tables`), `tcpdump`, `strace` — building into the image those it lacks; `.homeInstalls` points `npm -g`/`pip` at the agent's home, no root needed; `.docker` installs Docker Engine, CLI, compose and buildx, runs the sandbox under the host's [Sysbox](https://github.com/nestybox/sysbox) runtime (`--runtime=sysbox-runc`, refuses to start without it) and starts a Docker daemon of its own inside, so the agent sees neither the host's containers nor another sandbox's; `.kvm` passes the host's `/dev/kvm` through (refuses to start without it) and installs QEMU; briefs the agent on what it may do. Most of these can make the agent root, so they are conveniences, not a boundary |
 | `project-setup` | 25 | on | any | `project-setup` | — | sets the sandbox up for the target repo, from its project config: builds into the image (at `docker build`, so a change rebuilds it) the project's Node.js named by `.node` (a major, `"22"`, or an exact release, `"22.13.0"`, from nodejs.org into `/opt/node`, on PATH; unset, the agent's shell has no `node`, `npm` or `npx`, and `.npm` is refused), the recipes in `.tools` (`python-pip`, `terraform`, `ruff`, `chromium` — the Debian browser Claude's Playwright MCP drives — and `playwright`, its own Chromium in `/ms-playwright`; all of them when unset, none for `[]`) and the packages in `.apt`, `.npm` (global) and `.pip`; then runs the `.setup` shell commands (installing dependencies, building) as the agent user in the provisioned `/workspace` at every boot; the core image has only what a fresh Debian (trixie) has, plus `jq`, and a Node.js of the sandbox's own (copied from the official `node` image into `/opt/sandbox-node`, off the agent's PATH) that the agent's CLI, its chat bridge and its MCP servers run on |
 | `dev-server` | 28 | on | any | `dev-server` | — | starts the project's server (`.plugins["dev-server"].command`) in `/workspace` at every boot, after `project-setup`, for the agent's own checks (`bin/sandbox-server` restarts it), unpublished; with a `.port`, runs the same command in a sibling container on the HOST from the run's checkout (`agent-workspace`'s mirror), after `.demoSetup`, restarted on every change, with what the [sibling plugins](#sibling-plugins) hand the sandbox (and, with `.agentHome` true, the agent's home: your Claude login), and publishes that port as a button on the run's session; see [Dev server](#dev-server); nothing configured → does nothing |
 
@@ -450,7 +448,7 @@ group), so nothing in the image holds against it.
 | `priority` | number | `50` | Ordering for *all* stages. Lower runs first; ties break alphabetically. Auth (10) before workspace (20) before guards (30) before launch wrappers (40). |
 | `defaultEnabled` | bool | `false` | Used while the project's file does not set `.plugins["<name>"].enabled`. |
 | `requiredAgent` | string | — | Agent this plugin only makes sense for (`claude`, `copilot`, …). Under any other agent the plugin is skipped silently, even if it is enabled. Omit for agent-agnostic plugins. |
-| `provides` | string[] | `[]` | Capability names this plugin satisfies (`workspace`, `git-credentials`, …). Free-form strings; matching is by exact name. |
+| `provides` | string[] | `[]` | Capability names this plugin satisfies (`workspace`, `token-auth`, …). Free-form strings; matching is by exact name. |
 | `requires` | string[] | `[]` | Capabilities that must be provided by *some* enabled plugin. Otherwise the run aborts on the host, listing the plugins that could provide it. |
 | `conflicts` | string[] | `[]` | Plugin names that must not be enabled at the same time. |
 | `requiredEnv` | string[] | `[]` | Variables of its declared settings that must be non-empty while this plugin is enabled (the form marks those settings required). |
@@ -469,7 +467,8 @@ the enabled plugins whose manifest says `"sibling": true` (and whose host stage 
 priority), and `plugin_docker_args <plugin>...` puts their args into `PLUGIN_DOCKER_ARGS`; the
 container runs their `root-init.sh` and `agent-init.sh` itself, from `/usr/local/lib/sandbox/plugins.sh`
 with `ENABLED_PLUGINS` set to them. Declare `sibling` only for what any such container may have:
-`upstream-proxy` (sockets, no secret), `ca-certs` and `docker-cli`. The agent's home is offered
+`upstream-proxy` (sockets, no secret), `ca-certs` and `permissions` (the demo runs the agent's code,
+with what the agent may do: its sudo, Docker and KVM). The agent's home is offered
 apart: an agent's `home.sh` runs before every plugin's host stage, and what it adds to the
 `docker run` args is kept in `AGENT_HOME_ARGS` (the run's copy of `~/.claude` or `~/.copilot`, login
 included). `dev-server`'s demo takes it only with `.agentHome` true.
@@ -555,7 +554,7 @@ Available helpers:
 | `pass_value NAME VALUE` | adds `-e NAME=VALUE` for a value the host computed (e.g. a file's contents) |
 | `pass_mount HOST_PATH CONTAINER_PATH [OPTS]` | adds `-v HOST:CONTAINER[:OPTS]`; aborts if the host path does not exist |
 | `pass_arg FLAG...` | adds raw `docker run` flags, for what the helpers above don't cover — capabilities, devices, networking (`pass_arg --cap-add=NET_ADMIN --device=/dev/net/tun`) |
-| `register_credential NAME INTERVAL FUNCTION` | a short-lived credential minted on the host: the core calls the shell function `FUNCTION` (which prints the credential) once every host stage has run, then every `INTERVAL` seconds (≥ 60), and keeps the result at `/run/credentials/NAME` in the container (see below) |
+| `after_host_stages FUNCTION` | runs the shell function `FUNCTION` once every host stage (every plugin's, then the agent's) is done, before the build: for what needs a value a plugin of a higher priority sets, as token-auth's minting needs git-workspace's `REPO_URL` |
 | `die MESSAGE` | prints the message and aborts the run |
 | `plugin_config FILTER [DEFAULT]` | a scalar from this plugin's section of the project config file (see below) |
 | `plugin_config_json FILTER [DEFAULT]` | the same, as raw JSON, for objects and arrays |
@@ -570,39 +569,23 @@ Recognised output:
 ```sh
 # shellcheck shell=bash
 # GH_APP_ID and GH_PRIVATE_KEY_FILE are filled from the authentication GH_AUTH names.
-[ -f "$GH_PRIVATE_KEY_FILE" ] || die "github-auth: the App has no private key yet: upload it in the sandbox settings."
-
-GITHUB_AUTH_DIR=$PLUGIN_DIR   # $PLUGIN_DIR is gone by the time the function runs
-github_auth_mint() {
-  GH_APP_ID="$GH_APP_ID" GH_PRIVATE_KEY_FILE="$GH_PRIVATE_KEY_FILE" REPO_URL="${REPO_URL:-}" \
-    "$GITHUB_AUTH_DIR/host/mint-gh-token.py"
-}
-register_credential github-token 2400 github_auth_mint
+[ -f "$GH_PRIVATE_KEY_FILE" ] || die "my-plugin: the App has no private key yet: upload it in the sandbox settings."
 pass_value GH_HOST "${GH_HOST:-github.com}"
+
+MY_PLUGIN_DIR=$PLUGIN_DIR   # $PLUGIN_DIR is gone by the time the function runs
+# git-workspace (priority 20) sets REPO_URL after this plugin's host stage: wait for it.
+my_plugin_late() { pass_value MY_REPO "$("$MY_PLUGIN_DIR/host/repo-name.py" "$REPO_URL")"; }
+after_host_stages my_plugin_late
 ```
 
 Validation that can be done here should be done here: it runs before the build.
 
 #### Short-lived credentials
 
-A token derived from something long-lived — an App private key, your own cloud login — is minted
-on the host, never in the container: `register_credential` hands the core a function that prints
-it, and `src/services/credentials/credentials.sh` does the rest for every plugin alike.
-
-- **First mint** after every plugin's (and the agent's) host stage, so the function may use what a
-  later plugin set — `github-auth` picks the installation that owns git-workspace's `REPO_URL`. A
-  failure, or empty output, aborts the run with the function's stderr, before the image is built.
-- **Refresh** every `INTERVAL` seconds in the background for as long as `run.sh` runs. The deadline
-  is wall-clock, checked once a minute, so a suspended host re-mints as soon as it wakes instead of
-  sleeping past the expiry. A failed refresh keeps the previous credential and retries a minute
-  later; each attempt goes to the refresh log `run.sh` names at startup, not to the agent's terminal.
-- **Delivery:** one file per credential in a directory only your user can reach on the host,
-  mounted read-only at `/run/credentials`. Each refresh replaces the file atomically. Read it when
-  you need it, or watch it — `github-auth`'s `agent-init.sh` re-runs `gh auth login` whenever its
-  token changes; a copy taken at boot goes stale.
-
-Pick an interval comfortably inside the credential's lifetime (GitHub's 1h tokens: 40 minutes), so
-a few failed attempts in a row still don't let it lapse.
+A token derived from something long-lived — an App private key, your own cloud login — is
+token-auth's, never another plugin's: it is minted on the host, never in the container, and the
+container reads it under `/run/credentials`. A plugin that reads a file there requires the
+`token-auth` capability. See [Tokens](#tokens-token-auth).
 
 ### `web.sh` — web stage (your user)
 
@@ -642,7 +625,7 @@ plugin. git-workspace lists a run's changed files that way (`web_command changes
 agent-workspace opens its checkout in VS Code (`web_server`).
 
 ```bash
-# plugins/github-auth/web.sh lists the pull requests, with their CI and `branch`, as a section;
+# plugins/token-auth/github-app/web.sh lists the pull requests, with their CI and `branch`, as a section;
 # plugins/git-workspace/web.sh, which owns the branch naming, then ties its own to their runs:
 web_tie_items 'if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end'
 ```
@@ -658,7 +641,7 @@ exports. The file's name is the project's (`run.sh --project
 none, for which git-workspace starts an empty repo with no remote in the container. Plugins
 see a path as `$HOST_CWD`; a git URL is not cloned on this machine at all: `$HOST_CWD` is empty,
 `$REPO_URL` is the URL, and git-workspace clones it in the container with the project's
-credentials (github-auth's App, or none for a public repo). Without `--project`, `run.sh` works on the directory it was
+credentials (token-auth's github-app, or none for a public repo). Without `--project`, `run.sh` works on the directory it was
 started in, with no project file (`PROJECT_CONFIG_FILE` names one).
 
 ```json
@@ -695,25 +678,58 @@ Both the file and every key in it are optional, so a plugin that reads config mu
 without one. Nothing in the file reaches the container by itself — the plugin decides what
 crosses over, via `pass_*`. See [.claude-sandbox.example.json](.claude-sandbox.example.json).
 
-### Google Cloud through `gcp-auth`
+### Tokens: `token-auth`
 
-For a service account that is already scoped to what the sandbox may do, `gcp-auth` makes it the
-container's own Google identity, so `gcloud` and every Google client library work unmodified —
-real endpoints, real TLS, no emulator variables:
+Every short-lived token the sandbox holds is token-auth's, one entry of its `tokens` per kind, each
+naming one of your [authentications](#authentications--configclaude-sandboxauthjson) of that kind
+(one entry per kind at most):
 
 ```json
-{ "plugins": { "gcp-auth": { "enabled": true, "auth": "data" } } }
+{ "plugins": { "token-auth": { "tokens": [
+  { "kind": "github-app", "auth": "coder" },
+  { "kind": "gcp-service-account", "auth": "data" } ] } } }
 ```
 
-where `data` is a `gcp-service-account` of your authentications. `run.sh` mints a 1-hour token for
-its account with your application default credentials (`gcloud auth application-default login`,
-once; you need `roles/iam.serviceAccountTokenCreator` on it) and re-mints it every 40 minutes as the `gcp-token`
-credential. In the container, `gcloud` reads that file on every call, and a stand-in
-for the GCE metadata server hands it to the client libraries, which find it through
-`GCE_METADATA_HOST` as they would on a VM. It listens on a free loopback port. The agent holds the current
-token, usable from anywhere until it expires, but never anything it could mint a new one from; what
-it can do is decided by the account's IAM roles alone. For per-method/path restrictions on top,
-use the proxy route below instead.
+Each kind keeps what it needs in a folder of its own under `plugins/token-auth/`: its minter
+(`mint.py`), run on the host, and what the container needs (`install.sh`, `agent-init.sh`, `bin/`).
+Only the configured kinds' tools are built into the image (`TOKEN_AUTH_KINDS`); with no tokens the
+plugin builds in and mints nothing.
+
+- **Resolved** by `run.sh`: each entry's authentication into its kind's variable (`GH_AUTH`,
+  `GCP_AUTH`), whose fields fill the kind's own (`GH_APP_ID`, `GCP_SERVICE_ACCOUNT`, …). A single
+  run may swap one (`run.sh --set GH_AUTH=reviewer`, as `pr-review` does).
+- **First mint** once every host stage is done (`after_host_stages`): token-auth comes before
+  git-workspace, so that `gh` is logged in when the repo is cloned, but its github-app minter picks
+  the installation that owns git-workspace's `REPO_URL`. A failure, or empty output, aborts the run
+  with the minter's stderr, before the image is built.
+- **Refresh** every 40 minutes in the background for as long as `run.sh` runs (the tokens live
+  1h). The deadline is wall-clock, checked once a minute, so a suspended host re-mints as soon as
+  it wakes instead of sleeping past the expiry. A failed refresh keeps the previous token and
+  retries a minute later; each attempt goes to the refresh log `run.sh` names at startup, not to
+  the agent's terminal.
+- **Delivery:** one file per token in a directory only your user can reach on the host, mounted
+  read-only at `/run/credentials`. Each refresh replaces the file atomically. Read it when you need
+  it, or watch it — the github-app kind re-runs `gh auth login` whenever its token changes; a copy
+  taken at boot goes stale.
+
+**github-app** mints `github-token`, scoped to the run's repo (push, pull requests, issues), and
+`github-token-all`, every repo of the App read-only plus issues, and logs `gh` and git in with them.
+
+**gcp-service-account** makes a service account that is already scoped to what the sandbox may do
+the container's own Google identity, so `gcloud` and every Google client library work unmodified —
+real endpoints, real TLS, no emulator variables. `run.sh` mints a 1-hour token for its account with
+your application default credentials (`gcloud auth application-default login`, once; you need
+`roles/iam.serviceAccountTokenCreator` on it) as `gcp-token`. In the container, `gcloud` reads that
+file on every call, and a stand-in for the GCE metadata server hands it to the client libraries,
+which find it through `GCE_METADATA_HOST` as they would on a VM. It listens on a free loopback
+port. The agent holds the current token, usable from anywhere until it expires, but never anything
+it could mint a new one from; what it can do is decided by the account's IAM roles alone. For
+per-method/path restrictions on top, use a proxy route instead.
+
+**Older project files** named an authentication in `.plugins["github-auth"].auth` and
+`.plugins["gcp-auth"].auth`. `run.sh` and the web UI read such a file as the tokens it means
+(`run.sh` says so; saving the project's settings writes it that way); one that also has
+`.plugins["token-auth"].tokens` is refused, saying what to move where.
 
 ### Credentials of `upstream-proxy` routes
 
@@ -796,7 +812,7 @@ and in its chat. It goes with the run; `docker logs sandbox-demo-<RUN_ID>` has i
 
 In the demo container the command must listen on all addresses. The agent's code runs there, never
 on this machine. It takes what the [sibling plugins](#sibling-plugins) hand the sandbox, and runs
-their container stages: `upstream-proxy`'s routes, `ca-certs`' certificates, and `docker-cli`'s Sysbox
+their container stages: `upstream-proxy`'s routes, `ca-certs`' certificates, and `permissions`' sudo, Sysbox
 and Docker daemon, so what it starts stays inside it. With `.agentHome` true (off by default) it mounts the agent's
 home as well, Claude's copy of your `~/.claude`: the same login the sandbox has (a refreshed one
 comes back to yours; hooks or settings written there never do). Never the App key or the host's Docker socket.
@@ -826,8 +842,8 @@ alone, and shows whether it is in place. An optional one is used while it is the
 
 | Type | Named by | Fields |
 |------|----------|--------|
-| `github-app` | `.plugins["github-auth"].auth`, `.plugins["pr-review"].auth` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server), `username` (what git and `gh` in the container authenticate as; default: the App's bot) |
-| `gcp-service-account` | `.plugins["gcp-auth"].auth`, a route's `auth.credential` (`upstream-proxy`) | `serviceAccount`; optional `project`, `credentialFile` (a workload identity federation config, used instead of your application default credentials) |
+| `github-app` | a `github-app` entry of `.plugins["token-auth"].tokens`, `.plugins["pr-review"].auth` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server), `username` (what git and `gh` in the container authenticate as; default: the App's bot) |
+| `gcp-service-account` | a `gcp-service-account` entry of `.plugins["token-auth"].tokens`, a route's `auth.credential` (`upstream-proxy`) | `serviceAccount`; optional `project`, `credentialFile` (a workload identity federation config, used instead of your application default credentials) |
 | `api-key` | a route's `auth.credential` (`upstream-proxy`) | `key` |
 | `oauth2-client` | a route's `auth.credential` (`upstream-proxy`) | `tokenUrl`, `clientId`, `clientSecret`; optional `audience` |
 | `netbird-setup-key` | `.plugins["netbird"].auth` | `key`; optional `managementUrl` (a self-hosted server) |
@@ -848,8 +864,16 @@ setting of type `auth` naming the type it takes, and which of its own variables 
 entry fills; its stages then read those variables, which nothing else sets:
 
 ```json
-{"key": "auth", "env": "GH_AUTH", "type": "auth", "auth": "github-app", "label": "GitHub App",
- "fills": {"appId": "GH_APP_ID", "privateKeyFile": "GH_PRIVATE_KEY_FILE", "host": "GH_HOST", "username": "GH_USERNAME"}}
+{"key": "auth", "env": "NB_AUTH", "type": "auth", "auth": "netbird-setup-key", "label": "Setup key",
+ "fills": {"key": "NB_SETUP_KEY", "managementUrl": "NB_MANAGEMENT_URL"}}
+```
+
+A list of `{kind, auth}` entries declares `kinds` instead, one variable and one `fills` per kind
+(token-auth's `tokens`): each entry's authentication goes to its kind's variable, and fills that
+kind's variables, as an `auth` setting of its own would:
+
+```json
+"kinds": {"github-app": {"env": "GH_AUTH", "fills": {"appId": "GH_APP_ID", "privateKeyFile": "GH_PRIVATE_KEY_FILE"}}}
 ```
 
 Without `fills` (a route's `credential`, `pr-review`'s `auth`) the setting only names the entry,
@@ -859,7 +883,7 @@ and its owner reads the file itself, from `$SANDBOX_AUTH_FILE`, which `run.sh` h
 
 Two calls of the web stage make a plugin more than something to look at. `web_poll 60` has the
 web server describe the project again at least every 60 seconds whether or not a page is open
-(`github-auth` does, for its pull requests' CI), so no webhook has to reach a server that sits
+(`token-auth` does, for its pull requests' CI), so no webhook has to reach a server that sits
 behind a VPN. `web_start` asks for a session:
 
 ```bash
@@ -879,7 +903,7 @@ Off by default; switch it on per project, with the authentication the review run
 if you like, what the reviewer is asked:
 
 ```json
-{ "plugins": { "github-auth": { "auth": "coder" },
+{ "plugins": { "token-auth": { "tokens": [{ "kind": "github-app", "auth": "coder" }] },
                "pr-review": { "enabled": true, "auth": "reviewer", "prompt": "Review this pull request. …" } } }
 ```
 
@@ -900,7 +924,7 @@ configuration is left to a human.
 Sourced by `entrypoint.sh` as root, in POSIX `sh`, for setup that needs root: a trust store, a
 daemon, packages, a device's group. Not a boundary: the agent can be root in its container, so
 whatever enters the container — netbird's setup key, say — is the agent's. Anything derived from a
-long-lived credential is minted on the host instead (`register_credential`). Anything you `export`
+long-lived credential is minted on the host instead (token-auth's tokens). Anything you `export`
 survives the `setpriv` handoff to `node`.
 
 Context: `$PLUGIN_NAME`, `$PLUGIN_DIR` (`/opt/plugins/<name>`), `$ENABLED_PLUGINS`, `$RUN_ID`,
@@ -916,7 +940,7 @@ unset NB_SETUP_KEY   # out of the agent's environment, so it is not printed by m
 
 Sourced by `agent-setup.sh` as the agent user, in POSIX `sh`, after the agent seeded its own
 config. Use it for authentication with short-lived tokens, the helpers the agent's tools talk to
-(upstream-proxy's forwarder, gcp-auth's metadata server), provisioning
+(upstream-proxy's forwarder, token-auth's metadata server), provisioning
 `/workspace`, and briefing the agent.
 
 Context: `$PLUGIN_NAME`, `$PLUGIN_DIR`, `$ENABLED_PLUGINS`, `$AGENT`, `$AGENT_DIR`, `$RUN_ID`,
@@ -998,8 +1022,8 @@ own section holds more: see its manifest, or the settings form):
 | `.agents["copilot"].auth` | Name of the `copilot-token` authentication Copilot runs with. Required unless `homeMount` is on, or a plugin provides the agent's credentials |
 | `.agents["copilot"].homeMount` | `true` (default) mounts a per-run copy of `~/.copilot`, login included; `false` leaves it out |
 | `.agents["copilot"].homeDir` | Host dir copied as the agent's `~/.copilot` (default `$HOME/.copilot`) |
-| `.plugins["<name>"].enabled` | Whether the plugin runs (default: its manifest's `defaultEnabled`: on, except `ca-certs`, `docker-cli`, `gcp-auth`, `netbird`, `permissions` and `pr-review`) |
-| `.plugins["github-auth"].auth` | Name of the `github-app` authentication the sandbox authenticates as |
+| `.plugins["<name>"].enabled` | Whether the plugin runs (default: its manifest's `defaultEnabled`: on, except `ca-certs`, `netbird`, `permissions` and `pr-review`) |
+| `.plugins["token-auth"].tokens` | The short-lived tokens the sandbox holds: `{"kind": "github-app" \| "gcp-service-account", "auth": <authentication>}`, one per kind (default none) |
 | `.plugins["git-workspace"].baseBranch` | Branch to cut from (default: the repo's own default branch, via `origin/HEAD`) |
 | `.plugins["git-workspace"].branchGuard` | Let the agent's git push only its own branch, through a `pre-push` hook for every agent; `git push --no-verify` skips it (default: `true`) |
 | `.plugins["git-workspace"].userName`, `.userEmail` | Commit identity (default: the branch prefix and `<prefix>@sandbox.local` when one is set, else the agent manifest's) |
@@ -1009,6 +1033,8 @@ own section holds more: see its manifest, or the settings form):
 | `.plugins["permissions"].sudo` | `true`: passwordless `sudo` for any command (default `false`) |
 | `.plugins["permissions"].tools` | Tools the agent may `sudo` without full sudo: `apt`, `npm`, `pip`, `chown`, `mount`, `network`, `tcpdump`, `strace` (default none) |
 | `.plugins["permissions"].homeInstalls` | `true`: `npm install -g` (with the project's Node, project-setup's `.node`) and `pip install` go into the agent's home (default `false`) |
+| `.plugins["permissions"].docker` | `true`: a Docker daemon of the sandbox's own, under the host's Sysbox runtime (default `false`) |
+| `.plugins["permissions"].kvm` | `true`: the host's `/dev/kvm` and QEMU, for accelerated VMs (default `false`) |
 | `.plugins["ca-certs"].dir` | Host dir holding extra root certificates, PEM or DER (default `/usr/local/share/ca-certificates`) |
 
 Where the files are is the only thing your environment says: `SANDBOX_PROJECTS_DIR` (default
@@ -1069,7 +1095,6 @@ The core is grouped by role under `src/`; each folder has one reason to change.
 | [src/contract/host/](src/contract/host) | **what a plugin's or agent's `host.sh` / `web.sh` is sourced with** (bash): `stage.sh` (the shell that sources them), `plugins.sh` (`pass_*`, `on_exit`, `web_*`), `agents.sh`, `project-config.sh` (`plugin_config`) |
 | [src/contract/container/](src/contract/container) | the same contract in the image: `plugins.sh` (stage runner, fragment/secret listing), `agents.sh` (manifest lookup, stage runner) |
 | [src/boot/](src/boot) | **from started container to running agent**: `entrypoint.sh` (root stage, privilege handoff), `agent-setup.sh` (agent stage, launch) |
-| [src/services/credentials/](src/services/credentials) | `register_credential`: minting on the host, refreshing, the `/run/credentials` mount |
 | [src/services/settings/](src/services/settings) | the agent's managed policy: `merge-settings.py` deep-merges plugin fragments into `settings-base.json` |
 | [src/services/chat/](src/services/chat) | `chat-bridge.mjs`: the chat events the agents' `chat.mjs` speak and the web UI draws |
 | [src/server/](src/server) | **the web UI's server** over `run.sh`: `main.py` (starts it), `api/` (the routes by resource, and their shapes in `api/models.py`), `front.py` and `proxy.py` (the guard, a tunnel to a plugin's server such as `code serve-web`, demo subdomains), `domain/` (sessions, projects, plugins, authentications, sign-ins: what the server is about, HTTP aside), `infra/` (paths, the processes and sockets, `holder.py`: what keeps a session running through a restart of the server), `serve.sh` (starts it in the uv environment), `serve-oauth.sh` (the same behind Google sign-in) |
@@ -1083,5 +1108,5 @@ The core is grouped by role under `src/`; each folder has one reason to change.
 The project is a [uv](https://docs.astral.sh/uv/) project: `uv sync` creates `.venv` from
 `uv.lock`, and `run.sh`, `src/server/serve.sh` and the plugins' host scripts (their `python3`) run in
 it. Add a library with `uv add <package>` where it saves code that would otherwise be maintained
-here — `requests` for the GitHub API (`plugins/github-auth/host/github.py`), say. Scripts that run
+here — `requests` for the GitHub API (`plugins/token-auth/github-app/github.py`), say. Scripts that run
 inside the container use the image's system Python, so they stay standard library.

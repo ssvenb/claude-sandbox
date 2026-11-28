@@ -1,0 +1,57 @@
+{
+  "name": "token-auth",
+  "description": "Owns every short-lived token the sandbox holds: minted on the host from what never enters the container (a GitHub App's private key, your Google login), refreshed for the life of the run and mounted read-only at /run/credentials. One entry per kind: github-app authenticates gh and git, gcp-service-account makes a service account the container's ambient Google identity. No tokens configured: installs and mints nothing.",
+  "priority": 10,
+  "defaultEnabled": true,
+  "provides": ["token-auth"],
+  "requires": [],
+  "requiredEnv": [],
+  "settings": [
+    {
+      "key": "tokens",
+      "type": "list",
+      "label": "Tokens",
+      "description": "One entry per kind of token, each naming the authentication it is minted from. github-app: installation tokens for gh and git (github-token, scoped to the run's repo; github-token-all, every repo of the App read-only plus issues). gcp-service-account: 1-hour access tokens for the service account (gcp-token), which your application default credentials (or its credentialFile) needs roles/iam.serviceAccountTokenCreator on.",
+      "items": {
+        "type": "object",
+        "title": "kind",
+        "fields": [
+          {
+            "key": "kind",
+            "type": "enum",
+            "choices": ["github-app", "gcp-service-account"],
+            "label": "Kind",
+            "required": true
+          },
+          {
+            "key": "auth",
+            "type": "auth",
+            "auth": ["github-app", "gcp-service-account"],
+            "label": "Authentication",
+            "description": "One of your authentications of that kind. What it holds (a private key, a login) never enters the container.",
+            "required": true
+          }
+        ]
+      },
+      "kinds": {
+        "github-app": {
+          "env": "GH_AUTH",
+          "fills": {
+            "appId": "GH_APP_ID",
+            "privateKeyFile": "GH_PRIVATE_KEY_FILE",
+            "host": "GH_HOST",
+            "username": "GH_USERNAME"
+          }
+        },
+        "gcp-service-account": {
+          "env": "GCP_AUTH",
+          "fills": {
+            "serviceAccount": "GCP_SERVICE_ACCOUNT",
+            "project": "GCP_PROJECT",
+            "credentialFile": "GCP_CREDENTIAL_FILE"
+          }
+        }
+      }
+    }
+  ]
+}

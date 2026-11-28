@@ -60,14 +60,20 @@ ENV SANDBOX_NODE=/opt/sandbox-node/bin/node \
 # Plugin dependencies first: they change far less often than the agent CLI's version. Only those
 # in ENABLED_PLUGINS (resolved by run.sh, empty means all) get installed, so flipping a flag
 # rebuilds from here. BUILD_NODE, BUILD_TOOLS and BUILD_TOOLS_APT/_NPM/_PIP are project-setup's (see its host.sh);
-# the default is every recipe it has. PERMISSIONS_TOOLS is permissions' (the tools it may sudo).
+# the default is every recipe it has. TOKEN_AUTH_KINDS is token-auth's (the kinds of token whose tools
+# it installs; the default is every kind). PERMISSIONS_TOOLS is permissions' (the tools it may sudo), and
+# PERMISSIONS_DOCKER and PERMISSIONS_KVM its switches for Docker Engine and QEMU (1: install; the
+# default is both, as for every plugin, and its host.sh always says which).
 ARG ENABLED_PLUGINS=
 ARG BUILD_TOOLS="python-pip terraform ruff chromium playwright"
 ARG BUILD_NODE=
 ARG BUILD_TOOLS_APT=
 ARG BUILD_TOOLS_NPM=
 ARG BUILD_TOOLS_PIP=
+ARG TOKEN_AUTH_KINDS="github-app gcp-service-account"
 ARG PERMISSIONS_TOOLS=
+ARG PERMISSIONS_DOCKER=1
+ARG PERMISSIONS_KVM=1
 RUN --mount=type=bind,from=installers,source=/i/plugins,target=/tmp/plugins \
     set -eu; for f in /tmp/plugins/*/install.sh; do \
       [ -f "$f" ] || continue; \
@@ -103,7 +109,7 @@ RUN chown -R root:root /opt/agents \
 COPY plugins /opt/plugins
 # bin/ is world-executable (the agent runs it: hooks, helpers), and everything lands root-owned
 # outside /workspace, so the agent does not edit its guardrails by accident. Guardrails only: the
-# agent is root here whenever it wants (the docker group), so nothing in the image is a boundary.
+# agent may be root here (permissions' sudo or docker group), so nothing in the image is a boundary.
 RUN chown -R root:root /opt/plugins \
     && find /opt/plugins -type d -exec chmod 555 {} + \
     && find /opt/plugins -type f -exec chmod 444 {} + \

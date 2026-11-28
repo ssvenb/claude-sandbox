@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# Web stage: the project's open pull requests and issues, each linking to its GitHub page. Asked
-# (host/github.py, the API through `requests`) with an installation token of the project's GitHub
+# Web stage, github-app kind (sourced by ../web.sh): the project's open pull requests and issues, each linking to its GitHub page. Asked
+# (github.py, the API through `requests`) with an installation token of the project's GitHub
 # App (GH_AUTH), so the host needs no gh CLI: what the page does on GitHub (closing a pull request)
 # is done as the App's bot.
 #
@@ -20,7 +20,7 @@ github_origin=${REPO_URL:-}
 # 60) in a directory only this user can read; failing, the minter's complaint becomes a note.
 github_app_token() {
   local origin=$github_origin dir file err
-  dir=${XDG_CACHE_HOME:-$HOME/.cache}/claude-sandbox/github-auth
+  dir=${XDG_CACHE_HOME:-$HOME/.cache}/claude-sandbox/token-auth
   file=$dir/$(printf '%s\n' "$GH_APP_ID" "${GH_HOST:-github.com}" "$origin" | cksum | cut -d" " -f1)
   if [ -n "$(find "$file" -mmin -40 2>/dev/null)" ]; then
     gh_token=$(cat "$file")
@@ -29,28 +29,28 @@ github_app_token() {
   mkdir -p "$dir" && chmod 700 "$dir"
   err=$(mktemp)
   if gh_token=$(GH_APP_ID="$GH_APP_ID" GH_PRIVATE_KEY_FILE="$GH_PRIVATE_KEY_FILE" GH_HOST="${GH_HOST:-github.com}" \
-       REPO_URL="$origin" timeout 30 "$PLUGIN_DIR/host/mint-gh-token.py" 2>"$err") && [ -n "$gh_token" ]; then
+       REPO_URL="$origin" timeout 30 "$PLUGIN_DIR/github-app/mint.py" 2>"$err") && [ -n "$gh_token" ]; then
     (umask 077 && printf '%s' "$gh_token" >"$file.tmp" && mv -f "$file.tmp" "$file")
   else
-    web_note "$(head -n 1 "$err" | grep . || echo "mint-gh-token: failed or timed out")"
+    web_note "$(head -n 1 "$err" | grep . || echo "mint.py: failed or timed out")"
     gh_token=
   fi
   rm -f "$err"
   [ -n "$gh_token" ]
 }
 
-# The plugin requires an App (GH_AUTH): its token is all the page asks with, never a gh login.
+# Only with an App (GH_AUTH, ../web.sh): its token is all the page asks with, never a gh login.
 gh_token=
 github_app_token || return 0
 
-# github <github.py args…>: host/github.py on the project's repo, as its account, its output in
+# github <github.py args…>: github.py on the project's repo, as its account, its output in
 # github_out; when it fails, its first line of complaint becomes a note. Not in a subshell, or the
 # note would be lost.
 github() {
   local err rc=0
   err=$(mktemp)
   github_out=$(GH_TOKEN=$gh_token GH_HOST="${GH_HOST:-github.com}" REPO_URL="$github_origin" \
-    timeout 30 python3 "$PLUGIN_DIR/host/github.py" "$@" 2>"$err") || rc=$?
+    timeout 30 python3 "$PLUGIN_DIR/github-app/github.py" "$@" 2>"$err") || rc=$?
   [ "$rc" = 0 ] || web_note "github $1: $(head -n 1 "$err" | grep . || echo "failed or timed out")"
   rm -f "$err"
   return "$rc"
@@ -62,7 +62,7 @@ if [ -n "${WEB_ACTION:-}" ]; then
       [[ "$WEB_ACTION_ARG" =~ ^[0-9]+$ ]] || { web_note "not a pull request number: $WEB_ACTION_ARG"; return 0; }
       github close "$WEB_ACTION_ARG" "Closed from the sandbox's web UI, with the session that worked on it." >/dev/null &&
         web_action_done ;;
-    *) web_note "github-auth has no web action '$WEB_ACTION' for '$WEB_ACTION_ARG'" ;;
+    *) web_note "token-auth has no web action '$WEB_ACTION' for '$WEB_ACTION_ARG'" ;;
   esac
   return 0
 fi

@@ -17,7 +17,7 @@ if [ "$RESUME" = 1 ]; then
 fi
 
 # agent_workspace_remove <dir>: delete a run's mirror. What the agent's own containers wrote into it
-# (a database under docker-cli's daemon) belongs to a user of theirs, mapped by Sysbox to a uid that
+# (a database under permissions' Docker daemon) belongs to a user of theirs, mapped by Sysbox to a uid that
 # is not yours, so your `rm` cannot delete it: what is left is deleted by root in a throwaway
 # container of the sandbox's image (no network, nothing else mounted), the directory itself by you.
 agent_workspace_remove() {

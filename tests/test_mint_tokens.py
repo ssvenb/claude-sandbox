@@ -1,4 +1,4 @@
-"""The host-side credential minters: github-auth's mint-gh-token.py and gcp-auth's mint-gcp-token.py.
+"""The host-side credential minters of token-auth's kinds: github-app/mint.py and gcp-service-account/mint.py.
 
 Both are run in-process against a fake API (urlopen for GitHub, requests for google-auth), so the
 requests they make can be checked without the network; PyJWT and google-auth run for real.
@@ -19,8 +19,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from conftest import REPO
 
-GH_MINT = REPO / "plugins/github-auth/host/mint-gh-token.py"
-GCP_MINT = REPO / "plugins/gcp-auth/host/mint-gcp-token.py"
+GH_MINT = REPO / "plugins/token-auth/github-app/mint.py"
+GCP_MINT = REPO / "plugins/token-auth/gcp-service-account/mint.py"
 
 
 class FakeAPI:

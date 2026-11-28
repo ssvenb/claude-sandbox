@@ -1,17 +1,18 @@
 # shellcheck shell=bash
 # Short-lived credentials, minted on the HOST and refreshed for the life of the run. Sourced by
-# src/contract/host/stage.sh (bash, on YOUR machine), whose shell lasts as long as the run.
+# token-auth's host.sh, in the host stage's shell (bash, on YOUR machine), which lasts as long as
+# the run.
 #
 # Whatever a credential is derived from — an App private key, your own cloud login — stays here:
 # the container only ever sees the minted result, as a file under /run/credentials (a read-only
-# mount of a directory only your user can reach on the host). A plugin's host.sh registers one:
+# mount of a directory only your user can reach on the host). Each kind's host.sh registers its own:
 #
-#   github_auth_mint() { "$GITHUB_AUTH_DIR/host/mint-gh-token.py"; }
+#   github_auth_mint() { "$GITHUB_AUTH_DIR/mint.py"; }
 #   register_credential github-token 2400 github_auth_mint
 #
-# The function prints the credential on stdout. The core first calls it after every plugin's host
-# stage — so it may use values a later plugin sets, like git-workspace's REPO_URL — and fails the
-# run if it does, then again every INTERVAL seconds in the background, replacing the file
+# The function prints the credential on stdout. credentials_start, which host.sh hands the core's
+# after_host_stages, first calls it once every host stage has run — so it may use values a later
+# plugin sets, like git-workspace's REPO_URL — and fails the run if it fails, then again every INTERVAL seconds in the background, replacing the file
 # atomically. The deadline is wall-clock, checked every minute: sleep's clock stops while the host
 # is suspended, so a single long sleep would outlive the credential after a suspend. A failed
 # refresh is logged and retried a minute later, while the previous credential stays in place.
@@ -25,11 +26,11 @@ CREDENTIALS=()   # "<name> <interval> <function>"
 register_credential() {
   local name=$1 interval=$2 func=$3
   [[ $name =~ ^[a-z0-9][a-z0-9.-]*$ ]] \
-    || die "Plugin '${PLUGIN_NAME:-?}': credential name '$name' must be lowercase letters, digits, '.' and '-'."
+    || die "token-auth: credential name '$name' must be lowercase letters, digits, '.' and '-'."
   [[ $interval =~ ^[0-9]+$ ]] && [ "$interval" -ge 60 ] \
-    || die "Plugin '${PLUGIN_NAME:-?}': credential '$name' needs a refresh interval of at least 60 seconds."
+    || die "token-auth: credential '$name' needs a refresh interval of at least 60 seconds."
   declare -F "$func" >/dev/null \
-    || die "Plugin '${PLUGIN_NAME:-?}': credential '$name' names '$func', which is not a shell function."
+    || die "token-auth: credential '$name' names '$func', which is not a shell function."
   CREDENTIALS+=("$name $interval $func")
 }
 
@@ -51,8 +52,8 @@ credentials_stop() {
   rm -rf "$CREDENTIALS_ROOT"
 }
 
-# Mint everything registered, start the refresher and mount the result. Called once by run.sh,
-# after every host stage.
+# Mint everything registered, start the refresher and mount the result. Called once, after every
+# host stage (after_host_stages).
 credentials_start() {
   local entry name interval func
   [ ${#CREDENTIALS[@]} -gt 0 ] || return 0

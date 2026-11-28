@@ -47,6 +47,8 @@ def offered(spec, entries, problem=""):
         return {**{k: v for k, v in spec.items() if k not in ("auth", "fills")}, "type": "enum", "choices": choices,
                 "authTypes": types,
                 "description": " ".join(filter(None, [spec.get("description"), note]))}
+    if project_config.kinds_of(spec):  # each kind's variables are run.sh's business; the page needs their names
+        spec = {**spec, "kinds": list(project_config.kinds_of(spec))}
     if isinstance(spec.get("items"), dict):
         spec = {**spec, "items": offered(spec["items"], entries, problem)}
     if isinstance(spec.get("fields"), list):
@@ -102,7 +104,12 @@ def read_config(project):
         raise ValueError(f"{path} is not valid JSON ({e}): fix it by hand first")
     if not isinstance(config, dict):
         raise ValueError(f"{path} must hold a JSON object: fix it by hand first")
-    return {"file": str(path), "exists": path.exists(), "config": config, "kernel": kernel_manifest(),
+    # What the retired plugins held, as token-auth holds it now: saving writes it in the new shape.
+    try:
+        migrated = project_config.migrate(config)
+    except ValueError as e:
+        raise ValueError(f"{path}: {e}: fix it by hand first") from None
+    return {"migrated": migrated, "file": str(path), "exists": path.exists(), "config": config, "kernel": kernel_manifest(),
             "agents": agent_manifests(), "plugins": plugin_manifests()}
 
 
@@ -116,6 +123,9 @@ def check_config(config):
     if not isinstance(plugins, dict):
         raise ValueError(".plugins must be an object keyed by plugin name")
     for name, section in plugins.items():
+        if name in project_config.RETIRED_AUTH:
+            raise ValueError(f'.plugins["{name}"] is retired: name its authentication in a '
+                             f'{{"kind": "{project_config.RETIRED_AUTH[name][0]}", "auth": …}} entry of .plugins["token-auth"].tokens instead')
         if not isinstance(section, dict):
             raise ValueError(f".plugins[\"{name}\"] must be an object")
         if section.get("enabled", True) not in (True, False, 0, 1):
@@ -159,6 +169,14 @@ def check_setting(spec, value, where):
             raise ValueError(f"{where} must be a list")
         for i, item in enumerate(value):
             check_setting(spec.get("items", {"type": "string"}), item, f"{where}[{i}]")
+        if spec.get("kinds"):  # {kind, auth} entries (token-auth's tokens): one per kind, of its type
+            kinds = {k: {} for k in spec["kinds"]}
+            project_config.kind_entries({"kinds": kinds}, value, where)
+            entries = auth.load(os.environ)
+            for i, item in enumerate(value):
+                found = entries.get(item["auth"], {}).get("type")
+                if found != item["kind"]:
+                    raise ValueError(f"{where}[{i}]: '{item['auth']}' is a {found}, not a {item['kind']}")
         return
     elif kind == "map":
         ok = isinstance(value, dict) and all(isinstance(v, (str, int, float)) and not isinstance(v, bool)

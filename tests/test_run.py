@@ -3,6 +3,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -17,8 +18,8 @@ from conftest import REPO
 # the default set minus those.
 # The agent runs on a token: an authentication of the fixture's auth.json the project only names.
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {
-    "github-auth": {"enabled": False}, "git-workspace": {"enabled": False},
-    "agent-workspace": {"enabled": False}, "docker-cli": {"enabled": False}}}
+    "token-auth": {"enabled": False}, "git-workspace": {"enabled": False},
+    "agent-workspace": {"enabled": False}}}
 
 
 @pytest.fixture
@@ -130,7 +131,7 @@ def test_unmet_capabilities_stop_the_run_before_docker(run_sh):
     config["plugins"]["pr-review"] = {"enabled": True}
     done = run_sh(config=config)
     assert done.returncode == 1 and done.calls == []
-    assert "Plugin 'pr-review' requires the 'git-credentials' capability. Enable one of: github-auth" \
+    assert "Plugin 'pr-review' requires the 'token-auth' capability. Enable one of: token-auth" \
         in done.stderr
 
 
@@ -245,9 +246,45 @@ def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tm
 
 
 def test_a_web_action_needs_its_plugin_enabled(run_sh):
-    done = run_sh("--web-action", "github-auth", "close-pr", "3")  # github-auth is off in BASE
+    done = run_sh("--web-action", "token-auth", "close-pr", "3")  # token-auth is off in BASE
     assert done.returncode == 1 and done.stdout == ""
-    assert "Plugin 'github-auth' is not enabled for this project." in done.stderr
+    assert "Plugin 'token-auth' is not enabled for this project." in done.stderr
+
+
+def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
+    """The tokens list, end to end: the entry resolved and filled, only its kind built in, its token
+    minted on the host after every host stage and mounted read-only."""
+    root = sb.tmp / "plugins"
+    root.mkdir()
+    for p in (REPO / "plugins").iterdir():
+        (root / p.name).symlink_to(p)
+    (root / "token-auth").unlink()
+    shutil.copytree(REPO / "plugins/token-auth", root / "token-auth")
+    (root / "token-auth/gcp-service-account/mint.py").write_text('#!/bin/sh\necho "ya29.for-$GCP_SERVICE_ACCOUNT"\n')
+    auth = json.loads((sb.tmp / "auth.json").read_text())
+    (sb.tmp / "auth.json").write_text(json.dumps({**auth, "data": {"type": "gcp-service-account",
+                                                                   "serviceAccount": "sa@p.iam.gserviceaccount.com"}}))
+    config = json.loads(json.dumps(BASE))
+    config["plugins"]["token-auth"] = {"tokens": [{"kind": "gcp-service-account", "auth": "data"}]}
+    done = run_sh(config=config, PLUGIN_ROOT=root)
+    assert done.returncode == 0, done.stderr
+    [build], [run] = calls(done, "build"), calls(done, "run")
+    assert "TOKEN_AUTH_KINDS=gcp-service-account" in build
+    tail = " ".join(run)
+    assert "-e GCP_SERVICE_ACCOUNT=sa@p.iam.gserviceaccount.com -e GCP_PROJECT=p" in tail
+    assert re.search(r"-v \S+/credentials:/run/credentials:ro", tail)
+    assert "🔑 Credentials: gcp-token" in done.stdout and "🔐 Authentication: data" in done.stdout
+
+
+def test_an_old_project_file_runs_migrated(sb, run_sh):
+    config = json.loads(json.dumps(BASE))
+    del config["plugins"]["token-auth"]
+    config["plugins"]["github-auth"] = {"enabled": False}
+    done = run_sh(config=config)
+    assert done.returncode == 0, done.stderr
+    assert '🔁 Migrated (save the project\'s settings to keep it): .plugins["github-auth"] dropped: it was off' in done.stdout
+    [build] = calls(done, "build")
+    assert "TOKEN_AUTH_KINDS=" in build  # token-auth runs, on by default, with no tokens: builds in nothing
 
 
 def test_project_names_its_file_and_the_repo_it_works_on(sb, run_sh):

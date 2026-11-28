@@ -149,6 +149,24 @@ def test_git_workspace_lists_a_runs_changes_in_its_container_not_on_the_host(sb)
     assert (sb.tmp / "stdin").read_text() == (REPO / "plugins/git-workspace/host/changes.py").read_text()
 
 
+def test_git_workspace_says_when_the_runs_container_has_no_agent_user(sb):
+    sb.stub("docker", 'echo "Error: No such container: sandbox-abc123" >&2; exit 1')
+    done = subprocess.run([REPO / "plugins/git-workspace/host/changes.py"], cwd=sb.tmp,
+                          env=sb._env({"WEB_RUN_ID": "abc123"}), capture_output=True, text=True)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr == "changes.py: no agent user in sandbox-abc123: Error: No such container: sandbox-abc123\n"
+
+
+def test_git_workspace_leaves_out_a_nested_repository(tmp_path):
+    """git lists a repository inside the checkout as one untracked directory: not a file it changed."""
+    subprocess.run(["git", "init", "-q", "-b", "main", tmp_path], check=True)
+    subprocess.run(["git", "init", "-q", tmp_path / "vendored"], check=True)
+    (tmp_path / "vendored/x.txt").write_text("x\n")
+    (tmp_path / "new.txt").write_text("y\n")
+    done = subprocess.run([REPO / "plugins/git-workspace/host/changes.py"], cwd=tmp_path, check=True,
+                          capture_output=True, text=True)
+    assert json.loads(done.stdout) == [{"path": "new.txt", "status": "A", "added": 1, "removed": 0}]
+
 def test_git_workspace_tells_the_page_how_to_list_a_runs_changes(sb, described):
     changes = lambda: described("git-workspace")["commands"]["git-workspace"]["changes"]  # noqa: E731
     assert [c.endswith("/plugins/git-workspace/host/changes.py") for c in changes()] == [True]

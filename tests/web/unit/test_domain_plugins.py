@@ -1,9 +1,12 @@
 """src/server/domain/plugins.py: what a project's plugins describe, start, publish and are told."""
 import json
+import os
+import shutil
 import socket
 import subprocess
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
@@ -381,3 +384,53 @@ def test_a_plugin_no_project_serves_has_no_server():
     state.described["/p"] = {"servers": {"p": ["serve"]}}
     with pytest.raises(ValueError, match="no project here has a server of the plugin q"):
         plugins.plugin_server("q")
+
+
+@pytest.fixture
+def spawn(monkeypatch):
+    """subprocess.Popen stood in for: a server that listens (makes its socket) unless told to exit with a code and a word."""
+    started = []
+
+    def popen(command, env, stdout, **kw):
+        exits, said = (command + [None, ""])[1:3]
+        if exits is None:
+            Path(env["WEB_SOCKET"]).touch()
+        else:
+            stdout.write(said.encode())
+        proc = NS(command=command, env=env, kw=kw, returncode=exits, poll=lambda: exits)
+        started.append(proc)
+        return proc
+    monkeypatch.setattr(plugins.subprocess, "Popen", popen)
+    monkeypatch.setattr(plugins, "servers", {})
+    yield started
+    for proc in started:
+        shutil.rmtree(os.path.dirname(os.path.dirname(proc.env["WEB_SOCKET"])), ignore_errors=True)
+
+
+def test_a_plugins_server_starts_on_first_use_on_a_socket_of_its_own(spawn):
+    state.described["/p"] = {"servers": {"p": ["serve"]}}
+    path = plugins.plugin_server("p")
+    [proc] = spawn
+    assert path == proc.env["WEB_SOCKET"] and path.endswith("/socket/socket") and proc.env["WEB_BASE"] == "/plugins/p"
+    assert os.stat(os.path.dirname(os.path.dirname(path))).st_mode & 0o777 == 0o700 and proc.kw["start_new_session"]
+    assert plugins.plugin_server("p") == path and len(spawn) == 1  # the same server again
+
+
+def test_a_plugins_server_that_will_not_start_says_what_it_printed(spawn):
+    state.described["/p"] = {"servers": {"p": ["serve", 2, "starting\nerror: no such option\n"], "q": ["serve", 1, ""]}}
+    with pytest.raises(ValueError, match=r"^p's server exited with 2: error: no such option$"):
+        plugins.plugin_server("p")
+    run_dir = os.path.dirname(os.path.dirname(plugins.servers["p"][1]))
+    with pytest.raises(ValueError):  # a second try starts afresh, and clears the failed one away
+        plugins.plugin_server("p")
+    assert not os.path.exists(run_dir) and len(spawn) == 2
+    with pytest.raises(ValueError, match=r"^q's server exited with 1$"):
+        plugins.plugin_server("q")
+
+
+def test_a_plugins_server_that_never_listens_is_given_up(spawn, monkeypatch):
+    monkeypatch.setattr(plugins, "time", NS(sleep=lambda _: None))
+    state.described["/p"] = {"servers": {"p": ["serve"]}}
+    monkeypatch.setattr(plugins.Path, "touch", lambda self: None)
+    with pytest.raises(ValueError, match="p's server did not start listening"):
+        plugins.plugin_server("p")

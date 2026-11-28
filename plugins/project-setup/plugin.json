@@ -1,6 +1,6 @@
 {
   "name": "project-setup",
-  "description": "Sets the sandbox up for the repo being worked on: builds the tools and packages it needs into the image (the recipes in tools, all of them when unset, and the apt, npm and pip packages listed), then runs its setup commands in /workspace as the agent user at every boot.",
+  "description": "Sets the sandbox up for the repo being worked on: builds the tools and packages it needs into the image (its Node.js, the recipes in tools, all of them when unset, and the apt, npm and pip packages listed), then runs its setup commands in /workspace as the agent user at every boot.",
   "priority": 25,
   "defaultEnabled": true,
   "provides": ["project-setup"],
@@ -16,6 +16,14 @@
       },
       "label": "Tools",
       "description": "Built into the image. Unset: all of them; an empty list: none."
+    },
+    {
+      "key": "node",
+      "type": "string",
+      "placeholder": "22",
+      "monospace": true,
+      "label": "Node.js",
+      "description": "Built into the image: a major (its latest release) or an exact release (22.13.0). Unset: no Node on the agent's PATH. Needed for npm packages."
     },
     {
       "key": "apt",

@@ -101,6 +101,26 @@ def test_the_agent_cli_and_every_plugins_tools_are_installed(image):
     assert boot(image, probe=probe).out == ""
 
 
+def test_the_agent_has_no_node_until_the_project_names_one(image):
+    """The sandbox's own Node runs the agent's CLI, off the agent's PATH: its shell has none."""
+    probe = ('for t in node npm npx corepack; do command -v $t >/dev/null && echo has $t; done\n'
+             '"$SANDBOX_NODE" --version')
+    out = boot(image, probe=probe).out.splitlines()
+    assert len(out) == 1 and out[0].startswith("v24."), out
+
+
+def test_project_setups_node_is_the_agents_and_leaves_the_cli_on_its_own(image):
+    """project-setup's install.sh with "node": "22", run as root before the boot instead of at build."""
+    probe = (f"command -v node; command -v npm\nnode --version\nnpm --version >/dev/null 2>&1 && echo npm runs\n"
+             f"{AGENT} --version >/dev/null 2>&1 && echo cli runs\n\"$SANDBOX_NODE\" --version")
+    b = boot(image, probe=probe,
+             before="BUILD_TOOLS= BUILD_NODE=22 sh /opt/plugins/project-setup/install.sh >/dev/null")
+    out = b.out.splitlines()
+    assert out[:2] == ["/opt/node/bin/node", "/opt/node/bin/npm"], b.out + b.log
+    assert out[2].startswith("v22.") and out[-1].startswith("v24."), b.out
+    assert out[3:5] == ["npm runs", "cli runs"], b.out
+
+
 def test_the_agent_does_not_edit_its_guardrails_by_accident(image):
     probe = f"""touch /opt/plugins/x 2>/dev/null && echo plugins writable
 touch /opt/agents/x 2>/dev/null && echo agents writable
@@ -239,14 +259,14 @@ def test_docker_and_device_groups_reach_the_agent(image):
 
 
 def test_permissions_are_off_until_allowed(image):
-    b = boot(image, "permissions", "sudo -n true 2>/dev/null || echo refused\nnpm config get prefix")
-    assert b.out.splitlines() == ["refused", "/usr/local"]
+    b = boot(image, "permissions", 'sudo -n true 2>/dev/null || echo refused\necho "${NPM_CONFIG_PREFIX-unset}"')
+    assert b.out.splitlines() == ["refused", "unset"]
 
 
 def test_permissions_allow_only_the_chosen_tools(image):
     probe = ("sudo -n apt-get --version >/dev/null && echo apt\n"
              "sudo -n chown node /usr/local/lib/sandbox/plugins.sh && echo chown\n"
-             "sudo -n true 2>/dev/null || echo refused\nnpm config get prefix")
+             'sudo -n true 2>/dev/null || echo refused\necho "$NPM_CONFIG_PREFIX"')
     b = boot(image, "permissions", probe, PERMISSIONS_TOOLS="apt chown", PERMISSIONS_HOME_INSTALLS="1")
     assert b.out.splitlines() == ["apt", "chown", "refused", "/home/node/.npm-global"]
     assert "`sudo` for these only: /usr/bin/apt, /usr/bin/apt-get, /usr/bin/dpkg, " in b.briefing

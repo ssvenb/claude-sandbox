@@ -21,6 +21,11 @@ else
   [ -z "$_perm_cmds" ] || echo "You have passwordless \`sudo\` for these only: $_perm_cmds." >> "$AGENT_PROMPT_FILE"
   unset _perm_cmds
 fi
+# npm only when the project has a Node (project-setup's node setting): the image has none of its own.
 if [ "${PERMISSIONS_HOME_INSTALLS:-0}" = 1 ]; then
-  echo "\`npm install -g <pkg>\` and \`pip install <pkg>\` install into your home directory (already on PATH), no root needed." >> "$AGENT_PROMPT_FILE"
+  if command -v npm >/dev/null 2>&1; then
+    echo "\`npm install -g <pkg>\` and \`pip install <pkg>\` install into your home directory (already on PATH), no root needed." >> "$AGENT_PROMPT_FILE"
+  else
+    echo "\`pip install <pkg>\` installs into your home directory (already on PATH), no root needed." >> "$AGENT_PROMPT_FILE"
+  fi
 fi

@@ -98,13 +98,16 @@ def test_claude_resume_continues_the_runs_conversation_when_it_was_kept(sb, save
 
 @pytest.mark.parametrize("agent", ["claude", "copilot"])
 def test_a_chat_launches_the_agents_bridge_instead_of_its_tui(sb, agent):
-    """AGENT_UI=chat (run.sh --chat): the bridge takes the agent's place, with the briefing, the
-    run and the resume flag in its environment; the agent's own CLI is the SDK's to start."""
+    """AGENT_UI=chat (run.sh --chat): the bridge takes the agent's place, on the sandbox's own Node,
+    with the briefing, the run and the resume flag in its environment; the agent's own CLI is the
+    SDK's to start."""
     out = sb.tmp / "node"
-    sb.stub("node", f'printf "%s\\n" "$1" "$AGENT_PROMPT" "$RUN_ID" "$RESUME" >"{out}"\n')
+    # On the sandbox's own Node ($SANDBOX_NODE), never a project's node on PATH.
+    sb.stub("node", "exit 7\n")
+    sandbox_node = sb.stub("sandbox-node", f'printf "%s\\n" "$1" "$AGENT_PROMPT" "$RUN_ID" "$RESUME" >"{out}"\n')
     sb.stub("fake-agent", "exit 9\n")
     sb.sh("agent_run_stage launch", AGENT=agent, AGENT_UI="chat", AGENT_LAUNCH_CMD="fake-agent",
-          AGENT_PROMPT="Context.", RUN_ID="0a1b2c", RESUME="1").ok()
+          AGENT_PROMPT="Context.", RUN_ID="0a1b2c", RESUME="1", SANDBOX_NODE=sandbox_node).ok()
     assert out.read_text().splitlines() == [f"{REPO}/agents/{agent}/chat.mjs", "Context.", "0a1b2c", "1"]
 
 
@@ -196,6 +199,17 @@ def test_permissions_home_installs_and_full_sudo(sb):
     assert path.startswith(f"{sb.home}/.npm-global/bin:{sb.home}/.local/bin:")
     assert (sb.home / ".npm-global/bin").is_dir() and (sb.home / ".local/bin").is_dir()
     assert "passwordless `sudo` for any command" in run.prompt and "npm install -g" in run.prompt
+
+
+def test_permissions_home_installs_leave_npm_out_of_the_briefing_without_a_node(sb):
+    """Without project-setup's node the image has no npm on the agent's PATH: no promise of one."""
+    tools = sb.tmp / "tools"
+    tools.mkdir()
+    for tool in ("sh", "mkdir", "sudo", "sed"):
+        (tools / tool).symlink_to(shutil.which(tool) or "/bin/true")
+    run = sb.sh(f'. {REPO}/plugins/permissions/agent-init.sh', PATH=f"{sb.bin}:{tools}",
+                PERMISSIONS_HOME_INSTALLS="1").ok()
+    assert "npm" not in run.prompt and "`pip install <pkg>` installs into your home directory" in run.prompt
 
 
 def test_upstream_proxy_lists_the_proxied_endpoints(sb):

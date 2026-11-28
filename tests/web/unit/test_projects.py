@@ -3,7 +3,6 @@ import json
 from types import SimpleNamespace
 
 import pytest
-
 from domain import errors, projects, state
 from infra import paths
 

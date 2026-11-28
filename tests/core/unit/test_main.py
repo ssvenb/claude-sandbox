@@ -143,6 +143,14 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
         assert line in out
 
 
+def test_the_image_is_the_projects_agents(sb, orchestrate):
+    assert orchestrate(config={"agent": "copilot"}) == 0
+    [build], [run] = docker(orchestrate, "build"), docker(orchestrate, "run")
+    assert build[2:6] == ["-t", "claude-agent:copilot", "--build-arg", "AGENT=copilot"]
+    assert "AGENT=copilot" in run and run[-1] == "claude-agent:copilot"
+    assert orchestrate.stages[0].env["AGENT_DIR"] == str(REPO / "agents/copilot")
+
+
 def test_resume_run_id_task_and_chat_reach_docker_run(orchestrate):
     orchestrate("--resume", "0a1b2c", "--chat")
     [run] = docker(orchestrate, "run")

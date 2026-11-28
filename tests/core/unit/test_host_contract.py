@@ -107,8 +107,8 @@ def test_a_later_plugin_takes_what_an_earlier_one_handed_the_sandbox(sb):
     for name, manifest, host in (
             ("proxy", {"sibling": True}, "pass_arg --proxy\npass_value P 1\n"),
             ("plain", {}, "pass_arg --plain\n"),
-            ("taker", {}, 'plugin_docker_args proxy\necho "took ${PLUGIN_DOCKER_ARGS[*]}"\n'
-                          'echo "siblings $(plugin_siblings | paste -sd, -)"\n'),
+            ("taker", {}, ('plugin_docker_args proxy\necho "took ${PLUGIN_DOCKER_ARGS[*]}"\n'
+                           'echo "siblings $(plugin_siblings | paste -sd, -)"\n')),
             ("late", {"sibling": True}, "pass_arg --late\n")):
         (root / name).mkdir(parents=True)
         (root / name / "plugin.json").write_text(json.dumps(manifest))

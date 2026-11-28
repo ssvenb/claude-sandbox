@@ -99,8 +99,8 @@ def test_a_host_stage_sources_the_agents_home_the_plugins_then_the_agents_host_s
     log = sb.tmp / "log"
     s = staged("host", enabled="one two", scripts=[
         ("agent/home.sh", f'echo home >>{log}\npass_arg --home\n'),
-        ("plugins/one/host.sh", f'echo "$PLUGIN_NAME" >>{log}\npass_build_arg B 1\nexport FROM_ONE=1\n'
-                                f'on_exit "echo hook >>{log}"\n'),
+        ("plugins/one/host.sh", (f'echo "$PLUGIN_NAME" >>{log}\npass_build_arg B 1\nexport FROM_ONE=1\n'
+                                 f'on_exit "echo hook >>{log}"\n')),
         ("plugins/two/host.sh", f'echo "$PLUGIN_NAME ${{AGENT_HOME_ARGS[*]}}" >>{log}\npass_value V "x y"\n'),
         ("agent/host.sh", f'echo agent >>{log}\n')])
     assert log.read_text() == "home\none\ntwo --home\nagent\n"
@@ -138,5 +138,5 @@ def test_a_web_action_runs_in_its_plugin(sb, staged, capfd):
 
 
 def test_stage_sh_is_only_started_by_run_sh(sb):
-    done = subprocess.run(["bash", stage.SCRIPT, "host"], env=sb._env({}), capture_output=True, text=True)
+    done = subprocess.run(["bash", stage.SCRIPT, "host"], env=sb._env({}), capture_output=True, text=True, check=False)
     assert done.returncode and "stage.sh is started by run.sh" in done.stderr

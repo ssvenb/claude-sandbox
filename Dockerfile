@@ -1,13 +1,15 @@
 # Only the install scripts, so the dependency layers below are keyed on them alone: editing any
 # other agent or plugin file reuses them instead of reinstalling everything.
-FROM node:20-bookworm-slim AS installers
+FROM debian:trixie-slim AS installers
 COPY agents /i/agents
 COPY plugins /i/plugins
 RUN find /i -type f ! -name install.sh -delete
 
-FROM node:20-bookworm-slim
+# Plain Debian, no Node: the project gets the Node it asks for (project-setup's node setting), or
+# none. The sandbox's own tools run on a Node of their own, below.
+FROM debian:trixie-slim
 
-# What a fresh Ubuntu has, plus jq, which the boot scripts need. Every other tool comes from a
+# What a fresh Debian has, plus jq, which the boot scripts need. Every other tool comes from a
 # plugin's install.sh (project-setup for what the repo being worked on needs).
 RUN apt-get update && apt-get install -y --no-install-recommends \
         bash \
@@ -21,6 +23,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 \
     && rm -rf /var/lib/apt/lists/*
 
+# The agent's user, as the node images had it: uid and gid 1000, home /home/node. entrypoint.sh
+# gives it the host user's uid at boot.
+RUN groupadd -g 1000 node && useradd -m -u 1000 -g node -s /bin/bash node
+
 # Extra root CAs from the ca-certs plugin (PEM, empty when it is off), so HTTPS during the build
 # works behind a TLS-intercepting proxy too. The ENV points Node and Python at the system store,
 # which is a superset of their own bundles.
@@ -33,12 +39,24 @@ ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 
+# The sandbox's own Node: the agent's CLI, its chat bridge and the MCP servers run on it. It stays
+# off PATH, so the agent's shell sees the project's Node (/opt/node, project-setup) or none, never
+# this one; sandbox-node-bins.sh puts the commands its npm installs on PATH. install-node.sh also
+# serves project-setup.
+COPY src/contract/container/install-node.sh src/contract/container/sandbox-node-bins.sh /usr/local/lib/sandbox/
+ARG SANDBOX_NODE_VERSION=24
+RUN chmod 555 /usr/local/lib/sandbox/install-node.sh /usr/local/lib/sandbox/sandbox-node-bins.sh \
+    && /usr/local/lib/sandbox/install-node.sh "$SANDBOX_NODE_VERSION" /opt/sandbox-node
+ENV SANDBOX_NODE=/opt/sandbox-node/bin/node \
+    PATH=/opt/node/bin:$PATH
+
 # Plugin dependencies first: they change far less often than the agent CLI's version. Only those
 # in ENABLED_PLUGINS (resolved by run.sh, empty means all) get installed, so flipping a flag
-# rebuilds from here. BUILD_TOOLS and BUILD_TOOLS_APT/_NPM/_PIP are project-setup's (see its host.sh);
+# rebuilds from here. BUILD_NODE, BUILD_TOOLS and BUILD_TOOLS_APT/_NPM/_PIP are project-setup's (see its host.sh);
 # the default is every recipe it has. PERMISSIONS_TOOLS is permissions' (the tools it may sudo).
 ARG ENABLED_PLUGINS=
 ARG BUILD_TOOLS="python-pip terraform ruff chromium playwright"
+ARG BUILD_NODE=
 ARG BUILD_TOOLS_APT=
 ARG BUILD_TOOLS_NPM=
 ARG BUILD_TOOLS_PIP=
@@ -55,7 +73,8 @@ RUN --mount=type=bind,from=installers,source=/i/plugins,target=/tmp/plugins \
 
 # Only the agent named by AGENT gets its CLI installed. AGENT_VERSION (resolved on the host, empty
 # means latest) is part of this layer's cache key, so the layer rebuilds exactly when a new release
-# is out; it is referenced in the RUN so the value cannot be optimised away.
+# is out; it is referenced in the RUN so the value cannot be optimised away. The CLI installs with
+# the sandbox's own npm.
 ARG AGENT=claude
 ARG AGENT_VERSION=
 RUN --mount=type=bind,from=installers,source=/i/agents,target=/tmp/agents \
@@ -63,8 +82,9 @@ RUN --mount=type=bind,from=installers,source=/i/agents,target=/tmp/agents \
     [ -d "/tmp/agents/$AGENT" ] || { echo "Unknown agent: $AGENT" >&2; exit 1; }; \
     if [ -f "/tmp/agents/$AGENT/install.sh" ]; then \
       echo "🤖 $AGENT ${AGENT_VERSION:-latest}"; \
-      AGENT_VERSION="$AGENT_VERSION" sh "/tmp/agents/$AGENT/install.sh"; \
-    fi
+      PATH="/opt/sandbox-node/bin:$PATH" AGENT_VERSION="$AGENT_VERSION" sh "/tmp/agents/$AGENT/install.sh"; \
+    fi; \
+    /usr/local/lib/sandbox/sandbox-node-bins.sh /opt/sandbox-node /usr/local/bin
 
 WORKDIR /workspace
 

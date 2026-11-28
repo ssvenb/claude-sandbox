@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build-time install (root, during docker build): the recipes in $BUILD_TOOLS, then the packages in
+# Build-time install (root, during docker build): the project's Node ($BUILD_NODE, into /opt/node,
+# which the Dockerfile puts on PATH), the recipes in $BUILD_TOOLS, then the packages in
 # $BUILD_TOOLS_APT / _NPM / _PIP. All are build args (see host.sh and the Dockerfile's defaults).
 # The lists hold names validated on the host and are expanded unquoted; -f keeps ruff==0.6.* a name.
 set -euf
@@ -9,6 +10,8 @@ apt_install() {
   apt-get install -y --no-install-recommends "$@"
   rm -rf /var/lib/apt/lists/*
 }
+
+[ -z "${BUILD_NODE:-}" ] || /usr/local/lib/sandbox/install-node.sh "$BUILD_NODE" /opt/node
 
 for tool in ${BUILD_TOOLS:-}; do
   echo "🔧 project-setup: $tool"
@@ -32,8 +35,9 @@ for tool in ${BUILD_TOOLS:-}; do
         > /etc/chromium.d/sandbox ;;
     # Playwright's own Chromium, because a project's @playwright/test only runs the exact build it
     # pins. Shared path, owned by node so a project pinning another release can install its build too.
+    # Fetched with the sandbox's own npx: the project may have no Node.
     playwright)
-      PLAYWRIGHT_BROWSERS_PATH=/ms-playwright npx -y playwright@latest install --with-deps chromium
+      PATH="/opt/sandbox-node/bin:$PATH" PLAYWRIGHT_BROWSERS_PATH=/ms-playwright npx -y playwright@latest install --with-deps chromium
       chown -R node:node /ms-playwright
       rm -rf /var/lib/apt/lists/* /root/.npm ;;
     *) echo "Unknown build tool: $tool" >&2; exit 1 ;;

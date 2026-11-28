@@ -76,5 +76,5 @@ def relocated(sb):
             script = script.replace(path, str(instead))
         copy = sb.tmp / f"{plugin}-agent-init.sh"
         copy.write_text(script)
-        return sb.sh(f". {copy}\n{env.pop('after', '')}", PLUGIN_DIR=REPO / "plugins" / plugin, **env)
+        return sb.sh(f". {copy}\n{env.pop('after', '')}", **{"PLUGIN_DIR": REPO / "plugins" / plugin, **env})
     return run

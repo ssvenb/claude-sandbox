@@ -1,6 +1,8 @@
-"""plugins/github-auth: its host stage, and its web stage and actions against a fake GitHub API."""
+"""plugins/github-auth: its host stage, its container stage, and its web stage and actions against a
+fake GitHub API."""
 import os
 import subprocess
+import time
 
 import pytest
 
@@ -41,6 +43,69 @@ def test_github_auth_mint_sees_the_repo_url_set_by_later_plugins(sb):
                   "REPO_URL=https://github.com/acme/w.git\ngithub_auth_mint", GH_APP_ID=7, GH_PRIVATE_KEY_FILE=key).ok()
     assert run.out.endswith(f"7 {key} github.com https://github.com/acme/w.git\n")
 
+
+
+# --- agent-init.sh: gh and git logged in with the minted token, in /run/credentials (here the test's) ---
+
+@pytest.fixture
+def creds(sb):
+    """The container's /run/credentials, and a gh that records its calls (with stdin for a login)."""
+    path = sb.tmp / "creds"
+    path.mkdir()
+    (path / "github-token").write_text("tok-1\n")
+    sb.stub("gh", 'echo "$*" >>"$HOME/gh-calls"; case "$*" in *--with-token*) cat >>"$HOME/gh-calls" ;; esac')
+    return path
+
+
+def gh_calls(sb):
+    return (sb.home / "gh-calls").read_text().splitlines()
+
+
+def helpers(sb, url):
+    done = subprocess.run(["git", "config", "--global", "--get-all", f"credential.{url}.helper"],
+                          env=sb._env({}), capture_output=True, text=True)
+    return done.stdout.splitlines()
+
+
+def test_github_auth_logs_gh_and_git_in_and_briefs_the_agent(sb, relocated, creds):
+    sb.stub("sleep", "exit 1")  # no token watcher here
+    run = relocated("github-auth", {"/run/credentials": creds}, REPO_URL="https://github.com/o/r.git",
+                    GH_USERNAME="bot", after='echo "GH_HOST=$GH_HOST"').ok()
+    assert run.out.splitlines()[-1] == "GH_HOST=github.com"
+    assert gh_calls(sb) == ["auth login --hostname github.com --with-token", "tok-1",
+                            "config set -h github.com user bot", "auth setup-git --hostname github.com"]
+    # every repo with the read-only token, the run's own (either spelling) with gh's login
+    assert helpers(sb, "https://github.com") == ["", f"!GH_TOKEN=$(cat {creds}/github-token-all) /usr/bin/gh auth git-credential"]
+    for url in ("https://github.com/o/r", "https://github.com/o/r.git"):
+        assert helpers(sb, url) == ["", "!/usr/bin/gh auth git-credential"]
+    assert "## Pull request and CI" in run.prompt and "gh pr checks --watch" in run.prompt
+
+
+def test_github_auth_gives_no_own_helper_to_a_repo_elsewhere_and_briefs_only_an_agent(sb, relocated, creds):
+    sb.stub("sleep", "exit 1")
+    run = relocated("github-auth", {"/run/credentials": creds}, REPO_URL="git@github.com:o/r.git", GH_HOST="ghe.example.com",
+                    AGENT_PROMPT_FILE="").ok()
+    assert gh_calls(sb)[0] == "auth login --hostname ghe.example.com --with-token"
+    assert not any(c.startswith("config set") for c in gh_calls(sb))  # no GH_USERNAME: gh's own
+    assert helpers(sb, "https://ghe.example.com")[1].endswith("/usr/bin/gh auth git-credential")
+    assert subprocess.run(["git", "config", "--global", "--get-regexp", r"credential\..*/o/r"], env=sb._env({}),
+                          capture_output=True, text=True).stdout == ""
+    assert run.prompt == ""
+
+
+def test_github_auth_hands_gh_each_new_token_as_it_arrives(sb, relocated, creds):
+    """The host re-mints every 40 minutes and replaces the file; a minute later gh is logged in with it."""
+    sb.stub("sleep", f'''n=$(cat "$HOME/sleeps" 2>/dev/null || echo 0); echo $((n + 1)) >"$HOME/sleeps"
+case $n in 0) exit 0 ;; 1) echo tok-2 >"{creds}/github-token"; exit 0 ;; *) exit 1 ;; esac
+''')
+    relocated("github-auth", {"/run/credentials": creds}, GH_USERNAME="bot").ok()
+    for _ in range(100):
+        if (sb.home / "sleeps").exists() and (sb.home / "sleeps").read_text() == "3\n":
+            break
+        time.sleep(0.05)
+    calls = gh_calls(sb)
+    assert calls.count("auth login --hostname github.com --with-token") == 2  # once: the same token is no news
+    assert calls[-3:] == ["auth login --hostname github.com --with-token", "tok-2", "config set -h github.com user bot"]
 
 # --- web stages: what plugins put on the web UI's status page ------------------------------
 

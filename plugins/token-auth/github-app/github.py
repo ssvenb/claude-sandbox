@@ -37,7 +37,10 @@ def call(method: str, url: str, **kw):
             "Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"})
     except requests.RequestException as e:
         sys.exit(f"{method} {url}: {e}")
-    body = r.json() if r.content else {}
+    try:
+        body = r.json() if r.content else {}
+    except ValueError:  # not the API answering: a proxy's error page
+        sys.exit(f"{method} {url}: HTTP {r.status_code} {' '.join(r.text.split())[:200]}")
     if not r.ok or body.get("errors"):
         sys.exit(f"{method} {url}: HTTP {r.status_code} {body.get('message') or body.get('errors')}")
     return body

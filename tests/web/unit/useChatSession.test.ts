@@ -1,0 +1,224 @@
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Snapshot } from '@ui/api/events';
+import type { Session } from '@ui/api/types';
+import { useChatSession } from '@ui/hooks/useChatSession';
+import type { YouRecord } from '@ui/lib/transcript';
+import { LEAVE } from '@ui/plugins';
+import { FakeEventSource, item, project, serve, session, state } from './fixtures';
+
+const mine = session({ id: 'ab12', run_id: 'r1' });
+let server: ReturnType<typeof serve>;
+
+const snapshot = (s: Session = mine, over: Partial<Snapshot> = {}): Snapshot =>
+  ({ type: 'snapshot', events: [], info: {}, todos: null, ready: true, status: 'idle', session: s, ...over });
+
+/** The page for session ab12, its stream open and its snapshot in. */
+async function opened(snap = snapshot()) {
+  const hook = renderHook(() => useChatSession('ab12'));
+  const stream = FakeEventSource.sources[0]!;
+  await act(async () => stream.send(snap));
+  return { hook, result: hook.result, stream };
+}
+const flush = () => act(async () => { await new Promise(r => setTimeout(r, 0)); });
+
+describe('useChatSession', () => {
+  beforeEach(() => {
+    FakeEventSource.sources = [];
+    vi.stubGlobal('EventSource', FakeEventSource);
+    server = serve({
+      'GET /api/state': state([mine]),
+      'GET /api/projects/demo': project({ lists: [{ title: 'PRs', items: [item({ url: 'pr', run_id: 'r1' }), item({ url: 'other', run_id: 'r2' })] }] }),
+      'POST /api/sessions/ab12/messages': {},
+    });
+    vi.stubGlobal('fetch', vi.fn(server.fetch));
+    vi.stubGlobal('alert', vi.fn());
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    vi.spyOn(window, 'close').mockImplementation(() => {});
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("draws the conversation from the session's stream, and what plugins tied to its run", async () => {
+    const { result, stream } = await opened(snapshot(mine, { events: [{ type: 'user', text: 'Hi' }] }));
+    expect(stream.url).toBe('/api/sessions/ab12/events');
+    expect(result.current.transcript.log).toMatchObject([{ kind: 'you', text: 'Hi' }]);
+    const before = result.current.version;
+    await act(async () => stream.send({ type: 'text', id: 't', text: 'Hello' }));
+    expect(result.current.version).toBeGreaterThan(before);
+    expect(result.current.transcript.log.at(-1)).toMatchObject({ kind: 'say', text: 'Hello' });
+    await flush();
+    expect(result.current.items.map(i => i.url)).toEqual(['pr']);
+  });
+
+  it('closes the stream once the session is over, or was already', async () => {
+    const { stream } = await opened();
+    await act(async () => stream.send({ type: 'exit', code: 0 }));
+    expect(FakeEventSource.sources).toEqual([]);
+    FakeEventSource.sources = [];
+    renderHook(() => useChatSession('ab12'));
+    await act(async () => FakeEventSource.sources[0]!.send(snapshot({ ...mine, exit: 1 })));
+    expect(FakeEventSource.sources).toEqual([]);
+  });
+
+  it("is gone, and leaves, once the server no longer lists the session", async () => {
+    const left = vi.fn();
+    addEventListener(LEAVE, left);
+    const { result, stream } = await opened();
+    server.routes['GET /api/state'] = state([]);
+    await act(async () => stream.fail(true));
+    await flush();
+    expect(result.current.gone).toBe(true);
+    expect(left).toHaveBeenCalled();
+    expect(window.close).toHaveBeenCalled();
+    removeEventListener(LEAVE, left);
+  });
+
+  it('stays when the server cannot be asked, or the stream will reconnect', async () => {
+    const { result, stream } = await opened();
+    await act(async () => stream.fail(false));
+    server.routes['GET /api/state'] = new Error('down');
+    await act(async () => stream.fail(true));
+    await flush();
+    expect(result.current.gone).toBe(false);
+  });
+
+  it('leaves when another page deleted the session', async () => {
+    await opened();
+    const other = new BroadcastChannel('sandbox-tabs');
+    other.postMessage(session({ id: 'someone else' }));
+    other.postMessage(mine);
+    await vi.waitFor(() => expect(window.close).toHaveBeenCalledTimes(1));
+    other.close();
+  });
+
+  describe('messages', () => {
+    it('shows a message at once and sends it under its nonce', async () => {
+      const { result } = await opened();
+      act(() => result.current.send('Fix it', [], []));
+      const r = result.current.transcript.log[0] as YouRecord;
+      expect(r).toMatchObject({ text: 'Fix it', sending: true });
+      await flush();
+      expect(server.calls.at(-1)).toEqual(['POST /api/sessions/ab12/messages', { text: 'Fix it', nonce: r.nonce }]);
+    });
+
+    it('marks a message that could not be sent, and sends it again', async () => {
+      server.routes['POST /api/sessions/ab12/messages'] = new Error('offline');
+      const { result } = await opened();
+      act(() => result.current.send('Fix it', [{ type: 'image/png', data: 'x' }], [{ name: 'a.txt', data: 'y' }]));
+      await flush();
+      const r = result.current.transcript.log[0] as YouRecord;
+      expect(r.failed).toBe('offline');
+      server.routes['POST /api/sessions/ab12/messages'] = {};
+      act(() => result.current.resend(r.nonce!));
+      expect(r).toMatchObject({ sending: true, failed: undefined });
+      await flush();
+      expect(server.calls.filter(c => c[0] === 'POST /api/sessions/ab12/messages')).toHaveLength(2);
+      expect(server.calls.at(-1)![1]).toMatchObject({ images: [{ data: 'x' }], files: [{ name: 'a.txt' }] });
+      expect(r.sending).toBe(true);  // until the server's event for it comes
+    });
+
+    it('takes back a message that could not be sent, to write it again', async () => {
+      server.routes['POST /api/sessions/ab12/messages'] = new Error('offline');
+      const { result } = await opened();
+      act(() => result.current.send('Fix it', [], []));
+      await flush();
+      const { nonce } = result.current.transcript.log[0] as YouRecord;
+      let back: unknown;
+      act(() => { back = result.current.unsend(nonce!); });
+      expect(back).toEqual({ text: 'Fix it', images: [], files: [] });
+      expect(result.current.transcript.log).toEqual([]);
+      expect(result.current.unsend(nonce!)).toBeNull();
+    });
+  });
+
+  it('answers a question, and shows the answer at once', async () => {
+    server.routes['POST /api/sessions/ab12/questions/q/answer'] = {};
+    const { result } = await opened(snapshot(mine, { events: [{ type: 'ask', id: 'q', questions: [] }] }));
+    act(() => result.current.answer('q', { answers: { Which: 'A' } }));
+    expect(result.current.transcript.log[0]).toMatchObject({ e: { answers: { Which: 'A' } } });
+    act(() => result.current.answer('q', { cancel: true }));
+    expect(result.current.transcript.log[0]).toMatchObject({ e: { answers: null } });
+    await flush();
+    expect(server.calls.filter(c => c[0].includes('/answer')).map(c => c[1])).toEqual([{ answers: { Which: 'A' } }, { cancel: true }]);
+  });
+
+  it('shows a model picked at once, and takes it back if the agent could not be told', async () => {
+    server.routes['PUT /api/sessions/ab12/model'] = {};
+    server.routes['PUT /api/sessions/ab12/effort'] = new Error('no such effort');
+    const { result } = await opened();
+    act(() => result.current.choose('model', 'opus'));
+    act(() => result.current.choose('effort', 'max'));
+    expect(result.current.transcript.chosen).toEqual({ model: 'opus', effort: 'max' });
+    await flush();
+    expect(result.current.transcript.chosen).toEqual({ model: 'opus' });
+    expect(alert).toHaveBeenCalledWith('no such effort');
+  });
+
+  it('is halting while an interrupt is on its way', async () => {
+    let arrive!: () => void;
+    server.routes['POST /api/sessions/ab12/interrupt'] = () => new Promise(r => { arrive = () => r({}); });
+    const { result } = await opened();
+    let done!: Promise<void>;
+    act(() => { done = result.current.interrupt(); });
+    expect(result.current.halting).toBe(true);
+    await vi.waitFor(() => expect(arrive).toBeDefined());
+    await act(async () => { arrive(); await done; });
+    expect(result.current.halting).toBe(false);
+  });
+
+  it('stops the session once you say yes, and asks the server how it is', async () => {
+    server.routes['POST /api/sessions/ab12/stop'] = {};
+    const { result } = await opened();
+    await act(() => result.current.stop());
+    expect(confirm).toHaveBeenCalledWith('Stop this session?');
+    expect(server.calls.slice(-2).map(c => c[0])).toEqual(['POST /api/sessions/ab12/stop', 'GET /api/state']);
+  });
+
+  it('deletes the session once you say yes, tells the other pages, and leaves', async () => {
+    server.routes['GET /api/sessions/ab12/cleanup-offers'] = { offers: [] };
+    server.routes['DELETE /api/sessions/ab12'] = {};
+    const other = new BroadcastChannel('sandbox-tabs');
+    const told = vi.fn();
+    other.onmessage = e => told(e.data);
+    const { result } = await opened();
+    await act(() => result.current.remove());
+    expect(server.calls.some(c => c[0] === 'DELETE /api/sessions/ab12')).toBe(true);
+    expect(window.close).toHaveBeenCalled();
+    await vi.waitFor(() => expect(told).toHaveBeenCalledWith(expect.objectContaining({ id: 'ab12' })));
+    other.close();
+  });
+
+  it('resumes the run in this tab', async () => {
+    server.routes['POST /api/sessions'] = session({ id: 'cd34' });
+    const { result } = await opened();
+    await act(() => result.current.resume());
+    expect(server.calls.at(-1)).toEqual(['POST /api/sessions', { project: 'demo', kind: 'resume', run_id: 'r1' }]);
+    expect(window.name).toBe('session-cd34');
+    expect(location.hash).toBe('#cd34');
+  });
+
+  it('says why the run could not be resumed', async () => {
+    server.routes['POST /api/sessions'] = new Error('no such run');
+    const { result } = await opened();
+    await act(() => result.current.resume());
+    expect(alert).toHaveBeenCalledWith('no such run');
+  });
+
+  it('sends a task to the background, stops one, and asks in, interrupts and closes side chats', async () => {
+    Object.assign(server.routes, {
+      'POST /api/sessions/ab12/calls/c1/background': {}, 'DELETE /api/sessions/ab12/tasks/t1': {},
+      'POST /api/sessions/ab12/sides': { id: 's1' }, 'POST /api/sessions/ab12/sides/s1/interrupt': {}, 'DELETE /api/sessions/ab12/sides/s1': {},
+    });
+    const { result } = await opened();
+    await result.current.background('c1');
+    await result.current.stopTask('t1');
+    expect(await result.current.askSide(null, 'Why?')).toBe('s1');
+    result.current.interruptSide('s1');
+    result.current.closeSide('s1');
+    await flush();
+    expect(server.calls.slice(-5).map(c => c[0])).toEqual([
+      'POST /api/sessions/ab12/calls/c1/background', 'DELETE /api/sessions/ab12/tasks/t1', 'POST /api/sessions/ab12/sides',
+      'POST /api/sessions/ab12/sides/s1/interrupt', 'DELETE /api/sessions/ab12/sides/s1',
+    ]);
+  });
+});

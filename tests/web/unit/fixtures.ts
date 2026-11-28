@@ -46,3 +46,22 @@ export class FakeEventSource extends EventTarget {
     this.onerror?.();
   }
 }
+
+type Route = unknown | ((body: unknown) => unknown);
+
+/** The server, as fetch sees it: what each `METHOD path` answers (an Error: that error, as a 500),
+ *  and each call it had, with its body. Anything else is a 404. */
+export function serve(routes: Record<string, Route>) {
+  const calls: [string, unknown][] = [];
+  const fetch = async (path: string, init?: RequestInit) => {
+    const key = `${init?.method ?? 'GET'} ${path}`;
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body;
+    calls.push([key, body]);
+    const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+    if (!(key in routes)) return json({ error: 'not found: ' + key }, 404);
+    const route = routes[key];
+    const answer = typeof route === 'function' ? await route(body) : route;
+    return answer instanceof Error ? json({ error: answer.message }, 500) : json(answer);
+  };
+  return { fetch, calls, routes };
+}

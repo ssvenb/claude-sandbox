@@ -9,3 +9,9 @@ window.matchMedia ??= (query: string) => ({
   matches: false, media: query, onchange: null,
   addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false,
 });
+
+// Nor does it scroll.
+Element.prototype.scrollIntoView ??= () => {};
+
+// Nor see a size change.
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };

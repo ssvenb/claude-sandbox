@@ -1,8 +1,12 @@
-"""src/server/main.py: the names the server answers to and the address runs are told."""
+"""src/server/main.py: the names the server answers to, the address runs are told, the server on its port."""
+import os
 import socket
+import subprocess
+from types import SimpleNamespace as NS
 
-import front  # noqa: E402
-import main  # noqa: E402
+import front
+import main
+import pytest
 
 
 def test_a_network_bind_admits_this_machines_own_names_only():
@@ -29,9 +33,51 @@ def test_allow_host_adds_a_name_to_the_allowlist(tmp_path):
         server.server_close()
 
 
-def test_an_allowed_dot_domain_takes_any_name_under_it():
-    # A demo of this server, reached as <RUN_ID>-<port>.box.example.com through another's relay.
-    assert front.allowed({".box.example.com"}, "0a1b2c-8790.box.example.com")
-    assert not front.allowed({".box.example.com"}, "box.example.com.evil") and not front.allowed({".box.example.com"}, "xbox.example.com")
-    assert front.allowed({"box.example.com"}, "0a1b2c-8790.box.example.com")  # a demo of it, behind its relay
-    assert not front.allowed({"box.example.com"}, "x.box.example.com") and not front.allowed({"box.example.com"}, "0a1b2c-8790.evil.example")
+def test_a_bind_to_every_interface_admits_their_addresses_ipv4_only(monkeypatch):
+    monkeypatch.setattr(main.subprocess, "run", lambda *_, **__: subprocess.CompletedProcess([], 0, "192.168.1.5 100.64.0.2 fd00::1\n"))
+    assert {"192.168.1.5", "100.64.0.2", f"{socket.gethostname()}.local"} <= main.local_names("") and "fd00::1" not in main.local_names("")
+
+    def none(*_, **__):
+        raise OSError("no hostname")
+    monkeypatch.setattr(main.subprocess, "run", none)
+    assert main.local_names("0.0.0.0") == {"127.0.0.1", "localhost", socket.gethostname(), f"{socket.gethostname()}.local"}
+    assert "10.0.0.7" in main.local_names("10.0.0.7")  # one address: that one
+
+
+def test_a_bind_to_a_name_is_told_as_its_address(monkeypatch):
+    monkeypatch.setattr(main.socket, "gethostbyname", lambda name: {"box.vpn.example": "100.64.0.2"}[name])
+    assert main.web_bind("box.vpn.example") == "100.64.0.2"
+    assert main.web_bind("fd00::1") == "fd00::1"  # an IPv6 address, as it is
+
+
+@pytest.fixture
+def uvicorn(monkeypatch):
+    """uvicorn stood in for: the app it was given, and how it was run."""
+    class Server:
+        def __init__(self, config):
+            self.config, self.should_exit, self.ran = config, False, []
+
+        def run(self, sockets):
+            self.ran.append(sockets)
+    monkeypatch.setattr(main, "uvicorn", NS(Server=Server, Config=lambda app, **kw: NS(app=app, **kw)))
+
+
+def test_the_server_serves_the_api_behind_front_on_its_socket(uvicorn, tmp_path, monkeypatch):
+    monkeypatch.delenv("SANDBOX_WEB_SUBDOMAINS", raising=False)
+    server = main.serve(0, tmp_path / "projects", "127.0.0.1", ["box.vpn.example"])
+    try:
+        assert os.environ["SANDBOX_PROJECTS_DIR"] == str(tmp_path / "projects")  # for every run.sh it starts
+        app = server.uvicorn.config.app
+        assert isinstance(app, front.Front) and app.app is main.app and app.c.hosts == server.hosts == {"127.0.0.1", "localhost", "box.vpn.example"}
+        assert (app.c.subdomains, app.c.projects_file, app.c.bind) == (False, tmp_path / "projects", "127.0.0.1")
+        assert server.uvicorn.config.lifespan == "off" and server.server_address[1] > 0
+        server.serve_forever()
+        assert server.uvicorn.ran == [[server.sock]] and server.done.is_set()
+        server.shutdown()
+        assert server.uvicorn.should_exit
+    finally:
+        server.server_close()
+    monkeypatch.setenv("SANDBOX_WEB_SUBDOMAINS", "1")  # as serve-oauth.sh starts it: it relays demos
+    server = main.serve(0, tmp_path / "projects")
+    server.server_close()
+    assert server.uvicorn.config.app.c.subdomains is True

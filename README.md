@@ -37,6 +37,23 @@ loopback. `run.sh` builds the image itself (tagged `claude-agent:$AGENT`), so
 a manual `docker build -t claude-agent:claude --build-arg AGENT=claude .` is only needed if you
 want to build without running.
 
+### Docker's build cache
+
+The image is about 3.5 GB, most of it in one layer (the plugins' tools, such as Chromium and
+Playwright), and every project's plugin mix and tools make a variant of it. BuildKit's garbage
+collector keeps only a few GB of build cache by default, so each build evicts the last one's layers
+and nearly every session start rebuilds the image from scratch, which saturates a small host's
+disk and CPUs for minutes. Give the cache room in `/etc/docker/daemon.json`:
+
+```json
+{ "builder": { "gc": { "enabled": true, "defaultKeepStorage": "40GB" } } }
+```
+
+then restart Docker (`sudo systemctl restart docker`). `./install.sh` warns when the limit is
+missing or below 20 GB; it does not change the file itself, as that means restarting Docker under
+whatever runs on it. On a Raspberry Pi, keep `/var/lib/docker` on a USB SSD rather than the SD
+card: a build on an SD card stalls every running sandbox and the web UI behind it.
+
 ## Web UI
 
 ```bash
@@ -1092,7 +1109,7 @@ The core is grouped by role under `src/`; each folder has one reason to change.
 | [run.sh](run.sh) | host entry point; runs [src/orchestrator](src/orchestrator) in the uv environment |
 | [pyproject.toml](pyproject.toml), [uv.lock](uv.lock) | the uv project: Python version, and the test tools as its `dev` group |
 | [Dockerfile](Dockerfile) | image: base tools, agent install stage, plugin install stage, permissions |
-| [src/orchestrator/](src/orchestrator) | **decides what a run is and starts it** (Python): the command line, build and `docker run` (`main.py`), project config and settings (`config.py`), named authentications (`auth.py`), agent (`agents.py`) and plugin (`plugins.py`) resolution, the plugins' stages (`stage.py`), the sandbox's own settings (`kernel.json`) |
+| [src/orchestrator/](src/orchestrator) | **decides what a run is and starts it** (Python): the command line, build and `docker run` (`main.py`), project config and settings (`config.py`), named authentications (`auth.py`), agent (`agents.py`) and plugin (`plugins.py`) resolution, the plugins' stages (`stage.py`), the image's build (`image.py`), the sandbox's own settings (`kernel.json`) |
 | [src/contract/host/](src/contract/host) | **what a plugin's or agent's `host.sh` / `web.sh` is sourced with** (bash): `stage.sh` (the shell that sources them), `plugins.sh` (`pass_*`, `on_exit`, `web_*`), `agents.sh`, `project-config.sh` (`plugin_config`) |
 | [src/contract/container/](src/contract/container) | the same contract in the image: `plugins.sh` (stage runner, fragment/secret listing), `agents.sh` (manifest lookup, stage runner) |
 | [src/boot/](src/boot) | **from started container to running agent**: `entrypoint.sh` (root stage, privilege handoff), `agent-setup.sh` (agent stage, launch) |

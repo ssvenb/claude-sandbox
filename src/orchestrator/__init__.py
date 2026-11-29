@@ -5,6 +5,7 @@
     plugins.py  which plugins run: discovery, enablement, validation
     auth.py     the named authentications (~/.config/claude-sandbox/auth.json) plugins take
     stage.py    the plugins' own host.sh / web.sh, sourced by bash (src/contract/host/stage.sh)
+    image.py    the image's build: its build cache
     main.py     the command line, and the run itself
     kernel.json the sandbox's own settings, declared as plugins declare theirs
 

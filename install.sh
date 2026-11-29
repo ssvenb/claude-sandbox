@@ -145,6 +145,14 @@ else
 fi
 ok "environment: $here/.venv"
 
+# Docker's build cache must hold the image's layers (~3.5 GB, a few projects' variants), or
+# BuildKit's garbage collector evicts them and nearly every session start rebuilds from scratch.
+# Only said: changing daemon.json means restarting Docker, under whatever runs on it.
+if have docker; then
+  gc_warning=$("$here/.venv/bin/python" -I "$here/src/orchestrator/image.py" check-cache "${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}") || gc_warning=
+  if [ -n "$gc_warning" ]; then warn "$gc_warning"; else ok "Docker's build cache keeps enough for the image"; fi
+fi
+
 if [ "$WEB" = 1 ]; then
   step "Web UI (React, built with npm)"
   if ! have node && [ -n "${SHELL:-}" ]; then

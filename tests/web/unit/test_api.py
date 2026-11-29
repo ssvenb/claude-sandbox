@@ -245,7 +245,7 @@ def test_projects_are_listed_added_and_deleted(api, monkeypatch):
 
 def test_a_projects_config_is_read_and_saved(api, monkeypatch):
     saved = []
-    config = {"file": "/p.json", "exists": True, "config": {"repo": "/r"}, "kernel": {"settings": []}, "agents": [], "plugins": []}
+    config = {"file": "/p.json", "exists": True, "config": {"repo": "/r"}, "kernel": {"settings": []}, "agents": [], "plugins": [], "migrated": []}
     monkeypatch.setattr(projects, "read_config", lambda name: config)
     monkeypatch.setattr(projects, "write_config", lambda name, c: saved.append((name, c)))
     assert api.get("/api/projects/proj/config").json() == config

@@ -1,6 +1,5 @@
 """src/orchestrator/plugins.py: discovery, enablement and validation of plugins, and the host stage
 that sources them."""
-import json
 
 import pytest
 from support.harness import orchestrator
@@ -8,19 +7,6 @@ from support.harness import orchestrator
 from orchestrator import config, plugins
 
 # --- plugins: discovery, enablement, validation (src/orchestrator/plugins.py) ---------------------
-
-@pytest.fixture
-def fake_plugins(sb):
-    root = sb.tmp / "plugins"
-
-    def make(name, host_sh=None, **manifest):
-        (root / name).mkdir(parents=True)
-        (root / name / "plugin.json").write_text(json.dumps({"name": name, **manifest}))
-        if host_sh:
-            (root / name / "host.sh").write_text(host_sh)
-    make.root = root
-    return make
-
 
 def resolve(sb, root, validate=False, **env):
     """The names of the plugins that would run, or the refusal's message."""

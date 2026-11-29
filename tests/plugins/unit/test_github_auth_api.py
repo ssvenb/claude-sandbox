@@ -1,4 +1,4 @@
-"""plugins/github-auth/host/github.py, the API calls its web stage makes, run in-process with requests faked."""
+"""plugins/token-auth/github-app/github.py, the API calls its web stage makes, run in-process with requests faked."""
 import json
 
 import pytest
@@ -36,7 +36,7 @@ def api(monkeypatch):
 
 def github(*argv):
     """github.py's main(argv), loaded afresh so it reads its environment as a new process would."""
-    return load("plugins/github-auth/host/github.py").main(list(argv))
+    return load("plugins/token-auth/github-app/github.py").main(list(argv))
 
 
 @pytest.mark.parametrize("env, api_url, graphql", [
@@ -47,7 +47,7 @@ def github(*argv):
 def test_the_api_is_github_coms_or_its_enterprise_servers(monkeypatch, env, api_url, graphql):
     for k, v in env.items():
         monkeypatch.setenv(k, v)
-    mod = load("plugins/github-auth/host/github.py")
+    mod = load("plugins/token-auth/github-app/github.py")
     assert (mod.API, mod.GRAPHQL) == (api_url, graphql)
 
 

@@ -57,19 +57,25 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /opt/sandbox-node/bin/npm \
 ENV SANDBOX_NODE=/opt/sandbox-node/bin/node \
     PATH=/opt/node/bin:$PATH
 
-# Plugin dependencies first: they change far less often than the agent CLI's version. Only those
-# in ENABLED_PLUGINS (resolved by run.sh, empty means all) get installed, so flipping a flag
-# rebuilds from here. BUILD_NODE, BUILD_TOOLS and BUILD_TOOLS_APT/_NPM/_PIP are project-setup's (see its host.sh);
-# the default is every recipe it has. TOKEN_AUTH_KINDS is token-auth's (the kinds of token whose tools
-# it installs; the default is every kind). PERMISSIONS_TOOLS is permissions' (the tools it may sudo), and
-# PERMISSIONS_DOCKER and PERMISSIONS_KVM its switches for Docker Engine and QEMU (1: install; the
-# default is both, as for every plugin, and its host.sh always says which).
+# Plugin dependencies first: they change far less often than the agent CLI's version. In three
+# layers, from the heaviest and least varying to the lightest and most per-project, because a
+# build arg changes every RUN after its ARG line: a project's own packages (or plugin mix) then
+# rebuild only the small layers after the one they belong to, and most projects share the big one.
+#
+# 1. project-setup's recipes ($BUILD_TOOLS: Chromium, Playwright, Terraform...), keyed on them and
+#    its install.sh alone. Empty is none: its host.sh passes the list (every recipe when its config
+#    names none), so the layer is a no-op when project-setup is off.
+ARG BUILD_TOOLS=
+RUN --mount=type=bind,from=installers,source=/i/plugins/project-setup,target=/tmp/project-setup \
+    sh /tmp/project-setup/install.sh tools
+
+# 2. Every other plugin's install.sh. Only those in ENABLED_PLUGINS (resolved by run.sh, empty means
+# all) get installed, so flipping a flag rebuilds from here. TOKEN_AUTH_KINDS is token-auth's (the
+# kinds of token whose tools it installs; the default is every kind). PERMISSIONS_TOOLS is
+# permissions' (the tools it may sudo), and PERMISSIONS_DOCKER and PERMISSIONS_KVM its switches for
+# Docker Engine and QEMU (1: install; the default is both, as for every plugin, and its host.sh
+# always says which).
 ARG ENABLED_PLUGINS=
-ARG BUILD_TOOLS="python-pip terraform ruff chromium playwright"
-ARG BUILD_NODE=
-ARG BUILD_TOOLS_APT=
-ARG BUILD_TOOLS_NPM=
-ARG BUILD_TOOLS_PIP=
 ARG TOKEN_AUTH_KINDS="github-app gcp-service-account"
 ARG PERMISSIONS_TOOLS=
 ARG PERMISSIONS_DOCKER=1
@@ -78,11 +84,21 @@ RUN --mount=type=bind,from=installers,source=/i/plugins,target=/tmp/plugins \
     set -eu; for f in /tmp/plugins/*/install.sh; do \
       [ -f "$f" ] || continue; \
       name=$(basename "$(dirname "$f")"); \
+      [ "$name" != project-setup ] || continue; \
       if [ -n "$ENABLED_PLUGINS" ]; then \
         case " $ENABLED_PLUGINS " in *" $name "*) ;; *) echo "⏭️  $name (disabled)"; continue ;; esac; \
       fi; \
       echo "📦 $name"; sh "$f"; \
     done
+
+# 3. The project's own: its Node (BUILD_NODE) and packages (BUILD_TOOLS_APT/_NPM/_PIP), all
+# project-setup's (see its host.sh) and all empty when it is off.
+ARG BUILD_NODE=
+ARG BUILD_TOOLS_APT=
+ARG BUILD_TOOLS_NPM=
+ARG BUILD_TOOLS_PIP=
+RUN --mount=type=bind,from=installers,source=/i/plugins/project-setup,target=/tmp/project-setup \
+    sh /tmp/project-setup/install.sh extras
 
 # Only the agent named by AGENT gets its CLI installed. AGENT_VERSION (resolved on the host, empty
 # means latest) is part of this layer's cache key, so the layer rebuilds exactly when a new release

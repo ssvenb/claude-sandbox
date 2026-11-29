@@ -84,3 +84,32 @@ def test_the_build_lock_waits_for_the_build_holding_it(tmp_path):
         order.append("first")
     second.join(5)
     assert order == ["first", "second"]
+
+
+def _final_stage_runs():
+    """The Dockerfile's last stage, as (RUN instruction, the ARGs declared before it) pairs."""
+    text = (REPO / "Dockerfile").read_text().replace("\\\n", " ")
+    lines = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
+    stage = lines[max(i for i, line in enumerate(lines) if line.startswith("FROM ")) + 1:]
+    args, runs = [], []
+    for line in stage:
+        if line.startswith("ARG "):
+            args.append(line.split()[1].split("=")[0])
+        elif line.startswith("RUN "):
+            runs.append((line, list(args)))
+    return runs
+
+
+def test_the_heavy_recipes_layer_is_keyed_on_its_own_build_args_alone():
+    """Regression (#146): every plugin installed in one RUN with every project's build args in
+    scope, so another Node or one extra pip package rebuilt Chromium and Playwright too."""
+    runs = _final_stage_runs()
+    [(tools, before)] = [r for r in runs if "project-setup/install.sh tools" in r[0]]
+    assert before == ["EXTRA_CA_CERTS", "BUILD_TOOLS"]
+    assert "source=/i/plugins/project-setup," in tools  # its install.sh alone, not every plugin's
+    order = [i for i, (run, _) in enumerate(runs)
+             if "install.sh tools" in run or "/tmp/plugins/*/install.sh" in run or "install.sh extras" in run]
+    assert len(order) == 3 and order == sorted(order)
+    plugins_args = next(a for run, a in runs if "/tmp/plugins/*/install.sh" in run)
+    assert not {"BUILD_NODE", "BUILD_TOOLS_APT", "BUILD_TOOLS_NPM", "BUILD_TOOLS_PIP"} & set(plugins_args)
+    assert "[ \"$name\" != project-setup ] || continue" in next(run for run, _ in runs if "/tmp/plugins/*/install.sh" in run)

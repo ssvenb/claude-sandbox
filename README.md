@@ -535,7 +535,11 @@ owner, and no two owners read the same variable.
 
 A plain `#!/bin/sh` script run by `RUN` in the Dockerfile, once per image build, only when the
 plugin appears in `ENABLED_PLUGINS`. No plugin variables are available here — the build arg is
-the only input. Use it to install packages the plugin needs and nothing else:
+the only input. Use it to install packages the plugin needs and nothing else. Every plugin's runs in one layer;
+project-setup's alone runs in two of its own, `install.sh tools` (its heavy recipes, Chromium and
+Playwright, keyed on `BUILD_TOOLS` alone so most projects share it) before that layer and
+`install.sh extras` (the project's Node and packages) after it, so a project's own packages or
+plugin mix never rebuild the recipes:
 
 ```sh
 #!/bin/sh

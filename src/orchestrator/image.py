@@ -1,9 +1,9 @@
 """The sandbox's image, on the host side: its tag, whether it needs building at all, one build
 at a time, and how much build cache Docker keeps for it.
 
-Standard library only, and no imports from the package: configure-build-cache.sh (install.sh's)
+Standard library only, and no imports from the package: configure-build-cache.sh (install-host.sh's)
 runs this file as a script (`python image.py configure-cache`) to give Docker a build cache big
-enough for the image.
+enough for the image, and install.sh to check it does.
 """
 from __future__ import annotations
 

@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# The machine-wide setup that ./install.sh needs, for the user who will run it: root only.
+#
+#   sudo ./install-host.sh --user NAME [--sysbox-version VERSION [--sysbox-sha256 HASH]]
+#
+#   --user NAME           who runs the sandboxes: added to the docker group
+#   --sysbox-version V    install Sysbox V (e.g. 0.6.7) rather than its latest release
+#   --sysbox-sha256 HASH  the .deb's sha256: refused when it differs (needs --sysbox-version)
+#
+# It installs git, jq, curl and python3 with the system's package manager, Docker Engine with
+# Docker's script (https://get.docker.com), Sysbox (.deb hosts) from its GitHub releases, and gives
+# Docker's build cache 40GB (/etc/docker/daemon.json). It never restarts Docker under running
+# containers. It touches no home directory and needs nothing from ./install.sh (no venv), so root
+# can run it from a copy it owns rather than from the service user's checkout. Safe to run again:
+# a second run changes nothing.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+USER_NAME="" SYSBOX_VERSION="" SYSBOX_SHA256=""
+
+usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --user) [ $# -ge 2 ] || { echo "--user needs a name." >&2; usage 1 >&2; }
+      USER_NAME=$2; shift ;;
+    --sysbox-version) [ $# -ge 2 ] || { echo "--sysbox-version needs a version." >&2; usage 1 >&2; }
+      SYSBOX_VERSION=${2#v}; shift ;;
+    --sysbox-sha256) [ $# -ge 2 ] || { echo "--sysbox-sha256 needs a hash." >&2; usage 1 >&2; }
+      SYSBOX_SHA256=$2; shift ;;
+    -h|--help) usage ;;
+    *) echo "Unknown argument: $1" >&2; usage 1 >&2 ;;
+  esac
+  shift
+done
+
+step() { printf '\n▸ %s\n' "$*"; }
+ok()   { printf '  ✓ %s\n' "$*"; }
+warn() { printf '  ⚠️  %s\n' "$*" >&2; WARNED=1; }
+die()  { printf '❌ %s\n' "$*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+WARNED=0
+
+[ "$(id -u)" = 0 ] || die "install-host.sh needs root: sudo $0 --user ${USER_NAME:-$(id -un)}"
+[ -n "$USER_NAME" ] || { echo "--user is required." >&2; usage 1 >&2; }
+id "$USER_NAME" >/dev/null 2>&1 || die "--user $USER_NAME: no such user."
+[ -z "$SYSBOX_SHA256" ] || [ -n "$SYSBOX_VERSION" ] || die "--sysbox-sha256 needs --sysbox-version: the hash is of one release's .deb."
+[ "$(uname -s)" = Linux ] || die "install-host.sh sets up Linux hosts; on $(uname -s), install git, jq, curl and Docker yourself."
+
+step "Packages"
+if have apt-get; then pkg_install() { DEBIAN_FRONTEND=noninteractive apt-get install -y "$@"; }
+elif have dnf; then pkg_install() { dnf install -y "$@"; }
+elif have pacman; then pkg_install() { pacman -S --noconfirm "$@"; }
+elif have zypper; then pkg_install() { zypper install -y "$@"; }
+else pkg_install() { return 1; }
+fi
+python_pkg=python3; have pacman && ! have apt-get && python_pkg=python
+wanted=() packages=()
+for pair in git:git jq:jq curl:curl python3:$python_pkg flock:util-linux; do
+  cmd=${pair%%:*} pkg=${pair#*:}
+  if have "$cmd"; then ok "$cmd"; else wanted+=("$cmd") packages+=("$pkg"); fi
+done
+if [ ${#packages[@]} -gt 0 ]; then
+  have apt-get && apt-get update -q
+  pkg_install "${packages[@]}" || die "Could not install ${packages[*]}: install them yourself and run this again."
+  for cmd in "${wanted[@]}"; do have "$cmd" || die "$cmd is still missing after installing ${packages[*]}."; done
+  ok "${wanted[*]} (installed)"
+fi
+
+step "Docker"
+if have docker; then ok docker
+else
+  curl -fsSL https://get.docker.com | sh && have docker || die "Docker's install script failed: see the error above."
+  ok "docker (installed)"
+fi
+if [ "$USER_NAME" = root ] || id -nG "$USER_NAME" | tr ' ' '\n' | grep -qx docker; then
+  ok "$USER_NAME is in the docker group"
+else
+  usermod -aG docker "$USER_NAME"
+  ok "$USER_NAME added to the docker group (it applies at their next login)"
+fi
+
+# The permissions plugin's docker option (off by default) runs its sandboxes under Sysbox, for a Docker
+# daemon of its own. The same check as plugins/permissions/host.sh: the binary alone is not enough, Docker must list the runtime.
+step "Sysbox"
+sysbox_registered() { docker info --format '{{range $name, $_ := .Runtimes}}{{$name}} {{end}}' 2>/dev/null | grep -qw sysbox-runc; }
+if have sysbox-runc && sysbox_registered; then ok sysbox-runc
+elif have sysbox-runc; then
+  warn "sysbox-runc is installed but Docker does not list it as a runtime: restart Docker (systemctl restart docker) once no containers run."
+elif ! have dpkg; then
+  warn "sysbox-runc is missing, and this is no .deb host: install Sysbox (https://github.com/nestybox/sysbox/blob/master/docs/user-guide/install-package.md), or switch the permissions plugin's docker option off in your projects."
+# Its package restarts Docker: never under running containers.
+elif [ -n "$(docker ps -q 2>/dev/null)" ]; then
+  warn "sysbox-runc is missing, and installing it restarts Docker: stop the running containers (docker ps) and run this again."
+else
+  arch=$(dpkg --print-architecture)
+  if [ -n "$SYSBOX_VERSION" ]; then
+    deb="https://github.com/nestybox/sysbox/releases/download/v$SYSBOX_VERSION/sysbox-ce_$SYSBOX_VERSION-0.linux_$arch.deb"
+  else
+    # A token, where there is one (CI), spares the API's rate limit for anonymous callers.
+    deb=$(curl -fsSL ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} https://api.github.com/repos/nestybox/sysbox/releases/latest \
+      | jq -r --arg suffix "linux_$arch.deb" '.assets[].browser_download_url | select(endswith($suffix))') || deb=
+  fi
+  # Readable by apt's _apt user, or apt warns it downloads "unsandboxed as root".
+  tmp=$(mktemp -d) && chmod 755 "$tmp"
+  if [ -z "$deb" ] || ! curl -fsSLo "$tmp/sysbox.deb" "$deb"; then
+    warn "Sysbox's .deb did not download (${deb:-no release found}): sandboxes with the permissions plugin's docker option on will not start until it installs."
+  elif [ -n "$SYSBOX_SHA256" ] && ! printf '%s  %s\n' "$SYSBOX_SHA256" "$tmp/sysbox.deb" | sha256sum -c --status; then
+    actual=$(sha256sum "$tmp/sysbox.deb" | cut -d' ' -f1)
+    rm -rf "$tmp"
+    die "Sysbox $SYSBOX_VERSION's .deb does not match --sysbox-sha256 $SYSBOX_SHA256 (it is $actual): not installed."
+  elif chmod 644 "$tmp/sysbox.deb" && apt-get install -y "$tmp/sysbox.deb" && sysbox_registered; then
+    ok "sysbox-runc (installed${SYSBOX_VERSION:+ $SYSBOX_VERSION})"
+  else
+    warn "Sysbox did not install (see above): sandboxes with the permissions plugin's docker option on will not start until it does."
+  fi
+  rm -rf "$tmp"
+fi
+
+# Docker's build cache must hold the image's layers (~3.5 GB, a few projects' variants), or
+# BuildKit's garbage collector evicts them and nearly every session start rebuilds from scratch.
+step "Docker's build cache"
+if done_msg=$("$here/src/orchestrator/configure-build-cache.sh" python3 "${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"); then
+  ok "$done_msg"
+else
+  warn "Docker's build cache is not set (see above): the image may be rebuilt from scratch on most session starts."
+fi
+
+step "Done"
+if [ "$WARNED" = 1 ]; then
+  printf '  Set up, but for what is said above. Now, as %s: ./install.sh\n' "$USER_NAME"
+else
+  printf '  Now, as %s: ./install.sh\n' "$USER_NAME"
+fi

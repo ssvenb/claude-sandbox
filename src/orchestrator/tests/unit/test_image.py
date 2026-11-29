@@ -73,25 +73,27 @@ def test_the_configured_file_keeps_what_else_it_says(tmp_path, gc, configured):
         assert json.loads(image.configured(path)) == {"builder": {"gc": configured}}
 
 
-# --- configure-build-cache.sh, as install.sh runs it ---------------------------------------
+# --- configure-build-cache.sh, as install-host.sh runs it------------------------------------
 
 SCRIPT = REPO / "src/orchestrator/configure-build-cache.sh"
 
 
-def _configure(tmp_path, content, systemd=True, root="1"):
-    """The script over a daemon.json in tmp_path, with no sudo and Docker's restart stood in for."""
+def _configure(tmp_path, content, systemd=True, running=""):
+    """The script over a daemon.json in tmp_path, with Docker (`running`: what `docker ps -q` says)
+    and its restart stood in for."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     log = tmp_path / "restarts"
     (bin_dir / "systemctl").write_text(f'#!/bin/sh\n[ "$1" = cat ] && exit {0 if systemd else 1}\necho "systemctl $*" >>"{log}"\n')
     (bin_dir / "service").write_text(f'#!/bin/sh\necho "service $*" >>"{log}"\n')
-    for stub in ("systemctl", "service"):
+    (bin_dir / "docker").write_text(f'#!/bin/sh\n[ "$1 $2" = "ps -q" ] && printf "%s" "{running}"\nexit 0\n')
+    for stub in ("systemctl", "service", "docker"):
         (bin_dir / stub).chmod(0o755)
     path = tmp_path / "etc/docker/daemon.json"
     if content is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
-    env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin", "SUDO": "", "ROOT": root}
+    env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin"}
     done = subprocess.run([SCRIPT, sys.executable, path], env=env, capture_output=True, text=True)
     done.path, done.restarts = path, log.read_text().splitlines() if log.exists() else []
     return done
@@ -123,18 +125,20 @@ def test_a_daemon_json_it_cannot_read_is_left_alone(tmp_path):
     assert done.path.read_text() == "{not json" and done.restarts == []
 
 
-def test_without_root_it_says_what_an_administrator_should_do_and_changes_nothing(tmp_path):
-    """#150: a host's service user has no root and no sudo; its provisioning sets the cache."""
+def test_under_running_containers_it_changes_nothing(tmp_path):
+    """Its restart would stop them: it says so, and the next run (with none running) sets it."""
     old = '{"builder": {"gc": {"defaultKeepStorage": "2GB"}}}'
-    done = _configure(tmp_path, old, root="0")
-    assert done.returncode == 1 and "have an administrator set" in done.stderr and "restart Docker" in done.stderr
+    done = _configure(tmp_path, old, running="abc123")
+    assert done.returncode == 1 and "containers are running" in done.stderr
     assert done.path.read_text() == old and done.restarts == [] and not (done.path.parent / "daemon.json.bak").exists()
-    done = _configure(tmp_path, '{"builder": {"gc": {"defaultKeepStorage": "40GB"}}}', root="0")
+    done = _configure(tmp_path, '{"builder": {"gc": {"defaultKeepStorage": "40GB"}}}', running="abc123")
     assert done.returncode == 0 and "keeps 40GB or more" in done.stdout
 
 
-def test_install_sh_configures_the_build_cache():
-    assert "src/orchestrator/configure-build-cache.sh\" \"$here/.venv/bin/python\"" in (REPO / "install.sh").read_text()
+def test_install_host_sh_configures_the_build_cache_with_the_systems_python():
+    """Not the venv's: root runs install-host.sh from a copy of its own, with no venv (#151)."""
+    assert 'src/orchestrator/configure-build-cache.sh" python3' in (REPO / "install-host.sh").read_text()
+    assert "configure-build-cache" not in (REPO / "install.sh").read_text()
 
 
 def test_a_variants_tag_is_its_build_args_but_the_cli_version():

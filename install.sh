@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Sets this checkout up to run sandboxes and their web UI: checks what the host needs, creates the
-# Python environment (uv), builds the web UI (npm) and puts two commands on your PATH.
+# Sets this checkout up to run sandboxes and their web UI, for you and without root: checks what the
+# host needs, creates the Python environment (uv), builds the web UI (npm) and puts two commands on
+# your PATH. What the host needs machine-wide (packages, Docker, Sysbox, Docker's build cache) is
+# install-host.sh's, run as root: this names what is missing and the command, and never calls sudo
+# but to offer that command where sudo works without a password.
 #
 #   ./install.sh [--yes] [--dev] [--no-web] [--no-launchers] [--project DIR]... [--bind HOST]
 #
-#   --yes           install what is missing without asking: jq, git, curl through the system's
-#                   package manager; uv, Docker, Sysbox (.deb hosts) and Node from their projects
+#   --yes           install what is missing without asking: uv and Node into your home; where sudo
+#                   works without a password, the host's part first (sudo ./install-host.sh --user you)
 #   --dev           also what the tests need: pytest, Playwright and its Chromium
 #   --no-web        skip the web UI (no Node needed): run.sh alone
 #   --no-launchers  do not link `claude-sandbox` and `claude-sandbox-web` into ~/.local/bin
@@ -20,7 +23,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 YES=0 DEV=0 WEB=1 LAUNCHERS=1 PROJECTS=() BIND=""
 NODE_MIN=20.19  # what the web UI's build (Vite) needs: web/package.json's engines
 
-usage() { sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     -y|--yes) YES=1 ;;
@@ -53,97 +56,70 @@ confirm() {
   case "$answer" in y|Y|yes|Yes) return 0 ;; *) return 1 ;; esac
 }
 
-# Root, or sudo that works without asking (sudo -n): only then does this install anything that needs
-# root. A dedicated host runs it as a service user with no sudo at all, after an administrator did
-# the privileged setup once; there, what is missing is said with the command for the administrator.
-sudo=""
-if [ "$(id -u)" = 0 ]; then ROOT=1
-elif have sudo && sudo -n true 2>/dev/null; then ROOT=1 sudo="sudo"
-else ROOT=0
-fi
+# What install-host.sh provides, machine-wide and as root. This script never installs it itself: it
+# names what is missing with the command that does. With sudo that works without asking (a personal
+# machine), it offers to run that command first, and with --yes runs it.
+host_cmd=("$here/install-host.sh" --user "$(id -un)")
+host_hint="sudo ${host_cmd[*]}"
+daemon_json=${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}
+sysbox_registered() { docker info --format '{{range $name, $_ := .Runtimes}}{{$name}} {{end}}' 2>/dev/null | grep -qw sysbox-runc; }
 
-# The system's package manager, as the command that installs packages (empty when unknown, or when
-# it needs root and there is none), and as the command an administrator would run (admin_install).
-pkg_install="" admin_install=""
-if have apt-get; then admin_install="sudo apt-get install -y"
-elif have dnf; then admin_install="sudo dnf install -y"
-elif have pacman; then admin_install="sudo pacman -S --noconfirm"
-elif have zypper; then admin_install="sudo zypper install -y"
-elif have brew; then admin_install="brew install" pkg_install="brew install"
-fi
-if [ -z "$pkg_install" ] && [ "$ROOT" = 1 ] && [ -n "$admin_install" ]; then
-  pkg_install="${sudo:+sudo }${admin_install#sudo }"  # as root: no sudo in front
-fi
-
-# need <command> <package> <why>: the command, or its package installed after a yes; else a failure
-# that says what to do.
-MISSING=()
-need() {
-  local cmd=$1 pkg=$2 why=$3
-  if have "$cmd"; then ok "$cmd"; return 0; fi
-  if [ -n "$pkg_install" ] && confirm "$cmd is missing ($why). Install it with: $pkg_install $pkg ?"; then
-    $pkg_install "$pkg" && have "$cmd" && { ok "$cmd (installed)"; return 0; }
+# check_host [quiet]: MISSING, what this cannot do without; LACKING, what it can, worse.
+check_host() {
+  MISSING=() LACKING=()
+  local cmd
+  for cmd in git jq curl docker; do have "$cmd" || MISSING+=("$cmd"); done
+  [ "$(uname -s)" = Linux ] || return 0
+  have sysbox-runc || LACKING+=(sysbox-runc)
+  # The check image.py does for install-host.sh, read-only: empty when the cache is big enough.
+  if have python3 && [ -n "$(python3 -I "$here/src/orchestrator/image.py" configure-cache "$daemon_json" 2>/dev/null)" ]; then
+    LACKING+=("Docker's build cache")
   fi
-  if [ -n "$pkg_install" ]; then warn "$cmd is missing: $why. Install it with: $pkg_install $pkg"
-  elif [ -n "$admin_install" ]; then warn "$cmd is missing: $why. Have an administrator install it: $admin_install $pkg"
-  else warn "$cmd is missing: $why."
-  fi
-  MISSING+=("$cmd")
+}
+why() {
+  case "$1" in
+    git) echo "git-workspace reads the repo you launch from" ;;
+    jq) echo "the plugins' host stages read their settings with it" ;;
+    curl) echo "downloading uv and Node when they are missing" ;;
+    docker) echo "sandboxes are containers" ;;
+    sysbox-runc) echo "the permissions plugin's docker option runs sandboxes under it" ;;
+    *) echo "below 40GB (in $daemon_json), nearly every session start rebuilds the image from scratch" ;;
+  esac
 }
 
 step "Checking what the host needs"
 [ "$(uname -s)" = Linux ] || warn "Only Linux hosts are tested; on $(uname -s) some plugins' host stages may not work."
-need git git "git-workspace reads the repo you launch from"
-need jq jq "the plugins' host stages read their settings with it"
-need curl curl "downloading uv, Docker, Sysbox and Node when they are missing"
-if have docker; then ok docker
-# Its package differs per distribution, and Docker's own repository is usually the better source.
-elif [ "$(uname -s)" = Linux ] && [ "$ROOT" = 1 ] && confirm "docker is missing (sandboxes are containers). Install Docker Engine with Docker's script (https://get.docker.com)?"; then
-  curl -fsSL https://get.docker.com | $sudo sh && have docker || die "Docker's install script failed: see the error above."
-  [ "$(id -u)" = 0 ] || $sudo usermod -aG docker "$(id -un)"
-  ok "docker (installed; log in again for the docker group to apply)"
-else
-  if [ "$ROOT" = 1 ]; then warn "docker is missing: sandboxes are containers. Install Docker Engine: https://docs.docker.com/engine/install/"
-  else warn "docker is missing: sandboxes are containers. Have it installed by an administrator: curl -fsSL https://get.docker.com | sudo sh && sudo usermod -aG docker $(id -un)"
+check_host
+if [ "$(uname -s)" = Linux ] && [ $((${#MISSING[@]} + ${#LACKING[@]})) -gt 0 ]; then
+  gaps=$(printf '%s, ' ${MISSING[@]+"${MISSING[@]}"} ${LACKING[@]+"${LACKING[@]}"}); gaps=${gaps%, }
+  if [ "$(id -u)" = 0 ]; then run_host=("${host_cmd[@]}")
+  elif have sudo && sudo -n true 2>/dev/null; then run_host=(sudo "${host_cmd[@]}")
+  else run_host=()
   fi
-  MISSING+=(docker)
+  if [ ${#run_host[@]} -gt 0 ] && confirm "The host lacks $gaps. Set it up with: $host_hint ?"; then
+    "${run_host[@]}" || die "install-host.sh failed: see the error above."
+    check_host
+  fi
+fi
+for cmd in git jq curl docker; do have "$cmd" && ok "$cmd"; done
+for gap in ${MISSING[@]+"${MISSING[@]}"}; do warn "$gap is missing: $(why "$gap")."; done
+for gap in ${LACKING[@]+"${LACKING[@]}"}; do warn "$gap is not set up: $(why "$gap")."; done
+if have sysbox-runc && have docker && ! sysbox_registered; then
+  warn "sysbox-runc is installed but this Docker daemon ($(docker info --format '{{.OperatingSystem}}' 2>/dev/null)) does not list it as a runtime: the permissions plugin's docker option will refuse to start. Docker Desktop's daemon cannot use it; use Docker Engine on this host, or switch the permissions plugin's docker option off in your projects."
 fi
 if have docker && ! docker info >/dev/null 2>&1; then
-  warn "docker is installed but its daemon does not answer: start it, and add yourself to the docker group if needed (sudo usermod -aG docker \$USER, then log in again)."
-fi
-# The permissions plugin's docker option (off by default) runs its sandboxes under Sysbox, for a Docker
-# daemon of its own. The same check as plugins/permissions/host.sh: the binary alone is not enough, Docker must list the runtime.
-sysbox_registered() { docker info --format '{{range $name, $_ := .Runtimes}}{{$name}} {{end}}' 2>/dev/null | grep -qw sysbox-runc; }
-if have sysbox-runc && sysbox_registered; then ok sysbox-runc
-elif have sysbox-runc; then
-  warn "sysbox-runc is installed but this Docker daemon ($(docker info --format '{{.OperatingSystem}}' 2>/dev/null)) does not list it as a runtime: the permissions plugin's docker option will refuse to start. Docker Desktop's daemon cannot use it; use Docker Engine on this host, or switch the permissions plugin's docker option off in your projects."
-# Its package restarts Docker: never under running containers (the dashboard's sync runs this with --yes).
-elif have docker && have dpkg && [ -n "$(docker ps -q 2>/dev/null)" ]; then
-  warn "sysbox-runc is missing, and installing it restarts Docker: stop the running containers (docker ps) and run ./install.sh again, or switch the permissions plugin's docker option off in your projects."
-elif have docker && have dpkg && [ "$ROOT" = 1 ] \
-  && confirm "sysbox-runc is missing (the permissions plugin's docker option runs sandboxes under it). Install Sysbox's latest .deb from GitHub? It restarts Docker."; then
-  # A token, where there is one (CI), spares the API's rate limit for anonymous callers; failing, it warns below.
-  deb=$(curl -fsSL ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} https://api.github.com/repos/nestybox/sysbox/releases/latest \
-    | jq -r --arg suffix "linux_$(dpkg --print-architecture).deb" '.assets[].browser_download_url | select(endswith($suffix))') || deb=
-  # Readable by apt's _apt user, or apt warns it downloads "unsandboxed as root".
-  tmp=$(mktemp -d) && chmod 755 "$tmp"
-  if [ -n "$deb" ] && curl -fsSLo "$tmp/sysbox.deb" "$deb" && chmod 644 "$tmp/sysbox.deb" && $sudo apt-get install -y "$tmp/sysbox.deb" && sysbox_registered; then
-    ok "sysbox-runc (installed)"
-  else
-    warn "Sysbox did not install (see above): sandboxes with the permissions plugin's docker option on will not start until it does."
-  fi
-  rm -rf "$tmp"
-else
-  if [ "$ROOT" = 1 ]; then
-    warn "sysbox-runc is missing: the permissions plugin's docker option runs sandboxes under it. Install Sysbox (https://github.com/nestybox/sysbox/blob/master/docs/user-guide/install-package.md), or switch the permissions plugin's docker option off in your projects."
-  else
-    warn "sysbox-runc is missing: the permissions plugin's docker option runs sandboxes under it. Have an administrator install Sysbox's .deb from https://github.com/nestybox/sysbox/releases (sudo apt-get install -y ./sysbox-ce_<version>.linux_<arch>.deb; it restarts Docker), or switch the permissions plugin's docker option off in your projects."
-  fi
+  warn "docker is installed but its daemon does not answer: start it, and add yourself to the docker group if needed (log in again after $host_hint)."
 fi
 have flock || warn "flock (util-linux) is missing: the upstream-proxy plugin needs it."
 if [ ${#MISSING[@]} -gt 0 ]; then
-  [ "$ROOT" = 1 ] || die "Missing: ${MISSING[*]}. This user cannot install them (no root, no sudo): have an administrator install them as said above, then run ./install.sh again."
-  die "Install what is missing (${MISSING[*]}) and run ./install.sh again, or pass --yes to let it."
+  if [ "$(uname -s)" = Linux ]; then
+    die "Missing: ${MISSING[*]}. Have them installed as root, then run ./install.sh again:
+   run: $host_hint"
+  fi
+  die "Missing: ${MISSING[*]}. Install them and run ./install.sh again."
+fi
+if [ ${#LACKING[@]} -gt 0 ]; then
+  warn "To set up ${LACKING[*]}, run: $host_hint"
 fi
 
 step "Python environment (uv)"
@@ -168,18 +144,6 @@ else
   uv sync --project "$here" --frozen --no-dev --inexact
 fi
 ok "environment: $here/.venv"
-
-# Docker's build cache must hold the image's layers (~3.5 GB, a few projects' variants), or
-# BuildKit's garbage collector evicts them and nearly every session start rebuilds from scratch.
-# Below 40GB it is set, and Docker restarted under whatever runs on it: once, the next run finds it set.
-# Without root it is only said: a host's provisioning sets it for its service user.
-if have docker && [ "$(uname -s)" = Linux ]; then
-  if gc_done=$(SUDO=$sudo ROOT=$ROOT "$here/src/orchestrator/configure-build-cache.sh" "$here/.venv/bin/python" "${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"); then
-    ok "$gc_done"
-  else
-    warn "Docker's build cache is not set (see above): the image may be rebuilt from scratch on most session starts."
-  fi
-fi
 
 if [ "$WEB" = 1 ]; then
   step "Web UI (React, built with npm)"

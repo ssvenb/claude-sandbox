@@ -60,10 +60,14 @@ jobs:
               - plugins/**
               - agents/**
               - install.sh
+              - install-host.sh
               - tests/*.py
-            # The web server, which reads the plugins' and agents' manifests.
+            # The web server, which reads the plugins' and agents' manifests; its job runs the
+            # installers for real.
             server:
               - *shared
+              - install.sh
+              - install-host.sh
               - src/server/**
               - src/orchestrator/kernel.json
               - plugins/*/plugin.json
@@ -158,10 +162,13 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: web/package-lock.json
-      # The installer itself: the uv environment with the test tools, Playwright's Chromium, and
-      # the web UI's pages (web/dist), which the server serves.
-      - run: ./install.sh --yes --dev --no-launchers
+      # The installers themselves: the host's part as root (Sysbox, Docker's build cache), run twice
+      # to see the second change nothing; then the uv environment with the test tools, Playwright's
+      # Chromium, and the web UI's pages (web/dist), which the server serves.
+      - run: sudo --preserve-env=GITHUB_TOKEN ./install-host.sh --user "$(id -un)"
         env: { GITHUB_TOKEN: "${{ github.token }}" }  # the Sysbox release lookup, under the API's rate limit
+      - run: sudo ./install-host.sh --user "$(id -un)" | tee /tmp/again && ! grep -q "(installed\|added to\|restarted" /tmp/again
+      - run: ./install.sh --yes --dev --no-launchers
       - name: The page's code, and the plugins' and agents' (vitest)
         if: needs.changes.outputs.page == 'true'
         run: npm run typecheck --prefix web && npm test --prefix web

@@ -186,8 +186,9 @@ jobs:
         with:
           python-version: "3.13"
       - run: uv sync --frozen
-      # No ENABLED_PLUGINS build arg: every plugin's install.sh runs, so each one is exercised.
-      - run: docker build -t claude-agent:${{ matrix.agent }} --build-arg AGENT=${{ matrix.agent }} .
+      # No ENABLED_PLUGINS build arg: every plugin's install.sh runs, so each one is exercised;
+      # project-setup's recipes are a build arg its host.sh passes (none by default): all of them.
+      - run: docker build -t claude-agent:${{ matrix.agent }} --build-arg AGENT=${{ matrix.agent }} --build-arg "BUILD_TOOLS=python-pip terraform ruff chromium playwright" .
       - run: uv run pytest -q tests/e2e
         env:
           SANDBOX_E2E_IMAGE: claude-agent:${{ matrix.agent }}

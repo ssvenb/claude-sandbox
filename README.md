@@ -41,7 +41,8 @@ the agent CLI's version. A variant's image from before a new CLI release is left
 Dockerfile, the files it copies, the build args: a label on the image holds their digest), there
 is no `docker build` at all; a newer base image then waits for the next build that does run (a new
 CLI release, say). A manual `docker build -t claude-agent:claude --build-arg AGENT=claude .` is
-only needed if you want to build without running.
+only needed if you want to build without running (add `--build-arg "BUILD_TOOLS=python-pip terraform
+ruff chromium playwright"` for project-setup's recipes, which the Dockerfile leaves out by default).
 
 ### Docker's build cache
 

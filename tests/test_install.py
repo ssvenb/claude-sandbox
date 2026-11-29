@@ -12,7 +12,7 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="needs a user that is n
 
 # What the tests stand in for or take away; every other command is the system's.
 CONTROLLED = {"sudo", "git", "jq", "curl", "docker", "sysbox-runc", "uv", "apt-get", "dnf", "pacman", "zypper",
-              "brew", "dpkg", "systemctl", "usermod", "service", "id"}
+              "brew", "dpkg", "systemctl", "usermod", "gpasswd", "service", "id"}
 ME = subprocess.run(["id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
 HOST_CMD = f"{REPO}/install-host.sh --user {ME}"
 
@@ -36,12 +36,19 @@ class Host:
         self.daemon = tmp_path / "daemon.json"
         self.groups = tmp_path / "groups"  # the service user's groups, as `id -nG` says them
         self.groups.write_text("svc")
-        for tool in ("git", "jq", "curl", "sysbox-runc", "usermod", "apt-get", "dpkg"):
+        for tool in ("git", "jq", "curl", "sysbox-runc", "usermod", "gpasswd", "apt-get", "dpkg"):
             self.stub(tool)
+        # A systemd host: the broker's units go to `units`, its code to `broker`.
+        self.systemd = tmp_path / "run-systemd"
+        self.systemd.mkdir()
+        self.units = tmp_path / "units"
+        self.units.mkdir()
+        self.broker = tmp_path / "broker"
         self.stub("usermod", f'echo "svc docker" >"{self.groups}"\n')
         self.stub("dpkg", 'echo amd64\n')
         self.docker()
-        self.stub("systemctl", '[ "$1" = cat ] && exit 0\n')
+        # Its socket is active once enabled.
+        self.stub("systemctl", f'case "$1" in is-active) [ -e "{tmp_path}/active" ] ;; enable) touch "{tmp_path}/active" ;; esac\n')
         self.stub("uv", '[ "$1" != --version ] || echo "uv 0.0.0"\n')
         # sudo refusing as it does for a user without it, without a terminal.
         self.stub("sudo", 'echo "sudo: a password is required" >&2\nexit 1\n')
@@ -52,8 +59,11 @@ class Host:
         (self.stubs / name).chmod(0o755)
 
     def docker(self, running=""):
-        self.stub("docker", 'case "$1 $2" in "info --format") echo "runc sysbox-runc" ;;'
-                            f' "ps -q") printf "%s" "{running}" ;; esac\n')
+        # `info --format TEMPLATE` as install-host.sh asks it (root's docker), `{{json .}}` as
+        # install.sh's sandbox_docker.py does.
+        self.stub("docker", 'case "$1 $2 $3" in "info --format {{json .}}") '
+                            'echo \'{"Runtimes": {"runc": {}, "sysbox-runc": {}}}\' ;; "info --format"*) echo "runc sysbox-runc" ;;'
+                            f' "ps -q "*) printf "%s" "{running}" ;; esac\n')
 
     def root(self):
         """`id` as root sees itself, with a service user `svc`."""
@@ -68,7 +78,9 @@ class Host:
             (self.stubs / tool).unlink()
         self.logfile.write_text("")
         env = {"HOME": str(self.tmp / "home"), "PATH": f"{self.stubs}:{self.system}",
-               "DOCKER_DAEMON_JSON": str(self.daemon), "LANG": "C.UTF-8"}
+               "DOCKER_DAEMON_JSON": str(self.daemon), "LANG": "C.UTF-8", "CLAUDE_SANDBOX_BROKER": "",
+               "SYSTEMD_RUNTIME_DIR": str(self.systemd), "SYSTEMD_UNIT_DIR": str(self.units),
+               "SANDBOX_BROKER_DIR": str(self.broker)}
         done = subprocess.run(["bash", *map(str, args)], env=env, capture_output=True, text=True, timeout=120,
                               check=False, stdin=subprocess.DEVNULL)
         done.log = self.logfile.read_text().splitlines()
@@ -108,12 +120,54 @@ def test_install_host_sets_the_host_up_once_and_a_second_run_changes_nothing(hos
     done = host.install_host()
     assert done.returncode == 0, done.stdout + done.stderr
     assert calls(done, "apt-get install") == ["apt-get install -y jq"]
-    assert calls(done, "usermod") == ["usermod -aG docker svc"]
     assert done.keep == "40GB" and calls(done, "systemctl restart") == ["systemctl restart docker"]
+    # The broker, not the docker group (#154): root's copy of it, on a socket only svc may open.
+    assert calls(done, "usermod", "gpasswd") == []
+    for name in ("broker.py", "sandbox_api.py"):  # the broker, and the API it shares with the client
+        assert (host.broker / name).read_bytes() == (REPO / "src/broker" / name).read_bytes()
+    socket_unit = (host.units / "claude-sandbox-broker.socket").read_text()
+    assert "SocketUser=svc\nSocketMode=0600" in socket_unit and "ListenStream=/run/claude-sandbox/broker.sock" in socket_unit
+    service = (host.units / "claude-sandbox-broker.service").read_text()
+    assert f" -I {host.broker}/broker.py --user svc\n" in service and "KillMode=process" in service
+    assert "systemctl enable --now claude-sandbox-broker.socket" in done.log
+    assert "svc is not in the docker group" in done.stdout
     again = host.install_host()
     assert again.returncode == 0, again.stdout + again.stderr
-    assert calls(again, "apt-get", "usermod", "systemctl restart", "curl") == []
+    assert calls(again, "apt-get", "usermod", "systemctl restart", "systemctl daemon-reload", "systemctl enable",
+                 "systemctl try-restart", "curl") == []
     assert "Docker's build cache keeps 40GB or more" in again.stdout
+    assert "(installed" not in again.stdout and "added to" not in again.stdout and "set up" not in again.stdout
+
+
+def test_install_host_takes_the_user_out_of_the_docker_group_only_when_asked(host):
+    host.root()
+    host.groups.write_text("svc docker")
+    done = host.install_host()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "svc is in the docker group, which is root on this host" in done.stderr and calls(done, "gpasswd") == []
+    done = host.install_host("--remove-from-docker-group")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert calls(done, "gpasswd") == ["gpasswd -d svc docker"] and "svc taken out of the docker group" in done.stdout
+
+
+def test_install_host_without_systemd_falls_back_on_the_docker_group(host):
+    host.root()
+    host.systemd.rmdir()
+    done = host.install_host()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "No systemd here, so no Docker broker" in done.stderr
+    assert calls(done, "usermod") == ["usermod -aG docker svc"] and not host.broker.exists()
+
+
+def test_a_new_broker_is_restarted_onto(host):
+    host.root()
+    assert host.install_host().returncode == 0
+    (host.broker / "broker.py").write_text("# an older broker\n")
+    done = host.install_host()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert calls(done, "systemctl daemon-reload", "systemctl try-restart") == [
+        "systemctl daemon-reload", "systemctl try-restart claude-sandbox-broker.service"]
+    assert (host.broker / "broker.py").read_bytes() == (REPO / "src/broker/broker.py").read_bytes()
 
 
 def test_install_host_never_restarts_docker_under_running_containers(host):
@@ -145,6 +199,7 @@ def test_install_host_installs_a_pinned_sysbox_only_with_its_checksum(host):
 def test_with_the_host_ready_it_installs_without_calling_sudo(host):
     done = host.install()
     assert done.returncode == 0, done.stdout + done.stderr
+    assert "does not answer" not in done.stderr and "does not list it as a runtime" not in done.stderr
     assert calls(done, "sudo", "apt-get", "usermod", "systemctl") == []
     assert "uv sync" in "\n".join(done.log)
 

@@ -63,27 +63,27 @@ def test_permissions_reject_unknown_tools(sb, value):
 
 
 def test_permissions_docker_runs_the_sandbox_under_sysbox_without_the_host_socket(sb):
-    sb.stub("docker", "echo 'io.containerd.runc.v2 runc sysbox-runc '")
+    sb.docker(runtimes="io.containerd.runc.v2 runc sysbox-runc")
     run = sb.plugin("permissions", PERMISSIONS_DOCKER="1").ok()
-    assert run.args == ["-e", "PERMISSIONS_DOCKER=1", "--runtime=sysbox-runc"]  # never the host's socket
+    assert run.spec == ["env:PERMISSIONS_DOCKER=1", "feature:sysbox"]  # never the host's socket
     assert run.builds == {"PERMISSIONS_DOCKER": "1", "PERMISSIONS_KVM": "0"} and run.env == {"PERMISSIONS_DOCKER": "1"}
 
 
-@pytest.mark.parametrize("docker", ["echo 'io.containerd.runc.v2 runc '", "exit 1"])
-def test_permissions_docker_needs_sysbox(sb, docker):
-    sb.stub("docker", docker)
+@pytest.mark.parametrize("fails", [False, True])
+def test_permissions_docker_needs_sysbox(sb, fails):
+    sb.docker(runtimes="io.containerd.runc.v2 runc", info_fails=fails)
     sb.plugin("permissions", PERMISSIONS_DOCKER="1").dies("needs the Sysbox runtime")
 
 
 def test_permissions_docker_off_asks_nothing_of_the_host(sb):
     sb.stub("docker", "exit 1")  # no Sysbox, and it does not matter
-    assert "--runtime=sysbox-runc" not in sb.plugin("permissions", PERMISSIONS_DOCKER="0").ok().args
+    assert "feature:sysbox" not in sb.plugin("permissions", PERMISSIONS_DOCKER="0").ok().spec
 
 
 @pytest.mark.skipif(not os.path.exists("/dev/kvm"), reason="no /dev/kvm on this host")
 def test_permissions_kvm_passes_the_device(sb):
     run = sb.plugin("permissions", PERMISSIONS_KVM="1").ok()
-    assert run.args[2:4] == ["--device", "/dev/kvm"] and run.builds == {"PERMISSIONS_DOCKER": "0", "PERMISSIONS_KVM": "1"}
+    assert "feature:kvm" in run.spec and run.builds == {"PERMISSIONS_DOCKER": "0", "PERMISSIONS_KVM": "1"}
     assert run.env["KVM_DEVICE_GID"] == str(os.stat("/dev/kvm").st_gid)
 
 
@@ -94,4 +94,4 @@ def test_permissions_kvm_needs_the_device(sb):
 
 def test_permissions_kvm_off_passes_no_device(sb):
     run = sb.plugin("permissions").ok()
-    assert "/dev/kvm" not in run.args and "KVM_DEVICE_GID" not in run.env
+    assert "feature:kvm" not in run.spec and "KVM_DEVICE_GID" not in run.env

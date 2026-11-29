@@ -40,7 +40,7 @@ def test_minting_replaces_the_file_and_a_failure_keeps_the_old_one(sb):
 
 
 def test_no_credentials_means_no_mount(sb):
-    assert sb.bash(CREDS + "credentials_start").ok().args == []
+    assert sb.bash(CREDS + "credentials_start").ok().spec == []
 
 
 def test_credentials_are_minted_and_mounted_read_only(sb):

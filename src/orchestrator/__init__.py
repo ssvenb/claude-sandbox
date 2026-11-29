@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 SANDBOX = Path(__file__).resolve().parent.parent.parent  # the sandbox checkout: run.sh, plugins/, agents/
+sys.path.insert(0, str(SANDBOX / "src/contract/host"))  # sandbox_docker: the host's Docker, through the broker or not
 
 
 class Die(Exception):

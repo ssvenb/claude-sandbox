@@ -31,9 +31,10 @@ plus Node 20.19+ to build the web UI. The setup is two scripts:
 
 - `sudo ./install-host.sh --user NAME`, **root only**, does the machine-wide part for the user NAME
   who runs the sandboxes: `git`, `jq`, `curl` and `python3` from the package manager, Docker with
-  [its script](https://get.docker.com) and NAME in the `docker` group, Sysbox from its latest `.deb`
-  (Debian/Ubuntu hosts; `--sysbox-version 0.6.7 --sysbox-sha256 HASH` pins it) and
-  [Docker's build cache](#dockers-build-cache). It never restarts Docker under running containers,
+  [its script](https://get.docker.com), Sysbox from its latest `.deb`
+  (Debian/Ubuntu hosts; `--sysbox-version 0.6.7 --sysbox-sha256 HASH` pins it),
+  [Docker's build cache](#dockers-build-cache) and [the Docker broker](#the-docker-broker) for NAME,
+  who therefore needs no `docker` group (`--remove-from-docker-group` takes them out of it). It never restarts Docker under running containers,
   touches no home directory and needs nothing from the checkout's environment (only the system's
   `python3 -I`), so root can run it from a copy it owns, a release or a pinned ref, rather than
   from a checkout NAME can write. A second run changes nothing.
@@ -315,10 +316,10 @@ plugin lists that is not of the page's shape (no `url`, say) is left out, with a
 run.sh (host: src/orchestrator, Python)
   ├─ loads the project's file, resolves the agent and the enabled plugins, validates config + capabilities
   ├─ src/contract/host/stage.sh (one bash, alive until the container is gone; its exit hooks run then)
-  │    ├─ each enabled plugin's host.sh, then the agent's host.sh, contribute `docker run` args
+  │    ├─ each enabled plugin's host.sh, then the agent's host.sh, add to the sandbox's spec (env, mounts, features)
   │    └─ mints the credentials plugins registered, mounts them at /run/credentials (ro), refreshes them in the background
   ├─ docker build --build-arg AGENT=... --build-arg ENABLED_PLUGINS=... (skipped when nothing it reads changed)
-  └─ docker run → entrypoint.sh (root)
+  └─ sandbox.create + sandbox.start (the Docker broker, or your docker) → entrypoint.sh (root)
        ├─ chown /workspace to node
        ├─ each enabled plugin's root-init.sh (setup that needs root: trust store, dockerd, packages)
        ├─ merges settings-base.json + plugin settings.json → the agent's managedSettings path (0444)
@@ -495,7 +496,7 @@ group), so nothing in the image holds against it.
 | `requires` | string[] | `[]` | Capabilities that must be provided by *some* enabled plugin. Otherwise the run aborts on the host, listing the plugins that could provide it. |
 | `conflicts` | string[] | `[]` | Plugin names that must not be enabled at the same time. |
 | `requiredEnv` | string[] | `[]` | Variables of its declared settings that must be non-empty while this plugin is enabled (the form marks those settings required). |
-| `sibling` | bool | `false` | Its `docker run` args and container stages fit any container of the run's own beside the sandbox too, which then takes them; see [Sibling plugins](#sibling-plugins). |
+| `sibling` | bool | `false` | What its host.sh hands the sandbox and its container stages fit any container of the run's own beside the sandbox too, which then takes them; see [Sibling plugins](#sibling-plugins). |
 | `settings` | object[] | `[]` | The settings this plugin reads, for the web UI's settings form. See [Declaring settings](#declaring-settings). |
 
 Validation (`conflicts`, `requiredEnv`, `requires`) runs on the host **before** the image is
@@ -505,15 +506,16 @@ built, so misconfiguration fails fast and cheaply.
 
 A plugin may start a container of the run's own beside the sandbox (`dev-server`'s demo
 container) without knowing which other plugins it should take from, and they need not know it.
-The host stage keeps which `docker run` args each plugin's `host.sh` added. `plugin_siblings` lists
+The host stage keeps which `SANDBOX_SPEC` entries each plugin's `host.sh` added. `plugin_siblings` lists
 the enabled plugins whose manifest says `"sibling": true` (and whose host stage ran already: a lower
-priority), and `plugin_docker_args <plugin>...` puts their args into `PLUGIN_DOCKER_ARGS`; the
+priority), and `plugin_spec <plugin>...` puts their entries into `PLUGIN_SPEC` (`sandbox_docker spec`
+makes them `sandbox.create`'s fields); the
 container runs their `root-init.sh` and `agent-init.sh` itself, from `/usr/local/lib/sandbox/plugins.sh`
 with `ENABLED_PLUGINS` set to them. Declare `sibling` only for what any such container may have:
 `upstream-proxy` (sockets, no secret), `ca-certs` and `permissions` (the demo runs the agent's code,
 with what the agent may do: its sudo, Docker and KVM). The agent's home is offered
-apart: an agent's `home.sh` runs before every plugin's host stage, and what it adds to the
-`docker run` args is kept in `AGENT_HOME_ARGS` (the run's copy of `~/.claude` or `~/.copilot`, login
+apart: an agent's `home.sh` runs before every plugin's host stage, and what it adds to
+`SANDBOX_SPEC` is kept in `AGENT_HOME_SPEC` (the run's copy of `~/.claude` or `~/.copilot`, login
 included). `dev-server`'s demo takes it only with `.agentHome` true.
 
 ### Declaring settings
@@ -597,10 +599,12 @@ Available helpers:
 
 | Helper | Effect |
 |--------|--------|
-| `pass_env VAR...` | adds `-e VAR=<value>` for each var that is set and non-empty; silently skips the rest |
-| `pass_value NAME VALUE` | adds `-e NAME=VALUE` for a value the host computed (e.g. a file's contents) |
-| `pass_mount HOST_PATH CONTAINER_PATH [OPTS]` | adds `-v HOST:CONTAINER[:OPTS]`; aborts if the host path does not exist |
-| `pass_arg FLAG...` | adds raw `docker run` flags, for what the helpers above don't cover — capabilities, devices, networking (`pass_arg --cap-add=NET_ADMIN --device=/dev/net/tun`) |
+| `pass_env VAR...` | hands the container each var that is set and non-empty as its environment; silently skips the rest |
+| `pass_value NAME VALUE` | the same for a value the host computed (e.g. a file's contents) |
+| `pass_mount HOST_PATH CONTAINER_PATH [ro\|rw]` | mounts the host path; aborts if it does not exist. Where the [Docker broker](#the-docker-broker) runs it must be yours, under your home, `/tmp`, `/var/tmp` or `/run/user/<uid>`, with no symlink on the way |
+| `pass_feature NAME` | what the container may do beyond the ordinary, from a closed list: `tun` (a tun device and `NET_ADMIN`, netbird's), `net_admin`, `kvm` (`/dev/kvm`), `sysbox` (the Sysbox runtime) |
+| `pass_port CONTAINER_PORT [HOST_PORT] [HOST_IP]` | publishes a port on this machine (`127.0.0.1`, a port Docker picks, by default; a host port 1024 or above) |
+| `sandbox_docker OP [JSON]` | the host's Docker, through the broker where there is one: an op of the [sandbox API](#the-docker-broker), its result as JSON (`sandbox_docker run JSON`: create and start; `sandbox_docker spec ENTRY…`: what the helpers above collected, as `sandbox.create`'s fields) |
 | `after_host_stages FUNCTION` | runs the shell function `FUNCTION` once every host stage (every plugin's, then the agent's) is done, before the build: for what needs a value a plugin of a higher priority sets, as token-auth's minting needs git-workspace's `REPO_URL` |
 | `die MESSAGE` | prints the message and aborts the run |
 | `plugin_config FILTER [DEFAULT]` | a scalar from this plugin's section of the project config file (see below) |
@@ -611,7 +615,7 @@ Recognised output:
 | Variable | Effect |
 |----------|--------|
 | `AGENT_AUTH_PROVIDED=1` | tells the agent's host stage that this plugin supplies its credentials, so the agent's own token variable is no longer required |
-| `DOCKER_ARGS` | the array the helpers append to; append directly only if a helper doesn't fit |
+| `SANDBOX_SPEC` | the array the helpers append to: typed entries (`env:NAME=VALUE`, `mount:ro\|rw:TARGET:SOURCE`, `feature:NAME`, `port:CONTAINER:HOST_PORT:HOST_IP`), never `docker run` flags |
 
 ```sh
 # shellcheck shell=bash
@@ -1093,7 +1097,7 @@ and the host name its `--bind` gave for it (plugins that publish what a session 
 to it); `serve-oauth.sh` adds `SANDBOX_WEB_SUBDOMAINS=1`: what a session serves is then reached
 through the web UI's subdomains, behind its sign-in.
 
-Volume mounts are contributed by plugins via `pass_mount`; the core `docker run` has none. The agent's
+Volume mounts are contributed by plugins via `pass_mount`; the core's container has none. The agent's
 user, `node`, takes the uid of whoever runs `run.sh` (`HOST_UID`, set by the boot in
 `src/boot/entrypoint.sh`), so what is mounted from the host is the agent's own and what the agent
 writes in `/workspace` is yours: a web server running as a service user, not uid 1000, still hands
@@ -1124,9 +1128,49 @@ of it as hostile:
   agent's; Claude's `CLAUDE_HOME_MOUNT` mounts a copy of `~/.claude` per run and takes back only a validated login.
 - What the host connects to, it checks each time: upstream-proxy's sockets are mounted
   read-only, so no sandbox can put itself between another one and the proxy.
+- The user who runs the sandboxes is not in the `docker` group, which is root on the host: see
+  [the Docker broker](#the-docker-broker).
 - `data-mounts` hands the container a part of your machine by design (the project's own directory
   under `~/.local/share/claude-sandbox/data`, nothing else, read-only if you say so): it does nothing
   until you switch it on, and gives the agent exactly that: switch it on only for what you would let the agent run on your machine.
+
+### The Docker broker
+
+Whoever may use the Docker socket is root on the host (`docker run --privileged -v /:/host …`), and
+the web UI is reachable over the network and starts containers that agents run code in. So on a
+systemd host `install-host.sh --user NAME` sets up a broker ([src/broker/broker.py](src/broker/broker.py)), and NAME needs
+no `docker` group: a root service, socket-activated on `/run/claude-sandbox/broker.sock`, which
+only NAME may open. It runs from root's copy in `/usr/local/lib/claude-sandbox`, never from the
+checkout NAME can write.
+
+claude-sandbox never hands it a `docker` command line. It speaks a small typed API
+([src/broker/sandbox_api.py](src/broker/sandbox_api.py)): one JSON request a connection,
+`{"v": 1, "op": …, "args": {…}}`, each op's fields checked (an unknown one is refused), and the
+`docker` argv built from them there, by the broker alone:
+
+| Op | What it takes |
+|----|---------------|
+| `sandbox.create` | `name`, `image` (`claude-agent[:…]`, `claude-sandbox-…[:…]`, or the id of one, or of one of your containers' images), `env`, `mounts` (`source`, `target`, `readonly`), `features` (`tun`, `net_admin`, `kvm`, `sysbox`), `ports` (`container`, `host_ip`, `host_port` ≥ 1024), `network` (`bridge`, `none`), `user`, `workdir`, `entrypoint`, `command`, `labels` (`claude-sandbox.*`), `interactive`, `tty`, `remove`, `init`, `host_gateway`, `drop_capabilities` |
+| `sandbox.start`, `stop`, `remove`, `exec`, `inspect`, `logs`, `list` | your own containers alone (labelled `claude-sandbox.owner=<uid>` as the broker made them): another's is no such container |
+| `image.build` | `tag` (`claude-agent[:…]`, `claude-sandbox-…`), `build_args`, `labels`, `target`; the context a tar on the connection, packed by the client as you (following `.dockerignore`): no `--allow`, `--network`, `--secret` or path of yours |
+| `image.list`, `image.prune` (dangling ones), `host.info` (runtimes, version) | |
+
+Never `--privileged`, a host namespace or a security option: there is no field for them. What an op
+prints and reads (an exec, an attached start, a build's context) goes as frames on the connection,
+through a pty of the broker's when a terminal was asked for; the client never hands over its
+environment or file descriptors. Bind mounts: an absolute path under NAME's home, `/tmp`, `/var/tmp`
+or `/run/user/<uid>`, owned by NAME, with no symlink on the way. The broker opens it component by
+component (`O_NOFOLLOW`) and hands Docker a bind mount of that open file in its own root-only
+`/run/claude-sandbox-broker`, until the container has started, so nothing NAME renames or swaps in
+afterwards changes what is mounted. The host's CA certificates (`/usr/local/share/ca-certificates`)
+are mounted read-only.
+
+The orchestrator, the web UI's server and the plugins call it through
+[src/contract/host/sandbox_docker.py](src/contract/host/sandbox_docker.py) (a plugin's host.sh as
+`sandbox_docker OP [JSON]`): `BrokerDocker` where the broker's socket is (or the one
+`CLAUDE_SANDBOX_BROKER` names), `LocalDocker` otherwise, which runs the very same argv as you (a
+laptop, where you own Docker anyway; `CLAUDE_SANDBOX_BROKER=""` asks for it). The run says which:
+`🐳 Docker: …`.
 
 ## Repository layout
 
@@ -1134,13 +1178,14 @@ The core is grouped by role under `src/`; each folder has one reason to change.
 
 | Path | Purpose |
 |------|---------|
-| [install-host.sh](install-host.sh) | the host's machine-wide setup, as root: packages, Docker and its group, Sysbox, Docker's build cache |
+| [install-host.sh](install-host.sh) | the host's machine-wide setup, as root: packages, Docker, Sysbox, Docker's build cache, the Docker broker |
 | [install.sh](install.sh) | sets a checkout up, without root: checks the host, the uv environment, the web UI's build, the `claude-sandbox` commands, the systemd user service |
 | [run.sh](run.sh) | host entry point; runs [src/orchestrator](src/orchestrator) in the uv environment |
 | [pyproject.toml](pyproject.toml), [uv.lock](uv.lock) | the uv project: Python version, and the test tools as its `dev` group |
 | [Dockerfile](Dockerfile) | image: base tools, agent install stage, plugin install stage, permissions |
-| [src/orchestrator/](src/orchestrator) | **decides what a run is and starts it** (Python): the command line, build and `docker run` (`main.py`), project config and settings (`config.py`), named authentications (`auth.py`), agent (`agents.py`) and plugin (`plugins.py`) resolution, the plugins' stages (`stage.py`), the image's build (`image.py`), the sandbox's own settings (`kernel.json`) |
-| [src/contract/host/](src/contract/host) | **what a plugin's or agent's `host.sh` / `web.sh` is sourced with** (bash): `stage.sh` (the shell that sources them), `plugins.sh` (`pass_*`, `on_exit`, `web_*`), `agents.sh`, `project-config.sh` (`plugin_config`) |
+| [src/orchestrator/](src/orchestrator) | **decides what a run is and starts it** (Python): the command line, the image's build and the container (`main.py`, through `sandbox_docker`), project config and settings (`config.py`), named authentications (`auth.py`), agent (`agents.py`) and plugin (`plugins.py`) resolution, the plugins' stages (`stage.py`), the image's build (`image.py`), the sandbox's own settings (`kernel.json`) |
+| [src/contract/host/](src/contract/host) | **what a plugin's or agent's `host.sh` / `web.sh` is sourced with** (bash): `stage.sh` (the shell that sources them), `plugins.sh` (`pass_*`, `on_exit`, `web_*`), `agents.sh`, `project-config.sh` (`plugin_config`), `sandbox_docker.py` (the host's Docker: the broker's client, or your own docker) |
+| [src/broker/](src/broker) | **the Docker broker**: `sandbox_api.py` (the typed operations, their checks and the `docker` argv, shared with the client), `broker.py` (the root service that runs them for the sandboxes' user; see [The Docker broker](#the-docker-broker)) |
 | [src/contract/container/](src/contract/container) | the same contract in the image: `plugins.sh` (stage runner, fragment/secret listing), `agents.sh` (manifest lookup, stage runner) |
 | [src/boot/](src/boot) | **from started container to running agent**: `entrypoint.sh` (root stage, privilege handoff), `agent-setup.sh` (agent stage, launch) |
 | [src/services/settings/](src/services/settings) | the agent's managed policy: `merge-settings.py` deep-merges plugin fragments into `settings-base.json` |

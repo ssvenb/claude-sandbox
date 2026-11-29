@@ -2,12 +2,18 @@
 agents/*/tests, web/tests). The harness behind them is tests/support; the fixtures of a part of it
 (plugins, agents, the web) are in its module there, registered here."""
 import json
+import os
 import shutil
 import tempfile
 from pathlib import Path
 
 import pytest
 from support.harness import Sandbox
+
+# The docker the tests stand in for is on their PATH: never a host's real broker (#154), which
+# install-host.sh sets up where the tests may run too (CI's web job). A test of the broker names its own;
+# one that builds an environment from nothing says so itself (support.harness, the web fixtures).
+os.environ["CLAUDE_SANDBOX_BROKER"] = ""
 
 pytest_plugins = ["support.plugins", "support.agents", "support.web_fixtures"]
 

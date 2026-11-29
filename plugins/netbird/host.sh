@@ -9,7 +9,7 @@
 # networking is deliberately kept (never --network host), so the peer lives in the container's own
 # netns and cannot see the host's mesh traffic.
 [ -e /dev/net/tun ] || die "netbird needs /dev/net/tun on the host (load the 'tun' kernel module)."
-pass_arg --cap-add=NET_ADMIN --device=/dev/net/tun
+pass_feature tun
 
 pass_value NB_SETUP_KEY "$NB_SETUP_KEY"
 # Self-hosted management server; unset means NetBird Cloud.

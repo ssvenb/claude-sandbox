@@ -30,18 +30,18 @@ def test_the_environ_is_everything_resolved_with_this_python_first_on_path(tmp_p
     assert stage.environ({}, config=None, agent_dir=tmp_path, enabled=[], resume="0")["PROJECT_CONFIG_JSON"] == ""
 
 
-def test_a_host_stage_reports_its_docker_and_build_args_and_its_environment(script):
-    script('report_list docker -e "A=a b" -v /x:/y\n: >"$SANDBOX_STAGE_REPORT/build"\n'
+def test_a_host_stage_reports_its_spec_and_build_args_and_its_environment(script):
+    script('report_list spec "env:A=a b" mount:rw:/y:/x\n: >"$SANDBOX_STAGE_REPORT/build"\n'
            'printf "K=v=w\\0_=bash\\0SHLVL=1\\0PWD=/\\0OLDPWD=/\\0noequals\\0" >"$SANDBOX_STAGE_REPORT/env"\nreported\nread -r _ || true\n')
     s = stage.Stage("host", {"PATH": os.environ["PATH"]})
-    assert (s.report.docker, s.report.build, s.report.env, s.report.web) == (["-e", "A=a b", "-v", "/x:/y"], [], {"K": "v=w"}, None)
+    assert (s.report.spec, s.report.build, s.report.env, s.report.web) == (["env:A=a b", "mount:rw:/y:/x"], [], {"K": "v=w"}, None)
     assert s.finish() == 0
 
 
 def test_a_web_stage_reports_its_json(script):
     script('echo \'{"lists": [], "poll": 30}\' >"$SANDBOX_STAGE_REPORT/web.json"\nreported\n')
     s = stage.Stage("web", {"PATH": os.environ["PATH"]})
-    assert s.report.web == {"lists": [], "poll": 30} and s.report.docker == []
+    assert s.report.web == {"lists": [], "poll": 30} and s.report.spec == []
     assert s.finish() == 0
 
 
@@ -98,13 +98,13 @@ def staged(sb):
 def test_a_host_stage_sources_the_agents_home_the_plugins_then_the_agents_host_sh(sb, staged):
     log = sb.tmp / "log"
     s = staged("host", enabled="one two", scripts=[
-        ("agent/home.sh", f'echo home >>{log}\npass_arg --home\n'),
+        ("agent/home.sh", f'echo home >>{log}\npass_feature tun\n'),
         ("plugins/one/host.sh", (f'echo "$PLUGIN_NAME" >>{log}\npass_build_arg B 1\nexport FROM_ONE=1\n'
                                  f'on_exit "echo hook >>{log}"\n')),
-        ("plugins/two/host.sh", f'echo "$PLUGIN_NAME ${{AGENT_HOME_ARGS[*]}}" >>{log}\npass_value V "x y"\n'),
+        ("plugins/two/host.sh", f'echo "$PLUGIN_NAME ${{AGENT_HOME_SPEC[*]}}" >>{log}\npass_value V "x y"\n'),
         ("agent/host.sh", f'echo agent >>{log}\n')])
-    assert log.read_text() == "home\none\ntwo --home\nagent\n"
-    assert (s.report.docker, s.report.build) == (["--home", "-e", "V=x y"], ["--build-arg", "B=1"])
+    assert log.read_text() == "home\none\ntwo feature:tun\nagent\n"
+    assert (s.report.spec, s.report.build) == (["feature:tun", "env:V=x y"], ["--build-arg", "B=1"])
     env = s.report.env
     assert env["FROM_ONE"] == "1" and env["RUN_ID"] == "abc123"
     for context in ("PROJECT_CONFIG_JSON", "AGENT_DIR", "ENABLED_PLUGINS", "RESUME", "SANDBOX_STAGE_REPORT", "PLUGIN_NAME"):

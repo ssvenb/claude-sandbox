@@ -50,24 +50,34 @@ def configured(tmp_path, monkeypatch, name="proj", repo=None):
     return listing
 
 
-# Stands in for `docker`, whose `run` of VS Code's container serves on WEB_SOCKET: echoes each
-# request's head back as the response body.
+# Stands in for `docker` as LocalDocker calls it (src/contract/host/sandbox_docker.py): its
+# `create` of VS Code's container is kept beside it, whose `start --attach` serves on the WEB_SOCKET
+# it was given, echoing each request's head back as the response body. `info` answers; the rest
+# (build, rm) does nothing.
 FAKE_DOCKER = r"""#!/usr/bin/env python3
-import os, socket, sys
+import json, os, socket, sys
 args = sys.argv[1:]
-if args[0] != "run":
-    sys.exit(0)  # build, rm
-assert args[-1] == "--serve" and "-e" in args and "WEB_SOCKET" in args
-s = socket.socket(socket.AF_UNIX)
-s.bind(os.environ["WEB_SOCKET"])
-s.listen()
-while True:
-    c, _ = s.accept()
-    head = b""
-    while b"\r\n\r\n" not in head:
-        head += c.recv(65536)
-    c.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + head)
-    c.close()
+kept = os.path.realpath(__file__) + ".create"
+if args[0] == "info":
+    print(json.dumps({"Runtimes": {"runc": {}}, "ServerVersion": "27.0"}))
+elif args[0] == "create":
+    assert args[-1] == "--serve" and any(a.startswith("WEB_SOCKET=") for a in args)
+    json.dump(args, open(kept, "w"))
+    print("c" * 64)
+elif args[:3] == ["inspect", "--type", "container"]:
+    print(json.dumps([{"Id": "c" * 64, "Config": {"Tty": False}}]))
+elif args[0] == "start" and "--attach" in args:
+    env = dict(a.split("=", 1) for a in json.load(open(kept)) if "=" in a and a.split("=")[0].isupper())
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(env["WEB_SOCKET"])
+    s.listen()
+    while True:
+        c, _ = s.accept()
+        head = b""
+        while b"\r\n\r\n" not in head:
+            head += c.recv(65536)
+        c.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + head)
+        c.close()
 """
 
 

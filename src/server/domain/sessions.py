@@ -9,7 +9,6 @@ import secrets
 import shutil
 import signal
 import socket
-import subprocess
 import sys
 import threading
 import time
@@ -17,6 +16,9 @@ from pathlib import Path
 
 from domain import errors, messages, plugins, state
 from infra import paths, processes
+
+sys.path.insert(0, str(paths.ROOT / "src/contract/host"))
+import sandbox_docker  # noqa: E402  the host's Docker: through the broker where there is one
 
 META = ("id", "project", "kind", "run_id", "started")
 
@@ -436,8 +438,7 @@ class Session:
         # The docker client forwards SIGHUP rather than dying of it, and what the container does
         # with it is the agent's business — so remove the container by the name run.sh gave it.
         # Before `docker run` there is none yet, and this is a no-op.
-        subprocess.Popen(["docker", "rm", "-f", f"sandbox-{self.run_id}"],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        threading.Thread(target=remove_container, args=(f"sandbox-{self.run_id}",), daemon=True).start()
 
     def _stopping(self):
         """Notes what it is doing as it stops, before its bridge's last words (idle, on its way out)
@@ -517,6 +518,13 @@ def restore():
         threading.Thread(target=revive, args=(revived,), daemon=True).start()
 
 
+def remove_container(name):
+    try:
+        sandbox_docker.connect().remove(name, force=True)
+    except (sandbox_docker.Refused, sandbox_docker.DockerFailed, OSError) as e:
+        print(f"  could not remove {name}: {e}", file=sys.stderr, flush=True)
+
+
 DOCKER_WAIT = 300  # seconds revive() waits for Docker after a reboot
 
 
@@ -525,9 +533,9 @@ def revive(ended):
     state it was in (carry()). Once Docker answers, which after a boot may take a while."""
     for _ in range(DOCKER_WAIT):
         try:
-            if subprocess.run(["docker", "info"], capture_output=True, timeout=30).returncode == 0:
-                break
-        except (OSError, subprocess.TimeoutExpired):
+            sandbox_docker.connect().info()
+            break
+        except (sandbox_docker.Refused, sandbox_docker.DockerFailed, OSError):
             pass
         time.sleep(1)
     for s in ended:

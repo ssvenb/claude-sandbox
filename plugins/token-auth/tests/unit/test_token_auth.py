@@ -40,7 +40,7 @@ SHOW = "ENABLED_PLUGINS=token-auth\nplugins_host_stage\nprintf '%s\\n' \"${CREDE
 
 def test_token_auth_without_tokens_installs_and_mints_nothing(sb):
     run = sb.bash(SHOW + " ''").ok()
-    assert run.builds == {"TOKEN_AUTH_KINDS": ""} and run.env == {} and run.args == []
+    assert run.builds == {"TOKEN_AUTH_KINDS": ""} and run.env == {} and run.spec == []
     assert run.out.strip() == ""  # no credential, nothing after the host stages
 
 
@@ -143,7 +143,7 @@ def test_github_app_registers_a_token_and_never_passes_the_key(sb):
     run = sb.bash(SHOW, GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key).ok()
     assert run.env == {"TOKEN_AUTH_KINDS": "github-app", "GH_HOST": "github.com"}
     assert "github-token 2400 github_auth_mint" in run.out
-    assert not any("secret" in a or str(key) in a for a in run.args)
+    assert not any("secret" in a or str(key) in a for a in run.spec)
     run = sb.bash(SHOW, GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key, GH_HOST="ghe.example.com", GH_USERNAME="bot").ok()
     assert run.env == {"TOKEN_AUTH_KINDS": "github-app", "GH_HOST": "ghe.example.com", "GH_USERNAME": "bot"}
 

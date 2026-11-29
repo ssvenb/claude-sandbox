@@ -4,7 +4,7 @@ helpers of src/contract/host/*.sh, exactly as run.sh used to source them into it
 
 For a run, that bash outlives the stage: what the plugins registered with `on_exit` (and the
 credentials refresher, and any proxy a plugin started) must last as long as the container does.
-It reports what the stage produced (the `docker run` and `docker build` arguments, and its
+It reports what the stage produced (what the plugins hand the sandbox, the build args, and its
 environment, which a host.sh may have exported into) in files, says so on a pipe, then waits on
 its stdin; closing
 that — finish(), or this process dying for any reason — lets it run the exit hooks and go.
@@ -29,7 +29,7 @@ SHELL_NOISE = {"_", "SHLVL", "PWD", "OLDPWD"}
 
 @dataclass
 class Report:
-    docker: list = field(default_factory=list)  # DOCKER_ARGS
+    spec: list = field(default_factory=list)    # SANDBOX_SPEC: what the plugins hand the sandbox
     build: list = field(default_factory=list)   # BUILD_ARGS
     env: dict = field(default_factory=dict)     # its exported environment, for docker build and run
     web: dict | None = None                     # WEB_JSON, from a web stage
@@ -91,7 +91,7 @@ class Stage:
             if mode == "web":
                 self.report.web = json.loads(Path(report, "web.json").read_text())
             elif mode == "host":
-                self.report.docker, self.report.build = _nul_list(report, "docker"), _nul_list(report, "build")
+                self.report.spec, self.report.build = _nul_list(report, "spec"), _nul_list(report, "build")
                 pairs = (item.split("=", 1) for item in _nul_list(report, "env") if "=" in item)
                 self.report.env = {k: v for k, v in pairs if k not in SHELL_NOISE}
 

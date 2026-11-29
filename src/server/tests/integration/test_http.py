@@ -254,7 +254,7 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
                     and not deleted.dir.exists():
                 break
             time.sleep(0.1)
-        assert sorted(calls.read_text().splitlines()) == ["rm -f sandbox-0a1b2c", "rm -f sandbox-3d4e5f"]
+        assert sorted(calls.read_text().splitlines()) == ["rm --force sandbox-0a1b2c", "rm --force sandbox-3d4e5f"]
         assert list(state.sessions) == [stopped.id]  # the stopped one stays listed, to read and resume
         assert not deleted.dir.exists()  # what it held let go of once it had ended
     finally:

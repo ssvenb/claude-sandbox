@@ -5,7 +5,7 @@
 #
 # A plugin is a directory under plugins/ with a plugin.json manifest and optional lifecycle
 # scripts, one per privilege stage:
-#   host.sh        sourced here, on the host — validates config, appends to DOCKER_ARGS
+#   host.sh        sourced here, on the host — validates config, adds to SANDBOX_SPEC
 #   web.sh         sourced here, on the host, by `run.sh --web` — what the web UI shows for a project
 #   root-init.sh   sourced by entrypoint.sh as root: setup that needs root, not a boundary
 #   agent-init.sh  sourced by agent-setup.sh as the unprivileged 'node' user
@@ -15,8 +15,10 @@
 
 PLUGIN_ROOT="${PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/plugins}"
 
-# Every flag the plugins want on the `docker run` command line.
-DOCKER_ARGS=()
+# What the plugins hand the sandbox (#156): typed entries, which become the fields of the broker's
+# sandbox.create (src/contract/host/sandbox_docker.py's spec()), never `docker run` flags:
+#   env:NAME=VALUE   mount:ro|rw:TARGET:SOURCE   feature:NAME   port:CONTAINER:HOST_PORT:HOST_IP
+SANDBOX_SPEC=()
 # Every --build-arg the plugins want on the `docker build` command line.
 BUILD_ARGS=()
 # Space-separated, priority-ordered names of the plugins that run, as src/orchestrator resolved them.
@@ -30,32 +32,58 @@ die() { echo "❌ $*" >&2; exit 1; }
 pass_env() {
   local var
   for var in "$@"; do
-    [ -n "${!var:-}" ] && DOCKER_ARGS+=(-e "$var=${!var}")
+    [ -n "${!var:-}" ] && SANDBOX_SPEC+=("env:$var=${!var}")
   done
   return 0
 }
 
 # Forward a computed value the host has but the environment doesn't (e.g. a file's contents).
-pass_value() { DOCKER_ARGS+=(-e "$1=$2"); }
+pass_value() { SANDBOX_SPEC+=("env:$1=$2"); }
 
-# Raw `docker run` flags, for what an env var or a mount cannot express:
-# pass_arg --cap-add=NET_ADMIN --device=/dev/net/tun
-pass_arg() { DOCKER_ARGS+=("$@"); }
+# pass_feature <name>: what the container may do beyond the ordinary, from a closed list (the
+# broker's sandbox_api.FEATURES): tun (a tun device and NET_ADMIN: netbird's WireGuard), net_admin,
+# kvm (/dev/kvm), sysbox (the Sysbox runtime: a Docker daemon of its own).
+pass_feature() {
+  case "$1" in
+    tun|net_admin|kvm|sysbox) SANDBOX_SPEC+=("feature:$1") ;;
+    *) die "Plugin '${PLUGIN_NAME:-?}' wants the feature '$1': there are tun, net_admin, kvm and sysbox." ;;
+  esac
+}
+
+# pass_port <container-port> [host-port] [host-ip]: published on this machine (host-ip 127.0.0.1 by
+# default; no host-port: one Docker picks; one of 1024 and above).
+pass_port() {
+  [[ $1 =~ ^[0-9]+$ && ${2:-0} =~ ^[0-9]+$ ]] || die "Plugin '${PLUGIN_NAME:-?}': pass_port takes port numbers, got '$*'."
+  SANDBOX_SPEC+=("port:$1:${2:-}:${3:-127.0.0.1}")
+}
+
+# There are no raw `docker run` flags any more: the broker runs typed requests alone (#156).
+pass_arg() { die "Plugin '${PLUGIN_NAME:-?}': pass_arg is gone; use pass_feature, pass_port, pass_mount or pass_value."; }
 
 # Hand the image build a value (it must match an ARG in the Dockerfile). Build args land in the
 # image history, so never a secret.
 pass_build_arg() { BUILD_ARGS+=(--build-arg "$1=$2"); }
 
-# pass_mount <host-path> <container-path> [options]
+# pass_mount <host-path> <container-path> [ro|rw]: where the broker runs, the host path must be
+# yours, under your home, /tmp, /var/tmp or /run/user/<uid>, with no symlink on the way.
 pass_mount() {
-  local host_path=$1 container_path=$2 options=${3:-}
+  local host_path=$1 container_path=$2 mode=${3:-rw}
   [ -e "$host_path" ] || die "Plugin '${PLUGIN_NAME:-?}' wants to mount '$host_path', which does not exist."
-  DOCKER_ARGS+=(-v "$host_path:$container_path${options:+:$options}")
+  case "$mode" in ro|rw) ;; *) die "Plugin '${PLUGIN_NAME:-?}': pass_mount's mode is ro or rw, not '$mode'." ;; esac
+  case "$container_path" in /*:*|[!/]*) die "Plugin '${PLUGIN_NAME:-?}': '$container_path' is not an absolute path without ':'." ;; esac
+  SANDBOX_SPEC+=("mount:$mode:$container_path:$host_path")
 }
 
+# sandbox_docker OP [JSON]: the host's Docker, through the broker where there is one
+# (src/contract/host/sandbox_docker.py): an op's result as JSON, or its stream. `sandbox_docker run
+# JSON` is sandbox.create then sandbox.start (attached, or with "detach": true printing the id);
+# `sandbox_docker spec ENTRY...` makes SANDBOX_SPEC entries sandbox.create's fields.
+_SANDBOX_DOCKER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sandbox_docker.py"
+sandbox_docker() { python3 "$_SANDBOX_DOCKER" "$@"; }
+
 # after_host_stages <function>: run it once every host stage (every plugin's, then the agent's) is
-# done, still before `docker run` — for what needs a value a plugin of a higher priority sets
-# (token-auth mints its tokens for git-workspace's REPO_URL). It may add to DOCKER_ARGS too.
+# done, still before the container starts — for what needs a value a plugin of a higher priority sets
+# (token-auth mints its tokens for git-workspace's REPO_URL). It may add to SANDBOX_SPEC too.
 PLUGIN_AFTER_HOST=()
 after_host_stages() {
   declare -F "$1" >/dev/null || die "Plugin '${PLUGIN_NAME:-?}': after_host_stages names '$1', which is not a shell function."
@@ -202,49 +230,49 @@ web_server() {
 
 # --- framework -----------------------------------------------------------------------------
 
-# Source each enabled plugin's host.sh so it can validate its config and contribute docker args.
-# Which of DOCKER_ARGS each one added is kept, for plugin_docker_args.
-declare -A PLUGIN_ARGS_FROM=() PLUGIN_ARGS_TO=()
+# Source each enabled plugin's host.sh so it can validate its config and add to SANDBOX_SPEC.
+# Which entries each one added is kept, for plugin_spec.
+declare -A PLUGIN_SPEC_FROM=() PLUGIN_SPEC_TO=()
 plugins_host_stage() {
   # A name no host.sh uses: they are sourced into this function, and may set any other.
   local _plugins_host_name
   for _plugins_host_name in $ENABLED_PLUGINS; do
     PLUGIN_NAME="$_plugins_host_name"
     PLUGIN_DIR="$PLUGIN_ROOT/$_plugins_host_name"
-    PLUGIN_ARGS_FROM[$_plugins_host_name]=${#DOCKER_ARGS[@]}
+    PLUGIN_SPEC_FROM[$_plugins_host_name]=${#SANDBOX_SPEC[@]}
     if [ -f "$PLUGIN_DIR/host.sh" ]; then
       # shellcheck disable=SC1091  # path resolved at runtime
       . "$PLUGIN_DIR/host.sh"
     fi
-    PLUGIN_ARGS_TO[$_plugins_host_name]=${#DOCKER_ARGS[@]}
+    PLUGIN_SPEC_TO[$_plugins_host_name]=${#SANDBOX_SPEC[@]}
   done
   unset PLUGIN_NAME PLUGIN_DIR
 }
 
 # A container of the run's own beside the sandbox (dev-server's demo container) may take what some
 # plugins hand the sandbox, without either knowing the other: a plugin whose manifest says
-# "sibling": true declares its `docker run` args and its container stages fit any such container
-# (a proxy's sockets, certificates, Sysbox), and the sibling's owner may add others it was told to.
+# "sibling": true declares what it adds to SANDBOX_SPEC and its container stages fit any such
+# container (a proxy's sockets, certificates, Sysbox), and the sibling's owner may add others it was told to.
 
 # plugin_siblings: the enabled plugins that declare "sibling": true and whose host stage ran already.
 plugin_siblings() {
   local name
   for name in $ENABLED_PLUGINS; do
-    [ -n "${PLUGIN_ARGS_TO[$name]:-}" ] && jq -e '.sibling == true' "$PLUGIN_ROOT/$name/plugin.json" >/dev/null \
+    [ -n "${PLUGIN_SPEC_TO[$name]:-}" ] && jq -e '.sibling == true' "$PLUGIN_ROOT/$name/plugin.json" >/dev/null \
       && printf '%s\n' "$name"
   done
   return 0
 }
 
-# plugin_docker_args <plugin>...: the `docker run` args those plugins' host stages added, into
-# PLUGIN_DOCKER_ARGS. Only a plugin whose host stage ran already (an enabled one of a lower priority).
-plugin_docker_args() {
+# plugin_spec <plugin>...: the SANDBOX_SPEC entries those plugins' host stages added, into
+# PLUGIN_SPEC. Only a plugin whose host stage ran already (an enabled one of a lower priority).
+plugin_spec() {
   local name
-  PLUGIN_DOCKER_ARGS=()
+  PLUGIN_SPEC=()
   for name in "$@"; do
-    [ -n "${PLUGIN_ARGS_TO[$name]:-}" ] \
+    [ -n "${PLUGIN_SPEC_TO[$name]:-}" ] \
       || die "Plugin '${PLUGIN_NAME:-?}' wants what '$name' hands the sandbox, but '$name' is not enabled or comes after it."
-    PLUGIN_DOCKER_ARGS+=(${DOCKER_ARGS[@]+"${DOCKER_ARGS[@]:${PLUGIN_ARGS_FROM[$name]}:$((PLUGIN_ARGS_TO[$name] - PLUGIN_ARGS_FROM[$name]))}"})
+    PLUGIN_SPEC+=(${SANDBOX_SPEC[@]+"${SANDBOX_SPEC[@]:${PLUGIN_SPEC_FROM[$name]}:$((PLUGIN_SPEC_TO[$name] - PLUGIN_SPEC_FROM[$name]))}"})
   done
 }
 

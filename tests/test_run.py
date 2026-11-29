@@ -1,4 +1,5 @@
-"""run.sh end to end, with `docker` replaced by a stub that records its command lines."""
+"""run.sh end to end, with `docker` replaced by a stand-in that records its command lines
+(tests/stubs/fake_docker.py, as LocalDocker calls it: the argv the broker builds too)."""
 import glob
 import json
 import os
@@ -10,7 +11,7 @@ import subprocess
 import time
 
 import pytest
-from support.harness import REPO
+from support.harness import REPO, FakeDocker
 
 # Everything that needs the network, a GitHub App or a Docker socket is off; what is left on is
 # the default set minus those.
@@ -22,10 +23,7 @@ BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth
 
 @pytest.fixture
 def run_sh(sb, short_tmp):
-    log = sb.tmp / "docker-calls"
-    log.mkdir()
-    sb.stub("docker", f'n=$(ls "{log}" | wc -l)\nprintf "%s\\0" "$@" >"{log}/$n"\n'
-                      '[ "$1" != info ] || echo "Ubuntu 24.04 LTS"\n')
+    sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
     auth = sb.tmp / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"},
@@ -38,13 +36,18 @@ def run_sh(sb, short_tmp):
             sb.config(config)
         done = subprocess.run([REPO / "run.sh", *args], cwd=sb.cwd, env=sb._env(env),
                               capture_output=True, text=True, timeout=timeout, check=False)
-        done.calls = [(log / str(i)).read_text().split("\0")[:-1] for i in range(len(os.listdir(log)))]
+        done.calls = FakeDocker(sb.tmp / "fake-docker").calls()
         return done
     return run
 
 
 def calls(done, command):
-    return [c for c in done.calls if c[0] == command]
+    """Its docker calls of `command`; "run": the sandbox's `create` (its start follows it)."""
+    return [c for c in done.calls if c[0] == {"run": "create"}.get(command, command)]
+
+
+def env_of(create):
+    return dict(create[i + 1].split("=", 1) for i, a in enumerate(create) if a == "--env")
 
 
 def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
@@ -57,17 +60,15 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     image = build[2]
     assert re.fullmatch(r"claude-agent:claude-[0-9a-f]{12}", image)  # this variant's tag
     assert build[3] == "--label" and re.fullmatch(r"claude-sandbox\.inputs=[0-9a-f]{64}", build[4])
-    assert build[:3] + build[5:] == ["build", "-t", image, "--build-arg", "AGENT=claude",
+    assert build[:3] + build[5:] == ["build", "--tag", image, "--build-arg", "AGENT=claude",
                                      "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", f"ENABLED_PLUGINS={plugins}",
-                                     "--build-arg", "BUILD_TOOLS=python-pip terraform ruff chromium playwright", "."]
-    assert calls(done, "image") == [["image", "inspect", "--format",
-                                     '{{index .Config.Labels "claude-sandbox.inputs"}}', image]]
-    assert re.fullmatch(r"RUN_ID=[0-9a-f]{6}", run[4]) and f"ENABLED_PLUGINS={plugins}" in run
-    assert run[-1] == image
-    tail = " ".join(run[13:])
-    assert "--network" not in run and not any(a.startswith("-p") for a in run)  # publishes nothing
-    for expected in ("-e CLAUDE_CODE_OAUTH_TOKEN=oauth-tok", "-e CLAUDE_EFFORT=high"):
-        assert expected in tail
+                                     "--build-arg", "BUILD_TOOLS=python-pip terraform ruff chromium playwright", "-"]
+    assert calls(done, "images") == [["images", "--quiet", "--no-trunc", image]]
+    env = env_of(run)
+    assert re.fullmatch(r"[0-9a-f]{6}", env["RUN_ID"]) and env["ENABLED_PLUGINS"] == plugins
+    assert run[-2:] == ["--", image] and calls(done, "start") == [["start", "--attach", "--interactive", f"{1:064x}"]]
+    assert run[run.index("--network") + 1] == "bridge" and "--publish" not in run  # publishes nothing
+    assert (env["CLAUDE_CODE_OAUTH_TOKEN"], env["CLAUDE_EFFORT"]) == ("oauth-tok", "high")
     # The repo's own secret is neither a sandbox setting nor forwarded anywhere.
     assert not any("hunter2" in arg for call in done.calls for arg in call)
 
@@ -75,7 +76,7 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
 def test_resume_reuses_the_run_id(sb, run_sh):
     done = run_sh("--resume", "0a1b2c")
     [run] = calls(done, "run")
-    assert "RUN_ID=0a1b2c" in run and "RESUME=1" in run
+    assert (env_of(run)["RUN_ID"], env_of(run)["RESUME"]) == ("0a1b2c", "1")
 
 
 def test_host_proxy_runs_exactly_as_long_as_the_container(sb, run_sh, short_tmp):
@@ -88,7 +89,7 @@ def test_host_proxy_runs_exactly_as_long_as_the_container(sb, run_sh, short_tmp)
     done = run_sh(config=config)
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")
-    assert "UPSTREAM_PROXY_PORTS=api:" + str(port) in run
+    assert env_of(run)["UPSTREAM_PROXY_PORTS"] == f"api:{port}"
     [proxy_dir] = glob.glob(f"{short_tmp}/upstream-proxy-*")
     assert os.listdir(proxy_dir) == ["lock"], "the proxy outlived run.sh"
 
@@ -120,11 +121,11 @@ def test_one_image_build_at_a_time(sb, run_sh, tmp_path):
             time.sleep(0.1)
         else:
             raise AssertionError((tmp_path / "out").read_text())
-        log = sb.tmp / "docker-calls"
-        assert not any((log / f).read_text().startswith("build\0") for f in os.listdir(log))
+        docker = FakeDocker(sb.tmp / "fake-docker")
+        assert docker.calls("build") == []
         held.close()  # the other build is done
         assert proc.wait(timeout=60) == 0, (tmp_path / "out").read_text()
-        assert any((log / f).read_text().startswith("build\0") for f in os.listdir(log))
+        assert len(docker.calls("build")) == 1
     finally:
         held.close()
         if proc.poll() is None:
@@ -135,15 +136,7 @@ def test_one_image_build_at_a_time(sb, run_sh, tmp_path):
 def test_an_image_nothing_changed_for_is_not_built_again(sb, run_sh):
     """Regression (#146): every session start ran `docker build`, whose context transfer and cache
     checks alone take minutes on a slow disk, though nothing it reads had changed."""
-    label = sb.tmp / "label"
-    # The image's label is what its build was given.
-    sb.stub("docker", f'''n=$(ls "{sb.tmp}/docker-calls" | wc -l)
-printf "%s\\0" "$@" >"{sb.tmp}/docker-calls/$n"
-case "$1" in
-  build) printf "%s" "$5" | cut -d= -f2 >"{label}" ;;
-  image) [ -f "{label}" ] && cat "{label}" || exit 1 ;;
-esac
-''')
+    # The fake keeps what it built, labels and all, as Docker does.
     first = run_sh()
     assert first.returncode == 0, first.stderr
     [build] = calls(first, "build")
@@ -156,9 +149,9 @@ esac
 
 
 def test_the_container_exit_status_is_the_runs(sb, run_sh):
-    sb.stub("docker", '[ "$1" != run ] || exit 3\n')
+    sb.docker(on_start="exit 3\n")
     assert run_sh().returncode == 3
-    sb.stub("docker", '[ "$1" != build ] || exit 5\n')
+    sb.docker(on_build="exit 5\n")
     assert run_sh().returncode == 5
 
 
@@ -166,7 +159,7 @@ def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tm
     """The web UI stops a session with a SIGHUP to its process group: the stage's exit hooks run
     (upstream-proxy's proxy stops), while `docker run` is left to the `docker rm` that follows."""
     started = sb.tmp / "started"
-    sb.stub("docker", f'[ "$1" != run ] || {{ trap "" HUP; echo $$ >"{started}"; sleep 30; }}\n')
+    sb.docker(on_start=f'trap "" HUP; echo $$ >"{started}"; sleep 30\n')
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -215,7 +208,7 @@ def test_project_names_its_file_and_the_repo_it_works_on(sb, run_sh):
     done = run_sh("--project", "app", config=None)
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")
-    assert any("/repo-" in a and a.endswith(":/workspace") for a in run) and f"📄 Project config: {listing / 'app.json'}" in done.stdout
+    assert any("/repo-" in a and a.endswith(":/workspace:rw") for a in run) and f"📄 Project config: {listing / 'app.json'}" in done.stdout
 
 
 def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
@@ -237,9 +230,9 @@ def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
     assert done.returncode == 0, done.stderr
     [build], [run] = calls(done, "build"), calls(done, "run")
     assert "TOKEN_AUTH_KINDS=gcp-service-account" in build
-    tail = " ".join(run)
-    assert "-e GCP_SERVICE_ACCOUNT=sa@p.iam.gserviceaccount.com -e GCP_PROJECT=p" in tail
-    assert re.search(r"-v \S+/credentials:/run/credentials:ro", tail)
+    env = env_of(run)
+    assert (env["GCP_SERVICE_ACCOUNT"], env["GCP_PROJECT"]) == ("sa@p.iam.gserviceaccount.com", "p")
+    assert any(re.fullmatch(r"\S+/credentials:/run/credentials:ro", a) for a in run)
     assert "🔑 Credentials: gcp-token" in done.stdout and "🔐 Authentication: data" in done.stdout
 
 

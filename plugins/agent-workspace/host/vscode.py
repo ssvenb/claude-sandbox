@@ -17,7 +17,6 @@ applies SETTINGS and becomes `code serve-web`.
 """
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -55,14 +54,16 @@ def data(data):
 
 
 def run(mirrors, store):
-    """The `docker run` of VS Code's container. The mirrors and the socket keep their paths, so
-    `?folder=` and WEB_SOCKET mean the same in there."""
+    """VS Code's container, as the broker's sandbox.create takes it. The mirrors and the socket keep
+    their paths, so `?folder=` and WEB_SOCKET mean the same in there."""
     sockets = os.path.dirname(os.environ["WEB_SOCKET"])
-    return ["docker", "run", "--rm", "--init", "--name", f"{IMAGE}-{os.getuid()}",
-            "--user", f"{os.getuid()}:{os.getgid()}", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "-e", "HOME=/data", "-e", "WEB_SOCKET", "-e", "WEB_BASE",
-            "-v", f"{store}:/data", "-v", f"{mirrors}:{mirrors}", "-v", f"{sockets}:{sockets}",
-            "-v", f"{HERE}:/opt/vscode:ro", IMAGE, "python3", "/opt/vscode/vscode.py", "--serve"]
+    return {"name": f"{IMAGE}-{os.getuid()}", "image": IMAGE, "remove": True, "init": True,
+            "user": f"{os.getuid()}:{os.getgid()}", "drop_capabilities": True,
+            "env": {"HOME": "/data", "WEB_SOCKET": os.environ["WEB_SOCKET"], "WEB_BASE": os.environ["WEB_BASE"]},
+            "mounts": [{"source": str(store), "target": "/data"}, {"source": str(mirrors), "target": str(mirrors)},
+                       {"source": sockets, "target": sockets},
+                       {"source": str(HERE), "target": "/opt/vscode", "readonly": True}],
+            "command": ["python3", "/opt/vscode/vscode.py", "--serve"]}
 
 
 def main(argv):
@@ -71,14 +72,17 @@ def main(argv):
                            "--without-connection-token", "--server-base-path", os.environ["WEB_BASE"],
                            "--server-data-dir", str(data(Path("/data"))), "--cli-data-dir", "/data/cli",
                            "--accept-server-license-terms"])
+    sys.path.insert(0, str(HERE.parents[2] / "src/contract/host"))
+    import sandbox_docker  # the host's Docker, through the broker where there is one
     [mirrors] = argv
     store = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "claude-sandbox/vscode"
     for host_dir in (mirrors, store):
         os.makedirs(host_dir, exist_ok=True)  # or docker creates them, as root
-    with open(HERE.parent / "vscode.Dockerfile", "rb") as dockerfile:
-        subprocess.run(["docker", "build", "-q", "-t", IMAGE, "-"], stdin=dockerfile, check=True)
-    subprocess.run(["docker", "rm", "-f", f"{IMAGE}-{os.getuid()}"], capture_output=True)  # a server before this one's
-    os.execvp("docker", run(mirrors, store))
+    docker = sandbox_docker.connect()
+    if docker.build(IMAGE, dockerfile=(HERE.parent / "vscode.Dockerfile").read_text(), quiet=True):
+        sys.exit(f"vscode.py: docker did not build {IMAGE}")
+    docker.remove(f"{IMAGE}-{os.getuid()}", force=True)  # a server before this one's
+    sys.exit(docker.start(docker.create(**run(mirrors, store)), attach=True))
 
 
 if __name__ == "__main__":

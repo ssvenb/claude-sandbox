@@ -119,13 +119,14 @@ def test_git_workspace_lists_a_runs_changes_in_its_container_not_on_the_host(sb)
     planted = sb.tmp / "planted"
     subprocess.run(["git", "-C", checkout, "config", "core.fsmonitor", f"touch {planted}; false"], check=True)
     # The agent user by number: the entrypoint renumbers `node`, which `docker exec -u node` misses.
-    sb.stub("docker", f'if [ "$3" = 0 ]; then echo 999:1000; exit; fi\n'
-                      f'printf "%s\\n" "$@" >"{sb.tmp}/argv"; cat >"{sb.tmp}/stdin"; echo "[]"')
+    docker = sb.docker(on_exec='if [ "$3" = 0 ]; then echo 999:1000; exit; fi\n'
+                               f'cat >"{sb.tmp}/stdin"; echo "[]"\n')
     done = subprocess.run([REPO / "plugins/git-workspace/host/changes.py", "trunk"], cwd=checkout,
                           env=sb._env({"WEB_RUN_ID": "abc123"}), check=True, capture_output=True, text=True)
     assert json.loads(done.stdout) == [] and not planted.exists()
-    assert (sb.tmp / "argv").read_text().split() == ["exec", "-i", "-u", "999:1000", "-w", "/workspace",
-                                                     "sandbox-abc123", "python3", "-", "trunk"]
+    assert docker.calls("exec") == [["exec", "--user", "0", "sandbox-abc123", "sh", "-c", 'echo "$(id -u node):$(id -g node)"'],
+                                    ["exec", "--user", "999:1000", "--workdir", "/workspace", "--interactive",
+                                     "sandbox-abc123", "python3", "-", "trunk"]]
     assert (sb.tmp / "stdin").read_text() == (REPO / "plugins/git-workspace/host/changes.py").read_text()
 
 
@@ -134,7 +135,8 @@ def test_git_workspace_says_when_the_runs_container_has_no_agent_user(sb):
     done = subprocess.run([REPO / "plugins/git-workspace/host/changes.py"], cwd=sb.tmp,
                           env=sb._env({"WEB_RUN_ID": "abc123"}), capture_output=True, text=True)
     assert (done.returncode, done.stdout) == (1, "")
-    assert done.stderr == "changes.py: no agent user in sandbox-abc123: Error: No such container: sandbox-abc123\n"
+    assert done.stderr.startswith("changes.py: no agent user in sandbox-abc123: ")
+    assert "No such container: sandbox-abc123" in done.stderr
 
 
 def test_git_workspace_leaves_out_a_nested_repository(tmp_path):

@@ -190,8 +190,8 @@ jobs:
           grep "outside the directories" err
           ask() { .venv/bin/python -c "import socket, sys; c = socket.socket(socket.AF_UNIX); c.connect('/run/claude-sandbox/broker.sock')
           c.sendall(sys.argv[1].encode() + b'\n'); print(c.makefile().readline())" "$1"; }
-          ask '{"v": 1, "op": "sandbox.create", "args": {"name": "x", "image": "claude-sandbox-ci", "privileged": true}}' | grep '"refused": true'
-          ask '{"v": 1, "op": "sandbox.create", "args": {"name": "x", "image": "alpine"}}' | grep '"refused": true'
+          ask '{"v": 1, "op": "sandbox.create", "args": {"name": "x", "image": "claude-sandbox-ci", "privileged": true}}' | grep '"refused":true'
+          ask '{"v": 1, "op": "sandbox.create", "args": {"name": "x", "image": "alpine"}}' | grep '"refused":true'
           [ "$(d sandbox.list)" = "[]" ] && [ -z "$(sudo ls /run/claude-sandbox-broker)" ]  # nothing left, nothing staged
           sudo .venv/bin/python -m pytest -q -rs -p no:cacheprovider src/broker -k staged
       - name: The page's code, and the plugins' and agents' (vitest)

@@ -69,3 +69,14 @@ def test_the_real_docker_is_the_next_one_on_the_path_never_this_one(tmp_path):
     (tmp_path / "docker").chmod(0o755)
     assert client.real_docker({"PATH": f"{CLIENT.parent}:{tmp_path}"}) == str(tmp_path / "docker")
     assert client.real_docker({"PATH": str(CLIENT.parent)}) is None
+
+
+def test_the_context_is_a_tar_docker_takes_for_one_with_no_pax_header_first(tmp_path):
+    """`docker build -` tells a tar from a Dockerfile by its first header: a PAX one (Python's
+    default, for a file's sub-second mtime) made it parse the archive as the Dockerfile."""
+    (tmp_path / "Dockerfile").write_text("FROM scratch\n")
+    os.utime(tmp_path / "Dockerfile", (1.5, 1.5))
+    out = io.BytesIO()
+    client.pack(str(tmp_path), out)
+    header = out.getvalue()[:512]
+    assert header[156:157] not in (b"x", b"g") and header[257:262] == b"ustar"

@@ -102,7 +102,8 @@ def pack(context, out):
     except FileNotFoundError:
         rules = []
     prune = not any(negated for _, negated in rules)  # else what is under an ignored directory may be back
-    with tarfile.open(fileobj=out, mode="w|") as tar:
+    # GNU, not PAX (the default): docker sniffs stdin for a tar by its first header, which PAX makes an extended one.
+    with tarfile.open(fileobj=out, mode="w|", format=tarfile.GNU_FORMAT) as tar:
         for top, dirs, files in os.walk(context):  # a symlinked directory is in `dirs`, not followed
             rel_top = os.path.relpath(top, context)
             rel_top = "" if rel_top == "." else rel_top + "/"

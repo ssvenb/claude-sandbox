@@ -1,4 +1,6 @@
-"""src/orchestrator/image.py: the image's build on the host."""
+"""src/orchestrator/image.py: the image's build on the host; configure-build-cache.sh."""
+import json
+import os
 import subprocess
 import sys
 
@@ -19,44 +21,110 @@ def test_sizes_read_as_docker_reads_them(value, size):
 
 
 @pytest.mark.parametrize("content, says", [
-    (None, "default limit"),                                                    # no daemon.json
+    (None, "sets no build cache limit"),                                        # no daemon.json
+    ("", "sets no build cache limit"),
     ("{}", "sets no build cache limit"),
     ('{"builder": {"gc": {"enabled": true}}}', "sets no build cache size"),
     ('{"builder": {"gc": {"enabled": true, "defaultKeepStorage": "2GB"}}}', "keeps only 2GB"),
-    ('{"builder": {"gc": {"defaultMaxUsedSpace": "10GB"}}}', "keeps only 10GB"),
-    ("{not json", "could not be read"),
+    ('{"builder": {"gc": {"defaultKeepStorage": "20GB"}}}', "keeps only 20GB"),
+    ('{"builder": {"gc": {"defaultMaxUsedSpace": "10GB", "defaultKeepStorage": "100GB"}}}', "keeps only 10GB"),  # the newer name wins
 ])
-def test_a_build_cache_too_small_for_the_image_is_said_with_the_fix(tmp_path, content, says):
+def test_a_build_cache_under_40gb_is_a_problem(tmp_path, content, says):
     path = tmp_path / "daemon.json"
     if content is not None:
         path.write_text(content)
-    warning = image.cache_warning(path)
-    assert says in warning
-    assert '"defaultKeepStorage": "40GB"' in warning and str(path) in warning and "restart Docker" in warning
+    assert says in image.cache_problem(path) and str(path) in image.cache_problem(path)
 
 
 @pytest.mark.parametrize("content", [
     '{"builder": {"gc": {"enabled": true, "defaultKeepStorage": "40GB"}}}',
-    '{"builder": {"gc": {"defaultKeepStorage": "20GB"}}}',
+    '{"builder": {"gc": {"defaultKeepStorage": "1TB"}}}',
     '{"builder": {"gc": {"defaultMaxUsedSpace": "100GB", "defaultKeepStorage": "1GB"}}}',  # the newer name wins
     '{"builder": {"gc": {"enabled": false}}}',                                             # never evicts
 ])
-def test_a_big_enough_cache_says_nothing(tmp_path, content):
+def test_a_build_cache_of_40gb_or_more_is_none(tmp_path, content):
     path = tmp_path / "daemon.json"
     path.write_text(content)
-    assert image.cache_warning(path) is None
+    assert image.cache_problem(path) is None
 
 
-def test_install_sh_runs_the_check_as_a_script(tmp_path):
+@pytest.mark.parametrize("content", ["{not json", "[1]"])
+def test_a_daemon_json_that_is_no_object_is_not_overwritten(tmp_path, content):
     path = tmp_path / "daemon.json"
-    path.write_text('{"builder": {"gc": {"defaultKeepStorage": "2GB"}}}')
-    script = REPO / "src/orchestrator/image.py"
-    done = subprocess.run([sys.executable, "-I", script, "check-cache", path], capture_output=True, text=True)
-    assert done.returncode == 0 and "keeps only 2GB" in done.stdout
-    path.write_text('{"builder": {"gc": {"defaultKeepStorage": "40GB"}}}')
-    done = subprocess.run([sys.executable, "-I", script, "check-cache", path], capture_output=True, text=True)
-    assert (done.returncode, done.stdout) == (0, "")
-    assert 'image.py" check-cache' in (REPO / "install.sh").read_text()
+    path.write_text(content)
+    with pytest.raises(ValueError):
+        image.cache_problem(path)
+    with pytest.raises(ValueError):
+        image.configured(path)
+
+
+@pytest.mark.parametrize("gc, configured", [
+    (None, {"enabled": True, "defaultKeepStorage": "40GB"}),
+    ({"enabled": False, "defaultKeepStorage": "2GB", "policy": []}, {"enabled": True, "defaultKeepStorage": "40GB", "policy": []}),
+    ({"defaultMaxUsedSpace": "10GB"}, {"enabled": True, "defaultMaxUsedSpace": "40GB", "defaultKeepStorage": "40GB"}),
+])
+def test_the_configured_file_keeps_what_else_it_says(tmp_path, gc, configured):
+    path = tmp_path / "daemon.json"
+    other = {"features": {"containerd-snapshotter": False}, "log-driver": "local"}
+    path.write_text(json.dumps({**other, **({"builder": {"gc": gc}} if gc is not None else {})}))
+    assert json.loads(image.configured(path)) == {**other, "builder": {"gc": configured}}
+    path.unlink()
+    if gc is None:  # no file at all
+        assert json.loads(image.configured(path)) == {"builder": {"gc": configured}}
+
+
+# --- configure-build-cache.sh, as install.sh runs it ---------------------------------------
+
+SCRIPT = REPO / "src/orchestrator/configure-build-cache.sh"
+
+
+def _configure(tmp_path, content, systemd=True):
+    """The script over a daemon.json in tmp_path, with no sudo and Docker's restart stood in for."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    log = tmp_path / "restarts"
+    (bin_dir / "systemctl").write_text(f'#!/bin/sh\n[ "$1" = cat ] && exit {0 if systemd else 1}\necho "systemctl $*" >>"{log}"\n')
+    (bin_dir / "service").write_text(f'#!/bin/sh\necho "service $*" >>"{log}"\n')
+    for stub in ("systemctl", "service"):
+        (bin_dir / stub).chmod(0o755)
+    path = tmp_path / "etc/docker/daemon.json"
+    if content is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin", "SUDO": ""}
+    done = subprocess.run([SCRIPT, sys.executable, path], env=env, capture_output=True, text=True)
+    done.path, done.restarts = path, log.read_text().splitlines() if log.exists() else []
+    return done
+
+
+def test_a_small_build_cache_is_set_to_40gb_and_docker_restarted(tmp_path):
+    old = '{"builder": {"gc": {"defaultKeepStorage": "2GB"}}, "log-driver": "local"}'
+    done = _configure(tmp_path, old)
+    assert done.returncode == 0, done.stderr
+    assert "keeps only 2GB" in done.stderr and "set to 40GB" in done.stdout
+    assert json.loads(done.path.read_text()) == {
+        "builder": {"gc": {"enabled": True, "defaultKeepStorage": "40GB"}}, "log-driver": "local"}
+    assert (done.path.parent / "daemon.json.bak").read_text() == old
+    assert done.restarts == ["systemctl restart docker"]
+    again = _configure(tmp_path, None)  # once: the next install finds it set
+    assert again.returncode == 0 and "keeps 40GB or more" in again.stdout and again.restarts == done.restarts
+
+
+def test_no_daemon_json_is_created_and_docker_restarted_without_systemd(tmp_path):
+    done = _configure(tmp_path, None, systemd=False)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.path.read_text()) == {"builder": {"gc": {"enabled": True, "defaultKeepStorage": "40GB"}}}
+    assert not (done.path.parent / "daemon.json.bak").exists() and done.restarts == ["service docker restart"]
+
+
+def test_a_daemon_json_it_cannot_read_is_left_alone(tmp_path):
+    done = _configure(tmp_path, "{not json")
+    assert done.returncode == 1 and "could not be read" in done.stderr
+    assert done.path.read_text() == "{not json" and done.restarts == []
+
+
+def test_install_sh_configures_the_build_cache():
+    assert "src/orchestrator/configure-build-cache.sh\" \"$here/.venv/bin/python\"" in (REPO / "install.sh").read_text()
 
 
 def test_a_variants_tag_is_its_build_args_but_the_cli_version():

@@ -147,10 +147,13 @@ ok "environment: $here/.venv"
 
 # Docker's build cache must hold the image's layers (~3.5 GB, a few projects' variants), or
 # BuildKit's garbage collector evicts them and nearly every session start rebuilds from scratch.
-# Only said: changing daemon.json means restarting Docker, under whatever runs on it.
-if have docker; then
-  gc_warning=$("$here/.venv/bin/python" -I "$here/src/orchestrator/image.py" check-cache "${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}") || gc_warning=
-  if [ -n "$gc_warning" ]; then warn "$gc_warning"; else ok "Docker's build cache keeps enough for the image"; fi
+# Below 40GB it is set, and Docker restarted under whatever runs on it: once, the next run finds it set.
+if have docker && [ "$(uname -s)" = Linux ]; then
+  if gc_done=$(SUDO=$sudo "$here/src/orchestrator/configure-build-cache.sh" "$here/.venv/bin/python" "${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"); then
+    ok "$gc_done"
+  else
+    warn "Docker's build cache is not set (see above): the image may be rebuilt from scratch on most session starts."
+  fi
 fi
 
 if [ "$WEB" = 1 ]; then

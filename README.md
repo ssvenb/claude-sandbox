@@ -50,16 +50,18 @@ The image is about 3.5 GB, most of it in one layer (the plugins' tools, such as 
 Playwright), and every project's plugin mix and tools make a variant of it. BuildKit's garbage
 collector keeps only a few GB of build cache by default, so each build evicts the last one's layers
 and nearly every session start rebuilds the image from scratch, which saturates a small host's
-disk and CPUs for minutes. Give the cache room in `/etc/docker/daemon.json`:
+disk and CPUs for minutes. So `./install.sh` gives the cache room: when `/etc/docker/daemon.json`
+keeps less than 40 GB, it sets
 
 ```json
 { "builder": { "gc": { "enabled": true, "defaultKeepStorage": "40GB" } } }
 ```
 
-then restart Docker (`sudo systemctl restart docker`). `./install.sh` warns when the limit is
-missing or below 20 GB; it does not change the file itself, as that means restarting Docker under
-whatever runs on it. On a Raspberry Pi, keep `/var/lib/docker` on a USB SSD rather than the SD
-card: a build on an SD card stalls every running sandbox and the web UI behind it.
+keeping whatever else the file says (the old one as `daemon.json.bak`), and restarts Docker, under
+whatever runs on it: the sandboxes running then stop. It happens once; later runs find it set
+(`src/orchestrator/configure-build-cache.sh`). On a Raspberry Pi, keep `/var/lib/docker` on a USB
+SSD rather than the SD card: a build on an SD card stalls every running sandbox and the web UI
+behind it.
 
 ## Web UI
 

@@ -11,7 +11,8 @@ import pytest
 from support.harness import Sandbox
 
 # The docker the tests stand in for is on their PATH: never a host's real broker (#154), which
-# install-host.sh sets up where the tests may run too (CI's web job). A test of the broker names its own.
+# install-host.sh sets up where the tests may run too (CI's web job). A test of the broker names its own;
+# one that builds an environment from nothing says so itself (support.harness, the web fixtures).
 os.environ["CLAUDE_SANDBOX_BROKER"] = ""
 
 pytest_plugins = ["support.plugins", "support.agents", "support.web_fixtures"]

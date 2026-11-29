@@ -80,7 +80,8 @@ def board(tmp_path, browser, ui_dist):
     proc = subprocess.Popen([sys.executable, sandbox / "src/server/main.py", "--port", "0", "--projects", tmp_path / "projects"],
                             stdout=subprocess.PIPE, text=True,
                             env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
-                                 "SHELL": "/bin/sh", "XDG_DATA_HOME": str(tmp_path / "data"), "STUB_BOOT": "0.02"})
+                                 "SHELL": "/bin/sh", "XDG_DATA_HOME": str(tmp_path / "data"), "STUB_BOOT": "0.02",
+                                 "CLAUDE_SANDBOX_BROKER": ""})  # the stand-in docker, never a host's broker
     base = proc.stdout.readline().split()[1]
     # Items on another origin, as GitHub's are: localhost is the same server, another origin.
     elsewhere = base.replace("127.0.0.1", "localhost")

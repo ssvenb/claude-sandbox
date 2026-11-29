@@ -31,7 +31,8 @@ def ui(tmp_path, ui_dist):
     (listing / "proj.json").write_text(json.dumps({"repo": str(project)}))
     proc = subprocess.Popen([sys.executable, REPO / "src/server/main.py", "--port", "0", "--projects", listing,
                              ], stdout=subprocess.PIPE, text=True,
-                            env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path)})
+                            env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
+                                 "CLAUDE_SANDBOX_BROKER": ""})  # the stand-in docker, never a host's broker
     base = proc.stdout.readline().split()[1]
 
     def call(path, body=None, method=None, **headers):

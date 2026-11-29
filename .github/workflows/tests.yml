@@ -186,7 +186,7 @@ jobs:
           if $docker run --rm --privileged alpine true 2>err; then exit 1; fi; grep "broker: refused" err
           if $docker run --rm -v /etc:/h alpine true 2>err; then exit 1; fi; grep "outside the directories" err
           [ -z "$($docker ps -aq)" ] && [ -z "$(sudo ls /run/claude-sandbox-broker)" ]  # nothing left staged
-          sudo .venv/bin/python -m pytest -q -rs src/broker -k staged
+          sudo .venv/bin/python -m pytest -q -rs -p no:cacheprovider src/broker -k staged
       - name: The page's code, and the plugins' and agents' (vitest)
         if: needs.changes.outputs.page == 'true'
         run: npm run typecheck --prefix web && npm test --prefix web

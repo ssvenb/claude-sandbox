@@ -92,6 +92,7 @@ class Sandbox:
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "HOME": str(self.home),
             "LANG": "C.UTF-8",
+            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker (#154)
             "HOST_CWD": str(self.cwd),
             "RUN_ID": "abc123",
             "RUN_DATE": "20260102",

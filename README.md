@@ -31,9 +31,10 @@ plus Node 20.19+ to build the web UI. The setup is two scripts:
 
 - `sudo ./install-host.sh --user NAME`, **root only**, does the machine-wide part for the user NAME
   who runs the sandboxes: `git`, `jq`, `curl` and `python3` from the package manager, Docker with
-  [its script](https://get.docker.com) and NAME in the `docker` group, Sysbox from its latest `.deb`
-  (Debian/Ubuntu hosts; `--sysbox-version 0.6.7 --sysbox-sha256 HASH` pins it) and
-  [Docker's build cache](#dockers-build-cache). It never restarts Docker under running containers,
+  [its script](https://get.docker.com), Sysbox from its latest `.deb`
+  (Debian/Ubuntu hosts; `--sysbox-version 0.6.7 --sysbox-sha256 HASH` pins it),
+  [Docker's build cache](#dockers-build-cache) and [the Docker broker](#the-docker-broker) for NAME,
+  who therefore needs no `docker` group (`--remove-from-docker-group` takes them out of it). It never restarts Docker under running containers,
   touches no home directory and needs nothing from the checkout's environment (only the system's
   `python3 -I`), so root can run it from a copy it owns, a release or a pinned ref, rather than
   from a checkout NAME can write. A second run changes nothing.
@@ -600,7 +601,7 @@ Available helpers:
 | `pass_env VAR...` | adds `-e VAR=<value>` for each var that is set and non-empty; silently skips the rest |
 | `pass_value NAME VALUE` | adds `-e NAME=VALUE` for a value the host computed (e.g. a file's contents) |
 | `pass_mount HOST_PATH CONTAINER_PATH [OPTS]` | adds `-v HOST:CONTAINER[:OPTS]`; aborts if the host path does not exist |
-| `pass_arg FLAG...` | adds raw `docker run` flags, for what the helpers above don't cover — capabilities, devices, networking (`pass_arg --cap-add=NET_ADMIN --device=/dev/net/tun`) |
+| `pass_arg FLAG...` | adds raw `docker run` flags, for what the helpers above don't cover — capabilities, devices, networking (`pass_arg --cap-add=NET_ADMIN --device=/dev/net/tun`). Where the [Docker broker](#the-docker-broker) runs, only the flags on its closed list pass |
 | `after_host_stages FUNCTION` | runs the shell function `FUNCTION` once every host stage (every plugin's, then the agent's) is done, before the build: for what needs a value a plugin of a higher priority sets, as token-auth's minting needs git-workspace's `REPO_URL` |
 | `die MESSAGE` | prints the message and aborts the run |
 | `plugin_config FILTER [DEFAULT]` | a scalar from this plugin's section of the project config file (see below) |
@@ -1124,9 +1125,39 @@ of it as hostile:
   agent's; Claude's `CLAUDE_HOME_MOUNT` mounts a copy of `~/.claude` per run and takes back only a validated login.
 - What the host connects to, it checks each time: upstream-proxy's sockets are mounted
   read-only, so no sandbox can put itself between another one and the proxy.
+- The user who runs the sandboxes is not in the `docker` group, which is root on the host: see
+  [the Docker broker](#the-docker-broker).
 - `data-mounts` hands the container a part of your machine by design (the project's own directory
   under `~/.local/share/claude-sandbox/data`, nothing else, read-only if you say so): it does nothing
   until you switch it on, and gives the agent exactly that: switch it on only for what you would let the agent run on your machine.
+
+### The Docker broker
+
+Whoever may use the Docker socket is root on the host (`docker run --privileged -v /:/host …`), and
+the web UI is reachable over the network and starts containers that agents run code in. So on a
+systemd host `install-host.sh --user NAME` sets up a broker ([src/broker/broker.py](src/broker/broker.py)), and NAME needs
+no `docker` group: a root service, socket-activated on `/run/claude-sandbox/broker.sock`, which
+only NAME may open. It runs from root's copy in `/usr/local/lib/claude-sandbox`, never from the
+checkout NAME can write. Every `docker` that `run.sh`, the plugins' host stages and the web UI's
+server call is [src/contract/host/bin/docker](src/contract/host/bin/docker), first on their PATH:
+it hands the broker its arguments, environment and stdio (a terminal stays a terminal) and relays
+its signals; without a broker (a laptop, where you own Docker anyway) it is the next `docker` on
+the PATH. The broker checks every argument against a closed list and runs `docker` itself:
+
+- Containers: `run` (as `create` + `start`, labelled `claude-sandbox.owner=<uid>`), and `exec`,
+  `rm`, `stop`, `inspect`, `port`, `logs` and `ps` on those alone. Never `--privileged`, a host
+  network, PID, IPC, UTS, user or cgroup namespace, a seccomp, AppArmor or SELinux option, `--mount`
+  or a named volume; of capabilities only `NET_ADMIN` (netbird's), of devices `/dev/net/tun` and
+  `/dev/kvm`, of runtimes `runc` and `sysbox-runc`; ports published on 1024 and above.
+- Bind mounts: an absolute path under NAME's home, `/tmp`, `/var/tmp` or `/run/user/<uid>`, owned by
+  NAME, with no symlink on the way. The broker opens it component by component (`O_NOFOLLOW`) and
+  hands Docker a bind mount of that open file in its own root-only `/run/claude-sandbox-broker`, so
+  nothing NAME renames or swaps in afterwards changes what is mounted. The host's CA certificates
+  (`/usr/local/share/ca-certificates`) are mounted read-only.
+- Builds: the context comes on stdin, packed by the client as NAME (following `.dockerignore`), and
+  only `claude-agent[:…]` and `claude-sandbox-…` tags: no `--allow` (BuildKit's
+  `security.insecure`, `network.host`), `--network`, `--secret`, `-f` or context path.
+- Images: `images`, `image inspect` and `image prune` (dangling ones); `info` and `version`.
 
 ## Repository layout
 
@@ -1134,13 +1165,14 @@ The core is grouped by role under `src/`; each folder has one reason to change.
 
 | Path | Purpose |
 |------|---------|
-| [install-host.sh](install-host.sh) | the host's machine-wide setup, as root: packages, Docker and its group, Sysbox, Docker's build cache |
+| [install-host.sh](install-host.sh) | the host's machine-wide setup, as root: packages, Docker, Sysbox, Docker's build cache, the Docker broker |
 | [install.sh](install.sh) | sets a checkout up, without root: checks the host, the uv environment, the web UI's build, the `claude-sandbox` commands, the systemd user service |
 | [run.sh](run.sh) | host entry point; runs [src/orchestrator](src/orchestrator) in the uv environment |
 | [pyproject.toml](pyproject.toml), [uv.lock](uv.lock) | the uv project: Python version, and the test tools as its `dev` group |
 | [Dockerfile](Dockerfile) | image: base tools, agent install stage, plugin install stage, permissions |
 | [src/orchestrator/](src/orchestrator) | **decides what a run is and starts it** (Python): the command line, build and `docker run` (`main.py`), project config and settings (`config.py`), named authentications (`auth.py`), agent (`agents.py`) and plugin (`plugins.py`) resolution, the plugins' stages (`stage.py`), the image's build (`image.py`), the sandbox's own settings (`kernel.json`) |
-| [src/contract/host/](src/contract/host) | **what a plugin's or agent's `host.sh` / `web.sh` is sourced with** (bash): `stage.sh` (the shell that sources them), `plugins.sh` (`pass_*`, `on_exit`, `web_*`), `agents.sh`, `project-config.sh` (`plugin_config`) |
+| [src/contract/host/](src/contract/host) | **what a plugin's or agent's `host.sh` / `web.sh` is sourced with** (bash): `stage.sh` (the shell that sources them), `plugins.sh` (`pass_*`, `on_exit`, `web_*`), `agents.sh`, `project-config.sh` (`plugin_config`), `bin/docker` (the Docker broker's client) |
+| [src/broker/](src/broker) | **the Docker broker**: `broker.py`, the root service that runs `docker` for the sandboxes' user (see [The Docker broker](#the-docker-broker)) |
 | [src/contract/container/](src/contract/container) | the same contract in the image: `plugins.sh` (stage runner, fragment/secret listing), `agents.sh` (manifest lookup, stage runner) |
 | [src/boot/](src/boot) | **from started container to running agent**: `entrypoint.sh` (root stage, privilege handoff), `agent-setup.sh` (agent stage, launch) |
 | [src/services/settings/](src/services/settings) | the agent's managed policy: `merge-settings.py` deep-merges plugin fragments into `settings-base.json` |

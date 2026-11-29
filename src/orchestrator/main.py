@@ -15,7 +15,7 @@ import signal
 import subprocess
 import sys
 
-from . import SANDBOX, Die, say
+from . import SANDBOX, Die, say, with_docker_client
 from .agents import resolve_agent, resolve_version
 from .auth import apply_auth, auth_file
 from .config import STARTED_BY, apply_settings, declared, load_project, repo_dir, project_file, without_settings
@@ -97,6 +97,7 @@ def parse(argv: list[str]) -> dict:
 def run(opts: dict) -> int:
     # Your environment, but none of the sandbox's settings: those come from the project's file alone.
     env = without_settings(dict(os.environ), declared(os.environ))
+    env["PATH"] = with_docker_client(env.get("PATH", ""))
     # The repo the agent works on: the project's, or the directory you launched from — plugins read
     # it as $HOST_CWD, never as $PWD.
     env["HOST_CWD"] = os.getcwd()

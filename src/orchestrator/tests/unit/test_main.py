@@ -2,6 +2,7 @@
 import datetime
 import json
 import os
+import shutil
 import signal
 import types
 
@@ -359,3 +360,17 @@ def test_a_web_action_runs_in_its_stage_and_answers_an_empty_object(orchestrate,
     [action] = orchestrate.stages
     assert (action.mode, action.args, action.stdout, action.finished) == ("web-action", ("demo", "close-pr", "3"), main.sys.stderr, True)
     assert orchestrate.calls == []
+
+
+def test_every_docker_call_of_the_run_and_its_stages_is_the_brokers_client_first(orchestrate):
+    """#154: the run's docker commands, and the stage's (the plugins' host.sh), find the client of
+    src/contract/host/bin first on their PATH, which goes through the broker where there is one."""
+    assert orchestrate() == 0
+    for env in [env for _, env in orchestrate.calls] + [orchestrate.stages[0].env]:
+        assert shutil.which("docker", path=env["PATH"]) == str(REPO / "src/contract/host/bin/docker")
+
+
+def test_with_docker_client_puts_it_first_once():
+    from orchestrator import DOCKER_CLIENT, with_docker_client
+    assert with_docker_client(f"/usr/bin:{DOCKER_CLIENT}:/bin") == f"{DOCKER_CLIENT}:/usr/bin:/bin"
+    assert with_docker_client("") == str(DOCKER_CLIENT)

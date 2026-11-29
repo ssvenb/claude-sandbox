@@ -42,6 +42,7 @@ jobs:
               - src/contract/**
               - src/services/**
               - src/boot/**
+              - src/broker/**
             # The core alone.
             core:
               - *shared
@@ -68,6 +69,8 @@ jobs:
               - *shared
               - install.sh
               - install-host.sh
+              - src/broker/**
+              - src/contract/host/bin/**
               - src/server/**
               - src/orchestrator/kernel.json
               - plugins/*/plugin.json
@@ -113,7 +116,7 @@ jobs:
         with:
           node-version: "22"
       - run: uv sync --frozen
-      - run: uv run pytest -q -rs src/orchestrator src/contract src/services src/boot  # -rs: say why a test was skipped
+      - run: uv run pytest -q -rs src/orchestrator src/contract src/services src/boot src/broker  # -rs: say why a test was skipped
 
   plugins-agents:
     name: Plugins and agents
@@ -169,6 +172,21 @@ jobs:
         env: { GITHUB_TOKEN: "${{ github.token }}" }  # the Sysbox release lookup, under the API's rate limit
       - run: sudo ./install-host.sh --user "$(id -un)" | tee /tmp/again && ! grep -q "(installed\|added to\|restarted" /tmp/again
       - run: ./install.sh --yes --dev --no-launchers
+      # The Docker broker install-host.sh set up (#154), for real: as this user, through it, a build
+      # and a container with a mount; what it refuses; and its staged mounts, which need root.
+      - name: Docker through the broker
+        run: |
+          set -x
+          docker=src/contract/host/bin/docker
+          test -S /run/claude-sandbox/broker.sock
+          ctx=$(mktemp -d "$RUNNER_TEMP/ctx-XXXX") && printf 'FROM alpine\nCOPY seen /seen\n' >"$ctx/Dockerfile" && echo hello >"$ctx/seen"
+          $docker build -q -t claude-sandbox-ci "$ctx"
+          [ "$($docker run --rm claude-sandbox-ci cat /seen)" = hello ]
+          [ "$($docker run --rm -v "$ctx:/w:ro" alpine cat /w/seen)" = hello ]
+          if $docker run --rm --privileged alpine true 2>err; then exit 1; fi; grep "broker: refused" err
+          if $docker run --rm -v /etc:/h alpine true 2>err; then exit 1; fi; grep "outside the directories" err
+          [ -z "$($docker ps -aq)" ] && [ -z "$(sudo ls /run/claude-sandbox-broker)" ]  # nothing left staged
+          sudo .venv/bin/python -m pytest -q -rs src/broker -k staged
       - name: The page's code, and the plugins' and agents' (vitest)
         if: needs.changes.outputs.page == 'true'
         run: npm run typecheck --prefix web && npm test --prefix web

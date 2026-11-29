@@ -35,6 +35,7 @@ from api.app import app
 from api.common import Conf
 from domain import plugins, sessions, state
 from front import Front
+from orchestrator import with_docker_client
 
 
 def local_names(bind):
@@ -105,6 +106,8 @@ if __name__ == "__main__":
                         default=Path.home() / ".config/claude-sandbox/projects",
                         help="directory with a <name>.json per project (default: %(default)s)")
     args = parser.parse_args()
+    # Its own docker calls (removing a stopped session's container), and its plugins' servers and commands.
+    os.environ["PATH"] = with_docker_client(os.environ.get("PATH", ""))
     # For every run.sh this starts, sessions and --web alike.
     os.environ["SANDBOX_WEB_BIND"] = web_bind(args.bind)
     if args.bind and os.environ["SANDBOX_WEB_BIND"] != args.bind:

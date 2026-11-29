@@ -38,7 +38,8 @@ pass_env() {
 # Forward a computed value the host has but the environment doesn't (e.g. a file's contents).
 pass_value() { DOCKER_ARGS+=(-e "$1=$2"); }
 
-# Raw `docker run` flags, for what an env var or a mount cannot express:
+# Raw `docker run` flags, for what an env var or a mount cannot express (the Docker broker, src/broker,
+# runs only those of its closed list):
 # pass_arg --cap-add=NET_ADMIN --device=/dev/net/tun
 pass_arg() { DOCKER_ARGS+=("$@"); }
 

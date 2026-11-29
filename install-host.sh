@@ -1,28 +1,32 @@
 #!/usr/bin/env bash
 # The machine-wide setup that ./install.sh needs, for the user who will run it: root only.
 #
-#   sudo ./install-host.sh --user NAME [--sysbox-version VERSION [--sysbox-sha256 HASH]]
+#   sudo ./install-host.sh --user NAME [--remove-from-docker-group] [--sysbox-version VERSION [--sysbox-sha256 HASH]]
 #
-#   --user NAME           who runs the sandboxes: added to the docker group
+#   --user NAME           who runs the sandboxes: through Docker's broker, set up for them
+#   --remove-from-docker-group  take NAME out of the docker group (root on this host): the broker does without it
 #   --sysbox-version V    install Sysbox V (e.g. 0.6.7) rather than its latest release
 #   --sysbox-sha256 HASH  the .deb's sha256: refused when it differs (needs --sysbox-version)
 #
 # It installs git, jq, curl and python3 with the system's package manager, Docker Engine with
-# Docker's script (https://get.docker.com), Sysbox (.deb hosts) from its GitHub releases, and gives
-# Docker's build cache 40GB (/etc/docker/daemon.json). It never restarts Docker under running
-# containers. It touches no home directory and needs nothing from ./install.sh (no venv), so root
-# can run it from a copy it owns rather than from the service user's checkout. Safe to run again:
-# a second run changes nothing.
+# Docker's script (https://get.docker.com), Sysbox (.deb hosts) from its GitHub releases, gives
+# Docker's build cache 40GB (/etc/docker/daemon.json), and sets up claude-sandbox's Docker broker
+# (src/broker/broker.py, copied to a root-owned directory, on a systemd socket only NAME may open):
+# NAME runs sandboxes through it rather than the docker group. It never restarts Docker under
+# running containers. It touches no home directory and needs nothing from ./install.sh (no venv),
+# so root can run it from a copy it owns rather than from the service user's checkout. Safe to run
+# again: a second run changes nothing.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-USER_NAME="" SYSBOX_VERSION="" SYSBOX_SHA256=""
+USER_NAME="" SYSBOX_VERSION="" SYSBOX_SHA256="" REMOVE_FROM_DOCKER_GROUP=0
 
-usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --user) [ $# -ge 2 ] || { echo "--user needs a name." >&2; usage 1 >&2; }
       USER_NAME=$2; shift ;;
+    --remove-from-docker-group) REMOVE_FROM_DOCKER_GROUP=1 ;;
     --sysbox-version) [ $# -ge 2 ] || { echo "--sysbox-version needs a version." >&2; usage 1 >&2; }
       SYSBOX_VERSION=${2#v}; shift ;;
     --sysbox-sha256) [ $# -ge 2 ] || { echo "--sysbox-sha256 needs a hash." >&2; usage 1 >&2; }
@@ -72,12 +76,6 @@ else
   curl -fsSL https://get.docker.com | sh && have docker || die "Docker's install script failed: see the error above."
   ok "docker (installed)"
 fi
-if [ "$USER_NAME" = root ] || id -nG "$USER_NAME" | tr ' ' '\n' | grep -qx docker; then
-  ok "$USER_NAME is in the docker group"
-else
-  usermod -aG docker "$USER_NAME"
-  ok "$USER_NAME added to the docker group (it applies at their next login)"
-fi
 
 # The permissions plugin's docker option (off by default) runs its sandboxes under Sysbox, for a Docker
 # daemon of its own. The same check as plugins/permissions/host.sh: the binary alone is not enough, Docker must list the runtime.
@@ -123,6 +121,75 @@ if done_msg=$("$here/src/orchestrator/configure-build-cache.sh" python3 "${DOCKE
   ok "$done_msg"
 else
   warn "Docker's build cache is not set (see above): the image may be rebuilt from scratch on most session starts."
+fi
+
+# The docker group is root on this host (`docker run --privileged -v /:/host …`): NAME goes through
+# the broker instead, a root service that runs only what claude-sandbox needs (src/broker/broker.py).
+# Root's copy of it, never the checkout's, which NAME may write.
+step "Docker broker"
+broker_dir=${SANDBOX_BROKER_DIR:-/usr/local/lib/claude-sandbox}
+unit_dir=${SYSTEMD_UNIT_DIR:-/etc/systemd/system}
+in_docker_group() { id -nG "$USER_NAME" | tr ' ' '\n' | grep -qx docker; }
+# write_if_changed <file>: stdin into <file> (mode 644), unless it says that already; CHANGED=1 if not.
+write_if_changed() {
+  local tmp
+  tmp=$(mktemp)
+  cat >"$tmp"
+  if cmp -s "$tmp" "$1"; then rm -f "$tmp"; else mv "$tmp" "$1" && chmod 644 "$1" && CHANGED=1; fi
+}
+if [ "$USER_NAME" = root ]; then
+  ok "root runs Docker itself: no broker"
+elif ! have systemctl || [ ! -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
+  warn "No systemd here, so no Docker broker: $USER_NAME needs the docker group, which is root on this host."
+  if in_docker_group; then ok "$USER_NAME is in the docker group"
+  else usermod -aG docker "$USER_NAME" && ok "$USER_NAME added to the docker group (it applies at their next login)"
+  fi
+else
+  CHANGED=0
+  mkdir -p "$broker_dir" && chmod 755 "$broker_dir"
+  write_if_changed "$broker_dir/broker.py" <"$here/src/broker/broker.py"
+  write_if_changed "$unit_dir/claude-sandbox-broker.socket" <<UNIT
+# install-host.sh's: claude-sandbox's Docker broker, which only $USER_NAME may reach.
+[Unit]
+Description=claude-sandbox's Docker broker socket, for $USER_NAME
+
+[Socket]
+ListenStream=/run/claude-sandbox/broker.sock
+SocketUser=$USER_NAME
+SocketMode=0600
+DirectoryMode=0755
+
+[Install]
+WantedBy=sockets.target
+UNIT
+  # No mount namespace of its own (PrivateTmp, ProtectSystem…): the mounts it stages are for dockerd.
+  write_if_changed "$unit_dir/claude-sandbox-broker.service" <<UNIT
+# install-host.sh's: claude-sandbox's Docker broker (src/broker/broker.py), as root, for $USER_NAME.
+[Unit]
+Description=claude-sandbox's Docker broker, for $USER_NAME
+Requires=claude-sandbox-broker.socket
+After=docker.service
+
+[Service]
+ExecStart=$(command -v python3) -I $broker_dir/broker.py --user $USER_NAME
+# A restart (new code) leaves the running sessions' docker clients be: they hold the sessions' stdio.
+KillMode=process
+UNIT
+  if [ "$CHANGED" = 1 ]; then
+    systemctl daemon-reload
+    systemctl enable --now claude-sandbox-broker.socket
+    systemctl try-restart claude-sandbox-broker.service  # one running goes on the new code
+    ok "Docker broker for $USER_NAME (set up: /run/claude-sandbox/broker.sock)"
+  else
+    systemctl is-active --quiet claude-sandbox-broker.socket || systemctl enable --now claude-sandbox-broker.socket
+    ok "Docker broker for $USER_NAME"
+  fi
+  if ! in_docker_group; then ok "$USER_NAME is not in the docker group"
+  elif [ "$REMOVE_FROM_DOCKER_GROUP" = 1 ]; then
+    gpasswd -d "$USER_NAME" docker >/dev/null && ok "$USER_NAME taken out of the docker group (it applies at their next login)"
+  else
+    warn "$USER_NAME is in the docker group, which is root on this host, and the broker does without it: run this with --remove-from-docker-group (or: gpasswd -d $USER_NAME docker)."
+  fi
 fi
 
 step "Done"

@@ -7,7 +7,8 @@ import pytest
 
 def test_project_setup_without_config_builds_the_default_and_runs_nothing(sb):
     run = sb.plugin("project-setup").ok()
-    assert run.args == [] and run.builds == {}  # the Dockerfile's default: every recipe
+    # Every recipe, said: the Dockerfile's default is none, for a project with project-setup off.
+    assert run.args == [] and run.builds == {"BUILD_TOOLS": "python-pip terraform ruff chromium playwright"}
 
 
 def test_project_setup_hands_the_build_its_lists_and_the_boot_its_commands(sb):
@@ -28,7 +29,7 @@ def test_project_setup_hands_the_build_its_lists_and_the_boot_its_commands(sb):
 @pytest.mark.parametrize("version", ["24", "22.13.0"])
 def test_project_setup_hands_the_build_the_projects_node(sb, version):
     sb.config({"plugins": {"project-setup": {"node": version}}})
-    assert sb.plugin("project-setup").ok().builds == {"BUILD_NODE": version}
+    assert sb.plugin("project-setup").ok().builds["BUILD_NODE"] == version
 
 
 @pytest.mark.parametrize("value", [22, "lts", "v22", "22.1", "22.1.0.1", "22; id", "22\n1", ""])
@@ -42,7 +43,7 @@ def test_project_setup_npm_packages_need_the_projects_node(sb):
     sb.config({"plugins": {"project-setup": {"npm": ["pnpm@9"]}}})
     sb.plugin("project-setup").dies("needs a Node to install with")
     sb.config({"plugins": {"project-setup": {"npm": []}}})
-    assert sb.plugin("project-setup").ok().builds == {}
+    assert "BUILD_TOOLS_NPM" not in sb.plugin("project-setup").ok().builds
 
 
 def test_project_setup_rejects_unknown_tools(sb):

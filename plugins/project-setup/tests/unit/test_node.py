@@ -143,3 +143,25 @@ def test_project_setup_node_fails_the_build_on_a_tarball_that_does_not_unpack(tm
     done = install(tmp_path, "22", str(tmp_path / "node"))
     assert done.returncode != 0
     assert "node v" not in done.stdout
+
+
+def test_project_setup_installs_by_the_dockerfiles_layers(tmp_path):
+    """`tools` is the recipes alone and `extras` the Node and packages alone (#146: the heavy
+    recipes get a layer of their own, which a project's own packages do not rebuild)."""
+    release(tmp_path / "dist", "latest-v22.x", "22.13.0")
+    dest = tmp_path / "opt/node"
+    env = {**os.environ, "NODE_DIST": f"file://{tmp_path / 'dist'}", "NODE_ARCH": "x64",
+           "BUILD_NODE": "22", "PROJECT_NODE_DIR": str(dest), "BUILD_TOOLS": "no-such-recipe"}
+
+    def phase(*args):
+        return subprocess.run(["sh", str(INSTALL), *args], env=env, capture_output=True, text=True)
+    done = phase("tools")
+    assert done.returncode == 1 and "Unknown build tool: no-such-recipe" in done.stderr
+    env["BUILD_TOOLS"] = ""
+    assert phase("tools").returncode == 0 and not dest.exists()  # no Node in the recipes' layer
+    env["BUILD_TOOLS"] = "no-such-recipe"
+    done = phase("extras")
+    assert done.returncode == 0, done.stderr  # the recipes are not this layer's
+    assert (dest / "bin/node").is_file()
+    done = phase("everything")
+    assert done.returncode == 2 and "no phase 'everything'" in done.stderr

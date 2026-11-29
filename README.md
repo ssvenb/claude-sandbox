@@ -30,12 +30,42 @@ The host needs Docker with the [Sysbox](https://github.com/nestybox/sysbox) runt
 plus Node 20.19+ to build the web UI. `./install.sh` checks for each and offers to install what is
 missing (`--yes`: without asking): `git`, `jq` and `curl` from your package manager, Docker with
 [its script](https://get.docker.com), Sysbox from its latest `.deb` (Debian/Ubuntu hosts), uv
-from its installer and Node 22 from nodejs.org into `~/.local/node`. It is safe to run again;
+from its installer and Node 22 from nodejs.org into `~/.local/node`. What needs root it installs only as
+root or with sudo that works without a password (`sudo -n`); a user with neither (a dedicated host's
+service user, after an administrator's setup) gets what is missing named, with the command an
+administrator should run, and a failure. It is safe to run again;
 `--no-web` sets up `run.sh` alone, `--dev` adds the test tools, `--project DIR` configures DIR as a
 project (`<its name>.json`, unless there is one), `--bind HOST` has the systemd service listen on HOST (a VPN name, say) rather than
-loopback. `run.sh` builds the image itself (tagged `claude-agent:$AGENT`), so
-a manual `docker build -t claude-agent:claude --build-arg AGENT=claude .` is only needed if you
-want to build without running.
+loopback. `run.sh` builds the image itself, one build at a time on the host (a second session
+starting waits for the first one's build), and tags each variant of it on its own:
+`claude-agent:$AGENT-<hash>`, the hash of its build args (the plugin mix, the project's tools) but
+the agent CLI's version. A variant's image from before a new CLI release is left untagged, for
+`docker image prune`. When nothing a build reads has changed since the image was built (the
+Dockerfile, the files it copies, the build args: a label on the image holds their digest), there
+is no `docker build` at all; a newer base image then waits for the next build that does run (a new
+CLI release, say). A manual `docker build -t claude-agent:claude --build-arg AGENT=claude .` is
+only needed if you want to build without running (add `--build-arg "BUILD_TOOLS=python-pip terraform
+ruff chromium playwright"` for project-setup's recipes, which the Dockerfile leaves out by default).
+
+### Docker's build cache
+
+The image is about 3.5 GB, most of it in one layer (the plugins' tools, such as Chromium and
+Playwright), and every project's plugin mix and tools make a variant of it. BuildKit's garbage
+collector keeps only a few GB of build cache by default, so each build evicts the last one's layers
+and nearly every session start rebuilds the image from scratch, which saturates a small host's
+disk and CPUs for minutes. So `./install.sh` gives the cache room: when `/etc/docker/daemon.json`
+keeps less than 40 GB, it sets
+
+```json
+{ "builder": { "gc": { "enabled": true, "defaultKeepStorage": "40GB" } } }
+```
+
+keeping whatever else the file says (the old one as `daemon.json.bak`), and restarts Docker, under
+whatever runs on it: the sandboxes running then stop. It happens once; later runs find it set
+(`src/orchestrator/configure-build-cache.sh`). Run by a user with neither root nor sudo, it only
+says what an administrator should set: a dedicated host's provisioning sets it as root. On a Raspberry Pi, keep `/var/lib/docker` on a USB
+SSD rather than the SD card: a build on an SD card stalls every running sandbox and the web UI
+behind it.
 
 ## Web UI
 
@@ -275,7 +305,7 @@ run.sh (host: src/orchestrator, Python)
   ├─ src/contract/host/stage.sh (one bash, alive until the container is gone; its exit hooks run then)
   │    ├─ each enabled plugin's host.sh, then the agent's host.sh, contribute `docker run` args
   │    └─ mints the credentials plugins registered, mounts them at /run/credentials (ro), refreshes them in the background
-  ├─ docker build --build-arg AGENT=... --build-arg ENABLED_PLUGINS=...
+  ├─ docker build --build-arg AGENT=... --build-arg ENABLED_PLUGINS=... (skipped when nothing it reads changed)
   └─ docker run → entrypoint.sh (root)
        ├─ chown /workspace to node
        ├─ each enabled plugin's root-init.sh (setup that needs root: trust store, dockerd, packages)
@@ -515,7 +545,11 @@ owner, and no two owners read the same variable.
 
 A plain `#!/bin/sh` script run by `RUN` in the Dockerfile, once per image build, only when the
 plugin appears in `ENABLED_PLUGINS`. No plugin variables are available here — the build arg is
-the only input. Use it to install packages the plugin needs and nothing else:
+the only input. Use it to install packages the plugin needs and nothing else. Every plugin's runs in one layer;
+project-setup's alone runs in two of its own, `install.sh tools` (its heavy recipes, Chromium and
+Playwright, keyed on `BUILD_TOOLS` alone so most projects share it) before that layer and
+`install.sh extras` (the project's Node and packages) after it, so a project's own packages or
+plugin mix never rebuild the recipes:
 
 ```sh
 #!/bin/sh
@@ -1092,7 +1126,7 @@ The core is grouped by role under `src/`; each folder has one reason to change.
 | [run.sh](run.sh) | host entry point; runs [src/orchestrator](src/orchestrator) in the uv environment |
 | [pyproject.toml](pyproject.toml), [uv.lock](uv.lock) | the uv project: Python version, and the test tools as its `dev` group |
 | [Dockerfile](Dockerfile) | image: base tools, agent install stage, plugin install stage, permissions |
-| [src/orchestrator/](src/orchestrator) | **decides what a run is and starts it** (Python): the command line, build and `docker run` (`main.py`), project config and settings (`config.py`), named authentications (`auth.py`), agent (`agents.py`) and plugin (`plugins.py`) resolution, the plugins' stages (`stage.py`), the sandbox's own settings (`kernel.json`) |
+| [src/orchestrator/](src/orchestrator) | **decides what a run is and starts it** (Python): the command line, build and `docker run` (`main.py`), project config and settings (`config.py`), named authentications (`auth.py`), agent (`agents.py`) and plugin (`plugins.py`) resolution, the plugins' stages (`stage.py`), the image's build (`image.py`), the sandbox's own settings (`kernel.json`) |
 | [src/contract/host/](src/contract/host) | **what a plugin's or agent's `host.sh` / `web.sh` is sourced with** (bash): `stage.sh` (the shell that sources them), `plugins.sh` (`pass_*`, `on_exit`, `web_*`), `agents.sh`, `project-config.sh` (`plugin_config`) |
 | [src/contract/container/](src/contract/container) | the same contract in the image: `plugins.sh` (stage runner, fragment/secret listing), `agents.sh` (manifest lookup, stage runner) |
 | [src/boot/](src/boot) | **from started container to running agent**: `entrypoint.sh` (root stage, privilege handoff), `agent-setup.sh` (agent stage, launch) |

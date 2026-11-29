@@ -22,13 +22,12 @@ if [ "$_ps_node" != null ]; then
   pass_build_arg BUILD_NODE "$(printf '%s' "$_ps_node" | jq -r .)"
 fi
 
-# Unset "tools" passes nothing, so the Dockerfile's default (every recipe) applies.
-_ps_tools=$(plugin_config_json '.tools')
-if [ "$_ps_tools" != null ]; then
-  printf '%s' "$_ps_tools" | jq -e 'type == "array" and all(IN("python-pip", "terraform", "ruff", "chromium", "playwright"))' >/dev/null 2>&1 \
-    || die "project-setup: .plugins[\"project-setup\"].tools in '$PROJECT_CONFIG_FILE' must list only: python-pip terraform ruff chromium playwright."
-  pass_build_arg BUILD_TOOLS "$(printf '%s' "$_ps_tools" | jq -r 'join(" ")')"
-fi
+# Unset "tools" is every recipe. Always passed: the Dockerfile's default is none, so the image of a
+# project with project-setup off has none.
+_ps_tools=$(plugin_config_json '.tools' '["python-pip", "terraform", "ruff", "chromium", "playwright"]')
+printf '%s' "$_ps_tools" | jq -e 'type == "array" and all(IN("python-pip", "terraform", "ruff", "chromium", "playwright"))' >/dev/null 2>&1 \
+  || die "project-setup: .plugins[\"project-setup\"].tools in '$PROJECT_CONFIG_FILE' must list only: python-pip terraform ruff chromium playwright."
+pass_build_arg BUILD_TOOLS "$(printf '%s' "$_ps_tools" | jq -r 'join(" ")')"
 
 # A package name, not a shell command: install.sh expands the lists unquoted, so anything that could
 # smuggle in a second word is rejected. Covers the punctuation real specifiers use (pnpm@9,

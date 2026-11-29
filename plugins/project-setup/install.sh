@@ -1,10 +1,17 @@
 #!/bin/sh
-# Build-time install (root, during docker build): the project's Node ($BUILD_NODE, into /opt/node,
-# which the Dockerfile puts on PATH), the recipes in $BUILD_TOOLS, then the packages in
+# Build-time install (root, during docker build): the recipes in $BUILD_TOOLS, then the project's
+# Node ($BUILD_NODE, into /opt/node, which the Dockerfile puts on PATH) and the packages in
 # $BUILD_TOOLS_APT / _NPM / _PIP. All are build args (see host.sh and the Dockerfile's defaults).
 # The sandbox's own Node is not this one: the Dockerfile copies it from the official image.
 # The lists hold names validated on the host and are expanded unquoted; -f keeps ruff==0.6.* a name.
+#
+#   install.sh [tools | extras]
+#
+# The Dockerfile runs it in two layers: `tools` (the recipes, heavy and shared by most projects)
+# early, `extras` (the Node and the packages, the project's own) late. With neither, both.
 set -euf
+phase=${1:-all}
+case "$phase" in all | tools | extras) ;; *) echo "project-setup: no phase '$phase' (tools, extras)" >&2; exit 2 ;; esac
 
 apt_install() {
   apt-get update
@@ -57,11 +64,7 @@ install_node() {
   echo "🔧 project-setup: node $("$_n_dir/bin/node" --version) in $_n_dir"
 }
 
-# PROJECT_NODE_DIR is for tests; the Dockerfile puts /opt/node/bin on PATH.
-if [ -n "${BUILD_NODE:-}" ]; then
-  install_node "$BUILD_NODE" "${PROJECT_NODE_DIR:-/opt/node}"
-fi
-
+if [ "$phase" != extras ]; then
 for tool in ${BUILD_TOOLS:-}; do
   echo "🔧 project-setup: $tool"
   case "$tool" in
@@ -92,6 +95,13 @@ for tool in ${BUILD_TOOLS:-}; do
     *) echo "Unknown build tool: $tool" >&2; exit 1 ;;
   esac
 done
+fi
+[ "$phase" != tools ] || exit 0
+
+# PROJECT_NODE_DIR is for tests; the Dockerfile puts /opt/node/bin on PATH.
+if [ -n "${BUILD_NODE:-}" ]; then
+  install_node "$BUILD_NODE" "${PROJECT_NODE_DIR:-/opt/node}"
+fi
 
 # shellcheck disable=SC2086  # package names, validated on the host
 [ -z "${BUILD_TOOLS_APT:-}" ] || apt_install $BUILD_TOOLS_APT

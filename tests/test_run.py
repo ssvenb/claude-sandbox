@@ -54,10 +54,16 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     assert done.returncode == 0, done.stderr
     [build], [run] = calls(done, "build"), calls(done, "run")
     plugins = "upstream-proxy project-setup dev-server agent-status"
-    assert build == ["build", "-t", "claude-agent:claude", "--build-arg", "AGENT=claude",
-                     "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", f"ENABLED_PLUGINS={plugins}", "."]
+    image = build[2]
+    assert re.fullmatch(r"claude-agent:claude-[0-9a-f]{12}", image)  # this variant's tag
+    assert build[3] == "--label" and re.fullmatch(r"claude-sandbox\.inputs=[0-9a-f]{64}", build[4])
+    assert build[:3] + build[5:] == ["build", "-t", image, "--build-arg", "AGENT=claude",
+                                     "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", f"ENABLED_PLUGINS={plugins}",
+                                     "--build-arg", "BUILD_TOOLS=python-pip terraform ruff chromium playwright", "."]
+    assert calls(done, "image") == [["image", "inspect", "--format",
+                                     '{{index .Config.Labels "claude-sandbox.inputs"}}', image]]
     assert re.fullmatch(r"RUN_ID=[0-9a-f]{6}", run[4]) and f"ENABLED_PLUGINS={plugins}" in run
-    assert run[-1] == "claude-agent:claude"
+    assert run[-1] == image
     tail = " ".join(run[13:])
     assert "--network" not in run and not any(a.startswith("-p") for a in run)  # publishes nothing
     for expected in ("-e CLAUDE_CODE_OAUTH_TOKEN=oauth-tok", "-e CLAUDE_EFFORT=high"):
@@ -95,6 +101,58 @@ def test_web_describes_the_project_and_starts_nothing(sb, run_sh):
     assert said["live"] == [f"{sb.home}/.local/state/claude-sandbox/dev-server/items.json"]
     assert said["lists"] == [] and "checkout" not in said  # agent-workspace is off in BASE
     assert done.calls == []
+
+
+def test_one_image_build_at_a_time(sb, run_sh, tmp_path):
+    """Regression (#146): two sessions starting at once built at once, starving the host and each other."""
+    import fcntl
+    lock = sb.home / ".local/state/claude-sandbox/build.lock"
+    lock.parent.mkdir(parents=True)
+    held = open(lock, "w")
+    fcntl.flock(held, fcntl.LOCK_EX)
+    sb.config(BASE)
+    out = open(tmp_path / "out", "w")
+    proc = subprocess.Popen([REPO / "run.sh"], cwd=sb.cwd, env=sb._env({}), stdout=out, stderr=subprocess.STDOUT)
+    try:
+        for _ in range(300):
+            if "Waiting for another session's image build" in (tmp_path / "out").read_text():
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError((tmp_path / "out").read_text())
+        log = sb.tmp / "docker-calls"
+        assert not any((log / f).read_text().startswith("build\0") for f in os.listdir(log))
+        held.close()  # the other build is done
+        assert proc.wait(timeout=60) == 0, (tmp_path / "out").read_text()
+        assert any((log / f).read_text().startswith("build\0") for f in os.listdir(log))
+    finally:
+        held.close()
+        if proc.poll() is None:
+            proc.kill()
+        out.close()
+
+
+def test_an_image_nothing_changed_for_is_not_built_again(sb, run_sh):
+    """Regression (#146): every session start ran `docker build`, whose context transfer and cache
+    checks alone take minutes on a slow disk, though nothing it reads had changed."""
+    label = sb.tmp / "label"
+    # The image's label is what its build was given.
+    sb.stub("docker", f'''n=$(ls "{sb.tmp}/docker-calls" | wc -l)
+printf "%s\\0" "$@" >"{sb.tmp}/docker-calls/$n"
+case "$1" in
+  build) printf "%s" "$5" | cut -d= -f2 >"{label}" ;;
+  image) [ -f "{label}" ] && cat "{label}" || exit 1 ;;
+esac
+''')
+    first = run_sh()
+    assert first.returncode == 0, first.stderr
+    [build] = calls(first, "build")
+    again = run_sh()
+    assert again.returncode == 0 and calls(again, "build") == [build]  # no second build
+    assert f"🧱 Image up to date: {build[2]}" in again.stdout
+    assert calls(again, "run")[-1][-1] == build[2]
+    newer = run_sh(config={**BASE, "agentVersion": "1.2.4"})  # a new CLI release: built again
+    assert len(calls(newer, "build")) == 2
 
 
 def test_the_container_exit_status_is_the_runs(sb, run_sh):

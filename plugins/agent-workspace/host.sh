@@ -23,8 +23,11 @@ fi
 agent_workspace_remove() {
   local dir=$1
   rm -rf -- "$dir" 2>/dev/null && return 0
-  docker run --rm --pull never --network none --user 0 --entrypoint find -v "$dir:/mirror" \
-    "claude-agent:${AGENT:-claude}" /mirror -mindepth 1 -delete >/dev/null 2>&1 || true
+  # Any of the sandbox's images (each variant has its tag): a run's mirror means one was built.
+  local image
+  image=$(docker images -q claude-agent 2>/dev/null | head -n 1) || true
+  [ -z "$image" ] || docker run --rm --pull never --network none --user 0 --entrypoint find -v "$dir:/mirror" \
+    "$image" /mirror -mindepth 1 -delete >/dev/null 2>&1 || true
   rm -rf -- "$dir" 2>/dev/null && return 0
   echo "⚠️  agent-workspace: could not remove everything in $dir (files owned by another user, from" \
     "the agent's containers); remove it with: sudo rm -rf '$dir'" >&2

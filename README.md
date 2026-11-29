@@ -27,13 +27,25 @@ claude-sandbox --project my-repo --resume a1b2c3   # re-attach to an existing ru
 
 The host needs Docker with the [Sysbox](https://github.com/nestybox/sysbox) runtime (for the
 `permissions` plugin's `docker` option, off by default), `git`, `jq`, `curl` and [uv](https://docs.astral.sh/uv/) (which brings Python),
-plus Node 20.19+ to build the web UI. `./install.sh` checks for each and offers to install what is
-missing (`--yes`: without asking): `git`, `jq` and `curl` from your package manager, Docker with
-[its script](https://get.docker.com), Sysbox from its latest `.deb` (Debian/Ubuntu hosts), uv
-from its installer and Node 22 from nodejs.org into `~/.local/node`. What needs root it installs only as
-root or with sudo that works without a password (`sudo -n`); a user with neither (a dedicated host's
-service user, after an administrator's setup) gets what is missing named, with the command an
-administrator should run, and a failure. It is safe to run again;
+plus Node 20.19+ to build the web UI. The setup is two scripts:
+
+- `sudo ./install-host.sh --user NAME`, **root only**, does the machine-wide part for the user NAME
+  who runs the sandboxes: `git`, `jq`, `curl` and `python3` from the package manager, Docker with
+  [its script](https://get.docker.com) and NAME in the `docker` group, Sysbox from its latest `.deb`
+  (Debian/Ubuntu hosts; `--sysbox-version 0.6.7 --sysbox-sha256 HASH` pins it) and
+  [Docker's build cache](#dockers-build-cache). It never restarts Docker under running containers,
+  touches no home directory and needs nothing from the checkout's environment (only the system's
+  `python3 -I`), so root can run it from a copy it owns, a release or a pinned ref, rather than
+  from a checkout NAME can write. A second run changes nothing.
+- `./install.sh`, **as NAME, without root**, does the rest: uv from its installer, the uv
+  environment, Node 22 from nodejs.org into `~/.local/node`, the web UI, the launchers and the
+  systemd user service. It never installs anything machine-wide: what the host lacks it names, with
+  `run: sudo ./install-host.sh --user NAME`, and when that is something it cannot do without
+  (`git`, `jq`, `curl`, Docker) it stops there, failing. Where sudo works without a password (a
+  personal machine) it offers to run that command first, and with `--yes` runs it, so one
+  `./install.sh --yes` still sets everything up.
+
+It is safe to run again;
 `--no-web` sets up `run.sh` alone, `--dev` adds the test tools, `--project DIR` configures DIR as a
 project (`<its name>.json`, unless there is one), `--bind HOST` has the systemd service listen on HOST (a VPN name, say) rather than
 loopback. `run.sh` builds the image itself, one build at a time on the host (a second session
@@ -53,17 +65,17 @@ The image is about 3.5 GB, most of it in one layer (the plugins' tools, such as 
 Playwright), and every project's plugin mix and tools make a variant of it. BuildKit's garbage
 collector keeps only a few GB of build cache by default, so each build evicts the last one's layers
 and nearly every session start rebuilds the image from scratch, which saturates a small host's
-disk and CPUs for minutes. So `./install.sh` gives the cache room: when `/etc/docker/daemon.json`
+disk and CPUs for minutes. So `install-host.sh` gives the cache room: when `/etc/docker/daemon.json`
 keeps less than 40 GB, it sets
 
 ```json
 { "builder": { "gc": { "enabled": true, "defaultKeepStorage": "40GB" } } }
 ```
 
-keeping whatever else the file says (the old one as `daemon.json.bak`), and restarts Docker, under
-whatever runs on it: the sandboxes running then stop. It happens once; later runs find it set
-(`src/orchestrator/configure-build-cache.sh`). Run by a user with neither root nor sudo, it only
-says what an administrator should set: a dedicated host's provisioning sets it as root. On a Raspberry Pi, keep `/var/lib/docker` on a USB
+keeping whatever else the file says (the old one as `daemon.json.bak`), and restarts
+Docker, unless containers are running: then it changes nothing and says so. It happens once; later
+runs find it set (`src/orchestrator/configure-build-cache.sh`). That is `install-host.sh`'s, as root;
+`./install.sh` only checks it, and names the command when it is not set. On a Raspberry Pi, keep `/var/lib/docker` on a USB
 SSD rather than the SD card: a build on an SD card stalls every running sandbox and the web UI
 behind it.
 
@@ -295,7 +307,7 @@ plugin lists that is not of the page's shape (no `url`, say) is left out, with a
 | `PUT`, `DELETE /api/auth/<name>/files/<field>` | an authentication's file (the body is the file) |
 | `GET`, `POST /api/agents/<name>/sign-in` | start the agent's sign-in and go on to its page (a link to follow); hand it the code, `{code}` |
 | `GET /api/agents/<name>/sign-in-status` | `{signedIn}` |
-| `POST /api/server/sync` | pull main, run `install.sh`, restart under systemd |
+| `POST /api/server/sync` | pull main, run `install.sh` (no root: what the host then lacks, it says, with the `install-host.sh` command), restart under systemd |
 
 ## How a run boots
 
@@ -1122,7 +1134,8 @@ The core is grouped by role under `src/`; each folder has one reason to change.
 
 | Path | Purpose |
 |------|---------|
-| [install.sh](install.sh) | sets a checkout up: host requirements, the uv environment, the web UI's build, the `claude-sandbox` commands |
+| [install-host.sh](install-host.sh) | the host's machine-wide setup, as root: packages, Docker and its group, Sysbox, Docker's build cache |
+| [install.sh](install.sh) | sets a checkout up, without root: checks the host, the uv environment, the web UI's build, the `claude-sandbox` commands, the systemd user service |
 | [run.sh](run.sh) | host entry point; runs [src/orchestrator](src/orchestrator) in the uv environment |
 | [pyproject.toml](pyproject.toml), [uv.lock](uv.lock) | the uv project: Python version, and the test tools as its `dev` group |
 | [Dockerfile](Dockerfile) | image: base tools, agent install stage, plugin install stage, permissions |

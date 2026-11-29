@@ -1,5 +1,5 @@
-"""The sandbox's image, on the host side: its tag, one build at a time, and how much build cache
-Docker keeps for it.
+"""The sandbox's image, on the host side: its tag, whether it needs building at all, one build
+at a time, and how much build cache Docker keeps for it.
 
 Standard library only, and no imports from the package: install.sh runs this file as a script
 (`python image.py check-cache`) to warn about a build cache too small for the image.
@@ -26,6 +26,43 @@ def tag(agent: str, build_args: list[str]) -> str:
     pairs = sorted(a for a in build_args if "=" in a and not a.startswith("AGENT_VERSION="))  # NAME=VALUE, not the flags
     digest = hashlib.sha256("\0".join(pairs).encode()).hexdigest()[:12]
     return f"{REPOSITORY}:{agent}-{digest}"
+
+
+LABEL = "claude-sandbox.inputs"
+# What .dockerignore keeps out of the build context, so never in the image either.
+_IGNORED = re.compile(r"(^|/)(__pycache__|\.env[^/]*|[^/]*\.private-key\.pem)(/|$)")
+
+
+def copied(dockerfile: Path) -> list[str]:
+    """The build context's paths the Dockerfile copies into an image (COPY without --from)."""
+    text = dockerfile.read_text().replace("\\\n", " ")
+    paths = []
+    for line in text.splitlines():
+        words = line.split()
+        if words[:1] == ["COPY"] and not any(w.startswith("--from") for w in words):
+            paths += [w for w in words[1:-1] if not w.startswith("--")]
+    return paths
+
+
+def inputs(sandbox: Path, build_args: list[str]) -> str:
+    """A digest of everything a build of the image reads: the Dockerfile, the files it copies and
+    the build args (the CLI's version too). The same digest means the same image, so its build can
+    be skipped (base images aside: they are only looked up again by the next build that runs)."""
+    h = hashlib.sha256()
+    for arg in build_args:
+        h.update(b"arg\0" + arg.encode() + b"\0")
+    dockerfile = sandbox / "Dockerfile"
+    files = {dockerfile}
+    for rel in copied(dockerfile):
+        path = sandbox / rel
+        files |= {p for p in path.rglob("*") if p.is_file()} if path.is_dir() else {path}
+    for path in sorted(files):
+        rel = path.relative_to(sandbox).as_posix()
+        if _IGNORED.search(rel):
+            continue
+        h.update(b"file\0" + rel.encode() + b"\0" + oct(path.stat().st_mode & 0o777).encode() + b"\0")
+        h.update(hashlib.sha256(path.read_bytes()).digest())
+    return h.hexdigest()
 
 
 def lock_file(env: dict) -> Path:

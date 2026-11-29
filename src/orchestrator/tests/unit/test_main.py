@@ -50,12 +50,16 @@ def orchestrate(sb, monkeypatch):
         run.calls.append((argv, env))
         return run.codes["build"]
 
+    def inspect(argv, env, capture_output, text):  # `docker image inspect`: the image's label, run.label
+        run.inspected.append(argv)
+        return types.SimpleNamespace(stdout=run.label + "\n")
+
     monkeypatch.setattr(main, "Stage", Stage)
-    monkeypatch.setattr(main, "subprocess", types.SimpleNamespace(call=call, Popen=Container))
+    monkeypatch.setattr(main, "subprocess", types.SimpleNamespace(call=call, run=inspect, Popen=Container))
     monkeypatch.setattr(main, "resolve_version", lambda agent, env: env.get("AGENT_VERSION", ""))
 
     def run(*argv, config=BASE, **env):
-        run.stages, run.calls = [], []
+        run.stages, run.calls, run.inspected = [], [], []
         if config is not None:
             sb.config(config)
         for k in list(os.environ):
@@ -65,7 +69,7 @@ def orchestrate(sb, monkeypatch):
         code = main.main(list(argv))
         os.chdir(sb.cwd)
         return code
-    run.refuse, run.codes = 0, {"build": 0, "run": 0}
+    run.refuse, run.codes, run.label = 0, {"build": 0, "run": 0}, ""
     yield run
     for sig, handler in handlers.items():
         signal.signal(sig, handler)
@@ -124,8 +128,10 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
     [(build, build_env), (run, run_env)] = orchestrate.calls
     image = build[3]
     assert image == main.image_tag("claude", ["AGENT=claude", "ENABLED_PLUGINS=demo", "B=1"])  # this variant's own
-    assert build == ["docker", "build", "-t", image, "--build-arg", "AGENT=claude", "--build-arg",
-                     "AGENT_VERSION=1.2.3", "--build-arg", "ENABLED_PLUGINS=demo", "--build-arg", "B=1", "."]
+    args = ["--build-arg", "AGENT=claude", "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", "ENABLED_PLUGINS=demo",
+            "--build-arg", "B=1"]
+    assert build == ["docker", "build", "-t", image, "--label", f"claude-sandbox.inputs={main.image_inputs(REPO, args)}",
+                     *args, "."]
     run_id = run[5].removeprefix("RUN_ID=")
     assert len(run_id) == 6 and int(run_id, 16) >= 0
     today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
@@ -148,7 +154,7 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
 def test_the_image_is_the_projects_agents(sb, orchestrate):
     assert orchestrate(config={"agent": "copilot"}) == 0
     [build], [run] = docker(orchestrate, "build"), docker(orchestrate, "run")
-    assert build[2] == "-t" and build[3].startswith("claude-agent:copilot-") and build[4:6] == ["--build-arg", "AGENT=copilot"]
+    assert build[2] == "-t" and build[3].startswith("claude-agent:copilot-") and build[6:8] == ["--build-arg", "AGENT=copilot"]
     assert "AGENT=copilot" in run and run[-1] == build[3]
     assert orchestrate.stages[0].env["AGENT_DIR"] == str(REPO / "agents/copilot")
 
@@ -185,6 +191,21 @@ def test_the_image_builds_under_the_hosts_build_lock(sb, orchestrate, monkeypatc
     # Around the build alone: taken before it, let go before the container starts.
     assert held == [("taken", str(sb.home / ".local/state/claude-sandbox/build.lock"), 0), ("released", 1)]
     assert docker(orchestrate, "build") == [orchestrate.calls[0][0]]
+
+
+def test_an_image_whose_label_is_its_inputs_digest_is_not_built_again(orchestrate, capsys):
+    """Regression (#146): every session start ran `docker build`, though nothing it reads had changed."""
+    assert orchestrate() == 0
+    [build] = docker(orchestrate, "build")
+    image, label = build[3], build[5].removeprefix("claude-sandbox.inputs=")
+    assert orchestrate.inspected == [["docker", "image", "inspect", "--format",
+                                      '{{index .Config.Labels "claude-sandbox.inputs"}}', image]]
+    orchestrate.label = label
+    assert orchestrate() == 0
+    assert docker(orchestrate, "build") == [] and docker(orchestrate, "run")[0][-1] == image
+    assert f"🧱 Image up to date: {image}" in capsys.readouterr().out
+    orchestrate.label = "0" * 64  # built from something else: built again
+    assert orchestrate() == 0 and len(docker(orchestrate, "build")) == 1
 
 
 def test_resume_run_id_task_and_chat_reach_docker_run(orchestrate):

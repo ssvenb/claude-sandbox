@@ -37,7 +37,10 @@ loopback. `run.sh` builds the image itself, one build at a time on the host (a s
 starting waits for the first one's build), and tags each variant of it on its own:
 `claude-agent:$AGENT-<hash>`, the hash of its build args (the plugin mix, the project's tools) but
 the agent CLI's version. A variant's image from before a new CLI release is left untagged, for
-`docker image prune`. A manual `docker build -t claude-agent:claude --build-arg AGENT=claude .` is
+`docker image prune`. When nothing a build reads has changed since the image was built (the
+Dockerfile, the files it copies, the build args: a label on the image holds their digest), there
+is no `docker build` at all; a newer base image then waits for the next build that does run (a new
+CLI release, say). A manual `docker build -t claude-agent:claude --build-arg AGENT=claude .` is
 only needed if you want to build without running.
 
 ### Docker's build cache
@@ -295,7 +298,7 @@ run.sh (host: src/orchestrator, Python)
   ├─ src/contract/host/stage.sh (one bash, alive until the container is gone; its exit hooks run then)
   │    ├─ each enabled plugin's host.sh, then the agent's host.sh, contribute `docker run` args
   │    └─ mints the credentials plugins registered, mounts them at /run/credentials (ro), refreshes them in the background
-  ├─ docker build --build-arg AGENT=... --build-arg ENABLED_PLUGINS=...
+  ├─ docker build --build-arg AGENT=... --build-arg ENABLED_PLUGINS=... (skipped when nothing it reads changed)
   └─ docker run → entrypoint.sh (root)
        ├─ chown /workspace to node
        ├─ each enabled plugin's root-init.sh (setup that needs root: trust store, dockerd, packages)

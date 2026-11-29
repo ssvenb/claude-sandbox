@@ -113,3 +113,41 @@ def test_the_heavy_recipes_layer_is_keyed_on_its_own_build_args_alone():
     plugins_args = next(a for run, a in runs if "/tmp/plugins/*/install.sh" in run)
     assert not {"BUILD_NODE", "BUILD_TOOLS_APT", "BUILD_TOOLS_NPM", "BUILD_TOOLS_PIP"} & set(plugins_args)
     assert "[ \"$name\" != project-setup ] || continue" in next(run for run, _ in runs if "/tmp/plugins/*/install.sh" in run)
+
+
+def _sandbox(tmp_path):
+    (tmp_path / "plugins/p/bin").mkdir(parents=True)
+    (tmp_path / "plugins/p/install.sh").write_text("echo hi")
+    (tmp_path / "plugins/p/__pycache__").mkdir()
+    (tmp_path / "plugins/p/__pycache__/x.pyc").write_text("1")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/boot.sh").write_text("boot")
+    (tmp_path / "src/other.py").write_text("not copied")
+    (tmp_path / "Dockerfile").write_text("FROM x AS a\nCOPY --from=a /bin /bin\nCOPY plugins /opt/plugins\n"
+                                         "COPY --chown=0:0 src/boot.sh \\\n    /usr/local/bin/\n")
+    return tmp_path
+
+
+def test_the_files_the_dockerfile_copies_are_its_inputs():
+    assert image.copied(REPO / "Dockerfile")[:3] == ["agents", "plugins", "src/contract/container/sandbox-node-bins.sh"]
+
+
+def test_a_builds_inputs_are_the_dockerfile_the_files_it_copies_and_the_build_args(tmp_path):
+    sandbox = _sandbox(tmp_path)
+    assert image.copied(sandbox / "Dockerfile") == ["plugins", "src/boot.sh"]
+    args = ["--build-arg", "AGENT_VERSION=1"]
+    first = image.inputs(sandbox, args)
+    assert image.inputs(sandbox, args) == first
+    (sandbox / "src/other.py").write_text("changed")                     # not in the image
+    (sandbox / "plugins/p/__pycache__/x.pyc").write_text("2")            # .dockerignore'd
+    (sandbox / "plugins/p/k.private-key.pem").write_text("secret")
+    assert image.inputs(sandbox, args) == first
+    assert image.inputs(sandbox, ["--build-arg", "AGENT_VERSION=2"]) != first  # a new CLI
+    for change in (lambda: (sandbox / "plugins/p/install.sh").write_text("echo ho"),
+                   lambda: (sandbox / "plugins/p/install.sh").chmod(0o755),
+                   lambda: (sandbox / "plugins/p/bin/new").write_text(""),
+                   lambda: (sandbox / "src/boot.sh").write_text("boot2"),
+                   lambda: (sandbox / "Dockerfile").write_text((sandbox / "Dockerfile").read_text() + "RUN true\n")):
+        before = image.inputs(sandbox, args)
+        change()
+        assert image.inputs(sandbox, args) != before

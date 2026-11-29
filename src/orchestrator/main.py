@@ -19,7 +19,7 @@ from . import SANDBOX, Die, say
 from .agents import resolve_agent, resolve_version
 from .auth import apply_auth, auth_file
 from .config import STARTED_BY, apply_settings, declared, load_project, repo_dir, project_file, without_settings
-from .image import build_lock, lock_file, tag as image_tag
+from .image import LABEL as INPUTS_LABEL, build_lock, inputs as image_inputs, lock_file, tag as image_tag
 from .plugins import discover, plugin_root, resolve, validate
 from .stage import Stage, StageFailed, environ
 
@@ -183,8 +183,20 @@ def run(opts: dict) -> int:
         build_args = ["--build-arg", f"AGENT={agent.name}", "--build-arg", f"AGENT_VERSION={version}",
                       "--build-arg", f"ENABLED_PLUGINS={' '.join(names)}", *stage.report.build]
         image = image_tag(agent.name, build_args)
+        # Nothing it is built from changed since it was: no build at all, which on a slow disk spares
+        # minutes of context transfer and cache checks. Asked under the lock, as another session
+        # may just have built it.
+        digest = image_inputs(SANDBOX, build_args)
         with build_lock(lock_file(env), say=say):
-            built = subprocess.call(["docker", "build", "-t", image, *build_args, "."], env=env)
+            current = subprocess.run(["docker", "image", "inspect", "--format",
+                                      f'{{{{index .Config.Labels "{INPUTS_LABEL}"}}}}', image],
+                                     env=env, capture_output=True, text=True).stdout.strip() == digest
+            if current:
+                say(f"🧱 Image up to date: {image}")
+                built = 0
+            else:
+                built = subprocess.call(["docker", "build", "-t", image, "--label", f"{INPUTS_LABEL}={digest}",
+                                         *build_args, "."], env=env)
         if built:
             return built
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -42,19 +43,30 @@ class Run:
     code: int
     out: str
     err: str
-    args: list[str] = field(default_factory=list)        # DOCKER_ARGS
+    spec: list[str] = field(default_factory=list)        # SANDBOX_SPEC: env:…, mount:…, feature:…, port:…
     build_args: list[str] = field(default_factory=list)  # BUILD_ARGS
     prompt: str = ""                                     # AGENT_PROMPT_FILE, container stages
 
+    def _of(self, kind: str) -> list[str]:
+        return [e.split(":", 1)[1] for e in self.spec if e.startswith(kind + ":")]
+
     @property
     def env(self) -> dict[str, str]:
-        """The `-e NAME=VALUE` pairs among the docker args."""
-        pairs = [self.args[i + 1] for i, a in enumerate(self.args) if a == "-e"]
-        return dict(p.split("=", 1) for p in pairs)
+        """The env:NAME=VALUE entries of the spec."""
+        return dict(p.split("=", 1) for p in self._of("env"))
 
     @property
     def mounts(self) -> list[str]:
-        return [self.args[i + 1] for i, a in enumerate(self.args) if a == "-v"]
+        """The mount entries, as SOURCE:TARGET (and :ro when read-only)."""
+        out = []
+        for m in self._of("mount"):
+            mode, target, source = m.split(":", 2)
+            out.append(f"{source}:{target}" + (":ro" if mode == "ro" else ""))
+        return out
+
+    @property
+    def features(self) -> list[str]:
+        return self._of("feature")
 
     @property
     def builds(self) -> dict[str, str]:
@@ -118,26 +130,46 @@ class Sandbox:
         path.chmod(0o755)
         return path
 
+    def docker(self, on_start: str = "", on_exec: str = "", on_build: str = "", images=(), runtimes: str = "runc",
+               info_fails: bool = False, ports=None) -> "FakeDocker":
+        """`docker` on PATH: tests/stubs/fake_docker.py, which keeps the containers it is asked to
+        create, knows `images`, and runs the sh snippets given for an attached start, an exec, a build."""
+        fake = FakeDocker(self.tmp / "fake-docker")
+        shutil.rmtree(fake.dir, ignore_errors=True)  # a fresh Docker each time it is asked for
+        fake.dir.mkdir()
+        for name, body in (("on-start", on_start), ("on-exec", on_exec), ("on-build", on_build)):
+            if body:
+                (fake.dir / name).write_text(body)
+        (fake.dir / "images.json").write_text(json.dumps(list(images)))
+        (fake.dir / "runtimes").write_text(runtimes)
+        if info_fails:
+            (fake.dir / "info-fails").write_text("")
+        if ports is not None:
+            (fake.dir / "ports.json").write_text(json.dumps(ports))
+        self.env["FAKE_DOCKER"] = str(fake.dir)
+        self.stub("docker", f'exec "{sys.executable}" "{REPO}/tests/stubs/fake_docker.py" "$@"\n')
+        return fake
+
     def _env(self, env: dict) -> dict:
         merged = {**self.env, **env}
         return {k: str(v) for k, v in merged.items() if v is not None}
 
     def bash(self, snippet: str, timeout: float = 30, **env) -> Run:
-        """Source run.sh's libraries, then run snippet; read back DOCKER_ARGS and BUILD_ARGS."""
+        """Source run.sh's libraries, then run snippet; read back SANDBOX_SPEC and BUILD_ARGS."""
         dump = self.tmp / "dump"
         script = f"""set -euo pipefail
 cd "{REPO}"
 {HOST_LIBS}
 {snippet}
-{{ [ ${{#DOCKER_ARGS[@]}} -eq 0 ] || printf '%s\\0' "${{DOCKER_ARGS[@]}}"; }} >"{dump}.docker"
+{{ [ ${{#SANDBOX_SPEC[@]}} -eq 0 ] || printf '%s\\0' "${{SANDBOX_SPEC[@]}}"; }} >"{dump}.spec"
 {{ [ ${{#BUILD_ARGS[@]}} -eq 0 ] || printf '%s\\0' "${{BUILD_ARGS[@]}}"; }} >"{dump}.build"
 """
-        for suffix in (".docker", ".build"):
+        for suffix in (".spec", ".build"):
             Path(f"{dump}{suffix}").unlink(missing_ok=True)
         done = subprocess.run(["bash", "-c", script], env=self._env(env), capture_output=True,
                               text=True, timeout=timeout)
         return Run(done.returncode, done.stdout, done.stderr,
-                   _nul_list(Path(f"{dump}.docker")), _nul_list(Path(f"{dump}.build")))
+                   _nul_list(Path(f"{dump}.spec")), _nul_list(Path(f"{dump}.build")))
 
     def staged(self, snippet: str, **env) -> Run:
         """snippet in a stage's shell: the project's config loaded and its settings applied by
@@ -173,6 +205,31 @@ cd "{REPO}"
                               capture_output=True, text=True, timeout=30,
                               start_new_session=True)
         return Run(done.returncode, done.stdout, done.stderr, prompt=prompt.read_text())
+
+
+class FakeDocker:
+    """What tests/stubs/fake_docker.py was asked (`calls`: each argv) and made (`containers`)."""
+
+    def __init__(self, directory: Path):
+        self.dir = directory
+
+    def calls(self, verb: str = None) -> list[list[str]]:
+        log = self.dir / "calls.jsonl"
+        found = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [c for c in found if verb is None or c[0] == verb]
+
+    def created(self) -> list[list[str]]:
+        """Each `docker create`'s argv."""
+        return self.calls("create")
+
+    def running(self, name: str, image: str = "sha256:" + "1" * 64) -> None:
+        """A container that is there already (the run's sandbox, say), this user's."""
+        path = self.dir / "containers.json"
+        containers = json.loads(path.read_text()) if path.exists() else []
+        containers.append({"Id": f"{len(containers) + 1:064x}", "Name": "/" + name, "Image": image, "create": [],
+                           "Config": {"Tty": False, "Labels": {"claude-sandbox.owner": str(os.getuid())}},
+                           "State": {"Status": "running", "Running": True}, "NetworkSettings": {"Ports": {}}})
+        path.write_text(json.dumps(containers))
 
 
 def stub_agent(sb: Sandbox):

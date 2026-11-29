@@ -62,9 +62,9 @@ confirm() {
 host_cmd=("$here/install-host.sh" --user "$(id -un)")
 host_hint="sudo ${host_cmd[*]}"
 daemon_json=${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}
-# Docker as the sandboxes reach it: through install-host.sh's broker where it is set up (#154).
-sandbox_docker() { "$here/src/contract/host/bin/docker" "$@"; }
-sysbox_registered() { sandbox_docker info --format '{{range $name, $_ := .Runtimes}}{{$name}} {{end}}' 2>/dev/null | grep -qw sysbox-runc; }
+# Docker as the sandboxes reach it: through install-host.sh's broker where it is set up (#156).
+host_info() { python3 "$here/src/contract/host/sandbox_docker.py" host.info 2>/dev/null; }
+sysbox_registered() { host_info | grep -q '"sysbox-runc"'; }
 
 # check_host [quiet]: MISSING, what this cannot do without; LACKING, what it can, worse.
 check_host() {
@@ -107,9 +107,9 @@ for cmd in git jq curl docker; do have "$cmd" && ok "$cmd"; done
 for gap in ${MISSING[@]+"${MISSING[@]}"}; do warn "$gap is missing: $(why "$gap")."; done
 for gap in ${LACKING[@]+"${LACKING[@]}"}; do warn "$gap is not set up: $(why "$gap")."; done
 if have sysbox-runc && have docker && ! sysbox_registered; then
-  warn "sysbox-runc is installed but this Docker daemon ($(sandbox_docker info --format '{{.OperatingSystem}}' 2>/dev/null)) does not list it as a runtime: the permissions plugin's docker option will refuse to start. Docker Desktop's daemon cannot use it; use Docker Engine on this host, or switch the permissions plugin's docker option off in your projects."
+  warn "sysbox-runc is installed but this Docker daemon does not list it as a runtime: the permissions plugin's docker option will refuse to start. Docker Desktop's daemon cannot use it; use Docker Engine on this host, or switch the permissions plugin's docker option off in your projects."
 fi
-if have docker && ! sandbox_docker info >/dev/null 2>&1; then
+if have docker && have python3 && ! host_info >/dev/null; then
   warn "docker is installed but its daemon does not answer: start it, and run $host_hint (it sets up claude-sandbox's Docker broker for you)."
 fi
 have flock || warn "flock (util-linux) is missing: the upstream-proxy plugin needs it."

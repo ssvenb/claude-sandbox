@@ -31,8 +31,9 @@ RUN = "abc123"  # the run the fixture's first pull request and checkout belong t
 # `docker exec … python3 - ARG…` (git-workspace's changes, run in the run's container) runs here, in
 # the checkout the server runs it in, without the server's environment as in a container; asked
 # first for the agent's uid:gid (`docker exec -u 0 …`), it answers with ours.
-# `docker run` is VS Code's container (FAKE_DOCKER); every other docker call does nothing.
-DOCKER = ('#!/bin/sh\n[ "$1" = run ] && exec fake-docker "$@"\n[ "$1" = exec ] || exit 0\n'
+# VS Code's container (its create, inspect and attached start) and `info` are FAKE_DOCKER's; every
+# other docker call does nothing.
+DOCKER = ('#!/bin/sh\ncase $1 in create|inspect|start|info) exec fake-docker "$@" ;; esac\n[ "$1" = exec ] || exit 0\n'
           '[ "$3" = 0 ] && { echo "$(id -u):$(id -g)"; exit 0; }\n'
           'while [ "$1" != python3 ]; do shift; done\nexec env -u WEB_RUN_ID "$@"\n')
 
@@ -67,6 +68,9 @@ def board(tmp_path, browser, ui_dist):
     shutil.copytree(REPO / "agents", sandbox / "agents")
     # The server reads the settings' authentications with the orchestrator's auth.py.
     shutil.copytree(REPO / "src/orchestrator", sandbox / "src/orchestrator", ignore=shutil.ignore_patterns("__pycache__"))
+    # And the host's Docker through its client (sandbox_docker) and the API it shares with the broker.
+    for part in ("src/contract/host", "src/broker"):
+        shutil.copytree(REPO / part, sandbox / part, ignore=shutil.ignore_patterns("__pycache__", "tests"))
     shutil.copy(REPO / ".claude-sandbox.example.json", sandbox)
     tool(sandbox / "run.sh", STUB.read_text())
     tool(tmp_path / "bin/docker", DOCKER)

@@ -70,7 +70,7 @@ jobs:
               - install.sh
               - install-host.sh
               - src/broker/**
-              - src/contract/host/bin/**
+              - src/contract/host/**
               - src/server/**
               - src/orchestrator/kernel.json
               - plugins/*/plugin.json
@@ -172,20 +172,27 @@ jobs:
         env: { GITHUB_TOKEN: "${{ github.token }}" }  # the Sysbox release lookup, under the API's rate limit
       - run: sudo ./install-host.sh --user "$(id -un)" | tee /tmp/again && ! grep -q "(installed\|added to\|restarted" /tmp/again
       - run: ./install.sh --yes --dev --no-launchers
-      # The Docker broker install-host.sh set up (#154), for real: as this user, through it, a build
-      # and a container with a mount; what it refuses; and its staged mounts, which need root.
+      # The Docker broker install-host.sh set up (#154, #156), for real: as this user, through its
+      # typed API, a build and containers with and without a mount; what it refuses (straight on its
+      # socket, past the client's own checks); and its staged mounts, which need root.
       - name: Docker through the broker
         run: |
           set -x
-          docker=src/contract/host/bin/docker
+          d() { .venv/bin/python src/contract/host/sandbox_docker.py "$@"; }
           test -S /run/claude-sandbox/broker.sock
           ctx=$(mktemp -d "$RUNNER_TEMP/ctx-XXXX") && printf 'FROM alpine\nCOPY seen /seen\n' >"$ctx/Dockerfile" && echo hello >"$ctx/seen"
-          $docker build -q -t claude-sandbox-ci "$ctx"
-          [ "$($docker run --rm claude-sandbox-ci cat /seen)" = hello ]
-          [ "$($docker run --rm -v "$ctx:/w:ro" alpine cat /w/seen)" = hello ]
-          if $docker run --rm --privileged alpine true 2>err; then exit 1; fi; grep "broker: refused" err
-          if $docker run --rm -v /etc:/h alpine true 2>err; then exit 1; fi; grep "outside the directories" err
-          [ -z "$($docker ps -aq)" ] && [ -z "$(sudo ls /run/claude-sandbox-broker)" ]  # nothing left staged
+          .venv/bin/python -c "import sys; sys.path.insert(0, 'src/contract/host'); import sandbox_docker as s
+          docker = s.connect(); assert docker.kind == 'broker', docker.describe()
+          sys.exit(docker.build('claude-sandbox-ci', context='$ctx', quiet=True))"
+          [ "$(d run '{"name": "ci-1", "image": "claude-sandbox-ci", "remove": true, "command": ["cat", "/seen"]}')" = hello ]
+          [ "$(d run "{\"name\": \"ci-2\", \"image\": \"claude-sandbox-ci\", \"remove\": true, \"command\": [\"cat\", \"/w/seen\"], \"mounts\": [{\"source\": \"$ctx\", \"target\": \"/w\", \"readonly\": true}]}")" = hello ]
+          if d sandbox.create '{"name": "x", "image": "claude-sandbox-ci", "mounts": [{"source": "/etc", "target": "/h"}]}' 2>err; then exit 1; fi
+          grep "outside the directories" err
+          ask() { .venv/bin/python -c "import socket, sys; c = socket.socket(socket.AF_UNIX); c.connect('/run/claude-sandbox/broker.sock')
+          c.sendall(sys.argv[1].encode() + b'\n'); print(c.makefile().readline())" "$1"; }
+          ask '{"v": 1, "op": "sandbox.create", "args": {"name": "x", "image": "claude-sandbox-ci", "privileged": true}}' | grep '"refused": true'
+          ask '{"v": 1, "op": "sandbox.create", "args": {"name": "x", "image": "alpine"}}' | grep '"refused": true'
+          [ "$(d sandbox.list)" = "[]" ] && [ -z "$(sudo ls /run/claude-sandbox-broker)" ]  # nothing left, nothing staged
           sudo .venv/bin/python -m pytest -q -rs -p no:cacheprovider src/broker -k staged
       - name: The page's code, and the plugins' and agents' (vitest)
         if: needs.changes.outputs.page == 'true'

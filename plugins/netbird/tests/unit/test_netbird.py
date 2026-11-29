@@ -16,7 +16,7 @@ def test_netbird_briefing(sb, enrolled, phrase):
 @pytest.mark.skipif(not os.path.exists("/dev/net/tun"), reason="no /dev/net/tun on this host")
 def test_netbird_gets_a_tun_device_and_its_setup_key(sb):
     run = sb.plugin("netbird", NB_SETUP_KEY="setup-key", NB_HOSTNAME="peer").ok()
-    assert run.args[:2] == ["--cap-add=NET_ADMIN", "--device=/dev/net/tun"]
+    assert run.features == ["tun"]  # the broker's tun: the device and NET_ADMIN, in the container's own netns
     assert run.env == {"NB_SETUP_KEY": "setup-key", "NB_HOSTNAME": "peer"}
 
 

@@ -61,7 +61,8 @@ def chat(tmp_path, monkeypatch):
     stub.chmod(0o755)
     docker = tmp_path / "bin/docker"
     docker.parent.mkdir()
-    docker.write_text("#!/bin/sh\n")
+    # Docker answers (revive() waits on it after a restart); the rest does nothing.
+    docker.write_text("#!/bin/sh\n[ \"$1\" != info ] || echo '{\"Runtimes\": {}}'\n")
     docker.chmod(0o755)
     monkeypatch.setattr(paths, "RUN_SH", stub)
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")

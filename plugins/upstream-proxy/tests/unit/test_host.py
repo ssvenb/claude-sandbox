@@ -31,7 +31,7 @@ def routes(port=18080, **extra):
 
 def test_upstream_proxy_without_routes_does_nothing(proxy_sb):
     run = proxy_sb.plugin("upstream-proxy").ok()
-    assert run.args == [] and "no routes configured" in run.out
+    assert run.spec == [] and "no routes configured" in run.out
     assert proxy_dirs(proxy_sb) == []
 
 
@@ -53,7 +53,7 @@ def test_upstream_proxy_starts_a_proxy_and_hands_over_only_sockets_and_env(proxy
     assert run.mounts == [f"{proxy_dir}/sockets:/run/upstream-proxy:ro"]
     assert run.env == {"UPSTREAM_PROXY_PORTS": "api:18080", "API_URL": "http://127.0.0.1:18080",
                        "FROM_HOST": "h", "MISSING": "xy", "API_KEY": "proxied-on-the-host"}
-    assert not any("hunter2" in a for a in run.args)
+    assert not any("hunter2" in a for a in run.spec)
     # The last run.sh to leave stops the proxy and clears everything but the lock.
     assert os.listdir(proxy_dir) == ["lock"]
 
@@ -67,7 +67,7 @@ def test_upstream_proxy_reads_a_routes_named_credential_itself(proxy_sb):
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes(auth={"credential": "openai"})}}})
     run = proxy_sb.plugin("upstream-proxy", SANDBOX_AUTH_FILE=file).ok()
     assert run.env == {"UPSTREAM_PROXY_PORTS": "api:18080"}
-    assert not any("hunter2" in a for a in run.args)
+    assert not any("hunter2" in a for a in run.spec)
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes(auth={"credential": "nobody"})}}})
     died = proxy_sb.plugin("upstream-proxy", SANDBOX_AUTH_FILE=file).dies("route 'api': auth.credential 'nobody'")
     assert "has no authentication of that name" in died.err and "Traceback" not in died.err

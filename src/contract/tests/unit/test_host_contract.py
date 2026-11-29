@@ -6,13 +6,37 @@ import pytest
 
 # --- contract/host/plugins.sh: what a host.sh is sourced with ---------------------------------------
 
-def test_pass_helpers_build_the_docker_command_line(sb, tmp_path):
+def test_pass_helpers_fill_the_sandboxs_spec_with_typed_entries(sb, tmp_path):
     run = sb.bash(f'SET=value EMPTY=""\npass_env SET EMPTY UNSET\npass_value COMPUTED "a b"\n'
-                  f'pass_arg --cap-add=NET_ADMIN --device=/dev/net/tun\npass_mount "{tmp_path}" /data ro\n'
-                  f'pass_mount "{tmp_path}" /rw\npass_build_arg EXTRA "x y"').ok()
-    assert run.args == ["-e", "SET=value", "-e", "COMPUTED=a b", "--cap-add=NET_ADMIN",
-                        "--device=/dev/net/tun", "-v", f"{tmp_path}:/data:ro", "-v", f"{tmp_path}:/rw"]
+                  f'pass_feature tun\npass_mount "{tmp_path}" /data ro\n'
+                  f'pass_mount "{tmp_path}" /rw\npass_port 3000\npass_port 8080 18080 0.0.0.0\n'
+                  f'pass_build_arg EXTRA "x y"').ok()
+    assert run.spec == ["env:SET=value", "env:COMPUTED=a b", "feature:tun", f"mount:ro:/data:{tmp_path}",
+                        f"mount:rw:/rw:{tmp_path}", "port:3000::127.0.0.1", "port:8080:18080:0.0.0.0"]
     assert run.build_args == ["--build-arg", "EXTRA=x y"]
+
+
+def test_the_spec_is_sandbox_creates_fields(sb, tmp_path):
+    """sandbox_docker spec: the entries as the broker's sandbox.create takes them, a value with
+    colons, equals signs or newlines included."""
+    run = sb.bash(f'pass_value TOKEN "a:b=c\nd"\npass_feature kvm\npass_mount "{tmp_path}" /data ro\npass_port 5173\n'
+                  'sandbox_docker spec "${SANDBOX_SPEC[@]}"').ok()
+    assert json.loads(run.out) == {"env": {"TOKEN": "a:b=c\nd"}, "features": ["kvm"],
+                                   "mounts": [{"source": str(tmp_path), "target": "/data", "readonly": True}],
+                                   "ports": [{"container": 5173, "host_port": None, "host_ip": "127.0.0.1"}]}
+
+
+@pytest.mark.parametrize("snippet, message", [
+    ("pass_feature privileged", "wants the feature 'privileged': there are tun, net_admin, kvm and sysbox"),
+    ("pass_arg --privileged", "pass_arg is gone; use pass_feature, pass_port, pass_mount or pass_value"),
+    ("pass_port 80x", "pass_port takes port numbers"),
+    ('pass_mount "$HOME" /data shared', "pass_mount's mode is ro or rw, not 'shared'"),
+    ('pass_mount "$HOME" data', "'data' is not an absolute path without ':'"),
+    ('pass_mount "$HOME" /a:b', "'/a:b' is not an absolute path without ':'"),
+])
+def test_what_a_plugin_cannot_hand_the_sandbox_is_refused_naming_it(sb, snippet, message):
+    sb.bash(f"PLUGIN_NAME=demo\n{snippet}").dies("Plugin 'demo'")
+    sb.bash(f"PLUGIN_NAME=demo\n{snippet}").dies(message)
 
 
 def test_mounting_a_missing_path_fails_naming_the_plugin(sb):
@@ -30,11 +54,11 @@ def test_exit_hooks_all_run_in_order_however_the_run_ends(sb, ending):
 
 def test_after_host_stages_runs_once_every_host_stage_is_done(sb, fake_plugins):
     """For a value a plugin of a higher priority sets: one, a low one, sees two's REPO_URL."""
-    fake_plugins("one", 'late() { echo "late sees ${REPO_URL:-nothing}"; pass_arg --late; }\nafter_host_stages late\n')
-    fake_plugins("two", 'REPO_URL=https://github.com/o/r\npass_arg --two\n')
+    fake_plugins("one", 'late() { echo "late sees ${REPO_URL:-nothing}"; pass_value LATE 1; }\nafter_host_stages late\n')
+    fake_plugins("two", 'REPO_URL=https://github.com/o/r\npass_value TWO 1\n')
     run = sb.bash("plugins_host_stage\nplugins_after_host_stages", PLUGIN_ROOT=fake_plugins.root,
                   ENABLED_PLUGINS="one two").ok()
-    assert run.out == "late sees https://github.com/o/r\n" and run.args == ["--two", "--late"]
+    assert run.out == "late sees https://github.com/o/r\n" and run.spec == ["env:TWO=1", "env:LATE=1"]
 
 
 def test_after_host_stages_takes_only_a_function(sb):
@@ -101,32 +125,33 @@ printf '%s' "$WEB_JSON" >'""" + str(out) + "'").ok()
 
 
 def test_a_later_plugin_takes_what_an_earlier_one_handed_the_sandbox(sb):
-    """plugin_docker_args: only what that plugin's host stage added; plugin_siblings: the enabled
+    """plugin_spec: only what that plugin's host stage added; plugin_siblings: the enabled
     ones whose manifest says "sibling": true, once their host stage ran."""
     root = sb.tmp / "plugins"
     for name, manifest, host in (
-            ("proxy", {"sibling": True}, "pass_arg --proxy\npass_value P 1\n"),
-            ("plain", {}, "pass_arg --plain\n"),
-            ("taker", {}, ('plugin_docker_args proxy\necho "took ${PLUGIN_DOCKER_ARGS[*]}"\n'
+            ("proxy", {"sibling": True}, "pass_feature net_admin\npass_value P 1\n"),
+            ("plain", {}, "pass_feature kvm\n"),
+            ("taker", {}, ('plugin_spec proxy\necho "took ${PLUGIN_SPEC[*]}"\n'
                            'echo "siblings $(plugin_siblings | paste -sd, -)"\n')),
-            ("late", {"sibling": True}, "pass_arg --late\n")):
+            ("late", {"sibling": True}, "pass_feature tun\n")):
         (root / name).mkdir(parents=True)
         (root / name / "plugin.json").write_text(json.dumps(manifest))
         (root / name / "host.sh").write_text(host)
     run = sb.bash("plugins_host_stage", PLUGIN_ROOT=root, ENABLED_PLUGINS="proxy plain taker late").ok()
-    assert "took --proxy -e P=1\nsiblings proxy\n" in run.out
-    (root / "taker/host.sh").write_text("plugin_docker_args late\n")
+    assert "took feature:net_admin env:P=1\nsiblings proxy\n" in run.out
+    (root / "taker/host.sh").write_text("plugin_spec late\n")
     sb.bash("plugins_host_stage", PLUGIN_ROOT=root, ENABLED_PLUGINS="proxy taker late").dies(
         "Plugin 'taker' wants what 'late' hands the sandbox, but 'late' is not enabled or comes after it.")
 
 
-def test_the_agents_home_args_are_kept_for_a_sibling(sb):
+def test_the_agents_home_spec_is_kept_for_a_sibling(sb):
     agent = sb.tmp / "agent"
     agent.mkdir()
-    (agent / "home.sh").write_text("pass_arg -v /h:/home/node\n")
-    run = sb.bash('pass_arg --before\nagent_home_stage\npass_arg --after\necho "${AGENT_HOME_ARGS[*]}"', AGENT_DIR=agent).ok()
-    assert run.out == "-v /h:/home/node\n" and run.args == ["--before", "-v", "/h:/home/node", "--after"]
-    assert sb.bash('agent_home_stage\necho "[${AGENT_HOME_ARGS[*]}]"', AGENT_DIR=sb.tmp).ok().out == "[]\n"
+    (agent / "home.sh").write_text('pass_mount "$HOME" /home/node\n')
+    run = sb.bash('pass_value BEFORE 1\nagent_home_stage\npass_value AFTER 1\necho "${AGENT_HOME_SPEC[*]}"', AGENT_DIR=agent).ok()
+    home = f"mount:rw:/home/node:{sb.home}"
+    assert run.out == home + "\n" and run.spec == ["env:BEFORE=1", home, "env:AFTER=1"]
+    assert sb.bash('agent_home_stage\necho "[${AGENT_HOME_SPEC[*]}]"', AGENT_DIR=sb.tmp).ok().out == "[]\n"
 
 
 @pytest.mark.parametrize("enabled, web, message", [

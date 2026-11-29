@@ -3,7 +3,6 @@ import base64
 import json
 import queue
 import socket
-import subprocess
 import threading
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -369,12 +368,13 @@ def test_a_resumed_chat_has_the_side_chats_its_agent_kept():
 def test_a_stopped_session_hangs_up_its_sandbox_and_removes_its_container(monkeypatch):
     killed, spawned = [], []
     monkeypatch.setattr(sessions.os, "killpg", lambda pid, sig: killed.append((pid, sig)))
-    monkeypatch.setattr(sessions.subprocess, "Popen", lambda cmd, **_: spawned.append(cmd))
+    monkeypatch.setattr(sessions, "remove_container", spawned.append)
     s = ready(start())
+    monkeypatch.setattr(sessions, "threading", NS(Thread=Now, Lock=sessions.threading.Lock))
     say(s, {"type": "status", "state": "working"})
     s.stop()
     assert s.ctl[-1] == {"eof": True} and killed == [(4242, sessions.signal.SIGHUP)]
-    assert spawned == [["docker", "rm", "-f", f"sandbox-{s.run_id}"]] and s.stopped_in == "working"
+    assert spawned == [f"sandbox-{s.run_id}"] and s.stopped_in == "working"
     say(s, {"type": "status", "state": "idle"})  # its bridge's last words
     s._end(0)
     assert s.stopped_in == "working"
@@ -386,8 +386,23 @@ def test_a_session_whose_sandbox_has_gone_stops_all_the_same(monkeypatch):
     def gone(*_):
         raise ProcessLookupError
     monkeypatch.setattr(sessions.os, "killpg", gone)
-    monkeypatch.setattr(sessions.subprocess, "Popen", lambda *_, **__: None)
+    monkeypatch.setattr(sessions, "remove_container", lambda name: None)
     start().stop()
+
+
+def test_removing_a_container_is_the_host_dockers_and_says_what_failed(monkeypatch, capsys):
+    removed = []
+
+    class Docker:
+        def remove(self, name, force):
+            removed.append((name, force))
+            if name == "sandbox-bad":
+                raise sessions.sandbox_docker.Refused("refused: no")
+    monkeypatch.setattr(sessions.sandbox_docker, "connect", Docker)
+    sessions.remove_container("sandbox-a")
+    sessions.remove_container("sandbox-bad")
+    assert removed == [("sandbox-a", True), ("sandbox-bad", True)]
+    assert "could not remove sandbox-bad: refused: no" in capsys.readouterr().err
 
 
 def test_a_session_started_by_a_plugin_goes_once_its_agent_has_finished(monkeypatch):
@@ -554,12 +569,13 @@ def test_the_next_server_takes_back_every_session_the_last_one_left(monkeypatch,
 
 def test_sessions_that_went_with_the_machine_are_resumed_once_docker_answers(monkeypatch, capsys):
     asked, resumed = [], []
-    def docker(cmd, **_):
-        asked.append(cmd)
-        if len(asked) == 1:
-            raise subprocess.TimeoutExpired(cmd, 30)  # not up yet after a boot
-        return subprocess.CompletedProcess(cmd, int(len(asked) < 3))
-    monkeypatch.setattr(sessions.subprocess, "run", docker)
+    class Docker:
+        def info(self):
+            asked.append("info")
+            if len(asked) < 3:  # not up yet after a boot
+                raise sessions.sandbox_docker.DockerFailed("Cannot connect to the Docker daemon")
+            return {"runtimes": ["runc"], "version": "27"}
+    monkeypatch.setattr(sessions.sandbox_docker, "connect", Docker)
     monkeypatch.setattr(sessions.time, "sleep", lambda _: None)
 
     def resume(project, kind, run_id, once=False):
@@ -570,7 +586,7 @@ def test_sessions_that_went_with_the_machine_are_resumed_once_docker_answers(mon
     a, b, gone = NS(id="a", project="/p", run_id="r1", once=True), NS(id="b", project="/p", run_id="bad", once=False), NS(id="c")
     state.sessions.update(a=a, b=b, c=NS())  # c: resumed or deleted meanwhile
     sessions.revive([a, b, gone])
-    assert len(asked) == 3 and asked[0] == ["docker", "info"] and resumed == [("/p", "resume", "r1", True)]
+    assert asked == ["info"] * 3 and resumed == [("/p", "resume", "r1", True)]
     assert "could not resume session b (/p bad): no such run" in capsys.readouterr().err
 
 

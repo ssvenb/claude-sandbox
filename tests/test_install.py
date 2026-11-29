@@ -59,8 +59,11 @@ class Host:
         (self.stubs / name).chmod(0o755)
 
     def docker(self, running=""):
-        self.stub("docker", 'case "$1 $2" in "info --format") echo "runc sysbox-runc" ;;'
-                            f' "ps -q") printf "%s" "{running}" ;; esac\n')
+        # `info --format TEMPLATE` as install-host.sh asks it (root's docker), `{{json .}}` as
+        # install.sh's sandbox_docker.py does.
+        self.stub("docker", 'case "$1 $2 $3" in "info --format {{json .}}") '
+                            'echo \'{"Runtimes": {"runc": {}, "sysbox-runc": {}}}\' ;; "info --format"*) echo "runc sysbox-runc" ;;'
+                            f' "ps -q "*) printf "%s" "{running}" ;; esac\n')
 
     def root(self):
         """`id` as root sees itself, with a service user `svc`."""
@@ -120,7 +123,8 @@ def test_install_host_sets_the_host_up_once_and_a_second_run_changes_nothing(hos
     assert done.keep == "40GB" and calls(done, "systemctl restart") == ["systemctl restart docker"]
     # The broker, not the docker group (#154): root's copy of it, on a socket only svc may open.
     assert calls(done, "usermod", "gpasswd") == []
-    assert (host.broker / "broker.py").read_bytes() == (REPO / "src/broker/broker.py").read_bytes()
+    for name in ("broker.py", "sandbox_api.py"):  # the broker, and the API it shares with the client
+        assert (host.broker / name).read_bytes() == (REPO / "src/broker" / name).read_bytes()
     socket_unit = (host.units / "claude-sandbox-broker.socket").read_text()
     assert "SocketUser=svc\nSocketMode=0600" in socket_unit and "ListenStream=/run/claude-sandbox/broker.sock" in socket_unit
     service = (host.units / "claude-sandbox-broker.service").read_text()
@@ -195,6 +199,7 @@ def test_install_host_installs_a_pinned_sysbox_only_with_its_checksum(host):
 def test_with_the_host_ready_it_installs_without_calling_sudo(host):
     done = host.install()
     assert done.returncode == 0, done.stdout + done.stderr
+    assert "does not answer" not in done.stderr and "does not list it as a runtime" not in done.stderr
     assert calls(done, "sudo", "apt-get", "usermod", "systemctl") == []
     assert "uv sync" in "\n".join(done.log)
 

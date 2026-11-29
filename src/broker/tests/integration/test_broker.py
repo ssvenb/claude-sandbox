@@ -1,6 +1,7 @@
-"""The broker and its client together (#154): src/broker/broker.py on a socket of its own, and
-src/contract/host/bin/docker talking to it, docker itself a stand-in that logs what it was asked.
-Not as root, so the broker hands docker the checked paths rather than staged mounts (--no-bind)."""
+"""The broker and its client together (#156): src/broker/broker.py on a socket of its own, and
+src/contract/host/sandbox_docker.py (BrokerDocker, its command line) talking to it, docker itself
+a stand-in that keeps its containers in a file and logs every call. Not as root, so the broker
+hands docker the checked paths rather than staged mounts (--no-bind)."""
 import io
 import json
 import os
@@ -16,113 +17,172 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
 BROKER = ROOT / "src/broker/broker.py"
-CLIENT = ROOT / "src/contract/host/bin/docker"
+CLIENT = ROOT / "src/contract/host/sandbox_docker.py"
+sys.path.insert(0, str(CLIENT.parent))
+import sandbox_docker  # noqa: E402
+
 ME = pwd.getpwuid(os.getuid()).pw_name
 CID = "f" * 64
 
-# The stand-in: each call a JSON line in $LOG; `create` answers an id, `start` says hello on stdout,
-# reads a line of stdin when attached with -i, and exits 7 (or waits for a signal with SLEEP=1),
-# `ps` lists what $OWNED names, `build` keeps its stdin (the context).
+# The stand-in. `create` keeps the container (its name, owner label, tty) and answers its id; `ps`
+# lists those with the label it is asked for; `inspect` answers them as docker does. `start --attach`
+# and `exec` say whether they have a terminal, echo a line of stdin when interactive, and exit 7
+# (or wait for a signal, with the file `sleep`); `build` keeps its stdin, the context.
 FAKE = f"""#!{sys.executable}
 import json, os, signal, sys, time
-log = os.environ.get("FAKE_LOG") or "{{log}}"
-with open(log, "a") as f:
+here = {{here!r}}
+with open(here + "/log", "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
 args = sys.argv[1:]
+state = here + "/containers.json"
+cs = json.load(open(state)) if os.path.exists(state) else []
+def value(flag):
+    return [args[i + 1] for i, a in enumerate(args) if a == flag]
 if args[0] == "create":
-    print("{CID}")
-elif args[0] == "start" and "--attach" in args:
+    labels = dict(v.split("=", 1) for v in value("--label"))
+    cid = "{CID}"[:-len(str(len(cs)))] + str(len(cs))
+    cs.append({{"Id": cid, "Name": "/" + value("--name")[0], "Image": "sha256:" + "1" * 64,
+               "Config": {{"Tty": "--tty" in args, "Labels": labels}}, "State": {{"Status": "created"}}}})
+    json.dump(cs, open(state, "w"))
+    print(cid)
+elif args[0] == "ps":
+    want = [f.split("=", 1)[1] for f in value("--filter")]
+    for c in cs:
+        if all(c["Config"]["Labels"].get(w.split("=", 1)[0]) == w.split("=", 1)[1] for w in want):
+            print(c["Id"])
+elif args[:3] == ["inspect", "--type", "container"] or args[:2] == ["inspect", "--format"]:
+    found = [c for c in cs if c["Id"] in args[3:] or c["Id"] == args[-1]]
+    if args[1] == "--format":
+        print("2026-01-01T00:00:00Z" if found else "")
+        sys.exit(0 if found else 1)
+    print(json.dumps(found))
+elif args[0] == "start" and "--attach" not in args:
+    pass
+elif args[0] in ("start", "exec"):
     signal.signal(signal.SIGTERM, lambda *_: (print("got TERM", flush=True), sys.exit(143)))
-    print("hello from the container", flush=True)
+    print("tty" if os.isatty(1) else "no tty", flush=True)
     if "--interactive" in args:
         print("read:", sys.stdin.readline().strip(), flush=True)
-    if os.path.exists("{{sleep}}"):
+    if os.path.exists(here + "/sleep"):
         time.sleep(30)
     sys.exit(7)
-elif args[0] == "ps":
-    print(open("{{owned}}").read() if os.path.exists("{{owned}}") else "", end="")
 elif args[0] == "build":
-    open("{{context}}", "wb").write(sys.stdin.buffer.read())
-elif args[0] == "inspect":
-    print("2026-01-01T00:00:00Z")
+    open(here + "/context.tar", "wb").write(sys.stdin.buffer.read())
+    print("built")
+elif args[0] == "rm":
+    json.dump([c for c in cs if c["Id"] != args[-1]], open(state, "w"))
+elif args[0] == "info":
+    print(json.dumps({{"Runtimes": {{"runc": {{}}, "sysbox-runc": {{}}}}, "ServerVersion": "27.0"}}))
 """
+
+
+def wait_for(path):
+    for _ in range(200):
+        if path.exists():
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"{path} never came")
 
 
 @pytest.fixture
 def box(short_tmp):
-    """A broker for this user on `box.sock`; `box.docker(*args)` runs the client against it."""
     class Box:
         tmp = short_tmp
         sock = short_tmp / "b.sock"
-        log = short_tmp / "log"
-        sleep = short_tmp / "sleep"
-        owned = short_tmp / "owned"
-        context = short_tmp / "context.tar"
 
         def calls(self):
-            return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+            log = self.tmp / "log"
+            return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
-        def docker(self, *args, env=None, **kw):
-            return subprocess.run([str(CLIENT), *map(str, args)], env={**self.env, **(env or {})},
-                                  capture_output=True, text=True, timeout=30, **kw)
+        def ran(self, verb):
+            return [c for c in self.calls() if c[0] == verb]
 
-        def popen(self, *args, **kw):
-            return subprocess.Popen([str(CLIENT), *map(str, args)], env=self.env, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True, **kw)
+        def cli(self, *args, **kw):
+            return subprocess.run([sys.executable, str(CLIENT), *args], env=self.env, capture_output=True, text=True,
+                                  timeout=30, **kw)
 
     b = Box()
-    fake = short_tmp / "fake-docker"
-    fake.write_text(FAKE.format(log=b.log, sleep=b.sleep, owned=b.owned, context=b.context))
-    fake.chmod(0o755)
+    bin_dir = short_tmp / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "docker").write_text(FAKE.replace("{here!r}", repr(str(short_tmp))))
+    (bin_dir / "docker").chmod(0o755)
+    b.bin = bin_dir
     b.env = {"PATH": os.environ["PATH"], "CLAUDE_SANDBOX_BROKER": str(b.sock), "HOME": str(short_tmp)}
     proc = subprocess.Popen([sys.executable, "-I", str(BROKER), "--user", ME, "--socket", str(b.sock),
-                             "--docker", str(fake), "--stage-dir", str(short_tmp / "stage"),
+                             "--docker", str(bin_dir / "docker"), "--stage-dir", str(short_tmp / "stage"),
                              "--allow-root", str(short_tmp), "--no-bind"])
-    for _ in range(100):
-        if b.sock.exists():
-            break
-        time.sleep(0.05)
-    b.proc = proc
+    wait_for(b.sock)
+    b.docker = sandbox_docker.BrokerDocker(str(b.sock))
     yield b
     proc.terminate()
     proc.wait(10)
 
 
-def test_a_run_is_created_labelled_and_started_with_the_callers_stdio(box):
+def test_a_sandbox_is_created_owned_started_and_streams_its_stdio(box):
     (box.tmp / "w").mkdir()
-    done = box.docker("run", "-i", "--rm", "-e", "A=1", "-v", f"{box.tmp}/w:/workspace", "--name", "sandbox-abc123",
-                      "claude-agent:claude", input="typed\n")
-    assert done.returncode == 7, done.stderr  # the container's own exit status
-    assert done.stdout == "hello from the container\nread: typed\n"
-    create, start = [c for c in box.calls() if c[0] in ("create", "start")]
-    assert create == ["create", "--interactive", "--rm", "--env=A=1", f"--volume={box.tmp}/w:/workspace:rw",
-                      "--name=sandbox-abc123", "--label", f"claude-sandbox.owner={os.getuid()}", "claude-agent:claude"]
-    assert start == ["start", "--attach", "--interactive", CID]
+    cid = box.docker.create(name="sandbox-abc123", image="claude-agent:claude", interactive=True,
+                            env={"A": "1"}, mounts=[{"source": f"{box.tmp}/w", "target": "/workspace"}])
+    assert box.ran("create") == [["create", "--label", f"claude-sandbox.owner={os.getuid()}", "--pull", "never",
+                                  "--name", "sandbox-abc123", "--interactive", "--env", "A=1",
+                                  "--volume", f"{box.tmp}/w:/workspace:rw", "--network", "bridge", "--", "claude-agent:claude"]]
+    r, w = os.pipe()
+    out = box.tmp / "out"
+    with open(out, "wb") as f:
+        os.write(w, b"typed\n")
+        os.close(w)
+        code = box.docker.start(cid, attach=True, interactive=True, stdin=r, stdout=f.fileno())
+    assert code == 7 and out.read_text() == "no tty\nread: typed\n"  # the container's own status
+    assert box.ran("start") == [["start", "--attach", "--interactive", cid]]
+
+
+def test_a_terminal_asked_for_is_a_pty_of_the_brokers(box):
+    cid = box.docker.create(name="sandbox-abc123", image="claude-agent:claude", tty=True)
+    out = box.tmp / "out"
+    with open(out, "wb") as f:
+        assert box.docker.exec(cid, ["sh"], tty=True, stdin=None, stdout=f.fileno()) == 7
+        assert box.docker.start(cid, attach=True, stdout=f.fileno()) == 7
+    assert out.read_text().replace("\r", "") == "tty\ntty\n"
 
 
 def test_what_could_reach_the_host_is_refused_and_never_reaches_docker(box):
-    for args in (["run", "--privileged", "img"], ["run", "-v", "/:/host", "img"], ["run", "--network=host", "img"],
-                 ["build", "--allow", "security.insecure", "-"], ["volume", "create"]):
-        done = box.docker(*args)
-        assert done.returncode == 125 and "claude-sandbox broker: refused" in done.stderr, args
+    import socket as so
+    for request in ({"v": 1, "op": "sandbox.create", "args": {"name": "x", "image": "claude-agent:c", "privileged": True}},
+                    {"v": 1, "op": "sandbox.create", "args": {"name": "x", "image": "claude-agent:c",
+                                                              "mounts": [{"source": "/etc", "target": "/h"}]}},
+                    {"v": 1, "op": "sandbox.create", "args": {"name": "x", "image": "alpine"}},
+                    {"v": 1, "op": "docker", "args": {"argv": ["run", "--privileged", "alpine"]}},
+                    {"argv": ["run", "--privileged"]}):
+        c = so.socket(so.AF_UNIX)
+        c.connect(str(box.sock))
+        c.sendall((json.dumps(request) + "\n").encode())
+        answer = json.loads(c.makefile().readline())
+        c.close()
+        assert answer.get("refused") and answer["error"].startswith("refused"), request
     assert box.calls() == []
 
 
-def test_a_signal_to_the_client_reaches_the_docker_it_runs(box):
-    box.sleep.write_text("")
-    p = box.popen("run", "img")
-    assert p.stdout.readline() == "hello from the container\n"
+def test_another_users_container_is_not_there(box):
+    theirs = sandbox_docker.LocalDocker({**box.env, "PATH": f"{box.bin}:{os.environ['PATH']}"})
+    theirs.owner = 0  # as if another user made it
+    theirs.create(name="sandbox-def456", image="claude-agent:claude")
+    mine = box.docker.create(name="sandbox-abc123", image="claude-agent:claude")
+    assert box.docker.remove("sandbox-def456", force=True) is False
+    with pytest.raises(sandbox_docker.NoSuchContainer):
+        box.docker.exec("sandbox-def456", ["sh"])
+    assert [c["name"] for c in box.docker.list()] == ["sandbox-abc123"]
+    assert box.docker.remove("sandbox-abc123", force=True) is True
+    assert box.ran("rm") == [["rm", "--force", mine]]
+
+
+def test_a_signal_to_the_command_line_reaches_the_docker_it_runs(box):
+    cid = box.docker.create(name="sandbox-abc123", image="claude-agent:claude")
+    (box.tmp / "sleep").write_text("")
+    p = subprocess.Popen([sys.executable, str(CLIENT), "sandbox.start", json.dumps({"id": cid, "attach": True})],
+                         env=box.env, stdout=subprocess.PIPE, text=True)
+    assert p.stdout.readline() == "no tty\n"
     p.send_signal(signal.SIGTERM)
     out, _ = p.communicate(timeout=20)
     assert p.returncode == 143 and out == "got TERM\n"
-
-
-def test_another_users_container_is_not_there(box):
-    box.owned.write_text(f"{'a' * 64} sandbox-abc123\n")
-    done = box.docker("rm", "-f", "sandbox-def456")
-    assert done.returncode == 1 and "No such container: sandbox-def456" in done.stderr
-    assert box.docker("rm", "-f", "sandbox-abc123").returncode == 0
-    assert box.calls()[-1] == ["rm", "--force", "a" * 64]
 
 
 def test_a_build_context_is_packed_by_the_client_as_dockerignore_says(box):
@@ -130,50 +190,58 @@ def test_a_build_context_is_packed_by_the_client_as_dockerignore_says(box):
     (ctx / "web/node_modules").mkdir(parents=True)
     (ctx / "src").mkdir()
     (ctx / "Dockerfile").write_text("FROM scratch\n")
-    (ctx / ".dockerignore").write_text("web/\n**/*.pem\n.git/\n")
+    (ctx / ".dockerignore").write_text("web/\n**/*.pem\n")
     (ctx / "src/app.py").write_text("print(1)\n")
     (ctx / "src/key.pem").write_text("secret\n")
-    (ctx / "web/node_modules/big").write_text("x")
     (ctx / "src/etc").symlink_to("/etc")
-    done = box.docker("build", "-q", "-t", "claude-agent:claude-x", ctx)
-    assert done.returncode == 0, done.stderr
-    assert box.calls()[-1] == ["build", "--quiet", "--tag=claude-agent:claude-x", "-"]
-    with tarfile.open(fileobj=io.BytesIO(box.context.read_bytes())) as tar:
+    with open(box.tmp / "out", "wb") as f:
+        assert box.docker.build("claude-agent:claude-x", context=str(ctx), build_args={"AGENT": "claude"},
+                                stdout=f.fileno()) == 0
+    assert box.ran("build") == [["build", "--tag", "claude-agent:claude-x", "--build-arg", "AGENT=claude", "-"]]
+    with tarfile.open(fileobj=io.BytesIO((box.tmp / "context.tar").read_bytes())) as tar:
         members = {m.name: m for m in tar.getmembers()}
     assert set(members) == {".dockerignore", "Dockerfile", "src", "src/app.py", "src/etc"}
-    assert members["src/etc"].issym() and members["src/etc"].linkname == "/etc"  # a link, never what it points to
+    assert members["src/etc"].issym()  # a link, never what it points to
+
+
+def test_the_command_line_answers_json_and_says_refusals(box):
+    done = box.cli("host.info")
+    assert done.returncode == 0 and json.loads(done.stdout) == {"runtimes": ["runc", "sysbox-runc"], "version": "27.0"}
+    done = box.cli("run", json.dumps({"name": "sandbox-x", "image": "claude-agent:c", "detach": True}))
+    assert done.returncode == 0 and done.stdout.strip().endswith("0")
+    done = box.cli("sandbox.create", json.dumps({"name": "x", "image": "claude-agent:c", "network": "host"}))
+    assert done.returncode == 125 and "network 'host'" in done.stderr
+    done = box.cli("sandbox.inspect", json.dumps({"id": "nobody"}))
+    assert done.returncode == 1 and "no such container" in done.stderr
+
+
+def test_the_broker_and_local_docker_run_the_same_argv(box):
+    """The same request, through the broker and as this user's own docker: one argv."""
+    request = {"name": "sandbox-abc123", "image": "claude-agent:claude", "features": ["tun", "kvm"],
+               "ports": [{"container": 3000}], "env": {"A": "1"}, "remove": True, "host_gateway": True}
+    box.docker.create(**request)
+    local = sandbox_docker.LocalDocker({**box.env, "PATH": f"{box.bin}:{os.environ['PATH']}"})
+    local.create(**request)
+    via_broker, via_local = box.ran("create")
+    assert via_broker == via_local
 
 
 def test_a_user_the_broker_is_not_for_is_turned_away(short_tmp):
+    if os.getuid() == 0:
+        pytest.skip("root is the broker's user here")
     sock = short_tmp / "root.sock"
     proc = subprocess.Popen([sys.executable, "-I", str(BROKER), "--user", "root", "--socket", str(sock),
                              "--docker", "/bin/false", "--stage-dir", str(short_tmp / "stage"), "--no-bind"])
     try:
-        for _ in range(100):
-            if sock.exists():
-                break
-            time.sleep(0.05)
-        if os.getuid() == 0:
-            pytest.skip("root is the broker's user here")
-        done = subprocess.run([str(CLIENT), "ps"], env={"PATH": os.environ["PATH"], "CLAUDE_SANDBOX_BROKER": str(sock)},
-                              capture_output=True, text=True, timeout=30)
-        assert done.returncode == 125 and "refused this user" in done.stderr
+        wait_for(sock)
+        with pytest.raises(sandbox_docker.DockerFailed, match="refused this user"):
+            sandbox_docker.BrokerDocker(str(sock)).info()
     finally:
         proc.terminate()
         proc.wait(10)
 
 
-def test_without_a_broker_the_client_is_the_next_docker_on_the_path(tmp_path):
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "docker").write_text('#!/bin/sh\necho "real docker $*"\n')
-    (bin_dir / "docker").chmod(0o755)
-    env = {"PATH": f"{CLIENT.parent}:{bin_dir}:/usr/bin:/bin", "CLAUDE_SANDBOX_BROKER": str(tmp_path / "none.sock")}
-    done = subprocess.run(["docker", "run", "--privileged", "x"], env=env, capture_output=True, text=True, timeout=30)
-    assert done.stdout == "real docker run --privileged x\n"  # your own Docker: nothing to broker
-    python_only = tmp_path / "python"
-    python_only.mkdir()
-    (python_only / "python3").symlink_to(sys.executable)
-    done = subprocess.run(["docker", "ps"], env={**env, "PATH": f"{CLIENT.parent}:{python_only}"},
-                          capture_output=True, text=True, timeout=30)
-    assert done.returncode == 127 and "docker: command not found" in done.stderr
+def test_connect_picks_the_broker_where_its_socket_is_and_says_so(box, tmp_path):
+    assert sandbox_docker.connect(box.env).describe() == f"the broker at {box.sock}"
+    assert isinstance(sandbox_docker.connect({**box.env, "CLAUDE_SANDBOX_BROKER": ""}), sandbox_docker.LocalDocker)
+    assert isinstance(sandbox_docker.connect({"CLAUDE_SANDBOX_BROKER": str(tmp_path / "none")}), sandbox_docker.LocalDocker)

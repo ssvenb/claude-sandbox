@@ -3,7 +3,7 @@
 # (src/orchestrator/stage.py) once it has resolved the project's settings, the agent and the plugins. It
 # sources each enabled plugin's host.sh or web.sh with the helpers of src/contract/host/*.sh, exactly as
 # run.sh used to source them into itself. What they produced goes to files in
-# $SANDBOX_STAGE_REPORT (NUL-separated lists: docker, build, env; or web.json), and then one line,
+# $SANDBOX_STAGE_REPORT (NUL-separated lists: spec, build, env; or web.json), and then one line,
 # "done", on $SANDBOX_STAGE_REPORT_FD.
 #
 #   stage.sh host                           the agent's home.sh, plugins' host.sh, the agent's host.sh, after_host_stages;
@@ -40,7 +40,7 @@ case "${1:-}" in
     agent_host_stage
     # What plugins asked to run once every host stage is done (token-auth's minting).
     plugins_after_host_stages
-    { [ ${#DOCKER_ARGS[@]} -eq 0 ] || printf '%s\0' "${DOCKER_ARGS[@]}"; } >"$REPORT/docker"
+    { [ ${#SANDBOX_SPEC[@]} -eq 0 ] || printf '%s\0' "${SANDBOX_SPEC[@]}"; } >"$REPORT/spec"
     { [ ${#BUILD_ARGS[@]} -eq 0 ] || printf '%s\0' "${BUILD_ARGS[@]}"; } >"$REPORT/build"
     env -0 >"$REPORT/env"
     reported

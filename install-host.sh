@@ -11,7 +11,7 @@
 # It installs git, jq, curl and python3 with the system's package manager, Docker Engine with
 # Docker's script (https://get.docker.com), Sysbox (.deb hosts) from its GitHub releases, gives
 # Docker's build cache 40GB (/etc/docker/daemon.json), and sets up claude-sandbox's Docker broker
-# (src/broker/broker.py, copied to a root-owned directory, on a systemd socket only NAME may open):
+# (src/broker/broker.py and sandbox_api.py, copied to a root-owned directory, on a systemd socket only NAME may open):
 # NAME runs sandboxes through it rather than the docker group. It never restarts Docker under
 # running containers. It touches no home directory and needs nothing from ./install.sh (no venv),
 # so root can run it from a copy it owns rather than from the service user's checkout. Safe to run
@@ -148,6 +148,7 @@ else
   CHANGED=0
   mkdir -p "$broker_dir" && chmod 755 "$broker_dir"
   write_if_changed "$broker_dir/broker.py" <"$here/src/broker/broker.py"
+  write_if_changed "$broker_dir/sandbox_api.py" <"$here/src/broker/sandbox_api.py"
   write_if_changed "$unit_dir/claude-sandbox-broker.socket" <<UNIT
 # install-host.sh's: claude-sandbox's Docker broker, which only $USER_NAME may reach.
 [Unit]

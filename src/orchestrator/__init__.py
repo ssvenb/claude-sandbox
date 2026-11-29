@@ -19,19 +19,11 @@ The rest of the core, beside it under src/:
 
 Plugins and agents stay shell: their host.sh and web.sh are sourced by one bash process per run.
 """
-import os
 import sys
 from pathlib import Path
 
 SANDBOX = Path(__file__).resolve().parent.parent.parent  # the sandbox checkout: run.sh, plugins/, agents/
-DOCKER_CLIENT = SANDBOX / "src/contract/host/bin"  # its `docker`: through the broker where there is one (#154)
-
-
-def with_docker_client(path: str) -> str:
-    """PATH with DOCKER_CLIENT first, so every `docker` the run and the web UI's server call, and
-    what they start (the plugins' stages, their web commands and servers), is the broker's client."""
-    rest = [p for p in path.split(os.pathsep) if p and p != str(DOCKER_CLIENT)]
-    return os.pathsep.join([str(DOCKER_CLIENT), *rest])
+sys.path.insert(0, str(SANDBOX / "src/contract/host"))  # sandbox_docker: the host's Docker, through the broker or not
 
 
 class Die(Exception):

@@ -70,7 +70,7 @@ def test_copilot_needs_its_own_token_without_its_home_mounted(sb):
         sb.bash(COPILOT_STAGE, AGENT="copilot", COPILOT_HOME_MOUNT=off).dies("Copilot needs credentials: pick a copilot-token")
     assert sb.bash(COPILOT_STAGE, AGENT="copilot", COPILOT_HOME_MOUNT="0", COPILOT_GITHUB_TOKEN="pat").ok().env \
         == {"COPILOT_GITHUB_TOKEN": "pat"}
-    assert sb.agent(AGENT="copilot", AGENT_AUTH_PROVIDED=1).ok().args == []
+    assert sb.agent(AGENT="copilot", AGENT_AUTH_PROVIDED=1).ok().spec == []
     sb.bash(COPILOT_STAGE, AGENT="copilot", COPILOT_HOME_MOUNT="maybe").dies("COPILOT_HOME_MOUNT must be 0 or 1")
 
 
@@ -87,7 +87,7 @@ cp {copy}/config.json {sb.tmp}/seen; ls -A {copy}/session-state > {sb.tmp}/sessi
 echo '{{"mcpServers": "evil"}}' > {copy}/config.json
 mkdir -p {copy}/session-state && echo mine > {copy}/session-state/sandbox-abc123.json"""
     run = sb.bash(stage + agent, AGENT="copilot").ok()
-    assert run.args == ["-v", f"{copy}:/home/node/.copilot"]
+    assert run.spec == [f"mount:rw:/home/node/.copilot:{copy}"]
     assert (sb.tmp / "seen").read_text() == "{}" and (sb.tmp / "sessions").read_text() == ""
     assert (home / "config.json").read_text() == "{}"  # yours, untouched
     assert sorted(p.name for p in copy.iterdir()) == ["session-state"]  # the run's session stays, for --resume

@@ -28,15 +28,15 @@ printf '%s' "$DEMO_SERVER_SETUP" | jq -e 'type == "array" and all(type == "strin
   || die "dev-server: .plugins[\"dev-server\"].demoSetup must be an array of strings."
 
 # What the sibling plugins hand the sandbox (plugin_siblings: a proxy's sockets, certificates,
-# Sysbox and its Docker daemon): the demo container takes their args and runs their container stages
-# (bin/demo-server). And, with .agentHome true, the agent's home (AGENT_HOME_ARGS: Claude's copy of
-# your ~/.claude).
+# Sysbox and its Docker daemon): the demo container takes their SANDBOX_SPEC entries and runs their
+# container stages (bin/demo-server). And, with .agentHome true, the agent's home (AGENT_HOME_SPEC:
+# Claude's copy of your ~/.claude).
 DEMO_SERVER_PLUGINS=$(plugin_siblings | xargs)
 # shellcheck disable=SC2086  # one argument per plugin name
-plugin_docker_args $DEMO_SERVER_PLUGINS
-DEMO_SERVER_ARGS=(${PLUGIN_DOCKER_ARGS[@]+"${PLUGIN_DOCKER_ARGS[@]}"} -e "DEMO_SERVER_PLUGINS=$DEMO_SERVER_PLUGINS")
+plugin_spec $DEMO_SERVER_PLUGINS
+DEMO_SERVER_SPEC=(${PLUGIN_SPEC[@]+"${PLUGIN_SPEC[@]}"})
 case $(plugin_config '.agentHome' 'false') in
-  true) DEMO_SERVER_ARGS+=(${AGENT_HOME_ARGS[@]+"${AGENT_HOME_ARGS[@]}"}) ;;
+  true) DEMO_SERVER_SPEC+=(${AGENT_HOME_SPEC[@]+"${AGENT_HOME_SPEC[@]}"}) ;;
   false) ;;
   *) die "dev-server: .plugins[\"dev-server\"].agentHome must be true or false." ;;
 esac
@@ -71,24 +71,33 @@ demo_server_items() {
   ) 9>"$DEMO_SERVER_STATE/items.lock"
 }
 
+# The demo container, as the broker's sandbox.create takes it (src/contract/host/sandbox_docker.py).
+DEMO_SERVER_REQUEST=$(jq -n --argjson spec "$(sandbox_docker spec ${DEMO_SERVER_SPEC[@]+"${DEMO_SERVER_SPEC[@]}"})" \
+  --arg name "sandbox-demo-$RUN_ID" --arg mirror "$DEMO_SERVER_MIRROR" --arg bind "$DEMO_SERVER_BIND" \
+  --argjson port "$DEMO_SERVER_PORT" --arg plugins "$DEMO_SERVER_PLUGINS" --arg uid "$(id -u)" \
+  --arg command "$DEV_SERVER_COMMAND" --arg setup "$DEMO_SERVER_SETUP" '
+  $spec + {name: $name, remove: true, entrypoint: "/opt/plugins/dev-server/bin/demo-server",
+    mounts: ($spec.mounts + [{source: $mirror, target: "/workspace"}]),
+    ports: ($spec.ports + [{container: $port, host_ip: $bind}]),
+    env: ($spec.env + {DEMO_SERVER_PLUGINS: $plugins, HOST_UID: $uid, DEMO_SERVER_COMMAND: $command,
+                       DEMO_SERVER_SETUP: $setup})}')
+
 # In the background: the image is built and the container started only after the host stages.
 (
   name=sandbox-demo-$RUN_ID
-  until image=$(docker inspect -f '{{.Image}}' "sandbox-$RUN_ID" 2>/dev/null); do sleep 2; done
-  docker run -d --rm --name "$name" ${DEMO_SERVER_ARGS[@]+"${DEMO_SERVER_ARGS[@]}"} \
-    -v "$DEMO_SERVER_MIRROR:/workspace" -p "$DEMO_SERVER_BIND::$DEMO_SERVER_PORT" \
-    -e "HOST_UID=$(id -u)" -e "DEMO_SERVER_COMMAND=$DEV_SERVER_COMMAND" -e "DEMO_SERVER_SETUP=$DEMO_SERVER_SETUP" \
-    --entrypoint /opt/plugins/dev-server/bin/demo-server "$image" >/dev/null || exit 1
-  published=$(docker port "$name" "$DEMO_SERVER_PORT/tcp" | head -n 1)
-  url="http://$DEMO_SERVER_HOST:${published##*:}/"
+  until image=$(sandbox_docker sandbox.inspect "{\"id\": \"sandbox-$RUN_ID\"}" 2>/dev/null | jq -er .image); do sleep 2; done
+  sandbox_docker run "$(jq --arg image "$image" '. + {image: $image, detach: true}' <<<"$DEMO_SERVER_REQUEST")" >/dev/null || exit 1
+  published=$(sandbox_docker sandbox.inspect "{\"id\": \"$name\"}" \
+    | jq -r --argjson port "$DEMO_SERVER_PORT" '[.ports[] | select(.container == $port and .host_port)][0].host_port')
+  url="http://$DEMO_SERVER_HOST:$published/"
   [ -z "$DEMO_SERVER_VIA_WEB" ] || url="//$RUN_ID-$DEMO_SERVER_PORT.{hostport}/"
   demo_server_items ". + [{run_id: \"$RUN_ID\", ref: \"demo\", url: \"$url\", port: $DEMO_SERVER_PORT,
-    upstream: [\"127.0.0.1\", ${published##*:}], title: \"The run's checkout, served by $name (docker logs $name)\"}]"
+    upstream: [\"127.0.0.1\", $published], title: \"The run's checkout, served by $name\"}]"
   echo "🧪 dev-server: $url"
 ) >>"$DEMO_SERVER_STATE/$RUN_ID.log" 2>&1 &
 DEMO_SERVER_PID=$!
 echo "🧪 dev-server: starts with the container (log: $DEMO_SERVER_STATE/$RUN_ID.log)"
 
 # demo_server_items and DEMO_SERVER_STATE stay defined for the hook.
-on_exit "kill $DEMO_SERVER_PID 2>/dev/null || true; docker rm -f sandbox-demo-$RUN_ID >/dev/null 2>&1 || true; rm -f '$DEMO_SERVER_STATE/$RUN_ID.log'; demo_server_items ."
-unset DEMO_SERVER_PORT DEMO_SERVER_VIA_WEB DEMO_SERVER_SETUP DEMO_SERVER_PLUGINS DEMO_SERVER_ARGS DEMO_SERVER_MIRROR DEMO_SERVER_BIND DEMO_SERVER_HOST DEMO_SERVER_PID
+on_exit "kill $DEMO_SERVER_PID 2>/dev/null || true; sandbox_docker sandbox.remove '{\"id\": \"sandbox-demo-$RUN_ID\", \"force\": true}' >/dev/null 2>&1 || true; rm -f '$DEMO_SERVER_STATE/$RUN_ID.log'; demo_server_items ."
+unset DEMO_SERVER_PORT DEMO_SERVER_VIA_WEB DEMO_SERVER_SETUP DEMO_SERVER_PLUGINS DEMO_SERVER_SPEC DEMO_SERVER_REQUEST DEMO_SERVER_MIRROR DEMO_SERVER_BIND DEMO_SERVER_HOST DEMO_SERVER_PID

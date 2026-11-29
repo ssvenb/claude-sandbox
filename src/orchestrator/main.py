@@ -12,16 +12,16 @@ import os
 import secrets
 import shutil
 import signal
-import subprocess
 import sys
 
-from . import SANDBOX, Die, say, with_docker_client
+from . import SANDBOX, Die, say
 from .agents import resolve_agent, resolve_version
 from .auth import apply_auth, auth_file
 from .config import STARTED_BY, apply_settings, declared, load_project, repo_dir, project_file, without_settings
 from .image import LABEL as INPUTS_LABEL, build_lock, inputs as image_inputs, lock_file, tag as image_tag
 from .plugins import discover, plugin_root, resolve, validate
 from .stage import Stage, StageFailed, environ
+from sandbox_docker import DockerFailed, Refused, connect, spec as sandbox_spec
 
 USAGE = ("Usage: {} [--project NAME] [--resume <RUN_ID> | --run-id <RUN_ID> | --web | --web-action <PLUGIN> <ACTION> <ARG>] "
          "[--task TEXT] [--chat] [--set NAME=VALUE]…   (RUN_ID is 6 hex chars)")
@@ -97,7 +97,6 @@ def parse(argv: list[str]) -> dict:
 def run(opts: dict) -> int:
     # Your environment, but none of the sandbox's settings: those come from the project's file alone.
     env = without_settings(dict(os.environ), declared(os.environ))
-    env["PATH"] = with_docker_client(env.get("PATH", ""))
     # The repo the agent works on: the project's, or the directory you launched from — plugins read
     # it as $HOST_CWD, never as $PWD.
     env["HOST_CWD"] = os.getcwd()
@@ -172,9 +171,9 @@ def run(opts: dict) -> int:
     stage = Stage("host", stage_env)
     try:
         env = stage.report.env
-        # The host's own services, at host.docker.internal from inside: the container has a network
-        # of its own, and nothing it serves is published (dev-server's demo container shows you the checkout).
-        docker_args = [*stage.report.docker, "--add-host=host.docker.internal:host-gateway"]
+        # The host's Docker: install-host.sh's broker where there is one, this user's own otherwise.
+        docker = connect(env)
+        say(f"🐳 Docker: {docker.describe()}")
         say(f"🤖 Agent: {agent.name}")
         say(f"🔌 Plugins: {' '.join(names) or '<none>'}")
 
@@ -188,32 +187,36 @@ def run(opts: dict) -> int:
         # minutes of context transfer and cache checks. Asked under the lock, as another session
         # may just have built it.
         digest = image_inputs(SANDBOX, build_args)
-        with build_lock(lock_file(env), say=say):
-            current = subprocess.run(["docker", "image", "inspect", "--format",
-                                      f'{{{{index .Config.Labels "{INPUTS_LABEL}"}}}}', image],
-                                     env=env, capture_output=True, text=True).stdout.strip() == digest
-            if current:
-                say(f"🧱 Image up to date: {image}")
-                built = 0
-            else:
-                built = subprocess.call(["docker", "build", "-t", image, "--label", f"{INPUTS_LABEL}={digest}",
-                                         *build_args, "."], env=env)
-        if built:
-            return built
+        try:
+            with build_lock(lock_file(env), say=say):
+                if any(i["labels"].get(INPUTS_LABEL) == digest for i in docker.images(image) if image in i["tags"]):
+                    say(f"🧱 Image up to date: {image}")
+                else:
+                    built = docker.build(image, context=str(SANDBOX), labels={INPUTS_LABEL: digest},
+                                         build_args=dict(a.split("=", 1) for a in build_args[1::2]))
+                    if built:
+                        return built
 
-        # A chat has no terminal to attach: its stdio is the bridge's wire, which a pty would mangle.
-        tty = ["-i", "-e", "AGENT_UI=chat"] if opts["chat"] else ["-it"]
-        task = ["-e", f"AGENT_TASK={opts['task']}"] if opts["task"] else []
-        container = subprocess.Popen(
-            ["docker", "run", *tty, "--rm", "-e", f"RUN_ID={env['RUN_ID']}", "-e", f"RUN_DATE={env['RUN_DATE']}",
-             "-e", f"RESUME={'1' if opts['resume'] else '0'}", "-e", f"AGENT={agent.name}",
-             # Whose the host's mounts are (Claude's ~/.claude): the agent's user takes that uid.
-             "-e", f"HOST_UID={os.getuid()}",
-             "-e", f"ENABLED_PLUGINS={' '.join(names)}", *task, *docker_args,
-             "--name", f"sandbox-{env['RUN_ID']}", image], env=env)
-        # Not subprocess.run: a signal that ends this process must leave the docker client be, as
-        # it always has (the web UI removes the container by name).
-        code = container.wait()
+            # What the plugins handed the sandbox (env, mounts, features), and the host's own
+            # services at host.docker.internal from inside: the container has a network of its
+            # own, and nothing it serves is published (dev-server's demo container shows you the checkout).
+            handed = sandbox_spec(stage.report.spec)
+            core = {"RUN_ID": env["RUN_ID"], "RUN_DATE": env["RUN_DATE"], "RESUME": "1" if opts["resume"] else "0",
+                    "AGENT": agent.name,
+                    # Whose the host's mounts are (Claude's ~/.claude): the agent's user takes that uid.
+                    "HOST_UID": str(os.getuid()), "ENABLED_PLUGINS": " ".join(names)}
+            # A chat has no terminal to attach: its stdio is the bridge's wire, which a pty would mangle.
+            if opts["chat"]:
+                core["AGENT_UI"] = "chat"
+            if opts["task"]:
+                core["AGENT_TASK"] = opts["task"]
+            cid = docker.create(name=f"sandbox-{env['RUN_ID']}", image=image, env={**core, **handed["env"]},
+                                mounts=handed["mounts"], features=handed["features"], ports=handed["ports"],
+                                interactive=True, tty=not opts["chat"], remove=True, host_gateway=True)
+            # The web UI removes the container by name to stop a session.
+            code = docker.start(cid, attach=True, interactive=True)
+        except (Refused, DockerFailed) as e:
+            raise Die(f"Docker: {e}") from None
         return code if code >= 0 else 128 - code
     finally:
         stage.finish()

@@ -8,7 +8,7 @@ import pytest
 def test_project_setup_without_config_builds_the_default_and_runs_nothing(sb):
     run = sb.plugin("project-setup").ok()
     # Every recipe, said: the Dockerfile's default is none, for a project with project-setup off.
-    assert run.args == [] and run.builds == {"BUILD_TOOLS": "python-pip terraform ruff chromium playwright"}
+    assert run.spec == [] and run.builds == {"BUILD_TOOLS": "python-pip terraform ruff chromium playwright"}
 
 
 def test_project_setup_hands_the_build_its_lists_and_the_boot_its_commands(sb):

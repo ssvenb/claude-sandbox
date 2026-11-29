@@ -55,16 +55,24 @@ def in_container(run_id, args):
     That user by number, asked of the container: its entrypoint gives `node` the uid of whoever
     started the run, in /etc/passwd, but `docker exec -u node` still finds the image's (1000), to
     whom git refuses the checkout (dubious ownership) and finds no repository there."""
+    import tempfile
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src/contract/host"))
+    import sandbox_docker  # the host's Docker, through the broker where there is one
     container = f"sandbox-{run_id}"
-    user = subprocess.run(["docker", "exec", "-u", "0", container, "sh", "-c", 'echo "$(id -u node):$(id -g node)"'],
-                          capture_output=True, text=True, check=False)
-    if user.returncode or not user.stdout.strip():
-        sys.exit(f"changes.py: no agent user in {container}: {(user.stderr.strip().splitlines() or ['failed'])[0]}")
+    docker = sandbox_docker.connect()
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            code = docker.exec(container, ["sh", "-c", 'echo "$(id -u node):$(id -g node)"'], user="0",
+                               stdout=out.fileno(), stderr=err.fileno())
+        except (sandbox_docker.Refused, sandbox_docker.DockerFailed) as e:
+            sys.exit(f"changes.py: no agent user in {container}: {e}")
+        out.seek(0), err.seek(0)
+        user = out.read().decode().strip()
+        if code or not user:
+            sys.exit(f"changes.py: no agent user in {container}: {(err.read().decode().strip().splitlines() or ['failed'])[0]}")
     with open(__file__, "rb") as me:
-        return subprocess.run(["docker", "exec", "-i", "-u", user.stdout.strip(), "-w", "/workspace", container,
-                               "python3", "-", *args], stdin=me, check=False).returncode
-
-
+        return docker.exec(container, ["python3", "-", *args], user=user, workdir="/workspace", interactive=True,
+                           stdin=me.fileno())
 if __name__ == "__main__":
     if run_id := os.environ.get("WEB_RUN_ID"):
         sys.exit(in_container(run_id, sys.argv[1:2]))

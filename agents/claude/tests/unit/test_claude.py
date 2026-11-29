@@ -75,7 +75,7 @@ def test_claude_needs_a_token_without_its_home_mounted(sb):
 
 
 def test_claude_token_is_optional_when_a_plugin_brings_credentials(sb):
-    assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1).ok().args == []
+    assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1).ok().spec == []
 
 
 @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
@@ -118,7 +118,7 @@ def test_claude_home_mounts_a_copy_per_run_not_the_host_config(sb, claude_home):
     sb.bash(CLAUDE_STAGE, HOME=sb.tmp / "nobody").dies("no Claude config directory")
     run = sb.bash(CLAUDE_STAGE).ok()
     copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
-    assert run.args == ["-v", f"{copy}:/home/node/.claude"]
+    assert run.spec == [f"mount:rw:/home/node/.claude:{copy}"]
     assert run.env == {}  # AGENT_AUTH_PROVIDED: no token wanted
     custom = sb.tmp / "elsewhere"
     shutil.copytree(claude_home, custom)

@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import sys
 import types
 
 import pytest
@@ -28,19 +29,19 @@ def _undeletable_mirror(sb):
 
 def test_agent_workspace_removes_what_its_containers_wrote_as_root(sb):
     run_dir = _undeletable_mirror(sb)
-    calls = sb.tmp / "docker-calls"
     # Stands in for root in the throwaway container, who may delete anything under the mount.
-    sb.stub("docker", f'''echo "$*" >>"{calls}"
-[ "$1" != images ] || {{ echo 0123abcd; echo 4567cdef; exit; }}
-chmod -R u+w "{run_dir}" && find "{run_dir}" -mindepth 1 -delete
-''')
+    docker = sb.docker(on_start=f'chmod -R u+w "{run_dir}" && find "{run_dir}" -mindepth 1 -delete\n',
+                       images=[{"Id": "0123abcd0123", "RepoTags": ["claude-agent:claude-1"]},
+                               {"Id": "4567cdef4567", "RepoTags": ["claude-agent:copilot-2"]}])
     run = sb.plugin("agent-workspace", AGENT_WORKSPACE_DIR=sb.tmp / "mirrors", AGENT="claude", RESUME=1).ok()
     assert "Clearing" in run.out and "Permission denied" not in run.out + run.err
     assert not run_dir.exists()  # emptied for the run, then removed on exit
-    call = calls.read_text()
-    assert f"-v {run_dir}:/mirror" in call and "--network none" in call
-    # Any of the sandbox's images: each variant has a tag of its own.
-    assert call.splitlines()[0] == "images -q claude-agent" and call.splitlines()[1].endswith(" 0123abcd /mirror -mindepth 1 -delete")
+    # Any of the sandbox's images (each variant has a tag of its own), with nothing but the mirror.
+    assert docker.calls("images")[0][-1] == "claude-agent"
+    [create] = docker.created()[:1]
+    assert f"{run_dir}:/mirror:rw" in create and create[create.index("--network") + 1] == "none"
+    assert create[create.index("--entrypoint") + 1] == "find" and create[create.index("--user") + 1] == "0"
+    assert create[create.index("--"):] == ["--", "0123abcd0123", "/mirror", "-mindepth", "1", "-delete"]
 
 
 def test_agent_workspace_says_how_to_remove_what_it_cannot(sb):
@@ -93,14 +94,19 @@ def vscode():
 
 def test_vscode_runs_in_a_container_of_its_own_with_only_the_mirrors(monkeypatch, vscode):
     monkeypatch.setenv("WEB_SOCKET", "/tmp/sandbox-x/socket/socket")
-    command = vscode.run("/home/me/.agent-workspaces", "/home/me/.local/share/claude-sandbox/vscode")
-    mounts = [command[i + 1] for i, a in enumerate(command) if a == "-v"]
-    assert mounts[:3] == ["/home/me/.local/share/claude-sandbox/vscode:/data",
-                          "/home/me/.agent-workspaces:/home/me/.agent-workspaces",
-                          "/tmp/sandbox-x/socket:/tmp/sandbox-x/socket"]  # not the log next to it
-    assert mounts[3].endswith(":/opt/vscode:ro") and len(mounts) == 4
-    assert {"--cap-drop", "ALL", "no-new-privileges", f"{os.getuid()}:{os.getgid()}"} <= set(command)
-    assert command[-3:] == ["python3", "/opt/vscode/vscode.py", "--serve"]
+    monkeypatch.setenv("WEB_BASE", "/plugins/agent-workspace")
+    request = vscode.run("/home/me/.agent-workspaces", "/home/me/.local/share/claude-sandbox/vscode")
+    mounts = [(m["source"], m["target"], m.get("readonly", False)) for m in request["mounts"]]
+    assert mounts[:3] == [("/home/me/.local/share/claude-sandbox/vscode", "/data", False),
+                          ("/home/me/.agent-workspaces", "/home/me/.agent-workspaces", False),
+                          ("/tmp/sandbox-x/socket", "/tmp/sandbox-x/socket", False)]  # not the log next to it
+    assert mounts[3][1:] == ("/opt/vscode", True) and len(mounts) == 4
+    assert request["drop_capabilities"] and request["user"] == f"{os.getuid()}:{os.getgid()}"
+    assert request["command"] == ["python3", "/opt/vscode/vscode.py", "--serve"]
+    assert request["env"]["WEB_SOCKET"] == "/tmp/sandbox-x/socket/socket"
+    sys.path.insert(0, str(REPO / "src/broker"))
+    import sandbox_api
+    sandbox_api.check("sandbox.create", request)  # a request the broker takes
 
 
 def test_vscode_settings_are_applied_over_the_ones_already_there(tmp_path, vscode):
@@ -123,14 +129,24 @@ class Exec(Exception):
 
 @pytest.fixture
 def execs(monkeypatch, vscode):
-    """vscode.py's execvp and subprocess.run, recorded: .execvp (file, argv), .runs (argv, stdin's name)."""
+    """vscode.py's execvp, and what it asks of the host's Docker (sandbox_docker), recorded:
+    .execvp (file, argv), .runs (each Docker method called, its arguments)."""
     did = types.SimpleNamespace(runs=[])
 
     def execvp(file, argv):
         did.execvp = (file, argv)
         raise Exec
     monkeypatch.setattr(vscode.os, "execvp", execvp)
-    monkeypatch.setattr(vscode.subprocess, "run", lambda argv, stdin=None, **kw: did.runs.append((argv, stdin and stdin.name)))
+
+    class Docker:
+        def __getattr__(self, method):
+            def call(*args, **kw):
+                did.runs.append((method, args, kw))
+                return {"create": "cid", "start": 0, "build": 0}.get(method)
+            return call
+    sys.path.insert(0, str(REPO / "src/contract/host"))
+    import sandbox_docker
+    monkeypatch.setattr(sandbox_docker, "connect", lambda: Docker())
     return did
 
 
@@ -138,15 +154,18 @@ def test_vscode_builds_its_image_and_replaces_a_server_before_this_one(monkeypat
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
     monkeypatch.setenv("WEB_SOCKET", "/tmp/sandbox-x/socket/socket")
     mirrors = tmp_path / "mirrors"
-    with pytest.raises(Exec):
+    monkeypatch.setenv("WEB_BASE", "/plugins/agent-workspace")
+    with pytest.raises(SystemExit) as done:
         vscode.main([str(mirrors)])
     store = tmp_path / "share/claude-sandbox/vscode"
     assert mirrors.is_dir() and store.is_dir()  # made as you, not by docker as root
     name = f"claude-sandbox-vscode-{os.getuid()}"
-    assert execs.runs == [(["docker", "build", "-q", "-t", "claude-sandbox-vscode", "-"],
-                           str(REPO / "plugins/agent-workspace/vscode.Dockerfile")),
-                          (["docker", "rm", "-f", name], None)]
-    assert execs.execvp == ("docker", vscode.run(str(mirrors), store))
+    dockerfile = (REPO / "plugins/agent-workspace/vscode.Dockerfile").read_text()
+    assert execs.runs == [("build", ("claude-sandbox-vscode",), {"dockerfile": dockerfile, "quiet": True}),
+                          ("remove", (name,), {"force": True}),
+                          ("create", (), vscode.run(str(mirrors), store)),
+                          ("start", ("cid",), {"attach": True})]
+    assert done.value.code == 0  # the server's own status
 
 
 def test_vscode_in_its_container_serves_on_the_socket_with_the_settings_applied(monkeypatch, vscode, execs):

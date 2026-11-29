@@ -30,7 +30,10 @@ The host needs Docker with the [Sysbox](https://github.com/nestybox/sysbox) runt
 plus Node 20.19+ to build the web UI. `./install.sh` checks for each and offers to install what is
 missing (`--yes`: without asking): `git`, `jq` and `curl` from your package manager, Docker with
 [its script](https://get.docker.com), Sysbox from its latest `.deb` (Debian/Ubuntu hosts), uv
-from its installer and Node 22 from nodejs.org into `~/.local/node`. It is safe to run again;
+from its installer and Node 22 from nodejs.org into `~/.local/node`. What needs root it installs only as
+root or with sudo that works without a password (`sudo -n`); a user with neither (a dedicated host's
+service user, after an administrator's setup) gets what is missing named, with the command an
+administrator should run, and a failure. It is safe to run again;
 `--no-web` sets up `run.sh` alone, `--dev` adds the test tools, `--project DIR` configures DIR as a
 project (`<its name>.json`, unless there is one), `--bind HOST` has the systemd service listen on HOST (a VPN name, say) rather than
 loopback. `run.sh` builds the image itself, one build at a time on the host (a second session
@@ -59,7 +62,8 @@ keeps less than 40 GB, it sets
 
 keeping whatever else the file says (the old one as `daemon.json.bak`), and restarts Docker, under
 whatever runs on it: the sandboxes running then stop. It happens once; later runs find it set
-(`src/orchestrator/configure-build-cache.sh`). On a Raspberry Pi, keep `/var/lib/docker` on a USB
+(`src/orchestrator/configure-build-cache.sh`). Run by a user with neither root nor sudo, it only
+says what an administrator should set: a dedicated host's provisioning sets it as root. On a Raspberry Pi, keep `/var/lib/docker` on a USB
 SSD rather than the SD card: a build on an SD card stalls every running sandbox and the web UI
 behind it.
 

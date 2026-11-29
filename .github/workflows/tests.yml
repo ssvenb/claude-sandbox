@@ -59,6 +59,7 @@ jobs:
               - *core_code
               - plugins/**
               - agents/**
+              - install.sh
               - tests/*.py
             # The web server, which reads the plugins' and agents' manifests.
             server:

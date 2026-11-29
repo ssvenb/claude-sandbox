@@ -53,14 +53,26 @@ confirm() {
   case "$answer" in y|Y|yes|Yes) return 0 ;; *) return 1 ;; esac
 }
 
-# The system's package manager, as the command that installs packages; empty when unknown.
-pkg_install=""
-sudo=""; [ "$(id -u)" = 0 ] || sudo="sudo"
-if have apt-get; then pkg_install="$sudo apt-get install -y"
-elif have dnf; then pkg_install="$sudo dnf install -y"
-elif have pacman; then pkg_install="$sudo pacman -S --noconfirm"
-elif have zypper; then pkg_install="$sudo zypper install -y"
-elif have brew; then pkg_install="brew install"
+# Root, or sudo that works without asking (sudo -n): only then does this install anything that needs
+# root. A dedicated host runs it as a service user with no sudo at all, after an administrator did
+# the privileged setup once; there, what is missing is said with the command for the administrator.
+sudo=""
+if [ "$(id -u)" = 0 ]; then ROOT=1
+elif have sudo && sudo -n true 2>/dev/null; then ROOT=1 sudo="sudo"
+else ROOT=0
+fi
+
+# The system's package manager, as the command that installs packages (empty when unknown, or when
+# it needs root and there is none), and as the command an administrator would run (admin_install).
+pkg_install="" admin_install=""
+if have apt-get; then admin_install="sudo apt-get install -y"
+elif have dnf; then admin_install="sudo dnf install -y"
+elif have pacman; then admin_install="sudo pacman -S --noconfirm"
+elif have zypper; then admin_install="sudo zypper install -y"
+elif have brew; then admin_install="brew install" pkg_install="brew install"
+fi
+if [ -z "$pkg_install" ] && [ "$ROOT" = 1 ] && [ -n "$admin_install" ]; then
+  pkg_install="${sudo:+sudo }${admin_install#sudo }"  # as root: no sudo in front
 fi
 
 # need <command> <package> <why>: the command, or its package installed after a yes; else a failure
@@ -72,7 +84,10 @@ need() {
   if [ -n "$pkg_install" ] && confirm "$cmd is missing ($why). Install it with: $pkg_install $pkg ?"; then
     $pkg_install "$pkg" && have "$cmd" && { ok "$cmd (installed)"; return 0; }
   fi
-  warn "$cmd is missing: $why.${pkg_install:+ Install it with: $pkg_install $pkg}"
+  if [ -n "$pkg_install" ]; then warn "$cmd is missing: $why. Install it with: $pkg_install $pkg"
+  elif [ -n "$admin_install" ]; then warn "$cmd is missing: $why. Have an administrator install it: $admin_install $pkg"
+  else warn "$cmd is missing: $why."
+  fi
   MISSING+=("$cmd")
 }
 
@@ -83,12 +98,14 @@ need jq jq "the plugins' host stages read their settings with it"
 need curl curl "downloading uv, Docker, Sysbox and Node when they are missing"
 if have docker; then ok docker
 # Its package differs per distribution, and Docker's own repository is usually the better source.
-elif [ "$(uname -s)" = Linux ] && confirm "docker is missing (sandboxes are containers). Install Docker Engine with Docker's script (https://get.docker.com)?"; then
+elif [ "$(uname -s)" = Linux ] && [ "$ROOT" = 1 ] && confirm "docker is missing (sandboxes are containers). Install Docker Engine with Docker's script (https://get.docker.com)?"; then
   curl -fsSL https://get.docker.com | $sudo sh && have docker || die "Docker's install script failed: see the error above."
   [ "$(id -u)" = 0 ] || $sudo usermod -aG docker "$(id -un)"
   ok "docker (installed; log in again for the docker group to apply)"
 else
-  warn "docker is missing: sandboxes are containers. Install Docker Engine: https://docs.docker.com/engine/install/"
+  if [ "$ROOT" = 1 ]; then warn "docker is missing: sandboxes are containers. Install Docker Engine: https://docs.docker.com/engine/install/"
+  else warn "docker is missing: sandboxes are containers. Have it installed by an administrator: curl -fsSL https://get.docker.com | sudo sh && sudo usermod -aG docker $(id -un)"
+  fi
   MISSING+=(docker)
 fi
 if have docker && ! docker info >/dev/null 2>&1; then
@@ -103,7 +120,7 @@ elif have sysbox-runc; then
 # Its package restarts Docker: never under running containers (the dashboard's sync runs this with --yes).
 elif have docker && have dpkg && [ -n "$(docker ps -q 2>/dev/null)" ]; then
   warn "sysbox-runc is missing, and installing it restarts Docker: stop the running containers (docker ps) and run ./install.sh again, or switch the permissions plugin's docker option off in your projects."
-elif have docker && have dpkg \
+elif have docker && have dpkg && [ "$ROOT" = 1 ] \
   && confirm "sysbox-runc is missing (the permissions plugin's docker option runs sandboxes under it). Install Sysbox's latest .deb from GitHub? It restarts Docker."; then
   # A token, where there is one (CI), spares the API's rate limit for anonymous callers; failing, it warns below.
   deb=$(curl -fsSL ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} https://api.github.com/repos/nestybox/sysbox/releases/latest \
@@ -117,10 +134,17 @@ elif have docker && have dpkg \
   fi
   rm -rf "$tmp"
 else
-  warn "sysbox-runc is missing: the permissions plugin's docker option runs sandboxes under it. Install Sysbox (https://github.com/nestybox/sysbox/blob/master/docs/user-guide/install-package.md), or switch the permissions plugin's docker option off in your projects."
+  if [ "$ROOT" = 1 ]; then
+    warn "sysbox-runc is missing: the permissions plugin's docker option runs sandboxes under it. Install Sysbox (https://github.com/nestybox/sysbox/blob/master/docs/user-guide/install-package.md), or switch the permissions plugin's docker option off in your projects."
+  else
+    warn "sysbox-runc is missing: the permissions plugin's docker option runs sandboxes under it. Have an administrator install Sysbox's .deb from https://github.com/nestybox/sysbox/releases (sudo apt-get install -y ./sysbox-ce_<version>.linux_<arch>.deb; it restarts Docker), or switch the permissions plugin's docker option off in your projects."
+  fi
 fi
 have flock || warn "flock (util-linux) is missing: the upstream-proxy plugin needs it."
-[ ${#MISSING[@]} -eq 0 ] || die "Install what is missing (${MISSING[*]}) and run ./install.sh again, or pass --yes to let it."
+if [ ${#MISSING[@]} -gt 0 ]; then
+  [ "$ROOT" = 1 ] || die "Missing: ${MISSING[*]}. This user cannot install them (no root, no sudo): have an administrator install them as said above, then run ./install.sh again."
+  die "Install what is missing (${MISSING[*]}) and run ./install.sh again, or pass --yes to let it."
+fi
 
 step "Python environment (uv)"
 if ! have uv; then
@@ -148,8 +172,9 @@ ok "environment: $here/.venv"
 # Docker's build cache must hold the image's layers (~3.5 GB, a few projects' variants), or
 # BuildKit's garbage collector evicts them and nearly every session start rebuilds from scratch.
 # Below 40GB it is set, and Docker restarted under whatever runs on it: once, the next run finds it set.
+# Without root it is only said: a host's provisioning sets it for its service user.
 if have docker && [ "$(uname -s)" = Linux ]; then
-  if gc_done=$(SUDO=$sudo "$here/src/orchestrator/configure-build-cache.sh" "$here/.venv/bin/python" "${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"); then
+  if gc_done=$(SUDO=$sudo ROOT=$ROOT "$here/src/orchestrator/configure-build-cache.sh" "$here/.venv/bin/python" "${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"); then
     ok "$gc_done"
   else
     warn "Docker's build cache is not set (see above): the image may be rebuilt from scratch on most session starts."

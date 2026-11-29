@@ -78,7 +78,7 @@ def test_the_configured_file_keeps_what_else_it_says(tmp_path, gc, configured):
 SCRIPT = REPO / "src/orchestrator/configure-build-cache.sh"
 
 
-def _configure(tmp_path, content, systemd=True):
+def _configure(tmp_path, content, systemd=True, root="1"):
     """The script over a daemon.json in tmp_path, with no sudo and Docker's restart stood in for."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
@@ -91,7 +91,7 @@ def _configure(tmp_path, content, systemd=True):
     if content is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
-    env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin", "SUDO": ""}
+    env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin", "SUDO": "", "ROOT": root}
     done = subprocess.run([SCRIPT, sys.executable, path], env=env, capture_output=True, text=True)
     done.path, done.restarts = path, log.read_text().splitlines() if log.exists() else []
     return done
@@ -121,6 +121,16 @@ def test_a_daemon_json_it_cannot_read_is_left_alone(tmp_path):
     done = _configure(tmp_path, "{not json")
     assert done.returncode == 1 and "could not be read" in done.stderr
     assert done.path.read_text() == "{not json" and done.restarts == []
+
+
+def test_without_root_it_says_what_an_administrator_should_do_and_changes_nothing(tmp_path):
+    """#150: a host's service user has no root and no sudo; its provisioning sets the cache."""
+    old = '{"builder": {"gc": {"defaultKeepStorage": "2GB"}}}'
+    done = _configure(tmp_path, old, root="0")
+    assert done.returncode == 1 and "have an administrator set" in done.stderr and "restart Docker" in done.stderr
+    assert done.path.read_text() == old and done.restarts == [] and not (done.path.parent / "daemon.json.bak").exists()
+    done = _configure(tmp_path, '{"builder": {"gc": {"defaultKeepStorage": "40GB"}}}', root="0")
+    assert done.returncode == 0 and "keeps 40GB or more" in done.stdout
 
 
 def test_install_sh_configures_the_build_cache():

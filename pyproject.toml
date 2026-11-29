@@ -17,11 +17,13 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=8",
-    "playwright>=1.45",  # tests/test_web_ui.py; then `uv run playwright install chromium`
+    "playwright>=1.45",  # web/tests/e2e/test_ui.py; then `uv run playwright install chromium`
 ]
 
 [tool.uv]
 package = false  # an application run from its checkout (run.sh, src/server/server.py), not a library
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "src", "plugins", "agents", "web/tests"]  # each component's tests/, and the shared ones
+pythonpath = ["tests"]  # its support package
+addopts = ["--import-mode=importlib"]  # the same file name may be a unit and an integration test

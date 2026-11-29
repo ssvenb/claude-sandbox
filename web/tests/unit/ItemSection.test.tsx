@@ -1,0 +1,28 @@
+import { act, fireEvent, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { ItemSection } from '@ui/components/dashboard/ItemSection';
+import { onBoard } from './board';
+import { item } from './fixtures';
+
+describe('ItemSection', () => {
+  it('lists its items under its title, with how many, each a link with its mark, ref and note', () => {
+    const { container, actions } = onBoard(<ItemSection project="/p" list={{ title: 'Pull requests', items: [
+      item({ ref: '#4', title: 'By hand', status: 'ok', note: 'Draft', url: 'https://pr/4' }), item({ title: 'Plain' }),
+    ] }} />);
+    expect(container.querySelector('h4')!.textContent).toBe('Pull requests2');
+    const link = screen.getByRole('link', { name: /By hand/ });
+    expect([link.textContent, link.getAttribute('href')]).toEqual(['✓#4Draft: By hand', 'https://pr/4']);
+    fireEvent.click(link);
+    expect(actions.openItem).toHaveBeenCalled();
+  });
+
+  it("resumes an item's run, and starts a session on its task", async () => {
+    const { actions } = onBoard(<ItemSection project="/p" list={{ title: 'x', items: [
+      item({ run_id: 'r1' }), item({ start: { label: 'Resolve', task: 'Fix issue #7' } }),
+    ] }} />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resolve' })); });
+    expect(actions.start.mock.calls).toEqual([
+      [{ project: '/p', kind: 'resume', run_id: 'r1' }], [{ project: '/p', kind: 'run', task: 'Fix issue #7' }]]);
+  });
+});

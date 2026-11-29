@@ -11,7 +11,7 @@ import subprocess
 import time
 
 import pytest
-from conftest import REPO
+from support.harness import REPO
 
 BASE = os.environ.get("SANDBOX_E2E_IMAGE")
 AGENT = os.environ.get("SANDBOX_E2E_AGENT", "claude")

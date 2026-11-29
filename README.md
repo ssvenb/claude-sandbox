@@ -422,6 +422,7 @@ executed), so their `export`s survive into the rest of the boot sequence.
 | `agent-init.sh` | `node` | in the container, just before Claude starts |
 | `settings.json` | — | merged into the managed policy at boot |
 | `bin/` | `node` | world-executable helpers (hook scripts, the agent stage's daemons), chmod 555 |
+| `tests/` | — | the plugin's tests (`unit/`, `integration/`), run by pytest (and vitest for `web/`); kept out of the image |
 
 Everything lands root-owned and read-only under `/opt/plugins`, so the agent does not edit its
 guardrails by accident. Guardrails only: the agent can be root in its container (the `docker`
@@ -1101,7 +1102,7 @@ The core is grouped by role under `src/`; each folder has one reason to change.
 | [web/](web) | the web UI's pages — a React app (Vite, TypeScript): the dashboard and a session's chat (`src/pages`), their components by feature (`src/components`), `src/hooks`, `src/api`, `src/lib`, `src/styles` |
 | [agents/](agents) | the agents themselves |
 | [plugins/](plugins) | the plugins themselves |
-| [tests/](tests) | pytest suite (`uv run pytest`); `tests/e2e` boots the built image |
+| [tests/](tests) | what the tests share and what spans components: `support/` (the harness and the fixtures, registered by the root [conftest.py](conftest.py)), `stubs/`, `run.sh` end to end, the manifests, every agent's launch and chat bridge, and `e2e/` (boots the built image). Each component keeps its own tests beside it: `src/<part>/tests`, `plugins/<name>/tests`, `agents/<name>/tests`, `web/tests` (the page's under vitest, `npm test` in web, and the pages in a browser, `web/tests/e2e`), each with `unit/` (one part, what it talks to stood in for) and `integration/` (parts run together). `uv run pytest` runs every Python one; CI runs a component's only when something it depends on changed |
 
 ## Dependencies
 

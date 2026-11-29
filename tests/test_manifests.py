@@ -5,8 +5,7 @@ import subprocess
 import sys
 
 import pytest
-
-from conftest import REPO
+from support.harness import REPO
 
 PLUGINS = sorted(p.parent.name for p in REPO.glob("plugins/*/plugin.json"))
 AGENTS = sorted(p.parent.name for p in REPO.glob("agents/*/agent.json"))

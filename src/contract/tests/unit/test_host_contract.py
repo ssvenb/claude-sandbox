@@ -1,0 +1,147 @@
+"""src/contract/host/plugins.sh: what a host.sh or web.sh is sourced with (pass_*, on_exit,
+after_host_stages, web_*)."""
+import json
+
+import pytest
+
+# --- contract/host/plugins.sh: what a host.sh is sourced with ---------------------------------------
+
+def test_pass_helpers_build_the_docker_command_line(sb, tmp_path):
+    run = sb.bash(f'SET=value EMPTY=""\npass_env SET EMPTY UNSET\npass_value COMPUTED "a b"\n'
+                  f'pass_arg --cap-add=NET_ADMIN --device=/dev/net/tun\npass_mount "{tmp_path}" /data ro\n'
+                  f'pass_mount "{tmp_path}" /rw\npass_build_arg EXTRA "x y"').ok()
+    assert run.args == ["-e", "SET=value", "-e", "COMPUTED=a b", "--cap-add=NET_ADMIN",
+                        "--device=/dev/net/tun", "-v", f"{tmp_path}:/data:ro", "-v", f"{tmp_path}:/rw"]
+    assert run.build_args == ["--build-arg", "EXTRA=x y"]
+
+
+def test_mounting_a_missing_path_fails_naming_the_plugin(sb):
+    sb.bash("PLUGIN_NAME=demo\npass_mount /no/such/path /x").dies("Plugin 'demo' wants to mount '/no/such/path'")
+
+
+@pytest.mark.parametrize("ending", ["true", "die boom"])
+def test_exit_hooks_all_run_in_order_however_the_run_ends(sb, ending):
+    log = sb.tmp / "hooks.log"
+    sb.bash(f'on_exit "echo first >>{log}"\non_exit "echo second >>{log}"\n{ending}')
+    assert log.read_text() == "first\nsecond\n"
+
+
+# --- after_host_stages: what runs once every host stage is done -----------------------------------
+
+def test_after_host_stages_runs_once_every_host_stage_is_done(sb, fake_plugins):
+    """For a value a plugin of a higher priority sets: one, a low one, sees two's REPO_URL."""
+    fake_plugins("one", 'late() { echo "late sees ${REPO_URL:-nothing}"; pass_arg --late; }\nafter_host_stages late\n')
+    fake_plugins("two", 'REPO_URL=https://github.com/o/r\npass_arg --two\n')
+    run = sb.bash("plugins_host_stage\nplugins_after_host_stages", PLUGIN_ROOT=fake_plugins.root,
+                  ENABLED_PLUGINS="one two").ok()
+    assert run.out == "late sees https://github.com/o/r\n" and run.args == ["--two", "--late"]
+
+
+def test_after_host_stages_takes_only_a_function(sb):
+    sb.bash("PLUGIN_NAME=demo\nafter_host_stages nope").dies("after_host_stages names 'nope', which is not a shell function")
+
+
+def test_nothing_after_the_host_stages_by_default(sb):
+    assert sb.bash("plugins_after_host_stages").ok().out == ""
+
+
+def test_web_poll_keeps_the_shortest_interval_and_web_start_names_its_plugin(sb):
+    out = sb.tmp / "web.json"
+    sb.bash("""web_poll 120; web_poll 30; web_poll 300
+PLUGIN_NAME=watcher web_start '{"key": "k", "task": "do it"}'
+printf '%s' "$WEB_JSON" >'""" + str(out) + "'").ok()
+    said = json.loads(out.read_text())
+    assert said["poll"] == 30 and said["starts"] == [{"key": "k", "task": "do it", "plugin": "watcher"}]
+    sb.bash("web_poll soon").dies("web_poll takes seconds")
+
+
+def test_the_kernel_puts_items_in_sections_or_on_a_runs_session_row(sb):
+    """web_list makes a section, web_session_item puts an item on a run's row, web_tie_items hands
+    a section's items to the run its filter names (null or "" leaves one where it is)."""
+    out = sb.tmp / "web.json"
+    sb.bash("""web_list Builds '[{"title": "a", "url": "ua", "job": "x/0a1b2c"}, {"title": "b", "url": "ub"}]'
+web_session_item 0a1b2c '{"title": "Preview", "url": "up", "ref": "app"}'
+PLUGIN_NAME=builds web_run_items '[{"title": "c", "url": "uc", "job": "y/0a1b2c", "on_delete": {"action": "cancel", "arg": "c"}},
+                                   {"title": "d", "url": "ud"}]'
+web_tie_items '(.job // "") | split("/") | .[1]'
+printf '%s' "$WEB_JSON" >'""" + str(out) + "'").ok()
+    said = json.loads(out.read_text())
+    assert said["lists"] == [{"title": "Builds", "items": [
+        {"title": "a", "url": "ua", "job": "x/0a1b2c", "run_id": "0a1b2c"}, {"title": "b", "url": "ub"}]}]
+    assert said["session_items"] == [{"title": "Preview", "url": "up", "ref": "app", "run_id": "0a1b2c"}]
+    # Run items: tied the same way; each on_delete names the plugin that will do it.
+    assert said["run_items"] == [{"title": "c", "url": "uc", "job": "y/0a1b2c", "run_id": "0a1b2c",
+                                  "on_delete": {"action": "cancel", "arg": "c", "plugin": "builds"}},
+                                 {"title": "d", "url": "ud"}]
+
+
+def test_the_web_helpers_describe_the_page(sb):
+    """web_live_items, web_note, web_checkout, web_command, web_server, web_on_status (whose
+    arguments are the command's, options too: jq took `--stat` for its own), and web_map_items
+    over the items of sections and of runs alike."""
+    out = sb.tmp / "web.json"
+    sb.bash("""PLUGIN_NAME=demo
+web_list A '[{"title": "a", "url": "u"}]'
+web_run_items '[{"title": "r", "url": "v"}]'
+web_map_items '.title |= ascii_upcase'
+web_live_items /tmp/live.json
+web_note "no token"
+web_checkout '/m/*-{run_id}'
+web_command diff git diff --stat
+web_server node server.mjs "a b"
+web_on_status ./notify.sh --quiet
+printf '%s' "$WEB_JSON" >'""" + str(out) + "'").ok()
+    said = json.loads(out.read_text())
+    assert said["lists"] == [{"title": "A", "items": [{"title": "A", "url": "u"}]}]
+    assert said["run_items"] == [{"title": "R", "url": "v"}]
+    assert (said["live"], said["notes"], said["checkout"]) == (["/tmp/live.json"], ["no token"], "/m/*-{run_id}")
+    assert said["commands"] == {"demo": {"diff": ["git", "diff", "--stat"]}}
+    assert said["servers"] == {"demo": ["node", "server.mjs", "a b"]}
+    assert said["on_status"] == {"demo": ["./notify.sh", "--quiet"]}
+
+
+def test_a_later_plugin_takes_what_an_earlier_one_handed_the_sandbox(sb):
+    """plugin_docker_args: only what that plugin's host stage added; plugin_siblings: the enabled
+    ones whose manifest says "sibling": true, once their host stage ran."""
+    root = sb.tmp / "plugins"
+    for name, manifest, host in (
+            ("proxy", {"sibling": True}, "pass_arg --proxy\npass_value P 1\n"),
+            ("plain", {}, "pass_arg --plain\n"),
+            ("taker", {}, ('plugin_docker_args proxy\necho "took ${PLUGIN_DOCKER_ARGS[*]}"\n'
+                           'echo "siblings $(plugin_siblings | paste -sd, -)"\n')),
+            ("late", {"sibling": True}, "pass_arg --late\n")):
+        (root / name).mkdir(parents=True)
+        (root / name / "plugin.json").write_text(json.dumps(manifest))
+        (root / name / "host.sh").write_text(host)
+    run = sb.bash("plugins_host_stage", PLUGIN_ROOT=root, ENABLED_PLUGINS="proxy plain taker late").ok()
+    assert "took --proxy -e P=1\nsiblings proxy\n" in run.out
+    (root / "taker/host.sh").write_text("plugin_docker_args late\n")
+    sb.bash("plugins_host_stage", PLUGIN_ROOT=root, ENABLED_PLUGINS="proxy taker late").dies(
+        "Plugin 'taker' wants what 'late' hands the sandbox, but 'late' is not enabled or comes after it.")
+
+
+def test_the_agents_home_args_are_kept_for_a_sibling(sb):
+    agent = sb.tmp / "agent"
+    agent.mkdir()
+    (agent / "home.sh").write_text("pass_arg -v /h:/home/node\n")
+    run = sb.bash('pass_arg --before\nagent_home_stage\npass_arg --after\necho "${AGENT_HOME_ARGS[*]}"', AGENT_DIR=agent).ok()
+    assert run.out == "-v /h:/home/node\n" and run.args == ["--before", "-v", "/h:/home/node", "--after"]
+    assert sb.bash('agent_home_stage\necho "[${AGENT_HOME_ARGS[*]}]"', AGENT_DIR=sb.tmp).ok().out == "[]\n"
+
+
+@pytest.mark.parametrize("enabled, web, message", [
+    ("other", None, "Plugin 'demo' is not enabled for this project."),
+    ("demo", None, "Plugin 'demo' has no web.sh."),
+    ("demo", "web_note 'Not allowed: 403'\n", "❌ Not allowed: 403"),
+    ("demo", "false\n", "❌ demo did not do 'close'"),
+])
+def test_a_web_action_fails_unless_its_plugin_says_it_did_it(sb, enabled, web, message):
+    root = sb.tmp / "plugins"
+    (root / "demo").mkdir(parents=True)
+    if web:
+        (root / "demo/web.sh").write_text(web)
+    sb.bash("plugins_web_action demo close 3", PLUGIN_ROOT=root, ENABLED_PLUGINS=enabled).dies(message)
+
+
+def test_project_plugin_setting_without_a_project_file_is_the_default(sb):
+    assert sb.bash('echo "[$(project_plugin_setting demo .x dflt)][$(project_plugin_setting demo .x)]"').ok().out == "[dflt][]\n"

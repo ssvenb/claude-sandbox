@@ -1,0 +1,579 @@
+"""plugins/upstream-proxy in parts: its container stage, host/proxy.py's routes, credentials, request
+handler and command line (the upstream faked), bin/forward.py's bridge and command line."""
+import datetime
+import http.client
+import io
+import json
+import os
+import re
+import socket
+import sys
+import threading
+import time
+import types
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import google.auth.exceptions
+import google.auth.impersonated_credentials
+import pytest
+from support.harness import load, stage
+
+
+def test_upstream_proxy_lists_the_proxied_endpoints(sb):
+    assert stage(sb, "upstream-proxy").prompt == ""
+    prompt = stage(sb, "upstream-proxy", UPSTREAM_PROXY_PORTS="api:8081 gcs:8083").prompt
+    assert "- `api` at http://127.0.0.1:8081\n- `gcs` at http://127.0.0.1:8083\n" in prompt
+    assert "placeholder keys" in prompt
+
+
+@pytest.fixture
+def sockets(sb):
+    """The container's /run/upstream-proxy with an api socket in it, and a forward.py that records its
+    arguments (and fails with .fail set)."""
+    path = sb.tmp / "sockets"
+    path.mkdir()
+    sock = socket.socket(socket.AF_UNIX)
+    sock.bind(str(path / "api.sock"))
+    plugin = sb.tmp / "plugin"
+    (plugin / "bin").mkdir(parents=True)
+    (plugin / "bin/forward.py").write_text(f'#!/bin/sh\necho "$*" >"{sb.tmp}/forwarded"\nexit ${{FAIL:-0}}\n')
+    (plugin / "bin/forward.py").chmod(0o755)
+    yield types.SimpleNamespace(path=path, plugin=plugin, forwarded=sb.tmp / "forwarded")
+    sock.close()
+
+
+def test_upstream_proxy_forwards_each_routes_port_to_its_socket(sb, relocated, sockets):
+    run = relocated("upstream-proxy", {"/run/upstream-proxy": sockets.path}, PLUGIN_DIR=sockets.plugin,
+                    UPSTREAM_PROXY_PORTS="api:8081 gone:8082").ok()
+    assert sockets.forwarded.read_text() == f"--log {sb.home}/.cache/upstream-proxy.log 8081={sockets.path}/api.sock\n"
+    assert f"{sockets.path}/gone.sock is missing, skipping gone" in run.err
+    assert "🔌 upstream-proxy: 127.0.0.1:8081 → api" in run.out
+
+
+def test_upstream_proxy_starts_no_forwarder_without_a_socket_and_fails_the_boot_when_it_cannot(sb, relocated, sockets):
+    relocated("upstream-proxy", {"/run/upstream-proxy": sockets.path}, PLUGIN_DIR=sockets.plugin,
+              UPSTREAM_PROXY_PORTS="gone:8082").ok()
+    assert not sockets.forwarded.exists()
+    run = relocated("upstream-proxy", {"/run/upstream-proxy": sockets.path}, PLUGIN_DIR=sockets.plugin,
+                    UPSTREAM_PROXY_PORTS="api:8081", FAIL="1")
+    assert run.code != 0 and sockets.forwarded.exists()  # a port it cannot bind fails the start
+
+
+proxy = load("plugins/upstream-proxy/host/proxy.py")
+
+
+# --- units ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("ctype, rewritable", [
+    ("application/json", True), ("application/json; charset=utf-8", True),
+    ("application/problem+json", True), ("text/html", True), ("application/atom+xml", True),
+    ("application/x-www-form-urlencoded", True), ("Application/JSON", True),
+    ("application/octet-stream", False), ("image/png", False), ("", False),
+])
+def test_rewritable_content_types(ctype, rewritable):
+    assert proxy._rewritable(ctype) is rewritable
+
+
+@pytest.fixture
+def auth(tmp_path, monkeypatch):
+    """Writes the authentications file the proxy reads (--auth-file), readable by its owner alone."""
+    file = tmp_path / "auth.json"
+
+    def write(entries, mode=0o600):
+        file.write_text(json.dumps(entries))
+        file.chmod(mode)
+    monkeypatch.setattr(proxy, "AUTH_FILE", str(file))
+    write.file = file
+    return write
+
+
+@pytest.mark.parametrize("spec, headers", [
+    ({}, {}),
+    ({"header": "x-api-key"}, {}),  # no credential named: no authentication
+    ({"credential": "openai"}, {"Authorization": "Bearer sk-1"}),
+    ({"credential": "openai", "header": "x-api-key"}, {"x-api-key": "sk-1"}),
+])
+def test_an_api_key_is_sent_as_a_bearer_token_or_in_the_header_named(auth, spec, headers):
+    auth({"openai": {"type": "api-key", "key": "sk-1"}})
+    assert proxy._Injector(spec).headers() == headers
+
+
+def test_a_credential_is_read_on_every_use_from_a_file_only_its_owner_can_read(auth, monkeypatch):
+    auth({"openai": {"type": "api-key", "key": "sk-1"}, "coder": {"type": "github-app", "appId": "1"},
+          "half": {"type": "oauth2-client", "tokenUrl": "https://idp/token", "clientId": "i"}})
+    inj = proxy._Injector({"credential": "openai"})
+    assert inj.headers() == {"Authorization": "Bearer sk-1"}
+    auth({"openai": {"type": "api-key", "key": "sk-2"}, "coder": {"type": "github-app"},
+          "half": {"type": "oauth2-client", "tokenUrl": "https://idp/token", "clientId": "i"}})
+    assert inj.headers() == {"Authorization": "Bearer sk-2"}  # rotated: no restart
+    for name, message in (("nobody", "has no authentication of that name"),
+                          ("coder", "is a github-app; a route takes an api-key, oauth2-client, gcp-service-account"),
+                          ("half", "lacks clientSecret")):
+        with pytest.raises(ValueError, match=f"auth.credential '{name}'.*{re.escape(message)}"):
+            proxy._Injector({"credential": name}).headers()
+    auth({"openai": {"type": "api-key", "key": "sk-2"}}, 0o644)
+    with pytest.raises(ValueError, match="readable by you alone"):
+        inj.headers()
+    monkeypatch.setattr(proxy, "AUTH_FILE", None)
+    with pytest.raises(ValueError, match="needs the authentications file"):
+        inj.headers()
+
+
+def fake_urlopen(monkeypatch, body):
+    calls = []
+
+    def urlopen(req, *a, **k):
+        calls.append(req)
+        return io.BytesIO(json.dumps(body).encode())
+    monkeypatch.setattr(proxy.urllib.request, "urlopen", urlopen)
+    return calls
+
+
+def test_oauth2_token_is_fetched_once_and_cached(auth, monkeypatch):
+    auth({"idp": {"type": "oauth2-client", "tokenUrl": "https://idp/token", "audience": "https://api",
+                  "clientId": "cid", "clientSecret": "csec"}})
+    calls = fake_urlopen(monkeypatch, {"access_token": "minted", "expires_in": 3600})
+    inj = proxy._Injector({"credential": "idp"})
+    assert inj.headers() == {"Authorization": "Bearer minted"}
+    assert inj.headers() == {"Authorization": "Bearer minted"}
+    [req] = calls
+    assert (req.full_url, req.get_method()) == ("https://idp/token", "POST")
+    assert json.loads(req.data) == {"grant_type": "client_credentials", "client_id": "cid",
+                                    "client_secret": "csec", "audience": "https://api"}
+
+
+def test_oauth2_token_renews_a_minute_before_expiry(auth, monkeypatch):
+    auth({"idp": {"type": "oauth2-client", "tokenUrl": "https://idp/token", "clientId": "i", "clientSecret": "s"}})
+    fake_urlopen(monkeypatch, {"access_token": "t", "expires_in": 600})
+    inj = proxy._Injector({"credential": "idp"})
+    inj.headers()
+    assert 535 < inj._expires - time.time() <= 540
+
+
+class FakeCreds:
+    """google-auth credentials: the host's login, or one impersonating target_principal."""
+    def __init__(self, log, target_principal=None, **kw):
+        self.log, self.who, self.token, self.expiry = log, target_principal, None, None
+
+    def refresh(self, request):
+        self.log.append(self.who)
+        self.token = "host-token"
+        self.expiry = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(hours=1)
+
+
+@pytest.fixture
+def gcloud(monkeypatch):
+    """The host's application default credentials, faked; the accounts tokens were minted for."""
+    log = []
+    monkeypatch.setattr(google.auth, "default", lambda scopes: (FakeCreds(log), None))
+    monkeypatch.setattr(google.auth.impersonated_credentials, "Credentials",
+                        lambda source_credentials, **kw: FakeCreds(log, **kw))
+    return log
+
+
+def test_gcp_token_impersonates_the_service_account(gcloud, auth):
+    auth({"gcs": {"type": "gcp-service-account", "serviceAccount": "reader@p.iam.gserviceaccount.com"}})
+    inj = proxy._Injector({"credential": "gcs"})
+    assert inj.headers() == {"Authorization": "Bearer host-token"}
+    assert inj.headers() == {"Authorization": "Bearer host-token"}
+    assert gcloud == ["reader@p.iam.gserviceaccount.com"]  # minted once, for the service account
+
+
+def test_gcp_access_boundary_downscopes_through_sts(gcloud, auth, monkeypatch):
+    auth({"me": {"type": "gcp-service-account"}})  # no serviceAccount: the host's own account
+    calls = fake_urlopen(monkeypatch, {"access_token": "downscoped", "expires_in": 1800})
+    boundary = {"accessBoundaryRules": [{"availableResource": "//storage.googleapis.com/projects/_/buckets/b"}]}
+    inj = proxy._Injector({"credential": "me", "accessBoundary": boundary})
+    assert inj.headers() == {"Authorization": "Bearer downscoped"}
+    [req] = calls
+    assert req.full_url == "https://sts.googleapis.com/v1/token"
+    form = dict(urllib.parse.parse_qsl(req.data.decode()))
+    assert form["subject_token"] == "host-token"
+    assert json.loads(form["options"]) == {"accessBoundary": boundary}
+    assert 1195 < inj._expires - time.time() <= 1200
+
+
+def test_gcp_route_fails_at_startup_without_a_host_login(auth, monkeypatch):
+    auth({"gcs": {"type": "gcp-service-account"}})
+
+    def no_login(scopes):
+        raise google.auth.exceptions.DefaultCredentialsError("please log in")
+    monkeypatch.setattr(google.auth, "default", no_login)
+    with pytest.raises(RuntimeError, match="application-default login.*please log in"):
+        proxy._Route({"name": "gcs", "upstream": "https://storage.googleapis.com", "auth": {"credential": "gcs"}})
+
+
+def route(**cfg):
+    return proxy._Route({"name": "r", "upstream": "https://api.example.com", **cfg})
+
+
+@pytest.mark.parametrize("cfg, message", [
+    ({"upstream": "api.example.com"}, "absolute http"),
+    ({"allowMethods": []}, "allowMethods is empty"),
+    ({"allowPaths": []}, "allowPaths is empty"),
+    ({"auth": {"type": "bearer", "valueEnv": "DEEPSEEK_API_KEY"}}, r"auth.type, auth.valueEnv is not read"),
+])
+def test_route_validation(cfg, message):
+    with pytest.raises(ValueError, match=message):
+        route(**cfg)
+
+
+def test_route_upstream_expands_host_variables(monkeypatch):
+    monkeypatch.setenv("API_URL", "https://real.example.com/")
+    assert route(upstream="${API_URL}").upstream == "https://real.example.com"
+
+
+def test_route_allowlists():
+    r = route(allowMethods=["get", "POST"], allowPaths=["/v1/", "/health"])
+    assert r.permits("GET", "/v1/items") and r.permits("post", "/health")
+    assert not r.permits("DELETE", "/v1/items")
+    assert not r.permits("GET", "/v2/items")
+    assert route().permits("PURGE", "/anything")
+
+
+@pytest.mark.parametrize("path, ok", [
+    ("/v1/items", True), ("/v1/", True), ("/v1", False), ("/v1/a%20b", True), ("/v%31/items", True),
+    ("/models", True), ("/models/x", True), ("/modelsX", False), ("/models%2Fx", False),
+    ("/v1/../admin", False), ("/v1/%2e%2e/admin", False), ("/v1/%252e%252e/admin", False),
+    ("/v1/..;/admin", False), ("/v1/..%5cadmin", False), ("/v1/./items", False), ("/v1%2F..%2Fadmin", False),
+])
+def test_route_paths_match_whole_decoded_segments_and_refuse_dot_segments(path, ok):
+    assert route(allowPaths=["/v1/", "/models"]).permits("GET", path) is ok
+
+
+def test_route_rewrites_local_url_both_ways():
+    r = route(port=8081)
+    assert r.local_url == "http://127.0.0.1:8081" and r.rewrites
+    out = r.to_upstream(b'{"cb": "http://127.0.0.1:8081/hook", "host": "127.0.0.1:8081"}')
+    assert out == b'{"cb": "https://api.example.com/hook", "host": "api.example.com"}'
+    assert r.to_local(out) == b'{"cb": "http://127.0.0.1:8081/hook", "host": "127.0.0.1:8081"}'
+
+
+@pytest.mark.parametrize("cfg, local_url, rewrites", [
+    ({"localUrl": "http://api.sandbox/"}, "http://api.sandbox", True),
+    ({"port": 8081, "rewriteUrls": False}, "http://127.0.0.1:8081", False),
+    ({}, "", False),
+])
+def test_route_local_url_options(cfg, local_url, rewrites):
+    r = route(**cfg)
+    assert (r.local_url, r.rewrites) == (local_url, rewrites)
+
+
+
+# --- the request handler, in front of a faked urlopen --------------------------------------
+
+class Upstream:
+    """urllib's urlopen, faked: records each request; answers with .reply (status, headers, body),
+    or raises .error. Its URL is https://api.example.com."""
+    def __init__(self):
+        self.seen, self.error = [], None
+        self.reply = (200, {"Content-Type": "application/json"}, b"{}")
+
+    def __call__(self, req, timeout=None, context=None):
+        self.seen.append(req)
+        if self.error:
+            raise self.error
+        status, headers, body = self.reply
+        msg = http.client.HTTPMessage()
+        for k, v in headers.items():
+            msg[k] = v
+        if status >= 400:
+            raise urllib.error.HTTPError(req.full_url, status, "", msg, io.BytesIO(body))
+        resp = io.BytesIO(body)
+        resp.status, resp.headers = status, msg
+        return resp
+
+    def headers(self, i=0):
+        """What the i-th request sent, by lowercase name."""
+        return {k.lower(): v for k, v in self.seen[i].header_items()}
+
+
+def unix_request(path, method, url, body=None, headers=None):
+    conn = http.client.HTTPConnection("localhost", timeout=10)
+    conn.sock = socket.socket(socket.AF_UNIX)
+    conn.sock.settimeout(10)
+    conn.sock.connect(str(path))
+    conn.request(method, url, body=body, headers=headers or {})
+    resp = conn.getresponse()
+    data = resp.read()
+    conn.close()
+    return resp, data
+
+
+@pytest.fixture
+def served(short_tmp, monkeypatch, auth):
+    """A route's handler on a unix socket, its upstream an Upstream; call it with the route's
+    config, then .request(method, path, body, headers) through it."""
+    upstream = Upstream()
+    monkeypatch.setattr(proxy.urllib.request, "urlopen", upstream)
+    auth({"api": {"type": "api-key", "key": "real-key"}})
+    servers = []
+
+    def serve(**cfg):
+        path = short_tmp / f"r{len(servers)}.sock"
+        server = proxy._UnixServer(str(path), proxy._handler_for(route(**cfg)))
+        servers.append(server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        upstream.request = lambda *a, **k: unix_request(path, *a, **k)
+        return upstream
+    yield serve
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_clients_credentials_and_host_are_dropped_and_the_routes_injected(served):
+    up = served(auth={"credential": "api"})
+    up.request("GET", "/v1/x?q=1", headers={"Authorization": "Bearer placeholder", "X-Api-Key": "p",
+                                             "Api-Key": "p", "Accept-Encoding": "gzip", "X-Trace": "kept"})
+    [req] = up.seen
+    assert (req.get_method(), req.full_url) == ("GET", "https://api.example.com/v1/x?q=1")
+    sent = up.headers()
+    assert sent["authorization"] == "Bearer real-key" and sent["x-trace"] == "kept"
+    assert not {"x-api-key", "api-key", "accept-encoding", "host"} & set(sent)
+
+
+def test_a_route_without_a_credential_sends_no_authorization(served):
+    up = served()
+    up.request("POST", "/chat", body=b"{}", headers={"Authorization": "Bearer sk-via-proxy"})
+    assert "authorization" not in up.headers()
+
+
+def test_urls_are_rewritten_in_text_bodies_and_headers_both_ways(served):
+    up = served(port=8081)
+    up.reply = (200, {"Content-Type": "application/json", "Location": "https://api.example.com/next",
+                      "Content-Encoding": "identity", "X-Up": "1"}, b'{"self": "https://api.example.com/x"}')
+    body = b'{"cb": "http://127.0.0.1:8081/hook"}'
+    resp, data = up.request("POST", "/x", body=body, headers={
+        "content-type": "application/json", "Referer": "http://127.0.0.1:8081/page"})  # node's lowercase names
+    assert up.seen[0].data == b'{"cb": "https://api.example.com/hook"}'
+    assert up.headers()["content-length"] == str(len(up.seen[0].data))
+    assert up.headers()["referer"] == "https://api.example.com/page"
+    assert data == b'{"self": "http://127.0.0.1:8081/x"}'
+    assert resp.getheader("Location") == "http://127.0.0.1:8081/next" and resp.getheader("X-Up") == "1"
+    assert resp.getheader("Content-Encoding") is None
+    assert int(resp.getheader("Content-Length")) == len(data)
+
+
+def test_binary_bodies_pass_byte_for_byte(served):
+    up = served(port=8081)
+    up.reply = (200, {"Content-Type": "image/png"}, b"https://api.example.com")
+    _, data = up.request("PUT", "/blob", body=b"http://127.0.0.1:8081",
+                         headers={"Content-Type": "application/octet-stream"})
+    assert up.seen[0].data == b"http://127.0.0.1:8081" and data == b"https://api.example.com"
+
+
+def test_what_the_allowlists_refuse_never_reaches_the_upstream(served):
+    up = served(allowMethods=["GET"], allowPaths=["/v1/"])
+    assert up.request("GET", "/v1/x")[0].status == 200
+    for method, path in (("DELETE", "/v1/x"), ("GET", "/admin"), ("GET", "/v1/../admin")):
+        resp, data = up.request(method, path)
+        assert resp.status == 403 and "is not permitted by the sandbox proxy" in json.loads(data)["error"]
+    assert len(up.seen) == 1
+
+
+def test_any_method_is_relayed_without_an_allowlist(served):
+    up = served()
+    assert up.request("PURGE", "/x")[0].status == 200
+    assert up.seen[0].get_method() == "PURGE"
+
+
+def test_a_body_over_the_cap_is_refused(served):
+    up = served(maxBodyBytes=10)
+    assert up.request("POST", "/x", body=b"x" * 11)[0].status == 413
+    assert up.request("POST", "/x", body=b"x" * 10)[0].status == 200
+    assert len(up.seen) == 1
+
+
+def test_upstream_errors_pass_through_verbatim(served):
+    up = served()
+    up.reply = (429, {"Content-Type": "application/json", "Retry-After": "5"}, b'{"error": "slow down"}')
+    resp, data = up.request("GET", "/x")
+    assert (resp.status, resp.getheader("Retry-After"), data) == (429, "5", b'{"error": "slow down"}')
+
+
+def test_an_unreachable_upstream_is_a_502(served):
+    up = served()
+    up.error = urllib.error.URLError("connection refused")
+    resp, data = up.request("GET", "/x")
+    assert resp.status == 502 and "could not reach the upstream" in json.loads(data)["error"]
+
+
+def test_a_credential_gone_since_the_start_is_a_502_and_asks_nothing_upstream(served, auth):
+    up = served(auth={"credential": "api"})
+    auth({})  # taken out of auth.json while the proxy runs
+    resp, data = up.request("GET", "/x")
+    assert resp.status == 502 and "could not obtain upstream credentials" in json.loads(data)["error"]
+    assert up.seen == []
+
+
+# --- proxy.py's command line ---------------------------------------------------------------
+
+def run_proxy(monkeypatch, tmp, routes, while_up=None, auth_file=None):
+    """proxy.py's main() in-process: while_up() runs once its sockets are served, instead of parking."""
+    (tmp / "routes.json").write_text(json.dumps(routes))
+    argv = ["proxy.py", *(["--auth-file", str(auth_file)] if auth_file else []), str(tmp / "routes.json"), str(tmp)]
+    monkeypatch.setattr(sys, "argv", argv)
+    monkeypatch.setattr(proxy.os, "setsid", lambda: None)
+
+    class Parked(threading.Event):
+        def wait(self, timeout=None):
+            if sys._getframe(1).f_code is not proxy.main.__code__:  # the threads' own events
+                return super().wait(timeout)
+            (while_up or (lambda: None))()
+            raise KeyboardInterrupt
+    monkeypatch.setattr(proxy.threading, "Event", Parked)
+    return proxy.main()
+
+
+def test_each_route_is_served_on_its_own_socket_that_root_can_reach(monkeypatch, short_tmp, auth):
+    up = Upstream()
+    monkeypatch.setattr(proxy.urllib.request, "urlopen", up)
+    auth({"api": {"type": "api-key", "key": "real-key"}})
+    (short_tmp / "other.sock").write_text("a stale one")
+    asked = []
+
+    def while_up():
+        for name in ("api", "other"):
+            assert oct((short_tmp / f"{name}.sock").stat().st_mode & 0o777) == "0o666"
+            asked.append(unix_request(short_tmp / f"{name}.sock", "GET", "/x")[0].status)
+    routes = [{"name": "api", "upstream": "https://a.example", "auth": {"credential": "api"}},
+              {"name": "other", "upstream": "https://b.example"}]
+    assert run_proxy(monkeypatch, short_tmp, routes, while_up, auth_file=auth.file) == 0
+    assert asked == [200, 200]
+    assert [r.full_url for r in up.seen] == ["https://a.example/x", "https://b.example/x"]
+    assert up.headers(0)["authorization"] == "Bearer real-key" and "authorization" not in up.headers(1)
+
+
+@pytest.mark.parametrize("routes, message", [
+    ([{"name": "api", "upstream": "http://x", "allowMethods": []}], "route 'api': route 'api': allowMethods is empty"),
+    ([{"name": "x" * 120, "upstream": "http://x"}], "socket path too long"),
+    ([{"name": "api", "upstream": "http://x", "auth": {"credential": "nobody"}}],
+     "route 'api': auth.credential 'nobody' needs the authentications file"),
+])
+def test_a_bad_route_fails_the_start_saying_what_is_wrong(monkeypatch, capsys, short_tmp, routes, message):
+    assert run_proxy(monkeypatch, short_tmp, routes) == 1
+    assert message in capsys.readouterr().err
+
+forward = load("plugins/upstream-proxy/bin/forward.py")
+
+
+def test_bridge_relays_both_ways_and_closes():
+    client, client_far = socket.socketpair()
+    upstream, upstream_far = socket.socketpair()
+    t = threading.Thread(target=forward.bridge, args=(client_far, upstream_far))
+    t.start()
+    client.sendall(b"request")
+    assert upstream.recv(100) == b"request"
+    upstream.sendall(b"response")
+    upstream.shutdown(socket.SHUT_WR)
+    assert client.recv(100) == b"response"
+    client.shutdown(socket.SHUT_WR)
+    t.join(5)
+    assert not t.is_alive()
+
+
+@pytest.mark.parametrize("argv", [["--log", "x"], ["1=s"]], ids=["no routes", "no log"])
+def test_needs_a_log_and_routes(monkeypatch, argv):
+    monkeypatch.setattr(sys, "argv", ["forward.py", *argv])
+    with pytest.raises(SystemExit) as exc:
+        forward.main()
+    assert exc.value.code == 2
+
+
+def unix_echo(path):
+    """The host proxy's socket, stood in for by an echo server."""
+    srv = socket.socket(socket.AF_UNIX)
+    srv.bind(str(path))
+    srv.listen()
+
+    def loop():
+        while True:
+            conn, _ = srv.accept()
+            with conn:
+                while data := conn.recv(1024):
+                    conn.sendall(data)
+    threading.Thread(target=loop, daemon=True).start()
+    return srv
+
+
+def recv_all(sock):
+    chunks = []
+    while data := sock.recv(4096):
+        chunks.append(data)
+    return b"".join(chunks)
+
+
+def start_serve(sock_path):
+    lsock = socket.socket()
+    lsock.bind(("127.0.0.1", 0))
+    lsock.listen()
+    port = lsock.getsockname()[1]
+    threading.Thread(target=forward.serve, args=({lsock: (port, str(sock_path))},), daemon=True).start()
+    return port
+
+
+def test_connections_to_a_port_are_bridged_to_its_socket(short_tmp):
+    unix_echo(short_tmp / "r.sock")
+    port = start_serve(short_tmp / "r.sock")
+    for _ in range(2):  # one after another, each its own bridge
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as c:
+            c.sendall(b"ping")
+            c.shutdown(socket.SHUT_WR)
+            assert recv_all(c) == b"ping"
+
+
+def test_without_the_host_socket_a_connection_is_dropped(short_tmp, capsys):
+    port = start_serve(short_tmp / "absent.sock")
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as c:
+        assert recv_all(c) == b""
+    assert f":{port} → {short_tmp}/absent.sock" in capsys.readouterr().out
+
+
+def test_a_taken_port_fails_the_start(monkeypatch, capsys, short_tmp):
+    taken = socket.socket()
+    taken.bind(("127.0.0.1", 0))
+    taken.listen()
+    port = taken.getsockname()[1]
+    monkeypatch.setattr(sys, "argv", ["forward.py", "--log", str(short_tmp / "log"), f"{port}=/x.sock"])
+    assert forward.main() == 1
+    assert f"cannot listen on 127.0.0.1:{port}" in capsys.readouterr().err
+    taken.close()
+
+
+@pytest.fixture
+def forked(monkeypatch, short_tmp):
+    """forward.py's main() with its fork faked: .child says which side it plays; what it served, and
+    onto which of its stdio it put which file, are recorded."""
+    did = types.SimpleNamespace(child=False, served=None, dups={})
+    monkeypatch.setattr(forward.os, "fork", lambda: 0 if did.child else 4242)
+    monkeypatch.setattr(forward.os, "setsid", lambda: None)
+    monkeypatch.setattr(forward.os, "dup2", lambda fd, to: did.dups.__setitem__(to, os.readlink(f"/proc/self/fd/{fd}")))
+    monkeypatch.setattr(forward, "serve", lambda listeners: setattr(did, "served", listeners))
+    ports = []
+    for _ in range(2):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            ports.append(s.getsockname()[1])
+    log = short_tmp / "forward.log"
+    monkeypatch.setattr(sys, "argv", ["forward.py", "--log", str(log), f"{ports[0]}=/run/a.sock", f"{ports[1]}=/run/b.sock"])
+    did.ports, did.log = ports, log
+    yield did
+    for lsock in did.served or ():
+        lsock.close()
+
+
+def test_every_port_is_bound_before_it_detaches(forked):
+    assert forward.main() == 0  # the parent, the container's start, goes on
+    assert forked.served is None and not forked.log.exists()
+
+
+def test_the_detached_child_serves_every_route_with_its_output_in_the_log(forked):
+    forked.child = True
+    assert forward.main() == 0
+    assert sorted((lsock.getsockname(), route) for lsock, route in forked.served.items()) == [
+        (("127.0.0.1", p), (p, s)) for p, s in sorted(zip(forked.ports, ["/run/a.sock", "/run/b.sock"]))]
+    assert forked.dups == {0: os.devnull, 1: str(forked.log), 2: str(forked.log)}
+    assert forked.log.stat().st_mode & 0o777 == 0o600

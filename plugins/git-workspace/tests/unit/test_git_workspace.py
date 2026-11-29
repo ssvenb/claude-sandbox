@@ -1,0 +1,238 @@
+"""plugins/git-workspace: its host stage (the repo, its branches, the guard), the changes a run
+made (host/changes.py), and its container stage (the clone and the run's branch)."""
+import json
+import os
+import shutil
+import subprocess
+
+from support.harness import REPO, checkout_with_origin, git
+
+
+def test_git_workspace_needs_a_checkout_with_an_origin(sb):
+    sb.plugin("git-workspace").dies("is not a git repository")
+    git("init", "-q", sb.cwd, cwd=sb.tmp)
+    sb.plugin("git-workspace").dies("has no 'origin' remote")
+
+
+def test_git_workspace_hands_over_the_repo_and_its_default_branch(sb):
+    origin = checkout_with_origin(sb)
+    assert sb.plugin("git-workspace").ok().env == {"REPO_URL": str(origin), "BASE_BRANCH": "main", "BRANCH_GUARD": "1"}
+
+
+def test_git_workspace_takes_a_url_repo_without_a_checkout(sb):
+    """A project whose repo is a git URL: no HOST_CWD; the container finds the default branch."""
+    url = "git@github.com:acme/w.git"
+    assert sb.plugin("git-workspace", HOST_CWD="", REPO_URL=url).ok().env == {"REPO_URL": url, "BRANCH_GUARD": "1"}
+    assert sb.plugin("git-workspace", HOST_CWD="", REPO_URL=url, BASE_BRANCH="dev").ok().env == {
+        "REPO_URL": url, "BASE_BRANCH": "dev", "BRANCH_GUARD": "1"}
+
+
+def test_git_workspace_without_a_repo_hands_over_none(sb):
+    """A project with no repo: the container starts an empty one."""
+    assert sb.plugin("git-workspace", HOST_CWD="").ok().env == {"BRANCH_GUARD": "1"}
+
+
+def test_git_workspace_branch_guard_can_be_switched_off_and_the_identity_set(sb):
+    sb.config({"plugins": {"git-workspace": {"branchGuard": False, "userName": "Bot", "userEmail": "bot@x"}}})
+    assert sb.plugin("git-workspace", HOST_CWD="").ok().env == {"GIT_USER_NAME": "Bot", "GIT_USER_EMAIL": "bot@x"}
+
+
+def test_git_workspace_finds_a_default_branch_not_called_main(sb):
+    checkout_with_origin(sb, branch="trunk")
+    assert sb.plugin("git-workspace").ok().env["BASE_BRANCH"] == "trunk"
+    git("remote", "set-head", "origin", "-d", cwd=sb.cwd)  # no origin/HEAD: ask the remote
+    assert sb.plugin("git-workspace").ok().env["BASE_BRANCH"] == "trunk"
+
+
+def test_git_workspace_base_branch_must_exist_on_origin(sb):
+    checkout_with_origin(sb)
+    assert sb.plugin("git-workspace", BASE_BRANCH="main").ok().env["BASE_BRANCH"] == "main"
+    sb.plugin("git-workspace", BASE_BRANCH="nope").dies("origin has no branch 'nope'")
+
+
+def test_git_workspace_branch_prefix_comes_from_the_projects_file_alone(sb):
+    checkout_with_origin(sb)
+    prefix = lambda **env: sb.plugin("git-workspace", **env).ok().env.get("BRANCH_PREFIX")  # noqa: E731
+    assert prefix(BRANCH_PREFIX="from-shell") is None
+    sb.config({"plugins": {"git-workspace": {"branchPrefix": "from-config"}}})
+    assert prefix(BRANCH_PREFIX="from-shell") == "from-config"
+
+
+def test_git_workspace_lists_the_files_a_run_changed_since_it_left_main(tmp_path):
+    git = lambda *a: subprocess.run(["git", "-C", tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", *a],  # noqa: E731
+                                    check=True, capture_output=True)
+    git("init", "-q", "-b", "main")
+    (tmp_path / "keep.txt").write_text("a\nb\n")
+    (tmp_path / "gone.txt").write_text("x\n")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    git("switch", "-qc", "work")
+    (tmp_path / "keep.txt").write_text("a\nc\nd\n")
+    git("commit", "-qam", "edit")  # committed on the branch
+    (tmp_path / "gone.txt").unlink()  # not even staged
+    (tmp_path / "dir").mkdir()
+    (tmp_path / "dir/new.txt").write_text("1\n2")  # untracked, no newline at the end
+    (tmp_path / "pic.bin").write_bytes(b"\0\1")
+    changes = lambda *a: json.loads(subprocess.run([REPO / "plugins/git-workspace/host/changes.py", *a],  # noqa: E731
+                                                   cwd=tmp_path, check=True, capture_output=True).stdout)
+    assert changes() == [
+        {"path": "dir/new.txt", "status": "A", "added": 2, "removed": 0},
+        {"path": "gone.txt", "status": "D", "added": 0, "removed": 1},
+        {"path": "keep.txt", "status": "M", "added": 2, "removed": 1},
+        {"path": "pic.bin", "status": "A", "added": None, "removed": 0},
+    ]
+    assert changes("main") == changes()  # the base named, as BASE_BRANCH does
+
+
+def test_git_workspace_lists_everything_in_a_repo_with_no_branch_to_have_left(tmp_path):
+    """A project with no repo: git-workspace starts one of the run's own, no remote, only the run's
+    branch. What its agent committed is changed as much as what it did not."""
+    git = lambda *a: subprocess.run(["git", "-C", tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", *a],  # noqa: E731
+                                    check=True, capture_output=True)
+    changes = lambda: json.loads(subprocess.run([REPO / "plugins/git-workspace/host/changes.py"],  # noqa: E731
+                                                cwd=tmp_path, check=True, capture_output=True).stdout)
+    git("init", "-q", "-b", "claude/20260102-abc123")
+    (tmp_path / "staged.txt").write_text("a\n")
+    git("add", ".")
+    assert changes() == [{"path": "staged.txt", "status": "A", "added": 1, "removed": 0}]  # before any commit
+    git("commit", "-qm", "first")
+    (tmp_path / "staged.txt").write_text("a\nb\n")
+    git("commit", "-qam", "second")
+    (tmp_path / "new.txt").write_text("x\n")
+    assert changes() == [{"path": "new.txt", "status": "A", "added": 1, "removed": 0},
+                         {"path": "staged.txt", "status": "A", "added": 2, "removed": 0}]
+
+
+def test_git_workspace_says_when_git_fails_rather_than_list_no_changes(tmp_path):
+    """Not a repository (or one git refuses: dubious ownership) is no answer, not an empty list."""
+    done = subprocess.run([REPO / "plugins/git-workspace/host/changes.py"], cwd=tmp_path,
+                          env={**os.environ, "GIT_CEILING_DIRECTORIES": str(tmp_path.parent)},
+                          capture_output=True, text=True)
+    assert done.returncode != 0 and done.stdout == "" and "not a git repository" in done.stderr.lower()
+
+
+def test_git_workspace_lists_a_runs_changes_in_its_container_not_on_the_host(sb):
+    """The checkout's .git/config is the agent's: git on the host would run its core.fsmonitor as you."""
+    checkout = sb.tmp / "checkout"
+    checkout.mkdir()
+    subprocess.run(["git", "init", "-q", checkout], check=True)
+    planted = sb.tmp / "planted"
+    subprocess.run(["git", "-C", checkout, "config", "core.fsmonitor", f"touch {planted}; false"], check=True)
+    # The agent user by number: the entrypoint renumbers `node`, which `docker exec -u node` misses.
+    sb.stub("docker", f'if [ "$3" = 0 ]; then echo 999:1000; exit; fi\n'
+                      f'printf "%s\\n" "$@" >"{sb.tmp}/argv"; cat >"{sb.tmp}/stdin"; echo "[]"')
+    done = subprocess.run([REPO / "plugins/git-workspace/host/changes.py", "trunk"], cwd=checkout,
+                          env=sb._env({"WEB_RUN_ID": "abc123"}), check=True, capture_output=True, text=True)
+    assert json.loads(done.stdout) == [] and not planted.exists()
+    assert (sb.tmp / "argv").read_text().split() == ["exec", "-i", "-u", "999:1000", "-w", "/workspace",
+                                                     "sandbox-abc123", "python3", "-", "trunk"]
+    assert (sb.tmp / "stdin").read_text() == (REPO / "plugins/git-workspace/host/changes.py").read_text()
+
+
+def test_git_workspace_says_when_the_runs_container_has_no_agent_user(sb):
+    sb.stub("docker", 'echo "Error: No such container: sandbox-abc123" >&2; exit 1')
+    done = subprocess.run([REPO / "plugins/git-workspace/host/changes.py"], cwd=sb.tmp,
+                          env=sb._env({"WEB_RUN_ID": "abc123"}), capture_output=True, text=True)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr == "changes.py: no agent user in sandbox-abc123: Error: No such container: sandbox-abc123\n"
+
+
+def test_git_workspace_leaves_out_a_nested_repository(tmp_path):
+    """git lists a repository inside the checkout as one untracked directory: not a file it changed."""
+    subprocess.run(["git", "init", "-q", "-b", "main", tmp_path], check=True)
+    subprocess.run(["git", "init", "-q", tmp_path / "vendored"], check=True)
+    (tmp_path / "vendored/x.txt").write_text("x\n")
+    (tmp_path / "new.txt").write_text("y\n")
+    done = subprocess.run([REPO / "plugins/git-workspace/host/changes.py"], cwd=tmp_path, check=True,
+                          capture_output=True, text=True)
+    assert json.loads(done.stdout) == [{"path": "new.txt", "status": "A", "added": 1, "removed": 0}]
+
+def test_git_workspace_tells_the_page_how_to_list_a_runs_changes(sb, described):
+    changes = lambda: described("git-workspace")["commands"]["git-workspace"]["changes"]  # noqa: E731
+    assert [c.endswith("/plugins/git-workspace/host/changes.py") for c in changes()] == [True]
+    sb.config({"plugins": {"git-workspace": {"baseBranch": "trunk"}}})
+    assert changes()[1:] == ["trunk"]
+
+
+# --- agent-init.sh: the run's clone and branch, in /workspace (here a directory of the test's) ---
+
+SHOW = 'printf "%s\\n" "$AGENT_BRANCH" "$AGENT_BRANCH_PREFIX" "$(git symbolic-ref --short HEAD)" ' \
+       '"$(git config user.name)" "$(git config user.email)" "${GIT_CONFIG_COUNT:-}"'
+
+
+def provision(sb, relocated, **env):
+    """git-workspace's agent-init.sh in a fresh /workspace; what it exported and made:
+    (Run, [branch, prefix, HEAD, name, email, count])."""
+    shutil.rmtree(sb.tmp / "ws", ignore_errors=True)
+    run = relocated("git-workspace", {"/workspace": sb.tmp / "ws"}, after=SHOW, **env).ok()
+    return run, run.out.splitlines()[-6:]
+
+
+def origin_with(sb, *branches):
+    """A bare origin whose default branch is the first of branches, each with a commit of its own name."""
+    origin = sb.tmp / "origin.git"
+    git("init", "-q", "--bare", "-b", branches[0], origin, cwd=sb.tmp)
+    git("clone", "-q", origin, sb.tmp / "seed", cwd=sb.tmp)
+    for b in branches:
+        git("switch", "-q", "--orphan", b, cwd=sb.tmp / "seed")
+        git("commit", "-q", "--allow-empty", "-m", b, cwd=sb.tmp / "seed")
+        git("push", "-q", "origin", b, cwd=sb.tmp / "seed")
+    return origin
+
+
+def test_git_workspace_without_a_repo_starts_one_of_the_runs_own(sb, relocated):
+    run, said = provision(sb, relocated, BRANCH_GUARD="1")
+    assert said == ["claude-code/20260102-abc123", "claude-code", "claude-code/20260102-abc123",
+                    "Claude Code", "claude@sandbox.local", "1"]
+    assert git("remote", cwd=sb.tmp / "ws") == ""
+    assert run.prompt.startswith(f"You are working in a new git repository at {sb.tmp}/ws, with no remote, "
+                                 "on the branch claude-code/20260102-abc123")
+    assert run.prompt.endswith(" Stay on this branch for all of your work.\n")  # no remote: nothing to guard
+
+
+def test_git_workspace_clones_and_branches_off_the_default_branch(sb, relocated):
+    origin = origin_with(sb, "trunk", "main")
+    run, said = provision(sb, relocated, REPO_URL=origin)
+    assert said[2] == "claude-code/20260102-abc123" and said[5] == ""  # no guard asked for
+    assert git("log", "-1", "--format=%s", cwd=sb.tmp / "ws") == "trunk\n"
+    assert "created for this sandbox run (RUN_ID=abc123) off trunk. Commit and push" in run.prompt
+    _, said = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main")  # into a fresh /workspace
+    assert git("log", "-1", "--format=%s", cwd=sb.tmp / "ws") == "main\n"
+
+
+def test_git_workspace_guards_the_branch_after_hooks_already_configured(sb, relocated):
+    run = relocated("git-workspace", {"/workspace": sb.tmp / "ws"}, REPO_URL=origin_with(sb, "main"), BRANCH_GUARD="1",
+                    GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="safe.directory", GIT_CONFIG_VALUE_0="*",
+                    after='echo "$GIT_CONFIG_COUNT $GIT_CONFIG_KEY_1=$GIT_CONFIG_VALUE_1"').ok()
+    assert run.out.splitlines()[-1] == f"2 core.hooksPath={REPO}/plugins/git-workspace/bin/hooks"
+    assert run.prompt.endswith(" Only this branch can be pushed: a pre-push hook rejects any other ref. "
+                               "Push it by name (`git push origin claude-code/20260102-abc123`).\n")
+
+
+def test_git_workspace_names_a_runs_identity_after_its_explicit_prefix_unless_the_project_does(sb, relocated):
+    origin = origin_with(sb, "main")
+    assert provision(sb, relocated, REPO_URL=origin, BRANCH_PREFIX="feature")[1][:5] == [
+        "feature/20260102-abc123", "feature", "feature/20260102-abc123", "feature", "feature@sandbox.local"]
+    assert provision(sb, relocated, BRANCH_PREFIX="feature", GIT_USER_NAME="Bot", GIT_USER_EMAIL="bot@x")[1][3:5] == [
+        "Bot", "bot@x"]
+    assert provision(sb, relocated, AGENT="copilot")[1][:2] == ["copilot/20260102-abc123", "copilot"]
+
+
+def test_git_workspace_resumes_the_runs_branch_and_points_at_its_pull_request(sb, relocated):
+    origin = origin_with(sb, "main", "claude-code/20251231-abc123")
+    sb.stub("gh", 'echo "$*" >>"$HOME/gh-calls"; echo "#7 https://github.com/o/r/pull/7"')
+    run, said = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", RESUME="1")
+    assert said[0] == said[2] == "claude-code/20251231-abc123"  # the day it was created
+    assert git("log", "-1", "--format=%s", cwd=sb.tmp / "ws") == "claude-code/20251231-abc123\n"
+    assert run.prompt.startswith("You are resuming an existing sandbox run (RUN_ID=abc123) on its existing branch "
+                                 "claude-code/20251231-abc123. A pull request already exists for this branch "
+                                 "(#7 https://github.com/o/r/pull/7); push follow-up work to this branch and do NOT open a new PR.")
+    assert (sb.home / "gh-calls").read_text().startswith("pr view claude-code/20251231-abc123 --json number,url,state")
+    sb.stub("gh", "exit 1")  # none open, or no gh at all
+    run, _ = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", RESUME="1")
+    assert "pull request" not in run.prompt
+
+
+def test_git_workspace_resuming_a_run_that_never_pushed_starts_its_branch_afresh(sb, relocated):
+    run, said = provision(sb, relocated, REPO_URL=origin_with(sb, "main"), BASE_BRANCH="main", RESUME="1")
+    assert said[2] == "claude-code/20260102-abc123" and "off main" in run.prompt

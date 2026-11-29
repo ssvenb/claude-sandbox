@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The page's TypeScript types, from the API's own description (api/models.py, by way of FastAPI's
-OpenAPI): writes web/src/api/schema.ts. `npm run api-types` in web runs it; tests/test_web_http.py
+OpenAPI): writes web/src/api/schema.ts. `npm run api-types` in web runs it; src/server/tests/unit/test_api_types.py
 fails while what is committed is not what it writes.
 
 Ours rather than openapi-typescript, which needs TypeScript 5's compiler API (web is on 7, which

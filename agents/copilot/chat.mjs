@@ -3,7 +3,6 @@
 // through the GitHub Copilot SDK instead of its TUI, speaking the sandbox's chat events on stdio
 // (src/services/chat/chat-bridge.mjs). The SDK drives the same `copilot` runtime the terminal would, over
 // JSON-RPC, with its sessions, tools, skills and slash commands; only the screen is ours.
-import { execFileSync } from 'node:child_process';
 
 const lib = process.env.SANDBOX_LIB || '/usr/local/lib/sandbox';
 const { emit, clip, sdk, commands, executable, questions, images, attach } = await import(`${lib}/chat-bridge.mjs`);
@@ -104,7 +103,7 @@ async function todos() {
 // ---- the session ------------------------------------------------------------------------------
 
 const client = new CopilotClient({ connection: RuntimeConnection.forStdio({
-  path: await executable(process.env.COPILOT_CLI_PATH || execFileSync('sh', ['-c', 'command -v copilot']).toString().trim()) }) });
+  path: await executable('copilot', process.env.COPILOT_CLI_PATH) }) });
 
 const config = {
   streaming: true,

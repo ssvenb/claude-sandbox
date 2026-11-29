@@ -155,7 +155,7 @@ web_start() {
 # is working), with {project, run_id, session, url, status, before} as JSON on stdin: `url` is the
 # session's page, `status` and `before` are starting, working, idle, question, or null once it ended.
 web_on_status() {
-  WEB_JSON=$(jq -c --arg plugin "$PLUGIN_NAME" '.on_status[$plugin] = $ARGS.positional' --args "$@" <<<"$WEB_JSON")
+  WEB_JSON=$(jq -c --arg plugin "$PLUGIN_NAME" '.on_status[$plugin] = $ARGS.positional' --args -- "$@" <<<"$WEB_JSON")
 }
 
 # web_note <text>: one line shown with the project, for what kept a plugin from listing anything.
@@ -190,14 +190,14 @@ web_checkout() { WEB_JSON=$(jq -c --arg glob "$1" '.checkout = $glob' <<<"$WEB_J
 # prints is the answer.
 web_command() {
   WEB_JSON=$(jq -c --arg plugin "$PLUGIN_NAME" --arg name "$1" '.commands[$plugin][$name] = $ARGS.positional' \
-    --args "${@:2}" <<<"$WEB_JSON")
+    --args -- "${@:2}" <<<"$WEB_JSON")
 }
 
 # web_server <command> [args…]: an HTTP server of the plugin's, which the web server starts on the
 # first request under /plugins/<plugin>/ and passes every such request to, behind its own guard.
 # One for all projects. It listens on the unix socket WEB_SOCKET names, its paths under WEB_BASE.
 web_server() {
-  WEB_JSON=$(jq -c --arg plugin "$PLUGIN_NAME" '.servers[$plugin] = $ARGS.positional' --args "$@" <<<"$WEB_JSON")
+  WEB_JSON=$(jq -c --arg plugin "$PLUGIN_NAME" '.servers[$plugin] = $ARGS.positional' --args -- "$@" <<<"$WEB_JSON")
 }
 
 # --- framework -----------------------------------------------------------------------------

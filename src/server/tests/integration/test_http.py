@@ -1,0 +1,380 @@
+"""The web server's HTTP, its parts run together: the API's routes (src/server/api) on a real server,
+the guard, plugin tunnels (front.py, proxy.py), the pages, serve-oauth.sh."""
+import json
+import os
+import re
+import socket
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import main
+import pytest
+from api import chat as chat_api
+from domain import (
+    authentications,
+    plugins,
+    sessions,
+    state,
+)
+from infra import processes
+from support.harness import REPO
+from support.web import FAKE_DOCKER, UI, api_server, configured
+
+
+@pytest.mark.parametrize("headers", [{"Origin": "http://evil.example"},  # another site's page
+                                     {"Host": "evil.example"}])            # DNS rebinding
+def test_requests_from_another_page_start_nothing(ui, headers):
+    assert ui("/api/sessions", json.dumps({"project": ui.project, "kind": "run"}).encode(), **headers).status == 403
+    assert json.load(ui("/api/state"))["sessions"] == []
+
+
+def test_the_pages_are_one_built_app_and_what_it_loads_is_served_under_its_own_path(ui):
+    page = ui("/").read()
+    assert b'<div id="root">' in page and ui("/").headers["Content-Type"].startswith("text/html")
+    assert ui("/chat").read() == page  # the app picks the page by its path
+    assert ui("/session").status == 404  # a terminal's page, gone with the terminals
+    assert b"localStorage.getItem('theme')" in page  # the pinned day or night, set before the first paint
+    scripts, styles = re.findall(rb'src="(/assets/[^"]+\.js)"', page), re.findall(rb'href="(/assets/[^"]+\.css)"', page)
+    assert len(scripts) == 1 and styles
+    script = ui(scripts[0].decode())
+    assert script.status == 200 and script.headers["Content-Type"].startswith("text/javascript")
+    code = script.read()
+    assert b"/api/project" in code  # the dashboard; a session's page loads its own part, only where there is one
+    assert b"Message to the agent" not in code  # the chat's composer
+    [chunk] = [f.name for f in (UI / "dist/assets").glob("*.js") if b"Message to the agent" in f.read_bytes()]
+    got = ui(f"/assets/{chunk}")
+    assert got.status == 200 and got.headers["Content-Type"].startswith("text/javascript") and chunk.encode() in code
+    assert not [f for f in (UI / "dist/assets").glob("*.js") if b"xterm" in f.read_bytes()]  # no terminal's xterm.js
+    for style in styles:
+        got = ui(style.decode())
+        assert got.status == 200 and got.headers["Content-Type"].startswith("text/css")
+
+
+@pytest.mark.parametrize("path", ["/assets/../../server.py", "/%2e%2e/server.py", "/package.json"])
+def test_only_what_the_build_made_for_the_pages_is_served(ui, path):
+    assert ui(path).status == 404
+
+
+def test_a_plugins_server_starts_on_first_use_behind_the_guarded_tunnel(ui):
+    vscode = "/plugins/agent-workspace/"  # agent-workspace serves VS Code
+    json.load(ui("/api/projects/" + ui.project))
+    mirror = ui.tmp / ".agent-workspaces/proj-20261112-0a1b2c"
+    mirror.mkdir(parents=True)
+    # run.sh itself fails here (no App key), but the session keeps its run id, as an ended run does.
+    s = json.load(ui("/api/sessions", json.dumps({"project": ui.project, "kind": "resume",
+                                                  "run_id": "0a1b2c"}).encode()))
+    assert s["workspace"] == str(mirror) and "agent-workspace" in s["plugins"]
+    docker = ui.tmp / "bin/docker"
+    docker.parent.mkdir()
+    docker.write_text("#!/bin/sh\necho 'cannot build' >&2; exit 1\n")
+    docker.chmod(0o755)
+    failed = ui(vscode + "?folder=/x")
+    assert failed.status == 502 and "docker" in json.load(failed)["error"]  # what the plugin said
+    docker.write_text(FAKE_DOCKER)
+
+    seen = ui(vscode + "?folder=/x").read()  # started afresh, the failed one gone
+    assert seen.startswith(b"GET /plugins/agent-workspace/?folder=/x HTTP/1.1\r\n")  # its path as it came
+    assert ui(vscode, b"body").read().startswith(b"POST /plugins/agent-workspace/ ")  # the same server again
+    assert ui("/plugins/agent-workspace").read().startswith(b"GET /plugins/agent-workspace ")
+    # What a plugin serves may be a shell on this machine: our own page only.
+    assert ui(vscode, Origin="http://evil.example").status == 403
+    assert ui(vscode, Host="evil.example").status == 403
+    assert ui("/plugins/token-auth/").status == 502  # serves nothing
+    assert ui("/pluginsx").status == 404
+
+
+def test_a_plugins_websocket_passes_the_tunnel_as_it_came(tmp_path, monkeypatch):
+    """VS Code in the browser lives on its WebSocket: through the tunnel it reaches the plugin's server
+    with the browser's Host, path and subprotocol, both ways; another site's page is refused."""
+    from websockets.exceptions import InvalidStatus
+    from websockets.sync.client import connect as ws
+    from websockets.sync.server import unix_serve
+
+    def echo(conn):
+        conn.send(json.dumps({"host": conn.request.headers["Host"], "path": conn.request.path}))
+        for message in conn:
+            conn.send(message)
+    path = str(tmp_path / "socket")
+    plugin = unix_serve(echo, path, subprotocols=["vscode"])
+    threading.Thread(target=plugin.serve_forever, daemon=True).start()
+    monkeypatch.setattr(plugins, "plugin_server", lambda name: path)
+    call = api_server(tmp_path, monkeypatch)
+    port = call.server.server_address[1]
+    try:
+        with ws(f"ws://127.0.0.1:{port}/plugins/agent-workspace/ws?t=1", subprotocols=["vscode"],
+                origin=f"http://127.0.0.1:{port}") as c:
+            assert json.loads(c.recv(timeout=5)) == {"host": f"127.0.0.1:{port}", "path": "/plugins/agent-workspace/ws?t=1"}
+            assert c.subprotocol == "vscode"
+            c.send("text")
+            c.send(b"\x00bytes")
+            assert (c.recv(timeout=5), c.recv(timeout=5)) == ("text", b"\x00bytes")
+        with pytest.raises(InvalidStatus):  # another site's page
+            ws(f"ws://127.0.0.1:{port}/plugins/agent-workspace/ws", origin="http://evil.example")
+    finally:
+        call.server.shutdown()
+        plugin.shutdown()
+
+
+def test_the_page_gets_what_the_projects_plugins_describe(ui):
+    # No plugin of this bare directory has anything to list, but the answer is run.sh's own.
+    said = json.load(ui("/api/projects/" + ui.project))
+    assert said["lists"] == [] and said["agent"] == "claude" and "git-workspace" in said["plugins"]
+    assert ui("/api/projects/etc").status == ui("/api/projects/%2Fetc").status == 404  # not a configured project
+
+
+def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
+    file = ui.tmp / "projects/proj.json"
+    put = lambda config, **headers: ui(f"/api/projects/{ui.project}/config", json.dumps(config).encode(),
+                                       "PUT", **headers)
+    got = json.load(ui(f"/api/projects/{ui.project}/config"))
+    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"repo": str(ui.tmp / "proj")})
+    perms = next(p for p in got["plugins"] if p["name"] == "permissions")  # every plugin, as its manifest says
+    assert perms["defaultEnabled"] is False and perms["description"] and perms["example"]["kvm"] is True
+    assert [s["key"] for s in perms["settings"]] == ["sudo", "tools", "homeInstalls", "docker", "kvm"]
+    assert any(s["key"] == "agent" for s in got["kernel"]["settings"])  # and the sandbox's own
+    claude = next(a for a in got["agents"] if a["name"] == "claude")
+    assert any(s["key"] == "effort" for s in claude["settings"])
+
+    config = {"repo": "https://github.com/o/r", "agent": "claude", "agents": {"claude": {"effort": "high"}},
+              "plugins": {"permissions": {"enabled": True, "kvm": True, "tools": ["apt"]}},
+              "mine": [1]}  # whatever else the file holds is the page's to keep
+    saved = json.load(put(config))
+    assert saved["exists"] and saved["config"] == config == json.loads(file.read_text())
+    assert file.read_text().endswith("}\n") and list((ui.tmp / "projects").iterdir()) == [file]
+
+    # What the sandbox, its agents and its plugins declare is checked against its type, wherever its owner keeps it.
+    for bad in ({"agent": ["claude"]}, {"agents": {"claude": {"effort": "huge"}}}, {"plugins": {"permissions": {"docker": "yes"}}},
+                {"plugins": {"agent-workspace": {"cleanup": "yes"}}}, {"plugins": {"git-workspace": {"baseBranch": 1}}},
+                {"plugins": {"dev-server": {"command": "make", "port": "80"}}}, {"plugins": {"project-setup": {"apt": "ripgrep"}}},
+                {"plugins": {"dev-server": {"command": ["make"]}}},
+                {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "upstream": "https://x"}]}}},
+                {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "port": 70000, "upstream": "https://x"}]}}},
+                {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "port": 1, "upstream": "https://x",
+                                                            "auth": {"type": "bearer", "credential": 7}}]}}}):
+        assert put({"repo": "/r", **bad}).status == 400
+    assert json.loads(file.read_text()) == config  # none of them touched it
+
+
+def test_token_auth_takes_one_token_per_kind_of_its_kind_and_reads_old_files_migrated(ui):
+    """The tokens list, checked as run.sh would: a kind each, of an authentication of that kind. An
+    old file's github-auth section comes back as a token, and is refused when written as such."""
+    auth = ui.tmp / ".config/claude-sandbox/auth.json"
+    auth.parent.mkdir(parents=True, exist_ok=True)
+    auth.write_text(json.dumps({"coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
+    auth.chmod(0o600)
+    file = ui.tmp / "projects/proj.json"
+    put = lambda plugins: ui(f"/api/projects/{ui.project}/config",  # noqa: E731
+                             json.dumps({"repo": "/r", "plugins": plugins}).encode(), "PUT")
+    got = json.load(ui(f"/api/projects/{ui.project}/config"))
+    [tokens] = next(p for p in got["plugins"] if p["name"] == "token-auth")["settings"]
+    assert tokens["kinds"] == ["github-app", "gcp-service-account"]  # their names: the variables are run.sh's
+    good = {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}, {"kind": "gcp-service-account", "auth": "data"}]}}
+    assert put(good).status == 200 and json.loads(file.read_text())["plugins"] == good
+    for bad, says in (([{"kind": "github-app", "auth": "data"}], "'data' is a gcp-service-account, not a github-app"),
+                      ([{"kind": "github-app", "auth": "coder"}, {"kind": "github-app", "auth": "coder"}], "one of each kind"),
+                      ([{"kind": "github-app"}], "auth is required")):
+        refused = put({"token-auth": {"tokens": bad}})
+        assert refused.status == 400 and says in json.load(refused)["error"], bad
+    refused = put({"github-auth": {"auth": "coder"}})
+    assert refused.status == 400 and '.plugins["github-auth"] is retired' in json.load(refused)["error"]
+
+    file.write_text(json.dumps({"repo": "/r", "plugins": {"github-auth": {"auth": "coder"}, "gcp-auth": {"enabled": True, "auth": "data"}}}))
+    got = json.load(ui(f"/api/projects/{ui.project}/config"))
+    assert got["config"]["plugins"] == good and len(got["migrated"]) == 2
+    assert put(got["config"]["plugins"]).status == 200 and json.loads(file.read_text())["plugins"] == good  # saved anew
+
+
+def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_you_alone(ui):
+    post = lambda path, body, method=None: ui(path, json.dumps(body).encode(), method)
+    assert post("/api/projects", {"name": "new", "repo": "~/code/new"}).status == 201
+    assert json.loads((ui.tmp / "projects/new.json").read_text()) == {"repo": "~/code/new"}
+    assert json.load(ui("/api/state"))["projects"] == ["new", ui.project]
+    assert json.load(ui("/api/projects"))["projects"] == ["new", ui.project]
+    assert post("/api/projects", {"name": "new", "repo": "/r"}).status == 409  # there is one of that name
+    assert ui("/api/projects/new", method="DELETE").status == 200
+    assert json.load(ui("/api/state"))["projects"] == [ui.project]
+
+    file = ui.tmp / ".config/claude-sandbox/auth.json"
+    got = json.load(ui("/api/auth"))
+    files = file.parent / "auth-files"
+    assert (got["file"], got["exists"], got["config"], got["files"]) == (str(file), False, {}, {})
+    entries = {"coder": {"type": "github-app", "appId": "1"}, "openai": {"type": "api-key", "key": "sk"}}
+    masked = {"coder": entries["coder"], "openai": {"type": "api-key", "key": authentications.MASKED}}
+    # A path is not saved: a file has its one place (auth.file_path), however the entry was sent.
+    sent = {**entries, "coder": {**entries["coder"], "privateKeyFile": "~/k.pem"}}
+    assert json.load(post("/api/auth", sent, "PUT"))["config"] == masked  # a secret is never sent back
+    assert json.loads(file.read_text()) == entries and json.load(ui("/api/auth"))["config"] == masked
+    assert file.stat().st_mode & 0o777 == 0o600
+    assert post("/api/auth", masked, "PUT").status == 200  # left as shown: the saved key stays
+    assert json.loads(file.read_text()) == entries
+    assert post("/api/auth", {"renamed": masked["openai"]}, "PUT").status == 400  # none saved under that name
+    assert json.loads(file.read_text()) == entries
+
+    # A file is uploaded to its place under the entry's name, readable by you alone; and deleted.
+    upload = lambda where, data: ui(f"/api/auth/{where}", data, "PUT")
+    got = json.load(upload("coder/files/privateKeyFile", b"-----BEGIN KEY-----\n"))
+    key = files / "coder/privateKey"
+    told = {"kind": "Key", "size": 20, "modified": int(key.stat().st_mtime)}  # what it is, never its bytes
+    assert got == {"exists": True, "file": told} and key.read_bytes() == b"-----BEGIN KEY-----\n"
+    assert key.stat().st_mode & 0o777 == 0o600 and key.parent.stat().st_mode & 0o777 == files.stat().st_mode & 0o777 == 0o700
+    assert json.load(ui("/api/auth"))["files"] == {"coder": {"privateKeyFile": told}}
+    assert upload("coder/files/privateKeyFile", b"").status == 400
+    assert json.load(ui("/api/auth/coder/files/privateKeyFile", method="DELETE"))["exists"] is False
+    assert not key.exists() and json.load(ui("/api/auth"))["files"] == {}
+
+
+def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypatch):
+    docker = tmp_path / "docker"
+    docker.write_text(f'#!/bin/sh\necho "$*" >>"{tmp_path}/docker-calls"\n')
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    monkeypatch.setattr(processes, "command", lambda *_: ["sleep", "30"])
+    monkeypatch.setattr(chat_api, "KEEPALIVE", 0.2)
+    server = main.serve(0, configured(tmp_path, monkeypatch))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    post = lambda path, method="POST": urllib.request.urlopen(urllib.request.Request(
+        base + path, b"", headers={"Origin": base}, method=method), timeout=5)
+    stopped = sessions.start(str(tmp_path), "resume", "0a1b2c")
+    deleted = sessions.start(str(tmp_path), "resume", "3d4e5f")
+    try:
+        urllib.request.urlopen(f"{base}/api/sessions/{stopped.id}/events", timeout=5).close()
+        for _ in range(10):  # a few keepalives: the closed tab is long noticed
+            time.sleep(0.1)
+        assert (stopped.exit, stopped.listeners) == (None, [])  # the tab is let go, the session runs on
+
+        post(f"/api/sessions/{stopped.id}/stop")
+        post(f"/api/sessions/{deleted.id}", "DELETE")  # still running: stopped first
+        calls = tmp_path / "docker-calls"
+        for _ in range(50):
+            if None not in (stopped.exit, deleted.exit) and len(calls.read_text().splitlines()) == 2 \
+                    and not deleted.dir.exists():
+                break
+            time.sleep(0.1)
+        assert sorted(calls.read_text().splitlines()) == ["rm -f sandbox-0a1b2c", "rm -f sandbox-3d4e5f"]
+        assert list(state.sessions) == [stopped.id]  # the stopped one stays listed, to read and resume
+        assert not deleted.dir.exists()  # what it held let go of once it had ended
+    finally:
+        stopped.stop()
+        deleted.stop()
+        server.shutdown()
+        state.sessions.clear()
+
+
+def test_a_chat_streams_its_events_and_takes_answers_and_interrupts(chat, tmp_path, monkeypatch):
+    server = main.serve(0, configured(tmp_path, monkeypatch))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+
+    def post(path, body=None, origin=base, method="POST"):
+        req = urllib.request.Request(base + path, json.dumps(body or {}).encode(), method=method,
+                                     headers={"Origin": origin, "Content-Type": "application/json"})
+        try:
+            return urllib.request.urlopen(req, timeout=5).status
+        except urllib.error.HTTPError as e:
+            return e.code
+    try:
+        s = json.load(urllib.request.urlopen(urllib.request.Request(base + "/api/sessions", json.dumps(
+            {"project": "proj", "kind": "run"}).encode(), {"Content-Type": "application/json"})))
+        assert s["status"] == "starting" and "ui" not in s  # every session is a chat
+        assert json.load(urllib.request.urlopen(f"{base}/api/sessions/{s['id']}"))["id"] == s["id"]
+        assert [x["id"] for x in json.load(urllib.request.urlopen(f"{base}/api/sessions"))["sessions"]] == [s["id"]]
+        live = state.sessions[s["id"]]
+        events = urllib.request.urlopen(f"{base}/api/sessions/{s['id']}/events", timeout=10)
+
+        def read(until):
+            for line in events:
+                if line.startswith(b"data: "):
+                    event = json.loads(line[6:])
+                    if until(event):
+                        return event
+        assert read(lambda e: True)["type"] == "snapshot"  # the page starts from the whole session
+        assert read(lambda e: e["type"] == "ready")["efforts"] == ["low", "medium", "high"]
+        assert post(f"/api/sessions/{s['id']}/messages", {"text": "ask me"}) == 200
+        asked = read(lambda e: e["type"] == "ask")
+        assert read(lambda e: e["type"] == "status")["state"] == "question"
+        assert post(f"/api/sessions/{s['id']}/questions/{asked['id']}/answer", {"answers": {"Which database?": "SQLite"}}) == 200
+        assert read(lambda e: e["type"] == "text" and e["id"] == "a1")["text"] == "Going with **SQLite**."
+        with state.lock:  # the answer is kept with its question, for a page opened later
+            assert [(e["answers"], e.get("done")) for e in live.events if e["type"] == "ask"] == [
+                ({"Which database?": "SQLite"}, True)]
+        read(lambda e: e["type"] == "status" and e["state"] == "idle")
+
+        assert post(f"/api/sessions/{s['id']}/messages", {"text": "a long one"}) == 200
+        read(lambda e: e["type"] == "tool" and e["name"] == "Bash")
+        assert live.json()["activity"] == "Bash: Wait a long time"
+        assert post(f"/api/sessions/{s['id']}/interrupt") == 200
+        assert read(lambda e: e["type"] == "result" and e["id"] == "b2")["error"] is True
+        assert post(f"/api/sessions/{s['id']}/model", {"id": "opus"}, method="PUT") == 200
+        assert read(lambda e: e["type"] == "model")["id"] == "opus"
+
+        assert post(f"/api/sessions/{s['id']}/messages", {"text": "  "}) == 400  # not a message
+        assert post(f"/api/sessions/{s['id']}/messages", {"text": "x"}, "http://evil.example") == 403  # nor another site's page
+    finally:
+        live.stop()
+        chat.until(live, lambda s: s.exit is not None)
+        server.shutdown()
+
+
+def test_serve_oauth_runs_the_server_behind_the_proxy_and_ends_with_it(tmp_path):
+    # A stand-in oauth2-proxy: says how it was started, then answers until killed.
+    stub = tmp_path / "bin/oauth2-proxy"
+    stub.parent.mkdir()
+    stub.write_text(f'#!/bin/sh\necho $$ > {tmp_path}/pid; echo "$@" > {tmp_path}/args\nexec sleep 60\n')
+    stub.chmod(0o755)
+    port = socket.socket()
+    port.bind(("127.0.0.1", 0))
+    upstream = port.getsockname()[1]
+    port.close()
+    env = {**os.environ, "PATH": f"{stub.parent}:{os.environ['PATH']}", "SANDBOX_WEB_UPSTREAM_PORT": str(upstream),
+           "OAUTH2_PROXY_CLIENT_ID": "x", "OAUTH2_PROXY_CLIENT_SECRET": "s", "OAUTH2_PROXY_COOKIE_SECRET": "c" * 32}
+    script = [str(REPO / "src/server/serve-oauth.sh"), "--host", "box.example.com"]
+    missing = {k: v for k, v in env.items() if k != "OAUTH2_PROXY_COOKIE_SECRET"}
+    assert subprocess.run(script, env=missing, capture_output=True).returncode == 2
+    p = subprocess.Popen([*script, "--", "--extra"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(100):  # the server answers on loopback to the public name, as the proxy passes it
+            try:
+                urllib.request.urlopen(urllib.request.Request(
+                    f"http://127.0.0.1:{upstream}/api/state", headers={"Host": "box.example.com"}), timeout=1)
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            pytest.fail("the server did not come up")
+        args = (tmp_path / "args").read_text()
+        assert "--email-domain=levatioai.com" in args and f"--upstream=http://127.0.0.1:{upstream}/" in args
+        # One sign-in for the demo servers too, subdomains of the host, under the name the server strips.
+        assert "--cookie-domain=.box.example.com" in args and "--redirect-url=https://box.example.com/oauth2/callback" in args
+        assert args.rstrip().endswith("--extra --cookie-name=_oauth2_proxy")
+        os.kill(int((tmp_path / "pid").read_text()), 15)  # the proxy ending ends the server too
+        p.wait(timeout=10)
+        for _ in range(50):  # the server, told to go, goes (once what it was answering is answered)
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{upstream}/api/state", timeout=1)
+                time.sleep(0.1)
+            except OSError:
+                break
+        else:
+            pytest.fail("the server outlived the proxy")
+    finally:
+        p.kill()
+
+
+def test_an_agents_sign_in_over_http_redirects_to_its_link_and_takes_its_code_once(signing_agent, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    call = api_server(tmp_path, monkeypatch)
+    try:
+        status, _, headers = call("GET", "/api/agents/a/sign-in")  # a link the page follows: no fetch
+        assert (status, headers["Location"]) == (302, "https://claude.com/x?a=1")
+        assert call("POST", "/api/agents/a/sign-in", {"code": "good"})[:2] == (200, {})
+        assert call("POST", "/api/agents/a/sign-in", {"code": "good"})[:2] == (409, {"error": "no sign-in under way: start it again"})
+        assert call("GET", "/api/agents/a/sign-in-status")[0] == 400  # it declares no sign-in check
+        (tmp_path / "agents/a/agent.json").write_text(json.dumps({"signedIn": ["cli"]}))
+        signing_agent.write_text("#!/bin/sh\nexit 0\n")
+        assert call("GET", "/api/agents/a/sign-in-status")[:2] == (200, {"signedIn": True})
+    finally:
+        call.server.shutdown()

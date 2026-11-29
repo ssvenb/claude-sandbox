@@ -1,0 +1,230 @@
+"""plugins/dev-server: its command, and the demo container beside the sandbox."""
+import json
+import os
+import signal
+import subprocess
+import time
+
+import pytest
+from support.harness import REPO
+
+# --- dev-server ------------------------------------------------------
+
+def test_dev_server_passes_its_command_only_when_configured(sb):
+    assert sb.plugin("dev-server").ok().args == []
+    sb.config({"plugins": {"dev-server": {"command": "pnpm dev --port 3000"}}})
+    run = sb.plugin("dev-server").ok()
+    assert run.env == {"DEV_SERVER_COMMAND": "pnpm dev --port 3000"}
+
+
+# --- dev-server's demo container ----------------------------------------------------------
+
+DEMO = {"plugins": {"dev-server": {"command": "npm run dev -- --host 0.0.0.0 --port 5173", "port": 5173,
+                                   "demoSetup": ["echo $DEMO_TOKEN >.token"]}}}
+
+
+def test_dev_server_demo_needs_a_port_number_valid_setup_and_the_mirror(sb):
+    sb.config({"plugins": {"dev-server": {"command": "make serve", "port": "web"}}})
+    sb.plugin("dev-server").dies("port must be a port number")
+    sb.config({"plugins": {"dev-server": {"command": "make serve", "port": 80, "demoSetup": "make creds"}}})
+    sb.plugin("dev-server").dies("demoSetup must be an array of strings")
+    sb.config(DEMO)
+    sb.plugin("dev-server").dies("needs agent-workspace's mirror")
+
+
+def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb):
+    (sb.home / ".agent-workspaces/project-20260102-abc123").mkdir(parents=True)
+    (sb.home / ".claude").mkdir()
+    calls = sb.tmp / "calls"
+    sb.stub("docker", f'''echo "$*" >>"{calls}"
+case $1 in info) echo 'runc sysbox-runc' ;; inspect) echo sha256:img ;; port) echo 127.0.0.1:49153 ;; esac
+''')
+    items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
+    sb.config(DEMO)
+
+    def demo_run(plugins, home=False):
+        calls.unlink(missing_ok=True)
+        sb.staged(f"ENABLED_PLUGINS='{plugins}'\n" + ("agent_home_stage\n" if home else "") + "plugins_host_stage\n"
+                  f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done', PERMISSIONS_DOCKER="1").ok()
+        return next(line for line in calls.read_text().splitlines() if line.startswith("run "))
+
+    both = demo_run("permissions dev-server")
+    assert "--runtime=sysbox-runc" in both  # permissions' Docker: Sysbox, and the daemon it starts
+    assert "-e DEMO_SERVER_PLUGINS=permissions " in both
+    assert ".claude" not in both  # the agent's home only with .agentHome
+    sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "agentHome": True}}})
+    copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
+    assert f"-v {copy}:/home/node/.claude" in demo_run("dev-server", home=True)  # the run's copy, never ~/.claude
+    sb.config(DEMO)
+    alone = demo_run("dev-server")  # what the sandbox has not, the demo has not either
+    assert "--runtime" not in alone and ".claude" not in alone and "-e DEMO_SERVER_PLUGINS= " in alone
+
+
+@pytest.mark.parametrize("bind, name, via_web, url", [
+    (None, None, None, "http://{host}:49153/"),
+    ("100.64.0.1", "box.vpn", None, "http://box.vpn:49153/"),
+    # Behind serve-oauth.sh's sign-in: on loopback alone, linked as the web UI's subdomain it relays.
+    ("0.0.0.0", None, "1", "//abc123-5173.{hostport}/")])
+def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(sb, bind, name, via_web, url):
+    mirror = sb.home / ".agent-workspaces/project-20260102-abc123"
+    mirror.mkdir(parents=True)
+    calls = sb.tmp / "calls"
+    sb.stub("docker", f'''echo "$*" >>"{calls}"
+case $1 in
+  inspect) echo sha256:img ;;
+  port) echo "127.0.0.1:49153" ;;
+esac
+''')
+    sb.config(DEMO)
+    items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
+    # The container comes up in the background: wait for its link, then the run ends (exit hooks).
+    run = sb.staged(f'ENABLED_PLUGINS=dev-server\nplugins_host_stage\n'
+                    f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done; cat "{items}"',
+                    SANDBOX_WEB_BIND=bind, SANDBOX_WEB_NAME=name, SANDBOX_WEB_SUBDOMAINS=via_web).ok()
+    assert run.env == {"DEV_SERVER_COMMAND": DEMO["plugins"]["dev-server"]["command"]}  # the sandbox's own
+    [item] = json.loads(run.out.splitlines()[-1])
+    assert item["run_id"] == "abc123" and item["url"] == url
+    assert (item["port"], item["upstream"]) == (5173, ["127.0.0.1", 49153])  # what the web UI relays to
+    docker_run = next(line for line in calls.read_text().splitlines() if line.startswith("run "))
+    assert f"-v {mirror}:/workspace -p {'127.0.0.1' if via_web else bind or '127.0.0.1'}::5173" in docker_run
+    assert '-e DEMO_SERVER_SETUP=["echo $DEMO_TOKEN >.token"]' in docker_run
+    assert "--name sandbox-demo-abc123" in docker_run and docker_run.endswith(" sha256:img")
+    assert "--runtime" not in docker_run and "docker.sock" not in docker_run and ".claude" not in docker_run
+    assert "rm -f sandbox-demo-abc123" in calls.read_text()  # gone with the run
+    assert json.loads(items.read_text()) == []
+
+
+def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_changes(sb):
+    work, starts = sb.tmp / "checkout", sb.tmp / "starts"
+    (work / ".git").mkdir(parents=True)
+    (work / "node_modules").mkdir()
+    shared = sb.tmp / "plugins/a-proxy"  # a plugin host.sh shared with the demo container
+    shared.mkdir(parents=True)
+    (shared / "agent-init.sh").write_text(f'echo "$ENABLED_PLUGINS" >{sb.tmp}/stage; [ ! -e {work}/.token ]\n')
+    proc = subprocess.Popen([REPO / "plugins/dev-server/bin/demo-server", "watch"], start_new_session=True,
+                            env=sb._env({"DEMO_SERVER_DIR": work, "DEMO_SERVER_PLUGINS": "a-proxy",
+                                         "SANDBOX_LIB": REPO / "src/contract/container",
+                                         "PLUGIN_ROOT": sb.tmp / "plugins",
+                                         "DEMO_SERVER_COMMAND": f"echo x >>{starts}; exec sleep 60",
+                                         "DEMO_SERVER_SETUP": json.dumps(["echo set-up >.token"])}),
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def count(n):
+        for _ in range(100):
+            if starts.exists() and len(starts.read_text().split()) == n:
+                return True
+            time.sleep(0.1)
+
+    try:
+        assert count(1)
+        assert (work / ".token").read_text() == "set-up\n"  # before the command, in the checkout
+        assert (sb.tmp / "stage").read_text() == "a-proxy\n"  # the shared plugins' agent stage, before the setup
+        time.sleep(1.1)  # past the start's mtime
+        (work / "node_modules/dep.js").write_text("x")
+        time.sleep(3)
+        assert count(1)  # what tools write does not count
+        (work / "app.py").write_text("x")
+        assert count(2)
+    finally:
+        os.killpg(proc.pid, signal.SIGKILL)
+
+
+def test_dev_server_demo_takes_the_agents_home_only_when_told_plainly(sb):
+    (sb.home / ".agent-workspaces/project-20260102-abc123").mkdir(parents=True)
+    sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "agentHome": "yes"}}})
+    sb.plugin("dev-server").dies("agentHome must be true or false")
+
+
+
+def test_dev_server_shows_each_runs_demo_from_the_file_its_host_stage_writes(sb, described):
+    assert described("dev-server")["live"] == [str(sb.home / ".local/state/claude-sandbox/dev-server/items.json")]
+
+# --- the server in the sandbox: agent-init.sh and bin/sandbox-server -----------------------
+
+@pytest.fixture
+def server(sb):
+    """bin/sandbox-server with its log, pid file and directory in the sandbox; call it with its
+    arguments (and env); the server's processes are killed after."""
+    work = sb.tmp / "work"
+    work.mkdir()
+    env = {"SANDBOX_SERVER_LOG": sb.tmp / "server.log", "SANDBOX_SERVER_PID": sb.tmp / "server.pid",
+           "SANDBOX_SERVER_DIR": work, "DEV_SERVER_COMMAND": f"echo $$ >{sb.tmp}/child; exec sleep 60"}
+
+    def run(*args, **more):
+        done = subprocess.run([REPO / "plugins/dev-server/bin/sandbox-server", *args], env=sb._env({**env, **more}),
+                              capture_output=True, text=True, timeout=30)
+        return done.returncode, done.stdout + done.stderr
+    run.env, run.log, run.pid = env, sb.tmp / "server.log", sb.tmp / "server.pid"
+    yield run
+    if run.pid.exists():
+        try:
+            os.killpg(int(run.pid.read_text()), signal.SIGKILL)
+        except (OSError, ValueError):
+            pass
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    with open(f"/proc/{pid}/stat") as f:  # a zombie is gone too
+        return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def wait_for(path):
+    for _ in range(100):
+        if path.exists() and path.read_text().strip():
+            return path.read_text().strip()
+        time.sleep(0.05)
+    raise AssertionError(f"{path} never written")
+
+
+def test_sandbox_server_starts_once_and_stops_everything_it_started(sb, server):
+    code, said = server("start")
+    pid = int(server.pid.read_text())
+    assert code == 0 and said.startswith(f"Started: echo $$ >{sb.tmp}/child; exec sleep 60 (pid {pid}, log {server.log})")
+    assert int(wait_for(sb.tmp / "child")) == pid  # in a session of its own, of which it is the leader
+    assert server("start") == (0, f"Already running (pid {pid}).\n")
+    assert server("status")[0] == 0 and server("status")[1].startswith(f"Running (pid {pid}): ")
+    assert server("stop") == (0, "Stopped.\n")
+    assert not alive(pid) and not server.pid.exists()
+    assert server("stop") == (0, "Not running.\n")
+    assert server("status") == (3, "Not running.\n")
+    assert server.log.read_text().startswith("--- ") and server.log.read_text().count("--- ") == 1
+
+
+def test_sandbox_server_stop_ends_what_its_command_started(sb, server):
+    server("start", DEV_SERVER_COMMAND=f"sleep 60 & echo $! >{sb.tmp}/child; wait")
+    child = int(wait_for(sb.tmp / "child"))
+    server("stop")
+    assert not alive(child)
+
+
+def test_sandbox_server_restart_logs_and_refuses_without_a_command(sb, server):
+    server("start", DEV_SERVER_COMMAND="echo hello; exec sleep 60")
+    first = int(server.pid.read_text())
+    code, said = server("restart", DEV_SERVER_COMMAND="echo again; exec sleep 60")
+    assert code == 0 and said.startswith("Stopped.\nStarted: echo again")
+    assert int(server.pid.read_text()) != first and not alive(first)
+    for _ in range(100):
+        if server.log.read_text().endswith("\nagain\n"):
+            break
+        time.sleep(0.05)
+    assert server("log", "1") == (0, "again\n")
+    assert server("start", DEV_SERVER_COMMAND="")[0] == 1
+    assert server("bounce") == (2, f"Usage: {REPO}/plugins/dev-server/bin/sandbox-server start|stop|restart|status|log [lines]\n")
+
+
+def test_dev_server_starts_the_server_at_boot_and_briefs_the_agent(sb, server):
+    assert sb.sh(f". {REPO}/plugins/dev-server/agent-init.sh").ok().prompt == ""  # no command: nothing
+    run = sb.sh(f". {REPO}/plugins/dev-server/agent-init.sh", PLUGIN_DIR=REPO / "plugins/dev-server", **server.env).ok()
+    assert server("status")[0] == 0
+    assert "## Dev server" in run.prompt and f"`{REPO}/plugins/dev-server/bin/sandbox-server start|stop|restart|status|log`" in run.prompt
+    assert "with `echo $$ >" in run.prompt
+
+
+def test_dev_server_that_will_not_start_still_boots(sb, server):
+    run = sb.sh(f". {REPO}/plugins/dev-server/agent-init.sh", PLUGIN_DIR=REPO / "plugins/dev-server",
+                **{**server.env, "SANDBOX_SERVER_DIR": sb.tmp / "absent"}).ok()
+    assert "dev-server: could not start" in run.err and "## Dev server" in run.prompt

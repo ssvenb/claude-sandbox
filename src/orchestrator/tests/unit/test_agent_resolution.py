@@ -1,0 +1,91 @@
+"""src/orchestrator/agents.py: which agent runs, its manifest, its version."""
+import json
+
+import pytest
+from support.harness import REPO, orchestrator
+
+from orchestrator import agents
+
+# --- agents (src/orchestrator/agents.py) ----------------------------------------------------------
+
+def agent(sb, **env):
+    try:
+        return agents.resolve_agent(sb._env(env))
+    except orchestrator.Die as e:
+        return f"❌ {e}"
+
+
+def test_agent_defaults_to_claude(sb):
+    found = agent(sb, AGENT=None)
+    assert (found.name, found.dir) == ("claude", REPO / "agents/claude")
+
+
+@pytest.mark.parametrize("name, message", [
+    ("Bad_Name", "Invalid AGENT 'Bad_Name'"),
+    ("nope", "Unknown agent 'nope'. Available: claude copilot"),
+])
+def test_agent_must_exist(sb, name, message):
+    assert message in agent(sb, AGENT=name)
+
+
+def test_malformed_agent_manifest(sb):
+    (sb.tmp / "agents/broken").mkdir(parents=True)
+    (sb.tmp / "agents/broken/agent.json").write_text("{")
+    assert "Malformed manifest" in agent(sb, AGENT="broken", AGENT_ROOT=sb.tmp / "agents")
+
+
+@pytest.fixture
+def registry(monkeypatch):
+    """The npm registry, answering `version` (None: unreachable); the packages asked about."""
+    asked = []
+
+    def answer(version):
+        def latest(package):
+            asked.append(package)
+            return version or ""
+        monkeypatch.setattr(agents, "latest_version", latest)
+    answer.asked = asked
+    return answer
+
+
+def test_a_pinned_version_is_kept(sb, registry, capsys):
+    registry("9.9.9")
+    assert agents.resolve_version(agent(sb), {"AGENT_VERSION": "1.2.3"}) == "1.2.3"
+    assert registry.asked == [] and "@anthropic-ai/claude-code@1.2.3 (pinned)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name, package", [("claude", "@anthropic-ai/claude-code"), ("copilot", "@github/copilot")])
+def test_latest_version_comes_from_the_npm_registry(sb, registry, capsys, name, package):
+    registry("9.9.9")
+    assert agents.resolve_version(agent(sb, AGENT=name), {}) == "9.9.9"
+    assert registry.asked == [package] and "(latest)" in capsys.readouterr().out
+
+
+def test_an_unreachable_registry_keeps_the_image_version(sb, registry, capsys):
+    registry(None)
+    assert agents.resolve_version(agent(sb), {}) == ""
+    assert "Could not reach the npm registry" in capsys.readouterr().out
+
+
+def test_agent_without_npm_package_skips_version_lookup(sb, registry, capsys):
+    (sb.tmp / "agents/plain").mkdir(parents=True)
+    (sb.tmp / "agents/plain/agent.json").write_text("{}")
+    registry("9.9.9")
+    assert agents.resolve_version(agent(sb, AGENT="plain", AGENT_ROOT=sb.tmp / "agents"), {}) == ""
+    assert registry.asked == [] and capsys.readouterr().out == ""
+    assert sb.bash("agent_host_stage", AGENT="plain", AGENT_ROOT=sb.tmp / "agents").ok().out == ""
+
+
+def test_the_latest_version_is_asked_of_the_registry_and_nothing_on_any_failure(monkeypatch):
+    import io
+
+    asked = []
+
+    def urlopen(url, timeout):
+        asked.append((url, timeout))
+        if "down" in url:
+            raise OSError("unreachable")
+        return io.BytesIO(json.dumps({"version": " 2.0.1 \n"} if "up" in url else {}).encode())
+    monkeypatch.setattr(agents.urllib.request, "urlopen", urlopen)
+    assert [agents.latest_version(p) for p in ("@a/up", "@a/down", "@a/none")] == ["2.0.1", "", ""]
+    assert asked[0] == ("https://registry.npmjs.org/@a/up/latest", 10)

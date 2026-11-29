@@ -533,7 +533,9 @@ def main(argv=None):
     broker = Broker({user.pw_uid}, Sources([r for r in roots if os.path.isdir(r)], opts.allow_mount_ro),
                     docker=opts.docker, stage_dir=opts.stage_dir, binding=not opts.no_bind)
     broker.prepare()
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    # At once, whatever its threads are doing: what it leaves (staged mounts) the next one's prepare()
+    # clears, and the docker clients it started hold the sessions' stdio (KillMode=process) and stay.
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     broker.serve(listener(opts.socket, user.pw_uid))
 
 

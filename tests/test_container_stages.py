@@ -264,3 +264,62 @@ def test_general_briefing_opens_the_prompt_file_ahead_of_the_plugins():
     assert "COPY src/boot/briefing.md /usr/local/share/sandbox/briefing.md" in docker
     seed = 'cat /usr/local/share/sandbox/briefing.md >"$AGENT_PROMPT_FILE"'
     assert seed in setup and setup.index(seed) < setup.index("agent_run_stage agent-init")
+
+
+# --- src/boot/address-space.sh: a host whose kernel workerd cannot run on (issue #143) -------
+
+ADDRESS_SPACE = REPO / "src/boot/address-space.sh"
+
+
+def maps(tmp, stack_end):
+    """A /proc/<pid>/maps whose stack ends at stack_end, the top of a process's address space."""
+    path = tmp / f"maps-{stack_end}"
+    path.write_text(f"5583a0000-5583a1000 r-xp 00000000 00:37 1 /usr/bin/sh\n"
+                    f"{int(stack_end, 16) - 0x22000:x}-{stack_end} rw-p 00000000 00:00 0                              [stack]\n")
+    return path
+
+
+@pytest.mark.parametrize("stack_end, bits", [
+    ("7fc3fec000", 39),        # Raspberry Pi OS's rpi-v8 kernel (CONFIG_ARM64_VA_BITS_39)
+    ("ffffd2a1c000", 48),      # a standard arm64 kernel
+    ("7ffd5c3e0000", 47),      # x86_64, or arm64 with 16K pages
+    ("0000ffffd2a1c000", 48),  # leading zeros
+])
+def test_address_bits_reads_the_top_of_the_address_space_from_the_stack(sb, stack_end, bits):
+    run = sb.sh(f'. {ADDRESS_SPACE}; address_bits {maps(sb.tmp, stack_end)}').ok()
+    assert run.out == f"{bits}\n"
+
+
+def test_address_bits_of_this_kernel(sb):
+    bits = int(sb.sh(f". {ADDRESS_SPACE}; address_bits").ok().out)
+    assert 36 <= bits <= 57
+
+
+@pytest.mark.parametrize("arch, stack_end, warned", [
+    ("aarch64", "7fc3fec000", True),     # the issue's host: workerd's tcmalloc aborts
+    ("aarch64", "7ffd5c3e0000", True),   # 47 bits is still short of the 48 tcmalloc assumes
+    ("aarch64", "ffffd2a1c000", False),
+    ("x86_64", "7ffd5c3e0000", False),   # tcmalloc's x86_64 build fits its 47 bits
+])
+def test_address_space_note_only_where_workerd_cannot_run(sb, arch, stack_end, warned):
+    note = sb.sh(f". {ADDRESS_SPACE}; address_space_note {arch} {maps(sb.tmp, stack_end)}").ok().out
+    assert bool(note) == warned
+    if warned:
+        for fact in ("workerd", "wrangler dev", "48-bit", "GitHub CI", "do not file an issue"):
+            assert fact in note
+
+
+def test_the_agent_is_told_about_the_hosts_address_space():
+    """agent-setup.sh only runs in the image: check it appends the note from where the Dockerfile
+    puts the helper, after the general briefing."""
+    setup = (REPO / "src/boot/agent-setup.sh").read_text()
+    docker = (REPO / "Dockerfile").read_text()
+    assert "COPY src/boot/address-space.sh /usr/local/lib/sandbox/address-space.sh" in docker
+    call = 'address_space_note >>"$AGENT_PROMPT_FILE"'
+    assert ". /usr/local/lib/sandbox/address-space.sh" in setup and call in setup
+    assert setup.index("briefing.md") < setup.index(call) < setup.index("agent_run_stage agent-init")
+
+
+def test_install_warns_about_the_hosts_address_space():
+    install = (REPO / "install.sh").read_text()
+    assert '. "$here/src/boot/address-space.sh"' in install and "address_space_note" in install

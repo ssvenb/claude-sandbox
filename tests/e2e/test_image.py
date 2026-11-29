@@ -77,6 +77,16 @@ def test_bare_boot_drops_to_the_agent_user(image):
     assert (json.loads(settings), mode) == ({}, "root 444")
 
 
+def test_the_briefing_says_what_the_hosts_kernel_rules_out(image):
+    """The container runs on this machine's kernel: its briefing has the address-space note
+    exactly when the same helper, run here, prints one (on CI's x86_64 runners, none)."""
+    here = subprocess.run(["sh", "-c", f". {REPO}/src/boot/address-space.sh; address_space_note"],
+                          capture_output=True, text=True, check=True).stdout
+    b = boot(image)
+    assert ("## The host's address space" in b.briefing) == bool(here)
+    assert here.strip() in b.briefing
+
+
 def test_a_chat_boots_into_the_agents_bridge_and_its_sdk(image):
     """AGENT_UI=chat (run.sh --chat): the boot ends in the agent's chat bridge, which finds its
     SDK where install.sh put it and has it start the agent's CLI. The stand-in CLI is no agent, so

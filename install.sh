@@ -120,6 +120,11 @@ else
   warn "sysbox-runc is missing: the permissions plugin's docker option runs sandboxes under it. Install Sysbox (https://github.com/nestybox/sysbox/blob/master/docs/user-guide/install-package.md), or switch the permissions plugin's docker option off in your projects."
 fi
 have flock || warn "flock (util-linux) is missing: the upstream-proxy plugin needs it."
+# Not something to install: the kernel's build. Only workerd (wrangler dev, Miniflare) is known to need it.
+. "$here/src/boot/address-space.sh"
+if [ -n "$(address_space_note)" ]; then
+  warn "this kernel gives processes a $(address_bits)-bit address space: workerd (wrangler dev, wrangler d1 --local, Miniflare) aborts in sandboxes on this host, so tests that need it run only in CI. A kernel built with CONFIG_ARM64_VA_BITS_48 fixes it (on a Raspberry Pi, the raspberrypi/linux kernel rebuilt with it set)."
+fi
 [ ${#MISSING[@]} -eq 0 ] || die "Install what is missing (${MISSING[*]}) and run ./install.sh again, or pass --yes to let it."
 
 step "Python environment (uv)"

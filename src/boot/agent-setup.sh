@@ -16,6 +16,10 @@ export HOME=/home/node
 AGENT_PROMPT_FILE=$(mktemp)
 export AGENT_PROMPT_FILE
 cat /usr/local/share/sandbox/briefing.md >"$AGENT_PROMPT_FILE"
+# What the host's kernel rules out, if anything (an arm64 one too small for workerd).
+# shellcheck source=address-space.sh
+. /usr/local/lib/sandbox/address-space.sh
+address_space_note >>"$AGENT_PROMPT_FILE"
 
 # The agent seeds its own config first, then the plugins authenticate, provision /workspace and
 # set up guardrails. With every plugin off, /workspace is simply an empty directory.

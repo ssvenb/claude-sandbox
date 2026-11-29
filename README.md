@@ -33,9 +33,12 @@ missing (`--yes`: without asking): `git`, `jq` and `curl` from your package mana
 from its installer and Node 22 from nodejs.org into `~/.local/node`. It is safe to run again;
 `--no-web` sets up `run.sh` alone, `--dev` adds the test tools, `--project DIR` configures DIR as a
 project (`<its name>.json`, unless there is one), `--bind HOST` has the systemd service listen on HOST (a VPN name, say) rather than
-loopback. `run.sh` builds the image itself (tagged `claude-agent:$AGENT`), so
-a manual `docker build -t claude-agent:claude --build-arg AGENT=claude .` is only needed if you
-want to build without running.
+loopback. `run.sh` builds the image itself, one build at a time on the host (a second session
+starting waits for the first one's build), and tags each variant of it on its own:
+`claude-agent:$AGENT-<hash>`, the hash of its build args (the plugin mix, the project's tools) but
+the agent CLI's version. A variant's image from before a new CLI release is left untagged, for
+`docker image prune`. A manual `docker build -t claude-agent:claude --build-arg AGENT=claude .` is
+only needed if you want to build without running.
 
 ### Docker's build cache
 

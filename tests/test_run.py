@@ -54,10 +54,12 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     assert done.returncode == 0, done.stderr
     [build], [run] = calls(done, "build"), calls(done, "run")
     plugins = "upstream-proxy project-setup dev-server agent-status"
-    assert build == ["build", "-t", "claude-agent:claude", "--build-arg", "AGENT=claude",
+    image = build[2]
+    assert re.fullmatch(r"claude-agent:claude-[0-9a-f]{12}", image)  # this variant's tag
+    assert build == ["build", "-t", image, "--build-arg", "AGENT=claude",
                      "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", f"ENABLED_PLUGINS={plugins}", "."]
     assert re.fullmatch(r"RUN_ID=[0-9a-f]{6}", run[4]) and f"ENABLED_PLUGINS={plugins}" in run
-    assert run[-1] == "claude-agent:claude"
+    assert run[-1] == image
     tail = " ".join(run[13:])
     assert "--network" not in run and not any(a.startswith("-p") for a in run)  # publishes nothing
     for expected in ("-e CLAUDE_CODE_OAUTH_TOKEN=oauth-tok", "-e CLAUDE_EFFORT=high"):
@@ -95,6 +97,35 @@ def test_web_describes_the_project_and_starts_nothing(sb, run_sh):
     assert said["live"] == [f"{sb.home}/.local/state/claude-sandbox/dev-server/items.json"]
     assert said["lists"] == [] and "checkout" not in said  # agent-workspace is off in BASE
     assert done.calls == []
+
+
+def test_one_image_build_at_a_time(sb, run_sh, tmp_path):
+    """Regression (#146): two sessions starting at once built at once, starving the host and each other."""
+    import fcntl
+    lock = sb.home / ".local/state/claude-sandbox/build.lock"
+    lock.parent.mkdir(parents=True)
+    held = open(lock, "w")
+    fcntl.flock(held, fcntl.LOCK_EX)
+    sb.config(BASE)
+    out = open(tmp_path / "out", "w")
+    proc = subprocess.Popen([REPO / "run.sh"], cwd=sb.cwd, env=sb._env({}), stdout=out, stderr=subprocess.STDOUT)
+    try:
+        for _ in range(300):
+            if "Waiting for another session's image build" in (tmp_path / "out").read_text():
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError((tmp_path / "out").read_text())
+        log = sb.tmp / "docker-calls"
+        assert not any((log / f).read_text().startswith("build\0") for f in os.listdir(log))
+        held.close()  # the other build is done
+        assert proc.wait(timeout=60) == 0, (tmp_path / "out").read_text()
+        assert any((log / f).read_text().startswith("build\0") for f in os.listdir(log))
+    finally:
+        held.close()
+        if proc.poll() is None:
+            proc.kill()
+        out.close()
 
 
 def test_the_container_exit_status_is_the_runs(sb, run_sh):

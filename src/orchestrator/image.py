@@ -1,14 +1,55 @@
-"""The sandbox's image, on the host side: how much build cache Docker keeps for it.
+"""The sandbox's image, on the host side: its tag, one build at a time, and how much build cache
+Docker keeps for it.
 
 Standard library only, and no imports from the package: install.sh runs this file as a script
 (`python image.py check-cache`) to warn about a build cache too small for the image.
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
+
+REPOSITORY = "claude-agent"
+
+
+def tag(agent: str, build_args: list[str]) -> str:
+    """The image's tag: one per variant, `claude-agent:<agent>-<hash>`, the hash of the build args
+    (the plugin mix, the project's tools...) but the agent CLI's version. So two projects building
+    at once never tag over each other's image and start the other's, and a variant's old image
+    (an older CLI) is left dangling for `docker image prune`, not piling up under a tag of its own."""
+    pairs = sorted(a for a in build_args if "=" in a and not a.startswith("AGENT_VERSION="))  # NAME=VALUE, not the flags
+    digest = hashlib.sha256("\0".join(pairs).encode()).hexdigest()[:12]
+    return f"{REPOSITORY}:{agent}-{digest}"
+
+
+def lock_file(env: dict) -> Path:
+    state = env.get("XDG_STATE_HOME") or str(Path(env.get("HOME") or Path.home()) / ".local/state")
+    return Path(state) / "claude-sandbox/build.lock"
+
+
+@contextlib.contextmanager
+def build_lock(path: Path, say=print):
+    """One image build at a time on this host: two cold builds at once starve each other and every
+    running sandbox, and the second could mostly have reused the first one's layers. Held for as
+    long as the block runs; the kernel lets go of it however this process ends."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            say("⏳ Waiting for another session's image build to finish")
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
 
 DAEMON_JSON = Path("/etc/docker/daemon.json")
 # A project's image is ~3.5 GB, most of it one layer (the plugins' tools); a few projects' variants

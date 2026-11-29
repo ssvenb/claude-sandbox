@@ -31,13 +31,16 @@ def test_agent_workspace_removes_what_its_containers_wrote_as_root(sb):
     calls = sb.tmp / "docker-calls"
     # Stands in for root in the throwaway container, who may delete anything under the mount.
     sb.stub("docker", f'''echo "$*" >>"{calls}"
+[ "$1" != images ] || {{ echo 0123abcd; echo 4567cdef; exit; }}
 chmod -R u+w "{run_dir}" && find "{run_dir}" -mindepth 1 -delete
 ''')
     run = sb.plugin("agent-workspace", AGENT_WORKSPACE_DIR=sb.tmp / "mirrors", AGENT="claude", RESUME=1).ok()
     assert "Clearing" in run.out and "Permission denied" not in run.out + run.err
     assert not run_dir.exists()  # emptied for the run, then removed on exit
     call = calls.read_text()
-    assert f"-v {run_dir}:/mirror" in call and "--network none" in call and "claude-agent:claude" in call
+    assert f"-v {run_dir}:/mirror" in call and "--network none" in call
+    # Any of the sandbox's images: each variant has a tag of its own.
+    assert call.splitlines()[0] == "images -q claude-agent" and call.splitlines()[1].endswith(" 0123abcd /mirror -mindepth 1 -delete")
 
 
 def test_agent_workspace_says_how_to_remove_what_it_cannot(sb):

@@ -122,7 +122,9 @@ def test_help_is_the_usage_and_success(orchestrate, capsys):
 def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_over(sb, orchestrate, capsys):
     assert orchestrate() == 0
     [(build, build_env), (run, run_env)] = orchestrate.calls
-    assert build == ["docker", "build", "-t", "claude-agent:claude", "--build-arg", "AGENT=claude", "--build-arg",
+    image = build[3]
+    assert image == main.image_tag("claude", ["AGENT=claude", "ENABLED_PLUGINS=demo", "B=1"])  # this variant's own
+    assert build == ["docker", "build", "-t", image, "--build-arg", "AGENT=claude", "--build-arg",
                      "AGENT_VERSION=1.2.3", "--build-arg", "ENABLED_PLUGINS=demo", "--build-arg", "B=1", "."]
     run_id = run[5].removeprefix("RUN_ID=")
     assert len(run_id) == 6 and int(run_id, 16) >= 0
@@ -130,7 +132,7 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
     assert run == ["docker", "run", "-it", "--rm", "-e", f"RUN_ID={run_id}", "-e", f"RUN_DATE={today}", "-e", "RESUME=0",
                    "-e", "AGENT=claude", "-e", f"HOST_UID={os.getuid()}", "-e", "ENABLED_PLUGINS=demo",
                    "-e", "FROM_STAGE=1", "--add-host=host.docker.internal:host-gateway", "--name", f"sandbox-{run_id}",
-                   "claude-agent:claude"]
+                   image]
     assert build_env is run_env and run_env["EXPORTED"] == "1"  # the stage's environment, exports and all
     [host] = orchestrate.stages
     assert (host.mode, host.args, host.finished) == ("host", (), True)
@@ -146,9 +148,43 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
 def test_the_image_is_the_projects_agents(sb, orchestrate):
     assert orchestrate(config={"agent": "copilot"}) == 0
     [build], [run] = docker(orchestrate, "build"), docker(orchestrate, "run")
-    assert build[2:6] == ["-t", "claude-agent:copilot", "--build-arg", "AGENT=copilot"]
-    assert "AGENT=copilot" in run and run[-1] == "claude-agent:copilot"
+    assert build[2] == "-t" and build[3].startswith("claude-agent:copilot-") and build[4:6] == ["--build-arg", "AGENT=copilot"]
+    assert "AGENT=copilot" in run and run[-1] == build[3]
     assert orchestrate.stages[0].env["AGENT_DIR"] == str(REPO / "agents/copilot")
+
+
+def test_each_variant_of_the_image_has_a_tag_of_its_own(orchestrate):
+    """Regression (#146): every project built to claude-agent:<agent>, so of two sessions starting
+    at once, one could run the image the other had just built (its plugins, its tools)."""
+    def image(**config):
+        assert orchestrate(config={**BASE, **config}) == 0
+        [build], [run] = docker(orchestrate, "build"), docker(orchestrate, "run")
+        assert run[-1] == build[3]
+        return build[3]
+    base = image()
+    assert image(plugins={"demo": {"enabled": False}}) != base  # another plugin mix
+    assert image() == base
+    assert image(agentVersion="1.2.4") == base  # a new CLI replaces the variant's image; the old one is left to prune
+
+
+def test_the_image_builds_under_the_hosts_build_lock(sb, orchestrate, monkeypatch):
+    """Regression (#146): two sessions starting at once built at once, starving the host and each other."""
+    held = []
+
+    class Lock:
+        def __init__(self, path, say):
+            self.path = path
+
+        def __enter__(self):
+            held.append(("taken", str(self.path), len(orchestrate.calls)))
+
+        def __exit__(self, *exc):
+            held.append(("released", len(orchestrate.calls)))
+    monkeypatch.setattr(main, "build_lock", Lock)
+    assert orchestrate() == 0
+    # Around the build alone: taken before it, let go before the container starts.
+    assert held == [("taken", str(sb.home / ".local/state/claude-sandbox/build.lock"), 0), ("released", 1)]
+    assert docker(orchestrate, "build") == [orchestrate.calls[0][0]]
 
 
 def test_resume_run_id_task_and_chat_reach_docker_run(orchestrate):

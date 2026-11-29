@@ -19,6 +19,7 @@ from . import SANDBOX, Die, say
 from .agents import resolve_agent, resolve_version
 from .auth import apply_auth, auth_file
 from .config import STARTED_BY, apply_settings, declared, load_project, repo_dir, project_file, without_settings
+from .image import build_lock, lock_file, tag as image_tag
 from .plugins import discover, plugin_root, resolve, validate
 from .stage import Stage, StageFailed, environ
 
@@ -177,13 +178,13 @@ def run(opts: dict) -> int:
         say(f"🔌 Plugins: {' '.join(names) or '<none>'}")
 
         # Agent, plugin mix and CLI version are all build args, so the image rebuilds exactly when
-        # one of them changes and is fully cached otherwise.
-        image = f"claude-agent:{agent.name}"
+        # one of them changes and is fully cached otherwise. Each variant has a tag of its own.
         version = resolve_version(agent, env)
-        built = subprocess.call(["docker", "build", "-t", image, "--build-arg", f"AGENT={agent.name}",
-                                 "--build-arg", f"AGENT_VERSION={version}",
-                                 "--build-arg", f"ENABLED_PLUGINS={' '.join(names)}",
-                                 *stage.report.build, "."], env=env)
+        build_args = ["--build-arg", f"AGENT={agent.name}", "--build-arg", f"AGENT_VERSION={version}",
+                      "--build-arg", f"ENABLED_PLUGINS={' '.join(names)}", *stage.report.build]
+        image = image_tag(agent.name, build_args)
+        with build_lock(lock_file(env), say=say):
+            built = subprocess.call(["docker", "build", "-t", image, *build_args, "."], env=env)
         if built:
             return built
 

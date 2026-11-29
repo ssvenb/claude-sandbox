@@ -3,8 +3,8 @@ import subprocess
 import sys
 
 import pytest
+from support.harness import REPO
 
-from conftest import REPO
 from orchestrator import image
 
 GB = 1024 ** 3
@@ -57,3 +57,30 @@ def test_install_sh_runs_the_check_as_a_script(tmp_path):
     done = subprocess.run([sys.executable, "-I", script, "check-cache", path], capture_output=True, text=True)
     assert (done.returncode, done.stdout) == (0, "")
     assert 'image.py" check-cache' in (REPO / "install.sh").read_text()
+
+
+def test_a_variants_tag_is_its_build_args_but_the_cli_version():
+    one = image.tag("claude", ["--build-arg", "AGENT=claude", "--build-arg", "AGENT_VERSION=1", "--build-arg", "BUILD_NODE=22"])
+    assert one.startswith("claude-agent:claude-") and len(one) == len("claude-agent:claude-") + 12
+    assert image.tag("claude", ["--build-arg", "AGENT=claude", "--build-arg", "AGENT_VERSION=2", "--build-arg", "BUILD_NODE=22"]) == one
+    assert image.tag("claude", ["--build-arg", "AGENT=claude", "--build-arg", "AGENT_VERSION=1", "--build-arg", "BUILD_NODE=24"]) != one
+    assert image.tag("claude", ["--build-arg", "BUILD_NODE=22", "--build-arg", "AGENT=claude"]) == one  # order aside
+
+
+def test_the_build_lock_lives_in_the_state_dir(tmp_path):
+    assert image.lock_file({"HOME": str(tmp_path)}) == tmp_path / ".local/state/claude-sandbox/build.lock"
+    assert image.lock_file({"HOME": "/x", "XDG_STATE_HOME": str(tmp_path)}) == tmp_path / "claude-sandbox/build.lock"
+
+
+def test_the_build_lock_waits_for_the_build_holding_it(tmp_path):
+    import threading
+    path, said, order = tmp_path / "state/build.lock", [], []
+    with image.build_lock(path, say=said.append):
+        assert said == []  # free: taken at once, nothing said
+        second = threading.Thread(target=lambda: image.build_lock(path, say=said.append).__enter__() or order.append("second"))
+        second.start()
+        second.join(0.5)
+        assert second.is_alive() and said == ["⏳ Waiting for another session's image build to finish"]
+        order.append("first")
+    second.join(5)
+    assert order == ["first", "second"]

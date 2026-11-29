@@ -1,5 +1,5 @@
 """What the web server's tests share: its pages built, a server to ask in this process, chat
-sessions on a stand-in run.sh, what a restart does. The fixtures on them are tests/web/conftest.py."""
+sessions on a stand-in run.sh, what a restart does. The fixtures on them are in web_fixtures.py."""
 import json
 import shutil
 import socket

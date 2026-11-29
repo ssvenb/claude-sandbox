@@ -5,24 +5,131 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read  # the changes job lists the pull request's files
 
-# One job per component, as tests/ is laid out: tests/<component>/unit, then its integration tests
-# (and the web's browser tests, tests/web/e2e). The image's boot tests (tests/e2e) need all of them.
+# Each component's tests live beside it (src/<part>/tests, plugins/<name>/tests, agents/<name>/tests,
+# web/tests); tests/ holds the shared harness and the tests that span components. A job runs only
+# when something its tests depend on changed; a job skipped that way counts as passed.
 jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      core: ${{ steps.filter.outputs.core }}
+      plugins: ${{ steps.filter.outputs.plugins }}
+      cross: ${{ steps.filter.outputs.cross }}
+      server: ${{ steps.filter.outputs.server }}
+      page: ${{ steps.filter.outputs.page }}
+      browser: ${{ steps.filter.outputs.browser }}
+      image: ${{ steps.filter.outputs.image }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            shared: &shared
+              - conftest.py
+              - tests/support/**
+              - tests/stubs/**
+              - pyproject.toml
+              - uv.lock
+              - .github/workflows/tests.yml
+            core_code: &core_code
+              - run.sh
+              - src/run.py
+              - src/orchestrator/**
+              - src/contract/**
+              - src/services/**
+              - src/boot/**
+            # The core alone.
+            core:
+              - *shared
+              - *core_code
+            # The plugins' and agents' stages are sourced with the core's contract.
+            plugins:
+              - *shared
+              - *core_code
+              - plugins/**
+              - agents/**
+            # tests/*.py: run.sh end to end with the real plugins, the manifests, every agent's
+            # launch and chat bridge.
+            cross:
+              - *shared
+              - *core_code
+              - plugins/**
+              - agents/**
+              - tests/*.py
+            # The web server, which reads the plugins' and agents' manifests.
+            server:
+              - *shared
+              - src/server/**
+              - src/orchestrator/kernel.json
+              - plugins/*/plugin.json
+              - agents/*/agent.json
+            # The page's own code, and what plugins and agents draw on it.
+            page:
+              - .github/workflows/tests.yml
+              - web/**
+              - plugins/*/web/**
+              - plugins/*/tests/unit/*.test.*
+              - agents/*/web/**
+              - agents/*/tests/unit/*.test.*
+            # The pages in a browser, served by the server.
+            browser:
+              - *shared
+              - web/**
+              - src/server/**
+              - plugins/*/web/**
+              - agents/*/web/**
+            # What the image is built from, and its boot tests.
+            image:
+              - *shared
+              - Dockerfile
+              - .dockerignore
+              - tests/e2e/**
+              - src/boot/**
+              - src/contract/container/**
+              - src/services/**
+              - plugins/**
+              - agents/**
+
   core:
-    name: Core (orchestrator, run.sh, boot)
+    name: Core (orchestrator, contract, services, boot)
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.13"  # the image's python3 (Debian trixie), which runs the root helpers
+      - uses: actions/setup-node@v5  # services/chat's bridge library runs under node
+        with:
+          node-version: "22"
       - run: uv sync --frozen
-      - run: uv run pytest -q -rs tests/core/unit  # -rs: say why a test was skipped
-      - run: uv run pytest -q -rs tests/core/integration
+      - run: uv run pytest -q -rs src/orchestrator src/contract src/services src/boot  # -rs: say why a test was skipped
 
   plugins-agents:
     name: Plugins and agents
+    needs: changes
+    if: needs.changes.outputs.plugins == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - run: uv sync --frozen
+      - run: uv run pytest -q -rs plugins agents
+
+  cross:
+    name: Across components (run.sh, manifests, launch, chat bridges)
+    needs: changes
+    if: needs.changes.outputs.cross == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -33,11 +140,12 @@ jobs:
         with:
           node-version: "22"
       - run: uv sync --frozen
-      - run: uv run pytest -q -rs tests/plugins/unit tests/agents/unit
-      - run: uv run pytest -q -rs tests/plugins/integration tests/agents/integration
+      - run: uv run pytest -q -rs tests --ignore=tests/e2e
 
   web:
     name: Web (server and UI)
+    needs: changes
+    if: needs.changes.outputs.server == 'true' || needs.changes.outputs.page == 'true' || needs.changes.outputs.browser == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -53,14 +161,20 @@ jobs:
       # the web UI's pages (web/dist), which the server serves.
       - run: ./install.sh --yes --dev --no-launchers
         env: { GITHUB_TOKEN: "${{ github.token }}" }  # the Sysbox release lookup, under the API's rate limit
-      - run: npm test --prefix web  # the page's own code, under vitest: tests/web/unit/*.test.ts
-      - run: uv run pytest -q -rs tests/web/unit
-      - run: uv run pytest -q -rs tests/web/integration
-      - run: uv run playwright install-deps chromium
-      - run: uv run pytest -q -rs tests/web/e2e
+      - name: The page's code, and the plugins' and agents' (vitest)
+        if: needs.changes.outputs.page == 'true'
+        run: npm run typecheck --prefix web && npm test --prefix web
+      - name: The server
+        if: needs.changes.outputs.server == 'true'
+        run: uv run pytest -q -rs src/server
+      - name: The pages in a browser
+        if: needs.changes.outputs.browser == 'true'
+        run: uv run playwright install-deps chromium && uv run pytest -q -rs web/tests/e2e
 
   image:
     name: Image boot tests (${{ matrix.agent }})
+    needs: changes
+    if: needs.changes.outputs.image == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

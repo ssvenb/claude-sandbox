@@ -15,5 +15,5 @@
     }
   },
   "include": ["src", "../plugins/*/web", "../agents/*/web", "vite.config.ts", "vitest.config.ts", "vitest.setup.ts",
-    "../tests/web/unit", "../tests/plugins/unit/*.ts*", "../tests/agents/unit/*.ts*"]
+    "tests/unit", "../plugins/*/tests/unit/*.ts*", "../agents/*/tests/unit/*.ts*"]
 }

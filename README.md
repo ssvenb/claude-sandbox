@@ -422,6 +422,7 @@ executed), so their `export`s survive into the rest of the boot sequence.
 | `agent-init.sh` | `node` | in the container, just before Claude starts |
 | `settings.json` | — | merged into the managed policy at boot |
 | `bin/` | `node` | world-executable helpers (hook scripts, the agent stage's daemons), chmod 555 |
+| `tests/` | — | the plugin's tests (`unit/`, `integration/`), run by pytest (and vitest for `web/`); kept out of the image |
 
 Everything lands root-owned and read-only under `/opt/plugins`, so the agent does not edit its
 guardrails by accident. Guardrails only: the agent can be root in its container (the `docker`
@@ -507,7 +508,7 @@ settings and most plugins read theirs. The rest:
 | `when` | Inside an `object`: show (and check) the field only while a sibling has one of these values, e.g. `{"type": ["header", "bearer"]}`. |
 | `title` | On a list's `object` items: the field whose value titles each item. |
 
-`tests/plugins/unit/test_manifests.py` keeps the declarations sound: every setting has a key, unique to its
+`tests/test_manifests.py` keeps the declarations sound: every setting has a key, unique to its
 owner, and no two owners read the same variable.
 
 ### `install.sh` — build stage (root)
@@ -1101,7 +1102,7 @@ The core is grouped by role under `src/`; each folder has one reason to change.
 | [web/](web) | the web UI's pages — a React app (Vite, TypeScript): the dashboard and a session's chat (`src/pages`), their components by feature (`src/components`), `src/hooks`, `src/api`, `src/lib`, `src/styles` |
 | [agents/](agents) | the agents themselves |
 | [plugins/](plugins) | the plugins themselves |
-| [tests/](tests) | the tests, by component: `core/`, `plugins/`, `agents/` and `web/`, each with `unit/` (one part, what it talks to stood in for) and `integration/` (parts run together; `web/e2e`: the pages in a browser); `support/` is their shared harness, `stubs/` the stand-ins, `e2e/` boots the built image. `uv run pytest` runs the Python ones, `npm test` in web the page's own (`tests/web/unit/*.test.ts`) |
+| [tests/](tests) | what the tests share and what spans components: `support/` (the harness and the fixtures, registered by the root [conftest.py](conftest.py)), `stubs/`, `run.sh` end to end, the manifests, every agent's launch and chat bridge, and `e2e/` (boots the built image). Each component keeps its own tests beside it: `src/<part>/tests`, `plugins/<name>/tests`, `agents/<name>/tests`, `web/tests` (the page's under vitest, `npm test` in web, and the pages in a browser, `web/tests/e2e`), each with `unit/` (one part, what it talks to stood in for) and `integration/` (parts run together). `uv run pytest` runs every Python one; CI runs a component's only when something it depends on changed |
 
 ## Dependencies
 

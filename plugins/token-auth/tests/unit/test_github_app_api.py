@@ -45,6 +45,8 @@ def github(*argv):
     ({"GITHUB_API_URL": "http://127.0.0.1:9"}, "http://127.0.0.1:9", "http://127.0.0.1:9/graphql"),
 ])
 def test_the_api_is_github_coms_or_its_enterprise_servers(monkeypatch, env, api_url, graphql):
+    for k in ("GH_HOST", "GITHUB_API_URL"):  # GitHub Actions sets GITHUB_API_URL itself
+        monkeypatch.delenv(k, raising=False)
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     mod = load("plugins/token-auth/github-app/github.py")

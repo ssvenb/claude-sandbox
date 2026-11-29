@@ -5,7 +5,7 @@
 #
 #   --user NAME           who runs the sandboxes: through Docker's broker, set up for them
 #   --remove-from-docker-group  take NAME out of the docker group (root on this host): the broker does without it
-#   --sysbox-version V    install Sysbox V (e.g. 0.6.7) rather than its latest release
+#   --sysbox-version V    install Sysbox V (e.g. 0.7.1), not its latest, in place of another; fails if it does not
 #   --sysbox-sha256 HASH  the .deb's sha256: refused when it differs (needs --sysbox-version)
 #
 # It installs git, jq, curl and python3 with the system's package manager, Docker Engine with
@@ -81,37 +81,50 @@ fi
 # daemon of its own. The same check as plugins/permissions/host.sh: the binary alone is not enough, Docker must list the runtime.
 step "Sysbox"
 sysbox_registered() { docker info --format '{{range $name, $_ := .Runtimes}}{{$name}} {{end}}' 2>/dev/null | grep -qw sysbox-runc; }
-if have sysbox-runc && sysbox_registered; then ok sysbox-runc
-elif have sysbox-runc; then
+# A pinned version the caller asked for is a failure where it does not install, not a warning.
+sysbox_failed() { if [ -n "$SYSBOX_VERSION" ]; then die "$1"; else warn "$1"; fi; }
+# dpkg calls 0.7.1 "0.7.1.linux"; with no pin, any Sysbox will do.
+sysbox_installed=$(dpkg-query -W -f='${Version}' sysbox-ce 2>/dev/null || true)
+sysbox_pinned() { [ -z "$SYSBOX_VERSION" ] || [ "$sysbox_installed" = "$SYSBOX_VERSION.linux" ]; }
+if have sysbox-runc && sysbox_pinned && sysbox_registered; then ok sysbox-runc
+elif have sysbox-runc && sysbox_pinned; then
   warn "sysbox-runc is installed but Docker does not list it as a runtime: restart Docker (systemctl restart docker) once no containers run."
-elif ! have dpkg; then
-  warn "sysbox-runc is missing, and this is no .deb host: install Sysbox (https://github.com/nestybox/sysbox/blob/master/docs/user-guide/install-package.md), or switch the permissions plugin's docker option off in your projects."
-# Its package restarts Docker: never under running containers.
-elif [ -n "$(docker ps -q 2>/dev/null)" ]; then
-  warn "sysbox-runc is missing, and installing it restarts Docker: stop the running containers (docker ps) and run this again."
 else
-  arch=$(dpkg --print-architecture)
-  if [ -n "$SYSBOX_VERSION" ]; then
-    deb="https://github.com/nestybox/sysbox/releases/download/v$SYSBOX_VERSION/sysbox-ce_$SYSBOX_VERSION-0.linux_$arch.deb"
+  if have sysbox-runc; then why="Sysbox ${sysbox_installed:-of an unknown version} is installed, not the pinned $SYSBOX_VERSION"
+  else why="sysbox-runc is missing"; fi
+  if ! have dpkg; then
+    warn "$why, and this is no .deb host: install Sysbox (https://github.com/nestybox/sysbox/blob/master/docs/user-guide/install-package.md), or switch the permissions plugin's docker option off in your projects."
+  # Its package restarts Docker: never under running containers.
+  elif [ -n "$(docker ps -q 2>/dev/null)" ]; then
+    warn "$why, and installing it restarts Docker: stop the running containers (docker ps) and run this again."
   else
-    # A token, where there is one (CI), spares the API's rate limit for anonymous callers.
-    deb=$(curl -fsSL ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} https://api.github.com/repos/nestybox/sysbox/releases/latest \
-      | jq -r --arg suffix "linux_$arch.deb" '.assets[].browser_download_url | select(endswith($suffix))') || deb=
+    arch=$(dpkg --print-architecture)
+    if [ -n "$SYSBOX_VERSION" ]; then
+      deb="https://github.com/nestybox/sysbox/releases/download/v$SYSBOX_VERSION/sysbox-ce_$SYSBOX_VERSION.linux_$arch.deb"
+    else
+      # A token, where there is one (CI), spares the API's rate limit for anonymous callers.
+      deb=$(curl -fsSL ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} https://api.github.com/repos/nestybox/sysbox/releases/latest \
+        | jq -r --arg suffix "linux_$arch.deb" '.assets[].browser_download_url | select(endswith($suffix))') || deb=
+    fi
+    # Readable by apt's _apt user, or apt warns it downloads "unsandboxed as root".
+    tmp=$(mktemp -d) && chmod 755 "$tmp"
+    if [ -z "$deb" ] || ! curl -fsSLo "$tmp/sysbox.deb" "$deb"; then
+      rm -rf "$tmp"
+      sysbox_failed "Sysbox's .deb did not download (${deb:-no release found}): sandboxes with the permissions plugin's docker option on will not start until it installs."
+    elif [ -n "$SYSBOX_SHA256" ] && ! printf '%s  %s\n' "$SYSBOX_SHA256" "$tmp/sysbox.deb" | sha256sum -c --status; then
+      actual=$(sha256sum "$tmp/sysbox.deb" | cut -d' ' -f1)
+      rm -rf "$tmp"
+      die "Sysbox $SYSBOX_VERSION's .deb does not match --sysbox-sha256 $SYSBOX_SHA256 (it is $actual): not installed."
+    # Sysbox upgrades by removing the old package first (its install-package.md); no container runs, checked above.
+    elif chmod 644 "$tmp/sysbox.deb" && { [ -z "$sysbox_installed" ] || apt-get remove -y sysbox-ce; } \
+        && apt-get install -y "$tmp/sysbox.deb" && sysbox_registered; then
+      rm -rf "$tmp"
+      ok "sysbox-runc (installed${SYSBOX_VERSION:+ $SYSBOX_VERSION})"
+    else
+      rm -rf "$tmp"
+      sysbox_failed "Sysbox did not install (see above): sandboxes with the permissions plugin's docker option on will not start until it does."
+    fi
   fi
-  # Readable by apt's _apt user, or apt warns it downloads "unsandboxed as root".
-  tmp=$(mktemp -d) && chmod 755 "$tmp"
-  if [ -z "$deb" ] || ! curl -fsSLo "$tmp/sysbox.deb" "$deb"; then
-    warn "Sysbox's .deb did not download (${deb:-no release found}): sandboxes with the permissions plugin's docker option on will not start until it installs."
-  elif [ -n "$SYSBOX_SHA256" ] && ! printf '%s  %s\n' "$SYSBOX_SHA256" "$tmp/sysbox.deb" | sha256sum -c --status; then
-    actual=$(sha256sum "$tmp/sysbox.deb" | cut -d' ' -f1)
-    rm -rf "$tmp"
-    die "Sysbox $SYSBOX_VERSION's .deb does not match --sysbox-sha256 $SYSBOX_SHA256 (it is $actual): not installed."
-  elif chmod 644 "$tmp/sysbox.deb" && apt-get install -y "$tmp/sysbox.deb" && sysbox_registered; then
-    ok "sysbox-runc (installed${SYSBOX_VERSION:+ $SYSBOX_VERSION})"
-  else
-    warn "Sysbox did not install (see above): sandboxes with the permissions plugin's docker option on will not start until it does."
-  fi
-  rm -rf "$tmp"
 fi
 
 # Docker's build cache must hold the image's layers (~3.5 GB, a few projects' variants), or

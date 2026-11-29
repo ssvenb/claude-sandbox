@@ -12,7 +12,7 @@ pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="needs a user that is n
 
 # What the tests stand in for or take away; every other command is the system's.
 CONTROLLED = {"sudo", "git", "jq", "curl", "docker", "sysbox-runc", "uv", "apt-get", "dnf", "pacman", "zypper",
-              "brew", "dpkg", "systemctl", "usermod", "gpasswd", "service", "id"}
+              "brew", "dpkg", "dpkg-query", "systemctl", "usermod", "gpasswd", "service", "id"}
 ME = subprocess.run(["id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
 HOST_CMD = f"{REPO}/install-host.sh --user {ME}"
 
@@ -46,6 +46,8 @@ class Host:
         self.broker = tmp_path / "broker"
         self.stub("usermod", f'echo "svc docker" >"{self.groups}"\n')
         self.stub("dpkg", 'echo amd64\n')
+        self.sysbox = tmp_path / "sysbox-version"  # sysbox-ce's version, as dpkg-query says it
+        self.stub("dpkg-query", f'cat "{self.sysbox}" 2>/dev/null || exit 1\n')
         self.docker()
         # Its socket is active once enabled.
         self.stub("systemctl", f'case "$1" in is-active) [ -e "{tmp_path}/active" ] ;; enable) touch "{tmp_path}/active" ;; esac\n')
@@ -186,12 +188,43 @@ def test_install_host_installs_a_pinned_sysbox_only_with_its_checksum(host):
     host.stub("curl", '[ "$1" = -fsSLo ] && echo deb >"$2"\nexit 0\n')
     done = host.install_host("--sysbox-version", "0.6.7", "--sysbox-sha256", "0" * 64)
     assert done.returncode == 1 and "does not match --sysbox-sha256" in done.stderr
-    url = "https://github.com/nestybox/sysbox/releases/download/v0.6.7/sysbox-ce_0.6.7-0.linux_amd64.deb"
+    # The release's own name for it, without the "-0" it never had (#153).
+    url = "https://github.com/nestybox/sysbox/releases/download/v0.6.7/sysbox-ce_0.6.7.linux_amd64.deb"
     assert any(c.endswith(url) for c in calls(done, "curl")) and calls(done, "apt-get install") == []
     good = subprocess.run(["sha256sum"], input="deb\n", capture_output=True, text=True).stdout.split()[0]
     done = host.install_host("--sysbox-version", "0.6.7", "--sysbox-sha256", good)
     assert done.returncode == 0, done.stdout + done.stderr
     assert [c for c in calls(done, "apt-get install") if c.endswith("/sysbox.deb")]
+
+
+def test_a_pinned_sysbox_that_does_not_download_fails_the_run(host):
+    host.root()
+    (host.stubs / "sysbox-runc").unlink()
+    host.stub("curl", "exit 22\n")
+    done = host.install_host("--sysbox-version", "0.7.1")
+    assert done.returncode == 1 and "Sysbox's .deb did not download" in done.stderr
+    # Without a pin a missing Sysbox only warns, as before.
+    done = host.install_host()
+    assert done.returncode == 0 and "Sysbox's .deb did not download" in done.stderr
+
+
+def test_a_pinned_sysbox_replaces_another_version_but_never_under_running_containers(host):
+    host.root()
+    host.sysbox.write_text("0.6.7.linux")
+    host.stub("curl", '[ "$1" = -fsSLo ] && echo deb >"$2"\nexit 0\n')
+    host.docker(running="abc123")
+    done = host.install_host("--sysbox-version", "0.7.1")
+    assert "Sysbox 0.6.7.linux is installed, not the pinned 0.7.1" in done.stderr
+    assert calls(done, "apt-get remove", "apt-get install") == []
+    host.docker()
+    done = host.install_host("--sysbox-version", "0.7.1")
+    assert done.returncode == 0, done.stdout + done.stderr
+    sysbox = [c for c in calls(done, "apt-get remove", "apt-get install") if "sysbox" in c]
+    assert sysbox[0] == "apt-get remove -y sysbox-ce" and sysbox[1].endswith("/sysbox.deb") and len(sysbox) == 2
+    # The pinned one installed, nothing changes.
+    host.sysbox.write_text("0.7.1.linux")
+    done = host.install_host("--sysbox-version", "0.7.1")
+    assert done.returncode == 0 and calls(done, "apt-get", "curl") == []
 
 
 # --- install.sh --------------------------------------------------------------------------------

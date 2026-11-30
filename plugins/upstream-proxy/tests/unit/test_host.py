@@ -2,6 +2,7 @@
 import glob
 import json
 import os
+import shutil
 import signal
 import subprocess
 
@@ -102,3 +103,22 @@ def test_upstream_proxy_sweeps_orphans_of_other_configs(proxy_sb):
 def test_upstream_proxy_reports_a_proxy_that_cannot_start(proxy_sb):
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes(allowMethods=[])}}})
     proxy_sb.plugin("upstream-proxy").dies("the proxy exited during startup")
+
+
+def test_upstream_proxy_engine_picks_the_proxy(proxy_sb):
+    proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes()}}})
+    proxy_sb.plugin("upstream-proxy", UPSTREAM_PROXY_ENGINE="nginx").dies("it takes python or envoy")
+    # The Envoy prototype, with no envoy to run, says so instead of hanging the start.
+    died = proxy_sb.plugin("upstream-proxy", UPSTREAM_PROXY_ENGINE="envoy", ENVOY_BIN="/nonexistent/envoy",
+                           PATH="/usr/bin:/bin").dies("the proxy exited during startup")
+    assert "envoy not found" in died.err
+
+
+@pytest.mark.skipif(not shutil.which(os.environ.get("ENVOY_BIN") or "envoy"), reason="envoy is not installed")
+def test_upstream_proxy_runs_the_envoy_prototype_like_the_python_proxy(proxy_sb):
+    proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes()}}})
+    env = {"UPSTREAM_PROXY_ENGINE": "envoy", "ENVOY_BIN": os.environ.get("ENVOY_BIN", "")}
+    run = proxy_sb.plugin("upstream-proxy", **env).ok()
+    assert run.env == {"UPSTREAM_PROXY_PORTS": "api:18080"} and "api proxied from the host" in run.out
+    [proxy_dir] = proxy_dirs(proxy_sb)
+    assert os.listdir(proxy_dir) == ["lock"]  # stopped by the last run, sockets and all

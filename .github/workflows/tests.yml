@@ -132,6 +132,13 @@ jobs:
         with:
           node-version: "22"
       - run: uv sync --frozen
+      # upstream-proxy's Envoy prototype (host/envoy_proxy.py): its tests skip without envoy.
+      - name: Install Envoy
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/envoy" https://github.com/envoyproxy/envoy/releases/download/v1.40.2/envoy-1.40.2-linux-x86_64
+          echo "1d64506e25c1844f146162ddb2ece7010fa4e784faddb40a079021491f1f03cc  $RUNNER_TEMP/envoy" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/envoy"
+          echo "ENVOY_BIN=$RUNNER_TEMP/envoy" >> "$GITHUB_ENV"
       - run: uv run pytest -q -rs plugins agents
 
   cross:

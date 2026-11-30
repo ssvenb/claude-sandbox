@@ -3,6 +3,8 @@ socket, to a fake upstream. What each does to a request is in ../unit/test_upstr
 import http.client
 import json
 import os
+import signal
+import shutil
 import socket
 import subprocess
 import sys
@@ -14,6 +16,8 @@ import pytest
 from support.harness import REPO, load
 
 PROXY = REPO / "plugins/upstream-proxy/host/proxy.py"
+ENVOY_PROXY = REPO / "plugins/upstream-proxy/host/envoy_proxy.py"  # the prototype
+ENVOY = shutil.which(os.environ.get("ENVOY_BIN") or "envoy")
 forward = load("plugins/upstream-proxy/bin/forward.py")
 
 
@@ -41,7 +45,7 @@ class Upstream(ThreadingHTTPServer):
         def _any(self):
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
             up = self.server
-            up.seen.append({"method": self.command, "path": self.path, "headers": dict(self.headers),
+            up.seen.append({"method": self.command, "path": self.path, "headers": self.headers,  # any case
                             "body": body})
             if self.path in up.redirects:
                 self.send_response(302)
@@ -88,14 +92,16 @@ AUTH = {"api": {"type": "api-key", "key": "k"}}
 
 
 class Proxy:
-    def __init__(self, dirpath, routes, auth=None):
+    def __init__(self, dirpath, routes, auth=None, engine="python"):
         self.dir = dirpath
         (dirpath / "routes.json").write_text(json.dumps(routes))
         self.auth = dirpath / "auth.json"
         self.auth.write_text(json.dumps(AUTH if auth is None else auth))
         self.auth.chmod(0o600)
-        args = [sys.executable, PROXY, "--auth-file", self.auth, dirpath / "routes.json", dirpath]
-        self.proc = subprocess.Popen(args, env={"PATH": os.environ["PATH"]},
+        script = ENVOY_PROXY if engine == "envoy" else PROXY
+        args = [sys.executable, script, "--auth-file", self.auth, dirpath / "routes.json", dirpath]
+        env = {"PATH": os.environ["PATH"], "ENVOY_BIN": ENVOY or "", "UPSTREAM_PROXY_REFRESH": "0.2"}
+        self.proc = subprocess.Popen(args, env=env,
                                      stderr=subprocess.PIPE, text=True)
         names = [r["name"] for r in routes]
         deadline = time.time() + 10
@@ -122,16 +128,28 @@ class Proxy:
         return resp, data
 
     def stop(self):
-        self.proc.kill()
-        self.proc.wait()
+        self.proc.terminate()
+        try:
+            self.proc.wait(10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+
+
+@pytest.fixture(params=["python", "envoy"])
+def engine(request):
+    """Each test runs against proxy.py and against the Envoy prototype."""
+    if request.param == "envoy" and not ENVOY:
+        pytest.skip("envoy is not installed (set ENVOY_BIN)")
+    return request.param
 
 
 @pytest.fixture
-def start(short_tmp):
+def start(short_tmp, engine):
     started = []
 
     def make(routes, **kw):
-        p = Proxy(short_tmp, routes, **kw)
+        p = Proxy(short_tmp, routes, engine=engine, **kw)
         started.append(p)
         return p
     yield make
@@ -185,3 +203,60 @@ def test_a_redirect_on_the_upstreams_own_host_is_handed_back_too(start, upstream
     resp, _ = p.request("GET", "/old")
     assert (resp.status, resp.getheader("Location")) == (302, "http://127.0.0.1:18080/new")
     assert [s["path"] for s in upstream.seen] == ["/old"]
+
+
+def test_what_the_allowlists_refuse_never_reaches_the_upstream(start, upstream):
+    p = start([api_route(upstream, allowMethods=["GET"], allowPaths=["/v1/", "/models"])])
+    for path in ("/v1/x", "/models", "/models/a"):
+        assert p.request("GET", path)[0].status == 200
+    for method, path in (("DELETE", "/v1/x"), ("GET", "/admin"), ("GET", "/modelsX"),
+                         ("GET", "/v1/../admin"), ("GET", "/v1/%2e%2e/admin"), ("GET", "/v1%2F..%2Fadmin")):
+        resp, _ = p.request(method, path)
+        assert resp.status in (400, 403), (method, path, resp.status)
+    assert [s["path"] for s in upstream.seen] == ["/v1/x", "/models", "/models/a"]
+
+
+def test_a_body_over_the_cap_is_refused(start, upstream):
+    p = start([api_route(upstream, maxBodyBytes=10)])
+    assert p.request("POST", "/echo", body=b"x" * 11)[0].status == 413
+    assert p.request("POST", "/echo", body=b"x" * 10)[0].status == 200
+    assert len(upstream.seen) == 1
+
+
+def test_binary_bodies_pass_byte_for_byte(start, upstream):
+    p = start([api_route(upstream)])
+    p.request("PUT", "/blob", body=b"http://127.0.0.1:18080", headers={"Content-Type": "application/octet-stream"})
+    assert upstream.seen[0]["body"] == b"http://127.0.0.1:18080"
+
+
+def test_an_unreachable_upstream_is_a_5xx(start):
+    p = start([{"name": "api", "upstream": "http://127.0.0.1:9", "port": 18080}])
+    assert p.request("GET", "/x")[0].status in (502, 503)
+
+
+def test_a_changed_key_is_used_without_a_restart(start, upstream):
+    p = start([api_route(upstream)], auth={"api": {"type": "api-key", "key": "old"}})
+    p.request("GET", "/echo")
+    p.auth.write_text(json.dumps({"api": {"type": "api-key", "key": "new"}}))
+    deadline = time.time() + 5
+    while True:
+        p.request("GET", "/echo")
+        if upstream.seen[-1]["headers"]["Authorization"] == "Bearer new":
+            break
+        assert time.time() < deadline, "the new key never reached the upstream"
+        time.sleep(0.1)
+    assert upstream.seen[0]["headers"]["Authorization"] == "Bearer old"
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGKILL])
+def test_envoy_never_outlives_its_supervisor(short_tmp, upstream, sig):
+    if not ENVOY:
+        pytest.skip("envoy is not installed (set ENVOY_BIN)")
+    p = Proxy(short_tmp, [api_route(upstream)], engine="envoy")
+    [child] = open(f"/proc/{p.proc.pid}/task/{p.proc.pid}/children").read().split()
+    os.kill(p.proc.pid, sig)
+    p.proc.wait(10)
+    deadline = time.time() + 10
+    while os.path.exists(f"/proc/{child}") and open(f"/proc/{child}/stat").read().split()[2] != "Z":
+        assert time.time() < deadline, "envoy outlived its supervisor"
+        time.sleep(0.05)

@@ -23,9 +23,18 @@ fi
 UPSTREAM_PROXY_ARGS=()
 [ -z "${SANDBOX_AUTH_FILE:-}" ] || UPSTREAM_PROXY_ARGS=(--auth-file "$SANDBOX_AUTH_FILE")
 
+# PROTOTYPE: UPSTREAM_PROXY_ENGINE=envoy serves the routes with Envoy (host/envoy_proxy.py, same
+# command line) instead of proxy.py. It needs `envoy` on PATH, or ENVOY_BIN.
+case "${UPSTREAM_PROXY_ENGINE:-python}" in
+  python) UPSTREAM_PROXY_BIN="$PLUGIN_DIR/host/proxy.py" ;;
+  envoy) UPSTREAM_PROXY_BIN="$PLUGIN_DIR/host/envoy_proxy.py" ;;
+  *) die "upstream-proxy: UPSTREAM_PROXY_ENGINE is '$UPSTREAM_PROXY_ENGINE'; it takes python or envoy." ;;
+esac
+
 # One proxy per project: every sandbox launched from this checkout with these routes shares it —
 # the first run starts it and the last one to exit stops it. A changed config gets a proxy of its own.
 UPSTREAM_PROXY_KEY=$(printf '%s\n' "${HOST_CWD:-${REPO_URL:-}}" "${SANDBOX_AUTH_FILE:-}" "$UPSTREAM_PROXY_ROUTES_JSON" \
+  "$UPSTREAM_PROXY_BIN" \
   | sha256sum | cut -c1-12)
 UPSTREAM_PROXY_DIR="${TMPDIR:-/tmp}/upstream-proxy-$(id -u)-$UPSTREAM_PROXY_KEY"
 mkdir -p -m 755 "$UPSTREAM_PROXY_DIR"
@@ -89,7 +98,7 @@ else
   mkdir -p -m 755 "$UPSTREAM_PROXY_SOCK_DIR"
   # proxy.py takes a file; keep the routes out of the process table.
   printf '%s' "$UPSTREAM_PROXY_ROUTES_JSON" >"$UPSTREAM_PROXY_ROUTE_FILE"
-  "$PLUGIN_DIR/host/proxy.py" \
+  "$UPSTREAM_PROXY_BIN" \
     ${UPSTREAM_PROXY_ARGS[@]+"${UPSTREAM_PROXY_ARGS[@]}"} \
     "$UPSTREAM_PROXY_ROUTE_FILE" "$UPSTREAM_PROXY_SOCK_DIR" \
     </dev/null >"$UPSTREAM_PROXY_LOG" 2>&1 {UPSTREAM_PROXY_LOCK_FD}>&- &

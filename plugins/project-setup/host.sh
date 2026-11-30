@@ -51,5 +51,10 @@ printf '%s' "$_ps_setup" | jq -e 'type == "array" and all(type == "string")' >/d
 if [ "$(printf '%s' "$_ps_setup" | jq 'length')" != 0 ]; then
   pass_value PROJECT_SETUP "$_ps_setup"
   echo "📦 project-setup: $(printf '%s' "$_ps_setup" | jq 'length') setup command(s)"
+  # Without .node the image has no node, npm or npx of the project's, so a command calling one
+  # fails at every boot (#160). A warning, not an error: apt or pip may bring a Node of their own.
+  [ "$_ps_node" != null ] \
+    || ! printf '%s' "$_ps_setup" | jq -e 'any(.[]; test("(^|[\\s;&|(])(node|npm|npx|pnpm|yarn|corepack)($|[\\s;&|)])"))' >/dev/null \
+    || echo "⚠️  project-setup: a setup command in '$PROJECT_CONFIG_FILE' runs Node, npm or the like, but the image has no Node: set .plugins[\"project-setup\"].node (\"22\")." >&2
 fi
 unset _ps_node _ps_tools _ps_key _ps_list _ps_setup

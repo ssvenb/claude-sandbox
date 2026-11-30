@@ -110,6 +110,8 @@ fi
 if [ -n "${BUILD_TOOLS_PIP:-}" ]; then
   command -v pip3 >/dev/null || apt_install python3-pip
   # PEP 668: Debian's python is externally managed, but this is a throwaway image.
+  # --ignore-installed: pip cannot uninstall apt's packages (no RECORD file), so a dependency
+  # apt already has (packaging, for poetry) goes into /usr/local beside it, which wins on sys.path.
   # shellcheck disable=SC2086
-  pip3 install --no-cache-dir --break-system-packages $BUILD_TOOLS_PIP
+  pip3 install --no-cache-dir --break-system-packages --ignore-installed $BUILD_TOOLS_PIP
 fi

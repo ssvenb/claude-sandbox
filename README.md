@@ -828,6 +828,11 @@ in three places:
    Path prefixes match whole segments (`/v1/models` does not cover `/v1/modelsX`), and a path with
    a `.` or `..` segment, percent-encoded or not, is always refused.
 
+On every route the credential goes to the configured upstream only: the agent cannot change the
+host, and the proxy never follows a redirect. It hands each 3xx back to the agent, its `Location`
+rewritten like any other header, so a redirect to another host the same key is good for (prod next
+to dev, say) reaches the agent without the credential.
+
 In the container, `STORAGE_EMULATOR_HOST` points the Python/Go/Node storage clients at the proxy
 (unauthenticated, which is what you want: the proxy adds the credential), and
 `CLOUDSDK_API_ENDPOINT_OVERRIDES_STORAGE` does the same for `gcloud storage`; plain `curl

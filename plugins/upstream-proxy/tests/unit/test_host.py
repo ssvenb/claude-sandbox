@@ -50,7 +50,7 @@ def test_upstream_proxy_starts_a_proxy_and_hands_over_only_sockets_and_env(proxy
         credentialEnv=["API_KEY"])}}})
     run = proxy_sb.plugin("upstream-proxy", HOST_ONLY="h", SANDBOX_AUTH_FILE=file).ok()
     [proxy_dir] = proxy_dirs(proxy_sb)
-    assert run.mounts == [f"{proxy_dir}/sockets:/run/upstream-proxy:ro"]
+    assert run.mounts == [f"{proxy_dir}/sockets/sandbox:/run/upstream-proxy:ro"]
     assert run.env == {"UPSTREAM_PROXY_PORTS": "api:18080", "API_URL": "http://127.0.0.1:18080",
                        "FROM_HOST": "h", "MISSING": "xy", "API_KEY": "proxied-on-the-host"}
     assert not any("hunter2" in a for a in run.spec)
@@ -102,3 +102,35 @@ def test_upstream_proxy_sweeps_orphans_of_other_configs(proxy_sb):
 def test_upstream_proxy_reports_a_proxy_that_cannot_start(proxy_sb):
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes(allowMethods=[])}}})
     proxy_sb.plugin("upstream-proxy").dies("the proxy exited during startup")
+
+
+def test_upstream_proxy_hands_each_container_only_its_own_routes(proxy_sb):
+    """containers: the sandbox gets the sockets and env of its routes alone, and a sibling (the
+    demo) through sibling_pass those of its own — two routes may share a port, one per side."""
+    proxy_sb.config({"plugins": {"upstream-proxy": {"routes": [
+        {"name": "shared", "port": 18081, "upstream": "http://127.0.0.1:9", "containerEnv": {"S": "1"}},
+        {"name": "agent", "port": 18080, "upstream": "http://127.0.0.1:9", "containers": "sandbox",
+         "containerEnv": {"API_URL": "agent"}, "credentialEnv": ["AGENT_KEY"]},
+        {"name": "demo", "port": 18080, "upstream": "http://127.0.0.1:9", "containers": "siblings",
+         "containerEnv": {"API_URL": "demo"}, "credentialEnv": ["DEMO_KEY"]}]}}})
+    run = proxy_sb.staged("ENABLED_PLUGINS=upstream-proxy\nplugins_host_stage\n"
+                          'plugin_spec upstream-proxy\nprintf "%s\\n" "${PLUGIN_SPEC[@]}"').ok()
+    [proxy_dir] = proxy_dirs(proxy_sb)
+    assert run.mounts == [f"{proxy_dir}/sockets/sandbox:/run/upstream-proxy:ro"]
+    assert run.env == {"UPSTREAM_PROXY_PORTS": "shared:18081 agent:18080", "S": "1", "API_URL": "agent",
+                       "AGENT_KEY": "proxied-on-the-host"}
+    assert run.out.splitlines()[-5:] == [
+        f"mount:ro:/run/upstream-proxy:{proxy_dir}/sockets/siblings",
+        "env:UPSTREAM_PROXY_PORTS=shared:18081 demo:18080", "env:S=1", "env:API_URL=demo",
+        "env:DEMO_KEY=proxied-on-the-host"]
+
+
+def test_upstream_proxy_without_routes_for_a_container_hands_it_nothing(proxy_sb):
+    proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes(containers="siblings")}}})
+    run = proxy_sb.staged("ENABLED_PLUGINS=upstream-proxy\nplugins_host_stage\n"
+                          'plugin_spec upstream-proxy\necho "took ${#PLUGIN_SPEC[@]}"').ok()
+    assert run.spec == [] and "took 2" in run.out
+    proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes(containers="sandbox")}}})
+    run = proxy_sb.staged("ENABLED_PLUGINS=upstream-proxy\nplugins_host_stage\n"
+                          'plugin_spec upstream-proxy\necho "took ${#PLUGIN_SPEC[@]}"').ok()
+    assert len(run.spec) == 2 and "took 0" in run.out

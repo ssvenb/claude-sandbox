@@ -496,7 +496,7 @@ group), so nothing in the image holds against it.
 | `requires` | string[] | `[]` | Capabilities that must be provided by *some* enabled plugin. Otherwise the run aborts on the host, listing the plugins that could provide it. |
 | `conflicts` | string[] | `[]` | Plugin names that must not be enabled at the same time. |
 | `requiredEnv` | string[] | `[]` | Variables of its declared settings that must be non-empty while this plugin is enabled (the form marks those settings required). |
-| `sibling` | bool | `false` | What its host.sh hands the sandbox and its container stages fit any container of the run's own beside the sandbox too, which then takes them; see [Sibling plugins](#sibling-plugins). |
+| `sibling` | bool | `false` | What its host.sh hands the sandbox (or, through `sibling_pass`, siblings alone) and its container stages fit any container of the run's own beside the sandbox too, which then takes them; see [Sibling plugins](#sibling-plugins). |
 | `settings` | object[] | `[]` | The settings this plugin reads, for the web UI's settings form. See [Declaring settings](#declaring-settings). |
 
 Validation (`conflicts`, `requiredEnv`, `requires`) runs on the host **before** the image is
@@ -509,7 +509,10 @@ container) without knowing which other plugins it should take from, and they nee
 The host stage keeps which `SANDBOX_SPEC` entries each plugin's `host.sh` added. `plugin_siblings` lists
 the enabled plugins whose manifest says `"sibling": true` (and whose host stage ran already: a lower
 priority), and `plugin_spec <plugin>...` puts their entries into `PLUGIN_SPEC` (`sandbox_docker spec`
-makes them `sandbox.create`'s fields); the
+makes them `sandbox.create`'s fields). A plugin hands a sibling something other than the sandbox
+with `sibling_pass <pass_ helper> ARG...`: what goes through it reaches siblings alone, and once a
+plugin calls it (with no arguments: to hand them nothing) a sibling takes only that, not a copy of
+its sandbox entries; `upstream-proxy` hands each its own routes this way. The
 container runs their `root-init.sh` and `agent-init.sh` itself, from `/usr/local/lib/sandbox/plugins.sh`
 with `ENABLED_PLUGINS` set to them. Declare `sibling` only for what any such container may have:
 `upstream-proxy` (sockets, no secret), `ca-certs` and `permissions` (the demo runs the agent's code,
@@ -605,6 +608,7 @@ Available helpers:
 | `pass_feature NAME` | what the container may do beyond the ordinary, from a closed list: `tun` (a tun device and `NET_ADMIN`, netbird's), `net_admin`, `kvm` (`/dev/kvm`), `sysbox` (the Sysbox runtime) |
 | `pass_port CONTAINER_PORT [HOST_PORT] [HOST_IP]` | publishes a port on this machine (`127.0.0.1`, a port Docker picks, by default; a host port 1024 or above) |
 | `sandbox_docker OP [JSON]` | the host's Docker, through the broker where there is one: an op of the [sandbox API](#the-docker-broker), its result as JSON (`sandbox_docker run JSON`: create and start; `sandbox_docker spec ENTRY…`: what the helpers above collected, as `sandbox.create`'s fields) |
+| `sibling_pass [HELPER ARG...]` | runs one of the `pass_` helpers above for the run's [sibling containers](#sibling-plugins) (dev-server's demo) instead of the sandbox; once called, siblings take only what came this way from the plugin, not a copy of its sandbox entries |
 | `after_host_stages FUNCTION` | runs the shell function `FUNCTION` once every host stage (every plugin's, then the agent's) is done, before the build: for what needs a value a plugin of a higher priority sets, as token-auth's minting needs git-workspace's `REPO_URL` |
 | `die MESSAGE` | prints the message and aborts the run |
 | `plugin_config FILTER [DEFAULT]` | a scalar from this plugin's section of the project config file (see below) |
@@ -803,6 +807,26 @@ request: the agent's SDK gets a placeholder and the loopback address. A name the
 of another type, or a file others can read fails `run.sh` at startup. No credential named: the
 route adds none.
 
+### Routes for the sandbox, for the demo, or for both
+
+A route's `containers` says who reaches it: `sandbox`, `siblings` (the run's containers beside the
+sandbox: dev-server's demo) or `both`, the default. Each kind gets a socket directory of its own
+and the `containerEnv` and `credentialEnv` of its routes alone, so two routes may share a port and
+a variable, one per side: the agent tests against a sandbox account while the demo shows real data.
+
+```json
+{ "routes": [
+  { "name": "api-agent", "containers": "sandbox", "port": 8082, "upstream": "https://api.example.com",
+    "auth": { "credential": "api-test" }, "containerEnv": { "API_URL": "http://127.0.0.1:8082" } },
+  { "name": "api-demo", "containers": "siblings", "port": 8082, "upstream": "https://api.example.com",
+    "allowMethods": ["GET"], "auth": { "credential": "api-demo" },
+    "containerEnv": { "API_URL": "http://127.0.0.1:8082" } } ] }
+```
+
+This separates access, it is no boundary against the agent: the demo runs the code the agent
+writes, from a checkout both of them write to, so whatever a demo route reaches the agent reaches
+too, one restart later. Give the demo different access, or less, never more.
+
 ### Scoped GCP access through `upstream-proxy`
 
 A route whose `auth.credential` is a `gcp-service-account` gives the agent Google Cloud access
@@ -863,7 +887,7 @@ and in its chat. It goes with the run; `docker logs sandbox-demo-<RUN_ID>` has i
 
 In the demo container the command must listen on all addresses. The agent's code runs there, never
 on this machine. It takes what the [sibling plugins](#sibling-plugins) hand the sandbox, and runs
-their container stages: `upstream-proxy`'s routes, `ca-certs`' certificates, and `permissions`' sudo, Sysbox
+their container stages: `upstream-proxy`'s routes (those whose `containers` is `siblings` or `both`), `ca-certs`' certificates, and `permissions`' sudo, Sysbox
 and Docker daemon, so what it starts stays inside it. With `.agentHome` true (off by default) it mounts the agent's
 home as well, Claude's copy of your `~/.claude`: the same login the sandbox has (a refreshed one
 comes back to yours; hooks or settings written there never do). Never the App key or the host's Docker socket.
@@ -1127,7 +1151,8 @@ of it as hostile:
   inside its container (`docker exec`), never in its mirror here, whose `.git/config` is the
   agent's; Claude's `CLAUDE_HOME_MOUNT` mounts a copy of `~/.claude` per run and takes back only a validated login.
 - What the host connects to, it checks each time: upstream-proxy's sockets are mounted
-  read-only, so no sandbox can put itself between another one and the proxy.
+  read-only, so no sandbox can put itself between another one and the proxy. A route for the demo
+  alone has its socket in a directory the sandbox never mounts.
 - The user who runs the sandboxes is not in the `docker` group, which is root on the host: see
   [the Docker broker](#the-docker-broker).
 - `data-mounts` hands the container a part of your machine by design (the project's own directory

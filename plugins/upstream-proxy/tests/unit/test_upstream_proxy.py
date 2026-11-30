@@ -449,13 +449,14 @@ def test_each_route_is_served_on_its_own_socket_that_root_can_reach(monkeypatch,
     up = Upstream()
     monkeypatch.setattr(proxy, "_open", up)
     auth({"api": {"type": "api-key", "key": "real-key"}})
-    (short_tmp / "other.sock").write_text("a stale one")
+    (short_tmp / "sandbox").mkdir()
+    (short_tmp / "sandbox/other.sock").write_text("a stale one")
     asked = []
 
     def while_up():
         for name in ("api", "other"):
-            assert oct((short_tmp / f"{name}.sock").stat().st_mode & 0o777) == "0o666"
-            asked.append(unix_request(short_tmp / f"{name}.sock", "GET", "/x")[0].status)
+            assert oct((short_tmp / f"sandbox/{name}.sock").stat().st_mode & 0o777) == "0o666"
+            asked.append(unix_request(short_tmp / f"sandbox/{name}.sock", "GET", "/x")[0].status)
     routes = [{"name": "api", "upstream": "https://a.example", "auth": {"credential": "api"}},
               {"name": "other", "upstream": "https://b.example"}]
     assert run_proxy(monkeypatch, short_tmp, routes, while_up, auth_file=auth.file) == 0
@@ -464,7 +465,27 @@ def test_each_route_is_served_on_its_own_socket_that_root_can_reach(monkeypatch,
     assert up.headers(0)["authorization"] == "Bearer real-key" and "authorization" not in up.headers(1)
 
 
+def test_a_routes_containers_decide_which_socket_directories_serve_it(monkeypatch, short_tmp):
+    """sandbox/ is mounted into the sandbox, siblings/ into the containers beside it: a route is
+    served only in the directories of the containers it is for (both by default)."""
+    monkeypatch.setattr(proxy, "_open", Upstream())
+    found = {}
+
+    def while_up():
+        for d in ("sandbox", "siblings"):
+            found[d] = sorted(p.name for p in (short_tmp / d).iterdir())
+            assert oct((short_tmp / d).stat().st_mode & 0o777) == "0o755"
+        assert unix_request(short_tmp / "siblings/demo.sock", "GET", "/x")[0].status == 200
+    routes = [{"name": "both", "upstream": "https://a.example"},
+              {"name": "agent", "upstream": "https://a.example", "containers": "sandbox"},
+              {"name": "demo", "upstream": "https://a.example", "containers": "siblings"}]
+    assert run_proxy(monkeypatch, short_tmp, routes, while_up) == 0
+    assert found == {"sandbox": ["agent.sock", "both.sock"], "siblings": ["both.sock", "demo.sock"]}
+
+
 @pytest.mark.parametrize("routes, message", [
+    ([{"name": "api", "upstream": "http://x", "containers": "demo"}],
+     "route 'api': containers is sandbox, siblings or both, not 'demo'"),
     ([{"name": "api", "upstream": "http://x", "allowMethods": []}], "route 'api': route 'api': allowMethods is empty"),
     ([{"name": "x" * 120, "upstream": "http://x"}], "socket path too long"),
     ([{"name": "api", "upstream": "http://x", "auth": {"credential": "nobody"}}],

@@ -66,6 +66,33 @@ def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb):
     assert env_of(alone)["DEMO_SERVER_PLUGINS"] == ""
 
 
+def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_not(sb, short_tmp):
+    """upstream-proxy's routes for siblings reach the demo container, those for the sandbox the
+    sandbox, and neither plugin knows the other: the contract's sibling_pass and plugin_spec."""
+    (sb.home / ".agent-workspaces/project-20260102-abc123").mkdir(parents=True)
+    items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
+    route = {"port": 18080, "upstream": "http://127.0.0.1:9"}
+    sb.config({"plugins": {**DEMO["plugins"], "upstream-proxy": {"routes": [
+        {**route, "name": "agent", "containers": "sandbox", "containerEnv": {"API_URL": "agent"}},
+        {**route, "name": "demo", "containers": "siblings", "containerEnv": {"API_URL": "demo"}}]}}})
+    docker = sb.docker(ports=PORTS)
+    docker.running("sandbox-abc123")
+    try:
+        run = sb.staged("ENABLED_PLUGINS='upstream-proxy dev-server'\nplugins_host_stage\n"
+                        f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done', TMPDIR=str(short_tmp)).ok()
+    finally:
+        for pid_file in short_tmp.glob("upstream-proxy-*/proxy.pid"):
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
+    [create] = docker.created()
+    [proxy_dir] = short_tmp.glob("upstream-proxy-*")
+    assert (run.env["API_URL"], env_of(create)["API_URL"]) == ("agent", "demo")
+    assert (run.env["UPSTREAM_PROXY_PORTS"], env_of(create)["UPSTREAM_PROXY_PORTS"]) == ("agent:18080", "demo:18080")
+    assert run.mounts == [f"{proxy_dir}/sockets/sandbox:/run/upstream-proxy:ro"]
+    assert f"{proxy_dir}/sockets/siblings:/run/upstream-proxy:ro" in create
+    assert not any("sockets/sandbox" in a for a in create)
+    assert env_of(create)["DEMO_SERVER_PLUGINS"] == "upstream-proxy"
+
+
 @pytest.mark.parametrize("bind, name, via_web, url", [
     (None, None, None, "http://{host}:49153/"),
     ("100.64.0.1", "box.vpn", None, "http://box.vpn:49153/"),

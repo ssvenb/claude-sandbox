@@ -143,6 +143,31 @@ def test_a_later_plugin_takes_what_an_earlier_one_handed_the_sandbox(sb):
         "Plugin 'taker' wants what 'late' hands the sandbox, but 'late' is not enabled or comes after it.")
 
 
+def test_a_plugin_may_hand_a_sibling_other_than_what_it_hands_the_sandbox(sb):
+    """sibling_pass: once a plugin calls it, a sibling takes only what that plugin handed through
+    it (nothing, if it was called without arguments), and the sandbox never gets that."""
+    root = sb.tmp / "plugins"
+    for name, host in (
+            ("own", "pass_value S 1\nsibling_pass pass_value D 2\nsibling_pass pass_feature tun\n"),
+            ("none", "pass_value S 3\nsibling_pass\n"),
+            ("same", "pass_value S 4\n"),
+            ("taker", 'for p in own none same; do plugin_spec $p; echo "$p:${PLUGIN_SPEC[*]}"; done\n')):
+        (root / name).mkdir(parents=True)
+        (root / name / "plugin.json").write_text(json.dumps({"sibling": True}))
+        (root / name / "host.sh").write_text(host)
+    run = sb.bash("plugins_host_stage", PLUGIN_ROOT=root, ENABLED_PLUGINS="own none same taker").ok()
+    assert "own:env:D=2 feature:tun\nnone:\nsame:env:S=4\n" in run.out
+    assert run.spec == ["env:S=1", "env:S=3", "env:S=4"]
+
+
+@pytest.mark.parametrize("call, message", [
+    ("sibling_pass echo hi", "sibling_pass takes a pass_ helper (pass_env, pass_value, pass_mount, pass_feature, pass_port), not 'echo'"),
+    ("sibling_pass pass_feature bogus", "wants the feature 'bogus'"),
+])
+def test_sibling_pass_takes_only_the_pass_helpers(sb, call, message):
+    sb.bash(f"PLUGIN_NAME=demo\n{call}").dies(message)
+
+
 def test_the_agents_home_spec_is_kept_for_a_sibling(sb):
     agent = sb.tmp / "agent"
     agent.mkdir()

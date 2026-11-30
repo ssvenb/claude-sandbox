@@ -262,16 +262,26 @@ def test_route_local_url_options(cfg, local_url, rewrites):
 
 
 
-# --- the request handler, in front of a faked urlopen --------------------------------------
+# --- redirects -----------------------------------------------------------------------------
+
+def test_no_redirect_is_followed_not_even_on_the_upstreams_own_host():
+    handler = proxy._NoRedirect()
+    req = urllib.request.Request("https://dev.example.com/x", headers={"Authorization": "Bearer real-key"})
+    for location in ("https://prod.example.com/x", "https://dev.example.com/y"):
+        assert handler.redirect_request(req, None, 302, "Found", {}, location) is None
+    assert any(isinstance(h, proxy._NoRedirect) for h in proxy._open.__self__.handlers)
+
+
+# --- the request handler, in front of a faked upstream --------------------------------------
 
 class Upstream:
-    """urllib's urlopen, faked: records each request; answers with .reply (status, headers, body),
+    """proxy._open, faked: records each request; answers with .reply (status, headers, body),
     or raises .error. Its URL is https://api.example.com."""
     def __init__(self):
         self.seen, self.error = [], None
         self.reply = (200, {"Content-Type": "application/json"}, b"{}")
 
-    def __call__(self, req, timeout=None, context=None):
+    def __call__(self, req, timeout=None):
         self.seen.append(req)
         if self.error:
             raise self.error
@@ -307,7 +317,7 @@ def served(short_tmp, monkeypatch, auth):
     """A route's handler on a unix socket, its upstream an Upstream; call it with the route's
     config, then .request(method, path, body, headers) through it."""
     upstream = Upstream()
-    monkeypatch.setattr(proxy.urllib.request, "urlopen", upstream)
+    monkeypatch.setattr(proxy, "_open", upstream)
     auth({"api": {"type": "api-key", "key": "real-key"}})
     servers = []
 
@@ -387,6 +397,13 @@ def test_a_body_over_the_cap_is_refused(served):
     assert len(up.seen) == 1
 
 
+def test_a_redirect_not_followed_passes_through_its_location_rewritten(served):
+    up = served(port=8081)
+    up.reply = (302, {"Location": "https://api.example.com/next"}, b"")
+    resp, _ = up.request("GET", "/x")
+    assert (resp.status, resp.getheader("Location")) == (302, "http://127.0.0.1:8081/next")
+
+
 def test_upstream_errors_pass_through_verbatim(served):
     up = served()
     up.reply = (429, {"Content-Type": "application/json", "Retry-After": "5"}, b'{"error": "slow down"}')
@@ -430,7 +447,7 @@ def run_proxy(monkeypatch, tmp, routes, while_up=None, auth_file=None):
 
 def test_each_route_is_served_on_its_own_socket_that_root_can_reach(monkeypatch, short_tmp, auth):
     up = Upstream()
-    monkeypatch.setattr(proxy.urllib.request, "urlopen", up)
+    monkeypatch.setattr(proxy, "_open", up)
     auth({"api": {"type": "api-key", "key": "real-key"}})
     (short_tmp / "other.sock").write_text("a stale one")
     asked = []

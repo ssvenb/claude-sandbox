@@ -20,11 +20,12 @@ forward = load("plugins/upstream-proxy/bin/forward.py")
 # --- the running proxy ---------------------------------------------------------------------
 
 class Upstream(ThreadingHTTPServer):
-    """Records each request; answers each with a body and a Location that name itself."""
+    """Records each request; answers each with a body and a Location that name itself, or, for a
+    path in .redirects, with a 302 to the URL it maps to."""
     daemon_threads = True
 
     def __init__(self):
-        self.seen = []
+        self.seen, self.redirects = [], {}
         super().__init__(("127.0.0.1", 0), self.Handler)
 
     @property
@@ -42,6 +43,12 @@ class Upstream(ThreadingHTTPServer):
             up = self.server
             up.seen.append({"method": self.command, "path": self.path, "headers": dict(self.headers),
                             "body": body})
+            if self.path in up.redirects:
+                self.send_response(302)
+                self.send_header("Location", up.redirects[self.path])
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             data = json.dumps({"self": f"{up.url}/echo"}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -56,10 +63,23 @@ class Upstream(ThreadingHTTPServer):
             raise AttributeError(name)
 
 
-@pytest.fixture
-def upstream():
+def serving():
     up = Upstream()
     threading.Thread(target=up.serve_forever, daemon=True).start()
+    return up
+
+
+@pytest.fixture
+def upstream():
+    up = serving()
+    yield up
+    up.shutdown()
+
+
+@pytest.fixture
+def elsewhere():
+    """Another host the same credential is good for, e.g. prod next to a dev upstream."""
+    up = serving()
     yield up
     up.shutdown()
 
@@ -148,3 +168,20 @@ def test_urls_are_rewritten_both_ways(start, upstream):
     assert json.loads(data) == {"self": "http://127.0.0.1:18080/echo"}
     assert resp.getheader("Location") == "http://127.0.0.1:18080/next"
     assert int(resp.getheader("Content-Length")) == len(data)
+
+
+def test_a_redirect_to_another_host_is_handed_back_not_followed_with_the_credential(start, upstream, elsewhere):
+    other_host = elsewhere.url.replace("127.0.0.1", "localhost") + "/secret"  # 127.0.0.1 is the upstream's
+    upstream.redirects["/login"] = other_host
+    p = start([api_route(upstream)])
+    resp, _ = p.request("GET", "/login")
+    assert resp.status == 302 and resp.getheader("Location") == other_host
+    assert [s["path"] for s in upstream.seen] == ["/login"] and elsewhere.seen == []
+
+
+def test_a_redirect_on_the_upstreams_own_host_is_handed_back_too(start, upstream):
+    upstream.redirects["/old"] = f"{upstream.url}/new"
+    p = start([api_route(upstream)])
+    resp, _ = p.request("GET", "/old")
+    assert (resp.status, resp.getheader("Location")) == (302, "http://127.0.0.1:18080/new")
+    assert [s["path"] for s in upstream.seen] == ["/old"]

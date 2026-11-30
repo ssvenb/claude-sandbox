@@ -40,7 +40,6 @@ import datetime
 import json
 import os
 import socketserver
-import ssl
 import sys
 import threading
 import time
@@ -217,6 +216,19 @@ class _Injector:
             return self._token
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Hands every 3xx back to the agent instead of following it: urllib would follow it to whatever
+    host the Location names, carrying the injected credential along (it keeps every header but
+    Content-*), e.g. to another environment the same key is good for."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # the 3xx then surfaces as an HTTPError, relayed like any other upstream answer
+
+
+# The agent's requests go out through this, never urlopen, so only the route's upstream gets the credential.
+_open = urllib.request.build_opener(_NoRedirect).open
+
+
 def _segments(path: str) -> list[str]:
     """Split, then decode each segment, so an encoded %2F cannot fake a segment boundary."""
     return [urllib.parse.unquote(s) for s in path.split("/")]
@@ -359,10 +371,11 @@ def _handler_for(route: _Route):
             url = route.upstream + self.path
             req = urllib.request.Request(url, data=body, headers=headers, method=self.command)
             try:
-                with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl.create_default_context()) as resp:
+                with _open(req, timeout=TIMEOUT) as resp:
                     self._respond(resp.status, resp.headers.items(), resp.read())
             except urllib.error.HTTPError as exc:
-                # Pass upstream errors through verbatim: the agent needs to see a real 404/429.
+                # Pass upstream errors through verbatim: the agent needs to see a real 404/429, and a
+                # 3xx is the agent's to follow, back through this proxy, or not.
                 self._respond(exc.code, exc.headers.items(), exc.read())
             except Exception as exc:
                 self.log_message("upstream error: %s", exc)

@@ -2,8 +2,9 @@
 """Mint a short-lived GitHub App installation token and print it to stdout.
 
 Runs on the HOST: reads the App key from $GH_PRIVATE_KEY_FILE, which never enters the
-container. The token is scoped (#85): by default to REPO_URL's repo alone, which it may push to and
-open pull requests on; with --all to every repo of the installation, read-only except for issues.
+container. The token is scoped (#85): by default to REPO_URL's repo alone, with the access the run's
+role gives it ($GH_ACCESS: write, merge, review or read); with --all to every repo of the
+installation, read-only except for issues.
 Each permission is capped at what the App was granted, so a narrower App still mints. Installation tokens are hard-capped at 1h by GitHub, so run.sh's credential
 refresher (../host/credentials.sh) calls this at startup and again every 40 minutes.
 """
@@ -22,12 +23,25 @@ GH_HOST = os.environ.get("GH_HOST") or "github.com"
 API = "https://api.github.com" if GH_HOST == "github.com" else f"https://{GH_HOST}/api/v3"
 
 
-# The run's own repo; and every repo the App reaches, which an agent may read and file issues on.
-REPO_PERMISSIONS = {"contents": "write", "pull_requests": "write", "issues": "write", "workflows": "write",
-                    "actions": "write", "checks": "read", "statuses": "read", "metadata": "read"}
-ALL_PERMISSIONS = {"contents": "read", "pull_requests": "read", "issues": "write", "actions": "read",
-                   "checks": "read", "statuses": "read", "metadata": "read"}
+# What the run's own repo's token may do, by the access its role gives ($GH_ACCESS): write (push,
+# pull requests, issues, workflows), merge (push and merge, nothing of CI's or of issues), review
+# (approve, comment, request changes: no push) or read. Every repo the App reaches may be read, and
+# filed issues on but under read.
+READ = {"contents": "read", "pull_requests": "read", "issues": "read", "actions": "read",
+        "checks": "read", "statuses": "read", "metadata": "read"}
+ACCESS = {
+    "write": {**READ, "contents": "write", "pull_requests": "write", "issues": "write", "workflows": "write",
+              "actions": "write"},
+    "merge": {**READ, "contents": "write", "pull_requests": "write"},
+    "review": {**READ, "pull_requests": "write"},
+    "read": READ,
+}
 LEVELS = ["read", "write", "admin"]
+access = os.environ.get("GH_ACCESS") or "write"
+if access not in ACCESS:
+    sys.exit(f"mint-gh-token: GH_ACCESS must be one of {', '.join(ACCESS)} (got: {access})")
+REPO_PERMISSIONS = ACCESS[access]
+ALL_PERMISSIONS = {**READ, "issues": "read" if access == "read" else "write"}
 
 
 def api(path: str, jwt: str, method: str = "GET", body=None):

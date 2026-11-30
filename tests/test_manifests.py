@@ -117,6 +117,14 @@ def test_declared_settings_are_well_formed(owner, path):
         assert not set(keys) & {"repo", "agents", "plugins"}
 
 
+@pytest.mark.parametrize("owner,path", OWNERS, ids=[o for o, _ in OWNERS])
+def test_every_scope_is_one_of_the_three_files(owner, path):
+    """Where each setting is made (src/orchestrator/scopes.py): the manifest's own, each setting's."""
+    manifest = json.loads(path.read_text())
+    for scope in [manifest.get("scope", "project"), *(s.get("scope", "project") for s in manifest.get("settings", []))]:
+        assert scope in ("system", "role", "project"), owner
+
+
 def test_every_settings_variable_is_declared_by_exactly_one_owner():
     """The stages read a setting from its variable, so two owners must not share one."""
     declared = [v for _, path in OWNERS for v in setting_vars(json.loads(path.read_text()).get("settings", []))]
@@ -164,4 +172,5 @@ def test_scripts_run_directly_are_executable_in_git():
 
 def test_example_project_config_is_accepted(sb):
     """.claude-sandbox.example.json is documentation, so it must at least load and validate."""
-    sb.staged("", PROJECT_CONFIG_FILE=REPO / ".claude-sandbox.example.json").ok()
+    sb.config(json.loads((REPO / ".claude-sandbox.example.json").read_text()))  # each key where it belongs
+    sb.staged("").ok()

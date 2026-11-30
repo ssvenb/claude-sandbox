@@ -1,6 +1,7 @@
 {
   "name": "agent-status",
   "description": "Hooks that tell the terminal run.sh runs in whether the agent is working, idle or waiting on a question (an iTerm2/WezTerm user variable), and post to a webhook when a session the web UI runs goes idle (nothing left running in the background, as its dot shows) or needs you.",
+  "scope": "system",
   "priority": 30,
   "defaultEnabled": true,
   "requiredAgent": "claude",

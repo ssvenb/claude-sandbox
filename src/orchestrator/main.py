@@ -23,7 +23,7 @@ from .plugins import discover, plugin_root, resolve, validate
 from .stage import Stage, StageFailed, environ
 from sandbox_docker import DockerFailed, Refused, connect, spec as sandbox_spec
 
-USAGE = ("Usage: {} [--project NAME] [--resume <RUN_ID> | --run-id <RUN_ID> | --web | --web-action <PLUGIN> <ACTION> <ARG>] "
+USAGE = ("Usage: {} [--project NAME] [--role ROLE] [--resume <RUN_ID> | --run-id <RUN_ID> | --web | --web-action <PLUGIN> <ACTION> <ARG>] "
          "[--task TEXT] [--chat] [--set NAME=VALUE]…   (RUN_ID is 6 hex chars)")
 
 
@@ -34,7 +34,8 @@ class Usage(Exception):
 
 
 def parse(argv: list[str]) -> dict:
-    opts = {"resume": False, "web": None, "action": None, "task": "", "chat": False, "run_id": None, "set": {}, "project": None}
+    opts = {"resume": False, "web": None, "action": None, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
+            "role": ""}
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -61,6 +62,12 @@ def parse(argv: list[str]) -> dict:
             i += 2
             if not opts["project"]:
                 raise Usage("--project needs the project's name.")
+        # Which role the run takes (roles.json): one the project allows; its first without this.
+        elif arg == "--role":
+            opts["role"] = argv[i + 1] if i + 1 < len(argv) else ""
+            i += 2
+            if not opts["role"]:
+                raise Usage("--role needs the role's name.")
         # The agent's first message, so it starts working without anyone typing (Resolve).
         elif arg == "--task":
             opts["task"] = argv[i + 1] if i + 1 < len(argv) else ""
@@ -111,17 +118,20 @@ def run(opts: dict) -> int:
     # --web answers with one JSON document on stdout, so everything else said on the way goes to stderr.
     out = sys.stderr if web else sys.stdout
 
-    # The project's file is applied before anything reads a setting, so even AGENT and the
-    # plugin mix are per-project.
-    project = load_project(env)
+    # The project's file, its role's and the sandbox's own are applied before anything reads a
+    # setting, so even AGENT and the plugin mix are the role's or the project's.
+    env.pop("SANDBOX_ROLE", None)  # only --role says which
+    project = load_project(env, opts["role"])
+    env["SANDBOX_ROLE"] = project.role
     if opts["project"]:
         repo = project.config.get("repo")
         env["HOST_CWD"] = project.cwd = repo_dir(env, opts["project"], repo)
         if not project.cwd and repo and repo.strip():  # a git URL: no checkout here, plugins clone REPO_URL
             env["REPO_URL"] = repo
     env.pop(STARTED_BY, None)  # only --set says which plugin started this run
-    if project.config is not None:
+    if project.own:
         say(f"📄 Project config: {project.config_file}", file=out)
+    say(f"🎭 Role: {project.role or '<none>'}", file=out)
     applied = apply_settings(env, project, opts["set"])
     if applied:
         say(f"⚙️  Project settings: {' '.join(applied)}", file=out)
@@ -208,6 +218,9 @@ def run(opts: dict) -> int:
                 core["AGENT_UI"] = "chat"
             if opts["task"]:
                 core["AGENT_TASK"] = opts["task"]
+            # The role's briefing, which the agent's briefing opens with (agent-setup.sh).
+            if project.briefing:
+                core["ROLE_BRIEFING"] = project.briefing
             cid = docker.create(name=f"sandbox-{env['RUN_ID']}", image=image, env={**core, **handed["env"]},
                                 mounts=handed["mounts"], features=handed["features"], ports=handed["ports"],
                                 interactive=True, tty=not opts["chat"], remove=True, host_gateway=True)

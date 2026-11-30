@@ -204,7 +204,7 @@ def test_project_names_its_file_and_the_repo_it_works_on(sb, run_sh):
     repo = sb.tmp / "repo"
     repo.mkdir()
     mirror = {**BASE["plugins"], "agent-workspace": {"enabled": True}}  # names its mirror after the repo
-    (listing / "app.json").write_text(json.dumps({"repo": str(repo), **BASE, "plugins": mirror}))
+    sb.config({"repo": str(repo), **BASE, "plugins": mirror}).rename(listing / "app.json")  # its role's where they go
     done = run_sh("--project", "app", config=None)
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")

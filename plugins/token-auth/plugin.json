@@ -1,6 +1,7 @@
 {
   "name": "token-auth",
   "description": "Owns every short-lived token the sandbox holds: minted on the host from what never enters the container (a GitHub App's private key, your Google login), refreshed for the life of the run and mounted read-only at /run/credentials. One entry per kind: github-app authenticates gh and git, gcp-service-account makes a service account the container's ambient Google identity. No tokens configured: installs and mints nothing.",
+  "scope": "role",
   "priority": 10,
   "defaultEnabled": true,
   "provides": ["token-auth"],
@@ -30,6 +31,15 @@
             "label": "Authentication",
             "description": "One of your authentications of that kind. What it holds (a private key, a login) never enters the container.",
             "required": true
+          },
+          {
+            "key": "access",
+            "type": "enum",
+            "choices": ["write", "merge", "review", "read"],
+            "label": "Access",
+            "description": "What the token for the run's repository may do. write: push, open pull requests and issues, run workflows. merge: push and merge pull requests, nothing of workflows or issues. review: read, and review, approve and comment pull requests; no push. read: read only. A GitHub App never gets more than it is installed with.",
+            "default": "write",
+            "when": {"kind": ["github-app"]}
           }
         ]
       },

@@ -3,6 +3,7 @@
   "settings": [
     {
       "key": "agent",
+      "scope": "role",
       "env": "AGENT",
       "type": "enum",
       "choices": ["claude", "copilot"],
@@ -12,6 +13,7 @@
     },
     {
       "key": "agentVersion",
+      "scope": "role",
       "env": "AGENT_VERSION",
       "type": "string",
       "label": "Agent version",

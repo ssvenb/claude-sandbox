@@ -1,6 +1,7 @@
 {
   "name": "permissions",
   "description": "Decides what the agent may run as root, and with which of the host's powers: sudo for everything, or sudo for chosen tools only (apt, npm, pip, …), whether npm -g and pip install into its home, a Docker daemon of its own (under the host's Sysbox runtime), and the host's /dev/kvm with QEMU. Everything is off by default. Security: most of these can make the agent root in its container (apt runs packages' install scripts as root, the docker group is root), so pick them for convenience, not as a boundary.",
+  "scope": "role",
   "priority": 25,
   "sibling": true,
   "defaultEnabled": false,

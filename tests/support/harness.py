@@ -22,7 +22,7 @@ REPO = Path(__file__).resolve().parents[2]
 
 sys.path.insert(0, str(REPO / "src"))
 import orchestrator  # noqa: E402
-from orchestrator import config as host_config  # noqa: E402
+from orchestrator import config as host_config, scopes  # noqa: E402
 
 HOST_LIBS = "\n".join(f". src/{lib}.sh" for lib in (
     "contract/host/plugins", "contract/host/agents",
@@ -112,10 +112,19 @@ class Sandbox:
             "AGENT": "claude",
         }
 
-    def config(self, data: dict) -> Path:
+    def config(self, data: dict, role: str = "test") -> Path:
+        """A run's configuration, in the project file's shape, written where each key belongs
+        (orchestrator/scopes.py): the project's file, the role `role` (which the project then
+        allows, as its only one) and the sandbox's own settings."""
+        parts = scopes.split(data, host_config.declared(self.env))
         path = self.tmp / "project.json"
-        path.write_text(json.dumps(data))
-        self.env["PROJECT_CONFIG_FILE"] = str(path)
+        roles, system = self.tmp / "roles.json", self.tmp / "settings.json"
+        if parts["role"] and "roles" not in parts["project"]:
+            parts["project"]["roles"] = [role]
+        path.write_text(json.dumps(parts["project"]))
+        roles.write_text(json.dumps({role: parts["role"]} if parts["role"] else {}))
+        system.write_text(json.dumps(parts["system"]))
+        self.env.update(PROJECT_CONFIG_FILE=str(path), SANDBOX_ROLES_FILE=str(roles), SANDBOX_SETTINGS_FILE=str(system))
         return path
 
     def dotenv(self, text: str) -> Path:

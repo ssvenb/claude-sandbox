@@ -1,6 +1,7 @@
 {
   "name": "pr-review",
   "description": "Has the web UI start a review session for a sandbox run's pull request once its CI is green and the run's own session is deleted: under another GitHub App, which may approve and merge what the first one wrote.",
+  "scope": "role",
   "priority": 25,
   "defaultEnabled": false,
   "provides": [],

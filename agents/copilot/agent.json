@@ -1,6 +1,7 @@
 {
   "name": "copilot",
   "description": "GitHub Copilot CLI, started with --allow-all (every tool, path and URL pre-approved).",
+  "scope": "role",
   "managedSettings": "/etc/github-copilot/managed-settings.json",
   "npmPackage": "@github/copilot",
   "git": {
@@ -18,6 +19,7 @@
     },
     {
       "key": "homeDir",
+      "scope": "system",
       "env": "COPILOT_HOME_DIR",
       "type": "path",
       "label": "Copilot config directory",

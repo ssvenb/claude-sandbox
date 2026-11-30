@@ -91,6 +91,38 @@ def test_github_token_is_scoped_and_capped_at_what_the_app_has(gh_env, monkeypat
     assert json.loads(api.requests[1].data) == body
 
 
+@pytest.mark.parametrize("access, repo, every", [
+    ("write", {"contents": "write", "pull_requests": "write", "issues": "write", "workflows": "write", "actions": "write"},
+     {"contents": "read", "pull_requests": "read", "issues": "write", "actions": "read"}),
+    ("merge", {"contents": "write", "pull_requests": "write", "issues": "read", "actions": "read"},
+     {"contents": "read", "pull_requests": "read", "issues": "write", "actions": "read"}),
+    ("review", {"contents": "read", "pull_requests": "write", "issues": "read", "actions": "read"},
+     {"contents": "read", "pull_requests": "read", "issues": "write", "actions": "read"}),
+    ("read", {"contents": "read", "pull_requests": "read", "issues": "read", "actions": "read"},
+     {"contents": "read", "pull_requests": "read", "issues": "read", "actions": "read"}),
+])
+def test_github_token_access_is_the_roles(gh_env, monkeypatch, access, repo, every):
+    """GH_ACCESS (a role's token entry's access) narrows both tokens: a reviewer's cannot push."""
+    monkeypatch.setenv("REPO_URL", "https://github.com/acme/widgets.git")
+    monkeypatch.setenv("GH_ACCESS", access)
+    always = {"checks": "read", "statuses": "read", "metadata": "read"}
+    granted = {k: "write" for k in ("contents", "pull_requests", "issues", "workflows", "actions", "checks", "statuses")}
+    for argv, wanted in (([], {**repo, **always}), (["--all"], {**every, **always})):
+        monkeypatch.setattr("sys.argv", ["mint.py", *argv])
+        api = FakeAPI(monkeypatch, {
+            ("GET", f"{API}/repos/acme/widgets/installation"): (200, {"id": 7, "permissions": {**granted, "metadata": "read"}}),
+            ("POST", f"{API}/app/installations/7/access_tokens"): (201, {"token": "t"}),
+        })
+        run(GH_MINT)
+        assert json.loads(api.requests[1].data)["permissions"] == wanted
+
+
+def test_github_token_access_that_is_none_says_so(gh_env, monkeypatch):
+    monkeypatch.setenv("GH_ACCESS", "admin")
+    with pytest.raises(SystemExit, match="GH_ACCESS must be one of write, merge, review, read"):
+        run(GH_MINT)
+
+
 def test_github_jwt_is_signed_by_the_app_key(gh_env, monkeypatch, app_key):
     api = FakeAPI(monkeypatch, {
         ("GET", f"{API}/app/installations"): (200, [{"id": 3}]),

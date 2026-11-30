@@ -158,9 +158,8 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     assert json.loads(file.read_text()) == config  # none of them touched it
 
 
-def test_token_auth_takes_one_token_per_kind_of_its_kind_and_reads_old_files_migrated(ui):
-    """The tokens list, checked as run.sh would: a kind each, of an authentication of that kind. An
-    old file's github-auth section comes back as a token, and is refused when written as such."""
+def test_token_auth_takes_one_token_per_kind_of_its_kind(ui):
+    """The tokens list, checked as run.sh would: a kind each, of an authentication of that kind."""
     auth = ui.tmp / ".config/claude-sandbox/auth.json"
     auth.parent.mkdir(parents=True, exist_ok=True)
     auth.write_text(json.dumps({"coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
@@ -178,13 +177,6 @@ def test_token_auth_takes_one_token_per_kind_of_its_kind_and_reads_old_files_mig
                       ([{"kind": "github-app"}], "auth is required")):
         refused = put({"token-auth": {"tokens": bad}})
         assert refused.status == 400 and says in json.load(refused)["error"], bad
-    refused = put({"github-auth": {"auth": "coder"}})
-    assert refused.status == 400 and '.plugins["github-auth"] is retired' in json.load(refused)["error"]
-
-    file.write_text(json.dumps({"repo": "/r", "plugins": {"github-auth": {"auth": "coder"}, "gcp-auth": {"enabled": True, "auth": "data"}}}))
-    got = json.load(ui(f"/api/projects/{ui.project}/config"))
-    assert got["config"]["plugins"] == good and len(got["migrated"]) == 2
-    assert put(got["config"]["plugins"]).status == 200 and json.loads(file.read_text())["plugins"] == good  # saved anew
 
 
 def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_you_alone(ui):

@@ -28,7 +28,6 @@ def test_the_spec_is_sandbox_creates_fields(sb, tmp_path):
 
 @pytest.mark.parametrize("snippet, message", [
     ("pass_feature privileged", "wants the feature 'privileged': there are tun, net_admin, kvm and sysbox"),
-    ("pass_arg --privileged", "pass_arg is gone; use pass_feature, pass_port, pass_mount or pass_value"),
     ("pass_port 80x", "pass_port takes port numbers"),
     ('pass_mount "$HOME" /data shared', "pass_mount's mode is ro or rw, not 'shared'"),
     ('pass_mount "$HOME" data', "'data' is not an absolute path without ':'"),

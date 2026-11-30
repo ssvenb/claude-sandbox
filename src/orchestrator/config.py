@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import SANDBOX, Die
@@ -64,7 +64,6 @@ class Project:
     cwd: str
     config_file: str
     config: dict | None = None             # the project's file, when there is one
-    migrated: list = field(default_factory=list)  # what migrate() rewrote of it, one note each
 
     def plugin_setting(self, plugin: str, key: str) -> str:
         """One scalar of a plugin's section, "" when unset — as project_plugin_setting reads it."""
@@ -93,55 +92,8 @@ def load_project(env: dict) -> Project:
         if not isinstance(_or(config.get("agents"), {}), dict) \
                 or not all(isinstance(v, dict) for v in _or(config.get("agents"), {}).values()):
             raise Die(f"{where}: .agents must be an object of objects keyed by agent name.")
-        try:
-            project.migrated = migrate(config)
-        except ValueError as e:
-            raise Die(f"{where}: {e}") from None
         project.config = config
     return project
-
-
-# The plugins token-auth replaced: each one's section becomes an entry of its tokens, of this kind.
-# github-auth was on by default, gcp-auth off.
-RETIRED_AUTH = {"github-auth": ("github-app", True), "gcp-auth": ("gcp-service-account", False)}
-
-
-def migrate(config: dict) -> list[str]:
-    """Rewrites, in place, a project's sections of the retired github-auth and gcp-auth plugins
-    into entries of token-auth's tokens. What it did, one note each. ValueError when the file holds
-    both shapes, or an old section run.sh cannot read: what to edit by hand."""
-    plugins = config.get("plugins")
-    if not isinstance(plugins, dict):
-        return []
-    retired = [name for name in RETIRED_AUTH if name in plugins]
-    if not retired:
-        return []
-    token_auth = plugins.get("token-auth")
-    if token_auth is not None and not isinstance(token_auth, dict):
-        raise ValueError('.plugins["token-auth"] must be an object')
-    if isinstance(token_auth, dict) and "tokens" in token_auth:
-        entries = ", ".join(f'.plugins["{n}"]' for n in retired)
-        raise ValueError(f"{entries}: retired (token-auth replaced it), and .plugins[\"token-auth\"].tokens is set too: "
-                         f"move each one's auth into a {{\"kind\": …, \"auth\": …}} entry of the tokens "
-                         f"(github-auth: github-app, gcp-auth: gcp-service-account), then delete {entries}.")
-    tokens, notes = [], []
-    for name in retired:
-        kind, on_by_default = RETIRED_AUTH[name]
-        section = plugins[name]
-        if not isinstance(section, dict):
-            raise ValueError(f'.plugins["{name}"] must be an object')
-        enabled = section.get("enabled", on_by_default)
-        auth = section.get("auth")
-        if enabled not in (False, 0) and isinstance(auth, str) and auth:
-            tokens.append({"kind": kind, "auth": auth})
-            notes.append(f'.plugins["{name}"] → .plugins["token-auth"].tokens: {{"kind": "{kind}", "auth": "{auth}"}}')
-        else:
-            notes.append(f'.plugins["{name}"] dropped: {"it was off" if enabled in (False, 0) else "it named no authentication"}')
-    for name in retired:
-        del plugins[name]
-    if tokens:
-        plugins["token-auth"] = {**(token_auth or {}), "tokens": tokens}
-    return notes
 
 
 def projects_dir(env: dict) -> Path:

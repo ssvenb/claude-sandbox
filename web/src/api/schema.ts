@@ -177,8 +177,6 @@ export interface ProjectConfig {
   exists: boolean;
   /** What the project's file holds */
   config: JsonObject;
-  /** What of the file's retired sections `config` holds in their new shape, one note each: saved as such on the next save */
-  migrated: string[];
   kernel: Kernel;
   agents: SettingsPart[];
   plugins: PluginManifest[];

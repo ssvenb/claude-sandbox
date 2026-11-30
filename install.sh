@@ -176,11 +176,6 @@ if [ "$WEB" = 1 ]; then
    and run ./install.sh again — or pass --no-web to set up run.sh alone."
   fi
   ok "node $(node --version), npm $(npm --version)"
-  # The app moved from web/ui to web: what git leaves of the old place (ignored, so untracked) goes.
-  if [ -d "$here/web/ui" ]; then
-    rm -rf "$here/web/ui/node_modules" "$here/web/ui/dist"
-    rmdir "$here/web/ui" 2>/dev/null || warn "$here/web/ui is left over from before the web UI moved to web/: remove it."
-  fi
   (cd "$here/web" && npm ci --no-audit --no-fund && npm run build)
   ok "built: $here/web/dist"
 

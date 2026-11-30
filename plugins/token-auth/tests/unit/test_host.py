@@ -1,6 +1,6 @@
 """token-auth's host side: its credentials library (host/credentials.sh), the tokens list run.sh
-resolves into one variable per kind (src/orchestrator/config.py), and the migration of the retired
-github-auth and gcp-auth sections. Its kinds' host stages are in test_token_auth.py, beside this."""
+resolves into one variable per kind (src/orchestrator/config.py). Its kinds' host stages are in
+test_token_auth.py, beside this."""
 import json
 import os
 import re
@@ -152,47 +152,3 @@ def test_a_tokens_authentication_must_be_of_its_kind(sb):
     assert auth.apply_auth(env, [("token-auth", found["token-auth"].settings)]) == ["data"]
     assert env["GCP_SERVICE_ACCOUNT"] == "sa@p.iam.gserviceaccount.com"
 
-
-# --- migrating the retired github-auth and gcp-auth sections ----------------------------------------
-
-@pytest.mark.parametrize("old, new, notes", [
-    ({"github-auth": {"auth": "coder"}}, {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}},
-     ['.plugins["github-auth"] → .plugins["token-auth"].tokens: {"kind": "github-app", "auth": "coder"}']),
-    # gcp-auth was off by default: its auth alone named nothing that ran.
-    ({"github-auth": {"auth": "coder"}, "gcp-auth": {"auth": "data"}, "git-workspace": {"branchPrefix": "x"}},
-     {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}, "git-workspace": {"branchPrefix": "x"}},
-     ['.plugins["github-auth"] → .plugins["token-auth"].tokens: {"kind": "github-app", "auth": "coder"}',
-      '.plugins["gcp-auth"] dropped: it was off']),
-    ({"github-auth": {"enabled": False, "auth": "coder"}, "gcp-auth": {"enabled": True, "auth": "data"},
-      "token-auth": {"enabled": True}},
-     {"token-auth": {"enabled": True, "tokens": [{"kind": "gcp-service-account", "auth": "data"}]}},
-     ['.plugins["github-auth"] dropped: it was off',
-      '.plugins["gcp-auth"] → .plugins["token-auth"].tokens: {"kind": "gcp-service-account", "auth": "data"}']),
-    ({"github-auth": {}}, {}, ['.plugins["github-auth"] dropped: it named no authentication']),
-    ({"git-workspace": {}}, {"git-workspace": {}}, []),
-])
-def test_retired_sections_become_tokens(old, new, notes):
-    project = {"repo": "r", "plugins": old}
-    assert config.migrate(project) == notes
-    assert project == {"repo": "r", "plugins": new}
-
-
-@pytest.mark.parametrize("old, message", [
-    ({"github-auth": {"auth": "c"}, "token-auth": {"tokens": []}},
-     r'\.plugins\["github-auth"\]: retired \(token-auth replaced it\), and \.plugins\["token-auth"\]\.tokens is set too'),
-    ({"gcp-auth": "on"}, r'\.plugins\["gcp-auth"\] must be an object'),
-])
-def test_a_file_in_both_shapes_is_refused(old, message):
-    with pytest.raises(ValueError, match=message):
-        config.migrate({"plugins": old})
-
-
-def test_run_sh_reads_an_old_file_in_the_new_shape(sb):
-    sb.config({"plugins": {"github-auth": {"auth": "coder"}}})
-    env = sb._env({})
-    project = config.load_project(env)
-    assert project.config["plugins"] == {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}
-    assert project.migrated and config.apply_settings(env, project) == ["plugins.token-auth.tokens"]
-    assert env["GH_AUTH"] == "coder"
-    sb.config({"plugins": {"github-auth": {"auth": "c"}, "token-auth": {"tokens": []}}})
-    sb.staged("").dies("retired (token-auth replaced it)")

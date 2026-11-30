@@ -541,17 +541,13 @@ def test_a_session_whose_holder_went_with_the_server_is_ended_from_what_it_left(
 
 
 def test_the_next_server_takes_back_every_session_the_last_one_left(monkeypatch, capsys):
-    revived, removed = [], []
+    revived = []
     monkeypatch.setattr(sessions, "threading", NS(Thread=Now))
     monkeypatch.setattr(sessions, "revive", revived.append)
-    monkeypatch.setattr(sessions, "remove", removed.append)
-    running, ended, shell, terminal, broken = (start("resume", r) for r in ("000001", "000002", "000003", "000004", "000005"))
+    running, ended, broken = (start("resume", r) for r in ("000001", "000002", "000003"))
     ended._end(0)
     for s in (running, ended):
         s.save()
-    for s, was in ((shell, {"kind": "shell"}), (terminal, {"ui": "terminal"})):
-        meta = s.dir / "meta.json"
-        meta.write_text(json.dumps({**json.loads(meta.read_text()), **was}))
     (broken.dir / "meta.json").write_text("{")
 
     def gone(self, start, tries=100):
@@ -561,8 +557,7 @@ def test_the_next_server_takes_back_every_session_the_last_one_left(monkeypatch,
     monkeypatch.setattr(sessions.Session, "_attach", gone)
     state.sessions.clear()
     sessions.restore()
-    assert sorted(s.run_id for s in state.sessions.values()) == ["000001", "000002", "000003", "000004"]
-    assert [s.run_id for s in removed] == ["000003", "000004"]  # a shell or a terminal from before: ended, not taken back
+    assert sorted(s.run_id for s in state.sessions.values()) == ["000001", "000002"]
     assert [[s.run_id for s in r] for r in revived] == [["000001"]]
     assert f"could not take back the session in {broken.dir}" in capsys.readouterr().err
 

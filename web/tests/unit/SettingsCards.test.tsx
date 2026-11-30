@@ -6,7 +6,7 @@ import { inForm } from './controls';
 
 const plugin = (over: Partial<PluginManifest>): PluginManifest => ({ name: 'p', settings: [], defaultEnabled: false, ...over });
 const declared: ProjectConfig = {
-  file: '', exists: true, config: {}, migrated: [],
+  file: '', exists: true, config: {},
   kernel: { settings: [{ key: 'agent', label: 'Agent' }, { key: 'memory', label: 'Memory' }] },
   agents: [{ name: 'claude', settings: [{ key: 'model', label: 'Model' }] }],
   plugins: [

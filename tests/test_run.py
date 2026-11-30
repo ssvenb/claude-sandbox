@@ -235,13 +235,3 @@ def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
     assert any(re.fullmatch(r"\S+/credentials:/run/credentials:ro", a) for a in run)
     assert "🔑 Credentials: gcp-token" in done.stdout and "🔐 Authentication: data" in done.stdout
 
-
-def test_an_old_project_file_runs_migrated(sb, run_sh):
-    config = json.loads(json.dumps(BASE))
-    del config["plugins"]["token-auth"]
-    config["plugins"]["github-auth"] = {"enabled": False}
-    done = run_sh(config=config)
-    assert done.returncode == 0, done.stderr
-    assert '🔁 Migrated (save the project\'s settings to keep it): .plugins["github-auth"] dropped: it was off' in done.stdout
-    [build] = calls(done, "build")
-    assert "TOKEN_AUTH_KINDS=" in build  # token-auth runs, on by default, with no tokens: builds in nothing

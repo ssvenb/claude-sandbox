@@ -57,9 +57,6 @@ pass_port() {
   SANDBOX_SPEC+=("port:$1:${2:-}:${3:-127.0.0.1}")
 }
 
-# There are no raw `docker run` flags any more: the broker runs typed requests alone (#156).
-pass_arg() { die "Plugin '${PLUGIN_NAME:-?}': pass_arg is gone; use pass_feature, pass_port, pass_mount or pass_value."; }
-
 # Hand the image build a value (it must match an ARG in the Dockerfile). Build args land in the
 # image history, so never a secret.
 pass_build_arg() { BUILD_ARGS+=(--build-arg "$1=$2"); }

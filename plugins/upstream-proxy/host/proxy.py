@@ -261,12 +261,12 @@ class _Route:
         self._path_segments = [_segments(p) for p in self.paths]
         self.max_body = int(cfg.get("maxBodyBytes", DEFAULT_MAX_BODY))
         auth = cfg.get("auth") or {}
-        # A route still in the old shape ({type, valueEnv, …}) would otherwise run with no
-        # credential at all, and the upstream answers the agent's request with a bare 401.
-        stale = sorted(set(auth) - {"credential", "header", "accessBoundary"})
-        if stale:
-            raise ValueError(f"route '{self.name}': auth.{', auth.'.join(stale)} is not read any more; "
-                             "name an authentication in auth.credential instead")
+        # An unknown key would otherwise run with no credential at all, and the upstream answers
+        # the agent's request with a bare 401.
+        unknown = sorted(set(auth) - {"credential", "header", "accessBoundary"})
+        if unknown:
+            raise ValueError(f"route '{self.name}': auth.{', auth.'.join(unknown)} is not a key auth reads; "
+                             "name an authentication in auth.credential")
         self.injector = _Injector(auth)
         # Fail at startup, not on the agent's first request: a bad login or a missing
         # tokenCreator grant should stop run.sh while the user is still watching.

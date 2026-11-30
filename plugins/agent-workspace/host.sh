@@ -11,7 +11,7 @@ run_dir="$AGENT_WORKSPACE_DIR/${repo_name##*:}-$RUN_DATE-$RUN_ID"
 # On --resume the date segment is the day the run was created, not today: reuse the directory that
 # already carries this RUN_ID rather than opening a second one for the same run.
 if [ "$RESUME" = 1 ]; then
-  # `|| true`: run.sh runs under `set -eo pipefail`, so a no-match `ls` would abort the run.
+  # `|| true`: the host stage runs under `set -euo pipefail`, so a no-match `ls` would abort the run.
   existing=$(ls -d "$AGENT_WORKSPACE_DIR"/*-"$RUN_ID" 2>/dev/null | head -n 1) || true
   [ -n "$existing" ] && run_dir="$existing"
 fi
@@ -49,9 +49,8 @@ pass_mount "$(cd "$run_dir" && pwd)" /workspace
 
 echo "📂 /workspace is mirrored to $run_dir on this machine"
 
-# Drop the mirror once the container is gone, so the runs don't pile up. host.sh is sourced into
-# run.sh's shell, so an EXIT trap here fires after `docker run` returns — normal exit, failure or
-# Ctrl-C alike. Anything the agent did not commit and push goes with it: set
+# Drop the mirror once the container is gone, so the runs don't pile up: the exit hooks fire then,
+# normal exit, failure or Ctrl-C alike. Anything the agent did not commit and push goes with it: set
 # AGENT_WORKSPACE_CLEANUP=0 to keep the checkout around for inspection.
 case "${AGENT_WORKSPACE_CLEANUP:-1}" in
   1|true|yes|on)

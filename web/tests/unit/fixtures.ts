@@ -15,31 +15,23 @@ export const state = (sessions: Session[], projects = ['demo']): AppState => ({ 
 
 
 /** An EventSource (jsdom has none) the test speaks for: `sources` are those open, the latest last. */
-export class FakeEventSource extends EventTarget {
+export class FakeEventSource {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
   static readonly CLOSED = 2;
   static sources: FakeEventSource[] = [];
   readyState = FakeEventSource.CONNECTING;
-  onopen: (() => void) | null = null;
   onmessage: ((e: MessageEvent<string>) => void) | null = null;
   onerror: (() => void) | null = null;
   constructor(readonly url: string) {
-    super();
     FakeEventSource.sources.push(this);
   }
   close() {
     this.readyState = FakeEventSource.CLOSED;
     FakeEventSource.sources = FakeEventSource.sources.filter(s => s !== this);
   }
-  open() {
-    this.readyState = FakeEventSource.OPEN;
-    this.onopen?.();
-  }
-  send(data: unknown, event?: string) {
-    const e = new MessageEvent(event ?? 'message', { data: typeof data === 'string' ? data : JSON.stringify(data) });
-    if (event) this.dispatchEvent(e);
-    else this.onmessage?.(e);
+  send(data: unknown) {
+    this.onmessage?.(new MessageEvent('message', { data: typeof data === 'string' ? data : JSON.stringify(data) }));
   }
   fail(closed: boolean) {
     this.readyState = closed ? FakeEventSource.CLOSED : FakeEventSource.CONNECTING;

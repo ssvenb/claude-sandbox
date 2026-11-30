@@ -7,7 +7,7 @@ from fastapi.routing import APIRoute
 
 class Conf:
     """What one server is: the names it answers to, whether it relays demo subdomains, where its
-    projects are, where it listens. Several can run in one process (the tests run a demo beside one)."""
+    projects are, where it listens. Several can run in one process."""
 
     def __init__(self, hosts, subdomains, projects_file, bind):
         self.hosts, self.subdomains, self.projects_file, self.bind = hosts, subdomains, projects_file, bind

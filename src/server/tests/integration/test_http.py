@@ -63,7 +63,7 @@ def test_a_plugins_server_starts_on_first_use_behind_the_guarded_tunnel(ui):
     json.load(ui("/api/projects/" + ui.project))
     mirror = ui.tmp / ".agent-workspaces/proj-20261112-0a1b2c"
     mirror.mkdir(parents=True)
-    # run.sh itself fails here (no App key), but the session keeps its run id, as an ended run does.
+    # run.sh itself fails here, but the session keeps its run id, as an ended run does.
     s = json.load(ui("/api/sessions", json.dumps({"project": ui.project, "kind": "resume",
                                                   "run_id": "0a1b2c"}).encode()))
     assert s["workspace"] == str(mirror) and "agent-workspace" in s["plugins"]

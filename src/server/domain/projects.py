@@ -13,7 +13,7 @@ from orchestrator import config as project_config
 
 
 def projects(directory):
-    """The configured projects' names, a file each in `directory` (a list there is made into them)."""
+    """The configured projects' names, a file each in `directory`."""
     return project_config.project_names(project_config.projects_dir({"SANDBOX_PROJECTS_DIR": str(directory)}))
 
 
@@ -126,7 +126,7 @@ def check_config(config):
     if not isinstance(agents, dict) or not all(isinstance(v, dict) for v in agents.values()):
         raise ValueError(".agents must be an object of objects keyed by agent name")
     # What the kernel, the agents and the plugins declare is checked against its declared type;
-    # anything else is left to run.sh and the plugins, as before.
+    # anything else is left to run.sh and the plugins.
     owners = [((), config, kernel_manifest()["settings"])]
     owners += [(("agents", a["name"]), agents.get(a["name"], {}), a["settings"]) for a in agent_manifests()]
     owners += [(("plugins", p["name"]), plugins.get(p["name"], {}), p["settings"]) for p in plugin_manifests()]

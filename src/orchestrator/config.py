@@ -19,8 +19,8 @@ under the key it declares: the sandbox's own at the top, an agent's under "agent
     }
 
 A setting the stages read as a variable also declares that variable's name ("env"): run.sh hands
-the stages its value under that name, so the plugins' scripts read $BASE_BRANCH as they always
-did, while nothing of the kind is taken from your environment. A list of {kind, auth} entries
+the stages its value under that name, so the plugins' scripts read $BASE_BRANCH, while nothing
+of the kind is taken from your environment. A list of {kind, auth} entries
 declares "kinds" instead (token-auth's tokens): one variable per kind, holding the name of the
 authentication its entry names, whose fields fill that kind's variables (auth.py), as an "auth"
 setting of its own would. `run.sh --set NAME=VALUE`, by those
@@ -44,7 +44,7 @@ def _or(value, default):
 
 
 def tostring(value) -> str:
-    """A JSON scalar as jq's tostring spells it, which is how the shell side has always read them."""
+    """A JSON scalar as jq's tostring spells it, which is how the shell side reads them."""
     if isinstance(value, str):
         return value
     if isinstance(value, bool):
@@ -60,7 +60,7 @@ def tostring(value) -> str:
 
 @dataclass
 class Project:
-    """What the worked-on repo says about its sandbox."""
+    """The project's file, if any, and its checkout on this machine."""
     cwd: str
     config_file: str
     config: dict | None = None             # the project's file, when there is one

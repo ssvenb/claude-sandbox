@@ -1,5 +1,5 @@
 // One app, two pages, picked by the address: "/" the dashboard, "/chat#<id>" a session's
-// conversation. src/server/server.py serves the same index.html for each.
+// conversation. src/server/api/pages.py serves the same index.html for each.
 import { lazy, StrictMode, Suspense, type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import Dashboard from './pages/Dashboard';

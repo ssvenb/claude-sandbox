@@ -211,7 +211,7 @@ web_checkout() { WEB_JSON=$(jq -c --arg glob "$1" '.checkout = $glob' <<<"$WEB_J
 # and asks the web server for what it needs through these two.
 
 # web_command <name> <command> [args…]: what the web server runs in a run's checkout (web_checkout)
-# when the plugin's page code asks (GET /api/sessions/<id>/plugins/<plugin>/<name>): the JSON it
+# when the plugin's page code asks (GET /api/sessions/<id>/plugins/<plugin>/commands/<name>): the JSON it
 # prints is the answer.
 web_command() {
   WEB_JSON=$(jq -c --arg plugin "$PLUGIN_NAME" --arg name "$1" '.commands[$plugin][$name] = $ARGS.positional' \

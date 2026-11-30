@@ -7,8 +7,7 @@ it is missing or older than its sources: see tests/support/web.py's build_ui), n
 `--web` answers with the JSON below (what the plugins would describe, tested on their own in
 plugins/token-auth/tests/unit/test_github_app.py), `--web-action` is logged to `actions`, and a session is a sandbox that boots
 and then an agent behind a chat bridge, whose turn depends on what it is asked ("ask", "long", …).
-`docker` does nothing (stopping a session removes its container), `code` is the stand-in from
-tests/support/web.py. Skipped without Playwright (pip install playwright, then
+`docker` is DOCKER below. Skipped without Playwright (pip install playwright, then
 `python -m playwright install chromium`, or a chromium on the PATH).
 """
 import base64

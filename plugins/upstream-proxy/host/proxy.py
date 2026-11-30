@@ -450,7 +450,7 @@ def main() -> int:
         if os.path.exists(path):
             os.unlink(path)
         servers.append(_UnixServer(path, handler))
-        # The container's root-init connects as root; node reaches it only through the forwarder.
+        # The container's forwarder connects as the agent, whose uid need not be yours.
         os.chmod(path, 0o666)
         rewrite = f", rewriting {route.local_url} ↔ upstream" if route.rewrites else ""
         log(f"{route.name} → {route.upstream} "

@@ -67,7 +67,7 @@ case $n in 0) exit 0 ;; 1) echo tok-2 >"{creds}/github-token"; exit 0 ;; *) exit
     assert calls.count("auth login --hostname github.com --with-token") == 2  # once: the same token is no news
     assert calls[-3:] == ["auth login --hostname github.com --with-token", "tok-2", "config set -h github.com user bot"]
 
-# --- web stages: what plugins put on the web UI's status page ------------------------------
+# --- web stages: what plugins put on the web UI's page -------------------------------------
 
 GH_OPEN = [{"number": 3, "title": "t", "url": "u3", "headRefName": "claude-code/20261112-09fc4c", "headRefOid": "c3", "isDraft": True,
             "statusCheckRollup": [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"},

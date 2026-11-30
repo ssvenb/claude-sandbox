@@ -11,7 +11,7 @@ def test_netbird_briefing(sb, enrolled, phrase):
     assert phrase in stage(sb, "netbird", NB_ENROLLED=enrolled, NB_PEER_NAME="sandbox-abc123").prompt
 
 
-# --- netbird: host devices and sockets ------------------------------------------------
+# --- netbird: host devices ------------------------------------------------------------
 
 @pytest.mark.skipif(not os.path.exists("/dev/net/tun"), reason="no /dev/net/tun on this host")
 def test_netbird_gets_a_tun_device_and_its_setup_key(sb):

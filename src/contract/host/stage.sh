@@ -1,10 +1,9 @@
 #!/bin/bash
 # The plugins' and the agent's host stages: one bash, started by the Python side of run.sh
 # (src/orchestrator/stage.py) once it has resolved the project's settings, the agent and the plugins. It
-# sources each enabled plugin's host.sh or web.sh with the helpers of src/contract/host/*.sh, exactly as
-# run.sh used to source them into itself. What they produced goes to files in
-# $SANDBOX_STAGE_REPORT (NUL-separated lists: spec, build, env; or web.json), and then one line,
-# "done", on $SANDBOX_STAGE_REPORT_FD.
+# sources each enabled plugin's host.sh or web.sh with the helpers of src/contract/host/*.sh. What
+# they produced goes to files in $SANDBOX_STAGE_REPORT (NUL-separated lists: spec, build, env; or
+# web.json), and then one line, "done", on $SANDBOX_STAGE_REPORT_FD.
 #
 #   stage.sh host                           the agent's home.sh, plugins' host.sh, the agent's host.sh, after_host_stages;
 #                                                then waits on stdin, and runs the exit hooks at EOF
@@ -26,7 +25,7 @@ cd "$(dirname "$0")/../../.."
 
 REPORT_FD=${SANDBOX_STAGE_REPORT_FD:?stage.sh is started by run.sh}
 REPORT=${SANDBOX_STAGE_REPORT:?stage.sh is started by run.sh}
-# Context for the stages, not for what they start: run.sh never exported these.
+# Context for the stages, not for what they start.
 export -n SANDBOX_STAGE_REPORT_FD SANDBOX_STAGE_REPORT PROJECT_CONFIG_JSON AGENT_DIR ENABLED_PLUGINS RESUME
 
 # reported: tells run.sh the report is complete. The pipe is not left to close by itself: what the

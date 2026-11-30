@@ -13,7 +13,7 @@
 #   host.sh        sourced here, on the host — validates credentials, adds to SANDBOX_SPEC
 #   agent-init.sh  sourced by agent-setup.sh as 'node' — seeds the agent's own config
 #   launch.sh      sourced by agent-setup.sh as 'node' — execs the agent with $AGENT_PROMPT
-#   after-sign-in.sh  run by sh on the host by the web server (src/server/server.py) once its
+#   after-sign-in.sh  run by sh on the host by the web server (src/server/domain/signin.py) once its
 #                  `signIn` succeeded — e.g. hands the new login to the runs still going
 
 AGENT_ROOT="${AGENT_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/agents}"

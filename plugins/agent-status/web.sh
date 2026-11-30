@@ -5,7 +5,7 @@
 #   { "plugins": { "agent-status": { "webhook": "https://chat.googleapis.com/v1/spaces/…",
 #                                     "webhookType": "google-chat" } } }   # or "generic", the default
 #
-# None → the hook only colours the session's dot.
+# None → nothing is posted.
 _webhook=$(plugin_config '.webhook' '')
 [ -z "$_webhook" ] || web_on_status "$PLUGIN_DIR/host/notify.py" "$_webhook" "$(plugin_config '.webhookType' generic)"
 unset _webhook

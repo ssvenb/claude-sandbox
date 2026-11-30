@@ -210,7 +210,7 @@ if [ "$WEB" = 1 ] && have systemctl; then
   units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
   start="ExecStart=$here/src/server/serve.sh"
   if [ -f "$units/$service" ] && ! grep -qxF "$start" "$units/$service"; then
-    # One this script wrote before the server moved out of web/: pointed at where it is now.
+    # One running another checkout's server: pointed at this one.
     sed -i "s|^ExecStart=.*|$start|" "$units/$service"
     systemctl --user daemon-reload
     ok "$service (now runs $here/src/server/serve.sh)"

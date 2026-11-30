@@ -1,5 +1,5 @@
-// What src/server/server.py says and takes, named for the page: generated from its own description
-// (schema.ts, from src/server/models.py), so a change to a route's shape is a type error here.
+// What src/server/api says and takes, named for the page: generated from its own description
+// (schema.ts, from src/server/api/models.py), so a change to a route's shape is a type error here.
 import type * as Api from './schema';
 
 export type { Json, JsonObject } from './schema';

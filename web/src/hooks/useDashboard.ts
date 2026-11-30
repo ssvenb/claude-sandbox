@@ -1,5 +1,5 @@
 // The dashboard's data and what its buttons do. It polls /api/state (the sessions) every few
-// seconds and /api/project (what each project's plugins describe, `run.sh --web`) every minute.
+// seconds and /api/projects/<name> (what each project's plugins describe, `run.sh --web`) every minute.
 import { useCallback, useEffect, useMemo, useReducer, useRef, type MouseEvent } from 'react';
 import { message } from '../api/client';
 import * as server from '../api/sessions';

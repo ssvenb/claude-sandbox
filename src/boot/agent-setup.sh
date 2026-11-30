@@ -2,12 +2,12 @@
 # Runs as 'node' (invoked from entrypoint.sh via `setpriv`).
 set -e
 
-# -m preserved HOME=/root; reset it so gh/claude use the node home dir.
+# setpriv kept HOME=/root; reset it so gh/claude use the node home dir.
 export HOME=/home/node
 
-# shellcheck source=lib/plugins.sh
+# shellcheck source=src/contract/container/plugins.sh
 . /usr/local/lib/sandbox/plugins.sh
-# shellcheck source=lib/agents.sh
+# shellcheck source=src/contract/container/agents.sh
 . /usr/local/lib/sandbox/agents.sh
 
 # Plugins append briefing lines here; the joined text is handed to the agent's launch.sh. This

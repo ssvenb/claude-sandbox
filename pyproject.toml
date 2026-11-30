@@ -21,7 +21,7 @@ dev = [
 ]
 
 [tool.uv]
-package = false  # an application run from its checkout (run.sh, src/server/server.py), not a library
+package = false  # an application run from its checkout (run.sh, src/server/main.py), not a library
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "src", "plugins", "agents", "web/tests"]  # each component's tests/, and the shared ones

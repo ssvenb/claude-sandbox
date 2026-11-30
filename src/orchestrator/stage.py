@@ -1,6 +1,6 @@
 """The plugins' own host stages, which stay shell: one bash process (src/contract/host/stage.sh) sources
 each enabled plugin's host.sh and then the agent's — or, for the web UI, their web.sh — with the
-helpers of src/contract/host/*.sh, exactly as run.sh used to source them into itself.
+helpers of src/contract/host/*.sh.
 
 For a run, that bash outlives the stage: what the plugins registered with `on_exit` (and the
 credentials refresher, and any proxy a plugin started) must last as long as the container does.

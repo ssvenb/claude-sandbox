@@ -1,8 +1,8 @@
 # shellcheck shell=sh
 # Agent stage: run the project's setup commands (`npm ci`, `make bootstrap`, `uv sync`, …) as the
-# agent user, in /workspace — unprivileged, with the secrets already dropped, and in exactly the
-# environment the agent itself will have, so a command that works here works when it repeats it.
-# Priority 25: after the workspace plugins (20), before the guardrails (30) and the launcher (40).
+# agent user, in /workspace — unprivileged, and in exactly the environment the agent itself will
+# have, so a command that works here works when it repeats it.
+# Priority 25: after git-workspace (20) has provisioned /workspace.
 
 # Sourced, not executed, so nothing here may exit: a failure must leave the boot sequence intact.
 if [ -n "${PROJECT_SETUP:-}" ] && cd /workspace; then

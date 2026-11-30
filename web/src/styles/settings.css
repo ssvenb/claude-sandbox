@@ -92,6 +92,16 @@
   [data-card=projects] .entry:has(input) { margin-bottom: 6px; }
   [data-card=projects] .entries > .error { margin: 0 0 6px; }
   [data-card=projects] .entries > .error:empty { display: none; }
+  /* The roles' list (RolesList): a row each, its label, name and what it is for; a click opens it. */
+  form.roles .entries { margin-top: 12px; gap: 0; }
+  form.roles .entry:has(> .open) { border-bottom: 1px solid var(--rule); }
+  form.roles .entry:has(input) { margin-bottom: 6px; }
+  form.roles .entries > .error:empty { display: none; }
+  form.roles .open { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 8px 0;
+                     border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  form.roles .open:hover b { color: var(--link); }
+  form.roles .open .mono, form.roles .open .about { color: var(--muted); font-size: 13px; }
+  form.roles .open .about { flex-basis: 100%; }
   .add { justify-self: start; font-size: 13px; color: var(--link); border-style: dashed; }
   .remove { border-color: transparent; color: var(--muted); padding: 2px 8px; }
   .remove:hover { color: var(--fail); }

@@ -15,6 +15,10 @@ export interface DashboardActions {
   configure: (project: string) => Promise<void>;
   /** Opens the sandbox's own settings: the projects, and your authentications. */
   configureSandbox: () => Promise<void>;
+  /** Opens the roles: what an agent may do and who it is, which projects name. */
+  configureRoles: () => Promise<void>;
+  /** Opens this machine's settings. */
+  configureMachine: () => Promise<void>;
 }
 
 export const DashboardContext = createContext<DashboardActions | null>(null);

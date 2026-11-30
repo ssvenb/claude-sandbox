@@ -408,7 +408,7 @@ def test_removing_a_container_is_the_host_dockers_and_says_what_failed(monkeypat
 @pytest.fixture
 def roles(monkeypatch):
     """The project's file allows the roles coder and reviewer, in that order."""
-    monkeypatch.setattr(sessions.projects, "read_config", lambda project: {"config": {"roles": ["coder", "reviewer"]}})
+    monkeypatch.setattr(sessions.projects, "allowed_roles", lambda project: ["coder", "reviewer"])
 
 
 def test_a_new_run_takes_the_role_asked_for_or_its_projects_first(held, roles):

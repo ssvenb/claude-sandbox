@@ -5,7 +5,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from api import agents, auth, chat, pages, projects, sessions, system
+from api import agents, auth, chat, pages, projects, roles, sessions, system
 from api.common import Route
 
 # One schema per shape, not an input and an output one: an optional field is optional both ways.
@@ -13,7 +13,7 @@ app = FastAPI(title="claude-sandbox", description="The sandboxes' web UI: its pr
               openapi_url="/api/openapi.json", redoc_url=None, separate_input_output_schemas=False)
 
 app.router.route_class = Route
-for part in (pages, system, projects, sessions, chat, auth, agents):
+for part in (pages, system, projects, roles, sessions, chat, auth, agents):
     app.include_router(part.router)
 
 

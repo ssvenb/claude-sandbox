@@ -38,4 +38,18 @@ describe('SettingsDialog', () => {
     await act(async () => rerender(<SettingsDialog settings={project(2)} {...props} />));
     expect(container.querySelector('dialog > *')).not.toBe(form);
   });
+
+  it("is the list of roles, a role's form, or this machine's settings", () => {
+    const onEditRole = vi.fn();
+    const roles = { ...declared, file: '/c/roles.json', config: { coder: { label: 'Coder' } } };
+    const { rerender } = render(<SettingsDialog settings={{ opening: 1, roles }} onClose={vi.fn()} onSaved={vi.fn()} onEditRole={onEditRole} />);
+    expect(screen.getByRole('heading', { name: 'Roles' })).toBeTruthy();
+    screen.getByRole('button', { name: 'Edit role coder' }).click();
+    expect(onEditRole).toHaveBeenCalledWith('coder');
+    rerender(<SettingsDialog settings={{ opening: 2, roles, role: 'coder' }} onClose={vi.fn()} onSaved={vi.fn()} />);
+    expect(screen.getByRole('heading', { name: 'Role coder' })).toBeTruthy();
+    expect((screen.getByRole('textbox', { name: 'Label', hidden: true }) as HTMLInputElement).value).toBe('Coder');
+    rerender(<SettingsDialog settings={{ opening: 3, machine: { ...declared, file: '/c/settings.json' } }} onClose={vi.fn()} onSaved={vi.fn()} />);
+    expect(screen.getByRole('heading', { name: 'This machine' })).toBeTruthy();
+  });
 });

@@ -79,7 +79,7 @@ def board(tmp_path, browser, ui_dist):
     checkout = tmp_path / f"mirrors/proj-20261112-{RUN}"
     checkout.mkdir(parents=True)
     (tmp_path / "projects").mkdir()
-    (tmp_path / "projects/proj.json").write_text(json.dumps({"repo": str(project)}))
+    (tmp_path / "projects/proj.json").write_text(json.dumps({"repo": str(project), "roles": []}))  # of after roles: not migrated
     proc = subprocess.Popen([sys.executable, sandbox / "src/server/main.py", "--port", "0", "--projects", tmp_path / "projects"],
                             stdout=subprocess.PIPE, text=True,
                             env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
@@ -744,42 +744,32 @@ def test_stopping_keeps_the_session_and_its_tab_and_deleting_closes_them(board):
 
 
 def test_the_gear_configures_the_projects_plugins_in_its_file(board):
-    """Every declared setting gets a control of its type; what the form has none for is kept. An
-    authentication is picked from those configured of its type, by name."""
-    auth = board.project.parent / ".config/claude-sandbox/auth.json"  # the server's HOME is the test's
-    auth.parent.mkdir(parents=True)
-    auth.write_text(json.dumps({"coder": {"type": "github-app"}, "reviewer": {"type": "github-app"},
-                                "openai": {"type": "api-key", "key": "never-shown"}, "gcs": {"type": "gcp-service-account"}}))
-    auth.chmod(0o600)
+    """Every setting made in a project's file gets a control of its type; what the form has none
+    for is kept; a role's and this machine's are not there. Its roles are ticked from those there are."""
+    home = board.project.parent / ".config/claude-sandbox"  # the server's HOME is the test's
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "roles.json").write_text(json.dumps({"coder": {}, "reviewer": {}}))
     file = board.project.parent / "projects/proj.json"
-    file.write_text(json.dumps({"repo": str(board.project), "agents": {"claude": {"effort": "high"}},
-                                "plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]},
-                                            "git-workspace": {"branchPrefix": "bot", "extra": 1},
-                                            "retired": {"x": 1}}}))
+    file.write_text(json.dumps({"repo": str(board.project), "roles": ["coder"],
+                                "plugins": {"git-workspace": {"baseBranch": "dev", "extra": 1}, "retired": {"x": 1}}}))
     board.click("button[aria-label='Settings']")
-    board.wait_for_selector("dialog[open] b:has-text('permissions')")
-    assert board.input_value("input[name='plugins.git-workspace.branchPrefix']") == "bot"
+    board.wait_for_selector("dialog[open] b:has-text('virtualization')")
+    assert board.input_value("input[name='plugins.git-workspace.baseBranch']") == "dev"
     assert board.input_value("input[name='repo']") == str(board.project)  # the repo it works on
-    options = lambda sel: board.eval_on_selector_all(sel + " option", "os => os.map(o => o.value)")  # noqa: E731
-    assert board.input_value("select[name='plugins.token-auth.tokens.0.kind']") == "github-app"
-    assert board.input_value("select[name='plugins.token-auth.tokens.0.auth']") == "coder"
-    assert options("select[name='plugins.token-auth.tokens.0.auth']") == ["", "coder", "gcs", "reviewer"]  # either kind
-    assert "never-shown" not in board.content()  # names, never what they hold
-    assert board.input_value("select[name='agents.claude.effort']") == "high"
+    assert board.is_checked("input[name='roles.coder']") and not board.is_checked("input[name='roles.reviewer']")
     assert "extra" in board.text_content(".card:has(button[name='enabled-git-workspace']) .kept")
     assert not board.is_visible("input[name='repo']")  # each card folded to its head
+    for elsewhere in ("permissions", "token-auth", "ca-certs"):  # a role's, this machine's
+        assert not board.query_selector(f"[data-card='plugin-{elsewhere}']"), elsewhere
+    assert not board.query_selector("[data-card='agents']")
 
     # Plugins: a switch each, its settings shown while it is on.
-    assert board.get_attribute("button[name='enabled-ca-certs']", "aria-checked") == "false"  # the default
-    board.click("button[name='enabled-ca-certs']")
-    assert not board.is_visible("input[name='plugins.permissions.tools.apt']")  # permissions is off by default
-    board.click("button[name='enabled-permissions']")
-    for card in ("plugin-permissions", "agents", "agent-claude", "plugin-token-auth", "plugin-project-setup", "plugin-upstream-proxy"):
+    assert board.get_attribute("button[name='enabled-virtualization']", "aria-checked") == "false"  # the default
+    board.click("button[name='enabled-virtualization']")
+    for card in ("general", "plugin-virtualization", "plugin-project-setup", "plugin-upstream-proxy"):
         board.click(f"[data-card='{card}'] > .head .toggle")  # a card shows only its head until clicked
-    board.check("input[name='plugins.permissions.tools.apt']")
-    board.select_option("select[name='agents.claude.effort']", "max")
-    board.click("[data-card='plugin-token-auth'] .item .head .toggle")  # an entry with a title: folded under it
-    board.select_option("select[name='plugins.token-auth.tokens.0.auth']", "reviewer")
+    board.click("button[name='plugins.virtualization.kvm']")
+    board.check("input[name='roles.reviewer']")
 
     # Lists: + Add a row each; one left empty is not saved.
     deps = ".card:has(button[name='enabled-project-setup']) .field:has(label:text-is('apt packages'))"
@@ -787,55 +777,44 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     board.fill("input[name='plugins.project-setup.apt.0']", "ripgrep")
     board.click(deps + " button.add")
 
-    # A route: an object in a list, its auth fields following the type picked.
+    # A route: an object in a list. What it may be called with is a role's grant.
     routes = ".card:has(button[name='enabled-upstream-proxy'])"
     board.click(routes + " .field:has(label:text-is('Routes')) > .control > .entries > button.add")
     board.fill("input[name='plugins.upstream-proxy.routes.0.name']", "api")
     board.fill("input[name='plugins.upstream-proxy.routes.0.upstream']", "https://api.example.com")
-    board.check("input[name='plugins.upstream-proxy.routes.0.allowMethods.GET']")
-    credential = "select[name='plugins.upstream-proxy.routes.0.auth.credential']"
-    assert options(credential) == ["", "gcs", "openai"]  # what a route can authenticate with
-    board.select_option(credential, "openai")
-    board.fill("input[name='plugins.upstream-proxy.routes.0.auth.header']", "x-api-key")
-    board.click(routes + " .field:has(> .label label:text-is('Container environment')) > .control button.add")
-    board.fill("input[name='plugins.upstream-proxy.routes.0.containerEnv.0.key']", "API_URL")
-    board.fill("input[name='plugins.upstream-proxy.routes.0.containerEnv.0.value']", "http://127.0.0.1:8081")
+    assert not board.query_selector("[name^='plugins.upstream-proxy.routes.0.auth']")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog .error:has-text('routes[0].port is required')")  # the server's check
-    assert json.loads(file.read_text())["plugins"]["token-auth"]["tokens"][0]["auth"] == "coder"  # nothing saved
+    assert json.loads(file.read_text())["roles"] == ["coder"]  # nothing saved
     board.fill("input[name='plugins.upstream-proxy.routes.0.port']", "8081")
 
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(file.read_text()) == {
-        "repo": str(board.project), "agents": {"claude": {"effort": "max"}},
-        "plugins": {"git-workspace": {"branchPrefix": "bot", "extra": 1}, "retired": {"x": 1},
-                    "token-auth": {"tokens": [{"kind": "github-app", "auth": "reviewer"}]}, "ca-certs": {"enabled": True}, "permissions": {"enabled": True, "tools": ["apt"]},
-                    "project-setup": {"apt": ["ripgrep"]},
-                    "upstream-proxy": {"routes": [{"name": "api", "upstream": "https://api.example.com",
-                                                   "allowMethods": ["GET"], "auth": {"credential": "openai", "header": "x-api-key"},
-                                                   "containerEnv": {"API_URL": "http://127.0.0.1:8081"},
-                                                   "port": 8081}]}}}
+        "repo": str(board.project), "roles": ["coder", "reviewer"],
+        "plugins": {"git-workspace": {"baseBranch": "dev", "extra": 1}, "retired": {"x": 1},
+                    "virtualization": {"enabled": True, "kvm": True}, "project-setup": {"apt": ["ripgrep"]},
+                    "upstream-proxy": {"routes": [{"name": "api", "upstream": "https://api.example.com", "port": 8081}]}}}
 
     board.click("button[aria-label='Settings']")  # opens on what the file holds now
     board.wait_for_selector("dialog[open]")
-    assert board.get_attribute("button[name='enabled-ca-certs']", "aria-checked") == "true"
+    assert board.get_attribute("button[name='enabled-virtualization']", "aria-checked") == "true"
     board.click("button.reset-all")  # every plugin back to its defaults: no entries
-    assert board.get_attribute("button[name='enabled-ca-certs']", "aria-checked") == "false"
-    board.fill("input[type=search]", "branch prefix")  # the filter keeps the matching settings
-    board.wait_for_selector("input[name='plugins.git-workspace.branchPrefix']", state="visible")  # its card unfolded
-    assert not board.is_visible("button[name='enabled-permissions']")
+    assert board.get_attribute("button[name='enabled-virtualization']", "aria-checked") == "false"
+    board.fill("input[type=search]", "base branch")  # the filter keeps the matching settings
+    board.wait_for_selector("input[name='plugins.git-workspace.baseBranch']", state="visible")  # its card unfolded
+    assert not board.is_visible("button[name='enabled-virtualization']")
 
     # The JSON view edits the whole file; a typo there is reported, not saved.
     board.click(".modes button:has-text('JSON')")
     text = board.input_value("textarea[name='json']")
     assert json.loads(text)["plugins"] == {"git-workspace": {"extra": 1}, "retired": {"x": 1}}  # what no form control holds stays
     edited = json.loads(text)
-    edited["plugins"]["git-workspace"]["branchPrefix"] = "robot"
+    edited["plugins"]["git-workspace"]["baseBranch"] = "main"
     text = json.dumps(edited)
     board.fill("textarea[name='json']", text)
     board.click(".modes button:has-text('Form')")
-    assert board.input_value("input[name='plugins.git-workspace.branchPrefix']") == "robot"
+    assert board.input_value("input[name='plugins.git-workspace.baseBranch']") == "main"
     board.click(".modes button:has-text('JSON')")
     board.fill("textarea[name='json']", "{oops")
     board.click("dialog button[type=submit]")
@@ -843,12 +822,84 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     board.fill("textarea[name='json']", text)
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
-    assert json.loads(file.read_text())["plugins"] == {"git-workspace": {"branchPrefix": "robot", "extra": 1}, "retired": {"x": 1}}
+    assert json.loads(file.read_text())["plugins"] == {"git-workspace": {"baseBranch": "main", "extra": 1}, "retired": {"x": 1}}
+
+
+def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
+    """A role holds what an agent may do and who it is; an authentication is picked from those of its type, by name."""
+    home = board.project.parent / ".config/claude-sandbox"
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "auth.json").write_text(json.dumps({"coder": {"type": "github-app"}, "reviewer": {"type": "github-app"},
+                                                "openai": {"type": "api-key", "key": "never-shown"}, "gcs": {"type": "gcp-service-account"}}))
+    (home / "auth.json").chmod(0o600)
+    roles = home / "roles.json"
+    roles.write_text(json.dumps({"coder": {"label": "Coder", "agents": {"claude": {"effort": "high"}},
+                                           "plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}}}))
+    board.click("button[aria-label='Roles']")
+    board.wait_for_selector("dialog[open] h2:text-is('Roles')")
+
+    # Added at once, then opened.
+    board.fill("input[name='new-role']", "reviewer")
+    board.click("dialog button.add")
+    board.wait_for_selector("dialog[open] h2:text-is('Role reviewer')")
+    assert json.loads(roles.read_text())["reviewer"] == {}
+    board.click("dialog button:text-is('Cancel')")
+    board.click("button[aria-label='Roles']")
+    board.click("button[aria-label='Edit role coder']")
+    board.wait_for_selector("dialog[open] h2:text-is('Role coder')")
+    assert not board.query_selector("[data-card='plugin-virtualization']")  # a project's
+    for card in ("general", "agents", "agent-claude", "plugin-token-auth", "plugin-permissions"):
+        board.click(f"[data-card='{card}'] > .head .toggle")
+    assert board.input_value("input[name='label']") == "Coder"
+    options = lambda sel: board.eval_on_selector_all(sel + " option", "os => os.map(o => o.value)")  # noqa: E731
+    assert board.input_value("select[name='plugins.token-auth.tokens.0.auth']") == "coder"
+    assert options("select[name='plugins.token-auth.tokens.0.auth']") == ["", "coder", "gcs", "reviewer"]  # either kind
+    assert "never-shown" not in board.content()  # names, never what they hold
+    board.click("[data-card='plugin-token-auth'] .item .head .toggle")
+    board.select_option("select[name='plugins.token-auth.tokens.0.auth']", "reviewer")
+    board.select_option("select[name='agents.claude.effort']", "max")
+    board.fill("textarea[name='briefing']", "You write code.")
+    board.click("button[name='enabled-permissions']")
+    board.check("input[name='plugins.permissions.tools.apt']")
+    board.click("dialog button[type=submit]")
+    board.wait_for_selector("dialog[open]", state="detached")
+    assert json.loads(roles.read_text())["coder"] == {
+        "label": "Coder", "briefing": "You write code.", "agents": {"claude": {"effort": "max"}},
+        "plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "reviewer"}]},
+                    "permissions": {"enabled": True, "tools": ["apt"]}}}
+
+    # A project names its roles; a new session is started as the one picked.
+    file = board.project.parent / "projects/proj.json"
+    file.write_text(json.dumps({"repo": str(board.project), "roles": ["coder", "reviewer"]}))
+    board.wait_for_selector("select[name='role'] option:text-is('Coder')", state="attached")
+    board.select_option("select[name='role']", "reviewer")
+    with board.context.expect_page() as tab:
+        board.click("button[aria-label='Start session']")
+    tab.value.close()
+    started = json.loads(board.evaluate("fetch('/api/sessions').then(r => r.text())"))["sessions"]
+    assert [s["role"] for s in started if s["kind"] == "run"] == ["reviewer"]
+
+    # One a project names is not deleted.
+    board.click("button[aria-label='Roles']")
+    board.once("dialog", lambda d: d.accept())
+    board.click("button[aria-label='Delete role coder']")
+    board.wait_for_selector("dialog .error:has-text('still a role of proj')")
+
+
+def test_the_menus_this_machine_holds_its_own_settings(board):
+    board.click("button[aria-label='This machine']")
+    board.wait_for_selector("dialog[open] h2:text-is('This machine')")
+    assert board.query_selector("[data-card='plugin-ca-certs']") and not board.query_selector("[data-card='plugin-permissions']")
+    board.click("button[name='enabled-ca-certs']")
+    board.click("dialog button[type=submit]")
+    board.wait_for_selector("dialog[open]", state="detached")
+    file = board.project.parent / ".config/claude-sandbox/settings.json"
+    assert json.loads(file.read_text()) == {"plugins": {"ca-certs": {"enabled": True}}}
 
 
 def test_the_menus_settings_add_and_delete_projects_and_edit_your_authentications(board):
     auth = board.project.parent / ".config/claude-sandbox/auth.json"
-    auth.parent.mkdir(parents=True)
+    auth.parent.mkdir(parents=True, exist_ok=True)
     auth.write_text(json.dumps({"coder": {"type": "github-app", "appId": "1", "privateKeyFile": "~/k.pem", "extra": 1}}))
     board.click("button[aria-label='Sandbox settings']")
     board.wait_for_selector("dialog[open] h2:has-text('Sandbox settings')")

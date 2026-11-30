@@ -457,7 +457,7 @@ class Session:
         return "working" if status == "idle" and self.tasks else status  # what it started in the background runs on
 
     def json(self):
-        return {**{k: getattr(self, k) for k in ("id", "project", "kind", "run_id", "started", "exit")},
+        return {**{k: getattr(self, k) for k in ("id", "project", "kind", "run_id", "role", "started", "exit")},
                 "status": self.shown(), "workspace": plugins.checkout(self.project, self.run_id),
                 "plugins": state.described.get(self.project, {}).get("plugins", []),
                 "items": [plugins.answering(i) for i in plugins.live_items(self.project, self.run_id) if plugins.fits(i)] if self.exit is None else [],

@@ -19,13 +19,19 @@ export function BoardMenuButton() {
  *  on a phone a popover from BoardMenuButton, which closes on Esc or a click elsewhere. One element
  *  either way (CSS shows the popover as the sidebar), so the agents' sign-in dialogs exist once. */
 export function BoardMenu() {
-  const { configureSandbox } = useDashboardActions();
+  const { configureSandbox, configureRoles, configureMachine } = useDashboardActions();
   const hide = () => document.getElementById('board-menu')?.hidePopover();
   return (
     <nav id="board-menu" popover="auto" aria-label="Sandbox">
       <div className="mark"><span className="lamp" />Sandbox</div>
       <BusyButton className="term" onClick={() => { hide(); return configureSandbox(); }} title="Projects and authentications" aria-label="Sandbox settings">
         <Icon name="gear" /><span>Settings</span>
+      </BusyButton>
+      <BusyButton className="term" onClick={() => { hide(); return configureRoles(); }} title="What an agent may do and who it is" aria-label="Roles">
+        <Icon name="person" /><span>Roles</span>
+      </BusyButton>
+      <BusyButton className="term" onClick={() => { hide(); return configureMachine(); }} title="This machine's settings" aria-label="This machine">
+        <Icon name="machine" /><span>This machine</span>
       </BusyButton>
       {AGENTS.map(({ name, Menu }) => Menu && <Menu key={name} close={hide} />)}
       <SyncButton />

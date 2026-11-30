@@ -1,5 +1,5 @@
 """The dashboard's one-call view, and the server's own update."""
-from domain import projects, state, system
+from domain import projects, roles, state, system
 from fastapi import APIRouter, Depends
 
 from api import models as m
@@ -13,7 +13,9 @@ def get_state(c: Conf = Depends(conf)):
     """Everything the dashboard draws, in one call."""
     with state.lock:
         live = [s.json() for s in state.sessions.values()]
-    return {"projects": projects.projects(c.projects_file), "projects_file": str(c.projects_file), "sessions": live}
+    names = projects.projects(c.projects_file)
+    return {"projects": names, "roles": {p: roles.about(p) for p in names}, "projects_file": str(c.projects_file),
+            "sessions": live}
 
 
 @router.post("/api/server/sync", response_model=m.Synced)

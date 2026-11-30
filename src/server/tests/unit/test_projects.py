@@ -27,7 +27,8 @@ def shipped(tmp_path, monkeypatch):
     put(tmp_path / "kernel.json", {"description": "The sandbox.", "settings": [{"key": "agent", "type": "enum", "choices": ["claude"]}]})
     put(tmp_path / "agents/claude/agent.json", {"description": "Claude.", "settings": [{"key": "effort", "type": "enum", "choices": ["low", "high"]}]})
     put(tmp_path / "agents/broken/agent.json", "{")
-    put(tmp_path / "plugins/kvm/plugin.json", {"description": "VMs.", "settings": [{"key": "briefing", "type": "text"}, "odd"]})
+    put(tmp_path / "plugins/kvm/plugin.json", {"description": "VMs.", "scope": "project",
+                                               "settings": [{"key": "briefing", "type": "text"}, {"key": "cpus", "type": "integer", "scope": "role"}, "odd"]})
     put(tmp_path / "plugins/gh/plugin.json", {"defaultEnabled": True, "requiredAgent": "claude",
                                               "settings": [{"key": "auth", "type": "auth", "auth": "github-app", "fills": {}}]})
     put(tmp_path / "plugins/list/plugin.json", [])
@@ -43,13 +44,15 @@ def shipped(tmp_path, monkeypatch):
 
 
 def test_every_shipped_manifest_is_offered_with_its_settings_and_example(shipped):
-    assert projects.kernel_manifest() == {"description": "The sandbox.", "settings": [{"key": "agent", "type": "enum", "choices": ["claude"]}]}
+    assert projects.kernel_manifest() == {"description": "The sandbox.", "settings": [{"key": "agent", "type": "enum", "choices": ["claude"], "scope": "project"}]}
     assert projects.agent_manifests() == [{"name": "claude", "description": "Claude.",
-                                           "settings": [{"key": "effort", "type": "enum", "choices": ["low", "high"]}]}]
+                                           "settings": [{"key": "effort", "type": "enum", "choices": ["low", "high"], "scope": "project"}]}]
     gh, kvm = projects.plugin_manifests()
-    assert kvm == {"name": "kvm", "description": "VMs.", "defaultEnabled": False, "requiredAgent": None,
-                   "example": {"briefing": "VMs"}, "settings": [{"key": "briefing", "type": "text"}]}
-    assert (gh["name"], gh["description"], gh["defaultEnabled"], gh["requiredAgent"], gh["example"]) == ("gh", "", True, "claude", None)
+    # Each setting says the file it is made in: its own scope, else its manifest's (scopes.py).
+    assert kvm == {"name": "kvm", "description": "VMs.", "scope": "project", "defaultEnabled": False, "requiredAgent": None,
+                   "example": {"briefing": "VMs"}, "settings": [{"key": "briefing", "type": "text", "scope": "project"},
+                                                                {"key": "cpus", "type": "integer", "scope": "role"}]}
+    assert (gh["name"], gh["description"], gh["scope"], gh["defaultEnabled"], gh["requiredAgent"], gh["example"]) == ("gh", "", "project", True, "claude", None)
 
 
 def test_without_an_example_or_a_kernel_the_manifests_are_still_offered(shipped):
@@ -63,7 +66,7 @@ def test_an_auth_setting_is_offered_as_the_names_of_the_authentications_of_its_t
     (shipped / "auth.json").write_text(json.dumps({"b": {"type": "github-app"}, "a": {"type": "github-app"}, "k": {"type": "api-key"}}))
     (shipped / "auth.json").chmod(0o600)
     gh = projects.plugin_manifests()[0]
-    assert gh["settings"] == [{"key": "auth", "type": "enum", "choices": ["a", "b"], "authTypes": ["github-app"], "description": ""}]
+    assert gh["settings"] == [{"key": "auth", "type": "enum", "choices": ["a", "b"], "authTypes": ["github-app"], "description": "", "scope": "project"}]
     (shipped / "auth.json").chmod(0o644)  # refused by run.sh: the page says why
     assert "readable by you alone" in projects.plugin_manifests()[0]["settings"][0]["description"]
 
@@ -153,6 +156,10 @@ def test_a_field_applies_when_its_siblings_have_the_values_it_names(field, sibli
     ({"agent": "codex"}, ".agent is not a valid enum"),
     ({"agents": {"claude": {"effort": "huge"}}}, r'.agents\["claude"\].effort is not a valid enum'),
     ({"plugins": {"kvm": {"briefing": 1}}}, r'.plugins\["kvm"\].briefing is not a valid text'),
+    ({"plugins": {"kvm": {"cpus": 2}}}, r'.plugins\["kvm"\].cpus belongs in a role'),  # a key of another file
+    ({"label": "Coder"}, ".label belongs in a role"),
+    ({"roles": "coder"}, ".roles must be a list of role names"),
+    ({"roles": ["coder"]}, ".roles: no role 'coder' in .*roles.json \\(there: none\\)"),
 ])
 def test_a_configuration_run_sh_would_refuse_is_refused_before_it_is_saved(shipped, config, error):
     with pytest.raises(ValueError, match=error):
@@ -205,3 +212,28 @@ def test_a_project_is_deleted_with_what_its_plugins_said_unless_it_has_sessions(
     assert projects.projects(shipped / "projects") == [] and state.described == {"q": {}}
     with pytest.raises(FileNotFoundError):
         projects.delete_project("p")
+
+
+def test_a_project_names_roles_there_are(shipped, monkeypatch):
+    monkeypatch.setenv("SANDBOX_ROLES_FILE", str(shipped / "roles.json"))
+    (shipped / "roles.json").write_text(json.dumps({"coder": {}, "reviewer": {}}))
+    projects.write_config("p", {"roles": ["reviewer", "coder"]})
+    assert projects.allowed_roles("p") == ["reviewer", "coder"]
+    assert projects.session_role("p", "") == "reviewer" and projects.session_role("p", "coder") == "coder"
+    (shipped / "projects/p.json").write_text("{")  # unreadable: none allowed, the run says why
+    assert projects.allowed_roles("p") == []
+
+
+@pytest.mark.parametrize("scope, config, error", [
+    ("role", {"repo": "/r"}, ".repo belongs in the project's file"),
+    ("role", {"roles": []}, ".roles belongs in the project's file"),
+    ("role", {"briefing": ["a"]}, ".briefing must be a string"),
+    ("system", {"plugins": {"kvm": {"enabled": True}}}, r".plugins\[\"kvm\"\].enabled belongs in the project's file"),
+])
+def test_a_role_or_the_machines_settings_hold_only_their_own_keys(shipped, scope, config, error):
+    with pytest.raises(ValueError, match=error):
+        projects.check_config(config, scope)
+
+
+def test_a_roles_own_keys_are_its_own(shipped):
+    projects.check_config({"label": "Coder", "description": "Codes.", "briefing": "Hi.", "plugins": {"kvm": {"cpus": 2}}}, "role")

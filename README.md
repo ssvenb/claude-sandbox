@@ -118,7 +118,8 @@ this repo's own server accepts `<RUN_ID>-<port>.<host>` for any `--allow-host <h
 demo's page (an expired cookie) lands you on the dashboard; the demo's button then works.
 
 The home page is a dashboard of all your sandboxes. On top is a box to start a session by writing
-its first message, with the project it is for beside it. Under it, on the left, is what is
+its first message, with the project it is for beside it and, when the project names more than one,
+the role it runs as (its first unless another is picked). Under it, on the left, is what is
 **running now**, grouped by project: a **window** per running session (the ones waiting on your
 answer first; each says what it was asked and what it is doing right now, with its pull request,
 its demo server and, top right, its stop button); with nothing running that side is not there, and the
@@ -126,7 +127,8 @@ projects take the width. On the right is every listed **project** with what its 
 issues), its ended sessions at the foot of its panel, a **+** button for a
 new session (`run.sh --project <name> --chat`). There is no shell on this machine: the server
 runs as you, so one would be your account to anyone who reaches the page. The gear button opens the project's settings, saved to its
-file (its repo among them): a form drawn from what the sandbox, each agent and each plugin declare (see
+file (its repo and the roles it may be started as among them; only the settings made in a project's
+file, a role's and this machine's are in their own forms): a form drawn from what the sandbox, each agent and each plugin declare (see
 [Declaring settings](#declaring-settings)) — a switch per plugin, and per setting a toggle, text
 field, number field, dropdown, list or name/value editor, with its default shown and a **reset**
 that unsets it again. A filter narrows the form; the **JSON** view edits the whole file. The server
@@ -135,7 +137,10 @@ control for; the next session reads the file.
 The menu (**⋯**, top right) has the sandbox's own **Settings**: the projects, added (a name and its
 repo) and deleted (its file only, refused while it has sessions) at once, and your
 [authentications](#authentications--configclaude-sandboxauthjson) as the same form — an entry each,
-its fields those of its type — or JSON, saved readable by you alone. Agents add to the menu too:
+its fields those of its type — or JSON, saved readable by you alone. **Roles** lists the roles
+(`roles.json`), added and deleted at once (one a project still names is not), each opening as the
+same form with the settings made in a role, its label, description and briefing; **This machine**
+is `settings.json`'s form. Agents add to the menu too:
 Claude's **Sign in to Claude** runs `claude auth login` on the server (its `~/.claude`, which
 `CLAUDE_HOME_MOUNT` copies for each session): a new tab goes on to claude.com's sign-in, and the code that page ends on,
 pasted into the dialog on the dashboard, signs it in (see an agent's [`signIn`](#agents)), and
@@ -286,11 +291,11 @@ plugin lists that is not of the page's shape (no `url`, say) is left out, with a
 
 | Method and path | What it does |
 |---|---|
-| `GET /api/state` | the projects and every session: what the dashboard draws, in one call |
+| `GET /api/state` | the projects, each one's roles, and every session: what the dashboard draws, in one call |
 | `GET`, `POST /api/projects` | the projects' names; a new one, `{name, repo}` (201) |
 | `GET`, `DELETE /api/projects/<name>` | what its plugins describe (lists, items, its agent); delete it (409 while it has sessions) |
 | `GET`, `PUT /api/projects/<name>/config` | its settings, with what every plugin and agent declares; save them (the body is the file's JSON) |
-| `GET`, `POST /api/sessions` | every session; a new one, `{project, kind: run\|resume, run_id?, task?, images?}` (201) |
+| `GET`, `POST /api/sessions` | every session; a new one, `{project, kind: run\|resume, run_id?, task?, images?, role?}` (201: a run as `role`, one its project names, its first without) |
 | `GET`, `DELETE /api/sessions/<id>` | one session; delete it, stopped first, `{tidy: [url…]}` tidying up those of its items too |
 | `POST /api/sessions/<id>/stop` | stop it: its container goes, its entry stays, to read and resume |
 | `GET /api/sessions/<id>/cleanup-offers` | what to offer to tidy up along with it |
@@ -304,6 +309,8 @@ plugin lists that is not of the page's shape (no `url`, say) is left out, with a
 | `POST /api/sessions/<id>/sides` | a side chat, `{text}` its first question (201, `{id}`) |
 | `POST /api/sessions/<id>/sides/<side>/messages`, `…/interrupt`; `DELETE …/sides/<side>` | ask in it; stop its turn; close it |
 | `GET /api/sessions/<id>/plugins/<plugin>/commands/<name>` | a plugin's `web_command` for the session's run |
+| `GET /api/roles`; `PUT`, `DELETE /api/roles/<name>` | the roles, `{name: its settings}`, with what is declared; add or replace one; delete one no project names |
+| `GET`, `PUT /api/settings` | this machine's settings (`settings.json`) |
 | `GET`, `PUT /api/auth` | your authentications, secrets masked; save them |
 | `PUT`, `DELETE /api/auth/<name>/files/<field>` | an authentication's file (the body is the file) |
 | `GET`, `POST /api/agents/<name>/sign-in` | start the agent's sign-in and go on to its page (a link to follow); hand it the code, `{code}` |

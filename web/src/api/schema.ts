@@ -13,6 +13,8 @@ export interface Answer {
 
 export interface AppState {
   projects: string[];
+  /** Each project's roles, in its order: its sessions take one */
+  roles: Record<string, RoleInfo[]>;
   projects_file: string;
   sessions: Session[];
 }
@@ -124,6 +126,8 @@ export interface NewSession {
   run_id?: string | null;
   task?: string | null;
   images?: Picture[] | null;
+  /** The role it runs as, one its project names; its first without */
+  role?: string | null;
   /** Every session is a chat */
   ui?: "chat";
 }
@@ -160,6 +164,8 @@ export interface PluginManifest {
   name: string;
   description?: string;
   settings: SettingSpec[];
+  /** The file it is switched on or off in */
+  scope?: "system" | "role" | "project";
   defaultEnabled: boolean;
   requiredAgent?: string | null;
   requiredEnv?: string[];
@@ -172,10 +178,11 @@ export interface PluginResult {
   result?: unknown;
 }
 
+/** A file of settings, a project's, the roles' or this machine's, with what the sandbox declares. */
 export interface ProjectConfig {
   file: string;
   exists: boolean;
-  /** What the project's file holds */
+  /** What the file holds */
   config: JsonObject;
   kernel: Kernel;
   agents: SettingsPart[];
@@ -196,11 +203,20 @@ export interface Projects {
   projects: string[];
 }
 
+/** A role a session may be started as: what the page shows of it. */
+export interface RoleInfo {
+  name: string;
+  label?: string | null;
+  description?: string | null;
+}
+
 export interface Session {
   id: string;
   project: string;
   kind: "run" | "resume";
   run_id: string | null;
+  /** The role it runs as; "" for none */
+  role: string;
   started: number;
   /** Its exit code once it has ended */
   exit: number | null;
@@ -248,6 +264,8 @@ export interface SettingSpec {
   items?: SettingSpec;
   fields?: SettingSpec[];
   title?: string;
+  /** The file it is made in: this machine's settings, a role, or the project's */
+  scope?: "system" | "role" | "project";
   /** A list of objects shown in groups by this field's value */
   groupBy?: string;
   /** Shown only while these settings hold one of these values */

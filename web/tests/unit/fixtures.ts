@@ -2,7 +2,7 @@
 import type { AppState, Item, ProjectInfo, Session } from '@ui/api/types';
 
 export const session = (over: Partial<Session> = {}): Session => ({
-  id: 'ab12', project: 'demo', kind: 'run', run_id: '0a1b2c', started: 1, exit: null, status: 'idle', workspace: null,
+  id: 'ab12', project: 'demo', kind: 'run', run_id: '0a1b2c', role: '', started: 1, exit: null, status: 'idle', workspace: null,
   plugins: [], items: [], title: '', activity: '', said: '', agent: null, model: null, cost: null, context: null,
   waiting: 0, todos: null, ...over,
 });
@@ -11,7 +11,7 @@ export const item = (over: Partial<Item> = {}): Item => ({ url: 'https://example
 
 export const project = (over: Partial<ProjectInfo> = {}): ProjectInfo => ({ lists: [], notes: [], ...over });
 
-export const state = (sessions: Session[], projects = ['demo']): AppState => ({ projects, projects_file: '', sessions });
+export const state = (sessions: Session[], projects = ['demo']): AppState => ({ projects, roles: {}, projects_file: '', sessions });
 
 
 /** An EventSource (jsdom has none) the test speaks for: `sources` are those open, the latest last. */

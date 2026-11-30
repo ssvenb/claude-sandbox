@@ -130,48 +130,67 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     put = lambda config, **headers: ui(f"/api/projects/{ui.project}/config", json.dumps(config).encode(),
                                        "PUT", **headers)
     got = json.load(ui(f"/api/projects/{ui.project}/config"))
-    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"repo": str(ui.tmp / "proj")})
-    perms = next(p for p in got["plugins"] if p["name"] == "permissions")  # every plugin, as its manifest says
-    assert perms["defaultEnabled"] is False and perms["description"] and perms["example"]["kvm"] is True
-    assert [s["key"] for s in perms["settings"]] == ["sudo", "tools", "homeInstalls", "docker", "kvm"]
-    assert any(s["key"] == "agent" for s in got["kernel"]["settings"])  # and the sandbox's own
+    # The file of before roles was moved to them when the server started (orchestrator/migrate.py).
+    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"repo": str(ui.tmp / "proj"), "roles": ["coder"]})
+    virt = next(p for p in got["plugins"] if p["name"] == "virtualization")  # every plugin, as its manifest says
+    assert virt["defaultEnabled"] is False and virt["description"] and virt["example"]["kvm"] is True
+    assert [(s["key"], s["scope"]) for s in virt["settings"]] == [("docker", "project"), ("kvm", "project")]
+    assert next(p for p in got["plugins"] if p["name"] == "permissions")["scope"] == "role"
+    assert any(s["key"] == "agent" and s["scope"] == "role" for s in got["kernel"]["settings"])  # and the sandbox's own
     claude = next(a for a in got["agents"] if a["name"] == "claude")
     assert any(s["key"] == "effort" for s in claude["settings"])
 
-    config = {"repo": "https://github.com/o/r", "agent": "claude", "agents": {"claude": {"effort": "high"}},
-              "plugins": {"permissions": {"enabled": True, "kvm": True, "tools": ["apt"]}},
+    config = {"repo": "https://github.com/o/r", "roles": ["coder"], "plugins": {"virtualization": {"enabled": True, "kvm": True},
+                                                           "dev-server": {"command": "make"}},
               "mine": [1]}  # whatever else the file holds is the page's to keep
     saved = json.load(put(config))
     assert saved["exists"] and saved["config"] == config == json.loads(file.read_text())
-    assert file.read_text().endswith("}\n") and list((ui.tmp / "projects").iterdir()) == [file]
+    assert file.read_text().endswith("}\n") and [f for f in (ui.tmp / "projects").iterdir() if not f.name.startswith(".")] == [file]
 
-    # What the sandbox, its agents and its plugins declare is checked against its type, wherever its owner keeps it.
-    for bad in ({"agent": ["claude"]}, {"agents": {"claude": {"effort": "huge"}}}, {"plugins": {"permissions": {"docker": "yes"}}},
-                {"plugins": {"agent-workspace": {"cleanup": "yes"}}}, {"plugins": {"git-workspace": {"baseBranch": 1}}},
+    # What the sandbox, its agents and its plugins declare is checked against its type, wherever its owner
+    # keeps it; and a setting of a role or of this machine is not a project's.
+    for bad in ({"plugins": {"virtualization": {"docker": "yes"}}}, {"plugins": {"git-workspace": {"baseBranch": 1}}},
                 {"plugins": {"dev-server": {"command": "make", "port": "80"}}}, {"plugins": {"project-setup": {"apt": "ripgrep"}}},
                 {"plugins": {"dev-server": {"command": ["make"]}}},
                 {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "upstream": "https://x"}]}}},
                 {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "port": 70000, "upstream": "https://x"}]}}},
-                {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "port": 1, "upstream": "https://x",
-                                                            "auth": {"type": "bearer", "credential": 7}}]}}}):
+                {"agent": "claude"}, {"agents": {"claude": {"effort": "high"}}}, {"plugins": {"permissions": {"sudo": True}}},
+                {"plugins": {"agent-workspace": {"enabled": True}}}, {"roles": ["nobody"]}):
         assert put({"repo": "/r", **bad}).status == 400
     assert json.loads(file.read_text()) == config  # none of them touched it
 
 
+def test_roles_are_made_named_by_a_project_and_a_session_started_as_one(ui):
+    role = lambda name, body=None, method="PUT": ui(f"/api/roles/{name}", None if body is None else json.dumps(body).encode(), method)
+    got = json.load(role("coder", {"label": "Coder", "agent": "claude", "agents": {"claude": {"effort": "high"}},
+                                   "plugins": {"permissions": {"enabled": True, "sudo": True}}}))
+    assert got["file"] == str(ui.tmp / ".config/claude-sandbox/roles.json") and list(got["config"]) == ["coder"]
+    assert role("coder", {"repo": "/r"}).status == 400  # a project's key
+    json.load(role("reviewer", {}))
+    project = f"/api/projects/{ui.project}/config"
+    ui(project, json.dumps({"repo": str(ui.tmp / "proj"), "roles": ["reviewer", "coder"]}).encode(), "PUT")
+    state = json.load(ui("/api/state"))
+    assert state["roles"][ui.project] == [{"name": "reviewer"}, {"name": "coder", "label": "Coder"}]
+    assert role("coder", method="DELETE").status == 409  # the project still names it
+
+    machine = json.load(ui("/api/settings", json.dumps({"agents": {"claude": {"homeDir": "/h"}}}).encode(), "PUT"))
+    assert machine["config"] == {"agents": {"claude": {"homeDir": "/h"}}}
+    assert ui("/api/settings", json.dumps({"agent": "claude"}).encode(), "PUT").status == 400
+
+
 def test_token_auth_takes_one_token_per_kind_of_its_kind(ui):
-    """The tokens list, checked as run.sh would: a kind each, of an authentication of that kind."""
+    """The tokens list, a role's, checked as run.sh would: a kind each, of an authentication of that kind."""
     auth = ui.tmp / ".config/claude-sandbox/auth.json"
     auth.parent.mkdir(parents=True, exist_ok=True)
     auth.write_text(json.dumps({"coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
     auth.chmod(0o600)
-    file = ui.tmp / "projects/proj.json"
-    put = lambda plugins: ui(f"/api/projects/{ui.project}/config",  # noqa: E731
-                             json.dumps({"repo": "/r", "plugins": plugins}).encode(), "PUT")
-    got = json.load(ui(f"/api/projects/{ui.project}/config"))
+    file = ui.tmp / ".config/claude-sandbox/roles.json"
+    put = lambda plugins: ui("/api/roles/coder", json.dumps({"plugins": plugins}).encode(), "PUT")  # noqa: E731
+    got = json.load(ui("/api/roles"))
     [tokens] = next(p for p in got["plugins"] if p["name"] == "token-auth")["settings"]
     assert tokens["kinds"] == ["github-app", "gcp-service-account"]  # their names: the variables are run.sh's
     good = {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}, {"kind": "gcp-service-account", "auth": "data"}]}}
-    assert put(good).status == 200 and json.loads(file.read_text())["plugins"] == good
+    assert put(good).status == 200 and json.loads(file.read_text())["coder"]["plugins"] == good
     for bad, says in (([{"kind": "github-app", "auth": "data"}], "'data' is a gcp-service-account, not a github-app"),
                       ([{"kind": "github-app", "auth": "coder"}, {"kind": "github-app", "auth": "coder"}], "one of each kind"),
                       ([{"kind": "github-app"}], "auth is required")):

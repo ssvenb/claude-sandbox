@@ -137,6 +137,8 @@ def test_a_file_that_is_no_json_is_left_for_you(home):
 
 
 def test_by_hand_it_says_whether_there_was_anything(home, monkeypatch, capsys):
+    for k in ("SANDBOX_PROJECTS_DIR", "SANDBOX_ROLES_FILE", "SANDBOX_SETTINGS_FILE"):  # another test's, left behind
+        monkeypatch.delenv(k, raising=False)
     for k, v in home.env.items():
         monkeypatch.setenv(k, v)
     home.write("app", {"repo": "/a"})

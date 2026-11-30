@@ -8,7 +8,7 @@ import re
 from domain import errors, state
 from infra import paths, storage
 
-from orchestrator import Die, auth
+from orchestrator import Die, auth, scopes
 from orchestrator import config as project_config
 
 
@@ -33,7 +33,11 @@ def _manifest(path):
         problem = ""
     except Die as e:
         entries, problem = {}, str(e)
-    found["settings"] = [offered(s, entries, problem) for s in found.get("settings") or [] if isinstance(s, dict)]
+    # Which file each setting is made in (scopes.py): its own scope, else its owner's.
+    found["scope"] = found.get("scope") if found.get("scope") in scopes.SCOPES else "project"
+    found["settings"] = [{**offered(s, entries, problem),
+                          "scope": s.get("scope") if s.get("scope") in scopes.SCOPES else found["scope"]}
+                         for s in found.get("settings") or [] if isinstance(s, dict)]
     return found
 
 
@@ -69,7 +73,7 @@ def plugin_manifests():
         if meta is None:
             continue
         name = manifest.parent.name
-        found.append({"name": name, "description": meta.get("description", ""),
+        found.append({"name": name, "description": meta.get("description", ""), "scope": meta["scope"],
                       "defaultEnabled": bool(meta.get("defaultEnabled")),
                       "requiredAgent": meta.get("requiredAgent"), "example": example.get(name),
                       "settings": meta.get("settings", [])})
@@ -93,19 +97,52 @@ def kernel_manifest():
     return {"description": meta.get("description", ""), "settings": meta.get("settings", [])}
 
 
+def manifest_owners():
+    """The sandbox, its agents and its plugins as scopes.py takes them: what each declares."""
+    def read(path):
+        try:
+            found = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return {}
+        return found if isinstance(found, dict) else {}
+    return ([project_config.Owner((), read(paths.KERNEL))]
+            + [project_config.Owner(("agents", m.parent.name), read(m)) for m in sorted(paths.AGENTS.glob("*/agent.json"))]
+            + [project_config.Owner(("plugins", m.parent.name), read(m)) for m in sorted(paths.PLUGINS.glob("*/plugin.json"))])
+
+
+def declared(config, file):
+    """A file of settings (a project's, a role's, the machine's) as the page edits it: what it
+    holds, where it is, and what the sandbox, its agents and its plugins declare."""
+    return {"file": str(file), "exists": file.exists(), "config": config, "kernel": kernel_manifest(),
+            "agents": agent_manifests(), "plugins": plugin_manifests()}
+
+
+def read_json(path):
+    """A file of settings: the object it holds, {} without one."""
+    try:
+        found = json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+    except ValueError as e:
+        raise ValueError(f"{path} is not valid JSON ({e}): fix it by hand first")
+    if not isinstance(found, dict):
+        raise ValueError(f"{path} must hold a JSON object: fix it by hand first")
+    return found
+
+
 def read_config(project):
     """A project's file: what it holds now ({} without one), and where it is."""
     path = config_file(project)
+    return declared(read_json(path), path)
+
+
+def allowed_roles(project):
+    """The roles a project's file names, as it names them; [] when it cannot be read."""
     try:
-        config = json.loads(path.read_text())
-    except FileNotFoundError:
-        config = {}
-    except ValueError as e:
-        raise ValueError(f"{path} is not valid JSON ({e}): fix it by hand first")
-    if not isinstance(config, dict):
-        raise ValueError(f"{path} must hold a JSON object: fix it by hand first")
-    return {"file": str(path), "exists": path.exists(), "config": config, "kernel": kernel_manifest(),
-            "agents": agent_manifests(), "plugins": plugin_manifests()}
+        found = read_json(config_file(project)).get("roles")
+    except ValueError:
+        return []
+    return [r for r in found if isinstance(r, str)] if isinstance(found, list) else []
 
 
 def session_role(project, role, resumed=False):
@@ -113,23 +150,35 @@ def session_role(project, role, resumed=False):
     its first; "" for none. A resumed run keeps the one it ran as, whatever the file says now."""
     if resumed:
         return role or ""
-    try:
-        allowed = read_config(project)["config"].get("roles") or []
-    except ValueError:
-        allowed = []
+    allowed = allowed_roles(project)
     if not role:
-        return allowed[0] if allowed and isinstance(allowed[0], str) else ""
+        return allowed[0] if allowed else ""
     if role not in allowed:
         raise ValueError(f"'{project}' may not be started as '{role}': its roles are {', '.join(allowed) or 'none'}")
     return role
 
 
-def check_config(config):
-    """What run.sh would refuse, refused before it lands in the file (it reads the rest itself)."""
+def check_config(config, scope="project"):
+    """What run.sh would refuse, refused before it lands in the file (it reads the rest itself):
+    `config` is a file of `scope` (scopes.py), a project's, a role's or the machine's."""
     if not isinstance(config, dict):
         raise ValueError("the configuration must be a JSON object")
     if not isinstance(config.get("repo", ""), str):
         raise ValueError(".repo must be a path on this machine or a git URL, or empty for none")
+    if "roles" in config:
+        roles = config["roles"]
+        if not isinstance(roles, list) or not all(isinstance(r, str) for r in roles):
+            raise ValueError(".roles must be a list of role names")
+        try:
+            there = scopes.load_roles(os.environ)
+        except Die as e:
+            raise ValueError(str(e)) from None
+        if missing := [r for r in roles if r not in there]:
+            raise ValueError(f".roles: no role {', '.join(map(repr, missing))} in {scopes.roles_file(os.environ)}"
+                             f" (there: {', '.join(sorted(there)) or 'none'})")
+    for key in ("label", "description", "briefing"):
+        if key in config and not isinstance(config[key], str):
+            raise ValueError(f".{key} must be a string")
     plugins = config.get("plugins", {})
     if not isinstance(plugins, dict):
         raise ValueError(".plugins must be an object keyed by plugin name")
@@ -141,6 +190,8 @@ def check_config(config):
     agents = config.get("agents", {})
     if not isinstance(agents, dict) or not all(isinstance(v, dict) for v in agents.values()):
         raise ValueError(".agents must be an object of objects keyed by agent name")
+    if wrong := scopes.misplaced(config, scope, manifest_owners()):
+        raise ValueError("; ".join(wrong))
     # What the kernel, the agents and the plugins declare is checked against its declared type;
     # anything else is left to run.sh and the plugins.
     owners = [((), config, kernel_manifest()["settings"])]

@@ -137,7 +137,8 @@ def test_the_kernel_offers_every_agent():
 
 
 def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
-    """With the authentications its routes name configured: a name auth.json lacks is refused."""
+    """Cut into the files of its scopes, each passes as that file: with the roles it names there, and the
+    authentications its grants name configured; a name auth.json lacks is refused."""
     file = tmp_path / "auth.json"
     file.write_text(json.dumps({"cribl": {"type": "oauth2-client"}, "azure-openai": {"type": "api-key"},
                                 "gcs-reader": {"type": "gcp-service-account"}, "coder": {"type": "github-app"},
@@ -146,11 +147,21 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     monkeypatch.setenv("SANDBOX_AUTH_FILE", str(file))
     sys.path.insert(0, str(REPO / "src/server"))
     from domain import projects
+
+    from orchestrator import scopes
     example = json.loads((REPO / ".claude-sandbox.example.json").read_text())
-    projects.check_config(example)
+    (tmp_path / "roles.json").write_text(json.dumps({r: {} for r in example.get("roles", [])}))
+    monkeypatch.setenv("SANDBOX_ROLES_FILE", str(tmp_path / "roles.json"))
+    parts = scopes.split(example, projects.manifest_owners())
+    assert parts["project"].get("repo") and parts["role"]  # it shows both
+
+    def check():
+        for scope, part in parts.items():
+            projects.check_config(part, scope)
+    check()
     file.write_text(json.dumps({"cribl": {"type": "api-key"}, "coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
     with pytest.raises(ValueError, match=r"grants\[1\]\.auth\.credential: no api-key or oauth2-client or gcp-service-account called 'azure-openai' in .* \(there: cribl, data\)"):
-        projects.check_config(example)
+        check()
 
 
 def test_settings_fragments_are_json_objects():

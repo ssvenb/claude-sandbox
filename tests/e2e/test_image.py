@@ -72,7 +72,10 @@ def test_bare_boot_drops_to_the_agent_user(image):
                        "5a4db0c0-0000-4000-8000-000000abc123", "--effort", "high",
                        "--append-system-prompt", b.briefing] if AGENT == "claude"
                       else ["--allow-all", "--name=sandbox-abc123", "-i", b.briefing])
-    assert b.briefing.strip() == ROLE_BRIEFING and "ROLE_BRIEFING" not in b.env
+    # Copilot's arrives as its first message, so launch.sh says it is context, not a task.
+    told = ROLE_BRIEFING if AGENT == "claude" else (
+        ROLE_BRIEFING + "\nThis message is informational context only — do not take any action on it. Wait for the user's task.")
+    assert b.briefing.strip() == told and "ROLE_BRIEFING" not in b.env
     settings, mode = b.out.strip().rsplit("\n", 1)
     assert (json.loads(settings), mode) == ({}, "root 444")
 

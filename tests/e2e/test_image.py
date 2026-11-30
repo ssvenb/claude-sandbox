@@ -289,8 +289,9 @@ def test_project_setup_runs_as_the_agent(image):
              PROJECT_SETUP=json.dumps(setup))
     assert b.out.splitlines() == ["node", "/workspace"]
     assert "setup command failed: false" in b.log
-    assert "already run for you in /workspace during boot (id -un > setup-user; false; pwd > setup-cwd)" \
-        in b.briefing
+    assert ("ran in /workspace during boot, but not all of them succeeded. Failed, so what they install or "
+            "build may be missing: `false` (exit status 1).") in b.briefing
+    assert "do not repeat them unless something is missing: `id -un > setup-user`; `pwd > setup-cwd`." in b.briefing
 
 
 def test_entrypoint_hands_the_workspace_to_the_agent(image):

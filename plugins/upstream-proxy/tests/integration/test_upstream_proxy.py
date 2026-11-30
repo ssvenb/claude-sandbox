@@ -99,7 +99,7 @@ class Proxy:
                                      stderr=subprocess.PIPE, text=True)
         names = [r["name"] for r in routes]
         deadline = time.time() + 10
-        while not all((dirpath / f"{n}.sock").exists() for n in names):
+        while not all((dirpath / f"sandbox/{n}.sock").exists() for n in names):
             if self.proc.poll() is not None:
                 raise AssertionError(f"proxy exited: {self.proc.stderr.read()}")
             assert time.time() < deadline, "proxy sockets never appeared"
@@ -109,7 +109,7 @@ class Proxy:
         lsock.bind(("127.0.0.1", 0))
         lsock.listen()
         self.port = lsock.getsockname()[1]
-        threading.Thread(target=forward.serve, args=({lsock: (self.port, str(dirpath / "api.sock"))},),
+        threading.Thread(target=forward.serve, args=({lsock: (self.port, str(dirpath / "sandbox/api.sock"))},),
                          daemon=True).start()
 
     def request(self, method, path, body=None, headers=None):

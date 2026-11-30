@@ -71,6 +71,29 @@ pass_mount() {
   SANDBOX_SPEC+=("mount:$mode:$container_path:$host_path")
 }
 
+# sibling_pass <pass_helper> [ARG...]: hand a container of the run's own beside the sandbox (see
+# plugin_siblings) what the helper would have handed the sandbox, and the sandbox nothing. A plugin
+# that calls it hands siblings only what came through it, not a copy of its sandbox entries: what
+# both should get, it passes twice. With no arguments: a sibling gets nothing from this plugin
+# but what it passes this way, possibly nothing at all.
+SIBLING_SPEC=()
+declare -A PLUGIN_SIBLING_OWN=()
+sibling_pass() {
+  [ -n "${PLUGIN_NAME:-}" ] || die "sibling_pass is for a plugin's host.sh."
+  PLUGIN_SIBLING_OWN[$PLUGIN_NAME]=1
+  [ $# -gt 0 ] || return 0
+  case $1 in
+    pass_env|pass_value|pass_mount|pass_feature|pass_port) ;;
+    *) die "Plugin '$PLUGIN_NAME': sibling_pass takes a pass_ helper (pass_env, pass_value, pass_mount, pass_feature, pass_port), not '$1'." ;;
+  esac
+  # The helpers add to SANDBOX_SPEC: point that at the siblings' entries while one runs.
+  local sandbox=(${SANDBOX_SPEC[@]+"${SANDBOX_SPEC[@]}"})
+  SANDBOX_SPEC=(${SIBLING_SPEC[@]+"${SIBLING_SPEC[@]}"})
+  "$@"
+  SIBLING_SPEC=(${SANDBOX_SPEC[@]+"${SANDBOX_SPEC[@]}"})
+  SANDBOX_SPEC=(${sandbox[@]+"${sandbox[@]}"})
+}
+
 # sandbox_docker OP [JSON]: the host's Docker, through the broker where there is one
 # (src/contract/host/sandbox_docker.py): an op's result as JSON, or its stream. `sandbox_docker run
 # JSON` is sandbox.create then sandbox.start (attached, or with "detach": true printing the id);
@@ -228,8 +251,8 @@ web_server() {
 # --- framework -----------------------------------------------------------------------------
 
 # Source each enabled plugin's host.sh so it can validate its config and add to SANDBOX_SPEC.
-# Which entries each one added is kept, for plugin_spec.
-declare -A PLUGIN_SPEC_FROM=() PLUGIN_SPEC_TO=()
+# Which entries each one added, to the sandbox's and to the siblings', is kept, for plugin_spec.
+declare -A PLUGIN_SPEC_FROM=() PLUGIN_SPEC_TO=() PLUGIN_SIBLING_FROM=() PLUGIN_SIBLING_TO=()
 plugins_host_stage() {
   # A name no host.sh uses: they are sourced into this function, and may set any other.
   local _plugins_host_name
@@ -237,19 +260,22 @@ plugins_host_stage() {
     PLUGIN_NAME="$_plugins_host_name"
     PLUGIN_DIR="$PLUGIN_ROOT/$_plugins_host_name"
     PLUGIN_SPEC_FROM[$_plugins_host_name]=${#SANDBOX_SPEC[@]}
+    PLUGIN_SIBLING_FROM[$_plugins_host_name]=${#SIBLING_SPEC[@]}
     if [ -f "$PLUGIN_DIR/host.sh" ]; then
       # shellcheck disable=SC1091  # path resolved at runtime
       . "$PLUGIN_DIR/host.sh"
     fi
     PLUGIN_SPEC_TO[$_plugins_host_name]=${#SANDBOX_SPEC[@]}
+    PLUGIN_SIBLING_TO[$_plugins_host_name]=${#SIBLING_SPEC[@]}
   done
   unset PLUGIN_NAME PLUGIN_DIR
 }
 
 # A container of the run's own beside the sandbox (dev-server's demo container) may take what some
 # plugins hand the sandbox, without either knowing the other: a plugin whose manifest says
-# "sibling": true declares what it adds to SANDBOX_SPEC and its container stages fit any such
-# container (a proxy's sockets, certificates, Sysbox), and the sibling's owner may add others it was told to.
+# "sibling": true declares that what it hands the sandbox (or, through sibling_pass, siblings
+# alone) and its container stages fit any such container (a proxy's sockets, certificates,
+# Sysbox), and the sibling's owner may add others it was told to.
 
 # plugin_siblings: the enabled plugins that declare "sibling": true and whose host stage ran already.
 plugin_siblings() {
@@ -261,15 +287,20 @@ plugin_siblings() {
   return 0
 }
 
-# plugin_spec <plugin>...: the SANDBOX_SPEC entries those plugins' host stages added, into
-# PLUGIN_SPEC. Only a plugin whose host stage ran already (an enabled one of a lower priority).
+# plugin_spec <plugin>...: what those plugins' host stages hand a sibling, into PLUGIN_SPEC: the
+# entries they passed through sibling_pass, or, a plugin that never called it, those it added to
+# SANDBOX_SPEC. Only a plugin whose host stage ran already (an enabled one of a lower priority).
 plugin_spec() {
   local name
   PLUGIN_SPEC=()
   for name in "$@"; do
     [ -n "${PLUGIN_SPEC_TO[$name]:-}" ] \
       || die "Plugin '${PLUGIN_NAME:-?}' wants what '$name' hands the sandbox, but '$name' is not enabled or comes after it."
-    PLUGIN_SPEC+=(${SANDBOX_SPEC[@]+"${SANDBOX_SPEC[@]:${PLUGIN_SPEC_FROM[$name]}:$((PLUGIN_SPEC_TO[$name] - PLUGIN_SPEC_FROM[$name]))}"})
+    if [ -n "${PLUGIN_SIBLING_OWN[$name]:-}" ]; then
+      PLUGIN_SPEC+=(${SIBLING_SPEC[@]+"${SIBLING_SPEC[@]:${PLUGIN_SIBLING_FROM[$name]}:$((PLUGIN_SIBLING_TO[$name] - PLUGIN_SIBLING_FROM[$name]))}"})
+    else
+      PLUGIN_SPEC+=(${SANDBOX_SPEC[@]+"${SANDBOX_SPEC[@]:${PLUGIN_SPEC_FROM[$name]}:$((PLUGIN_SPEC_TO[$name] - PLUGIN_SPEC_FROM[$name]))}"})
+    fi
   done
 }
 

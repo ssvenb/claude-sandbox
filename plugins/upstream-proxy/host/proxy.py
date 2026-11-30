@@ -15,7 +15,11 @@ environment, where a later plugin's pass_env could forward it into the container
 request (a new key takes effect at once); and refused unless only its owner can read it.
 
 Each route in routes.json:
-  name           socket basename (<socket-dir>/<name>.sock)
+  name           socket basename (<socket-dir>/<container>/<name>.sock)
+  containers     which containers reach it: sandbox (the agent's), siblings (the run's other
+                 containers beside it, dev-server's demo) or both (default). Each gets a socket in
+                 <socket-dir>/sandbox or <socket-dir>/siblings, and only its own directory is
+                 mounted into each kind of container.
   upstream       scheme://host[:port] every request is forwarded to
   allowMethods   HTTP methods the proxy will relay (default: every method)
   allowPaths     path prefixes the proxy will relay, matched on whole segments; a path with a
@@ -245,6 +249,10 @@ def _has_dot_segment(path: str) -> bool:
 class _Route:
     def __init__(self, cfg: dict):
         self.name = cfg["name"]
+        containers = cfg.get("containers", "both")
+        if containers not in ("sandbox", "siblings", "both"):
+            raise ValueError(f"route '{self.name}': containers is sandbox, siblings or both, not {containers!r}")
+        self.containers = ("sandbox", "siblings") if containers == "both" else (containers,)
         # ${VAR} in the upstream is expanded from the host env, so routes.json can reuse the
         # same CRIBL_SERVER_URL / AZURE_OPENAI_ENDPOINT the host tooling already sets.
         self.upstream = os.path.expandvars(cfg["upstream"]).rstrip("/")
@@ -441,19 +449,22 @@ def main() -> int:
         except (ValueError, RuntimeError) as e:  # a misconfigured route or no host login: what is wrong, not a traceback
             log(f"route '{cfg.get('name')}': {e}")
             return 1
-        path = os.path.join(sock_dir, f"{route.name}.sock")
-        # AF_UNIX paths are capped around 108 bytes and the kernel's error says nothing useful.
-        if len(path.encode()) > 100:
-            log(f"socket path too long ({len(path)} bytes): {path}")
-            return 1
         handler = _handler_for(route)
-        if os.path.exists(path):
-            os.unlink(path)
-        servers.append(_UnixServer(path, handler))
-        # The container's forwarder connects as the agent, whose uid need not be yours.
-        os.chmod(path, 0o666)
+        for containers in route.containers:
+            path = os.path.join(sock_dir, containers, f"{route.name}.sock")
+            # AF_UNIX paths are capped around 108 bytes and the kernel's error says nothing useful.
+            if len(path.encode()) > 100:
+                log(f"socket path too long ({len(path)} bytes): {path}")
+                return 1
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            os.chmod(os.path.dirname(path), 0o755)  # whatever the umask: the agent's uid need not be yours
+            if os.path.exists(path):
+                os.unlink(path)
+            servers.append(_UnixServer(path, handler))
+            # The container's forwarder connects as the agent, whose uid need not be yours.
+            os.chmod(path, 0o666)
         rewrite = f", rewriting {route.local_url} ↔ upstream" if route.rewrites else ""
-        log(f"{route.name} → {route.upstream} "
+        log(f"{route.name} ({'/'.join(route.containers)}) → {route.upstream} "
             f"({'/'.join(sorted(route.methods)) if route.methods else 'any method'} "
             f"{' '.join(route.paths)}{rewrite})")
 

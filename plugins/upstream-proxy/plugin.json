@@ -42,6 +42,14 @@
             "description": "Absolute URL; ${VAR} expands from the environment run.sh runs in."
           },
           {
+            "key": "containers",
+            "type": "enum",
+            "choices": ["both", "sandbox", "siblings"],
+            "label": "Containers",
+            "description": "Which containers reach this route: the sandbox, its siblings (dev-server's demo) or both. A sibling runs the agent's code, so what it reaches the agent reaches too, one restart later: give the demo different access (another account, fewer paths), not more.",
+            "default": "both"
+          },
+          {
             "key": "allowMethods",
             "type": "list",
             "items": {
@@ -93,7 +101,7 @@
             "key": "containerEnv",
             "type": "map",
             "label": "Container environment",
-            "description": "Variables set in the container, e.g. the endpoint pointed at the proxy.",
+            "description": "Variables set in the containers it is for, e.g. the endpoint pointed at the proxy.",
             "placeholder": "API_URL"
           },
           {

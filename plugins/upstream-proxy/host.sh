@@ -7,6 +7,10 @@
 #
 #   { "plugins": { "upstream-proxy": { "routes": [ ... ] } } }
 #
+# A route's .containers says who reaches it: the sandbox, its siblings (dev-server's demo) or both,
+# the default. A sibling takes the code the agent writes, so what it reaches the agent reaches too,
+# one restart later: give it different access, not more.
+#
 # No routes → the plugin does nothing, which is why it can stay on by default.
 
 UPSTREAM_PROXY_ROUTES_JSON=$(plugin_config_json '.routes' '[]')
@@ -86,7 +90,7 @@ UPSTREAM_PROXY_PID=$(cat "$UPSTREAM_PROXY_PID_FILE" 2>/dev/null || true)
 if [ -n "$UPSTREAM_PROXY_PID" ] && kill -0 "$UPSTREAM_PROXY_PID" 2>/dev/null; then
   echo "♻️  upstream-proxy: sharing the proxy of this project's other running sandbox(es)"
 else
-  mkdir -p -m 755 "$UPSTREAM_PROXY_SOCK_DIR"
+  mkdir -p -m 755 "$UPSTREAM_PROXY_SOCK_DIR"  # proxy.py makes sandbox/ and siblings/ in it
   # proxy.py takes a file; keep the routes out of the process table.
   printf '%s' "$UPSTREAM_PROXY_ROUTES_JSON" >"$UPSTREAM_PROXY_ROUTE_FILE"
   "$PLUGIN_DIR/host/proxy.py" \
@@ -106,9 +110,10 @@ exec {UPSTREAM_PROXY_LOCK_FD}>&-
 # Wait for every socket rather than racing the container.
 for _ in $(seq 1 50); do
   missing=0
-  while read -r name; do
-    [ -S "$UPSTREAM_PROXY_SOCK_DIR/$name.sock" ] || missing=1
-  done < <(jq -r '.[].name' "$UPSTREAM_PROXY_ROUTE_FILE")
+  while read -r path; do
+    [ -S "$UPSTREAM_PROXY_SOCK_DIR/$path" ] || missing=1
+  done < <(jq -r '.[] | .name as $n | (if (.containers // "both") == "both" then "sandbox", "siblings"
+                                      else .containers end) | "\(.)/\($n).sock"' "$UPSTREAM_PROXY_ROUTE_FILE")
   [ "$missing" = 0 ] && break
   kill -0 "$UPSTREAM_PROXY_PID" 2>/dev/null \
     || die "upstream-proxy: the proxy exited during startup."$'\n'"$(cat "$UPSTREAM_PROXY_LOG")"
@@ -117,19 +122,9 @@ done
 [ "${missing:-1}" = 0 ] \
   || die "upstream-proxy: sockets did not appear in $UPSTREAM_PROXY_SOCK_DIR."$'\n'"$(cat "$UPSTREAM_PROXY_LOG")"
 
-# Read-only: the directory is shared by the project's running sandboxes, and one that could swap a
-# socket there for its own would sit between the others and the proxy. Connecting needs no write.
-pass_mount "$UPSTREAM_PROXY_SOCK_DIR" /run/upstream-proxy ro
-
-# name:port pairs drive the container-side forwarder in agent-init.sh, and the agent's briefing.
-pass_value UPSTREAM_PROXY_PORTS "$(jq -r '[.[] | "\(.name):\(.port)"] | join(" ")' "$UPSTREAM_PROXY_ROUTE_FILE")"
-
-# Each route declares the env the agent should see: endpoints pointed at loopback, and placeholder
-# credentials for SDKs that insist on one. The real values never leave this host.
-#
-# ${VAR} in a value is expanded from run.sh's environment, so a non-secret setting the host already
-# has (a deployment name, an api version) need not be repeated. This DOES put that value in the
-# container — naming a credential here defeats the proxy, so don't.
+# ${VAR} in a containerEnv value is expanded from run.sh's environment, so a non-secret setting the
+# host already has (a deployment name, an api version) need not be repeated. This DOES put that
+# value in the container — naming a credential here defeats the proxy, so don't.
 upstream_proxy_expand() {
   local in=$1 out="" name rest
   while [ -n "$in" ]; do
@@ -152,14 +147,34 @@ upstream_proxy_expand() {
   printf '%s' "$out"
 }
 
-while IFS=$'\t' read -r key value; do
-  pass_value "$key" "$(upstream_proxy_expand "$value")"
-done < <(jq -r '.[] | (.containerEnv // {}) | to_entries[] | "\(.key)\t\(.value)"' "$UPSTREAM_PROXY_ROUTE_FILE")
+# upstream_proxy_hand <sandbox|siblings> [sibling_pass]: what the routes for those containers
+# (their .containers, both by default) hand them, through the pass_ helpers, or for siblings through
+# sibling_pass so the sandbox never sees them. Each gets a socket directory of its own: a sandbox
+# that could connect to a route meant for the demo alone would have that route's access too.
+upstream_proxy_hand() {
+  local routes key value
+  routes=$(jq -c --arg c "$1" 'map(select((.containers // "both") | . == $c or . == "both"))' "$UPSTREAM_PROXY_ROUTE_FILE")
+  [ "$(jq length <<<"$routes")" != 0 ] || return 0
+  # Read-only: the directory is shared by the project's running sandboxes, and one that could swap
+  # a socket there for its own would sit between the others and the proxy. Connecting needs no write.
+  ${2:-} pass_mount "$UPSTREAM_PROXY_SOCK_DIR/$1" /run/upstream-proxy ro
+  # name:port pairs drive the container-side forwarder in agent-init.sh, and the agent's briefing.
+  ${2:-} pass_value UPSTREAM_PROXY_PORTS "$(jq -r '[.[] | "\(.name):\(.port)"] | join(" ")' <<<"$routes")"
+  # Each route declares the env the container should see: endpoints pointed at loopback, and
+  # placeholder credentials for SDKs that insist on one. The real values never leave this host.
+  while IFS=$'\t' read -r key value; do
+    ${2:-} pass_value "$key" "$(upstream_proxy_expand "$value")"
+  done < <(jq -r '.[] | (.containerEnv // {}) | to_entries[] | "\(.key)\t\(.value)"' <<<"$routes")
+  # credentialEnv: the variables an SDK insists on holding a key in. The proxy adds the real one,
+  # so the container only ever gets a fixed placeholder — nothing to configure, nothing to leak.
+  while read -r key; do
+    ${2:-} pass_value "$key" proxied-on-the-host
+  done < <(jq -r '.[] | (.credentialEnv // [])[]' <<<"$routes")
+}
+upstream_proxy_hand sandbox
+# Siblings (dev-server's demo) take their own routes, not a copy of the sandbox's.
+sibling_pass
+upstream_proxy_hand siblings sibling_pass
 
-# credentialEnv: the variables an SDK insists on holding a key in. The proxy adds the real one, so
-# the container only ever gets a fixed placeholder — nothing to configure, nothing to leak.
-while read -r key; do
-  pass_value "$key" proxied-on-the-host
-done < <(jq -r '.[] | (.credentialEnv // [])[]' "$UPSTREAM_PROXY_ROUTE_FILE")
-
-echo "🔒 upstream-proxy: $(jq -r '[.[].name] | join(", ")' "$UPSTREAM_PROXY_ROUTE_FILE") proxied from the host"
+echo "🔒 upstream-proxy: $(jq -r '[.[] | .name + (if (.containers // "both") == "both" then "" else " (\(.containers))" end)]
+  | join(", ")' "$UPSTREAM_PROXY_ROUTE_FILE") proxied from the host"

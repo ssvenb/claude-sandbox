@@ -18,6 +18,7 @@ from . import SANDBOX, Die, say
 from .agents import resolve_agent, resolve_version
 from .auth import apply_auth, auth_file
 from .config import apply_settings, declared, load_project, repo_dir, project_file, without_settings
+from .migrate import migrate
 from .image import LABEL as INPUTS_LABEL, build_lock, inputs as image_inputs, lock_file, tag as image_tag
 from .plugins import discover, plugin_root, resolve, validate
 from .stage import Stage, StageFailed, environ
@@ -107,16 +108,18 @@ def run(opts: dict) -> int:
     # The repo the agent works on: the project's, or the directory you launched from — plugins read
     # it as $HOST_CWD, never as $PWD.
     env["HOST_CWD"] = os.getcwd()
+    web = opts["web"]
+    # --web answers with one JSON document on stdout, so everything else said on the way goes to stderr.
+    out = sys.stderr if web else sys.stdout
     if opts["project"]:
+        # A project's file of before roles is moved to them first (migrate.py).
+        migrate(env, say=lambda line: say(line, file=out))
         env["PROJECT_CONFIG_FILE"] = str(project_file(env, opts["project"]))
     os.chdir(SANDBOX)
     # One id and date key the run; --resume and --run-id bring their own. 6 lowercase hex chars,
     # DNS-safe. Both are core, so any plugin's host stage can name its per-run artifacts the same way.
     env["RUN_ID"] = opts["run_id"] or secrets.token_hex(3)
     env["RUN_DATE"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
-    web = opts["web"]
-    # --web answers with one JSON document on stdout, so everything else said on the way goes to stderr.
-    out = sys.stderr if web else sys.stdout
 
     # The project's file, its role's and the sandbox's own are applied before anything reads a
     # setting, so even AGENT and the plugin mix are the role's or the project's.

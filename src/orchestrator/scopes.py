@@ -87,7 +87,7 @@ def scope_of(owner, key: str) -> str:
     return scope if scope in SCOPES else "project"
 
 
-def _leaves(config: dict):
+def leaves(config: dict):
     """(path, value) of every key a scope decides on: the top level's, and each one of an agent's
     or a plugin's section."""
     for key, value in config.items():
@@ -103,7 +103,7 @@ def _leaves(config: dict):
 
 
 def scope_at(path: tuple, owners) -> str:
-    """The scope of the key at `path` (as _leaves gives it)."""
+    """The scope of the key at `path` (as leaves gives it)."""
     if len(path) == 1:
         for scope, keys in OWN_KEYS.items():
             if path[0] in keys:
@@ -123,7 +123,7 @@ def _put(config: dict, path: tuple, value) -> None:
 def split(config: dict, owners) -> dict:
     """One configuration in the project file's shape, cut into the three files: {scope: its part}."""
     parts = {s: {} for s in SCOPES}
-    for path, value in _leaves(config or {}):
+    for path, value in leaves(config or {}):
         _put(parts[scope_at(path, owners)], path, value)
     return parts
 
@@ -131,14 +131,14 @@ def split(config: dict, owners) -> dict:
 def misplaced(config: dict, scope: str, owners) -> list[str]:
     """The keys of `config`, a file of `scope`, that belong in another file: "path → scope" each."""
     out = []
-    for path, _ in _leaves(config or {}):
+    for path, _ in leaves(config or {}):
         belongs = scope_at(path, owners)
         if belongs != scope:
-            out.append(f"{_dotted(path)} belongs in {WHERE[belongs]}")
+            out.append(f"{dotted(path)} belongs in {WHERE[belongs]}")
     return out
 
 
-def _dotted(path: tuple) -> str:
+def dotted(path: tuple) -> str:
     return "".join(f'["{p}"]' if i == 1 else f".{p}" for i, p in enumerate(path))
 
 
@@ -146,7 +146,7 @@ def merge(parts: dict, owners) -> dict:
     """The run's configuration: each file's keys of its own scope, laid side by side."""
     out = {}
     for scope in SCOPES:
-        for path, value in _leaves(parts.get(scope) or {}):
+        for path, value in leaves(parts.get(scope) or {}):
             if scope_at(path, owners) == scope:
                 _put(out, path, value)
     return out

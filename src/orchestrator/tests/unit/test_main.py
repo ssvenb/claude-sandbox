@@ -425,3 +425,17 @@ def test_only_role_says_which_role(sb, orchestrate, capsys):
     sb.config(BASE)
     assert orchestrate(config=None, SANDBOX_ROLE="other") == 0
     assert orchestrate.stages[0].env["SANDBOX_ROLE"] == "test"
+
+
+def test_a_projects_file_of_before_roles_is_moved_first(sb, orchestrate, capsys):
+    """run.sh --project moves a project's file of before roles (migrate.py), then runs it as its coder."""
+    listing = sb.home / ".config/claude-sandbox/projects"
+    listing.mkdir(parents=True)
+    (listing / "app.json").write_text(json.dumps({**BASE, "repo": None}))
+    for k in ("SANDBOX_ROLES_FILE", "SANDBOX_SETTINGS_FILE"):
+        sb.env.pop(k, None)
+    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 0
+    assert json.loads((listing / "app.json").read_text())["roles"] == ["coder"]
+    assert orchestrate.stages[0].env["SANDBOX_ROLE"] == "coder"
+    out = capsys.readouterr().out
+    assert "📦 Moved project 'app' to roles: coder" in out and "🎭 Role: coder" in out

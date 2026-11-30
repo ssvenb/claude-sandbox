@@ -24,7 +24,7 @@ of the kind is taken from your environment. A list of {kind, auth} entries
 declares "kinds" instead (token-auth's tokens): one variable per kind, holding the name of the
 authentication its entry names, whose fields fill that kind's variables (auth.py), as an "auth"
 setting of its own would. `run.sh --set NAME=VALUE`, by those
-names, sets one for a single run (a plugin's web_start: a review under another authentication).
+names, sets one for a single run.
 
 The file and every key in it are optional. Nothing here is passed to the container — a plugin
 decides what, if anything, crosses over.
@@ -272,10 +272,6 @@ def env_value(spec: dict, value) -> str:
     return tostring(value)
 
 
-# Which plugin started the run (web_start): not a setting of a project's.
-STARTED_BY = "SANDBOX_STARTED_BY"
-
-
 def apply_settings(env: dict, project: Project, sets: dict | None = None) -> list[str]:
     """Lays the project's settings over `env`, in place, as the variables the stages read them
     from, then this run's --set ones, before the agent and the plugins are resolved. Where each
@@ -300,7 +296,7 @@ def apply_settings(env: dict, project: Project, sets: dict | None = None) -> lis
                 applied.append(where)
     owned = owned_names(owners)
     for key, value in (sets or {}).items():
-        if key not in owned and key != STARTED_BY:
+        if key not in owned:
             raise Die(f"--set {key}: not a sandbox setting.")
         env[key] = value
         applied.append(key)

@@ -14,13 +14,13 @@ import threading
 import time
 from pathlib import Path
 
-from domain import errors, messages, plugins, state
+from domain import errors, messages, plugins, projects, state
 from infra import paths, processes
 
 sys.path.insert(0, str(paths.ROOT / "src/contract/host"))
 import sandbox_docker  # noqa: E402  the host's Docker: through the broker where there is one
 
-META = ("id", "project", "kind", "run_id", "started")
+META = ("id", "project", "kind", "run_id", "started", "role")
 
 
 SAVED = ("exit", "events", "info", "todos", "tasks", "ready", "state", "waiting", "pending", "title", "activity",
@@ -42,19 +42,17 @@ class Session:
     page opened later (or again) starts from the whole conversation; streamed text is folded into
     the block it belongs to on the way in."""
 
-    def __init__(self, project, kind, run_id, task=None, images=None, sets=None, once=False):
+    def __init__(self, project, kind, run_id, task=None, images=None, role=""):
         self.id = secrets.token_hex(4)
         self.project, self.kind, self.run_id = project, kind, run_id
-        # What a plugin started it with (web_start): settings of this run alone, and whether it
-        # goes by itself once its agent has finished.
-        self.sets, self.once = sets or {}, once
+        self.role = role  # the role its run takes (roles.json); "" for none
         self.started, self.exit = time.time(), None
         self._fresh()
         self.dir = paths.STATE / self.id
         self.dir.mkdir(parents=True)
-        (self.dir / "meta.json").write_text(json.dumps({k: getattr(self, k) for k in (*META, "once")}))
+        (self.dir / "meta.json").write_text(json.dumps({k: getattr(self, k) for k in META}))
         try:
-            processes.hold(self.dir, processes.command(self.project, self.kind, self.run_id, self.sets), Path.home())
+            processes.hold(self.dir, processes.command(self.project, self.kind, self.run_id, self.role), Path.home())
             self._attach(0)
         except OSError:
             shutil.rmtree(self.dir, ignore_errors=True)
@@ -125,8 +123,7 @@ class Session:
         """A session the server before this one left: back to its holder, or ended."""
         s = cls.__new__(cls)
         for k in META:
-            setattr(s, k, meta[k])
-        s.sets, s.once = {}, bool(meta.get("once"))
+            setattr(s, k, meta.get(k, ""))
         s.dir = folder
         s._fresh()
         s._load(saved)
@@ -164,7 +161,6 @@ class Session:
         self.cost, self.context, self.sent = None, None, 0
         self.blocks, self.tools, self.boot = {}, {}, None  # where streamed text, results and boot lines go
         self.offset, self.partial = 0, b""  # how much of its output `events` has taken in, and the line it is in
-        self.finished = False  # its last turn ended, and well: when a session started `once` goes
         # Its side chats, where the run's conversation is asked about beside it: id → {id, title,
         # state, events}, the ids counted up (`sided`), and where each one's streamed text and results go.
         self.sides, self.sided, self.side_maps = {}, 0, {}
@@ -260,8 +256,7 @@ class Session:
                 self.state = e["state"]
                 if self.state != "working":
                     self.activity = ""
-            self._tell({"type": "status", "state": self.status()})
-            return self._leave()
+            return self._tell({"type": "status", "state": self.status()})
         if kind == "ready":
             self.info = {**self.info, **{k: v for k, v in e.items() if k != "type" and v is not None}}
             plugins.agent_offers({k: self.info[k] for k in plugins.OFFERS if k in self.info}, self.project)
@@ -278,7 +273,7 @@ class Session:
                     self._tell({"type": "notice", "level": "info", "text": "This session was stopped while "
                                 + ("it worked" if self.resuming["state"] == "working" else "it asked you something")
                                 + ": it carries on where it left off."}, keep=True)
-                    self.resuming, self.state, self.finished = None, "working", False
+                    self.resuming, self.state = None, "working"
                 waiting, self.waiting = self.waiting, []
                 for event, command in waiting:
                     event.pop("queued", None)
@@ -300,8 +295,7 @@ class Session:
             return self._tell(e)
         if kind == "tasks":  # the whole set each time: a page opened later gets the latest
             self.tasks = [t for t in e.get("items") or [] if isinstance(t, dict)] if isinstance(e.get("items"), list) else []
-            self._tell(e)
-            return self._leave()
+            return self._tell(e)
         if kind == "asked":
             for ask in self.events:
                 if ask.get("type") == "ask" and ask.get("id") == e.get("id"):
@@ -312,11 +306,9 @@ class Session:
                 self.cost = e["cost"]
             if isinstance(e.get("context"), dict):
                 self.context = e["context"]
-            self.finished = not e.get("error")  # one that failed stays, to be read
         if kind in ("hello", "progress"):
             return self._tell(e)
         self._tell(e, keep=True)  # user, ask, turn, notice, and whatever a bridge adds
-        self._leave()
 
     def _side(self, e):
         """One event of a side chat: kept with that chat, apart from the run's conversation, which
@@ -367,13 +359,6 @@ class Session:
             self._send({"type": "side", "id": sid, "text": text})
             return sid
 
-    def _leave(self):
-        """A session a plugin started (`once`) goes when its agent has finished: its turn over,
-        nothing of it running in the background, nothing asked. Caller holds `lock`."""
-        if self.once and self.finished and self.state == "idle" and not self.tasks and self.id in state.sessions:
-            self.once = False
-            threading.Thread(target=remove, args=(self,), daemon=True).start()  # never under its own pump
-
     def _send(self, command):
         self._ctl({"in": base64.b64encode(json.dumps(command).encode() + b"\n").decode()})
 
@@ -398,7 +383,6 @@ class Session:
                      **({"files": [f["name"] for f in files]} if files else {}), **({"nonce": nonce} if nonce else {})}
             self.title = self.title or " ".join(text.split())[:140] or ("File" if files and not images else "Image")
             command = {"type": "prompt", "text": text, **({"images": images} if images else {}), **({"files": files} if files else {})}
-            self.finished = False
             if self.ready:
                 self._send(command)
                 self.state = "working"
@@ -539,7 +523,7 @@ def revive(ended):
             if state.sessions.get(s.id) is not s:  # resumed or deleted meanwhile
                 continue
         try:
-            start(s.project, "resume", s.run_id, once=s.once)
+            start(s.project, "resume", s.run_id, role=s.role)
         except (OSError, ValueError) as e:
             print(f"  could not resume session {s.id} ({s.project} {s.run_id}): {e}", file=sys.stderr, flush=True)
 
@@ -558,8 +542,10 @@ def remove(s):
         drop(s)
 
 
-def start(project, kind, run_id, task=None, images=None, sets=None, once=False):
-    """A new session, or the live one it would double."""
+def start(project, kind, run_id, task=None, images=None, role=None):
+    """A new session, or the live one it would double. A new run takes `role`, one its project
+    allows (its first without one: named here, so resuming it takes the same); a resumed one the
+    role it ran as."""
     images = messages.pictures(images)
     if (task is not None or images) and (kind != "run" or not isinstance(task or "", str) or not ((task or "").strip() or images)):
         raise ValueError("a task starts a new run, and is text")
@@ -579,7 +565,10 @@ def start(project, kind, run_id, task=None, images=None, sets=None, once=False):
                 return s
             ended = ended or s
             drop(s)
-        s = Session(project, kind, run_id, task, images, sets=sets, once=once)
+        if role is None and ended:
+            role = ended.role
+        role = projects.session_role(project, role, resumed=kind == "resume")
+        s = Session(project, kind, run_id, task, images, role=role)
         if ended:
             s.carry(ended)
         state.sessions[s.id] = s

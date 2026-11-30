@@ -39,7 +39,6 @@ def describe(project, keep=False):
             return state.described[project]
         found = {"lists": [], "notes": [str(e)]}
     state.described[project] = found
-    autostart(project, found)
     return found
 
 
@@ -117,7 +116,7 @@ IDLE_POLL = 300  # seconds between descriptions of a project none of whose plugi
 def poller(projects_file):
     """Describes each project again whenever the shortest interval its plugins registered
     (web_poll) has passed, page or no page: what they watch — a pull request's CI turning
-    green — is noticed, and what they want started on it (web_start) starts."""
+    green — is noticed."""
     due = {}
     while True:
         for project in projects.projects(projects_file):
@@ -146,36 +145,6 @@ def agent_offers(offer=None, project=None):
         except OSError:
             pass  # not kept: the next chat waits for its agent's `ready`
     return known
-
-
-def autostart(project, found):
-    """Starts the sessions the project's plugins asked for (web_start): each `key` of a plugin
-    once, kept in a file so a restart starts none again, and none while a session of its
-    `after_run` is listed. Such a session is removed when its agent has finished (Session._leave)."""
-    file = paths.STATE.parent / "started.json"
-    for want in found.get("starts") or []:
-        try:
-            plugin, key, task = str(want["plugin"]), str(want["key"]), want["task"]
-            sets = {str(k): str(v) for k, v in (want.get("env") or {}).items()}
-        except (TypeError, KeyError, AttributeError):
-            continue
-        mark = f"{project}\t{plugin}\t{key}"
-        with state.lock:
-            if want.get("after_run") and any((s.project, s.run_id) == (project, want["after_run"]) for s in state.sessions.values()):
-                continue
-            try:
-                seen = json.loads(file.read_text())
-            except (OSError, ValueError):
-                seen = []
-            if mark in seen:
-                continue
-            try:
-                sessions.start(project, "run", None, task, sets={**sets, "SANDBOX_STARTED_BY": plugin}, once=True)
-                # shortcut: the file only grows, a line per session ever started; prune it once that matters.
-                file.parent.mkdir(parents=True, exist_ok=True)
-                file.write_text(json.dumps([*seen, mark]))
-            except (ValueError, OSError) as e:
-                print(f"  {plugin} could not start a session in {project}: {e}", file=sys.stderr, flush=True)
 
 
 def run_items(said, run_id):

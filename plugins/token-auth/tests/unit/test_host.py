@@ -119,7 +119,7 @@ def test_each_token_names_the_authentication_of_its_kind(sb):
 
 
 def test_set_still_swaps_a_kinds_authentication(sb):
-    """pr-review's review runs with --set GH_AUTH=reviewer: the variable is a setting's."""
+    """A run may take another App with --set GH_AUTH=reviewer: the variable is a setting's."""
     sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}})
     env = sb._env({})
     config.apply_settings(env, config.load_project(env), {"GH_AUTH": "reviewer"})

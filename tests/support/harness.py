@@ -119,7 +119,9 @@ class Sandbox:
         parts = scopes.split(data, host_config.declared(self.env))
         path = self.tmp / "project.json"
         roles, system = self.tmp / "roles.json", self.tmp / "settings.json"
-        if parts["role"] and "roles" not in parts["project"]:
+        if parts["project"].get("roles"):
+            role = parts["project"]["roles"][0]
+        elif parts["role"]:
             parts["project"]["roles"] = [role]
         path.write_text(json.dumps(parts["project"]))
         roles.write_text(json.dumps({role: parts["role"]} if parts["role"] else {}))

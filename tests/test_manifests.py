@@ -149,7 +149,7 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     example = json.loads((REPO / ".claude-sandbox.example.json").read_text())
     projects.check_config(example)
     file.write_text(json.dumps({"cribl": {"type": "api-key"}, "coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
-    with pytest.raises(ValueError, match=r"routes\[1\]\.auth\.credential: no api-key or oauth2-client or gcp-service-account called 'azure-openai' in .* \(there: cribl, data\)"):
+    with pytest.raises(ValueError, match=r"grants\[1\]\.auth\.credential: no api-key or oauth2-client or gcp-service-account called 'azure-openai' in .* \(there: cribl, data\)"):
         projects.check_config(example)
 
 

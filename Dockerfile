@@ -72,14 +72,14 @@ RUN --mount=type=bind,from=installers,source=/i/plugins/project-setup,target=/tm
 # 2. Every other plugin's install.sh. Only those in ENABLED_PLUGINS (resolved by run.sh, empty means
 # all) get installed, so flipping a flag rebuilds from here. TOKEN_AUTH_KINDS is token-auth's (the
 # kinds of token whose tools it installs; the default is every kind). PERMISSIONS_TOOLS is
-# permissions' (the tools it may sudo), and PERMISSIONS_DOCKER and PERMISSIONS_KVM its switches for
-# Docker Engine and QEMU (1: install; the default is both, as for every plugin, and its host.sh
-# always says which).
+# permissions' (the tools it may sudo). VIRTUALIZATION_DOCKER and VIRTUALIZATION_KVM are
+# virtualization's switches for Docker Engine and QEMU (1: install; the default is both, as for
+# every plugin, and its host.sh always says which).
 ARG ENABLED_PLUGINS=
 ARG TOKEN_AUTH_KINDS="github-app gcp-service-account"
 ARG PERMISSIONS_TOOLS=
-ARG PERMISSIONS_DOCKER=1
-ARG PERMISSIONS_KVM=1
+ARG VIRTUALIZATION_DOCKER=1
+ARG VIRTUALIZATION_KVM=1
 RUN --mount=type=bind,from=installers,source=/i/plugins,target=/tmp/plugins \
     set -eu; for f in /tmp/plugins/*/install.sh; do \
       [ -f "$f" ] || continue; \

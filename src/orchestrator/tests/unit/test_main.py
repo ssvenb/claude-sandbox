@@ -242,15 +242,14 @@ def test_resume_run_id_task_and_chat_reach_docker_run(orchestrate):
 
 
 def test_your_environment_carries_no_setting_and_set_does_for_this_run_alone(orchestrate):
-    """Neither CLAUDE_EFFORT from your shell nor SANDBOX_STARTED_BY: --set alone says which plugin
-    started the run."""
+    """Not CLAUDE_EFFORT from your shell: --set alone overrides a setting, and only a setting."""
     config = {**BASE, "agents": {"claude": {**BASE["agents"]["claude"], "effort": "high"}}}
-    orchestrate(config=config, CLAUDE_EFFORT="low", SANDBOX_STARTED_BY="someone", OTHER="kept")
+    orchestrate(config=config, CLAUDE_EFFORT="low", OTHER="kept")
     env = orchestrate.stages[0].env
-    assert (env["CLAUDE_EFFORT"], "SANDBOX_STARTED_BY" in env, env["OTHER"]) == ("high", False, "kept")
-    orchestrate("--set", "CLAUDE_EFFORT=low", "--set", "SANDBOX_STARTED_BY=pr-review", config=config)
-    env = orchestrate.stages[0].env
-    assert (env["CLAUDE_EFFORT"], env["SANDBOX_STARTED_BY"]) == ("low", "pr-review")
+    assert (env["CLAUDE_EFFORT"], env["OTHER"]) == ("high", "kept")
+    orchestrate("--set", "CLAUDE_EFFORT=low", config=config)
+    assert orchestrate.stages[0].env["CLAUDE_EFFORT"] == "low"
+    assert orchestrate("--set", "SANDBOX_STARTED_BY=pr-review", config=config) == 1
 
 
 @pytest.mark.parametrize("build, run, code", [(5, 0, 5), (0, 3, 3), (0, -signal.SIGKILL, 128 + signal.SIGKILL)])

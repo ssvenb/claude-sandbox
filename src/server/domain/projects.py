@@ -108,6 +108,22 @@ def read_config(project):
             "agents": agent_manifests(), "plugins": plugin_manifests()}
 
 
+def session_role(project, role, resumed=False):
+    """The role a session of `project` takes: `role`, which the project's file must allow, else
+    its first; "" for none. A resumed run keeps the one it ran as, whatever the file says now."""
+    if resumed:
+        return role or ""
+    try:
+        allowed = read_config(project)["config"].get("roles") or []
+    except ValueError:
+        allowed = []
+    if not role:
+        return allowed[0] if allowed and isinstance(allowed[0], str) else ""
+    if role not in allowed:
+        raise ValueError(f"'{project}' may not be started as '{role}': its roles are {', '.join(allowed) or 'none'}")
+    return role
+
+
 def check_config(config):
     """What run.sh would refuse, refused before it lands in the file (it reads the rest itself)."""
     if not isinstance(config, dict):

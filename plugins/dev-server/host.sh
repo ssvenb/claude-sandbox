@@ -11,10 +11,15 @@
 # as a button on the run's session. The agent's code runs in there, never on this machine. It gets
 # what the sibling plugins hand the sandbox, and with .agentHome true the agent's home (the run's
 # copy of your ~/.claude, when the sandbox has it too), never the App key or the host's Docker socket.
-# No command → the plugin does nothing, which is why it can stay on by default.
+# No command → the plugin does nothing, which is why it can stay on by default. A role whose .run is
+# false (a reviewer's: it reads code, never runs it) starts neither.
 
 DEV_SERVER_COMMAND=$(plugin_config '.command' '')
 [ -n "$DEV_SERVER_COMMAND" ] || return 0
+if [ "$(plugin_config '.run' true)" != true ]; then
+  echo "⏭️  dev-server: role '${SANDBOX_ROLE:-}' does not run the project's server"
+  return 0
+fi
 pass_value DEV_SERVER_COMMAND "$DEV_SERVER_COMMAND"
 echo "🚀 dev-server: starting \`$DEV_SERVER_COMMAND\` at boot"
 

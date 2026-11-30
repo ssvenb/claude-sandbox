@@ -17,7 +17,7 @@ import sys
 from . import SANDBOX, Die, say
 from .agents import resolve_agent, resolve_version
 from .auth import apply_auth, auth_file
-from .config import STARTED_BY, apply_settings, declared, load_project, repo_dir, project_file, without_settings
+from .config import apply_settings, declared, load_project, repo_dir, project_file, without_settings
 from .image import LABEL as INPUTS_LABEL, build_lock, inputs as image_inputs, lock_file, tag as image_tag
 from .plugins import discover, plugin_root, resolve, validate
 from .stage import Stage, StageFailed, environ
@@ -128,7 +128,6 @@ def run(opts: dict) -> int:
         env["HOST_CWD"] = project.cwd = repo_dir(env, opts["project"], repo)
         if not project.cwd and repo and repo.strip():  # a git URL: no checkout here, plugins clone REPO_URL
             env["REPO_URL"] = repo
-    env.pop(STARTED_BY, None)  # only --set says which plugin started this run
     if project.own:
         say(f"📄 Project config: {project.config_file}", file=out)
     say(f"🎭 Role: {project.role or '<none>'}", file=out)

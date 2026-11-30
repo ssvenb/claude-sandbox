@@ -1,14 +1,9 @@
-"""plugins/permissions: the tools the build installs, the switches the boot gets, Docker and KVM."""
+"""plugins/permissions: the tools the build installs, the switches the boot gets."""
 import os
 import shutil
 
 import pytest
 from support.harness import REPO, stage
-
-
-def test_permissions_tell_the_agent_about_kvm_only_with_it_on(sb):
-    assert "KVM is available" not in stage(sb, "permissions").prompt
-    assert "KVM is available" in stage(sb, "permissions", PERMISSIONS_KVM="1").prompt
 
 
 def test_permissions_off_changes_nothing(sb):
@@ -40,15 +35,12 @@ def test_permissions_home_installs_leave_npm_out_of_the_briefing_without_a_node(
 
 # --- permissions ---------------------------------------------------------------------------
 
-OFF = {"PERMISSIONS_DOCKER": "0", "PERMISSIONS_KVM": "0"}  # neither Docker nor QEMU built in
-
-
 def test_permissions_hand_the_build_and_the_boot_the_tools(sb):
     run = sb.plugin("permissions").ok()
-    assert run.builds == OFF and run.env == {}
+    assert run.builds == {} and run.env == {}
     sb.config({"plugins": {"permissions": {"tools": ["strace", "apt", "apt"]}}})
     run = sb.plugin("permissions").ok()
-    assert run.builds == {"PERMISSIONS_TOOLS": "apt strace", **OFF} and run.env == {"PERMISSIONS_TOOLS": "apt strace"}
+    assert run.builds == {"PERMISSIONS_TOOLS": "apt strace"} and run.env == {"PERMISSIONS_TOOLS": "apt strace"}
 
 
 def test_permissions_hand_the_boot_its_switches(sb):
@@ -60,38 +52,3 @@ def test_permissions_hand_the_boot_its_switches(sb):
 def test_permissions_reject_unknown_tools(sb, value):
     sb.config({"plugins": {"permissions": {"tools": value}}})
     sb.plugin("permissions").dies("must list only")
-
-
-def test_permissions_docker_runs_the_sandbox_under_sysbox_without_the_host_socket(sb):
-    sb.docker(runtimes="io.containerd.runc.v2 runc sysbox-runc")
-    run = sb.plugin("permissions", PERMISSIONS_DOCKER="1").ok()
-    assert run.spec == ["env:PERMISSIONS_DOCKER=1", "feature:sysbox"]  # never the host's socket
-    assert run.builds == {"PERMISSIONS_DOCKER": "1", "PERMISSIONS_KVM": "0"} and run.env == {"PERMISSIONS_DOCKER": "1"}
-
-
-@pytest.mark.parametrize("fails", [False, True])
-def test_permissions_docker_needs_sysbox(sb, fails):
-    sb.docker(runtimes="io.containerd.runc.v2 runc", info_fails=fails)
-    sb.plugin("permissions", PERMISSIONS_DOCKER="1").dies("needs the Sysbox runtime")
-
-
-def test_permissions_docker_off_asks_nothing_of_the_host(sb):
-    sb.stub("docker", "exit 1")  # no Sysbox, and it does not matter
-    assert "feature:sysbox" not in sb.plugin("permissions", PERMISSIONS_DOCKER="0").ok().spec
-
-
-@pytest.mark.skipif(not os.path.exists("/dev/kvm"), reason="no /dev/kvm on this host")
-def test_permissions_kvm_passes_the_device(sb):
-    run = sb.plugin("permissions", PERMISSIONS_KVM="1").ok()
-    assert "feature:kvm" in run.spec and run.builds == {"PERMISSIONS_DOCKER": "0", "PERMISSIONS_KVM": "1"}
-    assert run.env["KVM_DEVICE_GID"] == str(os.stat("/dev/kvm").st_gid)
-
-
-@pytest.mark.skipif(os.path.exists("/dev/kvm"), reason="this host has /dev/kvm")
-def test_permissions_kvm_needs_the_device(sb):
-    sb.plugin("permissions", PERMISSIONS_KVM="1").dies("/dev/kvm not found")
-
-
-def test_permissions_kvm_off_passes_no_device(sb):
-    run = sb.plugin("permissions").ok()
-    assert "feature:kvm" not in run.spec and "KVM_DEVICE_GID" not in run.env

@@ -11,8 +11,7 @@ def test_a_session_runs_run_sh_as_a_chat_under_its_run_id():
     run = [str(paths.RUN_SH), "--project", "app"]
     assert processes.command("app", "run", "0a1b2c") == [*run, "--run-id", "0a1b2c", "--chat"]
     assert processes.command("app", "resume", "0a1b2c") == [*run, "--resume", "0a1b2c", "--chat"]
-    assert processes.command("app", "run", "0a1b2c", {"GH_AUTH": "reviewer", "A": "1"})[-5:] == \
-        ["--chat", "--set", "GH_AUTH=reviewer", "--set", "A=1"]
+    assert processes.command("app", "run", "0a1b2c", "reviewer")[-3:] == ["--chat", "--role", "reviewer"]
 
 
 def test_a_plugins_server_is_reached_on_its_socket_never_through_a_planted_link(tmp_path):

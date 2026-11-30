@@ -38,9 +38,9 @@ else
   pass_value BASE_BRANCH "$BASE_BRANCH"
 fi
 
-# The branch name's leading segment belongs to the repo being worked on, so it is read from there:
-# the project's file. Without one the agent stage falls back to the agent manifest's branchPrefix,
-# then the agent's directory name.
+# The branch name's leading segment, and the commit identity, are who works on the repo: the role's.
+# Without one the agent stage falls back to the agent manifest's branchPrefix, then the agent's
+# directory name.
 BRANCH_PREFIX=$(plugin_config '.branchPrefix' "")
 if [ -n "$BRANCH_PREFIX" ]; then
   pass_value BRANCH_PREFIX "$BRANCH_PREFIX"

@@ -7,7 +7,7 @@
 
 pass_env CLAUDE_CODE_OAUTH_TOKEN
 
-# Effort level for the run; launch.sh defaults to "low" when this is unset.
+# Effort level for the run; launch.sh defaults to "medium" when this is unset.
 case "${CLAUDE_EFFORT:-}" in
   ""|low|medium|high|xhigh|max) pass_env CLAUDE_EFFORT ;;
   *) die "The claude agent's reasoning effort must be one of: low, medium, high, xhigh, max (got: $CLAUDE_EFFORT)" ;;

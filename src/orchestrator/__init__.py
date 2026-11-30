@@ -15,7 +15,6 @@ The rest of the core, beside it under src/:
                 container/ in the image
     boot/       the container's root stage and agent stage
     services/   core features, host and container side together: settings/, chat/
-    shared/     helpers of more than one of those
 
 Plugins and agents stay shell: their host.sh and web.sh are sourced by one bash process per run.
 """

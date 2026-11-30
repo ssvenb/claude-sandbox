@@ -1,7 +1,6 @@
 """src/boot/briefing.md: the general briefing every agent starts with."""
 from support.harness import REPO
 
-# --- src/boot/briefing.md: the general briefing ----------------------------------------------
 
 def test_general_briefing_states_the_testing_rules():
     brief = (REPO / "src/boot/briefing.md").read_text()

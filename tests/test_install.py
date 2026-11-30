@@ -203,7 +203,7 @@ def test_a_pinned_sysbox_that_does_not_download_fails_the_run(host):
     host.stub("curl", "exit 22\n")
     done = host.install_host("--sysbox-version", "0.7.1")
     assert done.returncode == 1 and "Sysbox's .deb did not download" in done.stderr
-    # Without a pin a missing Sysbox only warns, as before.
+    # Without a pin a missing Sysbox only warns.
     done = host.install_host()
     assert done.returncode == 0 and "Sysbox's .deb did not download" in done.stderr
 

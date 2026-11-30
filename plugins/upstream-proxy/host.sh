@@ -1,9 +1,9 @@
 # shellcheck shell=bash
 # Host stage. Starts one credential-injecting reverse proxy per route, on YOUR machine, and hands
-# the container nothing but the unix sockets they listen on — the API keys stay in this process's
-# environment and are never passed to `docker run`.
+# the container nothing but the unix sockets they listen on — the API keys stay with the proxy and
+# never reach the container.
 #
-# Routes are per-project, from the config file in the directory you launched from:
+# Routes are per-project, from the project's file:
 #
 #   { "plugins": { "upstream-proxy": { "routes": [ ... ] } } }
 #
@@ -98,7 +98,7 @@ else
 fi
 mkdir -p -m 700 "$UPSTREAM_PROXY_USERS"
 : >"$UPSTREAM_PROXY_USERS/$$"
-# run.sh's last statement is `docker run`, so the exit hooks fire once the agent's session ends.
+# The exit hooks fire once the container is gone.
 on_exit upstream_proxy_release
 flock -u "$UPSTREAM_PROXY_LOCK_FD"
 exec {UPSTREAM_PROXY_LOCK_FD}>&-

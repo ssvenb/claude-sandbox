@@ -1,7 +1,7 @@
 """Which plugins run. A plugin is a directory under plugins/ with a plugin.json manifest and
 optional lifecycle scripts, one per privilege stage:
 
-    host.sh        sourced on the host by src/contract/host/stage.sh — validates config, adds docker args
+    host.sh        sourced on the host by src/contract/host/stage.sh — validates config, adds to SANDBOX_SPEC
     web.sh         sourced on the host by `run.sh --web` — what the web UI shows for a project
     root-init.sh   sourced by entrypoint.sh as root: setup that needs root, not a boundary
     agent-init.sh  sourced by agent-setup.sh as the unprivileged 'node' user

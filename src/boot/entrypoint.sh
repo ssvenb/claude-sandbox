@@ -15,9 +15,9 @@ unset old
 # Own the project files for the unprivileged agent user.
 find /workspace -xdev -exec chown node:node {} +
 
-# shellcheck source=lib/plugins.sh
+# shellcheck source=src/contract/container/plugins.sh
 . /usr/local/lib/sandbox/plugins.sh
-# shellcheck source=lib/agents.sh
+# shellcheck source=src/contract/container/agents.sh
 . /usr/local/lib/sandbox/agents.sh
 
 # Root stage: the setup that needs root (a trust store, a daemon, packages, a device's group).

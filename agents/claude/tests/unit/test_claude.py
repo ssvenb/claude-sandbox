@@ -64,8 +64,6 @@ def test_claude_starts_on_its_task_as_the_first_message(sb):
     assert argv()[-3:] == ["--append-system-prompt", "Context.", "Fix issue #7."]
 
 
-# --- agents --------------------------------------------------------------------------------
-
 def test_claude_needs_a_token_without_its_home_mounted(sb):
     for off in ("0", "false"):
         sb.bash(CLAUDE_STAGE, CLAUDE_HOME_MOUNT=off).dies("Claude Code needs credentials: pick a claude-token")

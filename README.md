@@ -777,11 +777,6 @@ port. The agent holds the current token, usable from anywhere until it expires, 
 it could mint a new one from; what it can do is decided by the account's IAM roles alone. For
 per-method/path restrictions on top, use a proxy route instead.
 
-**Older project files** named an authentication in `.plugins["github-auth"].auth` and
-`.plugins["gcp-auth"].auth`. `run.sh` and the web UI read such a file as the tokens it means
-(`run.sh` says so; saving the project's settings writes it that way); one that also has
-`.plugins["token-auth"].tokens` is refused, saying what to move where.
-
 ### Credentials of `upstream-proxy` routes
 
 A route's `auth.credential` names one of your [authentications](#authentications--configclaude-sandboxauthjson),

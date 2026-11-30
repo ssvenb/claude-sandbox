@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SettingsDialog, type OpenSettings } from '@ui/components/settings/SettingsDialog';
 import type { ProjectConfig } from '@ui/api/types';
 
-const declared: ProjectConfig = { file: '/c/demo.json', exists: true, config: {}, migrated: [], kernel: { settings: [] }, agents: [], plugins: [] };
+const declared: ProjectConfig = { file: '/c/demo.json', exists: true, config: {}, kernel: { settings: [] }, agents: [], plugins: [] };
 const project = (opening: number): OpenSettings => ({ opening, project: '/p/demo', declared });
 const sandbox: OpenSettings = { opening: 1, auth: { file: '/c/auth.json', exists: true, config: {}, files: {}, types: {} }, projects: ['demo'] };
 

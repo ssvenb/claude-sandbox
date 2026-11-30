@@ -7,8 +7,7 @@ it is missing or older than its sources: see tests/support/web.py's build_ui), n
 `--web` answers with the JSON below (what the plugins would describe, tested on their own in
 plugins/token-auth/tests/unit/test_github_app.py), `--web-action` is logged to `actions`, and a session is a sandbox that boots
 and then an agent behind a chat bridge, whose turn depends on what it is asked ("ask", "long", …).
-`docker` does nothing (stopping a session removes its container), `code` is the stand-in from
-tests/support/web.py. Skipped without Playwright (pip install playwright, then
+`docker` is DOCKER below. Skipped without Playwright (pip install playwright, then
 `python -m playwright install chromium`, or a chromium on the PATH).
 """
 import base64
@@ -754,14 +753,14 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     auth.chmod(0o600)
     file = board.project.parent / "projects/proj.json"
     file.write_text(json.dumps({"repo": str(board.project), "agents": {"claude": {"effort": "high"}},
-                                "plugins": {"github-auth": {"auth": "coder"}, "git-workspace": {"branchPrefix": "bot", "extra": 1},
+                                "plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]},
+                                            "git-workspace": {"branchPrefix": "bot", "extra": 1},
                                             "retired": {"x": 1}}}))
     board.click("button[aria-label='Settings']")
     board.wait_for_selector("dialog[open] b:has-text('permissions')")
     assert board.input_value("input[name='plugins.git-workspace.branchPrefix']") == "bot"
     assert board.input_value("input[name='repo']") == str(board.project)  # the repo it works on
     options = lambda sel: board.eval_on_selector_all(sel + " option", "os => os.map(o => o.value)")  # noqa: E731
-    # The retired github-auth's section, as token-auth holds it now (saved so on the next save).
     assert board.input_value("select[name='plugins.token-auth.tokens.0.kind']") == "github-app"
     assert board.input_value("select[name='plugins.token-auth.tokens.0.auth']") == "coder"
     assert options("select[name='plugins.token-auth.tokens.0.auth']") == ["", "coder", "gcs", "reviewer"]  # either kind
@@ -803,7 +802,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     board.fill("input[name='plugins.upstream-proxy.routes.0.containerEnv.0.value']", "http://127.0.0.1:8081")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog .error:has-text('routes[0].port is required')")  # the server's check
-    assert json.loads(file.read_text())["plugins"]["github-auth"]["auth"] == "coder"  # nothing saved
+    assert json.loads(file.read_text())["plugins"]["token-auth"]["tokens"][0]["auth"] == "coder"  # nothing saved
     board.fill("input[name='plugins.upstream-proxy.routes.0.port']", "8081")
 
     board.click("dialog button[type=submit]")
@@ -841,9 +840,6 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     board.fill("textarea[name='json']", "{oops")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog .error:has-text('Not valid JSON')")
-    board.fill("textarea[name='json']", json.dumps({**edited, "plugins": {**edited["plugins"], "gcp-auth": {"auth": "gcs"}}}))
-    board.click("dialog button[type=submit]")  # a retired plugin's section, typed in: refused, saying where it goes
-    board.wait_for_selector("""dialog .error:has-text('.plugins["gcp-auth"] is retired')""")
     board.fill("textarea[name='json']", text)
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")

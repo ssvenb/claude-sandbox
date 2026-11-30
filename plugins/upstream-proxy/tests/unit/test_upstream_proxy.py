@@ -213,7 +213,7 @@ def route(**cfg):
     ({"upstream": "api.example.com"}, "absolute http"),
     ({"allowMethods": []}, "allowMethods is empty"),
     ({"allowPaths": []}, "allowPaths is empty"),
-    ({"auth": {"type": "bearer", "valueEnv": "DEEPSEEK_API_KEY"}}, r"auth.type, auth.valueEnv is not read"),
+    ({"auth": {"type": "bearer", "valueEnv": "DEEPSEEK_API_KEY"}}, r"auth.type, auth.valueEnv is not a key auth reads"),
 ])
 def test_route_validation(cfg, message):
     with pytest.raises(ValueError, match=message):

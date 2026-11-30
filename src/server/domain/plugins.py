@@ -144,7 +144,7 @@ def agent_offers(offer=None, project=None):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(json.dumps(known))
         except OSError:
-            pass  # not kept: the next chat waits for its agent's `ready`, as it always did
+            pass  # not kept: the next chat waits for its agent's `ready`
     return known
 
 
@@ -315,7 +315,7 @@ def plugin_server(plugin):
                 shutil.rmtree(os.path.dirname(os.path.dirname(path)), ignore_errors=True)
             # What a plugin serves may be a shell on your account (VS Code is). A socket in a 0700
             # directory keeps other local users out, and the only way in for a browser is
-            # Handler.tunnel, behind the same guard as the chats: it needs no login of its own.
+            # front.py's relay, behind the same guard as the chats: it needs no login of its own.
             run_dir = tempfile.mkdtemp(prefix=f"sandbox-{plugin}-")
             # The socket in a directory of its own, which the server may hand a container (VS Code's
             # is one): what it plants there must not reach the log, nor be followed (connect()).

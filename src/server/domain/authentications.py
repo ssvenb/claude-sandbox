@@ -9,7 +9,7 @@ from infra import storage
 
 from orchestrator import Die, auth
 
-# What GET /api/auth shows for a secret (auth.SECRETS) that is set; POSTed back, it keeps the saved value.
+# What GET /api/auth shows for a secret (auth.SECRETS) that is set; PUT back, it keeps the saved value.
 MASKED = "(saved, not shown)"
 
 

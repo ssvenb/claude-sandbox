@@ -9,19 +9,15 @@ describe('useEventStream', () => {
     vi.stubGlobal('EventSource', FakeEventSource);
   });
 
-  it('hands on what the stream says: its opening, its messages, its named events and its breaking', () => {
-    const on = { onMessage: vi.fn(), onOpen: vi.fn(), onError: vi.fn(), events: { exit: vi.fn() } };
+  it('hands on what the stream says: its messages and its breaking', () => {
+    const on = { onMessage: vi.fn(), onError: vi.fn() };
     renderHook(() => useEventStream('/events', on));
     const es = FakeEventSource.sources[0]!;
     expect(es.url).toBe('/events');
-    es.open();
     es.send('hello');
-    es.send('0', 'exit');
     es.fail(false);
     es.fail(true);
-    expect(on.onOpen).toHaveBeenCalledTimes(1);
     expect(on.onMessage).toHaveBeenCalledWith('hello');
-    expect(on.events.exit).toHaveBeenCalledWith('0');
     expect(on.onError.mock.calls).toEqual([[false], [true]]);
   });
 

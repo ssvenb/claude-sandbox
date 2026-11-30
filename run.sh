@@ -3,7 +3,7 @@
 # credentials stay; the container only ever receives what the agent and the enabled plugins hand it.
 #
 #   run.sh [--resume <RUN_ID> | --run-id <RUN_ID> | --web | --web-action <PLUGIN> <ACTION> <ARG>]
-#          [--task TEXT] [--chat]
+#          [--project NAME] [--task TEXT] [--chat] [--set NAME=VALUE]…
 #
 # The work is src/orchestrator (Python); the plugins' and the agent's host.sh and web.sh are bash,
 # sourced by src/contract/host/stage.sh. It runs in this checkout's uv environment (.venv, which

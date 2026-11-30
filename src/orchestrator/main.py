@@ -38,7 +38,7 @@ def parse(argv: list[str]) -> dict:
     i = 0
     while i < len(argv):
         arg = argv[i]
-        # --run-id starts a FRESH run under an id the caller picked (src/server/server.py does, to know
+        # --run-id starts a FRESH run under an id the caller picked (the web server does, to know
         # which run a session is before the container says so); --resume re-attaches to one.
         if arg in ("--resume", "--run-id"):
             opts["resume"] = opts["resume"] or arg == "--resume"
@@ -111,7 +111,7 @@ def run(opts: dict) -> int:
     # --web answers with one JSON document on stdout, so everything else said on the way goes to stderr.
     out = sys.stderr if web else sys.stdout
 
-    # The worked-on repo's own file is applied before anything reads a setting, so even AGENT and the
+    # The project's file is applied before anything reads a setting, so even AGENT and the
     # plugin mix are per-project.
     project = load_project(env)
     if opts["project"]:
@@ -122,8 +122,6 @@ def run(opts: dict) -> int:
     env.pop(STARTED_BY, None)  # only --set says which plugin started this run
     if project.config is not None:
         say(f"📄 Project config: {project.config_file}", file=out)
-    for note in project.migrated:
-        say(f"🔁 Migrated (save the project's settings to keep it): {note}", file=out)
     applied = apply_settings(env, project, opts["set"])
     if applied:
         say(f"⚙️  Project settings: {' '.join(applied)}", file=out)

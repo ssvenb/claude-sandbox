@@ -11,7 +11,7 @@ from support.harness import REPO
 
 @pytest.fixture
 def github(sb):
-    """A fake GitHub API for host/github.py (GITHUB_API_URL), and a GitHub App whose minter
+    """A fake GitHub API for token-auth's github-app/github.py (GITHUB_API_URL), and a GitHub App whose minter
     (.mint, in a copy of the plugins) says token "tok". Set .open/.merged/.issues (entries as `gh … --json`
     gives them), .fail (a status to answer with); read .requests: (method, path, token, body)."""
     class Api(http.server.BaseHTTPRequestHandler):

@@ -277,7 +277,7 @@ def test_deleting_tidies_up_only_what_a_plugin_offered_for_that_run(monkeypatch)
 
 
 def test_a_running_sessions_live_items_are_read_afresh_on_every_poll(tmp_path):
-    """web_live_items: a file a plugin keeps current (the central port proxy's published ports)."""
+    """web_live_items: a file a plugin keeps current (dev-server's demo)."""
     live, other = tmp_path / "items.json", tmp_path / "other.json"
     state.described["/p"] = {"lists": [], "live": [str(live), str(tmp_path / "none"), str(other)]}
     assert plugins.live_items("/p", "0a1b2c") == []  # nothing published yet

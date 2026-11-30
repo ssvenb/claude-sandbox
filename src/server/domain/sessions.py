@@ -508,11 +508,7 @@ def restore():
             continue
         with state.lock:
             state.sessions[s.id] = s
-        # A shell on this machine, from before there were none, or an agent's TUI in a terminal,
-        # from before every session was a chat: ended, not taken back.
-        if s.kind == "shell" or m.get("ui", "chat") != "chat":
-            remove(s)
-        elif getattr(s, "revive", False):
+        if getattr(s, "revive", False):
             revived.append(s)
     if revived:
         threading.Thread(target=revive, args=(revived,), daemon=True).start()

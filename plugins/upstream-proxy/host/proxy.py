@@ -261,12 +261,12 @@ class _Route:
         self._path_segments = [_segments(p) for p in self.paths]
         self.max_body = int(cfg.get("maxBodyBytes", DEFAULT_MAX_BODY))
         auth = cfg.get("auth") or {}
-        # A route still in the old shape ({type, valueEnv, …}) would otherwise run with no
-        # credential at all, and the upstream answers the agent's request with a bare 401.
-        stale = sorted(set(auth) - {"credential", "header", "accessBoundary"})
-        if stale:
-            raise ValueError(f"route '{self.name}': auth.{', auth.'.join(stale)} is not read any more; "
-                             "name an authentication in auth.credential instead")
+        # An unknown key would otherwise run with no credential at all, and the upstream answers
+        # the agent's request with a bare 401.
+        unknown = sorted(set(auth) - {"credential", "header", "accessBoundary"})
+        if unknown:
+            raise ValueError(f"route '{self.name}': auth.{', auth.'.join(unknown)} is not a key auth reads; "
+                             "name an authentication in auth.credential")
         self.injector = _Injector(auth)
         # Fail at startup, not on the agent's first request: a bad login or a missing
         # tokenCreator grant should stop run.sh while the user is still watching.
@@ -450,7 +450,7 @@ def main() -> int:
         if os.path.exists(path):
             os.unlink(path)
         servers.append(_UnixServer(path, handler))
-        # The container's root-init connects as root; node reaches it only through the forwarder.
+        # The container's forwarder connects as the agent, whose uid need not be yours.
         os.chmod(path, 0o666)
         rewrite = f", rewriting {route.local_url} ↔ upstream" if route.rewrites else ""
         log(f"{route.name} → {route.upstream} "

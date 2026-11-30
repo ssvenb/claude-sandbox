@@ -1,6 +1,6 @@
 # shellcheck shell=sh
 # Root stage: fold the mounted certificates into the container's trust store. Priority 1, so every
-# later stage (token-auth's token minting, the agent itself) already trusts the proxy.
+# later stage (netbird's enrolment, git-workspace's clone, the agent itself) already trusts the proxy.
 
 # update-ca-certificates only reads *.crt and only understands PEM, but a host store may hold
 # DER-encoded certificates under a .crt name — which it accepts and then silently emits an unusable

@@ -1,8 +1,8 @@
 """Shared harness: run the host-side bash libraries, plugin stages and Python helpers in isolation.
 
 Host stages are sourced into a fresh `bash` with the stage's libraries loaded and `set -euo
-pipefail`, exactly as src/contract/host/stage.sh sources them; the `docker run`/`docker build`
-arguments they contribute are read back afterwards. What src/orchestrator resolves before a stage (the
+pipefail`, exactly as src/contract/host/stage.sh sources them; the SANDBOX_SPEC entries and build
+args they contribute are read back afterwards. What src/orchestrator resolves before a stage (the
 project's config and settings) is done by that Python, in-process (Sandbox.staged). Container
 stages are sourced into `sh` the same way agent-setup.sh does, with the frameworks pointed at this
 checkout instead of /opt.
@@ -155,7 +155,7 @@ class Sandbox:
         return {k: str(v) for k, v in merged.items() if v is not None}
 
     def bash(self, snippet: str, timeout: float = 30, **env) -> Run:
-        """Source run.sh's libraries, then run snippet; read back SANDBOX_SPEC and BUILD_ARGS."""
+        """Source stage.sh's libraries, then run snippet; read back SANDBOX_SPEC and BUILD_ARGS."""
         dump = self.tmp / "dump"
         script = f"""set -euo pipefail
 cd "{REPO}"
@@ -184,7 +184,7 @@ cd "{REPO}"
         return self.bash(snippet, **{**merged, "PROJECT_CONFIG_JSON": config})
 
     def plugin(self, name: str, **env) -> Run:
-        """One plugin's host stage, after the project's config and .env were loaded."""
+        """One plugin's host stage, after the project's config was loaded."""
         return self.staged(f"ENABLED_PLUGINS={name}\nplugins_host_stage", **env)
 
     def agent(self, **env) -> Run:

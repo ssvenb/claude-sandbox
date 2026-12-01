@@ -1,0 +1,31 @@
+{
+  "repo": "https://github.com/ssvenb/claude-sandbox.git",
+  "roles": [
+    "coder"
+  ],
+  "plugins": {
+    "dev-server": {
+      "command": "npm run build --prefix web && exec src/server/serve.sh --port 8790 --bind 0.0.0.0 --allow-host claude-box --allow-host claude-box.local --allow-host claude-box.netbird.cloud --allow-host 192.168.2.109 --allow-host 100.108.236.184",
+      "port": 8790,
+      "demoSetup": [
+        "mkdir -p ~/.config/claude-sandbox/projects && echo '{\"demo\":{\"plugins\":{\"vs-code\":{\"enabled\":false}}}}' > ~/.config/claude-sandbox/roles.json && echo '{\"roles\":[\"demo\"],\"plugins\":{\"project-setup\":{\"tools\":[]}}}' > ~/.config/claude-sandbox/projects/demo.json",
+        "nohup sh -c 'until curl -fsS -o /dev/null localhost:8790/api/state; do sleep 2; done; curl -fsS localhost:8790/api/sessions -H \"Content-Type: application/json\" -d \"{\\\"project\\\":\\\"demo\\\",\\\"kind\\\":\\\"run\\\"}\"' >/tmp/demo-session.log 2>&1 &"
+      ]
+    },
+    "project-setup": {
+      "tools": [
+        "python-pip",
+        "chromium",
+        "playwright"
+      ],
+      "pip": [
+        "uv"
+      ],
+      "setup": [
+        "uv sync",
+        "npm ci --prefix web"
+      ],
+      "node": "22"
+    }
+  }
+}

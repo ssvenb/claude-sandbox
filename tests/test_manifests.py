@@ -225,3 +225,51 @@ def test_example_project_config_is_accepted(sb):
     """.claude-sandbox.example.json is documentation, so it must at least load and validate."""
     sb.config(json.loads((REPO / ".claude-sandbox.example.json").read_text()))  # each key where it belongs
     sb.staged("").ok()
+
+
+# --- examples/: a role and a project, as the files they are copied into hold them --------------
+
+EXAMPLES = REPO / "examples"
+
+
+@pytest.fixture
+def checked(tmp_path, monkeypatch):
+    """projects.check_config, with the authentication the examples name configured and the example roles there."""
+    auth = tmp_path / "auth.json"
+    auth.write_text(json.dumps({"claude-sandbox": {"type": "github-app"}}))
+    auth.chmod(0o600)
+    monkeypatch.setenv("SANDBOX_AUTH_FILE", str(auth))
+    roles = {name: role for path in EXAMPLES.glob("roles/*.json") for name, role in json.loads(path.read_text()).items()}
+    (tmp_path / "roles.json").write_text(json.dumps(roles))
+    monkeypatch.setenv("SANDBOX_ROLES_FILE", str(tmp_path / "roles.json"))
+    sys.path.insert(0, str(REPO / "src/server"))
+    from domain import projects
+    return projects.check_config
+
+
+def test_every_example_is_a_file_of_its_layer(checked):
+    """A roles example is roles.json's (a role per name), a project's a project file: each key in its place."""
+    roles = sorted(EXAMPLES.glob("roles/*.json"))
+    for path in roles:
+        for role in json.loads(path.read_text()).values():
+            checked(role, "role")
+    for path in sorted(EXAMPLES.glob("projects/*.json")):
+        checked(json.loads(path.read_text()), "project")
+    assert [p.name for p in roles] == ["coder.json"] and list(EXAMPLES.glob("projects/*.json"))
+
+
+def test_the_coder_example_is_briefed_as_the_core_briefs_a_coder():
+    briefing = json.loads((EXAMPLES / "roles/coder.json").read_text())["coder"]["briefing"]
+    assert briefing == (REPO / "src/orchestrator/briefings/coder.md").read_text().rstrip("\n")
+
+
+def test_this_projects_demo_setup_writes_a_demo_of_its_own_layers(checked, tmp_path):
+    """The nested sandbox's files, which the demo setup writes: a role switching VS Code off, a project naming it."""
+    setup = json.loads((EXAMPLES / "projects/claude-sandbox.json").read_text())["plugins"]["dev-server"]["demoSetup"]
+    home = tmp_path / "home"
+    subprocess.run(["sh", "-c", setup[0]], env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, check=True)
+    config = home / ".config/claude-sandbox"
+    roles, demo = json.loads((config / "roles.json").read_text()), json.loads((config / "projects/demo.json").read_text())
+    assert roles == {"demo": {"plugins": {"vs-code": {"enabled": False}}}} and demo["roles"] == ["demo"]
+    checked(roles["demo"], "role")
+    checked({**demo, "roles": []}, "project")

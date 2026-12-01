@@ -565,6 +565,12 @@ A run's configuration is the three laid side by side (`src/orchestrator/scopes.p
 another layer's file is refused, and `run.sh` (and the web server) moves those whose layer changed
 on their own when they start (`src/orchestrator/migrate.py`).
 
+[examples/](examples) holds files of two layers to start from: `roles/coder.json` (a `roles.json`
+with the `coder` role, briefed as the core briefs a coding agent: tests first, then a pull request
+and its CI) and `projects/claude-sandbox.json` (this repository's own project, which runs the web
+UI as its dev server and names that role). `tests/test_manifests.py` keeps each one a valid file of
+its layer.
+
 #### Sections
 
 The form has no groups of its own: it is one list of sections. The sandbox defines some in

@@ -61,13 +61,15 @@ def test_a_project_of_before_roles_is_moved_where_each_setting_belongs(home):
         "permissions": {"enabled": True, "sudo": True}, "git-workspace": {"branchPrefix": "bot"},
         "upstream-proxy": {"grants": [{"route": "llm", "auth": {"credential": "key"}, "allowMethods": ["POST"]}]},
         "dev-server": {"agentHome": True}, "vs-code": {"cleanup": False}}  # by its name now, a role's
-    # What every session was told before: the testing rules, and with an App the pull request and its CI.
+    # What every session was told before: the testing rules, and with an App the pull request and its
+    # CI: the coder example's briefing (examples/roles/coder.json), whole.
+    assert coder["briefing"] == migrate.example_briefing("coder").strip()
     assert "Fix bugs test first" in coder["briefing"] and "## Pull request and CI" in coder["briefing"]
     assert reviewer["plugins"]["token-auth"] == {"tokens": [{"kind": "github-app", "auth": "reviewer", "access": "merge"}]}
     assert reviewer["plugins"]["permissions"] == reviewer["plugins"]["data-mounts"] == {"enabled": False}
     assert reviewer["plugins"]["upstream-proxy"] == {"grants": []}
     assert reviewer["plugins"]["dev-server"] == {"agentHome": True, "run": False}
-    assert reviewer["briefing"].startswith("## You are a pull request reviewer")
+    assert reviewer["briefing"].startswith(migrate.example_briefing("reviewer").strip())  # examples/roles/reviewer.json
     assert reviewer["briefing"].endswith("## What to do\n\nApprove it if it is good.")
     assert "Pull request and CI" not in reviewer["briefing"]
     # The file as it was, kept.

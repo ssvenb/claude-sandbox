@@ -236,7 +236,7 @@ EXAMPLES = REPO / "examples"
 def checked(tmp_path, monkeypatch):
     """projects.check_config, with the authentication the examples name configured and the example roles there."""
     auth = tmp_path / "auth.json"
-    auth.write_text(json.dumps({"claude-sandbox": {"type": "github-app"}}))
+    auth.write_text(json.dumps({"claude-sandbox": {"type": "github-app"}, "claude-sandbox-reviewer": {"type": "github-app"}}))
     auth.chmod(0o600)
     monkeypatch.setenv("SANDBOX_AUTH_FILE", str(auth))
     roles = {name: role for path in EXAMPLES.glob("roles/*.json") for name, role in json.loads(path.read_text()).items()}
@@ -255,12 +255,13 @@ def test_every_example_is_a_file_of_its_layer(checked):
             checked(role, "role")
     for path in sorted(EXAMPLES.glob("projects/*.json")):
         checked(json.loads(path.read_text()), "project")
-    assert [p.name for p in roles] == ["coder.json"] and list(EXAMPLES.glob("projects/*.json"))
+    assert roles and list(EXAMPLES.glob("projects/*.json"))
 
 
-def test_the_coder_example_is_briefed_as_the_core_briefs_a_coder():
-    briefing = json.loads((EXAMPLES / "roles/coder.json").read_text())["coder"]["briefing"]
-    assert briefing == (REPO / "src/orchestrator/briefings/coder.md").read_text().rstrip("\n")
+def test_the_examples_are_the_only_briefings():
+    """Moving a project of before roles briefs its coder and reviewer with the examples' briefings."""
+    assert not (REPO / "src/orchestrator/briefings").exists()
+    assert sorted(p.stem for p in EXAMPLES.glob("roles/*.json")) == ["coder", "reviewer"]
 
 
 def test_this_projects_demo_setup_writes_a_demo_of_its_own_layers(checked, tmp_path):

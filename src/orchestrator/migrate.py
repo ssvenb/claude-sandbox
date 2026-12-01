@@ -34,7 +34,12 @@ from pathlib import Path
 from . import SANDBOX, Die, scopes
 from .config import declared, projects_dir
 
-BRIEFINGS = SANDBOX / "src/orchestrator/briefings"
+EXAMPLES = SANDBOX / "examples/roles"  # the roles to start from: their briefings brief the roles made here
+
+
+def example_briefing(role: str) -> str:
+    """The briefing of examples/roles/<role>.json."""
+    return json.loads((EXAMPLES / f"{role}.json").read_text())[role]["briefing"]
 GRANTED = ("auth", "allowMethods", "allowPaths")
 RENAMED = {"agent-workspace": "vs-code"}  # a plugin's name before → its name now
 PR_SECTION = "## Pull request and CI"
@@ -99,7 +104,7 @@ def modernize(config: dict) -> tuple[dict, dict | None]:
 def coder_briefing(role: dict) -> str:
     """What every session was told before roles: the testing rules, and with a github-app token,
     the pull request and its CI."""
-    text = (BRIEFINGS / "coder.md").read_text()
+    text = example_briefing("coder")
     tests, _, pr = text.partition(PR_SECTION)
     tokens = ((role.get("plugins") or {}).get("token-auth") or {}).get("tokens") or []
     has_app = any(isinstance(t, dict) and t.get("kind") == "github-app" for t in tokens)
@@ -120,7 +125,7 @@ def reviewer_role(coder: dict, review: dict) -> dict | None:
         plugins[name] = {"enabled": False}
     plugins["upstream-proxy"] = {"grants": []}
     plugins["dev-server"] = {**(plugins.get("dev-server") or {}), "run": False}
-    briefing = (BRIEFINGS / "reviewer.md").read_text().strip()
+    briefing = example_briefing("reviewer").strip()
     if isinstance(review.get("prompt"), str) and review["prompt"].strip():
         briefing += "\n\n## What to do\n\n" + review["prompt"].strip()
     role.update(label="Reviewer", description="Reviews one pull request, named in the first message; may approve and merge it.",

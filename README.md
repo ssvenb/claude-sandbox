@@ -566,10 +566,11 @@ another layer's file is refused, and `run.sh` (and the web server) moves those w
 on their own when they start (`src/orchestrator/migrate.py`).
 
 [examples/](examples) holds files of two layers to start from: `roles/coder.json` (a `roles.json`
-with the `coder` role, briefed as the core briefs a coding agent: tests first, then a pull request
-and its CI) and `projects/claude-sandbox.json` (this repository's own project, which runs the web
-UI as its dev server and names that role). `tests/test_manifests.py` keeps each one a valid file of
-its layer.
+with the `coder` role: tests first, then a pull request and its CI), `roles/reviewer.json` (one
+that reviews a pull request and may merge it, steered by nothing in it) and
+`projects/claude-sandbox.json` (this repository's own project, which runs the web UI as its dev
+server and names the coder). Moving a project of before roles briefs the roles it makes with these
+two briefings. `tests/test_manifests.py` keeps each one a valid file of its layer.
 
 #### Sections
 

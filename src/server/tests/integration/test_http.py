@@ -178,18 +178,24 @@ def test_roles_are_made_named_by_a_project_and_a_session_started_as_one(ui):
 
 
 def test_token_auth_takes_one_token_per_kind_of_its_kind(ui):
-    """The tokens list, a role's, checked as run.sh would: a kind each, of an authentication of that kind."""
+    """The tokens list, a project's, checked as run.sh would: a kind each, of an authentication of that kind."""
     auth = ui.tmp / ".config/claude-sandbox/auth.json"
     auth.parent.mkdir(parents=True, exist_ok=True)
     auth.write_text(json.dumps({"coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
     auth.chmod(0o600)
-    file = ui.tmp / ".config/claude-sandbox/roles.json"
-    put = lambda plugins: ui("/api/roles/coder", json.dumps({"plugins": plugins}).encode(), "PUT")  # noqa: E731
-    got = json.load(ui("/api/roles"))
-    [tokens] = next(p for p in got["plugins"] if p["name"] == "token-auth")["settings"]
+    file = ui.tmp / "projects/proj.json"
+    base = {"repo": str(ui.tmp / "proj"), "roles": ["coder"]}
+    put = lambda plugins: ui(f"/api/projects/{ui.project}/config",  # noqa: E731
+                             json.dumps({**base, "plugins": plugins}).encode(), "PUT")
+    got = json.load(ui(f"/api/projects/{ui.project}/config"))
+    token_auth = next(p for p in got["plugins"] if p["name"] == "token-auth")
+    assert token_auth["scope"] == "project"
+    [tokens] = token_auth["settings"]
     assert tokens["kinds"] == ["github-app", "gcp-service-account"]  # their names: the variables are run.sh's
     good = {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}, {"kind": "gcp-service-account", "auth": "data"}]}}
-    assert put(good).status == 200 and json.loads(file.read_text())["coder"]["plugins"] == good
+    assert put(good).status == 200 and json.loads(file.read_text())["plugins"] == good
+    refused = ui("/api/roles/coder", json.dumps({"plugins": good}).encode(), "PUT")  # no longer a role's
+    assert refused.status == 400 and "belongs in the project's file" in json.load(refused)["error"]
     for bad, says in (([{"kind": "github-app", "auth": "data"}], "'data' is a gcp-service-account, not a github-app"),
                       ([{"kind": "github-app", "auth": "coder"}, {"kind": "github-app", "auth": "coder"}], "one of each kind"),
                       ([{"kind": "github-app"}], "auth is required")):

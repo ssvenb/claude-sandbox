@@ -557,17 +557,18 @@ nowhere else:
 | Layer | `scope` | File | For |
 |-------|---------|------|-----|
 | Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **Settings**) | what concerns every sandbox on this machine: an agent's config directory, whether it is mounted, its token; the CA certificates |
-| Per role | `role` | a role in `~/.config/claude-sandbox/roles.json` (the menu's **Roles**) | what does not concern every sandbox but must be shareable between projects: which agent runs, its version, model and effort; what it may do (tokens, grants, sudo); where its notifications go; whether VS Code mirrors its workspace |
-| Per project | `project` | `~/.config/claude-sandbox/projects/<name>.json` (a project's gear) | what concerns only the sandboxes of one project: its repo, its Node and setup, its dev server, its routes |
+| Per role | `role` | a role in `~/.config/claude-sandbox/roles.json` (the menu's **Roles**) | what does not concern every sandbox but must be shareable between projects: which agent runs, its version, model and effort; what it may do (grants, sudo); where its notifications go; whether VS Code mirrors its workspace |
+| Per project | `project` | `~/.config/claude-sandbox/projects/<name>.json` (a project's gear) | what concerns only the sandboxes of one project: its repo, its tokens, its Node and setup, its dev server, its routes |
 
 A run's configuration is the three laid side by side (`src/orchestrator/scopes.py`); a key in
 another layer's file is refused.
 
 [examples/](examples) holds files of two layers to start from: `roles/coder.json` (a `roles.json`
 with the `coder` role: tests first, then a pull request and its CI), `roles/reviewer.json` (one
-that reviews a pull request and may merge it, steered by nothing in it) and
-`projects/claude-sandbox.json` (this repository's own project, which runs the web UI as its dev
-server and names the coder). `tests/test_manifests.py` keeps each one a valid file of its layer.
+that reviews a pull request and may merge it, steered by nothing in it; it merges with the
+project's token, so only where that token's `access` allows it) and
+`projects/claude-sandbox.json` (this repository's own project, which holds its GitHub App token,
+runs the web UI as its dev server and names the coder). `tests/test_manifests.py` keeps each one a valid file of its layer.
 
 #### Sections
 
@@ -790,7 +791,7 @@ crosses over, via `pass_*`. See [.claude-sandbox.example.json](.claude-sandbox.e
 
 Every short-lived token the sandbox holds is token-auth's, one entry of its `tokens` per kind, each
 naming one of your [authentications](#authentications--configclaude-sandboxauthjson) of that kind
-(one entry per kind at most):
+(one entry per kind at most). They are a project's (its gear), the same for every role it runs:
 
 ```json
 { "plugins": { "token-auth": { "tokens": [

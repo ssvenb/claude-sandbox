@@ -22,7 +22,7 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
     assert at("agents", "claude", "homeDir") == at("agents", "claude", "homeMount") == "system"  # a setting's own scope
     assert at("agents", "claude", "auth") == at("agents", "copilot", "auth") == "system"
     assert at("plugins", "agent-status", "webhook") == at("plugins", "agent-status", "enabled") == "role"
-    assert at("plugins", "token-auth", "tokens") == at("plugins", "token-auth", "enabled") == "role"
+    assert at("plugins", "token-auth", "tokens") == at("plugins", "token-auth", "enabled") == "project"
     assert at("plugins", "git-workspace", "baseBranch") == at("plugins", "git-workspace", "enabled") == "project"
     assert at("plugins", "git-workspace", "branchGuard") == "role"
     assert at("plugins", "vs-code", "cleanup") == at("plugins", "vs-code", "enabled") == "role"
@@ -38,8 +38,9 @@ def test_split_and_merge_are_each_others_inverse(owners):
     assert parts == {
         "system": {"agents": {"claude": {"homeDir": "/h"}}, "plugins": {"ca-certs": {"enabled": True}}},
         "role": {"agent": "claude", "briefing": "B", "agents": {"claude": {"effort": "high"}},
-                 "plugins": {"token-auth": {"tokens": []}, "git-workspace": {"branchGuard": False}}},
-        "project": {"repo": "/r", "roles": ["coder"], "plugins": {"git-workspace": {"baseBranch": "main"}}}}
+                 "plugins": {"git-workspace": {"branchGuard": False}}},
+        "project": {"repo": "/r", "roles": ["coder"],
+                    "plugins": {"token-auth": {"tokens": []}, "git-workspace": {"baseBranch": "main"}}}}
     assert scopes.merge(parts, owners) == whole
 
 
@@ -50,9 +51,10 @@ def test_merge_takes_from_each_file_only_its_own_keys(owners):
 
 
 def test_misplaced_keys_are_named_with_the_file_they_belong_in(owners):
-    assert scopes.misplaced({"agent": "claude", "plugins": {"token-auth": {"tokens": []}}, "repo": "x"}, "project", owners) == [
-        ".agent belongs in a role", '.plugins["token-auth"].tokens belongs in a role']
-    assert scopes.misplaced({"repo": "x"}, "role", owners) == [".repo belongs in the project's file"]
+    assert scopes.misplaced({"agent": "claude", "plugins": {"permissions": {"sudo": True}}, "repo": "x"}, "project", owners) == [
+        ".agent belongs in a role", '.plugins["permissions"].sudo belongs in a role']
+    assert scopes.misplaced({"repo": "x", "plugins": {"token-auth": {"tokens": []}}}, "role", owners) == [
+        ".repo belongs in the project's file", '.plugins["token-auth"].tokens belongs in the project\'s file']
 
 
 # --- load_project: the run's configuration ---------------------------------------------------
@@ -112,7 +114,7 @@ def test_what_a_run_refuses(sb, project, roles, asked, message):
 
 
 def test_the_systems_settings_hold_only_system_keys(sb):
-    files(sb, {}, {}, {"plugins": {"token-auth": {"tokens": []}}})
+    files(sb, {}, {}, {"plugins": {"permissions": {"sudo": True}}})
     with pytest.raises(orchestrator.Die, match="belongs in a role"):
         config.load_project(sb._env({}))
 

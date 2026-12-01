@@ -33,7 +33,7 @@ echo "✅ GitHub CLI authenticated successfully for the Agent!"
 ) </dev/null >/dev/null 2>&1 &
 unset GH_TOKEN_FILE
 
-# What the tokens may do, by the access the run's role gives them (GH_ACCESS). What the agent does
+# What the tokens may do, by the access the project's entry gives them (GH_ACCESS). What the agent does
 # with them (open a pull request, review one) is its role's briefing's to say.
 [ -n "${AGENT_PROMPT_FILE:-}" ] || return 0
 case "${GH_ACCESS:-write}" in

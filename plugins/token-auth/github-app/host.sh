@@ -9,7 +9,7 @@
 [ -r "$GH_PRIVATE_KEY_FILE" ] || die "token-auth: the private key of authentication '${GH_AUTH:-}' is not readable by $(id -un): upload it in the sandbox settings again."
 
 GITHUB_AUTH_DIR=$TOKEN_AUTH_DIR/github-app
-# What the run's repo token may do: its role's entry's access (mint.py).
+# What the run's repo token may do: the project's entry's access (mint.py).
 GH_ACCESS=$(plugin_config '[.tokens[]? | select(.kind == "github-app") | .access][0]' write)
 case $GH_ACCESS in
   write|merge|review|read) ;;

@@ -2,7 +2,7 @@
   "name": "token-auth",
   "title": "Authentication methods",
   "description": "Owns every short-lived token the sandbox holds: minted on the host from what never enters the container (a GitHub App's private key, your Google login), refreshed for the life of the run and mounted read-only at /run/credentials. One entry per kind: github-app authenticates gh and git, gcp-service-account makes a service account the container's ambient Google identity. No tokens configured: installs and mints nothing.",
-  "scope": "role",
+  "scope": "project",
   "priority": 10,
   "defaultEnabled": true,
   "provides": ["token-auth"],

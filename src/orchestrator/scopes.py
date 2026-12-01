@@ -6,11 +6,11 @@ the manifest, else "project"):
              (an agent's config directory, its mount and token, CA certificates)
     role     per role: what does not concern every sandbox   ~/.config/claude-sandbox/roles.json,
              but must be shareable (its agent, version,      a role per key
-             model and effort, tokens, route grants, sudo,
+             model and effort, route grants, sudo,
              where notifications go, its briefing)
     project  per project: what concerns only the sandboxes   ~/.config/claude-sandbox/projects/<name>.json
-             of one project (its repo, Node, setup, dev
-             server, routes, Docker)
+             of one project (its repo, tokens, Node, setup,
+             dev server, routes, Docker)
 
 All three have the project file's shape ("agent" at the top, "agents", "plugins"); a key sits only
 in the file of its scope, so they never overlap, and a run's configuration is the three laid side

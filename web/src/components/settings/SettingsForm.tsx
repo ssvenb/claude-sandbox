@@ -25,7 +25,7 @@ type Mode = 'form' | 'json';
 
 /** What the draft becomes as a file: entries left empty, and owners' sections (and their blocks)
  *  left without anything, are not written. */
-function fileOf(draft: JsonObject): JsonObject {
+export function fileOf(draft: JsonObject): JsonObject {
   const next = tidy(clone(draft));
   for (const key of ['agents', 'plugins']) {
     const owners = next[key];

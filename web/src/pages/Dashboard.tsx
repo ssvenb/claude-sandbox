@@ -40,18 +40,17 @@ export default function Dashboard() {
   }), [open]);
   const configureRoles = useCallback(() => open(async () => ({ roles: await getRoles() })), [open]);
   const editRole = useCallback((role: string) => void open(async () => ({ roles: await getRoles(), role })), [open]);
-  const configureMachine = useCallback(() => open(async () => ({ machine: await getMachine() })), [open]);
   const projects = useLatest(state.projects);
   const configureSandbox = useCallback(async () => {
     try {
-      const auth = await getAuth();
-      setSettings({ auth, projects: projects.current, opening: ++openings.current });
+      const [auth, machine] = await Promise.all([getAuth(), getMachine()]);
+      setSettings({ auth, machine, projects: projects.current, opening: ++openings.current });
     } catch (e) {
       alert(message(e));
     }
   }, [projects]);
-  const actions = useMemo<DashboardActions>(() => ({ start, stop, remove, show, openItem, configure, configureSandbox, configureRoles, configureMachine }),
-    [start, stop, remove, show, openItem, configure, configureSandbox, configureRoles, configureMachine]);
+  const actions = useMemo<DashboardActions>(() => ({ start, stop, remove, show, openItem, configure, configureSandbox, configureRoles }),
+    [start, stop, remove, show, openItem, configure, configureSandbox, configureRoles]);
 
   const itemsOf = (s: Session) => tiedItems(state, plugins, s);
   const groups = state.projects.map(project => ({ project, sessions: runningIn(state, project) })).filter(g => g.sessions.length);

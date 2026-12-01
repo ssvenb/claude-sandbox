@@ -5,17 +5,17 @@ import { projectName } from '../../lib/session';
 import { AuthCards } from './AuthCards';
 import { RolesList } from './RolesList';
 import { SettingsCards } from './SettingsCards';
-import { SettingsForm } from './SettingsForm';
+import { fileOf, SettingsForm } from './SettingsForm';
 import { isObject } from './slots';
 
 /** The settings that are open, with what the server said about them: a project's (with the roles
- *  it may name), the sandbox's own (your authentications, and the projects), the roles, one role's,
- *  or this machine's. */
+ *  it may name), the sandbox's own (the projects, your authentications and this machine's settings),
+ *  the roles, or one role's. */
 export type OpenSettings = {
   /** Goes up with every opening: the form starts anew from the file. */
   opening: number;
-} & ({ project: string; declared: ProjectConfig; roles?: string[] } | { auth: AuthConfig; projects: string[] }
-  | { roles: ProjectConfig; role?: string } | { machine: ProjectConfig });
+} & ({ project: string; declared: ProjectConfig; roles?: string[] } | { auth: AuthConfig; machine: ProjectConfig; projects: string[] }
+  | { roles: ProjectConfig; role?: string });
 
 interface Props {
   settings: OpenSettings | null;
@@ -35,20 +35,26 @@ function Body({ settings, onClose, onSaved, onEditRole }: Props & { settings: Op
         cards={(draft, query) => <SettingsCards declared={settings.declared} roles={settings.roles} draft={draft} query={query} />}
         onClose={onClose} onSaved={() => onSaved(settings.project)} />
     );
-  if ('auth' in settings)
+  if ('auth' in settings) {
+    // Two files in one form: the draft (and the JSON view) holds each under its own key.
+    const { auth, machine } = settings;
+    const part = (draft: JsonObject, key: string) => (isObject(draft[key]) ? draft[key] : (draft[key] = {})) as JsonObject;
+    const save = async (c: JsonObject) => {
+      if (!isObject(c.auth) || !isObject(c.machine)) throw new Error('The JSON must hold "auth" and "machine", each an object');
+      await saveMachine(fileOf(c.machine));
+      await saveAuth(c.auth);
+    };
     return (
-      <SettingsForm key={settings.opening} title="Sandbox settings"
-        exists={settings.auth.exists} config={settings.auth.config} save={saveAuth}
-        cards={(draft, query) => <AuthCards auth={settings.auth} projects={settings.projects} draft={draft} query={query} onChanged={() => onSaved()} />}
+      <SettingsForm key={settings.opening} title="Sandbox settings" exists
+        file={Object.entries({ auth, machine }).map(([k, f]) => `${k}: ${f.file}${f.exists ? '' : ' (not there yet)'}`).join(' · ')}
+        config={{ auth: auth.config, machine: machine.config }} save={save}
+        cards={(draft, query) => <>
+          <AuthCards auth={auth} projects={settings.projects} draft={part(draft, 'auth')} query={query} onChanged={() => onSaved()} />
+          <SettingsCards declared={machine} scope="system" draft={part(draft, 'machine')} query={query} />
+        </>}
         onClose={onClose} onSaved={() => onSaved()} />
     );
-  if ('machine' in settings)
-    return (
-      <SettingsForm key={settings.opening} title="This machine" file={settings.machine.file} exists={settings.machine.exists}
-        config={settings.machine.config} save={saveMachine}
-        cards={(draft, query) => <SettingsCards declared={settings.machine} scope="system" draft={draft} query={query} />}
-        onClose={onClose} onSaved={() => onSaved()} />
-    );
+  }
   const { roles, role } = settings;
   if (role === undefined)
     return <RolesList key={settings.opening} roles={roles} onEdit={name => onEditRole?.(name)} onClose={onClose} />;

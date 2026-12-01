@@ -137,10 +137,11 @@ control for; the next session reads the file.
 The menu (**⋯**, top right) has the sandbox's own **Settings**: the projects, added (a name and its
 repo) and deleted (its file only, refused while it has sessions) at once, and your
 [authentications](#authentications--configclaude-sandboxauthjson) as the same form — an entry each,
-its fields those of its type — or JSON, saved readable by you alone. **Roles** lists the roles
+its fields those of its type — saved readable by you alone, and this machine's settings
+(`settings.json`: where mirrors go, its CA certificates…) below them; its JSON view holds both
+files, under `auth` and `machine`. **Roles** lists the roles
 (`roles.json`), added and deleted at once (one a project still names is not), each opening as the
-same form with the settings made in a role, its label, description and briefing; **This machine**
-is `settings.json`'s form. Agents add to the menu too:
+same form with the settings made in a role, its label, description and briefing. Agents add to the menu too:
 Claude's **Sign in to Claude** runs `claude auth login` on the server (its `~/.claude`, which
 `CLAUDE_HOME_MOUNT` copies for each session): a new tab goes on to claude.com's sign-in, and the code that page ends on,
 pasted into the dialog on the dashboard, signs it in (see an agent's [`signIn`](#agents)), and

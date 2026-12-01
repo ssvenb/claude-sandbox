@@ -886,9 +886,9 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     board.wait_for_selector("dialog .error:has-text('still a role of proj')")
 
 
-def test_the_menus_this_machine_holds_its_own_settings(board):
-    board.click("button[aria-label='This machine']")
-    board.wait_for_selector("dialog[open] h2:text-is('This machine')")
+def test_the_menus_settings_hold_this_machines_own(board):
+    board.click("button[aria-label='Sandbox settings']")
+    board.wait_for_selector("dialog[open] h2:has-text('Sandbox settings')")
     assert board.query_selector("[data-card='plugin-ca-certs']") and not board.query_selector("[data-card='plugin-permissions']")
     board.click("button[name='enabled-ca-certs']")
     board.click("dialog button[type=submit]")
@@ -947,13 +947,15 @@ def test_the_menus_settings_add_and_delete_projects_and_edit_your_authentication
                                             "openai": {"type": "api-key", "key": "sk"}}
     assert auth.stat().st_mode & 0o777 == 0o600
 
-    # The JSON view edits the whole file.
+    # The JSON view edits both files, each under its key.
     board.click("button[aria-label='Sandbox settings']")
     board.click(".modes button:has-text('JSON')")
-    board.fill("textarea[name='json']", json.dumps({"openai": {"type": "api-key", "key": "sk2"}}))
+    board.fill("textarea[name='json']", json.dumps({"auth": {"openai": {"type": "api-key", "key": "sk2"}},
+                                                    "machine": {"plugins": {"ca-certs": {"enabled": True}}}}))
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(auth.read_text()) == {"openai": {"type": "api-key", "key": "sk2"}}
+    assert json.loads((auth.parent / "settings.json").read_text()) == {"plugins": {"ca-certs": {"enabled": True}}}
 
 
 def test_the_files_a_runs_checkout_changed_are_beside_its_chat_or_behind_a_header_button(board):

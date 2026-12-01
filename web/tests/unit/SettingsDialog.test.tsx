@@ -4,7 +4,7 @@ import { saveAuth, saveMachine } from '@ui/api/sessions';
 import { SettingsDialog, type OpenSettings } from '@ui/components/settings/SettingsDialog';
 import type { ProjectConfig } from '@ui/api/types';
 
-const declared: ProjectConfig = { file: '/c/demo.json', exists: true, config: {}, kernel: { settings: [] }, agents: [], plugins: [] };
+const declared: ProjectConfig = { file: '/c/demo.json', exists: true, config: {}, kernel: { sections: [{ key: 'general', title: 'General' }], settings: [] }, agents: [], plugins: [] };
 const project = (opening: number): OpenSettings => ({ opening, project: '/p/demo', declared });
 vi.mock('@ui/api/sessions', async real => ({ ...await real(), saveAuth: vi.fn(async () => ({})), saveMachine: vi.fn(async () => ({})) }));
 

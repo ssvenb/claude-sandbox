@@ -223,7 +223,7 @@ def test_the_dashboards_state_is_one_call(api, monkeypatch):
 
 def test_roles_are_read_written_and_deleted(api, monkeypatch):
     done = []
-    shown = {"file": "/roles.json", "exists": True, "config": {"coder": {}}, "kernel": {"settings": []}, "agents": [], "plugins": []}
+    shown = {"file": "/roles.json", "exists": True, "config": {"coder": {}}, "kernel": {"sections": [], "settings": []}, "agents": [], "plugins": []}
     monkeypatch.setattr(roles, "read_roles", lambda: shown)
     monkeypatch.setattr(roles, "write_role", lambda name, role: done.append(("put", name, role)))
     monkeypatch.setattr(roles, "delete_role", lambda name, names: done.append(("delete", name, names)))
@@ -236,7 +236,7 @@ def test_roles_are_read_written_and_deleted(api, monkeypatch):
 
 def test_this_machines_settings_are_read_and_written(api, monkeypatch):
     done = []
-    shown = {"file": "/settings.json", "exists": False, "config": {}, "kernel": {"settings": []}, "agents": [], "plugins": []}
+    shown = {"file": "/settings.json", "exists": False, "config": {}, "kernel": {"sections": [], "settings": []}, "agents": [], "plugins": []}
     monkeypatch.setattr(roles, "read_system", lambda: shown)
     monkeypatch.setattr(roles, "write_system", done.append)
     assert api.get("/api/settings").json() == shown
@@ -272,7 +272,7 @@ def test_projects_are_listed_added_and_deleted(api, monkeypatch):
 
 def test_a_projects_config_is_read_and_saved(api, monkeypatch):
     saved = []
-    config = {"file": "/p.json", "exists": True, "config": {"repo": "/r"}, "kernel": {"settings": []}, "agents": [], "plugins": []}
+    config = {"file": "/p.json", "exists": True, "config": {"repo": "/r"}, "kernel": {"sections": [], "settings": []}, "agents": [], "plugins": []}
     monkeypatch.setattr(projects, "read_config", lambda name: config)
     monkeypatch.setattr(projects, "write_config", lambda name, c: saved.append((name, c)))
     assert api.get("/api/projects/proj/config").json() == config

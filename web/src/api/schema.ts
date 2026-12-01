@@ -100,6 +100,7 @@ export interface ItemList {
 
 export interface Kernel {
   description?: string;
+  sections: Section[];
   settings: SettingSpec[];
 }
 
@@ -163,6 +164,8 @@ export interface PlanItem {
 export interface PluginManifest {
   name: string;
   description?: string;
+  /** Where the form shows its settings and its switch: a section the sandbox defines (its key), else its own, titled so; its name by default */
+  section?: string;
   settings: SettingSpec[];
   /** The file it is switched on or off in */
   scope?: "system" | "role" | "project";
@@ -208,6 +211,13 @@ export interface RoleInfo {
   name: string;
   label?: string | null;
   description?: string | null;
+}
+
+/** A section of the settings form the sandbox defines, which agents and plugins may put settings in. */
+export interface Section {
+  key: string;
+  title: string;
+  description?: string;
 }
 
 export interface Session {
@@ -266,6 +276,8 @@ export interface SettingSpec {
   title?: string;
   /** The file it is made in: this machine's settings, a role, or the project's */
   scope?: "system" | "role" | "project";
+  /** Where the form shows it: a section the sandbox defines (its key), else one of its owner's own, titled so; its owner's section by default */
+  section?: string;
   /** A list of objects shown in groups by this field's value */
   groupBy?: string;
   /** Shown only while these settings hold one of these values */
@@ -276,6 +288,8 @@ export interface SettingSpec {
 export interface SettingsPart {
   name: string;
   description?: string;
+  /** Where the form shows its settings and its switch: a section the sandbox defines (its key), else its own, titled so; its name by default */
+  section?: string;
   settings: SettingSpec[];
 }
 

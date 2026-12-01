@@ -125,6 +125,39 @@ def test_every_scope_is_one_of_the_three_files(owner, path):
         assert scope in ("system", "role", "project"), owner
 
 
+KERNEL = json.loads((REPO / "src/orchestrator/kernel.json").read_text())
+CORE_SECTIONS = {s["key"]: s["title"] for s in KERNEL["sections"]}
+
+
+def sections_of(owner, path):
+    """The sections an owner's settings are shown in: its own (the manifest's, else its name) and each setting's."""
+    manifest = json.loads(path.read_text())
+    home = manifest.get("section", owner.split("/")[-1])
+    return {home} | {s["section"] for s in manifest.get("settings", []) if "section" in s}
+
+
+def test_the_sandbox_defines_its_sections_once_and_puts_its_own_settings_in_them():
+    assert len(CORE_SECTIONS) == len(KERNEL["sections"]) == len(set(CORE_SECTIONS.values()))
+    assert all(s.get("section") in CORE_SECTIONS for s in KERNEL["settings"])
+
+
+def test_a_section_is_the_sandboxs_or_its_owners_own():
+    """A setting is shown in a section the sandbox defines (named by its key) or in one of its
+    owner's own (named by its title): never in another agent's or plugin's, nor one titled like the sandbox's."""
+    own = {}
+    for owner, path in OWNERS[1:]:
+        for name in sections_of(owner, path) - CORE_SECTIONS.keys():
+            assert name not in CORE_SECTIONS.values(), f"{owner}: '{name}' is the sandbox's; name it by its key"
+            assert own.setdefault(name, owner) == owner, f"'{name}' is {own[name]}'s section, not {owner}'s"
+
+
+@pytest.mark.parametrize("name", AGENTS)
+def test_an_agent_ties_nothing_to_a_plugin(name):
+    """A plugin may be the agent's alone (requiredAgent); an agent is not a plugin's."""
+    m = json.loads((REPO / "agents" / name / "agent.json").read_text())
+    assert "requiredAgent" not in m and not any(set(s) & {"plugin", "requiredPlugin"} for s in m["settings"])
+
+
 def test_every_settings_variable_is_declared_by_exactly_one_owner():
     """The stages read a setting from its variable, so two owners must not share one."""
     declared = [v for _, path in OWNERS for v in setting_vars(json.loads(path.read_text()).get("settings", []))]

@@ -243,6 +243,7 @@ class SettingSpec(BaseModel):
     fields: List["SettingSpec"] = None
     title: str = None
     scope: Literal["system", "role", "project"] = Field(None, description="The file it is made in: this machine's settings, a role, or the project's")
+    section: str = Field(None, description="Where the form shows it: a section the sandbox defines (its key), else one of its owner's own, titled so; its owner's section by default")
     groupBy: str = Field(None, description="A list of objects shown in groups by this field's value")
     when: Dict[str, List[Any]] = Field(None, json_schema_extra={"tsType": "Record<string, Json[]>"}, description='Shown only while these settings hold one of these values')
 
@@ -250,6 +251,7 @@ class SettingSpec(BaseModel):
 class SettingsPart(Shape):
     name: str
     description: str = None
+    section: str = Field(None, description="Where the form shows its settings and its switch: a section the sandbox defines (its key), else its own, titled so; its name by default")
     settings: List[SettingSpec]
 
 
@@ -261,8 +263,16 @@ class PluginManifest(SettingsPart):
     example: Any = Field(None, description='Its section of .claude-sandbox.example.json')
 
 
+class Section(Shape):
+    """A section of the settings form the sandbox defines, which agents and plugins may put settings in."""
+    key: str
+    title: str
+    description: str = None
+
+
 class Kernel(Shape):
     description: str = None
+    sections: List[Section]
     settings: List[SettingSpec]
 
 

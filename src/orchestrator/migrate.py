@@ -13,6 +13,11 @@ pr-review's guardrails and its prompt. What a role cannot carry from the old fil
 plugin's docker and kvm: virtualization's now, the project's; a route's credential, methods and
 paths: the role's grants now) is moved too. Every file it rewrites is copied first, into
 .backup-<time>/ beside it.
+
+A setting whose scope changed since it was made is moved too: one a role made that this machine
+makes now (Mount ~/.claude, an agent's token) goes into settings.json, the first role's value kept;
+one this machine made that a role makes now (agent-status's webhook) goes into every role that does
+not say otherwise.
 """
 from __future__ import annotations
 
@@ -150,53 +155,114 @@ def _merge_system(system: dict, part: dict, notes: list, project: str) -> None:
             notes.append(f"{project}: {scopes.dotted(path)} differs from the sandbox's settings, which keep theirs")
 
 
+def _drop(config: dict, path: tuple) -> None:
+    """Takes the key at `path` out, and the sections it leaves empty."""
+    chain = [config]
+    for key in path[:-1]:
+        chain.append(chain[-1][key])
+    del chain[-1][path[-1]]
+    for parent, key, child in reversed(list(zip(chain, path, chain[1:]))):
+        if child:
+            break
+        del parent[key]
+
+
+def rescope(env: dict, owners, say=print) -> bool:
+    """Moves the settings of the roles and of this machine whose scope changed (see above); whether
+    there were any."""
+    roles, system = scopes.load_roles(env), scopes.load_system(env)
+    new_roles, new_system, notes = copy.deepcopy(roles), copy.deepcopy(system), []
+    for name, role in new_roles.items():
+        for path, value in list(scopes.leaves(role)):
+            if scopes.scope_at(path, owners) == "system":
+                part = {}
+                scopes.put(part, path, value)
+                _merge_system(new_system, part, notes, name)
+                _drop(role, path)
+    for path, value in list(scopes.leaves(system)):
+        if scopes.scope_at(path, owners) == "role":
+            for name, role in new_roles.items():
+                there = role
+                for key in path[:-1]:
+                    there = there.setdefault(key, {})
+                if path[-1] not in there:
+                    there[path[-1]] = copy.deepcopy(value)
+                elif there[path[-1]] != value:
+                    notes.append(f"{name}: {scopes.dotted(path)} keeps its own, not this machine's")
+            if not new_roles:
+                notes.append(f"{scopes.dotted(path)}: no role to take it from this machine's settings")
+            _drop(new_system, path)
+    if (new_roles, new_system) == (roles, system):
+        return False
+    backup = scopes.config_dir(env) / f".backup-{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}"
+    backup.mkdir(exist_ok=True)
+    for path in (scopes.roles_file(env), scopes.system_file(env)):
+        if path.exists():
+            shutil.copy2(path, backup / path.name)
+    _write(scopes.roles_file(env), new_roles)
+    _write(scopes.system_file(env), new_system)
+    say("📦 Moved the settings made elsewhere now between the roles and this machine's settings")
+    for note in notes:
+        say(f"⚠️  {note}")
+    say(f"📦 The files as they were: {backup}")
+    return True
+
+
 def migrate(env: dict, say=print) -> list[str]:
-    """Moves every project's file of before roles; the names of the projects moved."""
+    """Moves every project's file of before roles, then the settings whose scope changed; the
+    names of the projects moved."""
     directory = projects_dir(env)
-    if not directory.is_dir():
+    if not (directory.is_dir() or scopes.roles_file(env).exists() or scopes.system_file(env).exists()):
         return []
     owners = declared(env)
     lock_path = scopes.config_dir(env) / ".migrate.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with open(lock_path, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        files = {p.stem: p for p in sorted(directory.glob("*.json")) if not p.name.startswith(".")}
-        found = {name: _read(path) for name, path in files.items()}
-        todo = [n for n, c in found.items() if isinstance(c, dict) and stale(c, owners)]
-        if not todo:
-            return []
-        roles_path, system_path = scopes.roles_file(env), scopes.system_file(env)
-        roles = scopes.load_roles(env)
-        system = scopes.load_system(env)
-        backup = directory / f".backup-{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}"
-        backup.mkdir(exist_ok=True)
-        for path in (roles_path, system_path, *(files[n] for n in todo)):
-            if path.exists():
-                shutil.copy2(path, backup / path.name)
-        notes = []
-        for name in todo:
-            config, review = modernize(found[name])
-            parts = scopes.split(config, owners)
-            _merge_system(system, parts["system"], notes, name)
-            coder = {k: v for k, v in parts["role"].items() if k not in ("label", "description", "briefing")}
-            coder = {"label": "Coding agent", "description": "Works on the repo: commits on its own branch.",
-                     **coder, "briefing": coder_briefing(coder)}
-            project = parts["project"]
-            allowed = [r for r in project.get("roles") or [] if isinstance(r, str)]
-            for role, base in ((coder, "coder"), (reviewer_role(coder, review or {}) if review else None, "reviewer")):
-                if role is not None:
-                    named = _named(roles, role, base, name)
-                    if named not in allowed:
-                        allowed.append(named)
-            project["roles"] = allowed
-            _write(files[name], project)
-            say(f"📦 Moved project '{name}' to roles: {', '.join(allowed)}")
-        _write(roles_path, roles)
-        _write(system_path, system)
-        for note in notes:
-            say(f"⚠️  {note}")
-        say(f"📦 The files as they were: {backup}")
-        return todo
+        moved = _projects(env, owners, directory, say) if directory.is_dir() else []
+        rescope(env, owners, say)
+        return moved
+
+
+def _projects(env: dict, owners, directory: Path, say) -> list[str]:
+    """Moves every project's file of before roles; the names of the projects moved."""
+    files = {p.stem: p for p in sorted(directory.glob("*.json")) if not p.name.startswith(".")}
+    found = {name: _read(path) for name, path in files.items()}
+    todo = [n for n, c in found.items() if isinstance(c, dict) and stale(c, owners)]
+    if not todo:
+        return []
+    roles_path, system_path = scopes.roles_file(env), scopes.system_file(env)
+    roles = scopes.load_roles(env)
+    system = scopes.load_system(env)
+    backup = directory / f".backup-{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}"
+    backup.mkdir(exist_ok=True)
+    for path in (roles_path, system_path, *(files[n] for n in todo)):
+        if path.exists():
+            shutil.copy2(path, backup / path.name)
+    notes = []
+    for name in todo:
+        config, review = modernize(found[name])
+        parts = scopes.split(config, owners)
+        _merge_system(system, parts["system"], notes, name)
+        coder = {k: v for k, v in parts["role"].items() if k not in ("label", "description", "briefing")}
+        coder = {"label": "Coding agent", "description": "Works on the repo: commits on its own branch.",
+                 **coder, "briefing": coder_briefing(coder)}
+        project = parts["project"]
+        allowed = [r for r in project.get("roles") or [] if isinstance(r, str)]
+        for role, base in ((coder, "coder"), (reviewer_role(coder, review or {}) if review else None, "reviewer")):
+            if role is not None:
+                named = _named(roles, role, base, name)
+                if named not in allowed:
+                    allowed.append(named)
+        project["roles"] = allowed
+        _write(files[name], project)
+        say(f"📦 Moved project '{name}' to roles: {', '.join(allowed)}")
+    _write(roles_path, roles)
+    _write(system_path, system)
+    for note in notes:
+        say(f"⚠️  {note}")
+    say(f"📦 The files as they were: {backup}")
+    return todo
 
 
 def main() -> int:

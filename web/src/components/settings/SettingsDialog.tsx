@@ -48,10 +48,11 @@ function Body({ settings, onClose, onSaved, onEditRole }: Props & { settings: Op
       <SettingsForm key={settings.opening} title="Sandbox settings" exists
         file={Object.entries({ auth, machine }).map(([k, f]) => `${k}: ${f.file}${f.exists ? '' : ' (not there yet)'}`).join(' · ')}
         config={{ auth: auth.config, machine: machine.config }} save={save}
-        cards={(draft, query) => <>
-          <AuthCards auth={auth} projects={settings.projects} draft={part(draft, 'auth')} query={query} onChanged={() => onSaved()} />
-          <SettingsCards declared={machine} scope="system" draft={part(draft, 'machine')} query={query} />
-        </>}
+        cards={(draft, query) => (
+          <SettingsCards declared={machine} scope="system" draft={part(draft, 'machine')} query={query}>
+            <AuthCards auth={auth} projects={settings.projects} draft={part(draft, 'auth')} query={query} onChanged={() => onSaved()} />
+          </SettingsCards>
+        )}
         onClose={onClose} onSaved={() => onSaved()} />
     );
   }

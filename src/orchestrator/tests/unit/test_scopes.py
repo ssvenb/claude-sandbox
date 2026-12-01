@@ -18,8 +18,10 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
     assert at("repo") == at("roles") == "project"
     assert at("briefing") == at("label") == at("description") == "role"
     assert at("agent") == at("agentVersion") == "role"
-    assert at("agents", "claude", "effort") == at("agents", "claude", "auth") == "role"
-    assert at("agents", "claude", "homeDir") == "system"                     # a setting's own scope
+    assert at("agents", "claude", "effort") == at("agents", "claude", "model") == "role"
+    assert at("agents", "claude", "homeDir") == at("agents", "claude", "homeMount") == "system"  # a setting's own scope
+    assert at("agents", "claude", "auth") == at("agents", "copilot", "auth") == "system"
+    assert at("plugins", "agent-status", "webhook") == at("plugins", "agent-status", "enabled") == "role"
     assert at("plugins", "token-auth", "tokens") == at("plugins", "token-auth", "enabled") == "role"
     assert at("plugins", "git-workspace", "baseBranch") == at("plugins", "git-workspace", "enabled") == "project"
     assert at("plugins", "git-workspace", "branchGuard") == "role"

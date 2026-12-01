@@ -1,14 +1,16 @@
-"""Scopes: which file a setting is made in. Every setting the sandbox, an agent or a plugin declares
-sits in one of three files, as its manifest says (`"scope"` on the setting, else on the manifest,
-else "project"):
+"""Scopes: the three layers a setting is made on, a file each. Every setting the sandbox, an agent
+or a plugin declares sits in one of them, as its manifest says (`"scope"` on the setting, else on
+the manifest, else "project"):
 
-    system   ~/.config/claude-sandbox/settings.json         this machine: where mirrors go, its CA
-                                                             certificates, where notifications go
-    role     ~/.config/claude-sandbox/roles.json, a role    what an agent may do and who it is: its
-             per key                                         tokens, route grants, sudo, its agent
-                                                             and model, its briefing
-    project  ~/.config/claude-sandbox/projects/<name>.json  the repo and what it needs: its Node,
-                                                             setup, dev server, routes, Docker
+    system   machine-wide: what concerns every sandbox       ~/.config/claude-sandbox/settings.json
+             (an agent's config directory, its mount and token, where mirrors go, CA certificates)
+    role     per role: what does not concern every sandbox   ~/.config/claude-sandbox/roles.json,
+             but must be shareable (its agent, version,      a role per key
+             model and effort, tokens, route grants, sudo,
+             where notifications go, its briefing)
+    project  per project: what concerns only the sandboxes   ~/.config/claude-sandbox/projects/<name>.json
+             of one project (its repo, Node, setup, dev
+             server, routes, Docker)
 
 All three have the project file's shape ("agent" at the top, "agents", "plugins"); a key sits only
 in the file of its scope, so they never overlap, and a run's configuration is the three laid side
@@ -114,7 +116,7 @@ def scope_at(path: tuple, owners) -> str:
     return scope_of(_index(owners).get(path[:2]), path[2])
 
 
-def _put(config: dict, path: tuple, value) -> None:
+def put(config: dict, path: tuple, value) -> None:
     for key in path[:-1]:
         config = config.setdefault(key, {})
     config[path[-1]] = copy.deepcopy(value)
@@ -124,7 +126,7 @@ def split(config: dict, owners) -> dict:
     """One configuration in the project file's shape, cut into the three files: {scope: its part}."""
     parts = {s: {} for s in SCOPES}
     for path, value in leaves(config or {}):
-        _put(parts[scope_at(path, owners)], path, value)
+        put(parts[scope_at(path, owners)], path, value)
     return parts
 
 
@@ -148,7 +150,7 @@ def merge(parts: dict, owners) -> dict:
     for scope in SCOPES:
         for path, value in leaves(parts.get(scope) or {}):
             if scope_at(path, owners) == scope:
-                _put(out, path, value)
+                put(out, path, value)
     return out
 
 

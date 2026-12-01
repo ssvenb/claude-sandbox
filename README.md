@@ -505,6 +505,8 @@ group), so nothing in the image holds against it.
 | `conflicts` | string[] | `[]` | Plugin names that must not be enabled at the same time. |
 | `requiredEnv` | string[] | `[]` | Variables of its declared settings that must be non-empty while this plugin is enabled (the form marks those settings required). |
 | `sibling` | bool | `false` | What its host.sh hands the sandbox (or, through `sibling_pass`, siblings alone) and its container stages fit any container of the run's own beside the sandbox too, which then takes them; see [Sibling plugins](#sibling-plugins). |
+| `scope` | string | `"project"` | The layer its switch (`enabled`) and its settings are made on: `system`, `role` or `project`. See [Declaring settings](#declaring-settings). |
+| `section` | string | its name | Where the settings form shows its switch and settings: a section the sandbox defines, by key (`"agent"`), else its own, titled so. |
 | `settings` | object[] | `[]` | The settings this plugin reads, for the web UI's settings form. See [Declaring settings](#declaring-settings). |
 
 Validation (`conflicts`, `requiredEnv`, `requires`) runs on the host **before** the image is
@@ -546,6 +548,41 @@ these, and the web server (`src/server/domain/projects.py`) checks values agains
 ]
 ```
 
+#### Three layers
+
+A plugin or an agent exposes each of its settings on one of three layers, its `scope` (on the
+setting, else on the manifest, else `project`), and the setting is made in that layer's file and
+nowhere else:
+
+| Layer | `scope` | File | For |
+|-------|---------|------|-----|
+| Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **Settings**) | what concerns every sandbox on this machine: an agent's config directory, whether it is mounted, its token; where mirrors go; the CA certificates |
+| Per role | `role` | a role in `~/.config/claude-sandbox/roles.json` (the menu's **Roles**) | what does not concern every sandbox but must be shareable between projects: which agent runs, its version, model and effort; what it may do (tokens, grants, sudo); where its notifications go |
+| Per project | `project` | `~/.config/claude-sandbox/projects/<name>.json` (a project's gear) | what concerns only the sandboxes of one project: its repo, its Node and setup, its dev server, its routes |
+
+A run's configuration is the three laid side by side (`src/orchestrator/scopes.py`); a key in
+another layer's file is refused, and `run.sh` (and the web server) moves those whose layer changed
+on their own when they start (`src/orchestrator/migrate.py`).
+
+#### Sections
+
+The form has no groups of its own: it is one list of sections. The sandbox defines some in
+`kernel.json` (`general`, `agent`), and each owner puts each setting, with `section`, in one of
+those (by its key) or in a section of its own (by its title); without one, a setting goes in the
+manifest's `section`, else in a section titled with the owner's name, which also holds a plugin's
+switch. A section of an agent's or a plugin's own is its alone: no other owner can put a setting
+in it. A plugin may be one agent's alone (`requiredAgent`), its settings with it; an agent's
+settings are never tied to a plugin. A role's form shows only the agent the role runs and the
+plugins of that agent.
+
+```json
+{ "name": "claude", "scope": "role", "section": "Claude Code",
+  "settings": [
+    { "key": "effort", "section": "agent", "type": "enum", "choices": ["low", "high"] },
+    { "key": "homeDir", "scope": "system", "type": "path" }
+  ] }
+```
+
 Each entry names its `key` in its owner's section. A plugin's stages read it there with
 `plugin_config`; with `env`, `run.sh` hands every stage its value as that variable too
 (`$AGENT_WORKSPACE_CLEANUP`, a switch as `1`/`0`), which is how the agents, the sandbox's own
@@ -562,9 +599,11 @@ settings and most plugins read theirs. The rest:
 | `monospace` | Draw the field in a fixed-width font (commands, paths). |
 | `when` | Inside an `object`: show (and check) the field only while a sibling has one of these values, e.g. `{"type": ["header", "bearer"]}`. |
 | `title` | On a list's `object` items: the field whose value titles each item. |
+| `scope` | The layer it is made on: `system`, `role` or `project` (default: its manifest's). |
+| `section` | Where the form shows it: a section the sandbox defines (its key), else one of its owner's own (its title). Default: its manifest's. |
 
 `tests/test_manifests.py` keeps the declarations sound: every setting has a key, unique to its
-owner, and no two owners read the same variable.
+owner, no two owners read the same variable, and no owner shows a setting in another's section.
 
 ### `install.sh` — build stage (root)
 
@@ -675,7 +714,7 @@ request, with its CI). An item is `{title, url}` plus optional `ref` (a short id
 | `web_note TEXT` | one line saying why there is nothing to list |
 | `web_poll SECONDS` | nothing: has the server describe the project at least this often, page or no page (see [Watching and starting](#watching-and-starting-web_poll-web_start)) |
 | `web_start JSON` | nothing: a session the server starts by itself, once per `key`, removed when its agent has finished |
-| `web_on_status CMD [ARG]…` | nothing: a command the server runs on this machine each time one of the project's sessions changes status as its dot shows it (idle with background tasks running counts as working), with `{project, run_id, session, url, status, before}` as JSON on stdin; `url` is the session's page, a status is `starting`, `working`, `idle`, `question` or `null` once it ended (agent-status posts its webhook from it) |
+| `web_on_status CMD [ARG]…` | nothing: a command the server runs on this machine each time one of the project's sessions changes status as its dot shows it, as that session's role has it (a session of another than the project's first role: `run.sh --web --role`) (idle with background tasks running counts as working), with `{project, run_id, session, url, status, before}` as JSON on stdin; `url` is the session's page, a status is `starting`, `working`, `idle`, `question` or `null` once it ended (agent-status posts its webhook from it) |
 | `web_checkout GLOB` | where a run's `/workspace` is on this machine, `{run_id}` standing for the run: its session's `workspace` |
 | `web_command NAME CMD [ARG]…` | a command the server runs in a run's checkout (see `web_checkout`), with the run's id in `WEB_RUN_ID`, when the plugin's page code asks (`GET /api/sessions/<id>/plugins/<plugin>/commands/<NAME>`); the JSON it prints is the answer. The checkout is the agent's, `.git/config` included: run git there through `docker exec … sandbox-$WEB_RUN_ID`, never on this machine |
 | `web_server CMD [ARG]…` | an HTTP server of the plugin's, started on the first request under `/plugins/<plugin>/` and handed every such request (WebSockets too), behind the web UI's own guard; one for all projects, listening on the unix socket `$WEB_SOCKET` under the base path `$WEB_BASE` |

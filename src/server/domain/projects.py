@@ -76,6 +76,7 @@ def plugin_manifests():
         found.append({"name": name, "description": meta.get("description", ""), "scope": meta["scope"],
                       "defaultEnabled": bool(meta.get("defaultEnabled")),
                       "requiredAgent": meta.get("requiredAgent"), "example": example.get(name),
+                      **({"section": meta["section"]} if isinstance(meta.get("section"), str) else {}),
                       "settings": meta.get("settings", [])})
     return found
 
@@ -87,6 +88,7 @@ def agent_manifests():
         meta = _manifest(manifest)
         if meta is not None:
             found.append({"name": manifest.parent.name, "description": meta.get("description", ""),
+                          **({"section": meta["section"]} if isinstance(meta.get("section"), str) else {}),
                           "settings": meta.get("settings", [])})
     return found
 
@@ -94,7 +96,7 @@ def agent_manifests():
 def kernel_manifest():
     """The settings of the sandbox itself, outside any agent or plugin."""
     meta = _manifest(paths.KERNEL) or {}
-    return {"description": meta.get("description", ""), "settings": meta.get("settings", [])}
+    return {"description": meta.get("description", ""), "sections": meta.get("sections", []), "settings": meta.get("settings", [])}
 
 
 def manifest_owners():

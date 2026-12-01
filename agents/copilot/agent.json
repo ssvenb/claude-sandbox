@@ -2,6 +2,7 @@
   "name": "copilot",
   "description": "GitHub Copilot CLI, started with --allow-all (every tool, path and URL pre-approved).",
   "scope": "role",
+  "section": "GitHub Copilot",
   "managedSettings": "/etc/github-copilot/managed-settings.json",
   "npmPackage": "@github/copilot",
   "git": {
@@ -11,6 +12,7 @@
   "settings": [
     {
       "key": "homeMount",
+      "scope": "system",
       "env": "COPILOT_HOME_MOUNT",
       "type": "boolean",
       "label": "Mount ~/.copilot",
@@ -28,6 +30,7 @@
     },
     {
       "key": "auth",
+      "scope": "system",
       "env": "COPILOT_AUTH",
       "type": "auth",
       "auth": "copilot-token",

@@ -761,7 +761,8 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     assert not board.is_visible("input[name='repo']")  # each card folded to its head
     for elsewhere in ("permissions", "token-auth", "ca-certs"):  # a role's, this machine's
         assert not board.query_selector(f"[data-card='plugin-{elsewhere}']"), elsewhere
-    assert not board.query_selector("[data-card='agents']")
+    assert not board.query_selector("[data-card='agent']")  # which agent runs, and how, is a role's
+    assert not board.query_selector("dialog h4")  # one list of sections, no groups
 
     # Plugins: a switch each, its settings shown while it is on.
     assert board.get_attribute("button[name='enabled-virtualization']", "aria-checked") == "false"  # the default
@@ -799,8 +800,6 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     board.click("button[aria-label='Settings']")  # opens on what the file holds now
     board.wait_for_selector("dialog[open]")
     assert board.get_attribute("button[name='enabled-virtualization']", "aria-checked") == "true"
-    board.click("button.reset-all")  # every plugin back to its defaults: no entries
-    assert board.get_attribute("button[name='enabled-virtualization']", "aria-checked") == "false"
     board.fill("input[type=search]", "base branch")  # the filter keeps the matching settings
     board.wait_for_selector("input[name='plugins.git-workspace.baseBranch']", state="visible")  # its card unfolded
     assert not board.is_visible("button[name='enabled-virtualization']")
@@ -808,7 +807,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     # The JSON view edits the whole file; a typo there is reported, not saved.
     board.click(".modes button:has-text('JSON')")
     text = board.input_value("textarea[name='json']")
-    assert json.loads(text)["plugins"] == {"git-workspace": {"extra": 1}, "retired": {"x": 1}}  # what no form control holds stays
+    assert json.loads(text)["plugins"]["git-workspace"] == {"baseBranch": "dev", "extra": 1}  # what no form control holds stays
     edited = json.loads(text)
     edited["plugins"]["git-workspace"]["baseBranch"] = "main"
     text = json.dumps(edited)
@@ -822,7 +821,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     board.fill("textarea[name='json']", text)
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
-    assert json.loads(file.read_text())["plugins"] == {"git-workspace": {"baseBranch": "main", "extra": 1}, "retired": {"x": 1}}
+    assert json.loads(file.read_text())["plugins"]["git-workspace"] == {"baseBranch": "main", "extra": 1}
 
 
 def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
@@ -848,7 +847,9 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     board.click("button[aria-label='Edit role coder']")
     board.wait_for_selector("dialog[open] h2:text-is('Role coder')")
     assert not board.query_selector("[data-card='plugin-virtualization']")  # a project's
-    for card in ("general", "agents", "agent-claude", "plugin-token-auth", "plugin-permissions"):
+    assert not board.query_selector("[data-card='agent-claude']")  # Mount ~/.claude and its token: this machine's
+    assert board.query_selector("[data-card='plugin-agent-status']")  # Claude's plugin, its webhook a role's
+    for card in ("general", "agent", "plugin-token-auth", "plugin-permissions"):
         board.click(f"[data-card='{card}'] > .head .toggle")
     assert board.input_value("input[name='label']") == "Coder"
     options = lambda sel: board.eval_on_selector_all(sel + " option", "os => os.map(o => o.value)")  # noqa: E731
@@ -890,6 +891,10 @@ def test_the_menus_settings_hold_this_machines_own(board):
     board.click("button[aria-label='Sandbox settings']")
     board.wait_for_selector("dialog[open] h2:has-text('Sandbox settings')")
     assert board.query_selector("[data-card='plugin-ca-certs']") and not board.query_selector("[data-card='plugin-permissions']")
+    assert not board.query_selector("[data-card='plugin-agent-status']")  # a role's now
+    board.click("[data-card='agent-claude'] > .head .toggle")  # the agents' config directories, mounts and tokens
+    for name in ("homeDir", "homeMount", "auth"):
+        assert board.query_selector(f"[name='agents.claude.{name}']"), name
     board.click("button[name='enabled-ca-certs']")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")

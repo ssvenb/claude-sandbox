@@ -144,3 +144,38 @@ def test_by_hand_it_says_whether_there_was_anything(home, monkeypatch, capsys):
     home.write("app", {"repo": "/a"})
     assert migrate.main() == 0 and "Moved project 'app'" in capsys.readouterr().out
     assert migrate.main() == 0 and "Nothing to move" in capsys.readouterr().out
+
+
+# --- a setting whose scope changed: moved between the roles and this machine's settings ---------
+
+def test_a_roles_setting_now_made_on_this_machine_moves_there(home):
+    """Mount ~/.claude and the agents' tokens were a role's, and are this machine's now."""
+    (home.dir.parent / "roles.json").write_text(json.dumps({
+        "coder": {"label": "C", "agents": {"claude": {"effort": "high", "homeMount": False, "auth": "mine"}}},
+        "reviewer": {"agents": {"claude": {"homeMount": True}}}}))
+    said = []
+    assert migrate.migrate(home.env, say=said.append) == []
+    assert home.roles() == {"coder": {"label": "C", "agents": {"claude": {"effort": "high"}}}, "reviewer": {}}
+    assert home.system() == {"agents": {"claude": {"homeMount": False, "auth": "mine"}}}  # the first role's
+    assert '⚠️  reviewer: .agents["claude"].homeMount differs from the sandbox\'s settings, which keep theirs' in said
+    assert any(line.startswith("📦 The files as they were: ") for line in said)
+
+
+def test_a_machines_setting_now_made_in_a_role_goes_to_every_role(home):
+    """agent-status's webhook was this machine's, and is a role's now: each role keeps its own."""
+    (home.dir.parent / "settings.json").write_text(json.dumps({
+        "plugins": {"agent-status": {"webhook": "https://hook", "enabled": True}, "ca-certs": {"dir": "/c"}}}))
+    (home.dir.parent / "roles.json").write_text(json.dumps({
+        "coder": {}, "quiet": {"plugins": {"agent-status": {"enabled": False}}}}))
+    migrate.migrate(home.env, say=lambda _: None)
+    assert home.system() == {"plugins": {"ca-certs": {"dir": "/c"}}}
+    assert home.roles() == {"coder": {"plugins": {"agent-status": {"webhook": "https://hook", "enabled": True}}},
+                            "quiet": {"plugins": {"agent-status": {"enabled": False, "webhook": "https://hook"}}}}
+
+
+def test_files_already_in_place_are_left_alone(home):
+    (home.dir.parent / "roles.json").write_text(json.dumps({"coder": {"agents": {"claude": {"effort": "high"}}}}))
+    (home.dir.parent / "settings.json").write_text(json.dumps({"agents": {"claude": {"homeMount": False}}}))
+    said = []
+    migrate.migrate(home.env, say=said.append)
+    assert said == [] and not list(home.dir.parent.glob(".backup-*"))

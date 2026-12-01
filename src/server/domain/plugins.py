@@ -18,6 +18,8 @@ from domain import projects, sessions, state
 from infra import paths
 from pydantic import TypeAdapter, ValidationError
 
+from orchestrator import scopes
+
 OFFERS = ("model", "models", "effort", "efforts", "commands")  # what an agent offers on `ready`; see agent_offers()
 
 
@@ -72,23 +74,51 @@ def drawable(found):
             "session_items": keep(found.get("session_items"), "the session items"), "notes": notes}
 
 
+def status_commands(project, role):
+    """The web_on_status commands for a session of `project` run as `role` (a role makes some of
+    them: agent-status's webhook): the project's description's for its first role, else what
+    `run.sh --web --role` says, asked again only once one of the files it comes from changed."""
+    allowed = projects.allowed_roles(project)
+    if not role or role == (allowed[0] if allowed else ""):
+        commands = state.described.get(project, {}).get("on_status")
+        return commands if isinstance(commands, dict) else {}
+    files = (projects.config_file(project), scopes.roles_file(os.environ), scopes.system_file(os.environ))
+    stamp = tuple(f.stat().st_mtime_ns if f.exists() else None for f in files)
+    known = state.role_status.get((project, role))
+    if known and known[0] == stamp:
+        return known[1]
+    try:
+        done = subprocess.run([str(paths.RUN_SH), "--web", "--project", project, "--role", role], cwd=Path.home(),
+                              capture_output=True, text=True, timeout=120)
+        found = json.loads(done.stdout) if not done.returncode else {}
+        commands = found.get("on_status") if isinstance(found, dict) else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        commands = None
+    commands = commands if isinstance(commands, dict) else {}
+    state.role_status[(project, role)] = (stamp, commands)
+    return commands
+
+
 def on_status(last):
-    """Runs each project's plugins' web_on_status commands for every session whose status, as the
-    page shows it, changed since `last` (id → status, updated here); not for one first seen."""
-    runs = []
+    """Runs the web_on_status commands of each session's plugins, as its project and role have
+    them, for every session whose status, as the page shows it, changed since `last` (id → status,
+    updated here); not for one first seen."""
+    changes = []
     with state.lock:
         for s in state.sessions.values():
             status, before = s.shown(), last.get(s.id, "unseen")
             last[s.id] = status
-            commands = state.described.get(s.project, {}).get("on_status") or {}
-            if before in ("unseen", status) or not isinstance(commands, dict):
+            if before in ("unseen", status):
                 continue
             page = f"{state.page_origin}/chat#{s.id}" if state.page_origin else ""
-            event = json.dumps({"project": s.project, "run_id": s.run_id, "session": s.id, "url": page,
-                                "status": status, "before": before})
-            runs += [(plugin, command, event) for plugin, command in commands.items() if isinstance(command, list)]
+            changes.append((s.project, s.role, json.dumps({"project": s.project, "run_id": s.run_id, "session": s.id,
+                                                           "url": page, "status": status, "before": before})))
         for gone in last.keys() - state.sessions.keys():
             del last[gone]
+    runs = []
+    for project, role, event in changes:
+        commands = status_commands(project, role)
+        runs += [(plugin, command, event) for plugin, command in commands.items() if isinstance(command, list)]
     for run in runs:
         threading.Thread(target=run_on_status, args=run, daemon=True).start()
 

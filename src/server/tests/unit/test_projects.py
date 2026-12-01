@@ -24,10 +24,12 @@ def shipped(tmp_path, monkeypatch):
     def put(path, data):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data if isinstance(data, str) else json.dumps(data))
-    put(tmp_path / "kernel.json", {"description": "The sandbox.", "settings": [{"key": "agent", "type": "enum", "choices": ["claude"]}]})
-    put(tmp_path / "agents/claude/agent.json", {"description": "Claude.", "settings": [{"key": "effort", "type": "enum", "choices": ["low", "high"]}]})
+    put(tmp_path / "kernel.json", {"description": "The sandbox.", "sections": [{"key": "agent", "title": "Agent"}],
+                                   "settings": [{"key": "agent", "type": "enum", "choices": ["claude"], "section": "agent"}]})
+    put(tmp_path / "agents/claude/agent.json", {"description": "Claude.", "section": "Claude Code",
+                                                "settings": [{"key": "effort", "type": "enum", "choices": ["low", "high"], "section": "agent"}]})
     put(tmp_path / "agents/broken/agent.json", "{")
-    put(tmp_path / "plugins/kvm/plugin.json", {"description": "VMs.", "scope": "project",
+    put(tmp_path / "plugins/kvm/plugin.json", {"description": "VMs.", "scope": "project", "section": "Machines",
                                                "settings": [{"key": "briefing", "type": "text"}, {"key": "cpus", "type": "integer", "scope": "role"}, "odd"]})
     put(tmp_path / "plugins/gh/plugin.json", {"defaultEnabled": True, "requiredAgent": "claude",
                                               "settings": [{"key": "auth", "type": "auth", "auth": "github-app", "fills": {}}]})
@@ -44,12 +46,14 @@ def shipped(tmp_path, monkeypatch):
 
 
 def test_every_shipped_manifest_is_offered_with_its_settings_and_example(shipped):
-    assert projects.kernel_manifest() == {"description": "The sandbox.", "settings": [{"key": "agent", "type": "enum", "choices": ["claude"], "scope": "project"}]}
-    assert projects.agent_manifests() == [{"name": "claude", "description": "Claude.",
-                                           "settings": [{"key": "effort", "type": "enum", "choices": ["low", "high"], "scope": "project"}]}]
+    # The sandbox's sections, and where each owner puts its settings (README, "Declaring settings").
+    assert projects.kernel_manifest() == {"description": "The sandbox.", "sections": [{"key": "agent", "title": "Agent"}],
+                                          "settings": [{"key": "agent", "type": "enum", "choices": ["claude"], "section": "agent", "scope": "project"}]}
+    assert projects.agent_manifests() == [{"name": "claude", "description": "Claude.", "section": "Claude Code",
+                                           "settings": [{"key": "effort", "type": "enum", "choices": ["low", "high"], "section": "agent", "scope": "project"}]}]
     gh, kvm = projects.plugin_manifests()
     # Each setting says the file it is made in: its own scope, else its manifest's (scopes.py).
-    assert kvm == {"name": "kvm", "description": "VMs.", "scope": "project", "defaultEnabled": False, "requiredAgent": None,
+    assert kvm == {"name": "kvm", "description": "VMs.", "scope": "project", "section": "Machines", "defaultEnabled": False, "requiredAgent": None,
                    "example": {"briefing": "VMs"}, "settings": [{"key": "briefing", "type": "text", "scope": "project"},
                                                                 {"key": "cpus", "type": "integer", "scope": "role"}]}
     assert (gh["name"], gh["description"], gh["scope"], gh["defaultEnabled"], gh["requiredAgent"], gh["example"]) == ("gh", "", "project", True, "claude", None)
@@ -58,7 +62,7 @@ def test_every_shipped_manifest_is_offered_with_its_settings_and_example(shipped
 def test_without_an_example_or_a_kernel_the_manifests_are_still_offered(shipped):
     (shipped / "example.json").write_text("{")
     (shipped / "kernel.json").unlink()
-    assert projects.kernel_manifest() == {"description": "", "settings": []}
+    assert projects.kernel_manifest() == {"description": "", "sections": [], "settings": []}
     assert [p["example"] for p in projects.plugin_manifests()] == [None, None]
 
 

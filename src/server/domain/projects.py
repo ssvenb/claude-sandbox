@@ -76,7 +76,7 @@ def plugin_manifests():
         found.append({"name": name, "description": meta.get("description", ""), "scope": meta["scope"],
                       "defaultEnabled": bool(meta.get("defaultEnabled")),
                       "requiredAgent": meta.get("requiredAgent"), "example": example.get(name),
-                      **({"section": meta["section"]} if isinstance(meta.get("section"), str) else {}),
+                      **{k: meta[k] for k in ("title", "section") if isinstance(meta.get(k), str)},
                       "settings": meta.get("settings", [])})
     return found
 
@@ -88,7 +88,7 @@ def agent_manifests():
         meta = _manifest(manifest)
         if meta is not None:
             found.append({"name": manifest.parent.name, "description": meta.get("description", ""),
-                          **({"section": meta["section"]} if isinstance(meta.get("section"), str) else {}),
+                          **{k: meta[k] for k in ("title", "section") if isinstance(meta.get(k), str)},
                           "settings": meta.get("settings", [])})
     return found
 

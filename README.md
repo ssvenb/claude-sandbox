@@ -506,7 +506,8 @@ group), so nothing in the image holds against it.
 | `requiredEnv` | string[] | `[]` | Variables of its declared settings that must be non-empty while this plugin is enabled (the form marks those settings required). |
 | `sibling` | bool | `false` | What its host.sh hands the sandbox (or, through `sibling_pass`, siblings alone) and its container stages fit any container of the run's own beside the sandbox too, which then takes them; see [Sibling plugins](#sibling-plugins). |
 | `scope` | string | `"project"` | The layer its switch (`enabled`) and its settings are made on: `system`, `role` or `project`. See [Declaring settings](#declaring-settings). |
-| `section` | string | its name | Where the settings form shows its switch and settings: a section the sandbox defines, by key (`"agent"`), else its own, titled so. |
+| `title` | string | — | Its readable name (`"CA certificates"`), which titles its section in the settings form, or heads its settings in a section the sandbox defines. Required. |
+| `section` | string | its `title` | Where the settings form shows its switch and settings: a section the sandbox defines, by key (`"agent"`), else its own, titled so. |
 | `settings` | object[] | `[]` | The settings this plugin reads, for the web UI's settings form. See [Declaring settings](#declaring-settings). |
 
 Validation (`conflicts`, `requiredEnv`, `requires`) runs on the host **before** the image is
@@ -567,16 +568,17 @@ on their own when they start (`src/orchestrator/migrate.py`).
 #### Sections
 
 The form has no groups of its own: it is one list of sections. The sandbox defines some in
-`kernel.json` (`general`, `agent`), and each owner puts each setting, with `section`, in one of
-those (by its key) or in a section of its own (by its title); without one, a setting goes in the
-manifest's `section`, else in a section titled with the owner's name, which also holds a plugin's
-switch. A section of an agent's or a plugin's own is its alone: no other owner can put a setting
+`kernel.json` (`general`; `agent`: which agent a role runs and how; `agents`: what each agent takes
+from this machine, in Settings), and each owner puts each setting, with `section`, in one of
+those (by its key), there under the owner's readable name (its manifest's `title`), or in a
+section of its own (by its title); without one, a setting goes in the manifest's `section`, else
+in a section titled with the owner's `title`, which also holds a plugin's switch. A section of an agent's or a plugin's own is its alone: no other owner can put a setting
 in it. A plugin may be one agent's alone (`requiredAgent`), its settings with it; an agent's
 settings are never tied to a plugin. A role's form shows only the agent the role runs and the
 plugins of that agent.
 
 ```json
-{ "name": "claude", "scope": "role", "section": "Claude Code",
+{ "name": "claude", "title": "Claude Code", "scope": "role", "section": "agents",
   "settings": [
     { "key": "effort", "section": "agent", "type": "enum", "choices": ["low", "high"] },
     { "key": "homeDir", "scope": "system", "type": "path" }

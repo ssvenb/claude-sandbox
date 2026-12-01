@@ -5,46 +5,56 @@ import { SettingsCards } from '@ui/components/settings/SettingsCards';
 import { inForm } from './controls';
 
 const plugin = (over: Partial<PluginManifest>): PluginManifest => ({ name: 'p', settings: [], defaultEnabled: false, ...over });
-const sections = [{ key: 'general', title: 'General' }, { key: 'agent', title: 'Agent' }];
+const sections = [{ key: 'general', title: 'General' }, { key: 'agent', title: 'Agent' }, { key: 'agents', title: 'Agents' }];
 const declared: ProjectConfig = {
   file: '', exists: true, config: {},
   kernel: { sections, settings: [{ key: 'agent', label: 'Agent', section: 'agent' }, { key: 'memory', label: 'Memory' }] },
-  agents: [{ name: 'claude', section: 'Claude Code', settings: [{ key: 'model', label: 'Model', section: 'agent' }, { key: 'home', label: 'Home' }] }],
+  agents: [{ name: 'claude', title: 'Claude Code', section: 'agents', settings: [{ key: 'model', label: 'Model', section: 'agent' }, { key: 'home', label: 'Home' }] }],
   plugins: [
-    plugin({ name: 'kvm', settings: [{ key: 'briefing', label: 'Briefing' }, { key: 'token', label: 'Token', env: 'KVM_TOKEN' }], requiredEnv: ['KVM_TOKEN'] }),
-    plugin({ name: 'gh', defaultEnabled: true }),
-    plugin({ name: 'claude-only', requiredAgent: 'claude' }),
-    // Asks for the Claude Code section, which is claude's: it gets one of its own of that title.
-    plugin({ name: 'grabby', section: 'Claude Code', settings: [{ key: 'x', label: 'X' }] }),
+    plugin({ name: 'kvm', title: 'Virtual machines', section: 'Machines', settings: [{ key: 'briefing', label: 'Briefing' }, { key: 'token', label: 'Token', env: 'KVM_TOKEN' }], requiredEnv: ['KVM_TOKEN'] }),
+    plugin({ name: 'gh', title: 'GitHub', defaultEnabled: true }),
+    plugin({ name: 'claude-only', requiredAgent: 'claude' }),  // no readable name: its own
+    // Asks for kvm's Machines section: it gets one of its own of that title.
+    plugin({ name: 'grabby', section: 'Machines', settings: [{ key: 'x', label: 'X' }] }),
     // Lives in the sandbox's Agent section: its switch is a field there, and so is its setting.
-    plugin({ name: 'hooks', section: 'agent', defaultEnabled: true, settings: [{ key: 'hook', label: 'Hook' }] }),
+    plugin({ name: 'hooks', title: 'Hooks', section: 'agent', defaultEnabled: true, settings: [{ key: 'hook', label: 'Hook' }] }),
   ],
 };
 const cards = (draft: JsonObject) => inForm(() => <SettingsCards declared={declared} draft={draft} query="" />);
 const card = (key: string) => document.querySelector(`[data-card=${key}]`)!;
 const titles = () => [...document.querySelectorAll('.card > .head b')].map(b => b.textContent);
 const labels = (key: string) => [...card(key).querySelectorAll('.fields > .field > .label label')].map(l => l.textContent);
+const groups = (key: string) => [...card(key).querySelectorAll('.fields > h5.group')].map(h => h.textContent);
 
 describe('SettingsCards', () => {
-  it("is one list of sections, the sandbox's first, then the agents' and plugins' own, without group headings", () => {
+  it("is one list of sections, the sandbox's first, then the agents' and plugins' own, by their readable names", () => {
     cards({});
-    expect(titles()).toEqual(['General', 'Agent', 'Claude Code', 'kvm', 'gh', 'claude-only', 'Claude Code']);
-    expect(document.querySelectorAll('h4, h5')).toHaveLength(0);
+    expect(titles()).toEqual(['General', 'Agent', 'Agents', 'Machines', 'GitHub', 'claude-only', 'Machines']);
+    expect(document.querySelectorAll('h4')).toHaveLength(0);
     expect(document.querySelectorAll('.stack')).toHaveLength(1);
   });
 
-  it("puts each setting in the section its owner names: the sandbox's by key, else the owner's own", () => {
+  it("puts each setting in the section its owner names: the sandbox's by key, there under the owner's name", () => {
     cards({});
     expect(labels('general')).toEqual(['Repository', 'Roles', 'Memory']);  // the sandbox's, unnamed: General
-    expect(labels('agent')).toEqual(['Agent', 'Model', 'hooks', 'Hook']);
-    expect(labels('agent-claude')).toEqual(['Home']);
-    expect(card('agent-claude').querySelector('.head b')!.textContent).toBe('Claude Code');
+    expect(labels('agent')).toEqual(['Agent', 'Model', 'Enabled', 'Hook']);
+    expect(groups('agent')).toEqual(['Claude Code', 'Hooks']);  // the sandbox's own: no heading
+    expect(labels('agents')).toEqual(['Home']);
+    expect(groups('agents')).toEqual(['Claude Code']);
   });
 
   it("never puts a setting in another owner's section", () => {
     cards({});
-    expect(labels('agent-claude')).toEqual(['Home']);
+    expect(labels('plugin-kvm')).toEqual(['Briefing', 'Token*']);  // * required
     expect(labels('plugin-grabby')).toEqual(['X']);  // its own card, though titled alike
+  });
+
+  it("finds an agent's settings by its name, its heading going with those the filter leaves out", () => {
+    inForm(() => <SettingsCards declared={declared} draft={{}} query="claude code" />);
+    expect(card('agents').className).not.toContain('hidden');
+    inForm(() => <SettingsCards declared={declared} draft={{}} query="hook" />);
+    expect([...document.querySelectorAll('[data-card=agent] h5.group')].map(h => [h.textContent, h.className]))
+      .toContainEqual(['Claude Code', 'group hidden']);
   });
 
   it("writes the sandbox's settings at the top of the file, an agent's and a plugin's in their sections", () => {
@@ -71,9 +81,9 @@ describe('SettingsCards', () => {
   it("a plugin in the sandbox's section has its switch there, and its settings go while it is off", () => {
     const draft: JsonObject = {};
     cards(draft);
-    fireEvent.click(screen.getByRole('switch', { name: 'hooks', hidden: true }));
+    fireEvent.click(screen.getByRole('switch', { name: 'hooks enabled', hidden: true }));
     expect(draft).toEqual({ plugins: { hooks: { enabled: false } } });
-    expect(labels('agent')).toEqual(['Agent', 'Model', 'hooks']);
+    expect(labels('agent')).toEqual(['Agent', 'Model', 'Enabled']);
   });
 
   it("marks a setting the plugin needs in the environment as required", () => {
@@ -92,8 +102,8 @@ describe('SettingsCards', () => {
       kernel: { sections, settings: [{ key: 'agent', label: 'Agent', scope: 'role', section: 'agent', type: 'enum', choices: ['claude', 'copilot'], default: 'claude' },
         { key: 'memory', label: 'Memory', scope: 'project' }] },
       agents: [
-        { name: 'claude', settings: [{ key: 'model', label: 'Model', scope: 'role', section: 'agent' }, { key: 'mirror', label: 'Mirror', scope: 'system' }] },
-        { name: 'copilot', settings: [{ key: 'tone', label: 'Tone', scope: 'role', section: 'agent' }, { key: 'dir', label: 'Copilot dir', scope: 'system' }] },
+        { name: 'claude', title: 'Claude Code', section: 'agents', settings: [{ key: 'model', label: 'Model', scope: 'role', section: 'agent' }, { key: 'mirror', label: 'Mirror', scope: 'system' }] },
+        { name: 'copilot', title: 'GitHub Copilot', section: 'agents', settings: [{ key: 'tone', label: 'Tone', scope: 'role', section: 'agent' }, { key: 'dir', label: 'Copilot dir', scope: 'system' }] },
       ],
       plugins: [
         plugin({ name: 'tokens', scope: 'role', settings: [{ key: 'access', label: 'Access', scope: 'role' }] }),
@@ -139,11 +149,12 @@ describe('SettingsCards', () => {
       expect(draft).toEqual({ roles: ['reviewer', 'coder'] });  // in the order ticked: the first is a session's own
     });
 
-    it("this machine's form has only its own, every agent's", () => {
+    it("this machine's form has only its own, every agent's in one Agents block under its name", () => {
       at('system');
       expect(card('general')).toBeNull();
-      expect(labels('agent-claude')).toEqual(['Mirror']);
-      expect(labels('agent-copilot')).toEqual(['Copilot dir']);
+      expect(labels('agents')).toEqual(['Mirror', 'Copilot dir']);
+      expect(groups('agents')).toEqual(['Claude Code', 'GitHub Copilot']);
+      expect(card('agent-claude')).toBeNull();
       expect(labels('plugin-certs')).toEqual(['Dir']);
       expect(card('plugin-proxy')).toBeNull();
     });

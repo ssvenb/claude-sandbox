@@ -1,5 +1,6 @@
 {
   "name": "data-mounts",
+  "title": "Data mounts",
   "description": "Mounts the project's own persistent data directory, ~/.local/share/claude-sandbox/data/<project> on the host, at /data, so files survive from one session to the next. Security: unless read-only, anything the agent writes there lands on your host as you.",
   "scope": "role",
   "priority": 15,

@@ -163,6 +163,8 @@ export interface PlanItem {
 
 export interface PluginManifest {
   name: string;
+  /** Its readable name, which the form shows; its name without one */
+  title?: string;
   description?: string;
   /** Where the form shows its settings and its switch: a section the sandbox defines (its key), else its own, titled so; its name by default */
   section?: string;
@@ -287,6 +289,8 @@ export interface SettingSpec {
 
 export interface SettingsPart {
   name: string;
+  /** Its readable name, which the form shows; its name without one */
+  title?: string;
   description?: string;
   /** Where the form shows its settings and its switch: a section the sandbox defines (its key), else its own, titled so; its name by default */
   section?: string;

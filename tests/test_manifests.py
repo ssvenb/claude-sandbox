@@ -132,8 +132,15 @@ CORE_SECTIONS = {s["key"]: s["title"] for s in KERNEL["sections"]}
 def sections_of(owner, path):
     """The sections an owner's settings are shown in: its own (the manifest's, else its name) and each setting's."""
     manifest = json.loads(path.read_text())
-    home = manifest.get("section", owner.split("/")[-1])
+    home = manifest.get("section", manifest.get("title"))
     return {home} | {s["section"] for s in manifest.get("settings", []) if "section" in s}
+
+
+@pytest.mark.parametrize("owner,path", OWNERS[1:], ids=[o for o, _ in OWNERS[1:]])
+def test_every_agent_and_plugin_has_a_readable_name(owner, path):
+    """What the settings form titles its section and its settings with, not its directory's name."""
+    m = json.loads(path.read_text())
+    assert isinstance(m.get("title"), str) and m["title"].strip() and m["title"] != m["name"], owner
 
 
 def test_the_sandbox_defines_its_sections_once_and_puts_its_own_settings_in_them():

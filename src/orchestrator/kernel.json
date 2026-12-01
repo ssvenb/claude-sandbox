@@ -10,6 +10,11 @@
       "key": "agent",
       "title": "Agent",
       "description": "Which agent runs, its version, and how it works: what the agents and the plugins set about the agent itself."
+    },
+    {
+      "key": "agents",
+      "title": "Agents",
+      "description": "What each agent takes from this machine: its config directory, whether it is mounted, the token it runs with."
     }
   ],
   "settings": [

@@ -1,5 +1,6 @@
 {
   "name": "virtualization",
+  "title": "Docker and VMs",
   "description": "What the project needs to run containers and virtual machines: a Docker daemon of the sandbox's own (under the host's Sysbox runtime), and the host's /dev/kvm with QEMU. A project's need, not a role's permission: whatever role a session takes, it has them. Security: the docker group is root in the container, so a project with Docker leaves no limit inside the container standing; Sysbox keeps that root an unprivileged user on the host.",
   "priority": 25,
   "scope": "project",

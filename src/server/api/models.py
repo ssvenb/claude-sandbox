@@ -250,6 +250,7 @@ class SettingSpec(BaseModel):
 
 class SettingsPart(Shape):
     name: str
+    title: str = Field(None, description="Its readable name, which the form shows; its name without one")
     description: str = None
     section: str = Field(None, description="Where the form shows its settings and its switch: a section the sandbox defines (its key), else its own, titled so; its name by default")
     settings: List[SettingSpec]

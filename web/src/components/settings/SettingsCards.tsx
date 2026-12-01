@@ -35,10 +35,10 @@ const ROLE_FIELDS: SettingSpec[] = [
 /** A section of the form being filled: a card once it has anything to set. */
 interface Section extends CardSpec { owner?: string }
 
-/** The settings as a form, a card per section: first those the sandbox defines (General, Agent…),
- *  then each agent's and plugin's own. An agent or a plugin puts each of its settings in one of the
- *  sandbox's (by its key) or in one of its own (by its title; its name by default), never in
- *  another's. Only the settings made in `scope` get a control, each plugin switched in it a switch.
+/** The settings as a form, a card per section: first those the sandbox defines (General, Agent,
+ *  Agents), then each agent's and plugin's own. An agent or a plugin puts each of its settings in one
+ *  of the sandbox's (by its key), there under its readable name, or in one of its own (by its title;
+ *  its readable name by default), never in another's. Only the settings made in `scope` get a control, each plugin switched in it a switch.
  *  In a role's form, only the agent it runs and the plugins of that agent are shown. Whatever the
  *  form has no control for stays as it is. */
 export function SettingsCards({ declared, draft, query, scope = 'project', roles = [], children }: Props) {
@@ -82,10 +82,13 @@ export function SettingsCards({ declared, draft, query, scope = 'project', roles
   const runs = (agent?: string | null) => !running || !agent || agent === running;
 
   for (const a of declared.agents.filter(a => runs(a.name))) {
-    const at = section('agents', a.name);
-    const home = place('agent-' + a.name, a.name, a.section);
-    if (home.owner === 'agent-' + a.name) home.description ??= a.description;
-    for (const s of a.settings.filter(mine)) place('agent-' + a.name, a.name, s.section ?? a.section).fields.push(field(at, 'agents.' + a.name, s));
+    const at = section('agents', a.name), owner = 'agent-' + a.name, title = a.title ?? a.name;
+    const home = place(owner, title, a.section);
+    if (home.owner === owner) home.description ??= a.description;
+    for (const s of a.settings.filter(mine)) {
+      const where = place(owner, title, s.section ?? a.section);
+      where.fields.push({ ...field(at, 'agents.' + a.name, s), group: where.owner ? undefined : title });
+    }
   }
 
   for (const p of declared.plugins.filter(p => runs(p.requiredAgent))) plugin(p);
@@ -105,7 +108,8 @@ export function SettingsCards({ declared, draft, query, scope = 'project', roles
     const settings = p.settings.filter(mine);
     const declaredKeys = new Set(['enabled', ...p.settings.filter(s => s.key).map(s => s.key!)]);
     const kept = Object.keys(sec() ?? {}).filter(k => !declaredKeys.has(k));
-    const home = place(key, p.name, p.section);
+    const title = p.title ?? p.name;
+    const home = place(key, title, p.section);
     const ownHome = home.owner === key;
     const toggle = <Field spec={{ type: 'boolean', label: 'Enabled', default: p.defaultEnabled }} slot={enabled}
       name={'enabled-' + p.name} ariaLabel={p.name + ' enabled'} head />;
@@ -116,13 +120,13 @@ export function SettingsCards({ declared, draft, query, scope = 'project', roles
       if (switched) home.right = toggle;
       if (kept.length) home.after = <p className="kept">Also holds {kept.join(', ')}: kept as is (edit it in the JSON view).</p>;
     } else if (switched) {
-      home.fields.push({ spec: { type: 'boolean', key: 'enabled', label: p.name, description: p.description, default: p.defaultEnabled },
-        slot: enabled, name: 'enabled-' + p.name });
+      home.fields.push({ spec: { type: 'boolean', key: 'enabled', label: 'Enabled', description: p.description, default: p.defaultEnabled },
+        slot: enabled, name: 'enabled-' + p.name, ariaLabel: p.name + ' enabled', group: title });
     }
     for (const s of settings) {
-      const at = place(key, p.name, s.section ?? p.section);
+      const at = place(key, title, s.section ?? p.section);
       if (off && at.owner !== key) continue;  // switched off: its settings in others' sections go
-      at.fields.push(field(sec, 'plugins.' + p.name, s, (p.requiredEnv ?? []).includes(s.env ?? '')));
+      at.fields.push({ ...field(sec, 'plugins.' + p.name, s, (p.requiredEnv ?? []).includes(s.env ?? '')), group: at.owner ? undefined : title });
     }
   }
 

@@ -1,8 +1,9 @@
 {
   "name": "copilot",
+  "title": "GitHub Copilot",
   "description": "GitHub Copilot CLI, started with --allow-all (every tool, path and URL pre-approved).",
   "scope": "role",
-  "section": "GitHub Copilot",
+  "section": "agents",
   "managedSettings": "/etc/github-copilot/managed-settings.json",
   "npmPackage": "@github/copilot",
   "git": {

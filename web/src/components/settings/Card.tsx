@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { Fragment, useId, useState } from 'react';
 import { filtered, type CardSpec } from './cards';
 import { Field, Info } from './Field';
 
@@ -23,7 +23,18 @@ export function Card({ card, query }: { card: CardSpec; query: string }) {
       <div className="fold" id={body} inert={!shown}>
         <div><div className="inner">
           <div className={'fields' + (card.off ? ' hidden' : '')}>
-            {card.fields.map((field, k) => <Field key={field.name} {...field} hidden={hiddenFields[k]} />)}
+            {card.fields.map(({ group, ...field }, k) => {
+              // An agent's or a plugin's settings in a section the sandbox defines: under its name,
+              // which goes with them when the filter keeps none of them.
+              const head = group && group !== card.fields[k - 1]?.group;
+              const none = card.fields.every((f, j) => f.group !== group || hiddenFields[j]);
+              return (
+                <Fragment key={field.name}>
+                  {head && <h5 className={'group' + (none ? ' hidden' : '')}>{group}</h5>}
+                  <Field {...field} hidden={hiddenFields[k]} />
+                </Fragment>
+              );
+            })}
           </div>
           {card.after}
         </div></div>

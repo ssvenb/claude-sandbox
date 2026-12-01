@@ -1,8 +1,9 @@
 {
   "name": "claude",
+  "title": "Claude Code",
   "description": "Anthropic's Claude Code CLI, started with --dangerously-skip-permissions.",
   "scope": "role",
-  "section": "Claude Code",
+  "section": "agents",
   "managedSettings": "/etc/claude-code/managed-settings.json",
   "npmPackage": "@anthropic-ai/claude-code",
   "signIn": ["claude", "auth", "login"],

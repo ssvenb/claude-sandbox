@@ -4,11 +4,14 @@ import type { ReactNode } from 'react';
 import type { SettingSpec } from '../../api/types';
 import type { FieldProps } from './Field';
 
+/** A field of a card; in a section the sandbox defines, an agent's or a plugin's is headed by its name. */
+export type CardField = FieldProps & { group?: string };
+
 export interface CardSpec {
   key: string;
   title: string;
   description?: string;
-  fields: FieldProps[];
+  fields: CardField[];
   /** On the card's head, right of its title: a plugin's switch. */
   right?: ReactNode;
   /** Under its fields. */
@@ -19,12 +22,12 @@ export interface CardSpec {
   more?: string;
 }
 
-const searchOf = (spec: SettingSpec): string => [spec.label, spec.key, spec.description].join(' ').toLowerCase();
+const searchOf = (spec: SettingSpec, group = ''): string => [spec.label, spec.key, spec.description, group].join(' ').toLowerCase();
 
 /** What of a card the filter `q` (in lower case) keeps: nothing of it, or which of its fields;
  *  `hit`, the card itself matches, so all of it is kept. */
 export function filtered(card: CardSpec, q: string): { hidden: boolean; hit: boolean; hiddenFields: boolean[] } {
   const hit = !q || ([card.title, card.description].join(' ').toLowerCase() + (card.more ?? '')).includes(q);
-  const hits = card.fields.map(f => searchOf(f.spec).includes(q));
+  const hits = card.fields.map(f => searchOf(f.spec, f.group).includes(q));
   return { hidden: !hit && !hits.some(Boolean), hit, hiddenFields: hits.map(found => !!q && !hit && !found) };
 }

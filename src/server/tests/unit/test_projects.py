@@ -26,10 +26,10 @@ def shipped(tmp_path, monkeypatch):
         path.write_text(data if isinstance(data, str) else json.dumps(data))
     put(tmp_path / "kernel.json", {"description": "The sandbox.", "sections": [{"key": "agent", "title": "Agent"}],
                                    "settings": [{"key": "agent", "type": "enum", "choices": ["claude"], "section": "agent"}]})
-    put(tmp_path / "agents/claude/agent.json", {"description": "Claude.", "section": "Claude Code",
+    put(tmp_path / "agents/claude/agent.json", {"description": "Claude.", "title": "Claude Code", "section": "agents",
                                                 "settings": [{"key": "effort", "type": "enum", "choices": ["low", "high"], "section": "agent"}]})
     put(tmp_path / "agents/broken/agent.json", "{")
-    put(tmp_path / "plugins/kvm/plugin.json", {"description": "VMs.", "scope": "project", "section": "Machines",
+    put(tmp_path / "plugins/kvm/plugin.json", {"description": "VMs.", "title": "Virtual machines", "scope": "project",
                                                "settings": [{"key": "briefing", "type": "text"}, {"key": "cpus", "type": "integer", "scope": "role"}, "odd"]})
     put(tmp_path / "plugins/gh/plugin.json", {"defaultEnabled": True, "requiredAgent": "claude",
                                               "settings": [{"key": "auth", "type": "auth", "auth": "github-app", "fills": {}}]})
@@ -49,11 +49,11 @@ def test_every_shipped_manifest_is_offered_with_its_settings_and_example(shipped
     # The sandbox's sections, and where each owner puts its settings (README, "Declaring settings").
     assert projects.kernel_manifest() == {"description": "The sandbox.", "sections": [{"key": "agent", "title": "Agent"}],
                                           "settings": [{"key": "agent", "type": "enum", "choices": ["claude"], "section": "agent", "scope": "project"}]}
-    assert projects.agent_manifests() == [{"name": "claude", "description": "Claude.", "section": "Claude Code",
+    assert projects.agent_manifests() == [{"name": "claude", "description": "Claude.", "title": "Claude Code", "section": "agents",
                                            "settings": [{"key": "effort", "type": "enum", "choices": ["low", "high"], "section": "agent", "scope": "project"}]}]
     gh, kvm = projects.plugin_manifests()
     # Each setting says the file it is made in: its own scope, else its manifest's (scopes.py).
-    assert kvm == {"name": "kvm", "description": "VMs.", "scope": "project", "section": "Machines", "defaultEnabled": False, "requiredAgent": None,
+    assert kvm == {"name": "kvm", "description": "VMs.", "scope": "project", "title": "Virtual machines", "defaultEnabled": False, "requiredAgent": None,
                    "example": {"briefing": "VMs"}, "settings": [{"key": "briefing", "type": "text", "scope": "project"},
                                                                 {"key": "cpus", "type": "integer", "scope": "role"}]}
     assert (gh["name"], gh["description"], gh["scope"], gh["defaultEnabled"], gh["requiredAgent"], gh["example"]) == ("gh", "", "project", True, "claude", None)

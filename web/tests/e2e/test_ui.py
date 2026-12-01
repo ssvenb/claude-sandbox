@@ -849,6 +849,7 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     assert not board.query_selector("[data-card='plugin-virtualization']")  # a project's
     assert not board.query_selector("[data-card='agents']")  # Mount ~/.claude and its token: this machine's
     assert board.query_selector("[data-card='plugin-agent-status']")  # Claude's plugin, its webhook a role's
+    assert board.text_content("[data-card='plugin-token-auth'] > .head b") == "Authentication methods"
     for card in ("general", "agent", "plugin-token-auth", "plugin-permissions"):
         board.click(f"[data-card='{card}'] > .head .toggle")
     assert board.input_value("input[name='label']") == "Coder"

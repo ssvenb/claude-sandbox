@@ -49,10 +49,8 @@ export function RolesList({ roles, onEdit, onClose }: Props) {
     <form className="roles" onSubmit={add}>
       <header>
         <h2>Roles</h2>
-        <p>{roles.file + (roles.exists ? '' : ' (not there yet: adding a role creates it)')}</p>
       </header>
       <div className="body">
-        <p>What an agent may do and who it is: its tokens and what they may do, the routes it may call, sudo, its agent and model, what it is told. A project names the roles its sessions may be started as; a session picks one.</p>
         <div className="entries">
           <div className="entry">
             <input ref={name} className="mono" name="new-role" placeholder="name, e.g. reviewer" aria-label="New role's name" spellCheck={false} />

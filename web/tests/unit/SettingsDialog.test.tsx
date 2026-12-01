@@ -32,8 +32,9 @@ describe('SettingsDialog', () => {
   it("is the sandbox's own settings without a project: the projects, your authentications and this machine's", () => {
     const { container } = render(<SettingsDialog settings={sandbox} onClose={vi.fn()} onSaved={vi.fn()} />);
     expect(screen.getByRole('heading', { name: 'Sandbox settings' })).toBeTruthy();
-    expect(container.textContent).toContain('/c/auth.json');
-    expect(container.textContent).toContain('/c/settings.json');
+    expect(container.textContent).not.toContain('/c/auth.json');  // no file paths
+    expect(container.textContent).not.toContain('/c/settings.json');
+    expect(container.querySelector("[data-card='auth'] .head b")!.textContent).toBe('Authentication Methods');
     for (const card of ['projects', 'auth', 'plugin-ca-certs']) expect(container.querySelector(`[data-card='${card}']`)).toBeTruthy();
   });
 

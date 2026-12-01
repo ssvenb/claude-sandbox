@@ -69,6 +69,7 @@
   .control > fieldset, .control > .chips { flex: 1; min-width: 0; }
   dialog input, dialog select, dialog textarea { font-size: 13px; }
   dialog textarea { display: block; width: 100%; min-height: 64px; resize: vertical; }
+  dialog textarea[name=briefing] { min-height: 320px; }  /* a role's briefing: a page of text */
   .mono, textarea.json { font-family: var(--mono); }
   .bad { border-color: var(--fail) !important; }
   /* A switch: on is lit. */

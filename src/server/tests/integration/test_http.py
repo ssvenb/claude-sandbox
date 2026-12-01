@@ -59,14 +59,14 @@ def test_only_what_the_build_made_for_the_pages_is_served(ui, path):
 
 
 def test_a_plugins_server_starts_on_first_use_behind_the_guarded_tunnel(ui):
-    vscode = "/plugins/agent-workspace/"  # agent-workspace serves VS Code
+    vscode = "/plugins/vs-code/"  # vs-code serves VS Code
     json.load(ui("/api/projects/" + ui.project))
     mirror = ui.tmp / ".agent-workspaces/proj-20261112-0a1b2c"
     mirror.mkdir(parents=True)
     # run.sh itself fails here, but the session keeps its run id, as an ended run does.
     s = json.load(ui("/api/sessions", json.dumps({"project": ui.project, "kind": "resume",
                                                   "run_id": "0a1b2c"}).encode()))
-    assert s["workspace"] == str(mirror) and "agent-workspace" in s["plugins"]
+    assert s["workspace"] == str(mirror) and "vs-code" in s["plugins"]
     docker = ui.tmp / "bin/docker"
     docker.parent.mkdir()
     docker.write_text("#!/bin/sh\necho 'cannot build' >&2; exit 1\n")
@@ -76,9 +76,9 @@ def test_a_plugins_server_starts_on_first_use_behind_the_guarded_tunnel(ui):
     docker.write_text(FAKE_DOCKER)
 
     seen = ui(vscode + "?folder=/x").read()  # started afresh, the failed one gone
-    assert seen.startswith(b"GET /plugins/agent-workspace/?folder=/x HTTP/1.1\r\n")  # its path as it came
-    assert ui(vscode, b"body").read().startswith(b"POST /plugins/agent-workspace/ ")  # the same server again
-    assert ui("/plugins/agent-workspace").read().startswith(b"GET /plugins/agent-workspace ")
+    assert seen.startswith(b"GET /plugins/vs-code/?folder=/x HTTP/1.1\r\n")  # its path as it came
+    assert ui(vscode, b"body").read().startswith(b"POST /plugins/vs-code/ ")  # the same server again
+    assert ui("/plugins/vs-code").read().startswith(b"GET /plugins/vs-code ")
     # What a plugin serves may be a shell on this machine: our own page only.
     assert ui(vscode, Origin="http://evil.example").status == 403
     assert ui(vscode, Host="evil.example").status == 403
@@ -104,15 +104,15 @@ def test_a_plugins_websocket_passes_the_tunnel_as_it_came(tmp_path, monkeypatch)
     call = api_server(tmp_path, monkeypatch)
     port = call.server.server_address[1]
     try:
-        with ws(f"ws://127.0.0.1:{port}/plugins/agent-workspace/ws?t=1", subprotocols=["vscode"],
+        with ws(f"ws://127.0.0.1:{port}/plugins/vs-code/ws?t=1", subprotocols=["vscode"],
                 origin=f"http://127.0.0.1:{port}") as c:
-            assert json.loads(c.recv(timeout=5)) == {"host": f"127.0.0.1:{port}", "path": "/plugins/agent-workspace/ws?t=1"}
+            assert json.loads(c.recv(timeout=5)) == {"host": f"127.0.0.1:{port}", "path": "/plugins/vs-code/ws?t=1"}
             assert c.subprotocol == "vscode"
             c.send("text")
             c.send(b"\x00bytes")
             assert (c.recv(timeout=5), c.recv(timeout=5)) == ("text", b"\x00bytes")
         with pytest.raises(InvalidStatus):  # another site's page
-            ws(f"ws://127.0.0.1:{port}/plugins/agent-workspace/ws", origin="http://evil.example")
+            ws(f"ws://127.0.0.1:{port}/plugins/vs-code/ws", origin="http://evil.example")
     finally:
         call.server.shutdown()
         plugin.shutdown()
@@ -155,7 +155,7 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
                 {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "upstream": "https://x"}]}}},
                 {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "port": 70000, "upstream": "https://x"}]}}},
                 {"agent": "claude"}, {"agents": {"claude": {"effort": "high"}}}, {"plugins": {"permissions": {"sudo": True}}},
-                {"plugins": {"agent-workspace": {"enabled": True}}}, {"roles": ["nobody"]}):
+                {"plugins": {"vs-code": {"enabled": True}}}, {"roles": ["nobody"]}):
         assert put({"repo": "/r", **bad}).status == 400
     assert json.loads(file.read_text()) == config  # none of them touched it
 

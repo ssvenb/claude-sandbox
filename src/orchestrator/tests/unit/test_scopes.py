@@ -25,7 +25,7 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
     assert at("plugins", "token-auth", "tokens") == at("plugins", "token-auth", "enabled") == "role"
     assert at("plugins", "git-workspace", "baseBranch") == at("plugins", "git-workspace", "enabled") == "project"
     assert at("plugins", "git-workspace", "branchGuard") == "role"
-    assert at("plugins", "agent-workspace", "dir") == "system"
+    assert at("plugins", "vs-code", "cleanup") == at("plugins", "vs-code", "enabled") == "role"
     assert at("plugins", "nobody", "x") == at("whatever") == "project"   # undeclared: the project's
 
 
@@ -70,16 +70,16 @@ def test_the_run_takes_the_projects_first_role_and_the_systems_settings(sb):
     files(sb, {"roles": ["coder", "reviewer"], "plugins": {"git-workspace": {"baseBranch": "trunk"}}},
           {"coder": {"briefing": ["Write tests.", "Open a PR."], "agents": {"claude": {"effort": "high"}}},
            "reviewer": {"agents": {"claude": {"effort": "max"}}}},
-          {"plugins": {"agent-workspace": {"cleanup": False}}})
+          {"plugins": {"ca-certs": {"dir": "/certs"}}})
     project = config.load_project(sb._env({}))
     assert (project.role, project.briefing, project.own) == ("coder", "Write tests.\nOpen a PR.", True)
     assert project.config == {"roles": ["coder", "reviewer"], "briefing": ["Write tests.", "Open a PR."],
                                "agents": {"claude": {"effort": "high"}},
-                               "plugins": {"git-workspace": {"baseBranch": "trunk"}, "agent-workspace": {"cleanup": False}}}
+                               "plugins": {"git-workspace": {"baseBranch": "trunk"}, "ca-certs": {"dir": "/certs"}}}
     reviewer = config.load_project(sb._env({}), "reviewer")
     assert (reviewer.role, reviewer.briefing, reviewer.config["agents"]) == ("reviewer", "", {"claude": {"effort": "max"}})
-    run = sb.staged('echo "$CLAUDE_EFFORT $BASE_BRANCH $AGENT_WORKSPACE_CLEANUP"', SANDBOX_ROLE="reviewer").ok()
-    assert run.out.endswith("max trunk 0\n")
+    run = sb.staged('echo "$CLAUDE_EFFORT $BASE_BRANCH $CA_CERTS_DIR"', SANDBOX_ROLE="reviewer").ok()
+    assert run.out.endswith("max trunk /certs\n")
 
 
 def test_a_project_without_roles_runs_as_none(sb):

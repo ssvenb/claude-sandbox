@@ -89,9 +89,9 @@ def board(tmp_path, browser, ui_dist):
     # Items on another origin, as GitHub's are: localhost is the same server, another origin.
     elsewhere = base.replace("127.0.0.1", "localhost")
     (sandbox / "web.json").write_text(json.dumps({"notes": [], "agent": "claude", "checkout": f"{tmp_path}/mirrors/*-{{run_id}}",
-        "plugins": ["agent-workspace", "git-workspace", "token-auth"],
+        "plugins": ["vs-code", "git-workspace", "token-auth"],
         "commands": {"git-workspace": {"changes": [str(sandbox / "plugins/git-workspace/host/changes.py")]}},
-        "servers": {"agent-workspace": [str(sandbox / "plugins/agent-workspace/host/vscode.py"), str(tmp_path / "mirrors")]},
+        "servers": {"vs-code": [str(sandbox / "plugins/vs-code/host/vscode.py"), str(tmp_path / "mirrors")]},
         "live": [str(tmp_path / "ports.json")],
         "session_items": [{"run_id": RUN, "ref": "preview", "title": "The run's preview", "url": f"{elsewhere}/preview"}],
         "run_items": [
@@ -679,7 +679,7 @@ def test_deleting_a_session_closes_its_tabs_and_only_its_own(board):
     session = opens_tab(board, lambda: board.click(".window .open"))
     session.on("dialog", lambda d: d.accept())
     code = opens_tab(session, lambda: session.click("button[aria-label='VS Code']"))  # from the session's own page
-    assert "/plugins/agent-workspace/?folder=" in code.url
+    assert "/plugins/vs-code/?folder=" in code.url
     its_pr = opens_tab(board, lambda: board.click(f"{ROW} a.chip:has-text('#3')"))
     issue = opens_tab(board, lambda: board.click("text=A bug"))
 
@@ -859,6 +859,7 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     board.click("[data-card='plugin-token-auth'] .item .head .toggle")
     board.select_option("select[name='plugins.token-auth.tokens.0.auth']", "reviewer")
     board.select_option("select[name='agents.claude.effort']", "max")
+    assert board.eval_on_selector("textarea[name='briefing']", "e => e.getBoundingClientRect().height") >= 300  # a page of text
     board.fill("textarea[name='briefing']", "You write code.")
     board.click("button[name='enabled-permissions']")
     board.check("input[name='plugins.permissions.tools.apt']")

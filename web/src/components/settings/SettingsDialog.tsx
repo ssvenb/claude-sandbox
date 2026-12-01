@@ -30,7 +30,7 @@ function Body({ settings, onClose, onSaved, onEditRole }: Props & { settings: Op
   if ('project' in settings)
     return (
       <SettingsForm key={settings.opening} title={projectName(settings.project) + ' settings'}
-        file={settings.declared.file} exists={settings.declared.exists} config={settings.declared.config}
+        config={settings.declared.config}
         save={c => saveConfig(settings.project, c)}
         cards={(draft, query) => <SettingsCards declared={settings.declared} roles={settings.roles} draft={draft} query={query} />}
         onClose={onClose} onSaved={() => onSaved(settings.project)} />
@@ -45,8 +45,7 @@ function Body({ settings, onClose, onSaved, onEditRole }: Props & { settings: Op
       await saveAuth(c.auth);
     };
     return (
-      <SettingsForm key={settings.opening} title="Sandbox settings" exists
-        file={Object.entries({ auth, machine }).map(([k, f]) => `${k}: ${f.file}${f.exists ? '' : ' (not there yet)'}`).join(' · ')}
+      <SettingsForm key={settings.opening} title="Sandbox settings"
         config={{ auth: auth.config, machine: machine.config }} save={save}
         cards={(draft, query) => (
           <SettingsCards declared={machine} scope="system" draft={part(draft, 'machine')} query={query}>
@@ -61,7 +60,7 @@ function Body({ settings, onClose, onSaved, onEditRole }: Props & { settings: Op
     return <RolesList key={settings.opening} roles={roles} onEdit={name => onEditRole?.(name)} onClose={onClose} />;
   const found = roles.config[role];
   return (
-    <SettingsForm key={settings.opening} title={'Role ' + role} file={roles.file} exists={roles.exists}
+    <SettingsForm key={settings.opening} title={'Role ' + role}
       config={isObject(found as JsonObject) ? (found as JsonObject) : {}} save={c => saveRole(role, c)}
       cards={(draft, query) => <SettingsCards declared={roles} scope="role" draft={draft} query={query} />}
       onClose={onClose} onSaved={() => onSaved()} />

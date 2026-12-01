@@ -7,7 +7,7 @@ import { slot } from '@ui/components/settings/slots';
 
 function form(config: JsonObject, save = vi.fn(async (_c: JsonObject) => {})) {
   const done = { onClose: vi.fn(), onSaved: vi.fn() };
-  render(<SettingsForm title="demo settings" file="/p/demo.json" exists={false} config={config} save={save} {...done}
+  render(<SettingsForm title="demo settings" config={config} save={save} {...done}
     cards={(draft, query) => <>
       <Field spec={{ key: 'repo', label: 'Repo' }} slot={slot(() => draft, 'repo')} name="repo" />
       <Field spec={{ key: 'env', label: 'Env', type: 'json' }} slot={slot(() => draft, 'env')} name="env" />
@@ -20,9 +20,9 @@ const view = (name: 'Form' | 'JSON') => fireEvent.click(screen.getByRole('button
 const error = () => screen.getByRole('alert').textContent;
 
 describe('SettingsForm', () => {
-  it('says where the file is, and that saving creates it', () => {
+  it('shows no file path under its title', () => {
     form({});
-    expect(screen.getByText('/p/demo.json (not there yet: saving creates it)')).toBeTruthy();
+    expect(document.querySelector('header p')).toBeNull();
   });
 
   it("saves what the form made of the file, leaving out empty entries and owners' sections, then closes", async () => {

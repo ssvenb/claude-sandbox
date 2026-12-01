@@ -48,7 +48,7 @@ export const getRoles = () => api<ProjectConfig>('/api/roles');
 export const saveRole = (name: string, role: JsonObject) => put<ProjectConfig>(`/api/roles/${part(name)}`, role);
 export const deleteRole = (name: string) => del<ProjectConfig>(`/api/roles/${part(name)}`);
 
-// This machine's settings (~/.config/claude-sandbox/settings.json): where mirrors go, its CA certificates…
+// This machine's settings (~/.config/claude-sandbox/settings.json): the agents' config directories and tokens, its CA certificates…
 export const getMachine = () => api<ProjectConfig>('/api/settings');
 export const saveMachine = (config: JsonObject) => put<ProjectConfig>('/api/settings', config);
 

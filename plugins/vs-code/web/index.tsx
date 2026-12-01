@@ -1,5 +1,5 @@
 // A button with the session's buttons that opens its run's mirrored checkout in VS Code, served by
-// host/vscode.py under /plugins/agent-workspace/ (web_server in ../web.sh), in a tab that closes
+// host/vscode.py under /plugins/vs-code/ (web_server in ../web.sh), in a tab that closes
 // with the session.
 import { useEffect, useRef } from 'react';
 import { message } from '@ui/api/client';
@@ -23,7 +23,7 @@ export default {
     }, []);
     const folder = session?.workspace;
     if (!folder) return {};
-    const url = '/plugins/agent-workspace/?folder=' + encodeURIComponent(folder);
+    const url = '/plugins/vs-code/?folder=' + encodeURIComponent(folder);
     // The tab opens at once, or a popup blocker would stop it; VS Code goes in once it answers.
     const open = async () => {
       const w = (tab.current = window.open('', 'code-' + folder));

@@ -3,7 +3,7 @@ import { AGENTS, LEAVE, PLUGINS } from '@ui/plugins';
 
 describe('plugins', () => {
   it("finds every plugin's page code, named after its folder, in the order of its name", () => {
-    expect(PLUGINS.map(p => p.name)).toEqual(['agent-workspace', 'git-workspace']);
+    expect(PLUGINS.map(p => p.name)).toEqual(['git-workspace', 'vs-code']);
     for (const p of PLUGINS) expect(p.useChat).toBeTypeOf('function');
   });
 

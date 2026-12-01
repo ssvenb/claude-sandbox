@@ -14,7 +14,8 @@ plugin's docker and kvm: virtualization's now, the project's; a route's credenti
 paths: the role's grants now) is moved too. Every file it rewrites is copied first, into
 .backup-<time>/ beside it.
 
-A setting whose scope changed since it was made is moved too: one a role made that this machine
+A renamed plugin's sections go by its name now (agent-workspace: vs-code). A setting whose scope
+changed since it was made is moved too: one a role made that this machine
 makes now (Mount ~/.claude, an agent's token) goes into settings.json, the first role's value kept;
 one this machine made that a role makes now (agent-status's webhook) goes into every role that does
 not say otherwise.
@@ -35,6 +36,7 @@ from .config import declared, projects_dir
 
 BRIEFINGS = SANDBOX / "src/orchestrator/briefings"
 GRANTED = ("auth", "allowMethods", "allowPaths")
+RENAMED = {"agent-workspace": "vs-code"}  # a plugin's name before → its name now
 PR_SECTION = "## Pull request and CI"
 
 
@@ -77,6 +79,7 @@ def modernize(config: dict) -> tuple[dict, dict | None]:
     """A project's file of before roles in today's shape, still in one piece: Docker and KVM as
     virtualization's, every route granted as it was. And pr-review's section, taken out."""
     config = copy.deepcopy(config)
+    _renamed(config)
     plugins = config.setdefault("plugins", {})
     review = plugins.pop("pr-review", None)
     perms = plugins.get("permissions")
@@ -208,6 +211,34 @@ def rescope(env: dict, owners, say=print) -> bool:
     return True
 
 
+def _renamed(config) -> bool:
+    """Puts a renamed plugin's section under its name now (what is there already wins); whether it did."""
+    plugins = config.get("plugins") if isinstance(config, dict) else None
+    if not isinstance(plugins, dict) or not set(plugins) & set(RENAMED):
+        return False
+    for old, new in RENAMED.items():
+        if old in plugins:
+            section, there = plugins.pop(old), plugins.get(new)
+            plugins[new] = {**section, **there} if isinstance(section, dict) and isinstance(there, dict) else there or section
+    return True
+
+
+def rename(env: dict, directory: Path, owners) -> None:
+    """Every file's sections of renamed plugins, by their names now: the projects' (one of before
+    roles is renamed as it is moved, after its backup), the roles', this machine's. Nothing is
+    lost, so nothing is backed up."""
+    for path in sorted(directory.glob("*.json")) if directory.is_dir() else []:
+        found = _read(path)
+        if not path.name.startswith(".") and isinstance(found, dict) and not stale(found, owners) and _renamed(found):
+            _write(path, found)
+    roles = scopes.load_roles(env)
+    if [name for name, role in roles.items() if _renamed(role)]:
+        _write(scopes.roles_file(env), roles)
+    system = scopes.load_system(env)
+    if _renamed(system):
+        _write(scopes.system_file(env), system)
+
+
 def migrate(env: dict, say=print) -> list[str]:
     """Moves every project's file of before roles, then the settings whose scope changed; the
     names of the projects moved."""
@@ -219,6 +250,7 @@ def migrate(env: dict, say=print) -> list[str]:
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with open(lock_path, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        rename(env, directory, owners)
         moved = _projects(env, owners, directory, say) if directory.is_dir() else []
         rescope(env, owners, say)
         return moved

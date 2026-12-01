@@ -12,6 +12,12 @@ function answer(status: number, body: unknown) {
 describe('RolesList', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('is the list alone: no file path, no prose', () => {
+    const { container } = render(<RolesList roles={roles({ coder: {} })} onEdit={vi.fn()} onClose={vi.fn()} />);
+    expect(container.textContent).not.toContain('/c/roles.json');
+    expect(container.querySelectorAll('header p, .body > p')).toHaveLength(0);
+  });
+
   it('lists each role by its label, its name and what it is for; a click opens it', () => {
     const onEdit = vi.fn();
     render(<RolesList roles={roles({ coder: { label: 'Coder', description: 'Codes.' }, bare: {} })} onEdit={onEdit} onClose={vi.fn()} />);

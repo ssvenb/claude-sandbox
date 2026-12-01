@@ -138,7 +138,7 @@ The menu (**⋯**, top right) has the sandbox's own **Settings**: the projects, 
 repo) and deleted (its file only, refused while it has sessions) at once, and your
 [authentications](#authentications--configclaude-sandboxauthjson) as the same form — an entry each,
 its fields those of its type — saved readable by you alone, and this machine's settings
-(`settings.json`: where mirrors go, its CA certificates…) below them; its JSON view holds both
+(`settings.json`: the agents' config directories and tokens, its CA certificates…) below them; its JSON view holds both
 files, under `auth` and `machine`. **Roles** lists the roles
 (`roles.json`), added and deleted at once (one a project still names is not), each opening as the
 same form with the settings made in a role, its label, description and briefing. Agents add to the menu too:
@@ -164,7 +164,7 @@ What a project shows beyond its sessions comes from its enabled plugins, not fro
 page draws what `run.sh --web` prints for the project, which is what each enabled plugin's `web.sh`
 described. `token-auth` (with a github-app token) lists the pull requests and issues, `git-workspace` recognises its per-run
 branches among them and lists the files a run changed (left of its chat on a wide screen, behind a
-button in its header on a narrow one), `agent-workspace` says where a run's checkout is — switch one off for a
+button in its header on a narrow one), `vs-code` says where a run's checkout is — switch one off for a
 project and its part of the page goes with it.
 
 A session opens in a browser tab of its own, as a **chat**: your messages, the agent's answers
@@ -215,20 +215,20 @@ and keeps it listed among its project's ended sessions, its tab showing how it e
 chat, VS Code and its pull request (the last two only while the page that opened them has
 not been reloaded).
 
-The VS Code icon in a session's tab opens VS Code in the browser on that run's checkout (the `agent-workspace`
+The VS Code icon in a session's tab opens VS Code in the browser on that run's checkout (the `vs-code`
 mirror of `/workspace`), again one tab per run. It runs in a Docker container of its own, not on
 this machine: the first click builds its image (`claude-sandbox-vscode`: Debian and VS Code's
 standalone CLI, a minute or two) and starts one `code serve-web` in it, accepting the VS Code
 Server license terms on your behalf, which downloads its server on first use; it stops with the
 web UI. That container runs as you, with no capabilities, and sees only the mirror directory
-(`AGENT_WORKSPACE_DIR` of the first project that opens one) and its data, which (extensions,
+(`~/.agent-workspaces`) and its data, which (extensions,
 settings, the downloaded server) lives in `~/.local/share/claude-sandbox/vscode`. The checkout is
 the agent's: its tasks, debug configs, `.git/config` and the integrated terminal all run in that
 container, never on this machine. It opens in restricted mode besides, without asking to trust
 it, as the folder's tasks would otherwise run on folder open. Copilot's chat is switched off
 (`chat.disableAIFeatures`) — the agent works in the sandbox. The first folder a browser opens may
 still show the empty chat pane; close it once and VS Code keeps it closed. Don't run `git` or an
-editor of your own in the mirror: those run on this machine. It listens on a unix socket only your user can reach and is served under `/plugins/agent-workspace/` of the
+editor of your own in the mirror: those run on this machine. It listens on a unix socket only your user can reach and is served under `/plugins/vs-code/` of the
 web UI itself, so there is no second port to open or to forward over an SSH tunnel.
 
 Resuming brings back the agent's conversation as well as the branch: each run's conversation is
@@ -449,10 +449,10 @@ enabled plugins' `install.sh` execute and a disabled plugin's dependencies stay 
 | `upstream-proxy` | 15 | on | any | `upstream-proxy` | — | credential-injecting reverse proxies on the HOST, one per route from the project config, shared by all of a project's running sandboxes, bind-mounted (read-only) as unix sockets and bridged to loopback ports; no routes configured → does nothing |
 | `pr-review` | 25 | off | any | — | `token-auth` | has the web UI start a review session for a run's pull request once its CI is green and the run's session is deleted, under another GitHub App (`.plugins["pr-review"].auth`), with guardrails against what the pull request says; see [Reviewing pull requests](#reviewing-pull-requests-with-pr-review) |
 | `git-workspace` | 20 | on | any | `workspace` | — | clone the `origin` remote of `run.sh`'s cwd (or the project's URL) into `/workspace` with whatever credentials the run has, or for a project with no repo start an empty one there; per-run branch named after the agent (or `$BRANCH_PREFIX`) and the date, its commit identity, resume briefing; with `branchGuard` (default on) a git `pre-push` hook, for every agent, pushes nothing but that branch |
-| `agent-workspace` | 15 | on | any | `workspace-mirror` | — | bind-mounts `$AGENT_WORKSPACE_DIR/<project>-<date>-<RUN_ID>` (default `~/.agent-workspaces/<project>-<date>-<RUN_ID>`, created if missing) at `/workspace`, so the agent's checkout is visible on the host; removed when the container exits, unless `AGENT_WORKSPACE_CLEANUP=0` (what the agent's own containers wrote there as another user, which your `rm` cannot delete, is removed by root in a throwaway container of the sandbox's image); complements `git-workspace` |
+| `vs-code` | 15 | on (a role's) | any | `workspace-mirror` | — | bind-mounts `~/.agent-workspaces/<project>-<date>-<RUN_ID>` (created if missing) at `/workspace`, so the agent's checkout is visible on the host; removed when the container exits, unless `VS_CODE_CLEANUP=0` (what the agent's own containers wrote there as another user, which your `rm` cannot delete, is removed by root in a throwaway container of the sandbox's image); complements `git-workspace` |
 | `permissions` | 25 | off | any | `permissions` | — | what the agent may run as root, all off by default: `.sudo` gives passwordless `sudo` for everything; `.tools` for chosen tools only — `apt` (`apt`, `apt-get`, `dpkg`), `npm`, `pip` (`pip`, `pip3`), `chown` (`chown`, `chmod`), `mount` (`mount`, `umount`), `network` (`ip`, `iptables`, `ip6tables`), `tcpdump`, `strace` — building into the image those it lacks; `.homeInstalls` points `npm -g`/`pip` at the agent's home, no root needed; `.docker` installs Docker Engine, CLI, compose and buildx, runs the sandbox under the host's [Sysbox](https://github.com/nestybox/sysbox) runtime (`--runtime=sysbox-runc`, refuses to start without it) and starts a Docker daemon of its own inside, so the agent sees neither the host's containers nor another sandbox's; `.kvm` passes the host's `/dev/kvm` through (refuses to start without it) and installs QEMU; briefs the agent on what it may do. Most of these can make the agent root, so they are conveniences, not a boundary |
 | `project-setup` | 25 | on | any | `project-setup` | — | sets the sandbox up for the target repo, from its project config: builds into the image (at `docker build`, so a change rebuilds it) the project's Node.js named by `.node` (a major, `"22"`, or an exact release, `"22.13.0"`, from nodejs.org into `/opt/node`, on PATH; unset, the agent's shell has no `node`, `npm` or `npx`, and `.npm` is refused), the recipes in `.tools` (`python-pip`, `terraform`, `ruff`, `chromium` — the Debian browser Claude's Playwright MCP drives — and `playwright`, its own Chromium in `/ms-playwright`; all of them when unset, none for `[]`) and the packages in `.apt`, `.npm` (global) and `.pip`; then runs the `.setup` shell commands (installing dependencies, building) as the agent user in the provisioned `/workspace` at every boot; the core image has only what a fresh Debian (trixie) has, plus `jq`, and a Node.js of the sandbox's own (copied from the official `node` image into `/opt/sandbox-node`, off the agent's PATH) that the agent's CLI, its chat bridge and its MCP servers run on |
-| `dev-server` | 28 | on | any | `dev-server` | — | starts the project's server (`.plugins["dev-server"].command`) in `/workspace` at every boot, after `project-setup`, for the agent's own checks (`bin/sandbox-server` restarts it), unpublished; with a `.port`, runs the same command in a sibling container on the HOST from the run's checkout (`agent-workspace`'s mirror), after `.demoSetup`, restarted on every change, with what the [sibling plugins](#sibling-plugins) hand the sandbox (and, with `.agentHome` true, the agent's home: your Claude login), and publishes that port as a button on the run's session; see [Dev server](#dev-server); nothing configured → does nothing |
+| `dev-server` | 28 | on | any | `dev-server` | — | starts the project's server (`.plugins["dev-server"].command`) in `/workspace` at every boot, after `project-setup`, for the agent's own checks (`bin/sandbox-server` restarts it), unpublished; with a `.port`, runs the same command in a sibling container on the HOST from the run's checkout (`vs-code`'s mirror), after `.demoSetup`, restarted on every change, with what the [sibling plugins](#sibling-plugins) hand the sandbox (and, with `.agentHome` true, the agent's home: your Claude login), and publishes that port as a button on the run's session; see [Dev server](#dev-server); nothing configured → does nothing |
 
 Disable them all and the agent starts plain, in an empty `/workspace` with no GitHub access.
 
@@ -545,7 +545,7 @@ these, and the web server (`src/server/domain/projects.py`) checks values agains
 "settings": [
   { "key": "branchPrefix", "type": "string", "label": "Branch prefix",
     "description": "Leading segment of each run's branch.", "placeholder": "claude-code" },
-  { "key": "cleanup", "env": "AGENT_WORKSPACE_CLEANUP", "type": "boolean", "label": "Delete the mirror on exit", "default": true }
+  { "key": "cleanup", "env": "VS_CODE_CLEANUP", "type": "boolean", "label": "Delete the mirror on exit", "default": true }
 ]
 ```
 
@@ -557,8 +557,8 @@ nowhere else:
 
 | Layer | `scope` | File | For |
 |-------|---------|------|-----|
-| Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **Settings**) | what concerns every sandbox on this machine: an agent's config directory, whether it is mounted, its token; where mirrors go; the CA certificates |
-| Per role | `role` | a role in `~/.config/claude-sandbox/roles.json` (the menu's **Roles**) | what does not concern every sandbox but must be shareable between projects: which agent runs, its version, model and effort; what it may do (tokens, grants, sudo); where its notifications go |
+| Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **Settings**) | what concerns every sandbox on this machine: an agent's config directory, whether it is mounted, its token; the CA certificates |
+| Per role | `role` | a role in `~/.config/claude-sandbox/roles.json` (the menu's **Roles**) | what does not concern every sandbox but must be shareable between projects: which agent runs, its version, model and effort; what it may do (tokens, grants, sudo); where its notifications go; whether VS Code mirrors its workspace |
 | Per project | `project` | `~/.config/claude-sandbox/projects/<name>.json` (a project's gear) | what concerns only the sandboxes of one project: its repo, its Node and setup, its dev server, its routes |
 
 A run's configuration is the three laid side by side (`src/orchestrator/scopes.py`); a key in
@@ -587,7 +587,7 @@ plugins of that agent.
 
 Each entry names its `key` in its owner's section. A plugin's stages read it there with
 `plugin_config`; with `env`, `run.sh` hands every stage its value as that variable too
-(`$AGENT_WORKSPACE_CLEANUP`, a switch as `1`/`0`), which is how the agents, the sandbox's own
+(`$VS_CODE_CLEANUP`, a switch as `1`/`0`), which is how the agents, the sandbox's own
 settings and most plugins read theirs. The rest:
 
 | Key | Meaning |
@@ -726,7 +726,7 @@ bundled with the page, reaching the page's own modules as `@ui/…`. Its default
 places [`web/src/plugins.ts`](web/src/plugins.ts) offers (on a session's chat page: beside its
 state, with its buttons, and a side panel), and it is drawn only for projects that enable the
 plugin. git-workspace lists a run's changed files that way (`web_command changes`), and
-agent-workspace opens its checkout in VS Code (`web_server`).
+vs-code opens its checkout in VS Code (`web_server`).
 
 ```bash
 # plugins/token-auth/github-app/web.sh lists the pull requests, with their CI and `branch`, as a section;
@@ -919,7 +919,7 @@ The `dev-server` plugin runs the project's server twice. In the sandbox, at ever
 `/workspace` after `project-setup`, for the agent's own checks; the agent controls it with
 `/opt/plugins/dev-server/bin/sandbox-server start|stop|restart|status|log`. And, with a `port`, for
 you: once the run's container is up, its `host.sh` starts a sibling container,
-`sandbox-demo-<RUN_ID>`, from the same image, with the run's checkout (`agent-workspace`'s mirror) at
+`sandbox-demo-<RUN_ID>`, from the same image, with the run's checkout (`vs-code`'s mirror) at
 `/workspace`. There `plugins/dev-server/bin/demo-server` runs the `demoSetup` commands once (what
 the demo needs and the sandbox must not have: credentials of its own, seed data), then the same
 command, restarted whenever a file the agent edits changes (not `.git`, `node_modules`, `.venv`,
@@ -1152,8 +1152,7 @@ own section holds more: see its manifest, or the settings form):
 | `.plugins["git-workspace"].branchGuard` | Let the agent's git push only its own branch, through a `pre-push` hook for every agent; `git push --no-verify` skips it (default: `true`) |
 | `.plugins["git-workspace"].userName`, `.userEmail` | Commit identity (default: the branch prefix and `<prefix>@sandbox.local` when one is set, else the agent manifest's) |
 | `.plugins["git-workspace"].branchPrefix` | Leading segment of the per-run branch name (default: the agent manifest's `branchPrefix`, else the agent's directory name) |
-| `.plugins["agent-workspace"].dir` | Host dir holding the per-run mirrors of `/workspace`, created if missing (default: `$HOME/.agent-workspaces`; each run uses `<dir>/<project>-<date>-<RUN_ID>`) |
-| `.plugins["agent-workspace"].cleanup` | Delete the run's mirror directory when the container exits; `false` keeps it for inspection, at one leftover directory per run (default: `true`) |
+| `.plugins["vs-code"].cleanup` | Delete the run's mirror directory when the container exits; `false` keeps it for inspection, at one leftover directory per run (default: `true`) |
 | `.plugins["permissions"].sudo` | `true`: passwordless `sudo` for any command (default `false`) |
 | `.plugins["permissions"].tools` | Tools the agent may `sudo` without full sudo: `apt`, `npm`, `pip`, `chown`, `mount`, `network`, `tcpdump`, `strace` (default none) |
 | `.plugins["permissions"].homeInstalls` | `true`: `npm install -g` (with the project's Node, project-setup's `.node`) and `pip install` go into the agent's home (default `false`) |

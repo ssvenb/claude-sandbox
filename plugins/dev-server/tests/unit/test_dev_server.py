@@ -36,7 +36,7 @@ def test_dev_server_demo_needs_a_port_number_valid_setup_and_the_mirror(sb):
     sb.config({"plugins": {"dev-server": {"command": "make serve", "port": 80, "demoSetup": "make creds"}}})
     sb.plugin("dev-server").dies("demoSetup must be an array of strings")
     sb.config(DEMO)
-    sb.plugin("dev-server").dies("needs agent-workspace's mirror")
+    sb.plugin("dev-server").dies("needs vs-code's mirror")
 
 
 PORTS = {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]}

@@ -1,8 +1,8 @@
 {
-  "name": "agent-workspace",
-  "title": "Workspace mirror",
+  "name": "vs-code",
+  "title": "VS Code",
   "description": "Mirrors the container's /workspace into ~/.agent-workspaces/<project>-<date>-<RUN_ID> on the host, so you can watch and open the agent's checkout in a local editor. Supplies the storage only — a workspace plugin still fills it. Security: the agent writes everything in the mirror, including .vscode/ tasks, settings and launch configs; never grant it workspace trust in VS Code (or run git hooks there) on the host.",
-  "scope": "system",
+  "scope": "role",
   "priority": 15,
   "defaultEnabled": true,
   "provides": ["workspace-mirror"],
@@ -10,16 +10,8 @@
   "requiredEnv": [],
   "settings": [
     {
-      "key": "dir",
-      "env": "AGENT_WORKSPACE_DIR",
-      "type": "path",
-      "label": "Mirror directory",
-      "description": "Host directory holding the per-run mirrors, <dir>/<project>-<date>-<RUN_ID>.",
-      "placeholder": "~/.agent-workspaces"
-    },
-    {
       "key": "cleanup",
-      "env": "AGENT_WORKSPACE_CLEANUP",
+      "env": "VS_CODE_CLEANUP",
       "type": "boolean",
       "label": "Delete the mirror on exit",
       "description": "Off keeps it for inspection, one leftover directory per run.",

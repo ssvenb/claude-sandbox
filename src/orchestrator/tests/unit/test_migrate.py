@@ -13,7 +13,7 @@ LEGACY = {
         "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]},
         "permissions": {"enabled": True, "sudo": True, "docker": True, "kvm": False},
         "git-workspace": {"baseBranch": "trunk", "branchPrefix": "bot"},
-        "agent-workspace": {"dir": "/mirrors"},
+        "agent-workspace": {"cleanup": False},  # vs-code's name before
         "upstream-proxy": {"routes": [{"name": "llm", "port": 8082, "upstream": "https://llm", "allowMethods": ["POST"],
                                        "auth": {"credential": "key"}, "containerEnv": {"LLM": "http://127.0.0.1:8082"}}]},
         "project-setup": {"node": "22"},
@@ -52,7 +52,7 @@ def test_a_project_of_before_roles_is_moved_where_each_setting_belongs(home):
                                                    "containerEnv": {"LLM": "http://127.0.0.1:8082"}}]},
                     "project-setup": {"node": "22"}, "dev-server": {"command": "make dev"},
                     "virtualization": {"docker": True, "kvm": False, "enabled": True}}}
-    assert home.system() == {"agents": {"claude": {"homeDir": "/h/.claude"}}, "plugins": {"agent-workspace": {"dir": "/mirrors"}}}
+    assert home.system() == {"agents": {"claude": {"homeDir": "/h/.claude"}}}
     roles = home.roles()
     coder, reviewer = roles["coder"], roles["reviewer"]
     assert coder["agents"] == {"claude": {"effort": "high"}}
@@ -60,7 +60,7 @@ def test_a_project_of_before_roles_is_moved_where_each_setting_belongs(home):
         "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]},
         "permissions": {"enabled": True, "sudo": True}, "git-workspace": {"branchPrefix": "bot"},
         "upstream-proxy": {"grants": [{"route": "llm", "auth": {"credential": "key"}, "allowMethods": ["POST"]}]},
-        "dev-server": {"agentHome": True}}
+        "dev-server": {"agentHome": True}, "vs-code": {"cleanup": False}}  # by its name now, a role's
     # What every session was told before: the testing rules, and with an App the pull request and its CI.
     assert "Fix bugs test first" in coder["briefing"] and "## Pull request and CI" in coder["briefing"]
     assert reviewer["plugins"]["token-auth"] == {"tokens": [{"kind": "github-app", "auth": "reviewer", "access": "merge"}]}
@@ -116,12 +116,12 @@ def test_a_project_already_of_roles_is_left_alone(home):
 
 def test_the_sandboxs_settings_keep_what_they_say(home):
     home.write("a", {"roles": [], "plugins": {}})
-    (home.dir.parent / "settings.json").write_text(json.dumps({"plugins": {"agent-workspace": {"dir": "/mine"}}}))
-    home.write("b", {"plugins": {"agent-workspace": {"dir": "/theirs", "cleanup": False}}})
+    (home.dir.parent / "settings.json").write_text(json.dumps({"plugins": {"ca-certs": {"dir": "/mine"}}}))
+    home.write("b", {"plugins": {"ca-certs": {"dir": "/theirs", "enabled": True}}})
     said = []
     migrate.migrate(home.env, say=said.append)
-    assert home.system() == {"plugins": {"agent-workspace": {"dir": "/mine", "cleanup": False}}}
-    assert '⚠️  b: .plugins["agent-workspace"].dir differs from the sandbox\'s settings, which keep theirs' in said
+    assert home.system() == {"plugins": {"ca-certs": {"dir": "/mine", "enabled": True}}}
+    assert '⚠️  b: .plugins["ca-certs"].dir differs from the sandbox\'s settings, which keep theirs' in said
 
 
 def test_pr_review_switched_off_makes_no_reviewer(home):
@@ -179,3 +179,13 @@ def test_files_already_in_place_are_left_alone(home):
     said = []
     migrate.migrate(home.env, say=said.append)
     assert said == [] and not list(home.dir.parent.glob(".backup-*"))
+
+
+def test_a_renamed_plugins_settings_go_by_its_new_name(home):
+    """agent-workspace is vs-code now, and a role's: this machine's settings for it go to every role."""
+    (home.dir.parent / "settings.json").write_text(json.dumps({"plugins": {"agent-workspace": {"enabled": False, "cleanup": False}}}))
+    (home.dir.parent / "roles.json").write_text(json.dumps({"coder": {"plugins": {"agent-workspace": {"cleanup": True}}}, "plain": {}}))
+    migrate.migrate(home.env, say=lambda _: None)
+    assert home.system() == {}
+    assert home.roles() == {"coder": {"plugins": {"vs-code": {"cleanup": True, "enabled": False}}},
+                            "plain": {"plugins": {"vs-code": {"enabled": False, "cleanup": False}}}}

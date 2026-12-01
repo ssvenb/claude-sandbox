@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """VS Code in the browser (`code serve-web`), for opening a run's mirrored checkout: the server the
-web server starts on first use and tunnels /plugins/agent-workspace/ to (web_server in ../web.sh),
+web server starts on first use and tunnels /plugins/vs-code/ to (web_server in ../web.sh),
 on the unix socket WEB_SOCKET names, under the base path WEB_BASE. It serves any folder
 (`?folder=`), so one is enough for all projects and runs.
 

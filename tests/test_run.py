@@ -18,7 +18,7 @@ from support.harness import REPO, FakeDocker
 # The agent runs on a token: an authentication of the fixture's auth.json the project only names.
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {
     "token-auth": {"enabled": False}, "git-workspace": {"enabled": False},
-    "agent-workspace": {"enabled": False}}}
+    "vs-code": {"enabled": False}}}
 
 
 @pytest.fixture
@@ -100,7 +100,7 @@ def test_web_describes_the_project_and_starts_nothing(sb, run_sh):
     said = json.loads(done.stdout)
     assert said["agent"] == "claude" and "dev-server" in said["plugins"]
     assert said["live"] == [f"{sb.home}/.local/state/claude-sandbox/dev-server/items.json"]
-    assert said["lists"] == [] and "checkout" not in said  # agent-workspace is off in BASE
+    assert said["lists"] == [] and "checkout" not in said  # vs-code is off in BASE
     assert done.calls == []
 
 
@@ -204,7 +204,7 @@ def test_project_names_its_file_and_the_repo_it_works_on(sb, run_sh):
     listing.mkdir(parents=True)
     repo = sb.tmp / "repo"
     repo.mkdir()
-    mirror = {**BASE["plugins"], "agent-workspace": {"enabled": True}}  # names its mirror after the repo
+    mirror = {**BASE["plugins"], "vs-code": {"enabled": True}}  # names its mirror after the repo
     sb.config({"repo": str(repo), **BASE, "plugins": mirror}).rename(listing / "app.json")  # its role's where they go
     done = run_sh("--project", "app", config=None)
     assert done.returncode == 0, done.stderr

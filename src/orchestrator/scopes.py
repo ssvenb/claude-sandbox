@@ -3,7 +3,7 @@ or a plugin declares sits in one of them, as its manifest says (`"scope"` on the
 the manifest, else "project"):
 
     system   machine-wide: what concerns every sandbox       ~/.config/claude-sandbox/settings.json
-             (an agent's config directory, its mount and token, where mirrors go, CA certificates)
+             (an agent's config directory, its mount and token, CA certificates)
     role     per role: what does not concern every sandbox   ~/.config/claude-sandbox/roles.json,
              but must be shareable (its agent, version,      a role per key
              model and effort, tokens, route grants, sudo,

@@ -79,7 +79,7 @@ def board(tmp_path, browser, ui_dist):
     checkout = tmp_path / f"mirrors/proj-20261112-{RUN}"
     checkout.mkdir(parents=True)
     (tmp_path / "projects").mkdir()
-    (tmp_path / "projects/proj.json").write_text(json.dumps({"repo": str(project), "roles": []}))  # of after roles: not migrated
+    (tmp_path / "projects/proj.json").write_text(json.dumps({"repo": str(project), "roles": []}))
     proc = subprocess.Popen([sys.executable, sandbox / "src/server/main.py", "--port", "0", "--projects", tmp_path / "projects"],
                             stdout=subprocess.PIPE, text=True,
                             env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),

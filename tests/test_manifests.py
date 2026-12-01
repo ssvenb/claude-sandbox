@@ -258,9 +258,11 @@ def test_every_example_is_a_file_of_its_layer(checked):
     assert roles and list(EXAMPLES.glob("projects/*.json"))
 
 
-def test_the_examples_are_the_only_briefings():
-    """Moving a project of before roles briefs its coder and reviewer with the examples' briefings."""
-    assert not (REPO / "src/orchestrator/briefings").exists()
+def test_the_example_roles_are_the_coder_and_the_reviewer():
+    """Each a roles.json of one role, named after its file, briefed."""
+    for path in EXAMPLES.glob("roles/*.json"):
+        [(name, role)] = json.loads(path.read_text()).items()
+        assert name == path.stem and role["briefing"].strip(), path
     assert sorted(p.stem for p in EXAMPLES.glob("roles/*.json")) == ["coder", "reviewer"]
 
 

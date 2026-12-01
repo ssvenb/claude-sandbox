@@ -88,8 +88,7 @@ def _check_shape(config, where: str) -> None:
 def _refuse_misplaced(config: dict, scope: str, where: str, owners) -> None:
     wrong = scopes.misplaced(config, scope, owners)
     if wrong:
-        raise Die(f"{where}: " + "; ".join(wrong) + ". Move them there (the web UI's settings, or "
-                  "`python3 -m orchestrator.migrate` from src/, does it for every project).")
+        raise Die(f"{where}: " + "; ".join(wrong) + ". Move them there (the web UI's settings do).")
 
 
 def load_project(env: dict, role: str | None = None) -> Project:

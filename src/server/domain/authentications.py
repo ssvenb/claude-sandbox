@@ -58,15 +58,12 @@ PEM = re.compile(rb"-----BEGIN ([A-Z0-9 ]+)-----")
 
 
 def describe_file(path, field):
-    """What a file of an authentication is, told without a byte of it: its kind (how many hosts a
-    known_hosts names, the type of a JSON credential, else the label of its first PEM block), its size, and when it was put there."""
+    """What a file of an authentication is, told without a byte of it: its kind (the type of a JSON
+    credential, else the label of its first PEM block), its size, and when it was put there."""
     st = path.stat()
     with open(path, "rb") as f:
         head = f.read(MAX_AUTH_FILE)
-    if field == "knownHostsFile":
-        hosts = sum(1 for line in head.splitlines() if line.strip() and not line.lstrip().startswith(b"#"))
-        kind = f"{hosts} host{'' if hosts == 1 else 's'}"
-    elif field == "credentialFile":
+    if field == "credentialFile":
         try:
             got = json.loads(head)
         except ValueError:

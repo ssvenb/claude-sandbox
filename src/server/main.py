@@ -36,8 +36,6 @@ from api.common import Conf
 from domain import plugins, sessions, state
 from front import Front
 
-from orchestrator import Die
-from orchestrator.migrate import migrate
 
 
 def local_names(bind):
@@ -113,10 +111,6 @@ if __name__ == "__main__":
     if args.bind and os.environ["SANDBOX_WEB_BIND"] != args.bind:
         os.environ["SANDBOX_WEB_NAME"] = args.bind  # a name resolved to its address: links may keep the name
     os.environ["SANDBOX_PROJECTS_DIR"] = str(args.projects)
-    try:  # projects' files of before roles, moved to them before the page reads one (orchestrator/migrate.py)
-        migrate(os.environ, say=lambda line: print(line, file=sys.stderr, flush=True))
-    except Die as e:
-        print(f"❌ {e}", file=sys.stderr, flush=True)
     sessions.restore()
     threading.Thread(target=plugins.poller, args=(args.projects,), daemon=True).start()
     threading.Thread(target=plugins.status_watcher, daemon=True).start()

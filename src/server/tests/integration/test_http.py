@@ -130,7 +130,6 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     put = lambda config, **headers: ui(f"/api/projects/{ui.project}/config", json.dumps(config).encode(),
                                        "PUT", **headers)
     got = json.load(ui(f"/api/projects/{ui.project}/config"))
-    # The file of before roles was moved to them when the server started (orchestrator/migrate.py).
     assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"repo": str(ui.tmp / "proj"), "roles": ["coder"]})
     virt = next(p for p in got["plugins"] if p["name"] == "virtualization")  # every plugin, as its manifest says
     assert virt["defaultEnabled"] is False and virt["description"] and virt["example"]["kvm"] is True

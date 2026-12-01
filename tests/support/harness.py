@@ -121,7 +121,7 @@ class Sandbox:
         roles, system = self.tmp / "roles.json", self.tmp / "settings.json"
         if parts["project"].get("roles"):
             role = parts["project"]["roles"][0]
-        else:  # named even when empty: a file without "roles" is one of before them (migrate.py)
+        else:
             parts["project"]["roles"] = [role] if parts["role"] else []
         path.write_text(json.dumps(parts["project"]))
         roles.write_text(json.dumps({role: parts["role"]} if parts["role"] else {}))

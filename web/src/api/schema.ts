@@ -13,6 +13,8 @@ export interface Answer {
 
 export interface AppState {
   projects: string[];
+  /** Each project's roles, in its order: its sessions take one */
+  roles: Record<string, RoleInfo[]>;
   projects_file: string;
   sessions: Session[];
 }
@@ -98,6 +100,7 @@ export interface ItemList {
 
 export interface Kernel {
   description?: string;
+  sections: Section[];
   settings: SettingSpec[];
 }
 
@@ -124,6 +127,8 @@ export interface NewSession {
   run_id?: string | null;
   task?: string | null;
   images?: Picture[] | null;
+  /** The role it runs as, one its project names; its first without */
+  role?: string | null;
   /** Every session is a chat */
   ui?: "chat";
 }
@@ -158,8 +163,14 @@ export interface PlanItem {
 
 export interface PluginManifest {
   name: string;
+  /** Its readable name, which the form shows; its name without one */
+  title?: string;
   description?: string;
+  /** Where the form shows its settings and its switch: a section the sandbox defines (its key), else its own, titled so; its name by default */
+  section?: string;
   settings: SettingSpec[];
+  /** The file it is switched on or off in */
+  scope?: "system" | "role" | "project";
   defaultEnabled: boolean;
   requiredAgent?: string | null;
   requiredEnv?: string[];
@@ -172,10 +183,11 @@ export interface PluginResult {
   result?: unknown;
 }
 
+/** A file of settings, a project's, the roles' or this machine's, with what the sandbox declares. */
 export interface ProjectConfig {
   file: string;
   exists: boolean;
-  /** What the project's file holds */
+  /** What the file holds */
   config: JsonObject;
   kernel: Kernel;
   agents: SettingsPart[];
@@ -196,11 +208,27 @@ export interface Projects {
   projects: string[];
 }
 
+/** A role a session may be started as: what the page shows of it. */
+export interface RoleInfo {
+  name: string;
+  label?: string | null;
+  description?: string | null;
+}
+
+/** A section of the settings form the sandbox defines, which agents and plugins may put settings in. */
+export interface Section {
+  key: string;
+  title: string;
+  description?: string;
+}
+
 export interface Session {
   id: string;
   project: string;
   kind: "run" | "resume";
   run_id: string | null;
+  /** The role it runs as; "" for none */
+  role: string;
   started: number;
   /** Its exit code once it has ended */
   exit: number | null;
@@ -248,6 +276,10 @@ export interface SettingSpec {
   items?: SettingSpec;
   fields?: SettingSpec[];
   title?: string;
+  /** The file it is made in: this machine's settings, a role, or the project's */
+  scope?: "system" | "role" | "project";
+  /** Where the form shows it: a section the sandbox defines (its key), else one of its owner's own, titled so; its owner's section by default */
+  section?: string;
   /** A list of objects shown in groups by this field's value */
   groupBy?: string;
   /** Shown only while these settings hold one of these values */
@@ -257,7 +289,11 @@ export interface SettingSpec {
 
 export interface SettingsPart {
   name: string;
+  /** Its readable name, which the form shows; its name without one */
+  title?: string;
   description?: string;
+  /** Where the form shows its settings and its switch: a section the sandbox defines (its key), else its own, titled so; its name by default */
+  section?: string;
   settings: SettingSpec[];
 }
 

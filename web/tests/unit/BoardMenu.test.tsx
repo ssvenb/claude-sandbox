@@ -15,6 +15,14 @@ describe('BoardMenu', () => {
     expect(screen.getByRole('button', { name: 'Menu' }).getAttribute('popovertarget')).toBe('board-menu');
   });
 
+  it('opens the roles; this machine has no entry of its own (it is in Settings)', () => {
+    const { actions } = onBoard(<BoardMenu />);
+    Object.assign(document.getElementById('board-menu')!, { hidePopover: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: 'Roles', hidden: true }));
+    expect(actions.configureRoles).toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'This machine', hidden: true })).toBeNull();
+  });
+
   it("holds what the agents add, the server's update and the colour mode", () => {
     onBoard(<BoardMenu />);
     const menu = document.getElementById('board-menu')!;

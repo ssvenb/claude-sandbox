@@ -68,13 +68,13 @@ def test_nothing_after_the_host_stages_by_default(sb):
     assert sb.bash("plugins_after_host_stages").ok().out == ""
 
 
-def test_web_poll_keeps_the_shortest_interval_and_web_start_names_its_plugin(sb):
+def test_web_poll_keeps_the_shortest_interval(sb):
     out = sb.tmp / "web.json"
     sb.bash("""web_poll 120; web_poll 30; web_poll 300
-PLUGIN_NAME=watcher web_start '{"key": "k", "task": "do it"}'
 printf '%s' "$WEB_JSON" >'""" + str(out) + "'").ok()
     said = json.loads(out.read_text())
-    assert said["poll"] == 30 and said["starts"] == [{"key": "k", "task": "do it", "plugin": "watcher"}]
+    assert said["poll"] == 30 and "starts" not in said
+    sb.bash("type web_start").dies("not found")
     sb.bash("web_poll soon").dies("web_poll takes seconds")
 
 

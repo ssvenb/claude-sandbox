@@ -141,18 +141,31 @@ def test_github_app_registers_a_token_and_never_passes_the_key(sb):
     key = sb.tmp / "app.pem"
     key.write_text("-----BEGIN RSA PRIVATE KEY-----\nsecret\n")
     run = sb.bash(SHOW, GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key).ok()
-    assert run.env == {"TOKEN_AUTH_KINDS": "github-app", "GH_HOST": "github.com"}
+    assert run.env == {"TOKEN_AUTH_KINDS": "github-app", "GH_ACCESS": "write", "GH_HOST": "github.com"}
     assert "github-token 2400 github_auth_mint" in run.out
     assert not any("secret" in a or str(key) in a for a in run.spec)
     run = sb.bash(SHOW, GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key, GH_HOST="ghe.example.com", GH_USERNAME="bot").ok()
-    assert run.env == {"TOKEN_AUTH_KINDS": "github-app", "GH_HOST": "ghe.example.com", "GH_USERNAME": "bot"}
+    assert run.env == {"TOKEN_AUTH_KINDS": "github-app", "GH_ACCESS": "write", "GH_HOST": "ghe.example.com", "GH_USERNAME": "bot"}
 
 
 def test_github_app_mint_sees_the_repo_url_set_by_later_plugins(sb):
     key = sb.tmp / "app.pem"
     key.write_text("k")
-    fake = fake_minter(sb, 'echo "$GH_APP_ID $GH_PRIVATE_KEY_FILE $GH_HOST $REPO_URL"\n')
+    fake = fake_minter(sb, 'echo "$GH_APP_ID $GH_PRIVATE_KEY_FILE $GH_HOST $REPO_URL $GH_ACCESS"\n')
     run = sb.bash(f"ENABLED_PLUGINS=token-auth\nplugins_host_stage\nGITHUB_AUTH_DIR={fake}\n"
                   "REPO_URL=https://github.com/acme/w.git\ngithub_auth_mint",
                   GH_AUTH="coder", GH_APP_ID=7, GH_PRIVATE_KEY_FILE=key).ok()
-    assert run.out.endswith(f"7 {key} github.com https://github.com/acme/w.git\n")
+    assert run.out.endswith(f"7 {key} github.com https://github.com/acme/w.git write\n")
+
+
+@pytest.mark.parametrize("access, outcome", [("review", "review"), ("read", "read"), ("admin", "access must be write, merge, review or read")])
+def test_github_app_token_access_is_the_roles_entrys(sb, access, outcome):
+    """The role's github-app entry says what the repo token may do; the minter and the briefing get it."""
+    key = sb.tmp / "app.pem"
+    key.write_text("k")
+    sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder", "access": access}]}}})
+    run = sb.staged(SHOW, GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key)
+    if outcome in ("review", "read"):
+        assert run.ok().env["GH_ACCESS"] == outcome
+    else:
+        run.dies(outcome)

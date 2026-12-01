@@ -64,7 +64,7 @@ def test_a_secret_sent_back_masked_keeps_the_value_saved_under_its_name(file):
     ({"x": "y"}, ".type must be one of"),
     ({"x": {"type": "nope"}}, ".type must be one of"),
     ({"x": {"type": "api-key"}}, "lacks key"),
-    ({"a b": {"type": "ssh-key"}}, "letters, digits"),
+    ({"a b": {"type": "github-app", "appId": "1"}}, "letters, digits"),  # a type with a file: a name for its directory
 ])
 def test_an_entry_that_is_not_a_complete_one_of_its_type_is_refused_and_nothing_saved(file, entries, error):
     with pytest.raises(ValueError, match=error):
@@ -110,8 +110,6 @@ def test_a_file_that_is_not_one_of_an_authentication_is_refused(file, name, fiel
     ("privateKeyFile", b"-----BEGIN RSA PRIVATE KEY-----", "RSA private key"),
     ("privateKeyFile", b"-----BEGIN EC PRIVATE KEY-----", "EC private key"),
     ("privateKeyFile", b"ssh-rsa AAAA", "Not a PEM key"),
-    ("knownHostsFile", b"# mine\ngithub.com ssh-ed25519 AAAA\n\nexample.org ssh-rsa AAAA\n", "2 hosts"),
-    ("knownHostsFile", b"github.com ssh-ed25519 AAAA\n", "1 host"),
     ("credentialFile", b'{"type": "service_account"}', "Service-account key"),
     ("credentialFile", b'{"type": "authorized_user"}', "User credentials"),
     ("credentialFile", b'{"type": "external_account"}', "Workload identity config"),

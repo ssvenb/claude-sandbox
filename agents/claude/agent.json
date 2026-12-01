@@ -1,6 +1,9 @@
 {
   "name": "claude",
+  "title": "Claude Code",
   "description": "Anthropic's Claude Code CLI, started with --dangerously-skip-permissions.",
+  "scope": "role",
+  "section": "agents",
   "managedSettings": "/etc/claude-code/managed-settings.json",
   "npmPackage": "@anthropic-ai/claude-code",
   "signIn": ["claude", "auth", "login"],
@@ -12,6 +15,7 @@
   "settings": [
     {
       "key": "effort",
+      "section": "agent",
       "env": "CLAUDE_EFFORT",
       "type": "enum",
       "choices": ["low", "medium", "high", "xhigh", "max"],
@@ -21,6 +25,7 @@
     },
     {
       "key": "model",
+      "section": "agent",
       "env": "CLAUDE_MODEL",
       "type": "string",
       "label": "Model",
@@ -29,6 +34,7 @@
     },
     {
       "key": "homeMount",
+      "scope": "system",
       "env": "CLAUDE_HOME_MOUNT",
       "type": "boolean",
       "label": "Mount ~/.claude",
@@ -37,6 +43,7 @@
     },
     {
       "key": "homeDir",
+      "scope": "system",
       "env": "CLAUDE_HOME_DIR",
       "type": "path",
       "label": "Claude config directory",
@@ -45,6 +52,7 @@
     },
     {
       "key": "auth",
+      "scope": "system",
       "env": "CLAUDE_AUTH",
       "type": "auth",
       "auth": "claude-token",

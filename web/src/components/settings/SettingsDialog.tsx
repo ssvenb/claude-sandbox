@@ -1,27 +1,74 @@
 import { useEffect, useRef } from 'react';
-import { saveAuth, saveConfig } from '../../api/sessions';
-import type { AuthConfig, ProjectConfig } from '../../api/types';
+import { saveAuth, saveConfig, saveMachine, saveRole } from '../../api/sessions';
+import type { AuthConfig, JsonObject, ProjectConfig } from '../../api/types';
 import { projectName } from '../../lib/session';
 import { AuthCards } from './AuthCards';
+import { RolesList } from './RolesList';
 import { SettingsCards } from './SettingsCards';
-import { SettingsForm } from './SettingsForm';
+import { fileOf, SettingsForm } from './SettingsForm';
+import { isObject } from './slots';
 
-/** The settings that are open, with what the server said about them: a project's, or the
- *  sandbox's own (your authentications, and the projects). */
+/** The settings that are open, with what the server said about them: a project's (with the roles
+ *  it may name), the sandbox's own (the projects, your authentications and this machine's settings),
+ *  the roles, or one role's. */
 export type OpenSettings = {
   /** Goes up with every opening: the form starts anew from the file. */
   opening: number;
-} & ({ project: string; declared: ProjectConfig } | { auth: AuthConfig; projects: string[] });
+} & ({ project: string; declared: ProjectConfig; roles?: string[] } | { auth: AuthConfig; machine: ProjectConfig; projects: string[] }
+  | { roles: ProjectConfig; role?: string });
 
 interface Props {
   settings: OpenSettings | null;
   onClose: () => void;
-  /** After a file was written: the project's, or (with none) your authentications. */
+  /** After a file was written: the project's, or (with none) one that is every project's. */
   onSaved: (project?: string) => void;
+  /** Opens a role's settings, from the list of roles. */
+  onEditRole?: (name: string) => void;
+}
+
+function Body({ settings, onClose, onSaved, onEditRole }: Props & { settings: OpenSettings }) {
+  if ('project' in settings)
+    return (
+      <SettingsForm key={settings.opening} title={projectName(settings.project) + ' settings'}
+        config={settings.declared.config}
+        save={c => saveConfig(settings.project, c)}
+        cards={(draft, query) => <SettingsCards declared={settings.declared} roles={settings.roles} draft={draft} query={query} />}
+        onClose={onClose} onSaved={() => onSaved(settings.project)} />
+    );
+  if ('auth' in settings) {
+    // Two files in one form: the draft (and the JSON view) holds each under its own key.
+    const { auth, machine } = settings;
+    const part = (draft: JsonObject, key: string) => (isObject(draft[key]) ? draft[key] : (draft[key] = {})) as JsonObject;
+    const save = async (c: JsonObject) => {
+      if (!isObject(c.auth) || !isObject(c.machine)) throw new Error('The JSON must hold "auth" and "machine", each an object');
+      await saveMachine(fileOf(c.machine));
+      await saveAuth(c.auth);
+    };
+    return (
+      <SettingsForm key={settings.opening} title="Sandbox settings"
+        config={{ auth: auth.config, machine: machine.config }} save={save}
+        cards={(draft, query) => (
+          <SettingsCards declared={machine} scope="system" draft={part(draft, 'machine')} query={query}>
+            <AuthCards auth={auth} projects={settings.projects} draft={part(draft, 'auth')} query={query} onChanged={() => onSaved()} />
+          </SettingsCards>
+        )}
+        onClose={onClose} onSaved={() => onSaved()} />
+    );
+  }
+  const { roles, role } = settings;
+  if (role === undefined)
+    return <RolesList key={settings.opening} roles={roles} onEdit={name => onEditRole?.(name)} onClose={onClose} />;
+  const found = roles.config[role];
+  return (
+    <SettingsForm key={settings.opening} title={'Role ' + role}
+      config={isObject(found as JsonObject) ? (found as JsonObject) : {}} save={c => saveRole(role, c)}
+      cards={(draft, query) => <SettingsCards declared={roles} scope="role" draft={draft} query={query} />}
+      onClose={onClose} onSaved={() => onSaved()} />
+  );
 }
 
 /** The page's dialog: open over it while settings are being edited. */
-export function SettingsDialog({ settings, onClose, onSaved }: Props) {
+export function SettingsDialog({ settings, onClose, onSaved, onEditRole }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const opening = settings?.opening;
   useEffect(() => {
@@ -34,17 +81,7 @@ export function SettingsDialog({ settings, onClose, onSaved }: Props) {
   }, [opening]);
   return (
     <dialog id="config" ref={dialog} onClose={onClose}>
-      {settings && ('project' in settings ? (
-        <SettingsForm key={settings.opening} title={projectName(settings.project) + ' settings'}
-          file={settings.declared.file} exists={settings.declared.exists} config={settings.declared.config}
-          save={c => saveConfig(settings.project, c)} cards={(draft, query) => <SettingsCards declared={settings.declared} draft={draft} query={query} />}
-          onClose={onClose} onSaved={() => onSaved(settings.project)} />
-      ) : (
-        <SettingsForm key={settings.opening} title="Sandbox settings"
-          exists={settings.auth.exists} config={settings.auth.config} save={saveAuth}
-          cards={(draft, query) => <AuthCards auth={settings.auth} projects={settings.projects} draft={draft} query={query} onChanged={() => onSaved()} />}
-          onClose={onClose} onSaved={() => onSaved()} />
-      ))}
+      {settings && <Body settings={settings} onClose={onClose} onSaved={onSaved} onEditRole={onEditRole} />}
     </dialog>
   );
 }

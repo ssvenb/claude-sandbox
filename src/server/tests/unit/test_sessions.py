@@ -68,8 +68,8 @@ def test_a_session_runs_under_its_holder_in_a_folder_of_its_own(held):
     s = start(task="first, please")
     assert sessions.RUN_ID.fullmatch(s.run_id) and state.sessions == {s.id: s}
     assert json.loads((s.dir / "meta.json").read_text()) == {"id": s.id, "project": "/p", "kind": "run", "run_id": s.run_id,
-                                                             "started": s.started, "once": False}
-    assert held == [(s.dir, processes.command("/p", "run", s.run_id, {}), Path.home())]
+                                                             "started": s.started, "role": ""}
+    assert held == [(s.dir, processes.command("/p", "run", s.run_id, ""), Path.home())]
     assert (s.status(), s.json()["title"], s.json()["waiting"]) == ("starting", "first, please", 1)  # a task is its first message
 
 
@@ -236,9 +236,9 @@ def test_the_conversation_is_kept_folded_for_a_page_opened_later():
     assert (grep["parent"], grep["output"], grep["done"], grep["error"]) == ("s1", "src/app.py:1", True, False)
     told = s.json()
     assert (told["said"], told["activity"], told["cost"], told["context"]) == ("Done with it.", "Agent: Check the callers", 0.1, {"used": 3, "max": 10})
-    assert told["todos"] == [{"text": "Run the tests", "status": "done"}] and s.finished
+    assert told["todos"] == [{"text": "Run the tests", "status": "done"}]
     say(s, {"type": "todos", "items": "junk"}, {"type": "turn", "error": "The API did not answer.", "cost": "x"})
-    assert s.todos == [] and not s.finished and s.cost == 0.1  # one that failed stays, to be read
+    assert s.todos == [] and s.cost == 0.1
 
 
 def test_a_model_or_effort_the_agent_took_is_what_it_shows():
@@ -405,20 +405,36 @@ def test_removing_a_container_is_the_host_dockers_and_says_what_failed(monkeypat
     assert "could not remove sandbox-bad: refused: no" in capsys.readouterr().err
 
 
-def test_a_session_started_by_a_plugin_goes_once_its_agent_has_finished(monkeypatch):
-    gone = []
-    monkeypatch.setattr(sessions, "threading", NS(Thread=Now))
-    monkeypatch.setattr(sessions, "remove", gone.append)
-    s = ready(start(task="review it", once=True))
-    say(s, {"type": "turn", "error": "failed"}, {"type": "status", "state": "idle"})
-    assert gone == []  # its turn failed: it stays, to be read
-    s.prompt("again")
-    say(s, {"type": "turn"}, {"type": "tasks", "items": [{"id": "a"}]}, {"type": "status", "state": "idle"})
-    assert gone == []  # something of it runs on
-    say(s, {"type": "tasks", "items": []})
-    assert gone == [s] and not s.once
-    say(s, {"type": "status", "state": "idle"})
-    assert gone == [s]
+@pytest.fixture
+def roles(monkeypatch):
+    """The project's file allows the roles coder and reviewer, in that order."""
+    monkeypatch.setattr(sessions.projects, "allowed_roles", lambda project: ["coder", "reviewer"])
+
+
+def test_a_new_run_takes_the_role_asked_for_or_its_projects_first(held, roles):
+    s = start(task="review it", role="reviewer")
+    assert s.role == "reviewer" and held[-1][1][-2:] == ["--role", "reviewer"]
+    assert json.loads((s.dir / "meta.json").read_text())["role"] == "reviewer"
+    assert start(task="code it").role == "coder"  # named, so its resume takes the same
+    with pytest.raises(ValueError, match="'/p' may not be started as 'admin': its roles are coder, reviewer"):
+        start(task="x", role="admin")
+
+
+def test_a_resumed_run_keeps_its_role(held, roles):
+    s = start(task="review it", role="reviewer")
+    s._end(0)
+    again = start("resume", s.run_id)
+    assert again.role == "reviewer" and held[-1][1][-2:] == ["--role", "reviewer"]
+    assert start("resume", "0a1b2c").role == ""  # one this server never saw: run.sh takes the project's first
+
+
+def test_a_session_taken_back_after_a_restart_keeps_its_role(held, roles, monkeypatch):
+    s = start(task="review it", role="reviewer")
+    meta = json.loads((s.dir / "meta.json").read_text())
+    monkeypatch.setattr(sessions.Session, "_resume_from", lambda self: 0)
+    back = sessions.Session.restore(s.dir, meta, {})
+    assert back.role == "reviewer"
+    assert sessions.Session.restore(s.dir, {k: v for k, v in meta.items() if k != "role"}, {}).role == ""
 
 
 def test_a_deleted_session_is_forgotten_and_what_it_held_let_go_of_once_it_has_ended(monkeypatch):
@@ -573,15 +589,15 @@ def test_sessions_that_went_with_the_machine_are_resumed_once_docker_answers(mon
     monkeypatch.setattr(sessions.sandbox_docker, "connect", Docker)
     monkeypatch.setattr(sessions.time, "sleep", lambda _: None)
 
-    def resume(project, kind, run_id, once=False):
+    def resume(project, kind, run_id, role=None):
         if run_id == "bad":
             raise ValueError("no such run")
-        resumed.append((project, kind, run_id, once))
+        resumed.append((project, kind, run_id, role))
     monkeypatch.setattr(sessions, "start", resume)
-    a, b, gone = NS(id="a", project="/p", run_id="r1", once=True), NS(id="b", project="/p", run_id="bad", once=False), NS(id="c")
+    a, b, gone = NS(id="a", project="/p", run_id="r1", role="reviewer"), NS(id="b", project="/p", run_id="bad", role=""), NS(id="c")
     state.sessions.update(a=a, b=b, c=NS())  # c: resumed or deleted meanwhile
     sessions.revive([a, b, gone])
-    assert asked == ["info"] * 3 and resumed == [("/p", "resume", "r1", True)]
+    assert asked == ["info"] * 3 and resumed == [("/p", "resume", "r1", "reviewer")]
     assert "could not resume session b (/p bad): no such run" in capsys.readouterr().err
 
 

@@ -38,7 +38,23 @@ def test_github_auth_logs_gh_and_git_in_and_briefs_the_agent(sb, relocated, cred
     assert helpers(sb, "https://github.com") == ["", f"!GH_TOKEN=$(cat {creds}/github-token-all) /usr/bin/gh auth git-credential"]
     for url in ("https://github.com/o/r", "https://github.com/o/r.git"):
         assert helpers(sb, url) == ["", "!/usr/bin/gh auth git-credential"]
-    assert "## Pull request and CI" in run.prompt and "gh pr checks --watch" in run.prompt
+    # What the tokens may do, never what to do with them: that is the role's briefing.
+    assert "## GitHub" in run.prompt and "which it may push to and open pull requests" in run.prompt
+    assert "Pull request and CI" not in run.prompt and "gh pr create" not in run.prompt
+    assert "except that it may create issues" in run.prompt and "gh issue create --repo ssvenb/claude-sandbox" in run.prompt
+
+
+@pytest.mark.parametrize("access, may, issues", [
+    ("merge", "which it may push to and merge pull requests of", True),
+    ("review", "review, approve and comment pull requests of, but not push to", True),
+    ("read", "which it may only read", False),
+])
+def test_github_auth_briefs_the_agent_on_its_tokens_access(sb, relocated, creds, access, may, issues):
+    sb.stub("sleep", "exit 1")
+    run = relocated("token-auth/github-app", {"/run/credentials": creds}, REPO_URL="https://github.com/o/r.git",
+                    GH_ACCESS=access).ok()
+    assert may in run.prompt
+    assert ("gh issue create" in run.prompt) == issues and ("may create issues" in run.prompt) == issues
 
 
 def test_github_auth_gives_no_own_helper_to_a_repo_elsewhere_and_briefs_only_an_agent(sb, relocated, creds):

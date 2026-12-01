@@ -37,6 +37,7 @@ from domain import plugins, sessions, state
 from front import Front
 
 
+
 def local_names(bind):
     """Names this machine answers to on `bind`, as a browser would put them in the Host header."""
     if bind in ("127.0.0.1", "localhost"):
@@ -109,6 +110,7 @@ if __name__ == "__main__":
     os.environ["SANDBOX_WEB_BIND"] = web_bind(args.bind)
     if args.bind and os.environ["SANDBOX_WEB_BIND"] != args.bind:
         os.environ["SANDBOX_WEB_NAME"] = args.bind  # a name resolved to its address: links may keep the name
+    os.environ["SANDBOX_PROJECTS_DIR"] = str(args.projects)
     sessions.restore()
     threading.Thread(target=plugins.poller, args=(args.projects,), daemon=True).start()
     threading.Thread(target=plugins.status_watcher, daemon=True).start()

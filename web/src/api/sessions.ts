@@ -42,6 +42,16 @@ export const askPlugin = <T>(id: string, plugin: string, name: string) =>
 export const getConfig = (name: string) => api<ProjectConfig>(project(name) + '/config');
 export const saveConfig = (name: string, config: JsonObject) => put<ProjectConfig>(project(name) + '/config', config);
 
+// The roles (~/.config/claude-sandbox/roles.json), {name: its settings}: what an agent may do and
+// who it is, which a project names and a session runs as.
+export const getRoles = () => api<ProjectConfig>('/api/roles');
+export const saveRole = (name: string, role: JsonObject) => put<ProjectConfig>(`/api/roles/${part(name)}`, role);
+export const deleteRole = (name: string) => del<ProjectConfig>(`/api/roles/${part(name)}`);
+
+// This machine's settings (~/.config/claude-sandbox/settings.json): the agents' config directories and tokens, its CA certificates…
+export const getMachine = () => api<ProjectConfig>('/api/settings');
+export const saveMachine = (config: JsonObject) => put<ProjectConfig>('/api/settings', config);
+
 // The sandbox's own settings: your authentications (~/.config/claude-sandbox/auth.json), and the projects.
 export const getAuth = () => api<AuthConfig>('/api/auth');
 export const saveAuth = (config: JsonObject) => put<AuthConfig>('/api/auth', config);

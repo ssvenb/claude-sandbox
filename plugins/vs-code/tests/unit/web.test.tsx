@@ -5,7 +5,7 @@ import { LEAVE } from '@ui/plugins';
 import ui from '../../web/index';
 import { serve, session } from '../../../../web/tests/unit/fixtures';
 
-const URL = '/plugins/agent-workspace/?folder=%2Fhome%2Fme%2Fmirror';
+const URL = '/plugins/vs-code/?folder=%2Fhome%2Fme%2Fmirror';
 let tab: { close: ReturnType<typeof vi.fn>; location: { replace: ReturnType<typeof vi.fn> } };
 
 const button = (s: Session | null) => {
@@ -16,7 +16,7 @@ const press = async () => {
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'VS Code' })); });
 };
 
-describe('agent-workspace', () => {
+describe('vs-code', () => {
   beforeEach(() => {
     tab = { close: vi.fn(), location: { replace: vi.fn() } };
     vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);

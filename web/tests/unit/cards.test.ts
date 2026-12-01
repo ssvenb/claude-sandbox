@@ -22,9 +22,7 @@ describe('cards', () => {
     expect(filtered(card(), 'repos')).toEqual({ hidden: false, hit: false, hiddenFields: [true, false] });
   });
 
-  it('keeps a card for a card under it that matches, and hides one where nothing does', () => {
-    const outer = card({ title: 'Agents', description: '', fields: [], cards: [card({ title: 'claude' })] });
-    expect(filtered(outer, 'claude').hidden).toBe(false);
-    expect(filtered(outer, 'nothing like it').hidden).toBe(true);
+  it('hides a card where nothing matches', () => {
+    expect(filtered(card(), 'nothing like it').hidden).toBe(true);
   });
 });

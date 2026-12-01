@@ -117,6 +117,54 @@ def test_declared_settings_are_well_formed(owner, path):
         assert not set(keys) & {"repo", "agents", "plugins"}
 
 
+@pytest.mark.parametrize("owner,path", OWNERS, ids=[o for o, _ in OWNERS])
+def test_every_scope_is_one_of_the_three_files(owner, path):
+    """Where each setting is made (src/orchestrator/scopes.py): the manifest's own, each setting's."""
+    manifest = json.loads(path.read_text())
+    for scope in [manifest.get("scope", "project"), *(s.get("scope", "project") for s in manifest.get("settings", []))]:
+        assert scope in ("system", "role", "project"), owner
+
+
+KERNEL = json.loads((REPO / "src/orchestrator/kernel.json").read_text())
+CORE_SECTIONS = {s["key"]: s["title"] for s in KERNEL["sections"]}
+
+
+def sections_of(owner, path):
+    """The sections an owner's settings are shown in: its own (the manifest's, else its name) and each setting's."""
+    manifest = json.loads(path.read_text())
+    home = manifest.get("section", manifest.get("title"))
+    return {home} | {s["section"] for s in manifest.get("settings", []) if "section" in s}
+
+
+@pytest.mark.parametrize("owner,path", OWNERS[1:], ids=[o for o, _ in OWNERS[1:]])
+def test_every_agent_and_plugin_has_a_readable_name(owner, path):
+    """What the settings form titles its section and its settings with, not its directory's name."""
+    m = json.loads(path.read_text())
+    assert isinstance(m.get("title"), str) and m["title"].strip() and m["title"] != m["name"], owner
+
+
+def test_the_sandbox_defines_its_sections_once_and_puts_its_own_settings_in_them():
+    assert len(CORE_SECTIONS) == len(KERNEL["sections"]) == len(set(CORE_SECTIONS.values()))
+    assert all(s.get("section") in CORE_SECTIONS for s in KERNEL["settings"])
+
+
+def test_a_section_is_the_sandboxs_or_its_owners_own():
+    """A setting is shown in a section the sandbox defines (named by its key) or in one of its
+    owner's own (named by its title): never in another agent's or plugin's, nor one titled like the sandbox's."""
+    own = {}
+    for owner, path in OWNERS[1:]:
+        for name in sections_of(owner, path) - CORE_SECTIONS.keys():
+            assert name not in CORE_SECTIONS.values(), f"{owner}: '{name}' is the sandbox's; name it by its key"
+            assert own.setdefault(name, owner) == owner, f"'{name}' is {own[name]}'s section, not {owner}'s"
+
+
+@pytest.mark.parametrize("name", AGENTS)
+def test_an_agent_ties_nothing_to_a_plugin(name):
+    """A plugin may be the agent's alone (requiredAgent); an agent is not a plugin's."""
+    m = json.loads((REPO / "agents" / name / "agent.json").read_text())
+    assert "requiredAgent" not in m and not any(set(s) & {"plugin", "requiredPlugin"} for s in m["settings"])
+
+
 def test_every_settings_variable_is_declared_by_exactly_one_owner():
     """The stages read a setting from its variable, so two owners must not share one."""
     declared = [v for _, path in OWNERS for v in setting_vars(json.loads(path.read_text()).get("settings", []))]
@@ -129,7 +177,8 @@ def test_the_kernel_offers_every_agent():
 
 
 def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
-    """With the authentications its routes name configured: a name auth.json lacks is refused."""
+    """Cut into the files of its scopes, each passes as that file: with the roles it names there, and the
+    authentications its grants name configured; a name auth.json lacks is refused."""
     file = tmp_path / "auth.json"
     file.write_text(json.dumps({"cribl": {"type": "oauth2-client"}, "azure-openai": {"type": "api-key"},
                                 "gcs-reader": {"type": "gcp-service-account"}, "coder": {"type": "github-app"},
@@ -138,11 +187,21 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     monkeypatch.setenv("SANDBOX_AUTH_FILE", str(file))
     sys.path.insert(0, str(REPO / "src/server"))
     from domain import projects
+
+    from orchestrator import scopes
     example = json.loads((REPO / ".claude-sandbox.example.json").read_text())
-    projects.check_config(example)
+    (tmp_path / "roles.json").write_text(json.dumps({r: {} for r in example.get("roles", [])}))
+    monkeypatch.setenv("SANDBOX_ROLES_FILE", str(tmp_path / "roles.json"))
+    parts = scopes.split(example, projects.manifest_owners())
+    assert parts["project"].get("repo") and parts["role"]  # it shows both
+
+    def check():
+        for scope, part in parts.items():
+            projects.check_config(part, scope)
+    check()
     file.write_text(json.dumps({"cribl": {"type": "api-key"}, "coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
-    with pytest.raises(ValueError, match=r"routes\[1\]\.auth\.credential: no api-key or oauth2-client or gcp-service-account called 'azure-openai' in .* \(there: cribl, data\)"):
-        projects.check_config(example)
+    with pytest.raises(ValueError, match=r"grants\[1\]\.auth\.credential: no api-key or oauth2-client or gcp-service-account called 'azure-openai' in .* \(there: cribl, data\)"):
+        check()
 
 
 def test_settings_fragments_are_json_objects():
@@ -164,4 +223,56 @@ def test_scripts_run_directly_are_executable_in_git():
 
 def test_example_project_config_is_accepted(sb):
     """.claude-sandbox.example.json is documentation, so it must at least load and validate."""
-    sb.staged("", PROJECT_CONFIG_FILE=REPO / ".claude-sandbox.example.json").ok()
+    sb.config(json.loads((REPO / ".claude-sandbox.example.json").read_text()))  # each key where it belongs
+    sb.staged("").ok()
+
+
+# --- examples/: a role and a project, as the files they are copied into hold them --------------
+
+EXAMPLES = REPO / "examples"
+
+
+@pytest.fixture
+def checked(tmp_path, monkeypatch):
+    """projects.check_config, with the authentication the examples name configured and the example roles there."""
+    auth = tmp_path / "auth.json"
+    auth.write_text(json.dumps({"claude-sandbox": {"type": "github-app"}, "claude-sandbox-reviewer": {"type": "github-app"}}))
+    auth.chmod(0o600)
+    monkeypatch.setenv("SANDBOX_AUTH_FILE", str(auth))
+    roles = {name: role for path in EXAMPLES.glob("roles/*.json") for name, role in json.loads(path.read_text()).items()}
+    (tmp_path / "roles.json").write_text(json.dumps(roles))
+    monkeypatch.setenv("SANDBOX_ROLES_FILE", str(tmp_path / "roles.json"))
+    sys.path.insert(0, str(REPO / "src/server"))
+    from domain import projects
+    return projects.check_config
+
+
+def test_every_example_is_a_file_of_its_layer(checked):
+    """A roles example is roles.json's (a role per name), a project's a project file: each key in its place."""
+    roles = sorted(EXAMPLES.glob("roles/*.json"))
+    for path in roles:
+        for role in json.loads(path.read_text()).values():
+            checked(role, "role")
+    for path in sorted(EXAMPLES.glob("projects/*.json")):
+        checked(json.loads(path.read_text()), "project")
+    assert roles and list(EXAMPLES.glob("projects/*.json"))
+
+
+def test_the_example_roles_are_the_coder_and_the_reviewer():
+    """Each a roles.json of one role, named after its file, briefed."""
+    for path in EXAMPLES.glob("roles/*.json"):
+        [(name, role)] = json.loads(path.read_text()).items()
+        assert name == path.stem and role["briefing"].strip(), path
+    assert sorted(p.stem for p in EXAMPLES.glob("roles/*.json")) == ["coder", "reviewer"]
+
+
+def test_this_projects_demo_setup_writes_a_demo_of_its_own_layers(checked, tmp_path):
+    """The nested sandbox's files, which the demo setup writes: a role switching VS Code off, a project naming it."""
+    setup = json.loads((EXAMPLES / "projects/claude-sandbox.json").read_text())["plugins"]["dev-server"]["demoSetup"]
+    home = tmp_path / "home"
+    subprocess.run(["sh", "-c", setup[0]], env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, check=True)
+    config = home / ".config/claude-sandbox"
+    roles, demo = json.loads((config / "roles.json").read_text()), json.loads((config / "projects/demo.json").read_text())
+    assert roles == {"demo": {"plugins": {"vs-code": {"enabled": False}}}} and demo["roles"] == ["demo"]
+    checked(roles["demo"], "role")
+    checked({**demo, "roles": []}, "project")

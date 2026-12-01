@@ -1,6 +1,6 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { Card, CardGroup } from '@ui/components/settings/Card';
+import { Card } from '@ui/components/settings/Card';
 import type { CardSpec } from '@ui/components/settings/cards';
 import { inForm } from './controls';
 
@@ -30,18 +30,9 @@ describe('Card', () => {
     expect(section().className).toBe('card open hidden');
   });
 
-  it("dims a card switched off, its fields not shown, and holds its cards under a heading", () => {
-    inForm(() => <Card card={card({ off: true, cardsTitle: 'Plugins', cards: [card({ key: 'inner', title: 'Inner' })] })} query="" />);
+  it("dims a card switched off, its fields not shown", () => {
+    inForm(() => <Card card={card({ off: true })} query="" />);
     expect(section().className).toBe('card off');
     expect(section().querySelector('.fields')!.className).toBe('fields hidden');
-    expect(screen.getByRole('heading', { name: 'Plugins', hidden: true })).toBeTruthy();
-    expect(section('inner')).toBeTruthy();
-  });
-});
-
-describe('CardGroup', () => {
-  it('hides its heading when the filter keeps none of its cards', () => {
-    inForm(() => <CardGroup title="Plugins" cards={[card()]} query="nothing" />);
-    expect(screen.getByRole('heading', { name: 'Plugins', hidden: true }).className).toBe('hidden');
   });
 });

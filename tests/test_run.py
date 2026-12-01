@@ -18,7 +18,7 @@ from support.harness import REPO, FakeDocker
 # The agent runs on a token: an authentication of the fixture's auth.json the project only names.
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {
     "token-auth": {"enabled": False}, "git-workspace": {"enabled": False},
-    "agent-workspace": {"enabled": False}}}
+    "vs-code": {"enabled": False}}}
 
 
 @pytest.fixture
@@ -85,7 +85,7 @@ def test_host_proxy_runs_exactly_as_long_as_the_container(sb, run_sh, short_tmp)
         port = s.getsockname()[1]
     config = json.loads(json.dumps(BASE))
     config["plugins"]["upstream-proxy"] = {"routes": [{"name": "api", "port": port,
-                                                       "upstream": "http://127.0.0.1:9"}]}
+                                                       "upstream": "http://127.0.0.1:9"}], "grants": [{"route": "api"}]}
     done = run_sh(config=config)
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")
@@ -100,7 +100,7 @@ def test_web_describes_the_project_and_starts_nothing(sb, run_sh):
     said = json.loads(done.stdout)
     assert said["agent"] == "claude" and "dev-server" in said["plugins"]
     assert said["live"] == [f"{sb.home}/.local/state/claude-sandbox/dev-server/items.json"]
-    assert said["lists"] == [] and "checkout" not in said  # agent-workspace is off in BASE
+    assert said["lists"] == [] and "checkout" not in said  # vs-code is off in BASE
     assert done.calls == []
 
 
@@ -164,7 +164,8 @@ def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tm
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     config = json.loads(json.dumps(BASE))  # upstream-proxy: a proxy on this machine, stopped by an exit hook
-    config["plugins"]["upstream-proxy"] = {"routes": [{"name": "api", "port": port, "upstream": "http://127.0.0.1:9"}]}
+    config["plugins"]["upstream-proxy"] = {"routes": [{"name": "api", "port": port, "upstream": "http://127.0.0.1:9"}],
+                                           "grants": [{"route": "api"}]}
     sb.config(config)
     env = sb._env({"TMPDIR": str(short_tmp)})
     # Files, not pipes: the docker client, left running, would hold a pipe open past run.sh.
@@ -203,8 +204,8 @@ def test_project_names_its_file_and_the_repo_it_works_on(sb, run_sh):
     listing.mkdir(parents=True)
     repo = sb.tmp / "repo"
     repo.mkdir()
-    mirror = {**BASE["plugins"], "agent-workspace": {"enabled": True}}  # names its mirror after the repo
-    (listing / "app.json").write_text(json.dumps({"repo": str(repo), **BASE, "plugins": mirror}))
+    mirror = {**BASE["plugins"], "vs-code": {"enabled": True}}  # names its mirror after the repo
+    sb.config({"repo": str(repo), **BASE, "plugins": mirror}).rename(listing / "app.json")  # its role's where they go
     done = run_sh("--project", "app", config=None)
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")

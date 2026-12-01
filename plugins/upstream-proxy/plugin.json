@@ -1,6 +1,8 @@
 {
   "name": "upstream-proxy",
-  "description": "Runs credential-injecting reverse proxies on the HOST and exposes them to the agent over bind-mounted unix sockets. The agent talks plain HTTP to 127.0.0.1 and never sees the API keys, which stay in the host process.",
+  "title": "Upstream proxy",
+  "description": "Runs credential-injecting reverse proxies on the HOST and exposes them to the agent over bind-mounted unix sockets. The agent talks plain HTTP to 127.0.0.1 and never sees the API keys, which stay in the host process. Which routes a run may call, and with what credential, its role says (grants).",
+  "scope": "project",
   "priority": 15,
   "sibling": true,
   "defaultEnabled": true,
@@ -12,7 +14,7 @@
       "key": "routes",
       "type": "list",
       "label": "Routes",
-      "description": "One credential-injecting proxy per route; the agent reaches each at http://127.0.0.1:<port>.",
+      "description": "The APIs the project's code calls, one credential-injecting proxy each; the agent reaches each at http://127.0.0.1:<port>. A route is only started for a role that grants it (its grants, which hold the credential and what may be called).",
       "items": {
         "type": "object",
         "title": "name",
@@ -48,6 +50,66 @@
             "label": "Containers",
             "description": "Which containers reach this route: the sandbox, its siblings (dev-server's demo) or both. A sibling runs the agent's code, so what it reaches the agent reaches too, one restart later: give the demo different access (another account, fewer paths), not more.",
             "default": "both"
+          },
+          {
+            "key": "containerEnv",
+            "type": "map",
+            "label": "Container environment",
+            "description": "Variables set in the containers it is for, e.g. the endpoint pointed at the proxy.",
+            "placeholder": "API_URL"
+          },
+          {
+            "key": "credentialEnv",
+            "type": "list",
+            "items": {
+              "type": "string",
+              "placeholder": "API_KEY",
+              "monospace": true
+            },
+            "label": "Credential variables",
+            "description": "Variables set to the placeholder proxied-on-the-host in the container, for SDKs that insist on a key; the proxy adds the real one."
+          },
+          {
+            "key": "maxBodyBytes",
+            "type": "integer",
+            "label": "Max request body (bytes)",
+            "default": 8388608,
+            "min": 0
+          },
+          {
+            "key": "localUrl",
+            "type": "string",
+            "label": "Local URL",
+            "placeholder": "http://127.0.0.1:<port>",
+            "description": "What the sandbox calls this upstream."
+          },
+          {
+            "key": "rewriteUrls",
+            "type": "boolean",
+            "label": "Rewrite URLs",
+            "default": true,
+            "description": "Swap the local URL and the upstream in bodies and headers."
+          }
+        ]
+      }
+    },
+    {
+      "key": "grants",
+      "scope": "role",
+      "type": "list",
+      "label": "Route grants",
+      "description": "Which of a project's routes (upstream-proxy's routes, by name) this role may call, with what credential, and which methods and paths. A route no grant names is not started; a grant naming a route a project lacks does nothing there.",
+      "items": {
+        "type": "object",
+        "title": "route",
+        "fields": [
+          {
+            "key": "route",
+            "type": "string",
+            "label": "Route",
+            "required": true,
+            "placeholder": "azure-openai",
+            "description": "The name of a project's route."
           },
           {
             "key": "allowMethods",
@@ -96,45 +158,6 @@
                 "description": "A gcp-service-account only: a Credential Access Boundary downscoping its token (Cloud Storage only)."
               }
             ]
-          },
-          {
-            "key": "containerEnv",
-            "type": "map",
-            "label": "Container environment",
-            "description": "Variables set in the containers it is for, e.g. the endpoint pointed at the proxy.",
-            "placeholder": "API_URL"
-          },
-          {
-            "key": "credentialEnv",
-            "type": "list",
-            "items": {
-              "type": "string",
-              "placeholder": "API_KEY",
-              "monospace": true
-            },
-            "label": "Credential variables",
-            "description": "Variables set to the placeholder proxied-on-the-host in the container, for SDKs that insist on a key; the proxy adds the real one."
-          },
-          {
-            "key": "maxBodyBytes",
-            "type": "integer",
-            "label": "Max request body (bytes)",
-            "default": 8388608,
-            "min": 0
-          },
-          {
-            "key": "localUrl",
-            "type": "string",
-            "label": "Local URL",
-            "placeholder": "http://127.0.0.1:<port>",
-            "description": "What the sandbox calls this upstream."
-          },
-          {
-            "key": "rewriteUrls",
-            "type": "boolean",
-            "label": "Rewrite URLs",
-            "default": true,
-            "description": "Swap the local URL and the upstream in bodies and headers."
           }
         ]
       }

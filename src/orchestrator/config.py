@@ -24,7 +24,7 @@ of the kind is taken from your environment. A list of {kind, auth} entries
 declares "kinds" instead (token-auth's tokens): one variable per kind, holding the name of the
 authentication its entry names, whose fields fill that kind's variables (auth.py), as an "auth"
 setting of its own would. `run.sh --set NAME=VALUE`, by those
-names, sets one for a single run (a plugin's web_start: a review under another authentication).
+names, sets one for a single run.
 
 The file and every key in it are optional. Nothing here is passed to the container — a plugin
 decides what, if anything, crosses over.
@@ -36,7 +36,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import SANDBOX, Die
+from . import SANDBOX, Die, scopes
 
 def _or(value, default):
     """jq's `value // default`: only null and false fall through."""
@@ -60,10 +60,13 @@ def tostring(value) -> str:
 
 @dataclass
 class Project:
-    """The project's file, if any, and its checkout on this machine."""
+    """The project's file, if any, its checkout on this machine, and the role the run takes."""
     cwd: str
     config_file: str
-    config: dict | None = None             # the project's file, when there is one
+    config: dict | None = None             # the run's configuration: the project's file, its role's, the system's
+    own: bool = False                      # whether there is a project's file
+    role: str = ""                         # the role it runs as ("": none)
+    briefing: str = ""                     # that role's briefing
 
     def plugin_setting(self, plugin: str, key: str) -> str:
         """One scalar of a plugin's section, "" when unset — as project_plugin_setting reads it."""
@@ -74,25 +77,54 @@ class Project:
         return "" if value is None else tostring(value)
 
 
-def load_project(env: dict) -> Project:
-    """The project's file (PROJECT_CONFIG_FILE, which `--project` sets), if any, for the checkout
-    at $HOST_CWD."""
+def _check_shape(config, where: str) -> None:
+    if not isinstance(_or(config.get("plugins"), {}), dict):
+        raise Die(f"{where}: .plugins must be an object keyed by plugin name.")
+    if not isinstance(_or(config.get("agents"), {}), dict) \
+            or not all(isinstance(v, dict) for v in _or(config.get("agents"), {}).values()):
+        raise Die(f"{where}: .agents must be an object of objects keyed by agent name.")
+
+
+def _refuse_misplaced(config: dict, scope: str, where: str, owners) -> None:
+    wrong = scopes.misplaced(config, scope, owners)
+    if wrong:
+        raise Die(f"{where}: " + "; ".join(wrong) + ". Move them there (the web UI's settings do).")
+
+
+def load_project(env: dict, role: str | None = None) -> Project:
+    """The run's configuration: the project's file (PROJECT_CONFIG_FILE, which `--project` sets),
+    if any, for the checkout at $HOST_CWD, with the role it runs as (`role`, else $SANDBOX_ROLE,
+    else the project's first) and the sandbox's own settings laid beside it (scopes.py)."""
     project = Project(env.get("HOST_CWD") or ".", env.get("PROJECT_CONFIG_FILE") or "")
+    owners = declared(env)
     path = Path(project.config_file)
+    own = None
     if project.config_file and path.is_file():
         where = f"Project config '{project.config_file}'"
         try:
-            config = json.loads(path.read_text())
+            own = json.loads(path.read_text())
         except (ValueError, UnicodeDecodeError):
-            config = None
-        if not isinstance(config, dict):
+            own = None
+        if not isinstance(own, dict):
             raise Die(f"{where} must be a JSON object.")
-        if not isinstance(_or(config.get("plugins"), {}), dict):
-            raise Die(f"{where}: .plugins must be an object keyed by plugin name.")
-        if not isinstance(_or(config.get("agents"), {}), dict) \
-                or not all(isinstance(v, dict) for v in _or(config.get("agents"), {}).values()):
-            raise Die(f"{where}: .agents must be an object of objects keyed by agent name.")
-        project.config = config
+        _check_shape(own, where)
+        _refuse_misplaced(own, "project", where, owners)
+        project.own = True
+    roles = scopes.load_roles(env)
+    project.role = scopes.pick_role(env, roles, None if own is None else (own.get("roles") or []),
+                                    role or env.get("SANDBOX_ROLE") or "")
+    parts = {"project": own or {}, "role": roles.get(project.role, {}), "system": scopes.load_system(env)}
+    if project.role:
+        where = f"Role '{project.role}' in {scopes.roles_file(env)}"
+        _check_shape(parts["role"], where)
+        _refuse_misplaced(parts["role"], "role", where, owners)
+        briefing = parts["role"].get("briefing") or ""
+        project.briefing = "\n".join(briefing) if isinstance(briefing, list) else str(briefing)
+    where = f"Settings '{scopes.system_file(env)}'"
+    _check_shape(parts["system"], where)
+    _refuse_misplaced(parts["system"], "system", where, owners)
+    if own is not None or parts["role"] or parts["system"]:
+        project.config = scopes.merge(parts, owners)
     return project
 
 
@@ -239,10 +271,6 @@ def env_value(spec: dict, value) -> str:
     return tostring(value)
 
 
-# Which plugin started the run (web_start): not a setting of a project's.
-STARTED_BY = "SANDBOX_STARTED_BY"
-
-
 def apply_settings(env: dict, project: Project, sets: dict | None = None) -> list[str]:
     """Lays the project's settings over `env`, in place, as the variables the stages read them
     from, then this run's --set ones, before the agent and the plugins are resolved. Where each
@@ -267,7 +295,7 @@ def apply_settings(env: dict, project: Project, sets: dict | None = None) -> lis
                 applied.append(where)
     owned = owned_names(owners)
     for key, value in (sets or {}).items():
-        if key not in owned and key != STARTED_BY:
+        if key not in owned:
             raise Die(f"--set {key}: not a sandbox setting.")
         env[key] = value
         applied.append(key)

@@ -95,35 +95,33 @@ export function AuthCards({ auth, projects, draft, query, onChanged }: Props) {
 
   return (
     <AuthFilesContext.Provider value={files}>
-      <div className="stack">
-        <Card query={query} card={{
-          key: 'projects', title: 'Projects', fields: [],
-          description: 'A file each in the projects folder. Added and deleted at once; its own settings are behind its gear.',
-          more: ' ' + listed.join(' ').toLowerCase(),
-          after: <>
-            <div className="entries">
-              <div className="entry">
-                <input ref={name} className="key mono" name="new-project.name" placeholder="name" aria-label="New project's name" spellCheck={false} />
-                <input ref={repo} className="mono" name="new-project.repo" placeholder="~/code/my-app, a git URL, or empty" aria-label="New project's repo" spellCheck={false} />
-                <BusyButton className="add" onClick={add}>+ Add</BusyButton>
-              </div>
-              <p className="error" role="alert">{error}</p>
-              {listed.map(p => (
-                <div className="entry" key={p}>
-                  <span className="mono">{p}</span>
-                  <BusyButton className="remove" title="Delete" aria-label={'Delete project ' + p} onClick={() => remove(p)}>✕</BusyButton>
-                </div>
-              ))}
+      <Card query={query} card={{
+        key: 'projects', title: 'Projects', fields: [],
+        description: 'A file each in the projects folder. Added and deleted at once; its own settings are behind its gear.',
+        more: ' ' + listed.join(' ').toLowerCase(),
+        after: <>
+          <div className="entries">
+            <div className="entry">
+              <input ref={name} className="key mono" name="new-project.name" placeholder="name" aria-label="New project's name" spellCheck={false} />
+              <input ref={repo} className="mono" name="new-project.repo" placeholder="~/code/my-app, a git URL, or empty" aria-label="New project's repo" spellCheck={false} />
+              <BusyButton className="add" onClick={add}>+ Add</BusyButton>
             </div>
-          </>,
-        }} />
-        <Card query={query} card={{
-          key: 'auth', title: 'Authentications',
-          description: 'Every identity, key and token a sandbox may use, each under a name; projects and plugins only name one. Saved readable by you alone; a saved key, token or client secret is never shown again, and kept while you leave it as it is. A file (a private key, known_hosts) is uploaded at once.',
-          more: ' ' + Object.keys(draft).join(' ').toLowerCase(),
-          fields: [{ spec: { type: 'list', label: 'Entries', items: entrySpec(auth.types) }, slot: entries, name: 'auth' }],
-        }} />
-      </div>
+            <p className="error" role="alert">{error}</p>
+            {listed.map(p => (
+              <div className="entry" key={p}>
+                <span className="mono">{p}</span>
+                <BusyButton className="remove" title="Delete" aria-label={'Delete project ' + p} onClick={() => remove(p)}>✕</BusyButton>
+              </div>
+            ))}
+          </div>
+        </>,
+      }} />
+      <Card query={query} card={{
+        key: 'auth', title: 'Authentication Methods',
+        description: 'Every identity, key and token a sandbox may use, each under a name; projects and plugins only name one. Saved readable by you alone; a saved key, token or client secret is never shown again, and kept while you leave it as it is. A file (a private key, a credentials JSON) is uploaded at once.',
+        more: ' ' + Object.keys(draft).join(' ').toLowerCase(),
+        fields: [{ spec: { type: 'list', label: 'Entries', items: entrySpec(auth.types) }, slot: entries, name: 'auth' }],
+      }} />
     </AuthFilesContext.Provider>
   );
 }

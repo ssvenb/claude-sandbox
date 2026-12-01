@@ -21,7 +21,7 @@ they need not know. A setting of type "auth" without `fills` names an entry its 
 (upstream-proxy's routes, whose host proxy reads the file; run.sh hands every stage its path as
 SANDBOX_AUTH_FILE). The web UI offers the names of the entries of the right type.
 
-A field ending in "File" (a private key, a known_hosts file) is not in the entry, nor configured
+A field ending in "File" (a private key, a credentials JSON) is not in the entry, nor configured
 anywhere: each has its one fixed place under the entry's name (file_path), uploaded there through
 the web UI (readable by you alone).
 """
@@ -42,7 +42,6 @@ TYPES = {
     "api-key": (("key",), ()),
     "oauth2-client": (("tokenUrl", "clientId", "clientSecret"), ("audience",)),
     "netbird-setup-key": (("key",), ("managementUrl",)),
-    "ssh-key": (("privateKeyFile",), ("knownHostsFile", "user")),
     "claude-token": (("token",), ()),
     "copilot-token": (("token",), ()),
 }

@@ -8,9 +8,7 @@ import { clone, isObject, pretty, tidy } from './slots';
 
 interface Props {
   title: string;
-  /** Where the file is (shown under the title, when given), whether it is there yet, and what it holds. */
-  file?: string;
-  exists: boolean;
+  /** What the file holds. */
   config: JsonObject;
   /** Writes the file. */
   save: (config: JsonObject) => Promise<unknown>;
@@ -25,7 +23,7 @@ type Mode = 'form' | 'json';
 
 /** What the draft becomes as a file: entries left empty, and owners' sections (and their blocks)
  *  left without anything, are not written. */
-function fileOf(draft: JsonObject): JsonObject {
+export function fileOf(draft: JsonObject): JsonObject {
   const next = tidy(clone(draft));
   for (const key of ['agents', 'plugins']) {
     const owners = next[key];
@@ -37,7 +35,7 @@ function fileOf(draft: JsonObject): JsonObject {
   return next;
 }
 
-export function SettingsForm({ title, file, exists, config, save: write, cards, onClose, onSaved }: Props) {
+export function SettingsForm({ title, config, save: write, cards, onClose, onSaved }: Props) {
   const draft = useRef(clone(config));
   const [mode, setMode] = useState<Mode>('form');
   const [gen, setGen] = useState(0);  // the body is drawn anew from the draft, after the other view
@@ -98,7 +96,6 @@ export function SettingsForm({ title, file, exists, config, save: write, cards, 
       <form onSubmit={save}>
         <header>
           <h2>{title}</h2>
-          {file && <p>{file + (exists ? '' : ' (not there yet: saving creates it)')}</p>}
           <div className="tools">
             <input type="search" placeholder="Filter settings…" aria-label="Filter" disabled={mode === 'json'}
               onChange={e => setQuery(e.target.value)} />

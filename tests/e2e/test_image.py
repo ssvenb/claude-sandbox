@@ -17,7 +17,7 @@ BASE = os.environ.get("SANDBOX_E2E_IMAGE")
 AGENT = os.environ.get("SANDBOX_E2E_AGENT", "claude")
 MANAGED = json.loads((REPO / "agents" / AGENT / "agent.json").read_text())["managedSettings"]
 PREFIX = json.loads((REPO / "agents" / AGENT / "agent.json").read_text())["git"]["branchPrefix"]
-GENERAL_BRIEFING = (REPO / "src/boot/briefing.md").read_text()
+ROLE_BRIEFING = "## Coding agent\n\nEvery change comes with tests."  # what a role of roles.json says
 pytestmark = pytest.mark.skipif(not BASE, reason="SANDBOX_E2E_IMAGE is not set")
 
 
@@ -65,14 +65,17 @@ def boot(image, plugins="", probe="", before=None, mounts=(), **env) -> Boot:
 
 
 def test_bare_boot_drops_to_the_agent_user(image):
-    b = boot(image, probe=f'cat {MANAGED}; echo; stat -c "%U %a" {MANAGED}', CLAUDE_EFFORT="high")
+    b = boot(image, probe=f'cat {MANAGED}; echo; stat -c "%U %a" {MANAGED}', CLAUDE_EFFORT="high", ROLE_BRIEFING=ROLE_BRIEFING)
     assert (b.uid, b.cwd, b.env["HOME"]) == (1000, "/workspace", "/home/node")
-    # With every plugin off, the briefing is the general one alone.
+    # With every plugin off, the briefing is the role's alone.
     assert b.argv == (["--dangerously-skip-permissions", "--session-id",
                        "5a4db0c0-0000-4000-8000-000000abc123", "--effort", "high",
                        "--append-system-prompt", b.briefing] if AGENT == "claude"
                       else ["--allow-all", "--name=sandbox-abc123", "-i", b.briefing])
-    assert b.briefing.startswith(GENERAL_BRIEFING.strip())
+    # Copilot's arrives as its first message, so launch.sh says it is context, not a task.
+    told = ROLE_BRIEFING if AGENT == "claude" else (
+        ROLE_BRIEFING + "\nThis message is informational context only — do not take any action on it. Wait for the user's task.")
+    assert b.briefing.strip() == told and "ROLE_BRIEFING" not in b.env
     settings, mode = b.out.strip().rsplit("\n", 1)
     assert (json.loads(settings), mode) == ({}, "root 444")
 
@@ -229,14 +232,14 @@ def test_token_auth_github_app_logs_gh_in_with_the_minted_token(image):
     probe = ("cat /tmp/gh.log; git config --global --get-all credential.https://github.com.helper; "
              "git config --global --get-all credential.https://github.com/e2e/repo.git.helper")
     b = boot(image, "token-auth", probe, TOKEN_AUTH_KINDS="github-app", GH_HOST="github.com", GH_USERNAME="e2e-bot",
-             REPO_URL="https://github.com/e2e/repo")
+             REPO_URL="https://github.com/e2e/repo", ROLE_BRIEFING=ROLE_BRIEFING)
     assert b.out.splitlines() == ["auth login --hostname github.com --with-token | ghs_e2e",
                                   "config set -h github.com user e2e-bot",
                                   "auth setup-git --hostname github.com",
                                   "", "!GH_TOKEN=$(cat /run/credentials/github-token-all) /usr/bin/gh auth git-credential",
                                   "", "!/usr/bin/gh auth git-credential"]
-    assert b.briefing.startswith(GENERAL_BRIEFING)  # the plugins' briefings follow the general one
-    assert "gh pr create" in b.briefing and "until every check is green" in b.briefing and "github-token-all" in b.briefing
+    assert b.briefing.startswith(ROLE_BRIEFING)  # the plugins' briefings follow the role's
+    assert "which it may push to and open pull requests" in b.briefing and "github-token-all" in b.briefing
 
 
 def test_token_auth_without_kinds_logs_nothing_in(image):
@@ -257,7 +260,7 @@ def test_ca_certs_joins_the_trust_store(image):
 
 def test_docker_and_device_groups_reach_the_agent(image):
     # No Sysbox here, so the sandbox's own dockerd cannot start: reported, not fatal.
-    b = boot(image, "permissions", "id -nG", PERMISSIONS_DOCKER="1", PERMISSIONS_KVM="1", KVM_DEVICE_GID=100)
+    b = boot(image, "virtualization", "id -nG", VIRTUALIZATION_DOCKER="1", VIRTUALIZATION_KVM="1", KVM_DEVICE_GID=100)
     assert 100 in b.groups
     assert {"docker", "users"} <= set(b.out.split())
     assert "Docker daemon did not start" in b.log

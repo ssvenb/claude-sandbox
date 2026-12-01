@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# Host stage: the kinds of token the project's .tokens list names, each resolved by run.sh into
+# Host stage: the kinds of token the role's .tokens list names, each resolved by run.sh into
 # its own variable (GH_AUTH, GCP_AUTH: the authentication, its fields filled in as GH_APP_ID, …;
-# `--set GH_AUTH=reviewer` swaps one, as pr-review does). Each kind's host.sh, in <kind>/, checks its
+# `--set GH_AUTH=reviewer` swaps one for a run). Each kind's host.sh, in <kind>/, checks its
 # authentication and registers its tokens (register_credential, host/credentials.sh); they are
 # minted once every host stage has run, so git-workspace's REPO_URL is set by then, then refreshed
 # in the background and mounted read-only at /run/credentials.

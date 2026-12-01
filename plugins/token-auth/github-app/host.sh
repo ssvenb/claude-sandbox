@@ -9,10 +9,17 @@
 [ -r "$GH_PRIVATE_KEY_FILE" ] || die "token-auth: the private key of authentication '${GH_AUTH:-}' is not readable by $(id -un): upload it in the sandbox settings again."
 
 GITHUB_AUTH_DIR=$TOKEN_AUTH_DIR/github-app
+# What the run's repo token may do: its role's entry's access (mint.py).
+GH_ACCESS=$(plugin_config '[.tokens[]? | select(.kind == "github-app") | .access][0]' write)
+case $GH_ACCESS in
+  write|merge|review|read) ;;
+  *) die "token-auth: a github-app token's access must be write, merge, review or read (got: $GH_ACCESS)." ;;
+esac
+pass_value GH_ACCESS "$GH_ACCESS"
 # Minted once every host stage has run (../host.sh), so git-workspace's REPO_URL is set by then: it picks
 # the installation that owns the repo.
 github_auth_mint() {
-  GH_APP_ID="$GH_APP_ID" GH_PRIVATE_KEY_FILE="$GH_PRIVATE_KEY_FILE" GH_HOST="${GH_HOST:-github.com}" \
+  GH_APP_ID="$GH_APP_ID" GH_PRIVATE_KEY_FILE="$GH_PRIVATE_KEY_FILE" GH_HOST="${GH_HOST:-github.com}" GH_ACCESS="$GH_ACCESS" \
     REPO_URL="${REPO_URL:-}" "$GITHUB_AUTH_DIR/mint.py" "$@"
 }
 github_auth_mint_all() { github_auth_mint --all; }

@@ -18,6 +18,7 @@ from domain import (
     errors,
     plugins,
     projects,
+    roles,
     sessions,
     signin,
     state,
@@ -51,7 +52,7 @@ class Chat:
         self.told.append(("stop",))
 
     def json(self):
-        return {"id": self.id, "project": self.project, "kind": "run", "run_id": self.run_id, "started": 1.0, "exit": self.exit,
+        return {"id": self.id, "project": self.project, "kind": "run", "run_id": self.run_id, "role": "", "started": 1.0, "exit": self.exit,
                 "status": "idle", "workspace": None, "plugins": [], "items": [], "title": "", "activity": "", "said": "",
                 "agent": None, "model": None, "cost": None, "context": None, "waiting": 0, "todos": []}
 
@@ -164,22 +165,24 @@ def test_an_event_for_a_server_that_has_gone_is_dropped():
 def test_sessions_are_listed_started_and_read(api, monkeypatch):
     started = []
 
-    def start(*args):
-        started.append(args)
+    def start(*args, **kw):
+        started.append((*args, kw))
         return Chat("c2")
     monkeypatch.setattr(sessions, "start", start)
     assert [s["id"] for s in api.get("/api/sessions").json()["sessions"]] == ["c1"]
     assert api.get("/api/sessions/c1").json() == Chat().json()
     got = api.post("/api/sessions", json={"project": "proj", "kind": "run", "task": "go", "images": [{"type": "image/png", "data": "AA=="}]})
     assert (got.status_code, got.json()["id"]) == (201, "c2")
-    assert started == [("proj", "run", None, "go", [{"type": "image/png", "data": "AA==", "name": None}])]
+    assert started == [("proj", "run", None, "go", [{"type": "image/png", "data": "AA==", "name": None}], {"role": None})]
     assert "ui" not in got.json()  # every session is a chat
+    api.post("/api/sessions", json={"project": "proj", "kind": "run", "task": "review", "role": "reviewer"})
+    assert started[-1] == ("proj", "run", None, "review", None, {"role": "reviewer"})
 
 
 @pytest.mark.parametrize("body", [{"project": "/etc", "kind": "run"}, {"project": "proj", "kind": "shell"},
                                   {"project": "proj", "kind": "run", "ui": "terminal"}])
 def test_a_session_of_no_project_or_not_a_chat_is_not_started(api, monkeypatch, body):
-    monkeypatch.setattr(sessions, "start", lambda *_: pytest.fail("started"))
+    monkeypatch.setattr(sessions, "start", lambda *_, **__: pytest.fail("started"))
     assert api.post("/api/sessions", json=body).status_code == 400
 
 
@@ -211,9 +214,33 @@ def test_a_plugins_command_answers_what_it_printed(api, monkeypatch):
     assert api.get("/api/sessions/c1/plugins/p/commands/list").json() == {"result": None}
 
 
-def test_the_dashboards_state_is_one_call(api):
+def test_the_dashboards_state_is_one_call(api, monkeypatch):
+    monkeypatch.setattr(roles, "about", lambda p: [{"name": "coder", "label": "Coder"}])
     got = api.get("/api/state").json()
     assert got["projects"] == ["proj"] and got["projects_file"].endswith("/projects") and [s["id"] for s in got["sessions"]] == ["c1"]
+    assert got["roles"] == {"proj": [{"name": "coder", "label": "Coder"}]}
+
+
+def test_roles_are_read_written_and_deleted(api, monkeypatch):
+    done = []
+    shown = {"file": "/roles.json", "exists": True, "config": {"coder": {}}, "kernel": {"sections": [], "settings": []}, "agents": [], "plugins": []}
+    monkeypatch.setattr(roles, "read_roles", lambda: shown)
+    monkeypatch.setattr(roles, "write_role", lambda name, role: done.append(("put", name, role)))
+    monkeypatch.setattr(roles, "delete_role", lambda name, names: done.append(("delete", name, names)))
+    assert api.get("/api/roles").json() == shown
+    assert api.put("/api/roles/coder", json={"label": "Coder"}).json() == shown
+    assert api.delete("/api/roles/coder").json() == shown
+    assert api.put("/api/roles/coder", json=[]).status_code == 400
+    assert done == [("put", "coder", {"label": "Coder"}), ("delete", "coder", ["proj"])]
+
+
+def test_this_machines_settings_are_read_and_written(api, monkeypatch):
+    done = []
+    shown = {"file": "/settings.json", "exists": False, "config": {}, "kernel": {"sections": [], "settings": []}, "agents": [], "plugins": []}
+    monkeypatch.setattr(roles, "read_system", lambda: shown)
+    monkeypatch.setattr(roles, "write_system", done.append)
+    assert api.get("/api/settings").json() == shown
+    assert api.put("/api/settings", json={"agents": {}}).json() == shown and done == [{"agents": {}}]
 
 
 def test_sync_updates_the_server_where_it_listens(api, monkeypatch):
@@ -245,7 +272,7 @@ def test_projects_are_listed_added_and_deleted(api, monkeypatch):
 
 def test_a_projects_config_is_read_and_saved(api, monkeypatch):
     saved = []
-    config = {"file": "/p.json", "exists": True, "config": {"repo": "/r"}, "kernel": {"settings": []}, "agents": [], "plugins": []}
+    config = {"file": "/p.json", "exists": True, "config": {"repo": "/r"}, "kernel": {"sections": [], "settings": []}, "agents": [], "plugins": []}
     monkeypatch.setattr(projects, "read_config", lambda name: config)
     monkeypatch.setattr(projects, "write_config", lambda name, c: saved.append((name, c)))
     assert api.get("/api/projects/proj/config").json() == config

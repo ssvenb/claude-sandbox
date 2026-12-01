@@ -59,14 +59,14 @@ def test_only_what_the_build_made_for_the_pages_is_served(ui, path):
 
 
 def test_a_plugins_server_starts_on_first_use_behind_the_guarded_tunnel(ui):
-    vscode = "/plugins/agent-workspace/"  # agent-workspace serves VS Code
+    vscode = "/plugins/vs-code/"  # vs-code serves VS Code
     json.load(ui("/api/projects/" + ui.project))
     mirror = ui.tmp / ".agent-workspaces/proj-20261112-0a1b2c"
     mirror.mkdir(parents=True)
     # run.sh itself fails here, but the session keeps its run id, as an ended run does.
     s = json.load(ui("/api/sessions", json.dumps({"project": ui.project, "kind": "resume",
                                                   "run_id": "0a1b2c"}).encode()))
-    assert s["workspace"] == str(mirror) and "agent-workspace" in s["plugins"]
+    assert s["workspace"] == str(mirror) and "vs-code" in s["plugins"]
     docker = ui.tmp / "bin/docker"
     docker.parent.mkdir()
     docker.write_text("#!/bin/sh\necho 'cannot build' >&2; exit 1\n")
@@ -76,9 +76,9 @@ def test_a_plugins_server_starts_on_first_use_behind_the_guarded_tunnel(ui):
     docker.write_text(FAKE_DOCKER)
 
     seen = ui(vscode + "?folder=/x").read()  # started afresh, the failed one gone
-    assert seen.startswith(b"GET /plugins/agent-workspace/?folder=/x HTTP/1.1\r\n")  # its path as it came
-    assert ui(vscode, b"body").read().startswith(b"POST /plugins/agent-workspace/ ")  # the same server again
-    assert ui("/plugins/agent-workspace").read().startswith(b"GET /plugins/agent-workspace ")
+    assert seen.startswith(b"GET /plugins/vs-code/?folder=/x HTTP/1.1\r\n")  # its path as it came
+    assert ui(vscode, b"body").read().startswith(b"POST /plugins/vs-code/ ")  # the same server again
+    assert ui("/plugins/vs-code").read().startswith(b"GET /plugins/vs-code ")
     # What a plugin serves may be a shell on this machine: our own page only.
     assert ui(vscode, Origin="http://evil.example").status == 403
     assert ui(vscode, Host="evil.example").status == 403
@@ -104,15 +104,15 @@ def test_a_plugins_websocket_passes_the_tunnel_as_it_came(tmp_path, monkeypatch)
     call = api_server(tmp_path, monkeypatch)
     port = call.server.server_address[1]
     try:
-        with ws(f"ws://127.0.0.1:{port}/plugins/agent-workspace/ws?t=1", subprotocols=["vscode"],
+        with ws(f"ws://127.0.0.1:{port}/plugins/vs-code/ws?t=1", subprotocols=["vscode"],
                 origin=f"http://127.0.0.1:{port}") as c:
-            assert json.loads(c.recv(timeout=5)) == {"host": f"127.0.0.1:{port}", "path": "/plugins/agent-workspace/ws?t=1"}
+            assert json.loads(c.recv(timeout=5)) == {"host": f"127.0.0.1:{port}", "path": "/plugins/vs-code/ws?t=1"}
             assert c.subprotocol == "vscode"
             c.send("text")
             c.send(b"\x00bytes")
             assert (c.recv(timeout=5), c.recv(timeout=5)) == ("text", b"\x00bytes")
         with pytest.raises(InvalidStatus):  # another site's page
-            ws(f"ws://127.0.0.1:{port}/plugins/agent-workspace/ws", origin="http://evil.example")
+            ws(f"ws://127.0.0.1:{port}/plugins/vs-code/ws", origin="http://evil.example")
     finally:
         call.server.shutdown()
         plugin.shutdown()
@@ -130,48 +130,66 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     put = lambda config, **headers: ui(f"/api/projects/{ui.project}/config", json.dumps(config).encode(),
                                        "PUT", **headers)
     got = json.load(ui(f"/api/projects/{ui.project}/config"))
-    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"repo": str(ui.tmp / "proj")})
-    perms = next(p for p in got["plugins"] if p["name"] == "permissions")  # every plugin, as its manifest says
-    assert perms["defaultEnabled"] is False and perms["description"] and perms["example"]["kvm"] is True
-    assert [s["key"] for s in perms["settings"]] == ["sudo", "tools", "homeInstalls", "docker", "kvm"]
-    assert any(s["key"] == "agent" for s in got["kernel"]["settings"])  # and the sandbox's own
+    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"repo": str(ui.tmp / "proj"), "roles": ["coder"]})
+    virt = next(p for p in got["plugins"] if p["name"] == "virtualization")  # every plugin, as its manifest says
+    assert virt["defaultEnabled"] is False and virt["description"] and virt["example"]["kvm"] is True
+    assert [(s["key"], s["scope"]) for s in virt["settings"]] == [("docker", "project"), ("kvm", "project")]
+    assert next(p for p in got["plugins"] if p["name"] == "permissions")["scope"] == "role"
+    assert any(s["key"] == "agent" and s["scope"] == "role" for s in got["kernel"]["settings"])  # and the sandbox's own
     claude = next(a for a in got["agents"] if a["name"] == "claude")
     assert any(s["key"] == "effort" for s in claude["settings"])
 
-    config = {"repo": "https://github.com/o/r", "agent": "claude", "agents": {"claude": {"effort": "high"}},
-              "plugins": {"permissions": {"enabled": True, "kvm": True, "tools": ["apt"]}},
+    config = {"repo": "https://github.com/o/r", "roles": ["coder"], "plugins": {"virtualization": {"enabled": True, "kvm": True},
+                                                           "dev-server": {"command": "make"}},
               "mine": [1]}  # whatever else the file holds is the page's to keep
     saved = json.load(put(config))
     assert saved["exists"] and saved["config"] == config == json.loads(file.read_text())
-    assert file.read_text().endswith("}\n") and list((ui.tmp / "projects").iterdir()) == [file]
+    assert file.read_text().endswith("}\n") and [f for f in (ui.tmp / "projects").iterdir() if not f.name.startswith(".")] == [file]
 
-    # What the sandbox, its agents and its plugins declare is checked against its type, wherever its owner keeps it.
-    for bad in ({"agent": ["claude"]}, {"agents": {"claude": {"effort": "huge"}}}, {"plugins": {"permissions": {"docker": "yes"}}},
-                {"plugins": {"agent-workspace": {"cleanup": "yes"}}}, {"plugins": {"git-workspace": {"baseBranch": 1}}},
+    # What the sandbox, its agents and its plugins declare is checked against its type, wherever its owner
+    # keeps it; and a setting of a role or of this machine is not a project's.
+    for bad in ({"plugins": {"virtualization": {"docker": "yes"}}}, {"plugins": {"git-workspace": {"baseBranch": 1}}},
                 {"plugins": {"dev-server": {"command": "make", "port": "80"}}}, {"plugins": {"project-setup": {"apt": "ripgrep"}}},
                 {"plugins": {"dev-server": {"command": ["make"]}}},
                 {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "upstream": "https://x"}]}}},
                 {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "port": 70000, "upstream": "https://x"}]}}},
-                {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "port": 1, "upstream": "https://x",
-                                                            "auth": {"type": "bearer", "credential": 7}}]}}}):
+                {"agent": "claude"}, {"agents": {"claude": {"effort": "high"}}}, {"plugins": {"permissions": {"sudo": True}}},
+                {"plugins": {"vs-code": {"enabled": True}}}, {"roles": ["nobody"]}):
         assert put({"repo": "/r", **bad}).status == 400
     assert json.loads(file.read_text()) == config  # none of them touched it
 
 
+def test_roles_are_made_named_by_a_project_and_a_session_started_as_one(ui):
+    role = lambda name, body=None, method="PUT": ui(f"/api/roles/{name}", None if body is None else json.dumps(body).encode(), method)
+    got = json.load(role("coder", {"label": "Coder", "agent": "claude", "agents": {"claude": {"effort": "high"}},
+                                   "plugins": {"permissions": {"enabled": True, "sudo": True}}}))
+    assert got["file"] == str(ui.tmp / ".config/claude-sandbox/roles.json") and list(got["config"]) == ["coder"]
+    assert role("coder", {"repo": "/r"}).status == 400  # a project's key
+    json.load(role("reviewer", {}))
+    project = f"/api/projects/{ui.project}/config"
+    ui(project, json.dumps({"repo": str(ui.tmp / "proj"), "roles": ["reviewer", "coder"]}).encode(), "PUT")
+    state = json.load(ui("/api/state"))
+    assert state["roles"][ui.project] == [{"name": "reviewer"}, {"name": "coder", "label": "Coder"}]
+    assert role("coder", method="DELETE").status == 409  # the project still names it
+
+    machine = json.load(ui("/api/settings", json.dumps({"agents": {"claude": {"homeDir": "/h"}}}).encode(), "PUT"))
+    assert machine["config"] == {"agents": {"claude": {"homeDir": "/h"}}}
+    assert ui("/api/settings", json.dumps({"agent": "claude"}).encode(), "PUT").status == 400
+
+
 def test_token_auth_takes_one_token_per_kind_of_its_kind(ui):
-    """The tokens list, checked as run.sh would: a kind each, of an authentication of that kind."""
+    """The tokens list, a role's, checked as run.sh would: a kind each, of an authentication of that kind."""
     auth = ui.tmp / ".config/claude-sandbox/auth.json"
     auth.parent.mkdir(parents=True, exist_ok=True)
     auth.write_text(json.dumps({"coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
     auth.chmod(0o600)
-    file = ui.tmp / "projects/proj.json"
-    put = lambda plugins: ui(f"/api/projects/{ui.project}/config",  # noqa: E731
-                             json.dumps({"repo": "/r", "plugins": plugins}).encode(), "PUT")
-    got = json.load(ui(f"/api/projects/{ui.project}/config"))
+    file = ui.tmp / ".config/claude-sandbox/roles.json"
+    put = lambda plugins: ui("/api/roles/coder", json.dumps({"plugins": plugins}).encode(), "PUT")  # noqa: E731
+    got = json.load(ui("/api/roles"))
     [tokens] = next(p for p in got["plugins"] if p["name"] == "token-auth")["settings"]
     assert tokens["kinds"] == ["github-app", "gcp-service-account"]  # their names: the variables are run.sh's
     good = {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}, {"kind": "gcp-service-account", "auth": "data"}]}}
-    assert put(good).status == 200 and json.loads(file.read_text())["plugins"] == good
+    assert put(good).status == 200 and json.loads(file.read_text())["coder"]["plugins"] == good
     for bad, says in (([{"kind": "github-app", "auth": "data"}], "'data' is a gcp-service-account, not a github-app"),
                       ([{"kind": "github-app", "auth": "coder"}, {"kind": "github-app", "auth": "coder"}], "one of each kind"),
                       ([{"kind": "github-app"}], "auth is required")):

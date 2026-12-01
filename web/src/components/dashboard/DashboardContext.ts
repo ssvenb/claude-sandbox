@@ -13,8 +13,10 @@ export interface DashboardActions {
   openItem: (e: MouseEvent, item: Item, s?: Session) => void;
   /** Opens a project's settings. */
   configure: (project: string) => Promise<void>;
-  /** Opens the sandbox's own settings: the projects, and your authentications. */
+  /** Opens the sandbox's own settings: the projects, your authentications and this machine's settings. */
   configureSandbox: () => Promise<void>;
+  /** Opens the roles: what an agent may do and who it is, which projects name. */
+  configureRoles: () => Promise<void>;
 }
 
 export const DashboardContext = createContext<DashboardActions | null>(null);

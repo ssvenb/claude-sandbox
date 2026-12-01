@@ -6,15 +6,20 @@
 #
 # The command runs in the sandbox at every boot, for the agent's own checks (agent-init.sh); nothing
 # there is published. With a port, it runs a second time for you: once the run's container is up, a
-# sibling one from the same image serves the agent's checkout (agent-workspace's mirror), runs
+# sibling one from the same image serves the agent's checkout (vs-code's mirror), runs
 # demoSetup first, restarts the command on every change (bin/demo-server), and its port is published
 # as a button on the run's session. The agent's code runs in there, never on this machine. It gets
 # what the sibling plugins hand the sandbox, and with .agentHome true the agent's home (the run's
 # copy of your ~/.claude, when the sandbox has it too), never the App key or the host's Docker socket.
-# No command → the plugin does nothing, which is why it can stay on by default.
+# No command → the plugin does nothing, which is why it can stay on by default. A role whose .run is
+# false (a reviewer's: it reads code, never runs it) starts neither.
 
 DEV_SERVER_COMMAND=$(plugin_config '.command' '')
 [ -n "$DEV_SERVER_COMMAND" ] || return 0
+if [ "$(plugin_config '.run' true)" != true ]; then
+  echo "⏭️  dev-server: role '${SANDBOX_ROLE:-}' does not run the project's server"
+  return 0
+fi
 pass_value DEV_SERVER_COMMAND "$DEV_SERVER_COMMAND"
 echo "🚀 dev-server: starting \`$DEV_SERVER_COMMAND\` at boot"
 
@@ -41,9 +46,9 @@ case $(plugin_config '.agentHome' 'false') in
   *) die "dev-server: .plugins[\"dev-server\"].agentHome must be true or false." ;;
 esac
 
-# agent-workspace (priority 15) made the mirror already.
-DEMO_SERVER_MIRROR=$(ls -d "${AGENT_WORKSPACE_DIR:-$HOME/.agent-workspaces}"/*-"$RUN_ID" 2>/dev/null | head -n 1) || true
-[ -n "$DEMO_SERVER_MIRROR" ] || die "dev-server: a port needs agent-workspace's mirror of /workspace, which the demo container serves."
+# vs-code (priority 15) made the mirror already.
+DEMO_SERVER_MIRROR=$(ls -d "$HOME/.agent-workspaces"/*-"$RUN_ID" 2>/dev/null | head -n 1) || true
+[ -n "$DEMO_SERVER_MIRROR" ] || die "dev-server: a port needs vs-code's mirror of /workspace, which the demo container serves."
 
 # Where the web UI listens (src/server/main.py exports it for every run it starts), so the link
 # works from wherever the page was opened: {host} is the name the page was opened by. Behind

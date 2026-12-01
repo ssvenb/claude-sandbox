@@ -49,6 +49,7 @@ class NewSession(Shape):
     run_id: Optional[str] = None
     task: Optional[str] = None
     images: Optional[List[Picture]] = None
+    role: Optional[str] = Field(None, description="The role it runs as, one its project names; its first without")
     ui: Literal["chat"] = Field("chat", description='Every session is a chat')
 
 
@@ -165,6 +166,7 @@ class Session(Shape):
     project: str
     kind: SessionKind
     run_id: Optional[str]
+    role: str = Field(description='The role it runs as; "" for none')
     started: float
     exit: Optional[int] = Field(description='Its exit code once it has ended')
     status: Optional[SessionStatus] = Field(description='Null once it has ended')
@@ -182,8 +184,16 @@ class Session(Shape):
     todos: Optional[List[PlanItem]]
 
 
+class RoleInfo(Shape):
+    """A role a session may be started as: what the page shows of it."""
+    name: str
+    label: Optional[str] = None
+    description: Optional[str] = None
+
+
 class AppState(Shape):
     projects: List[str]
+    roles: Dict[str, List[RoleInfo]] = Field(description="Each project's roles, in its order: its sessions take one")
     projects_file: str
     sessions: List[Session]
 
@@ -232,32 +242,46 @@ class SettingSpec(BaseModel):
     items: "SettingSpec" = None
     fields: List["SettingSpec"] = None
     title: str = None
+    scope: Literal["system", "role", "project"] = Field(None, description="The file it is made in: this machine's settings, a role, or the project's")
+    section: str = Field(None, description="Where the form shows it: a section the sandbox defines (its key), else one of its owner's own, titled so; its owner's section by default")
     groupBy: str = Field(None, description="A list of objects shown in groups by this field's value")
     when: Dict[str, List[Any]] = Field(None, json_schema_extra={"tsType": "Record<string, Json[]>"}, description='Shown only while these settings hold one of these values')
 
 
 class SettingsPart(Shape):
     name: str
+    title: str = Field(None, description="Its readable name, which the form shows; its name without one")
     description: str = None
+    section: str = Field(None, description="Where the form shows its settings and its switch: a section the sandbox defines (its key), else its own, titled so; its name by default")
     settings: List[SettingSpec]
 
 
 class PluginManifest(SettingsPart):
+    scope: Literal["system", "role", "project"] = Field("project", description="The file it is switched on or off in")
     defaultEnabled: bool
     requiredAgent: Optional[str] = None  # sent as null when a plugin names none
     requiredEnv: List[str] = None
     example: Any = Field(None, description='Its section of .claude-sandbox.example.json')
 
 
+class Section(Shape):
+    """A section of the settings form the sandbox defines, which agents and plugins may put settings in."""
+    key: str
+    title: str
+    description: str = None
+
+
 class Kernel(Shape):
     description: str = None
+    sections: List[Section]
     settings: List[SettingSpec]
 
 
 class ProjectConfig(Shape):
+    """A file of settings, a project's, the roles' or this machine's, with what the sandbox declares."""
     file: str
     exists: bool
-    config: Dict[str, Any] = Field(json_schema_extra={"tsType": "JsonObject"}, description="What the project's file holds")
+    config: Dict[str, Any] = Field(json_schema_extra={"tsType": "JsonObject"}, description="What the file holds")
     kernel: Kernel
     agents: List[SettingsPart]
     plugins: List[PluginManifest]

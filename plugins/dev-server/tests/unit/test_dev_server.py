@@ -17,6 +17,13 @@ def test_dev_server_passes_its_command_only_when_configured(sb):
     assert run.env == {"DEV_SERVER_COMMAND": "pnpm dev --port 3000"}
 
 
+def test_dev_server_is_not_run_by_a_role_that_says_so(sb):
+    """A reviewer's role reads the code, never runs it: neither in the sandbox nor as the demo."""
+    sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "run": False}}}, role="reviewer")
+    run = sb.plugin("dev-server", SANDBOX_ROLE="reviewer").ok()
+    assert run.spec == [] and "role 'reviewer' does not run the project's server" in run.out
+
+
 # --- dev-server's demo container ----------------------------------------------------------
 
 DEMO = {"plugins": {"dev-server": {"command": "npm run dev -- --host 0.0.0.0 --port 5173", "port": 5173,
@@ -29,7 +36,7 @@ def test_dev_server_demo_needs_a_port_number_valid_setup_and_the_mirror(sb):
     sb.config({"plugins": {"dev-server": {"command": "make serve", "port": 80, "demoSetup": "make creds"}}})
     sb.plugin("dev-server").dies("demoSetup must be an array of strings")
     sb.config(DEMO)
-    sb.plugin("dev-server").dies("needs agent-workspace's mirror")
+    sb.plugin("dev-server").dies("needs vs-code's mirror")
 
 
 PORTS = {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]}
@@ -49,13 +56,13 @@ def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb):
         docker = sb.docker(runtimes="runc sysbox-runc", ports=PORTS)
         docker.running("sandbox-abc123")
         sb.staged(f"ENABLED_PLUGINS='{plugins}'\n" + ("agent_home_stage\n" if home else "") + "plugins_host_stage\n"
-                  f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done', PERMISSIONS_DOCKER="1").ok()
+                  f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done', VIRTUALIZATION_DOCKER="1").ok()
         [create] = docker.created()
         return create
 
-    both = demo_run("permissions dev-server")
-    assert "--runtime=sysbox-runc" in both  # permissions' Docker: Sysbox, and the daemon it starts
-    assert env_of(both)["DEMO_SERVER_PLUGINS"] == "permissions"
+    both = demo_run("virtualization dev-server")
+    assert "--runtime=sysbox-runc" in both  # virtualization's Docker: Sysbox, and the daemon it starts
+    assert env_of(both)["DEMO_SERVER_PLUGINS"] == "virtualization"
     assert not any(".claude" in a for a in both)  # the agent's home only with .agentHome
     sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "agentHome": True}}})
     copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
@@ -74,7 +81,8 @@ def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_
     route = {"port": 18080, "upstream": "http://127.0.0.1:9"}
     sb.config({"plugins": {**DEMO["plugins"], "upstream-proxy": {"routes": [
         {**route, "name": "agent", "containers": "sandbox", "containerEnv": {"API_URL": "agent"}},
-        {**route, "name": "demo", "containers": "siblings", "containerEnv": {"API_URL": "demo"}}]}}})
+        {**route, "name": "demo", "containers": "siblings", "containerEnv": {"API_URL": "demo"}}],
+        "grants": [{"route": "agent"}, {"route": "demo"}]}}})
     docker = sb.docker(ports=PORTS)
     docker.running("sandbox-abc123")
     try:

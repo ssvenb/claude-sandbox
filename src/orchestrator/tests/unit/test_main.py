@@ -101,9 +101,11 @@ def value(argv, flag):
     (["--web-action", "p", "act", "x"], {"web": "action", "action": ["p", "act", "x"]}),
     (["--project", "app", "--task", "Fix it", "--set", "A=1", "--set", "B=x=y"],
      {"project": "app", "task": "Fix it", "set": {"A": "1", "B": "x=y"}}),
+    (["--project", "app", "--role", "reviewer"], {"project": "app", "role": "reviewer"}),
 ])
 def test_parse_reads_the_options(argv, opts):
-    default = {"resume": False, "web": None, "action": None, "task": "", "chat": False, "run_id": None, "set": {}, "project": None}
+    default = {"resume": False, "web": None, "action": None, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
+               "role": ""}
     assert main.parse(argv) == {**default, **opts}
 
 
@@ -115,6 +117,7 @@ def test_parse_reads_the_options(argv, opts):
     (["--bogus"], "Unknown argument: --bogus"),
     (["--task"], "--task needs the task's text."),
     (["--project"], "--project needs the project's name."),
+    (["--role"], "--role needs the role's name."),
     (["--web-action", "p", "act"], "--web-action needs a plugin, an action and its argument."),
     (["--set", "CLAUDE_EFFORT"], "--set needs NAME=VALUE."),
     (["--set", "=1"], "--set needs NAME=VALUE."),
@@ -239,15 +242,14 @@ def test_resume_run_id_task_and_chat_reach_docker_run(orchestrate):
 
 
 def test_your_environment_carries_no_setting_and_set_does_for_this_run_alone(orchestrate):
-    """Neither CLAUDE_EFFORT from your shell nor SANDBOX_STARTED_BY: --set alone says which plugin
-    started the run."""
+    """Not CLAUDE_EFFORT from your shell: --set alone overrides a setting, and only a setting."""
     config = {**BASE, "agents": {"claude": {**BASE["agents"]["claude"], "effort": "high"}}}
-    orchestrate(config=config, CLAUDE_EFFORT="low", SANDBOX_STARTED_BY="someone", OTHER="kept")
+    orchestrate(config=config, CLAUDE_EFFORT="low", OTHER="kept")
     env = orchestrate.stages[0].env
-    assert (env["CLAUDE_EFFORT"], "SANDBOX_STARTED_BY" in env, env["OTHER"]) == ("high", False, "kept")
-    orchestrate("--set", "CLAUDE_EFFORT=low", "--set", "SANDBOX_STARTED_BY=pr-review", config=config)
-    env = orchestrate.stages[0].env
-    assert (env["CLAUDE_EFFORT"], env["SANDBOX_STARTED_BY"]) == ("low", "pr-review")
+    assert (env["CLAUDE_EFFORT"], env["OTHER"]) == ("high", "kept")
+    orchestrate("--set", "CLAUDE_EFFORT=low", config=config)
+    assert orchestrate.stages[0].env["CLAUDE_EFFORT"] == "low"
+    assert orchestrate("--set", "SANDBOX_STARTED_BY=pr-review", config=config) == 1
 
 
 @pytest.mark.parametrize("build, run, code", [(5, 0, 5), (0, 3, 3), (0, -signal.SIGKILL, 128 + signal.SIGKILL)])
@@ -326,7 +328,9 @@ def projects(sb):
     listing.mkdir(parents=True)
 
     def project(repo, **config):
-        (listing / "app.json").write_text(json.dumps({**BASE, **config, **({"repo": repo} if repo is not None else {})}))
+        # Its own part in its file, its role's and the sandbox's where sb.config puts them.
+        path = sb.config({**BASE, **config, **({"repo": repo} if repo is not None else {})})
+        path.rename(listing / "app.json")
         return listing / "app.json"
     return project
 
@@ -398,3 +402,26 @@ def test_the_run_uses_the_broker_where_there_is_one_and_says_which_docker(orches
     out = capsys.readouterr()
     assert asked == ["/x.sock"] and "🐳 Docker: the broker at /run/claude-sandbox/broker.sock" in out.out
     assert "❌ Docker: nothing more" in out.err  # a refusal ends the run, saying why
+
+
+# --- --role -------------------------------------------------------------------------------------
+
+def test_the_roles_briefing_reaches_the_container_and_its_name_the_stages(sb, orchestrate, capsys):
+    assert orchestrate(config={**BASE, "briefing": "Review, never push."}) == 0
+    [create] = docker(orchestrate, "create")
+    env = dict(e.split("=", 1) for e in value(create, "--env"))
+    assert env["ROLE_BRIEFING"] == "Review, never push."
+    assert orchestrate.stages[0].env["SANDBOX_ROLE"] == "test"
+    assert "🎭 Role: test" in capsys.readouterr().out
+
+
+def test_a_role_the_project_does_not_allow_is_refused(sb, orchestrate, capsys):
+    assert orchestrate("--role", "reviewer") == 1
+    assert "No role 'reviewer'" in capsys.readouterr().err and orchestrate.stages == []
+
+
+def test_only_role_says_which_role(sb, orchestrate, capsys):
+    """Not your environment: a SANDBOX_ROLE exported in it is not the run's."""
+    sb.config(BASE)
+    assert orchestrate(config=None, SANDBOX_ROLE="other") == 0
+    assert orchestrate.stages[0].env["SANDBOX_ROLE"] == "test"

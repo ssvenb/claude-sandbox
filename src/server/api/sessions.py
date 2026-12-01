@@ -20,7 +20,7 @@ def list_sessions():
 def create_session(req: m.NewSession, c: Conf = Depends(conf)):
     if req.project not in projects.projects(c.projects_file):
         raise ValueError("not a configured project")
-    s = sessions.start(req.project, req.kind, req.run_id, req.task, dumps(req.images))
+    s = sessions.start(req.project, req.kind, req.run_id, req.task, dumps(req.images), role=req.role)
     with state.lock:
         return s.json()
 

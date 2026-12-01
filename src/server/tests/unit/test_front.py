@@ -121,11 +121,11 @@ def test_a_request_from_another_site_is_forbidden_and_logged(through, capsys):
 
 def test_a_plugins_server_is_started_on_first_use_and_relayed_to_on_its_socket(through, monkeypatch):
     monkeypatch.setattr(plugins, "plugin_server", lambda name: f"/run/{name}/socket")
-    assert through.get("/plugins/agent-workspace/?folder=/x").text == "relayed"
-    assert through.get("/plugins/agent-workspace").text == "relayed"
+    assert through.get("/plugins/vs-code/?folder=/x").text == "relayed"
+    assert through.get("/plugins/vs-code").text == "relayed"
     assert through.get("/pluginsx").text == "app"
     assert [(p, uds, drop) for p, uds, drop, _ in through.relayed] == [
-        ("/plugins/agent-workspace/", "/run/agent-workspace/socket", False), ("/plugins/agent-workspace", "/run/agent-workspace/socket", False)]
+        ("/plugins/vs-code/", "/run/vs-code/socket", False), ("/plugins/vs-code", "/run/vs-code/socket", False)]
 
 
 def test_a_plugins_server_that_will_not_start_is_a_bad_gateway(through, monkeypatch):

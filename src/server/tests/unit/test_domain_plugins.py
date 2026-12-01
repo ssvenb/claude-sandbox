@@ -69,13 +69,11 @@ def test_an_item_a_plugin_lists_that_the_page_cannot_draw_is_left_out_with_a_not
     assert plugins.drawable({}) == {"lists": [], "run_items": [], "session_items": [], "notes": []}
 
 
-def test_a_project_is_described_by_run_sh_web_and_what_it_starts_is_started(monkeypatch):
-    calls = ran(monkeypatch, stdout=json.dumps({"lists": [], "starts": []}))
-    started = []
-    monkeypatch.setattr(plugins, "autostart", lambda project, found: started.append((project, found)))
+def test_a_project_is_described_by_run_sh_web(monkeypatch):
+    calls = ran(monkeypatch, stdout=json.dumps({"lists": []}))
     got = plugins.describe("p")
     assert calls == [[str(paths.RUN_SH), "--web", "--project", "p"]]
-    assert got == state.described["p"] and got["lists"] == [] and started == [("p", got)]
+    assert got == state.described["p"] and got["lists"] == []
 
 
 @pytest.mark.parametrize("done, note", [
@@ -88,13 +86,11 @@ def test_a_project_is_described_by_run_sh_web_and_what_it_starts_is_started(monk
 ])
 def test_a_project_run_sh_cannot_describe_says_why(monkeypatch, done, note):
     ran(monkeypatch, **done)
-    monkeypatch.setattr(plugins, "autostart", lambda *_: None)
     [said] = plugins.describe("p")["notes"]
     assert note in said and plugins.describe("p")["lists"] == []
 
 
 def test_a_description_that_fails_again_may_leave_the_last_one_standing(monkeypatch):
-    monkeypatch.setattr(plugins, "autostart", lambda *_: None)
     ran(monkeypatch, stdout='{"lists": [], "poll": 60}')
     last = plugins.describe("p")
     ran(monkeypatch, returncode=1)
@@ -111,8 +107,8 @@ def test_on_status_tells_each_change_of_the_status_the_page_shows(monkeypatch):
     monkeypatch.setattr(plugins, "run_on_status", lambda *run: told.append(run))
     monkeypatch.setattr(state, "page_origin", "http://box:8787")
     status = ["starting"]
-    s = NS(id="a", project="/p", run_id="0a1b2c", shown=lambda: status[0])
-    other = NS(id="b", project="/q", run_id="ffffff", shown=lambda: status[0])  # its plugins say nothing
+    s = NS(id="a", project="/p", run_id="0a1b2c", role="", shown=lambda: status[0])
+    other = NS(id="b", project="/q", run_id="ffffff", role="", shown=lambda: status[0])  # its plugins say nothing
     state.sessions.update(a=s, b=other)
     state.described.update({"/p": {"on_status": {"agent-status": ["record"], "bad": "not a command"}}, "/q": {"on_status": []}})
     last = {}
@@ -127,6 +123,37 @@ def test_on_status_tells_each_change_of_the_status_the_page_shows(monkeypatch):
     status[0] = "working"
     plugins.on_status(last)
     assert last == {"b": "working"} and len(told) == 1
+
+
+def test_a_session_of_another_role_is_told_by_its_own_roles_plugins(monkeypatch, tmp_path):
+    """A role makes agent-status's webhook: a session of its project's first role is told by the
+    project's description; one of another role by what `run.sh --web --role` says for that role,
+    asked again only once a file it comes from changed."""
+    told = []
+    monkeypatch.setattr(plugins, "threading", NS(Thread=Now))
+    monkeypatch.setattr(plugins, "run_on_status", lambda *run: told.append(run[:2]))
+    monkeypatch.setenv("SANDBOX_PROJECTS_DIR", str(tmp_path))
+    monkeypatch.setenv("SANDBOX_ROLES_FILE", str(tmp_path / "roles.json"))
+    monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(tmp_path / "settings.json"))
+    monkeypatch.setattr(state, "role_status", {})
+    (tmp_path / "p.json").write_text(json.dumps({"roles": ["coder", "reviewer"]}))
+    (tmp_path / "roles.json").write_text("{}")
+    state.described["p"] = {"on_status": {"agent-status": ["coder-hook"]}}
+    calls = ran(monkeypatch, stdout=json.dumps({"on_status": {"agent-status": ["reviewer-hook"]}}))
+    status = ["starting"]
+    state.sessions.update(a=NS(id="a", project="p", run_id="1", role="coder", shown=lambda: status[0]),
+                          b=NS(id="b", project="p", run_id="2", role="reviewer", shown=lambda: status[0]))
+    last = {}
+    plugins.on_status(last)
+    for now in ("idle", "working"):
+        status[0] = now
+        plugins.on_status(last)
+    assert told == [("agent-status", ["coder-hook"]), ("agent-status", ["reviewer-hook"])] * 2
+    assert len(calls) == 1 and calls[0][1:] == ["--web", "--project", "p", "--role", "reviewer"]
+    os.utime(tmp_path / "roles.json", (1, 1))  # the role changed: asked again
+    status[0] = "idle"
+    plugins.on_status(last)
+    assert len(calls) == 2
 
 
 def test_a_web_on_status_command_is_given_the_change_on_stdin(monkeypatch):
@@ -203,42 +230,6 @@ def test_an_offer_that_cannot_be_kept_is_still_the_projects_now(monkeypatch, tmp
     (tmp_path / "file").write_text("")
     monkeypatch.setattr(paths, "STATE", tmp_path / "file/sessions")
     assert plugins.agent_offers({"model": "opus"}, "/p") == {"/p": {"model": "opus"}}
-
-
-def test_a_plugin_starts_a_session_once_per_key(monkeypatch, capsys):
-    started = []
-    monkeypatch.setattr(sessions, "start", lambda *args, **kw: started.append((args, kw)))
-    found = {"starts": [{"plugin": "ci", "key": "pr-1", "task": "Fix CI", "env": {"PR": 1}},
-                        {"plugin": "ci", "key": "pr-1", "task": "again"},
-                        {"plugin": "ci", "task": "no key"}, "junk", {"plugin": "ci", "key": "x", "task": "t", "env": 3}]}
-    plugins.autostart("/p", found)
-    plugins.autostart("/p", found)  # a restart starts none again
-    assert started == [(("/p", "run", None, "Fix CI"), {"sets": {"PR": "1", "SANDBOX_STARTED_BY": "ci"}, "once": True})]
-    assert json.loads((paths.STATE.parent / "started.json").read_text()) == ["/p\tci\tpr-1"]
-    plugins.autostart("/q", {"starts": [{"plugin": "ci", "key": "pr-1", "task": "t"}]})  # another project's
-    assert len(started) == 2
-    plugins.autostart("/p", {})
-
-
-def test_a_plugin_starts_no_session_while_one_of_its_after_run_is_listed(monkeypatch):
-    started = []
-    monkeypatch.setattr(sessions, "start", lambda *args, **kw: started.append(args))
-    state.sessions["a"] = NS(project="/p", run_id="0a1b2c")
-    want = {"plugin": "review", "key": "r", "task": "Review it", "after_run": "0a1b2c"}
-    plugins.autostart("/p", {"starts": [want]})
-    assert started == []
-    state.sessions.clear()
-    plugins.autostart("/p", {"starts": [want]})
-    assert started == [("/p", "run", None, "Review it")]
-
-
-def test_a_session_a_plugin_could_not_start_is_tried_again_and_says_why(monkeypatch, capsys):
-    def refuse(*_, **__):
-        raise ValueError("a task is text")
-    monkeypatch.setattr(sessions, "start", refuse)
-    plugins.autostart("/p", {"starts": [{"plugin": "ci", "key": "k", "task": 1}]})
-    assert "ci could not start a session in /p: a task is text" in capsys.readouterr().err
-    assert not (paths.STATE.parent / "started.json").exists()
 
 
 def test_a_runs_row_has_the_items_of_its_run_wherever_its_plugins_listed_them():

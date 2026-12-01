@@ -8,6 +8,7 @@ export type Session = Api.Session;
 export type SessionKind = Session['kind'];
 export type SessionStatus = NonNullable<Session['status']>;
 export type AppState = Api.AppState;
+export type RoleInfo = Api.RoleInfo;
 export type NewSession = Api.NewSession;
 
 export type Item = Api.Item;

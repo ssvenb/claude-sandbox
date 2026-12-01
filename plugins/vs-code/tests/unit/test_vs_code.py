@@ -1,4 +1,4 @@
-"""plugins/agent-workspace: the run's checkout mirror, its cleanup, and VS Code beside it (host/vscode.py)."""
+"""plugins/vs-code: the run's checkout mirror, its cleanup, and VS Code beside it (host/vscode.py)."""
 import importlib.util
 import json
 import os
@@ -8,11 +8,11 @@ import types
 import pytest
 from support.harness import REPO
 
-# --- agent-workspace -----------------------------------------------------------------------
+# --- vs-code -----------------------------------------------------------------------
 
-def test_agent_workspace_mounts_a_fresh_dir_and_removes_it_after(sb):
-    mirrors = sb.tmp / "mirrors"
-    run = sb.plugin("agent-workspace", AGENT_WORKSPACE_DIR=mirrors).ok()
+def test_vs_code_mounts_a_fresh_dir_and_removes_it_after(sb):
+    mirrors = sb.home / ".agent-workspaces"
+    run = sb.plugin("vs-code").ok()
     run_dir = mirrors / "project-20260102-abc123"
     assert run.mounts == [f"{run_dir}:/workspace"]
     assert not run_dir.exists()
@@ -20,20 +20,20 @@ def test_agent_workspace_mounts_a_fresh_dir_and_removes_it_after(sb):
 
 def _undeletable_mirror(sb):
     """A run's mirror holding a file your rm cannot delete, as one a container's own user wrote."""
-    run_dir = sb.tmp / "mirrors/project-20260102-abc123"
+    run_dir = sb.home / ".agent-workspaces/project-20260102-abc123"
     (run_dir / "neo4j/data").mkdir(parents=True)
     (run_dir / "neo4j/data/store").write_text("x")
     (run_dir / "neo4j/data").chmod(0o555)
     return run_dir
 
 
-def test_agent_workspace_removes_what_its_containers_wrote_as_root(sb):
+def test_vs_code_removes_what_its_containers_wrote_as_root(sb):
     run_dir = _undeletable_mirror(sb)
     # Stands in for root in the throwaway container, who may delete anything under the mount.
     docker = sb.docker(on_start=f'chmod -R u+w "{run_dir}" && find "{run_dir}" -mindepth 1 -delete\n',
                        images=[{"Id": "0123abcd0123", "RepoTags": ["claude-agent:claude-1"]},
                                {"Id": "4567cdef4567", "RepoTags": ["claude-agent:copilot-2"]}])
-    run = sb.plugin("agent-workspace", AGENT_WORKSPACE_DIR=sb.tmp / "mirrors", AGENT="claude", RESUME=1).ok()
+    run = sb.plugin("vs-code", AGENT="claude", RESUME=1).ok()
     assert "Clearing" in run.out and "Permission denied" not in run.out + run.err
     assert not run_dir.exists()  # emptied for the run, then removed on exit
     # Any of the sandbox's images (each variant has a tag of its own), with nothing but the mirror.
@@ -44,49 +44,53 @@ def test_agent_workspace_removes_what_its_containers_wrote_as_root(sb):
     assert create[create.index("--"):] == ["--", "0123abcd0123", "/mirror", "-mindepth", "1", "-delete"]
 
 
-def test_agent_workspace_says_how_to_remove_what_it_cannot(sb):
+def test_vs_code_says_how_to_remove_what_it_cannot(sb):
     run_dir = _undeletable_mirror(sb)
     sb.stub("docker", "exit 1")
-    run = sb.plugin("agent-workspace", AGENT_WORKSPACE_DIR=sb.tmp / "mirrors", RESUME=1).dies("has to be empty")
+    run = sb.plugin("vs-code", RESUME=1).dies("has to be empty")
     assert f"sudo rm -rf '{run_dir}'" in run.err and "Permission denied" not in run.err
     (run_dir / "neo4j/data").chmod(0o755)
 
 
-def test_agent_workspace_names_a_url_repos_dir_after_the_repo(sb):
+def test_vs_code_names_a_url_repos_dir_after_the_repo(sb):
     for url in ("https://github.com/acme/widgets.git", "git@github.com:widgets.git"):
-        run = sb.plugin("agent-workspace", AGENT_WORKSPACE_DIR=sb.tmp / "m", HOST_CWD="", REPO_URL=url).ok()
-        assert run.mounts == [f"{sb.tmp}/m/widgets-20260102-abc123:/workspace"]
+        run = sb.plugin("vs-code", HOST_CWD="", REPO_URL=url).ok()
+        assert run.mounts == [f"{sb.home}/.agent-workspaces/widgets-20260102-abc123:/workspace"]
 
 
-def test_agent_workspace_cleanup_can_be_turned_off(sb):
-    mirrors = sb.tmp / "mirrors"
-    sb.plugin("agent-workspace", AGENT_WORKSPACE_DIR=mirrors, AGENT_WORKSPACE_CLEANUP=0).ok()
+def test_vs_code_cleanup_can_be_turned_off(sb):
+    mirrors = sb.home / ".agent-workspaces"
+    sb.plugin("vs-code", VS_CODE_CLEANUP=0).ok()
     assert (mirrors / "project-20260102-abc123").is_dir()
 
 
-def test_agent_workspace_resume_reuses_and_empties_the_runs_dir(sb):
-    old = sb.tmp / "mirrors/project-20251231-abc123"
+def test_vs_code_resume_reuses_and_empties_the_runs_dir(sb):
+    old = sb.home / ".agent-workspaces/project-20251231-abc123"
     old.mkdir(parents=True)
     (old / "uncommitted.txt").write_text("x")
-    run = sb.plugin("agent-workspace", AGENT_WORKSPACE_DIR=sb.tmp / "mirrors", RESUME=1,
-                    AGENT_WORKSPACE_CLEANUP=0).ok()
+    run = sb.plugin("vs-code", RESUME=1, VS_CODE_CLEANUP=0).ok()
     assert run.mounts == [f"{old}:/workspace"]
     assert "Clearing" in run.out
     assert list(old.iterdir()) == []
 
 
-def test_agent_workspace_tells_the_page_where_a_runs_checkout_is(sb, described):
-    assert described("agent-workspace")["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
-    sb.config({"plugins": {"agent-workspace": {"dir": "/srv/mirrors"}}})  # the project's own setting, as for a run
-    assert described("agent-workspace")["checkout"] == "/srv/mirrors/*-{run_id}"
-    server, mirrors = described("agent-workspace")["servers"]["agent-workspace"]  # VS Code, on its first use
-    assert server.endswith("/plugins/agent-workspace/host/vscode.py") and mirrors == "/srv/mirrors"
+def test_vs_code_tells_the_page_where_a_runs_checkout_is(sb, described):
+    assert described("vs-code")["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
+    server, mirrors = described("vs-code")["servers"]["vs-code"]  # VS Code, on its first use
+    assert server.endswith("/plugins/vs-code/host/vscode.py") and mirrors == f"{sb.home}/.agent-workspaces"
+
+
+def test_vs_code_mirrors_into_one_place_that_nothing_moves(sb):
+    """Its directory is no setting: ~/.agent-workspaces, whatever your environment exports."""
+    assert [s["key"] for s in json.loads((REPO / "plugins/vs-code/plugin.json").read_text())["settings"]] == ["cleanup"]
+    run = sb.plugin("vs-code", AGENT_WORKSPACE_DIR=sb.tmp / "elsewhere", VS_CODE_DIR=sb.tmp / "elsewhere").ok()
+    assert run.mounts == [f"{sb.home}/.agent-workspaces/project-20260102-abc123:/workspace"]
 
 
 @pytest.fixture
 def vscode():
-    """agent-workspace's host/vscode.py, as a module."""
-    spec = importlib.util.spec_from_file_location("vscode", REPO / "plugins/agent-workspace/host/vscode.py")
+    """vs-code's host/vscode.py, as a module."""
+    spec = importlib.util.spec_from_file_location("vscode", REPO / "plugins/vs-code/host/vscode.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -94,7 +98,7 @@ def vscode():
 
 def test_vscode_runs_in_a_container_of_its_own_with_only_the_mirrors(monkeypatch, vscode):
     monkeypatch.setenv("WEB_SOCKET", "/tmp/sandbox-x/socket/socket")
-    monkeypatch.setenv("WEB_BASE", "/plugins/agent-workspace")
+    monkeypatch.setenv("WEB_BASE", "/plugins/vs-code")
     request = vscode.run("/home/me/.agent-workspaces", "/home/me/.local/share/claude-sandbox/vscode")
     mounts = [(m["source"], m["target"], m.get("readonly", False)) for m in request["mounts"]]
     assert mounts[:3] == [("/home/me/.local/share/claude-sandbox/vscode", "/data", False),
@@ -154,13 +158,13 @@ def test_vscode_builds_its_image_and_replaces_a_server_before_this_one(monkeypat
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
     monkeypatch.setenv("WEB_SOCKET", "/tmp/sandbox-x/socket/socket")
     mirrors = tmp_path / "mirrors"
-    monkeypatch.setenv("WEB_BASE", "/plugins/agent-workspace")
+    monkeypatch.setenv("WEB_BASE", "/plugins/vs-code")
     with pytest.raises(SystemExit) as done:
         vscode.main([str(mirrors)])
     store = tmp_path / "share/claude-sandbox/vscode"
     assert mirrors.is_dir() and store.is_dir()  # made as you, not by docker as root
     name = f"claude-sandbox-vscode-{os.getuid()}"
-    dockerfile = (REPO / "plugins/agent-workspace/vscode.Dockerfile").read_text()
+    dockerfile = (REPO / "plugins/vs-code/vscode.Dockerfile").read_text()
     assert execs.runs == [("build", ("claude-sandbox-vscode",), {"dockerfile": dockerfile, "quiet": True}),
                           ("remove", (name,), {"force": True}),
                           ("create", (), vscode.run(str(mirrors), store)),
@@ -170,11 +174,11 @@ def test_vscode_builds_its_image_and_replaces_a_server_before_this_one(monkeypat
 
 def test_vscode_in_its_container_serves_on_the_socket_with_the_settings_applied(monkeypatch, vscode, execs):
     monkeypatch.setenv("WEB_SOCKET", "/tmp/s/socket")
-    monkeypatch.setenv("WEB_BASE", "/plugins/agent-workspace")
+    monkeypatch.setenv("WEB_BASE", "/plugins/vs-code")
     monkeypatch.setattr(vscode, "data", lambda d: d / "applied")
     with pytest.raises(Exec):
         vscode.main(["--serve"])
     assert execs.execvp == ("code", ["code", "serve-web", "--socket-path", "/tmp/s/socket", "--without-connection-token",
-                                     "--server-base-path", "/plugins/agent-workspace", "--server-data-dir", "/data/applied",
+                                     "--server-base-path", "/plugins/vs-code", "--server-data-dir", "/data/applied",
                                      "--cli-data-dir", "/data/cli", "--accept-server-license-terms"])
     assert execs.runs == []

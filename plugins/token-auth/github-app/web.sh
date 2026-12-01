@@ -88,8 +88,8 @@ github_ci='def ci:
     elif $running > 0 then {status: "pending", status_text: "CI: \($running) of \($n) checks running"}
     else {status: "ok", status_text: "CI: \($n) checks passed"} end;'
 
-# The web server describes the project every minute, page or no page: CI turning green is an
-# event other plugins act on (pr-review).
+# The web server describes the project every minute, page or no page: CI turning green shows
+# without a reload.
 web_poll 60
 
 github list || return 0

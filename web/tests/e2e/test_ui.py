@@ -780,12 +780,12 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     board.fill("input[name='plugins.project-setup.apt.0']", "ripgrep")
     board.click(deps + " button.add")
 
-    # A route: an object in a list. What it may be called with is its grant's.
+    # A route: an object in a list, with what it may be called with (its credential) in it.
     routes = ".card:has(button[name='enabled-upstream-proxy'])"
     board.click(routes + " .field:has(label:text-is('Routes')) > .control > .entries > button.add")
     board.fill("input[name='plugins.upstream-proxy.routes.0.name']", "api")
     board.fill("input[name='plugins.upstream-proxy.routes.0.upstream']", "https://api.example.com")
-    assert not board.query_selector("[name^='plugins.upstream-proxy.routes.0.auth']")
+    assert board.query_selector("[name^='plugins.upstream-proxy.routes.0.auth']")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog .error:has-text('routes[0].port is required')")  # the server's check
     assert json.loads(file.read_text())["group"] == "work"  # nothing saved

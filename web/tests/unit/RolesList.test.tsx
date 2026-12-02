@@ -31,7 +31,7 @@ describe('RolesList', () => {
     const onEdit = vi.fn();
     render(<RolesList roles={roles({})} onEdit={onEdit} onClose={vi.fn()} />);
     fireEvent.change(screen.getByRole('textbox', { name: "New role's name" }), { target: { value: ' new ' } });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '+ Add' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add role' })); });
     expect(fetch).toHaveBeenCalledWith('/api/roles/new', expect.objectContaining({ method: 'PUT', body: '{}' }));
     expect(onEdit).toHaveBeenCalledWith('new');
   });
@@ -49,7 +49,7 @@ describe('RolesList', () => {
     const fetch = answer(200, {});
     render(<RolesList roles={roles({ coder: {} })} onEdit={vi.fn()} onClose={vi.fn()} />);
     fireEvent.change(screen.getByRole('textbox', { name: "New role's name" }), { target: { value: 'coder' } });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '+ Add' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add role' })); });
     expect(fetch).not.toHaveBeenCalled();
     expect(screen.getByRole('alert').textContent).toBe("There is a role 'coder' already");
   });

@@ -84,7 +84,7 @@ export function ListControl({ spec, slot, name, set, id }: ControlProps) {
     const all = list().map((v, i) => [v, i] as const);
     const by = (v: Json) => String((isObject(v) && v[group]) || '');
     const groups = [...new Set(all.slice(0, old.current).map(([v]) => by(v)))].sort();
-    const addButton = <button type="button" className="add" onClick={add}>+ Add</button>;
+    const addButton = <button type="button" className="add" onClick={add}>Add</button>;
     return (
       <div className="entries" ref={box}>
         {addButton}
@@ -112,7 +112,7 @@ export function ListControl({ spec, slot, name, set, id }: ControlProps) {
           </div>
         );
       })}
-      <button type="button" className="add" onClick={add}>+ Add</button>
+      <button type="button" className="add" onClick={add}>Add</button>
     </div>
   );
 }

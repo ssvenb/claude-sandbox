@@ -1,13 +1,14 @@
 // The sandbox's projects, by project group: a group is made first, then projects in it. Groups
 // and projects are added and deleted at once (a group in this machine's settings, a project a file
 // of its own); a group's own settings (what every project of it shares) and a project's are behind
-// their gears.
+// their rows: a click opens its sheet.
 import { useRef, useState, type FormEvent } from 'react';
 import { message } from '../../api/client';
 import { addGroup, addProject, deleteGroup, deleteProject, getGroups } from '../../api/sessions';
 import type { Group } from '../../api/types';
 import { BusyButton } from '../common/BusyButton';
 import { Icon } from '../common/Icon';
+import { SheetHead } from './SheetHead';
 
 interface Props {
   groups: Group[];
@@ -20,9 +21,7 @@ interface Props {
   onClose: () => void;
 }
 
-const Gear = ({ label, onClick }: { label: string; onClick: () => void }) => (
-  <button type="button" className="glyph gear" title="Settings" aria-label={label} onClick={onClick}><Icon name="gear" /></button>
-);
+const count = (g: Group) => (g.projects.length === 1 ? '1 project' : `${g.projects.length} projects`);
 
 export function ProjectGroups({ groups, onEditGroup, onEditProject, onChanged, onClose }: Props) {
   const [listed, setListed] = useState(groups);
@@ -50,37 +49,35 @@ export function ProjectGroups({ groups, onEditGroup, onEditProject, onChanged, o
     confirm(`Delete the project ${p}? Its file goes; its repo stays where it is.`) && act(async () => { await deleteProject(p); return reread(); });
 
   return (
-    <form className="projects-list" onSubmit={add}>
-      <header>
-        <h2>Projects</h2>
-        <p className="about">Each project is part of a project group: make a group first, then add its projects under it.
-          Added and deleted at once. A group's settings, which every project of it shares, and a project's own are behind their gears.</p>
-      </header>
+    <form className="sheet" onSubmit={add}>
+      <SheetHead path={[{ label: 'Projects' }]} />
       <div className="body">
-        <div className="entries">
-          <div className="entry">
+        <div className="rows">
+          <div className="row new">
             <input ref={name} className="mono" name="new-group" placeholder="group name, e.g. work" aria-label="New group's name" spellCheck={false} />
-            <BusyButton className="add" onClick={() => add()}>+ Add group</BusyButton>
+            <BusyButton className="add" onClick={() => add()}>Add group</BusyButton>
           </div>
           <p className="error" role="alert">{error}</p>
-          {!listed.length && <p className="hint">Add a project group first, such as work or personal. Every project goes in a group.</p>}
+          {!listed.length && <p className="hint">No groups yet. Add one, such as work or personal, then its projects.</p>}
           {listed.map(g => (
             <section className="project-group" key={g.name} aria-label={g.name ? 'Group ' + g.name : 'Projects in no group'}>
-              <div className="entry head">
-                <b>{g.name || 'In no group'}</b>
-                <span className="count">{g.projects.length === 1 ? '1 project' : `${g.projects.length} projects`}</span>
-                {g.name && <Gear label={'Settings of group ' + g.name} onClick={() => onEditGroup(g.name)} />}
+              <div className="row head">
+                {g.name ? (
+                  <button type="button" className="open" onClick={() => onEditGroup(g.name)} aria-label={'Settings of group ' + g.name}>
+                    <b>{g.name}</b><span className="id">{count(g)}</span><span className="hop">Group settings</span><Icon name="forward" />
+                  </button>
+                ) : <div className="open"><b>In no group</b><span className="id">{count(g)}</span></div>}
                 {g.name && <BusyButton className="remove" title="Delete group" aria-label={'Delete group ' + g.name} onClick={() => remove(g.name)}>✕</BusyButton>}
               </div>
-              {g.name && <NewProject group={g.name} add={addTo(g.name)} />}
-              {g.name && !g.projects.length && <p className="hint">No projects in this group yet.</p>}
               {g.projects.map(p => (
-                <div className="entry project-row" key={p}>
-                  <span className="mono">{p}</span>
-                  <Gear label={'Settings of project ' + p} onClick={() => onEditProject(p)} />
+                <div className="row project-row" key={p}>
+                  <button type="button" className="open" onClick={() => onEditProject(p)} aria-label={'Settings of project ' + p}>
+                    <span className="mono">{p}</span><Icon name="forward" />
+                  </button>
                   <BusyButton className="remove" title="Delete" aria-label={'Delete project ' + p} onClick={() => removeProject(p)}>✕</BusyButton>
                 </div>
               ))}
+              {g.name && <NewProject group={g.name} add={addTo(g.name)} />}
             </section>
           ))}
         </div>
@@ -98,10 +95,10 @@ function NewProject({ group, add }: { group: string; add: (name: string, repo: s
     if (await add(name.current!.value.trim(), repo.current!.value.trim()) && name.current) name.current.value = repo.current!.value = '';
   };
   return (
-    <div className="entry">
+    <div className="row new">
       <input ref={name} className="key mono" name={`new-project.${group}.name`} placeholder="project name" aria-label={`New project's name in ${group}`} spellCheck={false} />
       <input ref={repo} className="mono" name={`new-project.${group}.repo`} placeholder="~/code/my-app, a git URL, or empty" aria-label={`New project's repo in ${group}`} spellCheck={false} />
-      <BusyButton className="add" onClick={submit}>+ Add project</BusyButton>
+      <BusyButton className="add" onClick={submit}>Add project</BusyButton>
     </div>
   );
 }

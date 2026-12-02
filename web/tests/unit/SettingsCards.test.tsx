@@ -1,7 +1,8 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { JsonObject, PluginManifest, ProjectConfig } from '@ui/api/types';
-import { SettingsCards } from '@ui/components/settings/SettingsCards';
+import { Card } from '@ui/components/settings/Card';
+import { actionRow, SettingsCards } from '@ui/components/settings/SettingsCards';
 import { inForm } from './controls';
 
 const plugin = (over: Partial<PluginManifest>): PluginManifest => ({ name: 'p', settings: [], defaultEnabled: false, ...over });
@@ -22,16 +23,48 @@ const declared: ProjectConfig = {
 };
 const cards = (draft: JsonObject) => inForm(() => <SettingsCards declared={declared} draft={draft} query="" />);
 const card = (key: string) => document.querySelector(`[data-card=${key}]`)!;
-const titles = () => [...document.querySelectorAll('.card > .head b')].map(b => b.textContent);
+const titles = () => [...document.querySelectorAll('.card > .head h3')].map(b => b.textContent);
+const nav = () => [...document.querySelectorAll<HTMLElement>('.nav button')];
 const labels = (key: string) => [...card(key).querySelectorAll('.fields > .field > .label label')].map(l => l.textContent);
-const groups = (key: string) => [...card(key).querySelectorAll('.fields > h5.group')].map(h => h.textContent);
+const groups = (key: string) => [...card(key).querySelectorAll('.fields > h4.group')].map(h => h.textContent);
 
 describe('SettingsCards', () => {
   it("is one list of sections, the sandbox's first, then the agents' and plugins' own, by their readable names", () => {
     cards({});
     expect(titles()).toEqual(['General', 'Agent', 'Agents', 'Machines', 'GitHub', 'claude-only', 'Machines']);
-    expect(document.querySelectorAll('h4')).toHaveLength(0);
-    expect(document.querySelectorAll('.stack')).toHaveLength(1);
+    expect(nav().map(b => b.textContent)).toEqual(['General', 'Agent', 'Agents', 'Machinesoff', 'GitHub', 'claude-onlyoff', 'Machinesoff']);  // each in the nav
+  });
+
+  it('shows the section picked in its nav, the first to begin with; the others stay in the form', () => {
+    cards({});
+    const shown = () => [...document.querySelectorAll('.card:not(.hidden)')].map(c => c.getAttribute('data-card'));
+    expect(shown()).toEqual(['general']);
+    expect(nav()[0]!.getAttribute('aria-current')).toBe('true');
+    fireEvent.click(document.querySelector("[data-nav='plugin-kvm']")!);
+    expect(shown()).toEqual(['plugin-kvm']);
+    expect(document.querySelector("[data-nav='plugin-kvm']")!.getAttribute('aria-current')).toBe('true');
+    expect(card('general')).toBeTruthy();  // what was typed there is kept
+  });
+
+  it("lights a section's lamp in the nav when the file holds something of it, a plugin switched off dimmed", () => {
+    cards({ memory: '4g', plugins: { kvm: { enabled: true, token: 't' }, gh: { enabled: false } } });
+    const lamps = Object.fromEntries(nav().map(b => [b.dataset.nav, b.querySelector('.lamp')!.className]));
+    expect(lamps).toMatchObject({ general: 'lamp lit', agent: 'lamp', 'plugin-kvm': 'lamp lit', 'plugin-gh': 'lamp' });
+    expect(document.querySelector("[data-nav='plugin-gh']")!.className).toBe('off');
+  });
+
+  it('shows every section the filter found something in, the nav keeping those', () => {
+    inForm(() => <SettingsCards declared={declared} draft={{}} query="briefing" />);
+    expect([...document.querySelectorAll('.card:not(.hidden)')].map(c => c.getAttribute('data-card'))).toEqual(['plugin-kvm']);
+    expect(nav().map(b => b.dataset.nav)).toEqual(['plugin-kvm']);
+  });
+
+  it('has no nav for a single section, and says so when the filter finds nothing', () => {
+    const one = { ...declared, agents: [], plugins: [], kernel: { sections, settings: [{ key: 'memory', label: 'Memory' }] } };
+    inForm(() => <SettingsCards declared={one} draft={{}} query="" />);
+    expect(document.querySelector('.nav')).toBeNull();
+    inForm(() => <SettingsCards declared={declared} draft={{}} query="zzz" />);
+    expect(screen.getByText('No setting matches the filter.')).toBeTruthy();
   });
 
   it("puts each setting in the section its owner names: the sandbox's by key, there under the owner's name", () => {
@@ -53,7 +86,7 @@ describe('SettingsCards', () => {
     inForm(() => <SettingsCards declared={declared} draft={{}} query="claude code" />);
     expect(card('agents').className).not.toContain('hidden');
     inForm(() => <SettingsCards declared={declared} draft={{}} query="hook" />);
-    expect([...document.querySelectorAll('[data-card=agent] h5.group')].map(h => [h.textContent, h.className]))
+    expect([...document.querySelectorAll('[data-card=agent] h4.group')].map(h => [h.textContent, h.className]))
       .toContainEqual(['Claude Code', 'group hidden']);
   });
 
@@ -146,6 +179,26 @@ describe('SettingsCards', () => {
       expect(labels('plugin-git')).toEqual(['Base']);  // its prefix is a role's
       expect(card('plugin-status')).toBeTruthy();
       expect(card('plugin-tokens').querySelector('.fields .field')).toBeNull();  // its switch only: its tokens are a role's
+    });
+
+    it("splits a section by owner into one each, an agent's own rows (an action) under its settings", () => {
+      const rows = { claude: [actionRow('agents.claude.row-0', 'Sign in', <button type="button">Sign in</button>)] };
+      inForm(() => <SettingsCards declared={scoped} scope="system" draft={{}} query="" shows={c => c === 'agents'} agentRows={rows} byOwner />);
+      expect(titles()).toEqual(['Claude Code', 'GitHub Copilot']);
+      expect(nav().map(b => b.dataset.nav)).toEqual(['agents-claude-code', 'agents-github-copilot']);
+      expect(labels('agents-claude-code')).toEqual(['Mirror']);
+      expect(card('agents-claude-code').querySelector('.field.action button')!.textContent).toBe('Sign in');
+      expect(card('agents-github-copilot').querySelector('.field.action')).toBeNull();
+      expect(card('agents-claude-code').querySelector('h4.group')).toBeNull();  // its name is the section's
+    });
+
+    it("gives the sheet's own sections their place in the nav, before the declared ones or after", () => {
+      const extra = (key: string, last?: boolean) => ({ entry: { key, title: key, lit: key === 'auth', search: 'coder' }, last,
+        node: <Card query="" card={{ key, title: key, fields: [] }} /> });
+      inForm(() => <SettingsCards declared={scoped} scope="system" draft={{}} query="" shows={c => c !== 'agents'} extras={[extra('auth'), extra('server', true)]} />);
+      expect(nav().map(b => b.dataset.nav)).toEqual(['auth', 'plugin-certs', 'server']);
+      expect(nav()[0]!.querySelector('.lamp')!.className).toBe('lamp lit');
+      expect([...document.querySelectorAll('.card:not(.hidden)')].map(c => c.getAttribute('data-card'))).toEqual(['auth']);
     });
 
     it("this machine's form has only its own, every agent's in one Agents block under its name", () => {

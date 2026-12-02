@@ -10,8 +10,8 @@ const show = (groups: Group[], onChanged = vi.fn()) => {
   const props = { onChanged, onEditGroup: vi.fn(), onEditProject: vi.fn(), onClose: vi.fn() };
   return { ...render(<ProjectGroups groups={groups} {...props} />), ...props };
 };
-const listed = () => [...document.querySelectorAll('form.projects-list section')].map(s => [
-  s.querySelector('.head b')!.textContent, [...s.querySelectorAll('.project-row span')].map(p => p.textContent)]);
+const listed = () => [...document.querySelectorAll('form.sheet section')].map(s => [
+  s.querySelector('.head b')!.textContent, [...s.querySelectorAll('.project-row .mono')].map(p => p.textContent)]);
 const type = (name: string, value: string) =>
   fireEvent.change(screen.getByRole('textbox', { name, hidden: true }), { target: { value } });
 const click = (name: string | RegExp) => act(async () => { fireEvent.click(screen.getAllByRole('button', { name, hidden: true })[0]!); });
@@ -28,21 +28,20 @@ describe('ProjectGroups', () => {
     show([]);
     expect(screen.getByRole('textbox', { name: "New group's name", hidden: true })).toBeTruthy();
     expect(screen.queryByRole('textbox', { name: /New project's name/, hidden: true })).toBeNull();
-    expect(document.querySelector('form.projects-list .hint')!.textContent).toContain('Add a project group first');
+    expect(document.querySelector('form.sheet .hint')!.textContent).toContain('No groups yet');
   });
 
   it('lists each group with its projects, a project added under each', () => {
     show(WORK);
     expect(listed()).toEqual([['work', ['api', 'shop']], ['home', []]]);
     expect(screen.getByRole('textbox', { name: "New project's name in home", hidden: true })).toBeTruthy();
-    expect(document.querySelector('[aria-label="Group home"] .hint')!.textContent).toBe('No projects in this group yet.');
   });
 
   it('adds a group at once', async () => {
     server.routes['POST /api/groups'] = { groups: [...WORK, { name: 'play', projects: [] }] };
     const { onChanged } = show(WORK);
     type("New group's name", ' play ');
-    await click('+ Add group');
+    await click('Add group');
     expect(server.calls).toEqual([['POST /api/groups', { name: 'play' }]]);
     expect(listed().map(([g]) => g)).toEqual(['work', 'home', 'play']);
     expect(onChanged).toHaveBeenCalled();

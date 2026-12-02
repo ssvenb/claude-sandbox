@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import type { JsonObject, PluginManifest, ProjectConfig, SettingSpec } from '../../api/types';
 import { Card } from './Card';
-import type { CardSpec } from './cards';
+import type { CardField, CardSpec } from './cards';
+import { navEntry, Sections, type NavEntry } from './Sections';
 import { Field, type FieldProps } from './Field';
 import { isObject, ON, slot, type Holder, type Slot } from './slots';
 
@@ -20,12 +21,29 @@ interface Props {
   draft: JsonObject;
   /** What the filter holds, in lower case. */
   query: string;
-  /** Cards of the form's own, first in the list: your authentications. */
-  children?: ReactNode;
-  /** Which of its cards the form shows, by key (all by default): this machine's settings are
-   *  split between the menu's Agents and its Settings. */
+  /** Sections of the sheet's own (your authentications, the server): each one's place in the nav
+   *  (what the filter finds it by in `search`, lower case) and the section itself, before the
+   *  declared ones or (`last`) after them. */
+  extras?: Extra[];
+  /** Which of its sections the sheet shows, by key (all by default): this machine's settings are
+   *  split between the menu's Agents and its General. */
   shows?: (card: string) => boolean;
+  /** A section whose rows are headed by their owners' names becomes a section per owner (the
+   *  Agents sheet: one per agent), keyed `<section>-<owner's name, in lower case and dashes>`. */
+  byOwner?: boolean;
+  /** Rows an agent adds under its name, by agent: an action (signing it in). */
+  agentRows?: Record<string, CardField[]>;
 }
+
+export interface Extra {
+  entry: Pick<NavEntry, 'key' | 'title'> & { lit?: boolean; search?: string };
+  node: ReactNode;
+  last?: boolean;
+}
+
+/** A row that is an action, not a setting: `node` drawn as it is; the filter finds it by its label. */
+export const actionRow = (name: string, label: string, node: ReactNode): CardField =>
+  ({ name, spec: { label }, slot: { get: () => undefined, set: () => {} }, node });
 
 const object = (v: unknown): JsonObject | undefined => (isObject(v as JsonObject) ? (v as JsonObject) : undefined);
 
@@ -45,7 +63,7 @@ interface Section extends CardSpec { owner?: string }
  *  of the sandbox's (by its key), there under its readable name, or in one of its own (by its title;
  *  its readable name by default), never in another's. Only the settings made in `scope` get a control, each plugin switched in it a switch.
  *  Whatever the form has no control for stays as it is. */
-export function SettingsCards({ declared, draft, query, scope = 'project', groups = [], children, shows = () => true }: Props) {
+export function SettingsCards({ declared, draft, query, scope = 'project', groups = [], extras = [], shows = () => true, agentRows = {}, byOwner = false }: Props) {
   const mine = (s: SettingSpec) => (s.scope ?? 'project') === scope;
   const field = (at: Holder, path: string, spec: SettingSpec, required?: boolean): FieldProps =>
     ({ spec, slot: slot(at, spec.key!), name: path ? `${path}.${spec.key}` : spec.key!, required });
@@ -106,6 +124,7 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
       const where = place(owner, title, s.section ?? a.section);
       where.fields.push({ ...field(at, 'agents.' + a.name, s), group: where.owner ? undefined : title });
     }
+    if (scope === 'system') home.fields.push(...(agentRows[a.name] ?? []).map(r => ({ ...r, group: home.owner ? undefined : title })));
   }
 
   for (const p of declared.plugins) plugin(p);
@@ -133,6 +152,7 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
     if (ownHome) {
       home.description ??= p.description;
       home.off = off;
+      if (switched && enabled.get() !== undefined) home.lit = true;  // switched by you: the file holds it
       home.more = ' ' + settings.map(s => [s.label, s.key].join(' ')).join(' ').toLowerCase();
       if (switched) home.right = toggle;
       if (kept.length) home.after = <p className="kept">Also holds {kept.join(', ')}: kept as is (edit it in the JSON view).</p>;
@@ -151,11 +171,21 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
 
   function render() {
     const used = (c: CardSpec) => !!(c.fields.length || c.right) && shows(c.key);
+    const split = (c: CardSpec): CardSpec[] => {
+      const owners = [...new Set(c.fields.map(f => f.group))];
+      if (!byOwner || owners.includes(undefined)) return [c];
+      return owners.map(o => ({ ...c, key: `${c.key}-${o!.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, title: o!,
+        fields: c.fields.filter(f => f.group === o).map(f => ({ ...f, group: undefined })) }));
+    };
+    const shownSections = sections.filter(used).flatMap(split);
+    const extra = (e: Extra): NavEntry => ({ ...e.entry, lit: !!e.entry.lit, found: (e.entry.title.toLowerCase() + ' ' + (e.entry.search ?? '')).includes(query) });
+    const entries = [...extras.filter(e => !e.last).map(extra), ...shownSections.map(c => navEntry(c, query)), ...extras.filter(e => e.last).map(extra)];
     return (
-      <div className="stack">
-        {children}
-        {sections.filter(used).map(card => <Card key={card.key} card={card} query={query} />)}
-      </div>
+      <Sections entries={entries} query={query}>
+        {extras.filter(e => !e.last).map(e => <Fragment key={e.entry.key}>{e.node}</Fragment>)}
+        {shownSections.map(card => <Card key={card.key} card={card} query={query} />)}
+        {extras.filter(e => e.last).map(e => <Fragment key={e.entry.key}>{e.node}</Fragment>)}
+      </Sections>
     );
   }
 }

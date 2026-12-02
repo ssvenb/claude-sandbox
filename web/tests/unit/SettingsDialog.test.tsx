@@ -5,7 +5,8 @@ import { SettingsDialog, type OpenSettings } from '@ui/components/settings/Setti
 import type { ProjectConfig } from '@ui/api/types';
 
 const declared: ProjectConfig = { file: '/c/demo.json', exists: true, config: {}, kernel: { sections: [{ key: 'general', title: 'General' }], settings: [] }, agents: [], plugins: [] };
-const project = (opening: number): OpenSettings => ({ opening, project: '/p/demo', declared, groups: ['work'] });
+const project = (opening: number): OpenSettings => ({ opening, project: '/p/demo', declared: { ...declared, config: { group: 'work' } }, groups: ['work'] });
+const path = () => [...document.querySelectorAll('.path .crumb, .path h2')].map(e => e.textContent);
 vi.mock('@ui/api/sessions', async real => ({ ...await real(), saveAuth: vi.fn(async () => ({})), saveMachine: vi.fn(async () => ({})),
   saveGroup: vi.fn(async () => ({})) }));
 
@@ -29,25 +30,29 @@ describe('SettingsDialog', () => {
     const { rerender, container } = render(<SettingsDialog settings={project(1)} {...props} />);
     const dialog = container.querySelector('dialog')!;
     expect(dialog.open).toBe(true);
-    expect(screen.getByRole('heading', { name: 'demo settings' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'demo' })).toBeTruthy();
     rerender(<SettingsDialog settings={null} {...props} />);
     expect(dialog.open).toBe(false);
   });
 
   it("is the sandbox's own settings without a project: your authentications and this machine's but its agents'", () => {
     const { container } = render(<SettingsDialog settings={sandbox} onClose={vi.fn()} onSaved={vi.fn()} />);
-    expect(screen.getByRole('heading', { name: 'Sandbox settings' })).toBeTruthy();
+    expect(path()).toEqual(['General']);
     expect(container.textContent).not.toContain('/c/auth.json');  // no file paths
     expect(container.textContent).not.toContain('/c/settings.json');
-    expect(container.querySelector("[data-card='auth'] .head b")!.textContent).toBe('Authentication Methods');
-    expect(cards(container)).toEqual(['auth', 'plugin-ca-certs']);  // the projects and the agents are the menu's own
+    expect(container.querySelector("[data-card='auth'] .head h3")!.textContent).toBe('Authentications');
+    expect(cards(container)).toEqual(['auth', 'plugin-ca-certs', 'server']);  // the projects and the agents are the menu's own
+    expect([...container.querySelectorAll('.nav button')].map(b => [b.textContent, b.querySelector('.lamp')!.className]))
+      .toEqual([['Authentications', 'lamp lit'], ['ca-certsoff', 'lamp'], ['Server', 'lamp']]);
+    expect(screen.getByRole('button', { name: 'Update and restart', hidden: true })).toBeTruthy();  // the server's update: a row of its section
   });
 
   it("is the agents' settings on this machine alone, saved whole", async () => {
     vi.mocked(saveMachine).mockClear();
     const { container } = render(<SettingsDialog settings={{ opening: 1, agents: machine }} onClose={vi.fn()} onSaved={vi.fn()} />);
-    expect(screen.getByRole('heading', { name: 'Agents' })).toBeTruthy();
-    expect(cards(container)).toEqual(['agents']);
+    expect(path()).toEqual(['Agents']);
+    expect(cards(container)).toEqual(['agents-claude-code']);  // a section per agent
+    expect(screen.getByRole('button', { name: 'Sign in to Claude' })).toBeTruthy();  // Claude's own row, under its settings
     expect((container.querySelector("input[name='agents.claude.homeDir']") as HTMLInputElement).value).toBe('/h');
     await act(async () => fireEvent.submit(container.querySelector('form')!));
     expect(saveMachine).toHaveBeenCalledWith(machine.config);  // the rest of the file kept as it is
@@ -57,7 +62,7 @@ describe('SettingsDialog', () => {
     const group = { ...machine, file: '/c/groups/work.json', config: { plugins: { 'git-workspace': { branchPrefix: 'bot' } } } };
     const onSaved = vi.fn();
     const { container } = render(<SettingsDialog settings={{ opening: 1, group: 'work', declared: group }} onClose={vi.fn()} onSaved={onSaved} />);
-    expect(screen.getByRole('heading', { name: 'Group work' })).toBeTruthy();
+    expect(path()).toEqual(['Projects', 'work']);
     expect(cards(container)).toEqual(['plugin-git-workspace']);
     expect([...container.querySelectorAll('.fields label')].map(l => l.textContent)).toEqual(['Branch prefix']);
     expect(container.querySelector('button[role=switch]')).toBeNull();  // switched on or off in a project
@@ -116,7 +121,21 @@ describe('SettingsDialog', () => {
     screen.getByRole('button', { name: 'Edit role coder' }).click();
     expect(onEditRole).toHaveBeenCalledWith('coder');
     rerender(<SettingsDialog settings={{ opening: 2, roles, role: 'coder' }} onClose={vi.fn()} onSaved={vi.fn()} />);
-    expect(screen.getByRole('heading', { name: 'Role coder' })).toBeTruthy();
+    expect(path()).toEqual(['Roles', 'coder']);
     expect((screen.getByRole('textbox', { name: 'Label', hidden: true }) as HTMLInputElement).value).toBe('Coder');
+  });
+
+  it("heads a sheet with its path, the layers above it leading back to them", () => {
+    const back = { onOpenProjects: vi.fn(), onEditGroup: vi.fn(), onOpenRoles: vi.fn() };
+    const { rerender } = render(<SettingsDialog settings={project(1)} onClose={vi.fn()} onSaved={vi.fn()} {...back} />);
+    expect(path()).toEqual(['Projects', 'work', 'demo']);
+    screen.getByRole('button', { name: 'work' }).click();
+    expect(back.onEditGroup).toHaveBeenCalledWith('work');
+    screen.getByRole('button', { name: 'Projects' }).click();
+    expect(back.onOpenProjects).toHaveBeenCalled();
+    const roles = { ...declared, config: { coder: {} } };
+    rerender(<SettingsDialog settings={{ opening: 2, roles, role: 'coder' }} onClose={vi.fn()} onSaved={vi.fn()} {...back} />);
+    screen.getByRole('button', { name: 'Roles' }).click();
+    expect(back.onOpenRoles).toHaveBeenCalled();
   });
 });

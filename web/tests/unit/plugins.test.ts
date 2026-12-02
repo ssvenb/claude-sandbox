@@ -9,7 +9,8 @@ describe('plugins', () => {
 
   it("finds every agent's page code the same way", () => {
     expect(AGENTS.map(a => a.name)).toEqual(['claude']);
-    expect(AGENTS[0]!.Menu).toBeTypeOf('function');
+    expect(AGENTS[0]!.Always).toBeTypeOf('function');
+    expect(AGENTS[0]!.Rows).toHaveLength(1);
   });
 
   it('names the event a page sends as it goes away with its session', () => {

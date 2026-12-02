@@ -7,7 +7,7 @@ import { slot } from '@ui/components/settings/slots';
 
 function form(config: JsonObject, save = vi.fn(async (_c: JsonObject) => {})) {
   const done = { onClose: vi.fn(), onSaved: vi.fn() };
-  render(<SettingsForm title="demo settings" config={config} save={save} {...done}
+  render(<SettingsForm path={[{ label: 'Projects' }, { label: 'demo' }]} config={config} save={save} {...done}
     cards={(draft, query) => <>
       <Field spec={{ key: 'repo', label: 'Repo' }} slot={slot(() => draft, 'repo')} name="repo" />
       <Field spec={{ key: 'env', label: 'Env', type: 'json' }} slot={slot(() => draft, 'env')} name="env" />

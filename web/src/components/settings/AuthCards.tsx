@@ -35,6 +35,9 @@ function entrySpec(types: AuthConfig['types']): SettingSpec {
   };
 }
 
+/** What the section is called, in the sheet and in its nav. */
+export const AUTH_TITLE = 'Authentications';
+
 export function AuthCards({ auth, draft, query }: Props) {
   const form = useForm();
   const token = useMemo(() => ({}), []);
@@ -67,7 +70,7 @@ export function AuthCards({ auth, draft, query }: Props) {
   return (
     <AuthFilesContext.Provider value={files}>
       <Card query={query} card={{
-        key: 'auth', title: 'Authentication Methods',
+        key: 'auth', title: AUTH_TITLE,
         description: 'Every identity, key and token a sandbox may use, each under a name; projects and plugins only name one. Saved readable by you alone; a saved key, token or client secret is never shown again, and kept while you leave it as it is. A file (a private key, a credentials JSON) is uploaded at once.',
         more: ' ' + Object.keys(draft).join(' ').toLowerCase(),
         fields: [{ spec: { type: 'list', label: 'Entries', items: entrySpec(auth.types) }, slot: entries, name: 'auth' }],

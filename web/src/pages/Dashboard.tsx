@@ -85,7 +85,7 @@ export default function Dashboard() {
           </>
         )}
       </main>
-      <SettingsDialog settings={settings} onClose={() => setSettings(null)} onEditRole={editRole} onEditGroup={editGroup} onEditProject={p => void configure(p)} onSaved={project => (project ? [project] : state.projects).forEach(p => void reload(p))} />
+      <SettingsDialog settings={settings} onClose={() => setSettings(null)} onEditRole={editRole} onEditGroup={editGroup} onEditProject={p => void configure(p)} onOpenProjects={() => void configureProjects()} onOpenRoles={() => void configureRoles()} onSaved={project => (project ? [project] : state.projects).forEach(p => void reload(p))} />
     </DashboardContext>
   );
 }

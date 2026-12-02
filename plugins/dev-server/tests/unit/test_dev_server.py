@@ -81,8 +81,7 @@ def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_
     route = {"port": 18080, "upstream": "http://127.0.0.1:9"}
     sb.config({"plugins": {**DEMO["plugins"], "upstream-proxy": {"routes": [
         {**route, "name": "agent", "containers": "sandbox", "containerEnv": {"API_URL": "agent"}},
-        {**route, "name": "demo", "containers": "siblings", "containerEnv": {"API_URL": "demo"}}],
-        "grants": [{"route": "agent"}, {"route": "demo"}]}}})
+        {**route, "name": "demo", "containers": "siblings", "containerEnv": {"API_URL": "demo"}}]}}})
     docker = sb.docker(ports=PORTS)
     docker.running("sandbox-abc123")
     try:

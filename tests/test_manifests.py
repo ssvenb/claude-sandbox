@@ -179,7 +179,7 @@ def test_the_kernel_offers_every_agent():
 def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     """Cut into the files of its scopes, each passes as that file: the project's in the group the
     system's settings define, the role's authentication methods for it as a role, and the
-    authentications its grants name configured; a name auth.json lacks is refused."""
+    authentications its routes name configured; a name auth.json lacks is refused."""
     file = tmp_path / "auth.json"
     file.write_text(json.dumps({"cribl": {"type": "oauth2-client"}, "azure-openai": {"type": "api-key"},
                                 "gcs-reader": {"type": "gcp-service-account"}, "coder": {"type": "github-app"},
@@ -205,7 +205,7 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
         projects.check_config(parts["project"], "project")
     check()
     file.write_text(json.dumps({"cribl": {"type": "api-key"}, "coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
-    with pytest.raises(ValueError, match=r"grants\[1\]\.auth\.credential: no api-key or oauth2-client or gcp-service-account called 'azure-openai' in .* \(there: cribl, data\)"):
+    with pytest.raises(ValueError, match=r"routes\[1\]\.auth\.credential: no api-key or oauth2-client or gcp-service-account called 'azure-openai' in .* \(there: cribl, data\)"):
         check()
 
 

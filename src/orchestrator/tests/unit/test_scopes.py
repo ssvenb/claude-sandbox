@@ -27,7 +27,7 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
     assert at("plugins", "token-auth", "tokens") == "role"  # what a role assigns per group
     assert at("plugins", "token-auth", "enabled") == "project"
     assert at("plugins", "git-workspace", "baseBranch") == at("plugins", "git-workspace", "branchGuard") == "project"
-    assert at("plugins", "upstream-proxy", "grants") == at("plugins", "permissions", "sudo") == "project"
+    assert at("plugins", "upstream-proxy", "routes") == at("plugins", "permissions", "sudo") == "project"
     assert at("plugins", "vs-code", "cleanup") == at("plugins", "vs-code", "enabled") == "project"
     assert at("plugins", "nobody", "x") == at("whatever") == "project"   # undeclared: the project's
 

@@ -1,7 +1,7 @@
 {
   "name": "upstream-proxy",
   "title": "Upstream proxy",
-  "description": "Runs credential-injecting reverse proxies on the HOST and exposes them to the agent over bind-mounted unix sockets. The agent talks plain HTTP to 127.0.0.1 and never sees the API keys, which stay in the host process. Which routes a run may call, and with what credential, the project's grants say.",
+  "description": "Runs credential-injecting reverse proxies on the HOST and exposes them to the agent over bind-mounted unix sockets. The agent talks plain HTTP to 127.0.0.1 and never sees the API keys, which stay in the host process.",
   "scope": "project",
   "priority": 15,
   "sibling": true,
@@ -14,7 +14,7 @@
       "key": "routes",
       "type": "list",
       "label": "Routes",
-      "description": "The APIs the project's code calls, one credential-injecting proxy each; the agent reaches each at http://127.0.0.1:<port>. A route is only started once a grant names it (the grants hold the credential and what may be called).",
+      "description": "The APIs the project's code calls, one credential-injecting proxy each; the agent reaches each at http://127.0.0.1:<port>, with the credential, methods and paths the route names.",
       "items": {
         "type": "object",
         "title": "name",
@@ -89,27 +89,6 @@
             "label": "Rewrite URLs",
             "default": true,
             "description": "Swap the local URL and the upstream in bodies and headers."
-          }
-        ]
-      }
-    },
-    {
-      "key": "grants",
-      "scope": "project",
-      "type": "list",
-      "label": "Route grants",
-      "description": "Which of the project's routes (by name) a session may call, with what credential, and which methods and paths. A route no grant names is not started; a grant naming a route the project lacks does nothing.",
-      "items": {
-        "type": "object",
-        "title": "route",
-        "fields": [
-          {
-            "key": "route",
-            "type": "string",
-            "label": "Route",
-            "required": true,
-            "placeholder": "azure-openai",
-            "description": "The name of a project's route."
           },
           {
             "key": "allowMethods",

@@ -85,7 +85,7 @@ def test_host_proxy_runs_exactly_as_long_as_the_container(sb, run_sh, short_tmp)
         port = s.getsockname()[1]
     config = json.loads(json.dumps(BASE))
     config["plugins"]["upstream-proxy"] = {"routes": [{"name": "api", "port": port,
-                                                       "upstream": "http://127.0.0.1:9"}], "grants": [{"route": "api"}]}
+                                                       "upstream": "http://127.0.0.1:9"}]}
     done = run_sh(config=config)
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")
@@ -164,8 +164,7 @@ def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tm
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     config = json.loads(json.dumps(BASE))  # upstream-proxy: a proxy on this machine, stopped by an exit hook
-    config["plugins"]["upstream-proxy"] = {"routes": [{"name": "api", "port": port, "upstream": "http://127.0.0.1:9"}],
-                                           "grants": [{"route": "api"}]}
+    config["plugins"]["upstream-proxy"] = {"routes": [{"name": "api", "port": port, "upstream": "http://127.0.0.1:9"}]}
     sb.config(config)
     env = sb._env({"TMPDIR": str(short_tmp)})
     # Files, not pipes: the docker client, left running, would hold a pipe open past run.sh.

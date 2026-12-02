@@ -817,7 +817,9 @@ plugin builds in and mints nothing.
 - **First mint** once every host stage is done (`after_host_stages`): token-auth comes before
   git-workspace, so that `gh` is logged in when the repo is cloned, but its github-app minter picks
   the installation that owns git-workspace's `REPO_URL`. A failure, or empty output, aborts the run
-  with the minter's stderr, before the image is built.
+  with the minter's stderr, before the image is built. A mint that succeeds but has something to
+  say shows it as a warning: the github-app minter leaves out any permission the App's
+  installation lacks and names it (`gh pr checks` needs `checks` and `statuses`: read).
 - **Refresh** every 40 minutes in the background for as long as `run.sh` runs (the tokens live
   1h). The deadline is wall-clock, checked once a minute, so a suspended host re-mints as soon as
   it wakes instead of sleeping past the expiry. A failed refresh keeps the previous token and

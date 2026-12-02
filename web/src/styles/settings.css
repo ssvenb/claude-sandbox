@@ -246,6 +246,7 @@
   @media (max-width: 640px) {
     .card > .fields > .field { grid-template-columns: minmax(0, 1fr); gap: 2px; }
     .row.new { flex-wrap: wrap; }
+    .project-group > .row.new > input { flex: 1 1 100%; }
   }
 }
 

@@ -143,23 +143,29 @@ field, number field, dropdown, list or name/value editor, with its default shown
 that unsets it again. A filter narrows the form; the **JSON** view edits the whole file. The server
 checks every declared value against its type before writing, and keeps whatever the form has no
 control for; the next session reads the file.
-The menu (a sidebar on a desk, **⋯** on a phone) has **Projects**: the project groups, each
-listing its projects, a group added first and its projects under it (a name and its repo), all
-added and deleted at once (a project's file only, refused while it has sessions; a group, its
-settings with it, refused while a project or a role is in it); a gear on a group opens its
-settings (`groups/<name>.json`: who works on the repo, for every project of it), a gear on a
-project the project's. **Agents** is what each agent takes from this machine (its config
-directory, whether it is mounted, its token; in `settings.json`). The sandbox's own **Settings**
-are your [authentications](#authentications--configclaude-sandboxauthjson) as the same form — an
-entry each, its fields those of its type — saved readable by you alone, and the rest of this
-machine's settings (`settings.json`: its CA certificates…) below them; its JSON view holds both
-files, under `auth` and `machine`. **Roles** lists the roles
-(`roles.json`), added and deleted at once, each opening as a form of its label, description and
-briefing and a card per project group with its authentication methods there. Agents add to the menu too:
-Claude's **Sign in to Claude** runs `claude auth login` on the server (its `~/.claude`, which
-`CLAUDE_HOME_MOUNT` copies for each session): a new tab goes on to claude.com's sign-in, and the code that page ends on,
-pasted into the dialog on the dashboard, signs it in (see an agent's [`signIn`](#agents)), and
-the sessions running too: their copies of `~/.claude` take the new login.
+The menu (a sidebar on a desk, **⋯** on a phone) opens the settings, a sheet per layer. Every
+sheet is headed by its path (`Projects / work / my-app`), the layers above it links back to them. A
+form of several sections lists them in a nav on its left and shows the one picked there; a
+section's lamp is lit when the file holds something of it, and a plugin switched off says so.
+**General** is this machine's: your
+[authentications](#authentications--configclaude-sandboxauthjson) — an entry each, its fields those
+of its type — saved readable by you alone, the rest of this machine's settings (`settings.json`:
+its CA certificates…) and, under **Server**, **Update and restart** (pull main, run `install.sh`,
+restart the server); its JSON view holds both files, under `auth` and `machine`.
+**Projects** lists the project groups, each with its projects, a group added first and its
+projects under it (a name and its repo), all added and deleted at once (a project's file only,
+refused while it has sessions; a group, its settings with it, refused while a project or a role is
+in it); a group's row opens its settings (`groups/<name>.json`: who works on the repo, for every
+project of it), a project's row the project's.
+**Agents** has a section per agent: what it takes from this machine (its config directory, whether
+it is mounted, its token; in `settings.json`), and what the agent adds. Claude's **Sign in to
+Claude** runs `claude auth login` on the server (its `~/.claude`, which `CLAUDE_HOME_MOUNT` copies
+for each session): a new tab goes on to claude.com's sign-in, and the code that page ends on,
+pasted into the dialog on the dashboard, signs it in (see an agent's [`signIn`](#agents)), and the
+sessions running too: their copies of `~/.claude` take the new login.
+**Roles** lists the roles (`roles.json`), added and deleted at once, each opening as a form of its
+label, description and briefing and a section per project group with its authentication methods
+there.
 When the server's Claude is signed out (`claude auth status` fails, checked as the dashboard loads
 and each time it comes back into view), the dashboard asks whether to sign in again; **Not now**
 holds until it is seen signed in once more.
@@ -413,13 +419,14 @@ the web UI's settings form, as a plugin's do: see [Declaring settings](#declarin
 An optional `signIn` is the command that signs the agent's CLI on the host in again, as the web
 server's user: it prints a link to sign in at, then reads the code that page ends on from stdin
 (`["claude", "auth", "login"]`). The server runs it from its PATH or `~/.local/bin`; the dashboard's
-menu offers it when the agent's `web/index.tsx` puts a `SignInButton`
-([web/src/components/common/SignInButton.tsx](web/src/components/common/SignInButton.tsx)) in its
-`Menu` (see [web/src/plugins.ts](web/src/plugins.ts)'s `AgentUI`): `GET /api/agents/<name>/sign-in`
+Agents settings offer it when the agent's `web/index.tsx` puts a `SignInRow` in its `Rows` and a
+`SignIn` in its `Always`
+([web/src/components/common/SignInButton.tsx](web/src/components/common/SignInButton.tsx); see
+[web/src/plugins.ts](web/src/plugins.ts)'s `AgentUI`): `GET /api/agents/<name>/sign-in`
 starts the command and redirects to its link, `POST` with `{"code": …}` hands it the code.
 An optional `signedIn` is a command that exits 0 while the CLI is signed in
 (`["claude", "auth", "status"]`): with it, `GET /api/agents/<name>/sign-in-status` answers
-`{"signedIn": …}`, and the `SignInButton` asks to sign in again when it is not.
+`{"signedIn": …}`, the agent's row says which, and `SignIn` asks to sign in again when it is not.
 An optional `after-sign-in.sh` in the agent's directory is what the server runs (`sh`, as its own
 user) once a sign-in succeeded: Claude's puts the new login into the `~/.claude` copy of every
 session still running, so none stays signed out.
@@ -570,8 +577,8 @@ the manifest, else `project`), and the setting is made in that layer's file and 
 
 | Layer | `scope` | File | For |
 |-------|---------|------|-----|
-| Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **Settings**, **Agents** and **Projects**) | what concerns every sandbox on this machine: the project groups (`"groups"`), an agent's config directory, whether it is mounted, its token; the CA certificates |
-| Per project group | `group` | `~/.config/claude-sandbox/groups/<name>.json` (a group's gear in the menu's **Projects**; optional) | what every project of the group shares: who works on the repo (git-workspace's `branchPrefix`, `userName`, `userEmail`, `branchGuard`) |
+| Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **General**, **Agents** and **Projects**) | what concerns every sandbox on this machine: the project groups (`"groups"`), an agent's config directory, whether it is mounted, its token; the CA certificates |
+| Per project group | `group` | `~/.config/claude-sandbox/groups/<name>.json` (a group's row in the menu's **Projects**; optional) | what every project of the group shares: who works on the repo (git-workspace's `branchPrefix`, `userName`, `userEmail`, `branchGuard`) |
 | Per project | `project` | `~/.config/claude-sandbox/projects/<name>.json` (a project's gear) | everything else: its group (`"group"`, one of the system's, required), its repo, which agent runs and how, what it may do (sudo), its Node and setup, its dev server, its routes, where its notifications go |
 | Per role and group | `role` | a role in `~/.config/claude-sandbox/roles.json` (the menu's **Roles**) | for each project group, in the project file's shape: its authentication methods (token-auth's `tokens`): `"groupSettings": {"<group>": {"plugins": { … }}}` |
 
@@ -985,7 +992,7 @@ else), each under a name:
 ```
 
 A field ending in `File` (a private key, a credential config) is not
-configured at all: the menu's Settings uploads the file for its entry, keeps it readable by you
+configured at all: the menu's General uploads the file for its entry, keeps it readable by you
 alone, and shows whether it is in place. An optional one is used while it is there.
 
 | Type | Named by | Fields |
@@ -1000,7 +1007,7 @@ alone, and shows whether it is in place. An optional one is used while it is the
 
 This file is the only place a key, a token or an identity is configured: no plugin or agent has a
 setting for one, and a project only names an entry — in the settings form, a dropdown of those of
-the right type (names only; what they hold reaches the page only in the menu's Settings, which edits this file). A single run may name another
+the right type (names only; what they hold reaches the page only in the menu's General, which edits this file). A single run may name another
 (`run.sh --set GH_AUTH=reviewer`, say, to review under another App than the one that wrote the
 pull request). The file must be readable by you alone (`chmod 600`), or nothing
 uses it. Nothing of it reaches the container but what a plugin hands over: GitHub and Google

@@ -349,7 +349,9 @@ def test_the_first_message_is_a_card_with_its_project_and_start_button_under_the
     assert button()["y"] > before["y"] + 40  # it stays on the card's bottom line
     # The rest is in a sidebar on the left on a desk, with no menu button.
     menu = board.locator("#board-menu").bounding_box()
-    assert board.is_visible("#board-menu .sync") and not board.is_visible("button[aria-label='Menu']")
+    assert board.is_visible("#board-menu button[aria-label='General settings']") and not board.is_visible("button[aria-label='Menu']")
+    entries = board.eval_on_selector_all("#board-menu button.term", "bs => bs.map(b => b.textContent)")
+    assert entries == ["General", "Projects", "Agents", "Roles"]  # signing in and updating are in their sheets
     assert menu["x"] == 0 and menu["x"] + menu["width"] <= card["x"]
     # The colours are at the top right, not in the sidebar.
     theme = board.locator(".top .theme").bounding_box()
@@ -358,7 +360,7 @@ def test_the_first_message_is_a_card_with_its_project_and_start_button_under_the
     board.set_viewport_size({"width": 400, "height": 800})
     assert not board.is_visible("#board-menu")
     board.click("button[aria-label='Menu']")
-    assert board.is_visible("#board-menu .theme") and board.is_visible("#board-menu .sync") and not board.is_visible(".top .theme")
+    assert board.is_visible("#board-menu .theme") and board.is_visible("#board-menu button[aria-label='Roles']") and not board.is_visible(".top .theme")
     board.keyboard.press("Escape")
     assert not board.is_visible("#board-menu")
 
@@ -753,35 +755,41 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     file.write_text(json.dumps({"repo": str(board.project), "group": "work",
                                 "plugins": {"git-workspace": {"baseBranch": "dev", "extra": 1}, "retired": {"x": 1}}}))
     board.click("button[aria-label='Settings']")
-    board.wait_for_selector("dialog[open] [data-card='plugin-virtualization'] b:text-is('Docker and VMs')")  # its readable name
+    board.wait_for_selector("dialog[open] [data-nav='plugin-virtualization']:has-text('Docker and VMs')")  # its readable name
+    assert board.eval_on_selector_all("dialog[open] .path .crumb, dialog[open] .path h2", "es => es.map(e => e.textContent)") == [
+        "Projects", "work", "proj"]  # where the sheet is: the layers above it, then its name
+    assert board.is_visible("input[name='repo']") and not board.is_visible("input[name='plugins.git-workspace.baseBranch']")  # one section at a time
+    lamp = lambda key: board.get_attribute(f"[data-nav='{key}'] .lamp", "class")  # noqa: E731
+    assert lamp("general") == lamp("plugin-git-workspace") == "lamp lit" and lamp("plugin-dev-server") == "lamp"  # lit where the file holds something
     assert board.input_value("input[name='plugins.git-workspace.baseBranch']") == "dev"
     assert board.input_value("input[name='repo']") == str(board.project)  # the repo it works on
     assert board.input_value("select[name='group']") == "work"
     assert board.eval_on_selector_all("select[name='group'] option", "os => os.map(o => o.value)") == ["", "work", "home"]
     assert "extra" in board.text_content(".card:has(button[name='enabled-git-workspace']) .kept")
-    assert not board.is_visible("input[name='repo']")  # each card folded to its head
     assert not board.query_selector("[data-card='plugin-ca-certs']")  # this machine's
     assert not board.query_selector("[name^='plugins.token-auth.tokens']")  # a role's, per group: its switch only
     assert board.query_selector("[data-card='plugin-permissions']")  # what the agent may do: the project's now
     assert board.query_selector("[data-card='agent']")  # which agent runs, and how: the project's
-    assert not board.query_selector("dialog h4")  # one list of sections, no groups
 
     # Plugins: a switch each, its settings shown while it is on.
     assert board.get_attribute("button[name='enabled-virtualization']", "aria-checked") == "false"  # the default
-    board.click("button[name='enabled-virtualization']")
-    for card in ("general", "plugin-virtualization", "plugin-project-setup", "plugin-upstream-proxy"):
-        board.click(f"[data-card='{card}'] > .head .toggle")  # a card shows only its head until clicked
-    board.click("button[name='plugins.virtualization.kvm']")
+    assert "off" in board.text_content("[data-nav='plugin-virtualization']")
     board.select_option("select[name='group']", "home")
+    board.click("[data-nav='plugin-virtualization']")  # the section picked in the nav shows, the others stay in the form
+    assert not board.is_visible("select[name='group']")
+    board.click("button[name='enabled-virtualization']")
+    board.click("button[name='plugins.virtualization.kvm']")
 
     # Lists: + Add a row each; one left empty is not saved.
     deps = ".card:has(button[name='enabled-project-setup']) .field:has(label:text-is('apt packages'))"
+    board.click("[data-nav='plugin-project-setup']")
     board.click(deps + " button.add")
     board.fill("input[name='plugins.project-setup.apt.0']", "ripgrep")
     board.click(deps + " button.add")
 
     # A route: an object in a list, with what it may be called with (its credential) in it.
     routes = ".card:has(button[name='enabled-upstream-proxy'])"
+    board.click("[data-nav='plugin-upstream-proxy']")
     board.click(routes + " .field:has(label:text-is('Routes')) > .control > .entries > button.add")
     board.fill("input[name='plugins.upstream-proxy.routes.0.name']", "api")
     board.fill("input[name='plugins.upstream-proxy.routes.0.upstream']", "https://api.example.com")
@@ -842,27 +850,35 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     # Added at once, then opened.
     board.fill("input[name='new-role']", "reviewer")
     board.click("dialog button.add")
-    board.wait_for_selector("dialog[open] h2:text-is('Role reviewer')")
+    board.wait_for_selector("dialog[open] h2:text-is('reviewer')")
     assert json.loads(roles.read_text())["reviewer"] == {}
     board.click("dialog button:text-is('Cancel')")
     board.click("button[aria-label='Roles']")
     board.click("button[aria-label='Edit role coder']")
-    board.wait_for_selector("dialog[open] h2:text-is('Role coder')")
+    board.wait_for_selector("dialog[open] h2:text-is('coder')")
     cards = board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)")
-    assert cards == ["general", "group-work", "group-home"]  # a card per group: nothing else is a role's
-    for card in cards:
-        board.click(f"[data-card='{card}'] > .head .toggle")
+    assert cards == ["general", "group-work", "group-home"]  # a section per group: nothing else is a role's
     assert board.input_value("input[name='label']") == "Coder"
-    heads = board.eval_on_selector_all("[data-card=group-home] h5.group", "hs => hs.map(h => h.textContent)")
+    assert board.eval_on_selector("textarea[name='briefing']", "e => e.getBoundingClientRect().height") >= 300  # a page of text
+    board.fill("textarea[name='briefing']", "You write code.")
+    heads = board.eval_on_selector_all("[data-card=group-home] h4.group", "hs => hs.map(h => h.textContent)")
     assert heads == ["Authentication methods"]  # each plugin's under its name; who works on the repo is the group's
     options = lambda sel: board.eval_on_selector_all(sel + " option", "os => os.map(o => o.value)")  # noqa: E731
     assert board.input_value("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']") == "coder"
     assert options("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']") == ["", "coder", "gcs", "reviewer"]  # either kind
     assert "never-shown" not in board.content()  # names, never what they hold
+    board.click("[data-nav='group-work']")
     board.click("[data-card='group-work'] .item .head .toggle")
     board.select_option("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']", "reviewer")
-    assert board.eval_on_selector("textarea[name='briefing']", "e => e.getBoundingClientRect().height") >= 300  # a page of text
+    board.click("dialog .path .crumb:text-is('Roles')")  # the path leads back to the list, dropping what was typed
+    board.wait_for_selector("dialog[open] h2:text-is('Roles')")
+    board.click("button[aria-label='Edit role coder']")
+    board.wait_for_selector("dialog[open] h2:text-is('coder')")
+    assert board.input_value("textarea[name='briefing']") == ""
     board.fill("textarea[name='briefing']", "You write code.")
+    board.click("[data-nav='group-work']")
+    board.click("[data-card='group-work'] .item .head .toggle")
+    board.select_option("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']", "reviewer")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(roles.read_text())["coder"] == {
@@ -888,8 +904,13 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
 
 def test_the_menus_settings_and_agents_hold_this_machines_own(board):
     file = board.project.parent / ".config/claude-sandbox/settings.json"
-    board.click("button[aria-label='Sandbox settings']")
-    board.wait_for_selector("dialog[open] h2:has-text('Sandbox settings')")
+    board.click("button[aria-label='General settings']")
+    board.wait_for_selector("dialog[open] h2:text-is('General')")
+    assert board.eval_on_selector_all("dialog[open] .nav button .name", "bs => bs.map(b => b.textContent)") == [
+        "Authentications", "CA certificates", "Server"]
+    board.click("[data-nav='server']")  # updating the server: an action of its section
+    assert board.is_visible("[data-card='server'] button[aria-label='Update and restart']")
+    board.click("[data-nav='plugin-ca-certs']")
     assert board.query_selector("[data-card='plugin-ca-certs']") and not board.query_selector("[data-card='plugin-permissions']")
     assert not board.query_selector("[data-card='plugin-agent-status']")  # a project's
     assert not board.query_selector("[data-card='agents']") and not board.query_selector("[data-card='projects']")  # the menu's own
@@ -901,9 +922,10 @@ def test_the_menus_settings_and_agents_hold_this_machines_own(board):
     # The agents: one block, each one's directory, mount and token; the rest of the file kept.
     board.click("button[aria-label='Agents']")
     board.wait_for_selector("dialog[open] h2:text-is('Agents')")
-    assert board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)") == ["agents"]
-    board.click("[data-card='agents'] > .head .toggle")
-    assert board.eval_on_selector_all("[data-card='agents'] h5.group", "hs => hs.map(h => h.textContent)") == ["Claude Code", "GitHub Copilot"]
+    assert board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)") == [
+        "agents-claude-code", "agents-github-copilot"]  # a section per agent
+    assert board.eval_on_selector_all("dialog[open] .nav .name", "hs => hs.map(h => h.textContent)") == ["Claude Code", "GitHub Copilot"]
+    assert board.is_visible("[data-card='agents-claude-code'] button[aria-label='Sign in to Claude']")  # its own row
     for agent in ("claude", "copilot"):
         for name in ("homeDir", "homeMount", "auth"):
             assert board.query_selector(f"[name='agents.{agent}.{name}']"), (agent, name)
@@ -920,10 +942,10 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
 
     # Groups, each listing its projects; a project is added under its group. All at once.
     settings = board.project.parent / ".config/claude-sandbox/settings.json"
-    groups = lambda: board.eval_on_selector_all("form.projects-list section .head b", "bs => bs.map(b => b.textContent)")  # noqa: E731
-    assert groups() == ["work", "home"] and board.text_content("[aria-label='Group work'] .project-row span") == "proj"
+    groups = lambda: board.eval_on_selector_all("dialog[open] section .head b", "bs => bs.map(b => b.textContent)")  # noqa: E731
+    assert groups() == ["work", "home"] and board.text_content("[aria-label='Group work'] .project-row .mono") == "proj"
     board.fill("input[name='new-group']", "play")
-    board.click("form.projects-list button:text-is('+ Add group')")
+    board.click("dialog[open] button:text-is('Add group')")
     board.wait_for_selector("[aria-label='Group play']")
     assert json.loads(settings.read_text())["groups"] == ["work", "home", "play"]
     board.fill("input[name='new-project.play.name']", "other")
@@ -943,9 +965,9 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
 
     # A group's settings, behind its gear: who works on the repo, for every project of it.
     board.click("button[aria-label='Settings of group work']")
-    board.wait_for_selector("dialog[open] h2:text-is('Group work')")
+    board.wait_for_selector("dialog[open] h2:text-is('work')")
     assert board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)") == ["plugin-git-workspace"]
-    board.click("[data-card='plugin-git-workspace'] > .head .toggle")
+    assert not board.query_selector("dialog[open] .nav")  # one section: no nav
     assert not board.query_selector("[name='plugins.git-workspace.baseBranch']")  # the project's
     board.fill("input[name='plugins.git-workspace.branchPrefix']", "bot")
     board.click("dialog button[type=submit]")
@@ -956,7 +978,13 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
     # A project's settings, behind its gear.
     board.click("button[aria-label='Projects']")
     board.click("button[aria-label='Settings of project proj']")
-    board.wait_for_selector("dialog[open] h2:text-is('proj settings')")
+    board.wait_for_selector("dialog[open] h2:text-is('proj')")
+    board.click("dialog .path .crumb:text-is('work')")  # its path leads to its group's sheet, and on to the projects
+    board.wait_for_selector("dialog[open] h2:text-is('work')")
+    assert board.input_value("input[name='plugins.git-workspace.branchPrefix']") == "bot"
+    board.click("dialog .path .crumb:text-is('Projects')")
+    board.click("button[aria-label='Settings of project proj']")
+    board.wait_for_selector("dialog[open] h2:text-is('proj')")
     assert not board.query_selector("[name='plugins.git-workspace.branchPrefix']")  # the group's
     board.click("dialog button:text-is('Cancel')")
 
@@ -965,9 +993,8 @@ def test_the_menus_settings_edit_your_authentications(board):
     auth = board.project.parent / ".config/claude-sandbox/auth.json"
     auth.parent.mkdir(parents=True, exist_ok=True)
     auth.write_text(json.dumps({"coder": {"type": "github-app", "appId": "1", "privateKeyFile": "~/k.pem", "extra": 1}}))
-    board.click("button[aria-label='Sandbox settings']")
-    board.wait_for_selector("dialog[open] h2:has-text('Sandbox settings')")
-    board.click("[data-card=auth] > .head .toggle")  # folded to its head until clicked
+    board.click("button[aria-label='General settings']")
+    board.wait_for_selector("dialog[open] h2:text-is('General')")
 
     # Authentications: an entry each, its fields those of its type; what the form has none for is kept.
     assert board.input_value("input[name='auth.0.appId']") == "1"
@@ -999,7 +1026,7 @@ def test_the_menus_settings_edit_your_authentications(board):
     assert auth.stat().st_mode & 0o777 == 0o600
 
     # The JSON view edits both files, each under its key.
-    board.click("button[aria-label='Sandbox settings']")
+    board.click("button[aria-label='General settings']")
     board.click(".modes button:has-text('JSON')")
     board.fill("textarea[name='json']", json.dumps({"auth": {"openai": {"type": "api-key", "key": "sk2"}},
                                                     "machine": {"groups": ["work"], "plugins": {"ca-certs": {"enabled": True}}}}))
@@ -1059,22 +1086,28 @@ def test_the_menus_sign_in_to_claude_opens_its_page_and_takes_the_code_in_a_dial
 
     def sign_in():
         with board.context.expect_page() as tab:
-            board.click("#board-menu button[aria-label='Sign in to Claude']")
+            board.click("[data-card='agents-claude-code'] button[aria-label='Sign in to Claude']")
         tab.value.wait_for_url(page)  # the server sent the tab on to the page claude printed
         tab.value.close()
 
+    board.click("button[aria-label='Agents']")  # signing an agent in: a row of its section in the Agents settings
+    board.wait_for_selector("dialog[open] h2:text-is('Agents')")
+    assert not board.query_selector("#board-menu button[aria-label='Sign in to Claude']")
     sign_in()
+    ask = "dialog[aria-labelledby]:has(input[name=code])"  # over the Agents sheet
     code = board.get_by_role("textbox", name="Code")
     code.fill("bad")
-    board.click("dialog button[type=submit]")
-    board.wait_for_selector("dialog .error:text('Bad code')")
+    board.click(f"{ask} button[type=submit]")
+    board.wait_for_selector(f"{ask} .error:text('Bad code')")
     # A failed code ends that sign-in: cancel, sign in anew, and the right code.
-    board.click("dialog button:text('Cancel')")
+    board.click(f"{ask} button:text('Cancel')")
     sign_in()
-    assert board.inner_text("dialog .error") == ""
+    assert board.inner_text(f"{ask} .error") == ""
     code.fill("good")
-    board.click("dialog button[type=submit]")
-    board.wait_for_selector("dialog[aria-labelledby]", state="hidden")
+    board.once("dialog", lambda d: d.accept())  # "Signed in on the server."
+    board.click(f"{ask} button[type=submit]")
+    board.wait_for_selector(ask, state="hidden")
+    assert board.is_visible("dialog[open] h2:text-is('Agents')")  # back on the sheet it was asked from
 
 
 def test_a_signed_out_claude_asks_to_sign_in_again_and_a_no_holds(board, tmp_path):

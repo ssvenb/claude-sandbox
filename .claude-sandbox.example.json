@@ -41,6 +41,15 @@
           "name": "cribl",
           "port": 8081,
           "upstream": "${CRIBL_SERVER_URL}",
+          "auth": {
+            "credential": "cribl"
+          },
+          "allowMethods": [
+            "GET"
+          ],
+          "allowPaths": [
+            "/api/v1/"
+          ],
           "containerEnv": {
             "CRIBL_SERVER_URL": "http://127.0.0.1:8081"
           },
@@ -52,6 +61,16 @@
           "name": "azure-openai",
           "port": 8082,
           "upstream": "${AZURE_OPENAI_ENDPOINT}",
+          "auth": {
+            "credential": "azure-openai",
+            "header": "api-key"
+          },
+          "allowMethods": [
+            "POST"
+          ],
+          "allowPaths": [
+            "/openai/"
+          ],
           "containerEnv": {
             "AZURE_OPENAI_ENDPOINT": "http://127.0.0.1:8082",
             "AZURE_OPENAI_EMBEDDING_DEPLOYMENT": "${AZURE_OPENAI_EMBEDDING_DEPLOYMENT}",
@@ -65,40 +84,6 @@
           "name": "gcs",
           "port": 8083,
           "upstream": "https://storage.googleapis.com",
-          "containerEnv": {
-            "STORAGE_EMULATOR_HOST": "http://127.0.0.1:8083",
-            "CLOUDSDK_API_ENDPOINT_OVERRIDES_STORAGE": "http://127.0.0.1:8083/storage/v1/"
-          }
-        }
-      ],
-      "grants": [
-        {
-          "route": "cribl",
-          "auth": {
-            "credential": "cribl"
-          },
-          "allowMethods": [
-            "GET"
-          ],
-          "allowPaths": [
-            "/api/v1/"
-          ]
-        },
-        {
-          "route": "azure-openai",
-          "auth": {
-            "credential": "azure-openai",
-            "header": "api-key"
-          },
-          "allowMethods": [
-            "POST"
-          ],
-          "allowPaths": [
-            "/openai/"
-          ]
-        },
-        {
-          "route": "gcs",
           "auth": {
             "credential": "gcs-reader",
             "accessBoundary": {
@@ -119,7 +104,11 @@
           "allowPaths": [
             "/storage/v1/b/my-bucket/o",
             "/download/storage/v1/b/my-bucket/o"
-          ]
+          ],
+          "containerEnv": {
+            "STORAGE_EMULATOR_HOST": "http://127.0.0.1:8083",
+            "CLOUDSDK_API_ENDPOINT_OVERRIDES_STORAGE": "http://127.0.0.1:8083/storage/v1/"
+          }
         }
       ]
     },

@@ -563,7 +563,7 @@ the manifest, else `project`), and the setting is made in that layer's file and 
 | Layer | `scope` | File | For |
 |-------|---------|------|-----|
 | Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **Settings**) | what concerns every sandbox on this machine: the project groups (`"groups"`), an agent's config directory, whether it is mounted, its token; the CA certificates |
-| Per project | `project` | `~/.config/claude-sandbox/projects/<name>.json` (a project's gear) | everything else: its group (`"group"`, one of the system's, required), its repo, which agent runs and how, what it may do (grants, sudo), its Node and setup, its dev server, its routes, where its notifications go |
+| Per project | `project` | `~/.config/claude-sandbox/projects/<name>.json` (a project's gear) | everything else: its group (`"group"`, one of the system's, required), its repo, which agent runs and how, what it may do (sudo), its Node and setup, its dev server, its routes, where its notifications go |
 | Per role and group | `role` | a role in `~/.config/claude-sandbox/roles.json` (the menu's **Roles**) | only its authentication methods (token-auth's `tokens`), for each project group: `"auth": {"<group>": [ … ]}` |
 
 A role is otherwise a `label`, a `description` and a `briefing`, the text its agent starts with.

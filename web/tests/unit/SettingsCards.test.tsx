@@ -107,7 +107,7 @@ describe('SettingsCards', () => {
       ],
       plugins: [
         plugin({ name: 'tokens', scope: 'project', settings: [{ key: 'tokens', label: 'Tokens', description: 'Minted.', scope: 'role', type: 'list', items: { type: 'string' } }] }),
-        plugin({ name: 'proxy', scope: 'project', settings: [{ key: 'routes', label: 'Routes', scope: 'project' }, { key: 'grants', label: 'Grants', scope: 'project' }] }),
+        plugin({ name: 'proxy', scope: 'project', settings: [{ key: 'routes', label: 'Routes', scope: 'project' }] }),
         plugin({ name: 'certs', scope: 'system', settings: [{ key: 'dir', label: 'Dir', scope: 'system' }] }),
         plugin({ name: 'status', scope: 'project', requiredAgent: 'claude', settings: [{ key: 'hook', label: 'Webhook', scope: 'project' }] }),
       ],
@@ -137,7 +137,7 @@ describe('SettingsCards', () => {
       fireEvent.change(group, { target: { value: 'work' } });
       expect(draft).toEqual({ group: 'work' });
       expect(labels('agent')).toEqual(['Agent', 'Model', 'Tone']);  // which agent runs, and how: the project's
-      expect(labels('plugin-proxy')).toEqual(['Routes', 'Grants']);
+      expect(labels('plugin-proxy')).toEqual(['Routes']);
       expect(card('plugin-status')).toBeTruthy();
       expect(card('plugin-tokens').querySelector('.fields .field')).toBeNull();  // its switch only: its tokens are a role's
     });

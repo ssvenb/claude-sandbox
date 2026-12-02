@@ -13,8 +13,8 @@ export interface Answer {
 
 export interface AppState {
   projects: string[];
-  /** Each project's roles, in its order: its sessions take one */
-  roles: Record<string, RoleInfo[]>;
+  /** The roles, in their order: every project's sessions take one */
+  roles: RoleInfo[];
   projects_file: string;
   sessions: Session[];
 }
@@ -71,6 +71,16 @@ export interface Failed {
   failed: string[];
 }
 
+/** A project group with its projects; "" holds the projects in none there is. */
+export interface Group {
+  name: string;
+  projects: string[];
+}
+
+export interface Groups {
+  groups: Group[];
+}
+
 export interface HTTPValidationError {
   detail?: ValidationError[];
 }
@@ -116,8 +126,14 @@ export interface ModelPick {
   id: string;
 }
 
+export interface NewGroup {
+  name: string;
+}
+
 export interface NewProject {
   name: string;
+  /** The project group it is part of, one of the sandbox's settings */
+  group: string;
   repo?: string | null;
 }
 
@@ -127,7 +143,7 @@ export interface NewSession {
   run_id?: string | null;
   task?: string | null;
   images?: Picture[] | null;
-  /** The role it runs as, one its project names; its first without */
+  /** The role it runs as, any; the first without */
   role?: string | null;
   /** Every session is a chat */
   ui?: "chat";
@@ -276,7 +292,7 @@ export interface SettingSpec {
   items?: SettingSpec;
   fields?: SettingSpec[];
   title?: string;
-  /** The file it is made in: this machine's settings, a role, or the project's */
+  /** The file it is made in: this machine's settings, the project's, or a role's authentication methods for each project group */
   scope?: "system" | "role" | "project";
   /** Where the form shows it: a section the sandbox defines (its key), else one of its owner's own, titled so; its owner's section by default */
   section?: string;

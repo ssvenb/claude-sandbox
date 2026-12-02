@@ -63,7 +63,7 @@ class Project:
     """The project's file, if any, its checkout on this machine, and the role the run takes."""
     cwd: str
     config_file: str
-    config: dict | None = None             # the run's configuration: the project's file, its role's, the system's
+    config: dict | None = None             # the run's configuration: the project's file, the system's, its role's auth
     own: bool = False                      # whether there is a project's file
     role: str = ""                         # the role it runs as ("": none)
     briefing: str = ""                     # that role's briefing
@@ -94,11 +94,18 @@ def _refuse_misplaced(config: dict, scope: str, where: str, owners) -> None:
 def load_project(env: dict, role: str | None = None) -> Project:
     """The run's configuration: the project's file (PROJECT_CONFIG_FILE, which `--project` sets),
     if any, for the checkout at $HOST_CWD, with the role it runs as (`role`, else $SANDBOX_ROLE,
-    else the project's first) and the sandbox's own settings laid beside it (scopes.py)."""
+    else the first role) and the sandbox's own settings laid beside it (scopes.py). A project's
+    file names its group, one of the system's; the role's authentication methods for it are
+    the run's."""
     project = Project(env.get("HOST_CWD") or ".", env.get("PROJECT_CONFIG_FILE") or "")
     owners = declared(env)
     path = Path(project.config_file)
     own = None
+    system = scopes.load_system(env)
+    where = f"Settings '{scopes.system_file(env)}'"
+    _check_shape(system, where)
+    _refuse_misplaced(system, "system", where, owners)
+    groups = scopes.groups(system, where)
     if project.config_file and path.is_file():
         where = f"Project config '{project.config_file}'"
         try:
@@ -109,20 +116,20 @@ def load_project(env: dict, role: str | None = None) -> Project:
             raise Die(f"{where} must be a JSON object.")
         _check_shape(own, where)
         _refuse_misplaced(own, "project", where, owners)
+        if own.get("group") not in groups:
+            raise Die(f"{where}: .group must name one of the project groups in {scopes.system_file(env)}"
+                      f" (there: {', '.join(groups) or 'none'}).")
         project.own = True
     roles = scopes.load_roles(env)
-    project.role = scopes.pick_role(env, roles, None if own is None else (own.get("roles") or []),
-                                    role or env.get("SANDBOX_ROLE") or "")
-    parts = {"project": own or {}, "role": roles.get(project.role, {}), "system": scopes.load_system(env)}
+    project.role = scopes.pick_role(env, roles, role or env.get("SANDBOX_ROLE") or "")
+    parts = {"project": own or {}, "role": {}, "system": system}
     if project.role:
+        found = roles[project.role]
         where = f"Role '{project.role}' in {scopes.roles_file(env)}"
-        _check_shape(parts["role"], where)
-        _refuse_misplaced(parts["role"], "role", where, owners)
-        briefing = parts["role"].get("briefing") or ""
+        if own is not None:
+            parts["role"] = scopes.role_part(found, own["group"], where)
+        briefing = found.get("briefing") or ""
         project.briefing = "\n".join(briefing) if isinstance(briefing, list) else str(briefing)
-    where = f"Settings '{scopes.system_file(env)}'"
-    _check_shape(parts["system"], where)
-    _refuse_misplaced(parts["system"], "system", where, owners)
     if own is not None or parts["role"] or parts["system"]:
         project.config = scopes.merge(parts, owners)
     return project

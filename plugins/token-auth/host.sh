@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Host stage: the kinds of token the role's .tokens list names, each resolved by run.sh into
+# Host stage: the kinds of token the .tokens list names (what the run's role assigns its project's group), each resolved by run.sh into
 # its own variable (GH_AUTH, GCP_AUTH: the authentication, its fields filled in as GH_APP_ID, …;
 # `--set GH_AUTH=reviewer` swaps one for a run). Each kind's host.sh, in <kind>/, checks its
 # authentication and registers its tokens (register_credential, host/credentials.sh); they are

@@ -11,10 +11,10 @@
   "settings": [
     {
       "key": "run",
-      "scope": "role",
+      "scope": "project",
       "type": "boolean",
       "label": "Run the project's server",
-      "description": "Whether a session of this role starts the project's server (its command), in the sandbox and as the demo. Off for a role that must not run the code it reads, a reviewer's.",
+      "description": "Whether a session starts the project's server (its command), in the sandbox and as the demo. Off for a project whose code an agent must only read, never run.",
       "default": true
     },
     {
@@ -44,7 +44,7 @@
     },
     {
       "key": "agentHome",
-      "scope": "role",
+      "scope": "project",
       "type": "boolean",
       "label": "Agent home in the demo",
       "description": "The demo container mounts the agent's home too, as the sandbox has it (Claude: the run's copy of your ~/.claude, its login included). Off: the demo gets no login of yours.",

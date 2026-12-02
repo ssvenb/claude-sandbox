@@ -36,7 +36,7 @@ describe('SettingsCards', () => {
 
   it("puts each setting in the section its owner names: the sandbox's by key, there under the owner's name", () => {
     cards({});
-    expect(labels('general')).toEqual(['Repository', 'Roles', 'Memory']);  // the sandbox's, unnamed: General
+    expect(labels('general')).toEqual(['Repository', 'Group*', 'Memory']);  // the sandbox's, unnamed: General
     expect(labels('agent')).toEqual(['Agent', 'Model', 'Enabled', 'Hook']);
     expect(groups('agent')).toEqual(['Claude Code', 'Hooks']);  // the sandbox's own: no heading
     expect(labels('agents')).toEqual(['Home']);
@@ -99,59 +99,52 @@ describe('SettingsCards', () => {
   describe('in a scope', () => {
     const scoped: ProjectConfig = {
       file: '', exists: true, config: {},
-      kernel: { sections, settings: [{ key: 'agent', label: 'Agent', scope: 'role', section: 'agent', type: 'enum', choices: ['claude', 'copilot'], default: 'claude' },
+      kernel: { sections, settings: [{ key: 'agent', label: 'Agent', scope: 'project', section: 'agent', type: 'enum', choices: ['claude', 'copilot'], default: 'claude' },
         { key: 'memory', label: 'Memory', scope: 'project' }] },
       agents: [
-        { name: 'claude', title: 'Claude Code', section: 'agents', settings: [{ key: 'model', label: 'Model', scope: 'role', section: 'agent' }, { key: 'mirror', label: 'Mirror', scope: 'system' }] },
-        { name: 'copilot', title: 'GitHub Copilot', section: 'agents', settings: [{ key: 'tone', label: 'Tone', scope: 'role', section: 'agent' }, { key: 'dir', label: 'Copilot dir', scope: 'system' }] },
+        { name: 'claude', title: 'Claude Code', section: 'agents', settings: [{ key: 'model', label: 'Model', scope: 'project', section: 'agent' }, { key: 'mirror', label: 'Mirror', scope: 'system' }] },
+        { name: 'copilot', title: 'GitHub Copilot', section: 'agents', settings: [{ key: 'tone', label: 'Tone', scope: 'project', section: 'agent' }, { key: 'dir', label: 'Copilot dir', scope: 'system' }] },
       ],
       plugins: [
-        plugin({ name: 'tokens', scope: 'role', settings: [{ key: 'access', label: 'Access', scope: 'role' }] }),
-        plugin({ name: 'proxy', scope: 'project', settings: [{ key: 'routes', label: 'Routes', scope: 'project' }, { key: 'grants', label: 'Grants', scope: 'role' }] }),
+        plugin({ name: 'tokens', scope: 'project', settings: [{ key: 'tokens', label: 'Tokens', description: 'Minted.', scope: 'role', type: 'list', items: { type: 'string' } }] }),
+        plugin({ name: 'proxy', scope: 'project', settings: [{ key: 'routes', label: 'Routes', scope: 'project' }, { key: 'grants', label: 'Grants', scope: 'project' }] }),
         plugin({ name: 'certs', scope: 'system', settings: [{ key: 'dir', label: 'Dir', scope: 'system' }] }),
-        plugin({ name: 'status', scope: 'role', requiredAgent: 'claude', settings: [{ key: 'hook', label: 'Webhook', scope: 'role' }] }),
+        plugin({ name: 'status', scope: 'project', requiredAgent: 'claude', settings: [{ key: 'hook', label: 'Webhook', scope: 'project' }] }),
       ],
     };
     const at = (scope: 'role' | 'project' | 'system', draft: JsonObject = {}) =>
-      inForm(() => <SettingsCards declared={scoped} scope={scope} roles={['coder', 'reviewer']} draft={draft} query="" />);
+      inForm(() => <SettingsCards declared={scoped} scope={scope} groups={['work', 'home']} draft={draft} query="" />);
 
-    it("a role's form has its own fields and the settings made in a role; a plugin switched elsewhere has no switch", () => {
-      at('role');
-      expect(labels('general')).toEqual(['Label', 'Description', 'Briefing']);
-      expect(labels('agent')).toEqual(['Agent', 'Model']);
-      expect(screen.getByRole('switch', { name: 'tokens enabled', hidden: true })).toBeTruthy();
-      expect(screen.queryByRole('switch', { name: 'proxy enabled', hidden: true })).toBeNull();
-      expect(labels('plugin-proxy')).toEqual(['Grants']);
-      expect(card('plugin-certs')).toBeNull();  // nothing of it is a role's
-    });
-
-    it("a role's form shows only what the agent it runs has: its settings, and the plugins of that agent", () => {
+    it("a role's form has its own fields and, for each project group, its authentication methods there; nothing else", () => {
       const draft: JsonObject = {};
       at('role', draft);
-      expect(labels('agent')).toEqual(['Agent', 'Model']);
-      expect(card('plugin-status')).toBeTruthy();
-      fireEvent.change(screen.getByRole('combobox', { name: 'Agent', hidden: true }), { target: { value: 'copilot' } });
-      expect(draft.agent).toBe('copilot');
-      expect(labels('agent')).toEqual(['Agent', 'Tone']);
-      expect(card('plugin-status')).toBeNull();
+      expect(titles()).toEqual(['General', 'Authentication methods']);
+      expect(labels('general')).toEqual(['Label', 'Description', 'Briefing']);
+      expect(labels('auth')).toEqual(['work', 'home']);
+      expect(card('auth').textContent).toContain('In a project of group home. Minted.');
+      expect(screen.queryByRole('switch', { hidden: true })).toBeNull();
+      fireEvent.click(card('auth').querySelectorAll<HTMLButtonElement>('button.add')[1]!);
+      expect(draft).toEqual({ auth: { home: [''] } });  // the home group's list, under its name
     });
 
-    it("a project's form names its repo and its roles, of those there are", () => {
-      const draft: JsonObject = { roles: ['reviewer'] };
+    it("a project's form names its repo and its group, of those there are, and has every setting but a role's", () => {
+      const draft: JsonObject = { group: 'home' };
       at('project', draft);
-      expect(labels('general')).toEqual(['Repository', 'Roles', 'Memory']);
-      expect(card('agent')).toBeNull();
-      expect(labels('plugin-proxy')).toEqual(['Routes']);
-      expect(card('plugin-tokens')).toBeNull();
-      const ticks = [...card('general').querySelectorAll<HTMLInputElement>('.chips input')];
-      expect(ticks.map(t => [t.name, t.checked])).toEqual([['roles.coder', false], ['roles.reviewer', true]]);
-      fireEvent.click(ticks[0]!);
-      expect(draft).toEqual({ roles: ['reviewer', 'coder'] });  // in the order ticked: the first is a session's own
+      expect(labels('general')).toEqual(['Repository', 'Group*', 'Memory']);
+      const group = document.querySelector<HTMLSelectElement>('select[name=group]')!;
+      expect(group.value).toBe('home');
+      expect([...group.options].map(o => o.value)).toContain('work');
+      fireEvent.change(group, { target: { value: 'work' } });
+      expect(draft).toEqual({ group: 'work' });
+      expect(labels('agent')).toEqual(['Agent', 'Model', 'Tone']);  // which agent runs, and how: the project's
+      expect(labels('plugin-proxy')).toEqual(['Routes', 'Grants']);
+      expect(card('plugin-status')).toBeTruthy();
+      expect(card('plugin-tokens').querySelector('.fields .field')).toBeNull();  // its switch only: its tokens are a role's
     });
 
     it("this machine's form has only its own, every agent's in one Agents block under its name", () => {
       at('system');
-      expect(card('general')).toBeNull();
+      expect(card('general')).toBeNull();  // its project groups are made in the sandbox's Projects card
       expect(labels('agents')).toEqual(['Mirror', 'Copilot dir']);
       expect(groups('agents')).toEqual(['Claude Code', 'GitHub Copilot']);
       expect(card('agent-claude')).toBeNull();

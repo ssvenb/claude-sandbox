@@ -1,4 +1,4 @@
-"""The roles, which a project names and a session runs as, and this machine's own settings."""
+"""The roles, which a session of any project runs as, and this machine's own settings."""
 from typing import Any, Dict
 
 from domain import projects, roles
@@ -24,9 +24,27 @@ def put_role(name: str, role: Dict[str, Any]):
 
 
 @router.delete("/api/roles/{name}", response_model=m.ProjectConfig)
-def delete_role(name: str, c: Conf = Depends(conf)):
-    roles.delete_role(name, projects.projects(c.projects_file))
+def delete_role(name: str):
+    roles.delete_role(name)
     return roles.read_roles()
+
+
+@router.get("/api/groups", response_model=m.Groups)
+def get_groups(c: Conf = Depends(conf)):
+    """The project groups, each with its projects."""
+    return {"groups": roles.read_groups(projects.projects(c.projects_file))}
+
+
+@router.post("/api/groups", response_model=m.Groups, status_code=201)
+def post_group(req: m.NewGroup, c: Conf = Depends(conf)):
+    roles.add_group(req.name)
+    return get_groups(c)
+
+
+@router.delete("/api/groups/{name}", response_model=m.Groups)
+def delete_group(name: str, c: Conf = Depends(conf)):
+    roles.delete_group(name, projects.projects(c.projects_file))
+    return get_groups(c)
 
 
 @router.get("/api/settings", response_model=m.ProjectConfig)
@@ -35,6 +53,6 @@ def get_settings():
 
 
 @router.put("/api/settings", response_model=m.ProjectConfig)
-def put_settings(config: Dict[str, Any]):
-    roles.write_system(config)
+def put_settings(config: Dict[str, Any], c: Conf = Depends(conf)):
+    roles.write_system(config, projects.projects(c.projects_file))
     return roles.read_system()

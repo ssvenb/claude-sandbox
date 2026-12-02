@@ -10,7 +10,7 @@
   "settings": [
     {
       "key": "branchGuard",
-      "scope": "role",
+      "scope": "project",
       "type": "boolean",
       "label": "Branch guard",
       "description": "Lets the agent push only its own branch: a git pre-push hook, for every agent, rejects any other ref. A guardrail: git push --no-verify skips it.",
@@ -18,7 +18,7 @@
     },
     {
       "key": "branchPrefix",
-      "scope": "role",
+      "scope": "project",
       "type": "string",
       "label": "Branch prefix",
       "description": "Leading segment of each run's branch, <prefix>/<date>-<id>. Default: the agent's own prefix.",
@@ -26,7 +26,7 @@
     },
     {
       "key": "userName",
-      "scope": "role",
+      "scope": "project",
       "type": "string",
       "label": "Commit author name",
       "description": "Name the agent's commits are authored under. Default: the branch prefix when one is set, else the agent's own (Claude Code, GitHub Copilot CLI).",
@@ -34,7 +34,7 @@
     },
     {
       "key": "userEmail",
-      "scope": "role",
+      "scope": "project",
       "type": "string",
       "label": "Commit author email",
       "description": "Email the agent's commits are authored under. Default: <branch prefix>@sandbox.local when a prefix is set, else <agent>@sandbox.local.",

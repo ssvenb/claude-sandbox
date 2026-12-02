@@ -62,7 +62,7 @@ def parse(argv: list[str]) -> dict:
             i += 2
             if not opts["project"]:
                 raise Usage("--project needs the project's name.")
-        # Which role the run takes (roles.json): one the project allows; its first without this.
+        # Which role the run takes (roles.json): any; the first without this.
         elif arg == "--role":
             opts["role"] = argv[i + 1] if i + 1 < len(argv) else ""
             i += 2
@@ -118,8 +118,8 @@ def run(opts: dict) -> int:
     env["RUN_ID"] = opts["run_id"] or secrets.token_hex(3)
     env["RUN_DATE"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
 
-    # The project's file, its role's and the sandbox's own are applied before anything reads a
-    # setting, so even AGENT and the plugin mix are the role's or the project's.
+    # The project's file, the sandbox's own and the role's authentication methods are applied
+    # before anything reads a setting, so even AGENT and the plugin mix are the project's.
     env.pop("SANDBOX_ROLE", None)  # only --role says which
     project = load_project(env, opts["role"])
     env["SANDBOX_ROLE"] = project.role

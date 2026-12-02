@@ -4,10 +4,10 @@
 # never reach the container.
 #
 # Routes are the project's, from its file: what its code calls, on which port. Which of them a run
-# may call, with which credential and which methods and paths, its role grants (roles.json):
+# may call, with which credential and which methods and paths, its grants say, in the same file:
 #
-#   project: { "plugins": { "upstream-proxy": { "routes": [ {"name": "llm", "port": 8082, "upstream": …} ] } } }
-#   role:    { "plugins": { "upstream-proxy": { "grants": [ {"route": "llm", "auth": {…}, "allowMethods": […]} ] } } }
+#   { "plugins": { "upstream-proxy": { "routes": [ {"name": "llm", "port": 8082, "upstream": …} ],
+#                                      "grants": [ {"route": "llm", "auth": {…}, "allowMethods": […]} ] } } }
 #
 # A route no grant names is not started.
 #
@@ -23,17 +23,17 @@ printf '%s' "$UPSTREAM_PROXY_ROUTES_JSON" | jq -e 'type == "array"' >/dev/null 2
 
 UPSTREAM_PROXY_GRANTS_JSON=$(plugin_config_json '.grants' '[]')
 printf '%s' "$UPSTREAM_PROXY_GRANTS_JSON" | jq -e 'type == "array" and all(type == "object" and (.route | type) == "string")' >/dev/null 2>&1 \
-  || die "upstream-proxy: .plugins[\"upstream-proxy\"].grants of role '${SANDBOX_ROLE:-}' must be a list of {route, …}."
+  || die "upstream-proxy: .plugins[\"upstream-proxy\"].grants in '$PROJECT_CONFIG_FILE' must be a list of {route, …}."
 
-# Each granted route with what its grant adds (credential, methods, paths); the project's file has
-# no say in those. Routes the role does not grant are left out, and said so.
+# Each granted route with what its grant adds (credential, methods, paths); what a route itself
+# says of those is not taken. Routes no grant names are left out, and said so.
 UPSTREAM_PROXY_DENIED=$(jq -r --argjson g "$UPSTREAM_PROXY_GRANTS_JSON" \
   '[.[] | .name as $n | select(all($g[]; .route != $n)) | .name] | join(", ")' <<<"$UPSTREAM_PROXY_ROUTES_JSON")
 UPSTREAM_PROXY_ROUTES_JSON=$(jq -c --argjson g "$UPSTREAM_PROXY_GRANTS_JSON" '[.[] | .name as $n
   | ([$g[] | select(.route == $n)] | first) as $grant | select($grant != null)
   | del(.auth, .allowMethods, .allowPaths) + ($grant | del(.route))]' <<<"$UPSTREAM_PROXY_ROUTES_JSON")
 [ -z "$UPSTREAM_PROXY_DENIED" ] \
-  || echo "🚫 upstream-proxy: not granted to role '${SANDBOX_ROLE:-<none>}', so not proxied: $UPSTREAM_PROXY_DENIED"
+  || echo "🚫 upstream-proxy: not granted, so not proxied: $UPSTREAM_PROXY_DENIED"
 unset UPSTREAM_PROXY_DENIED
 
 if [ "$(printf '%s' "$UPSTREAM_PROXY_ROUTES_JSON" | jq 'length')" = 0 ]; then

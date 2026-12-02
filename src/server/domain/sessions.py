@@ -543,9 +543,8 @@ def remove(s):
 
 
 def start(project, kind, run_id, task=None, images=None, role=None):
-    """A new session, or the live one it would double. A new run takes `role`, one its project
-    allows (its first without one: named here, so resuming it takes the same); a resumed one the
-    role it ran as."""
+    """A new session, or the live one it would double. A new run takes `role`, any (the first
+    without one: named here, so resuming it takes the same); a resumed one the role it ran as."""
     images = messages.pictures(images)
     if (task is not None or images) and (kind != "run" or not isinstance(task or "", str) or not ((task or "").strip() or images)):
         raise ValueError("a task starts a new run, and is text")
@@ -567,7 +566,7 @@ def start(project, kind, run_id, task=None, images=None, role=None):
             drop(s)
         if role is None and ended:
             role = ended.role
-        role = projects.session_role(project, role, resumed=kind == "resume")
+        role = projects.session_role(role, resumed=kind == "resume")
         s = Session(project, kind, run_id, task, images, role=role)
         if ended:
             s.carry(ended)

@@ -6,7 +6,7 @@ pass_env PERMISSIONS_SUDO PERMISSIONS_HOME_INSTALLS
 
 _perm_tools=$(plugin_config_json '.tools' '[]')
 printf '%s' "$_perm_tools" | jq -e 'type == "array" and all(IN("apt", "npm", "pip", "chown", "mount", "network", "tcpdump", "strace"))' >/dev/null 2>&1 \
-  || die "permissions: .plugins.permissions.tools of role '${SANDBOX_ROLE:-}' must list only: apt npm pip chown mount network tcpdump strace."
+  || die "permissions: .plugins.permissions.tools in '$PROJECT_CONFIG_FILE' must list only: apt npm pip chown mount network tcpdump strace."
 _perm_tools=$(printf '%s' "$_perm_tools" | jq -r 'unique | join(" ")')
 if [ -n "$_perm_tools" ]; then
   pass_build_arg PERMISSIONS_TOOLS "$_perm_tools"

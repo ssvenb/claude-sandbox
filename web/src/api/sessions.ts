@@ -1,7 +1,7 @@
 // The server's API, call by call: its resources, as src/server/api's routes name them.
 import { api, del, post, put } from './client';
 import type { Answers } from './events';
-import type { AppState, AuthConfig, AuthFileInfo, JsonObject, NewSession, Offer, Picture, ProjectConfig, Upload, ProjectInfo, Session } from './types';
+import type { AppState, AuthConfig, AuthFileInfo, Group, JsonObject, NewSession, Offer, Picture, ProjectConfig, Upload, ProjectInfo, Session } from './types';
 
 const session = (id: string) => `/api/sessions/${encodeURIComponent(id)}`;
 const project = (name: string) => `/api/projects/${encodeURIComponent(name)}`;
@@ -42,8 +42,8 @@ export const askPlugin = <T>(id: string, plugin: string, name: string) =>
 export const getConfig = (name: string) => api<ProjectConfig>(project(name) + '/config');
 export const saveConfig = (name: string, config: JsonObject) => put<ProjectConfig>(project(name) + '/config', config);
 
-// The roles (~/.config/claude-sandbox/roles.json), {name: its settings}: what an agent may do and
-// who it is, which a project names and a session runs as.
+// The roles (~/.config/claude-sandbox/roles.json), {name: its settings}: its briefing and its
+// authentication methods per project group; a session of any project runs as one.
 export const getRoles = () => api<ProjectConfig>('/api/roles');
 export const saveRole = (name: string, role: JsonObject) => put<ProjectConfig>(`/api/roles/${part(name)}`, role);
 export const deleteRole = (name: string) => del<ProjectConfig>(`/api/roles/${part(name)}`);
@@ -59,8 +59,12 @@ export const saveAuth = (config: JsonObject) => put<AuthConfig>('/api/auth', con
 export const putAuthFile = (name: string, field: string, file: Blob | null) =>
   api<{ exists: boolean; file: AuthFileInfo | null }>(
     `/api/auth/${part(name)}/files/${part(field)}`, { method: file ? 'PUT' : 'DELETE', body: file ?? undefined });
-export const addProject = (name: string, repo: string) => post('/api/projects', { name, repo });
+export const addProject = (name: string, repo: string, group: string) => post('/api/projects', { name, repo, group });
 export const deleteProject = (name: string) => del(project(name));
+// The project groups (this machine's settings' "groups"), each with its projects.
+export const getGroups = () => api<{ groups: Group[] }>('/api/groups');
+export const addGroup = (name: string) => post<{ groups: Group[] }>('/api/groups', { name });
+export const deleteGroup = (name: string) => del<{ groups: Group[] }>(`/api/groups/${part(name)}`);
 
 // The server itself, and the agents' sign-ins on it.
 /** Pulls main, runs install.sh and, under systemd, restarts the server. */

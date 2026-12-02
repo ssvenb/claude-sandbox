@@ -34,3 +34,5 @@ export type ProjectConfig = Api.ProjectConfig;
 
 export type AuthFileInfo = Api.AuthFileInfo;
 export type AuthConfig = Api.AuthConfig;
+/** A project group with its projects ("": those in none). */
+export type Group = Api.Group;

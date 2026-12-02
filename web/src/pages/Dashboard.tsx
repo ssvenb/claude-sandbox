@@ -2,7 +2,8 @@
 // running, grouped by project, and on the right each project with what its plugins list.
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { message } from '../api/client';
-import { getAuth, getConfig, getMachine, getRoles } from '../api/sessions';
+import { getAuth, getConfig, getGroups, getMachine, getRoles } from '../api/sessions';
+import { groupsOf } from '../components/settings/slots';
 import type { Session } from '../api/types';
 import { Loading } from '../components/common/Spinner';
 import { ThemeSwitch } from '../components/common/ThemeSwitch';
@@ -14,7 +15,6 @@ import { ProjectPanel } from '../components/dashboard/ProjectPanel';
 import { RunningSessions } from '../components/dashboard/RunningSessions';
 import { SettingsDialog, type OpenSettings } from '../components/settings/SettingsDialog';
 import { useDashboard } from '../hooks/useDashboard';
-import { useLatest } from '../hooks/useLatest';
 import { endedIn, isLive, listedIn, runningIn, tiedItems } from '../lib/board';
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -35,20 +35,18 @@ export default function Dashboard() {
     }
   }, []);
   const configure = useCallback((project: string) => open(async () => {
-    const [declared, roles] = await Promise.all([getConfig(project), getRoles()]);
-    return { project, declared, roles: Object.keys(roles.config) };
+    const [declared, machine] = await Promise.all([getConfig(project), getMachine()]);
+    return { project, declared, groups: groupsOf(machine) };
   }), [open]);
   const configureRoles = useCallback(() => open(async () => ({ roles: await getRoles() })), [open]);
-  const editRole = useCallback((role: string) => void open(async () => ({ roles: await getRoles(), role })), [open]);
-  const projects = useLatest(state.projects);
-  const configureSandbox = useCallback(async () => {
-    try {
-      const [auth, machine] = await Promise.all([getAuth(), getMachine()]);
-      setSettings({ auth, machine, projects: projects.current, opening: ++openings.current });
-    } catch (e) {
-      alert(message(e));
-    }
-  }, [projects]);
+  const editRole = useCallback((role: string) => void open(async () => {
+    const [roles, machine] = await Promise.all([getRoles(), getMachine()]);
+    return { roles, role, groups: groupsOf(machine) };
+  }), [open]);
+  const configureSandbox = useCallback(() => open(async () => {
+    const [auth, machine, { groups }] = await Promise.all([getAuth(), getMachine(), getGroups()]);
+    return { auth, machine, groups };
+  }), [open]);
   const actions = useMemo<DashboardActions>(() => ({ start, stop, remove, show, openItem, configure, configureSandbox, configureRoles }),
     [start, stop, remove, show, openItem, configure, configureSandbox, configureRoles]);
 

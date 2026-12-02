@@ -16,11 +16,15 @@ token — and each run works on its own
 ```bash
 ./install.sh              # once: checks the host, creates the uv environment, builds the web UI,
                           # links `claude-sandbox` and `claude-sandbox-web` into ~/.local/bin
-# a project is a file: ~/.config/claude-sandbox/projects/<name>.json, its repo (a git URL or a
-# path on this machine) and its settings (the web UI's gear edits the file). It is the only place
-# a project, its agent and its plugins are configured.
-echo '{"repo": "https://github.com/me/my-repo", "plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}}' \
-  > ~/.config/claude-sandbox/projects/my-repo.json   # see "Authentications"
+# every project is part of a project group, defined in this machine's settings
+echo '{"groups": ["work"]}' > ~/.config/claude-sandbox/settings.json
+# a role is a briefing and, per project group, its authentication methods (see "Authentications")
+echo '{"coder": {"briefing": "Open a pull request.", "auth": {"work": [{"kind": "github-app", "auth": "coder"}]}}}' \
+  > ~/.config/claude-sandbox/roles.json
+# a project is a file: ~/.config/claude-sandbox/projects/<name>.json, its group, its repo (a git URL
+# or a path on this machine) and its settings (the web UI's gear edits the file). It is the only
+# place a project, its agent and its plugins are configured.
+echo '{"group": "work", "repo": "https://github.com/me/my-repo"}' > ~/.config/claude-sandbox/projects/my-repo.json
 claude-sandbox --project my-repo                   # build + fresh run (generates a RUN_ID); the same as <checkout>/run.sh
 claude-sandbox --project my-repo --resume a1b2c3   # re-attach to an existing run: its branch and its conversation
 ```
@@ -118,8 +122,8 @@ this repo's own server accepts `<RUN_ID>-<port>.<host>` for any `--allow-host <h
 demo's page (an expired cookie) lands you on the dashboard; the demo's button then works.
 
 The home page is a dashboard of all your sandboxes. On top is a box to start a session by writing
-its first message, with the project it is for beside it and, when the project names more than one,
-the role it runs as (its first unless another is picked). Under it, on the left, is what is
+its first message, with the project it is for beside it and, when there is more than one, the
+role it runs as (the first unless another is picked): every project can be started as every role. Under it, on the left, is what is
 **running now**, grouped by project: a **window** per running session (the ones waiting on your
 answer first; each says what it was asked and what it is doing right now, with its pull request,
 its demo server and, top right, its stop button); with nothing running that side is not there, and the
@@ -127,21 +131,23 @@ projects take the width. On the right is every listed **project** with what its 
 issues), its ended sessions at the foot of its panel, a **+** button for a
 new session (`run.sh --project <name> --chat`). There is no shell on this machine: the server
 runs as you, so one would be your account to anyone who reaches the page. The gear button opens the project's settings, saved to its
-file (its repo and the roles it may be started as among them; only the settings made in a project's
-file, a role's and this machine's are in their own forms): a form drawn from what the sandbox, each agent and each plugin declare (see
+file (its repo and its project group among them; only the settings made in a project's
+file, and a role's and this machine's are in their own forms): a form drawn from what the sandbox, each agent and each plugin declare (see
 [Declaring settings](#declaring-settings)) — a switch per plugin, and per setting a toggle, text
 field, number field, dropdown, list or name/value editor, with its default shown and a **reset**
 that unsets it again. A filter narrows the form; the **JSON** view edits the whole file. The server
 checks every declared value against its type before writing, and keeps whatever the form has no
 control for; the next session reads the file.
-The menu (**⋯**, top right) has the sandbox's own **Settings**: the projects, added (a name and its
-repo) and deleted (its file only, refused while it has sessions) at once, and your
+The menu (**⋯**, top right) has the sandbox's own **Settings**: the project groups, each listing its
+projects, a group added first and its projects under it (a name and its repo), all added and
+deleted at once (a project's file only, refused while it has sessions; a group refused while a
+project or a role is in it), and your
 [authentications](#authentications--configclaude-sandboxauthjson) as the same form — an entry each,
 its fields those of its type — saved readable by you alone, and this machine's settings
 (`settings.json`: the agents' config directories and tokens, its CA certificates…) below them; its JSON view holds both
 files, under `auth` and `machine`. **Roles** lists the roles
-(`roles.json`), added and deleted at once (one a project still names is not), each opening as the
-same form with the settings made in a role, its label, description and briefing. Agents add to the menu too:
+(`roles.json`), added and deleted at once, each opening as a form of its label, description and
+briefing and, for each project group, its authentication methods there. Agents add to the menu too:
 Claude's **Sign in to Claude** runs `claude auth login` on the server (its `~/.claude`, which
 `CLAUDE_HOME_MOUNT` copies for each session): a new tab goes on to claude.com's sign-in, and the code that page ends on,
 pasted into the dialog on the dashboard, signs it in (see an agent's [`signIn`](#agents)), and
@@ -292,11 +298,11 @@ plugin lists that is not of the page's shape (no `url`, say) is left out, with a
 
 | Method and path | What it does |
 |---|---|
-| `GET /api/state` | the projects, each one's roles, and every session: what the dashboard draws, in one call |
-| `GET`, `POST /api/projects` | the projects' names; a new one, `{name, repo}` (201) |
+| `GET /api/state` | the projects, the roles, and every session: what the dashboard draws, in one call |
+| `GET`, `POST /api/projects` | the projects' names; a new one, `{name, group, repo}` (201) |
 | `GET`, `DELETE /api/projects/<name>` | what its plugins describe (lists, items, its agent); delete it (409 while it has sessions) |
 | `GET`, `PUT /api/projects/<name>/config` | its settings, with what every plugin and agent declares; save them (the body is the file's JSON) |
-| `GET`, `POST /api/sessions` | every session; a new one, `{project, kind: run\|resume, run_id?, task?, images?, role?}` (201: a run as `role`, one its project names, its first without) |
+| `GET`, `POST /api/sessions` | every session; a new one, `{project, kind: run\|resume, run_id?, task?, images?, role?}` (201: a run as `role`, any, the first without) |
 | `GET`, `DELETE /api/sessions/<id>` | one session; delete it, stopped first, `{tidy: [url…]}` tidying up those of its items too |
 | `POST /api/sessions/<id>/stop` | stop it: its container goes, its entry stays, to read and resume |
 | `GET /api/sessions/<id>/cleanup-offers` | what to offer to tidy up along with it |
@@ -310,8 +316,9 @@ plugin lists that is not of the page's shape (no `url`, say) is left out, with a
 | `POST /api/sessions/<id>/sides` | a side chat, `{text}` its first question (201, `{id}`) |
 | `POST /api/sessions/<id>/sides/<side>/messages`, `…/interrupt`; `DELETE …/sides/<side>` | ask in it; stop its turn; close it |
 | `GET /api/sessions/<id>/plugins/<plugin>/commands/<name>` | a plugin's `web_command` for the session's run |
-| `GET /api/roles`; `PUT`, `DELETE /api/roles/<name>` | the roles, `{name: its settings}`, with what is declared; add or replace one; delete one no project names |
-| `GET`, `PUT /api/settings` | this machine's settings (`settings.json`) |
+| `GET /api/roles`; `PUT`, `DELETE /api/roles/<name>` | the roles, `{name: {label, description, briefing, auth}}`, with what is declared; add or replace one; delete one |
+| `GET`, `POST /api/groups`; `DELETE /api/groups/<name>` | the project groups, each `{name, projects}` (`""`: projects in none); add one, `{name}` (201); delete one no project or role is in |
+| `GET`, `PUT /api/settings` | this machine's settings (`settings.json`, its `groups` among them) |
 | `GET`, `PUT /api/auth` | your authentications, secrets masked; save them |
 | `PUT`, `DELETE /api/auth/<name>/files/<field>` | an authentication's file (the body is the file) |
 | `GET`, `POST /api/agents/<name>/sign-in` | start the agent's sign-in and go on to its page (a link to follow); hand it the code, `{code}` |
@@ -448,7 +455,7 @@ enabled plugins' `install.sh` execute and a disabled plugin's dependencies stay 
 | `token-auth` | 10 | on | any | `token-auth` | — | every short-lived token, minted on the host from what never enters the container and refreshed for the life of the run (`plugins/token-auth/host/credentials.sh`), mounted read-only at `/run/credentials`; one entry of `.tokens` per kind, each naming an authentication, and only the configured kinds' tools built in (no tokens: nothing). See [Tokens](#tokens-token-auth). `github-app`: `gh` CLI install; App installation tokens (re-minted every 40 min): `github-token`, scoped to the run's repo (push, pull requests, issues), and `github-token-all`, every repo of the App read-only plus issues; `gh auth login` with the first, and `gh` (`github-app/bin/gh`) and git use the second for any other repo; briefs the agent to open a pull request for its work and fix whatever fails until its CI is green; lists the project's pull requests and issues on the page. `gcp-service-account`: Google Cloud CLI install; 1h service-account tokens made the container's ambient identity: `gcloud` reads the token file, a stand-in GCE metadata server serves the client libraries |
 | `upstream-proxy` | 15 | on | any | `upstream-proxy` | — | credential-injecting reverse proxies on the HOST, one per route from the project config, shared by all of a project's running sandboxes, bind-mounted (read-only) as unix sockets and bridged to loopback ports; no routes configured → does nothing |
 | `git-workspace` | 20 | on | any | `workspace` | — | clone the `origin` remote of `run.sh`'s cwd (or the project's URL) into `/workspace` with whatever credentials the run has, or for a project with no repo start an empty one there; per-run branch named after the agent (or `$BRANCH_PREFIX`) and the date, its commit identity, resume briefing; with `branchGuard` (default on) a git `pre-push` hook, for every agent, pushes nothing but that branch |
-| `vs-code` | 15 | on (a role's) | any | `workspace-mirror` | — | bind-mounts `~/.agent-workspaces/<project>-<date>-<RUN_ID>` (created if missing) at `/workspace`, so the agent's checkout is visible on the host; removed when the container exits, unless `VS_CODE_CLEANUP=0` (what the agent's own containers wrote there as another user, which your `rm` cannot delete, is removed by root in a throwaway container of the sandbox's image); complements `git-workspace` |
+| `vs-code` | 15 | on | any | `workspace-mirror` | — | bind-mounts `~/.agent-workspaces/<project>-<date>-<RUN_ID>` (created if missing) at `/workspace`, so the agent's checkout is visible on the host; removed when the container exits, unless `VS_CODE_CLEANUP=0` (what the agent's own containers wrote there as another user, which your `rm` cannot delete, is removed by root in a throwaway container of the sandbox's image); complements `git-workspace` |
 | `permissions` | 25 | off | any | `permissions` | — | what the agent may run as root, all off by default: `.sudo` gives passwordless `sudo` for everything; `.tools` for chosen tools only — `apt` (`apt`, `apt-get`, `dpkg`), `npm`, `pip` (`pip`, `pip3`), `chown` (`chown`, `chmod`), `mount` (`mount`, `umount`), `network` (`ip`, `iptables`, `ip6tables`), `tcpdump`, `strace` — building into the image those it lacks; `.homeInstalls` points `npm -g`/`pip` at the agent's home, no root needed; `.docker` installs Docker Engine, CLI, compose and buildx, runs the sandbox under the host's [Sysbox](https://github.com/nestybox/sysbox) runtime (`--runtime=sysbox-runc`, refuses to start without it) and starts a Docker daemon of its own inside, so the agent sees neither the host's containers nor another sandbox's; `.kvm` passes the host's `/dev/kvm` through (refuses to start without it) and installs QEMU; briefs the agent on what it may do. Most of these can make the agent root, so they are conveniences, not a boundary |
 | `project-setup` | 25 | on | any | `project-setup` | — | sets the sandbox up for the target repo, from its project config: builds into the image (at `docker build`, so a change rebuilds it) the project's Node.js named by `.node` (a major, `"22"`, or an exact release, `"22.13.0"`, from nodejs.org into `/opt/node`, on PATH; unset, the agent's shell has no `node`, `npm` or `npx`, and `.npm` is refused), the recipes in `.tools` (`python-pip`, `terraform`, `ruff`, `chromium` — the Debian browser Claude's Playwright MCP drives — and `playwright`, its own Chromium in `/ms-playwright`; all of them when unset, none for `[]`) and the packages in `.apt`, `.npm` (global) and `.pip`; then runs the `.setup` shell commands (installing dependencies, building) as the agent user in the provisioned `/workspace` at every boot; the core image has only what a fresh Debian (trixie) has, plus `jq`, and a Node.js of the sandbox's own (copied from the official `node` image into `/opt/sandbox-node`, off the agent's PATH) that the agent's CLI, its chat bridge and its MCP servers run on |
 | `dev-server` | 28 | on | any | `dev-server` | — | starts the project's server (`.plugins["dev-server"].command`) in `/workspace` at every boot, after `project-setup`, for the agent's own checks (`bin/sandbox-server` restarts it), unpublished; with a `.port`, runs the same command in a sibling container on the HOST from the run's checkout (`vs-code`'s mirror), after `.demoSetup`, restarted on every change, with what the [sibling plugins](#sibling-plugins) hand the sandbox (and, with `.agentHome` true, the agent's home: your Claude login), and publishes that port as a button on the run's session; see [Dev server](#dev-server); nothing configured → does nothing |
@@ -504,7 +511,7 @@ group), so nothing in the image holds against it.
 | `conflicts` | string[] | `[]` | Plugin names that must not be enabled at the same time. |
 | `requiredEnv` | string[] | `[]` | Variables of its declared settings that must be non-empty while this plugin is enabled (the form marks those settings required). |
 | `sibling` | bool | `false` | What its host.sh hands the sandbox (or, through `sibling_pass`, siblings alone) and its container stages fit any container of the run's own beside the sandbox too, which then takes them; see [Sibling plugins](#sibling-plugins). |
-| `scope` | string | `"project"` | The layer its switch (`enabled`) and its settings are made on: `system`, `role` or `project`. See [Declaring settings](#declaring-settings). |
+| `scope` | string | `"project"` | The layer its switch (`enabled`) and its settings are made on: `system` or `project` (`role`: a setting a role assigns per project group, token-auth's tokens alone). See [Declaring settings](#declaring-settings). |
 | `title` | string | — | Its readable name (`"CA certificates"`), which titles its section in the settings form, or heads its settings in a section the sandbox defines. Required. |
 | `section` | string | its `title` | Where the settings form shows its switch and settings: a section the sandbox defines, by key (`"agent"`), else its own, titled so. |
 | `settings` | object[] | `[]` | The settings this plugin reads, for the web UI's settings form. See [Declaring settings](#declaring-settings). |
@@ -548,41 +555,41 @@ these, and the web server (`src/server/domain/projects.py`) checks values agains
 ]
 ```
 
-#### Three layers
+#### Layers: the system, its project groups, the projects and the roles
 
-A plugin or an agent exposes each of its settings on one of three layers, its `scope` (on the
-setting, else on the manifest, else `project`), and the setting is made in that layer's file and
-nowhere else:
+A plugin or an agent exposes each of its settings on a layer, its `scope` (on the setting, else on
+the manifest, else `project`), and the setting is made in that layer's file and nowhere else:
 
 | Layer | `scope` | File | For |
 |-------|---------|------|-----|
-| Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **Settings**) | what concerns every sandbox on this machine: an agent's config directory, whether it is mounted, its token; the CA certificates |
-| Per role | `role` | a role in `~/.config/claude-sandbox/roles.json` (the menu's **Roles**) | what does not concern every sandbox but must be shareable between projects: which agent runs, its version, model and effort; what it may do (tokens, grants, sudo); where its notifications go; whether VS Code mirrors its workspace |
-| Per project | `project` | `~/.config/claude-sandbox/projects/<name>.json` (a project's gear) | what concerns only the sandboxes of one project: its repo, its Node and setup, its dev server, its routes |
+| Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **Settings**) | what concerns every sandbox on this machine: the project groups (`"groups"`), an agent's config directory, whether it is mounted, its token; the CA certificates |
+| Per project | `project` | `~/.config/claude-sandbox/projects/<name>.json` (a project's gear) | everything else: its group (`"group"`, one of the system's, required), its repo, which agent runs and how, what it may do (grants, sudo), its Node and setup, its dev server, its routes, where its notifications go |
+| Per role and group | `role` | a role in `~/.config/claude-sandbox/roles.json` (the menu's **Roles**) | only its authentication methods (token-auth's `tokens`), for each project group: `"auth": {"<group>": [ … ]}` |
 
-A run's configuration is the three laid side by side (`src/orchestrator/scopes.py`); a key in
-another layer's file is refused.
+A role is otherwise a `label`, a `description` and a `briefing`, the text its agent starts with.
+Every project can be started as every role; a run takes the role's authentication methods for its
+project's group (none without an entry for it). A run's configuration is the files laid side by
+side (`src/orchestrator/scopes.py`); a key in another layer's file is refused.
 
-[examples/](examples) holds files of two layers to start from: `roles/coder.json` (a `roles.json`
-with the `coder` role: tests first, then a pull request and its CI), `roles/reviewer.json` (one
-that reviews a pull request and may merge it, steered by nothing in it) and
-`projects/claude-sandbox.json` (this repository's own project, which runs the web UI as its dev
-server and names the coder). `tests/test_manifests.py` keeps each one a valid file of its layer.
+[examples/](examples) holds files to start from: `settings.json` (the `personal` group),
+`roles/coder.json` (a `roles.json` with the `coder` role: tests first, then a pull request and its
+CI), `roles/reviewer.json` (one that reviews a pull request and may merge it, steered by nothing in
+it), each with a GitHub App for the `personal` group, and `projects/claude-sandbox.json` (this
+repository's own project, in that group, which runs the web UI as its dev server). `tests/test_manifests.py` keeps each one a valid file of its layer.
 
 #### Sections
 
 The form has no groups of its own: it is one list of sections. The sandbox defines some in
-`kernel.json` (`general`; `agent`: which agent a role runs and how; `agents`: what each agent takes
+`kernel.json` (`general`; `agent`: which agent a project runs and how; `agents`: what each agent takes
 from this machine, in Settings), and each owner puts each setting, with `section`, in one of
 those (by its key), there under the owner's readable name (its manifest's `title`), or in a
 section of its own (by its title); without one, a setting goes in the manifest's `section`, else
 in a section titled with the owner's `title`, which also holds a plugin's switch. A section of an agent's or a plugin's own is its alone: no other owner can put a setting
 in it. A plugin may be one agent's alone (`requiredAgent`), its settings with it; an agent's
-settings are never tied to a plugin. A role's form shows only the agent the role runs and the
-plugins of that agent.
+settings are never tied to a plugin.
 
 ```json
-{ "name": "claude", "title": "Claude Code", "scope": "role", "section": "agents",
+{ "name": "claude", "title": "Claude Code", "scope": "project", "section": "agents",
   "settings": [
     { "key": "effort", "section": "agent", "type": "enum", "choices": ["low", "high"] },
     { "key": "homeDir", "scope": "system", "type": "path" }
@@ -605,7 +612,7 @@ settings and most plugins read theirs. The rest:
 | `monospace` | Draw the field in a fixed-width font (commands, paths). |
 | `when` | Inside an `object`: show (and check) the field only while a sibling has one of these values, e.g. `{"type": ["header", "bearer"]}`. |
 | `title` | On a list's `object` items: the field whose value titles each item. |
-| `scope` | The layer it is made on: `system`, `role` or `project` (default: its manifest's). |
+| `scope` | The layer it is made on: `system`, `project` or `role` (default: its manifest's). |
 | `section` | Where the form shows it: a section the sandbox defines (its key), else one of its owner's own (its title). Default: its manifest's. |
 
 `tests/test_manifests.py` keeps the declarations sound: every setting has a key, unique to its
@@ -720,7 +727,7 @@ request, with its CI). An item is `{title, url}` plus optional `ref` (a short id
 | `web_note TEXT` | one line saying why there is nothing to list |
 | `web_poll SECONDS` | nothing: has the server describe the project at least this often, page or no page (see [Watching and starting](#watching-and-starting-web_poll-web_start)) |
 | `web_start JSON` | nothing: a session the server starts by itself, once per `key`, removed when its agent has finished |
-| `web_on_status CMD [ARG]…` | nothing: a command the server runs on this machine each time one of the project's sessions changes status as its dot shows it, as that session's role has it (a session of another than the project's first role: `run.sh --web --role`) (idle with background tasks running counts as working), with `{project, run_id, session, url, status, before}` as JSON on stdin; `url` is the session's page, a status is `starting`, `working`, `idle`, `question` or `null` once it ended (agent-status posts its webhook from it) |
+| `web_on_status CMD [ARG]…` | nothing: a command the server runs on this machine each time one of the project's sessions changes status as its dot shows it (idle with background tasks running counts as working), with `{project, run_id, session, url, status, before}` as JSON on stdin; `url` is the session's page, a status is `starting`, `working`, `idle`, `question` or `null` once it ended (agent-status posts its webhook from it) |
 | `web_checkout GLOB` | where a run's `/workspace` is on this machine, `{run_id}` standing for the run: its session's `workspace` |
 | `web_command NAME CMD [ARG]…` | a command the server runs in a run's checkout (see `web_checkout`), with the run's id in `WEB_RUN_ID`, when the plugin's page code asks (`GET /api/sessions/<id>/plugins/<plugin>/commands/<NAME>`); the JSON it prints is the answer. The checkout is the agent's, `.git/config` included: run git there through `docker exec … sandbox-$WEB_RUN_ID`, never on this machine |
 | `web_server CMD [ARG]…` | an HTTP server of the plugin's, started on the first request under `/plugins/<plugin>/` and handed every such request (WebSockets too), behind the web UI's own guard; one for all projects, listening on the unix socket `$WEB_SOCKET` under the base path `$WEB_BASE` |
@@ -790,10 +797,11 @@ crosses over, via `pass_*`. See [.claude-sandbox.example.json](.claude-sandbox.e
 
 Every short-lived token the sandbox holds is token-auth's, one entry of its `tokens` per kind, each
 naming one of your [authentications](#authentications--configclaude-sandboxauthjson) of that kind
-(one entry per kind at most):
+(one entry per kind at most). They are a role's authentication methods, per project group, and a
+run is handed its role's for its project's group:
 
 ```json
-{ "plugins": { "token-auth": { "tokens": [
+{ "coder": { "briefing": "…", "auth": { "work": [
   { "kind": "github-app", "auth": "coder" },
   { "kind": "gcp-service-account", "auth": "data" } ] } } }
 ```
@@ -970,8 +978,8 @@ alone, and shows whether it is in place. An optional one is used while it is the
 
 | Type | Named by | Fields |
 |------|----------|--------|
-| `github-app` | a `github-app` entry of `.plugins["token-auth"].tokens` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server), `username` (what git and `gh` in the container authenticate as; default: the App's bot) |
-| `gcp-service-account` | a `gcp-service-account` entry of `.plugins["token-auth"].tokens`, a route's `auth.credential` (`upstream-proxy`) | `serviceAccount`; optional `project`, `credentialFile` (a workload identity federation config, used instead of your application default credentials) |
+| `github-app` | a `github-app` entry of a role's `.auth["<group>"]` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server), `username` (what git and `gh` in the container authenticate as; default: the App's bot) |
+| `gcp-service-account` | a `gcp-service-account` entry of a role's `.auth["<group>"]`, a route's `auth.credential` (`upstream-proxy`) | `serviceAccount`; optional `project`, `credentialFile` (a workload identity federation config, used instead of your application default credentials) |
 | `api-key` | a route's `auth.credential` (`upstream-proxy`) | `key` |
 | `oauth2-client` | a route's `auth.credential` (`upstream-proxy`) | `tokenUrl`, `clientId`, `clientSecret`; optional `audience` |
 | `netbird-setup-key` | `.plugins["netbird"].auth` | `key`; optional `managementUrl` (a self-hosted server) |

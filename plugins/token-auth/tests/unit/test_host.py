@@ -101,7 +101,7 @@ def test_the_refresher_stops_with_the_stages_shell_even_if_it_was_killed(sb):
 # --- the tokens list: one variable per kind ---------------------------------------------------------
 
 def tokens(sb, value, **env):
-    """The variables the project's tokens set, or the refusal's message."""
+    """The variables the tokens set, which the role assigns the project's group, or the refusal's message."""
     sb.config({"plugins": {"token-auth": {"tokens": value}}})
     env = sb._env(env)
     try:
@@ -127,7 +127,7 @@ def test_set_still_swaps_a_kinds_authentication(sb):
 
 
 @pytest.mark.parametrize("value, message", [
-    ({"kind": "github-app"}, "tokens must be a list"),
+    ({"kind": "github-app"}, r'\.auth\["test"\] must be a list of authentication methods'),  # the role's, for the group
     (["coder"], r"tokens\[0\] must be an object"),
     ([{"kind": "gitlab", "auth": "x"}], r"tokens\[0\]\.kind must be one of: github-app, gcp-service-account"),
     ([{"kind": "github-app"}], r"tokens\[0\]\.auth must name one of your github-app authentications"),

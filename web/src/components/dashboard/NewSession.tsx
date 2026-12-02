@@ -10,14 +10,13 @@ import { useDashboardActions } from './DashboardContext';
 const roleName = (r: RoleInfo) => r.label || r.name;
 
 /** Starting a session is writing its first message (pictures pasted into it go along), with the
- *  project it is for, the role it runs as (one of the project's, its first unless another is
- *  picked) and the button that starts it on the card's bottom line, as in a chat. */
-export function NewSession({ projects, roles = {} }: { projects: string[]; roles?: Record<string, RoleInfo[]> }) {
+ *  project it is for, the role it runs as (any, the first unless another is picked) and the button
+ *  that starts it on the card's bottom line, as in a chat. */
+export function NewSession({ projects, roles: offered = [] }: { projects: string[]; roles?: RoleInfo[] }) {
   const { start } = useDashboardActions();
   const text = useRef<HTMLTextAreaElement>(null);
   const [project, setProject] = useState(projects[0]!);
   const chosen = projects.includes(project) ? project : projects[0]!;
-  const offered = roles[chosen] ?? [];
   const [role, setRole] = useState('');
   const as = offered.some(r => r.name === role) ? role : offered[0]?.name;
   const [busy, setBusy] = useState(false);

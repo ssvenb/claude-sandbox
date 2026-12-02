@@ -125,35 +125,22 @@ def test_on_status_tells_each_change_of_the_status_the_page_shows(monkeypatch):
     assert last == {"b": "working"} and len(told) == 1
 
 
-def test_a_session_of_another_role_is_told_by_its_own_roles_plugins(monkeypatch, tmp_path):
-    """A role makes agent-status's webhook: a session of its project's first role is told by the
-    project's description; one of another role by what `run.sh --web --role` says for that role,
-    asked again only once a file it comes from changed."""
+def test_a_session_of_any_role_is_told_by_its_projects_plugins(monkeypatch):
+    """A role assigns only authentication methods: whatever role a session runs as, its project's
+    description says what is told, and `run.sh --web` is not asked again for the role."""
     told = []
     monkeypatch.setattr(plugins, "threading", NS(Thread=Now))
     monkeypatch.setattr(plugins, "run_on_status", lambda *run: told.append(run[:2]))
-    monkeypatch.setenv("SANDBOX_PROJECTS_DIR", str(tmp_path))
-    monkeypatch.setenv("SANDBOX_ROLES_FILE", str(tmp_path / "roles.json"))
-    monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(tmp_path / "settings.json"))
-    monkeypatch.setattr(state, "role_status", {})
-    (tmp_path / "p.json").write_text(json.dumps({"roles": ["coder", "reviewer"]}))
-    (tmp_path / "roles.json").write_text("{}")
-    state.described["p"] = {"on_status": {"agent-status": ["coder-hook"]}}
-    calls = ran(monkeypatch, stdout=json.dumps({"on_status": {"agent-status": ["reviewer-hook"]}}))
+    state.described["p"] = {"on_status": {"agent-status": ["hook"]}}
+    calls = ran(monkeypatch, stdout="{}")
     status = ["starting"]
     state.sessions.update(a=NS(id="a", project="p", run_id="1", role="coder", shown=lambda: status[0]),
                           b=NS(id="b", project="p", run_id="2", role="reviewer", shown=lambda: status[0]))
     last = {}
     plugins.on_status(last)
-    for now in ("idle", "working"):
-        status[0] = now
-        plugins.on_status(last)
-    assert told == [("agent-status", ["coder-hook"]), ("agent-status", ["reviewer-hook"])] * 2
-    assert len(calls) == 1 and calls[0][1:] == ["--web", "--project", "p", "--role", "reviewer"]
-    os.utime(tmp_path / "roles.json", (1, 1))  # the role changed: asked again
     status[0] = "idle"
     plugins.on_status(last)
-    assert len(calls) == 2
+    assert told == [("agent-status", ["hook"])] * 2 and calls == []
 
 
 def test_a_web_on_status_command_is_given_the_change_on_stdin(monkeypatch):

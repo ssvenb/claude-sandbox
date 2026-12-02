@@ -215,10 +215,10 @@ def test_a_plugins_command_answers_what_it_printed(api, monkeypatch):
 
 
 def test_the_dashboards_state_is_one_call(api, monkeypatch):
-    monkeypatch.setattr(roles, "about", lambda p: [{"name": "coder", "label": "Coder"}])
+    monkeypatch.setattr(roles, "about", lambda: [{"name": "coder", "label": "Coder"}])
     got = api.get("/api/state").json()
     assert got["projects"] == ["proj"] and got["projects_file"].endswith("/projects") and [s["id"] for s in got["sessions"]] == ["c1"]
-    assert got["roles"] == {"proj": [{"name": "coder", "label": "Coder"}]}
+    assert got["roles"] == [{"name": "coder", "label": "Coder"}]  # every project's
 
 
 def test_roles_are_read_written_and_deleted(api, monkeypatch):
@@ -226,21 +226,21 @@ def test_roles_are_read_written_and_deleted(api, monkeypatch):
     shown = {"file": "/roles.json", "exists": True, "config": {"coder": {}}, "kernel": {"sections": [], "settings": []}, "agents": [], "plugins": []}
     monkeypatch.setattr(roles, "read_roles", lambda: shown)
     monkeypatch.setattr(roles, "write_role", lambda name, role: done.append(("put", name, role)))
-    monkeypatch.setattr(roles, "delete_role", lambda name, names: done.append(("delete", name, names)))
+    monkeypatch.setattr(roles, "delete_role", lambda name: done.append(("delete", name)))
     assert api.get("/api/roles").json() == shown
     assert api.put("/api/roles/coder", json={"label": "Coder"}).json() == shown
     assert api.delete("/api/roles/coder").json() == shown
     assert api.put("/api/roles/coder", json=[]).status_code == 400
-    assert done == [("put", "coder", {"label": "Coder"}), ("delete", "coder", ["proj"])]
+    assert done == [("put", "coder", {"label": "Coder"}), ("delete", "coder")]
 
 
 def test_this_machines_settings_are_read_and_written(api, monkeypatch):
     done = []
     shown = {"file": "/settings.json", "exists": False, "config": {}, "kernel": {"sections": [], "settings": []}, "agents": [], "plugins": []}
     monkeypatch.setattr(roles, "read_system", lambda: shown)
-    monkeypatch.setattr(roles, "write_system", done.append)
+    monkeypatch.setattr(roles, "write_system", lambda config, names: done.append((config, names)))
     assert api.get("/api/settings").json() == shown
-    assert api.put("/api/settings", json={"agents": {}}).json() == shown and done == [{"agents": {}}]
+    assert api.put("/api/settings", json={"groups": []}).json() == shown and done == [({"groups": []}, ["proj"])]
 
 
 def test_sync_updates_the_server_where_it_listens(api, monkeypatch):
@@ -258,16 +258,30 @@ def test_a_projects_description_is_what_the_page_draws_of_it(api, monkeypatch):
     assert api.get("/api/projects/etc").status_code == api.get("/api/projects/%2Fetc").status_code == 404
 
 
+def test_the_groups_are_read_added_and_deleted(api, monkeypatch):
+    done = []
+    listed = [{"name": "work", "projects": ["proj"]}]
+    monkeypatch.setattr(roles, "read_groups", lambda names: done.append(("read", names)) or listed)
+    monkeypatch.setattr(roles, "add_group", lambda name: done.append(("add", name)))
+    monkeypatch.setattr(roles, "delete_group", lambda name, names: done.append(("delete", name, names)))
+    assert api.get("/api/groups").json() == {"groups": listed}
+    got = api.post("/api/groups", json={"name": "home"})
+    assert (got.status_code, got.json()) == (201, {"groups": listed})
+    assert api.delete("/api/groups/home").json() == {"groups": listed}
+    assert [d for d in done if d[0] != "read"] == [("add", "home"), ("delete", "home", ["proj"])]
+
+
 def test_projects_are_listed_added_and_deleted(api, monkeypatch):
     done = []
-    monkeypatch.setattr(projects, "add_project", lambda name, repo: done.append(("add", name, repo)))
+    monkeypatch.setattr(projects, "add_project", lambda name, repo, group: done.append(("add", name, repo, group)))
     monkeypatch.setattr(projects, "delete_project", lambda name: done.append(("delete", name)))
     assert api.get("/api/projects").json() == {"projects": ["proj"]}
-    got = api.post("/api/projects", json={"name": "new"})
+    assert api.post("/api/projects", json={"name": "new"}).status_code == 400  # a project is part of a group
+    got = api.post("/api/projects", json={"name": "new", "group": "work"})
     assert (got.status_code, got.json()) == (201, {"name": "new"})
     assert api.delete("/api/projects/proj").json() == {}
     assert api.delete("/api/projects/new").status_code == 404  # not a configured one
-    assert done == [("add", "new", None), ("delete", "proj")]
+    assert done == [("add", "new", None, "work"), ("delete", "proj")]
 
 
 def test_a_projects_config_is_read_and_saved(api, monkeypatch):

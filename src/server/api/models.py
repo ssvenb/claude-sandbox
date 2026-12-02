@@ -27,7 +27,22 @@ ItemStatus = Literal["ok", "fail", "pending", "done"]
 
 class NewProject(Shape):
     name: str
+    group: str = Field(description="The project group it is part of, one of the sandbox's settings")
     repo: Optional[str] = None
+
+
+class NewGroup(Shape):
+    name: str
+
+
+class Group(Shape):
+    """A project group with its projects; "" holds the projects in none there is."""
+    name: str
+    projects: List[str]
+
+
+class Groups(Shape):
+    groups: List[Group]
 
 
 class Picture(Shape):
@@ -49,7 +64,7 @@ class NewSession(Shape):
     run_id: Optional[str] = None
     task: Optional[str] = None
     images: Optional[List[Picture]] = None
-    role: Optional[str] = Field(None, description="The role it runs as, one its project names; its first without")
+    role: Optional[str] = Field(None, description="The role it runs as, any; the first without")
     ui: Literal["chat"] = Field("chat", description='Every session is a chat')
 
 
@@ -193,7 +208,7 @@ class RoleInfo(Shape):
 
 class AppState(Shape):
     projects: List[str]
-    roles: Dict[str, List[RoleInfo]] = Field(description="Each project's roles, in its order: its sessions take one")
+    roles: List[RoleInfo] = Field(description="The roles, in their order: every project's sessions take one")
     projects_file: str
     sessions: List[Session]
 
@@ -242,7 +257,7 @@ class SettingSpec(BaseModel):
     items: "SettingSpec" = None
     fields: List["SettingSpec"] = None
     title: str = None
-    scope: Literal["system", "role", "project"] = Field(None, description="The file it is made in: this machine's settings, a role, or the project's")
+    scope: Literal["system", "role", "project"] = Field(None, description="The file it is made in: this machine's settings, the project's, or a role's authentication methods for each project group")
     section: str = Field(None, description="Where the form shows it: a section the sandbox defines (its key), else one of its owner's own, titled so; its owner's section by default")
     groupBy: str = Field(None, description="A list of objects shown in groups by this field's value")
     when: Dict[str, List[Any]] = Field(None, json_schema_extra={"tsType": "Record<string, Json[]>"}, description='Shown only while these settings hold one of these values')

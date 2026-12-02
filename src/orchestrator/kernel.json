@@ -4,7 +4,7 @@
     {
       "key": "general",
       "title": "General",
-      "description": "What the file is about: a project's repo and the roles it may run as, a role's label, description and briefing."
+      "description": "What the file is about: a project's repo and its group, a role's label, description and briefing, the sandbox's project groups."
     },
     {
       "key": "agent",
@@ -20,7 +20,7 @@
   "settings": [
     {
       "key": "agent",
-      "scope": "role",
+      "scope": "project",
       "section": "agent",
       "env": "AGENT",
       "type": "enum",
@@ -31,7 +31,7 @@
     },
     {
       "key": "agentVersion",
-      "scope": "role",
+      "scope": "project",
       "section": "agent",
       "env": "AGENT_VERSION",
       "type": "string",

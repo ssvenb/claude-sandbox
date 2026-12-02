@@ -17,7 +17,7 @@ def list_projects(c: Conf = Depends(conf)):
 
 @router.post("/api/projects", response_model=m.Created, status_code=201)
 def create_project(req: m.NewProject):
-    projects.add_project(req.name, req.repo)
+    projects.add_project(req.name, req.repo, req.group)
     return {"name": req.name}
 
 

@@ -415,13 +415,13 @@ def test_the_roles_briefing_reaches_the_container_and_its_name_the_stages(sb, or
     assert "🎭 Role: test" in capsys.readouterr().out
 
 
-def test_a_role_the_project_does_not_allow_is_refused(sb, orchestrate, capsys):
+def test_a_role_there_is_not_is_refused(sb, orchestrate, capsys):
     assert orchestrate("--role", "reviewer") == 1
     assert "No role 'reviewer'" in capsys.readouterr().err and orchestrate.stages == []
 
 
 def test_only_role_says_which_role(sb, orchestrate, capsys):
     """Not your environment: a SANDBOX_ROLE exported in it is not the run's."""
-    sb.config(BASE)
+    sb.config({**BASE, "briefing": "B"})
     assert orchestrate(config=None, SANDBOX_ROLE="other") == 0
     assert orchestrate.stages[0].env["SANDBOX_ROLE"] == "test"

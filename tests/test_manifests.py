@@ -177,7 +177,8 @@ def test_the_kernel_offers_every_agent():
 
 
 def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
-    """Cut into the files of its scopes, each passes as that file: with the roles it names there, and the
+    """Cut into the files of its scopes, each passes as that file: the project's in the group the
+    system's settings define, the role's authentication methods for it as a role, and the
     authentications its grants name configured; a name auth.json lacks is refused."""
     file = tmp_path / "auth.json"
     file.write_text(json.dumps({"cribl": {"type": "oauth2-client"}, "azure-openai": {"type": "api-key"},
@@ -186,18 +187,22 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     file.chmod(0o600)
     monkeypatch.setenv("SANDBOX_AUTH_FILE", str(file))
     sys.path.insert(0, str(REPO / "src/server"))
-    from domain import projects
+    from domain import projects, roles
 
     from orchestrator import scopes
     example = json.loads((REPO / ".claude-sandbox.example.json").read_text())
-    (tmp_path / "roles.json").write_text(json.dumps({r: {} for r in example.get("roles", [])}))
-    monkeypatch.setenv("SANDBOX_ROLES_FILE", str(tmp_path / "roles.json"))
     parts = scopes.split(example, projects.manifest_owners())
-    assert parts["project"].get("repo") and parts["role"]  # it shows both
+    (tmp_path / "settings.json").write_text(json.dumps(parts["system"]))
+    monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(tmp_path / "settings.json"))
+    group = parts["project"]["group"]
+    role = {k: v for k, v in parts["role"].items() if k in scopes.OWN_KEYS["role"]}
+    role["auth"] = {group: parts["role"]["plugins"]["token-auth"]["tokens"]}
+    assert parts["project"].get("repo") and role["briefing"] and role["auth"][group]  # it shows all three
 
     def check():
-        for scope, part in parts.items():
-            projects.check_config(part, scope)
+        projects.check_config(parts["system"], "system")
+        roles.check_role(role)
+        projects.check_config(parts["project"], "project")
     check()
     file.write_text(json.dumps({"cribl": {"type": "api-key"}, "coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
     with pytest.raises(ValueError, match=r"grants\[1\]\.auth\.credential: no api-key or oauth2-client or gcp-service-account called 'azure-openai' in .* \(there: cribl, data\)"):
@@ -234,7 +239,8 @@ EXAMPLES = REPO / "examples"
 
 @pytest.fixture
 def checked(tmp_path, monkeypatch):
-    """projects.check_config, with the authentication the examples name configured and the example roles there."""
+    """Checks a file of a scope as the server does (roles.check_role, projects.check_config), with
+    the authentication the examples name configured, and the example settings' groups."""
     auth = tmp_path / "auth.json"
     auth.write_text(json.dumps({"claude-sandbox": {"type": "github-app"}, "claude-sandbox-reviewer": {"type": "github-app"}}))
     auth.chmod(0o600)
@@ -242,13 +248,17 @@ def checked(tmp_path, monkeypatch):
     roles = {name: role for path in EXAMPLES.glob("roles/*.json") for name, role in json.loads(path.read_text()).items()}
     (tmp_path / "roles.json").write_text(json.dumps(roles))
     monkeypatch.setenv("SANDBOX_ROLES_FILE", str(tmp_path / "roles.json"))
+    monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(EXAMPLES / "settings.json"))
     sys.path.insert(0, str(REPO / "src/server"))
     from domain import projects
-    return projects.check_config
+    from domain import roles as role_files
+    return lambda config, scope: role_files.check_role(config) if scope == "role" else projects.check_config(config, scope)
 
 
 def test_every_example_is_a_file_of_its_layer(checked):
-    """A roles example is roles.json's (a role per name), a project's a project file: each key in its place."""
+    """A roles example is roles.json's (a role per name), a project's a project file, the settings
+    settings.json: each key in its place."""
+    checked(json.loads((EXAMPLES / "settings.json").read_text()), "system")
     roles = sorted(EXAMPLES.glob("roles/*.json"))
     for path in roles:
         for role in json.loads(path.read_text()).values():
@@ -266,13 +276,14 @@ def test_the_example_roles_are_the_coder_and_the_reviewer():
     assert sorted(p.stem for p in EXAMPLES.glob("roles/*.json")) == ["coder", "reviewer"]
 
 
-def test_this_projects_demo_setup_writes_a_demo_of_its_own_layers(checked, tmp_path):
-    """The nested sandbox's files, which the demo setup writes: a role switching VS Code off, a project naming it."""
+def test_this_projects_demo_setup_writes_a_demo_of_its_own_layers(checked, tmp_path, monkeypatch):
+    """The nested sandbox's files, which the demo setup writes: a group, and a project in it switching VS Code off."""
     setup = json.loads((EXAMPLES / "projects/claude-sandbox.json").read_text())["plugins"]["dev-server"]["demoSetup"]
     home = tmp_path / "home"
     subprocess.run(["sh", "-c", setup[0]], env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, check=True)
     config = home / ".config/claude-sandbox"
-    roles, demo = json.loads((config / "roles.json").read_text()), json.loads((config / "projects/demo.json").read_text())
-    assert roles == {"demo": {"plugins": {"vs-code": {"enabled": False}}}} and demo["roles"] == ["demo"]
-    checked(roles["demo"], "role")
-    checked({**demo, "roles": []}, "project")
+    system, demo = json.loads((config / "settings.json").read_text()), json.loads((config / "projects/demo.json").read_text())
+    assert system == {"groups": ["demo"]} and demo["group"] == "demo" and demo["plugins"]["vs-code"] == {"enabled": False}
+    checked(system, "system")
+    monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(config / "settings.json"))
+    checked(demo, "project")

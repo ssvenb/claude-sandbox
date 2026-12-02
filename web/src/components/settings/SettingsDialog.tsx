@@ -1,21 +1,23 @@
 import { useEffect, useRef } from 'react';
 import { saveAuth, saveConfig, saveMachine, saveRole } from '../../api/sessions';
-import type { AuthConfig, JsonObject, ProjectConfig } from '../../api/types';
+import type { AuthConfig, Group, JsonObject, ProjectConfig } from '../../api/types';
 import { projectName } from '../../lib/session';
 import { AuthCards } from './AuthCards';
+import { ProjectGroups } from './ProjectGroups';
 import { RolesList } from './RolesList';
 import { SettingsCards } from './SettingsCards';
 import { fileOf, SettingsForm } from './SettingsForm';
 import { isObject } from './slots';
 
-/** The settings that are open, with what the server said about them: a project's (with the roles
- *  it may name), the sandbox's own (the projects, your authentications and this machine's settings),
- *  the roles, or one role's. */
+/** The settings that are open, with what the server said about them: a project's (with the project
+ *  groups it may be part of), the sandbox's own (the projects, your authentications and this
+ *  machine's settings, the groups among them), the roles, or one role's (with the groups it assigns
+ *  authentication methods for). */
 export type OpenSettings = {
   /** Goes up with every opening: the form starts anew from the file. */
   opening: number;
-} & ({ project: string; declared: ProjectConfig; roles?: string[] } | { auth: AuthConfig; machine: ProjectConfig; projects: string[] }
-  | { roles: ProjectConfig; role?: string });
+} & ({ project: string; declared: ProjectConfig; groups: string[] } | { auth: AuthConfig; machine: ProjectConfig; groups: Group[] }
+  | { roles: ProjectConfig; role?: string; groups?: string[] });
 
 interface Props {
   settings: OpenSettings | null;
@@ -32,7 +34,7 @@ function Body({ settings, onClose, onSaved, onEditRole }: Props & { settings: Op
       <SettingsForm key={settings.opening} title={projectName(settings.project) + ' settings'}
         config={settings.declared.config}
         save={c => saveConfig(settings.project, c)}
-        cards={(draft, query) => <SettingsCards declared={settings.declared} roles={settings.roles} draft={draft} query={query} />}
+        cards={(draft, query) => <SettingsCards declared={settings.declared} groups={settings.groups} draft={draft} query={query} />}
         onClose={onClose} onSaved={() => onSaved(settings.project)} />
     );
   if ('auth' in settings) {
@@ -49,20 +51,21 @@ function Body({ settings, onClose, onSaved, onEditRole }: Props & { settings: Op
         config={{ auth: auth.config, machine: machine.config }} save={save}
         cards={(draft, query) => (
           <SettingsCards declared={machine} scope="system" draft={part(draft, 'machine')} query={query}>
-            <AuthCards auth={auth} projects={settings.projects} draft={part(draft, 'auth')} query={query} onChanged={() => onSaved()} />
+            <ProjectGroups groups={settings.groups} machine={part(draft, 'machine')} query={query} onChanged={() => onSaved()} />
+            <AuthCards auth={auth} draft={part(draft, 'auth')} query={query} />
           </SettingsCards>
         )}
         onClose={onClose} onSaved={() => onSaved()} />
     );
   }
-  const { roles, role } = settings;
+  const { roles, role, groups = [] } = settings;
   if (role === undefined)
     return <RolesList key={settings.opening} roles={roles} onEdit={name => onEditRole?.(name)} onClose={onClose} />;
   const found = roles.config[role];
   return (
     <SettingsForm key={settings.opening} title={'Role ' + role}
       config={isObject(found as JsonObject) ? (found as JsonObject) : {}} save={c => saveRole(role, c)}
-      cards={(draft, query) => <SettingsCards declared={roles} scope="role" draft={draft} query={query} />}
+      cards={(draft, query) => <SettingsCards declared={roles} scope="role" groups={groups} draft={draft} query={query} />}
       onClose={onClose} onSaved={() => onSaved()} />
   );
 }

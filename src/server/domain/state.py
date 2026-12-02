@@ -8,5 +8,4 @@ import threading
 page_origin = None
 sessions = {}
 described = {}  # project → what describe() last said about it
-role_status = {}  # (project, role) → (its files' times, its web_on_status commands): status_commands()
 lock = threading.RLock()  # guards `sessions` and every session's events/listeners/exit

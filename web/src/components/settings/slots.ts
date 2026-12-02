@@ -24,6 +24,10 @@ export const slot = (obj: Holder, key: string): Slot => ({
 
 export const ON: Value[] = [true, 1, '1', 'true'];
 
+/** The project groups this machine's settings define (their "groups"). */
+export const groupsOf = (machine: { config: JsonObject }): string[] =>
+  Array.isArray(machine.config.groups) ? machine.config.groups.filter((g): g is string => typeof g === 'string') : [];
+
 export const clone = <T extends Value>(v: T): T => (v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T));
 export const pretty = (v: Value): string => JSON.stringify(v, null, 2);
 export const isObject = (v: Value): v is JsonObject => !!v && typeof v === 'object' && !Array.isArray(v);

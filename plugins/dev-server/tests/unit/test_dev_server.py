@@ -17,11 +17,11 @@ def test_dev_server_passes_its_command_only_when_configured(sb):
     assert run.env == {"DEV_SERVER_COMMAND": "pnpm dev --port 3000"}
 
 
-def test_dev_server_is_not_run_by_a_role_that_says_so(sb):
-    """A reviewer's role reads the code, never runs it: neither in the sandbox nor as the demo."""
-    sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "run": False}}}, role="reviewer")
-    run = sb.plugin("dev-server", SANDBOX_ROLE="reviewer").ok()
-    assert run.spec == [] and "role 'reviewer' does not run the project's server" in run.out
+def test_dev_server_is_not_run_by_a_project_that_says_so(sb):
+    """A project whose code is only read, never run: neither in the sandbox nor as the demo."""
+    sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "run": False}}})
+    run = sb.plugin("dev-server").ok()
+    assert run.spec == [] and "the project's server is not run" in run.out
 
 
 # --- dev-server's demo container ----------------------------------------------------------

@@ -40,8 +40,9 @@ def test_plugin_config_outside_a_plugin_stage_is_an_error(sb):
 
 def test_project_config_file_location_can_be_overridden(sb):
     other = sb.tmp / "elsewhere.json"
-    other.write_text(json.dumps({"plugins": {"demo": {"v": "here"}}}))
-    run = sb.staged("project_plugin_setting demo .v", PROJECT_CONFIG_FILE=other)
+    other.write_text(json.dumps({"group": "g", "plugins": {"demo": {"v": "here"}}}))
+    (system := sb.tmp / "settings.json").write_text(json.dumps({"groups": ["g"]}))
+    run = sb.staged("project_plugin_setting demo .v", PROJECT_CONFIG_FILE=other, SANDBOX_SETTINGS_FILE=system)
     assert run.ok().out.endswith("here")
 
 

@@ -1,5 +1,5 @@
-// The roles: what an agent may do and who it is (its tokens, its route grants, sudo, its briefing),
-// each under a name a project's settings pick from. Added and deleted at once; each one's settings
+// The roles: who an agent is (its briefing) and the authentication methods it holds in each project
+// group, each under a name any session picks from. Added and deleted at once; each one's settings
 // are a form of their own (SettingsCards, scope "role").
 import { useRef, useState, type FormEvent } from 'react';
 import { message } from '../../api/client';

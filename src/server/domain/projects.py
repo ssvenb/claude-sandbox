@@ -113,7 +113,7 @@ def manifest_owners():
 
 
 def declared(config, file):
-    """A file of settings (a project's, a role's, the machine's) as the page edits it: what it
+    """A file of settings (a project's, the roles', the machine's) as the page edits it: what it
     holds, where it is, and what the sandbox, its agents and its plugins declare."""
     return {"file": str(file), "exists": file.exists(), "config": config, "kernel": kernel_manifest(),
             "agents": agent_manifests(), "plugins": plugin_manifests()}
@@ -138,49 +138,49 @@ def read_config(project):
     return declared(read_json(path), path)
 
 
-def allowed_roles(project):
-    """The roles a project's file names, as it names them; [] when it cannot be read."""
+def group_of(project):
+    """The group a project's file names; "" when it cannot be read or names none."""
     try:
-        found = read_json(config_file(project)).get("roles")
+        found = read_json(config_file(project)).get("group")
     except ValueError:
-        return []
-    return [r for r in found if isinstance(r, str)] if isinstance(found, list) else []
+        return ""
+    return found if isinstance(found, str) else ""
 
 
-def session_role(project, role, resumed=False):
-    """The role a session of `project` takes: `role`, which the project's file must allow, else
-    its first; "" for none. A resumed run keeps the one it ran as, whatever the file says now."""
+def groups():
+    """The project groups this machine's settings define."""
+    try:
+        return scopes.groups(read_json(scopes.system_file(os.environ)), str(scopes.system_file(os.environ)))
+    except Die as e:
+        raise ValueError(str(e)) from None
+
+
+def session_role(role, resumed=False):
+    """The role a session takes: `role`, else the first there is; "" for none. Every project can be
+    started as every role. A resumed run keeps the one it ran as, whatever the roles are now."""
     if resumed:
         return role or ""
-    allowed = allowed_roles(project)
-    if not role:
-        return allowed[0] if allowed else ""
-    if role not in allowed:
-        raise ValueError(f"'{project}' may not be started as '{role}': its roles are {', '.join(allowed) or 'none'}")
-    return role
+    try:
+        return scopes.pick_role(os.environ, scopes.load_roles(os.environ), role or "")
+    except Die as e:
+        raise ValueError(str(e)) from None
 
 
 def check_config(config, scope="project"):
     """What run.sh would refuse, refused before it lands in the file (it reads the rest itself):
-    `config` is a file of `scope` (scopes.py), a project's, a role's or the machine's."""
+    `config` is a file of `scope` (scopes.py), a project's or the machine's."""
     if not isinstance(config, dict):
         raise ValueError("the configuration must be a JSON object")
     if not isinstance(config.get("repo", ""), str):
         raise ValueError(".repo must be a path on this machine or a git URL, or empty for none")
-    if "roles" in config:
-        roles = config["roles"]
-        if not isinstance(roles, list) or not all(isinstance(r, str) for r in roles):
-            raise ValueError(".roles must be a list of role names")
+    if scope == "project" and (group := config.get("group")) not in (there := groups()):
+        raise ValueError(f".group must name one of the project groups ({', '.join(there) or 'none yet'}:"
+                         f" made in the sandbox's settings), not {group!r}")
+    if scope == "system":
         try:
-            there = scopes.load_roles(os.environ)
+            scopes.groups(config, "the sandbox's settings")
         except Die as e:
             raise ValueError(str(e)) from None
-        if missing := [r for r in roles if r not in there]:
-            raise ValueError(f".roles: no role {', '.join(map(repr, missing))} in {scopes.roles_file(os.environ)}"
-                             f" (there: {', '.join(sorted(there)) or 'none'})")
-    for key in ("label", "description", "briefing"):
-        if key in config and not isinstance(config[key], str):
-            raise ValueError(f".{key} must be a string")
     plugins = config.get("plugins", {})
     if not isinstance(plugins, dict):
         raise ValueError(".plugins must be an object keyed by plugin name")
@@ -277,13 +277,13 @@ def write_config(project, config):
     storage.write_json(config_file(project), config)
 
 
-def add_project(name, repo):
-    """A new project: its file, naming its repo, or none (an empty repo in the container)."""
+def add_project(name, repo, group):
+    """A new project: its file, naming its group and its repo, or none (an empty repo in the container)."""
     if not isinstance(name, str) or not re.fullmatch(r"\w[\w.-]*", name):
         raise ValueError("a project's name is letters, digits, '.', '-' and '_', not starting with '.' or '-'")
     if config_file(name).exists():
         raise errors.Conflict(f"there is a project '{name}' already")
-    config = {} if repo is None or (isinstance(repo, str) and not repo.strip()) else {"repo": repo}
+    config = {"group": group} | ({} if repo is None or (isinstance(repo, str) and not repo.strip()) else {"repo": repo})
     check_config(config)
     storage.write_json(config_file(name), config)
 

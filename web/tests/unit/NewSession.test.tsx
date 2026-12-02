@@ -38,8 +38,8 @@ describe('NewSession', () => {
     expect(screen.getByRole('button', { name: 'Start session' })).toHaveProperty('disabled', false);
   });
 
-  it("starts it as the project's first role, or the one picked; the roles are the project's picked", async () => {
-    const roles = { '/code/a': [{ name: 'coder', label: 'Coder' }, { name: 'reviewer', description: 'Reviews.' }], '/code/b': [{ name: 'solo' }] };
+  it('starts it as the first role, or the one picked, whichever the project', async () => {
+    const roles = [{ name: 'coder', label: 'Coder' }, { name: 'reviewer', description: 'Reviews.' }];
     const { actions } = onBoard(<NewSession projects={['/code/a', '/code/b']} roles={roles} />);
     const role = () => screen.getByRole('combobox', { name: 'Role' }) as HTMLSelectElement;
     expect([...role().options].map(o => o.text)).toEqual(['Coder', 'reviewer']);
@@ -49,9 +49,14 @@ describe('NewSession', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
     expect(actions.start).toHaveBeenLastCalledWith(expect.objectContaining({ project: '/code/a', role: 'reviewer' }));
     fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), { target: { value: '/code/b' } });
-    expect(screen.queryByRole('combobox', { name: 'Role' })).toBeNull();  // its one role, shown, not picked
-    expect(screen.getByText('solo')).toBeTruthy();
+    expect([...role().options].map(o => o.text)).toEqual(['Coder', 'reviewer']);  // every project, every role
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
-    expect(actions.start).toHaveBeenLastCalledWith(expect.objectContaining({ project: '/code/b', role: 'solo' }));
+    expect(actions.start).toHaveBeenLastCalledWith(expect.objectContaining({ project: '/code/b', role: 'reviewer' }));
+  });
+
+  it('shows a single role, not a pick', () => {
+    onBoard(<NewSession projects={['/code/a']} roles={[{ name: 'solo' }]} />);
+    expect(screen.queryByRole('combobox', { name: 'Role' })).toBeNull();
+    expect(screen.getByText('solo')).toBeTruthy();
   });
 });

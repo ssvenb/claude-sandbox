@@ -27,7 +27,7 @@ export function BoardMenu() {
       <BusyButton className="term" onClick={() => { hide(); return configureSandbox(); }} title="Projects, authentications and this machine's settings" aria-label="Sandbox settings">
         <Icon name="gear" /><span>Settings</span>
       </BusyButton>
-      <BusyButton className="term" onClick={() => { hide(); return configureRoles(); }} title="What an agent may do and who it is" aria-label="Roles">
+      <BusyButton className="term" onClick={() => { hide(); return configureRoles(); }} title="Who an agent is, and its authentication methods per project group" aria-label="Roles">
         <Icon name="person" /><span>Roles</span>
       </BusyButton>
       {AGENTS.map(({ name, Menu }) => Menu && <Menu key={name} close={hide} />)}

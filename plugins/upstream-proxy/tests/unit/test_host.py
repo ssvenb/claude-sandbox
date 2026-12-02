@@ -148,17 +148,17 @@ def test_upstream_proxy_without_routes_for_a_container_hands_it_nothing(proxy_sb
     assert len(run.spec) == 2 and "took 0" in run.out
 
 
-def test_upstream_proxy_starts_only_the_routes_the_role_grants(proxy_sb):
-    """The project names its routes; the role says which it may call, and with what: what a
-    project's route says of a credential or of methods is not taken."""
+def test_upstream_proxy_starts_only_the_routes_the_project_grants(proxy_sb):
+    """The project names its routes and, in its grants, which may be called, and with what: what a
+    route itself says of a credential or of methods is not taken."""
     proxy_sb.config({"plugins": {"upstream-proxy": {
         "routes": [*routes(allowMethods=["DELETE"]), {"name": "admin", "port": 18081, "upstream": "http://127.0.0.1:9"}],
         "grants": [{"route": "api", "allowMethods": ["GET"]}, {"route": "elsewhere"}]}}})
     run = proxy_sb.staged("ENABLED_PLUGINS=upstream-proxy\nplugins_host_stage\n"
-                          'cat "$UPSTREAM_PROXY_ROUTE_FILE"', SANDBOX_ROLE="test").ok()
+                          'cat "$UPSTREAM_PROXY_ROUTE_FILE"').ok()
     assert json.loads(run.out.splitlines()[-1]) == [{"name": "api", "port": 18080, "upstream": "http://127.0.0.1:9",
                                                      "allowMethods": ["GET"]}]
-    assert "not granted to role 'test', so not proxied: admin" in run.out
+    assert "not granted, so not proxied: admin" in run.out
     assert run.env == {"UPSTREAM_PROXY_PORTS": "api:18080"}
 
 

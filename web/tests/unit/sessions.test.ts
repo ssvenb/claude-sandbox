@@ -80,12 +80,12 @@ describe('sessions', () => {
   it("reads and saves a project's settings, and adds and deletes projects", async () => {
     await server.getConfig('demo');
     await server.saveConfig('demo', { agent: 'claude' });
-    await server.addProject('demo', 'git@x:y.git');
+    await server.addProject('demo', 'git@x:y.git', 'work');
     await server.deleteProject('demo');
     expect(calls).toEqual([
       ['GET', '/api/projects/demo/config', undefined],
       ['PUT', '/api/projects/demo/config', { agent: 'claude' }],
-      ['POST', '/api/projects', { name: 'demo', repo: 'git@x:y.git' }],
+      ['POST', '/api/projects', { name: 'demo', repo: 'git@x:y.git', group: 'work' }],
       ['DELETE', '/api/projects/demo', undefined],
     ]);
   });

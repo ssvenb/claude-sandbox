@@ -11,7 +11,7 @@ export const item = (over: Partial<Item> = {}): Item => ({ url: 'https://example
 
 export const project = (over: Partial<ProjectInfo> = {}): ProjectInfo => ({ lists: [], notes: [], ...over });
 
-export const state = (sessions: Session[], projects = ['demo']): AppState => ({ projects, roles: {}, projects_file: '', sessions });
+export const state = (sessions: Session[], projects = ['demo']): AppState => ({ projects, roles: [], projects_file: '', sessions });
 
 
 /** An EventSource (jsdom has none) the test speaks for: `sources` are those open, the latest last. */

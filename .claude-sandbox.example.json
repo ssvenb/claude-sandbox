@@ -1,7 +1,8 @@
 {
   "repo": "https://github.com/owner/repo",
-  "roles": [
-    "coder"
+  "group": "work",
+  "groups": [
+    "work"
   ],
   "briefing": "Every change comes with tests. Open a pull request for your work and see its CI through.",
   "plugins": {

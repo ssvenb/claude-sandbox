@@ -28,9 +28,10 @@ def ui(tmp_path, ui_dist):
     project.mkdir()
     listing = tmp_path / "projects"
     listing.mkdir()
-    (listing / "proj.json").write_text(json.dumps({"repo": str(project), "roles": ["coder"]}))
+    (listing / "proj.json").write_text(json.dumps({"repo": str(project), "group": "work"}))
     (tmp_path / ".config/claude-sandbox").mkdir(parents=True)
     (tmp_path / ".config/claude-sandbox/roles.json").write_text(json.dumps({"coder": {}}))
+    (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work"]}))
     proc = subprocess.Popen([sys.executable, REPO / "src/server/main.py", "--port", "0", "--projects", listing,
                              ], stdout=subprocess.PIPE, text=True,
                             env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),

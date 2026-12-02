@@ -5,12 +5,12 @@ import { SettingsDialog, type OpenSettings } from '@ui/components/settings/Setti
 import type { ProjectConfig } from '@ui/api/types';
 
 const declared: ProjectConfig = { file: '/c/demo.json', exists: true, config: {}, kernel: { sections: [{ key: 'general', title: 'General' }], settings: [] }, agents: [], plugins: [] };
-const project = (opening: number): OpenSettings => ({ opening, project: '/p/demo', declared });
+const project = (opening: number): OpenSettings => ({ opening, project: '/p/demo', declared, groups: ['work'] });
 vi.mock('@ui/api/sessions', async real => ({ ...await real(), saveAuth: vi.fn(async () => ({})), saveMachine: vi.fn(async () => ({})) }));
 
 const machine: ProjectConfig = { ...declared, file: '/c/settings.json', config: { plugins: { 'ca-certs': { dir: '/certs' } } },
   plugins: [{ name: 'ca-certs', description: 'Certs', scope: 'system', defaultEnabled: false, settings: [{ key: 'dir', label: 'Certificates directory', scope: 'system' }] }] } as ProjectConfig;
-const sandbox: OpenSettings = { opening: 1, auth: { file: '/c/auth.json', exists: true, config: { gh: { type: 'pat', token: '***' } }, files: {}, types: {} }, machine, projects: ['demo'] };
+const sandbox: OpenSettings = { opening: 1, auth: { file: '/c/auth.json', exists: true, config: { gh: { type: 'pat', token: '***' } }, files: {}, types: {} }, machine, groups: [{ name: 'work', projects: ['demo'] }] };
 
 describe('SettingsDialog', () => {
   beforeEach(() => {

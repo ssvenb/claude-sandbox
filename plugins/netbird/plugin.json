@@ -2,7 +2,7 @@
   "name": "netbird",
   "title": "NetBird mesh network",
   "description": "Enrolls the container as its own NetBird peer, so the agent reaches a private mesh network without the host's peer or the NetBird PAT ever entering the sandbox.",
-  "scope": "role",
+  "scope": "project",
   "priority": 5,
   "defaultEnabled": false,
   "provides": ["mesh-network"],

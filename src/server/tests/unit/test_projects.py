@@ -41,6 +41,8 @@ def shipped(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "EXAMPLE", tmp_path / "example.json")
     monkeypatch.setenv("SANDBOX_AUTH_FILE", str(tmp_path / "auth.json"))
     monkeypatch.setenv("SANDBOX_PROJECTS_DIR", str(tmp_path / "projects"))
+    monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(tmp_path / "settings.json"))
+    put(tmp_path / "settings.json", {"groups": ["work", "home"]})
     (tmp_path / "projects").mkdir()
     return tmp_path
 
@@ -162,17 +164,19 @@ def test_a_field_applies_when_its_siblings_have_the_values_it_names(field, sibli
     ({"plugins": {"kvm": {"briefing": 1}}}, r'.plugins\["kvm"\].briefing is not a valid text'),
     ({"plugins": {"kvm": {"cpus": 2}}}, r'.plugins\["kvm"\].cpus belongs in a role'),  # a key of another file
     ({"label": "Coder"}, ".label belongs in a role"),
-    ({"roles": "coder"}, ".roles must be a list of role names"),
-    ({"roles": ["coder"]}, ".roles: no role 'coder' in .*roles.json \\(there: none\\)"),
+    ({"groups": ["work"]}, ".groups belongs in the sandbox's settings"),
+    ({"group": None}, r".group must name one of the project groups \(work, home: made in the sandbox's settings\), not None"),
+    ({"group": "play"}, "not 'play'"),
 ])
 def test_a_configuration_run_sh_would_refuse_is_refused_before_it_is_saved(shipped, config, error):
+    config = {"group": "work", **config} if isinstance(config, dict) else config
     with pytest.raises(ValueError, match=error):
         projects.write_config("p", config)
     assert not (shipped / "projects/p.json").exists()
 
 
 def test_a_configuration_is_saved_with_whatever_else_it_holds(shipped):
-    config = {"repo": "/r", "agent": "claude", "agents": {"claude": {"effort": "high"}, "other": {"x": 1}},
+    config = {"repo": "/r", "group": "home", "agent": "claude", "agents": {"claude": {"effort": "high"}, "other": {"x": 1}},
               "plugins": {"kvm": {"enabled": True, "briefing": ["a"]}, "unknown": {"enabled": 0}}, "mine": [1]}
     projects.write_config("p", config)
     got = projects.read_config("p")
@@ -189,24 +193,26 @@ def test_a_project_without_its_file_holds_nothing_and_one_not_json_is_left_to_be
             projects.read_config("p")
 
 
-def test_a_project_is_added_naming_its_repo_or_none(shipped):
-    projects.add_project("new", "~/code/new")
-    projects.add_project("scratch", " ")
-    projects.add_project("bare", None)
-    assert [json.loads((shipped / f"projects/{n}.json").read_text()) for n in ("new", "scratch", "bare")] == [{"repo": "~/code/new"}, {}, {}]
+def test_a_project_is_added_naming_its_group_and_its_repo_or_none(shipped):
+    projects.add_project("new", "~/code/new", "work")
+    projects.add_project("scratch", " ", "home")
+    projects.add_project("bare", None, "work")
+    assert [json.loads((shipped / f"projects/{n}.json").read_text()) for n in ("new", "scratch", "bare")] == [
+        {"group": "work", "repo": "~/code/new"}, {"group": "home"}, {"group": "work"}]
     with pytest.raises(errors.Conflict):
-        projects.add_project("new", "/r")
+        projects.add_project("new", "/r", "work")
 
 
-@pytest.mark.parametrize("name, repo", [("../x", "/r"), (".x", "/r"), ("-x", "/r"), ("", "/r"), (1, "/r"), ("x", 1)])
-def test_a_project_without_a_plain_name_or_a_repo_is_not_added(shipped, name, repo):
+@pytest.mark.parametrize("name, repo, group", [("../x", "/r", "work"), (".x", "/r", "work"), ("-x", "/r", "work"), ("", "/r", "work"),
+                                               (1, "/r", "work"), ("x", 1, "work"), ("x", "/r", "play"), ("x", "/r", None)])
+def test_a_project_without_a_plain_name_a_repo_or_a_group_there_is_is_not_added(shipped, name, repo, group):
     with pytest.raises(ValueError):
-        projects.add_project(name, repo)
+        projects.add_project(name, repo, group)
     assert projects.projects(shipped / "projects") == []
 
 
 def test_a_project_is_deleted_with_what_its_plugins_said_unless_it_has_sessions(shipped, monkeypatch):
-    projects.add_project("p", None)
+    projects.add_project("p", None, "work")
     monkeypatch.setattr(state, "described", {"p": {}, "q": {}})
     monkeypatch.setattr(state, "sessions", {"s": SimpleNamespace(project="p")})
     with pytest.raises(errors.Conflict, match="still has sessions"):
@@ -218,26 +224,28 @@ def test_a_project_is_deleted_with_what_its_plugins_said_unless_it_has_sessions(
         projects.delete_project("p")
 
 
-def test_a_project_names_roles_there_are(shipped, monkeypatch):
+def test_any_role_there_is_may_be_taken(shipped, monkeypatch):
     monkeypatch.setenv("SANDBOX_ROLES_FILE", str(shipped / "roles.json"))
-    (shipped / "roles.json").write_text(json.dumps({"coder": {}, "reviewer": {}}))
-    projects.write_config("p", {"roles": ["reviewer", "coder"]})
-    assert projects.allowed_roles("p") == ["reviewer", "coder"]
-    assert projects.session_role("p", "") == "reviewer" and projects.session_role("p", "coder") == "coder"
-    (shipped / "projects/p.json").write_text("{")  # unreadable: none allowed, the run says why
-    assert projects.allowed_roles("p") == []
+    assert projects.session_role("") == ""  # no roles yet: none
+    (shipped / "roles.json").write_text(json.dumps({"reviewer": {}, "coder": {}}))
+    assert projects.session_role("") == "reviewer" and projects.session_role("coder") == "coder"
+    with pytest.raises(ValueError, match="No role 'ghost'"):
+        projects.session_role("ghost")
+    assert projects.session_role("ghost", resumed=True) == "ghost"  # a resumed run keeps its own
 
 
-@pytest.mark.parametrize("scope, config, error", [
-    ("role", {"repo": "/r"}, ".repo belongs in the project's file"),
-    ("role", {"roles": []}, ".roles belongs in the project's file"),
-    ("role", {"briefing": ["a"]}, ".briefing must be a string"),
-    ("system", {"plugins": {"kvm": {"enabled": True}}}, r".plugins\[\"kvm\"\].enabled belongs in the project's file"),
+def test_a_projects_group_is_what_its_file_names(shipped):
+    projects.add_project("p", None, "work")
+    assert projects.group_of("p") == "work" and projects.group_of("none") == ""
+    (shipped / "projects/p.json").write_text("{")
+    assert projects.group_of("p") == ""
+
+
+@pytest.mark.parametrize("config, error", [
+    ({"plugins": {"kvm": {"enabled": True}}}, r".plugins\[\"kvm\"\].enabled belongs in the project's file"),
+    ({"group": "work"}, ".group belongs in the project's file"),
+    ({"groups": "work"}, "must be a list of group names"),
 ])
-def test_a_role_or_the_machines_settings_hold_only_their_own_keys(shipped, scope, config, error):
+def test_the_machines_settings_hold_only_their_own_keys(shipped, config, error):
     with pytest.raises(ValueError, match=error):
-        projects.check_config(config, scope)
-
-
-def test_a_roles_own_keys_are_its_own(shipped):
-    projects.check_config({"label": "Coder", "description": "Codes.", "briefing": "Hi.", "plugins": {"kvm": {"cpus": 2}}}, "role")
+        projects.check_config(config, "system")

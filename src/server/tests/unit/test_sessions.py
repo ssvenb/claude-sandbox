@@ -407,16 +407,16 @@ def test_removing_a_container_is_the_host_dockers_and_says_what_failed(monkeypat
 
 @pytest.fixture
 def roles(monkeypatch):
-    """The project's file allows the roles coder and reviewer, in that order."""
-    monkeypatch.setattr(sessions.projects, "allowed_roles", lambda project: ["coder", "reviewer"])
+    """The roles coder and reviewer, in that order: any project may be started as either."""
+    monkeypatch.setattr(sessions.projects.scopes, "load_roles", lambda env: {"coder": {}, "reviewer": {}})
 
 
-def test_a_new_run_takes_the_role_asked_for_or_its_projects_first(held, roles):
+def test_a_new_run_takes_the_role_asked_for_or_the_first(held, roles):
     s = start(task="review it", role="reviewer")
     assert s.role == "reviewer" and held[-1][1][-2:] == ["--role", "reviewer"]
     assert json.loads((s.dir / "meta.json").read_text())["role"] == "reviewer"
     assert start(task="code it").role == "coder"  # named, so its resume takes the same
-    with pytest.raises(ValueError, match="'/p' may not be started as 'admin': its roles are coder, reviewer"):
+    with pytest.raises(ValueError, match=r"No role 'admin' in .* \(it has: coder, reviewer\)"):
         start(task="x", role="admin")
 
 
@@ -425,7 +425,7 @@ def test_a_resumed_run_keeps_its_role(held, roles):
     s._end(0)
     again = start("resume", s.run_id)
     assert again.role == "reviewer" and held[-1][1][-2:] == ["--role", "reviewer"]
-    assert start("resume", "0a1b2c").role == ""  # one this server never saw: run.sh takes the project's first
+    assert start("resume", "0a1b2c").role == ""  # one this server never saw: run.sh takes the first
 
 
 def test_a_session_taken_back_after_a_restart_keeps_its_role(held, roles, monkeypatch):

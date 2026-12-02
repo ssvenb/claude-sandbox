@@ -1,22 +1,24 @@
-"""Scopes: the three layers a setting is made on, a file each. Every setting the sandbox, an agent
-or a plugin declares sits in one of them, as its manifest says (`"scope"` on the setting, else on
-the manifest, else "project"):
+"""Scopes: the files a setting is made in. Every setting the sandbox, an agent or a plugin declares
+sits in one of them, as its manifest says (`"scope"` on the setting, else on the manifest, else
+"project"):
 
     system   machine-wide: what concerns every sandbox       ~/.config/claude-sandbox/settings.json
-             (an agent's config directory, its mount and token, CA certificates)
-    role     per role: what does not concern every sandbox   ~/.config/claude-sandbox/roles.json,
-             but must be shareable (its agent, version,      a role per key
-             model and effort, tokens, route grants, sudo,
-             where notifications go, its briefing)
-    project  per project: what concerns only the sandboxes   ~/.config/claude-sandbox/projects/<name>.json
-             of one project (its repo, Node, setup, dev
-             server, routes, Docker)
+             (an agent's config directory, its mount and
+             token, CA certificates), and the project groups
+             ("groups")
+    project  per project: everything else (its repo, its     ~/.config/claude-sandbox/projects/<name>.json
+             group, its agent, Node, setup, dev server,
+             routes, sudo, Docker)
+    role     what a role assigns for each project group:     ~/.config/claude-sandbox/roles.json,
+             its authentication methods (token-auth's        a role per key, under "auth"
+             tokens)
 
-All three have the project file's shape ("agent" at the top, "agents", "plugins"); a key sits only
-in the file of its scope, so they never overlap, and a run's configuration is the three laid side
-by side (`merge`). A plugin's "enabled" is of the plugin's own scope. A project names the roles it
-may be started under ("roles"); a session picks one of them. A role also has a "label", a
-"description" and a "briefing", the text its agent starts with.
+The system's and the project's files have the project file's shape ("agent" at the top, "agents",
+"plugins"); a key sits only in the file of its scope, so they never overlap. A project names the
+group it is part of ("group", one of the system's "groups"), and every project can be started as
+every role. A role is a "label", a "description", a "briefing" (the text its agent starts with) and
+"auth": {group: its authentication methods there}. A run's configuration is the files laid side by
+side (`merge`), with the role's authentication methods for the project's group injected (`role_part`).
 """
 from __future__ import annotations
 
@@ -29,9 +31,11 @@ from . import Die
 
 SCOPES = ("system", "role", "project")
 # What a file of that scope holds besides the declared settings.
-OWN_KEYS = {"project": ("repo", "roles"), "role": ("label", "description", "briefing"), "system": ()}
+OWN_KEYS = {"project": ("repo", "group"), "role": ("label", "description", "briefing", "auth"), "system": ("groups",)}
+# Where a role's authentication methods for a group land in the run's configuration.
+AUTH_PATH = ("plugins", "token-auth", "tokens")
 ROLE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
-WHERE = {"system": "the sandbox's settings", "role": "a role", "project": "the project's file"}
+WHERE = {"system": "the sandbox's settings", "role": "a role's authentication methods", "project": "the project's file"}
 
 
 def config_dir(env: dict) -> Path:
@@ -73,6 +77,30 @@ def load_roles(env: dict) -> dict:
 
 def load_system(env: dict) -> dict:
     return _read(system_file(env), "Settings")
+
+
+def groups(system: dict, where: str = "Settings") -> list[str]:
+    """The project groups the system's settings define ("groups"): [] without any."""
+    found = system.get("groups", [])
+    if not isinstance(found, list) or not all(isinstance(g, str) and ROLE_NAME.fullmatch(g) for g in found):
+        raise Die(f"{where}: .groups must be a list of group names (letters, digits, '_', '-' and '.').")
+    return found
+
+
+def role_part(role: dict, group: str, where: str = "Role") -> dict:
+    """What `role` assigns to a project of `group`, in the project file's shape: its authentication
+    methods there, {} without any."""
+    auth = role.get("auth", {})
+    if not isinstance(auth, dict):
+        raise Die(f"{where}: .auth must be an object keyed by project group.")
+    tokens = auth.get(group)
+    if tokens is None:
+        return {}
+    if not isinstance(tokens, list):
+        raise Die(f"{where}: .auth[\"{group}\"] must be a list of authentication methods.")
+    part = {}
+    put(part, AUTH_PATH, tokens)
+    return part
 
 
 def _index(owners) -> dict:
@@ -154,17 +182,10 @@ def merge(parts: dict, owners) -> dict:
     return out
 
 
-def pick_role(env: dict, roles: dict, allowed: list | None, asked: str = "") -> str:
-    """The role a run takes: the one asked for, which the project must allow (`allowed`, its
-    "roles"; None: a run without a project's file, any role), else the project's first; "" for
-    none, when it names none."""
-    if allowed is not None and (not isinstance(allowed, list) or not all(isinstance(r, str) for r in allowed)):
-        raise Die("A project's \"roles\" must be a list of role names.")
-    name = asked or (allowed[0] if allowed else "")
-    if not name:
-        return ""
-    if name not in roles:
+def pick_role(env: dict, roles: dict, asked: str = "") -> str:
+    """The role a run takes: the one asked for, else the first in the roles' file; "" when there is
+    none. Every project can be started as every role."""
+    name = asked or next(iter(roles), "")
+    if name and name not in roles:
         raise Die(f"No role '{name}' in {roles_file(env)} (it has: {', '.join(sorted(roles)) or 'none'}).")
-    if allowed is not None and name not in allowed:
-        raise Die(f"The project may not be started as '{name}': its roles are {', '.join(allowed) or 'none'}.")
     return name

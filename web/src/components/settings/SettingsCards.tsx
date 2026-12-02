@@ -6,7 +6,7 @@ import { Field, type FieldProps } from './Field';
 import { isObject, ON, slot, type Holder, type Slot } from './slots';
 
 /** Which file the form edits: this machine's settings, a role's, or a project's (each setting is
- *  made in one of them, as its manifest says; a role's are its authentication methods per project group). */
+ *  made in one of them, as its manifest says; a role's are made per project group). */
 export type Scope = 'system' | 'role' | 'project';
 
 interface Props {
@@ -14,7 +14,7 @@ interface Props {
   declared: ProjectConfig;
   /** The file's scope: only the settings made in it get a control. A project's by default. */
   scope?: Scope;
-  /** The project groups there are: one a project is part of, each one a role assigns authentication methods for. */
+  /** The project groups there are: one a project is part of, each one a role sets its settings for. */
   groups?: string[];
   /** The file as it is being edited: the controls write into it. */
   draft: JsonObject;
@@ -36,8 +36,9 @@ const ROLE_FIELDS: SettingSpec[] = [
 interface Section extends CardSpec { owner?: string }
 
 /** The settings as a form, a card per section: first those the sandbox defines (General, Agent,
- *  Agents), then each agent's and plugin's own. A role's form is its own fields and, for each
- *  project group, its authentication methods there (the settings of scope "role"). An agent or a plugin puts each of its settings in one
+ *  Agents), then each agent's and plugin's own. A role's form is its own fields and a card per
+ *  project group with its settings there (those of scope "role": its authentication methods, who
+ *  works on the repo), each owner's under its name. An agent or a plugin puts each of its settings in one
  *  of the sandbox's (by its key), there under its readable name, or in one of its own (by its title;
  *  its readable name by default), never in another's. Only the settings made in `scope` get a control, each plugin switched in it a switch.
  *  Whatever the form has no control for stays as it is. */
@@ -70,16 +71,26 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
     general.fields.push(
       { spec: { type: 'string', label: 'Repository', description: 'The repo the agent works on: a path on this machine, or a git URL (cloned only in the container). Empty: a new, empty repo in the container.', placeholder: 'https://github.com/owner/repo', monospace: true },
         slot: slot(top, 'repo'), name: 'repo' },
-      { spec: { type: 'enum', label: 'Group', description: 'The project group it is part of: a session of it, whatever its role, holds the authentication methods its role assigns this group. Made in the sandbox\'s settings.', choices: groups },
+      { spec: { type: 'enum', label: 'Group', description: 'The project group it is part of: a session of it, whatever its role, takes what its role sets for this group (its authentication methods, who works on the repo). Made in the sandbox\'s settings.', choices: groups },
         slot: slot(top, 'group'), name: 'group', required: true },
     );
   else if (scope === 'role') {
     general.fields.push(...ROLE_FIELDS.map(s => field(top, '', s)));
-    const auth: Holder = create => (create ? ((draft.auth ??= {}) as JsonObject) : object(draft.auth));
-    const spec = declared.plugins.flatMap(p => p.settings).find(mine);
-    if (spec)
-      sections.push({ key: 'auth', title: 'Authentication methods', description: 'What a session of this role holds in a project of each group.',
-        fields: groups.map(g => ({ spec: { ...spec, label: g, description: `In a project of group ${g}. ${spec.description ?? ''}` }, slot: slot(auth, g), name: 'auth.' + g })) });
+    // A card per project group: what the role sets there, each agent's and plugin's under its name.
+    const owners = [...declared.agents.map(a => ['agents', a] as const), ...declared.plugins.map(p => ['plugins', p] as const)];
+    for (const g of groups) {
+      const at = (kind: 'agents' | 'plugins', name: string): Holder => create => {
+        let o: JsonObject | undefined = draft;
+        for (const k of ['groupSettings', g, kind, name]) {
+          if (create) o = ((o![k] ??= {}) as JsonObject);
+          else if (!(o = object(o?.[k]))) return undefined;
+        }
+        return o;
+      };
+      sections.push({ key: 'group-' + g, title: `Group ${g}`, description: `What a session of this role holds, and how it works, in a project of group ${g}.`,
+        fields: owners.flatMap(([kind, o]) => o.settings.filter(mine).map(s =>
+          ({ ...field(at(kind, o.name), `groupSettings.${g}.${kind}.${o.name}`, s), group: o.title ?? o.name }))) });
+    }
     return render();
   }
   for (const s of declared.kernel.settings.filter(mine)) (core.get(s.section ?? '') ?? general).fields.push(field(top, '', s));

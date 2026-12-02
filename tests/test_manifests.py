@@ -178,7 +178,7 @@ def test_the_kernel_offers_every_agent():
 
 def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     """Cut into the files of its scopes, each passes as that file: the project's in the group the
-    system's settings define, the role's authentication methods for it as a role, and the
+    system's settings define, the role's settings for it (its authentication methods, its git identity) as a role, and the
     authentications its routes name configured; a name auth.json lacks is refused."""
     file = tmp_path / "auth.json"
     file.write_text(json.dumps({"cribl": {"type": "oauth2-client"}, "azure-openai": {"type": "api-key"},
@@ -196,8 +196,9 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(tmp_path / "settings.json"))
     group = parts["project"]["group"]
     role = {k: v for k, v in parts["role"].items() if k in scopes.OWN_KEYS["role"]}
-    role["auth"] = {group: parts["role"]["plugins"]["token-auth"]["tokens"]}
-    assert parts["project"].get("repo") and role["briefing"] and role["auth"][group]  # it shows all three
+    role["groupSettings"] = {group: {k: v for k, v in parts["role"].items() if k in scopes.ROLE_PART_KEYS}}
+    assert parts["project"].get("repo") and role["briefing"] and role["groupSettings"][group]["plugins"]["token-auth"]["tokens"]
+    assert role["groupSettings"][group]["plugins"]["git-workspace"]["branchPrefix"]  # who works on the repo is the role's
 
     def check():
         projects.check_config(parts["system"], "system")

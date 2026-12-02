@@ -108,6 +108,7 @@ describe('SettingsCards', () => {
       plugins: [
         plugin({ name: 'tokens', scope: 'project', settings: [{ key: 'tokens', label: 'Tokens', description: 'Minted.', scope: 'role', type: 'list', items: { type: 'string' } }] }),
         plugin({ name: 'proxy', scope: 'project', settings: [{ key: 'routes', label: 'Routes', scope: 'project' }] }),
+        plugin({ name: 'git', scope: 'project', settings: [{ key: 'prefix', label: 'Prefix', scope: 'role' }, { key: 'base', label: 'Base', scope: 'project' }] }),
         plugin({ name: 'certs', scope: 'system', settings: [{ key: 'dir', label: 'Dir', scope: 'system' }] }),
         plugin({ name: 'status', scope: 'project', requiredAgent: 'claude', settings: [{ key: 'hook', label: 'Webhook', scope: 'project' }] }),
       ],
@@ -115,16 +116,20 @@ describe('SettingsCards', () => {
     const at = (scope: 'role' | 'project' | 'system', draft: JsonObject = {}) =>
       inForm(() => <SettingsCards declared={scoped} scope={scope} groups={['work', 'home']} draft={draft} query="" />);
 
-    it("a role's form has its own fields and, for each project group, its authentication methods there; nothing else", () => {
+    it("a role's form has its own fields and a card per project group with its settings there; nothing else", () => {
       const draft: JsonObject = {};
       at('role', draft);
-      expect(titles()).toEqual(['General', 'Authentication methods']);
+      expect(titles()).toEqual(['General', 'Group work', 'Group home']);
       expect(labels('general')).toEqual(['Label', 'Description', 'Briefing']);
-      expect(labels('auth')).toEqual(['work', 'home']);
-      expect(card('auth').textContent).toContain('In a project of group home. Minted.');
+      expect(labels('group-work')).toEqual(['Tokens', 'Prefix']);
+      expect(groups('group-home')).toEqual(['tokens', 'git']);  // each owner's under its name
+      expect(card('group-home').textContent).toContain('Minted.');
       expect(screen.queryByRole('switch', { hidden: true })).toBeNull();
-      fireEvent.click(card('auth').querySelectorAll<HTMLButtonElement>('button.add')[1]!);
-      expect(draft).toEqual({ auth: { home: [''] } });  // the home group's list, under its name
+      fireEvent.click(card('group-home').querySelector<HTMLButtonElement>('button.add')!);
+      fireEvent.change(card('group-work').querySelector<HTMLInputElement>("input[name='groupSettings.work.plugins.git.prefix']")!,
+        { target: { value: 'bot' } });
+      expect(draft).toEqual({ groupSettings: {  // each group's in the project file's shape, under its name
+        home: { plugins: { tokens: { tokens: [''] } } }, work: { plugins: { git: { prefix: 'bot' } } } } });
     });
 
     it("a project's form names its repo and its group, of those there are, and has every setting but a role's", () => {
@@ -138,6 +143,7 @@ describe('SettingsCards', () => {
       expect(draft).toEqual({ group: 'work' });
       expect(labels('agent')).toEqual(['Agent', 'Model', 'Tone']);  // which agent runs, and how: the project's
       expect(labels('plugin-proxy')).toEqual(['Routes']);
+      expect(labels('plugin-git')).toEqual(['Base']);  // its prefix is a role's
       expect(card('plugin-status')).toBeTruthy();
       expect(card('plugin-tokens').querySelector('.fields .field')).toBeNull();  // its switch only: its tokens are a role's
     });

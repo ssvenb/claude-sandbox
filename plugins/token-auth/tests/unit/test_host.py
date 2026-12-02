@@ -134,7 +134,7 @@ def test_set_still_swaps_a_kinds_authentication(sb):
 
 
 @pytest.mark.parametrize("value, message", [
-    ({"kind": "github-app"}, r'\.auth\["test"\] must be a list of authentication methods'),  # the role's, for the group
+    ({"kind": "github-app"}, r"tokens must be a list of \{kind, auth\} entries"),  # the role's, for the group
     (["coder"], r"tokens\[0\] must be an object"),
     ([{"kind": "gitlab", "auth": "x"}], r"tokens\[0\]\.kind must be one of: github-app, gcp-service-account"),
     ([{"kind": "github-app"}], r"tokens\[0\]\.auth must name one of your github-app authentications"),

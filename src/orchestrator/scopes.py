@@ -10,15 +10,17 @@ sits in one of them, as its manifest says (`"scope"` on the setting, else on the
              group, its agent, Node, setup, dev server,
              routes, sudo, Docker)
     role     what a role assigns for each project group:     ~/.config/claude-sandbox/roles.json,
-             its authentication methods (token-auth's        a role per key, under "auth"
-             tokens)
+             its authentication methods (token-auth's        a role per key, under
+             tokens), who works on the repo (git-workspace's "groupSettings"
+             branch prefix, commit author, branch guard)
 
 The system's and the project's files have the project file's shape ("agent" at the top, "agents",
 "plugins"); a key sits only in the file of its scope, so they never overlap. A project names the
 group it is part of ("group", one of the system's "groups"), and every project can be started as
 every role. A role is a "label", a "description", a "briefing" (the text its agent starts with) and
-"auth": {group: its authentication methods there}. A run's configuration is the files laid side by
-side (`merge`), with the role's authentication methods for the project's group injected (`role_part`).
+"groupSettings": {group: its settings there}, each in the project file's shape ("agents",
+"plugins") and holding only settings of scope "role". A run's configuration is the files laid side
+by side (`merge`), the role's part the one it sets for the project's group (`role_part`).
 """
 from __future__ import annotations
 
@@ -31,11 +33,11 @@ from . import Die
 
 SCOPES = ("system", "role", "project")
 # What a file of that scope holds besides the declared settings.
-OWN_KEYS = {"project": ("repo", "group"), "role": ("label", "description", "briefing", "auth"), "system": ("groups",)}
-# Where a role's authentication methods for a group land in the run's configuration.
-AUTH_PATH = ("plugins", "token-auth", "tokens")
+OWN_KEYS = {"project": ("repo", "group"), "role": ("label", "description", "briefing", "groupSettings"), "system": ("groups",)}
+# What a role's part for a group may hold at its top level: agents' and plugins' sections.
+ROLE_PART_KEYS = ("agents", "plugins")
 ROLE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
-WHERE = {"system": "the sandbox's settings", "role": "a role's authentication methods", "project": "the project's file"}
+WHERE = {"system": "the sandbox's settings", "role": "a role", "project": "the project's file"}
 
 
 def config_dir(env: dict) -> Path:
@@ -88,19 +90,18 @@ def groups(system: dict, where: str = "Settings") -> list[str]:
 
 
 def role_part(role: dict, group: str, where: str = "Role") -> dict:
-    """What `role` assigns to a project of `group`, in the project file's shape: its authentication
-    methods there, {} without any."""
-    auth = role.get("auth", {})
-    if not isinstance(auth, dict):
-        raise Die(f"{where}: .auth must be an object keyed by project group.")
-    tokens = auth.get(group)
-    if tokens is None:
+    """What `role` assigns to a project of `group`, in the project file's shape: {} without anything."""
+    per_group = role.get("groupSettings", {})
+    if not isinstance(per_group, dict):
+        raise Die(f"{where}: .groupSettings must be an object keyed by project group.")
+    part = per_group.get(group)
+    if part is None:
         return {}
-    if not isinstance(tokens, list):
-        raise Die(f"{where}: .auth[\"{group}\"] must be a list of authentication methods.")
-    part = {}
-    put(part, AUTH_PATH, tokens)
-    return part
+    if not isinstance(part, dict):
+        raise Die(f"{where}: .groupSettings[\"{group}\"] must be an object (the project file's shape).")
+    if extra := sorted(set(part) - set(ROLE_PART_KEYS)):
+        raise Die(f"{where}: .groupSettings[\"{group}\"] holds only {' and '.join(ROLE_PART_KEYS)}, not {', '.join(extra)}.")
+    return copy.deepcopy(part)
 
 
 def _index(owners) -> dict:

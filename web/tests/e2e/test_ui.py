@@ -827,14 +827,16 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
 
 
 def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
-    """A role is a briefing and, for each project group, its authentication methods, picked from
-    those of their type by name; every project can be started as every role."""
+    """A role is a briefing and, for each project group, its settings there: its authentication
+    methods, picked from those of their type by name, and who works on the repo (git-workspace's);
+    every project can be started as every role."""
     home = board.project.parent / ".config/claude-sandbox"
     (home / "auth.json").write_text(json.dumps({"coder": {"type": "github-app"}, "reviewer": {"type": "github-app"},
                                                 "openai": {"type": "api-key", "key": "never-shown"}, "gcs": {"type": "gcp-service-account"}}))
     (home / "auth.json").chmod(0o600)
     roles = home / "roles.json"
-    roles.write_text(json.dumps({"coder": {"label": "Coder", "auth": {"work": [{"kind": "github-app", "auth": "coder"}]}}}))
+    tokens = lambda name: {"token-auth": {"tokens": [{"kind": "github-app", "auth": name}]}}  # noqa: E731
+    roles.write_text(json.dumps({"coder": {"label": "Coder", "groupSettings": {"work": {"plugins": tokens("coder")}}}}))
     board.click("button[aria-label='Roles']")
     board.wait_for_selector("dialog[open] h2:text-is('Roles')")
 
@@ -848,24 +850,26 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     board.click("button[aria-label='Edit role coder']")
     board.wait_for_selector("dialog[open] h2:text-is('Role coder')")
     cards = board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)")
-    assert cards == ["general", "auth"]  # nothing else is a role's
+    assert cards == ["general", "group-work", "group-home"]  # a card per group: nothing else is a role's
     for card in cards:
         board.click(f"[data-card='{card}'] > .head .toggle")
     assert board.input_value("input[name='label']") == "Coder"
-    labels = board.eval_on_selector_all("[data-card=auth] label", "ls => ls.map(l => l.textContent)")
-    assert [g for g in labels if g in ("work", "home")] == ["work", "home"]  # a list for each group
+    heads = board.eval_on_selector_all("[data-card=group-home] h5.group", "hs => hs.map(h => h.textContent)")
+    assert heads == ["Git workspace", "Authentication methods"]  # each plugin's under its name
     options = lambda sel: board.eval_on_selector_all(sel + " option", "os => os.map(o => o.value)")  # noqa: E731
-    assert board.input_value("select[name='auth.work.0.auth']") == "coder"
-    assert options("select[name='auth.work.0.auth']") == ["", "coder", "gcs", "reviewer"]  # either kind
+    assert board.input_value("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']") == "coder"
+    assert options("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']") == ["", "coder", "gcs", "reviewer"]  # either kind
     assert "never-shown" not in board.content()  # names, never what they hold
-    board.click("[data-card='auth'] .item .head .toggle")
-    board.select_option("select[name='auth.work.0.auth']", "reviewer")
+    board.click("[data-card='group-work'] .item .head .toggle")
+    board.select_option("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']", "reviewer")
     assert board.eval_on_selector("textarea[name='briefing']", "e => e.getBoundingClientRect().height") >= 300  # a page of text
+    board.fill("input[name='groupSettings.home.plugins.git-workspace.branchPrefix']", "coder")  # in the home group only
     board.fill("textarea[name='briefing']", "You write code.")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(roles.read_text())["coder"] == {
-        "label": "Coder", "briefing": "You write code.", "auth": {"work": [{"kind": "github-app", "auth": "reviewer"}]}}
+        "label": "Coder", "briefing": "You write code.",
+        "groupSettings": {"work": {"plugins": tokens("reviewer")}, "home": {"plugins": {"git-workspace": {"branchPrefix": "coder"}}}}}
 
     # A new session of any project is started as the role picked.
     board.wait_for_selector("select[name='role'] option:text-is('Coder')", state="attached")

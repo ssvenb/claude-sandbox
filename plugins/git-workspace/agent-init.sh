@@ -15,7 +15,7 @@ else
   agent_git_name=$(agent_meta '.git.userName // empty')
   agent_git_email=$(agent_meta '.git.userEmail // empty')
 fi
-# The project's own userName/userEmail settings win over both.
+# The role's own userName/userEmail settings (for the project's group) win over both.
 agent_git_name="${GIT_USER_NAME:-$agent_git_name}"
 agent_git_email="${GIT_USER_EMAIL:-$agent_git_email}"
 

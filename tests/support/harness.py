@@ -116,17 +116,16 @@ class Sandbox:
         """A run's configuration, in the project file's shape, written where each key belongs
         (orchestrator/scopes.py): the project's file (in its group, "test" unless it names one),
         the sandbox's own settings (which define that group) and the role `role` (the only one,
-        when there is anything of it: its briefing, label and description, and token-auth's tokens
-        as its authentication methods for the project's group)."""
+        when there is anything of it: its briefing, label and description, and its settings of
+        scope "role" (token-auth's tokens, git-workspace's identity) for the project's group)."""
         parts = scopes.split(data, host_config.declared(self.env))
         path = self.tmp / "project.json"
         roles, system = self.tmp / "roles.json", self.tmp / "settings.json"
         group = parts["project"].setdefault("group", "test")
         parts["system"]["groups"] = sorted({*parts["system"].get("groups", []), group})
         own = {k: v for k, v in parts["role"].items() if k in scopes.OWN_KEYS["role"]}
-        tokens = parts["role"].get("plugins", {}).get("token-auth", {}).get("tokens")
-        if tokens is not None:
-            own.setdefault("auth", {})[group] = tokens
+        if assigned := {k: v for k, v in parts["role"].items() if k in scopes.ROLE_PART_KEYS}:
+            own["groupSettings"] = {group: assigned}
         path.write_text(json.dumps(parts["project"]))
         roles.write_text(json.dumps({role: own} if own else {}))
         system.write_text(json.dumps(parts["system"]))

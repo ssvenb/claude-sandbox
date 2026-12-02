@@ -148,13 +148,15 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     assert file.read_text().endswith("}\n") and [f for f in (ui.tmp / "projects").iterdir() if not f.name.startswith(".")] == [file]
 
     # What the sandbox, its agents and its plugins declare is checked against its type, wherever its owner
-    # keeps it; and a role's authentication methods or a setting of this machine is not a project's.
+    # keeps it; and a role's settings (its authentication methods, its git identity) or a setting of this
+    # machine is not a project's.
     for bad in ({"plugins": {"virtualization": {"docker": "yes"}}}, {"plugins": {"git-workspace": {"baseBranch": 1}}},
                 {"plugins": {"dev-server": {"command": "make", "port": "80"}}}, {"plugins": {"project-setup": {"apt": "ripgrep"}}},
                 {"plugins": {"dev-server": {"command": ["make"]}}},
                 {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "upstream": "https://x"}]}}},
                 {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "port": 70000, "upstream": "https://x"}]}}},
-                {"plugins": {"token-auth": {"tokens": []}}}, {"agents": {"claude": {"homeDir": "/h"}}},
+                {"plugins": {"token-auth": {"tokens": []}}}, {"plugins": {"git-workspace": {"userName": "Bot"}}},
+                {"agents": {"claude": {"homeDir": "/h"}}},
                 {"briefing": "B"}, {"group": "nobody"}, {"group": None}):
         assert put({"repo": "/r", "group": "work", **bad}).status == 400
     assert json.loads(file.read_text()) == config  # none of them touched it
@@ -162,10 +164,15 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
 
 def test_roles_are_made_and_every_project_may_be_started_as_each(ui):
     role = lambda name, body=None, method="PUT": ui(f"/api/roles/{name}", None if body is None else json.dumps(body).encode(), method)
-    got = json.load(role("coder", {"label": "Coder", "briefing": "Code.", "auth": {"work": []}}))
+    git = {"branchPrefix": "coder", "userName": "Coder", "userEmail": "coder@x", "branchGuard": False}
+    got = json.load(role("coder", {"label": "Coder", "briefing": "Code.",
+                                   "groupSettings": {"work": {"plugins": {"git-workspace": git}}}}))
     assert got["file"] == str(ui.tmp / ".config/claude-sandbox/roles.json") and list(got["config"]) == ["coder"]
+    assert got["config"]["coder"]["groupSettings"]["work"]["plugins"]["git-workspace"] == git
     assert role("coder", {"repo": "/r"}).status == role("coder", {"agent": "claude"}).status == 400  # a project's key
-    assert role("coder", {"auth": {"play": []}}).status == 400  # no such group
+    assert role("coder", {"groupSettings": {"play": {}}}).status == 400  # no such group
+    base = {"work": {"plugins": {"git-workspace": {"baseBranch": "main"}}}}  # the repo's: the project's
+    assert role("coder", {"groupSettings": base}).status == 400
     json.load(role("reviewer", {}))
     state = json.load(ui("/api/state"))
     assert state["roles"] == [{"name": "coder", "label": "Coder"}, {"name": "reviewer"}]
@@ -194,12 +201,13 @@ def test_token_auth_takes_one_token_per_kind_of_its_kind(ui):
     auth.write_text(json.dumps({"coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
     auth.chmod(0o600)
     file = ui.tmp / ".config/claude-sandbox/roles.json"
-    put = lambda tokens: ui("/api/roles/coder", json.dumps({"auth": {"work": tokens}}).encode(), "PUT")  # noqa: E731
+    put = lambda tokens: ui("/api/roles/coder", json.dumps(
+        {"groupSettings": {"work": {"plugins": {"token-auth": {"tokens": tokens}}}}}).encode(), "PUT")  # noqa: E731
     got = json.load(ui("/api/roles"))
     [tokens] = next(p for p in got["plugins"] if p["name"] == "token-auth")["settings"]
     assert tokens["kinds"] == ["github-app", "gcp-service-account"] and tokens["scope"] == "role"  # their names: the variables are run.sh's
     good = [{"kind": "github-app", "auth": "coder"}, {"kind": "gcp-service-account", "auth": "data"}]
-    assert put(good).status == 200 and json.loads(file.read_text())["coder"]["auth"] == {"work": good}
+    assert put(good).status == 200 and json.loads(file.read_text())["coder"]["groupSettings"]["work"]["plugins"]["token-auth"] == {"tokens": good}
     for bad, says in (([{"kind": "github-app", "auth": "data"}], "'data' is a gcp-service-account, not a github-app"),
                       ([{"kind": "github-app", "auth": "coder"}, {"kind": "github-app", "auth": "coder"}], "one of each kind"),
                       ([{"kind": "github-app"}], "auth is required")):

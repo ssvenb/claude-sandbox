@@ -60,6 +60,13 @@ def test_a_credential_that_cannot_be_minted_fails_the_run(sb):
             'credentials_start').dies("Could not mint credential 'tok':\nno key here")
 
 
+def test_what_a_successful_mint_says_is_shown_at_startup(sb):
+    """#166: mint.py's warning that the App lacks permissions must reach the user, not only the log."""
+    run = sb.bash(CREDS + 'mint() { echo "lacks checks: read" >&2; echo t; }\nquiet() { echo t; }\n'
+                  'register_credential tok 60 mint\nregister_credential other 60 quiet\ncredentials_start').ok()
+    assert run.err.count("⚠️  lacks checks: read") == 1
+
+
 def test_refresher_follows_the_wall_clock(sb):
     """sleep is stubbed to return at once and the clock to jump 61s per reading — a run that keeps
     getting suspended — so each round of the refresher finds the credential due."""

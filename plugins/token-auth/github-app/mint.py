@@ -5,7 +5,7 @@ Runs on the HOST: reads the App key from $GH_PRIVATE_KEY_FILE, which never enter
 container. The token is scoped (#85): by default to REPO_URL's repo alone, with the access the run's
 role gives it ($GH_ACCESS: write, merge, review or read); with --all to every repo of the
 installation, read-only except for issues.
-Each permission is capped at what the App was granted, so a narrower App still mints. Installation tokens are hard-capped at 1h by GitHub, so run.sh's credential
+Each permission is capped at what the App was granted, so a narrower App still mints (with a warning on stderr). Installation tokens are hard-capped at 1h by GitHub, so run.sh's credential
 refresher (../host/credentials.sh) calls this at startup and again every 40 minutes.
 """
 import json
@@ -95,6 +95,13 @@ every_repo = "--all" in sys.argv[1:] or not repo
 granted = installation.get("permissions", {})
 wanted = ALL_PERMISSIONS if every_repo else REPO_PERMISSIONS
 body = {"permissions": {k: min(v, granted[k], key=LEVELS.index) for k, v in wanted.items() if k in granted}}
+# A permission the App lacks is left out, not refused: say so, or `gh` fails later in the sandbox
+# with nothing but "Resource not accessible by integration" (#166).
+lacking = sorted(f"{k}: {v}" for k, v in wanted.items() if body["permissions"].get(k) != v)
+if lacking:
+    print(f"mint-gh-token: warning: the GitHub App's installation lacks {', '.join(lacking)}; the token "
+          "goes without, and what needs it (e.g. `gh pr checks` needs checks and statuses) will fail. "
+          "Grant it in the App's settings, then accept the new permissions on the installation.", file=sys.stderr)
 if not every_repo:
     body["repositories"] = [repo[2]]
 token = api(f"/app/installations/{installation['id']}/access_tokens", jwt, "POST", body)["token"]

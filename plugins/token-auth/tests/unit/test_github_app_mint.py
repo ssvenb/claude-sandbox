@@ -91,6 +91,33 @@ def test_github_token_is_scoped_and_capped_at_what_the_app_has(gh_env, monkeypat
     assert json.loads(api.requests[1].data) == body
 
 
+def test_github_token_names_the_permissions_the_app_lacks(gh_env, monkeypatch, capsys):
+    """#166: an App without checks/statuses still mints, but `gh pr checks` then fails in the
+    sandbox; say so on stderr instead of narrowing the token silently."""
+    monkeypatch.setenv("REPO_URL", "https://github.com/acme/widgets.git")
+    granted = {"contents": "write", "pull_requests": "read", "issues": "write", "workflows": "write",
+               "actions": "write", "metadata": "read"}
+    FakeAPI(monkeypatch, {
+        ("GET", f"{API}/repos/acme/widgets/installation"): (200, {"id": 7, "permissions": granted}),
+        ("POST", f"{API}/app/installations/7/access_tokens"): (201, {"token": "t"}),
+    })
+    run(GH_MINT)
+    out = capsys.readouterr()
+    assert out.out == "t\n"
+    assert "checks: read, pull_requests: write, statuses: read" in out.err
+
+
+def test_github_token_with_every_permission_warns_of_nothing(gh_env, monkeypatch, capsys):
+    monkeypatch.setenv("REPO_URL", "https://github.com/acme/widgets.git")
+    granted = {k: "write" for k in ("contents", "pull_requests", "issues", "workflows", "actions", "checks", "statuses")}
+    FakeAPI(monkeypatch, {
+        ("GET", f"{API}/repos/acme/widgets/installation"): (200, {"id": 7, "permissions": {**granted, "metadata": "read"}}),
+        ("POST", f"{API}/app/installations/7/access_tokens"): (201, {"token": "t"}),
+    })
+    run(GH_MINT)
+    assert capsys.readouterr().err == ""
+
+
 @pytest.mark.parametrize("access, repo, every", [
     ("write", {"contents": "write", "pull_requests": "write", "issues": "write", "workflows": "write", "actions": "write"},
      {"contents": "read", "pull_requests": "read", "issues": "write", "actions": "read"}),

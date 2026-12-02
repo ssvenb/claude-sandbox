@@ -71,6 +71,8 @@ credentials_start() {
     read -r name interval func <<<"$entry"
     credential_mint "$name" "$func" 2>"$CREDENTIALS_LOG" \
       || die "Could not mint credential '$name':"$'\n'"$(cat "$CREDENTIALS_LOG")"
+    # Minted, but with something to say (e.g. permissions the GitHub App lacks): before the TUI starts.
+    [ ! -s "$CREDENTIALS_LOG" ] || echo "⚠️  $(cat "$CREDENTIALS_LOG")" >&2
   done
 
   (

@@ -1,5 +1,5 @@
 """src/orchestrator/scopes.py and config.load_project: the files a run's configuration is made in
-(the system's, the project's, and what its role sets for the project's group), each
+(the system's, the project's, its group's, and what its role sets for that group), each
 key in the one its manifest says."""
 import json
 
@@ -18,6 +18,7 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
     at = lambda *path: scopes.scope_at(path, owners)  # noqa: E731
     assert at("repo") == at("group") == "project"
     assert at("groups") == "system"
+    assert scopes.OWN_KEYS["group"] == ()  # a group's file holds declared settings alone
     assert at("briefing") == at("label") == at("description") == at("groupSettings") == "role"
     assert at("agent") == at("agentVersion") == "project"
     assert at("agents", "claude", "effort") == at("agents", "claude", "model") == "project"
@@ -27,8 +28,8 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
     assert at("plugins", "token-auth", "tokens") == "role"  # what a role assigns per group
     assert at("plugins", "token-auth", "enabled") == "project"
     assert at("plugins", "git-workspace", "baseBranch") == at("plugins", "git-workspace", "enabled") == "project"
-    for key in ("branchGuard", "branchPrefix", "userName", "userEmail"):  # who works on the repo: the role's
-        assert at("plugins", "git-workspace", key) == "role", key
+    for key in ("branchGuard", "branchPrefix", "userName", "userEmail"):  # who works on the repo: the group's
+        assert at("plugins", "git-workspace", key) == "group", key
     assert at("plugins", "upstream-proxy", "routes") == at("plugins", "permissions", "sudo") == "project"
     assert at("plugins", "vs-code", "cleanup") == at("plugins", "vs-code", "enabled") == "project"
     assert at("plugins", "nobody", "x") == at("whatever") == "project"   # undeclared: the project's
@@ -42,7 +43,8 @@ def test_split_and_merge_are_each_others_inverse(owners):
     parts = scopes.split(whole, owners)
     assert parts == {
         "system": {"groups": ["work"], "agents": {"claude": {"homeDir": "/h"}}, "plugins": {"ca-certs": {"enabled": True}}},
-        "role": {"plugins": {"token-auth": {"tokens": []}, "git-workspace": {"branchGuard": False}}},
+        "group": {"plugins": {"git-workspace": {"branchGuard": False}}},
+        "role": {"plugins": {"token-auth": {"tokens": []}}},
         "project": {"repo": "/r", "group": "work", "agent": "claude", "agents": {"claude": {"effort": "high"}},
                     "plugins": {"git-workspace": {"baseBranch": "main"}}}}
     assert scopes.merge(parts, owners) == whole
@@ -58,7 +60,9 @@ def test_misplaced_keys_are_named_with_the_file_they_belong_in(owners):
     assert scopes.misplaced({"briefing": "B", "plugins": {"token-auth": {"tokens": []}}, "repo": "x"}, "project", owners) == [
         ".briefing belongs in a role", '.plugins["token-auth"].tokens belongs in a role']
     assert scopes.misplaced({"plugins": {"git-workspace": {"userName": "Bot"}}}, "project", owners) == [
-        '.plugins["git-workspace"].userName belongs in a role']
+        '.plugins["git-workspace"].userName belongs in the project group\'s settings']
+    assert scopes.misplaced({"plugins": {"git-workspace": {"userName": "Bot"}}}, "role", owners) == [
+        '.plugins["git-workspace"].userName belongs in the project group\'s settings']
     assert scopes.misplaced({"repo": "x", "groups": []}, "system", owners) == [".repo belongs in the project's file"]
     assert scopes.misplaced({"groups": []}, "project", owners) == [".groups belongs in the sandbox's settings"]
 
@@ -88,29 +92,39 @@ def test_the_groups_are_the_systems_names():
 
 # --- load_project: the run's configuration ---------------------------------------------------
 
-def files(sb, project=None, roles=None, system=None):
+def files(sb, project=None, roles=None, system=None, groups=None):
+    """The run's files: the project's, the roles, the system's, and `groups`, {name: its settings}."""
     for name, data, var in (("project.json", project, "PROJECT_CONFIG_FILE"), ("roles.json", roles, "SANDBOX_ROLES_FILE"),
                             ("settings.json", system, "SANDBOX_SETTINGS_FILE")):
         path = sb.tmp / name
         if data is not None:
             path.write_text(json.dumps(data))
         sb.env[var] = str(path)
+    sb.env["SANDBOX_GROUPS_DIR"] = str(sb.tmp / "groups")
+    (sb.tmp / "groups").mkdir(exist_ok=True)
+    for name, data in (groups or {}).items():
+        (sb.tmp / "groups" / f"{name}.json").write_text(json.dumps(data))
 
 
 WORK = {"groups": ["work", "home"], "plugins": {"ca-certs": {"dir": "/certs"}}}
 TOKENS = {"work": [{"kind": "github-app", "auth": "w"}], "home": [{"kind": "github-app", "auth": "h"}]}
 
 
-def per_group(tokens=TOKENS, **git):
-    """A role's "groupSettings": in each group its tokens there, and git-workspace's `git` settings for it."""
-    return {g: {"plugins": {"token-auth": {"tokens": t}, **({"git-workspace": git[g]} if g in git else {})}}
-            for g, t in tokens.items()}
+def per_group(tokens=TOKENS):
+    """A role's "groupSettings": in each group its tokens there."""
+    return {g: {"plugins": {"token-auth": {"tokens": t}}} for g, t in tokens.items()}
 
 
-def test_the_run_takes_the_first_role_its_auth_for_the_projects_group_and_the_systems_settings(sb):
+def git(**settings):
+    """A group's settings: git-workspace's `settings`."""
+    return {"plugins": {"git-workspace": settings}}
+
+
+def test_the_run_takes_the_first_role_its_auth_for_the_projects_group_the_groups_and_the_systems_settings(sb):
     files(sb, {"group": "work", "plugins": {"git-workspace": {"baseBranch": "trunk"}}},
-          {"coder": {"briefing": ["Write tests.", "Open a PR."], "groupSettings": per_group(work={"branchPrefix": "coder"})},
-           "reviewer": {"groupSettings": per_group({"home": TOKENS["home"]})}}, WORK)
+          {"coder": {"briefing": ["Write tests.", "Open a PR."], "groupSettings": per_group()},
+           "reviewer": {"groupSettings": per_group({"home": TOKENS["home"]})}}, WORK,
+          {"work": git(branchPrefix="coder"), "home": git(branchPrefix="home")})
     project = config.load_project(sb._env({}))
     assert (project.role, project.briefing, project.own) == ("coder", "Write tests.\nOpen a PR.", True)
     assert project.config == {"group": "work", "groups": ["work", "home"],
@@ -119,15 +133,15 @@ def test_the_run_takes_the_first_role_its_auth_for_the_projects_group_and_the_sy
     reviewer = config.load_project(sb._env({}), "reviewer")  # any project may be started as any role
     assert (reviewer.role, reviewer.briefing) == ("reviewer", "")
     assert "token-auth" not in reviewer.config["plugins"]  # it has none for this group
-    assert reviewer.config["plugins"]["git-workspace"] == {"baseBranch": "trunk"}
+    assert reviewer.config["plugins"]["git-workspace"] == {"baseBranch": "trunk", "branchPrefix": "coder"}  # the group's, whatever the role
     run = sb.staged('echo "$GH_AUTH $BASE_BRANCH $CA_CERTS_DIR"', SANDBOX_ROLE="coder").ok()
     assert run.out.endswith("w trunk /certs\n")
-    assert sb.plugin("git-workspace", HOST_CWD="", SANDBOX_ROLE="coder").ok().env["BRANCH_PREFIX"] == "coder"
-    assert "BRANCH_PREFIX" not in sb.plugin("git-workspace", HOST_CWD="", SANDBOX_ROLE="reviewer").ok().env
+    for role in ("coder", "reviewer"):
+        assert sb.plugin("git-workspace", HOST_CWD="", SANDBOX_ROLE=role).ok().env["BRANCH_PREFIX"] == "coder"
 
 
-def test_another_group_takes_the_roles_settings_of_its_own(sb):
-    files(sb, {"group": "home"}, {"coder": {"groupSettings": per_group(work={"userName": "W"}, home={"userName": "H"})}}, WORK)
+def test_another_group_takes_the_roles_settings_and_its_own(sb):
+    files(sb, {"group": "home"}, {"coder": {"groupSettings": per_group()}}, WORK, {"work": git(userName="W"), "home": git(userName="H")})
     plugins = config.load_project(sb._env({})).config["plugins"]
     assert plugins["token-auth"] == {"tokens": TOKENS["home"]} and plugins["git-workspace"] == {"userName": "H"}
     assert sb.plugin("git-workspace", HOST_CWD="").ok().env["GIT_USER_NAME"] == "H"
@@ -136,7 +150,7 @@ def test_another_group_takes_the_roles_settings_of_its_own(sb):
 def test_without_roles_a_project_runs_as_none(sb):
     files(sb, {"group": "work", "repo": ""}, {}, {"groups": ["work"]})
     project = config.load_project(sb._env({}))
-    assert (project.role, project.config) == ("", {"group": "work", "repo": "", "groups": ["work"]})
+    assert (project.role, project.config) == ("", {"group": "work", "repo": "", "groups": ["work"]})  # no group file: nothing of it
 
 
 def test_a_run_without_a_projects_file_takes_a_roles_briefing_but_no_authentication(sb):
@@ -146,21 +160,26 @@ def test_a_run_without_a_projects_file_takes_a_roles_briefing_but_no_authenticat
     assert (project.briefing, project.config) == ("B", None)
 
 
-@pytest.mark.parametrize("project, roles, asked, message", [
-    ({"group": "work"}, {"coder": {}}, "reviewer", "No role 'reviewer'"),
-    ({}, {}, "", ".group must name one of the project groups"),
-    ({"group": "nope"}, {}, "", ".group must name one of the project groups in"),
-    ({"group": "work"}, {"coder": {"groupSettings": {"work": "x"}}}, "", "Role 'coder' in"),
-    ({"group": "work"}, {"coder": {"groupSettings": {"work": {"plugins": {"git-workspace": {"baseBranch": "x"}}}}}}, "",
-     "baseBranch belongs in the project's file"),  # the repo's, not who works on it
-    ({"group": "work", "plugins": {"git-workspace": {"branchPrefix": "p"}}}, {}, "", ".branchPrefix belongs in a role"),
-    ({"group": "work", "agent": "claude", "briefing": "B"}, {}, "", ".briefing belongs in a role"),
-    ({"group": "work"}, {"bad name": {}}, "", "'bad name' is not a role name"),
-    ({"group": "work"}, {"coder": []}, "", ".coder must be an object"),
-    ({"group": "work"}, [], "", "must be a JSON object"),
+@pytest.mark.parametrize("project, roles, asked, message, groups", [
+    ({"group": "work"}, {"coder": {}}, "reviewer", "No role 'reviewer'", None),
+    ({}, {}, "", ".group must name one of the project groups", None),
+    ({"group": "nope"}, {}, "", ".group must name one of the project groups in", None),
+    ({"group": "work"}, {"coder": {"groupSettings": {"work": "x"}}}, "", "Role 'coder' in", None),
+    ({"group": "work"}, {"coder": {"groupSettings": {"work": git(baseBranch="x")}}}, "",
+     "baseBranch belongs in the project's file", None),  # the repo's, not who works on it
+    ({"group": "work"}, {"coder": {"groupSettings": {"work": git(branchPrefix="x")}}}, "",
+     "branchPrefix belongs in the project group's settings", None),  # the group's, whatever the role
+    ({"group": "work", "plugins": {"git-workspace": {"branchPrefix": "p"}}}, {}, "", ".branchPrefix belongs in the project group's", None),
+    ({"group": "work"}, {}, "", "Group 'work' settings", {"work": git(baseBranch="x")}),
+    ({"group": "work"}, {}, "", "baseBranch belongs in the project's file", {"work": git(baseBranch="x")}),
+    ({"group": "work"}, {}, "", "Group 'work' settings", {"work": []}),
+    ({"group": "work", "agent": "claude", "briefing": "B"}, {}, "", ".briefing belongs in a role", None),
+    ({"group": "work"}, {"bad name": {}}, "", "'bad name' is not a role name", None),
+    ({"group": "work"}, {"coder": []}, "", ".coder must be an object", None),
+    ({"group": "work"}, [], "", "must be a JSON object", None),
 ])
-def test_what_a_run_refuses(sb, project, roles, asked, message):
-    files(sb, project, roles, WORK)
+def test_what_a_run_refuses(sb, project, roles, asked, message, groups):
+    files(sb, project, roles, WORK, groups)
     with pytest.raises(orchestrator.Die, match=message.replace("(", r"\(").replace(".", r"\.")):
         config.load_project(sb._env({}), asked)
 

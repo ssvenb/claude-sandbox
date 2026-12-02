@@ -2,7 +2,7 @@
 // running, grouped by project, and on the right each project with what its plugins list.
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { message } from '../api/client';
-import { getAuth, getConfig, getGroups, getMachine, getRoles } from '../api/sessions';
+import { getAuth, getConfig, getGroup, getGroups, getMachine, getRoles } from '../api/sessions';
 import { groupsOf } from '../components/settings/slots';
 import type { Session } from '../api/types';
 import { Loading } from '../components/common/Spinner';
@@ -44,11 +44,14 @@ export default function Dashboard() {
     return { roles, role, groups: groupsOf(machine) };
   }), [open]);
   const configureSandbox = useCallback(() => open(async () => {
-    const [auth, machine, { groups }] = await Promise.all([getAuth(), getMachine(), getGroups()]);
-    return { auth, machine, groups };
+    const [auth, machine] = await Promise.all([getAuth(), getMachine()]);
+    return { auth, machine };
   }), [open]);
-  const actions = useMemo<DashboardActions>(() => ({ start, stop, remove, show, openItem, configure, configureSandbox, configureRoles }),
-    [start, stop, remove, show, openItem, configure, configureSandbox, configureRoles]);
+  const configureProjects = useCallback(() => open(async () => ({ projects: (await getGroups()).groups })), [open]);
+  const editGroup = useCallback((group: string) => void open(async () => ({ group, declared: await getGroup(group) })), [open]);
+  const configureAgents = useCallback(() => open(async () => ({ agents: await getMachine() })), [open]);
+  const actions = useMemo<DashboardActions>(() => ({ start, stop, remove, show, openItem, configure, configureSandbox, configureProjects, configureAgents, configureRoles }),
+    [start, stop, remove, show, openItem, configure, configureSandbox, configureProjects, configureAgents, configureRoles]);
 
   const itemsOf = (s: Session) => tiedItems(state, plugins, s);
   const groups = state.projects.map(project => ({ project, sessions: runningIn(state, project) })).filter(g => g.sessions.length);
@@ -82,7 +85,7 @@ export default function Dashboard() {
           </>
         )}
       </main>
-      <SettingsDialog settings={settings} onClose={() => setSettings(null)} onEditRole={editRole} onSaved={project => (project ? [project] : state.projects).forEach(p => void reload(p))} />
+      <SettingsDialog settings={settings} onClose={() => setSettings(null)} onEditRole={editRole} onEditGroup={editGroup} onEditProject={p => void configure(p)} onSaved={project => (project ? [project] : state.projects).forEach(p => void reload(p))} />
     </DashboardContext>
   );
 }

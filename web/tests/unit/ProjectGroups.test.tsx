@@ -1,15 +1,16 @@
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Group, JsonObject } from '@ui/api/types';
+import type { Group } from '@ui/api/types';
 import { ProjectGroups } from '@ui/components/settings/ProjectGroups';
-import { inForm } from './controls';
 import { serve } from './fixtures';
 
 let server: ReturnType<typeof serve>;
 const WORK: Group[] = [{ name: 'work', projects: ['api', 'shop'] }, { name: 'home', projects: [] }];
-const show = (groups: Group[], machine: JsonObject = {}, onChanged = vi.fn()) =>
-  ({ ...inForm(() => <ProjectGroups groups={groups} machine={machine} query="" onChanged={onChanged} />), onChanged, machine });
-const listed = () => [...document.querySelectorAll('[data-card=projects] section')].map(s => [
+const show = (groups: Group[], onChanged = vi.fn()) => {
+  const props = { onChanged, onEditGroup: vi.fn(), onEditProject: vi.fn(), onClose: vi.fn() };
+  return { ...render(<ProjectGroups groups={groups} {...props} />), ...props };
+};
+const listed = () => [...document.querySelectorAll('form.projects-list section')].map(s => [
   s.querySelector('.head b')!.textContent, [...s.querySelectorAll('.project-row span')].map(p => p.textContent)]);
 const type = (name: string, value: string) =>
   fireEvent.change(screen.getByRole('textbox', { name, hidden: true }), { target: { value } });
@@ -27,7 +28,7 @@ describe('ProjectGroups', () => {
     show([]);
     expect(screen.getByRole('textbox', { name: "New group's name", hidden: true })).toBeTruthy();
     expect(screen.queryByRole('textbox', { name: /New project's name/, hidden: true })).toBeNull();
-    expect(document.querySelector('[data-card=projects] .hint')!.textContent).toContain('Add a project group first');
+    expect(document.querySelector('form.projects-list .hint')!.textContent).toContain('Add a project group first');
   });
 
   it('lists each group with its projects, a project added under each', () => {
@@ -37,14 +38,13 @@ describe('ProjectGroups', () => {
     expect(document.querySelector('[aria-label="Group home"] .hint')!.textContent).toBe('No projects in this group yet.');
   });
 
-  it("adds a group at once, and keeps this machine's draft of the groups in step", async () => {
+  it('adds a group at once', async () => {
     server.routes['POST /api/groups'] = { groups: [...WORK, { name: 'play', projects: [] }] };
-    const { machine, onChanged } = show(WORK, { groups: ['work', 'home'] });
+    const { onChanged } = show(WORK);
     type("New group's name", ' play ');
     await click('+ Add group');
     expect(server.calls).toEqual([['POST /api/groups', { name: 'play' }]]);
     expect(listed().map(([g]) => g)).toEqual(['work', 'home', 'play']);
-    expect(machine).toEqual({ groups: ['work', 'home', 'play'] });  // saving the form keeps it
     expect(onChanged).toHaveBeenCalled();
   });
 
@@ -63,11 +63,10 @@ describe('ProjectGroups', () => {
     server.routes['DELETE /api/groups/work'] = new Error("a project group to remove is still used by project api");
     server.routes['DELETE /api/projects/shop'] = {};
     server.routes['GET /api/groups'] = { groups: [{ name: 'work', projects: ['api'] }, WORK[1]!] };
-    const { machine } = show(WORK, { groups: ['work', 'home'] });
+    show(WORK);
     await click('Delete group work');
-    expect(confirm).toHaveBeenCalledWith('Delete the project group work?');
+    expect(confirm).toHaveBeenCalledWith('Delete the project group work? Its settings go with it.');
     expect(screen.getByRole('alert', { hidden: true }).textContent).toContain('still used by project api');
-    expect(machine).toEqual({ groups: ['work', 'home'] });
     await click('Delete project shop');
     expect(listed()).toEqual([['work', ['api']], ['home', []]]);
   });
@@ -76,5 +75,16 @@ describe('ProjectGroups', () => {
     show([...WORK, { name: '', projects: ['stray'] }]);
     expect(listed()[2]).toEqual(['In no group', ['stray']]);
     expect(screen.queryByRole('button', { name: 'Delete group ', hidden: true })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Settings of group ', hidden: true })).toBeNull();  // no group: no settings
+  });
+
+  it("opens a group's settings or a project's from its gear, and closes", () => {
+    const { onEditGroup, onEditProject, onClose } = show(WORK);
+    fireEvent.click(screen.getByRole('button', { name: 'Settings of group home', hidden: true }));
+    expect(onEditGroup).toHaveBeenCalledWith('home');
+    fireEvent.click(screen.getByRole('button', { name: 'Settings of project shop', hidden: true }));
+    expect(onEditProject).toHaveBeenCalledWith('shop');
+    fireEvent.click(screen.getByRole('button', { name: 'Close', hidden: true }));
+    expect(onClose).toHaveBeenCalled();
   });
 });

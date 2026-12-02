@@ -63,7 +63,7 @@ class Project:
     """The project's file, if any, its checkout on this machine, and the role the run takes."""
     cwd: str
     config_file: str
-    config: dict | None = None             # the run's configuration: the project's file, the system's, its role's for the group
+    config: dict | None = None             # the run's configuration: the project's file, its group's, the system's, its role's for the group
     own: bool = False                      # whether there is a project's file
     role: str = ""                         # the role it runs as ("": none)
     briefing: str = ""                     # that role's briefing
@@ -95,8 +95,8 @@ def load_project(env: dict, role: str | None = None) -> Project:
     """The run's configuration: the project's file (PROJECT_CONFIG_FILE, which `--project` sets),
     if any, for the checkout at $HOST_CWD, with the role it runs as (`role`, else $SANDBOX_ROLE,
     else the first role) and the sandbox's own settings laid beside it (scopes.py). A project's
-    file names its group, one of the system's; what the role assigns that group (its
-    authentication methods, who works on the repo) is the run's."""
+    file names its group, one of the system's; that group's settings (who works on the repo) and
+    what the role assigns it (its authentication methods) are the run's."""
     project = Project(env.get("HOST_CWD") or ".", env.get("PROJECT_CONFIG_FILE") or "")
     owners = declared(env)
     path = Path(project.config_file)
@@ -122,7 +122,12 @@ def load_project(env: dict, role: str | None = None) -> Project:
         project.own = True
     roles = scopes.load_roles(env)
     project.role = scopes.pick_role(env, roles, role or env.get("SANDBOX_ROLE") or "")
-    parts = {"project": own or {}, "role": {}, "system": system}
+    parts = {"project": own or {}, "group": {}, "role": {}, "system": system}
+    if own is not None:
+        parts["group"] = scopes.load_group(env, own["group"])
+        at = f"Group '{own['group']}' settings '{scopes.group_file(env, own['group'])}'"
+        _check_shape(parts["group"], at)
+        _refuse_misplaced(parts["group"], "group", at, owners)
     if project.role:
         found = roles[project.role]
         where = f"Role '{project.role}' in {scopes.roles_file(env)}"

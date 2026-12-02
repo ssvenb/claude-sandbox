@@ -15,11 +15,15 @@ describe('BoardMenu', () => {
     expect(screen.getByRole('button', { name: 'Menu' }).getAttribute('popovertarget')).toBe('board-menu');
   });
 
-  it('opens the roles; this machine has no entry of its own (it is in Settings)', () => {
+  it('opens the projects, the agents and the roles, each from an entry of its own', () => {
     const { actions } = onBoard(<BoardMenu />);
     Object.assign(document.getElementById('board-menu')!, { hidePopover: vi.fn() });
-    fireEvent.click(screen.getByRole('button', { name: 'Roles', hidden: true }));
-    expect(actions.configureRoles).toHaveBeenCalled();
+    const entries = [...document.querySelectorAll('#board-menu button.term')].map(b => b.getAttribute('aria-label'));
+    expect(entries.slice(0, 4)).toEqual(['Projects', 'Agents', 'Sandbox settings', 'Roles']);
+    for (const [name, action] of [['Projects', actions.configureProjects], ['Agents', actions.configureAgents], ['Roles', actions.configureRoles]] as const) {
+      fireEvent.click(screen.getByRole('button', { name, hidden: true }));
+      expect(action).toHaveBeenCalled();
+    }
     expect(screen.queryByRole('button', { name: 'This machine', hidden: true })).toBeNull();
   });
 

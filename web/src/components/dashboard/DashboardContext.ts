@@ -13,8 +13,12 @@ export interface DashboardActions {
   openItem: (e: MouseEvent, item: Item, s?: Session) => void;
   /** Opens a project's settings. */
   configure: (project: string) => Promise<void>;
-  /** Opens the sandbox's own settings: the projects, your authentications and this machine's settings. */
+  /** Opens the sandbox's own settings: your authentications and this machine's settings. */
   configureSandbox: () => Promise<void>;
+  /** Opens the projects, by project group, each group's settings and each project's behind their gears. */
+  configureProjects: () => Promise<void>;
+  /** Opens the agents' settings on this machine: their config directories, mounts and tokens. */
+  configureAgents: () => Promise<void>;
   /** Opens the roles: who an agent is, and its authentication methods per project group. */
   configureRoles: () => Promise<void>;
 }

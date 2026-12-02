@@ -828,8 +828,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
 
 def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     """A role is a briefing and, for each project group, its settings there: its authentication
-    methods, picked from those of their type by name, and who works on the repo (git-workspace's);
-    every project can be started as every role."""
+    methods, picked from those of their type by name; every project can be started as every role."""
     home = board.project.parent / ".config/claude-sandbox"
     (home / "auth.json").write_text(json.dumps({"coder": {"type": "github-app"}, "reviewer": {"type": "github-app"},
                                                 "openai": {"type": "api-key", "key": "never-shown"}, "gcs": {"type": "gcp-service-account"}}))
@@ -855,7 +854,7 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
         board.click(f"[data-card='{card}'] > .head .toggle")
     assert board.input_value("input[name='label']") == "Coder"
     heads = board.eval_on_selector_all("[data-card=group-home] h5.group", "hs => hs.map(h => h.textContent)")
-    assert heads == ["Git workspace", "Authentication methods"]  # each plugin's under its name
+    assert heads == ["Authentication methods"]  # each plugin's under its name; who works on the repo is the group's
     options = lambda sel: board.eval_on_selector_all(sel + " option", "os => os.map(o => o.value)")  # noqa: E731
     assert board.input_value("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']") == "coder"
     assert options("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']") == ["", "coder", "gcs", "reviewer"]  # either kind
@@ -863,13 +862,12 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     board.click("[data-card='group-work'] .item .head .toggle")
     board.select_option("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']", "reviewer")
     assert board.eval_on_selector("textarea[name='briefing']", "e => e.getBoundingClientRect().height") >= 300  # a page of text
-    board.fill("input[name='groupSettings.home.plugins.git-workspace.branchPrefix']", "coder")  # in the home group only
     board.fill("textarea[name='briefing']", "You write code.")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(roles.read_text())["coder"] == {
         "label": "Coder", "briefing": "You write code.",
-        "groupSettings": {"work": {"plugins": tokens("reviewer")}, "home": {"plugins": {"git-workspace": {"branchPrefix": "coder"}}}}}
+        "groupSettings": {"work": {"plugins": tokens("reviewer")}}}
 
     # A new session of any project is started as the role picked.
     board.wait_for_selector("select[name='role'] option:text-is('Coder')", state="attached")
@@ -888,39 +886,44 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     assert list(json.loads(roles.read_text())) == ["reviewer"]
 
 
-def test_the_menus_settings_hold_this_machines_own(board):
+def test_the_menus_settings_and_agents_hold_this_machines_own(board):
+    file = board.project.parent / ".config/claude-sandbox/settings.json"
     board.click("button[aria-label='Sandbox settings']")
     board.wait_for_selector("dialog[open] h2:has-text('Sandbox settings')")
     assert board.query_selector("[data-card='plugin-ca-certs']") and not board.query_selector("[data-card='plugin-permissions']")
     assert not board.query_selector("[data-card='plugin-agent-status']")  # a project's
-    board.click("[data-card='agents'] > .head .toggle")  # one Agents block: each one's directory, mount and token
+    assert not board.query_selector("[data-card='agents']") and not board.query_selector("[data-card='projects']")  # the menu's own
+    board.click("button[name='enabled-ca-certs']")
+    board.click("dialog button[type=submit]")
+    board.wait_for_selector("dialog[open]", state="detached")
+    assert json.loads(file.read_text()) == {"groups": ["work", "home"], "plugins": {"ca-certs": {"enabled": True}}}
+
+    # The agents: one block, each one's directory, mount and token; the rest of the file kept.
+    board.click("button[aria-label='Agents']")
+    board.wait_for_selector("dialog[open] h2:text-is('Agents')")
+    assert board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)") == ["agents"]
+    board.click("[data-card='agents'] > .head .toggle")
     assert board.eval_on_selector_all("[data-card='agents'] h5.group", "hs => hs.map(h => h.textContent)") == ["Claude Code", "GitHub Copilot"]
     for agent in ("claude", "copilot"):
         for name in ("homeDir", "homeMount", "auth"):
             assert board.query_selector(f"[name='agents.{agent}.{name}']"), (agent, name)
-    board.click("button[name='enabled-ca-certs']")
+    board.fill("input[name='agents.claude.homeDir']", "/h")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
-    file = board.project.parent / ".config/claude-sandbox/settings.json"
-    assert json.loads(file.read_text()) == {"groups": ["work", "home"], "plugins": {"ca-certs": {"enabled": True}}}
+    assert json.loads(file.read_text()) == {"groups": ["work", "home"], "plugins": {"ca-certs": {"enabled": True}},
+                                            "agents": {"claude": {"homeDir": "/h"}}}
 
 
-def test_the_menus_settings_add_and_delete_groups_and_their_projects_and_edit_your_authentications(board):
-    auth = board.project.parent / ".config/claude-sandbox/auth.json"
-    auth.parent.mkdir(parents=True, exist_ok=True)
-    auth.write_text(json.dumps({"coder": {"type": "github-app", "appId": "1", "privateKeyFile": "~/k.pem", "extra": 1}}))
-    board.click("button[aria-label='Sandbox settings']")
-    board.wait_for_selector("dialog[open] h2:has-text('Sandbox settings')")
-
-    for card in ("projects", "auth"):  # folded to their heads until clicked
-        board.click(f"[data-card={card}] > .head .toggle")
+def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_groups_settings(board):
+    board.click("button[aria-label='Projects']")
+    board.wait_for_selector("dialog[open] h2:text-is('Projects')")
 
     # Groups, each listing its projects; a project is added under its group. All at once.
     settings = board.project.parent / ".config/claude-sandbox/settings.json"
-    groups = lambda: board.eval_on_selector_all("[data-card=projects] section .head b", "bs => bs.map(b => b.textContent)")  # noqa: E731
+    groups = lambda: board.eval_on_selector_all("form.projects-list section .head b", "bs => bs.map(b => b.textContent)")  # noqa: E731
     assert groups() == ["work", "home"] and board.text_content("[aria-label='Group work'] .project-row span") == "proj"
     board.fill("input[name='new-group']", "play")
-    board.click("[data-card=projects] button:text-is('+ Add group')")
+    board.click("form.projects-list button:text-is('+ Add group')")
     board.wait_for_selector("[aria-label='Group play']")
     assert json.loads(settings.read_text())["groups"] == ["work", "home", "play"]
     board.fill("input[name='new-project.play.name']", "other")
@@ -937,6 +940,34 @@ def test_the_menus_settings_add_and_delete_groups_and_their_projects_and_edit_yo
     board.click("button[aria-label='Delete group play']")
     board.wait_for_selector("[aria-label='Group play']", state="detached")
     assert json.loads(settings.read_text())["groups"] == ["work", "home"]
+
+    # A group's settings, behind its gear: who works on the repo, for every project of it.
+    board.click("button[aria-label='Settings of group work']")
+    board.wait_for_selector("dialog[open] h2:text-is('Group work')")
+    assert board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)") == ["plugin-git-workspace"]
+    board.click("[data-card='plugin-git-workspace'] > .head .toggle")
+    assert not board.query_selector("[name='plugins.git-workspace.baseBranch']")  # the project's
+    board.fill("input[name='plugins.git-workspace.branchPrefix']", "bot")
+    board.click("dialog button[type=submit]")
+    board.wait_for_selector("dialog[open]", state="detached")
+    group = board.project.parent / ".config/claude-sandbox/groups/work.json"
+    assert json.loads(group.read_text()) == {"plugins": {"git-workspace": {"branchPrefix": "bot"}}}
+
+    # A project's settings, behind its gear.
+    board.click("button[aria-label='Projects']")
+    board.click("button[aria-label='Settings of project proj']")
+    board.wait_for_selector("dialog[open] h2:text-is('proj settings')")
+    assert not board.query_selector("[name='plugins.git-workspace.branchPrefix']")  # the group's
+    board.click("dialog button:text-is('Cancel')")
+
+
+def test_the_menus_settings_edit_your_authentications(board):
+    auth = board.project.parent / ".config/claude-sandbox/auth.json"
+    auth.parent.mkdir(parents=True, exist_ok=True)
+    auth.write_text(json.dumps({"coder": {"type": "github-app", "appId": "1", "privateKeyFile": "~/k.pem", "extra": 1}}))
+    board.click("button[aria-label='Sandbox settings']")
+    board.wait_for_selector("dialog[open] h2:has-text('Sandbox settings')")
+    board.click("[data-card=auth] > .head .toggle")  # folded to its head until clicked
 
     # Authentications: an entry each, its fields those of its type; what the form has none for is kept.
     assert board.input_value("input[name='auth.0.appId']") == "1"

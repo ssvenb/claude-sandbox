@@ -122,7 +122,7 @@ def test_every_scope_is_one_of_the_three_files(owner, path):
     """Where each setting is made (src/orchestrator/scopes.py): the manifest's own, each setting's."""
     manifest = json.loads(path.read_text())
     for scope in [manifest.get("scope", "project"), *(s.get("scope", "project") for s in manifest.get("settings", []))]:
-        assert scope in ("system", "role", "project"), owner
+        assert scope in ("system", "group", "role", "project"), owner
 
 
 KERNEL = json.loads((REPO / "src/orchestrator/kernel.json").read_text())
@@ -178,8 +178,8 @@ def test_the_kernel_offers_every_agent():
 
 def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     """Cut into the files of its scopes, each passes as that file: the project's in the group the
-    system's settings define, the role's settings for it (its authentication methods, its git identity) as a role, and the
-    authentications its routes name configured; a name auth.json lacks is refused."""
+    system's settings define, that group's settings (who works on the repo), the role's settings
+    for it (its authentication methods) as a role, and the authentications its routes name configured; a name auth.json lacks is refused."""
     file = tmp_path / "auth.json"
     file.write_text(json.dumps({"cribl": {"type": "oauth2-client"}, "azure-openai": {"type": "api-key"},
                                 "gcs-reader": {"type": "gcp-service-account"}, "coder": {"type": "github-app"},
@@ -198,11 +198,13 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     role = {k: v for k, v in parts["role"].items() if k in scopes.OWN_KEYS["role"]}
     role["groupSettings"] = {group: {k: v for k, v in parts["role"].items() if k in scopes.ROLE_PART_KEYS}}
     assert parts["project"].get("repo") and role["briefing"] and role["groupSettings"][group]["plugins"]["token-auth"]["tokens"]
-    assert role["groupSettings"][group]["plugins"]["git-workspace"]["branchPrefix"]  # who works on the repo is the role's
+    assert parts["group"]["plugins"]["git-workspace"]["branchPrefix"]  # who works on the repo is the group's
+    assert "git-workspace" not in role["groupSettings"][group]["plugins"]
 
     def check():
         projects.check_config(parts["system"], "system")
         roles.check_role(role)
+        projects.check_config(parts["group"], "group")
         projects.check_config(parts["project"], "project")
     check()
     file.write_text(json.dumps({"cribl": {"type": "api-key"}, "coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))

@@ -5,23 +5,26 @@ import type { CardSpec } from './cards';
 import { Field, type FieldProps } from './Field';
 import { isObject, ON, slot, type Holder, type Slot } from './slots';
 
-/** Which file the form edits: this machine's settings, a role's, or a project's (each setting is
- *  made in one of them, as its manifest says; a role's are made per project group). */
-export type Scope = 'system' | 'role' | 'project';
+/** Which file the form edits: this machine's settings, a project group's, a role's, or a project's
+ *  (each setting is made in one of them, as its manifest says; a role's are made per project group). */
+export type Scope = 'system' | 'group' | 'role' | 'project';
 
 interface Props {
   /** What the sandbox, the agents and the plugins declare. */
   declared: ProjectConfig;
   /** The file's scope: only the settings made in it get a control. A project's by default. */
   scope?: Scope;
-  /** The project groups there are: one a project is part of, each one a role sets its settings for. */
+  /** The project groups there are: one a project is part of, each one a role sets its authentication methods for. */
   groups?: string[];
   /** The file as it is being edited: the controls write into it. */
   draft: JsonObject;
   /** What the filter holds, in lower case. */
   query: string;
-  /** Cards of the form's own, first in the list: the sandbox's projects and authentications. */
+  /** Cards of the form's own, first in the list: your authentications. */
   children?: ReactNode;
+  /** Which of its cards the form shows, by key (all by default): this machine's settings are
+   *  split between the menu's Agents and its Settings. */
+  shows?: (card: string) => boolean;
 }
 
 const object = (v: unknown): JsonObject | undefined => (isObject(v as JsonObject) ? (v as JsonObject) : undefined);
@@ -37,12 +40,12 @@ interface Section extends CardSpec { owner?: string }
 
 /** The settings as a form, a card per section: first those the sandbox defines (General, Agent,
  *  Agents), then each agent's and plugin's own. A role's form is its own fields and a card per
- *  project group with its settings there (those of scope "role": its authentication methods, who
- *  works on the repo), each owner's under its name. An agent or a plugin puts each of its settings in one
+ *  project group with its settings there (those of scope "role": its authentication methods), each
+ *  owner's under its name; a project group's form is its settings of scope "group" (who works on the repo). An agent or a plugin puts each of its settings in one
  *  of the sandbox's (by its key), there under its readable name, or in one of its own (by its title;
  *  its readable name by default), never in another's. Only the settings made in `scope` get a control, each plugin switched in it a switch.
  *  Whatever the form has no control for stays as it is. */
-export function SettingsCards({ declared, draft, query, scope = 'project', groups = [], children }: Props) {
+export function SettingsCards({ declared, draft, query, scope = 'project', groups = [], children, shows = () => true }: Props) {
   const mine = (s: SettingSpec) => (s.scope ?? 'project') === scope;
   const field = (at: Holder, path: string, spec: SettingSpec, required?: boolean): FieldProps =>
     ({ spec, slot: slot(at, spec.key!), name: path ? `${path}.${spec.key}` : spec.key!, required });
@@ -71,7 +74,7 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
     general.fields.push(
       { spec: { type: 'string', label: 'Repository', description: 'The repo the agent works on: a path on this machine, or a git URL (cloned only in the container). Empty: a new, empty repo in the container.', placeholder: 'https://github.com/owner/repo', monospace: true },
         slot: slot(top, 'repo'), name: 'repo' },
-      { spec: { type: 'enum', label: 'Group', description: 'The project group it is part of: a session of it, whatever its role, takes what its role sets for this group (its authentication methods, who works on the repo). Made in the sandbox\'s settings.', choices: groups },
+      { spec: { type: 'enum', label: 'Group', description: 'The project group it is part of: a session of it takes the group\'s settings (who works on the repo) and what its role sets for the group (its authentication methods). Groups are made in the menu\'s Projects.', choices: groups },
         slot: slot(top, 'group'), name: 'group', required: true },
     );
   else if (scope === 'role') {
@@ -147,7 +150,7 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
   return render();
 
   function render() {
-    const used = (c: CardSpec) => !!(c.fields.length || c.right);
+    const used = (c: CardSpec) => !!(c.fields.length || c.right) && shows(c.key);
     return (
       <div className="stack">
         {children}

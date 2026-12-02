@@ -84,22 +84,26 @@
   .entry { display: flex; gap: 6px; align-items: center; }
   .entry > input { flex: 1; min-width: 0; }
   .entry > input.key { flex: 0 1 40%; }
-  /* The projects, by group (ProjectGroups): each group a sunk block, its name the heading, its
+  /* The projects' list (ProjectGroups): each group a sunk block, its name the heading, its
      projects rows under its add row. */
-  [data-card=projects] .entries { margin-top: 12px; gap: 10px; }
-  [data-card=projects] .entries > .error { margin: 0; }
-  [data-card=projects] .entries > .error:empty { display: none; }
-  [data-card=projects] .hint { margin: 0; color: var(--muted); font-size: 13px; }
-  [data-card=projects] .project-group { display: grid; gap: 8px; padding: 10px 12px 12px; border: 1px solid var(--rule);
+  form.projects-list .entries { margin-top: 12px; gap: 10px; }
+  form.projects-list .entries > .error { margin: 0; }
+  form.projects-list .entries > .error:empty { display: none; }
+  form.projects-list .hint { margin: 0; color: var(--muted); font-size: 13px; }
+  form.projects-list .project-group { display: grid; gap: 8px; padding: 10px 12px 12px; border: 1px solid var(--rule);
                                 border-radius: 10px; background: var(--sunk); }
-  [data-card=projects] .project-group > .head { gap: 10px; align-items: baseline; }
-  [data-card=projects] .project-group > .head > b { font-size: 15px; font-weight: 600; }
-  [data-card=projects] .project-group > .head > .count { flex: 1; color: var(--muted); font-size: 12px; }
-  [data-card=projects] .project-group > .head > .remove { align-self: center; }
-  [data-card=projects] .project-group > .project-row { padding: 6px 0 6px 10px; border-top: 1px solid var(--rule); }
-  [data-card=projects] .project-group > .entry:not(.head):has(input) + .project-row { margin-top: 2px; }
-  [data-card=projects] .project-group > .project-row > span { flex: 1; font-size: 13px; }
-  [data-card=projects] .project-group input { background: var(--panel); }
+  form.projects-list .project-group > .head { gap: 10px; align-items: baseline; }
+  form.projects-list .project-group > .head > b { font-size: 15px; font-weight: 600; }
+  form.projects-list .project-group > .head > .count { flex: 1; color: var(--muted); font-size: 12px; }
+  form.projects-list .project-group > .head > .remove { align-self: center; }
+  form.projects-list .project-group > .project-row { padding: 6px 0 6px 10px; border-top: 1px solid var(--rule); }
+  form.projects-list .project-group > .entry:not(.head):has(input) + .project-row { margin-top: 2px; }
+  form.projects-list .project-group > .project-row > span { flex: 1; font-size: 13px; }
+  form.projects-list .project-group input { background: var(--panel); }
+  form.projects-list header .about { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  form.projects-list button.gear { width: 28px; height: 28px; border-color: transparent; background: none; color: var(--muted); }
+  form.projects-list .gear:hover { color: var(--link); }
+  form.projects-list .gear svg { width: 15px; height: 15px; }
   /* The roles' list (RolesList): a row each, its label, name and what it is for; a click opens it. */
   form.roles .entries { margin-top: 12px; gap: 0; }
   form.roles .entry:has(> .open) { border-bottom: 1px solid var(--rule); }

@@ -8,8 +8,8 @@ from infra import paths
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    """A sandbox declaring token-auth and git-workspace (its tokens, its branch prefix what a role
-    sets per group; its base branch the project's) and one
+    """A sandbox declaring token-auth (its tokens what a role sets per group), git-workspace (its
+    branch prefix a project group's, its base branch the project's) and one
     system-scoped plugin, two project groups, and its files' places."""
     def put(path, data):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -18,7 +18,7 @@ def home(tmp_path, monkeypatch):
     put(tmp_path / "plugins/token-auth/plugin.json", {"settings": [
         {"key": "tokens", "scope": "role", "type": "list", "items": {"type": "enum", "choices": ["read", "write"]}}]})
     put(tmp_path / "plugins/git-workspace/plugin.json", {"settings": [
-        {"key": "branchPrefix", "scope": "role", "type": "string"}, {"key": "baseBranch", "type": "string"}]})
+        {"key": "branchPrefix", "scope": "group", "type": "string"}, {"key": "baseBranch", "type": "string"}]})
     put(tmp_path / "settings.json", {"groups": ["work", "home"]})
     put(tmp_path / "plugins/certs/plugin.json", {"scope": "system", "settings": [{"key": "dir", "type": "path"}]})
     (tmp_path / "agents").mkdir()
@@ -28,19 +28,20 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("SANDBOX_PROJECTS_DIR", str(tmp_path / "projects"))
     monkeypatch.setenv("SANDBOX_ROLES_FILE", str(tmp_path / "roles.json"))
     monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(tmp_path / "settings.json"))
+    monkeypatch.setenv("SANDBOX_GROUPS_DIR", str(tmp_path / "groups"))
     (tmp_path / "projects").mkdir()
     return tmp_path
 
 
-def tokens(value, **git):
-    """A role's settings for a group: token-auth's tokens `value`, and git-workspace's `git`."""
-    return {"plugins": {"token-auth": {"tokens": value}, **({"git-workspace": git} if git else {})}}
+def tokens(value):
+    """A role's settings for a group: token-auth's tokens `value`."""
+    return {"plugins": {"token-auth": {"tokens": value}}}
 
 
 def test_roles_are_written_read_and_deleted(home):
     assert roles.read_roles()["config"] == {} and not roles.read_roles()["exists"]
     coder = {"label": "Coder", "briefing": "B",
-             "groupSettings": {"work": tokens(["write"], branchPrefix="coder"), "home": tokens(["read"])}}
+             "groupSettings": {"work": tokens(["write"]), "home": tokens(["read"])}}
     roles.write_role("coder", coder)
     roles.write_role("reader", {"groupSettings": {"work": tokens(["read"])}})
     got = roles.read_roles()
@@ -65,7 +66,8 @@ def test_roles_are_written_read_and_deleted(home):
     ("coder", {"groupSettings": {"work": {"briefing": "B"}}}, r"holds only agents and plugins, not briefing"),
     ("coder", {"groupSettings": {"work": tokens(["all"])}}, r'\.groupSettings\["work"\]: .*tokens\[0\] is not a valid enum'),
     ("coder", {"groupSettings": {"work": tokens("write")}}, r'\.groupSettings\["work"\]: .*tokens must be a list'),
-    ("coder", {"groupSettings": {"work": tokens([], branchPrefix=1)}}, r"branchPrefix is not a valid string"),
+    ("coder", {"groupSettings": {"work": {"plugins": {"git-workspace": {"branchPrefix": "x"}}}}},
+     r"branchPrefix belongs in the project group's settings"),  # the group's, whatever the role
     ("coder", {"groupSettings": {"work": {"plugins": {"git-workspace": {"baseBranch": "x"}}}}},
      r"baseBranch belongs in the project's file"),  # the repo's, not who works on it
     ("coder", {"groupSettings": {"work": {"plugins": {"certs": {"dir": "/c"}}}}}, r"dir belongs in the sandbox's settings"),
@@ -126,3 +128,30 @@ def test_a_group_is_added_last_and_deleted_once_nothing_is_in_it(home):
     assert roles.read_system()["config"]["groups"] == ["work"]
     with pytest.raises(errors.NotFound):
         roles.delete_group("home", [])
+
+
+def test_a_groups_settings_are_read_written_and_go_with_it(home):
+    assert roles.read_group("work")["config"] == {} and not roles.read_group("work")["exists"]
+    roles.write_group("work", {"plugins": {"git-workspace": {"branchPrefix": "bot"}}})
+    got = roles.read_group("work")
+    assert got["exists"] and got["file"].endswith("groups/work.json")
+    assert got["config"] == {"plugins": {"git-workspace": {"branchPrefix": "bot"}}}
+    assert roles.read_group("home")["config"] == {}  # each group its own
+    roles.delete_group("work", [])
+    assert not (home / "groups/work.json").exists()
+    roles.add_group("work")
+    assert roles.read_group("work")["config"] == {}  # a group made again starts anew
+
+
+@pytest.mark.parametrize("name, config, error", [
+    ("play", {}, "no project group 'play'"),
+    ("work", {"plugins": {"git-workspace": {"baseBranch": "x"}}}, "baseBranch belongs in the project's file"),
+    ("work", {"plugins": {"token-auth": {"tokens": []}}}, "tokens belongs in a role"),
+    ("work", {"plugins": {"certs": {"dir": "/c"}}}, "dir belongs in the sandbox's settings"),
+    ("work", {"repo": "/r"}, "repo belongs in the project's file"),
+    ("work", {"plugins": {"git-workspace": {"branchPrefix": 1}}}, "branchPrefix is not a valid string"),
+])
+def test_a_groups_settings_are_checked_before_they_are_written(home, name, config, error):
+    with pytest.raises((ValueError, errors.NotFound), match=error):
+        roles.write_group(name, config)
+    assert not (home / "groups").exists()

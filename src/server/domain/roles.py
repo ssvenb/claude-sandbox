@@ -1,7 +1,8 @@
 """The roles (~/.config/claude-sandbox/roles.json): who an agent is (its briefing) and what it
-sets in each project group (the authentication methods it holds, who works on the repo), which
+sets in each project group (the authentication methods it holds), which
 every project can be started as; and
-this machine's settings (settings.json), the project groups among them. The machine's are checked
+this machine's settings (settings.json), the project groups among them, each with settings of its
+own (groups/<name>.json). The machine's are checked
 against what the sandbox, its agents and its plugins declare, each key in its scope
 (orchestrator/scopes.py).
 """
@@ -108,11 +109,32 @@ def add_group(name):
 
 
 def delete_group(name, names):
-    """A project group goes; refused while a project (of `names`) or a role is still in it."""
+    """A project group goes, its settings with it; refused while a project (of `names`) or a role is
+    still in it."""
     if name not in projects.groups():
         raise errors.NotFound(f"no project group {name!r}")
     config = projects.read_json(scopes.system_file(os.environ))
     write_system({**config, "groups": [g for g in projects.groups() if g != name]}, names)
+    scopes.group_file(os.environ, name).unlink(missing_ok=True)
+
+
+def _group_file(name):
+    if name not in projects.groups():
+        raise errors.NotFound(f"no project group {name!r}")
+    return scopes.group_file(os.environ, name)
+
+
+def read_group(name):
+    """A project group's own settings (what every project of it shares), with what the sandbox declares."""
+    path = _group_file(name)
+    return projects.declared(projects.read_json(path), path)
+
+
+def write_group(name, config):
+    """A project group's settings, each key checked to be one of scope "group"."""
+    path = _group_file(name)
+    projects.check_config(config, "group")
+    storage.write_json(path, config)
 
 
 def write_system(config, names):

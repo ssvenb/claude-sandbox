@@ -18,11 +18,13 @@ token — and each run works on its own
                           # links `claude-sandbox` and `claude-sandbox-web` into ~/.local/bin
 # every project is part of a project group, defined in this machine's settings
 echo '{"groups": ["work"]}' > ~/.config/claude-sandbox/settings.json
-# a role is a briefing and, per project group, its settings there: its authentication methods
-# (see "Authentications") and who works on the repo (its branch prefix, commit author, branch guard)
+# a group may have settings of its own, which every project of it shares: who works on the repo
+# (its branch prefix, commit author, branch guard)
+mkdir -p ~/.config/claude-sandbox/groups
+echo '{"plugins": {"git-workspace": {"branchPrefix": "work"}}}' > ~/.config/claude-sandbox/groups/work.json
+# a role is a briefing and, per project group, its authentication methods there (see "Authentications")
 echo '{"coder": {"briefing": "Open a pull request.", "groupSettings": {"work": {"plugins": {
-  "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]},
-  "git-workspace": {"branchPrefix": "coder"}}}}}}' \
+  "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}}}}}' \
   > ~/.config/claude-sandbox/roles.json
 # a project is a file: ~/.config/claude-sandbox/projects/<name>.json, its group, its repo (a git URL
 # or a path on this machine) and its settings (the web UI's gear edits the file). It is the only
@@ -141,17 +143,19 @@ field, number field, dropdown, list or name/value editor, with its default shown
 that unsets it again. A filter narrows the form; the **JSON** view edits the whole file. The server
 checks every declared value against its type before writing, and keeps whatever the form has no
 control for; the next session reads the file.
-The menu (**⋯**, top right) has the sandbox's own **Settings**: the project groups, each listing its
-projects, a group added first and its projects under it (a name and its repo), all added and
-deleted at once (a project's file only, refused while it has sessions; a group refused while a
-project or a role is in it), and your
-[authentications](#authentications--configclaude-sandboxauthjson) as the same form — an entry each,
-its fields those of its type — saved readable by you alone, and this machine's settings
-(`settings.json`: the agents' config directories and tokens, its CA certificates…) below them; its JSON view holds both
+The menu (a sidebar on a desk, **⋯** on a phone) has **Projects**: the project groups, each
+listing its projects, a group added first and its projects under it (a name and its repo), all
+added and deleted at once (a project's file only, refused while it has sessions; a group, its
+settings with it, refused while a project or a role is in it); a gear on a group opens its
+settings (`groups/<name>.json`: who works on the repo, for every project of it), a gear on a
+project the project's. **Agents** is what each agent takes from this machine (its config
+directory, whether it is mounted, its token; in `settings.json`). The sandbox's own **Settings**
+are your [authentications](#authentications--configclaude-sandboxauthjson) as the same form — an
+entry each, its fields those of its type — saved readable by you alone, and the rest of this
+machine's settings (`settings.json`: its CA certificates…) below them; its JSON view holds both
 files, under `auth` and `machine`. **Roles** lists the roles
 (`roles.json`), added and deleted at once, each opening as a form of its label, description and
-briefing and a card per project group with its settings there (its authentication methods, who
-works on the repo). Agents add to the menu too:
+briefing and a card per project group with its authentication methods there. Agents add to the menu too:
 Claude's **Sign in to Claude** runs `claude auth login` on the server (its `~/.claude`, which
 `CLAUDE_HOME_MOUNT` copies for each session): a new tab goes on to claude.com's sign-in, and the code that page ends on,
 pasted into the dialog on the dashboard, signs it in (see an agent's [`signIn`](#agents)), and
@@ -400,8 +404,8 @@ an agent that omits the block falls back to its own directory name (`copilot/202
 The email defaults to `<agent>@sandbox.local`. An optional `userEmail` replaces it, but GitHub
 credits a commit to whichever account has registered its email, so never use an address you
 don't control: `claude-code@anthropic.com` showed a stranger's account as the author of every
-commit. A role overrides the prefix, for each project group, with
-`.plugins["git-workspace"].branchPrefix` in its settings for that group.
+commit. A project group overrides the prefix, for every project of it, with
+`.plugins["git-workspace"].branchPrefix` in its settings (`groups/<name>.json`).
 
 An optional `settings` list declares the agent's own variables (`CLAUDE_EFFORT`, its token) for
 the web UI's settings form, as a plugin's do: see [Declaring settings](#declaring-settings).
@@ -515,7 +519,7 @@ group), so nothing in the image holds against it.
 | `conflicts` | string[] | `[]` | Plugin names that must not be enabled at the same time. |
 | `requiredEnv` | string[] | `[]` | Variables of its declared settings that must be non-empty while this plugin is enabled (the form marks those settings required). |
 | `sibling` | bool | `false` | What its host.sh hands the sandbox (or, through `sibling_pass`, siblings alone) and its container stages fit any container of the run's own beside the sandbox too, which then takes them; see [Sibling plugins](#sibling-plugins). |
-| `scope` | string | `"project"` | The layer its switch (`enabled`) and its settings are made on: `system` or `project` (`role`: a setting a role sets per project group, such as token-auth's tokens and git-workspace's branch prefix, commit author and branch guard). See [Declaring settings](#declaring-settings). |
+| `scope` | string | `"project"` | The layer its switch (`enabled`) and its settings are made on: `system` or `project` (`group`: a setting a project group shares with every project of it, such as git-workspace's branch prefix, commit author and branch guard; `role`: one a role sets per project group, token-auth's tokens). See [Declaring settings](#declaring-settings). |
 | `title` | string | — | Its readable name (`"CA certificates"`), which titles its section in the settings form, or heads its settings in a section the sandbox defines. Required. |
 | `section` | string | its `title` | Where the settings form shows its switch and settings: a section the sandbox defines, by key (`"agent"`), else its own, titled so. |
 | `settings` | object[] | `[]` | The settings this plugin reads, for the web UI's settings form. See [Declaring settings](#declaring-settings). |
@@ -553,7 +557,7 @@ these, and the web server (`src/server/domain/projects.py`) checks values agains
 
 ```json
 "settings": [
-  { "key": "branchPrefix", "scope": "role", "type": "string", "label": "Branch prefix",
+  { "key": "branchPrefix", "scope": "group", "type": "string", "label": "Branch prefix",
     "description": "Leading segment of each run's branch.", "placeholder": "claude-code" },
   { "key": "cleanup", "env": "VS_CODE_CLEANUP", "type": "boolean", "label": "Delete the mirror on exit", "default": true }
 ]
@@ -566,13 +570,14 @@ the manifest, else `project`), and the setting is made in that layer's file and 
 
 | Layer | `scope` | File | For |
 |-------|---------|------|-----|
-| Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **Settings**) | what concerns every sandbox on this machine: the project groups (`"groups"`), an agent's config directory, whether it is mounted, its token; the CA certificates |
+| Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **Settings**, **Agents** and **Projects**) | what concerns every sandbox on this machine: the project groups (`"groups"`), an agent's config directory, whether it is mounted, its token; the CA certificates |
+| Per project group | `group` | `~/.config/claude-sandbox/groups/<name>.json` (a group's gear in the menu's **Projects**; optional) | what every project of the group shares: who works on the repo (git-workspace's `branchPrefix`, `userName`, `userEmail`, `branchGuard`) |
 | Per project | `project` | `~/.config/claude-sandbox/projects/<name>.json` (a project's gear) | everything else: its group (`"group"`, one of the system's, required), its repo, which agent runs and how, what it may do (sudo), its Node and setup, its dev server, its routes, where its notifications go |
-| Per role and group | `role` | a role in `~/.config/claude-sandbox/roles.json` (the menu's **Roles**) | for each project group, in the project file's shape: its authentication methods (token-auth's `tokens`) and who works on the repo (git-workspace's `branchPrefix`, `userName`, `userEmail`, `branchGuard`): `"groupSettings": {"<group>": {"plugins": { … }}}` |
+| Per role and group | `role` | a role in `~/.config/claude-sandbox/roles.json` (the menu's **Roles**) | for each project group, in the project file's shape: its authentication methods (token-auth's `tokens`): `"groupSettings": {"<group>": {"plugins": { … }}}` |
 
 A role is otherwise a `label`, a `description` and a `briefing`, the text its agent starts with.
-Every project can be started as every role; a run takes the role's settings for its project's
-group (their defaults without an entry for it). A run's configuration is the files laid side by
+Every project can be started as every role; a run takes its project group's settings and the
+role's for that group (their defaults without either). A run's configuration is the files laid side by
 side (`src/orchestrator/scopes.py`); a key in another layer's file is refused.
 
 [examples/](examples) holds files to start from: `settings.json` (the `personal` group),
@@ -616,7 +621,7 @@ settings and most plugins read theirs. The rest:
 | `monospace` | Draw the field in a fixed-width font (commands, paths). |
 | `when` | Inside an `object`: show (and check) the field only while a sibling has one of these values, e.g. `{"type": ["header", "bearer"]}`. |
 | `title` | On a list's `object` items: the field whose value titles each item. |
-| `scope` | The layer it is made on: `system`, `project` or `role` (default: its manifest's). |
+| `scope` | The layer it is made on: `system`, `group`, `project` or `role` (default: its manifest's). |
 | `section` | Where the form shows it: a section the sandbox defines (its key), else one of its owner's own (its title). Default: its manifest's. |
 
 `tests/test_manifests.py` keeps the declarations sound: every setting has a key, unique to its
@@ -1145,9 +1150,9 @@ own section holds more: see its manifest, or the settings form):
 | `.plugins["<name>"].enabled` | Whether the plugin runs (default: its manifest's `defaultEnabled`: on, except `ca-certs`, `data-mounts`, `netbird`, `permissions` and `virtualization`) |
 | `.plugins["token-auth"].tokens` | A role's, per project group. The short-lived tokens the sandbox holds: `{"kind": "github-app" \| "gcp-service-account", "auth": <authentication>}`, one per kind (default none) |
 | `.plugins["git-workspace"].baseBranch` | Branch to cut from (default: the repo's own default branch, via `origin/HEAD`) |
-| `.plugins["git-workspace"].branchGuard` | A role's, per project group. Let the agent's git push only its own branch, through a `pre-push` hook for every agent; `git push --no-verify` skips it (default: `true`) |
-| `.plugins["git-workspace"].userName`, `.userEmail` | A role's, per project group. Commit identity (default: the branch prefix and `<prefix>@sandbox.local` when one is set, else the agent manifest's) |
-| `.plugins["git-workspace"].branchPrefix` | A role's, per project group. Leading segment of the per-run branch name (default: the agent manifest's `branchPrefix`, else the agent's directory name) |
+| `.plugins["git-workspace"].branchGuard` | A project group's. Let the agent's git push only its own branch, through a `pre-push` hook for every agent; `git push --no-verify` skips it (default: `true`) |
+| `.plugins["git-workspace"].userName`, `.userEmail` | A project group's. Commit identity (default: the branch prefix and `<prefix>@sandbox.local` when one is set, else the agent manifest's) |
+| `.plugins["git-workspace"].branchPrefix` | A project group's. Leading segment of the per-run branch name (default: the agent manifest's `branchPrefix`, else the agent's directory name) |
 | `.plugins["vs-code"].cleanup` | Delete the run's mirror directory when the container exits; `false` keeps it for inspection, at one leftover directory per run (default: `true`) |
 | `.plugins["permissions"].sudo` | `true`: passwordless `sudo` for any command (default `false`) |
 | `.plugins["permissions"].tools` | Tools the agent may `sudo` without full sudo: `apt`, `npm`, `pip`, `chown`, `mount`, `network`, `tcpdump`, `strace` (default none) |

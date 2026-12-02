@@ -164,15 +164,12 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
 
 def test_roles_are_made_and_every_project_may_be_started_as_each(ui):
     role = lambda name, body=None, method="PUT": ui(f"/api/roles/{name}", None if body is None else json.dumps(body).encode(), method)
-    git = {"branchPrefix": "coder", "userName": "Coder", "userEmail": "coder@x", "branchGuard": False}
-    got = json.load(role("coder", {"label": "Coder", "briefing": "Code.",
-                                   "groupSettings": {"work": {"plugins": {"git-workspace": git}}}}))
+    got = json.load(role("coder", {"label": "Coder", "briefing": "Code.", "groupSettings": {"work": {}}}))
     assert got["file"] == str(ui.tmp / ".config/claude-sandbox/roles.json") and list(got["config"]) == ["coder"]
-    assert got["config"]["coder"]["groupSettings"]["work"]["plugins"]["git-workspace"] == git
     assert role("coder", {"repo": "/r"}).status == role("coder", {"agent": "claude"}).status == 400  # a project's key
     assert role("coder", {"groupSettings": {"play": {}}}).status == 400  # no such group
-    base = {"work": {"plugins": {"git-workspace": {"baseBranch": "main"}}}}  # the repo's: the project's
-    assert role("coder", {"groupSettings": base}).status == 400
+    for git in ({"baseBranch": "main"}, {"branchPrefix": "coder"}):  # the project's; the group's
+        assert role("coder", {"groupSettings": {"work": {"plugins": {"git-workspace": git}}}}).status == 400
     json.load(role("reviewer", {}))
     state = json.load(ui("/api/state"))
     assert state["roles"] == [{"name": "coder", "label": "Coder"}, {"name": "reviewer"}]
@@ -192,6 +189,19 @@ def test_roles_are_made_and_every_project_may_be_started_as_each(ui):
     assert group("play").status == 409
     assert group("work", "DELETE").status == 409  # the project is in it
     assert [g["name"] for g in json.load(group("play", "DELETE"))["groups"]] == ["work", "home"]
+
+    # A group's own settings: who works on the repo, for every project of it whatever its role.
+    git = {"branchPrefix": "coder", "userName": "Coder", "userEmail": "coder@x", "branchGuard": False}
+    settings_of = lambda name, body=None: ui(f"/api/groups/{name}", None if body is None else json.dumps(body).encode(),  # noqa: E731
+                                             None if body is None else "PUT")
+    assert json.load(settings_of("work"))["config"] == {}
+    got = json.load(settings_of("work", {"plugins": {"git-workspace": git}}))
+    assert got["file"] == str(ui.tmp / ".config/claude-sandbox/groups/work.json") and got["config"]["plugins"]["git-workspace"] == git
+    assert json.load(settings_of("home"))["config"] == {}
+    assert settings_of("work", {"plugins": {"git-workspace": {"baseBranch": "main"}}}).status == 400  # the project's
+    assert settings_of("work", {"plugins": {"token-auth": {"tokens": []}}}).status == 400  # a role's
+    assert settings_of("play").status == settings_of("play", {}).status == 404
+    assert json.loads((ui.tmp / ".config/claude-sandbox/groups/work.json").read_text())["plugins"]["git-workspace"] == git
 
 
 def test_token_auth_takes_one_token_per_kind_of_its_kind(ui):

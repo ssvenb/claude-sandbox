@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""vm: this sandbox's Google Compute Engine VM, through the broker on the host.
+
+  vm up       create the VM (or find it) and wait until `ssh vm` works
+  vm status   what the VM is, or that there is none
+  vm quota    whether the project's quota has room for a VM now: exit 0 if so, 3 if not
+  vm down     delete the VM
+  vm key      print the SSH key into the VM (agent-init.sh installs it)
+  vm proxy    ssh's ProxyCommand: stdin/stdout to the VM's SSH port
+
+Exit codes: 0 done, 1 an error, 3 no room in the quota (poll `vm quota`), 4 the zone has no
+capacity for the machine type now (try again later).
+"""
+import json
+import os
+import socket
+import sys
+import threading
+
+SOCKET = os.environ.get("GCP_VM_SOCKET", "/run/gcp-vm/vm.sock")
+EXIT = {"quota": 3, "capacity": 4}
+
+
+def connect() -> socket.socket:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(SOCKET)
+    except OSError as e:
+        sys.exit(f"vm: the broker is not reachable at {SOCKET}: {e}")
+    return s
+
+
+def ask(op: str) -> dict:
+    with connect() as s:
+        s.sendall(json.dumps({"op": op}).encode() + b"\n")
+        return json.loads(s.makefile("rb").readline() or b"{}")
+
+
+def proxy() -> int:
+    s = connect()
+    s.sendall(b'{"op": "ssh"}\n')
+    first = b""
+    while not first.endswith(b"\n"):
+        chunk = s.recv(1)
+        if not chunk:
+            break
+        first += chunk
+    answer = json.loads(first or b"{}")
+    if not answer.get("ok"):
+        print(f"vm: {answer.get('message', 'the broker closed the connection')}", file=sys.stderr)
+        return 1
+
+    def up():
+        while data := os.read(0, 65536):
+            s.sendall(data)
+        s.shutdown(socket.SHUT_WR)
+    threading.Thread(target=up, daemon=True).start()
+    while data := s.recv(65536):
+        os.write(1, data)
+    return 0
+
+
+def main(argv) -> int:
+    op = argv[1] if len(argv) > 1 else ""
+    if op == "proxy":
+        return proxy()
+    if op not in ("up", "status", "quota", "down", "key"):
+        print(__doc__, file=sys.stderr)
+        return 1
+    if op == "up":
+        print("vm: starting this sandbox's VM (a minute or two)…", file=sys.stderr)
+    answer = ask(op)
+    if "error" in answer:
+        print(f"vm: {answer.get('message', answer['error'])}", file=sys.stderr)
+        if answer["error"] == "quota":
+            print("vm: poll `vm quota` until it exits 0, then run `vm up` again.", file=sys.stderr)
+        elif answer["error"] == "capacity":
+            print("vm: the zone is out of this machine type for now; try `vm up` again in a few minutes.", file=sys.stderr)
+        return EXIT.get(answer["error"], 1)
+    if op == "key":
+        sys.stdout.write(answer["key"])
+        return 0
+    print(json.dumps(answer, indent=2))
+    if op == "quota":
+        return 0 if answer.get("available") else 3
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -481,6 +481,7 @@ enabled plugins' `install.sh` execute and a disabled plugin's dependencies stay 
 | `permissions` | 25 | off | any | `permissions` | — | what the agent may run as root, all off by default: `.sudo` gives passwordless `sudo` for everything; `.tools` for chosen tools only — `apt` (`apt`, `apt-get`, `dpkg`), `npm`, `pip` (`pip`, `pip3`), `chown` (`chown`, `chmod`), `mount` (`mount`, `umount`), `network` (`ip`, `iptables`, `ip6tables`), `tcpdump`, `strace` — building into the image those it lacks; `.homeInstalls` points `npm -g`/`pip` at the agent's home, no root needed; `.docker` installs Docker Engine, CLI, compose and buildx, runs the sandbox under the host's [Sysbox](https://github.com/nestybox/sysbox) runtime (`--runtime=sysbox-runc`, refuses to start without it) and starts a Docker daemon of its own inside, so the agent sees neither the host's containers nor another sandbox's; `.kvm` passes the host's `/dev/kvm` through (refuses to start without it) and installs QEMU; briefs the agent on what it may do. Most of these can make the agent root, so they are conveniences, not a boundary |
 | `project-setup` | 25 | on | any | `project-setup` | — | sets the sandbox up for the target repo, from its project config: builds into the image (at `docker build`, so a change rebuilds it) the project's Node.js named by `.node` (a major, `"22"`, or an exact release, `"22.13.0"`, from nodejs.org into `/opt/node`, on PATH; unset, the agent's shell has no `node`, `npm` or `npx`, and `.npm` is refused), the recipes in `.tools` (`python-pip`, `terraform`, `ruff`, `chromium` — the Debian browser Claude's Playwright MCP drives — and `playwright`, its own Chromium in `/ms-playwright`; all of them when unset, none for `[]`) and the packages in `.apt`, `.npm` (global) and `.pip`; then runs the `.setup` shell commands (installing dependencies, building) as the agent user in the provisioned `/workspace` at every boot; the core image has only what a fresh Debian (trixie) has, plus `jq`, and a Node.js of the sandbox's own (copied from the official `node` image into `/opt/sandbox-node`, off the agent's PATH) that the agent's CLI, its chat bridge and its MCP servers run on |
 | `dev-server` | 28 | on | any | `dev-server` | — | starts the project's server (`.plugins["dev-server"].command`) in `/workspace` at every boot, after `project-setup`, for the agent's own checks (`bin/sandbox-server` restarts it), unpublished; with a `.port`, runs the same command in a sibling container on the HOST from the run's checkout (`vs-code`'s mirror), after `.demoSetup`, restarted on every change, with what the [sibling plugins](#sibling-plugins) hand the sandbox (and, with `.agentHome` true, the agent's home: your Claude login), and publishes that port as a button on the run's session; see [Dev server](#dev-server); nothing configured → does nothing |
+| `gcp-vm` | 26 | off | any | `gcp-vm` | — | one Compute Engine VM per sandbox, nested KVM on: a broker on the HOST (`host/broker.py`, one per run) creates it as the `gcp-service-account` authentication `.auth` names (which never enters the container) when the agent runs `vm up`, relays `ssh vm` to it through a unix socket, and deletes it on `vm down`, after 5 minutes with no connection and none of the agent's processes in it, when the run ends and (Google) 5 hours after it started; `vm quota` tells the agent when the project's quota has room again; installs `ssh`; see [Google Cloud VMs](#google-cloud-vms) |
 
 Disable them all and the agent starts plain, in an empty `/workspace` with no GitHub access.
 
@@ -982,6 +983,77 @@ The host's own services are at `host.docker.internal` from inside, if they liste
 other than loopback; the host's `localhost` is out of the agent's reach. Unix sockets created in a
 container are reachable from the host with Docker Engine on Linux, not through Docker Desktop's VM.
 
+### Google Cloud VMs
+
+The `gcp-vm` plugin gives a sandbox one Compute Engine VM of its own, with nested virtualization on
+(`/dev/kvm` works in it), for what the container cannot do. The agent starts it with `vm up` and
+reaches it with `ssh vm` (`scp`, `rsync -e ssh` too), as the user `agent`, with sudo.
+
+```json
+{ "plugins": { "gcp-vm": { "enabled": true, "machineType": "n2-standard-8" } } }
+```
+
+and, in the project group's settings (`groups/<name>.json`), where the VMs run and as whom:
+
+```json
+{ "plugins": { "gcp-vm": { "auth": "vms", "zone": "europe-west4-a", "project": "my-sandbox-vms" } } }
+```
+
+**The broker.** `host.sh` starts `host/broker.py` on this machine, one per run, and hands the
+container nothing but its socket (`/run/gcp-vm/vm.sock`). The broker acts as the
+`gcp-service-account` authentication `auth` names (minted as your application default credentials, as
+token-auth's are), so the agent holds no Google identity that could create a VM: it gets one, by
+asking, and its quota check cannot be skipped. The VM has no service account either. `vm` (on the
+agent's PATH) asks the broker:
+
+| Command | Does | Exit |
+|---------|------|------|
+| `vm up` | creates the run's VM (`sandbox-vm-<RUN_ID>`), or finds it, and waits until its SSH takes a login | 0; 3 no room in the quota; 4 the zone is out of the machine type |
+| `vm quota` | whether one more VM fits in the project's quota now, and which quota is full if not: the machine family's vCPUs (else `CPUS`), `CPUS_ALL_REGIONS`, `INSTANCES`, the disk's GB, `IN_USE_ADDRESSES` | 0 room; 3 none |
+| `vm status`, `vm down` | what the VM is; deletes it | 0 |
+
+When `vm up` finds no room (its own check, or Google refusing with `QUOTA_EXCEEDED` because another
+sandbox was quicker), it creates nothing and says which quota is full; the agent is briefed to poll
+`vm quota` until it exits 0 and then run `vm up` again.
+
+**SSH.** The broker makes two keys per run: its own, which never leaves this machine, and the
+agent's, which `agent-init.sh` fetches into `~/.ssh/gcp-vm`. Both go into the VM's `ssh-keys`
+metadata (project-wide keys and OS Login off). `ssh vm`'s `ProxyCommand` is `vm proxy`, which the
+broker relays to the VM's port 22: the VM gets an external address, and a firewall rule must let
+this machine in to the network tag `claude-sandbox-vm`.
+
+**When the VM goes.** It is deleted
+
+- on `vm down`;
+- when idle: no `ssh vm` connection open, and none of the agent's processes left in the VM, for 5
+  minutes. While nothing is connected the broker logs in with its own key once a minute and counts
+  the processes in the `agent` user's slice of the cgroup tree (all but its systemd manager), so a
+  detached test (`nohup`, `tmux`) keeps the VM until it ends;
+- when the run ends (its exit hook, or the broker noticing the run's shell is gone);
+- by Google, 5 hours after it started, whatever happens to this machine (`scheduling.maxRunDuration`
+  with `instanceTerminationAction: DELETE`);
+- by the next broker started on this machine, if the run it belongs to has no broker left (a reboot).
+
+**Setting it up**, once per project:
+
+```bash
+gcloud iam service-accounts create sandbox-vms --project my-sandbox-vms
+gcloud projects add-iam-policy-binding my-sandbox-vms --role roles/compute.instanceAdmin.v1 \
+  --member serviceAccount:sandbox-vms@my-sandbox-vms.iam.gserviceaccount.com
+gcloud iam service-accounts add-iam-policy-binding sandbox-vms@my-sandbox-vms.iam.gserviceaccount.com \
+  --role roles/iam.serviceAccountTokenCreator --member user:you@example.com
+gcloud compute firewall-rules create sandbox-vm-ssh --project my-sandbox-vms --network default \
+  --allow tcp:22 --target-tags claude-sandbox-vm --source-ranges "$(curl -s https://ifconfig.me)/32"
+```
+
+and an authentication for it, `"vms": {"type": "gcp-service-account", "serviceAccount":
+"sandbox-vms@my-sandbox-vms.iam.gserviceaccount.com"}`. A project of its own keeps the VMs' quota
+apart from everything else's. The machine type must support nested virtualization (N1, N2, N2D,
+C2, C3, …; not E2 or Arm), and the organization policy `constraints/compute.disableNestedVirtualization`
+must not be enforced. The image (Debian 12 by default) needs systemd and Google's guest agent,
+which installs the SSH keys. The broker needs `ssh` on this machine; its log is
+`$TMPDIR/gcp-vm-<uid>/<RUN_ID>/broker.log`.
+
 ### Authentications — `~/.config/claude-sandbox/auth.json`
 
 The identities a sandbox may act as — a GitHub App, a Google Cloud service account — are
@@ -1004,7 +1076,7 @@ alone, and shows whether it is in place. An optional one is used while it is the
 | Type | Named by | Fields |
 |------|----------|--------|
 | `github-app` | a `github-app` entry of a role's `.auth["<group>"]` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server), `username` (what git and `gh` in the container authenticate as; default: the App's bot) |
-| `gcp-service-account` | a `gcp-service-account` entry of a role's `.auth["<group>"]`, a route's `auth.credential` (`upstream-proxy`) | `serviceAccount`; optional `project`, `credentialFile` (a workload identity federation config, used instead of your application default credentials) |
+| `gcp-service-account` | a `gcp-service-account` entry of a role's `.auth["<group>"]`, a route's `auth.credential` (`upstream-proxy`), `.plugins["gcp-vm"].auth` | `serviceAccount`; optional `project`, `credentialFile` (a workload identity federation config, used instead of your application default credentials) |
 | `api-key` | a route's `auth.credential` (`upstream-proxy`) | `key` |
 | `oauth2-client` | a route's `auth.credential` (`upstream-proxy`) | `tokenUrl`, `clientId`, `clientSecret`; optional `audience` |
 | `netbird-setup-key` | `.plugins["netbird"].auth` | `key`; optional `managementUrl` (a self-hosted server) |

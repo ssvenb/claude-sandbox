@@ -1,0 +1,362 @@
+"""plugins/gcp-vm/host/broker.py: the VM it makes, the quota it checks, when it deletes the VM."""
+import json
+import os
+import socket
+import stat
+import threading
+
+import pytest
+from support.harness import REPO, load
+
+broker = load("plugins/gcp-vm/host/broker.py")
+fake = load("plugins/gcp-vm/tests/fake_gce.py")
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def gce():
+    return fake.GceState()
+
+
+@pytest.fixture
+def make(tmp_path, gce, monkeypatch):
+    """make(**kw): a Broker on the fake project; its ssh answers what .probe says (None: no login)."""
+    monkeypatch.setattr(broker.time, "sleep", lambda s: None)
+
+    def build(state_dir=None, run_id="abc123", **kw):
+        d = state_dir or tmp_path / run_id
+        d.mkdir(exist_ok=True)
+        args = dict(run_id=run_id, zone=fake.ZONE, machine_type="n2-standard-4",
+                    image="projects/debian-cloud/global/images/family/debian-12", disk_gb=50, disk_type="pd-balanced",
+                    network="default", subnetwork="", state_dir=str(d), clock=Clock())
+        b = broker.Broker(fake.InMemory(gce, broker.GceError), **{**args, **kw})
+        b.probe = "0"
+        b.ssh = lambda ip, command: b.probe if command == broker.PROBE else ("" if b.probe is not None else None)
+        return b
+    return build
+
+
+# --- creating -------------------------------------------------------------------------------
+
+def test_up_creates_one_nested_kvm_vm_google_deletes_after_five_hours(make, gce):
+    b = make()
+    answer = b.up()
+    assert answer["vm"]["name"] == "sandbox-vm-abc123" and "ip" not in answer["vm"]
+    [inst] = gce.instances.values()
+    assert inst["advancedMachineFeatures"] == {"enableNestedVirtualization": True}
+    assert inst["scheduling"] == {"provisioningModel": "STANDARD", "instanceTerminationAction": "DELETE",
+                                  "maxRunDuration": {"seconds": "18000"}}
+    assert inst["labels"] == {"claude-sandbox-run": "abc123", "claude-sandbox-host": broker.host_id()}
+    assert inst["tags"] == {"items": ["claude-sandbox-vm"]} and inst["serviceAccounts"] == []
+    keys = {i["key"]: i["value"] for i in inst["metadata"]["items"]}
+    agent, brk = keys["ssh-keys"].split("\n")
+    assert agent.startswith("agent:ssh-ed25519 ") and brk.startswith("broker:ssh-ed25519 ")
+    assert keys["block-project-ssh-keys"] == "TRUE"
+    assert b.instance_body()["networkInterfaces"] == [{"network": "global/networks/default", "accessConfigs": [
+        {"type": "ONE_TO_ONE_NAT", "name": "External NAT"}]}]
+
+
+def test_up_again_is_the_same_vm(make, gce):
+    b = make()
+    b.up()
+    b.up()
+    assert [c for c in gce.calls if c[0] == "POST" and c[1].endswith("/instances")] == [
+        ("POST", f"/projects/p/zones/{fake.ZONE}/instances")]
+
+
+def test_a_subnetwork_replaces_the_network(make):
+    nic = make(subnetwork="vms").instance_body()["networkInterfaces"][0]
+    assert nic["subnetwork"] == "regions/europe-west4/subnetworks/vms" and "network" not in nic
+
+
+def test_up_waits_for_the_brokers_own_ssh_login(make, gce):
+    b = make()
+    tries = iter([None, None, ""])
+    b.ssh = lambda ip, command: next(tries)
+    assert "vm" in b.up()
+
+
+def test_up_gives_up_on_a_vm_that_never_takes_a_login_and_deletes_it(make, gce):
+    b = make()
+    b.probe = None
+    b.clock.now = 0
+    real = b.ssh
+
+    def late(ip, command):
+        b.clock.now += 100
+        return real(ip, command)
+    b.ssh = late
+    answer = b.up()
+    assert answer["error"] == "gce" and "took no SSH login" in answer["message"]
+    assert gce.instances == {} and b.vm is None
+
+
+# --- quota ----------------------------------------------------------------------------------
+
+def test_quota_has_room_while_every_metric_does(make):
+    assert make().quota() == {"available": True, "blocking": []}
+
+
+def test_up_without_room_in_the_quota_says_which_and_creates_nothing(make, gce):
+    gce.regional["N2_CPUS"] = [22, 24]
+    gce.project["CPUS_ALL_REGIONS"] = [30, 32]
+    answer = make().up()
+    assert answer["error"] == "quota"
+    assert answer["blocking"] == [
+        {"metric": "N2_CPUS", "scope": "europe-west4", "limit": 24, "usage": 22, "needed": 4},
+        {"metric": "CPUS_ALL_REGIONS", "scope": "global", "limit": 32, "usage": 30, "needed": 4}]
+    assert "N2_CPUS in europe-west4: 22 of 24 used, 4 needed" in answer["message"]
+    assert not any(c[0] == "POST" for c in gce.calls) and gce.instances == {}
+
+
+def test_a_family_without_its_own_metric_counts_against_cpus(make, gce):
+    gce.regional["CPUS"] = [24, 24]
+    assert [x["metric"] for x in make(machine_type="n1-standard-4").quota()["blocking"]] == ["CPUS"]
+    assert make(machine_type="n2-standard-4").quota()["available"]
+
+
+def test_pd_standard_counts_against_disks_total_gb(make, gce):
+    gce.regional["DISKS_TOTAL_GB"] = [990, 1000]
+    assert make(disk_type="pd-standard").quota()["blocking"][0]["metric"] == "DISKS_TOTAL_GB"
+    assert make().quota()["available"]
+
+
+def test_quota_has_room_again_once_another_vm_is_gone(make, gce):
+    gce.regional["N2_CPUS"] = [0, 4]
+    first, second = make(run_id="aaa111"), make(run_id="bbb222")
+    first.up()
+    assert second.up()["error"] == "quota" and not second.quota()["available"]
+    first.down("asked to")
+    assert second.quota()["available"] and "vm" in second.up()
+
+
+@pytest.mark.parametrize("code,kind", [("QUOTA_EXCEEDED", "quota"), ("ZONE_RESOURCE_POOL_EXHAUSTED", "capacity"),
+                                       ("ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS", "capacity"),
+                                       ("SOMETHING_ELSE", "gce")])
+def test_an_insert_google_refuses_says_why(make, gce, code, kind):
+    """The check passed but Google said no: another project's VM took the room first, or the zone is out."""
+    gce.fail_insert = code
+    answer = make().up()
+    assert answer["error"] == kind and code in answer["message"]
+    assert ("blocking" in answer) == (kind == "quota")
+
+
+def test_operation_error_names_the_quota_one_first():
+    err = broker._operation_error({"error": {"errors": [{"code": "OTHER", "message": "a"},
+                                                        {"code": "QUOTA_EXCEEDED", "message": "b"}]}})
+    assert err.kind == "quota" and err.message == "a; b"
+    assert broker._operation_error({"status": "DONE"}) is None
+
+
+# --- deleting -------------------------------------------------------------------------------
+
+def test_down_deletes_the_vm(make, gce):
+    b = make()
+    b.up()
+    assert b.handle({"op": "down"}) == {"vm": None}
+    assert gce.instances == {} and b.handle({"op": "status"}) == {"vm": None}
+
+
+def idle_for(b, seconds, step=broker.TICK):
+    for _ in range(int(seconds // step)):
+        b.clock.now += step
+        b.tick()
+
+
+def test_idle_with_nothing_connected_and_nothing_running_deletes_it_after_five_minutes(make, gce):
+    b = make()
+    b.up()
+    idle_for(b, broker.IDLE - broker.TICK)
+    assert gce.instances
+    idle_for(b, broker.TICK)
+    assert gce.instances == {} and b.vm is None
+
+
+def test_an_open_connection_keeps_it(make, gce):
+    b = make()
+    b.up()
+    b.opened()
+    idle_for(b, 3 * broker.IDLE)
+    assert gce.instances
+    b.closed()
+    idle_for(b, broker.IDLE)
+    assert gce.instances == {}
+
+
+def test_a_process_left_running_keeps_it_with_nothing_connected(make, gce):
+    """A detached test: the probe finds the agent's processes, and the 5 minutes start once they are gone."""
+    b = make()
+    b.up()
+    b.probe = "3\n"
+    idle_for(b, 3 * broker.IDLE)
+    assert gce.instances
+    b.probe = "0\n"
+    idle_for(b, broker.PROBE_EVERY + broker.IDLE - broker.TICK)
+    assert gce.instances == {}
+
+
+def test_the_probe_runs_only_while_nothing_is_connected(make):
+    b = make()
+    b.up()
+    probes = []
+    b.agent_busy = lambda: probes.append(1) or False
+    b.opened()
+    idle_for(b, 3 * broker.PROBE_EVERY)
+    assert probes == []
+    b.closed()
+    idle_for(b, 2 * broker.PROBE_EVERY)
+    assert len(probes) == 2
+
+
+def test_a_vm_the_probe_cannot_reach_counts_as_idle(make, gce):
+    b = make()
+    b.up()
+    b.probe = None
+    idle_for(b, broker.IDLE)
+    assert gce.instances == {}
+
+
+def test_the_probe_counts_the_agents_processes(make):
+    b = make()
+    b.up()
+    for out, busy in (("2\n", True), ("0\n", False), ("garbage", False), (None, False)):
+        b.probe = out
+        assert b.agent_busy() is busy
+    assert "user-$u.slice" in broker.PROBE and "! -path '*/init.scope/*'" in broker.PROBE
+
+
+def test_a_vm_google_deleted_is_forgotten_and_up_makes_another(make, gce):
+    """maxRunDuration: Google deletes it after 5 hours; the next up is a new VM."""
+    b = make()
+    b.up()
+    b.opened()  # still connected, as far as the broker knows
+    gce.instances.clear()
+    b.closed()
+    b.probe = None
+    b.clock.now += broker.PROBE_EVERY
+    b.tick()
+    assert b.vm is None
+    b.probe = "0"
+    assert "vm" in b.up() and gce.instances
+
+
+# --- the run's start ------------------------------------------------------------------------
+
+def test_a_resumed_run_keeps_its_vm_while_its_keys_are_still_there(make, gce, tmp_path):
+    make().up()
+    again = make()
+    again.resume()
+    assert again.vm and again.vm["name"] == "sandbox-vm-abc123" and gce.instances
+    assert again.vm["deletedBy"] == "2026-12-03T15:00:00+00:00"
+
+
+def test_a_vm_left_from_before_without_its_keys_is_deleted(make, gce, tmp_path):
+    make().up()
+    for name in ("agent_ed25519", "broker_ed25519"):
+        (tmp_path / "abc123" / name).unlink()
+    again = make()
+    again.resume()
+    assert again.vm is None and gce.instances == {}
+
+
+def test_sweep_deletes_this_hosts_vms_whose_run_has_no_broker(make, gce, tmp_path):
+    for run in ("dead00", "live00", "abc123"):
+        make(run_id=run).up()
+    gce.instances["other-host"] = {**gce.instances["sandbox-vm-dead00"], "name": "other-host",
+                                   "labels": {"claude-sandbox-run": "x", "claude-sandbox-host": "elsewhere"}}
+    (tmp_path / "live00" / "broker.pid").write_text(str(os.getpid()))
+    (tmp_path / "dead00" / "broker.pid").write_text("999999999")
+    make().sweep(str(tmp_path))
+    assert sorted(gce.instances) == ["other-host", "sandbox-vm-abc123", "sandbox-vm-live00"]
+
+
+# --- the socket's other ops and the keys ----------------------------------------------------
+
+def test_keys_are_made_once_and_readable_by_you_alone(tmp_path):
+    path = tmp_path / "k"
+    first, made = broker.ed25519_pair(str(path), "agent")
+    again, made_again = broker.ed25519_pair(str(path), "agent")
+    assert first == again and made and not made_again and first.startswith("ssh-ed25519 ")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_key_hands_over_the_agents_key_never_the_brokers(make, tmp_path):
+    b = make()
+    key = b.handle({"op": "key"})["key"]
+    assert key == (tmp_path / "abc123" / "agent_ed25519").read_text()
+    assert key != (tmp_path / "abc123" / "broker_ed25519").read_text()
+
+
+def test_an_unknown_op_is_refused(make):
+    assert make().handle({"op": "rm"}) == {"error": "request", "message": "unknown op 'rm'"}
+
+
+def test_a_google_error_is_an_answer_not_a_crash(make, gce):
+    b = make()
+    b.compute.get = lambda *a, **k: (_ for _ in ()).throw(broker.GceError("forbidden", "no permission", 403))
+    assert b.handle({"op": "quota"}) == {"error": "gce", "message": "no permission"}
+
+
+def test_ssh_on_the_socket_relays_to_the_vm_and_counts_the_connection(make, short_tmp):
+    """The socket: `ssh` answers ok and then relays bytes both ways; the connection counts while open."""
+    vm = socket.create_server(("127.0.0.1", 0))
+    port = vm.getsockname()[1]
+
+    def echo():
+        conn, _ = vm.accept()
+        while data := conn.recv(1024):
+            conn.sendall(data.upper())
+        conn.close()
+    threading.Thread(target=echo, daemon=True).start()
+    b = make(ssh_port=port)
+    path = str(short_tmp / "vm.sock")
+    server = broker.serve(b, path)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with socket.socket(socket.AF_UNIX) as c:
+            c.connect(path)
+            c.sendall(b'{"op": "ssh"}\n')
+            assert json.loads(c.makefile("rb").readline()) == {"error": "no-vm", "message": "this sandbox has no VM: run `vm up` first"}
+        b.up()
+        with socket.socket(socket.AF_UNIX) as c:
+            c.connect(path)
+            c.sendall(b'{"op": "ssh"}\n')
+            f = c.makefile("rb")
+            assert json.loads(f.readline()) == {"ok": True}
+            c.sendall(b"hello")
+            assert c.recv(5) == b"HELLO"
+            assert b.describe()["connections"] == 1
+            f.close()  # its reference holds the socket open
+        for _ in range(100):
+            if b.connections == 0:
+                break
+            threading.Event().wait(0.02)
+        assert b.connections == 0
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o666
+    finally:
+        server.shutdown()
+        server.server_close()
+        vm.close()
+
+
+def test_relay_passes_a_half_close_on_and_still_carries_the_reply():
+    """The client's input ends (`ssh vm cmd < file`): the VM must still be able to answer."""
+    client, client_end = socket.socketpair()
+    vm_end, vm = socket.socketpair()
+    t = threading.Thread(target=broker.relay, args=(client_end, vm_end), daemon=True)
+    t.start()
+    client.sendall(b"input")
+    client.shutdown(socket.SHUT_WR)
+    assert vm.recv(5) == b"input" and vm.recv(1) == b""  # the VM sees the end of input
+    vm.sendall(b"reply")
+    vm.close()
+    assert client.recv(5) == b"reply"
+    t.join(5)
+    assert not t.is_alive()

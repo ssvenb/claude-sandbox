@@ -61,7 +61,16 @@ def test_the_project_and_machine_type_come_from_the_settings(vm_sb):
     assert "n2-standard-8 in europe-west4-a, project p" in run.out
 
 
+def test_the_vms_own_service_account_goes_to_the_broker(vm_sb):
+    run = stage_then(vm_sb, "tr '\\0' ' ' </proc/$GCP_VM_PID/cmdline",
+                     **settings(GCP_VM_SERVICE_ACCOUNT_VM="reader@p.iam.gserviceaccount.com"))
+    assert "--vm-service-account reader@p.iam.gserviceaccount.com" in run.out
+    assert run.env == {"GCP_VM_MACHINE_TYPE": "n2-standard-4"}  # the container is not told the account
+    assert "--vm-service-account" not in stage_then(vm_sb, "tr '\\0' ' ' </proc/$GCP_VM_PID/cmdline", **settings()).out
+
+
 @pytest.mark.parametrize("env,message", [
+    ({"GCP_VM_SERVICE_ACCOUNT_VM": "reader@example.com"}, "'reader@example.com' is not a service account email"),
     ({"GCP_VM_SERVICE_ACCOUNT": "me@example.com"}, "must be a gcp-service-account with a serviceAccount"),
     ({"GCP_VM_ZONE": "europe-west4"}, "is not a zone"),
     ({"GCP_VM_SERVICE_ACCOUNT": "x@developer.gserviceaccount.com"}, "cannot tell the project"),

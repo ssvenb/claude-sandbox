@@ -1,12 +1,17 @@
 {
   "name": "gcp-vm",
   "title": "Google Cloud VM",
-  "description": "One Compute Engine VM per sandbox, with nested KVM, that the agent starts with `vm up` and reaches with `ssh vm`. A broker on the host creates it as a gcp-service-account authentication that never enters the container, relays its SSH and deletes it on `vm down`, after 5 minutes with nothing connected and none of the agent's processes left in it, when the run ends, and (Google itself) 5 hours after it started. When the project's quota has no room, `vm up` says so and `vm quota` tells the agent when it has.",
+  "description": "One Compute Engine VM per sandbox, with nested KVM, that the agent starts with `vm up` and reaches with `ssh vm`. A broker on the host creates it as a gcp-service-account authentication that never enters the container (the VM itself has no service account unless vmServiceAccount names one), relays its SSH and deletes it on `vm down`, after 5 minutes with nothing connected and none of the agent's processes left in it, when the run ends, and (Google itself) 5 hours after it started. When the project's quota has no room, `vm up` says so and `vm quota` tells the agent when it has.",
   "scope": "project",
   "priority": 26,
-  "provides": ["gcp-vm"],
+  "provides": [
+    "gcp-vm"
+  ],
   "requires": [],
-  "requiredEnv": ["GCP_VM_AUTH", "GCP_VM_ZONE"],
+  "requiredEnv": [
+    "GCP_VM_AUTH",
+    "GCP_VM_ZONE"
+  ],
   "settings": [
     {
       "key": "auth",
@@ -15,7 +20,7 @@
       "type": "auth",
       "auth": "gcp-service-account",
       "label": "Service account",
-      "description": "The gcp-service-account authentication the host's broker creates and deletes VMs as: it needs roles/compute.instanceAdmin.v1 on the project (and nothing the agent should have). Never handed to the container.",
+      "description": "The gcp-service-account authentication the host's broker creates and deletes VMs as: it needs the permissions listed in the README (Google Cloud VMs), or roles/compute.instanceAdmin.v1 on the project, and nothing the agent should have. Never handed to the container.",
       "fills": {
         "serviceAccount": "GCP_VM_SERVICE_ACCOUNT",
         "project": "GCP_VM_AUTH_PROJECT",
@@ -63,6 +68,17 @@
       "monospace": true
     },
     {
+      "key": "vmServiceAccount",
+      "scope": "group",
+      "env": "GCP_VM_SERVICE_ACCOUNT_VM",
+      "type": "string",
+      "label": "VM's service account",
+      "description": "A service account attached to the VM (cloud-platform scope), so the agent can reach Google Cloud from inside it, e.g. to fetch a disk image from a bucket in-region. Give it only what the VM needs. The broker's identity needs roles/iam.serviceAccountUser on it. Default: none, and the VM has no Google identity.",
+      "placeholder": "vm-image-reader@my-sandbox-vms.iam.gserviceaccount.com",
+      "pattern": "[^@\\s]+@[^@\\s]+\\.gserviceaccount\\.com",
+      "monospace": true
+    },
+    {
       "key": "machineType",
       "env": "GCP_VM_MACHINE_TYPE",
       "type": "string",
@@ -89,6 +105,14 @@
       "description": "A systemd-based Linux image with Google's guest agent (it installs the SSH keys).",
       "default": "projects/debian-cloud/global/images/family/debian-12",
       "monospace": true
+    },
+    {
+      "key": "briefing",
+      "env": "GCP_VM_BRIEFING",
+      "type": "text",
+      "label": "Briefing",
+      "description": "What the agent is told about its VM beyond how to use it: where the project's disk images are and how to fetch them in the VM, say.",
+      "placeholder": "The Windows image is gs://my-images/win11.qcow2: in the VM, `gcloud storage cp` it to ~/."
     }
   ]
 }

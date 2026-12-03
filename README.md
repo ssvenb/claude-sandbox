@@ -996,14 +996,16 @@ reaches it with `ssh vm` (`scp`, `rsync -e ssh` too), as the user `agent`, with 
 and, in the project group's settings (`groups/<name>.json`), where the VMs run and as whom:
 
 ```json
-{ "plugins": { "gcp-vm": { "auth": "vms", "zone": "europe-west4-a", "project": "my-sandbox-vms" } } }
+{ "plugins": { "gcp-vm": { "auth": "vms", "zone": "europe-west4-a", "project": "my-sandbox-vms",
+                           "vmServiceAccount": "vm-image-reader@my-sandbox-vms.iam.gserviceaccount.com" } } }
 ```
 
 **The broker.** `host.sh` starts `host/broker.py` on this machine, one per run, and hands the
 container nothing but its socket (`/run/gcp-vm/vm.sock`). The broker acts as the
 `gcp-service-account` authentication `auth` names (minted as your application default credentials, as
 token-auth's are), so the agent holds no Google identity that could create a VM: it gets one, by
-asking, and its quota check cannot be skipped. The VM has no service account either. `vm` (on the
+asking, and its quota check cannot be skipped. By default the VM has no service account either:
+`vmServiceAccount` (a group setting) attaches one, see below. `vm` (on the
 agent's PATH) asks the broker:
 
 | Command | Does | Exit |
@@ -1038,13 +1040,61 @@ this machine in to the network tag `claude-sandbox-vm`.
 
 ```bash
 gcloud iam service-accounts create sandbox-vms --project my-sandbox-vms
-gcloud projects add-iam-policy-binding my-sandbox-vms --role roles/compute.instanceAdmin.v1 \
+gcloud iam roles create sandboxVmBroker --project my-sandbox-vms --permissions \
+  compute.instances.create,compute.instances.get,compute.instances.delete,compute.instances.list,\
+compute.instances.setMetadata,compute.instances.setLabels,compute.instances.setTags,\
+compute.instances.setServiceAccount,compute.disks.create,compute.disks.delete,compute.projects.get,\
+compute.regions.get,compute.machineTypes.get,compute.zoneOperations.get,compute.subnetworks.use,\
+compute.subnetworks.useExternalIp
+gcloud projects add-iam-policy-binding my-sandbox-vms --role projects/my-sandbox-vms/roles/sandboxVmBroker \
   --member serviceAccount:sandbox-vms@my-sandbox-vms.iam.gserviceaccount.com
 gcloud iam service-accounts add-iam-policy-binding sandbox-vms@my-sandbox-vms.iam.gserviceaccount.com \
   --role roles/iam.serviceAccountTokenCreator --member user:you@example.com
 gcloud compute firewall-rules create sandbox-vm-ssh --project my-sandbox-vms --network default \
   --allow tcp:22 --target-tags claude-sandbox-vm --source-ranges "$(curl -s https://ifconfig.me)/32"
 ```
+
+`roles/compute.instanceAdmin.v1` does as well, with far more. The broker's calls need exactly these:
+
+| Permission | For |
+|------------|-----|
+| `compute.instances.create`, `.setMetadata`, `.setLabels`, `.setTags`, `compute.disks.create` | `vm up`: the VM, its SSH keys, its run and host labels, its network tag, its boot disk |
+| `compute.instances.setServiceAccount` | `vm up` with `vmServiceAccount` |
+| `compute.instances.get`, `compute.zoneOperations.get` | waiting for it to run; noticing it is gone |
+| `compute.instances.delete`, `compute.disks.delete` | `vm down`, idle, the run's end, the sweep (the boot disk goes with the VM) |
+| `compute.instances.list` | the sweep (an aggregated list by label) |
+| `compute.projects.get`, `compute.regions.get`, `compute.machineTypes.get` | the quota check |
+| `compute.subnetworks.use`, `compute.subnetworks.useExternalIp` | the VM's interface and its external address, with `network` or `subnetwork` alike |
+
+Every VM is named `sandbox-vm-<RUN_ID>` and so is its boot disk, so the instance and disk
+permissions (`compute.instances.*` but `list`, and `compute.disks.*`) can be granted under an IAM
+condition:
+
+```
+resource.name.extract("/instances/{name}").startsWith("sandbox-vm-") ||
+resource.name.extract("/disks/{name}").startsWith("sandbox-vm-")
+```
+
+The rest are on other resources (operations, the region, the project, the subnetwork) and are
+granted without one. Nothing calls `diskTypes.get` (the disk type is a URL in the request) or
+`networks.use`, which only a legacy network without subnets would need. A custom `image` in a
+project of your own needs `compute.images.useReadOnly` there; Google's public images grant it to
+everyone.
+
+**The VM's service account.** Without one the agent has no Google identity in the VM. To let it
+fetch something itself, in-region (a 26 GB disk image from a bucket rather than through this
+machine and the broker's relay), name a service account with only that access as the group's
+`vmServiceAccount`; it is attached with the `cloud-platform` scope, so its IAM roles are the limit.
+The broker's identity needs `iam.serviceAccounts.actAs` on it:
+
+```bash
+gcloud iam service-accounts add-iam-policy-binding vm-image-reader@my-sandbox-vms.iam.gserviceaccount.com \
+  --role roles/iam.serviceAccountUser --member serviceAccount:sandbox-vms@my-sandbox-vms.iam.gserviceaccount.com
+```
+
+Without it (or `compute.instances.setServiceAccount`), `vm up` says which account it could not
+attach and what the broker lacks. A project's `briefing` setting adds its own words to the agent's
+briefing on the VM: where the image is and how to fetch it there, say.
 
 and an authentication for it, `"vms": {"type": "gcp-service-account", "serviceAccount":
 "sandbox-vms@my-sandbox-vms.iam.gserviceaccount.com"}`. A project of its own keeps the VMs' quota

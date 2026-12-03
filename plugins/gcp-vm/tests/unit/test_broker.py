@@ -10,6 +10,7 @@ from support.harness import REPO, load
 
 broker = load("plugins/gcp-vm/host/broker.py")
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
+VM_SA = "image-reader@p.iam.gserviceaccount.com"
 
 
 class Clock:
@@ -97,6 +98,44 @@ def test_up_gives_up_on_a_vm_that_never_takes_a_login_and_deletes_it(make, gce):
     assert answer["error"] == "gce" and "took no SSH login" in answer["message"]
     assert gce.instances == {} and b.vm is None
 
+
+
+def test_the_boot_disk_is_named_after_the_vm(make):
+    """A custom role's IAM condition on sandbox-vm-* covers the disk only while its name is the VM's."""
+    b = make()
+    assert b.instance_body()["disks"][0]["initializeParams"]["diskName"] == "sandbox-vm-abc123"
+
+
+def test_without_a_vm_service_account_the_vm_has_none(make):
+    assert make().instance_body()["serviceAccounts"] == []
+
+
+def test_a_vm_service_account_is_attached_with_the_cloud_platform_scope(make, gce):
+    """What the agent may do from the VM is that account's IAM roles (e.g. read one bucket)."""
+    make(vm_service_account=VM_SA).up()
+    [inst] = gce.instances.values()
+    assert inst["serviceAccounts"] == [{"email": VM_SA, "scopes": ["https://www.googleapis.com/auth/cloud-platform"]}]
+
+
+@pytest.mark.parametrize("status,reason,message", [
+    (400, "badRequest", f"The user does not have access to service account '{VM_SA}'. User: 'broker@p.iam.gserviceaccount.com'. "
+                        "Ask a project owner to grant you the iam.serviceAccountUser role on the service account"),
+    (403, "forbidden", "Required 'compute.instances.setServiceAccount' permission for "
+                       "'projects/p/zones/europe-west4-a/instances/sandbox-vm-abc123'"),
+])
+def test_a_refused_vm_service_account_is_named_with_the_grants_it_needs(make, gce, status, reason, message):
+    gce.refuse_insert = (status, reason, message)
+    answer = make(vm_service_account=VM_SA).up()
+    assert answer["error"] == "service-account"
+    assert f"could not attach the service account {VM_SA}" in answer["message"]
+    assert f"roles/iam.serviceAccountUser on {VM_SA}" in answer["message"]
+    assert "compute.instances.setServiceAccount" in answer["message"] and message in answer["message"]
+    assert gce.instances == {}
+
+
+def test_a_refusal_without_a_vm_service_account_stays_a_gce_error(make, gce):
+    gce.refuse_insert = (403, "forbidden", "Required 'compute.instances.create' permission")
+    assert make().up() == {"error": "gce", "message": "Required 'compute.instances.create' permission"}
 
 # --- quota ----------------------------------------------------------------------------------
 

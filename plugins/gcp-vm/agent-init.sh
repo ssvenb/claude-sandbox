@@ -50,3 +50,5 @@ This sandbox may run one Compute Engine VM (${GCP_VM_MACHINE_TYPE:-n2-standard-4
   \`until vm quota >/dev/null; do sleep 60; done\` in the background, then \`vm up\` again.
   Exit 4 means the zone has no capacity for the machine type right now: try again later.
 EOF2
+# What the project tells its agent about its VM (where its disk image is, how to fetch it).
+[ -z "${GCP_VM_BRIEFING:-}" ] || printf '\n%s\n' "$GCP_VM_BRIEFING" >>"$AGENT_PROMPT_FILE"

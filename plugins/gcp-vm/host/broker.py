@@ -194,11 +194,12 @@ def broker_alive(state_root: str, run_id: str) -> bool:
 class Broker:
     def __init__(self, compute: Compute, *, run_id: str, zone: str, machine_type: str, image: str,
                  disk_gb: int, disk_type: str, network: str, subnetwork: str, state_dir: str,
-                 ssh_port: int = 22, clock=time.monotonic):
+                 vm_service_account: str = "", ssh_port: int = 22, clock=time.monotonic):
         self.compute, self.run_id, self.zone = compute, run_id, zone
         self.region = zone.rsplit("-", 1)[0]
         self.machine_type, self.image, self.disk_gb, self.disk_type = machine_type, image, disk_gb, disk_type
         self.network, self.subnetwork = network, subnetwork
+        self.vm_service_account = vm_service_account
         self.state_dir, self.ssh_port, self.clock = state_dir, ssh_port, clock
         self.name = f"sandbox-vm-{run_id}"
         self.host = host_id()
@@ -263,6 +264,12 @@ class Broker:
             except GceError as e:
                 log(f"creating {self.name} failed: {e.reason} {e.message}")
                 self._delete_quietly()
+                if self._refused_service_account(e):
+                    sa = self.vm_service_account
+                    return {"error": "service-account", "message": (
+                        f"Compute Engine could not attach the service account {sa} to the VM: {e.message} "
+                        f"The broker's identity needs roles/iam.serviceAccountUser on {sa} "
+                        "(iam.serviceAccounts.actAs) and compute.instances.setServiceAccount.")}
                 out = {"error": e.kind, "message": e.message}
                 if e.kind == "quota":
                     out["blocking"] = self.quota()["blocking"]
@@ -273,6 +280,12 @@ class Broker:
             self._adopt(ip)
             log(f"{self.name} is up")
             return {"vm": self.describe()}
+
+    def _refused_service_account(self, e: GceError) -> bool:
+        """A refusal over the VM's service account: no actAs on it, or no setServiceAccount."""
+        text = e.message.lower()
+        return bool(self.vm_service_account) and e.status in (400, 403) and any(
+            m in text for m in ("service account", "serviceaccount", "actas"))
 
     def down(self, why: str, wait: bool = True) -> None:
         """Delete the VM; with wait, until Compute Engine has (its quota is free again)."""
@@ -319,12 +332,16 @@ class Broker:
             "advancedMachineFeatures": {"enableNestedVirtualization": True},
             "scheduling": {"provisioningModel": "STANDARD", "instanceTerminationAction": "DELETE",
                            "maxRunDuration": {"seconds": str(MAX_RUN)}},
+            # The disk is named after the VM: a custom role's condition on sandbox-vm-* covers both.
             "disks": [{"boot": True, "autoDelete": True, "initializeParams": {
-                "sourceImage": self.image, "diskSizeGb": str(self.disk_gb),
+                "diskName": self.name, "sourceImage": self.image, "diskSizeGb": str(self.disk_gb),
                 "diskType": f"zones/{self.zone}/diskTypes/{self.disk_type}"}}],
             "networkInterfaces": [nic],
-            # No service account: the VM gives the agent no Google identity.
-            "serviceAccounts": [],
+            # By default none: the VM gives the agent no Google identity. With one, the agent in the
+            # VM has what that account's IAM roles allow (reading a bucket of disk images, say).
+            "serviceAccounts": [{"email": self.vm_service_account,
+                                 "scopes": ["https://www.googleapis.com/auth/cloud-platform"]}]
+                               if self.vm_service_account else [],
             "metadata": {"items": [
                 {"key": "ssh-keys", "value": f"{AGENT_USER}:{self.agent_pub}\n{BROKER_USER}:{self.broker_pub}"},
                 {"key": "block-project-ssh-keys", "value": "TRUE"},
@@ -567,6 +584,7 @@ def main(argv=None) -> int:
     p.add_argument("--subnetwork", default="")
     p.add_argument("--service-account", default="")
     p.add_argument("--credential-file", default="")
+    p.add_argument("--vm-service-account", default="", help="attached to the VM (default: none)")
     p.add_argument("--owner-pid", type=int, default=0, help="the run's shell: the run ends with it")
     p.add_argument("--api", default=os.environ.get("GCP_VM_API", API), help=argparse.SUPPRESS)
     p.add_argument("--ssh-port", type=int, default=int(os.environ.get("GCP_VM_SSH_PORT", 22)), help=argparse.SUPPRESS)
@@ -582,7 +600,7 @@ def main(argv=None) -> int:
     broker = Broker(Compute(args.project, token, args.api), run_id=args.run_id, zone=args.zone,
                     machine_type=args.machine_type, image=args.image, disk_gb=args.disk_gb,
                     disk_type=args.disk_type, network=args.network, subnetwork=args.subnetwork,
-                    state_dir=args.state_dir, ssh_port=args.ssh_port)
+                    state_dir=args.state_dir, vm_service_account=args.vm_service_account, ssh_port=args.ssh_port)
     try:
         broker.resume()
     except GceError as e:

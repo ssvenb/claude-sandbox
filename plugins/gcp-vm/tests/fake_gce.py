@@ -13,7 +13,8 @@ PROJECT, ZONE, REGION = "p", "europe-west4-a", "europe-west4"
 
 class GceState:
     """One project's VMs and quotas. `fail_insert` is an operation error code the next insert ends
-    with (QUOTA_EXCEEDED, ZONE_RESOURCE_POOL_EXHAUSTED); `ip` the address a VM gets."""
+    with (QUOTA_EXCEEDED, ZONE_RESOURCE_POOL_EXHAUSTED), `refuse_insert` an HTTP error it is refused
+    with at once (a missing permission); `ip` the address a VM gets."""
 
     def __init__(self, ip: str = "127.0.0.1"):
         self.ip = ip
@@ -22,6 +23,7 @@ class GceState:
                          "IN_USE_ADDRESSES": [0, 8]}
         self.project = {"CPUS_ALL_REGIONS": [0, 32]}
         self.fail_insert = ""
+        self.refuse_insert: tuple[int, str, str] | None = None  # (status, reason, message) the next insert is refused with
         self.calls: list[tuple[str, str]] = []
         self.lock = threading.Lock()
 
@@ -46,6 +48,9 @@ class GceState:
             if rest[2] == "operations":
                 return 200, {"name": rest[3], "status": "DONE"}
             if rest[2] == "instances" and method == "POST":
+                if self.refuse_insert:
+                    (status, reason, message), self.refuse_insert = self.refuse_insert, None
+                    return status, {"error": {"code": status, "message": message, "errors": [{"reason": reason}]}}
                 return 200, self._insert(body, zone)
             name = rest[3]
             inst = self.instances.get(name)

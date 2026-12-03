@@ -119,3 +119,11 @@ def test_agent_stage_sets_up_ssh_vm_and_briefs_the_agent(sb, broker_sock):
     assert "n2-standard-8" in run.prompt and "vm quota" in run.prompt and "5 minutes" in run.prompt
     stage(sb, "gcp-vm", **env)  # a second boot (a resumed run) includes it once
     assert (sb.home / ".ssh" / "config").read_text().count("Include gcp-vm.conf") == 1
+
+
+def test_agent_stage_adds_the_projects_own_briefing(sb, broker_sock):
+    broker_sock.answers["key"] = {"key": "PRIVATE\n"}
+    run = stage(sb, "gcp-vm", GCP_VM_SOCKET=broker_sock.path, PLUGIN_DIR=REPO / "plugins/gcp-vm",
+                GCP_VM_BRIEFING="The Windows image is gs://images/win11.qcow2: `gcloud storage cp` it in the VM.")
+    assert run.prompt.rstrip().endswith("The Windows image is gs://images/win11.qcow2: `gcloud storage cp` it in the VM.")
+    assert "## Your Google Cloud VM" in run.prompt

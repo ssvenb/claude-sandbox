@@ -55,7 +55,7 @@ def test_every_shipped_manifest_is_offered_with_its_settings_and_example(shipped
                                            "settings": [{"key": "effort", "type": "enum", "choices": ["low", "high"], "section": "agent", "scope": "project"}]}]
     gh, kvm = projects.plugin_manifests()
     # Each setting says the file it is made in: its own scope, else its manifest's (scopes.py).
-    assert kvm == {"name": "kvm", "description": "VMs.", "scope": "project", "title": "Virtual machines", "requiredAgent": None,
+    assert kvm == {"name": "kvm", "description": "VMs.", "scope": "project", "enabledBy": "switch", "title": "Virtual machines", "requiredAgent": None,
                    "example": {"briefing": "VMs"}, "settings": [{"key": "briefing", "type": "text", "scope": "project"},
                                                                 {"key": "cpus", "type": "integer", "scope": "role"}]}
     assert (gh["name"], gh["description"], gh["scope"], gh.get("defaultEnabled"), gh["requiredAgent"], gh["example"]) == ("gh", "", "project", None, "claude", None)

@@ -7,7 +7,6 @@
   "briefing": "Every change comes with tests. Open a pull request for your work and see its CI through.",
   "plugins": {
     "token-auth": {
-      "enabled": true,
       "tokens": [
         {
           "kind": "github-app",
@@ -24,21 +23,17 @@
       "readOnly": false
     },
     "permissions": {
-      "enabled": true,
       "tools": [
         "apt"
       ]
     },
     "virtualization": {
-      "enabled": true,
       "kvm": true
     },
     "git-workspace": {
-      "enabled": true,
       "branchPrefix": "sandbox"
     },
     "upstream-proxy": {
-      "enabled": true,
       "routes": [
         {
           "name": "cribl",
@@ -116,7 +111,6 @@
       ]
     },
     "project-setup": {
-      "enabled": true,
       "node": "22",
       "tools": [
         "python-pip"

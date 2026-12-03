@@ -61,6 +61,41 @@ def test_a_plugin_is_off_until_the_projects_file_switches_it_on(sb, fake_plugins
     assert resolve(sb, root) == "two"
 
 
+def test_a_plugin_run_by_its_settings_runs_once_any_of_them_holds_something(sb, fake_plugins):
+    toggles = [{"key": "sudo", "type": "boolean", "default": False}, {"key": "tools", "type": "list"}]
+    fake_plugins("perms", enabledBy="settings", settings=toggles)
+    fake_plugins("proxy", enabledBy="settings", settings=[{"key": "routes", "type": "list"}])
+    root = fake_plugins.root
+    assert resolve(sb, root) == ""  # nothing set: off
+    sb.config({"plugins": {"perms": {"tools": [], "x": 1}, "proxy": {"routes": []}}})
+    assert resolve(sb, root) == ""  # empty, or no setting of its: off
+    sb.config({"plugins": {"perms": {"sudo": True}, "proxy": {"routes": [{"name": "a"}]}}})
+    assert resolve(sb, root) == "perms proxy"
+    sb.config({"plugins": {"perms": {"tools": ["apt"]}}})
+    assert resolve(sb, root) == "perms"
+
+
+def test_a_plugin_run_by_its_settings_runs_by_its_groups_or_its_roles(sb, fake_plugins):
+    """Who works on the repo is a group's, the tokens a role's: either runs its plugin, whatever the project says."""
+    fake_plugins("git", enabledBy="settings", settings=[{"key": "prefix", "scope": "group"}, {"key": "base"}])
+    fake_plugins("tokens", enabledBy="settings", settings=[{"key": "tokens", "type": "list", "scope": "role"}])
+    sb.env["PLUGIN_ROOT"] = str(fake_plugins.root)
+    root = fake_plugins.root
+    sb.config({"plugins": {"git": {"prefix": "bot"}, "tokens": {"tokens": [{"kind": "k"}]}}})  # the group's file, the role's
+    assert (sb.tmp / "groups/test.json").read_text() == '{"plugins": {"git": {"prefix": "bot"}}}'
+    assert resolve(sb, root) == "git tokens"
+    sb.config({"plugins": {"git": {"base": "main"}}})  # the project's own settings count too
+    assert resolve(sb, root) == "git"
+
+
+def test_a_plugin_run_by_its_settings_has_no_switch(sb, fake_plugins):
+    fake_plugins("proxy", enabledBy="settings", settings=[{"key": "routes", "type": "list"}])
+    sb.config({"plugins": {"proxy": {"enabled": True}}})
+    assert "proxy has no switch: it runs once any of its settings is set" in resolve(sb, fake_plugins.root)
+    fake_plugins("odd", enabledBy="sometimes")
+    assert "Malformed manifest" in resolve(sb, fake_plugins.root)
+
+
 def test_invalid_enablement_names_its_source(sb, fake_plugins):
     fake_plugins("p")
     sb.config({"plugins": {"p": {"enabled": "sometimes"}}})

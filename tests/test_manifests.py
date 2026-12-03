@@ -26,6 +26,7 @@ def test_plugin_manifest_is_well_formed(name):
     assert m["name"] == name
     assert isinstance(m.get("priority", 50), int)
     assert "defaultEnabled" not in m  # every plugin is off until a file switches it on
+    assert m.get("enabledBy", "switch") in ("switch", "settings")
     for key in ("provides", "requires", "conflicts", "requiredEnv"):
         assert isinstance(m.get(key, []), list), key
     assert "secrets" not in m  # gone: nothing in the container is kept from the agent
@@ -268,6 +269,9 @@ def test_every_example_is_a_file_of_its_layer(checked):
             checked(role, "role")
     for path in sorted(EXAMPLES.glob("projects/*.json")):
         checked(json.loads(path.read_text()), "project")
+    for path in sorted(EXAMPLES.glob("groups/*.json")):
+        assert path.stem in json.loads((EXAMPLES / "settings.json").read_text())["groups"], path
+        checked(json.loads(path.read_text()), "group")
     assert roles and list(EXAMPLES.glob("projects/*.json"))
 
 
@@ -286,7 +290,21 @@ def test_this_projects_demo_setup_writes_a_demo_of_its_own_layers(checked, tmp_p
     subprocess.run(["sh", "-c", setup[0]], env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, check=True)
     config = home / ".config/claude-sandbox"
     system, demo = json.loads((config / "settings.json").read_text()), json.loads((config / "projects/demo.json").read_text())
-    assert system == {"groups": ["demo"]} and demo["group"] == "demo" and demo["plugins"] == {"git-workspace": {"enabled": True}, "agent-status": {"enabled": True}}
+    group = json.loads((config / "groups/demo.json").read_text())
+    assert system == {"groups": ["demo"]} and demo["group"] == "demo" and demo["plugins"] == {"agent-status": {"enabled": True}}
+    assert group == {"plugins": {"git-workspace": {"branchGuard": True}}}  # what runs git-workspace: its group's settings
+    checked(group, "group")
     checked(system, "system")
     monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(config / "settings.json"))
     checked(demo, "project")
+
+
+def test_the_plugins_run_by_their_settings_are_those_with_settings_to_say_so():
+    """Git workspace and the authentication methods run once a project group or a role sets them up;
+    permissions, Docker and KVM, project setup and the proxy once one of their settings is set (a
+    switch on, a route): none of them has a switch of its own."""
+    by = {p.parent.name for p in REPO.glob("plugins/*/plugin.json") if json.loads(p.read_text()).get("enabledBy") == "settings"}
+    assert by == {"git-workspace", "token-auth", "permissions", "virtualization", "project-setup", "upstream-proxy"}
+    for name in by:
+        assert json.loads((REPO / f"plugins/{name}/plugin.json").read_text())["settings"], name
+

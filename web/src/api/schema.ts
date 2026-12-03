@@ -187,6 +187,8 @@ export interface PluginManifest {
   settings: SettingSpec[];
   /** The file it is switched on or off in */
   scope?: "system" | "group" | "role" | "project";
+  /** What runs it: its switch ("enabled"), or any of its settings being set (it has no switch) */
+  enabledBy?: "switch" | "settings";
   requiredAgent?: string | null;
   requiredEnv?: string[];
   /** Its section of .claude-sandbox.example.json */

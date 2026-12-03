@@ -4,6 +4,7 @@
   "description": "Decides what the agent may run as root: sudo for everything, or sudo for chosen tools only (apt, npm, pip, …), and whether npm -g and pip install into its home. Everything is off by default. Security: most of these can make the agent root in its container (apt runs packages' install scripts as root), so pick them for convenience, not as a boundary. Docker and KVM are the project's (virtualization).",
   "scope": "project",
   "priority": 25,
+  "enabledBy": "settings",
   "sibling": true,
   "provides": ["permissions"],
   "requires": [],

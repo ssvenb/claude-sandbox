@@ -28,8 +28,10 @@ def ui(tmp_path, ui_dist):
     project.mkdir()
     listing = tmp_path / "projects"
     listing.mkdir()
-    (listing / "proj.json").write_text(json.dumps({"repo": str(project), "group": "work"}))
-    (tmp_path / ".config/claude-sandbox").mkdir(parents=True)
+    # A plugin is off until switched on: VS Code by the project, git-workspace by its group's settings.
+    (listing / "proj.json").write_text(json.dumps({"repo": str(project), "group": "work", "plugins": {"vs-code": {"enabled": True}}}))
+    (tmp_path / ".config/claude-sandbox/groups").mkdir(parents=True)
+    (tmp_path / ".config/claude-sandbox/groups/work.json").write_text(json.dumps({"plugins": {"git-workspace": {"branchGuard": True}}}))
     (tmp_path / ".config/claude-sandbox/roles.json").write_text(json.dumps({"coder": {}}))
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work"]}))
     proc = subprocess.Popen([sys.executable, REPO / "src/server/main.py", "--port", "0", "--projects", listing,

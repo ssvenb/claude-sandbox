@@ -17,7 +17,7 @@ from support.harness import REPO, FakeDocker
 # a GitHub App nor a Docker socket.
 # The agent runs on a token: an authentication of the fixture's auth.json the project only names.
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {
-    name: {"enabled": True} for name in ("upstream-proxy", "project-setup", "dev-server", "agent-status")}}
+    name: {"enabled": True} for name in ("dev-server", "agent-status")}}  # project-setup and the proxy: off with nothing set
 
 
 @pytest.fixture
@@ -55,13 +55,12 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
                   CLAUDE_EFFORT="low")  # your shell's: not read
     assert done.returncode == 0, done.stderr
     [build], [run] = calls(done, "build"), calls(done, "run")
-    plugins = "upstream-proxy project-setup dev-server agent-status"
+    plugins = "dev-server agent-status"  # project-setup and the proxy: nothing of theirs set, so off
     image = build[2]
     assert re.fullmatch(r"claude-agent:claude-[0-9a-f]{12}", image)  # this variant's tag
     assert build[3] == "--label" and re.fullmatch(r"claude-sandbox\.inputs=[0-9a-f]{64}", build[4])
     assert build[:3] + build[5:] == ["build", "--tag", image, "--build-arg", "AGENT=claude",
-                                     "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", f"ENABLED_PLUGINS={plugins}",
-                                     "--build-arg", "BUILD_TOOLS=python-pip terraform ruff chromium playwright", "-"]
+                                     "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", f"ENABLED_PLUGINS={plugins}", "-"]
     assert calls(done, "images") == [["images", "--quiet", "--no-trunc", image]]
     env = env_of(run)
     assert re.fullmatch(r"[0-9a-f]{6}", env["RUN_ID"]) and env["ENABLED_PLUGINS"] == plugins
@@ -83,7 +82,7 @@ def test_host_proxy_runs_exactly_as_long_as_the_container(sb, run_sh, short_tmp)
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     config = json.loads(json.dumps(BASE))
-    config["plugins"]["upstream-proxy"] = {"enabled": True, "routes": [{"name": "api", "port": port,
+    config["plugins"]["upstream-proxy"] = {"routes": [{"name": "api", "port": port,
                                                        "upstream": "http://127.0.0.1:9"}]}
     done = run_sh(config=config)
     assert done.returncode == 0, done.stderr
@@ -163,7 +162,7 @@ def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tm
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     config = json.loads(json.dumps(BASE))  # upstream-proxy: a proxy on this machine, stopped by an exit hook
-    config["plugins"]["upstream-proxy"] = {"enabled": True, "routes": [{"name": "api", "port": port, "upstream": "http://127.0.0.1:9"}]}
+    config["plugins"]["upstream-proxy"] = {"routes": [{"name": "api", "port": port, "upstream": "http://127.0.0.1:9"}]}
     sb.config(config)
     env = sb._env({"TMPDIR": str(short_tmp)})
     # Files, not pipes: the docker client, left running, would hold a pipe open past run.sh.
@@ -224,7 +223,7 @@ def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
     (sb.tmp / "auth.json").write_text(json.dumps({**auth, "data": {"type": "gcp-service-account",
                                                                    "serviceAccount": "sa@p.iam.gserviceaccount.com"}}))
     config = json.loads(json.dumps(BASE))
-    config["plugins"]["token-auth"] = {"enabled": True, "tokens": [{"kind": "gcp-service-account", "auth": "data"}]}
+    config["plugins"]["token-auth"] = {"tokens": [{"kind": "gcp-service-account", "auth": "data"}]}
     done = run_sh(config=config, PLUGIN_ROOT=root)
     assert done.returncode == 0, done.stderr
     [build], [run] = calls(done, "build"), calls(done, "run")

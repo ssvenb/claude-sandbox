@@ -130,7 +130,7 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     put = lambda config, **headers: ui(f"/api/projects/{ui.project}/config", json.dumps(config).encode(),
                                        "PUT", **headers)
     got = json.load(ui(f"/api/projects/{ui.project}/config"))
-    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"repo": str(ui.tmp / "proj"), "group": "work"})
+    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"repo": str(ui.tmp / "proj"), "group": "work", "plugins": {"vs-code": {"enabled": True}}})
     virt = next(p for p in got["plugins"] if p["name"] == "virtualization")  # every plugin, as its manifest says
     assert "defaultEnabled" not in virt and virt["description"] and virt["example"]["kvm"] is True
     assert [(s["key"], s["scope"]) for s in virt["settings"]] == [("docker", "project"), ("kvm", "project")]
@@ -140,7 +140,7 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     assert any(s["key"] == "effort" for s in claude["settings"])
 
     config = {"repo": "https://github.com/o/r", "group": "work", "agent": "claude", "agents": {"claude": {"effort": "high"}},
-              "plugins": {"virtualization": {"enabled": True, "kvm": True}, "dev-server": {"command": "make"},
+              "plugins": {"virtualization": {"kvm": True}, "dev-server": {"command": "make"},
                           "permissions": {"sudo": True}, "vs-code": {"enabled": True}},
               "mine": [1]}  # whatever else the file holds is the page's to keep
     saved = json.load(put(config))
@@ -156,6 +156,7 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
                 {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "upstream": "https://x"}]}}},
                 {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "port": 70000, "upstream": "https://x"}]}}},
                 {"plugins": {"token-auth": {"tokens": []}}}, {"plugins": {"git-workspace": {"userName": "Bot"}}},
+                {"plugins": {"upstream-proxy": {"enabled": True}}},  # no switch: its routes run it
                 {"agents": {"claude": {"homeDir": "/h"}}},
                 {"briefing": "B"}, {"group": "nobody"}, {"group": None}):
         assert put({"repo": "/r", "group": "work", **bad}).status == 400
@@ -194,7 +195,7 @@ def test_roles_are_made_and_every_project_may_be_started_as_each(ui):
     git = {"branchPrefix": "coder", "userName": "Coder", "userEmail": "coder@x", "branchGuard": False}
     settings_of = lambda name, body=None: ui(f"/api/groups/{name}", None if body is None else json.dumps(body).encode(),  # noqa: E731
                                              None if body is None else "PUT")
-    assert json.load(settings_of("work"))["config"] == {}
+    assert json.load(settings_of("work"))["config"] == {"plugins": {"git-workspace": {"branchGuard": True}}}  # the fixture's
     got = json.load(settings_of("work", {"plugins": {"git-workspace": git}}))
     assert got["file"] == str(ui.tmp / ".config/claude-sandbox/groups/work.json") and got["config"]["plugins"]["git-workspace"] == git
     assert json.load(settings_of("home"))["config"] == {}

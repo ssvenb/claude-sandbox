@@ -273,6 +273,7 @@ class SettingsPart(Shape):
 
 class PluginManifest(SettingsPart):
     scope: Literal["system", "group", "role", "project"] = Field("project", description="The file it is switched on or off in")
+    enabledBy: Literal["switch", "settings"] = Field("switch", description='What runs it: its switch ("enabled"), or any of its settings being set (it has no switch)')
     requiredAgent: Optional[str] = None  # sent as null when a plugin names none
     requiredEnv: List[str] = None
     example: Any = Field(None, description='Its section of .claude-sandbox.example.json')

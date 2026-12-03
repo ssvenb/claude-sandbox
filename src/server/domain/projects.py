@@ -74,6 +74,7 @@ def plugin_manifests():
             continue
         name = manifest.parent.name
         found.append({"name": name, "description": meta.get("description", ""), "scope": meta["scope"],
+                      "enabledBy": "settings" if meta.get("enabledBy") == "settings" else "switch",
                       "requiredAgent": meta.get("requiredAgent"), "example": example.get(name),
                       **{k: meta[k] for k in ("title", "section") if isinstance(meta.get(k), str)},
                       "settings": meta.get("settings", [])})
@@ -181,6 +182,7 @@ def check_config(config, scope="project"):
         except Die as e:
             raise ValueError(str(e)) from None
     plugins = config.get("plugins", {})
+    by_settings = {p["name"] for p in plugin_manifests() if p["enabledBy"] == "settings"}
     if not isinstance(plugins, dict):
         raise ValueError(".plugins must be an object keyed by plugin name")
     for name, section in plugins.items():
@@ -188,6 +190,8 @@ def check_config(config, scope="project"):
             raise ValueError(f".plugins[\"{name}\"] must be an object")
         if section.get("enabled", True) not in (True, False, 0, 1):
             raise ValueError(f".plugins[\"{name}\"].enabled must be true or false")
+        if "enabled" in section and name in by_settings:
+            raise ValueError(f".plugins[\"{name}\"].enabled: {name} has no switch; it runs once any of its settings is set")
     agents = config.get("agents", {})
     if not isinstance(agents, dict) or not all(isinstance(v, dict) for v in agents.values()):
         raise ValueError(".agents must be an object of objects keyed by agent name")

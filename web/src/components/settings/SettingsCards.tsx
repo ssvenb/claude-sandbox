@@ -132,7 +132,8 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
   function plugin(p: PluginManifest) {
     const key = 'plugin-' + p.name;
     const sec = section('plugins', p.name);
-    const switched = (p.scope ?? 'project') === scope;  // its switch is in this file
+    // Its switch is in this file; one run by its settings has none (it runs once any of them is set).
+    const switched = (p.scope ?? 'project') === scope && p.enabledBy !== 'settings';
     const enabled: Slot = {
       get: () => { const e = sec()?.enabled; return e === undefined ? undefined : ON.includes(e); },
       set: v => {

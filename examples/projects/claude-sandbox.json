@@ -3,7 +3,6 @@
   "group": "personal",
   "plugins": {
     "permissions": {
-      "enabled": true,
       "sudo": true
     },
     "dev-server": {
@@ -12,12 +11,11 @@
       "command": "npm run build --prefix web && exec src/server/serve.sh --port 8790 --bind 0.0.0.0 --allow-host claude-box --allow-host claude-box.local --allow-host claude-box.netbird.cloud --allow-host 192.168.2.109 --allow-host 100.108.236.184",
       "port": 8790,
       "demoSetup": [
-        "mkdir -p ~/.config/claude-sandbox/projects && echo '{\"groups\":[\"demo\"]}' > ~/.config/claude-sandbox/settings.json && echo '{\"group\":\"demo\",\"plugins\":{\"git-workspace\":{\"enabled\":true},\"agent-status\":{\"enabled\":true}}}' > ~/.config/claude-sandbox/projects/demo.json",
+        "mkdir -p ~/.config/claude-sandbox/projects ~/.config/claude-sandbox/groups && echo '{\"groups\":[\"demo\"]}' > ~/.config/claude-sandbox/settings.json && echo '{\"plugins\":{\"git-workspace\":{\"branchGuard\":true}}}' > ~/.config/claude-sandbox/groups/demo.json && echo '{\"group\":\"demo\",\"plugins\":{\"agent-status\":{\"enabled\":true}}}' > ~/.config/claude-sandbox/projects/demo.json",
         "nohup sh -c 'until curl -fsS -o /dev/null localhost:8790/api/state; do sleep 2; done; curl -fsS localhost:8790/api/sessions -H \"Content-Type: application/json\" -d \"{\\\"project\\\":\\\"demo\\\",\\\"kind\\\":\\\"run\\\"}\"' >/tmp/demo-session.log 2>&1 &"
       ]
     },
     "project-setup": {
-      "enabled": true,
       "tools": [
         "python-pip",
         "chromium",
@@ -33,12 +31,6 @@
       "node": "22"
     },
     "agent-status": {
-      "enabled": true
-    },
-    "git-workspace": {
-      "enabled": true
-    },
-    "token-auth": {
       "enabled": true
     },
     "vs-code": {

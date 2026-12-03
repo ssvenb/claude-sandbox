@@ -4,7 +4,6 @@
   "description": "Sets the sandbox up for the repo being worked on: builds the tools and packages it needs into the image (its Node.js, the recipes in tools, all of them when unset, and the apt, npm and pip packages listed), then runs its setup commands in /workspace as the agent user at every boot.",
   "scope": "project",
   "priority": 25,
-  "defaultEnabled": true,
   "provides": ["project-setup"],
   "requires": [],
   "requiredEnv": [],

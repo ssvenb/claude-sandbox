@@ -4,7 +4,6 @@
   "description": "Clones the target repo into /workspace (or, for a project with no repo, starts an empty one there) and puts the agent on its own <prefix>/<date>-<RUN_ID> branch, committing under the agent's own git identity, resuming an existing one when asked. Optionally keeps the agent on that branch. Who works on the repo (the branch prefix, the commit author, the branch guard) is not set in a project: it is its project group's, shared by every project in it. The base branch is the project's.",
   "scope": "project",
   "priority": 20,
-  "defaultEnabled": true,
   "provides": ["workspace"],
   "requires": [],
   "settings": [

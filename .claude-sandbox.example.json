@@ -7,6 +7,7 @@
   "briefing": "Every change comes with tests. Open a pull request for your work and see its CI through.",
   "plugins": {
     "token-auth": {
+      "enabled": true,
       "tokens": [
         {
           "kind": "github-app",
@@ -33,9 +34,11 @@
       "kvm": true
     },
     "git-workspace": {
+      "enabled": true,
       "branchPrefix": "sandbox"
     },
     "upstream-proxy": {
+      "enabled": true,
       "routes": [
         {
           "name": "cribl",
@@ -113,6 +116,7 @@
       ]
     },
     "project-setup": {
+      "enabled": true,
       "node": "22",
       "tools": [
         "python-pip"
@@ -133,8 +137,15 @@
       ]
     },
     "dev-server": {
+      "enabled": true,
       "command": "pnpm dev --host 0.0.0.0 --port 3000",
       "port": 3000
+    },
+    "agent-status": {
+      "enabled": true
+    },
+    "vs-code": {
+      "enabled": true
     }
   }
 }

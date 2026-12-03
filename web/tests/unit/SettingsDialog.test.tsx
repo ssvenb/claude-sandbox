@@ -13,8 +13,8 @@ vi.mock('@ui/api/sessions', async real => ({ ...await real(), saveAuth: vi.fn(as
 const machine: ProjectConfig = { ...declared, file: '/c/settings.json', config: { groups: ['work'], plugins: { 'ca-certs': { dir: '/certs' } }, agents: { claude: { homeDir: '/h' } } },
   kernel: { sections: [{ key: 'general', title: 'General' }, { key: 'agents', title: 'Agents' }], settings: [] },
   agents: [{ name: 'claude', title: 'Claude Code', section: 'agents', settings: [{ key: 'homeDir', label: 'Config directory', scope: 'system' }] }],
-  plugins: [{ name: 'ca-certs', description: 'Certs', scope: 'system', defaultEnabled: false, settings: [{ key: 'dir', label: 'Certificates directory', scope: 'system' }] },
-    { name: 'git-workspace', description: 'Git', scope: 'project', defaultEnabled: true, settings: [{ key: 'branchPrefix', label: 'Branch prefix', scope: 'group' }, { key: 'baseBranch', label: 'Base branch', scope: 'project' }] }] } as ProjectConfig;
+  plugins: [{ name: 'ca-certs', description: 'Certs', scope: 'system', settings: [{ key: 'dir', label: 'Certificates directory', scope: 'system' }] },
+    { name: 'git-workspace', description: 'Git', scope: 'project', settings: [{ key: 'branchPrefix', label: 'Branch prefix', scope: 'group' }, { key: 'baseBranch', label: 'Base branch', scope: 'project' }] }] } as ProjectConfig;
 const sandbox: OpenSettings = { opening: 1, auth: { file: '/c/auth.json', exists: true, config: { gh: { type: 'pat', token: '***' } }, files: {}, types: {} }, machine };
 const cards = (c: Element) => [...c.querySelectorAll('[data-card]')].map(e => e.getAttribute('data-card'));
 

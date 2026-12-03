@@ -23,11 +23,20 @@ def resolve(sb, root, validate=False, **env):
     return " ".join(p.name for p in enabled)
 
 
+def switch(sb, on=(), off=(), **sections):
+    """A project's file switching the plugins `on` on (and `off` off), with `sections` more of theirs."""
+    plugins_ = {n: {"enabled": True} for n in on} | {n: {"enabled": False} for n in off}
+    for name, more in sections.items():
+        plugins_[name] = {**plugins_.get(name, {}), **more}
+    sb.config({"plugins": plugins_})
+
+
 def test_plugins_run_in_priority_then_name_order(sb, fake_plugins):
-    fake_plugins("zeta", priority=10, defaultEnabled=True)
-    fake_plugins("beta", priority=20, defaultEnabled=True)
-    fake_plugins("alpha", priority=10, defaultEnabled=True)
-    fake_plugins("mid", defaultEnabled=True)  # no priority: 50
+    fake_plugins("zeta", priority=10)
+    fake_plugins("beta", priority=20)
+    fake_plugins("alpha", priority=10)
+    fake_plugins("mid")  # no priority: 50
+    switch(sb, on=("zeta", "beta", "alpha", "mid"))
     assert resolve(sb, fake_plugins.root) == "alpha zeta beta mid"
 
 
@@ -40,14 +49,16 @@ def test_discovery_failures(sb, fake_plugins):
     assert "Malformed manifest" in resolve(sb, fake_plugins.root)
 
 
-def test_enablement_precedence(sb, fake_plugins):
-    fake_plugins("on-by-default", defaultEnabled=True)
-    fake_plugins("off-by-default", defaultEnabled=False)
-    fake_plugins("unspecified")
+def test_a_plugin_is_off_until_the_projects_file_switches_it_on(sb, fake_plugins):
+    fake_plugins("one")
+    fake_plugins("two", defaultEnabled=True)  # no such key any more: a manifest switches nothing on
+    fake_plugins("three")
     root = fake_plugins.root
-    assert resolve(sb, root) == "on-by-default"
-    sb.config({"plugins": {"on-by-default": {"enabled": False}, "off-by-default": {"enabled": True}, "unspecified": {"enabled": 1}}})
-    assert resolve(sb, root) == "off-by-default unspecified"
+    assert resolve(sb, root) == ""
+    sb.config({"plugins": {"one": {"enabled": True}, "two": {"enabled": False}, "three": {"enabled": 1}}})
+    assert resolve(sb, root) == "one three"
+    sb.config({"plugins": {"one": {"x": 1}, "two": {"enabled": "yes"}}})  # a section alone switches nothing on
+    assert resolve(sb, root) == "two"
 
 
 def test_invalid_enablement_names_its_source(sb, fake_plugins):
@@ -57,39 +68,42 @@ def test_invalid_enablement_names_its_source(sb, fake_plugins):
 
 
 def test_agent_specific_plugins_drop_out_for_other_agents(sb, fake_plugins):
-    fake_plugins("claude-only", defaultEnabled=True, requiredAgent="claude")
-    fake_plugins("any", defaultEnabled=True)
+    fake_plugins("claude-only", requiredAgent="claude")
+    fake_plugins("any")
+    switch(sb, on=("claude-only", "any"))
     assert resolve(sb, fake_plugins.root, AGENT="claude") == "any claude-only"
     assert resolve(sb, fake_plugins.root, AGENT="copilot") == "any"
 
 
 def test_conflicting_plugins_cannot_run_together(sb, fake_plugins):
-    fake_plugins("a", defaultEnabled=True, conflicts=["b"])
-    fake_plugins("b", defaultEnabled=True)
+    fake_plugins("a", conflicts=["b"])
+    fake_plugins("b")
+    switch(sb, on=("a", "b"))
     assert "Plugins 'a' and 'b' cannot be enabled together" in resolve(sb, fake_plugins.root, True)
-    sb.config({"plugins": {"b": {"enabled": False}}})
+    switch(sb, on=("a",), off=("b",))
     assert resolve(sb, fake_plugins.root, True) == "a"
 
 
 def test_required_settings_must_be_set(sb, fake_plugins):
-    fake_plugins("needy", defaultEnabled=True, requiredEnv=["NEEDY_KEY"],
+    fake_plugins("needy", requiredEnv=["NEEDY_KEY"],
                  settings=[{"key": "key", "env": "NEEDY_KEY", "label": "Key"}])
+    switch(sb, on=("needy",))
     assert "Plugin 'needy' requires its Key to be set in the project's file (.plugins[\"needy\"].key)" in resolve(
         sb, fake_plugins.root, True, PLUGIN_ROOT=fake_plugins.root)
-    sb.config({"plugins": {"needy": {"key": "x"}}})
+    switch(sb, on=("needy",), needy={"key": "x"})
     assert resolve(sb, fake_plugins.root, True, PLUGIN_ROOT=fake_plugins.root) == "needy"
 
 
 def test_required_capabilities_name_their_providers(sb, fake_plugins):
-    fake_plugins("consumer", defaultEnabled=True, requires=["workspace"])
+    fake_plugins("consumer", requires=["workspace"])
     fake_plugins("prov-a", provides=["workspace"])
     fake_plugins("prov-b", provides=["workspace", "other"])
-    fake_plugins("lonely", defaultEnabled=True, requires=["nothing-provides-this"])
-    sb.config({"plugins": {"lonely": {"enabled": False}}})
+    fake_plugins("lonely", requires=["nothing-provides-this"])
+    switch(sb, on=("consumer",))
     assert "requires the 'workspace' capability. Enable one of: prov-a,prov-b" in resolve(sb, fake_plugins.root, True)
-    sb.config({"plugins": {"lonely": {"enabled": False}, "prov-b": {"enabled": True}}})
+    switch(sb, on=("consumer", "prov-b"))
     assert resolve(sb, fake_plugins.root, True) == "consumer prov-b"
-    sb.config({"plugins": {"consumer": {"enabled": False}}})
+    switch(sb, on=("lonely",))
     assert "<none available>" in resolve(sb, fake_plugins.root, True)
 
 

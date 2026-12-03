@@ -5,7 +5,7 @@ import { Card } from '@ui/components/settings/Card';
 import { actionRow, SettingsCards } from '@ui/components/settings/SettingsCards';
 import { inForm } from './controls';
 
-const plugin = (over: Partial<PluginManifest>): PluginManifest => ({ name: 'p', settings: [], defaultEnabled: false, ...over });
+const plugin = (over: Partial<PluginManifest>): PluginManifest => ({ name: 'p', settings: [], ...over });
 const sections = [{ key: 'general', title: 'General' }, { key: 'agent', title: 'Agent' }, { key: 'agents', title: 'Agents' }];
 const declared: ProjectConfig = {
   file: '', exists: true, config: {},
@@ -13,12 +13,12 @@ const declared: ProjectConfig = {
   agents: [{ name: 'claude', title: 'Claude Code', section: 'agents', settings: [{ key: 'model', label: 'Model', section: 'agent' }, { key: 'home', label: 'Home' }] }],
   plugins: [
     plugin({ name: 'kvm', title: 'Virtual machines', section: 'Machines', settings: [{ key: 'briefing', label: 'Briefing' }, { key: 'token', label: 'Token', env: 'KVM_TOKEN' }], requiredEnv: ['KVM_TOKEN'] }),
-    plugin({ name: 'gh', title: 'GitHub', defaultEnabled: true }),
+    plugin({ name: 'gh', title: 'GitHub' }),
     plugin({ name: 'claude-only', requiredAgent: 'claude' }),  // no readable name: its own
     // Asks for kvm's Machines section: it gets one of its own of that title.
     plugin({ name: 'grabby', section: 'Machines', settings: [{ key: 'x', label: 'X' }] }),
     // Lives in the sandbox's Agent section: its switch is a field there, and so is its setting.
-    plugin({ name: 'hooks', title: 'Hooks', section: 'agent', defaultEnabled: true, settings: [{ key: 'hook', label: 'Hook' }] }),
+    plugin({ name: 'hooks', title: 'Hooks', section: 'agent', settings: [{ key: 'hook', label: 'Hook' }] }),
   ],
 };
 const cards = (draft: JsonObject) => inForm(() => <SettingsCards declared={declared} draft={draft} query="" />);
@@ -47,10 +47,10 @@ describe('SettingsCards', () => {
     expect(card('general')).toBeTruthy();  // what was typed there is kept
   });
 
-  it('greys a plugin switched off in the nav', () => {
+  it('names a plugin switched off in the nav like any other', () => {
     cards({ plugins: { kvm: { enabled: true }, gh: { enabled: false } } });
-    expect(document.querySelector("[data-nav='plugin-gh']")!.className).toBe('off');
-    expect(document.querySelector("[data-nav='plugin-kvm']")!.className).toBe('');
+    expect(document.querySelector("[data-nav='plugin-gh']")!.className).toBe('');
+    expect(document.querySelector("[data-nav='plugin-gh']")!.textContent).toBe('GitHub');
   });
 
   it('shows every section the filter found something in, the nav keeping those', () => {
@@ -100,26 +100,34 @@ describe('SettingsCards', () => {
     expect(draft).toEqual({ memory: '4g', agents: { claude: { model: 'opus' } }, plugins: { kvm: { briefing: 'b' }, hooks: { hook: 'h' } } });
   });
 
-  it("switches a plugin on and off on its section's head, dimmed while off, its switch at its default unset", () => {
-    const draft: JsonObject = { plugins: { gh: { enabled: 'false' } } };
+  it("switches a plugin on and off on its section's head: off until switched on, switched off again unset", () => {
+    const draft: JsonObject = {};
     cards(draft);
-    expect(card('plugin-gh').className).toContain('off');
+    expect(card('plugin-gh').className).toContain('off');  // every plugin is off until a file switches it on
+    fireEvent.click(screen.getByRole('switch', { name: 'gh enabled' }));
+    expect(draft).toEqual({ plugins: { gh: { enabled: true } } });
+    expect(card('plugin-gh').className).not.toContain('off');
     fireEvent.click(screen.getByRole('switch', { name: 'gh enabled' }));
     expect(draft).toEqual({ plugins: { gh: {} } });
+    expect(card('plugin-gh').className).toContain('off');
+  });
+
+  it("reads a plugin's switch as written in the file", () => {
+    cards({ plugins: { gh: { enabled: 'true' }, kvm: { enabled: 0 } } });
     expect(card('plugin-gh').className).not.toContain('off');
-    fireEvent.click(screen.getByRole('switch', { name: 'kvm enabled' }));
-    expect(draft).toEqual({ plugins: { gh: {}, kvm: { enabled: true } } });
+    expect(card('plugin-kvm').className).toContain('off');
   });
 
   it("a plugin in the sandbox's section has its switch there, and its settings stay, greyed out, while it is off", () => {
     const draft: JsonObject = {};
     cards(draft);
-    fireEvent.click(screen.getByRole('switch', { name: 'hooks enabled', hidden: true }));
-    expect(draft).toEqual({ plugins: { hooks: { enabled: false } } });
     expect(labels('agent')).toEqual(['Agent', 'Model', 'Enabled', 'Hook']);
     const disabled = [...card('agent').querySelectorAll('.field.disabled label')].map(l => l.textContent);
     expect(disabled).toEqual(['Hook']);  // its switch still takes a click
     expect(screen.getByRole('textbox', { name: 'Hook', hidden: true }).closest('.control')!.hasAttribute('inert')).toBe(true);
+    fireEvent.click(screen.getByRole('switch', { name: 'hooks enabled', hidden: true }));
+    expect(draft).toEqual({ plugins: { hooks: { enabled: true } } });
+    expect(card('agent').querySelectorAll('.field.disabled')).toHaveLength(0);
   });
 
   it("shows every setting of a plugin switched off in its own section, greyed out", () => {

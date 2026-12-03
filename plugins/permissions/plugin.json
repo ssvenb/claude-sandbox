@@ -5,7 +5,6 @@
   "scope": "project",
   "priority": 25,
   "sibling": true,
-  "defaultEnabled": false,
   "provides": ["permissions"],
   "requires": [],
   "requiredEnv": [],

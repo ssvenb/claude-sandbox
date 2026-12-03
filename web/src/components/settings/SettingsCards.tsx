@@ -140,14 +140,14 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
         else if (sec()) delete sec()!.enabled;
       },
     };
-    const off = switched && !(enabled.get() ?? p.defaultEnabled);
+    const off = switched && !enabled.get();  // off until switched on
     const settings = p.settings.filter(mine);
     const declaredKeys = new Set(['enabled', ...p.settings.filter(s => s.key).map(s => s.key!)]);
     const kept = Object.keys(sec() ?? {}).filter(k => !declaredKeys.has(k));
     const title = p.title ?? p.name;
     const home = place(key, title, p.section);
     const ownHome = home.owner === key;
-    const toggle = <Field spec={{ type: 'boolean', label: 'Enabled', default: p.defaultEnabled }} slot={enabled}
+    const toggle = <Field spec={{ type: 'boolean', label: 'Enabled', default: false }} slot={enabled}
       name={'enabled-' + p.name} ariaLabel={p.name + ' enabled'} head />;
     if (ownHome) {
       home.description ??= p.description;
@@ -156,7 +156,7 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
       if (switched) home.right = toggle;
       if (kept.length) home.after = <p className="kept">Also holds {kept.join(', ')}: kept as is (edit it in the JSON view).</p>;
     } else if (switched) {
-      home.fields.push({ spec: { type: 'boolean', key: 'enabled', label: 'Enabled', description: p.description, default: p.defaultEnabled },
+      home.fields.push({ spec: { type: 'boolean', key: 'enabled', label: 'Enabled', description: p.description, default: false },
         slot: enabled, name: 'enabled-' + p.name, ariaLabel: p.name + ' enabled', group: title });
     }
     for (const s of settings) {

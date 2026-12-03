@@ -132,7 +132,7 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     got = json.load(ui(f"/api/projects/{ui.project}/config"))
     assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"repo": str(ui.tmp / "proj"), "group": "work"})
     virt = next(p for p in got["plugins"] if p["name"] == "virtualization")  # every plugin, as its manifest says
-    assert virt["defaultEnabled"] is False and virt["description"] and virt["example"]["kvm"] is True
+    assert "defaultEnabled" not in virt and virt["description"] and virt["example"]["kvm"] is True
     assert [(s["key"], s["scope"]) for s in virt["settings"]] == [("docker", "project"), ("kvm", "project")]
     assert next(p for p in got["plugins"] if p["name"] == "permissions")["scope"] == "project"
     assert any(s["key"] == "agent" and s["scope"] == "project" for s in got["kernel"]["settings"])  # and the sandbox's own

@@ -454,7 +454,7 @@ pass_env CLAUDE_CODE_OAUTH_TOKEN
 ## Plugins
 
 All plugins ship in the image; a project's file decides which ones run
-(`.plugins["<name>"].enabled`); unset, the manifest's `defaultEnabled` decides. Accepted values
+(`.plugins["<name>"].enabled`); unset, it is off: every plugin is off until switched on. Accepted values
 are `true`/`false` (or `1|yes|on` / `0|no|off`); anything else aborts the run. A plugin whose
 `requiredAgent` is not the running agent is skipped, however it is set; its settings stay in the
 file for when that agent runs again.
@@ -507,7 +507,6 @@ group), so nothing in the image holds against it.
   "name": "netbird",
   "description": "Enrolls the container as its own NetBird peer, so the agent reaches a private mesh network without the host's peer or the NetBird PAT ever entering the sandbox.",
   "priority": 5,
-  "defaultEnabled": false,
   "provides": ["mesh-network"],
   "requires": [],
   "requiredEnv": ["NB_AUTH"]
@@ -519,7 +518,6 @@ group), so nothing in the image holds against it.
 | `name` | string | — | Informational; the directory name is what actually identifies the plugin. |
 | `description` | string | — | Informational. |
 | `priority` | number | `50` | Ordering for *all* stages. Lower runs first; ties break alphabetically. Auth (10) before workspace (20) before guards (30) before launch wrappers (40). |
-| `defaultEnabled` | bool | `false` | Used while the project's file does not set `.plugins["<name>"].enabled`. |
 | `requiredAgent` | string | — | Agent this plugin only makes sense for (`claude`, `copilot`, …). Under any other agent the plugin is skipped silently, even if it is enabled. Omit for agent-agnostic plugins. |
 | `provides` | string[] | `[]` | Capability names this plugin satisfies (`workspace`, `token-auth`, …). Free-form strings; matching is by exact name. |
 | `requires` | string[] | `[]` | Capabilities that must be provided by *some* enabled plugin. Otherwise the run aborts on the host, listing the plugins that could provide it. |
@@ -1154,7 +1152,7 @@ own section holds more: see its manifest, or the settings form):
 | `.agents["copilot"].auth` | Name of the `copilot-token` authentication Copilot runs with. Required unless `homeMount` is on, or a plugin provides the agent's credentials |
 | `.agents["copilot"].homeMount` | `true` (default) mounts a per-run copy of `~/.copilot`, login included; `false` leaves it out |
 | `.agents["copilot"].homeDir` | Host dir copied as the agent's `~/.copilot` (default `$HOME/.copilot`) |
-| `.plugins["<name>"].enabled` | Whether the plugin runs (default: its manifest's `defaultEnabled`: on, except `ca-certs`, `data-mounts`, `netbird`, `permissions` and `virtualization`) |
+| `.plugins["<name>"].enabled` | Whether the plugin runs (default: off; every plugin is off until switched on) |
 | `.plugins["token-auth"].tokens` | A role's, per project group. The short-lived tokens the sandbox holds: `{"kind": "github-app" \| "gcp-service-account", "auth": <authentication>}`, one per kind (default none) |
 | `.plugins["git-workspace"].baseBranch` | Branch to cut from (default: the repo's own default branch, via `origin/HEAD`) |
 | `.plugins["git-workspace"].branchGuard` | A project group's. Let the agent's git push only its own branch, through a `pre-push` hook for every agent; `git push --no-verify` skips it (default: `true`) |

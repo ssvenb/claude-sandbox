@@ -13,12 +13,11 @@ import time
 import pytest
 from support.harness import REPO, FakeDocker
 
-# Everything that needs the network, a GitHub App or a Docker socket is off; what is left on is
-# the default set minus those.
+# A plugin is off until a project switches it on: these are the ones that need neither the network,
+# a GitHub App nor a Docker socket.
 # The agent runs on a token: an authentication of the fixture's auth.json the project only names.
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {
-    "token-auth": {"enabled": False}, "git-workspace": {"enabled": False},
-    "vs-code": {"enabled": False}}}
+    name: {"enabled": True} for name in ("upstream-proxy", "project-setup", "dev-server", "agent-status")}}
 
 
 @pytest.fixture
@@ -84,7 +83,7 @@ def test_host_proxy_runs_exactly_as_long_as_the_container(sb, run_sh, short_tmp)
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     config = json.loads(json.dumps(BASE))
-    config["plugins"]["upstream-proxy"] = {"routes": [{"name": "api", "port": port,
+    config["plugins"]["upstream-proxy"] = {"enabled": True, "routes": [{"name": "api", "port": port,
                                                        "upstream": "http://127.0.0.1:9"}]}
     done = run_sh(config=config)
     assert done.returncode == 0, done.stderr
@@ -164,7 +163,7 @@ def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tm
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     config = json.loads(json.dumps(BASE))  # upstream-proxy: a proxy on this machine, stopped by an exit hook
-    config["plugins"]["upstream-proxy"] = {"routes": [{"name": "api", "port": port, "upstream": "http://127.0.0.1:9"}]}
+    config["plugins"]["upstream-proxy"] = {"enabled": True, "routes": [{"name": "api", "port": port, "upstream": "http://127.0.0.1:9"}]}
     sb.config(config)
     env = sb._env({"TMPDIR": str(short_tmp)})
     # Files, not pipes: the docker client, left running, would hold a pipe open past run.sh.
@@ -225,7 +224,7 @@ def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
     (sb.tmp / "auth.json").write_text(json.dumps({**auth, "data": {"type": "gcp-service-account",
                                                                    "serviceAccount": "sa@p.iam.gserviceaccount.com"}}))
     config = json.loads(json.dumps(BASE))
-    config["plugins"]["token-auth"] = {"tokens": [{"kind": "gcp-service-account", "auth": "data"}]}
+    config["plugins"]["token-auth"] = {"enabled": True, "tokens": [{"kind": "gcp-service-account", "auth": "data"}]}
     done = run_sh(config=config, PLUGIN_ROOT=root)
     assert done.returncode == 0, done.stderr
     [build], [run] = calls(done, "build"), calls(done, "run")

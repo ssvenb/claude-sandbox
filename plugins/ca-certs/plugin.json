@@ -5,7 +5,6 @@
   "scope": "system",
   "priority": 1,
   "sibling": true,
-  "defaultEnabled": false,
   "provides": ["ca-certs"],
   "requires": [],
   "requiredEnv": [],

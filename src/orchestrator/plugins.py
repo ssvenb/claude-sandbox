@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import SANDBOX, Die
-from .config import Project, tostring
+from .config import Project
 
 ON, OFF = {"1", "true", "yes", "on"}, {"0", "false", "no", "off"}
 
@@ -25,7 +25,6 @@ ON, OFF = {"1", "true", "yes", "on"}, {"0", "false", "no", "off"}
 class Plugin:
     name: str
     priority: float = 50
-    default_enabled: bool = False
     required_agent: str = ""
     conflicts: list = field(default_factory=list)
     required_env: list = field(default_factory=list)
@@ -53,7 +52,7 @@ def discover(root: Path) -> list[Plugin]:
         try:
             priority = m.get("priority")
             found.append(Plugin(path.parent.name, float(50 if priority is None else priority),
-                                tostring(m.get("defaultEnabled", False)) == "true", m.get("requiredAgent") or "",
+                                m.get("requiredAgent") or "",
                                 *(list(m.get(k) or []) for k in ("conflicts", "requiredEnv", "provides", "requires")),
                                 [s for s in m.get("settings") or [] if isinstance(s, dict)]))
         except (TypeError, ValueError):
@@ -64,15 +63,13 @@ def discover(root: Path) -> list[Plugin]:
 
 
 def resolve(plugins: list[Plugin], env: dict, project: Project, agent: str) -> list[Plugin]:
-    """The plugins that will run, in priority order: as the project's file says (its section's
-    "enabled"), else as the manifest's default."""
+    """The plugins that will run, in priority order: those the run's configuration switches on (its
+    section's "enabled"). A plugin is off until then."""
     enabled = []
     for p in plugins:
         value = project.plugin_setting(p.name, "enabled")
         source = f'{project.config_file} (.plugins["{p.name}"].enabled)'
-        if not value:
-            value, source = ("true" if p.default_enabled else "false"), f"{p.name}'s manifest"
-        if value in OFF:
+        if not value or value in OFF:
             continue
         if value not in ON:
             raise Die(f"{source} must be 0 or 1 (got: {value})")

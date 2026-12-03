@@ -74,7 +74,6 @@ def plugin_manifests():
             continue
         name = manifest.parent.name
         found.append({"name": name, "description": meta.get("description", ""), "scope": meta["scope"],
-                      "defaultEnabled": bool(meta.get("defaultEnabled")),
                       "requiredAgent": meta.get("requiredAgent"), "example": example.get(name),
                       **{k: meta[k] for k in ("title", "section") if isinstance(meta.get(k), str)},
                       "settings": meta.get("settings", [])})

@@ -25,7 +25,7 @@ def test_plugin_manifest_is_well_formed(name):
     m = manifest(name)
     assert m["name"] == name
     assert isinstance(m.get("priority", 50), int)
-    assert isinstance(m["defaultEnabled"], bool)
+    assert "defaultEnabled" not in m  # every plugin is off until a file switches it on
     for key in ("provides", "requires", "conflicts", "requiredEnv"):
         assert isinstance(m.get(key, []), list), key
     assert "secrets" not in m  # gone: nothing in the container is kept from the agent
@@ -280,13 +280,13 @@ def test_the_example_roles_are_the_coder_and_the_reviewer():
 
 
 def test_this_projects_demo_setup_writes_a_demo_of_its_own_layers(checked, tmp_path, monkeypatch):
-    """The nested sandbox's files, which the demo setup writes: a group, and a project in it switching VS Code off."""
+    """The nested sandbox's files, which the demo setup writes: a group, and a project in it switching on what it needs (every plugin is off until then)."""
     setup = json.loads((EXAMPLES / "projects/claude-sandbox.json").read_text())["plugins"]["dev-server"]["demoSetup"]
     home = tmp_path / "home"
     subprocess.run(["sh", "-c", setup[0]], env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, check=True)
     config = home / ".config/claude-sandbox"
     system, demo = json.loads((config / "settings.json").read_text()), json.loads((config / "projects/demo.json").read_text())
-    assert system == {"groups": ["demo"]} and demo["group"] == "demo" and demo["plugins"]["vs-code"] == {"enabled": False}
+    assert system == {"groups": ["demo"]} and demo["group"] == "demo" and demo["plugins"] == {"git-workspace": {"enabled": True}, "agent-status": {"enabled": True}}
     checked(system, "system")
     monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(config / "settings.json"))
     checked(demo, "project")

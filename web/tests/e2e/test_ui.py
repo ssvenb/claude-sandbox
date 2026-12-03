@@ -351,7 +351,7 @@ def test_the_first_message_is_a_card_with_its_project_and_start_button_under_the
     menu = board.locator("#board-menu").bounding_box()
     assert board.is_visible("#board-menu button[aria-label='General settings']") and not board.is_visible("button[aria-label='Menu']")
     entries = board.eval_on_selector_all("#board-menu button.term", "bs => bs.map(b => b.textContent)")
-    assert entries == ["General", "Projects", "Agents", "Roles"]  # signing in and updating are in their sheets
+    assert entries == ["General", "Agents", "Projects", "Roles"]  # signing in and updating are in their sheets
     assert menu["x"] == 0 and menu["x"] + menu["width"] <= card["x"]
     # The colours are at the top right, not in the sidebar.
     theme = board.locator(".top .theme").bounding_box()
@@ -759,36 +759,36 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     assert board.eval_on_selector_all("dialog[open] .path .crumb, dialog[open] .path h2", "es => es.map(e => e.textContent)") == [
         "Projects", "work", "proj"]  # where the sheet is: the layers above it, then its name
     assert board.is_visible("input[name='repo']") and not board.is_visible("input[name='plugins.git-workspace.baseBranch']")  # one section at a time
-    lamp = lambda key: board.get_attribute(f"[data-nav='{key}'] .lamp", "class")  # noqa: E731
-    assert lamp("general") == lamp("plugin-git-workspace") == "lamp lit" and lamp("plugin-dev-server") == "lamp"  # lit where the file holds something
+    assert not board.query_selector("dialog .nav .lamp")  # the nav: names alone
     assert board.input_value("input[name='plugins.git-workspace.baseBranch']") == "dev"
     assert board.input_value("input[name='repo']") == str(board.project)  # the repo it works on
     assert board.input_value("select[name='group']") == "work"
     assert board.eval_on_selector_all("select[name='group'] option", "os => os.map(o => o.value)") == ["", "work", "home"]
-    assert "extra" in board.text_content(".card:has(button[name='enabled-git-workspace']) .kept")
+    assert "extra" in board.text_content("[data-card='plugin-git-workspace'] .kept")
     assert not board.query_selector("[data-card='plugin-ca-certs']")  # this machine's
-    assert not board.query_selector("[name^='plugins.token-auth.tokens']")  # a role's, per group: its switch only
+    assert not board.query_selector("[data-card='plugin-token-auth']")  # a role's, per group: nothing of it here
+    # Run by their settings: no switch of their own.
+    for name in ("git-workspace", "permissions", "virtualization", "project-setup", "upstream-proxy"):
+        assert not board.query_selector(f"button[name='enabled-{name}']"), name
+    assert board.get_attribute("button[name='enabled-dev-server']", "aria-checked") == "false"  # every switch off until switched on
     assert board.query_selector("[data-card='plugin-permissions']")  # what the agent may do: the project's now
     assert board.query_selector("[data-card='agent']")  # which agent runs, and how: the project's
 
-    # Plugins: a switch each, its settings shown while it is on.
-    assert board.get_attribute("button[name='enabled-virtualization']", "aria-checked") == "false"  # the default
-    assert "off" in board.text_content("[data-nav='plugin-virtualization']")
+    # A plugin of toggles: switching one on is what runs it.
     board.select_option("select[name='group']", "home")
     board.click("[data-nav='plugin-virtualization']")  # the section picked in the nav shows, the others stay in the form
     assert not board.is_visible("select[name='group']")
-    board.click("button[name='enabled-virtualization']")
     board.click("button[name='plugins.virtualization.kvm']")
 
     # Lists: + Add a row each; one left empty is not saved.
-    deps = ".card:has(button[name='enabled-project-setup']) .field:has(label:text-is('apt packages'))"
+    deps = "[data-card='plugin-project-setup'] .field:has(label:text-is('apt packages'))"
     board.click("[data-nav='plugin-project-setup']")
     board.click(deps + " button.add")
     board.fill("input[name='plugins.project-setup.apt.0']", "ripgrep")
     board.click(deps + " button.add")
 
     # A route: an object in a list, with what it may be called with (its credential) in it.
-    routes = ".card:has(button[name='enabled-upstream-proxy'])"
+    routes = "[data-card='plugin-upstream-proxy']"
     board.click("[data-nav='plugin-upstream-proxy']")
     board.click(routes + " .field:has(label:text-is('Routes')) > .control > .entries > button.add")
     board.fill("input[name='plugins.upstream-proxy.routes.0.name']", "api")
@@ -804,15 +804,15 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     assert json.loads(file.read_text()) == {
         "repo": str(board.project), "group": "home",
         "plugins": {"git-workspace": {"baseBranch": "dev", "extra": 1}, "retired": {"x": 1},
-                    "virtualization": {"enabled": True, "kvm": True}, "project-setup": {"apt": ["ripgrep"]},
+                    "virtualization": {"kvm": True}, "project-setup": {"apt": ["ripgrep"]},
                     "upstream-proxy": {"routes": [{"name": "api", "upstream": "https://api.example.com", "port": 8081}]}}}
 
     board.click("button[aria-label='Settings']")  # opens on what the file holds now
-    board.wait_for_selector("dialog[open]")
-    assert board.get_attribute("button[name='enabled-virtualization']", "aria-checked") == "true"
+    board.wait_for_selector("dialog[open] input[type=search]")  # read: the form, not the spinner
+    assert board.get_attribute("button[name='plugins.virtualization.kvm']", "aria-checked") == "true"
     board.fill("input[type=search]", "base branch")  # the filter keeps the matching settings
-    board.wait_for_selector("input[name='plugins.git-workspace.baseBranch']", state="visible")  # its card unfolded
-    assert not board.is_visible("button[name='enabled-virtualization']")
+    board.wait_for_selector("input[name='plugins.git-workspace.baseBranch']", state="visible")  # its section shown
+    assert not board.is_visible("button[name='plugins.virtualization.kvm']")
 
     # The JSON view edits the whole file; a typo there is reported, not saved.
     board.click(".modes button:has-text('JSON')")
@@ -852,7 +852,7 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     board.click("dialog button.add")
     board.wait_for_selector("dialog[open] h2:text-is('reviewer')")
     assert json.loads(roles.read_text())["reviewer"] == {}
-    board.click("dialog button:text-is('Cancel')")
+    board.click("dialog[open] button:text-is('Cancel')")
     board.click("button[aria-label='Roles']")
     board.click("button[aria-label='Edit role coder']")
     board.wait_for_selector("dialog[open] h2:text-is('coder')")
@@ -986,7 +986,7 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
     board.click("button[aria-label='Settings of project proj']")
     board.wait_for_selector("dialog[open] h2:text-is('proj')")
     assert not board.query_selector("[name='plugins.git-workspace.branchPrefix']")  # the group's
-    board.click("dialog button:text-is('Cancel')")
+    board.click("dialog[open] button:text-is('Cancel')")
 
 
 def test_the_menus_settings_edit_your_authentications(board):

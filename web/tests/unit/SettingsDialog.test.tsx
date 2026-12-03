@@ -137,4 +137,14 @@ describe('SettingsDialog', () => {
     screen.getByRole('button', { name: 'Roles' }).click();
     expect(back.onOpenRoles).toHaveBeenCalled();
   });
+
+  it('is the window being read: where it is, a spinner in its middle, and Close', () => {
+    const onClose = vi.fn();
+    const { container } = render(<SettingsDialog settings={{ opening: 1, loading: [{ label: 'Projects' }, { label: 'demo' }] }} onClose={onClose} onSaved={vi.fn()} />);
+    expect(container.querySelector('dialog')!.open).toBe(true);
+    expect(path()).toEqual(['Projects', 'demo']);
+    expect(screen.getByRole('status').textContent).toBe('Loading');
+    screen.getByRole('button', { name: 'Close' }).click();
+    expect(onClose).toHaveBeenCalled();
+  });
 });

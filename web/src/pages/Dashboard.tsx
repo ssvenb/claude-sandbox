@@ -1,7 +1,6 @@
 // The dashboard: on top, the first message of a new session; under it, on the left what is
 // running, grouped by project, and on the right each project with what its plugins list.
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { message } from '../api/client';
+import { useCallback, useMemo } from 'react';
 import { getAuth, getConfig, getGroup, getGroups, getMachine, getRoles } from '../api/sessions';
 import { groupsOf } from '../components/settings/slots';
 import type { Session } from '../api/types';
@@ -13,43 +12,32 @@ import { NewSession } from '../components/dashboard/NewSession';
 import { NoProjects } from '../components/dashboard/NoProjects';
 import { ProjectPanel } from '../components/dashboard/ProjectPanel';
 import { RunningSessions } from '../components/dashboard/RunningSessions';
-import { SettingsDialog, type OpenSettings } from '../components/settings/SettingsDialog';
+import { SettingsDialog } from '../components/settings/SettingsDialog';
+import { useSettingsWindow } from '../hooks/useSettingsWindow';
+import { projectName } from '../lib/session';
 import { useDashboard } from '../hooks/useDashboard';
 import { endedIn, isLive, listedIn, runningIn, tiedItems } from '../lib/board';
-
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 export default function Dashboard() {
   const board = useDashboard();
   const { state, plugins, loaded, reload, start, stop, remove, show, openItem } = board;
-  const [settings, setSettings] = useState<OpenSettings | null>(null);
-  const openings = useRef(0);
-
-  // Opens what `read` gives, or says why it could not be read.
-  const open = useCallback(async (read: () => Promise<DistributiveOmit<OpenSettings, 'opening'>>) => {
-    try {
-      const what = await read();
-      setSettings({ ...what, opening: ++openings.current } as OpenSettings);
-    } catch (e) {
-      alert(message(e));
-    }
-  }, []);
-  const configure = useCallback((project: string) => open(async () => {
+  const { settings, open, close } = useSettingsWindow();
+  const configure = useCallback((project: string) => open([{ label: 'Projects' }, { label: projectName(project) }], async () => {
     const [declared, machine] = await Promise.all([getConfig(project), getMachine()]);
     return { project, declared, groups: groupsOf(machine) };
   }), [open]);
-  const configureRoles = useCallback(() => open(async () => ({ roles: await getRoles() })), [open]);
-  const editRole = useCallback((role: string) => void open(async () => {
+  const configureRoles = useCallback(() => open([{ label: 'Roles' }], async () => ({ roles: await getRoles() })), [open]);
+  const editRole = useCallback((role: string) => void open([{ label: 'Roles' }, { label: role }], async () => {
     const [roles, machine] = await Promise.all([getRoles(), getMachine()]);
     return { roles, role, groups: groupsOf(machine) };
   }), [open]);
-  const configureSandbox = useCallback(() => open(async () => {
+  const configureSandbox = useCallback(() => open([{ label: 'General' }], async () => {
     const [auth, machine] = await Promise.all([getAuth(), getMachine()]);
     return { auth, machine };
   }), [open]);
-  const configureProjects = useCallback(() => open(async () => ({ projects: (await getGroups()).groups })), [open]);
-  const editGroup = useCallback((group: string) => void open(async () => ({ group, declared: await getGroup(group) })), [open]);
-  const configureAgents = useCallback(() => open(async () => ({ agents: await getMachine() })), [open]);
+  const configureProjects = useCallback(() => open([{ label: 'Projects' }], async () => ({ projects: (await getGroups()).groups })), [open]);
+  const editGroup = useCallback((group: string) => void open([{ label: 'Projects' }, { label: group }], async () => ({ group, declared: await getGroup(group) })), [open]);
+  const configureAgents = useCallback(() => open([{ label: 'Agents' }], async () => ({ agents: await getMachine() })), [open]);
   const actions = useMemo<DashboardActions>(() => ({ start, stop, remove, show, openItem, configure, configureSandbox, configureProjects, configureAgents, configureRoles }),
     [start, stop, remove, show, openItem, configure, configureSandbox, configureProjects, configureAgents, configureRoles]);
 
@@ -85,7 +73,7 @@ export default function Dashboard() {
           </>
         )}
       </main>
-      <SettingsDialog settings={settings} onClose={() => setSettings(null)} onEditRole={editRole} onEditGroup={editGroup} onEditProject={p => void configure(p)} onOpenProjects={() => void configureProjects()} onOpenRoles={() => void configureRoles()} onSaved={project => (project ? [project] : state.projects).forEach(p => void reload(p))} />
+      <SettingsDialog settings={settings} onClose={close} onEditRole={editRole} onEditGroup={editGroup} onEditProject={p => void configure(p)} onOpenProjects={() => void configureProjects()} onOpenRoles={() => void configureRoles()} onSaved={project => (project ? [project] : state.projects).forEach(p => void reload(p))} />
     </DashboardContext>
   );
 }

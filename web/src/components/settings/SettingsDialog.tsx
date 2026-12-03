@@ -6,7 +6,8 @@ import { SyncRow } from '../common/SyncButton';
 import { AGENTS } from '../../plugins';
 import { AUTH_TITLE, AuthCards } from './AuthCards';
 import { Card } from './Card';
-import type { Crumb } from './SheetHead';
+import { SheetHead, type Crumb } from './SheetHead';
+import { Loading } from '../common/Spinner';
 import { ProjectGroups } from './ProjectGroups';
 import { RolesList } from './RolesList';
 import { actionRow, SettingsCards } from './SettingsCards';
@@ -16,11 +17,12 @@ import { isObject } from './slots';
 /** The settings that are open, with what the server said about them: a project's (with the project
  *  groups it may be part of), a project group's, the projects by group, the agents' (in this
  *  machine's settings), the sandbox's own (your authentications and the rest of this machine's
- *  settings), the roles, or one role's (with the groups it assigns authentication methods for). */
+ *  settings), the roles, or one role's (with the groups it assigns authentication methods for); or
+ *  one still being read: where it is, and a spinner. */
 export type OpenSettings = {
   /** Goes up with every opening: the form starts anew from the file. */
   opening: number;
-} & ({ project: string; declared: ProjectConfig; groups: string[] } | { group: string; declared: ProjectConfig }
+} & ({ loading: Crumb[] } | { project: string; declared: ProjectConfig; groups: string[] } | { group: string; declared: ProjectConfig }
   | { projects: Group[] } | { agents: ProjectConfig } | { auth: AuthConfig; machine: ProjectConfig }
   | { roles: ProjectConfig; role?: string; groups?: string[] });
 
@@ -46,6 +48,14 @@ const AGENTS_CARD = 'agents';
 
 function Body({ settings, onClose, onSaved, onEditRole, onEditGroup, onEditProject, onOpenProjects, onOpenRoles }: Props & { settings: OpenSettings }) {
   const projects: Crumb = { label: 'Projects', go: onOpenProjects };
+  if ('loading' in settings)
+    return (
+      <div className="sheet loading-sheet">
+        <SheetHead path={settings.loading} />
+        <div className="body"><Loading text="Loading" /></div>
+        <footer><button type="button" onClick={onClose}>Close</button></footer>
+      </div>
+    );
   if ('project' in settings) {
     const group = settings.declared.config.group;
     return (
@@ -126,9 +136,9 @@ export function SettingsDialog(props: Props) {
   useEffect(() => {
     const el = dialog.current!;
     if (opening === undefined) el.close();
-    else if (!el.open) {
-      el.showModal();
-      el.querySelector<HTMLInputElement>('input[type=search]')?.focus();
+    else {
+      if (!el.open) el.showModal();
+      el.querySelector<HTMLInputElement>('input[type=search]')?.focus();  // once it is read, not while it loads
     }
   }, [opening]);
   return (

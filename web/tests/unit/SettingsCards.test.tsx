@@ -139,6 +139,19 @@ describe('SettingsCards', () => {
     expect(card('plugin-kvm').querySelectorAll('.field.disabled')).toHaveLength(0);
   });
 
+  it("has no switch for a plugin its settings run, and no section where it has none of them to set", () => {
+    const by = { ...declared, plugins: [
+      plugin({ name: 'proxy', title: 'Proxy', enabledBy: 'settings', settings: [{ key: 'routes', label: 'Routes', type: 'list' }] }),
+      plugin({ name: 'tokens', title: 'Tokens', enabledBy: 'settings', settings: [{ key: 'tokens', label: 'Tokens', scope: 'role' }] }),
+    ] };
+    inForm(() => <SettingsCards declared={by} draft={{}} query="" />);
+    expect(screen.queryByRole('switch', { name: 'proxy enabled', hidden: true })).toBeNull();
+    expect(card('plugin-proxy').className).toBe('card hidden');  // shown when picked; never off: nothing to grey
+    expect(labels('plugin-proxy')).toEqual(['Routes']);
+    expect(card('plugin-tokens')).toBeNull();  // a role's settings alone: not in a project's form
+    expect(nav().map(b => b.dataset.nav)).not.toContain('plugin-tokens');
+  });
+
   it("marks a setting the plugin needs in the environment as required", () => {
     cards({});
     expect(card('plugin-kvm').querySelectorAll('.req')).toHaveLength(1);

@@ -453,9 +453,16 @@ pass_env CLAUDE_CODE_OAUTH_TOKEN
 
 ## Plugins
 
-All plugins ship in the image; a project's file decides which ones run
-(`.plugins["<name>"].enabled`); unset, it is off: every plugin is off until switched on. Accepted values
-are `true`/`false` (or `1|yes|on` / `0|no|off`); anything else aborts the run. A plugin whose
+All plugins ship in the image, and every one is off until switched on. A plugin with a switch
+runs when a project's file switches it on (`.plugins["<name>"].enabled`: `true`/`false`, or
+`1|yes|on` / `0|no|off`; anything else aborts the run). A plugin its settings run
+(`"enabledBy": "settings"`) has no switch: it runs once the run's configuration — the project's
+file, its group's, its role's — gives any of its settings a value other than an empty one
+(`null`, `""`, `[]`, `{}`). Those are git-workspace and token-auth (set up by the project's group
+and its role), permissions, virtualization and project-setup (a switch or a list of theirs set),
+and upstream-proxy (a route). A form leaves a switch at its default unset, so with none of its
+switches on such a plugin stays off; a project's form shows such a plugin only where it has
+settings to make there. A plugin whose
 `requiredAgent` is not the running agent is skipped, however it is set; its settings stay in the
 file for when that agent runs again.
 
@@ -518,6 +525,7 @@ group), so nothing in the image holds against it.
 | `name` | string | — | Informational; the directory name is what actually identifies the plugin. |
 | `description` | string | — | Informational. |
 | `priority` | number | `50` | Ordering for *all* stages. Lower runs first; ties break alphabetically. Auth (10) before workspace (20) before guards (30) before launch wrappers (40). |
+| `enabledBy` | string | `"switch"` | What runs it: `"switch"`, the project's `.plugins["<name>"].enabled`; `"settings"`, any of its settings set, in whichever file (no switch; an `enabled` is refused). |
 | `requiredAgent` | string | — | Agent this plugin only makes sense for (`claude`, `copilot`, …). Under any other agent the plugin is skipped silently, even if it is enabled. Omit for agent-agnostic plugins. |
 | `provides` | string[] | `[]` | Capability names this plugin satisfies (`workspace`, `token-auth`, …). Free-form strings; matching is by exact name. |
 | `requires` | string[] | `[]` | Capabilities that must be provided by *some* enabled plugin. Otherwise the run aborts on the host, listing the plugins that could provide it. |

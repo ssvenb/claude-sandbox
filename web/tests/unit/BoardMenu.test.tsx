@@ -12,6 +12,8 @@ describe('BoardMenu', () => {
     fireEvent.click(screen.getByRole('button', { name: 'General settings', hidden: true }));
     expect(hide).toHaveBeenCalled();
     expect(actions.configureSandbox).toHaveBeenCalled();
+    // The window opens at once and shows its own spinner: the button keeps its icon.
+    expect(screen.getByRole('button', { name: 'General settings', hidden: true }).className).toBe('term');
     expect(screen.getByRole('button', { name: 'Menu' }).getAttribute('popovertarget')).toBe('board-menu');
   });
 
@@ -19,7 +21,7 @@ describe('BoardMenu', () => {
     const { actions } = onBoard(<BoardMenu />);
     Object.assign(document.getElementById('board-menu')!, { hidePopover: vi.fn() });
     const entries = [...document.querySelectorAll('#board-menu button.term')].map(b => b.getAttribute('aria-label'));
-    expect(entries).toEqual(['General settings', 'Projects', 'Agents', 'Roles']);  // signing in and updating are in the sheets
+    expect(entries).toEqual(['General settings', 'Agents', 'Projects', 'Roles']);  // signing in and updating are in the sheets
     for (const [name, action] of [['Projects', actions.configureProjects], ['Agents', actions.configureAgents], ['Roles', actions.configureRoles]] as const) {
       fireEvent.click(screen.getByRole('button', { name, hidden: true }));
       expect(action).toHaveBeenCalled();

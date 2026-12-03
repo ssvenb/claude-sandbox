@@ -34,6 +34,9 @@
   dialog footer .error { flex: 1; color: var(--fail); margin: 0; white-space: pre-wrap; }
   dialog footer button { padding: 5px 16px; }
   dialog .body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 24px 20px; }
+  /* A window still being read: its head, and a spinner in its middle. */
+  dialog .loading-sheet { display: flex; flex-direction: column; height: min(420px, calc(100vh - 50px)); }
+  dialog .loading-sheet .body { display: grid; place-items: center; }
   dialog .hint { margin: 0; padding: 12px 0; color: var(--muted); font-size: 13px; }
 
   /* The sheet's path: one line of type, the layers above lighter than the sheet's own name. */

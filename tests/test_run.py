@@ -13,12 +13,11 @@ import time
 import pytest
 from support.harness import REPO, FakeDocker
 
-# Everything that needs the network, a GitHub App or a Docker socket is off; what is left on is
-# the default set minus those.
+# A plugin is off until a project switches it on: these are the ones that need neither the network,
+# a GitHub App nor a Docker socket.
 # The agent runs on a token: an authentication of the fixture's auth.json the project only names.
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}, "plugins": {
-    "token-auth": {"enabled": False}, "git-workspace": {"enabled": False},
-    "vs-code": {"enabled": False}}}
+    name: {"enabled": True} for name in ("dev-server", "agent-status")}}  # project-setup and the proxy: off with nothing set
 
 
 @pytest.fixture
@@ -56,13 +55,12 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
                   CLAUDE_EFFORT="low")  # your shell's: not read
     assert done.returncode == 0, done.stderr
     [build], [run] = calls(done, "build"), calls(done, "run")
-    plugins = "upstream-proxy project-setup dev-server agent-status"
+    plugins = "dev-server agent-status"  # project-setup and the proxy: nothing of theirs set, so off
     image = build[2]
     assert re.fullmatch(r"claude-agent:claude-[0-9a-f]{12}", image)  # this variant's tag
     assert build[3] == "--label" and re.fullmatch(r"claude-sandbox\.inputs=[0-9a-f]{64}", build[4])
     assert build[:3] + build[5:] == ["build", "--tag", image, "--build-arg", "AGENT=claude",
-                                     "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", f"ENABLED_PLUGINS={plugins}",
-                                     "--build-arg", "BUILD_TOOLS=python-pip terraform ruff chromium playwright", "-"]
+                                     "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", f"ENABLED_PLUGINS={plugins}", "-"]
     assert calls(done, "images") == [["images", "--quiet", "--no-trunc", image]]
     env = env_of(run)
     assert re.fullmatch(r"[0-9a-f]{6}", env["RUN_ID"]) and env["ENABLED_PLUGINS"] == plugins

@@ -2,7 +2,7 @@ import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { control } from './controls';
 
-const add = () => fireEvent.click(screen.getByRole('button', { name: '+ Add' }));
+const add = () => fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 
 describe('ListControl', () => {
   it('edits a list of text, a row each, and unsets it when the last row goes', () => {

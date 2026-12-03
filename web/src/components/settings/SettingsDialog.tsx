@@ -1,22 +1,29 @@
 import { useEffect, useRef } from 'react';
-import { saveAuth, saveConfig, saveMachine, saveRole } from '../../api/sessions';
+import { saveAuth, saveConfig, saveGroup, saveMachine, saveRole } from '../../api/sessions';
 import type { AuthConfig, Group, JsonObject, ProjectConfig } from '../../api/types';
 import { projectName } from '../../lib/session';
-import { AuthCards } from './AuthCards';
+import { SyncRow } from '../common/SyncButton';
+import { AGENTS } from '../../plugins';
+import { AUTH_TITLE, AuthCards } from './AuthCards';
+import { Card } from './Card';
+import { SheetHead, type Crumb } from './SheetHead';
+import { Loading } from '../common/Spinner';
 import { ProjectGroups } from './ProjectGroups';
 import { RolesList } from './RolesList';
-import { SettingsCards } from './SettingsCards';
+import { actionRow, SettingsCards } from './SettingsCards';
 import { fileOf, SettingsForm } from './SettingsForm';
 import { isObject } from './slots';
 
 /** The settings that are open, with what the server said about them: a project's (with the project
- *  groups it may be part of), the sandbox's own (the projects, your authentications and this
- *  machine's settings, the groups among them), the roles, or one role's (with the groups it assigns
- *  authentication methods for). */
+ *  groups it may be part of), a project group's, the projects by group, the agents' (in this
+ *  machine's settings), the sandbox's own (your authentications and the rest of this machine's
+ *  settings), the roles, or one role's (with the groups it assigns authentication methods for); or
+ *  one still being read: where it is, and a spinner. */
 export type OpenSettings = {
   /** Goes up with every opening: the form starts anew from the file. */
   opening: number;
-} & ({ project: string; declared: ProjectConfig; groups: string[] } | { auth: AuthConfig; machine: ProjectConfig; groups: Group[] }
+} & ({ loading: Crumb[] } | { project: string; declared: ProjectConfig; groups: string[] } | { group: string; declared: ProjectConfig }
+  | { projects: Group[] } | { agents: ProjectConfig } | { auth: AuthConfig; machine: ProjectConfig }
   | { roles: ProjectConfig; role?: string; groups?: string[] });
 
 interface Props {
@@ -26,17 +33,61 @@ interface Props {
   onSaved: (project?: string) => void;
   /** Opens a role's settings, from the list of roles. */
   onEditRole?: (name: string) => void;
+  /** Opens a project group's settings, from the projects. */
+  onEditGroup?: (name: string) => void;
+  /** Opens a project's settings, from the projects. */
+  onEditProject?: (name: string) => void;
+  /** Back to the projects, from a group's or a project's sheet. */
+  onOpenProjects?: () => void;
+  /** Back to the roles, from a role's sheet. */
+  onOpenRoles?: () => void;
 }
 
-function Body({ settings, onClose, onSaved, onEditRole }: Props & { settings: OpenSettings }) {
-  if ('project' in settings)
+/** The section this machine's Agents sheet shows; its General sheet shows the others. */
+const AGENTS_CARD = 'agents';
+
+function Body({ settings, onClose, onSaved, onEditRole, onEditGroup, onEditProject, onOpenProjects, onOpenRoles }: Props & { settings: OpenSettings }) {
+  const projects: Crumb = { label: 'Projects', go: onOpenProjects };
+  if ('loading' in settings)
     return (
-      <SettingsForm key={settings.opening} title={projectName(settings.project) + ' settings'}
+      <div className="sheet loading-sheet">
+        <SheetHead path={settings.loading} />
+        <div className="body"><Loading text="Loading" /></div>
+        <footer><button type="button" onClick={onClose}>Close</button></footer>
+      </div>
+    );
+  if ('project' in settings) {
+    const group = settings.declared.config.group;
+    return (
+      <SettingsForm key={settings.opening}
+        path={[projects, ...(typeof group === 'string' && group ? [{ label: group, go: () => onEditGroup?.(group) }] : []), { label: projectName(settings.project) }]}
         config={settings.declared.config}
         save={c => saveConfig(settings.project, c)}
         cards={(draft, query) => <SettingsCards declared={settings.declared} groups={settings.groups} draft={draft} query={query} />}
         onClose={onClose} onSaved={() => onSaved(settings.project)} />
     );
+  }
+  if ('group' in settings)
+    return (
+      <SettingsForm key={settings.opening} path={[projects, { label: settings.group }]}
+        config={settings.declared.config}
+        save={c => saveGroup(settings.group, c)}
+        cards={(draft, query) => <SettingsCards declared={settings.declared} scope="group" draft={draft} query={query} />}
+        onClose={onClose} onSaved={() => onSaved()} />
+    );
+  if ('projects' in settings)
+    return <ProjectGroups key={settings.opening} groups={settings.projects} onEditGroup={g => onEditGroup?.(g)}
+      onEditProject={p => onEditProject?.(p)} onChanged={() => onSaved()} onClose={onClose} />;
+  if ('agents' in settings) {
+    const rows = Object.fromEntries(AGENTS.map(({ name, Rows = [] }) =>
+      [name, Rows.map((Row, i) => actionRow(`agents.${name}.row-${i}`, 'Sign in on the server', <Row />))]));
+    return (
+      <SettingsForm key={settings.opening} path={[{ label: 'Agents' }]}
+        config={settings.agents.config} save={saveMachine}
+        cards={(draft, query) => <SettingsCards declared={settings.agents} scope="system" draft={draft} query={query} shows={c => c === AGENTS_CARD} agentRows={rows} byOwner />}
+        onClose={onClose} onSaved={() => onSaved()} />
+    );
+  }
   if ('auth' in settings) {
     // Two files in one form: the draft (and the JSON view) holds each under its own key.
     const { auth, machine } = settings;
@@ -47,14 +98,21 @@ function Body({ settings, onClose, onSaved, onEditRole }: Props & { settings: Op
       await saveAuth(c.auth);
     };
     return (
-      <SettingsForm key={settings.opening} title="Sandbox settings"
+      <SettingsForm key={settings.opening} path={[{ label: 'General' }]}
         config={{ auth: auth.config, machine: machine.config }} save={save}
-        cards={(draft, query) => (
-          <SettingsCards declared={machine} scope="system" draft={part(draft, 'machine')} query={query}>
-            <ProjectGroups groups={settings.groups} machine={part(draft, 'machine')} query={query} onChanged={() => onSaved()} />
-            <AuthCards auth={auth} draft={part(draft, 'auth')} query={query} />
-          </SettingsCards>
-        )}
+        cards={(draft, query) => {
+          const names = Object.keys(part(draft, 'auth'));
+          return (
+            <SettingsCards declared={machine} scope="system" draft={part(draft, 'machine')} query={query} shows={c => c !== AGENTS_CARD}
+              extras={[
+                { entry: { key: 'auth', title: AUTH_TITLE, search: names.join(' ').toLowerCase() },
+                  node: <AuthCards auth={auth} draft={part(draft, 'auth')} query={query} /> },
+                { entry: { key: 'server', title: 'Server', search: 'update restart' }, last: true,
+                  node: <Card query={query} card={{ key: 'server', title: 'Server', more: ' update restart',
+                    description: 'The web UI itself, on this machine.', fields: [actionRow('server.sync', 'Update and restart', <SyncRow />)] }} /> },
+              ]} />
+          );
+        }}
         onClose={onClose} onSaved={() => onSaved()} />
     );
   }
@@ -63,7 +121,7 @@ function Body({ settings, onClose, onSaved, onEditRole }: Props & { settings: Op
     return <RolesList key={settings.opening} roles={roles} onEdit={name => onEditRole?.(name)} onClose={onClose} />;
   const found = roles.config[role];
   return (
-    <SettingsForm key={settings.opening} title={'Role ' + role}
+    <SettingsForm key={settings.opening} path={[{ label: 'Roles', go: onOpenRoles }, { label: role }]}
       config={isObject(found as JsonObject) ? (found as JsonObject) : {}} save={c => saveRole(role, c)}
       cards={(draft, query) => <SettingsCards declared={roles} scope="role" groups={groups} draft={draft} query={query} />}
       onClose={onClose} onSaved={() => onSaved()} />
@@ -71,20 +129,21 @@ function Body({ settings, onClose, onSaved, onEditRole }: Props & { settings: Op
 }
 
 /** The page's dialog: open over it while settings are being edited. */
-export function SettingsDialog({ settings, onClose, onSaved, onEditRole }: Props) {
+export function SettingsDialog(props: Props) {
+  const { settings, onClose } = props;
   const dialog = useRef<HTMLDialogElement>(null);
   const opening = settings?.opening;
   useEffect(() => {
     const el = dialog.current!;
     if (opening === undefined) el.close();
-    else if (!el.open) {
-      el.showModal();
-      el.querySelector<HTMLInputElement>('input[type=search]')?.focus();
+    else {
+      if (!el.open) el.showModal();
+      el.querySelector<HTMLInputElement>('input[type=search]')?.focus();  // once it is read, not while it loads
     }
   }, [opening]);
   return (
     <dialog id="config" ref={dialog} onClose={onClose}>
-      {settings && <Body settings={settings} onClose={onClose} onSaved={onSaved} onEditRole={onEditRole} />}
+      {settings && <Body {...props} settings={settings} />}
     </dialog>
   );
 }

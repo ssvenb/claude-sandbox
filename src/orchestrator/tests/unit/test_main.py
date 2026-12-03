@@ -11,7 +11,8 @@ from support.harness import REPO
 from orchestrator import main, stage
 import sandbox_docker  # noqa: E402  (orchestrator put it on the path)
 
-BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"auth": "tok"}}}
+BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"auth": "tok"}}, "plugins": {"demo": {"enabled": True}}}
+NEEDY = {**BASE, "plugins": {"demo": {"enabled": True}, "needy": {"enabled": True}}}  # a plugin is off until switched on
 
 
 @pytest.fixture
@@ -23,7 +24,7 @@ def orchestrate(sb, monkeypatch):
     auth.chmod(0o600)
     sb.env.update(SANDBOX_AUTH_FILE=str(auth), PLUGIN_ROOT=str(sb.tmp / "plugins"))
     (sb.tmp / "plugins/demo").mkdir(parents=True)
-    (sb.tmp / "plugins/demo/plugin.json").write_text(json.dumps({"defaultEnabled": True}))
+    (sb.tmp / "plugins/demo/plugin.json").write_text(json.dumps({}))
     monkeypatch.chdir(sb.cwd)
     handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGHUP, signal.SIGTERM)}
 
@@ -294,8 +295,8 @@ def test_a_refusal_is_said_once_and_starts_nothing(orchestrate, capsys, config, 
 
 def test_unmet_capabilities_and_conflicts_stop_the_run_before_its_stage(sb, orchestrate, capsys):
     (sb.tmp / "plugins/needy").mkdir()
-    (sb.tmp / "plugins/needy/plugin.json").write_text(json.dumps({"defaultEnabled": True, "requires": ["git"]}))
-    assert orchestrate() == 1
+    (sb.tmp / "plugins/needy/plugin.json").write_text(json.dumps({"requires": ["git"]}))
+    assert orchestrate(config=NEEDY) == 1
     assert "Plugin 'needy' requires the 'git' capability" in capsys.readouterr().err and orchestrate.stages == []
 
 
@@ -369,8 +370,8 @@ def test_web_describes_the_project_on_stdout_alone_and_builds_nothing(orchestrat
 
 def test_web_is_not_validated(sb, orchestrate, capsys):
     (sb.tmp / "plugins/needy").mkdir()
-    (sb.tmp / "plugins/needy/plugin.json").write_text(json.dumps({"defaultEnabled": True, "requires": ["git"]}))
-    assert orchestrate("--web") == 0
+    (sb.tmp / "plugins/needy/plugin.json").write_text(json.dumps({"requires": ["git"]}))
+    assert orchestrate("--web", config=NEEDY) == 0
     assert json.loads(capsys.readouterr().out)["plugins"] == ["demo", "needy"]
 
 

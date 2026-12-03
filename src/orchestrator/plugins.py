@@ -16,17 +16,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import SANDBOX, Die
-from .config import Project, tostring
+from .config import Project
 
 ON, OFF = {"1", "true", "yes", "on"}, {"0", "false", "no", "off"}
+ENABLED_BY = ("switch", "settings")  # what switches a plugin on: its `enabled`, or its settings
 
 
 @dataclass
 class Plugin:
     name: str
     priority: float = 50
-    default_enabled: bool = False
     required_agent: str = ""
+    enabled_by: str = "switch"            # "switch": its `enabled`; "settings": any of its settings set
     conflicts: list = field(default_factory=list)
     required_env: list = field(default_factory=list)
     provides: list = field(default_factory=list)
@@ -52,8 +53,11 @@ def discover(root: Path) -> list[Plugin]:
             raise Die(f"Malformed manifest: {path}") from None
         try:
             priority = m.get("priority")
+            enabled_by = m.get("enabledBy", "switch")
+            if enabled_by not in ENABLED_BY:
+                raise ValueError
             found.append(Plugin(path.parent.name, float(50 if priority is None else priority),
-                                tostring(m.get("defaultEnabled", False)) == "true", m.get("requiredAgent") or "",
+                                m.get("requiredAgent") or "", enabled_by,
                                 *(list(m.get(k) or []) for k in ("conflicts", "requiredEnv", "provides", "requires")),
                                 [s for s in m.get("settings") or [] if isinstance(s, dict)]))
         except (TypeError, ValueError):
@@ -64,15 +68,18 @@ def discover(root: Path) -> list[Plugin]:
 
 
 def resolve(plugins: list[Plugin], env: dict, project: Project, agent: str) -> list[Plugin]:
-    """The plugins that will run, in priority order: as the project's file says (its section's
-    "enabled"), else as the manifest's default."""
+    """The plugins that will run, in priority order: those the run's configuration switches on (its
+    section's "enabled"), and those enabled by their settings ("enabledBy": "settings") that it sets
+    any of. A plugin is off until then."""
     enabled = []
     for p in plugins:
         value = project.plugin_setting(p.name, "enabled")
         source = f'{project.config_file} (.plugins["{p.name}"].enabled)'
-        if not value:
-            value, source = ("true" if p.default_enabled else "false"), f"{p.name}'s manifest"
-        if value in OFF:
+        if p.enabled_by == "settings":
+            if value:
+                raise Die(f'{source}: {p.name} has no switch: it runs once any of its settings is set.')
+            value = "true" if configured(p, project) else ""
+        if not value or value in OFF:
             continue
         if value not in ON:
             raise Die(f"{source} must be 0 or 1 (got: {value})")
@@ -81,6 +88,20 @@ def resolve(plugins: list[Plugin], env: dict, project: Project, agent: str) -> l
             continue
         enabled.append(p)
     return enabled
+
+
+def configured(p: Plugin, project: Project) -> bool:
+    """Whether the run's configuration (the project's file, its group's, its role's) sets any of the
+    plugin's settings to anything but nothing (null, "", [], {}). A form leaves a switch at its
+    default unset, so a plugin of switches runs once one of them is switched on."""
+    section = ((project.config or {}).get("plugins") or {}).get(p.name)
+    if not isinstance(section, dict):
+        return False
+    for spec in p.settings:
+        value = section.get(spec.get("key"))
+        if value not in (None, "", [], {}):
+            return True
+    return False
 
 
 def validate(enabled: list[Plugin], everything: list[Plugin], env: dict) -> None:

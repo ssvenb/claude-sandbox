@@ -1,18 +1,18 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SignInButton } from '@ui/components/common/SignInButton';
+import { SignIn, SignInRow } from '@ui/components/common/SignInButton';
 import { serve } from './fixtures';
 
 let server: ReturnType<typeof serve>;
 const dialog = (name: string) => screen.getByRole('heading', { name, hidden: true }).closest('dialog')!;
 const button = (name: string) => screen.getAllByRole('button', { name, hidden: true });
-const drawn = async (onClick = vi.fn()) => {
-  render(<SignInButton agent="claude" label="Sign in to Claude" icon={null} onClick={onClick} />);
+/** What the dashboard always holds, and the agent's row in the Agents settings. */
+const drawn = async () => {
+  render(<><SignIn agent="claude" label="Sign in to Claude" /><SignInRow agent="claude" label="Sign in to Claude" /></>);
   await act(async () => {});
-  return onClick;
 };
 
-describe('SignInButton', () => {
+describe('SignIn', () => {
   beforeEach(() => {
     // jsdom's dialogs neither open nor close.
     HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
@@ -25,9 +25,8 @@ describe('SignInButton', () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); });
 
   it("opens the sign-in page in a new tab, and asks for the code it ends on", async () => {
-    const onClick = await drawn();
+    await drawn();
     fireEvent.click(button('Sign in to Claude')[0]!);
-    expect(onClick).toHaveBeenCalled();
     expect(window.open).toHaveBeenCalledWith('/api/agents/claude/sign-in', '_blank');
     expect(dialog('Sign in to Claude').open).toBe(true);
   });
@@ -37,7 +36,7 @@ describe('SignInButton', () => {
     fireEvent.click(button('Sign in to Claude')[0]!);
     fireEvent.change(screen.getByRole('textbox', { name: 'Code', hidden: true }), { target: { value: 'abc' } });
     await act(async () => { fireEvent.submit(screen.getByRole('textbox', { name: 'Code', hidden: true }).closest('form')!); });
-    expect(server.calls.at(-1)).toEqual(['POST /api/agents/claude/sign-in', { code: 'abc' }]);
+    expect(server.calls).toContainEqual(['POST /api/agents/claude/sign-in', { code: 'abc' }]);
     expect(dialog('Sign in to Claude').open).toBe(false);
     expect(alert).toHaveBeenCalledWith('Signed in on the server.');
   });
@@ -64,5 +63,27 @@ describe('SignInButton', () => {
     server.routes['GET /api/agents/claude/sign-in-status'] = { signedIn: false };
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(dialog('Signed out').open).toBe(true);
+  });
+
+  it("says in the agent's row whether the server is signed in, again once a code was taken", async () => {
+    server.routes['GET /api/agents/claude/sign-in-status'] = { signedIn: false };
+    localStorage.setItem('sandbox:sign-in-declined:claude', '1');
+    await drawn();
+    expect(document.querySelector('.state')!.textContent).toBe('Signed out');
+    expect(document.querySelector('.state')!.className).toBe('state fail');
+    fireEvent.click(button('Sign in to Claude')[0]!);
+    server.routes['GET /api/agents/claude/sign-in-status'] = { signedIn: true };
+    await act(async () => { fireEvent.submit(screen.getByRole('textbox', { name: 'Code', hidden: true }).closest('form')!); });
+    await act(async () => {});
+    expect(document.querySelector('.state')!.textContent).toBe('Signed in');
+  });
+
+  it('says nothing of the state where the server cannot tell, and signs in only the agent asked for', async () => {
+    server.routes['GET /api/agents/claude/sign-in-status'] = new Error('no CLI');
+    render(<><SignIn agent="claude" label="Sign in to Claude" /><SignInRow agent="copilot" label="Sign in to Copilot" /></>);
+    await act(async () => {});
+    expect(document.querySelector('.state')).toBeNull();
+    fireEvent.click(button('Sign in to Copilot')[0]!);
+    expect(window.open).not.toHaveBeenCalled();
   });
 });

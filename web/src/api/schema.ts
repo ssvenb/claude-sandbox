@@ -186,8 +186,9 @@ export interface PluginManifest {
   section?: string;
   settings: SettingSpec[];
   /** The file it is switched on or off in */
-  scope?: "system" | "role" | "project";
-  defaultEnabled: boolean;
+  scope?: "system" | "group" | "role" | "project";
+  /** What runs it: its switch ("enabled"), or any of its settings being set (it has no switch) */
+  enabledBy?: "switch" | "settings";
   requiredAgent?: string | null;
   requiredEnv?: string[];
   /** Its section of .claude-sandbox.example.json */
@@ -292,8 +293,8 @@ export interface SettingSpec {
   items?: SettingSpec;
   fields?: SettingSpec[];
   title?: string;
-  /** The file it is made in: this machine's settings, the project's, or a role's authentication methods for each project group */
-  scope?: "system" | "role" | "project";
+  /** The file it is made in: this machine's settings, a project group's, a role's for each project group, or the project's */
+  scope?: "system" | "group" | "role" | "project";
   /** Where the form shows it: a section the sandbox defines (its key), else one of its owner's own, titled so; its owner's section by default */
   section?: string;
   /** A list of objects shown in groups by this field's value */

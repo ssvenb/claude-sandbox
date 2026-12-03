@@ -38,7 +38,7 @@ else
   pass_value BASE_BRANCH "$BASE_BRANCH"
 fi
 
-# The branch name's leading segment, and the commit identity, are who works on the repo: the project's.
+# The branch name's leading segment, and the commit identity, are who works on the repo: its project group's.
 # Without one the agent stage falls back to the agent manifest's branchPrefix, then the agent's
 # directory name.
 BRANCH_PREFIX=$(plugin_config '.branchPrefix' "")
@@ -46,7 +46,7 @@ if [ -n "$BRANCH_PREFIX" ]; then
   pass_value BRANCH_PREFIX "$BRANCH_PREFIX"
 fi
 
-# The commit identity, when the project names one; else the agent stage derives it.
+# The commit identity, when the project's group names one; else the agent stage derives it.
 GIT_USER_NAME=$(plugin_config '.userName' "")
 [ -z "$GIT_USER_NAME" ] || pass_value GIT_USER_NAME "$GIT_USER_NAME"
 GIT_USER_EMAIL=$(plugin_config '.userEmail' "")

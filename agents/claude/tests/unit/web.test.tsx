@@ -16,12 +16,10 @@ describe('claude', () => {
     vi.restoreAllMocks();
   });
 
-  it("puts signing in to Claude in the dashboard's menu, closing the menu as it starts", () => {
-    const close = vi.fn();
-    const Menu = ui.Menu!;
-    render(<Menu close={close} />);
+  it('puts signing in to Claude in its rows of the Agents settings, the dashboard holding what does it', () => {
+    const Always = ui.Always!, [Row] = ui.Rows!;
+    render(<><Always /><Row /></>);
     fireEvent.click(screen.getByRole('button', { name: 'Sign in to Claude' }));
-    expect(close).toHaveBeenCalled();
     expect(window.open).toHaveBeenCalledWith('/api/agents/claude/sign-in', '_blank');
   });
 });

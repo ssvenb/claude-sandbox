@@ -6,18 +6,46 @@ import { getSignInStatus, sendSignInCode, signInUrl } from '../../api/sessions';
 interface Props {
   /** The agent whose `signIn` (its agent.json) the server runs: agents/<agent>. */
   agent: string;
-  /** What the menu calls it, e.g. "Sign in to Claude". */
+  /** What it is called, e.g. "Sign in to Claude". */
   label: string;
-  icon: ReactNode;
-  /** Before it opens: the menu it sits in closes. */
-  onClick: () => void;
+}
+
+/** Asked of the window by an agent's row in the Agents settings: sign `detail` (an agent) in. */
+const ASK = 'sandbox:sign-in';
+/** Sent on the window once an agent (`detail`) was signed in: its row reads its state again. */
+const DONE = 'sandbox:signed-in';
+
+/** An agent's row in the Agents settings: whether its CLI on the server is signed in, and a button
+ *  that signs it in afresh (SignIn, which the dashboard always holds, does it). */
+export function SignInRow({ agent, label, icon }: Props & { icon?: ReactNode }) {
+  const [signedIn, setSignedIn] = useState<boolean>();
+  useEffect(() => {
+    const read = () => void getSignInStatus(agent).then(s => setSignedIn(s.signedIn), () => setSignedIn(undefined));
+    read();
+    const done = (e: Event) => { if ((e as CustomEvent<string>).detail === agent) read(); };
+    window.addEventListener(DONE, done);
+    return () => window.removeEventListener(DONE, done);
+  }, [agent]);
+  return (
+    <>
+      <div className="label"><span>Sign-in on the server</span></div>
+      <div className="control">
+        {signedIn !== undefined && <span className={'state ' + (signedIn ? 'ok' : 'fail')}>{signedIn ? 'Signed in' : 'Signed out'}</span>}
+        <button type="button" className="act" title={`${label}, on the server`} aria-label={label}
+          onClick={() => window.dispatchEvent(new CustomEvent(ASK, { detail: agent }))}>
+          {icon}<span>{label}</span>
+        </button>
+      </div>
+    </>
+  );
 }
 
 /** Signs an agent's CLI on the server in afresh: a tab the server sends on to the sign-in page its
- *  command prints, and a dialog here for the code that page ends on. When the server finds it signed
- *  out (its `signedIn`, on load and each time the page comes back into view), it asks to sign in again;
- *  a No holds until it is seen signed in once more. */
-export function SignInButton({ agent, label, icon, onClick }: Props) {
+ *  command prints, and a dialog here for the code that page ends on. Asked for from the agent's row
+ *  in the Agents settings (SignInRow); and when the server finds it signed out (its `signedIn`, on
+ *  load and each time the page comes back into view), it asks to sign in again; a No holds until it
+ *  is seen signed in once more. The dashboard holds it all the time. */
+export function SignIn({ agent, label }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const [error, setError] = useState('');
@@ -40,12 +68,18 @@ export function SignInButton({ agent, label, icon, onClick }: Props) {
   }, [agent, declined]);
 
   const open = () => {
-    onClick();
     ask.current!.close();
     window.open(signInUrl(agent), '_blank');  // a real link, so no popup blocker
     setError('');
     dialog.current!.showModal();
   };
+  const opener = useRef(open);
+  opener.current = open;
+  useEffect(() => {
+    const asked = (e: Event) => { if ((e as CustomEvent<string>).detail === agent) opener.current(); };
+    window.addEventListener(ASK, asked);
+    return () => window.removeEventListener(ASK, asked);
+  }, [agent]);
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
@@ -54,6 +88,7 @@ export function SignInButton({ agent, label, icon, onClick }: Props) {
       await sendSignInCode(agent, String(new FormData(form).get('code') ?? ''));
       form.reset();
       dialog.current!.close();
+      window.dispatchEvent(new CustomEvent(DONE, { detail: agent }));
       alert('Signed in on the server.');
     } catch (err) {
       setError(message(err));
@@ -64,10 +99,6 @@ export function SignInButton({ agent, label, icon, onClick }: Props) {
 
   return (
     <>
-      <button type="button" className="term" title={`${label}, on the server`} aria-label={label} onClick={open}>
-        {icon}<span>{label}</span>
-      </button>
-      {/* Out of the menu's popover, which hides as this opens. */}
       {createPortal(
         <dialog ref={dialog} aria-labelledby={title}>
           <form onSubmit={submit}>

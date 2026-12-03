@@ -8,7 +8,8 @@ from infra import paths
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    """A sandbox declaring token-auth (its tokens what a role assigns per group) and one
+    """A sandbox declaring token-auth (its tokens what a role sets per group), git-workspace (its
+    branch prefix a project group's, its base branch the project's) and one
     system-scoped plugin, two project groups, and its files' places."""
     def put(path, data):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -16,6 +17,8 @@ def home(tmp_path, monkeypatch):
     put(tmp_path / "kernel.json", {"settings": []})
     put(tmp_path / "plugins/token-auth/plugin.json", {"settings": [
         {"key": "tokens", "scope": "role", "type": "list", "items": {"type": "enum", "choices": ["read", "write"]}}]})
+    put(tmp_path / "plugins/git-workspace/plugin.json", {"settings": [
+        {"key": "branchPrefix", "scope": "group", "type": "string"}, {"key": "baseBranch", "type": "string"}]})
     put(tmp_path / "settings.json", {"groups": ["work", "home"]})
     put(tmp_path / "plugins/certs/plugin.json", {"scope": "system", "settings": [{"key": "dir", "type": "path"}]})
     (tmp_path / "agents").mkdir()
@@ -25,19 +28,26 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("SANDBOX_PROJECTS_DIR", str(tmp_path / "projects"))
     monkeypatch.setenv("SANDBOX_ROLES_FILE", str(tmp_path / "roles.json"))
     monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(tmp_path / "settings.json"))
+    monkeypatch.setenv("SANDBOX_GROUPS_DIR", str(tmp_path / "groups"))
     (tmp_path / "projects").mkdir()
     return tmp_path
 
 
+def tokens(value):
+    """A role's settings for a group: token-auth's tokens `value`."""
+    return {"plugins": {"token-auth": {"tokens": value}}}
+
+
 def test_roles_are_written_read_and_deleted(home):
     assert roles.read_roles()["config"] == {} and not roles.read_roles()["exists"]
-    roles.write_role("coder", {"label": "Coder", "briefing": "B", "auth": {"work": ["write"], "home": ["read"]}})
-    roles.write_role("reader", {"auth": {"work": ["read"]}})
+    coder = {"label": "Coder", "briefing": "B",
+             "groupSettings": {"work": tokens(["write"]), "home": tokens(["read"])}}
+    roles.write_role("coder", coder)
+    roles.write_role("reader", {"groupSettings": {"work": tokens(["read"])}})
     got = roles.read_roles()
     assert got["exists"] and got["file"].endswith("roles.json")
-    assert got["config"] == {"coder": {"label": "Coder", "briefing": "B", "auth": {"work": ["write"], "home": ["read"]}},
-                             "reader": {"auth": {"work": ["read"]}}}
-    assert [p["scope"] for p in got["plugins"]] == ["system", "project"]  # each says which file it is switched in
+    assert got["config"] == {"coder": coder, "reader": {"groupSettings": {"work": tokens(["read"])}}}
+    assert [p["scope"] for p in got["plugins"]] == ["system", "project", "project"]  # each says which file it is switched in
     roles.delete_role("reader")
     assert list(roles.read_roles()["config"]) == ["coder"]
     with pytest.raises(errors.NotFound):
@@ -50,10 +60,17 @@ def test_roles_are_written_read_and_deleted(home):
     ("coder", {"plugins": {"certs": {"dir": "/c"}}}, "not plugins: everything else is the project's"),
     ("coder", {"agent": "claude"}, "not agent"),
     ("coder", {"briefing": 1}, ".briefing must be a string"),
-    ("coder", {"auth": []}, ".auth must be an object keyed by project group"),
-    ("coder", {"auth": {"play": []}}, r"no project group 'play' \(there: work, home\)"),
-    ("coder", {"auth": {"work": ["all"]}}, r'\.auth\["work"\]\[0\] is not a valid enum'),
-    ("coder", {"auth": {"work": "write"}}, r'\.auth\["work"\] must be a list'),
+    ("coder", {"groupSettings": []}, ".groupSettings must be an object keyed by project group"),
+    ("coder", {"groupSettings": {"play": {}}}, r"no project group 'play' \(there: work, home\)"),
+    ("coder", {"groupSettings": {"work": []}}, r'\.groupSettings\["work"\] must be an object'),
+    ("coder", {"groupSettings": {"work": {"briefing": "B"}}}, r"holds only agents and plugins, not briefing"),
+    ("coder", {"groupSettings": {"work": tokens(["all"])}}, r'\.groupSettings\["work"\]: .*tokens\[0\] is not a valid enum'),
+    ("coder", {"groupSettings": {"work": tokens("write")}}, r'\.groupSettings\["work"\]: .*tokens must be a list'),
+    ("coder", {"groupSettings": {"work": {"plugins": {"git-workspace": {"branchPrefix": "x"}}}}},
+     r"branchPrefix belongs in the project group's settings"),  # the group's, whatever the role
+    ("coder", {"groupSettings": {"work": {"plugins": {"git-workspace": {"baseBranch": "x"}}}}},
+     r"baseBranch belongs in the project's file"),  # the repo's, not who works on it
+    ("coder", {"groupSettings": {"work": {"plugins": {"certs": {"dir": "/c"}}}}}, r"dir belongs in the sandbox's settings"),
 ])
 def test_a_role_is_checked_before_it_is_written(home, name, role, error):
     with pytest.raises(ValueError, match=error):
@@ -79,7 +96,7 @@ def test_the_machines_settings_hold_only_its_keys(home):
 
 def test_a_group_a_project_or_a_role_is_in_is_not_removed(home):
     (home / "projects/app.json").write_text(json.dumps({"group": "work"}))
-    roles.write_role("coder", {"auth": {"home": []}})
+    roles.write_role("coder", {"groupSettings": {"home": {}}})
     with pytest.raises(errors.Conflict, match="still used by project app, role coder"):
         roles.write_system({"groups": []}, ["app"])
     with pytest.raises(errors.Conflict, match="still used by role coder"):
@@ -111,3 +128,30 @@ def test_a_group_is_added_last_and_deleted_once_nothing_is_in_it(home):
     assert roles.read_system()["config"]["groups"] == ["work"]
     with pytest.raises(errors.NotFound):
         roles.delete_group("home", [])
+
+
+def test_a_groups_settings_are_read_written_and_go_with_it(home):
+    assert roles.read_group("work")["config"] == {} and not roles.read_group("work")["exists"]
+    roles.write_group("work", {"plugins": {"git-workspace": {"branchPrefix": "bot"}}})
+    got = roles.read_group("work")
+    assert got["exists"] and got["file"].endswith("groups/work.json")
+    assert got["config"] == {"plugins": {"git-workspace": {"branchPrefix": "bot"}}}
+    assert roles.read_group("home")["config"] == {}  # each group its own
+    roles.delete_group("work", [])
+    assert not (home / "groups/work.json").exists()
+    roles.add_group("work")
+    assert roles.read_group("work")["config"] == {}  # a group made again starts anew
+
+
+@pytest.mark.parametrize("name, config, error", [
+    ("play", {}, "no project group 'play'"),
+    ("work", {"plugins": {"git-workspace": {"baseBranch": "x"}}}, "baseBranch belongs in the project's file"),
+    ("work", {"plugins": {"token-auth": {"tokens": []}}}, "tokens belongs in a role"),
+    ("work", {"plugins": {"certs": {"dir": "/c"}}}, "dir belongs in the sandbox's settings"),
+    ("work", {"repo": "/r"}, "repo belongs in the project's file"),
+    ("work", {"plugins": {"git-workspace": {"branchPrefix": 1}}}, "branchPrefix is not a valid string"),
+])
+def test_a_groups_settings_are_checked_before_they_are_written(home, name, config, error):
+    with pytest.raises((ValueError, errors.NotFound), match=error):
+        roles.write_group(name, config)
+    assert not (home / "groups").exists()

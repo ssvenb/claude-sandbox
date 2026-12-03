@@ -1,6 +1,6 @@
 // Claude's part of the web UI: signing the server's claude (its ~/.claude, which home.sh hands
-// sessions) in again, from the dashboard's menu: `signIn` in ../agent.json is what the server runs.
-import { SignInButton } from '@ui/components/common/SignInButton';
+// sessions) in again, from its row in the Agents settings: `signIn` in ../agent.json is what the server runs.
+import { SignIn, SignInRow } from '@ui/components/common/SignInButton';
 import type { AgentUI } from '@ui/plugins';
 
 // Claude's spark: rays of uneven length round a hub.
@@ -11,5 +11,6 @@ const SPARK = (
 );
 
 export default {
-  Menu: ({ close }) => <SignInButton agent="claude" label="Sign in to Claude" icon={SPARK} onClick={close} />,
+  Always: () => <SignIn agent="claude" label="Sign in to Claude" />,
+  Rows: [() => <SignInRow agent="claude" label="Sign in to Claude" icon={SPARK} />],
 } satisfies AgentUI;

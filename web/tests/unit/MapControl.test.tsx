@@ -13,7 +13,7 @@ describe('MapControl', () => {
 
   it('keeps a row without a name out of the value, until it gets one', () => {
     const { draft } = control({ type: 'map' });
-    fireEvent.click(screen.getByRole('button', { name: '+ Add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Value' }), { target: { value: 'v' } });
     expect(draft).toEqual({});
     fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'K' } });

@@ -47,6 +47,18 @@ def delete_group(name: str, c: Conf = Depends(conf)):
     return get_groups(c)
 
 
+@router.get("/api/groups/{name}", response_model=m.ProjectConfig)
+def get_group(name: str):
+    """A project group's own settings: what every project of it shares."""
+    return roles.read_group(name)
+
+
+@router.put("/api/groups/{name}", response_model=m.ProjectConfig)
+def put_group(name: str, config: Dict[str, Any]):
+    roles.write_group(name, config)
+    return roles.read_group(name)
+
+
 @router.get("/api/settings", response_model=m.ProjectConfig)
 def get_settings():
     return roles.read_system()

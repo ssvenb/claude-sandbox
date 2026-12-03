@@ -36,9 +36,12 @@ export const PLUGINS = Object.entries(found)
 
 /** An agent's page code: the default export of its web/index.tsx. */
 export interface AgentUI {
-  /** Its items in the dashboard's sidebar (the ⋯ menu on a phone), e.g. signing its CLI on the server in again
-   *  (components/common/SignInButton). `close` closes the menu. */
-  Menu?: ComponentType<{ close: () => void }>;
+  /** What the dashboard holds all the time for it, drawing nothing until needed: asking to sign its
+   *  CLI on the server in again (components/common/SignInButton's SignIn). */
+  Always?: ComponentType;
+  /** Its rows in the Agents settings, under its name, each a label and a control: an action such
+   *  as signing its CLI on the server in (SignInRow). */
+  Rows?: ComponentType[];
 }
 
 const agents = import.meta.glob<{ default: AgentUI }>('../../agents/*/web/index.tsx', { eager: true });

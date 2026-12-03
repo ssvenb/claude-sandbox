@@ -1,6 +1,4 @@
-import { BusyButton } from '../common/BusyButton';
-import { Icon } from '../common/Icon';
-import { SyncButton } from '../common/SyncButton';
+import { Icon, type IconName } from '../common/Icon';
 import { ThemeSwitch } from '../common/ThemeSwitch';
 import { AGENTS } from '../../plugins';
 import { useDashboardActions } from './DashboardContext';
@@ -14,24 +12,28 @@ export function BoardMenuButton() {
   );
 }
 
-/** What is about this whole web UI, not one project: the sandbox's settings, what the agents add
- *  (signing one in again), updating it, and the colour mode. On a desk a sidebar on the page's left;
- *  on a phone a popover from BoardMenuButton, which closes on Esc or a click elsewhere. One element
- *  either way (CSS shows the popover as the sidebar), so the agents' sign-in dialogs exist once. */
+/** What is about this whole web UI, not one project: its settings, each layer an entry (General:
+ *  this machine's; Agents; Projects: the groups and their projects; Roles), and the colour mode. On
+ *  a desk a sidebar on the page's left; on a phone a popover from BoardMenuButton, which closes on
+ *  Esc or a click elsewhere. One element either way (CSS shows the popover as the sidebar). What
+ *  the agents hold all the time (asking to sign one in again) is here too, drawing nothing. */
 export function BoardMenu() {
-  const { configureSandbox, configureRoles } = useDashboardActions();
+  const { configureSandbox, configureProjects, configureAgents, configureRoles } = useDashboardActions();
   const hide = () => document.getElementById('board-menu')?.hidePopover();
+  // Each opens its window at once, which shows a spinner while it is read.
+  const entry = (label: string, name: string, icon: IconName, title: string, open: () => Promise<void>) => (
+    <button type="button" className="term" onClick={() => { hide(); void open(); }} title={title} aria-label={label}>
+      <Icon name={icon} /><span>{name}</span>
+    </button>
+  );
   return (
     <nav id="board-menu" popover="auto" aria-label="Sandbox">
       <div className="mark"><span className="lamp" />Sandbox</div>
-      <BusyButton className="term" onClick={() => { hide(); return configureSandbox(); }} title="Projects, authentications and this machine's settings" aria-label="Sandbox settings">
-        <Icon name="gear" /><span>Settings</span>
-      </BusyButton>
-      <BusyButton className="term" onClick={() => { hide(); return configureRoles(); }} title="Who an agent is, and its authentication methods per project group" aria-label="Roles">
-        <Icon name="person" /><span>Roles</span>
-      </BusyButton>
-      {AGENTS.map(({ name, Menu }) => Menu && <Menu key={name} close={hide} />)}
-      <SyncButton />
+      {entry('General settings', 'General', 'gear', "Your authentications, this machine's settings, and updating the server", configureSandbox)}
+      {entry('Agents', 'Agents', 'bot', 'What each agent takes from this machine, and signing it in', configureAgents)}
+      {entry('Projects', 'Projects', 'folder', "The projects by group, each group's settings and each project's", configureProjects)}
+      {entry('Roles', 'Roles', 'person', 'Who an agent is, and its authentication methods per project group', configureRoles)}
+      {AGENTS.map(({ name, Always }) => Always && <Always key={name} />)}
       <div className="row"><ThemeSwitch /></div>
     </nav>
   );

@@ -1,11 +1,13 @@
 // The roles: who an agent is (its briefing) and the authentication methods it holds in each project
-// group, each under a name any session picks from. Added and deleted at once; each one's settings
-// are a form of their own (SettingsCards, scope "role").
+// group, each under a name any session picks from. Added and deleted at once; a row opens the
+// role's own sheet (SettingsCards, scope "role").
 import { useRef, useState, type FormEvent } from 'react';
 import { message } from '../../api/client';
 import { deleteRole, saveRole } from '../../api/sessions';
 import type { JsonObject, ProjectConfig } from '../../api/types';
 import { BusyButton } from '../common/BusyButton';
+import { Icon } from '../common/Icon';
+import { SheetHead } from './SheetHead';
 import { isObject } from './slots';
 
 interface Props {
@@ -46,22 +48,22 @@ export function RolesList({ roles, onEdit, onClose }: Props) {
   const remove = (n: string) => confirm(`Delete the role ${n}?`) && act(() => deleteRole(n));
 
   return (
-    <form className="roles" onSubmit={add}>
-      <header>
-        <h2>Roles</h2>
-      </header>
+    <form className="sheet" onSubmit={add}>
+      <SheetHead path={[{ label: 'Roles' }]} />
       <div className="body">
-        <div className="entries">
-          <div className="entry">
+        <div className="rows">
+          <div className="row new">
             <input ref={name} className="mono" name="new-role" placeholder="name, e.g. reviewer" aria-label="New role's name" spellCheck={false} />
-            <BusyButton className="add" onClick={() => add()}>+ Add</BusyButton>
+            <BusyButton className="add" onClick={() => add()}>Add role</BusyButton>
           </div>
           <p className="error" role="alert">{error}</p>
+          {!Object.keys(listed).length && <p className="hint">No roles yet. Without one, a session runs with no briefing and no authentication.</p>}
           {Object.entries(listed).map(([n, role]) => (
-            <div className="entry" key={n}>
+            <div className="row" key={n}>
               <button type="button" className="open" onClick={() => onEdit(n)} aria-label={'Edit role ' + n}>
-                <b>{text(role, 'label') || n}</b>{text(role, 'label') && <span className="mono">{n}</span>}
+                <b>{text(role, 'label') || n}</b>{text(role, 'label') && <span className="id mono">{n}</span>}
                 {text(role, 'description') && <span className="about">{text(role, 'description')}</span>}
+                <Icon name="forward" />
               </button>
               <BusyButton className="remove" title="Delete" aria-label={'Delete role ' + n} onClick={() => remove(n)}>✕</BusyButton>
             </div>

@@ -65,6 +65,9 @@ export const deleteProject = (name: string) => del(project(name));
 export const getGroups = () => api<{ groups: Group[] }>('/api/groups');
 export const addGroup = (name: string) => post<{ groups: Group[] }>('/api/groups', { name });
 export const deleteGroup = (name: string) => del<{ groups: Group[] }>(`/api/groups/${part(name)}`);
+// A project group's own settings (~/.config/claude-sandbox/groups/<name>.json): what every project of it shares.
+export const getGroup = (name: string) => api<ProjectConfig>(`/api/groups/${part(name)}`);
+export const saveGroup = (name: string, config: JsonObject) => put<ProjectConfig>(`/api/groups/${part(name)}`, config);
 
 // The server itself, and the agents' sign-ins on it.
 /** Pulls main, runs install.sh and, under systemd, restarts the server. */

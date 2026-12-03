@@ -25,7 +25,7 @@ export function ProjectPanel({ project, info, lists, ended }: Props) {
     <section className="project">
       <div className="head">
         <h3 title={project}>{projectName(project)}{info?.agent && <small>{info.agent}</small>}</h3>
-        <BusyButton className="glyph" onClick={() => configure(project)} title="Settings" aria-label="Settings"><Icon name="gear" /></BusyButton>
+        <button type="button" className="glyph" onClick={() => void configure(project)} title="Settings" aria-label="Settings"><Icon name="gear" /></button>
         <BusyButton className="glyph primary" onClick={() => start({ project, kind: 'run' })} title="New session" aria-label="New session"><Icon name="plus" /></BusyButton>
       </div>
       <div className="notes">

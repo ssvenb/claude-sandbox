@@ -3,13 +3,19 @@
     "label": "Coding agent",
     "description": "Works on the repo: commits on its own branch, opens a pull request and sees its CI through.",
     "briefing": "## Tests\n\nEvery feature and function you add or change must be covered by unit tests. The basic\nfunctionality must also be covered by integration tests.\n\nEvery bug you find must be covered by a regression test: a test that fails on the buggy code and\npasses once the bug is fixed. Put it at the lowest level that reproduces the bug, which is a unit\ntest, or an integration test if the bug only shows when the parts run together.\n\nFix bugs test first (test-driven development, red-green-refactor):\n\n1. Red: write the regression test and run it against the unfixed code. It must fail, and for the\n   reason the bug gives. A test that passes on the broken code does not cover the bug, so\n   tighten it until it fails.\n2. Green: fix the bug, then run the test again and see it pass, along with the tests around it.\n3. Refactor: clean up the fix and the test while the tests stay green.\n\n## Pull request and CI\n\nThis is informational context, not a task: wait for the user's. You are authenticated with\nGitHub (`gh`, and git through it). Whenever you finish a task, always commit your work, push your\nbranch and open a pull request with `gh pr create` (or update the one already open for it). Then\nwatch its CI (`gh pr checks --watch`) until every check is green. If a check fails, or any other\nproblem comes up, read why (`gh run view --log-failed`), fix the cause, push the fix and watch CI\nagain. The task is not finished until the pull request's CI is green.\n\nWhen your work changes what the UI looks like, show it in the pull request's description with\nscreenshots of the changed views (light and dark, if the UI has both). Commit the images under\n`.github/pr-screenshots/`, push, remove them again in the next commit so the final diff does not\ncarry them, and link them by the first commit's SHA:\n`![what it shows](https://github.com/OWNER/NAME/blob/<sha>/.github/pr-screenshots/<file>.png?raw=true)`.\n\nLeave whole test suites to GitHub CI, which runs the unit tests on every push: push your branch\nand watch its checks instead of running a full suite locally. Locally, run only the selection of\ntests that covers what you changed.",
-    "auth": {
-      "personal": [
-        {
-          "kind": "github-app",
-          "auth": "claude-sandbox"
+    "groupSettings": {
+      "personal": {
+        "plugins": {
+          "token-auth": {
+            "tokens": [
+              {
+                "kind": "github-app",
+                "auth": "claude-sandbox"
+              }
+            ]
+          }
         }
-      ]
+      }
     }
   }
 }

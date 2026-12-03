@@ -31,7 +31,7 @@ export function MapControl({ spec, slot, name, set, id }: ControlProps) {
             onClick={() => { pairs.splice(i, 1); setGen(g => g + 1); write(); }}>✕</button>
         </div>
       ))}
-      <button type="button" className="add" onClick={() => { pairs.push(['', '']); focusNew(); setGen(g => g + 1); }}>+ Add</button>
+      <button type="button" className="add" onClick={() => { pairs.push(['', '']); focusNew(); setGen(g => g + 1); }}>Add</button>
     </div>
   );
 }

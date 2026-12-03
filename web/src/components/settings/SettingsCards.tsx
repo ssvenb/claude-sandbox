@@ -1,28 +1,49 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import type { JsonObject, PluginManifest, ProjectConfig, SettingSpec } from '../../api/types';
 import { Card } from './Card';
-import type { CardSpec } from './cards';
+import type { CardField, CardSpec } from './cards';
+import { navEntry, Sections, type NavEntry } from './Sections';
 import { Field, type FieldProps } from './Field';
 import { isObject, ON, slot, type Holder, type Slot } from './slots';
 
-/** Which file the form edits: this machine's settings, a role's, or a project's (each setting is
- *  made in one of them, as its manifest says; a role's are its authentication methods per project group). */
-export type Scope = 'system' | 'role' | 'project';
+/** Which file the form edits: this machine's settings, a project group's, a role's, or a project's
+ *  (each setting is made in one of them, as its manifest says; a role's are made per project group). */
+export type Scope = 'system' | 'group' | 'role' | 'project';
 
 interface Props {
   /** What the sandbox, the agents and the plugins declare. */
   declared: ProjectConfig;
   /** The file's scope: only the settings made in it get a control. A project's by default. */
   scope?: Scope;
-  /** The project groups there are: one a project is part of, each one a role assigns authentication methods for. */
+  /** The project groups there are: one a project is part of, each one a role sets its authentication methods for. */
   groups?: string[];
   /** The file as it is being edited: the controls write into it. */
   draft: JsonObject;
   /** What the filter holds, in lower case. */
   query: string;
-  /** Cards of the form's own, first in the list: the sandbox's projects and authentications. */
-  children?: ReactNode;
+  /** Sections of the sheet's own (your authentications, the server): each one's place in the nav
+   *  (what the filter finds it by in `search`, lower case) and the section itself, before the
+   *  declared ones or (`last`) after them. */
+  extras?: Extra[];
+  /** Which of its sections the sheet shows, by key (all by default): this machine's settings are
+   *  split between the menu's Agents and its General. */
+  shows?: (card: string) => boolean;
+  /** A section whose rows are headed by their owners' names becomes a section per owner (the
+   *  Agents sheet: one per agent), keyed `<section>-<owner's name, in lower case and dashes>`. */
+  byOwner?: boolean;
+  /** Rows an agent adds under its name, by agent: an action (signing it in). */
+  agentRows?: Record<string, CardField[]>;
 }
+
+export interface Extra {
+  entry: Pick<NavEntry, 'key' | 'title'> & { search?: string };
+  node: ReactNode;
+  last?: boolean;
+}
+
+/** A row that is an action, not a setting: `node` drawn as it is; the filter finds it by its label. */
+export const actionRow = (name: string, label: string, node: ReactNode): CardField =>
+  ({ name, spec: { label }, slot: { get: () => undefined, set: () => {} }, node });
 
 const object = (v: unknown): JsonObject | undefined => (isObject(v as JsonObject) ? (v as JsonObject) : undefined);
 
@@ -36,12 +57,13 @@ const ROLE_FIELDS: SettingSpec[] = [
 interface Section extends CardSpec { owner?: string }
 
 /** The settings as a form, a card per section: first those the sandbox defines (General, Agent,
- *  Agents), then each agent's and plugin's own. A role's form is its own fields and, for each
- *  project group, its authentication methods there (the settings of scope "role"). An agent or a plugin puts each of its settings in one
+ *  Agents), then each agent's and plugin's own. A role's form is its own fields and a card per
+ *  project group with its settings there (those of scope "role": its authentication methods), each
+ *  owner's under its name; a project group's form is its settings of scope "group" (who works on the repo). An agent or a plugin puts each of its settings in one
  *  of the sandbox's (by its key), there under its readable name, or in one of its own (by its title;
  *  its readable name by default), never in another's. Only the settings made in `scope` get a control, each plugin switched in it a switch.
  *  Whatever the form has no control for stays as it is. */
-export function SettingsCards({ declared, draft, query, scope = 'project', groups = [], children }: Props) {
+export function SettingsCards({ declared, draft, query, scope = 'project', groups = [], extras = [], shows = () => true, agentRows = {}, byOwner = false }: Props) {
   const mine = (s: SettingSpec) => (s.scope ?? 'project') === scope;
   const field = (at: Holder, path: string, spec: SettingSpec, required?: boolean): FieldProps =>
     ({ spec, slot: slot(at, spec.key!), name: path ? `${path}.${spec.key}` : spec.key!, required });
@@ -70,16 +92,26 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
     general.fields.push(
       { spec: { type: 'string', label: 'Repository', description: 'The repo the agent works on: a path on this machine, or a git URL (cloned only in the container). Empty: a new, empty repo in the container.', placeholder: 'https://github.com/owner/repo', monospace: true },
         slot: slot(top, 'repo'), name: 'repo' },
-      { spec: { type: 'enum', label: 'Group', description: 'The project group it is part of: a session of it, whatever its role, holds the authentication methods its role assigns this group. Made in the sandbox\'s settings.', choices: groups },
+      { spec: { type: 'enum', label: 'Group', description: 'The project group it is part of: a session of it takes the group\'s settings (who works on the repo) and what its role sets for the group (its authentication methods). Groups are made in the menu\'s Projects.', choices: groups },
         slot: slot(top, 'group'), name: 'group', required: true },
     );
   else if (scope === 'role') {
     general.fields.push(...ROLE_FIELDS.map(s => field(top, '', s)));
-    const auth: Holder = create => (create ? ((draft.auth ??= {}) as JsonObject) : object(draft.auth));
-    const spec = declared.plugins.flatMap(p => p.settings).find(mine);
-    if (spec)
-      sections.push({ key: 'auth', title: 'Authentication methods', description: 'What a session of this role holds in a project of each group.',
-        fields: groups.map(g => ({ spec: { ...spec, label: g, description: `In a project of group ${g}. ${spec.description ?? ''}` }, slot: slot(auth, g), name: 'auth.' + g })) });
+    // A card per project group: what the role sets there, each agent's and plugin's under its name.
+    const owners = [...declared.agents.map(a => ['agents', a] as const), ...declared.plugins.map(p => ['plugins', p] as const)];
+    for (const g of groups) {
+      const at = (kind: 'agents' | 'plugins', name: string): Holder => create => {
+        let o: JsonObject | undefined = draft;
+        for (const k of ['groupSettings', g, kind, name]) {
+          if (create) o = ((o![k] ??= {}) as JsonObject);
+          else if (!(o = object(o?.[k]))) return undefined;
+        }
+        return o;
+      };
+      sections.push({ key: 'group-' + g, title: `Group ${g}`, description: `What a session of this role holds, and how it works, in a project of group ${g}.`,
+        fields: owners.flatMap(([kind, o]) => o.settings.filter(mine).map(s =>
+          ({ ...field(at(kind, o.name), `groupSettings.${g}.${kind}.${o.name}`, s), group: o.title ?? o.name }))) });
+    }
     return render();
   }
   for (const s of declared.kernel.settings.filter(mine)) (core.get(s.section ?? '') ?? general).fields.push(field(top, '', s));
@@ -92,6 +124,7 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
       const where = place(owner, title, s.section ?? a.section);
       where.fields.push({ ...field(at, 'agents.' + a.name, s), group: where.owner ? undefined : title });
     }
+    if (scope === 'system') home.fields.push(...(agentRows[a.name] ?? []).map(r => ({ ...r, group: home.owner ? undefined : title })));
   }
 
   for (const p of declared.plugins) plugin(p);
@@ -99,7 +132,8 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
   function plugin(p: PluginManifest) {
     const key = 'plugin-' + p.name;
     const sec = section('plugins', p.name);
-    const switched = (p.scope ?? 'project') === scope;  // its switch is in this file
+    // Its switch is in this file; one run by its settings has none (it runs once any of them is set).
+    const switched = (p.scope ?? 'project') === scope && p.enabledBy !== 'settings';
     const enabled: Slot = {
       get: () => { const e = sec()?.enabled; return e === undefined ? undefined : ON.includes(e); },
       set: v => {
@@ -107,14 +141,14 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
         else if (sec()) delete sec()!.enabled;
       },
     };
-    const off = switched && !(enabled.get() ?? p.defaultEnabled);
+    const off = switched && !enabled.get();  // off until switched on
     const settings = p.settings.filter(mine);
     const declaredKeys = new Set(['enabled', ...p.settings.filter(s => s.key).map(s => s.key!)]);
     const kept = Object.keys(sec() ?? {}).filter(k => !declaredKeys.has(k));
     const title = p.title ?? p.name;
     const home = place(key, title, p.section);
     const ownHome = home.owner === key;
-    const toggle = <Field spec={{ type: 'boolean', label: 'Enabled', default: p.defaultEnabled }} slot={enabled}
+    const toggle = <Field spec={{ type: 'boolean', label: 'Enabled', default: false }} slot={enabled}
       name={'enabled-' + p.name} ariaLabel={p.name + ' enabled'} head />;
     if (ownHome) {
       home.description ??= p.description;
@@ -123,25 +157,36 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
       if (switched) home.right = toggle;
       if (kept.length) home.after = <p className="kept">Also holds {kept.join(', ')}: kept as is (edit it in the JSON view).</p>;
     } else if (switched) {
-      home.fields.push({ spec: { type: 'boolean', key: 'enabled', label: 'Enabled', description: p.description, default: p.defaultEnabled },
+      home.fields.push({ spec: { type: 'boolean', key: 'enabled', label: 'Enabled', description: p.description, default: false },
         slot: enabled, name: 'enabled-' + p.name, ariaLabel: p.name + ' enabled', group: title });
     }
     for (const s of settings) {
       const at = place(key, title, s.section ?? p.section);
-      if (off && at.owner !== key) continue;  // switched off: its settings in others' sections go
-      at.fields.push({ ...field(sec, 'plugins.' + p.name, s, (p.requiredEnv ?? []).includes(s.env ?? '')), group: at.owner ? undefined : title });
+      // Switched off, its settings in others' sections stay, greyed out (its own section greys all of its).
+      at.fields.push({ ...field(sec, 'plugins.' + p.name, s, (p.requiredEnv ?? []).includes(s.env ?? '')), group: at.owner ? undefined : title,
+        disabled: off && at.owner !== key });
     }
   }
 
   return render();
 
   function render() {
-    const used = (c: CardSpec) => !!(c.fields.length || c.right);
+    const used = (c: CardSpec) => !!(c.fields.length || c.right) && shows(c.key);
+    const split = (c: CardSpec): CardSpec[] => {
+      const owners = [...new Set(c.fields.map(f => f.group))];
+      if (!byOwner || owners.includes(undefined)) return [c];
+      return owners.map(o => ({ ...c, key: `${c.key}-${o!.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, title: o!,
+        fields: c.fields.filter(f => f.group === o).map(f => ({ ...f, group: undefined })) }));
+    };
+    const shownSections = sections.filter(used).flatMap(split);
+    const extra = (e: Extra): NavEntry => ({ ...e.entry, found: (e.entry.title.toLowerCase() + ' ' + (e.entry.search ?? '')).includes(query) });
+    const entries = [...extras.filter(e => !e.last).map(extra), ...shownSections.map(c => navEntry(c, query)), ...extras.filter(e => e.last).map(extra)];
     return (
-      <div className="stack">
-        {children}
-        {sections.filter(used).map(card => <Card key={card.key} card={card} query={query} />)}
-      </div>
+      <Sections entries={entries} query={query}>
+        {extras.filter(e => !e.last).map(e => <Fragment key={e.entry.key}>{e.node}</Fragment>)}
+        {shownSections.map(card => <Card key={card.key} card={card} query={query} />)}
+        {extras.filter(e => e.last).map(e => <Fragment key={e.entry.key}>{e.node}</Fragment>)}
+      </Sections>
     );
   }
 }

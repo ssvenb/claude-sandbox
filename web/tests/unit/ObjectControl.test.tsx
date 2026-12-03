@@ -8,9 +8,23 @@ const spec = { type: 'object' as const, fields: [
 ] };
 
 describe('ObjectControl', () => {
-  it("shows the fields whose `when` matches the object's other values", () => {
+  it("shows every field, one whose `when` does not match the object's other values greyed out and taking no input", () => {
     control(spec, { type: 'token' });
-    expect(screen.queryByRole('textbox', { name: 'Path' })).toBeNull();
+    const path = screen.getByRole('textbox', { name: 'Path', hidden: true }).closest('.field')!;
+    expect(path.className).toBe('field disabled');
+    expect(path.querySelector('.control')!.hasAttribute('inert')).toBe(true);
+  });
+
+  it('greys nothing out while the values allow it', () => {
+    control(spec, { type: 'key' });
+    const path = screen.getByRole('textbox', { name: 'Path' }).closest('.field')!;
+    expect(path.className).toBe('field');
+    expect(path.querySelector('.control')!.hasAttribute('inert')).toBe(false);
+  });
+
+  it('shows only the fields of its own shape where entries are told apart by a field (groupBy)', () => {
+    control({ ...spec, groupBy: 'type' }, { type: 'token' });
+    expect(screen.queryByRole('textbox', { name: 'Path', hidden: true })).toBeNull();
   });
 
   it('writes its fields into the object, and unsets it once it holds none', () => {

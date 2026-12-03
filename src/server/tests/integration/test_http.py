@@ -130,9 +130,9 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     put = lambda config, **headers: ui(f"/api/projects/{ui.project}/config", json.dumps(config).encode(),
                                        "PUT", **headers)
     got = json.load(ui(f"/api/projects/{ui.project}/config"))
-    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"repo": str(ui.tmp / "proj"), "group": "work"})
+    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"repo": str(ui.tmp / "proj"), "group": "work", "plugins": {"vs-code": {"enabled": True}}})
     virt = next(p for p in got["plugins"] if p["name"] == "virtualization")  # every plugin, as its manifest says
-    assert virt["defaultEnabled"] is False and virt["description"] and virt["example"]["kvm"] is True
+    assert "defaultEnabled" not in virt and virt["description"] and virt["example"]["kvm"] is True
     assert [(s["key"], s["scope"]) for s in virt["settings"]] == [("docker", "project"), ("kvm", "project")]
     assert next(p for p in got["plugins"] if p["name"] == "permissions")["scope"] == "project"
     assert any(s["key"] == "agent" and s["scope"] == "project" for s in got["kernel"]["settings"])  # and the sandbox's own
@@ -140,7 +140,7 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     assert any(s["key"] == "effort" for s in claude["settings"])
 
     config = {"repo": "https://github.com/o/r", "group": "work", "agent": "claude", "agents": {"claude": {"effort": "high"}},
-              "plugins": {"virtualization": {"enabled": True, "kvm": True}, "dev-server": {"command": "make"},
+              "plugins": {"virtualization": {"kvm": True}, "dev-server": {"command": "make"},
                           "permissions": {"sudo": True}, "vs-code": {"enabled": True}},
               "mine": [1]}  # whatever else the file holds is the page's to keep
     saved = json.load(put(config))
@@ -148,13 +148,16 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     assert file.read_text().endswith("}\n") and [f for f in (ui.tmp / "projects").iterdir() if not f.name.startswith(".")] == [file]
 
     # What the sandbox, its agents and its plugins declare is checked against its type, wherever its owner
-    # keeps it; and a role's authentication methods or a setting of this machine is not a project's.
+    # keeps it; and a role's settings (its authentication methods, its git identity) or a setting of this
+    # machine is not a project's.
     for bad in ({"plugins": {"virtualization": {"docker": "yes"}}}, {"plugins": {"git-workspace": {"baseBranch": 1}}},
                 {"plugins": {"dev-server": {"command": "make", "port": "80"}}}, {"plugins": {"project-setup": {"apt": "ripgrep"}}},
                 {"plugins": {"dev-server": {"command": ["make"]}}},
                 {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "upstream": "https://x"}]}}},
                 {"plugins": {"upstream-proxy": {"routes": [{"name": "a", "port": 70000, "upstream": "https://x"}]}}},
-                {"plugins": {"token-auth": {"tokens": []}}}, {"agents": {"claude": {"homeDir": "/h"}}},
+                {"plugins": {"token-auth": {"tokens": []}}}, {"plugins": {"git-workspace": {"userName": "Bot"}}},
+                {"plugins": {"upstream-proxy": {"enabled": True}}},  # no switch: its routes run it
+                {"agents": {"claude": {"homeDir": "/h"}}},
                 {"briefing": "B"}, {"group": "nobody"}, {"group": None}):
         assert put({"repo": "/r", "group": "work", **bad}).status == 400
     assert json.loads(file.read_text()) == config  # none of them touched it
@@ -162,10 +165,12 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
 
 def test_roles_are_made_and_every_project_may_be_started_as_each(ui):
     role = lambda name, body=None, method="PUT": ui(f"/api/roles/{name}", None if body is None else json.dumps(body).encode(), method)
-    got = json.load(role("coder", {"label": "Coder", "briefing": "Code.", "auth": {"work": []}}))
+    got = json.load(role("coder", {"label": "Coder", "briefing": "Code.", "groupSettings": {"work": {}}}))
     assert got["file"] == str(ui.tmp / ".config/claude-sandbox/roles.json") and list(got["config"]) == ["coder"]
     assert role("coder", {"repo": "/r"}).status == role("coder", {"agent": "claude"}).status == 400  # a project's key
-    assert role("coder", {"auth": {"play": []}}).status == 400  # no such group
+    assert role("coder", {"groupSettings": {"play": {}}}).status == 400  # no such group
+    for git in ({"baseBranch": "main"}, {"branchPrefix": "coder"}):  # the project's; the group's
+        assert role("coder", {"groupSettings": {"work": {"plugins": {"git-workspace": git}}}}).status == 400
     json.load(role("reviewer", {}))
     state = json.load(ui("/api/state"))
     assert state["roles"] == [{"name": "coder", "label": "Coder"}, {"name": "reviewer"}]
@@ -186,6 +191,19 @@ def test_roles_are_made_and_every_project_may_be_started_as_each(ui):
     assert group("work", "DELETE").status == 409  # the project is in it
     assert [g["name"] for g in json.load(group("play", "DELETE"))["groups"]] == ["work", "home"]
 
+    # A group's own settings: who works on the repo, for every project of it whatever its role.
+    git = {"branchPrefix": "coder", "userName": "Coder", "userEmail": "coder@x", "branchGuard": False}
+    settings_of = lambda name, body=None: ui(f"/api/groups/{name}", None if body is None else json.dumps(body).encode(),  # noqa: E731
+                                             None if body is None else "PUT")
+    assert json.load(settings_of("work"))["config"] == {"plugins": {"git-workspace": {"branchGuard": True}}}  # the fixture's
+    got = json.load(settings_of("work", {"plugins": {"git-workspace": git}}))
+    assert got["file"] == str(ui.tmp / ".config/claude-sandbox/groups/work.json") and got["config"]["plugins"]["git-workspace"] == git
+    assert json.load(settings_of("home"))["config"] == {}
+    assert settings_of("work", {"plugins": {"git-workspace": {"baseBranch": "main"}}}).status == 400  # the project's
+    assert settings_of("work", {"plugins": {"token-auth": {"tokens": []}}}).status == 400  # a role's
+    assert settings_of("play").status == settings_of("play", {}).status == 404
+    assert json.loads((ui.tmp / ".config/claude-sandbox/groups/work.json").read_text())["plugins"]["git-workspace"] == git
+
 
 def test_token_auth_takes_one_token_per_kind_of_its_kind(ui):
     """A role's authentication methods for a group, checked as run.sh would: a kind each, of an authentication of that kind."""
@@ -194,12 +212,13 @@ def test_token_auth_takes_one_token_per_kind_of_its_kind(ui):
     auth.write_text(json.dumps({"coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
     auth.chmod(0o600)
     file = ui.tmp / ".config/claude-sandbox/roles.json"
-    put = lambda tokens: ui("/api/roles/coder", json.dumps({"auth": {"work": tokens}}).encode(), "PUT")  # noqa: E731
+    put = lambda tokens: ui("/api/roles/coder", json.dumps(
+        {"groupSettings": {"work": {"plugins": {"token-auth": {"tokens": tokens}}}}}).encode(), "PUT")  # noqa: E731
     got = json.load(ui("/api/roles"))
     [tokens] = next(p for p in got["plugins"] if p["name"] == "token-auth")["settings"]
     assert tokens["kinds"] == ["github-app", "gcp-service-account"] and tokens["scope"] == "role"  # their names: the variables are run.sh's
     good = [{"kind": "github-app", "auth": "coder"}, {"kind": "gcp-service-account", "auth": "data"}]
-    assert put(good).status == 200 and json.loads(file.read_text())["coder"]["auth"] == {"work": good}
+    assert put(good).status == 200 and json.loads(file.read_text())["coder"]["groupSettings"]["work"]["plugins"]["token-auth"] == {"tokens": good}
     for bad, says in (([{"kind": "github-app", "auth": "data"}], "'data' is a gcp-service-account, not a github-app"),
                       ([{"kind": "github-app", "auth": "coder"}, {"kind": "github-app", "auth": "coder"}], "one of each kind"),
                       ([{"kind": "github-app"}], "auth is required")):

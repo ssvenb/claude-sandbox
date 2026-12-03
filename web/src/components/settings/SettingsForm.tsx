@@ -4,10 +4,12 @@ import { useMemo, useReducer, useRef, useState, type FormEvent, type ReactNode }
 import { message } from '../../api/client';
 import type { Json, JsonObject } from '../../api/types';
 import { FormContext, type FormHandle } from './FormContext';
+import { SheetHead, type Crumb } from './SheetHead';
 import { clone, isObject, pretty, tidy } from './slots';
 
 interface Props {
-  title: string;
+  /** Where the sheet is: the sheets above it, then its own name. */
+  path: Crumb[];
   /** What the file holds. */
   config: JsonObject;
   /** Writes the file. */
@@ -35,7 +37,7 @@ export function fileOf(draft: JsonObject): JsonObject {
   return next;
 }
 
-export function SettingsForm({ title, config, save: write, cards, onClose, onSaved }: Props) {
+export function SettingsForm({ path, config, save: write, cards, onClose, onSaved }: Props) {
   const draft = useRef(clone(config));
   const [mode, setMode] = useState<Mode>('form');
   const [gen, setGen] = useState(0);  // the body is drawn anew from the draft, after the other view
@@ -93,21 +95,20 @@ export function SettingsForm({ title, config, save: write, cards, onClose, onSav
 
   return (
     <FormContext value={form}>
-      <form onSubmit={save}>
-        <header>
-          <h2>{title}</h2>
+      <form className="sheet" onSubmit={save}>
+        <SheetHead path={path}>
           <div className="tools">
-            <input type="search" placeholder="Filter settings…" aria-label="Filter" disabled={mode === 'json'}
+            <input type="search" placeholder="Filter settings" aria-label="Filter" disabled={mode === 'json'}
               onChange={e => setQuery(e.target.value)} />
             <div className="modes" role="group" aria-label="View">
               <button type="button" aria-pressed={mode === 'form'} onClick={() => switchTo('form')}>Form</button>
               <button type="button" aria-pressed={mode === 'json'} onClick={() => switchTo('json')}>JSON</button>
             </div>
           </div>
-        </header>
+        </SheetHead>
         {mode === 'json' ? (
-          <div className="body" key={'json' + gen}>
-            <textarea className="json" name="json" aria-label="The whole file, as JSON" spellCheck={false} style={{ minHeight: '50vh' }}
+          <div className="body json" key={'json' + gen}>
+            <textarea className="json" name="json" aria-label="The whole file, as JSON" spellCheck={false}
               defaultValue={json.current} ref={area} />
           </div>
         ) : (

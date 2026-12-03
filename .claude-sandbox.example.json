@@ -23,13 +23,11 @@
       "readOnly": false
     },
     "permissions": {
-      "enabled": true,
       "tools": [
         "apt"
       ]
     },
     "virtualization": {
-      "enabled": true,
       "kvm": true
     },
     "git-workspace": {
@@ -133,8 +131,15 @@
       ]
     },
     "dev-server": {
+      "enabled": true,
       "command": "pnpm dev --host 0.0.0.0 --port 3000",
       "port": 3000
+    },
+    "agent-status": {
+      "enabled": true
+    },
+    "vs-code": {
+      "enabled": true
     }
   }
 }

@@ -257,7 +257,7 @@ class SettingSpec(BaseModel):
     items: "SettingSpec" = None
     fields: List["SettingSpec"] = None
     title: str = None
-    scope: Literal["system", "role", "project"] = Field(None, description="The file it is made in: this machine's settings, the project's, or a role's authentication methods for each project group")
+    scope: Literal["system", "group", "role", "project"] = Field(None, description="The file it is made in: this machine's settings, a project group's, a role's for each project group, or the project's")
     section: str = Field(None, description="Where the form shows it: a section the sandbox defines (its key), else one of its owner's own, titled so; its owner's section by default")
     groupBy: str = Field(None, description="A list of objects shown in groups by this field's value")
     when: Dict[str, List[Any]] = Field(None, json_schema_extra={"tsType": "Record<string, Json[]>"}, description='Shown only while these settings hold one of these values')
@@ -272,8 +272,8 @@ class SettingsPart(Shape):
 
 
 class PluginManifest(SettingsPart):
-    scope: Literal["system", "role", "project"] = Field("project", description="The file it is switched on or off in")
-    defaultEnabled: bool
+    scope: Literal["system", "group", "role", "project"] = Field("project", description="The file it is switched on or off in")
+    enabledBy: Literal["switch", "settings"] = Field("switch", description='What runs it: its switch ("enabled"), or any of its settings being set (it has no switch)')
     requiredAgent: Optional[str] = None  # sent as null when a plugin names none
     requiredEnv: List[str] = None
     example: Any = Field(None, description='Its section of .claude-sandbox.example.json')

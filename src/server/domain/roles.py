@@ -1,6 +1,8 @@
-"""The roles (~/.config/claude-sandbox/roles.json): who an agent is (its briefing) and the
-authentication methods it holds in each project group, which every project can be started as; and
-this machine's settings (settings.json), the project groups among them. The machine's are checked
+"""The roles (~/.config/claude-sandbox/roles.json): who an agent is (its briefing) and what it
+sets in each project group (the authentication methods it holds), which
+every project can be started as; and
+this machine's settings (settings.json), the project groups among them, each with settings of its
+own (groups/<name>.json). The machine's are checked
 against what the sandbox, its agents and its plugins declare, each key in its scope
 (orchestrator/scopes.py).
 """
@@ -32,16 +34,10 @@ def about():
     return [{"name": name, **{k: role[k] for k in ABOUT if isinstance(role.get(k), str)}} for name, role in roles.items()]
 
 
-def _auth_spec():
-    """The setting a role's authentication methods are, for each group (token-auth's tokens)."""
-    plugin, key = scopes.AUTH_PATH[1:]
-    manifest = next(p for p in projects.plugin_manifests() if p["name"] == plugin)
-    return next(s for s in manifest["settings"] if s.get("key") == key)
-
-
 def check_role(role):
-    """A role's file: its label, description and briefing, and its authentication methods per
-    project group, each one of the groups there are."""
+    """A role's file: its label, description and briefing, and what it sets for each project group
+    there is (in the project file's shape: its settings of scope "role", such as its authentication
+    methods and who works on the repo)."""
     if not isinstance(role, dict):
         raise ValueError("a role must be a JSON object")
     if extra := sorted(set(role) - set(scopes.OWN_KEYS["role"])):
@@ -50,15 +46,22 @@ def check_role(role):
     for key in ABOUT + ("briefing",):
         if key in role and not isinstance(role[key], str):
             raise ValueError(f".{key} must be a string")
-    auth = role.get("auth", {})
-    if not isinstance(auth, dict):
-        raise ValueError(".auth must be an object keyed by project group")
+    per_group = role.get("groupSettings", {})
+    if not isinstance(per_group, dict):
+        raise ValueError(".groupSettings must be an object keyed by project group")
     there = projects.groups()
-    if unknown := [g for g in auth if g not in there]:
-        raise ValueError(f".auth: no project group {', '.join(map(repr, unknown))} (there: {', '.join(there) or 'none'})")
-    spec = _auth_spec() if auth else None
-    for group, tokens in auth.items():
-        projects.check_setting(spec, tokens, f'.auth["{group}"]')
+    if unknown := [g for g in per_group if g not in there]:
+        raise ValueError(f".groupSettings: no project group {', '.join(map(repr, unknown))} (there: {', '.join(there) or 'none'})")
+    for group, part in per_group.items():
+        at = f'.groupSettings["{group}"]'
+        if not isinstance(part, dict):
+            raise ValueError(f"{at} must be an object (the project file's shape)")
+        if extra := sorted(set(part) - set(scopes.ROLE_PART_KEYS)):
+            raise ValueError(f"{at} holds only {' and '.join(scopes.ROLE_PART_KEYS)}, not {', '.join(extra)}")
+        try:
+            projects.check_config(part, "role")
+        except ValueError as e:
+            raise ValueError(f"{at}: {e}") from None
 
 
 def write_role(name, role):
@@ -106,11 +109,32 @@ def add_group(name):
 
 
 def delete_group(name, names):
-    """A project group goes; refused while a project (of `names`) or a role is still in it."""
+    """A project group goes, its settings with it; refused while a project (of `names`) or a role is
+    still in it."""
     if name not in projects.groups():
         raise errors.NotFound(f"no project group {name!r}")
     config = projects.read_json(scopes.system_file(os.environ))
     write_system({**config, "groups": [g for g in projects.groups() if g != name]}, names)
+    scopes.group_file(os.environ, name).unlink(missing_ok=True)
+
+
+def _group_file(name):
+    if name not in projects.groups():
+        raise errors.NotFound(f"no project group {name!r}")
+    return scopes.group_file(os.environ, name)
+
+
+def read_group(name):
+    """A project group's own settings (what every project of it shares), with what the sandbox declares."""
+    path = _group_file(name)
+    return projects.declared(projects.read_json(path), path)
+
+
+def write_group(name, config):
+    """A project group's settings, each key checked to be one of scope "group"."""
+    path = _group_file(name)
+    projects.check_config(config, "group")
+    storage.write_json(path, config)
 
 
 def write_system(config, names):
@@ -120,7 +144,7 @@ def write_system(config, names):
     kept = set(config.get("groups", []))
     using = [f"project {p}" for p in names if projects.group_of(p) and projects.group_of(p) not in kept]
     using += [f"role {r}" for r, role in _roles().items()
-              if isinstance(role.get("auth"), dict) and set(role["auth"]) - kept]
+              if isinstance(role.get("groupSettings"), dict) and set(role["groupSettings"]) - kept]
     if using:
         raise errors.Conflict(f"a project group to remove is still used by {', '.join(using)}: take it out there first")
     storage.write_json(scopes.system_file(os.environ), config)

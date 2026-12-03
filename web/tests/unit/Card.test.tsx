@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { Card } from '@ui/components/settings/Card';
-import { isLit, SectionsContext, type CardSpec } from '@ui/components/settings/cards';
+import { SectionsContext, type CardSpec } from '@ui/components/settings/cards';
 import { inForm } from './controls';
 
 const field = (label: string) => ({ spec: { key: label.toLowerCase(), label }, slot: { get: () => undefined, set: () => {} }, name: label.toLowerCase() });
@@ -35,10 +35,16 @@ describe('Card', () => {
     expect(section().className).toBe('card hidden');
   });
 
-  it("dims a section switched off, its rows not shown", () => {
+  it("shows every row of a section switched off, greyed out and taking no input", () => {
     inForm(() => <Card card={card({ off: true })} query="" />);
     expect(section().className).toBe('card off');
-    expect(section().querySelector('.fields')!.className).toBe('fields hidden');
+    expect([...section().querySelectorAll('.field')].map(f => f.className)).toEqual(['field disabled', 'field disabled']);
+    expect([...section().querySelectorAll('.control')].every(c => c.hasAttribute('inert'))).toBe(true);
+  });
+
+  it('greys out the one row that cannot be set', () => {
+    inForm(() => <Card card={card({ fields: [field('Token'), { ...field('Owner'), disabled: true }] })} query="" />);
+    expect([...section().querySelectorAll('.field')].map(f => f.className)).toEqual(['field', 'field disabled']);
   });
 
   it('draws an action as a row of its own, found by its label', () => {
@@ -48,10 +54,4 @@ describe('Card', () => {
     expect(screen.getByRole('button', { name: 'Update now' })).toBeTruthy();
   });
 
-  it("says whether the file holds something of it: a value in one of its rows, or what it is told", () => {
-    const set = { ...field('Token'), slot: { get: () => 'x', set: () => {} } };
-    expect(isLit(card())).toBe(false);
-    expect(isLit(card({ fields: [set] }))).toBe(true);
-    expect(isLit(card({ lit: true }))).toBe(true);
-  });
 });

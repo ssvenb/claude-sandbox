@@ -95,7 +95,7 @@ function Body({ settings, onClose, onSaved, onEditRole, onEditGroup, onEditProje
           return (
             <SettingsCards declared={machine} scope="system" draft={part(draft, 'machine')} query={query} shows={c => c !== AGENTS_CARD}
               extras={[
-                { entry: { key: 'auth', title: AUTH_TITLE, lit: !!names.length, search: names.join(' ').toLowerCase() },
+                { entry: { key: 'auth', title: AUTH_TITLE, search: names.join(' ').toLowerCase() },
                   node: <AuthCards auth={auth} draft={part(draft, 'auth')} query={query} /> },
                 { entry: { key: 'server', title: 'Server', search: 'update restart' }, last: true,
                   node: <Card query={query} card={{ key: 'server', title: 'Server', more: ' update restart',

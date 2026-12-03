@@ -8,14 +8,16 @@ interface FieldsProps extends Pick<ControlProps, 'spec' | 'slot' | 'name' | 'set
   keepEmpty?: boolean;
 }
 
-/** An object's fields, those whose `when` does not match its other values left out. */
+/** An object's fields, all of them: one whose `when` does not match the object's other values is
+ *  greyed out. Entries told apart by a field (`groupBy`: an authentication's type) are of different
+ *  shapes instead, and show only the fields of their own. */
 export function ObjectFields({ spec, slot, name, set, keepEmpty }: FieldsProps) {
   const fields = spec.fields ?? [];
   const held = (): JsonObject => { const v = slot.get(); return isObject(v) ? v : {}; };
   const value = slot.get();
   return (
     <div className="fields">
-      {fields.filter(f => shownIn(f, value, fields)).map(f => {
+      {fields.filter(f => !spec.groupBy || shownIn(f, value, fields)).map(f => {
         const key = f.key!;
         const inner: Slot = {
           get: () => held()[key],
@@ -26,7 +28,7 @@ export function ObjectFields({ spec, slot, name, set, keepEmpty }: FieldsProps) 
             set(Object.keys(o).length || keepEmpty ? o : undefined);
           },
         };
-        return <Field key={key} spec={f} slot={inner} name={`${name}.${key}`} parent={held} />;
+        return <Field key={key} spec={f} slot={inner} name={`${name}.${key}`} parent={held} disabled={!shownIn(f, value, fields)} />;
       })}
     </div>
   );

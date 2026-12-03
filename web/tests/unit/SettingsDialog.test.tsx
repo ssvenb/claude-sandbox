@@ -42,8 +42,7 @@ describe('SettingsDialog', () => {
     expect(container.textContent).not.toContain('/c/settings.json');
     expect(container.querySelector("[data-card='auth'] .head h3")!.textContent).toBe('Authentications');
     expect(cards(container)).toEqual(['auth', 'plugin-ca-certs', 'server']);  // the projects and the agents are the menu's own
-    expect([...container.querySelectorAll('.nav button')].map(b => [b.textContent, b.querySelector('.lamp')!.className]))
-      .toEqual([['Authentications', 'lamp lit'], ['ca-certsoff', 'lamp'], ['Server', 'lamp']]);
+    expect([...container.querySelectorAll('.nav button')].map(b => b.textContent)).toEqual(['Authentications', 'ca-certs', 'Server']);
     expect(screen.getByRole('button', { name: 'Update and restart', hidden: true })).toBeTruthy();  // the server's update: a row of its section
   });
 

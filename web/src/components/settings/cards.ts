@@ -18,17 +18,11 @@ export interface CardSpec {
   right?: ReactNode;
   /** Under its rows. */
   after?: ReactNode;
-  /** Switched off: dimmed, its settings not shown. */
+  /** Switched off: its settings are there, greyed out, and take no input. */
   off?: boolean;
   /** More for the filter to find the section by. */
   more?: string;
-  /** Whether the file holds something of it (its lamp in the sheet's nav is lit); by default,
-   *  whether one of its rows has a value. */
-  lit?: boolean;
 }
-
-/** Whether the file holds something of a section. */
-export const isLit = (card: CardSpec): boolean => card.lit ?? card.fields.some(f => !f.node && f.slot.get() !== undefined);
 
 /** What a sheet's sections share: which one is shown (all the filter found, while it is set). */
 export const SectionsContext = createContext<{ selected: string } | null>(null);

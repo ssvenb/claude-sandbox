@@ -5,10 +5,11 @@
      sheet    the dialog. Its head is its path (Projects / work / api): the layers above it in a
               light weight, links back to them, its own name in bold. A form's tools (the filter,
               Form or JSON) sit on the same line; its foot saves or closes.
-     nav      a form of several sections lists them on its left, one shown at a time. A section's
-              lamp is lit when the file holds something of it: the windows someone is in. The
-              filter shows every section it found something in instead.
-     section  a title, its description behind an ⓘ, a plugin's switch beside it, then its rows.
+     nav      a form of several sections lists them on its left, one shown at a time, one
+              switched off greyed. The filter shows every section it found something in instead.
+     section  a title, its description behind an ⓘ, a plugin's switch beside it, then its rows:
+              always all of them. What cannot be set as things are (its plugin is switched off,
+              another value rules it out) is greyed out and takes no input.
      row      a setting or an action: its label on the left, its control (or its button) on the
               right, every control starting on one line; what needs the width (a list, a text)
               goes under its label.
@@ -16,7 +17,7 @@
               entries. A row each. One that opens a sheet ends in a ›; one that unfolds in place
               starts with a ▸; adding is the list's first row or its last button, removing a ✕.
 
-   The palette and the type are the dashboard's. Only the lit lamps and Save have colour. */
+   The palette and the type are the dashboard's. Only a switch that is on and Save have colour. */
 :where([data-page=dashboard]) {
   dialog { width: min(940px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0;
            background: var(--panel); color: var(--ink); border: 1px solid var(--rule); border-radius: 14px; box-shadow: var(--shadow); }
@@ -51,14 +52,11 @@
   dialog .body:has(> .with-nav) { padding: 0; overflow: hidden; }
   .with-nav { display: grid; grid-template-columns: 216px minmax(0, 1fr); height: 100%; }
   .nav { display: flex; flex-direction: column; gap: 1px; padding: 14px 10px; overflow-y: auto; scrollbar-width: thin; border-right: 1px solid var(--rule); }
-  .nav button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; text-align: left; }
+  .nav button { display: flex; align-items: center; width: 100%; padding: 6px 12px; border: 0; border-radius: 8px; text-align: left; }
   .nav button:hover { background: var(--sunk); }
   .nav button[aria-current] { background: var(--sunk); font-weight: 620; box-shadow: inset 0 0 0 1px var(--rule); }
   .nav .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .nav .off .name, .nav .state { color: var(--muted); }
-  .nav .state { font-size: 12px; }
-  .nav .lamp { width: 8px; height: 8px; border-color: var(--rule); }
-  .nav .lamp.lit { border-color: var(--lamp-fill); background: var(--lamp-fill); box-shadow: 0 0 7px color-mix(in srgb, var(--lamp-fill) 70%, transparent); }
+  .nav .off .name { color: var(--muted); }
   .with-nav > .pane { overflow-y: auto; padding: 18px 28px 28px; }
 
   /* A section: its title, then a row per setting. */
@@ -79,6 +77,9 @@
   .field { display: grid; gap: 4px; min-width: 0; align-content: start; }
   .field > .label { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 14px; font-weight: 500; }
   .field > .label .req { color: var(--lamp); margin-left: 2px; }
+  /* Not to be set as things are: greyed out. Its ⓘ still answers. */
+  .field.disabled > .label label, .field.disabled > .control, .field.action[inert] { opacity: .42; }
+  .field.disabled .field.disabled > :is(.label, .control), .field.disabled .field.disabled > .label label { opacity: 1; }
   .control { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 32px; }
   .control > input, .control > select, .control > textarea, .control > .entries,
   .control > fieldset, .control > .chips { flex: 1; min-width: 0; }

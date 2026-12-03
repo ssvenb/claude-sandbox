@@ -36,7 +36,7 @@ interface Props {
 }
 
 export interface Extra {
-  entry: Pick<NavEntry, 'key' | 'title'> & { lit?: boolean; search?: string };
+  entry: Pick<NavEntry, 'key' | 'title'> & { search?: string };
   node: ReactNode;
   last?: boolean;
 }
@@ -152,7 +152,6 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
     if (ownHome) {
       home.description ??= p.description;
       home.off = off;
-      if (switched && enabled.get() !== undefined) home.lit = true;  // switched by you: the file holds it
       home.more = ' ' + settings.map(s => [s.label, s.key].join(' ')).join(' ').toLowerCase();
       if (switched) home.right = toggle;
       if (kept.length) home.after = <p className="kept">Also holds {kept.join(', ')}: kept as is (edit it in the JSON view).</p>;
@@ -162,8 +161,9 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
     }
     for (const s of settings) {
       const at = place(key, title, s.section ?? p.section);
-      if (off && at.owner !== key) continue;  // switched off: its settings in others' sections go
-      at.fields.push({ ...field(sec, 'plugins.' + p.name, s, (p.requiredEnv ?? []).includes(s.env ?? '')), group: at.owner ? undefined : title });
+      // Switched off, its settings in others' sections stay, greyed out (its own section greys all of its).
+      at.fields.push({ ...field(sec, 'plugins.' + p.name, s, (p.requiredEnv ?? []).includes(s.env ?? '')), group: at.owner ? undefined : title,
+        disabled: off && at.owner !== key });
     }
   }
 
@@ -178,7 +178,7 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
         fields: c.fields.filter(f => f.group === o).map(f => ({ ...f, group: undefined })) }));
     };
     const shownSections = sections.filter(used).flatMap(split);
-    const extra = (e: Extra): NavEntry => ({ ...e.entry, lit: !!e.entry.lit, found: (e.entry.title.toLowerCase() + ' ' + (e.entry.search ?? '')).includes(query) });
+    const extra = (e: Extra): NavEntry => ({ ...e.entry, found: (e.entry.title.toLowerCase() + ' ' + (e.entry.search ?? '')).includes(query) });
     const entries = [...extras.filter(e => !e.last).map(extra), ...shownSections.map(c => navEntry(c, query)), ...extras.filter(e => e.last).map(extra)];
     return (
       <Sections entries={entries} query={query}>

@@ -32,7 +32,8 @@ describe('SettingsCards', () => {
   it("is one list of sections, the sandbox's first, then the agents' and plugins' own, by their readable names", () => {
     cards({});
     expect(titles()).toEqual(['General', 'Agent', 'Agents', 'Machines', 'GitHub', 'claude-only', 'Machines']);
-    expect(nav().map(b => b.textContent)).toEqual(['General', 'Agent', 'Agents', 'Machinesoff', 'GitHub', 'claude-onlyoff', 'Machinesoff']);  // each in the nav
+    expect(nav().map(b => b.textContent)).toEqual(['General', 'Agent', 'Agents', 'Machines', 'GitHub', 'claude-only', 'Machines']);  // each in the nav, by its name alone
+    expect(document.querySelector('.nav .lamp, .nav .state')).toBeNull();
   });
 
   it('shows the section picked in its nav, the first to begin with; the others stay in the form', () => {
@@ -46,11 +47,10 @@ describe('SettingsCards', () => {
     expect(card('general')).toBeTruthy();  // what was typed there is kept
   });
 
-  it("lights a section's lamp in the nav when the file holds something of it, a plugin switched off dimmed", () => {
-    cards({ memory: '4g', plugins: { kvm: { enabled: true, token: 't' }, gh: { enabled: false } } });
-    const lamps = Object.fromEntries(nav().map(b => [b.dataset.nav, b.querySelector('.lamp')!.className]));
-    expect(lamps).toMatchObject({ general: 'lamp lit', agent: 'lamp', 'plugin-kvm': 'lamp lit', 'plugin-gh': 'lamp' });
+  it('greys a plugin switched off in the nav', () => {
+    cards({ plugins: { kvm: { enabled: true }, gh: { enabled: false } } });
     expect(document.querySelector("[data-nav='plugin-gh']")!.className).toBe('off');
+    expect(document.querySelector("[data-nav='plugin-kvm']")!.className).toBe('');
   });
 
   it('shows every section the filter found something in, the nav keeping those', () => {
@@ -111,12 +111,24 @@ describe('SettingsCards', () => {
     expect(draft).toEqual({ plugins: { gh: {}, kvm: { enabled: true } } });
   });
 
-  it("a plugin in the sandbox's section has its switch there, and its settings go while it is off", () => {
+  it("a plugin in the sandbox's section has its switch there, and its settings stay, greyed out, while it is off", () => {
     const draft: JsonObject = {};
     cards(draft);
     fireEvent.click(screen.getByRole('switch', { name: 'hooks enabled', hidden: true }));
     expect(draft).toEqual({ plugins: { hooks: { enabled: false } } });
-    expect(labels('agent')).toEqual(['Agent', 'Model', 'Enabled']);
+    expect(labels('agent')).toEqual(['Agent', 'Model', 'Enabled', 'Hook']);
+    const disabled = [...card('agent').querySelectorAll('.field.disabled label')].map(l => l.textContent);
+    expect(disabled).toEqual(['Hook']);  // its switch still takes a click
+    expect(screen.getByRole('textbox', { name: 'Hook', hidden: true }).closest('.control')!.hasAttribute('inert')).toBe(true);
+  });
+
+  it("shows every setting of a plugin switched off in its own section, greyed out", () => {
+    cards({});
+    expect(card('plugin-kvm').className).toContain('off');  // off by default
+    expect(labels('plugin-kvm')).toEqual(['Briefing', 'Token*']);
+    expect(card('plugin-kvm').querySelectorAll('.fields > .field.disabled')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('switch', { name: 'kvm enabled', hidden: true }));
+    expect(card('plugin-kvm').querySelectorAll('.field.disabled')).toHaveLength(0);
   });
 
   it("marks a setting the plugin needs in the environment as required", () => {
@@ -193,11 +205,10 @@ describe('SettingsCards', () => {
     });
 
     it("gives the sheet's own sections their place in the nav, before the declared ones or after", () => {
-      const extra = (key: string, last?: boolean) => ({ entry: { key, title: key, lit: key === 'auth', search: 'coder' }, last,
+      const extra = (key: string, last?: boolean) => ({ entry: { key, title: key, search: 'coder' }, last,
         node: <Card query="" card={{ key, title: key, fields: [] }} /> });
       inForm(() => <SettingsCards declared={scoped} scope="system" draft={{}} query="" shows={c => c !== 'agents'} extras={[extra('auth'), extra('server', true)]} />);
       expect(nav().map(b => b.dataset.nav)).toEqual(['auth', 'plugin-certs', 'server']);
-      expect(nav()[0]!.querySelector('.lamp')!.className).toBe('lamp lit');
       expect([...document.querySelectorAll('.card:not(.hidden)')].map(c => c.getAttribute('data-card'))).toEqual(['auth']);
     });
 

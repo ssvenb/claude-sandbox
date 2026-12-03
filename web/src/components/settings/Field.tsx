@@ -15,6 +15,9 @@ export interface FieldProps {
   head?: boolean;
   /** Filtered out. It stays in the form, so what was typed in it is kept. */
   hidden?: boolean;
+  /** Not to be set as things are (its plugin is switched off, another value rules it out): shown,
+   *  greyed out, its control taking no input; its description stays within reach. */
+  disabled?: boolean;
   parent?: () => JsonObject;
 }
 
@@ -32,7 +35,7 @@ export function Info({ text, about }: { text: string; about: string }) {
 const WIDE = ['list', 'map', 'object', 'json', 'text'];
 
 /** One setting: its label, its control, and its description behind an ⓘ. */
-export function Field({ spec, slot, name, required, ariaLabel, head, hidden, parent }: FieldProps) {
+export function Field({ spec, slot, name, required, ariaLabel, head, hidden, disabled, parent }: FieldProps) {
   const form = useForm();
   const id = useId();
   const kind = spec.type ?? 'string';
@@ -43,7 +46,7 @@ export function Field({ spec, slot, name, required, ariaLabel, head, hidden, par
   const control = <Control kind={kind} spec={spec} slot={slot} name={name} set={set} id={id} ariaLabel={ariaLabel} parent={parent} />;
   if (head) return <div className="control">{control}</div>;
   return (
-    <div className={'field' + (WIDE.includes(kind) ? ' wide' : '') + (hidden ? ' hidden' : '')}>
+    <div className={'field' + (WIDE.includes(kind) ? ' wide' : '') + (hidden ? ' hidden' : '') + (disabled ? ' disabled' : '')}>
       <div className="label">
         <label htmlFor={id}>
           {spec.label || spec.key || spec.env}
@@ -51,7 +54,7 @@ export function Field({ spec, slot, name, required, ariaLabel, head, hidden, par
         </label>
         {spec.description && <Info text={spec.description} about={spec.label || spec.key || spec.env || name} />}
       </div>
-      <div className="control">{control}</div>
+      <div className="control" inert={disabled}>{control}</div>
     </div>
   );
 }

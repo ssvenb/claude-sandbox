@@ -8,6 +8,7 @@
   "npmPackage": "@anthropic-ai/claude-code",
   "signIn": ["claude", "auth", "login"],
   "signedIn": ["claude", "auth", "status"],
+  "suggest": ["python3", "host/routes.py", "--suggest"],
   "git": {
     "branchPrefix": "claude-code",
     "userName": "Claude Code"
@@ -41,21 +42,21 @@
       "env": "CLAUDE_MCP",
       "type": "object",
       "label": "MCP servers",
-      "description": "What a run may reach over MCP, per project group: claude.ai connectors and the MCP servers of your Claude config (~/.claude.json), by name. Their OAuth tokens stay on this machine, and the credential proxy lets through only these. None: none.",
+      "description": "What a run may reach over MCP, per project group: the claude.ai connectors and the MCP servers of your Claude config (~/.claude.json) ticked. Their OAuth tokens stay on this machine, and the credential proxy lets through only these. None: none.",
       "fields": [
         {
           "key": "connectors",
           "type": "list",
-          "items": {"type": "string", "placeholder": "Google Drive"},
+          "items": {"type": "string", "placeholder": "Google Drive", "suggest": "connectors"},
           "label": "claude.ai connectors",
-          "description": "By name or id, as claude.ai lists them; looked up with your Claude login on this machine."
+          "description": "By name or id, as claude.ai lists them; yours, listed with your Claude login on this machine, to tick."
         },
         {
           "key": "servers",
           "type": "list",
-          "items": {"type": "string", "placeholder": "linear", "monospace": true},
+          "items": {"type": "string", "placeholder": "linear", "monospace": true, "suggest": "servers"},
           "label": "MCP servers",
-          "description": "Names of your Claude config's own MCP servers (claude mcp add --scope user)."
+          "description": "Names of your Claude config's own MCP servers (claude mcp add --scope user), to tick."
         }
       ]
     },

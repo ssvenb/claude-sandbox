@@ -89,8 +89,20 @@ def agent_manifests():
         if meta is not None:
             found.append({"name": manifest.parent.name, "description": meta.get("description", ""),
                           **{k: meta[k] for k in ("title", "section") if isinstance(meta.get(k), str)},
-                          "settings": meta.get("settings", [])})
+                          "settings": [suggesting(s, manifest.parent.name) for s in meta.get("settings", [])]})
     return found
+
+
+def suggesting(spec, agent):
+    """A setting of an agent's with, where it (an item, a field) takes suggestions (`suggest`: a key
+    of what the agent's `suggest` command prints), the page's way to them (`suggestFrom`)."""
+    if isinstance(spec.get("suggest"), str):
+        spec = {**spec, "suggestFrom": f"/api/agents/{agent}/suggestions"}
+    if isinstance(spec.get("items"), dict):
+        spec = {**spec, "items": suggesting(spec["items"], agent)}
+    if isinstance(spec.get("fields"), list):
+        spec = {**spec, "fields": [suggesting(f, agent) if isinstance(f, dict) else f for f in spec["fields"]]}
+    return spec
 
 
 def kernel_manifest():

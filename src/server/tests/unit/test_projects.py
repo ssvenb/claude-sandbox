@@ -249,3 +249,13 @@ def test_a_projects_group_is_what_its_file_names(shipped):
 def test_the_machines_settings_hold_only_their_own_keys(shipped, config, error):
     with pytest.raises(ValueError, match=error):
         projects.check_config(config, "system")
+
+
+def test_an_agents_lists_that_suggest_say_where_from(shipped):
+    put = {"settings": [{"key": "mcp", "type": "object", "fields": [
+        {"key": "servers", "type": "list", "items": {"type": "string", "suggest": "servers"}}]},
+        {"key": "plain", "type": "list"}]}
+    (shipped / "agents/claude/agent.json").write_text(json.dumps(put))
+    mcp, plain = projects.agent_manifests()[0]["settings"]
+    assert mcp["fields"][0]["items"] == {"type": "string", "suggest": "servers", "suggestFrom": "/api/agents/claude/suggestions"}
+    assert plain == {"key": "plain", "type": "list", "scope": "project"}

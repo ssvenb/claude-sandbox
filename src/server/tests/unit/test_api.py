@@ -358,3 +358,8 @@ def test_the_api_describes_itself_as_openapi(api):
 def test_what_a_request_carries_is_handed_on_as_plain_data():
     assert common.dumps(None) is None
     assert common.dumps([m.Upload(name="f", data="AA==")]) == [{"name": "f", "data": "AA=="}]
+
+
+def test_an_agents_suggestions_are_its_commands(api, monkeypatch):
+    monkeypatch.setattr(signin, "suggestions", lambda agent: {"servers": [agent], "connectors": "not signed in"})
+    assert api.get("/api/agents/a/suggestions").json() == {"servers": ["a"], "connectors": "not signed in"}

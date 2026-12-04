@@ -346,6 +346,7 @@ plugin lists that is not of the page's shape (no `url`, say) is left out, with a
 | `PUT`, `DELETE /api/auth/<name>/files/<field>` | an authentication's file (the body is the file) |
 | `GET`, `POST /api/agents/<name>/sign-in` | start the agent's sign-in and go on to its page (a link to follow); hand it the code, `{code}` |
 | `GET /api/agents/<name>/sign-in-status` | `{signedIn}` |
+| `GET /api/agents/<name>/suggestions` | what the agent's `suggest` prints: `{key: [name, ...] or why there are none}` |
 | `POST /api/server/sync` | pull main, run `install.sh` (no root: what the host then lacks, it says, with the `install-host.sh` command), restart under systemd |
 
 ## How a run boots
@@ -440,6 +441,13 @@ An optional `signedIn` is a command that exits 0 while the CLI is signed in
 An optional `after-sign-in.sh` in the agent's directory is what the server runs (`sh`, as its own
 user) once a sign-in succeeded, e.g. to hand the new login to the runs still going. Claude needs
 none: its runs never hold the login, the proxy reads it from your `~/.claude` on every request.
+An optional `suggest` is a command, run in the agent's directory with its `system` settings as
+their variables, that prints JSON: `{key: [name, ...]}`, or for a key a message saying why there
+are none. A list setting whose `items` name one of its keys (`"suggest": "connectors"`) is a
+checkbox per name in the settings form, ticked for those in the list (and one ticked that is no
+longer there, to untick); with none of either, nothing (nor where the agent says why it lists
+none) (`GET /api/agents/<name>/suggestions`; the server gives such items `suggestFrom`, that path).
+Claude's is `host/routes.py --suggest`: your claude.ai connectors and your Claude config's MCP servers.
 
 Claude's `home.sh` mounts a copy of the host's `~/.claude` (or `$CLAUDE_HOME_DIR`) at
 `/home/node/.claude` while `CLAUDE_HOME_MOUNT` is on (the default; `0` leaves it out, and
@@ -463,7 +471,8 @@ Claude's `host.sh` declares routes for the [credential proxy](#the-credential-pr
   (`AGENT_AUTH_PROVIDED=1`, with neither of the two) gets no route.
 - **MCP**: what the claude agent's `mcp` setting allows, `{"connectors": [...], "servers": [...]}`.
   It is of scope `role`, so a role sets it per project group (`groupSettings`); **unset, a run
-  reaches no MCP server** but the image's own Playwright one.
+  reaches no MCP server** but the image's own Playwright one. The settings form lists yours, on
+  this machine, a checkbox each: what is ticked, the run reaches (agent.json's `suggest`).
   - `connectors`: claude.ai connectors by name or id. `host/routes.py` lists yours with your login
     (a `claude-token` cannot) at each start; each allowed one goes into the run's config as an
     `http` server `claude_ai_<Name>` at `http://127.0.0.1:47921/v1/mcp/<id>`, with the session

@@ -27,6 +27,8 @@ export type Upload = Api.Upload;
 // ---- settings -------------------------------------------------------------------------------
 
 export type SettingSpec = Api.SettingSpec;
+/** What an agent suggests for its settings' entries, by key: the names, or why there are none. */
+export type Suggestions = Api.Suggestions;
 export type SettingType = NonNullable<SettingSpec['type']>;
 export type SettingsPart = Api.SettingsPart;
 export type PluginManifest = Api.PluginManifest;

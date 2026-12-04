@@ -21,7 +21,7 @@ from domain import (
     sessions,
     state,
 )
-from infra import processes
+from infra import paths, processes
 from support.harness import REPO
 from support.web import FAKE_DOCKER, UI, api_server, configured
 
@@ -431,6 +431,25 @@ def test_an_agents_sign_in_over_http_redirects_to_its_link_and_takes_its_code_on
         (tmp_path / "agents/a/agent.json").write_text(json.dumps({"signedIn": ["cli"]}))
         signing_agent.write_text("#!/bin/sh\nexit 0\n")
         assert call("GET", "/api/agents/a/sign-in-status")[:2] == (200, {"signedIn": True})
+    finally:
+        call.server.shutdown()
+
+
+def test_claudes_suggestions_over_http_are_your_configs_servers_and_why_no_connectors(tmp_path, monkeypatch):
+    """The claude agent's own `suggest` (host/routes.py --suggest), run by the server with its
+    system settings: the Claude config directory one names, which holds no login here."""
+    call = api_server(tmp_path, monkeypatch)
+    monkeypatch.setattr(paths, "AGENTS", REPO / "agents")
+    claude_dir = tmp_path / "claude-config"
+    claude_dir.mkdir()
+    (claude_dir / ".claude.json").write_text(json.dumps({"mcpServers": {"linear": {"type": "http", "url": "https://x"}, "fs": {"command": "x"}}}))
+    monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(tmp_path / "settings.json"))
+    (tmp_path / "settings.json").write_text(json.dumps({"agents": {"claude": {"homeDir": str(claude_dir)}}}))
+    try:
+        status, got, _ = call("GET", "/api/agents/claude/suggestions")
+        assert status == 200 and got["servers"] == ["fs", "linear"]
+        assert got["connectors"].startswith(f"no Claude login in {claude_dir}/.credentials.json to list your connectors with")
+        assert call("GET", "/api/agents/nope/suggestions")[:2] == (400, {"error": "agent 'nope' has no suggestions"})
     finally:
         call.server.shutdown()
 

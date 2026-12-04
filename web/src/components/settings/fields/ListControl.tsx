@@ -1,4 +1,6 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { message } from '../../../api/client';
+import { getSuggestions } from '../../../api/sessions';
 import type { Json, SettingSpec } from '../../../api/types';
 import type { ControlProps } from '../Control';
 import { isObject, type Slot, type Value } from '../slots';
@@ -6,10 +8,10 @@ import { ObjectFields } from './ObjectControl';
 import { useFocusNew } from './useFocusNew';
 
 /** A list of a few choices: a chip to tick for each. */
-function ChoiceChips({ items, name, id, list, put }: { items: SettingSpec; name: string; id?: string; list: () => Json[]; put: (a: Json[]) => void }) {
+function ChoiceChips({ choices, name, id, list, put }: { choices: (string | number)[]; name: string; id?: string; list: () => Json[]; put: (a: Json[]) => void }) {
   return (
     <div className="chips" id={id} role="group">
-      {(items.choices ?? []).map(c => (
+      {choices.map(c => (
         <label key={c}>
           <input type="checkbox" name={`${name}.${c}`} checked={list().includes(c)}
             onChange={e => put(e.target.checked ? [...list(), c] : list().filter(x => x !== c))} />
@@ -18,6 +20,22 @@ function ChoiceChips({ items, name, id, list, put }: { items: SettingSpec; name:
       ))}
     </div>
   );
+}
+
+/** What an agent suggests for a list's entries (`suggest`, from `suggestFrom`): the names, or why
+ *  there are none; undefined while they come, or for a list without. */
+function useSuggestions(items: SettingSpec): string[] | string | undefined {
+  const [got, setGot] = useState<string[] | string>();
+  const { suggest, suggestFrom } = items;
+  useEffect(() => {
+    if (!suggest || !suggestFrom) return;
+    let live = true;
+    getSuggestions(suggestFrom).then(
+      all => live && setGot(all[suggest] ?? []),
+      e => live && setGot(message(e)));
+    return () => { live = false; };
+  }, [suggest, suggestFrom]);
+  return got;
 }
 
 /** An object in a list: its name (and the choice it was given first: an auth's type) on a row to
@@ -49,7 +67,8 @@ function Item({ items, v, i, slot, name, drop, grouped }: { items: SettingSpec; 
 }
 
 /** A list: a row per entry with its own remove button, objects as cards; a list of a few choices
- *  is a set of chips to tick. */
+ *  is a set of chips to tick. So is one an agent suggests entries for (`suggest`): what is available,
+ *  and what is ticked though no longer there; nothing at all while there is neither. */
 export function ListControl({ spec, slot, name, set, id }: ControlProps) {
   const items: SettingSpec = spec.items ?? { type: 'string' };
   const box = useRef<HTMLDivElement>(null);
@@ -59,7 +78,14 @@ export function ListControl({ spec, slot, name, set, id }: ControlProps) {
   const old = useRef(((slot.get() as Json[] | undefined) ?? []).length);  // grouped: the entries there before any was added
   const list = (): Json[] => (slot.get() as Json[] | undefined) ?? [];
   const put = (a: Json[]) => set(a.length ? a : undefined);
-  if (items.type === 'enum') return <ChoiceChips items={items} name={name} id={id} list={list} put={put} />;
+  const suggested = useSuggestions(items);
+  if (items.type === 'enum') return <ChoiceChips choices={items.choices ?? []} name={name} id={id} list={list} put={put} />;
+  if (items.suggest) {
+    // What the agent cannot list (it says why, or the fetch failed) is none: only what is ticked.
+    const available = Array.isArray(suggested) ? suggested : [];
+    const choices = [...new Set([...available, ...list().filter(v => v !== '' && v !== null).map(String)])];
+    return choices.length ? <ChoiceChips choices={choices} name={name} id={id} list={list} put={put} /> : null;
+  }
 
   const at = (i: number): Slot => ({
     get: () => list()[i],

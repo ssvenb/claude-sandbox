@@ -12,6 +12,11 @@ mcpServers   what agent-init.sh writes into the run's ~/.claude.json: the allowe
              the session headers Claude Code sends its own (one id per start).
 
     routes.py --port N --dir ~/.claude --home ~ [--token NAME | --login] [--mcp JSON]
+    routes.py --suggest [--dir ~/.claude] [--home ~]
+
+--suggest, the server's (agent.json "suggest") for the settings form, prints what the "mcp" setting
+may name instead: {"connectors": [...], "servers": [...]}, either one a message saying why it is
+not there. --dir defaults to CLAUDE_HOME_DIR, else ~/.claude; --home to ~.
 
 --mcp is the claude agent's "mcp" setting (a role sets it per project group):
 {"connectors": [claude.ai connector, by name or id, ...], "servers": [MCP server of your Claude
@@ -133,15 +138,19 @@ def connectors(wanted: list[str], login, port: int, credentials: str) -> tuple[l
     return [route("claude-connectors", port, MCP_PROXY, {"source": "login", "credentials": credentials}, paths)], servers
 
 
-def servers(wanted: list[str], config: Path, credentials: str, port: int) -> tuple[list[dict], dict]:
-    if not wanted:
-        return [], {}
+def configured_servers(config: Path) -> dict:
+    """The MCP servers of your Claude config, by name: {} without any."""
     try:
         configured = json.loads(config.read_text()).get("mcpServers") or {}
     except (OSError, ValueError, AttributeError):
         configured = {}
-    if not isinstance(configured, dict):
-        configured = {}
+    return configured if isinstance(configured, dict) else {}
+
+
+def servers(wanted: list[str], config: Path, credentials: str, port: int) -> tuple[list[dict], dict]:
+    if not wanted:
+        return [], {}
+    configured = configured_servers(config)
     routes, out = [], {}
     for name in wanted:
         found = configured.get(name)
@@ -196,6 +205,24 @@ def plan(args, core=None) -> dict:
     return {"routes": routes, "mcpServers": mcp}
 
 
+def suggest(claude_dir: Path, home: Path, core=None) -> dict:
+    """What the "mcp" setting may name: your claude.ai connectors, by the name claude.ai shows, and
+    your Claude config's MCP servers; for either that cannot be listed, why not."""
+    out = {}
+    credentials = str(claude_dir / ".credentials.json")
+    try:
+        login = load_credentials().Login({"credentials": credentials}, core or load_core())
+        out["connectors"] = sorted({str(c.get("display_name") or c.get("name") or c.get("id"))
+                                    for c in list_connectors(login.token())})
+    except ValueError:
+        out["connectors"] = (f"no Claude login in {credentials} to list your connectors with: sign in to Claude "
+                             "on this machine (`claude auth login`, or the dashboard's Sign in)")
+    except Exception as e:  # noqa: BLE001 — said as it is, like plan's
+        out["connectors"] = f"could not list your claude.ai connectors: {e}"
+    out["servers"] = sorted(configured_servers(config_file(claude_dir, home)))
+    return out
+
+
 def load_module(path: Path, name: str):
     import importlib.util  # noqa: PLC0415
     spec = importlib.util.spec_from_file_location(name, path)
@@ -216,14 +243,20 @@ def load_credentials():
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--port", type=int, required=True, help="Anthropic's; the connectors' the next, the servers' after")
-    ap.add_argument("--dir", required=True, help="your Claude config directory")
-    ap.add_argument("--home", required=True)
+    ap.add_argument("--suggest", action="store_true", help="print what the mcp setting may name instead")
+    ap.add_argument("--port", type=int, help="Anthropic's; the connectors' the next, the servers' after")
+    ap.add_argument("--dir", default=os.environ.get("CLAUDE_HOME_DIR") or "~/.claude", help="your Claude config directory")
+    ap.add_argument("--home", default="~")
     who = ap.add_mutually_exclusive_group()
     who.add_argument("--token", help="the claude-token authentication Claude Code runs with")
     who.add_argument("--login", action="store_true", help="Claude Code runs with your login in --dir")
     ap.add_argument("--mcp", default="")
     args = ap.parse_args(argv)
+    if args.suggest:
+        print(json.dumps(suggest(Path(args.dir).expanduser(), Path(args.home).expanduser())))
+        return 0
+    if args.port is None:
+        ap.error("--port is required")
     try:
         print(json.dumps(plan(args), separators=(",", ":")))
     except Refused as e:

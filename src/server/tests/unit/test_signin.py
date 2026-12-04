@@ -120,3 +120,32 @@ def test_an_agents_sign_in_finds_its_cli_in_local_bin_off_the_path(agent, tmp_pa
     monkeypatch.setenv("HOME", str(tmp_path / "none"))
     with pytest.raises(ValueError, match="cli is not installed on the server"):
         signin.sign_in("a")
+
+
+@pytest.fixture
+def suggesting(agent, tmp_path, monkeypatch):
+    """Agent a suggests with `cli suggest`, run in its directory, with its system settings."""
+    (tmp_path / "agents/a/agent.json").write_text(json.dumps({
+        "suggest": ["cli", "suggest"], "settings": [{"key": "dir", "env": "A_DIR", "scope": "system"}]}))
+    monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(tmp_path / "settings.json"))
+    (tmp_path / "settings.json").write_text(json.dumps({"agents": {"a": {"dir": "/x"}}}))
+    agent.write_text("#!/bin/sh\nprintf '{\"servers\": [\"%s\", \"%s\"], \"connectors\": \"not signed in\"}' \"$A_DIR\" \"$(basename \"$PWD\")\"\n")
+    return agent
+
+
+def test_an_agents_suggestions_are_what_its_command_prints(suggesting):
+    assert signin.suggestions("a") == {"servers": ["/x", "a"], "connectors": "not signed in"}
+
+
+def test_suggestions_that_are_not_lists_of_names_are_refused(suggesting):
+    suggesting.write_text("#!/bin/sh\necho '{\"servers\": [1]}'\n")
+    with pytest.raises(ValueError, match="gave no suggestions"):
+        signin.suggestions("a")
+    suggesting.write_text("#!/bin/sh\necho oops; exit 1\n")
+    with pytest.raises(ValueError, match="gave no suggestions:\noops"):
+        signin.suggestions("a")
+
+
+def test_an_agent_without_suggestions_says_so(agent):
+    with pytest.raises(ValueError, match="has no suggestions"):
+        signin.suggestions("a")

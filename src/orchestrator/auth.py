@@ -9,8 +9,14 @@ machine, outside every project, each under a name:
       "openai":   {"type": "api-key", "key": "sk-…"}
     }
 
-TYPES lists what each type holds. Projects and plugins never hold any of it: a plugin or an agent
-declares a setting of type "auth" that only names an entry, and which of its own (internal)
+The core knows no type: each plugin or agent declares, in its manifest, the types it takes and
+what each holds (types()):
+
+    "authTypes": {"github-app": {"required": ["appId", "privateKeyFile"],
+                                 "optional": ["host", "username"], "secrets": []}}
+
+Several may declare one type (each the ones it takes), identically. Projects and plugins never hold
+any of an entry: a plugin or an agent declares a setting of type "auth" that only names an entry, and which of its own (internal)
 variables each field of the entry fills:
 
     {"key": "auth", "env": "GH_AUTH", "type": "auth", "auth": "github-app",
@@ -32,25 +38,62 @@ import re
 from pathlib import Path
 
 from . import Die
+from .agents import agent_root
 from .config import expand_kinds, tostring
-
-# Each type: its required fields, then its optional ones. A field ending in "File" is a file at its
-# own place (file_path), never a value of the entry.
-TYPES = {
-    "github-app": (("appId", "privateKeyFile"), ("host", "username")),
-    "gcp-service-account": ((), ("serviceAccount", "project", "credentialFile")),
-    "api-key": (("key",), ()),
-    "oauth2-client": (("tokenUrl", "clientId", "clientSecret"), ("audience",)),
-    "netbird-setup-key": (("key",), ("managementUrl",)),
-    "claude-token": (("token",), ()),
-    "copilot-token": (("token",), ()),
-}
-
-# The fields that hold a secret itself rather than where one is: the web UI never sends them back.
-SECRETS = ("key", "token", "clientSecret")
-
+from .plugins import plugin_root
 
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+TYPE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+FIELD = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+PARTS = ("required", "optional", "secrets")
+
+
+def types(env: dict) -> dict[str, dict[str, tuple]]:
+    """Every type of authentication the plugins and agents on disk declare (their manifests'
+    `authTypes`): type → {"required": fields, "optional": fields, "secrets": fields}. A field ending
+    in "File" is a file at its own place (file_path), never a value of the entry; a secret holds a
+    secret itself rather than where one is (the web UI never sends it back)."""
+    found, by = {}, {}
+    for path in [*sorted(plugin_root(env).glob("*/plugin.json")), *sorted(agent_root(env).glob("*/agent.json"))]:
+        owner = f"{path.parent.parent.name}/{path.parent.name}"
+        try:
+            declared = json.loads(path.read_text())
+        except (OSError, ValueError, UnicodeDecodeError):
+            raise Die(f"Malformed manifest: {path}") from None
+        declared = declared.get("authTypes", {}) if isinstance(declared, dict) else {}
+        if not isinstance(declared, dict):
+            raise Die(f"{owner}: authTypes must be an object of types keyed by name.")
+        for kind, spec in declared.items():
+            held = check_type(owner, kind, spec)
+            if kind in found and found[kind] != held:
+                raise Die(f"Authentication type '{kind}' is declared differently by {by[kind]} and {owner}.")
+            found[kind], by[kind] = held, by.get(kind, owner)
+    return dict(sorted(found.items()))
+
+
+def check_type(owner: str, kind: str, spec) -> dict[str, tuple]:
+    """A declared type, its fields as tuples, once it is well formed."""
+    where = f"{owner}: authentication type '{kind}'"
+    if not TYPE_NAME.fullmatch(kind) or not isinstance(spec, dict) or set(spec) - set(PARTS):
+        raise Die(f"{where} must be named in lowercase letters, digits and '-' and hold only {', '.join(PARTS)}.")
+    held = {part: spec.get(part) or [] for part in PARTS}
+    if not all(isinstance(v, list) and all(isinstance(f, str) and FIELD.fullmatch(f) for f in v) for v in held.values()):
+        raise Die(f"{where}: {', '.join(PARTS)} must be lists of field names.")
+    fields = held["required"] + held["optional"]
+    if len(fields) != len(set(fields)) or "type" in fields:
+        raise Die(f"{where}: a field is either required or optional, once, and none is named 'type'.")
+    if not set(held["secrets"]) <= set(fields) or any(map(file_field, held["secrets"])):
+        raise Die(f"{where}: a secret is one of its fields, and not a file.")
+    return {part: tuple(v) for part, v in held.items()}
+
+
+def fields(held: dict) -> tuple:
+    return (*held["required"], *held["optional"])
+
+
+def secrets(known: dict) -> set[str]:
+    """The fields any type holds a secret in."""
+    return {f for held in known.values() for f in held["secrets"]}
 
 
 def file_field(field: str) -> bool:
@@ -100,16 +143,19 @@ def names(env: dict, types) -> list[str]:
     return sorted(n for n, e in load(env).items() if e.get("type") in types)
 
 
-def entry(env: dict, name: str, kind: str, entries: dict | None = None) -> dict:
+def entry(env: dict, name: str, kind: str, entries: dict | None = None, known: dict | None = None) -> dict:
     """The entry `name`, which must be a complete `kind`."""
     path = auth_file(env)
+    known = types(env) if known is None else known
+    if kind not in known:
+        raise Die(f"No plugin or agent declares the authentication type '{kind}' (they declare: {', '.join(sorted(known)) or 'none'}).")
     entries = load(env) if entries is None else entries
     found = entries.get(name)
     if found is None:
         raise Die(f"No authentication '{name}' in {path} (it has: {', '.join(sorted(entries)) or 'none'}).")
     if found.get("type") != kind:
         raise Die(f"Authentication '{name}' in {path} is a {found.get('type')}, not a {kind}.")
-    missing = [f for f in TYPES.get(kind, ((), ()))[0] if not file_field(f) and found.get(f) in (None, "")]
+    missing = [f for f in known[kind]["required"] if not file_field(f) and found.get(f) in (None, "")]
     if missing:
         raise Die(f"Authentication '{name}' in {path} lacks {', '.join(missing)}.")
     return found
@@ -118,18 +164,19 @@ def entry(env: dict, name: str, kind: str, entries: dict | None = None) -> dict:
 def apply_auth(env: dict, owners) -> list[str]:
     """For each (owner, settings) — the enabled plugins and the agent — fills, in place, the
     variables each of its "auth" settings with `fills` names an entry for. The names used."""
-    used, entries = [], None
+    used, entries, known = [], None, None
     for owner, settings in owners:
         for spec in expand_kinds(settings):
             if spec.get("type") != "auth" or not spec.get("fills") or not env.get(spec.get("env") or ""):
                 continue
             name = env[spec["env"]]
             entries = load(env) if entries is None else entries
+            known = types(env) if known is None else known
             try:
-                found = entry(env, name, spec["auth"], entries)
+                found = entry(env, name, spec["auth"], entries, known)
             except Die as e:
                 raise Die(f"{owner}: {spec['env']}={name}: {e}") from None
-            required = TYPES.get(spec["auth"], ((), ()))[0]
+            required = known[spec["auth"]]["required"]
             for key, var in spec["fills"].items():
                 if file_field(key):  # a required one even while missing: its stage says where it belongs
                     try:

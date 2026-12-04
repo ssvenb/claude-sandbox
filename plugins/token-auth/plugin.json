@@ -8,6 +8,10 @@
   "provides": ["token-auth"],
   "requires": [],
   "requiredEnv": [],
+  "authTypes": {
+    "github-app": {"required": ["appId", "privateKeyFile"], "optional": ["host", "username"], "secrets": []},
+    "gcp-service-account": {"required": [], "optional": ["serviceAccount", "project", "credentialFile"], "secrets": []}
+  },
   "settings": [
     {
       "key": "tokens",

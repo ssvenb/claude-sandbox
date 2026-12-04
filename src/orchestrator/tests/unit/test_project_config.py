@@ -142,6 +142,74 @@ def test_an_authentications_file_must_be_a_readable_file_and_a_file_field_its_ow
         auth.file_path({"HOME": str(sb.home)}, "coder", "appId")
 
 
+def declare(root, owner, kinds, manifest="plugin.json"):
+    (root / owner).mkdir(parents=True)
+    (root / owner / manifest).write_text(json.dumps({"name": owner, "authTypes": kinds}))
+
+
+def test_the_authentication_types_are_those_the_plugins_and_agents_declare(sb):
+    """No central list: each plugin or agent declares the types it takes, several the same one alike."""
+    from orchestrator import auth
+    env = {"PLUGIN_ROOT": str(sb.tmp / "plugins"), "AGENT_ROOT": str(sb.tmp / "agents")}
+    declare(sb.tmp / "plugins", "vault", {"vault-token": {"required": ["token"], "optional": ["roleFile"], "secrets": ["token"]}})
+    declare(sb.tmp / "plugins", "mirror", {"vault-token": {"required": ["token"], "optional": ["roleFile"], "secrets": ["token"]},
+                                           "plain": {}})
+    declare(sb.tmp / "agents", "bot", {"bot-key": {"required": ["key"]}}, "agent.json")
+    (sb.tmp / "plugins/none").mkdir()
+    (sb.tmp / "plugins/none/plugin.json").write_text("[]")  # not an object: declares nothing
+    assert auth.types(env) == {
+        "bot-key": {"required": ("key",), "optional": (), "secrets": ()},
+        "plain": {"required": (), "optional": (), "secrets": ()},
+        "vault-token": {"required": ("token",), "optional": ("roleFile",), "secrets": ("token",)}}
+    assert auth.secrets(auth.types(env)) == {"token"}
+
+
+def test_the_repos_plugins_and_agents_declare_every_type_the_core_used_to_list():
+    from orchestrator import auth
+    assert set(auth.types({})) == {"github-app", "gcp-service-account", "api-key", "oauth2-client",
+                                   "netbird-setup-key", "claude-token", "copilot-token"}
+
+
+@pytest.mark.parametrize("kinds, message", [
+    ({"Bad_Name": {}}, "lowercase letters"),
+    ({"t": []}, "lowercase letters"),
+    ({"t": {"fields": ["a"]}}, "hold only required, optional, secrets"),
+    ({"t": {"required": "a"}}, "must be lists of field names"),
+    ({"t": {"required": ["a b"]}}, "must be lists of field names"),
+    ({"t": {"required": ["a"], "optional": ["a"]}}, "either required or optional, once"),
+    ({"t": {"optional": ["type"]}}, "none is named 'type'"),
+    ({"t": {"required": ["a"], "secrets": ["b"]}}, "a secret is one of its fields"),
+    ({"t": {"required": ["keyFile"], "secrets": ["keyFile"]}}, "and not a file"),
+])
+def test_a_malformed_authentication_type_is_refused(sb, kinds, message):
+    from orchestrator import auth
+    declare(sb.tmp / "plugins", "odd", kinds)
+    with pytest.raises(orchestrator.Die, match=f"plugins/odd: authentication type .*{message}"):
+        auth.types({"PLUGIN_ROOT": str(sb.tmp / "plugins"), "AGENT_ROOT": str(sb.tmp / "agents")})
+
+
+def test_a_type_declared_differently_twice_or_a_malformed_manifest_is_refused(sb):
+    from orchestrator import auth
+    env = {"PLUGIN_ROOT": str(sb.tmp / "plugins"), "AGENT_ROOT": str(sb.tmp / "agents")}
+    declare(sb.tmp / "plugins", "one", {"t": {"required": ["a"]}})
+    declare(sb.tmp / "agents", "two", {"t": {"optional": ["a"]}}, "agent.json")
+    with pytest.raises(orchestrator.Die, match="'t' is declared differently by plugins/one and agents/two"):
+        auth.types(env)
+    (sb.tmp / "agents/two/agent.json").write_text("{")
+    with pytest.raises(orchestrator.Die, match="Malformed manifest: .*agents/two/agent.json"):
+        auth.types(env)
+    (sb.tmp / "agents/two/agent.json").write_text('{"authTypes": []}')
+    with pytest.raises(orchestrator.Die, match="agents/two: authTypes must be an object"):
+        auth.types(env)
+
+
+def test_an_entry_of_a_type_nobody_declares_is_refused(sb):
+    from orchestrator import auth
+    env = {"SANDBOX_AUTH_FILE": str(sb.tmp / "auth.json")}
+    with pytest.raises(orchestrator.Die, match="No plugin or agent declares the authentication type 'vault-token' \\(they declare: .*github-app"):
+        auth.entry(env, "x", "vault-token", {"x": {"type": "vault-token"}})
+
+
 # --- config.py: its helpers -----------------------------------------------------------------
 
 @pytest.mark.parametrize("value, spelled", [

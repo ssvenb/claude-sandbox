@@ -9,6 +9,11 @@
   "provides": ["upstream-proxy"],
   "requires": [],
   "requiredEnv": [],
+  "authTypes": {
+    "gcp-service-account": {"required": [], "optional": ["serviceAccount", "project", "credentialFile"], "secrets": []},
+    "api-key": {"required": ["key"], "optional": [], "secrets": ["key"]},
+    "oauth2-client": {"required": ["tokenUrl", "clientId", "clientSecret"], "optional": ["audience"], "secrets": ["clientSecret"]}
+  },
   "settings": [
     {
       "key": "routes",

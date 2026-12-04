@@ -403,7 +403,8 @@ An agent is a directory under `agents/<name>/`. Only `agent.json` is required; t
 
 `agent.json` carries `name`, `description`, `managedSettings` — the path the agent reads its
 managed (enterprise) policy from, which is where plugin `settings.json` fragments are merged.
-Omit it and no policy file is written. An optional `git` block names the agent in the repo, and
+Omit it and no policy file is written. Like a plugin, it declares the types of authentication its
+settings take in `authTypes` (see [Authentications](#authentications--configclaude-sandboxauthjson)). An optional `git` block names the agent in the repo, and
 `git-workspace` reads it:
 
 ```json
@@ -542,6 +543,7 @@ group), so nothing in the image holds against it.
 | `title` | string | — | Its readable name (`"CA certificates"`), which titles its section in the settings form, or heads its settings in a section the sandbox defines. Required. |
 | `section` | string | its `title` | Where the settings form shows its switch and settings: a section the sandbox defines, by key (`"agent"`), else its own, titled so. |
 | `settings` | object[] | `[]` | The settings this plugin reads, for the web UI's settings form. See [Declaring settings](#declaring-settings). |
+| `authTypes` | object | `{}` | The types of [authentication](#authentications--configclaude-sandboxauthjson) its settings take, each with what it holds: `{"<type>": {"required": [...], "optional": [...], "secrets": [...]}}`. |
 
 Validation (`conflicts`, `requiredEnv`, `requires`) runs on the host **before** the image is
 built, so misconfiguration fails fast and cheaply.
@@ -1147,6 +1149,18 @@ A field ending in `File` (a private key, a credential config) is not
 configured at all: the menu's General uploads the file for its entry, keeps it readable by you
 alone, and shows whether it is in place. An optional one is used while it is there.
 
+The types are not listed in the core: each plugin or agent declares those its settings take, in
+its manifest's `authTypes` — the fields an entry of the type must hold, those it may, and which of
+them hold a secret itself (the web UI shows those masked and never sends them back). A field ending
+in `File` is a file, as above. Several plugins may declare one type, each the ones it takes, but
+alike: declared differently twice, nothing runs.
+
+```json
+"authTypes": {"netbird-setup-key": {"required": ["key"], "optional": ["managementUrl"], "secrets": ["key"]}}
+```
+
+Those the plugins and agents here declare:
+
 | Type | Named by | Fields |
 |------|----------|--------|
 | `github-app` | a `github-app` entry of a role's `.auth["<group>"]` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server), `username` (what git and `gh` in the container authenticate as; default: the App's bot) |
@@ -1165,7 +1179,7 @@ pull request). The file must be readable by you alone (`chmod 600`), or nothing
 uses it. Nothing of it reaches the container but what a plugin hands over: GitHub and Google
 tokens are minted on the host, and `upstream-proxy` keeps its credentials in its host process.
 
-The core (`src/orchestrator/auth.py`) knows the types, no provider. A plugin or an agent declares a
+The core (`src/orchestrator/auth.py`) knows no type and no provider. A plugin or an agent declares a
 setting of type `auth` naming the type it takes, and which of its own variables each field of the
 entry fills; its stages then read those variables, which nothing else sets:
 

@@ -5,6 +5,8 @@ import os
 import pytest
 from domain import authentications as a
 
+from orchestrator import auth
+
 
 @pytest.fixture
 def file(tmp_path, monkeypatch):
@@ -25,7 +27,7 @@ def sent(entries):
 def test_without_a_file_there_are_no_authentications(file):
     got = a.read_auth()
     assert (got["file"], got["exists"], got["config"], got["files"]) == (str(file), False, {}, {})
-    assert got["types"]["github-app"] == {"required": ["appId", "privateKeyFile"], "optional": ["host", "username"]}
+    assert got["types"]["github-app"] == {"required": ["appId", "privateKeyFile"], "optional": ["host", "username"], "secrets": []}
 
 
 @pytest.mark.parametrize("text, error", [("{not json", "not valid JSON"), ("[]", "must hold a JSON object")])
@@ -90,7 +92,7 @@ def test_only_files_in_place_under_a_proper_name_are_listed(file):
     (files / "bad name").mkdir(parents=True)
     (files / "bad name/privateKey").write_text("x")
     (files / "empty").mkdir()
-    assert a.auth_files() == {}
+    assert a.auth_files(auth.types(os.environ)) == {}
 
 
 @pytest.mark.parametrize("name, field, data, error", [
@@ -122,3 +124,22 @@ def test_a_file_is_described_by_its_kind_without_a_byte_of_it(tmp_path, field, d
     path.write_bytes(data)
     os.utime(path, (0, 7))
     assert a.describe_file(path, field) == {"kind": kind, "size": len(data), "modified": 7}
+
+
+def test_a_type_a_plugin_declares_is_offered_masked_and_saved(file, tmp_path, monkeypatch):
+    """The types come from the plugins and agents: one of a plugin's own, its secret never sent back."""
+    root = tmp_path / "plugins"
+    (root / "vault").mkdir(parents=True)
+    (root / "vault/plugin.json").write_text(json.dumps({"authTypes": {
+        "vault-token": {"required": ["token", "roleFile"], "optional": ["addr"], "secrets": ["token"]}}}))
+    monkeypatch.setenv("PLUGIN_ROOT", str(root))
+    monkeypatch.setenv("AGENT_ROOT", str(tmp_path / "agents"))
+    a.write_auth({"v": {"type": "vault-token", "token": "s3cret", "addr": "https://vault"}})
+    got = a.read_auth()
+    assert got["types"] == {"vault-token": {"required": ["token", "roleFile"], "optional": ["addr"], "secrets": ["token"]}}
+    assert got["config"] == {"v": {"type": "vault-token", "token": a.MASKED, "addr": "https://vault"}}
+    a.write_auth(got["config"])  # sent back masked: the saved token kept
+    assert json.loads(file.read_text())["v"]["token"] == "s3cret"
+    assert a.put_auth_file("v", "roleFile", b"-----BEGIN RSA PRIVATE KEY-----")["exists"]
+    with pytest.raises(ValueError, match="must be one of vault-token"):
+        a.write_auth({"g": {"type": "github-app", "appId": "1"}})  # no plugin here declares it

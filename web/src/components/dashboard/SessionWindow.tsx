@@ -26,21 +26,27 @@ interface Props {
   role?: RoleInfo | null;
 }
 
-/** A running session as a window: what it was asked and what it is at right now, the role it runs
- *  as beside its chips. How it is doing is its colour (its class), spelled out only for a screen reader. */
+/** A running session as a window: its pills on top (the role it runs as, its items) beside the
+ *  buttons that stop and delete it, then what it was asked and what it is at right now; without
+ *  pills (`bare`) its name sits beside the buttons. How it is doing is its colour (its class),
+ *  spelled out only for a screen reader. */
 export function SessionWindow({ session: s, items, role }: Props) {
   const { show, stop, remove } = useDashboardActions();
+  const bare = !role && !items.length;
   return (
-    <article className={'window ' + s.status} aria-label={`${titled(s)}: ${s.status ? SAYS[s.status] : ''}`}>
-      <div className="name">
-        <button className="open" onClick={() => show(s)} title={s.title || ''}>{titled(s)}</button>
+    <article className={'window ' + s.status + (bare ? ' bare' : '')} aria-label={`${titled(s)}: ${s.status ? SAYS[s.status] : ''}`}>
+      <button className="open" onClick={() => show(s)} title={s.title || ''}>{titled(s)}</button>
+      {!bare && (
+        <div className="chips">
+          {role && <span className="role" title={role.description ?? ''}>{roleName(role)}</span>}
+          <SessionChips session={s} items={items} />
+        </div>
+      )}
+      <div className="acts">
         <button className="icon stop" onClick={() => stop(s)} aria-label="Stop session" title="Stop"><Icon name="stop" /></button>
         <button className="icon" onClick={() => remove(s)} aria-label="Delete session" title="Delete"><Icon name="trash" /></button>
       </div>
       <Doing session={s} />
-      <div className="chips">
-        {role && <span className="role" title={role.description ?? ''}>{roleName(role)}</span>}
-        <SessionChips session={s} items={items} /></div>
     </article>
   );
 }

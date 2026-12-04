@@ -381,6 +381,9 @@ def test_a_running_session_is_a_window_with_its_stop_button_top_right(board):
     stop, delete, card = (board.locator(q).bounding_box() for q in
                           (".window button[aria-label='Stop session']", ".window button[aria-label='Delete session']", ".window"))
     assert stop["y"] - card["y"] < 20 and stop["x"] < delete["x"] and card["x"] + card["width"] - delete["x"] - delete["width"] < 20
+    # Its pills (its preview, its pull request) on top, beside those buttons, and its name under them.
+    pill, name = (board.locator(q).bounding_box() for q in (".window .chips a.chip >> nth=0", ".window .open"))
+    assert pill["y"] - card["y"] < 20 and pill["x"] - card["x"] < 30 and pill["y"] + pill["height"] <= name["y"]
     board.click(".window button[aria-label='Stop session']")
     board.wait_for_selector(".window", state="detached")  # stopped, not opened
 

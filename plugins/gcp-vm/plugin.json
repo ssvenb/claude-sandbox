@@ -10,7 +10,7 @@
   "requires": [],
   "requiredEnv": [
     "GCP_VM_AUTH",
-    "GCP_VM_ZONE"
+    "GCP_VM_REGION"
   ],
   "settings": [
     {
@@ -39,13 +39,14 @@
       "monospace": true
     },
     {
-      "key": "zone",
+      "key": "region",
       "scope": "group",
-      "env": "GCP_VM_ZONE",
+      "env": "GCP_VM_REGION",
       "type": "string",
-      "label": "Zone",
-      "placeholder": "europe-west4-a",
-      "pattern": "[a-z]+-[a-z]+[0-9]+-[a-z]",
+      "label": "Region",
+      "description": "Where the VMs run: `vm up` tries the region's zones that are up, in turn, and creates the VM in the first with room for the machine type.",
+      "placeholder": "europe-west4",
+      "pattern": "[a-z]+-[a-z]+[0-9]+",
       "monospace": true
     },
     {
@@ -64,7 +65,7 @@
       "env": "GCP_VM_SUBNETWORK",
       "type": "string",
       "label": "Subnetwork",
-      "description": "A subnetwork of the zone's region, for a custom-mode network (instead of the network).",
+      "description": "A subnetwork of the region, for a custom-mode network (instead of the network).",
       "monospace": true
     },
     {

@@ -55,7 +55,7 @@ def test_up_prints_the_vm(broker_sock):
     assert done.returncode == 0 and json.loads(done.stdout) == {"vm": {"name": "sandbox-vm-abc123"}}
 
 
-@pytest.mark.parametrize("error,code,hint", [("quota", 3, "poll `vm quota`"), ("capacity", 4, "out of this machine type"),
+@pytest.mark.parametrize("error,code,hint", [("quota", 3, "poll `vm quota`"), ("capacity", 4, "no zone of the region has room"),
                                              ("gce", 1, "")])
 def test_up_exits_with_what_kept_it_from_a_vm(broker_sock, error, code, hint):
     broker_sock.answers["up"] = {"error": error, "message": "N2_CPUS is full"}

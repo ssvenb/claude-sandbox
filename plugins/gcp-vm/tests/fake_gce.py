@@ -12,7 +12,9 @@ PROJECT, ZONE, REGION = "p", "europe-west4-a", "europe-west4"
 
 
 class GceState:
-    """One project's VMs and quotas. `fail_insert` is an operation error code the next insert ends
+    """One project's VMs and quotas. `zones` are the project's zones and their status (the region's
+    three, one DOWN zone of it, and another region's); an insert in a zone of `full_zones` ends with
+    ZONE_RESOURCE_POOL_EXHAUSTED. `fail_insert` is an operation error code the next insert ends
     with (QUOTA_EXCEEDED, ZONE_RESOURCE_POOL_EXHAUSTED), `refuse_insert` an HTTP error it is refused
     with at once (a missing permission); `ip` the address a VM gets. `require_os_login` is the
     organization policy constraints/compute.requireOsLogin: an insert turning OS Login off is refused."""
@@ -23,6 +25,10 @@ class GceState:
         self.regional = {"N2_CPUS": [0, 24], "CPUS": [0, 24], "INSTANCES": [0, 10], "SSD_TOTAL_GB": [0, 1000],
                          "IN_USE_ADDRESSES": [0, 8]}
         self.project = {"CPUS_ALL_REGIONS": [0, 32]}
+        self.zones = {f"{REGION}-a": "UP", f"{REGION}-b": "UP", f"{REGION}-c": "UP", f"{REGION}-d": "DOWN",
+                      "us-central1-a": "UP"}
+        self.full_zones: set[str] = set()
+        self.refuse_zones = False  # compute.zones.list missing from the broker's role
         self.fail_insert = ""
         self.refuse_insert: tuple[int, str, str] | None = None  # (status, reason, message) the next insert is refused with
         self.require_os_login = False
@@ -38,12 +44,22 @@ class GceState:
             if not rest:
                 return 200, {"quotas": [{"metric": m, "usage": u, "limit": lim} for m, (u, lim) in self.project.items()]}
             if rest[0] == "regions":
-                return 200, {"quotas": [{"metric": m, "usage": u, "limit": lim} for m, (u, lim) in self.regional.items()]}
+                return 200, {"quotas": [{"metric": m, "usage": u, "limit": lim} for m, (u, lim) in self.regional.items()],
+                             "zones": [f"https://x/zones/{z}" for z in self.zones if z.startswith(f"{rest[1]}-")]}
+            if rest == ["zones"]:
+                if self.refuse_zones:
+                    return 403, {"error": {"code": 403, "message": "Required 'compute.zones.list' permission",
+                                           "errors": [{"reason": "forbidden"}]}}
+                return 200, {"items": [{"name": z, "status": st, "region": f"https://x/regions/{z.rsplit('-', 1)[0]}"}
+                                       for z, st in self.zones.items()]}
             if rest[0] == "aggregated":
                 want = dict(f.split("=", 1) for f in [query.get("filter", "")] if "=" in f)
                 (label, value), = [(k.removeprefix("labels."), v) for k, v in want.items()] or [("", "")]
-                found = [i for i in self.instances.values() if not label or i["labels"].get(label) == value]
-                return 200, {"items": {f"zones/{ZONE}": {"instances": found}}}
+                items: dict = {}
+                for i in self.instances.values():
+                    if not label or i["labels"].get(label) == value:
+                        items.setdefault(f"zones/{i['zone'].rsplit('/', 1)[-1]}", {"instances": []})["instances"].append(i)
+                return 200, {"items": items}
             zone = rest[1]
             if rest[2] == "machineTypes":
                 return 200, {"name": rest[3], "guestCpus": int(rest[3].rsplit("-", 1)[1])}
@@ -69,8 +85,8 @@ class GceState:
             return 200, inst
 
     def _insert(self, body: dict, zone: str) -> dict:
-        if self.fail_insert:
-            code, self.fail_insert = self.fail_insert, ""
+        if self.fail_insert or zone in self.full_zones:
+            code, self.fail_insert = self.fail_insert or "ZONE_RESOURCE_POOL_EXHAUSTED", ""
             return {"name": "insert", "status": "DONE",
                     "error": {"errors": [{"code": code, "message": f"{code}: no room"}]}}
         inst = {**body, "status": "RUNNING", "zone": f"https://x/zones/{zone}",

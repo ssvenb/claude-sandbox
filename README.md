@@ -996,7 +996,7 @@ reaches it with `ssh vm` (`scp`, `rsync -e ssh` too), as the user `agent`, with 
 and, in the project group's settings (`groups/<name>.json`), where the VMs run and as whom:
 
 ```json
-{ "plugins": { "gcp-vm": { "auth": "vms", "zone": "europe-west4-a", "project": "my-sandbox-vms",
+{ "plugins": { "gcp-vm": { "auth": "vms", "region": "europe-west4", "project": "my-sandbox-vms",
                            "vmAuth": "vm-image-reader" } } }
 ```
 
@@ -1010,13 +1010,20 @@ agent's PATH) asks the broker:
 
 | Command | Does | Exit |
 |---------|------|------|
-| `vm up` | creates the run's VM (`sandbox-vm-<RUN_ID>`), or finds it, and waits until its SSH takes a login | 0; 3 no room in the quota; 4 the zone is out of the machine type |
+| `vm up` | creates the run's VM (`sandbox-vm-<RUN_ID>`), or finds it, and waits until its SSH takes a login | 0; 3 no room in the quota; 4 no zone of the region has room for the machine type |
 | `vm quota` | whether one more VM fits in the project's quota now, and which quota is full if not: the machine family's vCPUs (else `CPUS`), `CPUS_ALL_REGIONS`, `INSTANCES`, the disk's GB, `IN_USE_ADDRESSES` | 0 room; 3 none |
 | `vm status`, `vm down` | what the VM is; deletes it | 0 |
 
 When `vm up` finds no room (its own check, or Google refusing with `QUOTA_EXCEEDED` because another
 sandbox was quicker), it creates nothing and says which quota is full; the agent is briefed to poll
 `vm quota` until it exits 0 and then run `vm up` again.
+
+**Zones.** The VMs run in a `region`, not a zone: `vm up` lists the region's zones that are `UP` and
+tries them in name order, creating the VM in the first with room. A zone out of the machine type
+(`ZONE_RESOURCE_POOL_EXHAUSTED`, a stockout, the type not offered there) moves it on to the next;
+anything else (a permission, the quota) ends it there, as no other zone would fix it. Only when no
+zone has room does `vm up` exit 4. `vm status` says which zone the VM is in, and `vm down`, the idle
+watch and a resumed run go to that zone.
 
 **SSH.** The broker makes two keys per run: its own, which never leaves this machine, and the
 agent's, which `agent-init.sh` fetches into `~/.ssh/gcp-vm`. Both go into the VM's
@@ -1047,7 +1054,7 @@ gcloud iam roles create sandboxVmBroker --project my-sandbox-vms --permissions \
   compute.instances.create,compute.instances.get,compute.instances.delete,compute.instances.list,\
 compute.instances.setMetadata,compute.instances.setLabels,compute.instances.setTags,\
 compute.instances.setServiceAccount,compute.disks.create,compute.disks.delete,compute.projects.get,\
-compute.regions.get,compute.machineTypes.get,compute.zoneOperations.get,compute.subnetworks.use,\
+compute.regions.get,compute.zones.list,compute.machineTypes.get,compute.zoneOperations.get,compute.subnetworks.use,\
 compute.subnetworks.useExternalIp
 gcloud projects add-iam-policy-binding my-sandbox-vms --role projects/my-sandbox-vms/roles/sandboxVmBroker \
   --member serviceAccount:sandbox-vms@my-sandbox-vms.iam.gserviceaccount.com
@@ -1065,7 +1072,8 @@ gcloud compute firewall-rules create sandbox-vm-ssh --project my-sandbox-vms --n
 | `compute.instances.setServiceAccount` | `vm up` with `vmAuth` |
 | `compute.instances.get`, `compute.zoneOperations.get` | waiting for it to run; noticing it is gone |
 | `compute.instances.delete`, `compute.disks.delete` | `vm down`, idle, the run's end, the sweep (the boot disk goes with the VM) |
-| `compute.instances.list` | the sweep (an aggregated list by label) |
+| `compute.instances.list` | the sweep, and finding a resumed run's VM (an aggregated list by label) |
+| `compute.zones.list` | `vm up`: which of the region's zones are `UP` (without it, every zone the region lists is tried) |
 | `compute.projects.get`, `compute.regions.get`, `compute.machineTypes.get` | the quota check |
 | `compute.subnetworks.use`, `compute.subnetworks.useExternalIp` | the VM's interface and its external address, with `network` or `subnetwork` alike |
 

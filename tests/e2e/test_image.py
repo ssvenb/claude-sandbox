@@ -159,8 +159,7 @@ def test_git_workspace_creates_the_runs_branch(image):
     assert b.out.splitlines() == [branch, name, f"{AGENT}@sandbox.local", "initial", "node"]
     assert (b.env["AGENT_BRANCH"], b.env["AGENT_BRANCH_PREFIX"]) == (branch, PREFIX)
     assert f"on the branch {branch}, created for this sandbox run (RUN_ID=abc123) off main" in b.briefing
-    assert f"Only this branch can be pushed: a pre-push hook rejects any other ref. Push it by name (`git push origin {branch}`)." \
-        in b.briefing
+    assert "Only this branch can be pushed: a pre-push hook rejects any other ref." in b.briefing
 
 
 def test_without_a_repo_the_run_gets_an_empty_one_of_its_own(image):
@@ -215,7 +214,7 @@ def test_resume_finds_the_runs_branch_and_its_pull_request(image):
     assert b.out.splitlines()[3] == "previous work"
     assert "resuming an existing sandbox run (RUN_ID=dead01) on its existing branch claude-code/20251231-dead01" \
         in b.briefing
-    assert "A pull request already exists for this branch (#7 https://github.com/e2e/repo/pull/7)" in b.briefing
+    assert "A pull request is already open for this branch: #7 https://github.com/e2e/repo/pull/7." in b.briefing
 
 
 def test_the_branch_guard_lets_the_agent_push_only_its_own_branch(image):

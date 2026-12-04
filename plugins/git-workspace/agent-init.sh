@@ -31,7 +31,7 @@ if [ -z "${REPO_URL:-}" ]; then
   git config user.name "${agent_git_name:-$AGENT}"
   git config user.email "${agent_git_email:-$AGENT@sandbox.local}"
   echo "✅ Started an empty repository on branch $AGENT_BRANCH in /workspace (RUN_ID=$RUN_ID)"
-  printf 'You are working in a new git repository at /workspace, with no remote, on the branch %s, created for this sandbox run (RUN_ID=%s). Commit your work to this branch.' \
+  printf 'You are working in a new git repository at /workspace, with no remote, on the branch %s, created for this sandbox run (RUN_ID=%s).' \
     "$AGENT_BRANCH" "$RUN_ID" >> "$AGENT_PROMPT_FILE"
 else
   # A fresh, isolated clone — no bind-mount to the host checkout.
@@ -63,10 +63,10 @@ else
     printf 'You are resuming an existing sandbox run (RUN_ID=%s) on its existing branch %s.' \
       "$RUN_ID" "$AGENT_BRANCH" >> "$AGENT_PROMPT_FILE"
 
-    # Surface any existing PR so the agent pushes to it instead of opening a duplicate.
+    # Surface any existing PR, so a role whose briefing has it open one updates that one instead.
     pr=$(gh pr view "$AGENT_BRANCH" --json number,url,state \
            --jq 'select(.state=="OPEN") | "#\(.number) \(.url)"' 2>/dev/null || true)
-    [ -n "$pr" ] && printf ' A pull request already exists for this branch (%s); push follow-up work to this branch and do NOT open a new PR.' \
+    [ -n "$pr" ] && printf ' A pull request is already open for this branch: %s.' \
       "$pr" >> "$AGENT_PROMPT_FILE"
 
   else
@@ -75,8 +75,10 @@ else
     echo "✅ Created branch $AGENT_BRANCH off origin/$BASE_BRANCH in isolated /workspace (RUN_ID=$RUN_ID)"
 
     # stdout is invisible to the agent, so the branch has to reach it through the prompt — otherwise
-    # its first act is often to create one of its own, which the guard then rejects.
-    printf 'You are working in an isolated clone at /workspace on the branch %s, created for this sandbox run (RUN_ID=%s) off %s. Commit and push your work to this branch.' \
+    # its first act is often to create one of its own, which the guard then rejects. What the agent
+    # does with it (commit, push, open a pull request, or leave it as it is) is its role's briefing's
+    # to say: a reviewer's token cannot push at all.
+    printf 'You are working in an isolated clone at /workspace on the branch %s, created for this sandbox run (RUN_ID=%s) off %s.' \
       "$AGENT_BRANCH" "$RUN_ID" "$BASE_BRANCH" >> "$AGENT_PROMPT_FILE"
   fi
 fi
@@ -92,8 +94,7 @@ if [ "${BRANCH_GUARD:-}" = 1 ]; then
   unset _n
 fi
 if [ "${BRANCH_GUARD:-}" = 1 ] && [ -n "${REPO_URL:-}" ]; then
-  printf ' Only this branch can be pushed: a pre-push hook rejects any other ref. Push it by name (`git push origin %s`).\n' \
-    "$AGENT_BRANCH" >> "$AGENT_PROMPT_FILE"
+  printf ' Only this branch can be pushed: a pre-push hook rejects any other ref.\n' >> "$AGENT_PROMPT_FILE"
 else
   printf ' Stay on this branch for all of your work.\n' >> "$AGENT_PROMPT_FILE"
 fi

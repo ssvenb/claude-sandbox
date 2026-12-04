@@ -1,5 +1,5 @@
 """The core credential proxy running: a client's request through forward.py's port, to proxy.py's
-socket, to a fake upstream. What each does to a request is in ../unit/test_proxy.py."""
+socket, to a fake upstream. What each does to a request is in ../unit/test_credproxy.py."""
 import http.client
 import json
 import os
@@ -13,8 +13,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from support.harness import REPO, load
 
-PROXY = REPO / "src/credproxy/proxy.py"
-forward = load("src/credproxy/forward.py")
+PROXY = REPO / "src/services/credproxy/proxy.py"
+forward = load("src/services/credproxy/forward.py")
 
 
 # --- the running proxy ---------------------------------------------------------------------

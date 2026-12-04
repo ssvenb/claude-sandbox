@@ -29,7 +29,7 @@ def host(tmp_path, monkeypatch):
         args = types.SimpleNamespace(port=47920, dir=str(claude_dir), home=str(home), token=token,
                                      login=login and not token, mcp=json.dumps(mcp) if mcp is not None else "")
         monkeypatch.setattr(routes, "list_connectors", lambda tok: (seen.append(tok), list(listed))[1])
-        return routes.plan(args, core=load("src/credproxy/proxy.py"))
+        return routes.plan(args, core=load("src/services/credproxy/proxy.py"))
     seen = []
     return types.SimpleNamespace(plan=plan, dir=claude_dir, home=home, seen=seen)
 
@@ -117,7 +117,7 @@ def test_connectors_that_cannot_be_listed_say_why(host, monkeypatch):
         args = types.SimpleNamespace(port=1, dir=str(host.dir), home=str(host.home), token=None, login=True,
                                      mcp=json.dumps({"connectors": ["Notion"]}))
         monkeypatch.setattr(routes, "list_connectors", down)
-        routes.plan(args, core=load("src/credproxy/proxy.py"))
+        routes.plan(args, core=load("src/services/credproxy/proxy.py"))
 
 
 def test_a_connector_and_a_server_of_one_name_are_refused(host):

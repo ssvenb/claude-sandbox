@@ -916,7 +916,7 @@ per-method/path restrictions on top, use a proxy route instead.
 
 ### The credential proxy
 
-The core's own host-side component ([src/credproxy/proxy.py](src/credproxy/proxy.py)): reverse
+The core's own host-side component ([src/services/credproxy/proxy.py](src/services/credproxy/proxy.py)): reverse
 proxies on the HOST that add a credential to each request, one per route, and refuse what a route
 does not allow. Any agent's or plugin's `host.sh` declares routes for it:
 

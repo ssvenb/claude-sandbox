@@ -71,7 +71,7 @@ STREAM_TIMEOUT = 600  # a streamed answer may idle between events far longer tha
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 # Where a provider may be: an agent's or a plugin's own code, in this checkout. A provider is code run
 # in this process; a route's file names one, and only the stages, never a project's file, write it.
-SANDBOX = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+SANDBOX = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 PROVIDER_ROOTS = tuple(os.path.join(SANDBOX, d) + os.sep for d in ("agents", "plugins"))
 
 # Hop-by-hop headers, plus the ones we own: the client's idea of Host and of authentication is

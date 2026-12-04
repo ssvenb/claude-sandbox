@@ -7,6 +7,6 @@ FROM ${IMAGE}
 COPY tests/e2e/bin/ /usr/local/sbin/
 # Plays the host half of the credential proxy, which run.sh would start on the host.
 COPY tests/e2e/e2e-upstream /opt/plugins/e2e-upstream
-COPY src/credproxy/proxy.py /opt/e2e/proxy.py
+COPY src/services/credproxy/proxy.py /opt/e2e/proxy.py
 COPY tests/e2e/fixtures.sh /tmp/fixtures.sh
 RUN chmod 755 /usr/local/sbin/* && sh /tmp/fixtures.sh && rm /tmp/fixtures.sh

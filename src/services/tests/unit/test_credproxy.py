@@ -1,4 +1,4 @@
-"""The core credential proxy in parts: its container stage (src/contract/container/credential-proxy.sh),
+"""src/services/credproxy, the core credential proxy, in parts: its container stage (src/contract/container/credential-proxy.sh),
 proxy.py's routes, credentials, providers, request handler and command line (the upstream faked),
 forward.py's bridge and command line."""
 import datetime
@@ -73,7 +73,7 @@ def test_the_forwarder_starts_nothing_without_a_socket_and_fails_the_boot_when_i
     assert run.code != 0 and mounted.forwarded.exists()  # a port it cannot bind fails the start
 
 
-proxy = load("src/credproxy/proxy.py")
+proxy = load("src/services/credproxy/proxy.py")
 
 
 # --- units ---------------------------------------------------------------------------------
@@ -515,7 +515,7 @@ def test_a_bad_route_fails_the_start_saying_what_is_wrong(monkeypatch, capsys, s
     assert run_proxy(monkeypatch, short_tmp, routes) == 1
     assert message in capsys.readouterr().err
 
-forward = load("src/credproxy/forward.py")
+forward = load("src/services/credproxy/forward.py")
 
 
 def test_bridge_relays_both_ways_and_closes():

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The container half of the credential proxy (src/credproxy/proxy.py), started by
+"""The container half of the credential proxy (src/services/credproxy/proxy.py), started by
 src/contract/container/credential-proxy.sh.
 
 Usage: forward.py --log FILE <port>=<socket> [<port>=<socket>]...

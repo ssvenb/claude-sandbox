@@ -43,7 +43,6 @@ jobs:
               - src/services/**
               - src/boot/**
               - src/broker/**
-              - src/credproxy/**
             # The core alone.
             core:
               - *shared
@@ -99,7 +98,6 @@ jobs:
               - tests/e2e/**
               - src/boot/**
               - src/contract/container/**
-              - src/credproxy/**
               - src/services/**
               - plugins/**
               - agents/**
@@ -118,7 +116,7 @@ jobs:
         with:
           node-version: "22"
       - run: uv sync --frozen
-      - run: uv run pytest -q -rs src/orchestrator src/contract src/services src/boot src/broker src/credproxy  # -rs: say why a test was skipped
+      - run: uv run pytest -q -rs src/orchestrator src/contract src/services src/boot src/broker  # -rs: say why a test was skipped
 
   plugins-agents:
     name: Plugins and agents

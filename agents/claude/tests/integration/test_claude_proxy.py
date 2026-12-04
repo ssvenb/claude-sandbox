@@ -1,4 +1,4 @@
-"""The claude agent's routes running: the core proxy (src/credproxy/proxy.py) started with what
+"""The claude agent's routes running: the core proxy (src/services/credproxy/proxy.py) started with what
 host/routes.py plans, host/credentials.py loaded into it, a fake upstream behind it. The container's
 side is a plain HTTP client on the route's socket."""
 import http.client
@@ -77,7 +77,7 @@ def start(sock_dir, planned, upstream):
     for r in planned:
         r["upstream"] = upstream.url
     (sock_dir / "routes.json").write_text(json.dumps(planned))
-    proc = subprocess.Popen([sys.executable, REPO / "src/credproxy/proxy.py", sock_dir / "routes.json", sock_dir],
+    proc = subprocess.Popen([sys.executable, REPO / "src/services/credproxy/proxy.py", sock_dir / "routes.json", sock_dir],
                             env={"PATH": os.environ["PATH"]}, stderr=subprocess.PIPE, text=True)
     deadline = time.time() + 10
     while not all((sock_dir / f"sandbox/{r['name']}.sock").exists() for r in planned):
@@ -99,7 +99,7 @@ def connect(path):
 def plan(host, **mcp):
     args = types.SimpleNamespace(port=47920, dir=str(host), home=str(host.parent), token=None, login=True,
                                  mcp=json.dumps(mcp))
-    return routes.plan(args, core=load("src/credproxy/proxy.py"))
+    return routes.plan(args, core=load("src/services/credproxy/proxy.py"))
 
 
 def test_claudes_requests_get_your_login_on_the_host_and_stream_back(host, upstream, short_tmp):

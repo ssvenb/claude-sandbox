@@ -4,7 +4,7 @@
 #
 #   credential_proxy_serve <instance> <routes-json>
 #
-# starts (or shares) one credential-injecting reverse proxy (src/credproxy/proxy.py) for those
+# starts (or shares) one credential-injecting reverse proxy (src/services/credproxy/proxy.py) for those
 # routes, on YOUR machine, and hands the container nothing but the unix sockets it listens on, the
 # routes' containerEnv, and their credentialEnv set to a placeholder: the keys, tokens and logins stay
 # with the proxy. <instance> names it (upstream-proxy, claude): the sockets are mounted read-only at
@@ -27,7 +27,7 @@
 # shares it — the first run starts it and the last one to exit stops it. A changed config gets a
 # proxy of its own; one a killed run left behind is swept by the next.
 
-CREDENTIAL_PROXY_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../credproxy" && pwd)/proxy.py"
+CREDENTIAL_PROXY_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../services/credproxy" && pwd)/proxy.py"
 CREDENTIAL_PROXY_MOUNT=/run/credential-proxy
 CREDENTIAL_PROXY_PLACEHOLDER=proxied-on-the-host
 

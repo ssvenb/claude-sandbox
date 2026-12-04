@@ -5,6 +5,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -418,3 +419,16 @@ def test_an_agents_sign_in_over_http_redirects_to_its_link_and_takes_its_code_on
         assert call("GET", "/api/agents/a/sign-in-status")[:2] == (200, {"signedIn": True})
     finally:
         call.server.shutdown()
+
+
+def test_the_server_refuses_to_listen_off_loopback_without_a_login(tmp_path):
+    cmd = [sys.executable, REPO / "src/server/main.py", "--port", "0", "--projects", tmp_path, "--bind", "0.0.0.0"]
+    done = subprocess.run(cmd, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    assert done.returncode == 2 and "serve-oauth.sh" in done.stderr and "--insecure-no-login" in done.stderr
+    proc = subprocess.Popen([*cmd, "--insecure-no-login"], stdout=subprocess.PIPE, text=True, env={**os.environ, "HOME": str(tmp_path)})
+    try:
+        assert proc.stdout.readline().startswith("Sandboxes: http://127.0.0.1:")  # it starts
+        assert "no login" in proc.stdout.readline()
+    finally:
+        proc.terminate()
+        proc.wait(10)

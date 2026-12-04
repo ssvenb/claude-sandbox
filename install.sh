@@ -14,7 +14,8 @@
 #   --no-launchers  do not link `claude-sandbox` and `claude-sandbox-web` into ~/.local/bin
 #   --project DIR   configure DIR as a project (~/.config/claude-sandbox/projects/<its name>.json); repeatable
 #   --bind HOST     the systemd service listens on HOST (a name or address, e.g. a VPN's) instead of
-#                   loopback; later runs without it keep it. There is no login: bind only a private network
+#                   loopback; later runs without it keep it. There is no login (it passes --insecure-no-login):
+#                   bind only a private network, or use src/server/serve-oauth.sh instead
 #
 # Safe to run again: it only adds what is missing, and rebuilds the web UI.
 set -euo pipefail
@@ -23,7 +24,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 YES=0 DEV=0 WEB=1 LAUNCHERS=1 PROJECTS=() BIND=""
 NODE_MIN=20.19  # what the web UI's build (Vite) needs: web/package.json's engines
 
-usage() { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     -y|--yes) YES=1 ;;
@@ -241,7 +242,8 @@ UNIT
   fi
   if [ -n "$BIND" ] && [ -f "$units/$service" ]; then
     # A drop-in, not the unit's ExecStart: the check above rewrites an ExecStart that has arguments.
-    dropin=$(printf '[Service]\nExecStart=\n%s --bind %s' "$start" "$BIND")
+    # --bind is the choice to go without a login here: main.py refuses it alone off loopback.
+    dropin=$(printf '[Service]\nExecStart=\n%s --bind %s --insecure-no-login' "$start" "$BIND")
     # Restart only on a change: the dashboard's sync runs this inside the service, and restarts it itself.
     if [ "$(cat "$units/$service.d/bind.conf" 2>/dev/null)" != "$dropin" ]; then
       mkdir -p "$units/$service.d"

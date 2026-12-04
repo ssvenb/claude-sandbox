@@ -81,3 +81,22 @@ def test_the_server_serves_the_api_behind_front_on_its_socket(uvicorn, tmp_path,
     server = main.serve(0, tmp_path / "projects")
     server.server_close()
     assert server.uvicorn.config.app.c.subdomains is True
+
+
+def test_only_loopback_counts_as_loopback(monkeypatch):
+    monkeypatch.setattr(main.socket, "gethostbyname", lambda name: {"box.vpn.example": "100.64.0.2", "localhost": "127.0.0.1", "localhost.": "127.0.0.1"}[name])
+    assert all(main.loopback(b) for b in ("127.0.0.1", "127.0.1.1", "localhost", "localhost.", "::1"))
+    assert not any(main.loopback(b) for b in ("0.0.0.0", "", "192.168.1.5", "box.vpn.example", "fd00::1"))
+
+    def unknown(name):
+        raise socket.gaierror("no such name")
+    monkeypatch.setattr(main.socket, "gethostbyname", unknown)
+    assert not main.loopback("nowhere.example")
+
+
+def test_a_bind_off_loopback_is_refused_without_insecure_no_login(capsys):
+    with pytest.raises(SystemExit) as refused:
+        main.parse_args(["--bind", "0.0.0.0"])
+    assert refused.value.code == 2 and "serve-oauth.sh" in capsys.readouterr().err
+    assert main.parse_args(["--bind", "0.0.0.0", "--insecure-no-login"]).bind == "0.0.0.0"
+    assert main.parse_args([]).bind == "127.0.0.1" and main.parse_args(["--bind", "localhost"]).bind == "localhost"

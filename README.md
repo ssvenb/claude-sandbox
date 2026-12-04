@@ -58,7 +58,7 @@ plus Node 20.19+ to build the web UI. The setup is two scripts:
 It is safe to run again;
 `--no-web` sets up `run.sh` alone, `--dev` adds the test tools, `--project DIR` configures DIR as a
 project (`<its name>.json`, unless there is one), `--bind HOST` has the systemd service listen on HOST (a VPN name, say) rather than
-loopback. `run.sh` builds the image itself, one build at a time on the host (a second session
+loopback, without a login (`--insecure-no-login`). `run.sh` builds the image itself, one build at a time on the host (a second session
 starting waits for the first one's build), and tags each variant of it on its own:
 `claude-agent:$AGENT-<hash>`, the hash of its build args (the plugin mix, the project's tools) but
 the agent CLI's version. A variant's image from before a new CLI release is left untagged, for
@@ -99,7 +99,9 @@ claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR, --
 The projects are the `<name>.json` files in `~/.config/claude-sandbox/projects`. `claude-sandbox-web` is
 `src/server/serve.sh`, the server (`src/server/main.py`) in the uv environment.
 
-The server has no login of its own. To open it beyond this machine, put Google sign-in in front of
+The server has no login of its own, so it listens on loopback only: it refuses a `--bind` off loopback
+unless you add `--insecure-no-login` (anyone who can reach it can then start sandboxes as you; keep that
+to a network only you reach, a VPN, say). To open it beyond this machine, put Google sign-in in front of
 it with `src/server/serve-oauth.sh`, which runs the server on `127.0.0.1:8786` (`SANDBOX_WEB_UPSTREAM_PORT`)
 and [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) (installed separately) on `0.0.0.0:4180`.
 Only accounts of one email domain get through:

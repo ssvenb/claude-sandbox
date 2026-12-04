@@ -10,7 +10,10 @@ POSTs. The page is there from the first moment: what is typed while the sandbox 
 boots waits here and is handed to the agent the moment it is ready. There is no shell on this
 machine: every session is a sandbox, and every session is a chat.
 
-    src/server/main.py [--port 8787] [--bind 127.0.0.1] [--allow-host NAME]... [--projects DIR]
+    src/server/main.py [--port 8787] [--bind 127.0.0.1 [--insecure-no-login]] [--allow-host NAME]... [--projects DIR]
+
+There is no login: it listens on loopback only, unless --insecure-no-login. The way off loopback is
+serve-oauth.sh, which puts a Google sign-in in front of it.
 
 DIR holds a <name>.json per project (default ~/.config/claude-sandbox/projects), its settings and
 the repo it works on, and is re-read on every request. Sessions outlive this process: each
@@ -18,6 +21,7 @@ runs under src/server/infra/holder.py, which keeps its output while no server li
 takes back the sessions the last one left (STATE), running or ended — a restart cuts nothing off.
 """
 import argparse
+import ipaddress
 import os
 import re
 import shutil
@@ -60,10 +64,18 @@ def web_bind(bind):
     return bind or "0.0.0.0"
 
 
+def loopback(bind):
+    """Whether `bind` (an address or a name) listens on this machine alone."""
+    try:
+        return ipaddress.ip_address(web_bind(bind)).is_loopback
+    except (ValueError, OSError):  # not an address, or a name that resolves to none
+        return False
+
+
 class Server:
     """This server on its port: serve_forever() runs it (uvicorn) until shutdown(), from another
     thread. Loopback by default: there is no login, so anyone who can reach the port can start
-    sandboxes as you. --bind 0.0.0.0 opens it to your network; the Host allowlist still names only
+    sandboxes as you (main refuses anything else without --insecure-no-login). --bind 0.0.0.0 opens it to your network; the Host allowlist still names only
     this machine's own addresses (plus any --allow-host), so DNS rebinding stays blocked."""
 
     def __init__(self, port, projects_file, bind="127.0.0.1", allow_hosts=()):
@@ -95,17 +107,28 @@ class Server:
 serve = Server
 
 
-if __name__ == "__main__":
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--bind", default="127.0.0.1",
                         help="address to listen on; 0.0.0.0 for every interface (default: %(default)s)")
+    parser.add_argument("--insecure-no-login", action="store_true",
+                        help="allow a --bind off loopback, without a login: anyone who can reach it can start sandboxes as you")
     parser.add_argument("--allow-host", action="append", default=[], metavar="NAME",
                         help="another name the page may be opened by, e.g. a VPN's DNS name; .DOMAIN for any under it (repeatable)")
     parser.add_argument("--projects", type=Path,
                         default=Path.home() / ".config/claude-sandbox/projects",
                         help="directory with a <name>.json per project (default: %(default)s)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if not args.insecure_no_login and not loopback(args.bind):
+        parser.error(f"--bind {args.bind!r} is off loopback, and there is no login: anyone who can reach it could "
+                     "start sandboxes as you. Put a sign-in in front with src/server/serve-oauth.sh, or, on a network "
+                     "only you reach, add --insecure-no-login.")
+    return args
+
+
+if __name__ == "__main__":
+    args = parse_args()
     # For every run.sh this starts, sessions and --web alike.
     os.environ["SANDBOX_WEB_BIND"] = web_bind(args.bind)
     if args.bind and os.environ["SANDBOX_WEB_BIND"] != args.bind:

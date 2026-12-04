@@ -265,3 +265,15 @@ def test_with_yes_and_working_sudo_it_runs_install_host_for_this_user_first(host
     assert calls(done, "sudo") == ["sudo -n true", f"sudo {HOST_CMD}"]
     assert done.log.index(f"sudo {HOST_CMD}") < next(i for i, c in enumerate(done.log) if c.startswith("uv sync"))
     assert "is missing" not in done.stderr and "not set up" not in done.stderr
+
+
+def test_bind_has_the_web_service_listen_there_saying_it_has_no_login(host):
+    # Node and npm that build nothing; a systemd user session to register the service with.
+    host.stub("node", 'case "$1" in -p) echo 1 ;; *) echo v22.0.0 ;; esac\n')
+    host.stub("npm", 'echo 10.0.0\n')
+    host.stub("systemctl", 'case "$*" in *cat*) exit 1 ;; esac\n')
+    done = host.run(REPO / "install.sh", "--yes", "--no-launchers", "--bind", "box.vpn.example")
+    assert done.returncode == 0, done.stdout + done.stderr
+    dropin = (host.tmp / "home/.config/systemd/user/claude-sandbox-web.service.d/bind.conf").read_text()
+    # main.py refuses an address off loopback without it: serve-oauth.sh is the way with a login.
+    assert dropin.splitlines()[-1] == f"ExecStart={REPO}/src/server/serve.sh --bind box.vpn.example --insecure-no-login"

@@ -3,7 +3,8 @@
 tests' host stages, run.sh and the web server reach through the sandbox API (#156). Its state is
 in $FAKE_DOCKER (a directory; tests/support/harness.py's Sandbox.docker sets it up):
 
-  calls.jsonl     every call's argv, a JSON line each (what the tests read back)
+  calls.jsonl     every call's argv, a JSON line each (what the tests read back), each `--env NAME`
+                  as NAME=VALUE from this process's environment
   containers.json what `create` made: name, image, labels, tty, the create argv
   images.json     [{Id, RepoTags, Config: {Labels}}]: what `images` and `image inspect` know (and
                   what `build` built)
@@ -18,6 +19,9 @@ import sys
 
 here = os.environ["FAKE_DOCKER"]
 args = sys.argv[1:]
+# `--env NAME` alone takes its value from docker's own environment, as docker does (#84): the argv
+# kept below says it as NAME=VALUE, what the container gets.
+args = [f"{a}={os.environ[a]}" if i and args[i - 1] == "--env" and a in os.environ else a for i, a in enumerate(args)]
 with open(os.path.join(here, "calls.jsonl"), "a") as f:
     f.write(json.dumps(args) + "\n")
 

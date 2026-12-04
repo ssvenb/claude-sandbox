@@ -57,6 +57,8 @@ def configured(tmp_path, monkeypatch, name="proj", repo=None):
 FAKE_DOCKER = r"""#!/usr/bin/env python3
 import json, os, socket, sys
 args = sys.argv[1:]
+# `--env NAME` alone: the value from docker's own environment, as docker does (#84)
+args = [a + "=" + os.environ[a] if i and args[i - 1] == "--env" and a in os.environ else a for i, a in enumerate(args)]
 kept = os.path.realpath(__file__) + ".create"
 if args[0] == "info":
     print(json.dumps({"Runtimes": {"runc": {}}, "ServerVersion": "27.0"}))

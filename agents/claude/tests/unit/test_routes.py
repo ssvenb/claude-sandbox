@@ -4,6 +4,7 @@ import io
 import json
 import time
 import types
+import uuid
 
 import pytest
 from support.harness import REPO, load
@@ -79,9 +80,13 @@ CONNECTORS = [{"id": "mcpsrv_01Drive", "display_name": "Google Drive"},
 def test_the_connectors_allowed_alone_through_claude_ais_mcp_proxy(host):
     out = host.plan({"connectors": ["Google Drive", "mcpsrv_02Notion"]}, listed=CONNECTORS)
     assert host.seen == ["a1"]  # listed with your login
+    session = out["mcpServers"]["claude_ai_Notion"]["headers"]["X-Mcp-Client-Session-Id"]
+    session_headers = {"X-Mcp-Client-Session-Id": session, "X-Claude-Code-Session-Id": session}
     assert out["mcpServers"] == {
-        "claude_ai_Google_Drive": {"type": "http", "url": "http://127.0.0.1:47921/v1/mcp/mcpsrv_01Drive"},
-        "claude_ai_Notion": {"type": "http", "url": "http://127.0.0.1:47921/v1/mcp/mcpsrv_02Notion"}}
+        "claude_ai_Google_Drive": {"type": "http", "url": "http://127.0.0.1:47921/v1/mcp/mcpsrv_01Drive",
+                                   "headers": session_headers},
+        "claude_ai_Notion": {"type": "http", "url": "http://127.0.0.1:47921/v1/mcp/mcpsrv_02Notion",
+                             "headers": session_headers}}
     connectors = out["routes"][1]
     assert (connectors["name"], connectors["upstream"], connectors["allowPaths"]) == (
         "claude-connectors", "https://mcp-proxy.anthropic.com", ["/v1/mcp/mcpsrv_01Drive", "/v1/mcp/mcpsrv_02Notion"])
@@ -102,6 +107,19 @@ def test_the_connectors_allowed_alone_through_claude_ais_mcp_proxy(host):
 def test_what_the_setting_cannot_have_is_refused(host, mcp, listed, message):
     with pytest.raises(routes.Refused, match=message.replace("(", r"\(").replace(")", r"\)")):
         host.plan(mcp, listed=listed)
+
+
+def test_connectors_carry_the_session_headers_claude_codes_own_connectors_send(host):
+    """claude.ai's MCP proxy answers 400 (CLIENT_HTTP_NOT_IMPLEMENTED in Claude Code) to a connector's
+    requests without the session id Claude Code sends its own connectors (issue #190): each start
+    gets one, a UUID, on every connector."""
+    first = host.plan({"connectors": ["Notion", "Google Drive"]}, listed=CONNECTORS)["mcpServers"]
+    again = host.plan({"connectors": ["Notion"]}, listed=CONNECTORS)["mcpServers"]
+    sessions = {h for s in first.values() for h in s["headers"].values()}
+    assert len(sessions) == 1
+    [session] = sessions
+    assert str(uuid.UUID(session)) == session
+    assert again["claude_ai_Notion"]["headers"]["X-Mcp-Client-Session-Id"] != session
 
 
 def test_connectors_need_your_login(host):

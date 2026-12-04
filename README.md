@@ -466,7 +466,9 @@ Claude's `host.sh` declares routes for the [credential proxy](#the-credential-pr
   reaches no MCP server** but the image's own Playwright one.
   - `connectors`: claude.ai connectors by name or id. `host/routes.py` lists yours with your login
     (a `claude-token` cannot) at each start; each allowed one goes into the run's config as an
-    `http` server `claude_ai_<Name>` at `http://127.0.0.1:47921/v1/mcp/<id>`, the route
+    `http` server `claude_ai_<Name>` at `http://127.0.0.1:47921/v1/mcp/<id>`, with the session
+    headers Claude Code sends its own connectors (`X-Mcp-Client-Session-Id`,
+    `X-Claude-Code-Session-Id`, one id per start; the proxy answers 400 without them), the route
     `claude-connectors` to `https://mcp-proxy.anthropic.com` letting through those paths alone,
     with your login. Claude Code in the container lists none itself (`ENABLE_CLAUDEAI_MCP_SERVERS=false`).
   - `servers`: MCP servers of your Claude config by name (`claude mcp add --scope user`, in

@@ -863,7 +863,8 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     assert board.eval_on_selector("textarea[name='briefing']", "e => e.getBoundingClientRect().height") >= 300  # a page of text
     board.fill("textarea[name='briefing']", "You write code.")
     heads = board.eval_on_selector_all("[data-card=group-home] h4.group", "hs => hs.map(h => h.textContent)")
-    assert heads == ["Authentication methods"]  # each plugin's under its name; who works on the repo is the group's
+    # each owner's under its name (Claude Code's MCP servers, token-auth's methods); who works on the repo is the group's
+    assert heads == ["Claude Code", "Authentication methods"]
     options = lambda sel: board.eval_on_selector_all(sel + " option", "os => os.map(o => o.value)")  # noqa: E731
     assert board.input_value("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']") == "coder"
     assert options("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']") == ["", "coder", "gcs", "reviewer"]  # either kind

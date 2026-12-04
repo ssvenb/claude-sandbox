@@ -20,7 +20,7 @@
       "env": "COPILOT_HOME_MOUNT",
       "type": "boolean",
       "label": "Mount ~/.copilot",
-      "description": "Hands the agent a per-run copy of your Copilot CLI config directory, login included, so no token is needed. Off: the agent starts on a fresh config with the GitHub token picked below.",
+      "description": "Hands the agent a per-run copy of your Copilot CLI config directory, without its login: the token `copilot login` stored in config.json stays on this machine, where the credential proxy adds it to Copilot's requests. Off: the agent starts on a fresh config, with the GitHub token picked below.",
       "default": true
     },
     {
@@ -39,10 +39,7 @@
       "type": "auth",
       "auth": "copilot-token",
       "label": "GitHub token",
-      "description": "The copilot-token (a fine-grained PAT with \"Copilot Requests\", or a Copilot/gh OAuth token) Copilot runs with; not needed while Mount ~/.copilot hands it a logged-in one.",
-      "fills": {
-        "token": "COPILOT_GITHUB_TOKEN"
-      }
+      "description": "The copilot-token (a fine-grained PAT with \"Copilot Requests\", or a Copilot/gh OAuth token) Copilot runs with, through the credential proxy, which keeps it on this machine. Not needed while Mount ~/.copilot is on: Copilot then runs with your login."
     }
   ]
 }

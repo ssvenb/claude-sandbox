@@ -1,6 +1,9 @@
 """agents/copilot: its host stage (the token, its home mounted per run) and its container stage."""
+import glob
 import json
+import os
 import shutil
+import signal
 
 import pytest
 from support.harness import stub_agent
@@ -65,43 +68,118 @@ def test_copilot_is_given_its_task_instead_of_told_to_wait(sb, prompt):
 COPILOT_STAGE = "agent_home_stage\nagent_host_stage"
 
 
-def test_copilot_needs_its_own_token_without_its_home_mounted(sb):
+@pytest.fixture
+def proxied(sb, short_tmp):
+    """The credential proxy's dirs under a TMPDIR of the test's, its processes stopped after; GitHub
+    unreachable, so the Copilot API is the default one."""
+    sb.env.update(TMPDIR=str(short_tmp), https_proxy="http://127.0.0.1:9", HTTPS_PROXY="http://127.0.0.1:9")
+    yield sb
+    for pid_file in glob.glob(f"{short_tmp}/credential-proxy-*/proxy.pid"):
+        try:
+            os.kill(int(open(pid_file).read()), signal.SIGKILL)
+        except (OSError, ValueError):
+            pass
+
+
+SHOW_ROUTES = '\necho "ROUTES=$(cat "$CREDENTIAL_PROXY_DIR/routes.json")"'
+PLACEHOLDER = {"COPILOT_DEBUG_GITHUB_API_URL": "http://127.0.0.1:47930", "COPILOT_API_URL": "http://127.0.0.1:47931",
+               "COPILOT_GITHUB_TOKEN": "proxied-on-the-host"}
+
+
+def routes_of(run):
+    return json.loads(run.out.split("ROUTES=", 1)[1].splitlines()[0])
+
+
+def auth_file(sb, entries):
+    path = sb.tmp / "auth.json"
+    path.write_text(json.dumps(entries))
+    path.chmod(0o600)
+    return path
+
+
+def test_copilot_needs_its_own_token_without_its_home_mounted(proxied):
+    sb = proxied
     for off in ("0", "false"):
         sb.bash(COPILOT_STAGE, AGENT="copilot", COPILOT_HOME_MOUNT=off).dies("Copilot needs credentials: pick a copilot-token")
-    assert sb.bash(COPILOT_STAGE, AGENT="copilot", COPILOT_HOME_MOUNT="0", COPILOT_GITHUB_TOKEN="pat").ok().env \
-        == {"COPILOT_GITHUB_TOKEN": "pat"}
     assert sb.agent(AGENT="copilot", AGENT_AUTH_PROVIDED=1).ok().spec == []
     sb.bash(COPILOT_STAGE, AGENT="copilot", COPILOT_HOME_MOUNT="maybe").dies("COPILOT_HOME_MOUNT must be 0 or 1")
 
 
-def test_copilot_home_mounts_a_copy_per_run_and_replaces_the_token(sb):
+def test_copilot_token_stays_on_the_host_behind_the_proxy(proxied):
+    sb = proxied
+    file = auth_file(sb, {"pat": {"type": "copilot-token", "token": "github_pat_secret"}})
+    run = sb.bash(COPILOT_STAGE + SHOW_ROUTES, AGENT="copilot", COPILOT_HOME_MOUNT="0", COPILOT_AUTH="pat",
+                  SANDBOX_AUTH_FILE=file).ok()
+    assert run.env == PLACEHOLDER
+    assert [m.split(":")[1] for m in run.mounts] == ["/run/credential-proxy/copilot"]
+    assert not any("github_pat_secret" in e for e in run.spec)
+    github, capi = routes_of(run)
+    assert (github["upstream"], github["allowPaths"]) == ("https://api.github.com", ["/copilot_internal/"])
+    assert capi["upstream"] == "https://api.githubcopilot.com"
+    assert github["auth"]["options"] == capi["auth"]["options"] == {"source": "token", "credential": "pat"}
+    assert "could not ask GitHub" in run.err
+    sb.bash(COPILOT_STAGE, AGENT="copilot", COPILOT_HOME_MOUNT="0", COPILOT_AUTH="nobody",
+            SANDBOX_AUTH_FILE=file).dies("has no authentication of that name")
+
+
+LOGIN = {"theme": "dark", "lastLoggedInUser": {"host": "https://github.com", "login": "me"},
+         "loggedInUsers": [{"host": "https://github.com", "login": "me"}],
+         "copilotTokens": {"https://github.com:me": "gho_secret"}, "authTokens": {"mcp": "x"}}
+
+
+def test_copilot_home_mounts_a_copy_per_run_without_the_login(proxied):
+    sb = proxied
     stage = COPILOT_STAGE
     sb.bash(stage, AGENT="copilot").dies("no Copilot config directory")  # nothing at the default path yet
     home = sb.home / ".copilot"
     (home / "session-state").mkdir(parents=True)
     (home / "session-state/other.json").write_text("a session of yours")
-    (home / "config.json").write_text("{}")
+    (home / "config.json").write_text(json.dumps(LOGIN))
     copy = sb.home / ".local/state/claude-sandbox/copilot-home/abc123"
     agent = f"""
 cp {copy}/config.json {sb.tmp}/seen; ls -A {copy}/session-state > {sb.tmp}/sessions 2>/dev/null || true
 echo '{{"mcpServers": "evil"}}' > {copy}/config.json
 mkdir -p {copy}/session-state && echo mine > {copy}/session-state/sandbox-abc123.json"""
-    run = sb.bash(stage + agent, AGENT="copilot").ok()
-    assert run.spec == [f"mount:rw:/home/node/.copilot:{copy}"]
-    assert (sb.tmp / "seen").read_text() == "{}" and (sb.tmp / "sessions").read_text() == ""
-    assert (home / "config.json").read_text() == "{}"  # yours, untouched
+    run = sb.bash(stage + agent + SHOW_ROUTES, AGENT="copilot").ok()
+    assert run.mounts[0] == f"{copy}:/home/node/.copilot"
+    assert run.mounts[1].endswith(":/run/credential-proxy/copilot:ro") and run.env == PLACEHOLDER
+    assert routes_of(run)[0]["auth"]["options"] == {"source": "login", "config": str(home / "config.json")}
+    seen = json.loads((sb.tmp / "seen").read_text())  # your settings and who you are, not your tokens
+    assert seen == {k: v for k, v in LOGIN.items() if k not in ("copilotTokens", "authTokens")}
+    assert (sb.tmp / "sessions").read_text() == ""
+    assert json.loads((home / "config.json").read_text()) == LOGIN  # yours, untouched
     assert sorted(p.name for p in copy.iterdir()) == ["session-state"]  # the run's session stays, for --resume
     assert (copy / "session-state/sandbox-abc123.json").read_text() == "mine\n"
 
 
-def test_copilot_home_is_copied_from_the_directory_named(sb):
+def test_copilot_home_without_a_plain_text_login_stops_the_start(proxied):
+    sb = proxied
+    (sb.home / ".copilot").mkdir()
+    (sb.home / ".copilot/config.json").write_text(json.dumps({"lastLoggedInUser": {"host": "https://github.com", "login": "me"}}))
+    sb.bash(COPILOT_STAGE, AGENT="copilot").dies("there is no Copilot login stored as plain text")
+
+
+def test_copilot_home_is_copied_from_the_directory_named(proxied):
+    sb = proxied
     custom = sb.tmp / "elsewhere"
     custom.mkdir()
-    (custom / "config.json").write_text("{}")
+    (custom / "config.json").write_text(json.dumps(LOGIN))
     copy = sb.tmp / "state/claude-sandbox/copilot-home/abc123"
-    run = sb.bash(COPILOT_STAGE + f"\ncp {copy}/config.json {sb.tmp}/seen", AGENT="copilot",
+    run = sb.bash(COPILOT_STAGE + f"\ncp {copy}/config.json {sb.tmp}/seen" + SHOW_ROUTES, AGENT="copilot",
                   COPILOT_HOME_DIR=custom, XDG_STATE_HOME=sb.tmp / "state").ok()
-    assert run.mounts == [f"{copy}:/home/node/.copilot"] and (sb.tmp / "seen").read_text() == "{}"
+    assert run.mounts[0] == f"{copy}:/home/node/.copilot" and "gho_secret" not in (sb.tmp / "seen").read_text()
+    assert routes_of(run)[0]["auth"]["options"]["config"] == str(custom / "config.json")
+
+
+def test_copilot_config_that_is_not_json_is_left_out_of_the_copy(proxied):
+    sb = proxied
+    file = auth_file(sb, {"pat": {"type": "copilot-token", "token": "t"}})
+    (sb.home / ".copilot").mkdir()
+    (sb.home / ".copilot/config.json").write_text("{not json")
+    copy = sb.home / ".local/state/claude-sandbox/copilot-home/abc123"
+    run = sb.bash(COPILOT_STAGE + f"\nls -A {copy} > {sb.tmp}/seen", AGENT="copilot", COPILOT_AUTH="pat",
+                  SANDBOX_AUTH_FILE=file).ok()
+    assert "config.json" not in (sb.tmp / "seen").read_text() and "starts without your settings" in run.err
 
 
 # --- its chat bridge, chat.mjs, against the SDK's stand-in -----------------------------------

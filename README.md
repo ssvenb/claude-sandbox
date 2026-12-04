@@ -384,7 +384,7 @@ stay out of it; the image is tagged per agent, so switching back and forth doesn
 | Agent | CLI | Credentials | Launched as |
 |-------|-----|-------------|-------------|
 | `claude` | Claude Code (`@anthropic-ai/claude-code`, npm) | a `claude-token` authentication named by `CLAUDE_AUTH`, or your login with `CLAUDE_HOME_MOUNT` (on by default); both stay on the host, behind the [credential proxy](#the-credential-proxy) | `claude --dangerously-skip-permissions --effort ${CLAUDE_EFFORT:-medium} [--append-system-prompt briefing]` |
-| `copilot` | GitHub Copilot CLI (`@github/copilot`, npm) | a `copilot-token` authentication named by `COPILOT_AUTH`, or `COPILOT_HOME_MOUNT` (on by default) | `copilot --allow-all [-i briefing]` |
+| `copilot` | GitHub Copilot CLI (`@github/copilot`, npm) | a `copilot-token` authentication named by `COPILOT_AUTH`, or your `copilot login` with `COPILOT_HOME_MOUNT` (on by default); both stay on the host, behind the [credential proxy](#the-credential-proxy) | `copilot --allow-all [-i briefing]` |
 
 ### Anatomy of an agent
 
@@ -483,7 +483,24 @@ Claude's `host.sh` declares routes for the [credential proxy](#the-credential-pr
 Copilot's `home.sh` does the same with `~/.copilot` (or `$COPILOT_HOME_DIR`) at `/home/node/.copilot`
 while `COPILOT_HOME_MOUNT` is on (`0`: `COPILOT_AUTH` is needed), at
 `~/.local/state/claude-sandbox/copilot-home/<RUN_ID>`, keeping the run's sessions (`session-state/`)
-across starts; nothing of it goes back to yours.
+across starts; nothing of it goes back to yours. Its `config.json` comes **without the tokens** a
+plain-text login keeps there (`copilotTokens`, `copilot_tokens`, and MCP servers' `authTokens`;
+`host/strip-config.py`), or not at all where it is not JSON.
+
+### Copilot's token stays on the host
+
+Copilot's `host.sh` declares two routes for the [credential proxy](#the-credential-proxy)
+(`host/routes.py`; `host/credentials.py` is the provider): `github`, GitHub's API with only its
+`/copilot_internal/` paths (`GET`, `POST`), and `copilot-api`, the Copilot API GitHub names for the
+account (`/copilot_internal/user`'s `endpoints.api`, asked on the host at each start;
+`https://api.githubcopilot.com` when it cannot be). Both add the `copilot-token` `COPILOT_AUTH` names,
+else the token of the account `copilot login` last signed in, which Copilot CLI stores in
+`config.json` when it stores tokens as plain text (no system keychain, or
+`"storeTokenPlaintext": true`; a login in a keychain cannot be used: pick a `copilot-token`). The
+container gets `COPILOT_DEBUG_GITHUB_API_URL=http://127.0.0.1:47930`,
+`COPILOT_API_URL=http://127.0.0.1:47931` and `COPILOT_GITHUB_TOKEN=proxied-on-the-host`; Copilot CLI
+1.0.120 sends every request of both there. So a `gho_` login, good for every repo of yours, reaches
+only Copilot's part of GitHub's API.
 
 Because `host.sh` runs after the plugin host stage, it can see `AGENT_AUTH_PROVIDED=1` from a
 plugin that supplies credentials itself and skip its own token check:
@@ -603,7 +620,7 @@ with `ENABLED_PLUGINS` set to them. Declare `sibling` only for what any such con
 with what the agent may do: its sudo, Docker and KVM). The agent's home is offered
 apart: an agent's `home.sh` runs before every plugin's host stage, and what it adds to
 `SANDBOX_SPEC` is kept in `AGENT_HOME_SPEC` (the run's copy of `~/.claude`, without its credentials,
-or of `~/.copilot`, login included). `dev-server`'s demo takes it only with `.agentHome` true.
+or of `~/.copilot`, without its login). `dev-server`'s demo takes it only with `.agentHome` true.
 
 ### Declaring settings
 
@@ -934,7 +951,8 @@ run left), and hands the container only the unix sockets, read-only at
 the agent's and the plugins' agent stages) bridges each socket to its route's loopback port, as
 the `routes` file the proxy wrote beside them says, and lists the routes in the briefing (`"brief":
 false` leaves one out: an agent's own). `upstream-proxy` serves the project's routes this way, the
-claude agent [its own](#claudes-credentials-and-mcp-servers-stay-on-the-host).
+claude agent [its own](#claudes-credentials-and-mcp-servers-stay-on-the-host), the copilot agent
+[its own](#copilots-token-stays-on-the-host).
 
 A route holds what [upstream-proxy's](#credentials-of-upstream-proxy-routes) do, and:
 
@@ -1388,10 +1406,10 @@ own section holds more: see its manifest, or the settings form):
 | `.agents["claude"].auth` | Name of the `claude-token` authentication Claude Code runs with. Required unless `homeMount` is on, or a plugin provides the agent's credentials |
 | `.agents["claude"].effort` | Reasoning effort Claude Code runs at: `low`, `medium` (the sandbox default), `high`, `xhigh`, `max` |
 | `.agents["claude"].model` | Model Claude Code starts on, an alias (`opus`) or a full id (default: Claude Code's own default) |
-| `.agents["claude"].homeMount` | `true` (default) mounts a per-run copy of `~/.claude`, login included; `false` leaves it out |
+| `.agents["claude"].homeMount` | `true` (default) mounts a per-run copy of `~/.claude`, without its credentials (your login runs Claude Code through the credential proxy); `false` leaves it out |
 | `.agents["claude"].homeDir` | Host dir copied as the agent's `~/.claude` (default `$HOME/.claude`) |
 | `.agents["copilot"].auth` | Name of the `copilot-token` authentication Copilot runs with. Required unless `homeMount` is on, or a plugin provides the agent's credentials |
-| `.agents["copilot"].homeMount` | `true` (default) mounts a per-run copy of `~/.copilot`, login included; `false` leaves it out |
+| `.agents["copilot"].homeMount` | `true` (default) mounts a per-run copy of `~/.copilot`, without its login (which runs Copilot through the credential proxy); `false` leaves it out |
 | `.agents["copilot"].homeDir` | Host dir copied as the agent's `~/.copilot` (default `$HOME/.copilot`) |
 | `.plugins["<name>"].enabled` | Whether the plugin runs (default: off; every plugin is off until switched on) |
 | `.plugins["token-auth"].tokens` | A role's, per project group. The short-lived tokens the sandbox holds: `{"kind": "github-app" \| "gcp-service-account", "auth": <authentication>}`, one per kind (default none) |
@@ -1440,7 +1458,7 @@ Nothing the container does may reach your machine, so every part on the host tre
 of it as hostile:
 
 - Long-lived keys stay on the host: the GitHub App private key, service-account credentials,
-  the proxies' keys, Claude's login or `claude-token` and your MCP servers' OAuth tokens never enter
+  the proxies' keys, Claude's and Copilot's logins and tokens and your MCP servers' OAuth tokens never enter
   the container; it gets short-lived tokens in `/run/credentials`, mounted read-only, and the
   [credential proxy](#the-credential-proxy) adds the rest on the host.
 - Nothing on the host runs what the container wrote: the changes a run made are listed by git
@@ -1487,7 +1505,7 @@ component (`O_NOFOLLOW`) and hands Docker a bind mount of that open file in its 
 afterwards changes what is mounted. The host's CA certificates (`/usr/local/share/ca-certificates`)
 are mounted read-only.
 
-A container's `env` holds the run's secrets (Copilot's token, `NB_SETUP_KEY`,
+A container's `env` holds the run's secrets (`NB_SETUP_KEY`,
 `upstream-proxy`'s `containerEnv`). A process's command line (`ps`, `/proc/<pid>/cmdline`) is
 readable by every user on the host, so `env` is never on one: neither the broker nor your own
 `docker` (no broker) runs `docker create --env NAME=VALUE`; the values go in the body of Docker's

@@ -159,8 +159,7 @@ def test_git_workspace_creates_the_runs_branch(image):
     assert b.out.splitlines() == [branch, name, f"{AGENT}@sandbox.local", "initial", "node"]
     assert (b.env["AGENT_BRANCH"], b.env["AGENT_BRANCH_PREFIX"]) == (branch, PREFIX)
     assert f"on the branch {branch}, created for this sandbox run (RUN_ID=abc123) off main" in b.briefing
-    assert f"Only this branch can be pushed: a pre-push hook rejects any other ref. Push it by name (`git push origin {branch}`)." \
-        in b.briefing
+    assert "Only this branch can be pushed: a pre-push hook rejects any other ref.\n" in b.briefing
 
 
 def test_without_a_repo_the_run_gets_an_empty_one_of_its_own(image):

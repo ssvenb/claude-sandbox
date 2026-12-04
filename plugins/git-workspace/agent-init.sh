@@ -25,21 +25,13 @@ AGENT_BRANCH_PREFIX="$BRANCH_PREFIX"
 AGENT_BRANCH="$AGENT_BRANCH_PREFIX/$RUN_DATE-$RUN_ID"
 export RUN_ID AGENT_BRANCH AGENT_BRANCH_PREFIX
 
-# Whether this run may push: a role whose GitHub token cannot (token-auth's github-app with access
-# review or read, a reviewer's) is not told to commit and push. What to do with the clone is its
-# role's briefing's to say; this only says where the clone is and that it stays where it is.
-case "${GH_ACCESS:-write}" in
-  review|read) gw_can_push= ;;
-  *) gw_can_push=1 ;;
-esac
-
 if [ -z "${REPO_URL:-}" ]; then
   git init -q -b "$AGENT_BRANCH" /workspace
   cd /workspace
   git config user.name "${agent_git_name:-$AGENT}"
   git config user.email "${agent_git_email:-$AGENT@sandbox.local}"
   echo "✅ Started an empty repository on branch $AGENT_BRANCH in /workspace (RUN_ID=$RUN_ID)"
-  printf 'You are working in a new git repository at /workspace, with no remote, on the branch %s, created for this sandbox run (RUN_ID=%s). Commit your work to this branch.' \
+  printf 'You are working in a new git repository at /workspace, with no remote, on the branch %s, created for this sandbox run (RUN_ID=%s).' \
     "$AGENT_BRANCH" "$RUN_ID" >> "$AGENT_PROMPT_FILE"
 else
   # A fresh, isolated clone — no bind-mount to the host checkout.
@@ -71,12 +63,10 @@ else
     printf 'You are resuming an existing sandbox run (RUN_ID=%s) on its existing branch %s.' \
       "$RUN_ID" "$AGENT_BRANCH" >> "$AGENT_PROMPT_FILE"
 
-    # Surface any existing PR so the agent pushes to it instead of opening a duplicate. A run that
-    # cannot push has no follow-up work to push to it.
-    pr=
-    [ -z "$gw_can_push" ] || pr=$(gh pr view "$AGENT_BRANCH" --json number,url,state \
+    # Surface any existing PR, so a role whose briefing has it open one updates that one instead.
+    pr=$(gh pr view "$AGENT_BRANCH" --json number,url,state \
            --jq 'select(.state=="OPEN") | "#\(.number) \(.url)"' 2>/dev/null || true)
-    [ -n "$pr" ] && printf ' A pull request already exists for this branch (%s); push follow-up work to this branch and do NOT open a new PR.' \
+    [ -n "$pr" ] && printf ' A pull request is already open for this branch: %s.' \
       "$pr" >> "$AGENT_PROMPT_FILE"
 
   else
@@ -85,14 +75,11 @@ else
     echo "✅ Created branch $AGENT_BRANCH off origin/$BASE_BRANCH in isolated /workspace (RUN_ID=$RUN_ID)"
 
     # stdout is invisible to the agent, so the branch has to reach it through the prompt — otherwise
-    # its first act is often to create one of its own, which the guard then rejects.
-    if [ -n "$gw_can_push" ]; then
-      printf 'You are working in an isolated clone at /workspace on the branch %s, created for this sandbox run (RUN_ID=%s) off %s. Commit and push your work to this branch.' \
-        "$AGENT_BRANCH" "$RUN_ID" "$BASE_BRANCH" >> "$AGENT_PROMPT_FILE"
-    else
-      printf 'You are working in an isolated clone at /workspace of the base branch %s, checked out as %s for this sandbox run (RUN_ID=%s).' \
-        "$BASE_BRANCH" "$AGENT_BRANCH" "$RUN_ID" >> "$AGENT_PROMPT_FILE"
-    fi
+    # its first act is often to create one of its own, which the guard then rejects. What the agent
+    # does with it (commit, push, open a pull request, or leave it as it is) is its role's briefing's
+    # to say: a reviewer's token cannot push at all.
+    printf 'You are working in an isolated clone at /workspace on the branch %s, created for this sandbox run (RUN_ID=%s) off %s.' \
+      "$AGENT_BRANCH" "$RUN_ID" "$BASE_BRANCH" >> "$AGENT_PROMPT_FILE"
   fi
 fi
 
@@ -106,12 +93,8 @@ if [ "${BRANCH_GUARD:-}" = 1 ]; then
   export GIT_CONFIG_COUNT=$((_n + 1))
   unset _n
 fi
-if [ -n "${REPO_URL:-}" ] && [ -z "$gw_can_push" ]; then
-  printf ' This run cannot push: leave the clone on %s.\n' "$BASE_BRANCH" >> "$AGENT_PROMPT_FILE"
-elif [ "${BRANCH_GUARD:-}" = 1 ] && [ -n "${REPO_URL:-}" ]; then
-  printf ' Only this branch can be pushed: a pre-push hook rejects any other ref. Push it by name (`git push origin %s`).\n' \
-    "$AGENT_BRANCH" >> "$AGENT_PROMPT_FILE"
+if [ "${BRANCH_GUARD:-}" = 1 ] && [ -n "${REPO_URL:-}" ]; then
+  printf ' Only this branch can be pushed: a pre-push hook rejects any other ref.\n' >> "$AGENT_PROMPT_FILE"
 else
   printf ' Stay on this branch for all of your work.\n' >> "$AGENT_PROMPT_FILE"
 fi
-unset gw_can_push

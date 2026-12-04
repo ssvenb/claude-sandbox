@@ -197,7 +197,7 @@ def test_git_workspace_clones_and_branches_off_the_default_branch(sb, relocated)
     run, said = provision(sb, relocated, REPO_URL=origin)
     assert said[2] == "claude-code/20260102-abc123" and said[5] == ""  # no guard asked for
     assert git("log", "-1", "--format=%s", cwd=sb.tmp / "ws") == "trunk\n"
-    assert "created for this sandbox run (RUN_ID=abc123) off trunk. Commit and push" in run.prompt
+    assert "created for this sandbox run (RUN_ID=abc123) off trunk." in run.prompt
     _, said = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main")  # into a fresh /workspace
     assert git("log", "-1", "--format=%s", cwd=sb.tmp / "ws") == "main\n"
 
@@ -207,8 +207,7 @@ def test_git_workspace_guards_the_branch_after_hooks_already_configured(sb, relo
                     GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="safe.directory", GIT_CONFIG_VALUE_0="*",
                     after='echo "$GIT_CONFIG_COUNT $GIT_CONFIG_KEY_1=$GIT_CONFIG_VALUE_1"').ok()
     assert run.out.splitlines()[-1] == f"2 core.hooksPath={REPO}/plugins/git-workspace/bin/hooks"
-    assert run.prompt.endswith(" Only this branch can be pushed: a pre-push hook rejects any other ref. "
-                               "Push it by name (`git push origin claude-code/20260102-abc123`).\n")
+    assert run.prompt.endswith(" Only this branch can be pushed: a pre-push hook rejects any other ref.\n")
 
 
 def test_git_workspace_names_a_runs_identity_after_its_explicit_prefix_unless_the_project_does(sb, relocated):
@@ -227,8 +226,8 @@ def test_git_workspace_resumes_the_runs_branch_and_points_at_its_pull_request(sb
     assert said[0] == said[2] == "claude-code/20251231-abc123"  # the day it was created
     assert git("log", "-1", "--format=%s", cwd=sb.tmp / "ws") == "claude-code/20251231-abc123\n"
     assert run.prompt.startswith("You are resuming an existing sandbox run (RUN_ID=abc123) on its existing branch "
-                                 "claude-code/20251231-abc123. A pull request already exists for this branch "
-                                 "(#7 https://github.com/o/r/pull/7); push follow-up work to this branch and do NOT open a new PR.")
+                                 "claude-code/20251231-abc123. A pull request is already open for this branch: "
+                                 "#7 https://github.com/o/r/pull/7.")
     assert (sb.home / "gh-calls").read_text().startswith("pr view claude-code/20251231-abc123 --json number,url,state")
     sb.stub("gh", "exit 1")  # none open, or no gh at all
     run, _ = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", RESUME="1")
@@ -240,25 +239,12 @@ def test_git_workspace_resuming_a_run_that_never_pushed_starts_its_branch_afresh
     assert said[2] == "claude-code/20260102-abc123" and "off main" in run.prompt
 
 
-def test_git_workspace_does_not_tell_a_run_that_cannot_push_to_commit_and_push(sb, relocated):
-    """A role whose GitHub token cannot push (access review or read, a reviewer's) is told where its
-    clone is and that it stays on the base branch, not to commit and push (#185)."""
-    origin = origin_with(sb, "main")
-    for access in ("review", "read"):
-        run, said = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", BRANCH_GUARD="1", GH_ACCESS=access)
-        assert said[2] == "claude-code/20260102-abc123"
-        assert run.prompt == (f"You are working in an isolated clone at {sb.tmp}/ws of the base branch main, checked out "
-                              "as claude-code/20260102-abc123 for this sandbox run (RUN_ID=abc123). "
-                              "This run cannot push: leave the clone on main.\n")
-    for access in ("write", "merge"):
-        run, _ = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", BRANCH_GUARD="1", GH_ACCESS=access)
-        assert "Commit and push your work to this branch." in run.prompt
-        assert "Only this branch can be pushed" in run.prompt
-
-
-def test_git_workspace_resuming_a_run_that_cannot_push_points_at_no_pull_request(sb, relocated):
+def test_git_workspace_tells_no_run_to_commit_push_or_open_a_pull_request(sb, relocated):
+    """Where the clone is and on which branch is git-workspace's to say; what to do with it is the
+    role's briefing's: a reviewer's token cannot push (#185)."""
     origin = origin_with(sb, "main", "claude-code/20251231-abc123")
-    sb.stub("gh", 'echo "$*" >>"$HOME/gh-calls"; echo "#7 https://github.com/o/r/pull/7"')
-    run, _ = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", RESUME="1", GH_ACCESS="review")
-    assert "pull request" not in run.prompt and "push follow-up" not in run.prompt
-    assert not (sb.home / "gh-calls").exists()
+    sb.stub("gh", 'echo "#7 https://github.com/o/r/pull/7"')
+    for env in ({}, {"REPO_URL": origin, "BRANCH_GUARD": "1"}, {"REPO_URL": origin, "RESUME": "1"}):
+        prompt = provision(sb, relocated, BASE_BRANCH="main", **env)[0].prompt.lower()
+        assert "commit" not in prompt and "push it" not in prompt and "push your" not in prompt
+        assert "push follow-up" not in prompt and "open a new pr" not in prompt

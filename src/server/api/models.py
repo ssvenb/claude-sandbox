@@ -11,7 +11,7 @@ web/src/api/events.ts).
 """
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 
 class Shape(BaseModel):
@@ -122,6 +122,11 @@ class Failed(Shape):
 
 class SignInStatus(Shape):
     signedIn: bool
+
+
+class Suggestions(RootModel[Dict[str, Union[List[str], str]]]):
+    """What an agent suggests for its settings, by the key an item's `suggest` names: the names, or
+    why there are none."""
 
 
 class Synced(Shape):
@@ -265,6 +270,8 @@ class SettingSpec(BaseModel):
     section: str = Field(None, description="Where the form shows it: a section the sandbox defines (its key), else one of its owner's own, titled so; its owner's section by default")
     groupBy: str = Field(None, description="A list of objects shown in groups by this field's value")
     when: Dict[str, List[Any]] = Field(None, json_schema_extra={"tsType": "Record<string, Json[]>"}, description='Shown only while these settings hold one of these values')
+    suggest: str = Field(None, description="An agent's: the key of its suggestions (GET suggestFrom) its entries may be picked from")
+    suggestFrom: str = Field(None, description="Where the page gets the suggestions (the server sets it)")
 
 
 class SettingsPart(Shape):

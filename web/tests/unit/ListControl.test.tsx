@@ -1,5 +1,5 @@
 import { fireEvent, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { control } from './controls';
 
 const add = () => fireEvent.click(screen.getByRole('button', { name: 'Add' }));
@@ -56,5 +56,38 @@ describe('ListControl', () => {
     expect([...container.querySelectorAll('h5')].map(h => h.textContent)).toEqual(['No type', 'gcp', 'ssh']);
     add();
     expect(container.querySelector('.entries > .item b')!.textContent).toBe('#4');
+  });
+
+  describe('with suggestions', () => {
+    afterEach(() => vi.unstubAllGlobals());
+    const serve = (body: unknown, ok = true) => {
+      const fetch = vi.fn(async () => ({ ok, json: async () => body }));
+      vi.stubGlobal('fetch', fetch);
+      return fetch;
+    };
+    const items = (url: string) => ({ type: 'string' as const, suggest: 'connectors', suggestFrom: url });
+
+    it('offers the names not in the list yet, each added with a click', async () => {
+      const fetch = serve({ connectors: ['Google Drive', 'Notion', 'Linear'], servers: [] });
+      const { draft } = control({ type: 'list', items: items('/s1') }, ['Notion']);
+      fireEvent.click(await screen.findByRole('button', { name: 'Add Google Drive' }));
+      expect(draft).toEqual({ value: ['Notion', 'Google Drive'] });
+      expect(screen.queryByRole('button', { name: 'Add Google Drive' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Add Notion' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Add Linear' })).toBeTruthy();
+      expect(fetch).toHaveBeenCalledWith('/s1', undefined);
+    });
+
+    it('says why there are none', async () => {
+      serve({ connectors: 'sign in to Claude on this machine' });
+      control({ type: 'list', items: items('/s2') });
+      expect(await screen.findByText('sign in to Claude on this machine')).toBeTruthy();
+    });
+
+    it('says why they could not be fetched', async () => {
+      serve({ error: 'claude is not installed' }, false);
+      control({ type: 'list', items: items('/s3') });
+      expect(await screen.findByText('claude is not installed')).toBeTruthy();
+    });
   });
 });

@@ -163,3 +163,31 @@ def test_the_command_line_prints_the_plan_or_says_what_is_wrong(host, capsys):
     assert json.loads(capsys.readouterr().out)["routes"][0]["name"] == "anthropic"
     assert routes.main(["--port", "47920", "--dir", str(host.dir), "--home", str(host.home), "--mcp", "{"]) == 1
     assert "❌ claude: the claude agent's mcp setting must be JSON" in capsys.readouterr().err
+
+
+def test_suggestions_are_your_connectors_and_your_configs_servers(host, monkeypatch):
+    monkeypatch.setattr(routes, "list_connectors", lambda tok: (host.seen.append(tok), CONNECTORS + [{"id": "x"}])[1])
+    got = routes.suggest(host.dir, host.home, core=load("src/services/credproxy/proxy.py"))
+    assert got == {"connectors": sorted([c.get("display_name") or c["id"] for c in CONNECTORS] + ["x"]),
+                   "servers": ["events", "linear", "local", "weird"]}
+    assert host.seen == ["a1"]
+
+
+def test_suggestions_say_why_they_cannot_list_connectors(host, monkeypatch):
+    def down(token):
+        raise OSError("network is down")
+    monkeypatch.setattr(routes, "list_connectors", down)
+    core = load("src/services/credproxy/proxy.py")
+    assert routes.suggest(host.dir, host.home, core)["connectors"] == "could not list your claude.ai connectors: network is down"
+    (host.dir / ".credentials.json").unlink()
+    (host.home / ".claude.json").write_text("{")
+    got = routes.suggest(host.dir, host.home, core)
+    assert got["servers"] == [] and "no Claude login" in got["connectors"]
+
+
+def test_the_command_line_prints_the_suggestions(host, monkeypatch, capsys):
+    monkeypatch.setattr(routes, "list_connectors", lambda tok: CONNECTORS[:1])
+    monkeypatch.setenv("CLAUDE_HOME_DIR", str(host.dir))
+    monkeypatch.setenv("HOME", str(host.home))
+    assert routes.main(["--suggest"]) == 0
+    assert json.loads(capsys.readouterr().out)["servers"] == ["events", "linear", "local", "weird"]

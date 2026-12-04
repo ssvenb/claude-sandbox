@@ -1,4 +1,6 @@
-"""An agent's CLI signed in on this machine: the link its sign-in prints, the code that page ends on."""
+"""An agent's CLI signed in on this machine: the link its sign-in prints, the code that page ends on.
+And what an agent suggests for its settings, which it may need that login for."""
+import json
 import os
 import re
 import shutil
@@ -8,6 +10,9 @@ from pathlib import Path
 
 from domain import errors, projects
 from infra import paths
+
+from orchestrator import Die, scopes
+from orchestrator import config as project_config
 
 signing_in = {}  # agent → its sign-in command under way, waiting for its code
 sign_in_lock = threading.Lock()
@@ -81,3 +86,30 @@ def sign_in_code(agent, code):
                            stderr=subprocess.DEVNULL, timeout=60, check=False)
         except (OSError, subprocess.TimeoutExpired):
             pass
+
+
+def suggestions(agent):
+    """What an agent's `suggest` command (agent.json) prints, run in its directory with its system
+    settings: {key: [name, ...] or why there are none}, which the settings form offers its lists'
+    entries from (an item's `suggest` names the key)."""
+    command = _agent_command(agent, "suggest", "suggestions")
+    meta = projects._manifest(paths.AGENTS / agent / "agent.json") or {}
+    try:
+        mine = (scopes.load_system(os.environ).get("agents") or {}).get(agent) or {}
+    except Die:
+        mine = {}
+    env = {**os.environ, **{s["env"]: project_config.env_value(s, mine[s["key"]]) for s in meta.get("settings", [])
+                            if s.get("scope") == "system" and s.get("env") and s.get("key") in mine}}
+    try:
+        done = subprocess.run(command, cwd=paths.AGENTS / agent, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise ValueError(f"cannot list suggestions: {e}")
+    try:
+        found = json.loads(done.stdout) if done.returncode == 0 else None
+    except ValueError:
+        found = None
+    if not isinstance(found, dict) or not all(
+            isinstance(v, str) or (isinstance(v, list) and all(isinstance(n, str) for n in v)) for v in found.values()):
+        raise ValueError(f"{' '.join(command)} gave no suggestions:\n{(done.stdout + done.stderr)[-2000:]}")
+    return found

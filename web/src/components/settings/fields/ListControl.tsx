@@ -1,4 +1,6 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { message } from '../../../api/client';
+import { getSuggestions } from '../../../api/sessions';
 import type { Json, SettingSpec } from '../../../api/types';
 import type { ControlProps } from '../Control';
 import { isObject, type Slot, type Value } from '../slots';
@@ -16,6 +18,34 @@ function ChoiceChips({ items, name, id, list, put }: { items: SettingSpec; name:
           {String(c)}
         </label>
       ))}
+    </div>
+  );
+}
+
+/** What an agent suggests for a list's entries (`suggest`, from `suggestFrom`): the names, or why
+ *  there are none; undefined while they come, or for a list without. */
+function useSuggestions(items: SettingSpec): string[] | string | undefined {
+  const [got, setGot] = useState<string[] | string>();
+  const { suggest, suggestFrom } = items;
+  useEffect(() => {
+    if (!suggest || !suggestFrom) return;
+    let live = true;
+    getSuggestions(suggestFrom).then(
+      all => live && setGot(all[suggest] ?? []),
+      e => live && setGot(message(e)));
+    return () => { live = false; };
+  }, [suggest, suggestFrom]);
+  return got;
+}
+
+/** The suggestions not in the list yet, a chip each that adds it; or why there are none. */
+function Suggested({ got, list, add }: { got: string[] | string | undefined; list: Json[]; add: (name: string) => void }) {
+  if (typeof got === 'string') return <p className="suggested hint">{got}</p>;
+  const left = (got ?? []).filter(n => !list.includes(n));
+  if (!left.length) return null;
+  return (
+    <div className="suggested chips">
+      {left.map(n => <button type="button" key={n} aria-label={'Add ' + n} onClick={() => add(n)}>+ {n}</button>)}
     </div>
   );
 }
@@ -49,7 +79,7 @@ function Item({ items, v, i, slot, name, drop, grouped }: { items: SettingSpec; 
 }
 
 /** A list: a row per entry with its own remove button, objects as cards; a list of a few choices
- *  is a set of chips to tick. */
+ *  is a set of chips to tick. One an agent suggests entries for offers those, a chip each. */
 export function ListControl({ spec, slot, name, set, id }: ControlProps) {
   const items: SettingSpec = spec.items ?? { type: 'string' };
   const box = useRef<HTMLDivElement>(null);
@@ -59,6 +89,7 @@ export function ListControl({ spec, slot, name, set, id }: ControlProps) {
   const old = useRef(((slot.get() as Json[] | undefined) ?? []).length);  // grouped: the entries there before any was added
   const list = (): Json[] => (slot.get() as Json[] | undefined) ?? [];
   const put = (a: Json[]) => set(a.length ? a : undefined);
+  const suggested = useSuggestions(items);
   if (items.type === 'enum') return <ChoiceChips items={items} name={name} id={id} list={list} put={put} />;
 
   const at = (i: number): Slot => ({
@@ -113,6 +144,7 @@ export function ListControl({ spec, slot, name, set, id }: ControlProps) {
         );
       })}
       <button type="button" className="add" onClick={add}>Add</button>
+      <Suggested got={suggested} list={list()} add={n => put([...list(), n])} />
     </div>
   );
 }

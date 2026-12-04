@@ -1,7 +1,7 @@
 // The server's API, call by call: its resources, as src/server/api's routes name them.
 import { api, del, post, put } from './client';
 import type { Answers } from './events';
-import type { AppState, AuthConfig, AuthFileInfo, Group, JsonObject, NewSession, Offer, Picture, ProjectConfig, Upload, ProjectInfo, Session } from './types';
+import type { AppState, AuthConfig, AuthFileInfo, Group, JsonObject, NewSession, Offer, Picture, ProjectConfig, Upload, ProjectInfo, Session, Suggestions } from './types';
 
 const session = (id: string) => `/api/sessions/${encodeURIComponent(id)}`;
 const project = (name: string) => `/api/projects/${encodeURIComponent(name)}`;
@@ -76,3 +76,17 @@ export const syncServer = () => post<{ restarting: boolean }>('/api/server/sync'
 export const signInUrl = (agent: string) => `/api/agents/${part(agent)}/sign-in`;
 export const sendSignInCode = (agent: string, code: string) => post(signInUrl(agent), { code });
 export const getSignInStatus = (agent: string) => api<{ signedIn: boolean }>(`/api/agents/${part(agent)}/sign-in-status`);
+
+const suggested = new Map<string, Promise<Suggestions>>();
+/** What an agent suggests for its settings, from a spec's `suggestFrom`: fetched once for the lists
+ *  of a form drawn together, again after a while (a connector added meanwhile) or a failure. */
+export function getSuggestions(url: string): Promise<Suggestions> {
+  let got = suggested.get(url);
+  if (!got) {
+    got = api<Suggestions>(url);
+    suggested.set(url, got);
+    const forget = () => suggested.delete(url);
+    got.then(() => setTimeout(forget, 30_000), forget);
+  }
+  return got;
+}

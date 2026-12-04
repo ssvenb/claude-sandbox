@@ -309,6 +309,10 @@ export interface SettingSpec {
   groupBy?: string;
   /** Shown only while these settings hold one of these values */
   when?: Record<string, Json[]>;
+  /** An agent's: the key of its suggestions (GET suggestFrom) its entries may be picked from */
+  suggest?: string;
+  /** Where the page gets the suggestions (the server sets it) */
+  suggestFrom?: string;
   [key: string]: unknown;
 }
 
@@ -334,6 +338,12 @@ export interface Start {
   label: string;
   task: string;
 }
+
+/**
+ * What an agent suggests for its settings, by the key an item's `suggest` names: the names, or
+ * why there are none.
+ */
+export type Suggestions = Record<string, string[] | string>;
 
 export interface Synced {
   /** Under systemd: the server restarts itself */

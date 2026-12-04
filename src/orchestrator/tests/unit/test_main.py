@@ -175,7 +175,9 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
     assert (host.mode, host.args, host.finished) == ("host", (), True)
     assert (host.env["HOST_CWD"], host.env["RUN_ID"], host.env["AGENT"], host.env["ENABLED_PLUGINS"],
             host.env["RESUME"], host.env["AGENT_DIR"]) == (str(sb.cwd), run_id, "claude", "demo", "0", str(REPO / "agents/claude"))
-    assert host.env["CLAUDE_CODE_OAUTH_TOKEN"] == "t" and host.env["SANDBOX_AUTH_FILE"] == sb.env["SANDBOX_AUTH_FILE"]
+    # The token's name, not the token: the stage's proxy reads it from the authentications itself.
+    assert host.env["CLAUDE_AUTH"] == "tok" and host.env["SANDBOX_AUTH_FILE"] == sb.env["SANDBOX_AUTH_FILE"]
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in host.env and "t" not in host.env.values()
     out = capsys.readouterr().out
     for line in (f"📄 Project config: {sb.tmp / 'project.json'}", "⚙️  Project settings: agentVersion agents.claude.auth",
                  "🔐 Authentication: tok", "🤖 Agent: claude", "🔌 Plugins: demo"):

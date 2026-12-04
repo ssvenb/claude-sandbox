@@ -9,6 +9,8 @@ export HOME=/home/node
 . /usr/local/lib/sandbox/plugins.sh
 # shellcheck source=src/contract/container/agents.sh
 . /usr/local/lib/sandbox/agents.sh
+# shellcheck source=src/contract/container/credential-proxy.sh
+. /usr/local/lib/sandbox/credential-proxy.sh
 
 # Plugins append briefing lines here; the joined text is handed to the agent's launch.sh. This
 # script's stdout is NOT visible to the agent, so context that must reach it travels this way.
@@ -17,6 +19,10 @@ AGENT_PROMPT_FILE=$(mktemp)
 export AGENT_PROMPT_FILE
 [ -z "${ROLE_BRIEFING:-}" ] || printf '%s\n' "$ROLE_BRIEFING" >"$AGENT_PROMPT_FILE"
 unset ROLE_BRIEFING
+
+# The host's credential proxies first (their routes: the project's APIs, the agent's own model), so
+# every stage after may reach them.
+credential_proxy_forward
 
 # The agent seeds its own config first, then the plugins authenticate, provision /workspace and
 # set up guardrails. With every plugin off, /workspace is simply an empty directory.

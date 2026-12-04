@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Credential-injecting reverse proxies, one per route, each on its own unix socket.
+"""The core credential proxy: credential-injecting reverse proxies, one per route, each on its own
+unix socket. Any agent or plugin declares routes for it (src/contract/host/credential-proxy.sh's
+credential_proxy_serve): upstream-proxy the project's, the claude agent Anthropic's.
 
 Runs on the HOST, where the long-lived secrets live. The container gets only the sockets, so the
 agent can *use* an upstream API without ever holding the key that authenticates to it.
@@ -24,11 +26,19 @@ Each route in routes.json:
   allowMethods   HTTP methods the proxy will relay (default: every method)
   allowPaths     path prefixes the proxy will relay, matched on whole segments; a path with a
                  dot segment (even percent-encoded) is always refused (default: every path)
-  auth           how the credential is injected, see _Injector below
+  auth           how the credential is injected, see _Injector below: a credential named in the
+                 authentications file, or a provider of an agent's or a plugin's
   maxBodyBytes   request body cap (default 8 MiB)
   port           loopback port the container reaches this route on, used to derive localUrl
   localUrl       what the sandbox calls this upstream (default http://127.0.0.1:<port>)
   rewriteUrls    rewrite localUrl <-> upstream in bodies and headers (default true)
+  stream         relay the response as it arrives rather than once it is complete (default
+                 false): server-sent events, an API's streamed answers; never rewritten
+  brief          whether the agent's briefing lists the route (default true)
+
+Each <socket-dir>/<container>/ holds, beside the sockets, a `routes` file: a line "<port> <name>
+<brief 1|0>" per route of a port, which the container's forwarder
+(src/contract/container/credential-proxy.sh) reads — it is mounted read-only.
 
 The rewrite keeps the real endpoint, not just the credential, on the host: the container knows only
 the dummy localUrl, which is swapped for the upstream on the way out and swapped back on the way
@@ -41,8 +51,11 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime
+import hashlib
+import importlib.util
 import json
 import os
+import re
 import socketserver
 import sys
 import threading
@@ -54,6 +67,12 @@ from http.server import BaseHTTPRequestHandler
 
 DEFAULT_MAX_BODY = 8 * 1024 * 1024
 TIMEOUT = 120
+STREAM_TIMEOUT = 600  # a streamed answer may idle between events far longer than a plain one takes
+NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+# Where a provider may be: an agent's or a plugin's own code, in this checkout. A provider is code run
+# in this process; a route's file names one, and only the stages, never a project's file, write it.
+SANDBOX = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+PROVIDER_ROOTS = tuple(os.path.join(SANDBOX, d) + os.sep for d in ("agents", "plugins"))
 
 # Hop-by-hop headers, plus the ones we own: the client's idea of Host and of authentication is
 # never forwarded — that is the whole point.
@@ -76,7 +95,7 @@ STRIP_RESPONSE_HEADERS = {
 
 
 def log(msg: str) -> None:
-    print(f"[upstream-proxy] {msg}", file=sys.stderr, flush=True)
+    print(f"[credential-proxy] {msg}", file=sys.stderr, flush=True)
 
 
 def _rewritable(content_type: str) -> bool:
@@ -90,8 +109,9 @@ AUTH_FILE = None  # --auth-file
 USABLE = ("api-key", "oauth2-client", "gcp-service-account")
 
 
-def credential(name: str) -> dict:
-    """The entry called `name` in AUTH_FILE, of a type a route can use."""
+def credential(name: str, usable: tuple = USABLE, required: dict | None = None) -> dict:
+    """The entry called `name` in AUTH_FILE, of a type a route can use (a provider names its own
+    `usable` types, and the fields each `required`)."""
     if not AUTH_FILE:
         raise ValueError(f"auth.credential '{name}' needs the authentications file (--auth-file)")
     try:
@@ -104,18 +124,41 @@ def credential(name: str) -> dict:
     entry = entries.get(name) if isinstance(entries, dict) else None
     if not isinstance(entry, dict):
         raise ValueError(f"auth.credential '{name}': {AUTH_FILE} has no authentication of that name")
-    if entry.get("type") not in USABLE:
-        raise ValueError(f"auth.credential '{name}' is a {entry.get('type')}; a route takes an {', '.join(USABLE)}")
-    for key in {"api-key": ["key"], "oauth2-client": ["tokenUrl", "clientId", "clientSecret"]}.get(entry["type"], []):
+    if entry.get("type") not in usable:
+        raise ValueError(f"auth.credential '{name}' is a {entry.get('type')}; a route takes an {', '.join(usable)}")
+    needed = {"api-key": ["key"], "oauth2-client": ["tokenUrl", "clientId", "clientSecret"]} if required is None else required
+    for key in needed.get(entry["type"], []):
         if not entry.get(key):
             raise ValueError(f"auth.credential '{name}' lacks {key}")
     return entry
 
 
+def load_provider(path: str, options: dict):
+    """A provider: the Python file at `path`, an agent's or a plugin's, whose
+    `provider(options, core)` returns what has a `headers()` (the headers that authenticate a
+    request; it is asked again for every request, and caches, refreshes and locks as it needs).
+    `core` is this module: its credential(), log() and TIMEOUT. Raises ValueError for a bad
+    configuration, at startup."""
+    real = os.path.realpath(path) if isinstance(path, str) else ""
+    if not (real.endswith(".py") and real.startswith(PROVIDER_ROOTS) and os.path.isfile(real)):
+        raise ValueError(f"auth.provider {path!r} is not a provider of an agent's or a plugin's "
+                         f"(a .py file under {' or '.join(PROVIDER_ROOTS)})")
+    name = "credential_provider_" + hashlib.sha256(real.encode()).hexdigest()[:12]
+    spec = importlib.util.spec_from_file_location(name, real)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    if not callable(getattr(module, "provider", None)):
+        raise ValueError(f"auth.provider {path!r} has no provider(options, core)")
+    if not isinstance(options, dict):
+        raise ValueError("auth.options must be an object")
+    return module.provider(options, sys.modules[__name__])
+
+
 class _Injector:
     """Turns a route's `auth` block into the headers that authenticate to the upstream: the type of
     the credential it names says how — an api-key as it is (in `header`, else as a bearer token),
-    an oauth2-client's or a gcp-service-account's minted token as a bearer token."""
+    an oauth2-client's or a gcp-service-account's minted token as a bearer token. Or, instead of a
+    credential, a `provider` (with its `options`): an agent's or a plugin's code that says itself."""
 
     def __init__(self, spec: dict):
         self.spec = spec
@@ -123,11 +166,20 @@ class _Injector:
         self._lock = threading.Lock()
         self._token = None
         self._expires = 0.0
+        self.provider = None
+        if spec.get("provider") is not None:
+            if self.name:
+                raise ValueError("auth takes a credential or a provider, not both")
+            self.provider = load_provider(spec["provider"], spec.get("options") or {})
 
     def kind(self) -> str:
+        if self.provider is not None:
+            return "provider"
         return credential(self.name)["type"] if self.name else "none"
 
     def headers(self) -> dict:
+        if self.provider is not None:
+            return dict(self.provider.headers())
         if not self.name:
             return {}
         entry = credential(self.name)
@@ -249,6 +301,9 @@ def _has_dot_segment(path: str) -> bool:
 class _Route:
     def __init__(self, cfg: dict):
         self.name = cfg["name"]
+        # It names a socket file, and a line of the container's routes file.
+        if not isinstance(self.name, str) or not NAME.fullmatch(self.name):
+            raise ValueError(f"route {self.name!r}: a name takes letters, digits, '_', '-' and '.'")
         containers = cfg.get("containers", "both")
         if containers not in ("sandbox", "siblings", "both"):
             raise ValueError(f"route '{self.name}': containers is sandbox, siblings or both, not {containers!r}")
@@ -271,7 +326,7 @@ class _Route:
         auth = cfg.get("auth") or {}
         # An unknown key would otherwise run with no credential at all, and the upstream answers
         # the agent's request with a bare 401.
-        unknown = sorted(set(auth) - {"credential", "header", "accessBoundary"})
+        unknown = sorted(set(auth) - {"credential", "header", "accessBoundary", "provider", "options"})
         if unknown:
             raise ValueError(f"route '{self.name}': auth.{', auth.'.join(unknown)} is not a key auth reads; "
                              "name an authentication in auth.credential")
@@ -285,6 +340,12 @@ class _Route:
         # container's forwarder — so that the real hostname can stay out of the repo's
         # config and out of the container's environment entirely.
         port = cfg.get("port")
+        try:
+            self.port = None if port in (None, "") else int(port)
+        except (TypeError, ValueError):
+            raise ValueError(f"route '{self.name}': port must be a number, not {port!r}") from None
+        self.stream = bool(cfg.get("stream", False))
+        self.brief = bool(cfg.get("brief", True))
         self.local_url = str(cfg.get("localUrl") or (f"http://127.0.0.1:{port}" if port else "")).rstrip("/")
         self._out_pairs: list[tuple[bytes, bytes]] = []
         self._in_pairs: list[tuple[bytes, bytes]] = []
@@ -331,7 +392,7 @@ class _Route:
 def _handler_for(route: _Route):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
-        server_version = "upstream-proxy"
+        server_version = "credential-proxy"
 
         def log_message(self, fmt, *args):  # noqa: A002 - BaseHTTPRequestHandler API
             log(f"{route.name}: {fmt % args}")
@@ -379,8 +440,11 @@ def _handler_for(route: _Route):
             url = route.upstream + self.path
             req = urllib.request.Request(url, data=body, headers=headers, method=self.command)
             try:
-                with _open(req, timeout=TIMEOUT) as resp:
-                    self._respond(resp.status, resp.headers.items(), resp.read())
+                with _open(req, timeout=STREAM_TIMEOUT if route.stream else TIMEOUT) as resp:
+                    if route.stream:
+                        self._stream(resp)
+                    else:
+                        self._respond(resp.status, resp.headers.items(), resp.read())
             except urllib.error.HTTPError as exc:
                 # Pass upstream errors through verbatim: the agent needs to see a real 404/429, and a
                 # 3xx is the agent's to follow, back through this proxy, or not.
@@ -404,6 +468,28 @@ def _handler_for(route: _Route):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def _stream(self, resp) -> None:
+            """The answer as it arrives, chunk by chunk (a route's `stream`): headers as _respond
+            sends them, the body neither buffered nor rewritten."""
+            self.send_response(resp.status)
+            for key, value in resp.headers.items():
+                if key.lower() not in STRIP_RESPONSE_HEADERS:
+                    self.send_header(key, value)
+            if self.command == "HEAD" or resp.status in (204, 304) or resp.status < 200:
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            try:
+                while chunk := resp.read1(65536):
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+                    self.wfile.flush()
+                self.wfile.write(b"0\r\n\r\n")
+            except Exception as exc:  # the agent hung up, or the upstream broke off: nothing to answer
+                self.log_message("stream ended early: %s", exc)
+                self.close_connection = True
 
         def __getattr__(self, name):
             # http.server dispatches to do_<METHOD> and answers 501 where there is none; route every
@@ -442,13 +528,32 @@ def main() -> int:
     with open(routes_file, encoding="utf-8") as fh:
         raw = json.load(fh)
 
-    servers = []
+    routes = []
     for cfg in raw:
         try:
-            route = _Route(cfg)
+            routes.append(_Route(cfg))
         except (ValueError, RuntimeError) as e:  # a misconfigured route or no host login: what is wrong, not a traceback
-            log(f"route '{cfg.get('name')}': {e}")
+            log(f"route '{cfg.get('name') if isinstance(cfg, dict) else cfg}': {e}")
             return 1
+
+    # Each container's routes file, before any socket: the stage waits for the sockets, and the
+    # container's forwarder reads the file.
+    for containers in ("sandbox", "siblings"):
+        mine = [r for r in routes if containers in r.containers]
+        if not mine:
+            continue
+        directory = os.path.join(sock_dir, containers)
+        os.makedirs(directory, exist_ok=True)
+        os.chmod(directory, 0o755)  # whatever the umask: the agent's uid need not be yours
+        listing = "".join(f"{r.port} {r.name} {int(r.brief)}\n" for r in mine if r.port)
+        tmp = os.path.join(directory, ".routes.tmp")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(listing)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, os.path.join(directory, "routes"))
+
+    servers = []
+    for route in routes:
         handler = _handler_for(route)
         for containers in route.containers:
             path = os.path.join(sock_dir, containers, f"{route.name}.sock")
@@ -456,8 +561,6 @@ def main() -> int:
             if len(path.encode()) > 100:
                 log(f"socket path too long ({len(path)} bytes): {path}")
                 return 1
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            os.chmod(os.path.dirname(path), 0o755)  # whatever the umask: the agent's uid need not be yours
             if os.path.exists(path):
                 os.unlink(path)
             servers.append(_UnixServer(path, handler))

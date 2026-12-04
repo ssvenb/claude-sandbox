@@ -325,12 +325,11 @@ def test_token_auth_gcp_service_account_without_a_token_fails_the_boot(image):
     assert "E2E-REPORT" not in done.stdout
 
 
-UPSTREAM = {"UPSTREAM_PROXY_PORTS": "api:8099"}
-
-
 def test_upstream_proxy_reaches_the_upstream_with_the_hosts_credential(image):
+    """The core's forwarder (agent-setup.sh) bridges the mounted socket to the route's port, as the
+    routes file beside it says."""
     b = boot(image, "e2e-upstream upstream-proxy",
-             "curl -sf -H 'Authorization: Bearer placeholder' http://127.0.0.1:8099/hello", **UPSTREAM)
+             "curl -sf -H 'Authorization: Bearer placeholder' http://127.0.0.1:8099/hello")
     seen = json.loads(b.out)
     assert seen["path"] == "/hello" and seen["headers"]["Authorization"] == "Bearer upstream-secret"
     assert "upstream-secret" not in json.dumps(b.env)

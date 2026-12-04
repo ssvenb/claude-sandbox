@@ -134,12 +134,16 @@ RUN chown -R root:root /opt/plugins \
 # The frameworks the boot scripts source, the settings merger, and the base policy the plugin settings.json fragments are merged into at runtime.
 COPY src/contract/container/plugins.sh /usr/local/lib/sandbox/plugins.sh
 COPY src/contract/container/agents.sh /usr/local/lib/sandbox/agents.sh
+# The core credential proxy's container half: its routes' loopback ports, bridged to the host's sockets.
+COPY src/contract/container/credential-proxy.sh /usr/local/lib/sandbox/credential-proxy.sh
+COPY src/credproxy/forward.py /usr/local/lib/sandbox/forward.py
 # What the agents' chat bridges (agents/<name>/chat.mjs) share: the wire to the web UI.
 COPY src/services/chat/chat-bridge.mjs /usr/local/lib/sandbox/chat-bridge.mjs
 COPY src/services/settings/merge-settings.py /usr/local/bin/merge-settings.py
 COPY src/services/settings/settings-base.json /usr/local/share/sandbox/settings-base.json
-RUN chmod 555 /usr/local/bin/merge-settings.py \
+RUN chmod 555 /usr/local/bin/merge-settings.py /usr/local/lib/sandbox/forward.py \
     && chmod 444 /usr/local/lib/sandbox/plugins.sh /usr/local/lib/sandbox/agents.sh \
+                 /usr/local/lib/sandbox/credential-proxy.sh \
                  /usr/local/lib/sandbox/chat-bridge.mjs \
                  /usr/local/share/sandbox/settings-base.json
 

@@ -383,7 +383,7 @@ stay out of it; the image is tagged per agent, so switching back and forth doesn
 
 | Agent | CLI | Credentials | Launched as |
 |-------|-----|-------------|-------------|
-| `claude` | Claude Code (`@anthropic-ai/claude-code`, npm) | a `claude-token` authentication named by `CLAUDE_AUTH`, or `CLAUDE_HOME_MOUNT` (on by default) | `claude --dangerously-skip-permissions --effort ${CLAUDE_EFFORT:-medium} [--append-system-prompt briefing]` |
+| `claude` | Claude Code (`@anthropic-ai/claude-code`, npm) | a `claude-token` authentication named by `CLAUDE_AUTH`, or your login with `CLAUDE_HOME_MOUNT` (on by default); both stay on the host, behind the [credential proxy](#the-credential-proxy) | `claude --dangerously-skip-permissions --effort ${CLAUDE_EFFORT:-medium} [--append-system-prompt briefing]` |
 | `copilot` | GitHub Copilot CLI (`@github/copilot`, npm) | a `copilot-token` authentication named by `COPILOT_AUTH`, or `COPILOT_HOME_MOUNT` (on by default) | `copilot --allow-all [-i briefing]` |
 
 ### Anatomy of an agent
@@ -434,15 +434,52 @@ An optional `signedIn` is a command that exits 0 while the CLI is signed in
 (`["claude", "auth", "status"]`): with it, `GET /api/agents/<name>/sign-in-status` answers
 `{"signedIn": …}`, the agent's row says which, and `SignIn` asks to sign in again when it is not.
 An optional `after-sign-in.sh` in the agent's directory is what the server runs (`sh`, as its own
-user) once a sign-in succeeded: Claude's puts the new login into the `~/.claude` copy of every
-session still running, so none stays signed out.
+user) once a sign-in succeeded, e.g. to hand the new login to the runs still going. Claude needs
+none: its runs never hold the login, the proxy reads it from your `~/.claude` on every request.
 
 Claude's `home.sh` mounts a copy of the host's `~/.claude` (or `$CLAUDE_HOME_DIR`) at
 `/home/node/.claude` while `CLAUDE_HOME_MOUNT` is on (the default; `0` leaves it out, and
 `CLAUDE_AUTH` is needed): the run's own, at `~/.local/state/claude-sandbox/claude-home/<RUN_ID>`,
 taken afresh at every start without your projects' conversations (`/workspace`'s memory included),
-and cut back to the run's conversation when it exits. Only a login the run refreshed goes back to
-yours (`host/keep-credentials.py`), so hooks or settings the agent writes never run on this machine.
+and cut back to the run's conversation when it exits. **Without `.credentials.json`** (your login,
+and `mcpOAuth`, your MCP servers' OAuth tokens) and without a `.claude.json` in it: nothing of the
+copy goes back to yours, so hooks or settings the agent writes never run on this machine.
+
+### Claude's credentials and MCP servers stay on the host
+
+Claude's `host.sh` declares routes for the [credential proxy](#the-credential-proxy)
+(`host/routes.py` works them out, `host/credentials.py` is the provider the proxy loads):
+
+- **`anthropic`**: Anthropic's API (`/v1/messages`, `/v1/models`; `GET` and `POST`), with the
+  `claude-token` `CLAUDE_AUTH` names, else your login from `~/.claude/.credentials.json`. The proxy
+  refreshes the login itself, under a lock on that directory, and writes it back, so your own
+  Claude Code on this machine goes on with it, and a sign-in on the dashboard takes effect at once.
+  The container gets `ANTHROPIC_BASE_URL=http://127.0.0.1:47920` and
+  `CLAUDE_CODE_OAUTH_TOKEN=proxied-on-the-host`. A plugin that brings Claude's credentials itself
+  (`AGENT_AUTH_PROVIDED=1`, with neither of the two) gets no route.
+- **MCP**: what the claude agent's `mcp` setting allows, `{"connectors": [...], "servers": [...]}`.
+  It is of scope `role`, so a role sets it per project group (`groupSettings`); **unset, a run
+  reaches no MCP server** but the image's own Playwright one.
+  - `connectors`: claude.ai connectors by name or id. `host/routes.py` lists yours with your login
+    (a `claude-token` cannot) at each start; each allowed one goes into the run's config as an
+    `http` server `claude_ai_<Name>` at `http://127.0.0.1:47921/v1/mcp/<id>`, the route
+    `claude-connectors` to `https://mcp-proxy.anthropic.com` letting through those paths alone,
+    with your login. Claude Code in the container lists none itself (`ENABLE_CLAUDEAI_MCP_SERVERS=false`).
+  - `servers`: MCP servers of your Claude config by name (`claude mcp add --scope user`, in
+    `~/.claude.json`, or a `.claude.json` in `$CLAUDE_HOME_DIR`). A remote one (`http`, `sse`) gets
+    a route of its own, `mcp-<name>`, from port 47922 on, to its origin (an `http` server's path
+    alone), with the headers your config gives it and the OAuth token your Claude Code keeps for it
+    (`mcpOAuth`), refreshed on the host where its authorization server says how. A `stdio` one
+    runs in the container as configured: what its `env` holds, the agent has.
+
+  The run's `~/.claude.json` gets these and Playwright's, no others (`agent-init.sh`). A name
+  that is not there stops the start, saying which there are.
+
+```json
+// roles.json
+{"coder": {"groupSettings": {"work": {"agents": {"claude": {"mcp": {
+  "connectors": ["Linear"], "servers": ["sentry"]}}}}}}}
+```
 Copilot's `home.sh` does the same with `~/.copilot` (or `$COPILOT_HOME_DIR`) at `/home/node/.copilot`
 while `COPILOT_HOME_MOUNT` is on (`0`: `COPILOT_AUTH` is needed), at
 `~/.local/state/claude-sandbox/copilot-home/<RUN_ID>`, keeping the run's sessions (`session-state/`)
@@ -453,8 +490,8 @@ plugin that supplies credentials itself and skip its own token check:
 
 ```sh
 # shellcheck shell=bash
-[ "${AGENT_AUTH_PROVIDED:-0}" = 1 ] || : "${CLAUDE_CODE_OAUTH_TOKEN:?must be set}"
-pass_env CLAUDE_CODE_OAUTH_TOKEN
+[ "${AGENT_AUTH_PROVIDED:-0}" = 1 ] || : "${COPILOT_TOKEN:?must be set}"
+pass_env COPILOT_TOKEN
 ```
 
 ## Plugins
@@ -481,7 +518,7 @@ enabled plugins' `install.sh` execute and a disabled plugin's dependencies stay 
 | `ca-certs` | 1 | off | any | `ca-certs` | — | installs the host's extra root CAs (or `$CA_CERTS_DIR`) into the container trust store; sets `NODE_EXTRA_CA_CERTS` / `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` |
 | `netbird` | 5 | off | any | `mesh-network` | — | NetBird client install; enrols the container as its own peer (`sandbox-<RUN_ID>`), adding `NET_ADMIN` + `/dev/net/tun`. With a `netbird-pat` authentication (`NB_AUTH`), the host mints a single-use, ephemeral setup key for each run (expiring after `keyExpiry` seconds, default 600; joining only `groups`) and deletes it and the run's peer when the run ends; the PAT never enters the container. A `netbird-setup-key` is the weaker fallback: passed in as is, readable and reusable by the agent while valid |
 | `token-auth` | 10 | on | any | `token-auth` | — | every short-lived token, minted on the host from what never enters the container and refreshed for the life of the run (`plugins/token-auth/host/credentials.sh`), mounted read-only at `/run/credentials`; one entry of `.tokens` per kind, each naming an authentication, and only the configured kinds' tools built in (no tokens: nothing). See [Tokens](#tokens-token-auth). `github-app`: `gh` CLI install; App installation tokens (re-minted every 40 min): `github-token`, scoped to the run's repo (push, pull requests, issues), and `github-token-all`, every repo of the App read-only plus issues; `gh auth login` with the first, and `gh` (`github-app/bin/gh`) and git use the second for any other repo; briefs the agent on what its token may do, by its role's `access` (what to do with it, such as opening a pull request, is the role's briefing's to say); lists the project's pull requests and issues on the page. `gcp-service-account`: Google Cloud CLI install; 1h service-account tokens made the container's ambient identity: `gcloud` reads the token file, a stand-in GCE metadata server serves the client libraries |
-| `upstream-proxy` | 15 | on | any | `upstream-proxy` | — | credential-injecting reverse proxies on the HOST, one per route from the project config, shared by all of a project's running sandboxes, bind-mounted (read-only) as unix sockets and bridged to loopback ports; no routes configured → does nothing |
+| `upstream-proxy` | 15 | on | any | `upstream-proxy` | — | the project's routes through the core [credential proxy](#the-credential-proxy): credential-injecting reverse proxies on the HOST, one per route, shared by all of a project's running sandboxes, bind-mounted (read-only) as unix sockets and bridged to loopback ports; no routes configured → does nothing |
 | `git-workspace` | 20 | on | any | `workspace` | — | clone the `origin` remote of `run.sh`'s cwd (or the project's URL) into `/workspace` with whatever credentials the run has, or for a project with no repo start an empty one there; per-run branch named after the agent (or `$BRANCH_PREFIX`) and the date, its commit identity, resume briefing; a briefing that says where the clone is and on which branch, and nothing of what to do with it (commit, push, open a pull request: the role's briefing's to say, as `examples/roles/coder.json` does); with `branchGuard` (default on) a git `pre-push` hook, for every agent, pushes nothing but that branch |
 | `vs-code` | 15 | on | any | `workspace-mirror` | — | bind-mounts `~/.agent-workspaces/<project>-<date>-<RUN_ID>` (created if missing) at `/workspace`, so the agent's checkout is visible on the host; removed when the container exits, unless `VS_CODE_CLEANUP=0` (what the agent's own containers wrote there as another user, which your `rm` cannot delete, is removed by root in a throwaway container of the sandbox's image); complements `git-workspace` |
 | `permissions` | 25 | off | any | `permissions` | — | what the agent may run as root, all off by default: `.sudo` gives passwordless `sudo` for everything; `.tools` for chosen tools only — `apt` (`apt`, `apt-get`, `dpkg`), `npm`, `pip` (`pip`, `pip3`), `chown` (`chown`, `chmod`), `mount` (`mount`, `umount`), `network` (`ip`, `iptables`, `ip6tables`), `tcpdump`, `strace` — building into the image those it lacks; `.homeInstalls` points `npm -g`/`pip` at the agent's home, no root needed; `.docker` installs Docker Engine, CLI, compose and buildx, runs the sandbox under the host's [Sysbox](https://github.com/nestybox/sysbox) runtime (`--runtime=sysbox-runc`, refuses to start without it) and starts a Docker daemon of its own inside, so the agent sees neither the host's containers nor another sandbox's; `.kvm` passes the host's `/dev/kvm` through (refuses to start without it) and installs QEMU; briefs the agent on what it may do. Most of these can make the agent root, so they are conveniences, not a boundary |
@@ -558,14 +595,15 @@ priority), and `plugin_spec <plugin>...` puts their entries into `PLUGIN_SPEC` (
 makes them `sandbox.create`'s fields). A plugin hands a sibling something other than the sandbox
 with `sibling_pass <pass_ helper> ARG...`: what goes through it reaches siblings alone, and once a
 plugin calls it (with no arguments: to hand them nothing) a sibling takes only that, not a copy of
-its sandbox entries; `upstream-proxy` hands each its own routes this way. The
-container runs their `root-init.sh` and `agent-init.sh` itself, from `/usr/local/lib/sandbox/plugins.sh`
+its sandbox entries; `upstream-proxy` hands each its own routes this way (the core's
+`credential_proxy_serve` does it for a plugin). The
+container runs their `root-init.sh` and `agent-init.sh` itself, and the credential proxy's forwarder, from `/usr/local/lib/sandbox/plugins.sh`
 with `ENABLED_PLUGINS` set to them. Declare `sibling` only for what any such container may have:
 `upstream-proxy` (sockets, no secret), `ca-certs` and `permissions` (the demo runs the agent's code,
 with what the agent may do: its sudo, Docker and KVM). The agent's home is offered
 apart: an agent's `home.sh` runs before every plugin's host stage, and what it adds to
-`SANDBOX_SPEC` is kept in `AGENT_HOME_SPEC` (the run's copy of `~/.claude` or `~/.copilot`, login
-included). `dev-server`'s demo takes it only with `.agentHome` true.
+`SANDBOX_SPEC` is kept in `AGENT_HOME_SPEC` (the run's copy of `~/.claude`, without its credentials,
+or of `~/.copilot`, login included). `dev-server`'s demo takes it only with `.agentHome` true.
 
 ### Declaring settings
 
@@ -876,6 +914,40 @@ port. The agent holds the current token, usable from anywhere until it expires, 
 it could mint a new one from; what it can do is decided by the account's IAM roles alone. For
 per-method/path restrictions on top, use a proxy route instead.
 
+### The credential proxy
+
+The core's own host-side component ([src/credproxy/proxy.py](src/credproxy/proxy.py)): reverse
+proxies on the HOST that add a credential to each request, one per route, and refuse what a route
+does not allow. Any agent's or plugin's `host.sh` declares routes for it:
+
+```sh
+# shellcheck shell=bash
+credential_proxy_serve <name> "$ROUTES_JSON"   # src/contract/host/credential-proxy.sh
+```
+
+It starts one proxy for those routes (or shares the one this project's other running sandboxes
+started with the same routes; the last run to exit stops it, the next start sweeps one a killed
+run left), and hands the container only the unix sockets, read-only at
+`/run/credential-proxy/<name>`, each route's `containerEnv`, and its `credentialEnv` set to
+`proxied-on-the-host`. In the container the core's forwarder
+([src/contract/container/credential-proxy.sh](src/contract/container/credential-proxy.sh), before
+the agent's and the plugins' agent stages) bridges each socket to its route's loopback port, as
+the `routes` file the proxy wrote beside them says, and lists the routes in the briefing (`"brief":
+false` leaves one out: an agent's own). `upstream-proxy` serves the project's routes this way, the
+claude agent [its own](#claudes-credentials-and-mcp-servers-stay-on-the-host).
+
+A route holds what [upstream-proxy's](#credentials-of-upstream-proxy-routes) do, and:
+
+| Key | |
+|-----|---|
+| `allowMethods`, `allowPaths` | what it relays (unset: everything). A path matches a prefix on whole segments, each decoded on its own; one with a `.` or `..` segment, however encoded, is refused |
+| `auth.provider`, `auth.options` | instead of `auth.credential`: a `.py` file under `agents/` or `plugins/` whose `provider(options, core)` returns what has a `headers()`, asked for every request (Claude's login, refreshed on the host). Only a stage names one: upstream-proxy refuses it in a project's route |
+| `stream` | the answer relayed as it arrives (chunked), never rewritten: server-sent events, streamed messages, MCP |
+| `brief` | `false`: not in the agent's briefing |
+
+Only a plugin's routes reach the run's other containers (`containers`: `siblings`, `both`), through
+`sibling_pass`; an agent's must say `"containers": "sandbox"`.
+
 ### Credentials of `upstream-proxy` routes
 
 A route's `auth.credential` names one of your [authentications](#authentications--configclaude-sandboxauthjson),
@@ -984,8 +1056,8 @@ In the demo container the command must listen on all addresses. The agent's code
 on this machine. It takes what the [sibling plugins](#sibling-plugins) hand the sandbox, and runs
 their container stages: `upstream-proxy`'s routes (those whose `containers` is `siblings` or `both`), `ca-certs`' certificates, and `permissions`' sudo, Sysbox
 and Docker daemon, so what it starts stays inside it. With `.agentHome` true (off by default) it mounts the agent's
-home as well, Claude's copy of your `~/.claude`: the same login the sandbox has (a refreshed one
-comes back to yours; hooks or settings written there never do). Never the App key or the host's Docker socket.
+home as well, Claude's copy of your `~/.claude`: its settings and conversations, no login (Claude's
+route is the sandbox's alone; hooks or settings written there never come back to yours). Never the App key or the host's Docker socket.
 
 The host's own services are at `host.docker.internal` from inside, if they listen on an address
 other than loopback; the host's `localhost` is out of the agent's reach. Unix sockets created in a
@@ -1239,7 +1311,7 @@ unset NB_SETUP_KEY   # out of the agent's environment, so it is not printed by m
 
 Sourced by `agent-setup.sh` as the agent user, in POSIX `sh`, after the agent seeded its own
 config. Use it for authentication with short-lived tokens, the helpers the agent's tools talk to
-(upstream-proxy's forwarder, token-auth's metadata server), provisioning
+(token-auth's metadata server), provisioning
 `/workspace`, and briefing the agent.
 
 Context: `$PLUGIN_NAME`, `$PLUGIN_DIR`, `$ENABLED_PLUGINS`, `$AGENT`, `$AGENT_DIR`, `$RUN_ID`,
@@ -1367,13 +1439,14 @@ hold against one that is not:
 Nothing the container does may reach your machine, so every part on the host treats what comes out
 of it as hostile:
 
-- Long-lived keys stay on the host: the GitHub App private key, service-account credentials and
-  the proxies' keys never enter the container; it gets short-lived tokens in `/run/credentials`,
-  mounted read-only.
+- Long-lived keys stay on the host: the GitHub App private key, service-account credentials,
+  the proxies' keys, Claude's login or `claude-token` and your MCP servers' OAuth tokens never enter
+  the container; it gets short-lived tokens in `/run/credentials`, mounted read-only, and the
+  [credential proxy](#the-credential-proxy) adds the rest on the host.
 - Nothing on the host runs what the container wrote: the changes a run made are listed by git
   inside its container (`docker exec`), never in its mirror here, whose `.git/config` is the
-  agent's; Claude's `CLAUDE_HOME_MOUNT` mounts a copy of `~/.claude` per run and takes back only a validated login.
-- What the host connects to, it checks each time: upstream-proxy's sockets are mounted
+  agent's; Claude's `CLAUDE_HOME_MOUNT` mounts a copy of `~/.claude` per run, without its credentials, and takes nothing back.
+- What the host connects to, it checks each time: the credential proxy's sockets are mounted
   read-only, so no sandbox can put itself between another one and the proxy. A route for the demo
   alone has its socket in a directory the sandbox never mounts.
 - The user who runs the sandboxes is not in the `docker` group, which is root on the host: see
@@ -1414,7 +1487,7 @@ component (`O_NOFOLLOW`) and hands Docker a bind mount of that open file in its 
 afterwards changes what is mounted. The host's CA certificates (`/usr/local/share/ca-certificates`)
 are mounted read-only.
 
-A container's `env` holds the run's secrets (the agent's token, `SSH_PRIVATE_KEY`, `NB_SETUP_KEY`,
+A container's `env` holds the run's secrets (Copilot's token, `NB_SETUP_KEY`,
 `upstream-proxy`'s `containerEnv`). A process's command line (`ps`, `/proc/<pid>/cmdline`) is
 readable by every user on the host, so `env` is never on one: neither the broker nor your own
 `docker` (no broker) runs `docker create --env NAME=VALUE`; the values go in the body of Docker's

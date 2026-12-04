@@ -28,7 +28,7 @@ from orchestrator import config as host_config, scopes  # noqa: E402
 
 HOST_LIBS = "\n".join(f". src/{lib}.sh" for lib in (
     "contract/host/plugins", "contract/host/agents",
-    "contract/host/project-config"))
+    "contract/host/project-config", "contract/host/credential-proxy"))
 
 
 def load(rel: str):

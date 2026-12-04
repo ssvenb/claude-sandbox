@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""The container half of upstream-proxy.
+"""The container half of the credential proxy (src/credproxy/proxy.py), started by
+src/contract/container/credential-proxy.sh.
 
 Usage: forward.py --log FILE <port>=<socket> [<port>=<socket>]...
 
 Ordinary HTTP clients need a TCP port, the host proxy listens on a unix socket, so each
 bind-mounted socket is bridged to a loopback port. Runs as the agent, like everything in the
 container: the credential stays in the host proxy, and what a route may reach is the host
-proxy's to decide (its allowMethods/allowPaths), not this bridge's. Binds before detaching, so a
+proxy's to decide (a route's allowMethods/allowPaths), not this bridge's. Binds before detaching, so a
 port that cannot be bound fails the container's start.
 """
 
@@ -88,7 +89,7 @@ def main() -> int:
         try:
             lsock.bind((LOOPBACK, port))
         except OSError as e:
-            print(f"upstream-proxy: cannot listen on 127.0.0.1:{port}: {e.strerror}. Something else "
+            print(f"credential-proxy: cannot listen on 127.0.0.1:{port}: {e.strerror}. Something else "
                   "in this container already holds the port — give this route another one.",
                   file=sys.stderr)
             return 1

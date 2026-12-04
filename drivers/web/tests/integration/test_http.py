@@ -439,7 +439,7 @@ def test_claudes_suggestions_over_http_are_your_configs_servers_and_why_no_conne
     """The claude agent's own `suggest` (host/routes.py --suggest), run by the server with its
     system settings: the Claude config directory one names, which holds no login here."""
     call = api_server(tmp_path, monkeypatch)
-    monkeypatch.setattr(paths, "AGENTS", REPO / "agents")
+    monkeypatch.setenv("AGENT_ROOT", str(REPO / "agents"))
     claude_dir = tmp_path / "claude-config"
     claude_dir.mkdir()
     (claude_dir / ".claude.json").write_text(json.dumps({"mcpServers": {"linear": {"type": "http", "url": "https://x"}, "fs": {"command": "x"}}}))

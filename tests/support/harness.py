@@ -198,6 +198,8 @@ cd "{REPO}"
         """snippet in a stage's shell: the project's config loaded and its settings applied by
         the driver interface first, as run.sh does (a refusal there fails the Run)."""
         merged = self._env(env)
+        # REPO_URL as runs.py resolves it, unless the test names one: a URL repo's, else the checkout's origin.
+        merged["REPO_URL"] = merged.get("REPO_URL") or host_config.repo_url(merged.get("HOST_CWD") or "", "")
         try:
             project = host_config.load_project(merged)
             host_config.apply_settings(merged, project)

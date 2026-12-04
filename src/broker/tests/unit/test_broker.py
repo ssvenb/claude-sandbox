@@ -1,4 +1,4 @@
-"""src/broker/host/broker.py (#154, #156): what the broker holds beyond a request's own fields (its
+"""src/broker/broker.py (#154, #156): what the broker holds beyond a request's own fields (its
 schema is sandbox_api's, tests/unit/test_sandbox_api.py): the caller's own containers, the images
 it runs, the mounts it stages. Docker is stood in for: each test sees the argv it would get."""
 import importlib.util
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-SRC = Path(__file__).resolve().parents[2] / "host/broker.py"
+SRC = Path(__file__).resolve().parents[2] / "broker.py"
 spec = importlib.util.spec_from_file_location("broker", SRC)
 broker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(broker)

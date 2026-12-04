@@ -9,9 +9,8 @@ import threading
 from pathlib import Path
 
 from domain import errors, projects
-from infra import paths
 
-from interfaces.driver.host import Die, scopes
+from interfaces.driver.host import Die, catalog, scopes
 from interfaces.driver.host import config as project_config
 
 signing_in = {}  # agent → its sign-in command under way, waiting for its code
@@ -19,9 +18,9 @@ sign_in_lock = threading.Lock()
 
 
 def _agent_command(agent, key, what):
-    """The command an agent declares under `key` in its agent.json, its program found on this server."""
-    meta = projects._manifest(paths.AGENTS / agent / "agent.json") if re.fullmatch(r"[\w-]+", agent or "") else None
-    command = (meta or {}).get(key)
+    """The command an agent declares under `key` in its manifest, its program found on this server."""
+    found = catalog.agent(agent)
+    command = found.manifest.get(key) if found else None
     if not (isinstance(command, list) and command and all(isinstance(c, str) for c in command)):
         raise ValueError(f"agent {agent!r} has no {what}")
     # Installers put CLIs in ~/.local/bin, which a service's PATH may lack.
@@ -80,7 +79,7 @@ def sign_in_code(agent, code):
     if proc.returncode:
         raise ValueError(out.rsplit(">", 1)[-1].strip() or "the sign-in failed")
     # The agent's own follow-up, its after-sign-in.sh, if it has one: e.g. the new login for the sessions running.
-    if (after := paths.AGENTS / agent / "after-sign-in.sh").is_file():
+    if (found := catalog.agent(agent)) and (after := found.dir / "after-sign-in.sh").is_file():
         try:  # signed in all the same, whatever comes of it
             subprocess.run(["sh", str(after)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=60, check=False)
@@ -93,15 +92,17 @@ def suggestions(agent):
     settings: {key: [name, ...] or why there are none}, which the settings form offers its lists'
     entries from (an item's `suggest` names the key)."""
     command = _agent_command(agent, "suggest", "suggestions")
-    meta = projects._manifest(paths.AGENTS / agent / "agent.json") or {}
+    found = catalog.agent(agent)
     try:
         mine = (scopes.load_system(os.environ).get("agents") or {}).get(agent) or {}
     except Die:
         mine = {}
-    env = {**os.environ, **{s["env"]: project_config.env_value(s, mine[s["key"]]) for s in meta.get("settings", [])
+    # Its settings of scope "system" (as the page's form takes them: each with its scope).
+    settings = projects._manifest(found.manifest)["settings"]
+    env = {**os.environ, **{s["env"]: project_config.env_value(s, mine[s["key"]]) for s in settings
                             if s.get("scope") == "system" and s.get("env") and s.get("key") in mine}}
     try:
-        done = subprocess.run(command, cwd=paths.AGENTS / agent, env=env, stdin=subprocess.DEVNULL,
+        done = subprocess.run(command, cwd=found.dir, env=env, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise ValueError(f"cannot list suggestions: {e}")

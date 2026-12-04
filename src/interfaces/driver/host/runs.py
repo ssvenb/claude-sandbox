@@ -39,7 +39,7 @@ from sandbox_docker import DockerFailed, Refused, connect, spec as sandbox_spec
 
 from . import BRANCH
 from .auth import apply_auth, auth_file
-from .config import apply_settings, declared, load_project, repo_dir, project_file, without_settings
+from .config import apply_settings, declared, load_project, repo_dir, repo_url, project_file, without_settings
 
 HERE = Path(__file__).resolve().parent
 STAGE_SH = HERE / "stage.sh"  # the host stages: which run, and in which order
@@ -187,11 +187,15 @@ def run(opts: dict) -> int:
     env.pop("SANDBOX_ROLE", None)  # only --role says which
     project = load_project(env, opts["role"])
     env["SANDBOX_ROLE"] = project.role
+    url = ""
     if opts["project"]:
         repo = project.config.get("repo")
         env["HOST_CWD"] = project.cwd = repo_dir(env, opts["project"], repo)
-        if not project.cwd and repo and repo.strip():  # a git URL: no checkout here, plugins clone REPO_URL
-            env["REPO_URL"] = repo
+        if not project.cwd and repo and repo.strip():  # a git URL: no checkout here, git-workspace clones it
+            url = repo
+    # The repo's git URL, for every stage (the core's, not a plugin's to work out for another): the
+    # project's URL, or its checkout's origin. Never your shell's.
+    env["REPO_URL"] = repo_url(env["HOST_CWD"], url)
     if project.own:
         say(f"📄 Project config: {project.config_file}", file=out)
     say(f"🎭 Role: {project.role or '<none>'}", file=out)

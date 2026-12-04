@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -187,6 +188,20 @@ def repo_dir(env: dict, name: str, repo) -> str:
     if not path.is_dir():
         raise Die(f"Project '{name}': repo {path} is not a directory.")
     return str(path)
+
+
+def repo_url(cwd: str, url: str = "") -> str:
+    """REPO_URL, which every stage gets: the git URL the run's repo is cloned from. A checkout on this
+    machine's (`cwd`) is its origin, "" while it has none (or `cwd` is no git repository); without a
+    checkout, the project's URL (`url`), or "" for a project with no repo."""
+    if not cwd:
+        return url or ""
+    try:
+        done = subprocess.run(["git", "-C", cwd, "remote", "get-url", "origin"], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
 
 
 ON = {"1", "true", "yes", "on"}

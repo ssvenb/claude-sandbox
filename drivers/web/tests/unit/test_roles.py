@@ -5,6 +5,8 @@ import pytest
 from domain import errors, roles
 from infra import paths
 
+from interfaces.driver.host import config as project_config
+
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
@@ -22,8 +24,11 @@ def home(tmp_path, monkeypatch):
     put(tmp_path / "settings.json", {"groups": ["work", "home"]})
     put(tmp_path / "plugins/certs/plugin.json", {"scope": "system", "settings": [{"key": "dir", "type": "path"}]})
     (tmp_path / "agents").mkdir()
-    for name, where in (("KERNEL", "kernel.json"), ("AGENTS", "agents"), ("PLUGINS", "plugins"), ("EXAMPLE", "example.json")):
-        monkeypatch.setattr(paths, name, tmp_path / where)
+    monkeypatch.setattr(paths, "EXAMPLE", tmp_path / "example.json")
+    # What the sandbox ships, as the driver interface's catalog finds it.
+    monkeypatch.setattr(project_config, "KERNEL", tmp_path / "kernel.json")
+    monkeypatch.setenv("AGENT_ROOT", str(tmp_path / "agents"))
+    monkeypatch.setenv("PLUGIN_ROOT", str(tmp_path / "plugins"))
     monkeypatch.setenv("SANDBOX_AUTH_FILE", str(tmp_path / "auth.json"))
     monkeypatch.setenv("SANDBOX_PROJECTS_DIR", str(tmp_path / "projects"))
     monkeypatch.setenv("SANDBOX_ROLES_FILE", str(tmp_path / "roles.json"))

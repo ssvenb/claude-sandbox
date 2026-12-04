@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The host's Docker, as claude-sandbox uses it (#156): the typed operations of the sandbox API
-(src/broker/host/sandbox_api.py), behind one interface with two implementations.
+(src/broker/sandbox_api.py), behind one interface with two implementations.
 
     BrokerDocker  install-host.sh's broker, on /run/claude-sandbox/broker.sock (or the socket
                   CLAUDE_SANDBOX_BROKER names): for a user who is not in the docker group
@@ -34,7 +34,7 @@ import tarfile
 import threading
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "broker/host"))  # layer 1: the API both speak
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "broker"))  # layer 1: the API both speak
 import sandbox_api as api  # noqa: E402
 from sandbox_api import DockerFailed, NoSuchContainer, Refused  # noqa: E402,F401
 

@@ -16,7 +16,7 @@ case $GH_ACCESS in
   *) die "token-auth: a github-app token's access must be write, merge, review or read (got: $GH_ACCESS)." ;;
 esac
 pass_value GH_ACCESS "$GH_ACCESS"
-# Minted once every host stage has run (../host.sh), so git-workspace's REPO_URL is set by then: it picks
+# Minted once every host stage has run (the credentials service), for the core's REPO_URL: it picks
 # the installation that owns the repo.
 github_auth_mint() {
   GH_APP_ID="$GH_APP_ID" GH_PRIVATE_KEY_FILE="$GH_PRIVATE_KEY_FILE" GH_HOST="${GH_HOST:-github.com}" GH_ACCESS="$GH_ACCESS" \

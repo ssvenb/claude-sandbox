@@ -106,7 +106,7 @@ def signing_agent(tmp_path, monkeypatch):
     (agents / "a/agent.json").write_text(json.dumps({"signIn": ["cli", "login"]}))
     (agents / "b").mkdir()
     (agents / "b/agent.json").write_text("{}")
-    monkeypatch.setattr(paths, "AGENTS", agents)
+    monkeypatch.setenv("AGENT_ROOT", str(agents))  # where the driver interface's catalog finds agents
     cli = tmp_path / "cli"
     cli.write_text("#!/bin/sh\nprintf 'Opening\\nvisit: \\033]8;;https://claude.com/x?a=1\\007https://claude.com/x?a=1\\033]8;;\\007\\n'\n"
                    "printf 'Paste code here if prompted > '\nread c\n[ \"$c\" = good ] || { echo 'Bad code'; exit 1; }\n")

@@ -12,8 +12,8 @@
 #   register_credential github-token 2400 github_auth_mint
 #
 # The function prints the credential on stdout. It is first called once every host stage has run
-# (credentials_start, which the first register_credential hands layer 2's after_host_stages) — so
-# it may use values a later stage sets, like git-workspace's REPO_URL — and fails the run if it
+# (credentials_start, which the first register_credential hands layer 2's after_host_stages), so
+# that what every stage handed the sandbox is settled by then — and fails the run if it
 # fails, then again every INTERVAL seconds in the background, replacing the file atomically. The
 # deadline is wall-clock, checked every minute: sleep's clock stops while the host is suspended, so
 # a single long sleep would outlive the credential after a suspend. A failed refresh is logged and

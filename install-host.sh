@@ -11,7 +11,7 @@
 # It installs git, jq, curl and python3 with the system's package manager, Docker Engine with
 # Docker's script (https://get.docker.com), Sysbox (.deb hosts) from its GitHub releases, gives
 # Docker's build cache 40GB (/etc/docker/daemon.json), and sets up claude-sandbox's Docker broker
-# (src/broker/host/broker.py and sandbox_api.py, copied to a root-owned directory, on a systemd socket only NAME may open):
+# (src/broker/broker.py and sandbox_api.py, copied to a root-owned directory, on a systemd socket only NAME may open):
 # NAME runs sandboxes through it rather than the docker group. It never restarts Docker under
 # running containers. It touches no home directory and needs nothing from ./install.sh (no venv),
 # so root can run it from a copy it owns rather than from the service user's checkout. Safe to run
@@ -137,7 +137,7 @@ else
 fi
 
 # The docker group is root on this host (`docker run --privileged -v /:/host …`): NAME goes through
-# the broker instead, a root service that runs only what claude-sandbox needs (src/broker/host/broker.py).
+# the broker instead, a root service that runs only what claude-sandbox needs (src/broker/broker.py).
 # Root's copy of it, never the checkout's, which NAME may write.
 step "Docker broker"
 broker_dir=${SANDBOX_BROKER_DIR:-/usr/local/lib/claude-sandbox}
@@ -160,8 +160,8 @@ elif ! have systemctl || [ ! -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ];
 else
   CHANGED=0
   mkdir -p "$broker_dir" && chmod 755 "$broker_dir"
-  write_if_changed "$broker_dir/broker.py" <"$here/src/broker/host/broker.py"
-  write_if_changed "$broker_dir/sandbox_api.py" <"$here/src/broker/host/sandbox_api.py"
+  write_if_changed "$broker_dir/broker.py" <"$here/src/broker/broker.py"
+  write_if_changed "$broker_dir/sandbox_api.py" <"$here/src/broker/sandbox_api.py"
   write_if_changed "$unit_dir/claude-sandbox-broker.socket" <<UNIT
 # install-host.sh's: claude-sandbox's Docker broker, which only $USER_NAME may reach.
 [Unit]
@@ -178,7 +178,7 @@ WantedBy=sockets.target
 UNIT
   # No mount namespace of its own (PrivateTmp, ProtectSystem…): the mounts it stages are for dockerd.
   write_if_changed "$unit_dir/claude-sandbox-broker.service" <<UNIT
-# install-host.sh's: claude-sandbox's Docker broker (src/broker/host/broker.py), as root, for $USER_NAME.
+# install-host.sh's: claude-sandbox's Docker broker (src/broker/broker.py), as root, for $USER_NAME.
 [Unit]
 Description=claude-sandbox's Docker broker, for $USER_NAME
 Requires=claude-sandbox-broker.socket

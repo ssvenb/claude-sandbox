@@ -7,7 +7,7 @@ import subprocess
 import types
 
 import pytest
-from support.harness import REPO
+from support.harness import REPO, git
 
 from interfaces.driver.host import runs
 from orchestration.host import stage
@@ -368,12 +368,17 @@ def projects(sb):
 
 
 def test_a_project_names_its_file_and_its_repo_is_worked_on(sb, orchestrate, projects, capsys):
+    """A checkout on this machine: HOST_CWD, and REPO_URL its origin, which every stage gets from
+    the core (no plugin works it out for another): "" while it has none."""
     repo = sb.tmp / "repo"
-    repo.mkdir()
+    git("init", "-q", repo, cwd=sb.tmp)
     path = projects(str(repo))
-    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 0
+    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None, REPO_URL="from your shell") == 0
     env = orchestrate.stages[0].env
-    assert (env["PROJECT_CONFIG_FILE"], env["HOST_CWD"], "REPO_URL" in env) == (str(path), str(repo), False)
+    assert (env["PROJECT_CONFIG_FILE"], env["HOST_CWD"], env["REPO_URL"]) == (str(path), str(repo), "")
+    git("remote", "add", "origin", "git@github.com:acme/w.git", cwd=repo)
+    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 0
+    assert orchestrate.stages[0].env["REPO_URL"] == "git@github.com:acme/w.git"
     assert json.loads(env["PROJECT_CONFIG_JSON"])["repo"] == str(repo)
     assert f"📄 Project config: {path}" in capsys.readouterr().out
 
@@ -382,9 +387,16 @@ def test_a_project_names_its_file_and_its_repo_is_worked_on(sb, orchestrate, pro
 def test_a_projects_git_url_is_cloned_in_the_container_alone(orchestrate, projects, repo, url):
     """No repo here: HOST_CWD is empty, and a URL is REPO_URL, for git-workspace to clone."""
     projects(repo)
-    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 0
+    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None, REPO_URL="from your shell") == 0
     env = orchestrate.stages[0].env
-    assert (env["HOST_CWD"], env.get("REPO_URL")) == ("", repo if url else None)
+    assert (env["HOST_CWD"], env["REPO_URL"]) == ("", repo if url else "")
+
+
+def test_without_a_project_the_checkout_launched_from_is_the_repo(sb, orchestrate):
+    git("init", "-q", sb.cwd, cwd=sb.tmp)
+    git("remote", "add", "origin", "https://github.com/acme/here.git", cwd=sb.cwd)
+    assert orchestrate() == 0
+    assert orchestrate.stages[0].env["REPO_URL"] == "https://github.com/acme/here.git"
 
 
 # --- --web, --web-action --------------------------------------------------------------------

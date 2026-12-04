@@ -12,11 +12,19 @@ A layer uses only the one below it; layers 4 and 5 may use layer 2 as well, and 
 plugin another plugin or the agent, no agent a plugin, no driver another driver. A plugin, an
 agent or a driver uses its own interface and what that interface may use; a driver, its interface
 alone. Every core component keeps what runs on the host (host/) apart from what runs in the image
-(container/), and only container/ directories are copied into the image.
+(container/), and only container/ directories are copied into the image; the broker, which only
+ever runs on the host, has no such split (HOST_ONLY).
 
 "Uses" is what can be read off the code without running it: a Python import, a path to another
 component's files (sourced, run or read), and a call of a shell function another component defines.
 Comments and docstrings may name anything.
+
+Plugins and the agent share one shell on the host and the container's environment, so they could
+also talk through variables. They may not: a plugin or an agent reads only variables of its own (it
+sets them, or its manifest declares them), what the core hands every stage (STAGE_ENV), and the
+host's or the container's own environment. A variable another plugin or agent sets or declares is
+theirs. And a driver learns what the sandbox ships from the driver interface: it reads no manifest
+(plugin.json, agent.json, kernel.json) itself.
 """
 from __future__ import annotations
 
@@ -35,6 +43,8 @@ INTERFACE = {"plugins": "interfaces/plugin", "agents": "interfaces/agent", "driv
 # Modules imported by their bare name, with their directory on sys.path, and whose they are.
 FLAT_MODULES = {"sandbox_docker": "orchestration", "sandbox_api": "broker", "broker": "broker"}
 CODE = {".py", ".sh", ".mjs", ""}  # "" : a script without an extension (bin/)
+# Components that only ever run on the host: no host/ and container/ in them, and none in the image.
+HOST_ONLY = {"broker"}
 
 
 def layer(component: str):
@@ -195,20 +205,25 @@ def test_every_component_is_one_the_rules_know():
     core = sorted(c for c in COMPONENTS if c.split("/")[0] not in INTERFACE)
     assert all(layer(c) for c in core), [c for c in core if not layer(c)]
     assert {c for c in core if layer(c) != SERVICE_LAYER} == set(LAYER)
+    assert HOST_ONLY <= set(core)
 
 
 def test_every_core_component_keeps_its_host_side_apart_from_its_container_side():
-    """host/ on your machine, container/ in the image, the same way in every component."""
-    misplaced = [p for p in tracked() if p.startswith("src/") and component_of(p)
-                 and p.split("/")[len(component_of(p).split("/")) + 1] not in ("host", "container", "__init__.py")]
+    """host/ on your machine, container/ in the image, the same way in every component that has
+    both; one that only ever runs on the host (HOST_ONLY) has neither."""
+    def side(p):
+        return p.split("/")[len(component_of(p).split("/")) + 1]
+    core = [p for p in tracked() if p.startswith("src/") and component_of(p)]
+    misplaced = [p for p in core if component_of(p) not in HOST_ONLY and side(p) not in ("host", "container", "__init__.py")]
     assert not misplaced, f"neither under host/ nor under container/: {misplaced}"
+    split = [p for p in core if component_of(p) in HOST_ONLY and side(p) in ("host", "container")]
+    assert not split, f"a component that only runs on the host, with a side: {split}"
     # Neither side reaches into the other: what crosses does so as a mount, a variable or a file.
     crossing = []
     for path in FILES:
-        if not path.startswith("src/"):
+        if not path.startswith("src/") or component_of(path) in HOST_ONLY:
             continue
-        side = path.split("/")[len(component_of(path).split("/")) + 1]
-        other = {"host": "container", "container": "host"}.get(side)
+        other = {"host": "container", "container": "host"}.get(side(path))
         code = code_of(path, (REPO / path).read_text())
         if other and re.search(rf"(?:{'|'.join(map(re.escape, LAYER))}|services/[a-z]+)/{other}(?![\w-])", code):
             crossing.append(path)
@@ -230,6 +245,168 @@ def test_only_layer_two_reaches_the_broker():
     patterns, functions = path_patterns(["broker"]), {}
     reaching = {component_of(p) for p in FILES if "broker" in uses(p, (REPO / p).read_text(), patterns, functions)}
     assert reaching <= {"orchestration"}, reaching
+
+
+# --- variables: what plugins and agents could otherwise say to each other ---------------------------
+
+# What the core hands every stage, host or container (README, Architecture): a plugin or an agent may
+# read these whoever else sets them too. The host's and the container's own environment (HOME, PATH,
+# …) are not anybody's: nothing in plugins/ or agents/ declares them.
+STAGE_ENV = frozenset("""
+    HOME PATH TMPDIR PWD
+    HOST_CWD REPO_URL RUN_ID RUN_DATE RESUME AGENT ENABLED_PLUGINS PROJECT_CONFIG_FILE PROJECT_CONFIG_JSON
+    SANDBOX_AUTH_FILE SANDBOX_ROLE PLUGIN_ROOT PLUGIN_NAME PLUGIN_DIR AGENT_ROOT AGENT_DIR
+    SANDBOX_SPEC BUILD_ARGS PLUGIN_SPEC WEB_JSON WEB_ACTION WEB_ACTION_ARG CREDENTIAL_PROXY_DIR AGENT_HOME_SPEC
+    SANDBOX_WEB_BIND SANDBOX_WEB_NAME SANDBOX_WEB_SUBDOMAINS
+    HOST_UID RUN_BRANCH AGENT_UI AGENT_TASK AGENT_PROMPT AGENT_LAUNCH_CMD SANDBOX_LIB SANDBOX_NODE
+""".split())
+IMPLEMENTATIONS = ("plugins", "agents")
+
+_SH_SET = re.compile(r"(?:^|[\s;&|(`]|export\s+|local\s+|declare\s+(?:-\w+\s+)*)([A-Z][A-Z0-9_]*)\+?=", re.M)
+_SH_LOOP = re.compile(r"\b(?:for|read(?:\s+-\w+)*)\s+((?:[A-Z][A-Z0-9_]*\s*)+)")
+_SH_READ = re.compile(r"\$\{?[#!]?([A-Z][A-Z0-9_]*)")
+_PY_SET = re.compile(r"""environ\[\s*["']([A-Z][A-Z0-9_]*)["']\s*\]\s*=(?!=)|environ\.setdefault\(\s*["']([A-Z][A-Z0-9_]*)["']""")
+_PY_READ = re.compile(r"""(?:environ\.get\(|environ\[|getenv\()\s*["']([A-Z][A-Z0-9_]*)["']""")
+_JS_SET = re.compile(r"process\.env\.([A-Z][A-Z0-9_]*)\s*=(?!=)")
+_JS_READ = re.compile(r"process\.env\.([A-Z][A-Z0-9_]*)")
+
+
+def variables(path: str, text: str) -> tuple[set[str], set[str]]:
+    """The variables a file sets and those it reads (upper case: the ones that outlive a function)."""
+    if is_python(path):
+        return {a or b for a, b in _PY_SET.findall(text)}, set(_PY_READ.findall(text))
+    if path.endswith(".mjs"):
+        code = code_of(path, text)
+        return set(_JS_SET.findall(code)), set(_JS_READ.findall(code))
+    code = code_of(path, text)
+    looped = {n for names in _SH_LOOP.findall(code) for n in names.split()}
+    return set(_SH_SET.findall(code)) | looped, set(_SH_READ.findall(code))
+
+
+def declared_variables(manifests: dict[str, dict]) -> dict[str, set[str]]:
+    """{variable: the components whose manifest declares it}: a setting's `env`, what an
+    authentication `fills`, a kind's variable, `requiredEnv`."""
+    found = {}
+
+    def walk(node, owner):
+        if isinstance(node, dict):
+            names = [node.get("env")] + list((node.get("fills") or {}).values() if isinstance(node.get("fills"), dict) else [])
+            for name in names:
+                if isinstance(name, str):
+                    found.setdefault(name, set()).add(owner)
+            for value in node.values():
+                walk(value, owner)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value, owner)
+    for owner, manifest in manifests.items():
+        walk(manifest, owner)
+        for name in manifest.get("requiredEnv") or []:
+            found.setdefault(name, set()).add(owner)
+    return found
+
+
+def manifests() -> dict[str, dict]:
+    import json
+    return {f"{m.parent.parent.name}/{m.parent.name}": json.loads(m.read_text())
+            for m in [*REPO.glob("plugins/*/plugin.json"), *REPO.glob("agents/*/agent.json")]}
+
+
+def variable_couplings(texts: dict[str, str], declared: dict[str, set[str]]) -> list[str]:
+    """Each read, in a plugin's or an agent's file, of a variable only another plugin or agent sets
+    or declares. `texts`: {path: its text}."""
+    owners = {name: set(by) for name, by in declared.items()}
+    reads = {}
+    for path, text in texts.items():
+        if path.split("/")[0] not in IMPLEMENTATIONS:
+            continue
+        sets, reads[path] = variables(path, text)
+        for name in sets:
+            owners.setdefault(name, set()).add(component_of(path))
+    wrong = []
+    for path, names in sorted(reads.items()):
+        me = component_of(path)
+        for name in sorted(names - STAGE_ENV):
+            theirs = owners.get(name, set())
+            if theirs and me not in theirs:
+                wrong.append(f"{path} ({me}) reads ${name}, which is {', '.join(sorted(theirs))}'s")
+    return wrong
+
+
+def implementation_texts() -> dict[str, str]:
+    return {p: (REPO / p).read_text() for p in FILES if p.split("/")[0] in IMPLEMENTATIONS}
+
+
+def test_no_plugin_or_agent_reads_another_ones_variables():
+    wrong = variable_couplings(implementation_texts(), declared_variables(manifests()))
+    assert not wrong, "Plugins and agents talking through variables (README, Architecture):\n  " + "\n  ".join(wrong)
+
+
+@pytest.mark.parametrize("path, text, sets, reads", [
+    ("plugins/a/host.sh", 'FOO=1\nexport BAR="$FOO"\nlocal BAZ\ndeclare -A QUX=()\nX+=(y)\n', {"FOO", "BAR", "X", "QUX"}, {"FOO"}),
+    ("plugins/a/host.sh", 'for NAME in a b; do echo "${NAME} ${#LIST[@]} ${!REF}"; done\nread -r ONE TWO <f\n',
+     {"NAME", "ONE", "TWO"}, {"NAME", "LIST", "REF"}),
+    ("plugins/a/host.sh", '# $COMMENTED=1 is no use\nlower=1; echo "$lower"\n', set(), set()),
+    ("plugins/a/host/x.py", 'import os\nos.environ["SET"] = "1"\nos.environ.get("GOT"), os.environ["ALSO"], os.getenv("THIRD")\n',
+     {"SET"}, {"SET", "GOT", "ALSO", "THIRD"}),
+    ("agents/a/chat.mjs", "// process.env.NOT\nprocess.env.SET = 1;\nconst x = process.env.GOT;\n", {"SET"}, {"SET", "GOT"}),
+])
+def test_what_a_file_sets_and_reads(path, text, sets, reads):
+    assert variables(path, text) == (sets, reads)
+
+
+def test_a_variable_is_its_setters_or_its_declarers():
+    declared = declared_variables({"plugins/a": {"settings": [{"env": "A_SETTING", "fills": {"x": "A_FILLED"}},
+                                                              {"kinds": {"k": {"env": "A_KIND"}}}],
+                                                 "requiredEnv": ["A_REQUIRED"]}})
+    assert declared == {n: {"plugins/a"} for n in ("A_SETTING", "A_FILLED", "A_KIND", "A_REQUIRED")}
+
+
+def test_reading_another_ones_variable_is_reported_and_the_cores_or_ones_own_is_not():
+    texts = {"plugins/setter/host.sh": "SHARED_URL=https://x\nexport MINE=1\n",
+             "plugins/reader/host.sh": 'echo "$SHARED_URL $MINE $REPO_URL $HOME $UNKNOWN $THEIR_SETTING"\nMINE=2\n',
+             "agents/a/host.sh": 'echo "${SHARED_URL:-}"\n',
+             "src/services/x/host/x.sh": 'NOT_AN_IMPLEMENTATIONS=1\n'}
+    declared = {"THEIR_SETTING": {"plugins/setter"}, "REPO_URL": {"plugins/setter"}}
+    assert variable_couplings(texts, declared) == [
+        "agents/a/host.sh (agents/a) reads $SHARED_URL, which is plugins/setter's",
+        "plugins/reader/host.sh (plugins/reader) reads $SHARED_URL, which is plugins/setter's",
+        "plugins/reader/host.sh (plugins/reader) reads $THEIR_SETTING, which is plugins/setter's"]
+
+
+def test_the_coupling_this_replaced_would_be_reported():
+    """token-auth minted for git-workspace's REPO_URL: had REPO_URL not been the core's, that is what
+    the rule says of it."""
+    texts = implementation_texts()
+    texts["plugins/git-workspace/host.sh"] += '\nWORKSPACE_REPO=$(git -C "$HOST_CWD" remote get-url origin)\n'
+    texts["plugins/token-auth/github-app/host.sh"] += '\necho "$WORKSPACE_REPO"\n'
+    assert variable_couplings(texts, declared_variables(manifests())) == [
+        "plugins/token-auth/github-app/host.sh (plugins/token-auth) reads $WORKSPACE_REPO, which is plugins/git-workspace's"]
+
+
+# --- a driver and what the sandbox ships -----------------------------------------------------------
+
+MANIFEST_NAMES = re.compile(r"\b(?:plugin|agent|kernel)\.json\b")
+
+
+def manifest_reads(path: str, text: str) -> list[str]:
+    return MANIFEST_NAMES.findall(code_of(path, text))
+
+
+def test_a_driver_reads_no_manifest_itself():
+    """What the sandbox ships (plugins, agents, the sandbox's own settings) a driver asks the driver
+    interface for (catalog.py): where they are, and how they are read, are not its business."""
+    wrong = {p: found for p in FILES if p.startswith("drivers/") and (found := manifest_reads(p, (REPO / p).read_text()))}
+    assert not wrong, wrong
+
+
+@pytest.mark.parametrize("text, found", [
+    ('for m in root.glob("*/plugin.json"):\n    pass\n', ["plugin.json"]),
+    ('path = paths.AGENTS / name / "agent.json"\n', ["agent.json"]),
+    ('"""Reads what agent.json says."""\n# kernel.json too\nx = 1\n', []),
+])
+def test_a_manifest_read_is_seen_and_a_docstring_is_not(text, found):
+    assert manifest_reads("drivers/web/domain/x.py", text) == found
 
 
 # --- the rules themselves, and that what breaks them is seen --------------------------------------
@@ -274,8 +451,8 @@ def test_what_may_use_what(user, used, ok):
     ("drivers/web/domain/x.py", "import sandbox_docker\n", {"orchestration": "imports sandbox_docker"}),
     ("drivers/web/domain/x.py", "from interfaces.driver.host import runs\n", {"interfaces/driver": "imports interfaces.driver.host"}),
     ("src/services/agent/host/x.py", "from interfaces.plugin.host import plugins\n", {"interfaces/plugin": "imports interfaces.plugin.host"}),
-    ("plugins/git-workspace/host/x.py", 'import sys\nsys.path.insert(0, "src/broker/host")\n', {"broker": "names the path src/broker"}),
-    ("plugins/git-workspace/host/x.py", '"""Reads src/broker/host/broker.py."""\n# src/broker too\n', {}),
+    ("plugins/git-workspace/host/x.py", 'import sys\nsys.path.insert(0, "src/broker")\n', {"broker": "names the path src/broker"}),
+    ("plugins/git-workspace/host/x.py", '"""Reads src/broker/broker.py."""\n# src/broker too\n', {}),
     ("plugins/git-workspace/agent-init.sh", "x=$(agent_meta .git)\n", {"interfaces/agent": "calls agent_meta"}),
     ("plugins/git-workspace/agent-init.sh", "# agent_meta is the agent's\nagent_brief hi\n", {"services/agent": "calls agent_brief"}),
     ("plugins/git-workspace/host.sh", '. "$PLUGIN_ROOT/token-auth/host.sh"\n', {"plugins/token-auth": "names the path $PLUGIN_ROOT/token-auth"}),

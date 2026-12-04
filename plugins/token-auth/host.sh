@@ -3,9 +3,9 @@
 # its own variable (GH_AUTH, GCP_AUTH: the authentication, its fields filled in as GH_APP_ID, …;
 # `--set GH_AUTH=reviewer` swaps one for a run). Each kind's host.sh, in <kind>/, checks its
 # authentication and registers its tokens with the credentials service (register_credential,
-# src/services/credentials); they are minted once every host stage has run, so git-workspace's
-# REPO_URL is set by then, then refreshed in the background and mounted read-only at
-# /run/credentials.
+# src/services/credentials); they are minted once every host stage has run, then refreshed in the
+# background and mounted read-only at /run/credentials. Which repo a GitHub token is for is the
+# core's REPO_URL.
 
 TOKEN_AUTH_KINDS=
 [ -z "${GH_AUTH:-}" ] || TOKEN_AUTH_KINDS="$TOKEN_AUTH_KINDS github-app"

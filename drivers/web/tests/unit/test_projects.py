@@ -6,6 +6,8 @@ import pytest
 from domain import errors, projects, state
 from infra import paths
 
+from interfaces.driver.host import config as project_config
+
 
 def test_the_projects_are_the_files_in_their_directory(tmp_path):
     listing = tmp_path / "projects"
@@ -35,9 +37,10 @@ def shipped(tmp_path, monkeypatch):
                                               "settings": [{"key": "auth", "type": "auth", "auth": "github-app", "fills": {}}]})
     put(tmp_path / "plugins/list/plugin.json", [])
     put(tmp_path / "example.json", {"plugins": {"kvm": {"briefing": "VMs"}}})
-    monkeypatch.setattr(paths, "KERNEL", tmp_path / "kernel.json")
-    monkeypatch.setattr(paths, "AGENTS", tmp_path / "agents")
-    monkeypatch.setattr(paths, "PLUGINS", tmp_path / "plugins")
+    # What the sandbox ships, as the driver interface's catalog finds it.
+    monkeypatch.setattr(project_config, "KERNEL", tmp_path / "kernel.json")
+    monkeypatch.setenv("AGENT_ROOT", str(tmp_path / "agents"))
+    monkeypatch.setenv("PLUGIN_ROOT", str(tmp_path / "plugins"))
     monkeypatch.setattr(paths, "EXAMPLE", tmp_path / "example.json")
     monkeypatch.setenv("SANDBOX_AUTH_FILE", str(tmp_path / "auth.json"))
     monkeypatch.setenv("SANDBOX_PROJECTS_DIR", str(tmp_path / "projects"))

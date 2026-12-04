@@ -8,7 +8,7 @@ import re
 from domain import errors, state
 from infra import paths, storage
 
-from interfaces.driver.host import Die, auth, scopes
+from interfaces.driver.host import Die, auth, catalog, scopes
 from interfaces.driver.host import config as project_config
 
 
@@ -21,13 +21,10 @@ def config_file(project):
     return project_config.projects_dir(os.environ) / f"{project}.json"
 
 
-def _manifest(path):
-    try:
-        found = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
-    if not isinstance(found, dict):
-        return None
+def _manifest(found):
+    """A manifest (the driver interface's catalog has them) as the page draws it: each setting with
+    its scope, one of type "auth" offering the configured authentications."""
+    found = dict(found)
     try:
         entries = auth.load(os.environ)
         problem = ""
@@ -68,11 +65,8 @@ def plugin_manifests():
     except (OSError, ValueError):
         example = {}
     found = []
-    for manifest in sorted(paths.PLUGINS.glob("*/plugin.json")):
+    for name, manifest in catalog.plugins():
         meta = _manifest(manifest)
-        if meta is None:
-            continue
-        name = manifest.parent.name
         found.append({"name": name, "description": meta.get("description", ""), "scope": meta["scope"],
                       "enabledBy": "settings" if meta.get("enabledBy") == "settings" else "switch",
                       "requiredAgent": meta.get("requiredAgent"), "example": example.get(name),
@@ -84,12 +78,11 @@ def plugin_manifests():
 def agent_manifests():
     """Every agent the sandbox ships, with the settings it declares."""
     found = []
-    for manifest in sorted(paths.AGENTS.glob("*/agent.json")):
+    for name, manifest in catalog.agents():
         meta = _manifest(manifest)
-        if meta is not None:
-            found.append({"name": manifest.parent.name, "description": meta.get("description", ""),
-                          **{k: meta[k] for k in ("title", "section") if isinstance(meta.get(k), str)},
-                          "settings": [suggesting(s, manifest.parent.name) for s in meta.get("settings", [])]})
+        found.append({"name": name, "description": meta.get("description", ""),
+                      **{k: meta[k] for k in ("title", "section") if isinstance(meta.get(k), str)},
+                      "settings": [suggesting(s, name) for s in meta.get("settings", [])]})
     return found
 
 
@@ -107,21 +100,13 @@ def suggesting(spec, agent):
 
 def kernel_manifest():
     """The settings of the sandbox itself, outside any agent or plugin."""
-    meta = _manifest(paths.KERNEL) or {}
+    meta = _manifest(catalog.kernel())
     return {"description": meta.get("description", ""), "sections": meta.get("sections", []), "settings": meta.get("settings", [])}
 
 
 def manifest_owners():
     """The sandbox, its agents and its plugins as scopes.py takes them: what each declares."""
-    def read(path):
-        try:
-            found = json.loads(path.read_text())
-        except (OSError, ValueError):
-            return {}
-        return found if isinstance(found, dict) else {}
-    return ([project_config.Owner((), read(paths.KERNEL))]
-            + [project_config.Owner(("agents", m.parent.name), read(m)) for m in sorted(paths.AGENTS.glob("*/agent.json"))]
-            + [project_config.Owner(("plugins", m.parent.name), read(m)) for m in sorted(paths.PLUGINS.glob("*/plugin.json"))])
+    return catalog.owners()
 
 
 def declared(config, file):

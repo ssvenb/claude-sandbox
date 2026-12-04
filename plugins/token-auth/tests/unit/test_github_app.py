@@ -150,10 +150,8 @@ def test_a_failing_github_api_becomes_a_note_on_the_page(sb, described, github):
 def test_a_web_action_runs_in_its_plugin_alone_and_fails_unless_done(sb, github):
     """plugins_web_action sources one enabled plugin's web.sh with WEB_ACTION set; it must say
     web_action_done, else the run fails with its first note."""
-    subprocess.run(["git", "init", "-q", sb.cwd], check=True)
-    subprocess.run(["git", "-C", sb.cwd, "remote", "add", "origin", "https://github.com/o/r"], check=True)
-    act = lambda *args, plugins="token-auth git-workspace": sb.bash(  # noqa: E731
-        f"ENABLED_PLUGINS='{plugins}'\nplugins_web_action " + " ".join(args))
+    act = lambda *args, plugins="token-auth git-workspace": sb.bash(  # noqa: E731  the repo: the core's REPO_URL
+        f"ENABLED_PLUGINS='{plugins}'\nplugins_web_action " + " ".join(args), REPO_URL="https://github.com/o/r")
     act("token-auth", "close-pr", "3").ok()
     assert github.requests == [  # commented on, then closed, as gh pr close --comment does
         ("POST", "/repos/o/r/issues/3/comments", "tok", {"body": "Closed from the sandbox's web UI, with the session that worked on it."}),

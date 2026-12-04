@@ -30,7 +30,7 @@ def host(tmp_path, monkeypatch):
         args = types.SimpleNamespace(port=47920, dir=str(claude_dir), home=str(home), token=token,
                                      login=login and not token, mcp=json.dumps(mcp) if mcp is not None else "")
         monkeypatch.setattr(routes, "list_connectors", lambda tok: (seen.append(tok), list(listed))[1])
-        return routes.plan(args, core=load("src/services/credproxy/proxy.py"))
+        return routes.plan(args, core=load("src/services/credproxy/host/proxy.py"))
     seen = []
     return types.SimpleNamespace(plan=plan, dir=claude_dir, home=home, seen=seen)
 
@@ -135,7 +135,7 @@ def test_connectors_that_cannot_be_listed_say_why(host, monkeypatch):
         args = types.SimpleNamespace(port=1, dir=str(host.dir), home=str(host.home), token=None, login=True,
                                      mcp=json.dumps({"connectors": ["Notion"]}))
         monkeypatch.setattr(routes, "list_connectors", down)
-        routes.plan(args, core=load("src/services/credproxy/proxy.py"))
+        routes.plan(args, core=load("src/services/credproxy/host/proxy.py"))
 
 
 def test_a_connector_and_a_server_of_one_name_are_refused(host):
@@ -167,7 +167,7 @@ def test_the_command_line_prints_the_plan_or_says_what_is_wrong(host, capsys):
 
 def test_suggestions_are_your_connectors_and_your_configs_servers(host, monkeypatch):
     monkeypatch.setattr(routes, "list_connectors", lambda tok: (host.seen.append(tok), CONNECTORS + [{"id": "x"}])[1])
-    got = routes.suggest(host.dir, host.home, core=load("src/services/credproxy/proxy.py"))
+    got = routes.suggest(host.dir, host.home, core=load("src/services/credproxy/host/proxy.py"))
     assert got == {"connectors": sorted([c.get("display_name") or c["id"] for c in CONNECTORS] + ["x"]),
                    "servers": ["events", "linear", "local", "weird"]}
     assert host.seen == ["a1"]
@@ -177,7 +177,7 @@ def test_suggestions_say_why_they_cannot_list_connectors(host, monkeypatch):
     def down(token):
         raise OSError("network is down")
     monkeypatch.setattr(routes, "list_connectors", down)
-    core = load("src/services/credproxy/proxy.py")
+    core = load("src/services/credproxy/host/proxy.py")
     assert routes.suggest(host.dir, host.home, core)["connectors"] == "could not list your claude.ai connectors: network is down"
     (host.dir / ".credentials.json").unlink()
     (host.home / ".claude.json").write_text("{")

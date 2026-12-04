@@ -1,4 +1,4 @@
-// The server's API, call by call: its resources, as src/server/api's routes name them.
+// The server's API, call by call: its resources, as drivers/web/api's routes name them.
 import { api, del, post, put } from './client';
 import type { Answers } from './events';
 import type { AppState, AuthConfig, AuthFileInfo, Group, JsonObject, NewSession, Offer, Picture, ProjectConfig, Upload, ProjectInfo, Session, Suggestions } from './types';

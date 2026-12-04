@@ -1,4 +1,4 @@
-"""src/services/chat/chat-bridge.mjs, what every chat bridge shares, one function at a time under `node`."""
+"""src/services/agent/container/chat-bridge.mjs, what every chat bridge shares, one function at a time under `node`."""
 import json
 import os
 import shutil
@@ -16,7 +16,7 @@ PNG = "iVBORw0KGgo="
 def node(js, stdin="", **env):
     """Runs js with the library's exports in scope; (its events, the rest of its stdout)."""
     script = f"import {{ emit, clip, images, attach, sdk, commands, executable, questions }} from " \
-             f"{json.dumps(str(REPO / 'src/services/chat/chat-bridge.mjs'))};\n{js}"
+             f"{json.dumps(str(REPO / 'src/services/agent/container/chat-bridge.mjs'))};\n{js}"
     done = subprocess.run(["node", "--input-type=module", "-e", script], input=stdin, capture_output=True,
                           text=True, timeout=30, env={"PATH": os.environ["PATH"], **env})
     assert done.returncode == 0, done.stderr
@@ -31,7 +31,7 @@ def value(js, **env):
 
 def test_an_event_is_one_line_of_json_led_by_a_record_separator():
     done = subprocess.run(["node", "--input-type=module", "-e",
-                           f"import {{ emit }} from {json.dumps(str(REPO / 'src/services/chat/chat-bridge.mjs'))};"
+                           f"import {{ emit }} from {json.dumps(str(REPO / 'src/services/agent/container/chat-bridge.mjs'))};"
                            "emit({type: 'status', state: 'idle'})"], capture_output=True, text=True, timeout=30)
     assert done.stdout == RS + '{"type":"status","state":"idle"}\n'
 
@@ -93,7 +93,7 @@ def test_without_a_launch_command_or_a_given_one_the_cli_is_found_on_the_path(tm
     (other / "claude").write_text("#!/bin/sh\n")
     (other / "claude").chmod(0o755)
     assert json.loads(value("executable('claude', '')", PATH=f"{other}:{path}")) == str(other / "claude")
-    done = subprocess.run(["node", "--input-type=module", "-e", f"import {{ executable }} from {json.dumps(str(REPO / 'src/services/chat/chat-bridge.mjs'))};"
+    done = subprocess.run(["node", "--input-type=module", "-e", f"import {{ executable }} from {json.dumps(str(REPO / 'src/services/agent/container/chat-bridge.mjs'))};"
                            "await executable('claude'); console.log('went on');"], capture_output=True, text=True, timeout=30,
                           env={"PATH": path, "AGENT_LAUNCH_CMD": ""})
     assert done.returncode == 1 and "went on" not in done.stdout

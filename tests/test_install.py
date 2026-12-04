@@ -126,7 +126,7 @@ def test_install_host_sets_the_host_up_once_and_a_second_run_changes_nothing(hos
     # The broker, not the docker group (#154): root's copy of it, on a socket only svc may open.
     assert calls(done, "usermod", "gpasswd") == []
     for name in ("broker.py", "sandbox_api.py"):  # the broker, and the API it shares with the client
-        assert (host.broker / name).read_bytes() == (REPO / "src/broker" / name).read_bytes()
+        assert (host.broker / name).read_bytes() == (REPO / "src/broker/host" / name).read_bytes()
     socket_unit = (host.units / "claude-sandbox-broker.socket").read_text()
     assert "SocketUser=svc\nSocketMode=0600" in socket_unit and "ListenStream=/run/claude-sandbox/broker.sock" in socket_unit
     service = (host.units / "claude-sandbox-broker.service").read_text()
@@ -169,7 +169,7 @@ def test_a_new_broker_is_restarted_onto(host):
     assert done.returncode == 0, done.stdout + done.stderr
     assert calls(done, "systemctl daemon-reload", "systemctl try-restart") == [
         "systemctl daemon-reload", "systemctl try-restart claude-sandbox-broker.service"]
-    assert (host.broker / "broker.py").read_bytes() == (REPO / "src/broker/broker.py").read_bytes()
+    assert (host.broker / "broker.py").read_bytes() == (REPO / "src/broker/host/broker.py").read_bytes()
 
 
 def test_install_host_never_restarts_docker_under_running_containers(host):
@@ -276,4 +276,4 @@ def test_bind_has_the_web_service_listen_there_saying_it_has_no_login(host):
     assert done.returncode == 0, done.stdout + done.stderr
     dropin = (host.tmp / "home/.config/systemd/user/claude-sandbox-web.service.d/bind.conf").read_text()
     # main.py refuses an address off loopback without it: serve-oauth.sh is the way with a login.
-    assert dropin.splitlines()[-1] == f"ExecStart={REPO}/src/server/serve.sh --bind box.vpn.example --insecure-no-login"
+    assert dropin.splitlines()[-1] == f"ExecStart={REPO}/drivers/web/serve.sh --bind box.vpn.example --insecure-no-login"

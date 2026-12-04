@@ -11,7 +11,7 @@ import urllib.request
 import pytest
 from support.harness import REPO
 
-sys.path.insert(0, str(REPO / "src/server"))
+sys.path.insert(0, str(REPO / "drivers/web"))
 from domain import sessions, state
 from infra import paths
 from support.web import STUB, UI, build_ui, vscode_engine  # noqa: F401
@@ -34,7 +34,7 @@ def ui(tmp_path, ui_dist):
     (tmp_path / ".config/claude-sandbox/groups/work.json").write_text(json.dumps({"plugins": {"git-workspace": {"branchGuard": True}}}))
     (tmp_path / ".config/claude-sandbox/roles.json").write_text(json.dumps({"coder": {}}))
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work"]}))
-    proc = subprocess.Popen([sys.executable, REPO / "src/server/main.py", "--port", "0", "--projects", listing,
+    proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", listing,
                              ], stdout=subprocess.PIPE, text=True,
                             env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
                                  "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
@@ -70,7 +70,7 @@ def chat(tmp_path, monkeypatch):
     # Docker answers (revive() waits on it after a restart); the rest does nothing.
     docker.write_text("#!/bin/sh\n[ \"$1\" != info ] || echo '{\"Runtimes\": {}}'\n")
     docker.chmod(0o755)
-    monkeypatch.setattr(paths, "RUN_SH", stub)
+    monkeypatch.setattr(paths, "RUN", [str(stub)])
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
     monkeypatch.setenv("STUB_BOOT", "0.05")
     started = []

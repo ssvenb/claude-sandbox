@@ -1,7 +1,7 @@
 """The web UI (web: the dashboard and a session's chat) in a real browser: the
 dashboard, a session's chat from its first moment, tabs, closing, favicons, CI marks, day and night.
 
-The server runs from a copy of src/server with the built pages (web/dist, built first when
+The server runs from a copy of drivers/web with the built pages (web/dist, built first when
 it is missing or older than its sources: see tests/support/web.py's build_ui), next to a stand-in run.sh
 (tests/stubs/chat_run.py):
 `--web` answers with the JSON below (what the plugins would describe, tested on their own in
@@ -61,17 +61,15 @@ def browser():
 def board(tmp_path, browser, ui_dist):
     sandbox = tmp_path / "sandbox"
     (sandbox / "web").mkdir(parents=True)  # the server and the built pages: not the app's sources or node_modules
-    shutil.copytree(REPO / "src/server", sandbox / "src/server", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(REPO / "drivers/web", sandbox / "drivers/web", ignore=shutil.ignore_patterns("__pycache__", "tests"))
     shutil.copytree(ui_dist, sandbox / "web/dist")
     shutil.copytree(REPO / "plugins", sandbox / "plugins")
     shutil.copytree(REPO / "agents", sandbox / "agents")
-    # The server reads the settings' authentications with the orchestrator's auth.py.
-    shutil.copytree(REPO / "src/orchestrator", sandbox / "src/orchestrator", ignore=shutil.ignore_patterns("__pycache__"))
-    # And the host's Docker through its client (sandbox_docker) and the API it shares with the broker.
-    for part in ("src/contract/host", "src/broker"):
-        shutil.copytree(REPO / part, sandbox / part, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    # All the server uses of the core is the driver interface, which brings the layers below it.
+    shutil.copytree(REPO / "src", sandbox / "src", ignore=shutil.ignore_patterns("__pycache__", "tests"))
     shutil.copy(REPO / ".claude-sandbox.example.json", sandbox)
-    tool(sandbox / "run.sh", STUB.read_text())
+    # A run as a process of its own (runs.command()) is the stand-in, which keeps its files in the checkout.
+    tool(sandbox / "src/interfaces/driver/host/__main__.py", STUB.read_text())
     tool(tmp_path / "bin/docker", DOCKER)
     tool(tmp_path / "bin/fake-docker", FAKE_DOCKER)
     project = tmp_path / "proj"
@@ -82,10 +80,10 @@ def board(tmp_path, browser, ui_dist):
     (tmp_path / "projects/proj.json").write_text(json.dumps({"repo": str(project), "group": "work"}))
     (tmp_path / ".config/claude-sandbox").mkdir(parents=True)
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
-    proc = subprocess.Popen([sys.executable, sandbox / "src/server/main.py", "--port", "0", "--projects", tmp_path / "projects"],
+    proc = subprocess.Popen([sys.executable, sandbox / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / "projects"],
                             stdout=subprocess.PIPE, text=True,
                             env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
-                                 "SHELL": "/bin/sh", "XDG_DATA_HOME": str(tmp_path / "data"), "STUB_BOOT": "0.02",
+                                 "SHELL": "/bin/sh", "XDG_DATA_HOME": str(tmp_path / "data"), "STUB_BOOT": "0.02", "STUB_DIR": str(sandbox),
                                  "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
                                  "DOCKER_HOST": vscode_engine(tmp_path / "bin/fake-docker")})
     base = proc.stdout.readline().split()[1]

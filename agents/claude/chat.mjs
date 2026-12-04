@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // Chat bridge (runs as 'node', started by launch.sh when the session is a web chat): Claude Code
 // through the Claude Agent SDK instead of its TUI, speaking the sandbox's chat events on stdio
-// (src/services/chat/chat-bridge.mjs). The SDK drives the same `claude` binary the terminal would, with the
+// (src/services/agent/container/chat-bridge.mjs). The SDK drives the same `claude` binary the terminal would, with the
 // same settings, hooks, MCP servers, skills and slash commands; only the screen is ours.
 import { existsSync, readdirSync } from 'node:fs';
 import { startModel } from './model.mjs';
 
 const lib = process.env.SANDBOX_LIB || '/usr/local/lib/sandbox';
-const { emit, clip, sdk, commands, executable, questions, images, attach } = await import(`${lib}/chat-bridge.mjs`);
+const { emit, clip, sdk, commands, executable, questions, images, attach } = await import(`${lib}/services/agent/container/chat-bridge.mjs`);
 
 process.removeAllListeners('warning');  // the SDK's note that bypass mode skips canUseTool for all but the two tools consult() handles
 emit({ type: 'hello', agent: 'claude' });

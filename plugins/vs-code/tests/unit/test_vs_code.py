@@ -180,7 +180,7 @@ def execs(monkeypatch, vscode):
                 did.runs.append((method, args, kw))
                 return {"create": "cid", "start": 0, "build": 0}.get(method)
             return call
-    sys.path.insert(0, str(REPO / "src/contract/host"))
+    sys.path.insert(0, str(REPO / "src/orchestration/host"))
     import sandbox_docker
     monkeypatch.setattr(sandbox_docker, "connect", lambda: Docker())
     return did

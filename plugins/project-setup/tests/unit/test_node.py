@@ -17,7 +17,7 @@ import pytest
 from support.harness import REPO
 
 INSTALL = REPO / "plugins/project-setup/install.sh"
-BINS = REPO / "src/contract/container/sandbox-node-bins.sh"
+BINS = REPO / "src/orchestration/container/sandbox-node-bins.sh"
 
 
 def release(dist: Path, folder: str, version: str, arch: str = "x64", corrupt: bool = False) -> None:

@@ -1,11 +1,11 @@
-"""src/broker/sandbox_api.py (#156): the typed requests the broker and LocalDocker take, and the
+"""src/broker/host/sandbox_api.py (#156): the typed requests the broker and LocalDocker take, and the
 Docker request both build from them: sandbox.create's body for Docker's API, the other ops' argv."""
 import importlib.util
 from pathlib import Path
 
 import pytest
 
-spec = importlib.util.spec_from_file_location("sandbox_api", Path(__file__).resolve().parents[2] / "sandbox_api.py")
+spec = importlib.util.spec_from_file_location("sandbox_api", Path(__file__).resolve().parents[2] / "host/sandbox_api.py")
 api = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(api)
 

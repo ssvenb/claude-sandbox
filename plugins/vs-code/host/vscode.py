@@ -107,7 +107,7 @@ def main(argv):
                            "--server-data-dir", str(data(Path("/data"))), "--cli-data-dir", "/opt/vscode-cli",
                            "--commit-id", os.environ["VSCODE_COMMIT"], "--default-folder", os.environ["WEB_FOLDER"],
                            "--accept-server-license-terms"])
-    sys.path.insert(0, str(HERE.parents[2] / "src/contract/host"))
+    sys.path.insert(0, str(HERE.parents[2] / "src/orchestration/host"))
     import sandbox_docker  # the host's Docker, through the broker where there is one
     run_id = os.environ.get("WEB_RUN_ID", "")
     if not re.fullmatch(r"[0-9a-f]{6}", run_id):

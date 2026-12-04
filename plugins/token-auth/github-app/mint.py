@@ -6,7 +6,7 @@ container. The token is scoped (#85): by default to REPO_URL's repo alone, with 
 role gives it ($GH_ACCESS: write, merge, review or read); with --all to every repo of the
 installation, read-only except for issues.
 Each permission is capped at what the App was granted, so a narrower App still mints (with a warning on stderr). Installation tokens are hard-capped at 1h by GitHub, so run.sh's credential
-refresher (../host/credentials.sh) calls this at startup and again every 40 minutes.
+refresher (the credentials service, src/services/credentials) calls this at startup and again every 40 minutes.
 """
 import json
 import os

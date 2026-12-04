@@ -8,8 +8,9 @@ permissions:
   pull-requests: read  # the changes job lists the pull request's files
 
 # Each component's tests live beside it (src/<part>/tests, plugins/<name>/tests, agents/<name>/tests,
-# web/tests); tests/ holds the shared harness and the tests that span components. A job runs only
-# when something its tests depend on changed; a job skipped that way counts as passed.
+# drivers/web/tests, web/tests); tests/ holds the shared harness and the tests that span components
+# (tests/test_architecture.py among them: the layering). A job runs only when something its tests
+# depend on changed; a job skipped that way counts as passed.
 jobs:
   changes:
     name: What changed
@@ -35,44 +36,47 @@ jobs:
               - pyproject.toml
               - uv.lock
               - .github/workflows/tests.yml
+            # The layers (the broker, Docker orchestration, the services, the interfaces), and the
+            # command line driver, which is the driver interface's launcher.
             core_code: &core_code
               - run.sh
-              - src/run.py
-              - src/orchestrator/**
-              - src/contract/**
-              - src/services/**
-              - src/boot/**
+              - drivers/cli/**
               - src/broker/**
+              - src/orchestration/**
+              - src/services/**
+              - src/interfaces/**
             # The core alone.
             core:
               - *shared
               - *core_code
-            # The plugins' and agents' stages are sourced with the core's contract.
+            # The plugins' and agents' stages are sourced with the core's interfaces.
             plugins:
               - *shared
               - *core_code
               - plugins/**
               - agents/**
             # tests/*.py: run.sh end to end with the real plugins, the manifests, every agent's
-            # launch and chat bridge.
+            # launch and chat bridge, and the architecture's rules over all of it.
             cross:
               - *shared
               - *core_code
               - plugins/**
               - agents/**
+              - drivers/**
+              - Dockerfile
               - install.sh
               - install-host.sh
               - tests/*.py
-            # The web server, which reads the plugins' and agents' manifests; its job runs the
-            # installers for real.
+            # The web server, which goes through the driver interface (and with it the layers below)
+            # and reads the plugins' and agents' manifests; its job runs the installers for real.
             server:
               - *shared
               - install.sh
               - install-host.sh
               - src/broker/**
-              - src/contract/host/**
-              - src/server/**
-              - src/orchestrator/kernel.json
+              - src/orchestration/host/**
+              - src/interfaces/*/host/**
+              - drivers/web/**
               - plugins/*/plugin.json
               - agents/*/agent.json
             # The page's own code, and what plugins and agents draw on it.
@@ -87,7 +91,8 @@ jobs:
             browser:
               - *shared
               - web/**
-              - src/server/**
+              - drivers/web/**
+              - src/interfaces/driver/host/**
               - plugins/*/web/**
               - agents/*/web/**
             # What the image is built from, and its boot tests.
@@ -96,14 +101,14 @@ jobs:
               - Dockerfile
               - .dockerignore
               - tests/e2e/**
-              - src/boot/**
-              - src/contract/container/**
+              - src/orchestration/container/**
               - src/services/**
+              - src/interfaces/*/container/**
               - plugins/**
               - agents/**
 
   core:
-    name: Core (orchestrator, contract, services, boot)
+    name: Core (broker, orchestration, services, interfaces)
     needs: changes
     if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
@@ -116,7 +121,7 @@ jobs:
         with:
           node-version: "22"
       - run: uv sync --frozen
-      - run: uv run pytest -q -rs src/orchestrator src/contract src/services src/boot src/broker  # -rs: say why a test was skipped
+      - run: uv run pytest -q -rs src  # -rs: say why a test was skipped
 
   plugins-agents:
     name: Plugins and agents
@@ -135,7 +140,7 @@ jobs:
       - run: uv run pytest -q -rs plugins agents
 
   cross:
-    name: Across components (run.sh, manifests, launch, chat bridges)
+    name: Across components (architecture, run.sh, manifests, launch, chat bridges)
     needs: changes
     if: needs.changes.outputs.cross == 'true'
     runs-on: ubuntu-latest
@@ -178,10 +183,10 @@ jobs:
       - name: Docker through the broker
         run: |
           set -x
-          d() { .venv/bin/python src/contract/host/sandbox_docker.py "$@"; }
+          d() { .venv/bin/python src/orchestration/host/sandbox_docker.py "$@"; }
           test -S /run/claude-sandbox/broker.sock
           ctx=$(mktemp -d "$RUNNER_TEMP/ctx-XXXX") && printf 'FROM alpine\nCOPY seen /seen\n' >"$ctx/Dockerfile" && echo hello >"$ctx/seen"
-          .venv/bin/python -c "import sys; sys.path.insert(0, 'src/contract/host'); import sandbox_docker as s
+          .venv/bin/python -c "import sys; sys.path.insert(0, 'src/orchestration/host'); import sandbox_docker as s
           docker = s.connect(); assert docker.kind == 'broker', docker.describe()
           sys.exit(docker.build('claude-sandbox-ci', context='$ctx', quiet=True))"
           [ "$(d run '{"name": "ci-1", "image": "claude-sandbox-ci", "remove": true, "command": ["cat", "/seen"]}')" = hello ]
@@ -199,7 +204,7 @@ jobs:
         run: npm run typecheck --prefix web && npm test --prefix web
       - name: The server
         if: needs.changes.outputs.server == 'true'
-        run: uv run pytest -q -rs src/server
+        run: uv run pytest -q -rs drivers/web
       - name: The pages in a browser
         if: needs.changes.outputs.browser == 'true'
         run: uv run playwright install-deps chromium && uv run pytest -q -rs web/tests/e2e

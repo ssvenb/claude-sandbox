@@ -1,5 +1,5 @@
-"""The broker and its client together (#156): src/broker/broker.py on a socket of its own, and
-src/contract/host/sandbox_docker.py (BrokerDocker, its command line) talking to it, docker itself
+"""The broker and its client together (#156): src/broker/host/broker.py on a socket of its own, and
+src/orchestration/host/sandbox_docker.py (BrokerDocker, its command line) talking to it, docker itself
 a stand-in that keeps its containers in a file and logs every call. Not as root, so the broker
 hands docker the checked paths rather than staged mounts (--no-bind). A create goes to Docker's API
 (tests/stubs/fake_engine.py, on a socket of its own), which keeps it where the stand-in finds it."""
@@ -17,8 +17,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
-BROKER = ROOT / "src/broker/broker.py"
-CLIENT = ROOT / "src/contract/host/sandbox_docker.py"
+BROKER = ROOT / "src/broker/host/broker.py"
+CLIENT = ROOT / "src/orchestration/host/sandbox_docker.py"
 sys.path.insert(0, str(CLIENT.parent))
 sys.path.insert(0, str(ROOT / "tests/stubs"))
 import fake_engine  # noqa: E402

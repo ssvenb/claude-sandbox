@@ -35,14 +35,14 @@ unset GH_TOKEN_FILE
 
 # What the tokens may do, by the access the run's role gives them (GH_ACCESS). What the agent does
 # with them (open a pull request, review one) is its role's briefing's to say.
-[ -n "${AGENT_PROMPT_FILE:-}" ] || return 0
+agent_briefing_is_open || return 0
 case "${GH_ACCESS:-write}" in
   merge) _gh_may="which it may push to and merge pull requests of (nothing of its workflows, issues or other settings)" ;;
   review) _gh_may="which it may read and review, approve and comment pull requests of, but not push to" ;;
   read) _gh_may="which it may only read" ;;
   *) _gh_may="which it may push to and open pull requests, issues and workflow runs on" ;;
 esac
-cat >> "$AGENT_PROMPT_FILE" <<BRIEF
+agent_brief <<BRIEF
 
 ## GitHub
 
@@ -59,7 +59,7 @@ issues to another repository is not possible.
 BRIEF
 unset _gh_may
 [ "${GH_ACCESS:-write}" != read ] || return 0
-cat >> "$AGENT_PROMPT_FILE" <<'BRIEF'
+agent_brief <<'BRIEF'
 
 If the sandbox itself gets in your way (a hook blocks something it should not, a tool or
 credential is missing, its instructions are wrong or unclear), file an issue on the sandbox's

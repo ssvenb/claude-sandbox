@@ -1,0 +1,104 @@
+# shellcheck shell=sh
+# Layer 3, the agent service, container side: how plugins reach the agent without knowing which
+# agent runs, and the agent what they said without knowing which plugins did. Sourced by the plugin
+# and agent interfaces (as root, then as node).
+#
+#   a plugin says                           the agent gets
+#   agent_brief [TEXT...]                   $AGENT_PROMPT: its briefing, which the role's opens.
+#     (or its stdin)                        A stage's stdout is NOT visible to the agent, so what it
+#                                           must know travels this way (agent_briefing_is_open:
+#                                           whether there is an agent to tell)
+#   agent_settings_add FILE...              its managed policy: the fragments merged over
+#                                           settings-base.json, where it reads one (agent_settings_write)
+#   agent_launch_wrap COMMAND               $AGENT_LAUNCH_CMD: what starts it instead of its own binary
+#
+#   the agent says (the agent interface)    a plugin reads
+#   agent_identity_set FIELD VALUE          agent_identity FIELD: name, gitName, gitEmail, branchPrefix
+#
+# The host's half (../host/agent-service.sh) carries the agent's home and whether a plugin brings
+# its credentials. chat-bridge.mjs, beside this file, is what the agents' chat bridges share: the
+# wire a driver speaks to an agent that has no terminal.
+
+if [ -z "${_SANDBOX_AGENT_SERVICE_SH:-}" ]; then
+_SANDBOX_AGENT_SERVICE_SH=1
+
+_AGENT_SERVICE_DIR="${SANDBOX_LIB:-/usr/local/lib/sandbox}/services/agent/container"
+
+# --- the briefing ----------------------------------------------------------------------------
+
+# agent_briefing_open [TEXT]: start the briefing, with TEXT (the role's) first. Until
+# agent_briefing_close it is the file $AGENT_PROMPT_FILE, which agent_brief appends to.
+agent_briefing_open() {
+  AGENT_PROMPT_FILE=$(mktemp)
+  export AGENT_PROMPT_FILE
+  [ -z "${1:-}" ] || printf '%s\n' "$1" >"$AGENT_PROMPT_FILE"
+}
+
+# agent_briefing_is_open: whether there is a briefing to add to: an agent to tell.
+agent_briefing_is_open() { [ -n "${AGENT_PROMPT_FILE:-}" ]; }
+
+# agent_brief [TEXT...]: add to the briefing, each TEXT a line; without arguments, its stdin.
+# Where no briefing is open (a container with no agent in it), what is said goes nowhere.
+agent_brief() {
+  if ! agent_briefing_is_open; then
+    [ $# -gt 0 ] || cat >/dev/null
+  elif [ $# -gt 0 ]; then
+    printf '%s\n' "$@" >>"$AGENT_PROMPT_FILE"
+  else
+    cat >>"$AGENT_PROMPT_FILE"
+  fi
+}
+
+# agent_briefing_close: the briefing is complete: $AGENT_PROMPT holds it, for the agent's launch.
+agent_briefing_close() {
+  AGENT_PROMPT=$(cat "$AGENT_PROMPT_FILE")
+  export AGENT_PROMPT
+  rm -f "$AGENT_PROMPT_FILE"
+  unset AGENT_PROMPT_FILE
+}
+
+# --- the launch command ----------------------------------------------------------------------
+
+# agent_launch_wrap COMMAND: the agent is started by COMMAND (split into words) instead of its
+# own binary: a wrapper that ends up running it.
+agent_launch_wrap() {
+  AGENT_LAUNCH_CMD=$1
+  export AGENT_LAUNCH_CMD
+}
+
+# --- the managed settings --------------------------------------------------------------------
+
+# agent_settings_add FILE...: fragments of the agent's managed policy (JSON objects), in order.
+AGENT_SETTINGS_FRAGMENTS=""
+agent_settings_add() {
+  for _agent_fragment in "$@"; do
+    AGENT_SETTINGS_FRAGMENTS="$AGENT_SETTINGS_FRAGMENTS $_agent_fragment"
+  done
+  unset _agent_fragment
+}
+
+# agent_settings_write TARGET: the fragments merged over the base policy, at the path the agent
+# reads its managed settings from. Read-only: a guardrail the agent does not edit by accident.
+agent_settings_write() {
+  mkdir -p "$(dirname "$1")"
+  # shellcheck disable=SC2086  # word splitting is intended: one argument per fragment
+  python3 "$_AGENT_SERVICE_DIR/merge-settings.py" \
+    "$_AGENT_SERVICE_DIR/settings-base.json" $AGENT_SETTINGS_FRAGMENTS >"$1"
+  chmod 444 "$1"
+}
+
+# --- who the agent is ------------------------------------------------------------------------
+
+# agent_identity_set FIELD VALUE / agent_identity FIELD: what the agent's manifest says of it, for
+# a plugin that works in its name (git-workspace's commits and branch): name, gitName, gitEmail,
+# branchPrefix. A field the agent leaves out is empty.
+agent_identity_set() {
+  case $1 in ''|*[!A-Za-z0-9]*) echo "❌ agent_identity_set: '$1' is not a field's name" >&2; return 1 ;; esac
+  eval "AGENT_IDENTITY_$1=\$2; export AGENT_IDENTITY_$1"
+}
+agent_identity() {
+  case $1 in ''|*[!A-Za-z0-9]*) echo "❌ agent_identity: '$1' is not a field's name" >&2; return 1 ;; esac
+  eval "printf '%s' \"\${AGENT_IDENTITY_$1:-}\""
+}
+
+fi

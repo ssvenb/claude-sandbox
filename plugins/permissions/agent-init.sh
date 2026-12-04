@@ -11,21 +11,21 @@ if [ "${PERMISSIONS_HOME_INSTALLS:-0}" = 1 ]; then
   export PATH="$NPM_CONFIG_PREFIX/bin:$HOME/.local/bin:$PATH"
 fi
 
-[ -n "${AGENT_PROMPT_FILE:-}" ] || return 0
+agent_briefing_is_open || return 0
 
 if [ "${PERMISSIONS_SUDO:-0}" = 1 ]; then
-  echo "You have passwordless \`sudo\` for any command in this sandbox." >> "$AGENT_PROMPT_FILE"
+  agent_brief "You have passwordless \`sudo\` for any command in this sandbox."
 else
   # What root-init.sh actually allowed: the commands it found, as full paths.
   _perm_cmds=$(sudo -n -l 2>/dev/null | sed -n 's/^ *(root) NOPASSWD: //p')
-  [ -z "$_perm_cmds" ] || echo "You have passwordless \`sudo\` for these only: $_perm_cmds." >> "$AGENT_PROMPT_FILE"
+  [ -z "$_perm_cmds" ] || agent_brief "You have passwordless \`sudo\` for these only: $_perm_cmds."
   unset _perm_cmds
 fi
 # npm only when the project has a Node (project-setup's node setting): the image has none of its own.
 if [ "${PERMISSIONS_HOME_INSTALLS:-0}" = 1 ]; then
   if command -v npm >/dev/null 2>&1; then
-    echo "\`npm install -g <pkg>\` and \`pip install <pkg>\` install into your home directory (already on PATH), no root needed." >> "$AGENT_PROMPT_FILE"
+    agent_brief "\`npm install -g <pkg>\` and \`pip install <pkg>\` install into your home directory (already on PATH), no root needed."
   else
-    echo "\`pip install <pkg>\` installs into your home directory (already on PATH), no root needed." >> "$AGENT_PROMPT_FILE"
+    agent_brief "\`pip install <pkg>\` installs into your home directory (already on PATH), no root needed."
   fi
 fi

@@ -7,7 +7,7 @@ import sys
 import pytest
 from support.harness import REPO
 
-from orchestrator import auth
+from interfaces.driver.host import auth
 
 PLUGINS = sorted(p.parent.name for p in REPO.glob("plugins/*/plugin.json"))
 AGENTS = sorted(p.parent.name for p in REPO.glob("agents/*/agent.json"))
@@ -64,12 +64,12 @@ def setting_vars(settings):
 
 
 SETTING_VARS = {v for path in [*REPO.glob("plugins/*/plugin.json"), *REPO.glob("agents/*/agent.json"),
-                               REPO / "src/orchestrator/kernel.json"]
+                               REPO / "src/interfaces/driver/host/kernel.json"]
                 for v in setting_vars(json.loads(path.read_text()).get("settings", []))}
 AUTH_TYPES = auth.types({"PLUGIN_ROOT": str(REPO / "plugins"), "AGENT_ROOT": str(REPO / "agents")})
 TYPES = {"boolean", "string", "path", "text", "integer", "enum", "list", "map", "object", "json", "auth"}
 # Who declares settings: the kernel, each agent, each plugin.
-OWNERS = ([("kernel", REPO / "src/orchestrator/kernel.json")] + [(f"agents/{a}", REPO / "agents" / a / "agent.json") for a in AGENTS]
+OWNERS = ([("kernel", REPO / "src/interfaces/driver/host/kernel.json")] + [(f"agents/{a}", REPO / "agents" / a / "agent.json") for a in AGENTS]
           + [(f"plugins/{p}", REPO / "plugins" / p / "plugin.json") for p in PLUGINS])
 
 
@@ -121,13 +121,13 @@ def test_declared_settings_are_well_formed(owner, path):
 
 @pytest.mark.parametrize("owner,path", OWNERS, ids=[o for o, _ in OWNERS])
 def test_every_scope_is_one_of_the_three_files(owner, path):
-    """Where each setting is made (src/orchestrator/scopes.py): the manifest's own, each setting's."""
+    """Where each setting is made (src/interfaces/driver/host/scopes.py): the manifest's own, each setting's."""
     manifest = json.loads(path.read_text())
     for scope in [manifest.get("scope", "project"), *(s.get("scope", "project") for s in manifest.get("settings", []))]:
         assert scope in ("system", "group", "role", "project"), owner
 
 
-KERNEL = json.loads((REPO / "src/orchestrator/kernel.json").read_text())
+KERNEL = json.loads((REPO / "src/interfaces/driver/host/kernel.json").read_text())
 CORE_SECTIONS = {s["key"]: s["title"] for s in KERNEL["sections"]}
 
 
@@ -174,7 +174,7 @@ def test_every_settings_variable_is_declared_by_exactly_one_owner():
 
 
 def test_the_kernel_offers_every_agent():
-    agent = next(s for s in json.loads((REPO / "src/orchestrator/kernel.json").read_text())["settings"] if s.get("key") == "agent")
+    agent = next(s for s in json.loads((REPO / "src/interfaces/driver/host/kernel.json").read_text())["settings"] if s.get("key") == "agent")
     assert sorted(agent["choices"]) == AGENTS
 
 
@@ -188,10 +188,10 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
                                 "data": {"type": "gcp-service-account"}}))
     file.chmod(0o600)
     monkeypatch.setenv("SANDBOX_AUTH_FILE", str(file))
-    sys.path.insert(0, str(REPO / "src/server"))
+    sys.path.insert(0, str(REPO / "drivers/web"))
     from domain import projects, roles
 
-    from orchestrator import scopes
+    from interfaces.driver.host import scopes
     example = json.loads((REPO / ".claude-sandbox.example.json").read_text())
     parts = scopes.split(example, projects.manifest_owners())
     (tmp_path / "settings.json").write_text(json.dumps(parts["system"]))
@@ -224,9 +224,11 @@ def test_scripts_run_directly_are_executable_in_git():
     listed = subprocess.run(["git", "ls-files", "-s"], cwd=REPO, capture_output=True, text=True,
                             check=True).stdout
     modes = {line.split("\t")[1]: line.split()[0] for line in listed.splitlines()}
-    direct = ["run.sh", "install.sh", "src/server/serve.sh", "src/server/main.py", "src/server/infra/holder.py", "src/boot/agent-setup.sh", "src/orchestrator/configure-build-cache.sh"] + [
+    direct = ["run.sh", "drivers/cli/run.sh", "install.sh", "drivers/web/serve.sh", "drivers/web/main.py", "drivers/web/infra/holder.py",
+              "src/orchestration/container/agent-setup.sh", "src/orchestration/host/configure-build-cache.sh",
+              "src/interfaces/driver/host/stage.sh", "src/services/credproxy/host/proxy.py", "src/services/credproxy/container/forward.py"] + [
         path for path in modes if re.match(r"plugins/.+/(host|root|bin)/", path) and not path.endswith(".sh")
-        or re.match(r"plugins/.+/mint\.py$", path)]  # a host/*.sh is sourced (token-auth's credentials.sh)
+        or re.match(r"plugins/.+/mint\.py$", path)]  # a host/*.sh is sourced (netbird's setup-key.sh)
     for path in direct:  # a symlink runs its target, which is listed too
         assert modes[path] in ("100755", "120000"), path
 
@@ -254,7 +256,7 @@ def checked(tmp_path, monkeypatch):
     (tmp_path / "roles.json").write_text(json.dumps(roles))
     monkeypatch.setenv("SANDBOX_ROLES_FILE", str(tmp_path / "roles.json"))
     monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(EXAMPLES / "settings.json"))
-    sys.path.insert(0, str(REPO / "src/server"))
+    sys.path.insert(0, str(REPO / "drivers/web"))
     from domain import projects
     from domain import roles as role_files
     return lambda config, scope: role_files.check_role(config) if scope == "role" else projects.check_config(config, scope)

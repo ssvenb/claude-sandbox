@@ -35,7 +35,7 @@ def test_token_auth_gcp_service_account_starts_its_metadata_server_and_briefs_th
 SA = "sandbox@my-proj.iam.gserviceaccount.com"
 
 
-SHOW = "ENABLED_PLUGINS=token-auth\nplugins_host_stage\nprintf '%s\\n' \"${CREDENTIALS[@]}\" \"${PLUGIN_AFTER_HOST[@]}\""
+SHOW = "ENABLED_PLUGINS=token-auth\nplugins_host_stage\nprintf '%s\\n' \"${CREDENTIALS[@]}\" \"${STAGE_AFTER_HOST[@]}\""
 
 
 def test_token_auth_without_tokens_installs_and_mints_nothing(sb):
@@ -68,7 +68,7 @@ def test_token_auth_mints_after_git_workspace_set_the_repo_url(sb):
     mint.write_text('#!/bin/sh\necho "token for ${REPO_URL:-no repo} $*"\n')
     key = sb.tmp / "app.pem"
     key.write_text("k")
-    run = sb.staged("ENABLED_PLUGINS='token-auth git-workspace'\nplugins_host_stage\nplugins_after_host_stages\n"
+    run = sb.staged("ENABLED_PLUGINS='token-auth git-workspace'\nplugins_host_stage\nstage_run_after_host\n"
                     'cat "$CREDENTIALS_DIR/github-token" "$CREDENTIALS_DIR/github-token-all"',
                     PLUGIN_ROOT=root, GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key).ok()
     assert run.out.splitlines()[-2:] == [f"token for {origin} ", f"token for {origin} --all"]

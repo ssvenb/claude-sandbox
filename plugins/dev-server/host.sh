@@ -50,9 +50,9 @@ esac
 DEMO_SERVER_MIRROR=$(ls -d "$HOME/.agent-workspaces"/*-"$RUN_ID" 2>/dev/null | head -n 1) || true
 [ -n "$DEMO_SERVER_MIRROR" ] || die "dev-server: a port needs vs-code's mirror of /workspace, which the demo container serves."
 
-# Where the web UI listens (src/server/main.py exports it for every run it starts), so the link
+# Where the web UI listens (drivers/web/main.py exports it for every run it starts), so the link
 # works from wherever the page was opened: {host} is the name the page was opened by. Behind
-# src/server/serve-oauth.sh's sign-in (SANDBOX_WEB_SUBDOMAINS) the port listens on loopback alone,
+# drivers/web/serve-oauth.sh's sign-in (SANDBOX_WEB_SUBDOMAINS) the port listens on loopback alone,
 # anywhere else it would skip the sign-in, and the link is the web UI's subdomain
 # <RUN_ID>-<port>.<its host>, which its server relays to the item's `upstream`.
 DEMO_SERVER_BIND=${SANDBOX_WEB_BIND:-127.0.0.1}
@@ -76,7 +76,7 @@ demo_server_items() {
   ) 9>"$DEMO_SERVER_STATE/items.lock"
 }
 
-# The demo container, as the broker's sandbox.create takes it (src/contract/host/sandbox_docker.py).
+# The demo container, as the broker's sandbox.create takes it (src/orchestration/host/sandbox_docker.py).
 # Its env holds what the plugins pass it (tokens): on stdin, never an argument (#84).
 DEMO_SERVER_REQUEST=$({ [ ${#DEMO_SERVER_SPEC[@]} -eq 0 ] || printf '%s\0' "${DEMO_SERVER_SPEC[@]}"; } \
   | sandbox_docker spec - | jq \

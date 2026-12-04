@@ -14,4 +14,4 @@
   printf 'nothing this container listens on reaches the user. Control it with `%s/bin/sandbox-server ' "$PLUGIN_DIR"
   printf 'start|stop|restart|status|log` (its output goes to /tmp/sandbox-server.log), and restart '
   printf 'it after changes it does not pick up by itself.\n'
-} >>"$AGENT_PROMPT_FILE"
+} | agent_brief

@@ -56,7 +56,7 @@ def in_container(run_id, args):
     started the run, in /etc/passwd, but `docker exec -u node` still finds the image's (1000), to
     whom git refuses the checkout (dubious ownership) and finds no repository there."""
     import tempfile
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src/contract/host"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src/orchestration/host"))
     import sandbox_docker  # the host's Docker, through the broker where there is one
     container = f"sandbox-{run_id}"
     docker = sandbox_docker.connect()

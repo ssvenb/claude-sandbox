@@ -232,7 +232,7 @@ def load_module(path: Path, name: str):
 
 
 def load_core():
-    core = load_module(HERE.parents[2] / "src/services/credproxy/proxy.py", "credential_proxy_core")
+    core = load_module(HERE.parents[2] / "src/services/credproxy/host/proxy.py", "credential_proxy_core")
     core.AUTH_FILE = os.environ.get("SANDBOX_AUTH_FILE") or None
     return core
 

@@ -16,26 +16,23 @@ if [ "${1:-}" != watch ]; then
   fi
   if [ -n "${DEMO_SERVER_PLUGINS:-}" ]; then
     # shellcheck source=/dev/null  # in the image
-    . /usr/local/lib/sandbox/plugins.sh
+    . "${SANDBOX_LIB:-/usr/local/lib/sandbox}/interfaces/plugin/container/plugins.sh"
     export ENABLED_PLUGINS="$DEMO_SERVER_PLUGINS"
     plugin_run_stage root-init
   fi
   HOME=/home/node exec setpriv --reuid=node --regid=node --init-groups "$0" watch
 fi
 
+# The plugin interface, and with it the services its stages use (the agent service, the credential proxy).
+# shellcheck source=/dev/null  # in the image
+. "${SANDBOX_LIB:-/usr/local/lib/sandbox}/interfaces/plugin/container/plugins.sh"
 if [ -n "${DEMO_SERVER_PLUGINS:-}" ]; then
-  # shellcheck source=/dev/null  # in the image
-  . "${SANDBOX_LIB:-/usr/local/lib/sandbox}/plugins.sh"
-  AGENT_PROMPT_FILE=$(mktemp)  # a briefing nobody reads: there is no agent here
-  export AGENT_PROMPT_FILE ENABLED_PLUGINS="$DEMO_SERVER_PLUGINS"
+  agent_briefing_open  # a briefing nobody reads: there is no agent here
+  export ENABLED_PLUGINS="$DEMO_SERVER_PLUGINS"
   plugin_run_stage agent-init
 fi
 # The routes host.sh shared with it (upstream-proxy's for siblings): their loopback ports.
-if [ -d "${CREDENTIAL_PROXY_ROOT:-/run/credential-proxy}" ]; then
-  # shellcheck source=/dev/null  # in the image
-  . "${SANDBOX_LIB:-/usr/local/lib/sandbox}/credential-proxy.sh"
-  AGENT_PROMPT_FILE="" credential_proxy_forward
-fi
+[ ! -d "${CREDENTIAL_PROXY_ROOT:-/run/credential-proxy}" ] || credential_proxy_forward
 
 cd "${DEMO_SERVER_DIR:-/workspace}"
 until [ -e .git ]; do sleep 2; done  # git-workspace clones into the mirror once the sandbox boots

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A stand-in for `docker`, as LocalDocker (src/contract/host/sandbox_docker.py) calls it: what the
+"""A stand-in for `docker`, as LocalDocker (src/orchestration/host/sandbox_docker.py) calls it: what the
 tests' host stages, run.sh and the web server reach through the sandbox API (#156). Its state is
 in $FAKE_DOCKER (a directory; tests/support/harness.py's Sandbox.docker sets it up):
 

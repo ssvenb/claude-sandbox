@@ -29,14 +29,14 @@ _PS_COMMANDS
   if [ -z "$_failed" ]; then
     _deps_list=$(printf '%s' "$PROJECT_SETUP" | jq -r 'map(select(. != "")) | join("; ")')
     printf 'Project setup commands were already run for you in /workspace during boot (%s); do not repeat them unless something is missing.\n' \
-      "$_deps_list" >> "$AGENT_PROMPT_FILE"
+      "$_deps_list" | agent_brief
   else
     {
       printf 'Project setup commands ran in /workspace during boot, but not all of them succeeded. '
       printf 'Failed, so what they install or build may be missing: %s. Find out why, fix it and rerun them.' "$_failed"
       [ -z "$_ok" ] || printf ' Succeeded, so do not repeat them unless something is missing: %s.' "$_ok"
       printf '\n'
-    } >> "$AGENT_PROMPT_FILE"
+    } | agent_brief
   fi
   unset _cmd _rc _ok _failed _deps_list
 fi

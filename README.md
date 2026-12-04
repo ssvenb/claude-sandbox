@@ -435,8 +435,12 @@ The rules, which [tests/test_architecture.py](tests/test_architecture.py) holds 
   sets them, or its manifest declares them), what the core hands every stage (below), and the
   machine's own environment. A variable another plugin or agent sets or declares is theirs: what
   several need belongs to the core.
-- **A driver reads no manifest itself.** What the sandbox ships (plugins, agents, the sandbox's own
-  settings) and where an agent's hooks are, it asks the driver interface (`catalog.py`).
+- **A driver reads no manifest and runs no hook itself.** What the sandbox ships (plugins, agents,
+  the sandbox's own settings) it asks the driver interface for (`catalog.py`), and an agent's hooks
+  (its sign-in, its sign-in check, its follow-up, its suggestions) the driver interface runs for it
+  and returns their results (`agents.py`: `sign_in`, `sign_in_code`, `signed_in`, `after_sign_in`,
+  `suggest`). Where an agent lives and how its hooks are laid out never leave the interface, so a
+  second driver uses the same code rather than a copy of it.
 
 "Uses" is what can be read off the code: a Python import, a path into another component (sourced,
 run or read), a call of a shell function another component defines, a read of a variable. A
@@ -468,11 +472,11 @@ the code to it.
 | 3 | [src/services/credproxy](src/services/credproxy) | `credential-proxy.sh` (`credential_proxy_serve`), `proxy.py`: see [The credential proxy](#the-credential-proxy) | `credential-proxy.sh` (`credential_proxy_forward`), `forward.py` |
 | 4 | [src/interfaces/plugin](src/interfaces/plugin) | `plugins.py` (which plugins run), `plugins.sh` (sources their `host.sh` and `web.sh`; `web_*`, `plugin_siblings`, `plugin_spec`), `config.sh` (`plugin_config`) | `plugins.sh` (runs their `root-init.sh` and `agent-init.sh`, hands their `settings.json` to the agent service) |
 | 4 | [src/interfaces/agent](src/interfaces/agent) | `agents.py` (which agent runs, and its version), `agents.sh` (sources its `home.sh` and `host.sh`) | `agents.sh` (runs its `agent-init.sh` and `launch.sh`, says who it is, opens and closes its briefing) |
-| 5 | [src/interfaces/driver](src/interfaces/driver) | `config.py`, `scopes.py`, `auth.py`, `kernel.json` (the configuration, `REPO_URL` among it), `catalog.py` (what the sandbox ships, for a driver), `runs.py` (a run, and what a driver may ask without starting one), `stage.sh` (the host stages, in order) | `root-stage.sh`, `agent-stage.sh` (the boot's stages, in order) |
+| 5 | [src/interfaces/driver](src/interfaces/driver) | `config.py`, `scopes.py`, `auth.py`, `kernel.json` (the configuration, `REPO_URL` among it), `catalog.py` (what the sandbox ships, for a driver), `agents.py` (an agent's hooks, run for a driver), `runs.py` (a run, and what a driver may ask without starting one), `stage.sh` (the host stages, in order) | `root-stage.sh`, `agent-stage.sh` (the boot's stages, in order) |
 
 A driver is anything that starts runs for someone: [drivers/cli](drivers/cli) is `run.sh`, a run
 in your terminal, and [drivers/web](drivers/web) the web UI's server. Both use the one driver
-interface: its Python (`interfaces.driver.host`: `config`, `scopes`, `auth`, `catalog`, `runs`) in their own
+interface: its Python (`interfaces.driver.host`: `config`, `scopes`, `auth`, `catalog`, `agents`, `runs`) in their own
 process, and, for a run that must outlive them (a session survives a restart of the server), the
 same run as a process of its own (`runs.command()`, which takes `run.sh`'s arguments).
 
@@ -567,7 +571,8 @@ the web UI's settings form, as a plugin's do: see [Declaring settings](#declarin
 
 An optional `signIn` is the command that signs the agent's CLI on the host in again, as the web
 server's user: it prints a link to sign in at, then reads the code that page ends on from stdin
-(`["claude", "auth", "login"]`). The server runs it from its PATH or `~/.local/bin`; the dashboard's
+(`["claude", "auth", "login"]`). The driver interface runs it, and the agent's other hooks below,
+for whichever driver asks (`src/interfaces/driver/host/agents.py`), from the PATH or `~/.local/bin`; the dashboard's
 Agents settings offer it when the agent's `web/index.tsx` puts a `SignInRow` in its `Rows` and a
 `SignIn` in its `Always`
 ([web/src/components/common/SignInButton.tsx](web/src/components/common/SignInButton.tsx); see
@@ -576,7 +581,7 @@ starts the command and redirects to its link, `POST` with `{"code": …}` hands 
 An optional `signedIn` is a command that exits 0 while the CLI is signed in
 (`["claude", "auth", "status"]`): with it, `GET /api/agents/<name>/sign-in-status` answers
 `{"signedIn": …}`, the agent's row says which, and `SignIn` asks to sign in again when it is not.
-An optional `after-sign-in.sh` in the agent's directory is what the server runs (`sh`, as its own
+An optional `after-sign-in.sh` in the agent's directory is what runs (`sh`, as the driver's
 user) once a sign-in succeeded, e.g. to hand the new login to the runs still going. Claude needs
 none: its runs never hold the login, the proxy reads it from your `~/.claude` on every request.
 An optional `suggest` is a command, run in the agent's directory with its `system` settings as

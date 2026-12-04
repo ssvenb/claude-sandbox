@@ -23,8 +23,8 @@ Plugins and the agent share one shell on the host and the container's environmen
 also talk through variables. They may not: a plugin or an agent reads only variables of its own (it
 sets them, or its manifest declares them), what the core hands every stage (STAGE_ENV), and the
 host's or the container's own environment. A variable another plugin or agent sets or declares is
-theirs. And a driver learns what the sandbox ships from the driver interface: it reads no manifest
-(plugin.json, agent.json, kernel.json) itself.
+theirs. And a driver learns what the sandbox ships from the driver interface, which runs an agent's
+hooks for it too: it reads no manifest (plugin.json, agent.json, kernel.json) and runs no hook itself.
 """
 from __future__ import annotations
 
@@ -386,16 +386,18 @@ def test_the_coupling_this_replaced_would_be_reported():
 
 # --- a driver and what the sandbox ships -----------------------------------------------------------
 
-MANIFEST_NAMES = re.compile(r"\b(?:plugin|agent|kernel)\.json\b")
+# The files a driver would read or run to know what the sandbox ships, or to run an agent's hooks.
+MANIFEST_NAMES = re.compile(r"\b(?:(?:plugin|agent|kernel)\.json|after-sign-in\.sh)\b")
 
 
 def manifest_reads(path: str, text: str) -> list[str]:
     return MANIFEST_NAMES.findall(code_of(path, text))
 
 
-def test_a_driver_reads_no_manifest_itself():
+def test_a_driver_reads_no_manifest_and_runs_no_hook_itself():
     """What the sandbox ships (plugins, agents, the sandbox's own settings) a driver asks the driver
-    interface for (catalog.py): where they are, and how they are read, are not its business."""
+    interface for (catalog.py), and an agent's hooks it has run there (agents.py): where they are,
+    and how they are read or run, are not its business."""
     wrong = {p: found for p in FILES if p.startswith("drivers/") and (found := manifest_reads(p, (REPO / p).read_text()))}
     assert not wrong, wrong
 
@@ -403,6 +405,7 @@ def test_a_driver_reads_no_manifest_itself():
 @pytest.mark.parametrize("text, found", [
     ('for m in root.glob("*/plugin.json"):\n    pass\n', ["plugin.json"]),
     ('path = paths.AGENTS / name / "agent.json"\n', ["agent.json"]),
+    ('subprocess.run(["sh", str(found / "after-sign-in.sh")])\n', ["after-sign-in.sh"]),
     ('"""Reads what agent.json says."""\n# kernel.json too\nx = 1\n', []),
 ])
 def test_a_manifest_read_is_seen_and_a_docstring_is_not(text, found):

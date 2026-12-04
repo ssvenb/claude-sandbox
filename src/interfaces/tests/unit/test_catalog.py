@@ -1,5 +1,6 @@
 """src/interfaces/driver/host/catalog.py: what the sandbox ships, as a driver asks for it."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -33,11 +34,20 @@ def test_the_plugins_and_agents_are_listed_by_name_with_their_manifests_and_a_br
     assert catalog.kernel() == {"settings": [{"key": "agent", "env": "AGENT"}]}
 
 
-def test_an_agent_is_its_directory_and_its_manifest(shipped):
-    found = catalog.agent("claude")
-    assert (found.name, found.dir, found.manifest) == ("claude", shipped / "agents/claude", {"signIn": ["claude", "login"]})
-    for name in ("odd", "missing", "../agents/claude", "", None):
-        assert catalog.agent(name) is None
+def test_nothing_it_hands_a_driver_says_where_the_agents_and_plugins_are(shipped):
+    """Their directories stay in the interfaces: a driver gets names and manifests, and has the
+    agents' hooks run for it (agents.py)."""
+    def walk(value):
+        if isinstance(value, dict):
+            return [x for v in [*value.keys(), *value.values()] for x in walk(v)]
+        if isinstance(value, (list, tuple)):
+            return [x for v in value for x in walk(v)]
+        if hasattr(value, "__dict__"):
+            return walk(vars(value))
+        return [value]
+    handed = walk([catalog.plugins(), catalog.agents(), catalog.kernel(), catalog.owners()])
+    assert not [v for v in handed if isinstance(v, Path) or (isinstance(v, str) and str(shipped) in v)]
+    assert not hasattr(catalog, "agent")
 
 
 def test_the_roots_may_be_given_instead_of_the_environment(shipped, tmp_path_factory):

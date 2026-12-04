@@ -84,25 +84,32 @@ describe('ListControl', () => {
       expect(fetch).toHaveBeenCalledWith('/s1', undefined);
     });
 
-    it('says when none is available', async () => {
-      serve({ connectors: [] });
-      control({ type: 'list', items: items('/s4') });
-      expect(await screen.findByText('None found.')).toBeTruthy();
+    it('shows nothing when none is available', async () => {
+      const fetch = serve({ connectors: [] });
+      const { container } = control({ type: 'list', items: items('/s4') });
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+      await new Promise(r => setTimeout(r));
+      expect(container.querySelector('.control')!.textContent).toBe('');
+      expect(screen.queryByRole('textbox')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
     });
 
-    it('says why there are none, and takes names typed instead', async () => {
+    it('shows nothing when the agent cannot say, but what is ticked, to untick', async () => {
       serve({ connectors: 'sign in to Claude on this machine' });
-      const { draft } = control({ type: 'list', items: items('/s2') }, ['Notion']);
-      expect(await screen.findByText('sign in to Claude on this machine')).toBeTruthy();
-      expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('Notion');
-      add();
-      expect(draft).toEqual({ value: ['Notion', ''] });
+      const { draft, container } = control({ type: 'list', items: items('/s2') }, ['Notion']);
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Notion' }));
+      expect(draft).toEqual({});
+      expect(container.textContent).not.toContain('sign in');
+      expect(screen.queryByRole('textbox')).toBeNull();
     });
 
-    it('says why they could not be fetched', async () => {
-      serve({ error: 'claude is not installed' }, false);
-      control({ type: 'list', items: items('/s3') });
-      expect(await screen.findByText('claude is not installed')).toBeTruthy();
+    it('shows nothing when they cannot be fetched', async () => {
+      const fetch = serve({ error: 'claude is not installed' }, false);
+      const { container } = control({ type: 'list', items: items('/s3') });
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+      await new Promise(r => setTimeout(r));
+      expect(container.textContent).not.toContain('claude is not installed');
+      expect(screen.queryByRole('textbox')).toBeNull();
     });
   });
 });

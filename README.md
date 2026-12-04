@@ -445,8 +445,8 @@ An optional `suggest` is a command, run in the agent's directory with its `syste
 their variables, that prints JSON: `{key: [name, ...]}`, or for a key a message saying why there
 are none. A list setting whose `items` name one of its keys (`"suggest": "connectors"`) is a
 checkbox per name in the settings form, ticked for those in the list (and one ticked that is no
-longer there, to untick); where the agent says why there are none, its rows to type in
-(`GET /api/agents/<name>/suggestions`; the server gives such items `suggestFrom`, that path).
+longer there, to untick); with none of either, nothing (nor where the agent says why it lists
+none) (`GET /api/agents/<name>/suggestions`; the server gives such items `suggestFrom`, that path).
 Claude's is `host/routes.py --suggest`: your claude.ai connectors and your Claude config's MCP servers.
 
 Claude's `home.sh` mounts a copy of the host's `~/.claude` (or `$CLAUDE_HOME_DIR`) at

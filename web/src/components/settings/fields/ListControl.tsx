@@ -68,7 +68,7 @@ function Item({ items, v, i, slot, name, drop, grouped }: { items: SettingSpec; 
 
 /** A list: a row per entry with its own remove button, objects as cards; a list of a few choices
  *  is a set of chips to tick. So is one an agent suggests entries for (`suggest`): what is available,
- *  and what is ticked though no longer there; where the agent cannot say, why, over rows to type in. */
+ *  and what is ticked though no longer there; nothing at all while there is neither. */
 export function ListControl({ spec, slot, name, set, id }: ControlProps) {
   const items: SettingSpec = spec.items ?? { type: 'string' };
   const box = useRef<HTMLDivElement>(null);
@@ -80,12 +80,12 @@ export function ListControl({ spec, slot, name, set, id }: ControlProps) {
   const put = (a: Json[]) => set(a.length ? a : undefined);
   const suggested = useSuggestions(items);
   if (items.type === 'enum') return <ChoiceChips choices={items.choices ?? []} name={name} id={id} list={list} put={put} />;
-  if (items.suggest && typeof suggested !== 'string') {
-    const choices = [...new Set([...(suggested ?? []), ...list().filter(v => v !== '' && v !== null).map(String)])];
-    if (suggested && !choices.length) return <p className="suggested hint">None found.</p>;
-    return <ChoiceChips choices={choices} name={name} id={id} list={list} put={put} />;
+  if (items.suggest) {
+    // What the agent cannot list (it says why, or the fetch failed) is none: only what is ticked.
+    const available = Array.isArray(suggested) ? suggested : [];
+    const choices = [...new Set([...available, ...list().filter(v => v !== '' && v !== null).map(String)])];
+    return choices.length ? <ChoiceChips choices={choices} name={name} id={id} list={list} put={put} /> : null;
   }
-  const why = typeof suggested === 'string' && <p className="suggested hint">{suggested}</p>;
 
   const at = (i: number): Slot => ({
     get: () => list()[i],
@@ -139,7 +139,6 @@ export function ListControl({ spec, slot, name, set, id }: ControlProps) {
         );
       })}
       <button type="button" className="add" onClick={add}>Add</button>
-      {why}
     </div>
   );
 }

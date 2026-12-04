@@ -63,14 +63,16 @@ def test_the_project_and_machine_type_come_from_the_settings(vm_sb):
 
 def test_the_vms_own_service_account_goes_to_the_broker(vm_sb):
     run = stage_then(vm_sb, "tr '\\0' ' ' </proc/$GCP_VM_PID/cmdline",
-                     **settings(GCP_VM_SERVICE_ACCOUNT_VM="reader@p.iam.gserviceaccount.com"))
+                     **settings(GCP_VM_VM_AUTH="reader", GCP_VM_SERVICE_ACCOUNT_VM="reader@p.iam.gserviceaccount.com"))
     assert "--vm-service-account reader@p.iam.gserviceaccount.com" in run.out
     assert run.env == {"GCP_VM_MACHINE_TYPE": "n2-standard-4"}  # the container is not told the account
     assert "--vm-service-account" not in stage_then(vm_sb, "tr '\\0' ' ' </proc/$GCP_VM_PID/cmdline", **settings()).out
 
 
 @pytest.mark.parametrize("env,message", [
-    ({"GCP_VM_SERVICE_ACCOUNT_VM": "reader@example.com"}, "'reader@example.com' is not a service account email"),
+    ({"GCP_VM_VM_AUTH": "reader", "GCP_VM_SERVICE_ACCOUNT_VM": "reader@example.com"},
+     "authentication 'reader' (.plugins[\"gcp-vm\"].vmAuth, the VM's) must be a gcp-service-account with a serviceAccount"),
+    ({"GCP_VM_VM_AUTH": "reader"}, "authentication 'reader' (.plugins[\"gcp-vm\"].vmAuth, the VM's) must be"),
     ({"GCP_VM_SERVICE_ACCOUNT": "me@example.com"}, "must be a gcp-service-account with a serviceAccount"),
     ({"GCP_VM_ZONE": "europe-west4"}, "is not a zone"),
     ({"GCP_VM_SERVICE_ACCOUNT": "x@developer.gserviceaccount.com"}, "cannot tell the project"),
@@ -93,19 +95,21 @@ def test_the_exit_hook_stops_the_broker_and_removes_the_runs_keys(vm_sb):
 
 
 def test_where_the_vms_run_is_the_groups_and_what_vm_the_projects(vm_sb):
-    """auth, zone, project and network are set once for a project group; the switch and the VM's
-    size per project. The authentication's service account fills the stage's variable."""
+    """auth, vmAuth, zone, project and network are set once for a project group; the switch and the
+    VM's size per project. Each authentication's service account fills the stage's variable."""
+    reader = "reader@p.iam.gserviceaccount.com"
     auth = vm_sb.tmp / "auth.json"
-    auth.write_text(json.dumps({"vms": {"type": "gcp-service-account", "serviceAccount": SA}}))
+    auth.write_text(json.dumps({"vms": {"type": "gcp-service-account", "serviceAccount": SA},
+                                "reader": {"type": "gcp-service-account", "serviceAccount": reader}}))
     auth.chmod(0o600)
-    project = vm_sb.config({"plugins": {"gcp-vm": {"enabled": True, "auth": "vms", "zone": fake.ZONE,
-                                                   "machineType": "n2-standard-8"}}})
+    project = vm_sb.config({"plugins": {"gcp-vm": {"enabled": True, "auth": "vms", "vmAuth": "reader",
+                                                   "zone": fake.ZONE, "machineType": "n2-standard-8"}}})
     group = json.loads((vm_sb.tmp / "groups" / "test.json").read_text())
-    assert group["plugins"]["gcp-vm"] == {"auth": "vms", "zone": fake.ZONE}
+    assert group["plugins"]["gcp-vm"] == {"auth": "vms", "vmAuth": "reader", "zone": fake.ZONE}
     assert json.loads(project.read_text())["plugins"]["gcp-vm"] == {"enabled": True, "machineType": "n2-standard-8"}
     # run.sh fills the authentication's fields in (orchestrator/auth.py), then sources the stage.
-    env = {"SANDBOX_AUTH_FILE": str(auth), "GCP_VM_AUTH": "vms"}
+    env = {"SANDBOX_AUTH_FILE": str(auth), "GCP_VM_AUTH": "vms", "GCP_VM_VM_AUTH": "reader"}
     host_auth.apply_auth(env, [("gcp-vm", json.loads((REPO / "plugins/gcp-vm/plugin.json").read_text())["settings"])])
-    assert env["GCP_VM_SERVICE_ACCOUNT"] == SA
-    run = stage_then(vm_sb, 'echo "zone=$GCP_VM_ZONE"', **env)
-    assert f"zone={fake.ZONE}" in run.out and run.env == {"GCP_VM_MACHINE_TYPE": "n2-standard-8"}
+    assert env["GCP_VM_SERVICE_ACCOUNT"] == SA and env["GCP_VM_SERVICE_ACCOUNT_VM"] == reader
+    run = stage_then(vm_sb, 'echo "zone=$GCP_VM_ZONE"; tr \'\\0\' \' \' </proc/$GCP_VM_PID/cmdline', **env)
+    assert f"zone={fake.ZONE}" in run.out and f"--vm-service-account {reader}" in run.out and run.env == {"GCP_VM_MACHINE_TYPE": "n2-standard-8"}

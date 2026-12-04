@@ -14,7 +14,8 @@ PROJECT, ZONE, REGION = "p", "europe-west4-a", "europe-west4"
 class GceState:
     """One project's VMs and quotas. `fail_insert` is an operation error code the next insert ends
     with (QUOTA_EXCEEDED, ZONE_RESOURCE_POOL_EXHAUSTED), `refuse_insert` an HTTP error it is refused
-    with at once (a missing permission); `ip` the address a VM gets."""
+    with at once (a missing permission); `ip` the address a VM gets. `require_os_login` is the
+    organization policy constraints/compute.requireOsLogin: an insert turning OS Login off is refused."""
 
     def __init__(self, ip: str = "127.0.0.1"):
         self.ip = ip
@@ -24,6 +25,7 @@ class GceState:
         self.project = {"CPUS_ALL_REGIONS": [0, 32]}
         self.fail_insert = ""
         self.refuse_insert: tuple[int, str, str] | None = None  # (status, reason, message) the next insert is refused with
+        self.require_os_login = False
         self.calls: list[tuple[str, str]] = []
         self.lock = threading.Lock()
 
@@ -51,6 +53,10 @@ class GceState:
                 if self.refuse_insert:
                     (status, reason, message), self.refuse_insert = self.refuse_insert, None
                     return status, {"error": {"code": status, "message": message, "errors": [{"reason": reason}]}}
+                metadata = {i["key"]: i["value"] for i in (body.get("metadata") or {}).get("items", [])}
+                if self.require_os_login and metadata.get("enable-oslogin", "").upper() in ("FALSE", "0", "N", "NO"):
+                    message = "Constraint constraints/compute.requireOsLogin violated for project 362377357855."
+                    return 412, {"error": {"code": 412, "message": message, "errors": [{"reason": "conditionNotMet"}]}}
                 return 200, self._insert(body, zone)
             name = rest[3]
             inst = self.instances.get(name)

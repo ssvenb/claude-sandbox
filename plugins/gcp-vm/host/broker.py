@@ -38,6 +38,7 @@ import datetime
 import hashlib
 import json
 import os
+import shlex
 import signal
 import socket
 import socketserver
@@ -342,11 +343,35 @@ class Broker:
             "serviceAccounts": [{"email": self.vm_service_account,
                                  "scopes": ["https://www.googleapis.com/auth/cloud-platform"]}]
                                if self.vm_service_account else [],
+            # Not the ssh-keys metadata, which OS Login turns off, and not enable-oslogin FALSE, which
+            # an organization policy (constraints/compute.requireOsLogin) may forbid: local users'
+            # authorized_keys, which sshd reads with OS Login on or off.
             "metadata": {"items": [
-                {"key": "ssh-keys", "value": f"{AGENT_USER}:{self.agent_pub}\n{BROKER_USER}:{self.broker_pub}"},
-                {"key": "block-project-ssh-keys", "value": "TRUE"},
-                {"key": "enable-oslogin", "value": "FALSE"}]},
+                {"key": "startup-script", "value": self.startup_script()},
+                {"key": "block-project-ssh-keys", "value": "TRUE"}]},
         }
+
+    def startup_script(self) -> str:
+        """Run as root by the guest agent at every boot: the agent and the broker as local users,
+        each with its own key alone, and the agent with sudo."""
+        return "\n".join([
+            "#!/bin/bash",
+            "# claude-sandbox gcp-vm: the users ssh vm and the broker log in as.",
+            "set -eu",
+            "add() {",
+            '  id -u "$1" >/dev/null 2>&1 || useradd -m -s /bin/bash "$1"',
+            '  home=$(getent passwd "$1" | cut -d: -f6)',
+            '  mkdir -p "$home/.ssh"',
+            '  printf \'%s\\n\' "$2" >"$home/.ssh/authorized_keys"',
+            '  chmod 700 "$home/.ssh"; chmod 600 "$home/.ssh/authorized_keys"',
+            '  chown -R "$1:" "$home/.ssh"',
+            "}",
+            f"add {AGENT_USER} {shlex.quote(self.agent_pub)}",
+            f"add {BROKER_USER} {shlex.quote(self.broker_pub)}",
+            f"rm -f /etc/sudoers.d/90-claude-sandbox-{AGENT_USER}",
+            f"echo '{AGENT_USER} ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/90-claude-sandbox-{AGENT_USER}",
+            f"chmod 440 /etc/sudoers.d/90-claude-sandbox-{AGENT_USER}",
+            ""])
 
     def _machine_cpus(self) -> int:
         if self._cpus is None:
@@ -377,7 +402,7 @@ class Broker:
             time.sleep(2)
 
     def _wait_ready(self, ip: str) -> None:
-        """Until the broker's own key logs in: the guest agent has put both keys in place."""
+        """Until the broker's own key logs in: the startup script has put both keys in place."""
         deadline = self.clock() + READY_TIMEOUT
         while self.ssh(ip, "true") is None:
             if self.clock() > deadline:

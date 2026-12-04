@@ -997,7 +997,7 @@ and, in the project group's settings (`groups/<name>.json`), where the VMs run a
 
 ```json
 { "plugins": { "gcp-vm": { "auth": "vms", "zone": "europe-west4-a", "project": "my-sandbox-vms",
-                           "vmServiceAccount": "vm-image-reader@my-sandbox-vms.iam.gserviceaccount.com" } } }
+                           "vmAuth": "vm-image-reader" } } }
 ```
 
 **The broker.** `host.sh` starts `host/broker.py` on this machine, one per run, and hands the
@@ -1005,7 +1005,7 @@ container nothing but its socket (`/run/gcp-vm/vm.sock`). The broker acts as the
 `gcp-service-account` authentication `auth` names (minted as your application default credentials, as
 token-auth's are), so the agent holds no Google identity that could create a VM: it gets one, by
 asking, and its quota check cannot be skipped. By default the VM has no service account either:
-`vmServiceAccount` (a group setting) attaches one, see below. `vm` (on the
+`vmAuth` (a group setting) attaches one, see below. `vm` (on the
 agent's PATH) asks the broker:
 
 | Command | Does | Exit |
@@ -1019,8 +1019,11 @@ sandbox was quicker), it creates nothing and says which quota is full; the agent
 `vm quota` until it exits 0 and then run `vm up` again.
 
 **SSH.** The broker makes two keys per run: its own, which never leaves this machine, and the
-agent's, which `agent-init.sh` fetches into `~/.ssh/gcp-vm`. Both go into the VM's `ssh-keys`
-metadata (project-wide keys and OS Login off). `ssh vm`'s `ProxyCommand` is `vm proxy`, which the
+agent's, which `agent-init.sh` fetches into `~/.ssh/gcp-vm`. Both go into the VM's
+`startup-script` metadata, which makes the users `agent` (with sudo) and `broker` with each key as
+their `~/.ssh/authorized_keys` at every boot. Not the `ssh-keys` metadata, which OS Login ignores,
+nor `enable-oslogin=FALSE`, which the organization policy `constraints/compute.requireOsLogin`
+refuses: this works with OS Login on or off. Project-wide keys are blocked. `ssh vm`'s `ProxyCommand` is `vm proxy`, which the
 broker relays to the VM's port 22: the VM gets an external address, and a firewall rule must let
 this machine in to the network tag `claude-sandbox-vm`.
 
@@ -1059,7 +1062,7 @@ gcloud compute firewall-rules create sandbox-vm-ssh --project my-sandbox-vms --n
 | Permission | For |
 |------------|-----|
 | `compute.instances.create`, `.setMetadata`, `.setLabels`, `.setTags`, `compute.disks.create` | `vm up`: the VM, its SSH keys, its run and host labels, its network tag, its boot disk |
-| `compute.instances.setServiceAccount` | `vm up` with `vmServiceAccount` |
+| `compute.instances.setServiceAccount` | `vm up` with `vmAuth` |
 | `compute.instances.get`, `compute.zoneOperations.get` | waiting for it to run; noticing it is gone |
 | `compute.instances.delete`, `compute.disks.delete` | `vm down`, idle, the run's end, the sweep (the boot disk goes with the VM) |
 | `compute.instances.list` | the sweep (an aggregated list by label) |
@@ -1083,8 +1086,10 @@ everyone.
 
 **The VM's service account.** Without one the agent has no Google identity in the VM. To let it
 fetch something itself, in-region (a 26 GB disk image from a bucket rather than through this
-machine and the broker's relay), name a service account with only that access as the group's
-`vmServiceAccount`; it is attached with the `cloud-platform` scope, so its IAM roles are the limit.
+machine and the broker's relay), make a `gcp-service-account` authentication for a service account
+with only that access (`"vm-image-reader": {"type": "gcp-service-account", "serviceAccount":
+"vm-image-reader@my-sandbox-vms.iam.gserviceaccount.com"}`) and name it as the group's `vmAuth`, as
+`auth` names the broker's. Only its `serviceAccount` is used: it is attached with the `cloud-platform` scope, so its IAM roles are the limit.
 The broker's identity needs `iam.serviceAccounts.actAs` on it:
 
 ```bash
@@ -1101,7 +1106,7 @@ and an authentication for it, `"vms": {"type": "gcp-service-account", "serviceAc
 apart from everything else's. The machine type must support nested virtualization (N1, N2, N2D,
 C2, C3, …; not E2 or Arm), and the organization policy `constraints/compute.disableNestedVirtualization`
 must not be enforced. The image (Debian 12 by default) needs systemd and Google's guest agent,
-which installs the SSH keys. The broker needs `ssh` on this machine; its log is
+which runs the startup script that installs the SSH keys. The broker needs `ssh` on this machine; its log is
 `$TMPDIR/gcp-vm-<uid>/<RUN_ID>/broker.log`.
 
 ### Authentications — `~/.config/claude-sandbox/auth.json`

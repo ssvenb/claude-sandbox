@@ -80,6 +80,14 @@ def test_up_ssh_down(running):
     assert json.loads(running("status").stdout) == {"vm": None}
 
 
+def test_up_where_an_organization_policy_requires_os_login(running):
+    """Issue #175: `vm up` was refused, "Constraint constraints/compute.requireOsLogin violated"."""
+    running.gce.require_os_login = True
+    up = running("up")
+    assert up.returncode == 0, up.stderr
+    assert list(running.gce.instances) == ["sandbox-vm-abc123"]
+
+
 def test_no_room_in_the_quota_is_said_and_polled_until_there_is(running):
     running.gce.regional["N2_CPUS"] = [24, 24]  # another sandbox's VMs fill it
     up = running("up")

@@ -72,9 +72,14 @@ def test_vs_code_resume_reuses_and_empties_the_runs_dir(sb):
     old = sb.home / ".agent-workspaces/project-20251231-abc123"
     old.mkdir(parents=True)
     (old / "uncommitted.txt").write_text("x")
-    run = sb.plugin("vs-code", RESUME=1).ok()
+    (old / ".git").mkdir()
+    (old / ".git/config").write_text("x")
+    # What the container gets is looked at once the stage is done, before the exit hooks remove the mirror.
+    run = sb.staged(f"ENABLED_PLUGINS=vs-code\nplugins_host_stage\nls -A {old} > {sb.tmp}/mounted", RESUME=1).ok()
     assert run.mounts == [f"{old}:/workspace"]
     assert "Clearing" in run.out
+    assert (sb.tmp / "mounted").read_text() == ""  # emptied: git clone needs it so
+    assert not old.exists()  # and removed on exit, as every run's
 
 
 def test_vs_code_tells_the_page_where_a_runs_checkout_is(sb, described):

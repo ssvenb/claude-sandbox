@@ -4,6 +4,7 @@
 // (src/services/chat/chat-bridge.mjs). The SDK drives the same `claude` binary the terminal would, with the
 // same settings, hooks, MCP servers, skills and slash commands; only the screen is ours.
 import { existsSync, readdirSync } from 'node:fs';
+import { startModel } from './model.mjs';
 
 const lib = process.env.SANDBOX_LIB || '/usr/local/lib/sandbox';
 const { emit, clip, sdk, commands, executable, questions, images, attach } = await import(`${lib}/chat-bridge.mjs`);
@@ -198,7 +199,7 @@ const q = query({
     includePartialMessages: true,
     agentProgressSummaries: true,
     effort: EFFORTS.includes(process.env.CLAUDE_EFFORT) ? process.env.CLAUDE_EFFORT : 'medium',
-    ...(process.env.CLAUDE_MODEL && { model: process.env.CLAUDE_MODEL }),
+    model: startModel(process.env),
     systemPrompt: { type: 'preset', preset: 'claude_code', ...(briefing && { append: briefing }) },
     ...(resumed ? { resume: session } : { sessionId: session }),
     stderr: text => process.stderr.write(text),
@@ -224,7 +225,7 @@ async function describe(version) {
   const init = await q.initializationResult();
   rows = init.models || [];
   emit({
-    type: 'ready', agent: 'claude', version: version || init.claude_code_version, model: alias(model ?? (process.env.CLAUDE_MODEL || 'default')), sides: true,
+    type: 'ready', agent: 'claude', version: version || init.claude_code_version, model: alias(model ?? startModel(process.env)), sides: true,
     effort: EFFORTS.includes(process.env.CLAUDE_EFFORT) ? process.env.CLAUDE_EFFORT : 'medium', efforts: EFFORTS,
     account: init.account?.email || init.account?.organization || '',
     models: rows.filter(m => m.value !== 'default').map(m => ({ id: m.value, name: m.displayName, description: m.description })),

@@ -68,7 +68,7 @@ def test_a_session_runs_under_its_holder_in_a_folder_of_its_own(held):
     s = start(task="first, please")
     assert sessions.RUN_ID.fullmatch(s.run_id) and state.sessions == {s.id: s}
     assert json.loads((s.dir / "meta.json").read_text()) == {"id": s.id, "project": "/p", "kind": "run", "run_id": s.run_id,
-                                                             "started": s.started, "role": ""}
+                                                             "started": s.started, "role": "", "branch": ""}
     assert held == [(s.dir, processes.command("/p", "run", s.run_id, ""), Path.home())]
     assert (s.status(), s.json()["title"], s.json()["waiting"]) == ("starting", "first, please", 1)  # a task is its first message
 
@@ -435,6 +435,30 @@ def test_a_session_taken_back_after_a_restart_keeps_its_role(held, roles, monkey
     back = sessions.Session.restore(s.dir, meta, {})
     assert back.role == "reviewer"
     assert sessions.Session.restore(s.dir, {k: v for k, v in meta.items() if k != "role"}, {}).role == ""
+
+
+def test_a_new_run_on_a_branch_keeps_it_when_resumed_and_restored(held, monkeypatch):
+    s = start(task="review it", branch="fix/login")
+    assert s.branch == "fix/login" and held[-1][1][-2:] == ["--branch", "fix/login"]
+    meta = json.loads((s.dir / "meta.json").read_text())
+    assert meta["branch"] == "fix/login"
+    s._end(0)
+    again = start("resume", s.run_id)
+    assert again.branch == "fix/login" and held[-1][1][-2:] == ["--branch", "fix/login"]
+    monkeypatch.setattr(sessions.Session, "_resume_from", lambda self: 0)
+    assert sessions.Session.restore(s.dir, {k: v for k, v in meta.items() if k != "branch"}, {}).branch == ""
+
+
+def test_a_run_of_its_own_branch_runs_without_one(held):
+    assert start(task="x").branch == "" and "--branch" not in held[-1][1]
+
+
+@pytest.mark.parametrize("kind, branch", [("run", "-rf"), ("run", "a..b"), ("run", "a b"), ("run", ""), ("run", 7),
+                                          ("resume", "fix/x")])
+def test_a_branch_is_a_branchs_name_and_starts_a_new_run(held, kind, branch):
+    with pytest.raises(ValueError, match="a branch starts a new run"):
+        start(kind, "0a1b2c", branch=branch)
+    assert held == []
 
 
 def test_a_deleted_session_is_forgotten_and_what_it_held_let_go_of_once_it_has_ended(monkeypatch):

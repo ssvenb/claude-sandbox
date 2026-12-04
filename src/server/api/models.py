@@ -65,6 +65,7 @@ class NewSession(Shape):
     task: Optional[str] = None
     images: Optional[List[Picture]] = None
     role: Optional[str] = Field(None, description="The role it runs as, any; the first without")
+    branch: Optional[str] = Field(None, description="An existing branch its run works on (a pull request's) instead of one of its own")
     ui: Literal["chat"] = Field("chat", description='Every session is a chat')
 
 
@@ -149,6 +150,7 @@ class Item(Shape):
     status_text: Optional[str] = None
     run_id: Optional[str] = None
     section: Optional[str] = None
+    branch: Optional[str] = Field(None, description="The branch it is on: a pull request's, which a new session can be started on")
     start: Optional[Start] = Field(None, description='A button that starts a session on `task`')
 
 
@@ -183,6 +185,7 @@ class Session(Shape):
     kind: SessionKind
     run_id: Optional[str]
     role: str = Field(description='The role it runs as; "" for none')
+    branch: str = Field("", description='The existing branch its run works on (a pull request\'s); "" for one of its own')
     started: float
     exit: Optional[int] = Field(description='Its exit code once it has ended')
     status: Optional[SessionStatus] = Field(description='Null once it has ended')

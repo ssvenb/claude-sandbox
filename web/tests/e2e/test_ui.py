@@ -103,7 +103,7 @@ def board(tmp_path, browser, ui_dist):
              "on_delete": {"plugin": "token-auth", "action": "close-pr", "arg": "3", "ask": "Close #3 too?"}},
             {"ref": "#2", "title": "Went in", "url": f"{elsewhere}/pr/2", "run_id": RUN,
              "note": "Merged", "status": "done", "status_text": "Merged"},
-            {"ref": "#4", "title": "By hand", "url": f"{elsewhere}/pr/4", "section": "Pull requests", "status": "ok", "status_text": "CI: 2 checks passed",
+            {"ref": "#4", "title": "By hand", "url": f"{elsewhere}/pr/4", "branch": "fix/by-hand", "section": "Pull requests", "status": "ok", "status_text": "CI: 2 checks passed",
              "on_delete": {"plugin": "token-auth", "action": "close-pr", "arg": "4", "ask": "Close #4 too?"}}],
         "lists": [
         {"title": "Issues", "items": [{"ref": "#7", "title": "A bug", "url": f"{elsewhere}/issues/7",
@@ -631,7 +631,8 @@ def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projec
     listed = board.query_selector(".project li:has-text(\"Agent's work\")")
     assert "CI: 1 of 2 checks failed" in listed.query_selector("a").get_attribute("title")
     assert board.query_selector("text=Went in") is None  # its merged one: on a session's row only
-    assert board.query_selector("text=By hand") is None  # a pull request of no run: nowhere
+    assert board.query_selector("#board .board >> text=By hand") is None  # a pull request of no run: on no panel or row,
+    assert board.query_selector("select[name='pull'] option:text-is('#4 By hand')")  # only a branch to start a session on
     listed.query_selector("button:has-text('Resume')").click()
     board.wait_for_selector(f"{ROW} a.chip.fail")
     # Now on its session's window, and no longer a section of the panel.
@@ -641,7 +642,8 @@ def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projec
     assert "Agent's work" in board.get_attribute(f"{ROW} a.chip.fail", "title")
     assert "CI: 1 of 2 checks failed" in board.get_attribute(f"{ROW} a.chip.fail", "title")
     assert board.query_selector("a.chip.done")  # the run's merged one, too
-    assert board.query_selector("text=By hand") is None  # a pull request of no run: nowhere
+    assert board.query_selector("#board .board >> text=By hand") is None  # a pull request of no run: on no panel or row,
+    assert board.query_selector("select[name='pull'] option:text-is('#4 By hand')")  # only a branch to start a session on
     pr = opens_tab(board, lambda: board.click(f"{ROW} a.chip.fail"))
     assert pr.url.endswith("/pr/3")
     again_opens_nothing(board, lambda: board.click(".window a.chip.fail"))  # the same tab, from its window
@@ -895,6 +897,16 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     tab.value.close()
     started = json.loads(board.evaluate("fetch('/api/sessions').then(r => r.text())"))["sessions"]
     assert [s["role"] for s in started if s["kind"] == "run"] == ["reviewer"]
+
+    # …and on the branch of the open pull request picked, which the run is given again (--branch).
+    assert board.eval_on_selector_all("select[name='pull'] option", "os => os.map(o => o.text)") == [
+        "New branch", "#4 By hand"]  # #3 says no branch; #2 is merged
+    board.select_option("select[name='pull']", label="#4 By hand")
+    with board.context.expect_page() as tab:
+        board.click("button[aria-label='Start session']")
+    tab.value.close()
+    started = json.loads(board.evaluate("fetch('/api/sessions').then(r => r.text())"))["sessions"]
+    assert sorted(s["branch"] for s in started if s["kind"] == "run") == ["", "fix/by-hand"]
 
     # Deleted at once.
     board.click("button[aria-label='Roles']")

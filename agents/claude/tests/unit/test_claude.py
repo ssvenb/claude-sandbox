@@ -45,8 +45,8 @@ def test_claude_seeding_keeps_an_existing_config(sb):
 
 
 @pytest.mark.parametrize("prompt, effort, tail", [
-    ("", None, ["--effort", "medium"]),
-    ("Line one.\nLine two.", "max", ["--effort", "max", "--append-system-prompt", "Line one.\nLine two."]),
+    ("", None, ["--effort", "medium", "--model", "opus"]),
+    ("Line one.\nLine two.", "max", ["--effort", "max", "--model", "opus", "--append-system-prompt", "Line one.\nLine two."]),
 ])
 def test_claude_launch(sb, prompt, effort, tail):
     argv = stub_agent(sb)
@@ -142,10 +142,14 @@ def test_claude_effort_is_forwarded(sb, effort):
     assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, CLAUDE_EFFORT=effort).ok().env == {"CLAUDE_EFFORT": effort}
 
 
-def test_claude_runs_on_the_model_named_else_its_own_default(sb):
-    assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, CLAUDE_MODEL="opus").ok().env == {"CLAUDE_MODEL": "opus"}
+def test_claude_runs_on_the_model_named_else_opus(sb):
+    """Not Claude Code's own default: behind the credential proxy it cannot see your plan, and
+    starts on Sonnet."""
+    assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, CLAUDE_MODEL="sonnet").ok().env == {"CLAUDE_MODEL": "sonnet"}
     argv = stub_agent(sb)
-    sb.sh("agent_run_stage launch", AGENT_LAUNCH_CMD="fake-agent", CLAUDE_MODEL="opus", RUN_ID="0a1b2c").ok()
+    sb.sh("agent_run_stage launch", AGENT_LAUNCH_CMD="fake-agent", CLAUDE_MODEL="sonnet", RUN_ID="0a1b2c").ok()
+    assert argv()[-4:] == ["--effort", "medium", "--model", "sonnet"]
+    sb.sh("agent_run_stage launch", AGENT_LAUNCH_CMD="fake-agent", RUN_ID="0a1b2c").ok()
     assert argv()[-4:] == ["--effort", "medium", "--model", "opus"]
 
 

@@ -32,7 +32,7 @@
       "env": "CLAUDE_MODEL",
       "type": "string",
       "label": "Model",
-      "description": "Model Claude Code starts on, an alias or a full id; the chat's picker can still change it. Default: Claude Code's own default.",
+      "description": "Model Claude Code starts on, an alias or a full id; the chat's picker can still change it. Default: opus (Claude Code's own default would be Sonnet: behind the credential proxy it cannot see your plan).",
       "placeholder": "opus"
     },
     {

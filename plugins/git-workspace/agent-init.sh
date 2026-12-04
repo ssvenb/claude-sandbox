@@ -25,7 +25,10 @@ AGENT_BRANCH_PREFIX="$BRANCH_PREFIX"
 AGENT_BRANCH="$AGENT_BRANCH_PREFIX/$RUN_DATE-$RUN_ID"
 export RUN_ID AGENT_BRANCH AGENT_BRANCH_PREFIX
 
-if [ -z "${REPO_URL:-}" ]; then
+if [ -z "${REPO_URL:-}" ] && [ -n "${RUN_BRANCH:-}" ]; then
+  echo "❌ git-workspace: the run was started on the branch '$RUN_BRANCH', but its project has no repo to have it" >&2
+  exit 1
+elif [ -z "${REPO_URL:-}" ]; then
   git init -q -b "$AGENT_BRANCH" /workspace
   cd /workspace
   git config user.name "${agent_git_name:-$AGENT}"
@@ -54,7 +57,27 @@ else
                 head -n 1)
   fi
 
-  if [ -n "$resumed" ]; then
+  if [ -n "${RUN_BRANCH:-}" ]; then
+    # run.sh --branch: an existing branch of origin's (a pull request's) is this run's to work on,
+    # and the only one the guard lets it push. Fresh or resumed alike: the branch is the run's.
+    if ! git rev-parse --verify --quiet "refs/remotes/origin/$RUN_BRANCH" >/dev/null; then
+      echo "❌ git-workspace: origin has no branch '$RUN_BRANCH' to work on (a pull request from a fork has its branch elsewhere)" >&2
+      exit 1
+    fi
+    AGENT_BRANCH="$RUN_BRANCH"
+    export AGENT_BRANCH
+    git checkout -q -B "$AGENT_BRANCH" "origin/$AGENT_BRANCH"
+    git branch -q --set-upstream-to "origin/$AGENT_BRANCH"
+    echo "✅ Checked out the existing branch $AGENT_BRANCH in isolated /workspace (RUN_ID=$RUN_ID)"
+
+    printf 'You are working in an isolated clone at /workspace on the existing branch %s, which this sandbox run (RUN_ID=%s) was started on.' \
+      "$AGENT_BRANCH" "$RUN_ID" >> "$AGENT_PROMPT_FILE"
+    pr=$(gh pr view "$AGENT_BRANCH" --json number,url,state \
+           --jq 'select(.state=="OPEN") | "#\(.number) \(.url)"' 2>/dev/null || true)
+    [ -n "$pr" ] && printf ' It is the branch of the open pull request %s.' \
+      "$pr" >> "$AGENT_PROMPT_FILE"
+
+  elif [ -n "$resumed" ]; then
     AGENT_BRANCH="$resumed"
     export AGENT_BRANCH
     git checkout "$AGENT_BRANCH"

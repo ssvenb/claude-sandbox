@@ -1,8 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { here, liveItems, runItems, sections, tip } from '@ui/lib/items';
+import { here, liveItems, openPulls, runItems, sections, tip } from '@ui/lib/items';
 import { item, project, session } from './fixtures';
 
 describe('items', () => {
+  it('gives the open pull requests a session can be started on: listed with a branch, merged ones and doubles left out', () => {
+    const open = item({ url: 'https://gh/pull/1', branch: 'fix/a', section: 'Pull requests' });
+    const run = item({ url: 'https://gh/pull/2', branch: 'claude-code/20261204-abc123', run_id: 'abc123', section: 'Pull requests' });
+    const said = project({
+      lists: [{ title: 'Pull requests', items: [open, item({ url: 'https://gh/issues/3' })] }],
+      run_items: [run, open, item({ url: 'https://gh/pull/4', branch: 'old', status: 'done' })],
+    });
+    expect(openPulls(said).map(i => i.url)).toEqual(['https://gh/pull/1', 'https://gh/pull/2']);
+    expect(openPulls(undefined)).toEqual([]);
+  });
+
   it("tips an item with its ref, note and title, then what its status means", () => {
     expect(tip(item({ ref: '#12', note: 'Draft', title: 'Fix it', status_text: 'Checks failed' }))).toBe('#12 Draft: Fix it\nChecks failed');
     expect(tip(item({ title: 'Fix it' }))).toBe('Fix it');

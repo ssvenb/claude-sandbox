@@ -47,7 +47,7 @@ def running(tmp_path, short_tmp, request):
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GCP_VM_API": server.url,
            "GCP_VM_SSH_PORT": str(sshd.getsockname()[1]), "PYTHONPATH": str(fake.google_stub(tmp_path / "stub"))}
     proc = subprocess.Popen([sys.executable, str(BROKER), "--state-dir", str(state), "--run-id", "abc123",
-                             "--project", fake.PROJECT, "--zone", fake.ZONE, "--service-account", "vms@p.iam.gserviceaccount.com",
+                             "--project", fake.PROJECT, "--region", fake.REGION, "--service-account", "vms@p.iam.gserviceaccount.com",
                              "--owner-pid", str(os.getpid()), *getattr(request, "param", ())],
                             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     sock = state / "sandbox" / "vm.sock"
@@ -120,3 +120,16 @@ def test_a_refused_service_account_is_a_readable_error(running):
     running.gce.refuse_insert = (400, "badRequest", "The user does not have access to service account 'reader@p.iam.gserviceaccount.com'.")
     up = running("up")
     assert up.returncode == 1 and b"could not attach the service account reader@p.iam.gserviceaccount.com" in up.stderr
+
+
+def test_up_tries_the_regions_zones_until_one_has_room(running):
+    """Issue #177: one zone out of the machine type is not the region out of it."""
+    running.gce.full_zones = {f"{fake.REGION}-a"}
+    up = running("up")
+    assert up.returncode == 0, up.stderr
+    assert json.loads(running("status").stdout)["vm"]["zone"] == f"{fake.REGION}-b"
+    assert running("down").returncode == 0 and running.gce.instances == {}
+    running.gce.full_zones = {f"{fake.REGION}-a", f"{fake.REGION}-b", f"{fake.REGION}-c"}
+    up = running("up")
+    assert up.returncode == 4 and f"no zone in {fake.REGION} had room for n2-standard-4".encode() in up.stderr
+    assert b"no zone of the region has room" in up.stderr and running.gce.instances == {}

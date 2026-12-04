@@ -34,7 +34,7 @@ def vm_sb(sb, short_tmp):
 
 
 def settings(**extra):
-    return {"GCP_VM_AUTH": "vms", "GCP_VM_SERVICE_ACCOUNT": SA, "GCP_VM_ZONE": fake.ZONE, **extra}
+    return {"GCP_VM_AUTH": "vms", "GCP_VM_SERVICE_ACCOUNT": SA, "GCP_VM_REGION": fake.REGION, **extra}
 
 
 def run_dir(sb):
@@ -52,13 +52,13 @@ def test_starts_the_runs_broker_and_hands_over_its_socket_alone(vm_sb):
     assert run.env == {"GCP_VM_MACHINE_TYPE": "n2-standard-4"}
     assert not any(SA in entry or "ed25519" in entry for entry in run.spec)
     assert run.out.split()[-2:] == ["vm.sock", "700"]
-    assert "one n2-standard-4 VM on demand in p/europe-west4-a" in run.out
+    assert "one n2-standard-4 VM on demand in p/europe-west4" in run.out
 
 
 def test_the_project_and_machine_type_come_from_the_settings(vm_sb):
     run = stage_then(vm_sb, 'sleep 0.5; cat "$GCP_VM_LOG"', **settings(GCP_VM_MACHINE_TYPE="n2-standard-8"))
     assert run.env == {"GCP_VM_MACHINE_TYPE": "n2-standard-8"}
-    assert "n2-standard-8 in europe-west4-a, project p" in run.out
+    assert "n2-standard-8 in europe-west4, project p" in run.out
 
 
 def test_the_vms_own_service_account_goes_to_the_broker(vm_sb):
@@ -74,7 +74,8 @@ def test_the_vms_own_service_account_goes_to_the_broker(vm_sb):
      "authentication 'reader' (.plugins[\"gcp-vm\"].vmAuth, the VM's) must be a gcp-service-account with a serviceAccount"),
     ({"GCP_VM_VM_AUTH": "reader"}, "authentication 'reader' (.plugins[\"gcp-vm\"].vmAuth, the VM's) must be"),
     ({"GCP_VM_SERVICE_ACCOUNT": "me@example.com"}, "must be a gcp-service-account with a serviceAccount"),
-    ({"GCP_VM_ZONE": "europe-west4"}, "is not a zone"),
+    ({"GCP_VM_REGION": "europe-west4-a"}, "is not a region"),
+    ({"GCP_VM_REGION": ""}, "set .plugins[\"gcp-vm\"].region"),
     ({"GCP_VM_SERVICE_ACCOUNT": "x@developer.gserviceaccount.com"}, "cannot tell the project"),
     ({"GCP_VM_CREDENTIAL_FILE": "/nonexistent"}, "credentialFile of authentication 'vms' is not readable"),
 ])
@@ -95,7 +96,7 @@ def test_the_exit_hook_stops_the_broker_and_removes_the_runs_keys(vm_sb):
 
 
 def test_where_the_vms_run_is_the_groups_and_what_vm_the_projects(vm_sb):
-    """auth, vmAuth, zone, project and network are set once for a project group; the switch and the
+    """auth, vmAuth, region, project and network are set once for a project group; the switch and the
     VM's size per project. Each authentication's service account fills the stage's variable."""
     reader = "reader@p.iam.gserviceaccount.com"
     auth = vm_sb.tmp / "auth.json"
@@ -103,13 +104,13 @@ def test_where_the_vms_run_is_the_groups_and_what_vm_the_projects(vm_sb):
                                 "reader": {"type": "gcp-service-account", "serviceAccount": reader}}))
     auth.chmod(0o600)
     project = vm_sb.config({"plugins": {"gcp-vm": {"enabled": True, "auth": "vms", "vmAuth": "reader",
-                                                   "zone": fake.ZONE, "machineType": "n2-standard-8"}}})
+                                                   "region": fake.REGION, "machineType": "n2-standard-8"}}})
     group = json.loads((vm_sb.tmp / "groups" / "test.json").read_text())
-    assert group["plugins"]["gcp-vm"] == {"auth": "vms", "vmAuth": "reader", "zone": fake.ZONE}
+    assert group["plugins"]["gcp-vm"] == {"auth": "vms", "vmAuth": "reader", "region": fake.REGION}
     assert json.loads(project.read_text())["plugins"]["gcp-vm"] == {"enabled": True, "machineType": "n2-standard-8"}
     # run.sh fills the authentication's fields in (orchestrator/auth.py), then sources the stage.
     env = {"SANDBOX_AUTH_FILE": str(auth), "GCP_VM_AUTH": "vms", "GCP_VM_VM_AUTH": "reader"}
     host_auth.apply_auth(env, [("gcp-vm", json.loads((REPO / "plugins/gcp-vm/plugin.json").read_text())["settings"])])
     assert env["GCP_VM_SERVICE_ACCOUNT"] == SA and env["GCP_VM_SERVICE_ACCOUNT_VM"] == reader
-    run = stage_then(vm_sb, 'echo "zone=$GCP_VM_ZONE"; tr \'\\0\' \' \' </proc/$GCP_VM_PID/cmdline', **env)
-    assert f"zone={fake.ZONE}" in run.out and f"--vm-service-account {reader}" in run.out and run.env == {"GCP_VM_MACHINE_TYPE": "n2-standard-8"}
+    run = stage_then(vm_sb, 'echo "region=$GCP_VM_REGION"; tr \'\\0\' \' \' </proc/$GCP_VM_PID/cmdline', **env)
+    assert f"region={fake.REGION}" in run.out and f"--vm-service-account {reader}" in run.out and run.env == {"GCP_VM_MACHINE_TYPE": "n2-standard-8"}

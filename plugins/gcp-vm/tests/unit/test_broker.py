@@ -36,7 +36,7 @@ def make(tmp_path, gce, monkeypatch):
     def build(state_dir=None, run_id="abc123", **kw):
         d = state_dir or tmp_path / run_id
         d.mkdir(exist_ok=True)
-        args = dict(run_id=run_id, zone=fake.ZONE, machine_type="n2-standard-4",
+        args = dict(run_id=run_id, region=fake.REGION, machine_type="n2-standard-4",
                     image="projects/debian-cloud/global/images/family/debian-12", disk_gb=50, disk_type="pd-balanced",
                     network="default", subnetwork="", state_dir=str(d), clock=Clock())
         b = broker.Broker(fake.InMemory(gce, broker.GceError), **{**args, **kw})
@@ -225,15 +225,79 @@ def test_quota_has_room_again_once_another_vm_is_gone(make, gce):
     assert second.quota()["available"] and "vm" in second.up()
 
 
-@pytest.mark.parametrize("code,kind", [("QUOTA_EXCEEDED", "quota"), ("ZONE_RESOURCE_POOL_EXHAUSTED", "capacity"),
-                                       ("ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS", "capacity"),
-                                       ("SOMETHING_ELSE", "gce")])
-def test_an_insert_google_refuses_says_why(make, gce, code, kind):
-    """The check passed but Google said no: another project's VM took the room first, or the zone is out."""
+@pytest.mark.parametrize("code,kind", [("QUOTA_EXCEEDED", "quota"), ("SOMETHING_ELSE", "gce")])
+def test_an_insert_google_refuses_says_why_and_tries_no_other_zone(make, gce, code, kind):
+    """The check passed but Google said no: another project's VM took the room first (the quota is
+    the region's: no other zone has more of it), or something no other zone would fix."""
     gce.fail_insert = code
     answer = make().up()
     assert answer["error"] == kind and code in answer["message"]
     assert ("blocking" in answer) == (kind == "quota")
+    assert inserts(gce) == [f"{fake.REGION}-a"]
+
+
+def inserts(gce):
+    return [path.split("/")[4] for method, path in gce.calls if method == "POST" and path.endswith("/instances")]
+
+
+@pytest.mark.parametrize("code", ["ZONE_RESOURCE_POOL_EXHAUSTED", "ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS"])
+def test_a_zone_without_room_moves_on_to_the_next(make, gce, code):
+    """Issue #177: a zone out of the machine type was exit 4, though the region's others had room."""
+    gce.fail_insert = code
+    answer = make().up()
+    assert answer["vm"]["zone"] == f"{fake.REGION}-b"
+    assert inserts(gce) == [f"{fake.REGION}-a", f"{fake.REGION}-b"]
+    [inst] = gce.instances.values()
+    assert inst["zone"].endswith(f"/{fake.REGION}-b")
+    assert inst["machineType"] == f"zones/{fake.REGION}-b/machineTypes/n2-standard-4"
+    assert inst["disks"][0]["initializeParams"]["diskType"] == f"zones/{fake.REGION}-b/diskTypes/pd-balanced"
+
+
+def test_only_the_regions_zones_that_are_up_are_tried(make, gce):
+    gce.full_zones = {f"{fake.REGION}-a", f"{fake.REGION}-b", f"{fake.REGION}-c"}
+    answer = make().up()
+    assert answer["error"] == "capacity"
+    assert inserts(gce) == [f"{fake.REGION}-a", f"{fake.REGION}-b", f"{fake.REGION}-c"]  # not -d (DOWN), not us-central1-a
+    assert answer["message"].startswith(f"no zone in {fake.REGION} had room for n2-standard-4: {fake.REGION}-a: ")
+    assert gce.instances == {}
+
+
+@pytest.mark.parametrize("message", [
+    "Machine type with name 'n2-standard-4' does not exist in zone 'europe-west4-a'.",
+    "The zone 'projects/p/zones/europe-west4-a' does not have enough resources available to fulfill the request.",
+    "STOCKOUT", "n2-standard-4 is not available in zone europe-west4-a"])
+def test_any_capacity_or_availability_refusal_moves_on(make, gce, message):
+    gce.refuse_insert = (400, "invalid", message)
+    assert make().up()["vm"]["zone"] == f"{fake.REGION}-b"
+
+
+def test_without_permission_to_list_zones_every_zone_of_the_region_is_tried(make, gce):
+    """A role made before the broker listed zones has no compute.zones.list: the region's own list."""
+    gce.refuse_zones = True
+    b = make()
+    assert b.zones() == [f"{fake.REGION}-a", f"{fake.REGION}-b", f"{fake.REGION}-c", f"{fake.REGION}-d"]
+    assert b.up()["vm"]["zone"] == f"{fake.REGION}-a"
+
+
+def test_a_region_without_a_zone_up_says_so(make, gce):
+    gce.zones = {"us-central1-a": "UP"}
+    answer = make().up()
+    assert answer == {"error": "gce", "message": f"no zone of the region {fake.REGION} is UP"}
+
+
+def test_the_vm_is_found_deleted_and_watched_in_its_own_zone(make, gce):
+    """status, down and the idle watch go to the zone the VM landed in."""
+    gce.full_zones = {f"{fake.REGION}-a"}
+    b = make()
+    b.up()
+    assert b.handle({"op": "status"})["vm"]["zone"] == f"{fake.REGION}-b"
+    b.probe = None
+    b.clock.now += broker.PROBE_EVERY
+    b.tick()
+    assert ("GET", f"/projects/p/zones/{fake.REGION}-b/instances/sandbox-vm-abc123") in gce.calls and b.vm
+    b.handle({"op": "down"})
+    assert ("DELETE", f"/projects/p/zones/{fake.REGION}-b/instances/sandbox-vm-abc123") in gce.calls
+    assert gce.instances == {}
 
 
 def test_operation_error_names_the_quota_one_first():
@@ -343,6 +407,16 @@ def test_a_resumed_run_keeps_its_vm_while_its_keys_are_still_there(make, gce, tm
     again.resume()
     assert again.vm and again.vm["name"] == "sandbox-vm-abc123" and gce.instances
     assert again.vm["deletedBy"] == "2026-12-03T15:00:00+00:00"
+
+
+def test_a_resumed_run_finds_its_vm_in_whichever_zone_it_is(make, gce):
+    gce.full_zones = {f"{fake.REGION}-a", f"{fake.REGION}-b"}
+    make().up()
+    again = make()
+    again.resume()
+    assert again.vm["zone"] == f"{fake.REGION}-c"
+    again.down("asked to")
+    assert gce.instances == {}
 
 
 def test_a_vm_left_from_before_without_its_keys_is_deleted(make, gce, tmp_path):

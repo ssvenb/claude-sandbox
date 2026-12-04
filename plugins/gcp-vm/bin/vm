@@ -8,8 +8,8 @@
   vm key      print the SSH key into the VM (agent-init.sh installs it)
   vm proxy    ssh's ProxyCommand: stdin/stdout to the VM's SSH port
 
-Exit codes: 0 done, 1 an error, 3 no room in the quota (poll `vm quota`), 4 the zone has no
-capacity for the machine type now (try again later).
+Exit codes: 0 done, 1 an error, 3 no room in the quota (poll `vm quota`), 4 no zone of the region
+has capacity for the machine type now (`vm up` tried each; try again later).
 """
 import json
 import os
@@ -75,7 +75,7 @@ def main(argv) -> int:
         if answer["error"] == "quota":
             print("vm: poll `vm quota` until it exits 0, then run `vm up` again.", file=sys.stderr)
         elif answer["error"] == "capacity":
-            print("vm: the zone is out of this machine type for now; try `vm up` again in a few minutes.", file=sys.stderr)
+            print("vm: no zone of the region has room for this machine type now; try `vm up` again in a few minutes.", file=sys.stderr)
         return EXIT.get(answer["error"], 1)
     if op == "key":
         sys.stdout.write(answer["key"])

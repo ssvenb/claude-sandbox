@@ -5,7 +5,10 @@ Runs on the HOST, one per run: host.sh starts it, and it ends with the run. It a
 gcp-service-account authentication, which never enters the container, so the agent cannot make
 a second VM or get past the quota check.
 
-Usage: broker.py --state-dir DIR --run-id ID --project P --zone Z [options, see main()]
+Usage: broker.py --state-dir DIR --run-id ID --project P --region R [options, see main()]
+
+`up` tries the region's zones that are UP, in name order, and creates the VM in the first with room
+for the machine type; it answers "capacity" only when none has. The VM's zone is in `status`.
 
 DIR holds the broker's pid, its log and two SSH keys (made on first start, kept for a resumed
 run): broker_ed25519, the broker's own, which the agent never sees, and agent_ed25519, the
@@ -38,6 +41,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shlex
 import signal
 import socket
@@ -70,6 +74,9 @@ PROBE = (f"u=$(id -u {AGENT_USER} 2>/dev/null) || {{ echo 0; exit 0; }}; "
 QUOTA_REASONS = {"QUOTA_EXCEEDED", "quotaExceeded"}
 CAPACITY_REASONS = {"ZONE_RESOURCE_POOL_EXHAUSTED", "ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS",
                     "resourcePoolExhausted"}
+# What a zone without room for the machine type (or without the type at all) says: another zone may have it.
+CAPACITY_MESSAGE = re.compile(r"RESOURCE_POOL_EXHAUSTED|STOCKOUT|enough resources|does not exist in zone|"
+                              r"not available in zone", re.IGNORECASE)
 
 
 def log(msg: str) -> None:
@@ -87,7 +94,7 @@ class GceError(Exception):
     def kind(self) -> str:
         if self.reason in QUOTA_REASONS:
             return "quota"
-        if self.reason in CAPACITY_REASONS:
+        if self.reason in CAPACITY_REASONS or CAPACITY_MESSAGE.search(self.message):
             return "capacity"
         return "gce"
 
@@ -193,11 +200,11 @@ def broker_alive(state_root: str, run_id: str) -> bool:
 
 
 class Broker:
-    def __init__(self, compute: Compute, *, run_id: str, zone: str, machine_type: str, image: str,
+    def __init__(self, compute: Compute, *, run_id: str, region: str, machine_type: str, image: str,
                  disk_gb: int, disk_type: str, network: str, subnetwork: str, state_dir: str,
                  vm_service_account: str = "", ssh_port: int = 22, clock=time.monotonic):
-        self.compute, self.run_id, self.zone = compute, run_id, zone
-        self.region = zone.rsplit("-", 1)[0]
+        self.compute, self.run_id, self.region = compute, run_id, region
+        self.zone = ""                   # the zone the VM is in, once it is somewhere
         self.machine_type, self.image, self.disk_gb, self.disk_type = machine_type, image, disk_gb, disk_type
         self.network, self.subnetwork = network, subnetwork
         self.vm_service_account = vm_service_account
@@ -252,35 +259,66 @@ class Broker:
         with self.busy:
             if self.vm:
                 return {"vm": self.describe()}
+            zones = self.zones()
+            if not zones:
+                return {"error": "gce", "message": f"no zone of the region {self.region} is UP"}
             check = self.quota()
             if not check["available"]:
                 return {"error": "quota", "message": "the project's quota has no room for this VM now: "
                         + "; ".join(_blocking_text(b) for b in check["blocking"]), "blocking": check["blocking"]}
-            log(f"creating {self.name} ({self.machine_type} in {self.zone})")
-            try:
-                self.compute.wait(self.compute.call("POST", f"zones/{self.zone}/instances", self.instance_body()),
-                                  self.zone)
-                ip = self._running_ip()
-                self._wait_ready(ip)
-            except GceError as e:
-                log(f"creating {self.name} failed: {e.reason} {e.message}")
-                self._delete_quietly()
-                if self._refused_service_account(e):
-                    sa = self.vm_service_account
-                    return {"error": "service-account", "message": (
-                        f"Compute Engine could not attach the service account {sa} to the VM: {e.message} "
-                        f"The broker's identity needs roles/iam.serviceAccountUser on {sa} "
-                        "(iam.serviceAccounts.actAs) and compute.instances.setServiceAccount.")}
-                out = {"error": e.kind, "message": e.message}
-                if e.kind == "quota":
-                    out["blocking"] = self.quota()["blocking"]
-                return out
-            except TimeoutError as e:
-                self._delete_quietly()
-                return {"error": "gce", "message": str(e)}
-            self._adopt(ip)
-            log(f"{self.name} is up")
-            return {"vm": self.describe()}
+            full = []
+            for zone in zones:
+                answer = self._create_in(zone)
+                if answer.get("error") != "capacity":
+                    return answer
+                full.append(f"{zone}: {answer['message']}")
+            return {"error": "capacity", "message": f"no zone in {self.region} had room for {self.machine_type}: "
+                    + "; ".join(full)}
+
+    def _create_in(self, zone: str) -> dict:
+        """The VM made in zone and ready; or why not ("capacity": try another zone)."""
+        self.zone = zone
+        log(f"creating {self.name} ({self.machine_type} in {zone})")
+        try:
+            self.compute.wait(self.compute.call("POST", f"zones/{zone}/instances", self.instance_body()), zone)
+            ip = self._running_ip()
+            self._wait_ready(ip)
+        except GceError as e:
+            log(f"creating {self.name} in {zone} failed: {e.reason} {e.message}")
+            self._delete_quietly()
+            if self._refused_service_account(e):
+                sa = self.vm_service_account
+                return {"error": "service-account", "message": (
+                    f"Compute Engine could not attach the service account {sa} to the VM: {e.message} "
+                    f"The broker's identity needs roles/iam.serviceAccountUser on {sa} "
+                    "(iam.serviceAccounts.actAs) and compute.instances.setServiceAccount.")}
+            out = {"error": e.kind, "message": e.message}
+            if e.kind == "quota":
+                out["blocking"] = self.quota()["blocking"]
+            return out
+        except TimeoutError as e:
+            self._delete_quietly()
+            return {"error": "gce", "message": str(e)}
+        self._adopt(ip)
+        log(f"{self.name} is up in {zone}")
+        return {"vm": self.describe()}
+
+    def zones(self) -> list[str]:
+        """The region's zones that are UP, by name. Without compute.zones.list (a role made before
+        the broker listed zones), all of the region's, as the region lists them."""
+        try:
+            found, token = [], None
+            while True:
+                page = self.compute.get("zones", **({"pageToken": token} if token else {}))
+                found += [z["name"] for z in page.get("items", [])
+                          if z.get("region", "").rsplit("/", 1)[-1] == self.region and z.get("status") == "UP"]
+                if not (token := page.get("nextPageToken")):
+                    return sorted(found)
+        except GceError as e:
+            if e.status != 403:
+                raise
+            log(f"listing the zones was refused ({e.message}): trying every zone of {self.region}")
+            return sorted(z.rsplit("/", 1)[-1] for z in self.compute.get(f"regions/{self.region}").get("zones", []))
 
     def _refused_service_account(self, e: GceError) -> bool:
         """A refusal over the VM's service account: no actAs on it, or no setServiceAccount."""
@@ -374,8 +412,17 @@ class Broker:
             ""])
 
     def _machine_cpus(self) -> int:
+        """The machine type's vCPUs, as the first of the region's zones that has it says."""
         if self._cpus is None:
-            self._cpus = int(self.compute.get(f"zones/{self.zone}/machineTypes/{self.machine_type}")["guestCpus"])
+            for zone in self.zones():
+                try:
+                    self._cpus = int(self.compute.get(f"zones/{zone}/machineTypes/{self.machine_type}")["guestCpus"])
+                    break
+                except GceError as e:
+                    if e.status != 404:
+                        raise
+            else:
+                raise GceError("notFound", f"no zone of {self.region} has the machine type {self.machine_type}", 404)
         return self._cpus
 
     def _instance(self) -> dict | None:
@@ -449,11 +496,14 @@ class Broker:
     # --- the run's start, its idle watch and its end ---------------------------------------
 
     def resume(self) -> None:
-        """A VM of this run's already (run.sh killed, the run resumed): keep it if the keys it
-        was made with are still here, else delete it."""
-        inst = self._instance()
+        """A VM of this run's already, in any zone (run.sh killed, the run resumed): keep it if the
+        keys it was made with are still here, else delete it."""
+        listing = self.compute.get("aggregated/instances", filter=f"labels.{RUN_LABEL}={self.run_id}")
+        inst = next((i for scope in (listing.get("items") or {}).values() for i in scope.get("instances", [])
+                     if i.get("name") == self.name), None)
         if not inst:
             return
+        self.zone = inst.get("zone", "").rsplit("/", 1)[-1]
         if self.fresh_keys or inst.get("status") != "RUNNING":
             log(f"deleting {self.name} left from before")
             self._delete_quietly()
@@ -600,7 +650,7 @@ def main(argv=None) -> int:
     p.add_argument("--state-dir", required=True)
     p.add_argument("--run-id", required=True)
     p.add_argument("--project", required=True)
-    p.add_argument("--zone", required=True)
+    p.add_argument("--region", required=True, help="the VM goes in the first of its zones with room")
     p.add_argument("--machine-type", default="n2-standard-4")
     p.add_argument("--image", default="projects/debian-cloud/global/images/family/debian-12")
     p.add_argument("--disk-gb", type=int, default=50)
@@ -622,7 +672,7 @@ def main(argv=None) -> int:
         print(f"gcp-vm: no Google token{' for ' + args.service_account if args.service_account else ''} "
               f"(gcloud auth application-default login? roles/iam.serviceAccountTokenCreator?): {e}", file=sys.stderr)
         return 2
-    broker = Broker(Compute(args.project, token, args.api), run_id=args.run_id, zone=args.zone,
+    broker = Broker(Compute(args.project, token, args.api), run_id=args.run_id, region=args.region,
                     machine_type=args.machine_type, image=args.image, disk_gb=args.disk_gb,
                     disk_type=args.disk_type, network=args.network, subnetwork=args.subnetwork,
                     state_dir=args.state_dir, vm_service_account=args.vm_service_account, ssh_port=args.ssh_port)
@@ -659,7 +709,7 @@ def main(argv=None) -> int:
             _quietly(broker.tick)
 
     threading.Thread(target=watch, daemon=True).start()
-    log(f"serving {args.run_id}'s VM ({args.machine_type} in {args.zone}, project {args.project})")
+    log(f"serving {args.run_id}'s VM ({args.machine_type} in {args.region}, project {args.project})")
     server.serve_forever()
     server.server_close()
     return 0

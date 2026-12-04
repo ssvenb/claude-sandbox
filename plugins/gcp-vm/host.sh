@@ -9,8 +9,8 @@
 
 [[ ${GCP_VM_SERVICE_ACCOUNT:-} =~ ^[^@[:space:]]+@[^@[:space:]]+\.gserviceaccount\.com$ ]] \
   || die "gcp-vm: authentication '${GCP_VM_AUTH:-}' must be a gcp-service-account with a serviceAccount (…@….iam.gserviceaccount.com)."
-[[ ${GCP_VM_ZONE:-} =~ ^[a-z]+-[a-z]+[0-9]+-[a-z]$ ]] \
-  || die "gcp-vm: '${GCP_VM_ZONE:-}' is not a zone (europe-west4-a, say): set .plugins[\"gcp-vm\"].zone in the project group's settings."
+[[ ${GCP_VM_REGION:-} =~ ^[a-z]+-[a-z]+[0-9]+$ ]] \
+  || die "gcp-vm: '${GCP_VM_REGION:-}' is not a region (europe-west4, say): set .plugins[\"gcp-vm\"].region in the project group's settings (it replaces zone: the VM goes in the first of the region's zones with room)."
 GCP_VM_PROJECT=${GCP_VM_PROJECT:-${GCP_VM_AUTH_PROJECT:-}}
 if [ -z "$GCP_VM_PROJECT" ] && [[ $GCP_VM_SERVICE_ACCOUNT =~ @([a-z0-9-]+)\.iam\.gserviceaccount\.com$ ]]; then
   GCP_VM_PROJECT=${BASH_REMATCH[1]}
@@ -41,7 +41,7 @@ fi
 unset _pid
 rm -f "$GCP_VM_SOCK"
 
-GCP_VM_ARGS=(--state-dir "$GCP_VM_DIR" --run-id "$RUN_ID" --project "$GCP_VM_PROJECT" --zone "$GCP_VM_ZONE"
+GCP_VM_ARGS=(--state-dir "$GCP_VM_DIR" --run-id "$RUN_ID" --project "$GCP_VM_PROJECT" --region "$GCP_VM_REGION"
              --service-account "$GCP_VM_SERVICE_ACCOUNT" --owner-pid "$$")
 [ -z "${GCP_VM_CREDENTIAL_FILE:-}" ] || GCP_VM_ARGS+=(--credential-file "$GCP_VM_CREDENTIAL_FILE")
 [ -z "${GCP_VM_MACHINE_TYPE:-}" ] || GCP_VM_ARGS+=(--machine-type "$GCP_VM_MACHINE_TYPE")
@@ -76,4 +76,4 @@ done
 pass_mount "$GCP_VM_DIR/sandbox" /run/gcp-vm ro
 pass_value GCP_VM_MACHINE_TYPE "${GCP_VM_MACHINE_TYPE:-n2-standard-4}"
 [ -z "${GCP_VM_BRIEFING:-}" ] || pass_value GCP_VM_BRIEFING "$GCP_VM_BRIEFING"
-echo "☁️  gcp-vm: one ${GCP_VM_MACHINE_TYPE:-n2-standard-4} VM on demand in $GCP_VM_PROJECT/$GCP_VM_ZONE (log: $GCP_VM_LOG)"
+echo "☁️  gcp-vm: one ${GCP_VM_MACHINE_TYPE:-n2-standard-4} VM on demand in $GCP_VM_PROJECT/$GCP_VM_REGION (log: $GCP_VM_LOG)"

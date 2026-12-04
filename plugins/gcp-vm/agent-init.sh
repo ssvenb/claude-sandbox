@@ -48,7 +48,8 @@ This sandbox may run one Compute Engine VM (${GCP_VM_MACHINE_TYPE:-n2-standard-4
 - When the project's quota has no room, \`vm up\` exits 3 and says which quota is full. That is
   not an error to work around: poll \`vm quota\` (exit 0: there is room now; 3: not yet), e.g.
   \`until vm quota >/dev/null; do sleep 60; done\` in the background, then \`vm up\` again.
-  Exit 4 means the zone has no capacity for the machine type right now: try again later.
+  \`vm up\` tries every zone of the project's region; exit 4 means none of them has capacity for
+  the machine type right now: try again later. \`vm status\` says which zone the VM is in.
 EOF2
 # What the project tells its agent about its VM (where its disk image is, how to fetch it).
 [ -z "${GCP_VM_BRIEFING:-}" ] || printf '\n%s\n' "$GCP_VM_BRIEFING" >>"$AGENT_PROMPT_FILE"

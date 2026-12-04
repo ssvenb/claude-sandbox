@@ -1,8 +1,9 @@
 """An agent's hooks on this machine, run for a driver: its sign-in (the link it prints, the code that
-page ends on, its own follow-up), whether it is signed in, and what it suggests for its settings.
+page ends on, its own follow-up), whether it is signed in, what it suggests for its settings, and
+what it drops of a run that is gone.
 
 Each is something the agent declares (a command in its manifest: `signIn`, `signedIn`, `suggest`;
-a script beside it: after-sign-in.sh). A driver names the agent and gets the result; where the
+a script beside it: after-sign-in.sh, forget-run.sh). A driver names the agent and gets the result; where the
 agent is and how its hooks are laid out stay here, so a second driver (a bot, a scheduler) uses
 the same code rather than a copy of it.
 
@@ -159,3 +160,26 @@ def suggest(name: str, env=None) -> dict:
             isinstance(v, str) or (isinstance(v, list) and all(isinstance(n, str) for n in v)) for v in found.values()):
         raise HookFailed(f"{' '.join(command)} gave no suggestions:\n{(done.stdout + done.stderr)[-2000:]}")
     return found
+
+
+def forget_run(run_id: str, env=None) -> list[str]:
+    """A run that is gone for good (its last session deleted): each agent's forget-run.sh, if it has
+    one, run with RUN_ID to delete what it keeps of the run on this machine (its copy of the agent's
+    home, with the run's conversations). Every agent's, whichever ran it: one that did not keeps
+    nothing. What failed, as "<agent>: why"."""
+    if not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{6}", run_id):
+        raise HookFailed(f"not a run id: {run_id!r}")
+    env = dict(os.environ if env is None else env)
+    failed = []
+    for script in sorted(agent_root(env).glob("*/forget-run.sh")):
+        name = script.parent.name
+        if _manifest(name, env) is None:
+            continue
+        try:
+            done = subprocess.run(["sh", str(script)], env={**env, "RUN_ID": run_id}, stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=TIMEOUT)
+            if done.returncode:
+                failed.append(f"{name}: " + ((done.stderr.strip().splitlines() or ["could not drop the run's files"])[-1]))
+        except (OSError, subprocess.TimeoutExpired) as e:
+            failed.append(f"{name}: {e}")
+    return failed

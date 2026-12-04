@@ -120,6 +120,10 @@ class Failed(Shape):
     failed: List[str] = Field(description='The urls whose tidying up failed')
 
 
+class SignInLink(Shape):
+    url: str
+
+
 class SignInStatus(Shape):
     signedIn: bool
 

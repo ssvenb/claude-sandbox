@@ -2,7 +2,6 @@
 what it suggests for its settings."""
 from domain import signin
 from fastapi import APIRouter
-from fastapi.responses import RedirectResponse
 
 from api import models as m
 from api.common import Route
@@ -10,11 +9,12 @@ from api.common import Route
 router = APIRouter(route_class=Route)
 
 
-@router.get("/api/agents/{agent}/sign-in", response_class=RedirectResponse, status_code=302)
+@router.post("/api/agents/{agent}/sign-in/start", response_model=m.SignInLink)
 def start_sign_in(agent: str):
-    """A link the page follows (a fetch's window.open would be a blocked popup), so a GET that
-    starts the sign-in: on to the page it prints."""
-    return RedirectResponse(signin.sign_in(agent), 302)
+    """Starts the sign-in (dropping one under way) and gives the link it prints, for the page to
+    open. A POST, so that guard() checks where it came from: a GET would let any page you visit
+    start one (an <img> is enough) and cancel the one you are in the middle of."""
+    return {"url": signin.sign_in(agent)}
 
 
 @router.post("/api/agents/{agent}/sign-in", response_model=m.Ok)

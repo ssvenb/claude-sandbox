@@ -17,7 +17,7 @@ from pathlib import Path
 from domain import errors, messages, plugins, projects, state
 from infra import paths, processes
 
-from interfaces.driver.host import BRANCH, Die, runs
+from interfaces.driver.host import BRANCH, Die, agents, runs
 
 META = ("id", "project", "kind", "run_id", "started", "role", "branch")
 
@@ -504,6 +504,15 @@ def remove_container(run_id):
         runs.remove(run_id)
     except Die as e:
         print(f"  could not remove {runs.container_name(run_id)}: {e}", file=sys.stderr, flush=True)
+
+
+def forget_run(run_id):
+    """A run whose last session was deleted: what its agent kept of it on this machine (its home
+    copy, the run's conversations) goes, through the driver interface. Says what failed."""
+    try:
+        return agents.forget_run(run_id)
+    except Die as e:
+        return [str(e)]
 
 
 DOCKER_WAIT = 300  # seconds revive() waits for Docker after a reboot

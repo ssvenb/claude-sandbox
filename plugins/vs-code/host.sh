@@ -49,10 +49,7 @@ pass_mount "$(cd "$run_dir" && pwd)" /workspace
 
 echo "📂 /workspace is mirrored to $run_dir on this machine"
 
-# Drop the mirror once the container is gone, so the runs don't pile up: the exit hooks fire then,
-# normal exit, failure or Ctrl-C alike. Anything the agent did not commit and push goes with it: set
-# VS_CODE_CLEANUP=0 to keep the checkout around for inspection.
-case "${VS_CODE_CLEANUP:-1}" in
-  1|true|yes|on)
-    on_exit "echo '🧹 Removing $run_dir'; vs_code_remove '${run_dir:?}' || true" ;;
-esac
+# Drop the mirror once the container is gone, so the runs don't pile up on this machine: the exit
+# hooks fire then, normal exit, failure or Ctrl-C alike. Anything the agent did not commit and push
+# goes with it. Always: a mirror kept on would grow without limit, run after run (#86).
+on_exit "echo '🧹 Removing $run_dir'; vs_code_remove '${run_dir:?}' || true"

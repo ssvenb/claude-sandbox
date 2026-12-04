@@ -4,6 +4,7 @@ import { SignIn, SignInRow } from '@ui/components/common/SignInButton';
 import { serve } from './fixtures';
 
 let server: ReturnType<typeof serve>;
+let tab: { location: { href: string }; close: () => void; opener?: unknown };
 const dialog = (name: string) => screen.getByRole('heading', { name, hidden: true }).closest('dialog')!;
 const button = (name: string) => screen.getAllByRole('button', { name, hidden: true });
 /** What the dashboard always holds, and the agent's row in the Agents settings. */
@@ -17,18 +18,39 @@ describe('SignIn', () => {
     // jsdom's dialogs neither open nor close.
     HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
     HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
-    server = serve({ 'GET /api/agents/claude/sign-in-status': { signedIn: true }, 'POST /api/agents/claude/sign-in': {} });
+    server = serve({ 'GET /api/agents/claude/sign-in-status': { signedIn: true }, 'POST /api/agents/claude/sign-in': {},
+                     'POST /api/agents/claude/sign-in/start': { url: 'https://claude.com/x' } });
     vi.stubGlobal('fetch', server.fetch);
     vi.stubGlobal('alert', vi.fn());
-    vi.spyOn(window, 'open').mockReturnValue(null);
+    tab = { location: { href: '' }, close: vi.fn(), opener: window };
+    vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); });
 
-  it("opens the sign-in page in a new tab, and asks for the code it ends on", async () => {
+  it("starts the sign-in with a POST, opens its page in a new tab, and asks for the code it ends on", async () => {
     await drawn();
-    fireEvent.click(button('Sign in to Claude')[0]!);
-    expect(window.open).toHaveBeenCalledWith('/api/agents/claude/sign-in', '_blank');
+    await act(async () => { fireEvent.click(button('Sign in to Claude')[0]!); });
+    expect(window.open).toHaveBeenCalledWith('', '_blank');  // on the click: past the popup blocker
+    expect(server.calls.map(c => c[0])).toContain('POST /api/agents/claude/sign-in/start');
+    expect(server.calls.map(c => c[0])).not.toContain('GET /api/agents/claude/sign-in');
+    expect(tab.location.href).toBe('https://claude.com/x');
+    expect(tab.opener).toBeNull();  // no handle on the dashboard for the sign-in page
     expect(dialog('Sign in to Claude').open).toBe(true);
+  });
+
+  it('closes the tab and says why when the sign-in cannot start', async () => {
+    server.routes['POST /api/agents/claude/sign-in/start'] = new Error('claude is not installed');
+    await drawn();
+    await act(async () => { fireEvent.click(button('Sign in to Claude')[0]!); });
+    expect(tab.close).toHaveBeenCalled();
+    expect(screen.getAllByRole('alert', { hidden: true }).map(a => a.textContent)).toContain('claude is not installed');
+  });
+
+  it('gives the link to open when no tab could be opened', async () => {
+    vi.mocked(window.open).mockReturnValue(null);
+    await drawn();
+    await act(async () => { fireEvent.click(button('Sign in to Claude')[0]!); });
+    expect(screen.getAllByRole('alert', { hidden: true }).map(a => a.textContent)).toContain('Open https://claude.com/x to sign in.');
   });
 
   it('sends the code, and closes once it is taken', async () => {

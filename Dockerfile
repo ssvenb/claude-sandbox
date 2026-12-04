@@ -49,10 +49,10 @@ ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
 # npm's global prefix is /opt/sandbox-node, next to the node it runs on.
 COPY --from=sandbox-node /usr/local/bin/node /opt/sandbox-node/bin/node
 COPY --from=sandbox-node /usr/local/lib/node_modules /opt/sandbox-node/lib/node_modules
-COPY src/contract/container/sandbox-node-bins.sh /usr/local/lib/sandbox/
+COPY src/orchestration/container/sandbox-node-bins.sh /usr/local/lib/sandbox/orchestration/container/
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /opt/sandbox-node/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /opt/sandbox-node/bin/npx \
-    && chmod 555 /usr/local/lib/sandbox/sandbox-node-bins.sh \
+    && chmod 555 /usr/local/lib/sandbox/orchestration/container/sandbox-node-bins.sh \
     && /opt/sandbox-node/bin/node --version
 ENV SANDBOX_NODE=/opt/sandbox-node/bin/node \
     PATH=/opt/node/bin:$PATH
@@ -113,7 +113,7 @@ RUN --mount=type=bind,from=installers,source=/i/agents,target=/tmp/agents \
       echo "🤖 $AGENT ${AGENT_VERSION:-latest}"; \
       PATH="/opt/sandbox-node/bin:$PATH" AGENT_VERSION="$AGENT_VERSION" sh "/tmp/agents/$AGENT/install.sh"; \
     fi; \
-    /usr/local/lib/sandbox/sandbox-node-bins.sh /opt/sandbox-node /usr/local/bin
+    /usr/local/lib/sandbox/orchestration/container/sandbox-node-bins.sh /opt/sandbox-node /usr/local/bin
 
 WORKDIR /workspace
 
@@ -131,25 +131,30 @@ RUN chown -R root:root /opt/plugins \
     && find /opt/plugins -type f -exec chmod 444 {} + \
     && find /opt/plugins -type f -path '*/bin/*' -exec chmod 555 {} +
 
-# The frameworks the boot scripts source, the settings merger, and the base policy the plugin settings.json fragments are merged into at runtime.
-COPY src/contract/container/plugins.sh /usr/local/lib/sandbox/plugins.sh
-COPY src/contract/container/agents.sh /usr/local/lib/sandbox/agents.sh
-# The core credential proxy's container half: its routes' loopback ports, bridged to the host's sockets.
-COPY src/contract/container/credential-proxy.sh /usr/local/lib/sandbox/credential-proxy.sh
-COPY src/services/credproxy/forward.py /usr/local/lib/sandbox/forward.py
-# What the agents' chat bridges (agents/<name>/chat.mjs) share: the wire to the web UI.
-COPY src/services/chat/chat-bridge.mjs /usr/local/lib/sandbox/chat-bridge.mjs
-COPY src/services/settings/merge-settings.py /usr/local/bin/merge-settings.py
-COPY src/services/settings/settings-base.json /usr/local/share/sandbox/settings-base.json
-RUN chmod 555 /usr/local/bin/merge-settings.py /usr/local/lib/sandbox/forward.py \
-    && chmod 444 /usr/local/lib/sandbox/plugins.sh /usr/local/lib/sandbox/agents.sh \
-                 /usr/local/lib/sandbox/credential-proxy.sh \
-                 /usr/local/lib/sandbox/chat-bridge.mjs \
-                 /usr/local/share/sandbox/settings-base.json
+# The core's container half: each component's container/ directory, under the path it has in the
+# checkout (src/<component>/container), so what sources what reads the same here and there. No
+# host/ directory ever enters the image. Root-owned and read-only, like the plugins: guardrails.
+#   orchestration   layer 2: the entrypoint and the part of the boot that runs as 'node'
+#   services        layer 3: the agent service (the briefing, the managed policy, the chat bridges'
+#                   wire), the credential proxy's forwarder
+#   interfaces      layer 4: what runs the plugins' and the agent's stages; layer 5: which of them
+#                   run, in which order
+COPY src/orchestration/container /usr/local/lib/sandbox/orchestration/container
+COPY src/services/agent/container /usr/local/lib/sandbox/services/agent/container
+COPY src/services/credproxy/container /usr/local/lib/sandbox/services/credproxy/container
+COPY src/interfaces/plugin/container /usr/local/lib/sandbox/interfaces/plugin/container
+COPY src/interfaces/agent/container /usr/local/lib/sandbox/interfaces/agent/container
+COPY src/interfaces/driver/container /usr/local/lib/sandbox/interfaces/driver/container
+# boot: where the entrypoint looks for the stages to run (layer 2 names no other layer): the
+# driver interface's.
+RUN ln -s interfaces/driver/container /usr/local/lib/sandbox/boot \
+    && chown -R root:root /usr/local/lib/sandbox \
+    && find /usr/local/lib/sandbox -type d -exec chmod 555 {} + \
+    && find /usr/local/lib/sandbox -type f -exec chmod 444 {} + \
+    && chmod 555 /usr/local/lib/sandbox/orchestration/container/entrypoint.sh \
+                 /usr/local/lib/sandbox/orchestration/container/agent-setup.sh \
+                 /usr/local/lib/sandbox/orchestration/container/sandbox-node-bins.sh \
+                 /usr/local/lib/sandbox/services/credproxy/container/forward.py
 
 # entrypoint.sh boots as root; agent-setup.sh is the part it runs as 'node'.
-COPY src/boot/entrypoint.sh /usr/local/bin/entrypoint.sh
-COPY src/boot/agent-setup.sh /usr/local/bin/agent-setup.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/agent-setup.sh
-
-ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+ENTRYPOINT ["/usr/local/lib/sandbox/orchestration/container/entrypoint.sh"]

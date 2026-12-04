@@ -10,7 +10,7 @@ import pytest
 from support.harness import REPO, load
 
 creds = load("agents/claude/host/credentials.py")
-core = load("src/services/credproxy/proxy.py")
+core = load("src/services/credproxy/host/proxy.py")
 
 
 def ms(seconds_from_now):

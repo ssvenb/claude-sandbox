@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit -p tsconfig.test.json",
     "preview": "vite preview",
-    "api-types": "uv run --project .. python ../src/server/api_types.py",
+    "api-types": "uv run --project .. python ../drivers/web/api_types.py",
     "test": "vitest run"
   },
   "engines": {

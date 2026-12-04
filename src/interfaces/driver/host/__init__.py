@@ -1,0 +1,21 @@
+"""Layer 5, the driver interface, on YOUR machine: the one thing a driver (the command line in
+drivers/cli, the web UI's server in drivers/web) uses, and where a run is put together.
+
+    config.py   a project's file (~/.config/claude-sandbox/projects/<name>.json), and the settings it layers
+    scopes.py   the files a setting is made in: the system's, a group's, a role's, the project's
+    auth.py     the named authentications (~/.config/claude-sandbox/auth.json) plugins and agents take
+    kernel.json the sandbox's own settings, declared as plugins declare theirs
+    runs.py     a run: its arguments, the run itself, and what a driver may ask without starting one
+    stage.sh    the host stages of a run, in order (bash: the plugins' and agents' scripts stay shell)
+
+It uses the plugin and agent interfaces (layer 4) to learn which plugins and which agent there
+are, and layer 2 to build the image and start the container; it never talks to the broker, and a
+driver never reaches past it.
+"""
+import re
+
+from orchestration.host import SANDBOX, Die, say  # noqa: F401  what a driver says a refusal with
+
+# A branch `run.sh --branch` takes: a git branch's name, never one that git or a shell would read
+# as more (an option, a range, a path out of refs/heads).
+BRANCH = re.compile(r"(?!-)(?!.*\.\.)(?!.*//)(?!.*\.lock$)[A-Za-z0-9._/-]{1,200}(?<![./])")

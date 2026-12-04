@@ -1,10 +1,11 @@
 # shellcheck shell=bash
-# Host stage: the repo coordinates the agent stage needs, read from the checkout run.sh was started
-# in — the folder open on the host is the repo the agent works on.
+# Host stage: the repo coordinates the agent stage needs. Which repo is the core's: REPO_URL, the
+# project's git URL or its checkout's origin (the driver interface works it out, for every stage).
+# What this adds is checked here, where it is cheap, and the base branch.
 
-# A project whose repo is a git URL has no checkout here (HOST_CWD is empty): the URL is REPO_URL
-# already, and BASE_BRANCH, unless set, is the clone's own default branch, read in the container.
-# A project with no repo at all has neither: the agent stage starts an empty repo instead.
+# A project whose repo is a git URL has no checkout here (HOST_CWD is empty): BASE_BRANCH, unless
+# set, is the clone's own default branch, read in the container. A project with no repo at all has
+# no REPO_URL either: the agent stage starts an empty repo instead.
 if [ -z "$HOST_CWD" ]; then
   if [ -n "${REPO_URL:-}" ]; then
     pass_value REPO_URL "$REPO_URL"
@@ -14,9 +15,7 @@ else
   git -C "$HOST_CWD" rev-parse --git-dir >/dev/null 2>&1 ||
     die "git-workspace: $HOST_CWD is not a git repository (set the project's \"repo\" to one)"
 
-  REPO_URL=$(git -C "$HOST_CWD" remote get-url origin 2>/dev/null) ||
-    die "git-workspace: $HOST_CWD has no 'origin' remote to clone from"
-  [ -n "$REPO_URL" ] || die "git-workspace: the 'origin' remote of $HOST_CWD has an empty URL"
+  [ -n "${REPO_URL:-}" ] || die "git-workspace: $HOST_CWD has no 'origin' remote to clone from (or an empty one)"
 
   pass_value REPO_URL "$REPO_URL"
 

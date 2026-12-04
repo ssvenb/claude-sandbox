@@ -1,4 +1,4 @@
-"""The copilot agent's routes running: the core proxy (src/services/credproxy/proxy.py) started with
+"""The copilot agent's routes running: the core proxy (src/services/credproxy/host/proxy.py) started with
 what host/routes.py plans, host/credentials.py loaded into it, a fake GitHub and Copilot API behind
 it. The container's side is a plain HTTP client on each route's socket, as Copilot CLI's requests
 come (COPILOT_DEBUG_GITHUB_API_URL, COPILOT_API_URL)."""
@@ -79,7 +79,7 @@ def test_copilots_requests_get_your_login_on_the_host(tmp_path, short_tmp, upstr
     for r in planned:
         r["upstream"] = upstream.url
     (short_tmp / "routes.json").write_text(json.dumps(planned))
-    proc = subprocess.Popen([sys.executable, REPO / "src/services/credproxy/proxy.py", short_tmp / "routes.json", short_tmp],
+    proc = subprocess.Popen([sys.executable, REPO / "src/services/credproxy/host/proxy.py", short_tmp / "routes.json", short_tmp],
                             env={"PATH": os.environ["PATH"]}, stderr=subprocess.PIPE, text=True)
     try:
         deadline = time.time() + 10

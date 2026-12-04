@@ -6,7 +6,7 @@ import signal
 import sys
 
 import pytest
-from orchestrator import auth as host_auth
+from interfaces.driver.host import auth as host_auth
 from support.harness import REPO, load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
@@ -115,7 +115,7 @@ def test_where_the_vms_run_is_the_groups_and_what_vm_the_projects(vm_sb):
     group = json.loads((vm_sb.tmp / "groups" / "test.json").read_text())
     assert group["plugins"]["gcp-vm"] == {"auth": "vms", "vmAuth": "reader", "region": fake.REGION}
     assert json.loads(project.read_text())["plugins"]["gcp-vm"] == {"enabled": True, "machineType": "n2-standard-8"}
-    # run.sh fills the authentication's fields in (orchestrator/auth.py), then sources the stage.
+    # run.sh fills the authentication's fields in (the driver interface's auth.py), then sources the stage.
     env = {"SANDBOX_AUTH_FILE": str(auth), "GCP_VM_AUTH": "vms", "GCP_VM_VM_AUTH": "reader"}
     host_auth.apply_auth(env, [("gcp-vm", json.loads((REPO / "plugins/gcp-vm/plugin.json").read_text())["settings"])])
     assert env["GCP_VM_SERVICE_ACCOUNT"] == SA and env["GCP_VM_SERVICE_ACCOUNT_VM"] == reader

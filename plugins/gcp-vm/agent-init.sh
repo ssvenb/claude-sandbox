@@ -30,8 +30,8 @@ grep -qx 'Include gcp-vm.conf' "$HOME/.ssh/config" \
 chmod 600 "$HOME/.ssh/config"
 echo "☁️  gcp-vm: \`vm up\`, then \`ssh vm\`"
 
-[ -n "${AGENT_PROMPT_FILE:-}" ] || return 0
-cat >>"$AGENT_PROMPT_FILE" <<EOF2
+agent_briefing_is_open || return 0
+agent_brief <<EOF2
 
 ## Your Google Cloud VM
 
@@ -52,4 +52,4 @@ This sandbox may run one Compute Engine VM (${GCP_VM_MACHINE_TYPE:-n2-standard-4
   the machine type right now: try again later. \`vm status\` says which zone the VM is in.
 EOF2
 # What the project tells its agent about its VM (where its disk image is, how to fetch it).
-[ -z "${GCP_VM_BRIEFING:-}" ] || printf '\n%s\n' "$GCP_VM_BRIEFING" >>"$AGENT_PROMPT_FILE"
+[ -z "${GCP_VM_BRIEFING:-}" ] || printf '\n%s\n' "$GCP_VM_BRIEFING" | agent_brief

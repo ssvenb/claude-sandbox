@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Host stage. The project's routes, served by the core credential proxy (credential_proxy_serve,
-# src/contract/host/credential-proxy.sh): one credential-injecting reverse proxy on YOUR machine,
+# src/services/credproxy/host/credential-proxy.sh): one credential-injecting reverse proxy on YOUR machine,
 # the container handed nothing but the unix sockets it listens on — the API keys stay with the
 # proxy and never reach the container.
 #

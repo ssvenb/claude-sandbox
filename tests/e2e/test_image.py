@@ -57,7 +57,7 @@ def boot(image, plugins="", probe="", before=None, mounts=(), **env) -> Boot:
     """One sandbox boot, start to finish. `before` runs as root ahead of the entrypoint."""
     cmd = ["docker", "run", "--rm", *run_args(plugins, probe, env), *(a for m in mounts for a in ("-v", m))]
     if before:
-        cmd += ["--entrypoint", "sh", image, "-c", f"{before}\nexec /usr/local/bin/entrypoint.sh"]
+        cmd += ["--entrypoint", "sh", image, "-c", f"{before}\nexec /usr/local/lib/sandbox/orchestration/container/entrypoint.sh"]
     else:
         cmd.append(image)
     done = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
@@ -274,7 +274,7 @@ def test_permissions_are_off_until_allowed(image):
 
 def test_permissions_allow_only_the_chosen_tools(image):
     probe = ("sudo -n apt-get --version >/dev/null && echo apt\n"
-             "sudo -n chown node /usr/local/lib/sandbox/plugins.sh && echo chown\n"
+             "sudo -n chown node /usr/local/lib/sandbox/interfaces/plugin/container/plugins.sh && echo chown\n"
              'sudo -n true 2>/dev/null || echo refused\necho "$NPM_CONFIG_PREFIX"')
     b = boot(image, "permissions", probe, PERMISSIONS_TOOLS="apt chown", PERMISSIONS_HOME_INSTALLS="1")
     assert b.out.splitlines() == ["apt", "chown", "refused", "/home/node/.npm-global"]
@@ -319,7 +319,7 @@ def test_token_auth_gcp_service_account_without_a_token_fails_the_boot(image):
     cmd = ["docker", "run", "--rm", *run_args("token-auth", "", {"TOKEN_AUTH_KINDS": "gcp-service-account",
                                                                  "GCP_SERVICE_ACCOUNT": "sa@p.iam.gserviceaccount.com",
                                                                  "GCP_PROJECT": "p"}),
-           "--entrypoint", "sh", image, "-c", "rm /run/credentials/gcp-token; exec /usr/local/bin/entrypoint.sh"]
+           "--entrypoint", "sh", image, "-c", "rm /run/credentials/gcp-token; exec /usr/local/lib/sandbox/orchestration/container/entrypoint.sh"]
     done = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     assert done.returncode == 1 and "gcp-token is missing" in done.stderr
     assert "E2E-REPORT" not in done.stdout

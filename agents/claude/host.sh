@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Host stage: Claude Code's credentials stay on this machine. Runs after the plugin host stage, so
 # home.sh (your ~/.claude, CLAUDE_HOME_LOGIN) or a plugin that brings its own credentials
-# (AGENT_AUTH_PROVIDED) has already had its say.
+# (the agent service's agent_auth_provided) has already had its say.
 #
 # The core credential proxy (credential_proxy_serve) gets a route to Anthropic's API, which adds the
 # claude-token CLAUDE_AUTH names, else your login (refreshed here); the container gets
@@ -19,7 +19,7 @@ if [ -n "${CLAUDE_AUTH:-}" ]; then
   CLAUDE_PROXY_ARGS+=(--token "$CLAUDE_AUTH")
 elif [ "${CLAUDE_HOME_LOGIN:-0}" = 1 ]; then
   CLAUDE_PROXY_ARGS+=(--login)
-elif [ "${AGENT_AUTH_PROVIDED:-0}" != 1 ]; then
+elif ! agent_auth_provided; then
   die "Claude Code needs credentials: pick a claude-token authentication (from 'claude setup-token') as the OAuth token of the claude agent, or switch its Mount ~/.claude on"
 fi
 CLAUDE_PROXY_JSON=$(python3 "$AGENT_DIR/host/routes.py" "${CLAUDE_PROXY_ARGS[@]}") || exit 1

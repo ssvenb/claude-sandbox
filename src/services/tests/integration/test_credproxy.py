@@ -13,8 +13,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from support.harness import REPO, load
 
-PROXY = REPO / "src/services/credproxy/proxy.py"
-forward = load("src/services/credproxy/forward.py")
+PROXY = REPO / "src/services/credproxy/host/proxy.py"
+forward = load("src/services/credproxy/container/forward.py")
 
 
 # --- the running proxy ---------------------------------------------------------------------

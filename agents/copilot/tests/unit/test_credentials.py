@@ -10,7 +10,7 @@ from support.harness import REPO, load
 
 creds = load("agents/copilot/host/credentials.py")
 routes = load("agents/copilot/host/routes.py")
-core = load("src/services/credproxy/proxy.py")
+core = load("src/services/credproxy/host/proxy.py")
 USER = {"host": "https://github.com", "login": "me"}
 
 

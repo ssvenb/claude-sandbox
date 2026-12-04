@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Home stage, before the plugins' (src/contract/host/agents.sh). COPILOT_HOME_MOUNT (default on):
+# Home stage, before the plugins' (src/interfaces/agent/host/agents.sh). COPILOT_HOME_MOUNT (default on):
 # hand the agent a copy of your Copilot CLI config directory, without its credentials: the login
 # `copilot login` stored in config.json is taken out of the copy, and stays on this machine, where
 # the credential proxy adds it to Copilot's requests (host.sh). A copy, not the directory itself: whatever the agent wrote into

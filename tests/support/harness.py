@@ -1,11 +1,11 @@
 """Shared harness: run the host-side bash libraries, plugin stages and Python helpers in isolation.
 
 Host stages are sourced into a fresh `bash` with the stage's libraries loaded and `set -euo
-pipefail`, exactly as src/contract/host/stage.sh sources them; the SANDBOX_SPEC entries and build
-args they contribute are read back afterwards. What src/orchestrator resolves before a stage (the
+pipefail`, exactly as src/interfaces/driver/host/stage.sh sources them; the SANDBOX_SPEC entries and build
+args they contribute are read back afterwards. What the driver interface resolves before a stage (the
 project's config and settings) is done by that Python, in-process (Sandbox.staged). Container
-stages are sourced into `sh` the same way agent-setup.sh does, with the frameworks pointed at this
-checkout instead of /opt.
+stages are sourced into `sh` the same way the boot's agent stage does, with the frameworks pointed
+at this checkout instead of the image's paths.
 """
 from __future__ import annotations
 
@@ -21,14 +21,15 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 
 sys.path.insert(0, str(REPO / "src"))
-import orchestrator  # noqa: E402
+from interfaces.driver import host as driver  # noqa: E402  the driver interface: Die, and what resolves a run
 sys.path.insert(0, str(REPO / "tests/stubs"))
 import fake_engine  # noqa: E402
-from orchestrator import config as host_config, scopes  # noqa: E402
+from interfaces.driver.host import config as host_config, scopes  # noqa: E402
 
+# What stage.sh sources: layer 2's helpers, then the plugin and agent interfaces, which bring the
+# services with them.
 HOST_LIBS = "\n".join(f". src/{lib}.sh" for lib in (
-    "contract/host/plugins", "contract/host/agents",
-    "contract/host/project-config", "contract/host/credential-proxy"))
+    "orchestration/host/spec", "interfaces/plugin/host/plugins", "interfaces/agent/host/agents"))
 
 
 def load(rel: str):
@@ -116,7 +117,7 @@ class Sandbox:
 
     def config(self, data: dict, role: str = "test") -> Path:
         """A run's configuration, in the project file's shape, written where each key belongs
-        (orchestrator/scopes.py): the project's file (in its group, "test" unless it names one),
+        (interfaces/driver/host/scopes.py): the project's file (in its group, "test" unless it names one),
         that group's settings, the sandbox's own settings (which define that group) and the role `role` (the only one,
         when there is anything of it: its briefing, label and description, and its settings of
         scope "role" (token-auth's tokens) for the project's group)."""
@@ -195,12 +196,14 @@ cd "{REPO}"
 
     def staged(self, snippet: str, **env) -> Run:
         """snippet in a stage's shell: the project's config loaded and its settings applied by
-        src/orchestrator first, as run.sh does (a refusal there fails the Run)."""
+        the driver interface first, as run.sh does (a refusal there fails the Run)."""
         merged = self._env(env)
+        # REPO_URL as runs.py resolves it, unless the test names one: a URL repo's, else the checkout's origin.
+        merged["REPO_URL"] = merged.get("REPO_URL") or host_config.repo_url(merged.get("HOST_CWD") or "", "")
         try:
             project = host_config.load_project(merged)
             host_config.apply_settings(merged, project)
-        except orchestrator.Die as e:
+        except driver.Die as e:
             return Run(1, "", f"❌ {e}\n")
         config = json.dumps(project.config) if project.config is not None else ""
         return self.bash(snippet, **{**merged, "PROJECT_CONFIG_JSON": config})
@@ -213,15 +216,16 @@ cd "{REPO}"
         return self.bash("agent_host_stage", **env)
 
     def sh(self, snippet: str, **env) -> Run:
-        """A container stage: sourced by `sh` with the container frameworks, as agent-setup.sh does."""
+        """A container stage: sourced by `sh` with the plugin and agent interfaces (and the services
+        they bring), as the boot's agent stage does. Its briefing is open: AGENT_PROMPT_FILE."""
         prompt = self.tmp / "prompt"
         prompt.write_text("")
         script = f"""set -e
-. "{REPO}/src/contract/container/plugins.sh"
-. "{REPO}/src/contract/container/agents.sh"
+. "{REPO}/src/interfaces/plugin/container/plugins.sh"
+. "{REPO}/src/interfaces/agent/container/agents.sh"
 {snippet}
 """
-        base = {"PLUGIN_ROOT": REPO / "plugins", "AGENT_ROOT": REPO / "agents",
+        base = {"PLUGIN_ROOT": REPO / "plugins", "AGENT_ROOT": REPO / "agents", "SANDBOX_LIB": REPO / "src",
                 "AGENT_PROMPT_FILE": prompt}
         done = subprocess.run(["sh", "-c", script], env=self._env({**base, **env}),
                               capture_output=True, text=True, timeout=30,
@@ -262,7 +266,7 @@ def stub_agent(sb: Sandbox):
 
 
 def stage(sb: Sandbox, plugin: str, **env) -> Run:
-    """A plugin's container stage (its agent-init.sh), as agent-setup.sh sources it."""
+    """A plugin's container stage (its agent-init.sh), as the boot's agent stage sources it."""
     return sb.sh(f". {REPO}/plugins/{plugin}/agent-init.sh", **env).ok()
 
 

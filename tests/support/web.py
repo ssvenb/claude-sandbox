@@ -14,7 +14,7 @@ import pytest
 
 from support.harness import REPO, fake_engine
 
-sys.path.insert(0, str(REPO / "src/server"))
+sys.path.insert(0, str(REPO / "drivers/web"))
 import main
 from domain import sessions, state
 
@@ -51,7 +51,7 @@ def configured(tmp_path, monkeypatch, name="proj", repo=None):
     return listing
 
 
-# Stands in for `docker` as LocalDocker calls it (src/contract/host/sandbox_docker.py), with
+# Stands in for `docker` as LocalDocker calls it (src/orchestration/host/sandbox_docker.py), with
 # vscode_engine() as Docker's API: the create of VS Code's container is kept beside it (.create),
 # whose `start --attach` serves on the WEB_SOCKET it was given, echoing each request's head back as the response body. `info` answers; `rm` is
 # logged beside it (.rm), the rest (build) does nothing.

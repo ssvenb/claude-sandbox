@@ -3,17 +3,19 @@
 # credentials the run has authenticate it: token-auth's github-app, none for a public repo),
 # or, for a project with no repo, an empty repository of its own with no remote.
 
-# Prefix and commit identity come from the running agent's manifest, so a copilot run is not signed
-# as Claude Code. An explicit BRANCH_PREFIX names the identity of this run instead: work from a
-# `feature-x` prefix should not show up authored as "Claude Code".
+# Prefix and commit identity come from the running agent (what it says of itself through the agent
+# service), so a copilot run is not signed as Claude Code. An explicit BRANCH_PREFIX names the
+# identity of this run instead: work from a `feature-x` prefix should not show up authored as
+# "Claude Code".
+agent_name=$(agent_identity name)
 if [ -n "${BRANCH_PREFIX:-}" ]; then
   agent_git_name="$BRANCH_PREFIX"
   agent_git_email="$BRANCH_PREFIX@sandbox.local"
 else
-  BRANCH_PREFIX=$(agent_meta '.git.branchPrefix // empty')
-  BRANCH_PREFIX="${BRANCH_PREFIX:-$AGENT}"
-  agent_git_name=$(agent_meta '.git.userName // empty')
-  agent_git_email=$(agent_meta '.git.userEmail // empty')
+  BRANCH_PREFIX=$(agent_identity branchPrefix)
+  BRANCH_PREFIX="${BRANCH_PREFIX:-$agent_name}"
+  agent_git_name=$(agent_identity gitName)
+  agent_git_email=$(agent_identity gitEmail)
 fi
 # The project group's own userName/userEmail settings win over both.
 agent_git_name="${GIT_USER_NAME:-$agent_git_name}"
@@ -31,11 +33,11 @@ if [ -z "${REPO_URL:-}" ] && [ -n "${RUN_BRANCH:-}" ]; then
 elif [ -z "${REPO_URL:-}" ]; then
   git init -q -b "$AGENT_BRANCH" /workspace
   cd /workspace
-  git config user.name "${agent_git_name:-$AGENT}"
-  git config user.email "${agent_git_email:-$AGENT@sandbox.local}"
+  git config user.name "${agent_git_name:-$agent_name}"
+  git config user.email "${agent_git_email:-$agent_name@sandbox.local}"
   echo "✅ Started an empty repository on branch $AGENT_BRANCH in /workspace (RUN_ID=$RUN_ID)"
   printf 'You are working in a new git repository at /workspace, with no remote, on the branch %s, created for this sandbox run (RUN_ID=%s).' \
-    "$AGENT_BRANCH" "$RUN_ID" >> "$AGENT_PROMPT_FILE"
+    "$AGENT_BRANCH" "$RUN_ID" | agent_brief
 else
   # A fresh, isolated clone — no bind-mount to the host checkout.
   git clone "$REPO_URL" /workspace
@@ -45,8 +47,8 @@ else
     BASE_BRANCH=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null) || BASE_BRANCH=origin/main
     BASE_BRANCH=${BASE_BRANCH#origin/}
   fi
-  git config user.name "${agent_git_name:-$AGENT}"
-  git config user.email "${agent_git_email:-$AGENT@sandbox.local}"
+  git config user.name "${agent_git_name:-$agent_name}"
+  git config user.email "${agent_git_email:-$agent_name@sandbox.local}"
 
   # The branch's date segment is the day the run was created, not today, so look it up by its
   # RUN_ID suffix among the branches the clone already fetched. A run stopped before it ever pushed
@@ -71,11 +73,11 @@ else
     echo "✅ Checked out the existing branch $AGENT_BRANCH in isolated /workspace (RUN_ID=$RUN_ID)"
 
     printf 'You are working in an isolated clone at /workspace on the existing branch %s, which this sandbox run (RUN_ID=%s) was started on.' \
-      "$AGENT_BRANCH" "$RUN_ID" >> "$AGENT_PROMPT_FILE"
+      "$AGENT_BRANCH" "$RUN_ID" | agent_brief
     pr=$(gh pr view "$AGENT_BRANCH" --json number,url,state \
            --jq 'select(.state=="OPEN") | "#\(.number) \(.url)"' 2>/dev/null || true)
     [ -n "$pr" ] && printf ' It is the branch of the open pull request %s.' \
-      "$pr" >> "$AGENT_PROMPT_FILE"
+      "$pr" | agent_brief
 
   elif [ -n "$resumed" ]; then
     AGENT_BRANCH="$resumed"
@@ -84,13 +86,13 @@ else
     echo "✅ Resumed branch $AGENT_BRANCH in isolated /workspace (RUN_ID=$RUN_ID)"
 
     printf 'You are resuming an existing sandbox run (RUN_ID=%s) on its existing branch %s.' \
-      "$RUN_ID" "$AGENT_BRANCH" >> "$AGENT_PROMPT_FILE"
+      "$RUN_ID" "$AGENT_BRANCH" | agent_brief
 
     # Surface any existing PR, so a role whose briefing has it open one updates that one instead.
     pr=$(gh pr view "$AGENT_BRANCH" --json number,url,state \
            --jq 'select(.state=="OPEN") | "#\(.number) \(.url)"' 2>/dev/null || true)
     [ -n "$pr" ] && printf ' A pull request is already open for this branch: %s.' \
-      "$pr" >> "$AGENT_PROMPT_FILE"
+      "$pr" | agent_brief
 
   else
     # Created HERE, before the agent starts, so all of its work is on it.
@@ -102,7 +104,7 @@ else
     # does with it (commit, push, open a pull request, or leave it as it is) is its role's briefing's
     # to say: a reviewer's token cannot push at all.
     printf 'You are working in an isolated clone at /workspace on the branch %s, created for this sandbox run (RUN_ID=%s) off %s.' \
-      "$AGENT_BRANCH" "$RUN_ID" "$BASE_BRANCH" >> "$AGENT_PROMPT_FILE"
+      "$AGENT_BRANCH" "$RUN_ID" "$BASE_BRANCH" | agent_brief
   fi
 fi
 
@@ -117,7 +119,7 @@ if [ "${BRANCH_GUARD:-}" = 1 ]; then
   unset _n
 fi
 if [ "${BRANCH_GUARD:-}" = 1 ] && [ -n "${REPO_URL:-}" ]; then
-  printf ' Only this branch can be pushed: a pre-push hook rejects any other ref.\n' >> "$AGENT_PROMPT_FILE"
+  printf ' Only this branch can be pushed: a pre-push hook rejects any other ref.\n' | agent_brief
 else
-  printf ' Stay on this branch for all of your work.\n' >> "$AGENT_PROMPT_FILE"
+  printf ' Stay on this branch for all of your work.\n' | agent_brief
 fi

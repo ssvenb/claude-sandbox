@@ -2,12 +2,10 @@
 # Host stage: the kinds of token the .tokens list names (what the run's role assigns its project's group), each resolved by run.sh into
 # its own variable (GH_AUTH, GCP_AUTH: the authentication, its fields filled in as GH_APP_ID, …;
 # `--set GH_AUTH=reviewer` swaps one for a run). Each kind's host.sh, in <kind>/, checks its
-# authentication and registers its tokens (register_credential, host/credentials.sh); they are
-# minted once every host stage has run, so git-workspace's REPO_URL is set by then, then refreshed
-# in the background and mounted read-only at /run/credentials.
-
-# shellcheck source=plugins/token-auth/host/credentials.sh
-. "$PLUGIN_DIR/host/credentials.sh"
+# authentication and registers its tokens with the credentials service (register_credential,
+# src/services/credentials); they are minted once every host stage has run, then refreshed in the
+# background and mounted read-only at /run/credentials. Which repo a GitHub token is for is the
+# core's REPO_URL.
 
 TOKEN_AUTH_KINDS=
 [ -z "${GH_AUTH:-}" ] || TOKEN_AUTH_KINDS="$TOKEN_AUTH_KINDS github-app"
@@ -26,5 +24,3 @@ for _token_auth_kind in $TOKEN_AUTH_KINDS; do
   . "$TOKEN_AUTH_DIR/$_token_auth_kind/host.sh"
 done
 unset _token_auth_kind
-
-after_host_stages credentials_start

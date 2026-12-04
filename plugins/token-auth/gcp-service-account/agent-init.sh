@@ -34,4 +34,4 @@ unset GCP_TOKEN_FILE GCP_METADATA_PORT
   printf 'service account keys, or set GOOGLE_APPLICATION_CREDENTIALS. Short-lived tokens are '
   printf 'renewed automatically. What you may do is limited to the service account'"'"'s IAM roles; a '
   printf '403 from Google means the sandbox is not meant to have that access.\n'
-} >> "$AGENT_PROMPT_FILE"
+} | agent_brief

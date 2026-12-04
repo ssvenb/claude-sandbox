@@ -1,0 +1,161 @@
+"""An agent's hooks on this machine, run for a driver: its sign-in (the link it prints, the code that
+page ends on, its own follow-up), whether it is signed in, and what it suggests for its settings.
+
+Each is something the agent declares (a command in its manifest: `signIn`, `signedIn`, `suggest`;
+a script beside it: after-sign-in.sh). A driver names the agent and gets the result; where the
+agent is and how its hooks are laid out stay here, so a second driver (a bot, a scheduler) uses
+the same code rather than a copy of it.
+
+What fails is said as a HookFailed (a Die): the agent declares no such hook, its program is not
+installed, it said no. NoSignIn is the one a driver may answer differently: there is no sign-in
+under way to hand a code to.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+
+from interfaces.agent.host.agents import agent_root
+
+from . import Die, config, scopes
+
+TIMEOUT = 60  # seconds a hook may take (a sign-in's link aside: it waits for its user)
+_signing_in = {}  # agent → its sign-in command under way, waiting for its code
+_lock = threading.Lock()
+
+
+class HookFailed(Die):
+    """An agent's hook could not do what it was asked: why, as its user should read it."""
+
+
+class NoSignIn(HookFailed):
+    """A code for a sign-in that is not under way (never started, finished, or started again)."""
+
+
+def _manifest(name, env):
+    """The agent's directory and manifest, None for no such agent."""
+    if not isinstance(name, str) or not re.fullmatch(r"[\w-]+", name):
+        return None
+    path = agent_root(env) / name / "agent.json"
+    try:
+        found = json.loads(path.read_text())
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    return (path.parent, found) if isinstance(found, dict) else None
+
+
+def _command(name, key, what, env):
+    """The command an agent declares under `key`, its program found on this machine."""
+    found = _manifest(name, env)
+    command = found[1].get(key) if found else None
+    if not (isinstance(command, list) and command and all(isinstance(c, str) for c in command)):
+        raise HookFailed(f"agent {name!r} has no {what}")
+    # Installers put CLIs in ~/.local/bin, which a service's PATH may lack.
+    home = Path(env.get("HOME") or Path.home())
+    exe = shutil.which(command[0], path=env.get("PATH")) or shutil.which(command[0], path=str(home / ".local/bin"))
+    if not exe:
+        raise HookFailed(f"{command[0]} is not installed on the server (not on its PATH, nor in ~/.local/bin)")
+    return found[0], [exe, *command[1:]]
+
+
+def signed_in(name: str, env=None) -> bool:
+    """Whether the agent's CLI on this machine is signed in: its `signedIn` command exits 0."""
+    env = dict(os.environ if env is None else env)
+    _, command = _command(name, "signedIn", "sign-in check", env)
+    try:
+        return subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=TIMEOUT).returncode == 0
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise HookFailed(f"cannot check the sign-in: {e}") from None
+
+
+def sign_in(name: str, env=None) -> str:
+    """Starts the agent's sign-in (its `signIn` command), dropping one of it still under way, and
+    gives the link it prints: the page to sign in at, which ends on a code for sign_in_code."""
+    env = dict(os.environ if env is None else env)
+    _, command = _command(name, "signIn", "sign-in", env)
+    with _lock:
+        if (old := _signing_in.pop(name, None)) and old.poll() is None:
+            old.kill()
+        try:
+            proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, env={**env, "BROWSER": "true"})
+        except OSError as e:
+            raise HookFailed(f"cannot run {command[0]}: {e}") from None
+        _signing_in[name] = proc
+        out = ""
+        # shortcut: waits for as long as it prints no link and does not exit; add a timeout if one ever hangs.
+        while line := proc.stdout.readline():  # the link may be wrapped in an OSC 8 hyperlink
+            out += line
+            if m := re.search(r"https?://[^\s\x07\x1b]+", line):
+                return m[0]
+        proc.wait()
+        raise HookFailed(f"{' '.join(command)} gave no link:\n{out[-2000:]}")
+
+
+def sign_in_code(name: str, code: str, env=None) -> None:
+    """Hands the agent's sign-in under way the code its page showed: it signs in with it, then the
+    agent's own follow-up runs (after_sign_in); or it says why not."""
+    if not isinstance(code, str) or not code.strip():
+        raise HookFailed("no code")
+    with _lock:
+        proc = _signing_in.pop(name, None)
+    if proc is None or proc.poll() is not None:
+        raise NoSignIn("no sign-in under way: start it again")
+    try:
+        out, _ = proc.communicate(code.strip() + "\n", timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        raise HookFailed("the sign-in did not finish") from None
+    if proc.returncode:
+        raise HookFailed(out.rsplit(">", 1)[-1].strip() or "the sign-in failed")
+    after_sign_in(name, env)
+
+
+def after_sign_in(name: str, env=None) -> bool:
+    """The agent's own follow-up to a sign-in, its after-sign-in.sh (e.g. the new login for the runs
+    still going), if it has one. Whether it ran and succeeded; signed in all the same either way."""
+    env = dict(os.environ if env is None else env)
+    found = _manifest(name, env)
+    script = found[0] / "after-sign-in.sh" if found else None
+    if script is None or not script.is_file():
+        return False
+    try:
+        return subprocess.run(["sh", str(script)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=TIMEOUT, check=False).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def suggest(name: str, env=None) -> dict:
+    """What the agent's `suggest` command prints, run in its directory with its settings of scope
+    "system" (the machine's: its config directory, say) as their variables: {key: [name, ...] or why
+    there are none}, which a settings form offers its lists' entries from (an item's `suggest`
+    names the key)."""
+    env = dict(os.environ if env is None else env)
+    where, command = _command(name, "suggest", "suggestions", env)
+    try:
+        mine = (scopes.load_system(env).get("agents") or {}).get(name) or {}
+    except Die:
+        mine = {}
+    owner = config.Owner(("agents", name), _manifest(name, env)[1])
+    env.update({s["env"]: config.env_value(s, mine[s["key"]]) for s in owner.settings
+                if s.get("env") and s.get("key") in mine and scopes.scope_of(owner, s["key"]) == "system"})
+    try:
+        done = subprocess.run(command, cwd=where, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise HookFailed(f"cannot list suggestions: {e}") from None
+    try:
+        found = json.loads(done.stdout) if done.returncode == 0 else None
+    except ValueError:
+        found = None
+    if not isinstance(found, dict) or not all(
+            isinstance(v, str) or (isinstance(v, list) and all(isinstance(n, str) for n in v)) for v in found.values()):
+        raise HookFailed(f"{' '.join(command)} gave no suggestions:\n{(done.stdout + done.stderr)[-2000:]}")
+    return found

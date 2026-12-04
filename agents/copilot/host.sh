@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Host stage: Copilot CLI's GitHub token stays on this machine. Runs after the plugin host stage, so
 # home.sh (your ~/.copilot, COPILOT_HOME_LOGIN) or a plugin that brings its own credentials
-# (AGENT_AUTH_PROVIDED) has already had its say.
+# (the agent service's agent_auth_provided) has already had its say.
 #
 # The core credential proxy (credential_proxy_serve) gets two routes (host/routes.py): GitHub's
 # /copilot_internal API and the Copilot API, each adding the copilot-token COPILOT_AUTH names, else
@@ -16,7 +16,7 @@ if [ -n "${COPILOT_AUTH:-}" ]; then
   COPILOT_PROXY_ARGS=(--token "$COPILOT_AUTH")
 elif [ "${COPILOT_HOME_LOGIN:-0}" = 1 ]; then
   COPILOT_PROXY_ARGS=(--login "${COPILOT_HOME_DIR:-$HOME/.copilot}/config.json")
-elif [ "${AGENT_AUTH_PROVIDED:-0}" = 1 ]; then
+elif agent_auth_provided; then
   return 0
 else
   die "Copilot needs credentials: pick a copilot-token authentication (a fine-grained PAT with the 'Copilot Requests' permission) as the GitHub token of the copilot agent, or switch its Mount ~/.copilot on"

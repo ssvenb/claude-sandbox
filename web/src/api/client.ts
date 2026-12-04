@@ -1,4 +1,4 @@
-// Talking to src/server/api: JSON in, JSON out, its `error` thrown.
+// Talking to drivers/web/api: JSON in, JSON out, its `error` thrown.
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);

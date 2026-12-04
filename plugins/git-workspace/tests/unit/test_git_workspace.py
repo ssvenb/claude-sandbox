@@ -17,6 +17,8 @@ def test_git_workspace_needs_a_checkout_with_an_origin(sb):
 def test_git_workspace_hands_over_the_repo_and_its_default_branch(sb):
     origin = checkout_with_origin(sb)
     assert sb.plugin("git-workspace").ok().env == {"REPO_URL": str(origin), "BASE_BRANCH": "main", "BRANCH_GUARD": "1"}
+    # The repo is the core's REPO_URL, not one it works out itself.
+    assert sb.plugin("git-workspace", REPO_URL="https://example.com/core.git").ok().env["REPO_URL"] == "https://example.com/core.git"
 
 
 def test_git_workspace_takes_a_url_repo_without_a_checkout(sb):

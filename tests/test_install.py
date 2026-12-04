@@ -276,4 +276,4 @@ def test_bind_has_the_web_service_listen_there_saying_it_has_no_login(host):
     assert done.returncode == 0, done.stdout + done.stderr
     dropin = (host.tmp / "home/.config/systemd/user/claude-sandbox-web.service.d/bind.conf").read_text()
     # main.py refuses an address off loopback without it: serve-oauth.sh is the way with a login.
-    assert dropin.splitlines()[-1] == f"ExecStart={REPO}/src/server/serve.sh --bind box.vpn.example --insecure-no-login"
+    assert dropin.splitlines()[-1] == f"ExecStart={REPO}/drivers/web/serve.sh --bind box.vpn.example --insecure-no-login"

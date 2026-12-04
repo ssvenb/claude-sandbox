@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Home stage, before the plugins' (src/contract/host/agents.sh). CLAUDE_HOME_MOUNT (default on):
+# Home stage, before the plugins' (src/interfaces/agent/host/agents.sh). CLAUDE_HOME_MOUNT (default on):
 # hand the agent a copy of your Claude config directory, without its credentials: your login (and
 # the OAuth tokens of your MCP servers, mcpOAuth) stays in .credentials.json on this machine, where
 # the credential proxy adds it to Claude Code's requests and refreshes it (host.sh). A copy, not the

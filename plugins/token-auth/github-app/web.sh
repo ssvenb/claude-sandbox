@@ -9,10 +9,8 @@
 # session is deleted (WEB_ACTION close-pr, run only once the page's user said yes); and an open
 # one whose run has no session listed, under "Pull requests" on the project's panel, to resume.
 
-# The repo: the checkout's origin, or for a project whose repo is a git URL (no checkout, HOST_CWD
-# empty) that URL.
+# The repo: the core's REPO_URL (the checkout's origin, or a project's git URL).
 github_origin=${REPO_URL:-}
-[ -z "$HOST_CWD" ] || github_origin=$(git -C "$HOST_CWD" remote get-url origin 2>/dev/null) || return 0
 [ -n "$github_origin" ] || return 0
 
 # github_app_token: an installation token of the project's App for its origin, in gh_token. The

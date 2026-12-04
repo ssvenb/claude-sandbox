@@ -21,9 +21,9 @@ dev = [
 ]
 
 [tool.uv]
-package = false  # an application run from its checkout (run.sh, src/server/main.py), not a library
+package = false  # an application run from its checkout (run.sh, drivers/web/main.py), not a library
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "src", "plugins", "agents", "web/tests"]  # each component's tests/, and the shared ones
+testpaths = ["tests", "src", "plugins", "agents", "drivers", "web/tests"]  # each component's tests/, and the shared ones
 pythonpath = ["tests"]  # its support package
 addopts = ["--import-mode=importlib"]  # the same file name may be a unit and an integration test

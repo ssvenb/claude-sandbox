@@ -1,5 +1,5 @@
 """What authenticates Copilot CLI's requests, for the core credential proxy
-(src/services/credproxy/proxy.py): a provider, loaded by the proxy on the HOST, so no GitHub token
+(src/services/credproxy/host/proxy.py): a provider, loaded by the proxy on the HOST, so no GitHub token
 of yours enters the container. host/routes.py names it in Copilot's routes:
 
     {"provider": ".../agents/copilot/host/credentials.py", "options": {"source": …}}

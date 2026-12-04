@@ -130,7 +130,7 @@ fi
 # Docker's build cache must hold the image's layers (~3.5 GB, a few projects' variants), or
 # BuildKit's garbage collector evicts them and nearly every session start rebuilds from scratch.
 step "Docker's build cache"
-if done_msg=$("$here/src/orchestrator/configure-build-cache.sh" python3 "${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"); then
+if done_msg=$("$here/src/orchestration/host/configure-build-cache.sh" python3 "${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"); then
   ok "$done_msg"
 else
   warn "Docker's build cache is not set (see above): the image may be rebuilt from scratch on most session starts."

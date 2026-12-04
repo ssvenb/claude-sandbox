@@ -1,7 +1,7 @@
 """The sandbox Docker API (#156): the operations claude-sandbox runs on the host's Docker, typed.
 
 Shared by the broker (broker.py, as root, which checks a request and runs it) and by its client
-(src/contract/host/sandbox_docker.py: BrokerDocker over the broker's socket, LocalDocker running
+(src/orchestration/host/sandbox_docker.py: BrokerDocker over the broker's socket, LocalDocker running
 `docker` itself where there is no broker). Both build the very same Docker request from a checked
 request, here, so the two cannot drift apart: sandbox.create's JSON body for Docker's API on its
 socket (create_body: a container's env, the run's secrets, on no command line), every other op's

@@ -15,7 +15,7 @@
 #   --project DIR   configure DIR as a project (~/.config/claude-sandbox/projects/<its name>.json); repeatable
 #   --bind HOST     the systemd service listens on HOST (a name or address, e.g. a VPN's) instead of
 #                   loopback; later runs without it keep it. There is no login (it passes --insecure-no-login):
-#                   bind only a private network, or use src/server/serve-oauth.sh instead
+#                   bind only a private network, or use drivers/web/serve-oauth.sh instead
 #
 # Safe to run again: it only adds what is missing, and rebuilds the web UI.
 set -euo pipefail
@@ -64,7 +64,7 @@ host_cmd=("$here/install-host.sh" --user "$(id -un)")
 host_hint="sudo ${host_cmd[*]}"
 daemon_json=${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}
 # Docker as the sandboxes reach it: through install-host.sh's broker where it is set up (#156).
-host_info() { python3 "$here/src/contract/host/sandbox_docker.py" host.info 2>/dev/null; }
+host_info() { python3 "$here/src/orchestration/host/sandbox_docker.py" host.info 2>/dev/null; }
 sysbox_registered() { host_info | grep -q '"sysbox-runc"'; }
 
 # check_host [quiet]: MISSING, what this cannot do without; LACKING, what it can, worse.
@@ -75,7 +75,7 @@ check_host() {
   [ "$(uname -s)" = Linux ] || return 0
   have sysbox-runc || LACKING+=(sysbox-runc)
   # The check image.py does for install-host.sh, read-only: empty when the cache is big enough.
-  if have python3 && [ -n "$(python3 -I "$here/src/orchestrator/image.py" configure-cache "$daemon_json" 2>/dev/null)" ]; then
+  if have python3 && [ -n "$(python3 -I "$here/src/orchestration/host/image.py" configure-cache "$daemon_json" 2>/dev/null)" ]; then
     LACKING+=("Docker's build cache")
   fi
 }
@@ -199,8 +199,8 @@ if [ "$LAUNCHERS" = 1 ]; then
   ln -sfn "$here/run.sh" "$bin/claude-sandbox"
   ok "claude-sandbox      → $here/run.sh"
   if [ "$WEB" = 1 ]; then
-    ln -sfn "$here/src/server/serve.sh" "$bin/claude-sandbox-web"
-    ok "claude-sandbox-web  → $here/src/server/serve.sh"
+    ln -sfn "$here/drivers/web/serve.sh" "$bin/claude-sandbox-web"
+    ok "claude-sandbox-web  → $here/drivers/web/serve.sh"
   fi
   case ":$PATH:" in *":$bin:"*) ;; *) warn "$bin is not on your PATH: add it (export PATH=\"\$HOME/.local/bin:\$PATH\") to use them." ;; esac
 fi
@@ -209,12 +209,12 @@ if [ "$WEB" = 1 ] && have systemctl; then
   step "Service (systemd)"
   service=claude-sandbox-web.service
   units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-  start="ExecStart=$here/src/server/serve.sh"
+  start="ExecStart=$here/drivers/web/serve.sh"
   if [ -f "$units/$service" ] && ! grep -qxF "$start" "$units/$service"; then
     # One running another checkout's server: pointed at this one.
     sed -i "s|^ExecStart=.*|$start|" "$units/$service"
     systemctl --user daemon-reload
-    ok "$service (now runs $here/src/server/serve.sh)"
+    ok "$service (now runs $here/drivers/web/serve.sh)"
   elif systemctl cat "$service" >/dev/null 2>&1 || systemctl --user cat "$service" >/dev/null 2>&1; then
     ok "$service (already registered)"
   elif systemctl --user show-environment >/dev/null 2>&1; then

@@ -1,5 +1,5 @@
 """plugins/upstream-proxy/host.sh: the project's routes, served by the core credential proxy
-(src/contract/host/credential-proxy.sh): the proxy it starts, shares and sweeps, and what it hands the sandbox."""
+(src/services/credproxy/host/credential-proxy.sh): the proxy it starts, shares and sweeps, and what it hands the sandbox."""
 import glob
 import json
 import os

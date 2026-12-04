@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Stands in for run.sh under the web UI's tests (and for looking at the pages without Docker).
 
-`--web` prints web.json from next to it, `--web-action` is logged to `actions`. A session
+`--web` prints web.json from next to it (or from $STUB_DIR), `--web-action` is logged to `actions`. A session
 (`--chat`) is a sandbox that boots (a few lines of output, STUB_BOOT seconds apart), then an
-agent behind a chat bridge, speaking src/services/chat/chat-bridge.mjs on stdio (the boot waits for as long
+agent behind a chat bridge, speaking src/services/agent/container/chat-bridge.mjs on stdio (the boot waits for as long
 as a file `hold` lies next to this one): each prompt gets a turn
 that thinks, runs tools and answers. What the prompt says picks the turn:
 
@@ -24,7 +24,7 @@ import threading
 import time
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(os.environ.get("STUB_DIR") or Path(__file__).resolve().parent)  # where it keeps its files
 args = sys.argv[1:]
 if args[:1] == ["--project"]:  # which project: all the same to the stub
     args = args[2:]

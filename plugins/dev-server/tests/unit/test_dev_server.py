@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import time
 
@@ -91,16 +92,18 @@ def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_
     docker.running("sandbox-abc123")
     try:
         run = sb.staged("ENABLED_PLUGINS='upstream-proxy dev-server'\nplugins_host_stage\n"
-                        f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done', TMPDIR=str(short_tmp)).ok()
+                        f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done\n'
+                        'cat "$CREDENTIAL_PROXY_DIR"/sockets/{sandbox,siblings}/routes', TMPDIR=str(short_tmp)).ok()
     finally:
-        for pid_file in short_tmp.glob("upstream-proxy-*/proxy.pid"):
+        for pid_file in short_tmp.glob("credential-proxy-*/proxy.pid"):
             os.kill(int(pid_file.read_text()), signal.SIGKILL)
     [create] = docker.created()
-    [proxy_dir] = short_tmp.glob("upstream-proxy-*")
+    [proxy_dir] = short_tmp.glob("credential-proxy-*")
     assert (run.env["API_URL"], env_of(create)["API_URL"]) == ("agent", "demo")
-    assert (run.env["UPSTREAM_PROXY_PORTS"], env_of(create)["UPSTREAM_PROXY_PORTS"]) == ("agent:18080", "demo:18080")
-    assert run.mounts == [f"{proxy_dir}/sockets/sandbox:/run/upstream-proxy:ro"]
-    assert f"{proxy_dir}/sockets/siblings:/run/upstream-proxy:ro" in binds(create)
+    assert run.mounts == [f"{proxy_dir}/sockets/sandbox:/run/credential-proxy/upstream-proxy:ro"]
+    assert f"{proxy_dir}/sockets/siblings:/run/credential-proxy/upstream-proxy:ro" in binds(create)
+    # Which port is which socket: the routes file beside them, each side its own.
+    assert run.out.endswith("18080 agent 1\n18080 demo 1\n")
     assert not any("sockets/sandbox" in a for a in binds(create))
     assert env_of(create)["DEMO_SERVER_PLUGINS"] == "upstream-proxy"
 
@@ -122,7 +125,7 @@ def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, short_tm
         sb.staged("ENABLED_PLUGINS='upstream-proxy dev-server'\nplugins_host_stage\n"
                   f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done', TMPDIR=str(short_tmp)).ok()
     finally:
-        for pid_file in short_tmp.glob("upstream-proxy-*/proxy.pid"):
+        for pid_file in short_tmp.glob("credential-proxy-*/proxy.pid"):
             os.kill(int(pid_file.read_text()), signal.SIGKILL)
     [create] = docker.created()
     assert env_of(create)["API_KEY"] == "s3cret-value"  # it got there
@@ -162,15 +165,25 @@ def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(s
     assert json.loads(items.read_text()) == []
 
 
-def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_changes(sb):
+def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_changes(sb, short_tmp):
     work, starts = sb.tmp / "checkout", sb.tmp / "starts"
     (work / ".git").mkdir(parents=True)
     (work / "node_modules").mkdir()
     shared = sb.tmp / "plugins/a-proxy"  # a plugin host.sh shared with the demo container
     shared.mkdir(parents=True)
     (shared / "agent-init.sh").write_text(f'echo "$ENABLED_PLUGINS" >{sb.tmp}/stage; [ ! -e {work}/.token ]\n')
+    # The routes host.sh shared with it: the credential proxy's sockets, bridged by its forwarder.
+    mounted = short_tmp / "upstream-proxy"
+    mounted.mkdir()
+    (mounted / "routes").write_text("18080 demo 1\n")
+    sock = socket.socket(socket.AF_UNIX)
+    sock.bind(str(mounted / "demo.sock"))
+    forward = sb.tmp / "forward.py"
+    forward.write_text(f'#!/bin/sh\necho "$*" >{sb.tmp}/forwarded\n')
+    forward.chmod(0o755)
     proc = subprocess.Popen([REPO / "plugins/dev-server/bin/demo-server", "watch"], start_new_session=True,
                             env=sb._env({"DEMO_SERVER_DIR": work, "DEMO_SERVER_PLUGINS": "a-proxy",
+                                         "CREDENTIAL_PROXY_ROOT": short_tmp, "CREDENTIAL_PROXY_FORWARD": forward,
                                          "SANDBOX_LIB": REPO / "src/contract/container",
                                          "PLUGIN_ROOT": sb.tmp / "plugins",
                                          "DEMO_SERVER_COMMAND": f"echo x >>{starts}; exec sleep 60",
@@ -187,6 +200,7 @@ def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_chang
         assert count(1)
         assert (work / ".token").read_text() == "set-up\n"  # before the command, in the checkout
         assert (sb.tmp / "stage").read_text() == "a-proxy\n"  # the shared plugins' agent stage, before the setup
+        assert (sb.tmp / "forwarded").read_text() == f"--log {sb.home}/.cache/credential-proxy.log 18080={mounted}/demo.sock\n"
         time.sleep(1.1)  # past the start's mtime
         (work / "node_modules/dep.js").write_text("x")
         time.sleep(3)
@@ -195,6 +209,7 @@ def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_chang
         assert count(2)
     finally:
         os.killpg(proc.pid, signal.SIGKILL)
+        sock.close()
 
 
 def test_dev_server_demo_takes_the_agents_home_only_when_told_plainly(sb):

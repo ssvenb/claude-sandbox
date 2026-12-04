@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""The copilot agent's routes through the core credential proxy: run by host.sh on the HOST, it
+prints the JSON array credential_proxy_serve takes.
+
+    routes.py --port N (--token NAME | --login CONFIG)
+
+github        GitHub's API, its /copilot_internal endpoints alone (the account, its Copilot plan and
+              endpoints, managed settings), at port N: COPILOT_DEBUG_GITHUB_API_URL in the container.
+copilot-api   the Copilot API (models, chat, its GitHub MCP server), at port N+1: COPILOT_API_URL.
+              Its upstream is the one GitHub names for the account (/copilot_internal/user's
+              endpoints.api), asked here with the token; https://api.githubcopilot.com when it
+              cannot be.
+
+Both add the token (host/credentials.py) on this machine; the container's COPILOT_GITHUB_TOKEN is
+the placeholder. Copilot CLI sends every request of either to those two URLs (checked with 1.0.120).
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import sys
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PROVIDER = str(HERE / "credentials.py")
+GITHUB_API = "https://api.github.com"
+DEFAULT_CAPI = "https://api.githubcopilot.com"
+TIMEOUT = 20
+
+
+def load_module(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_core():
+    core = load_module(HERE.parents[2] / "src/services/credproxy/proxy.py", "credential_proxy_core")
+    core.AUTH_FILE = os.environ.get("SANDBOX_AUTH_FILE") or None
+    return core
+
+
+def copilot_api(token: str) -> str:
+    """The Copilot API GitHub names for the account, else the default one."""
+    req = urllib.request.Request(f"{GITHUB_API}/copilot_internal/user",
+                                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            url = (json.load(resp).get("endpoints") or {}).get("api")
+    except Exception as e:  # offline, a token GitHub refuses: the proxy says so on the first request
+        print(f"⚠️  copilot: could not ask GitHub for the account's Copilot API ({e}); using {DEFAULT_CAPI}",
+              file=sys.stderr)
+        return DEFAULT_CAPI
+    parts = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+    # Only a Copilot API of GitHub's gets the token.
+    if parts is None or parts.scheme != "https" or not parts.netloc.endswith(".githubcopilot.com"):
+        return DEFAULT_CAPI
+    return f"https://{parts.netloc}"
+
+
+def route(name: str, port: int, upstream: str, auth: dict, **extra) -> dict:
+    """A route of the agent's own: the sandbox's alone, streamed, never rewritten, not in its briefing."""
+    return {"name": name, "port": port, "upstream": upstream, "containers": "sandbox",
+            "auth": {"provider": PROVIDER, "options": auth}, "rewriteUrls": False, "stream": True,
+            "brief": False, **extra}
+
+
+def plan(port: int, auth: dict, token: str) -> list[dict]:
+    local = "http://127.0.0.1:{}"
+    return [
+        route("github", port, GITHUB_API, auth, allowPaths=["/copilot_internal/"], allowMethods=["GET", "POST"],
+              containerEnv={"COPILOT_DEBUG_GITHUB_API_URL": local.format(port)},
+              credentialEnv=["COPILOT_GITHUB_TOKEN"]),
+        route("copilot-api", port + 1, copilot_api(token), auth,
+              containerEnv={"COPILOT_API_URL": local.format(port + 1)}),
+    ]
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--port", type=int, required=True)
+    who = ap.add_mutually_exclusive_group(required=True)
+    who.add_argument("--token", help="the copilot-token authentication Copilot runs with")
+    who.add_argument("--login", metavar="CONFIG", help="your Copilot CLI config.json, whose login it runs with")
+    args = ap.parse_args(argv)
+    auth = {"source": "token", "credential": args.token} if args.token else {"source": "login", "config": args.login}
+    try:
+        token = load_module(HERE / "credentials.py", "copilot_credentials").provider(auth, load_core()).token()
+    except ValueError as e:
+        print(f"❌ copilot: {e}", file=sys.stderr)
+        return 1
+    print(json.dumps(plan(args.port, auth, token), separators=(",", ":")))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

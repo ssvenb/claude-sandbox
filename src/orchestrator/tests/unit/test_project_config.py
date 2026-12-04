@@ -106,7 +106,9 @@ def test_an_auth_setting_names_an_entry_whose_fields_fill_its_owners_variables(s
     # A file has its one place under the entry's name; a required one is filled while missing too.
     assert (env["GH_APP_ID"], env["GH_PRIVATE_KEY_FILE"], env["GH_USERNAME"]) == ("456", str(files / "reviewer/privateKey"), "rev")
     assert env["GH_HOST"] == "ghe.example"  # what the entry leaves out stays as it was
-    assert env["GCP_SERVICE_ACCOUNT"] == "sa@p.iam.gserviceaccount.com" and env["CLAUDE_CODE_OAUTH_TOKEN"] == "oat-1"
+    assert env["GCP_SERVICE_ACCOUNT"] == "sa@p.iam.gserviceaccount.com"
+    # The claude agent's token fills nothing: its proxy reads the entry itself, which is checked all the same.
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in env and "oat-1" not in env.values()
     env["GH_AUTH"] = "coder"
     auth.apply_auth(env, owners)
     assert (env["GH_APP_ID"], env["GH_PRIVATE_KEY_FILE"]) == ("123", str(files / "coder/privateKey"))

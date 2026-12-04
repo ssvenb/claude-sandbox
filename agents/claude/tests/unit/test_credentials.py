@@ -1,0 +1,222 @@
+"""agents/claude/host/credentials.py: the provider the credential proxy loads for Claude's routes — a
+claude-token, your login refreshed on the host, a remote MCP server's headers and OAuth token."""
+import io
+import json
+import threading
+import time
+import types
+
+import pytest
+from support.harness import REPO, load
+
+creds = load("agents/claude/host/credentials.py")
+core = load("src/services/credproxy/proxy.py")
+
+
+def ms(seconds_from_now):
+    return int((time.time() + seconds_from_now) * 1000)
+
+
+@pytest.fixture
+def posted(monkeypatch):
+    """urlopen, faked: each call recorded; answers with .answers, in order (a dict: JSON)."""
+    seen = types.SimpleNamespace(calls=[], answers=[])
+
+    def urlopen(req, timeout=None):
+        url = req if isinstance(req, str) else req.full_url
+        seen.calls.append({"url": url, "data": None if isinstance(req, str) else req.data,
+                           "headers": {} if isinstance(req, str) else {k.lower(): v for k, v in req.header_items()}})
+        return io.BytesIO(json.dumps(seen.answers.pop(0)).encode())
+    monkeypatch.setattr(creds.urllib.request, "urlopen", urlopen)
+    return seen
+
+
+def test_the_proxy_loads_it_as_an_agents_provider():
+    route = core._Route({"name": "a", "upstream": "https://api.anthropic.com",
+                         "auth": {"provider": str(REPO / "agents/claude/host/credentials.py"),
+                                  "options": {"source": "mcp", "credentials": "/c", "config": "/k",
+                                              "server": "s", "url": "https://x"}}})
+    assert route.injector.kind() == "provider"
+
+
+@pytest.mark.parametrize("options, message", [
+    ({}, "options.source is one of token, login, mcp"),
+    ({"source": "token"}, "names a claude-token authentication"),
+    ({"source": "login"}, "names your Claude credentials file"),
+    ({"source": "mcp", "server": "s"}, "names the credentials, the config, the server and its url"),
+])
+def test_what_a_source_needs(options, message):
+    with pytest.raises(ValueError, match=message):
+        creds.provider(options, core)
+
+
+# --- token -------------------------------------------------------------------------------------
+
+def test_a_claude_token_is_read_from_your_authentications_on_every_request(tmp_path, monkeypatch):
+    file = tmp_path / "auth.json"
+    file.write_text(json.dumps({"max": {"type": "claude-token", "token": "oat-1"}}))
+    file.chmod(0o600)
+    monkeypatch.setattr(core, "AUTH_FILE", str(file))
+    token = creds.provider({"source": "token", "credential": "max"}, core)
+    assert token.headers() == {"Authorization": "Bearer oat-1"}
+    file.write_text(json.dumps({"max": {"type": "claude-token", "token": "oat-2"}}))
+    assert token.headers() == {"Authorization": "Bearer oat-2"}
+    file.write_text(json.dumps({"max": {"type": "api-key", "key": "k"}}))
+    with pytest.raises(ValueError, match="is a api-key; a route takes an claude-token"):
+        token.headers()
+
+
+# --- login -------------------------------------------------------------------------------------
+
+def write_login(path, expires, token="a1", refresh="r1", **extra):
+    path.write_text(json.dumps({"claudeAiOauth": {"accessToken": token, "refreshToken": refresh, "expiresAt": expires,
+                                                  "scopes": ["user:inference", "user:mcp_servers"]}, **extra}))
+    path.chmod(0o600)
+
+
+def test_a_login_still_good_is_sent_as_it_is(tmp_path, posted):
+    path = tmp_path / ".credentials.json"
+    write_login(path, ms(3600))
+    assert creds.provider({"source": "login", "credentials": str(path)}, core).headers() == {"Authorization": "Bearer a1"}
+    assert posted.calls == []
+
+
+def test_a_login_about_to_lapse_is_refreshed_here_and_written_back(tmp_path, posted):
+    path = tmp_path / ".credentials.json"
+    write_login(path, ms(60), mcpOAuth={"srv|1": {"accessToken": "m"}})
+    login = creds.provider({"source": "login", "credentials": str(path)}, core)
+    posted.answers.append({"access_token": "a2", "refresh_token": "r2", "expires_in": 28800, "scope": "user:inference"})
+    assert login.headers() == {"Authorization": "Bearer a2"}
+    [call] = posted.calls
+    assert call["url"] == creds.TOKEN_URL
+    assert json.loads(call["data"]) == {"grant_type": "refresh_token", "refresh_token": "r1",
+                                        "client_id": creds.CLIENT_ID, "scope": "user:inference user:mcp_servers"}
+    saved = json.loads(path.read_text())
+    assert saved["mcpOAuth"] == {"srv|1": {"accessToken": "m"}}  # the rest of the file as it was
+    assert (saved["claudeAiOauth"]["accessToken"], saved["claudeAiOauth"]["refreshToken"]) == ("a2", "r2")
+    assert saved["claudeAiOauth"]["scopes"] == ["user:inference"]
+    assert saved["claudeAiOauth"]["expiresAt"] > ms(28000)
+    assert path.stat().st_mode & 0o777 == 0o600
+    # Refreshed once: the next request takes what was written.
+    assert login.headers() == {"Authorization": "Bearer a2"} and len(posted.calls) == 1
+
+
+def test_a_login_refreshed_meanwhile_by_another_is_taken_not_refreshed_again(tmp_path, posted, monkeypatch):
+    path = tmp_path / ".credentials.json"
+    write_login(path, ms(60))
+    login = creds.provider({"source": "login", "credentials": str(path)}, core)
+    taken = creds.locked
+
+    def other_refreshed_first(p):
+        write_login(path, ms(3600), token="theirs", refresh="r9")
+        return taken(p)
+    monkeypatch.setattr(creds, "locked", other_refreshed_first)
+    assert login.headers() == {"Authorization": "Bearer theirs"} and posted.calls == []
+
+
+def test_one_refresh_at_a_time(tmp_path, posted, monkeypatch):
+    path = tmp_path / ".credentials.json"
+    write_login(path, ms(60))
+    login = creds.provider({"source": "login", "credentials": str(path)}, core)
+    posted.answers.append({"access_token": "a2", "expires_in": 3600})
+    tokens = []
+    threads = [threading.Thread(target=lambda: tokens.append(login.headers())) for _ in range(5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(posted.calls) == 1 and tokens == [{"Authorization": "Bearer a2"}] * 5
+    assert json.loads(path.read_text())["claudeAiOauth"]["refreshToken"] == "r1"  # none new: the old one goes on
+
+
+@pytest.mark.parametrize("content", [None, "{}", json.dumps({"claudeAiOauth": {"accessToken": "a"}}), "garbage"])
+def test_without_a_login_there_is_no_route(tmp_path, content):
+    path = tmp_path / ".credentials.json"
+    if content is not None:
+        path.write_text(content)
+    with pytest.raises(ValueError, match="there is no Claude login in"):
+        creds.provider({"source": "login", "credentials": str(path)}, core)
+
+
+def test_a_login_gone_since_the_start_fails_the_request(tmp_path):
+    path = tmp_path / ".credentials.json"
+    write_login(path, ms(3600))
+    login = creds.provider({"source": "login", "credentials": str(path)}, core)
+    path.write_text("{}")
+    with pytest.raises(RuntimeError, match="is gone"):
+        login.headers()
+
+
+def test_a_refresh_answered_without_a_token_fails_the_request(tmp_path, posted):
+    path = tmp_path / ".credentials.json"
+    write_login(path, ms(60))
+    login = creds.provider({"source": "login", "credentials": str(path)}, core)
+    posted.answers.append({"error": "invalid_grant"})
+    with pytest.raises(ValueError, match="without an access token"):
+        login.headers()
+    assert json.loads(path.read_text())["claudeAiOauth"]["accessToken"] == "a1"
+
+
+# --- a remote MCP server ----------------------------------------------------------------------
+
+URL = "https://mcp.example.com/mcp"
+
+
+@pytest.fixture
+def mcp(tmp_path):
+    config, path = tmp_path / ".claude.json", tmp_path / ".credentials.json"
+    config.write_text(json.dumps({"mcpServers": {"linear": {"type": "http", "url": URL,
+                                                            "headers": {"X-Team": "t", "Authorization": "Bearer old"}}}}))
+    path.write_text(json.dumps({"claudeAiOauth": {}, "mcpOAuth": {
+        "other|1": {"serverName": "other", "serverUrl": URL, "accessToken": "no"},
+        "linear|2": {"serverName": "linear", "serverUrl": URL, "accessToken": "m1", "refreshToken": "mr1",
+                     "expiresAt": ms(3600), "clientId": "cid",
+                     "discoveryState": {"authorizationServerUrl": "https://auth.example.com/tenant"}}}}))
+    server = creds.provider({"source": "mcp", "credentials": str(path), "config": str(config), "server": "linear",
+                             "url": URL}, core)
+    return types.SimpleNamespace(server=server, config=config, path=path)
+
+
+def test_an_mcp_server_gets_its_configured_headers_and_its_token(mcp, posted):
+    assert mcp.server.headers() == {"X-Team": "t", "Authorization": "Bearer m1"}
+    assert posted.calls == []
+
+
+def test_an_mcp_server_without_a_token_gets_its_headers_alone(mcp):
+    mcp.path.write_text("{}")
+    assert mcp.server.headers() == {"X-Team": "t", "Authorization": "Bearer old"}
+
+
+def test_an_mcp_server_gone_from_your_config_fails_the_request(mcp):
+    mcp.config.write_text(json.dumps({"mcpServers": {"linear": {"type": "http", "url": "https://elsewhere"}}}))
+    with pytest.raises(RuntimeError, match="is gone from"):
+        mcp.server.headers()
+
+
+def test_an_mcp_token_lapsed_is_refreshed_where_its_authorization_server_says(mcp, posted):
+    data = json.loads(mcp.path.read_text())
+    data["mcpOAuth"]["linear|2"]["expiresAt"] = ms(-10)
+    mcp.path.write_text(json.dumps(data))
+    posted.answers += [{"token_endpoint": "https://auth.example.com/token"},
+                       {"access_token": "m2", "refresh_token": "mr2", "expires_in": 600}]
+    assert mcp.server.headers()["Authorization"] == "Bearer m2"
+    assert [c["url"] for c in posted.calls] == [
+        "https://auth.example.com/.well-known/oauth-authorization-server/tenant", "https://auth.example.com/token"]
+    assert posted.calls[1]["data"] == b"grant_type=refresh_token&refresh_token=mr1&client_id=cid"
+    saved = json.loads(mcp.path.read_text())["mcpOAuth"]
+    assert (saved["linear|2"]["accessToken"], saved["linear|2"]["refreshToken"]) == ("m2", "mr2")
+    assert saved["other|1"]["accessToken"] == "no"
+
+
+def test_an_mcp_token_that_cannot_be_refreshed_is_sent_as_it_is(mcp, posted):
+    data = json.loads(mcp.path.read_text())
+    data["mcpOAuth"]["linear|2"]["expiresAt"] = ms(-10)
+    mcp.path.write_text(json.dumps(data))
+    posted.answers.append({"token_endpoint": "http://plain.example.com/token"})  # not https: not trusted
+    assert mcp.server.headers()["Authorization"] == "Bearer m1"
+    assert len(posted.calls) == 1
+
+
+def test_metadata_url_follows_rfc_8414():
+    assert creds.metadata_url("https://a.example.com") == "https://a.example.com/.well-known/oauth-authorization-server"
+    assert creds.metadata_url("https://a.example.com/t/1/") == "https://a.example.com/.well-known/oauth-authorization-server/t/1"

@@ -1,5 +1,6 @@
-"""plugins/upstream-proxy in parts: its container stage, host/proxy.py's routes, credentials, request
-handler and command line (the upstream faked), bin/forward.py's bridge and command line."""
+"""src/services/credproxy, the core credential proxy, in parts: its container stage (src/contract/container/credential-proxy.sh),
+proxy.py's routes, credentials, providers, request handler and command line (the upstream faked),
+forward.py's bridge and command line."""
 import datetime
 import http.client
 import io
@@ -18,50 +19,61 @@ import urllib.request
 import google.auth.exceptions
 import google.auth.impersonated_credentials
 import pytest
-from support.harness import load, stage
+from support.harness import REPO, load
 
 
-def test_upstream_proxy_lists_the_proxied_endpoints(sb):
-    assert stage(sb, "upstream-proxy").prompt == ""
-    prompt = stage(sb, "upstream-proxy", UPSTREAM_PROXY_PORTS="api:8081 gcs:8083").prompt
-    assert "- `api` at http://127.0.0.1:8081\n- `gcs` at http://127.0.0.1:8083\n" in prompt
-    assert "placeholder keys" in prompt
+FORWARD_STAGE = f". {REPO}/src/contract/container/credential-proxy.sh\ncredential_proxy_forward"
 
 
 @pytest.fixture
-def sockets(sb):
-    """The container's /run/upstream-proxy with an api socket in it, and a forward.py that records its
-    arguments (and fails with .fail set)."""
-    path = sb.tmp / "sockets"
-    path.mkdir()
+def mounted(sb):
+    """The container's /run/credential-proxy: an upstream-proxy instance with an api socket and its
+    routes file, and a forward.py that records its arguments (and fails with FAIL set)."""
+    root = sb.tmp / "run"
+    inst = root / "upstream-proxy"
+    inst.mkdir(parents=True)
     sock = socket.socket(socket.AF_UNIX)
-    sock.bind(str(path / "api.sock"))
-    plugin = sb.tmp / "plugin"
-    (plugin / "bin").mkdir(parents=True)
-    (plugin / "bin/forward.py").write_text(f'#!/bin/sh\necho "$*" >"{sb.tmp}/forwarded"\nexit ${{FAIL:-0}}\n')
-    (plugin / "bin/forward.py").chmod(0o755)
-    yield types.SimpleNamespace(path=path, plugin=plugin, forwarded=sb.tmp / "forwarded")
+    sock.bind(str(inst / "api.sock"))
+    fwd = sb.tmp / "forward.py"
+    fwd.write_text(f'#!/bin/sh\necho "$*" >"{sb.tmp}/forwarded"\nexit ${{FAIL:-0}}\n')
+    fwd.chmod(0o755)
+
+    def run(routes: str, **env):
+        (inst / "routes").write_text(routes)
+        return sb.sh(FORWARD_STAGE, CREDENTIAL_PROXY_ROOT=root, CREDENTIAL_PROXY_FORWARD=fwd, **env)
+    yield types.SimpleNamespace(root=root, inst=inst, run=run, forwarded=sb.tmp / "forwarded")
     sock.close()
 
 
-def test_upstream_proxy_forwards_each_routes_port_to_its_socket(sb, relocated, sockets):
-    run = relocated("upstream-proxy", {"/run/upstream-proxy": sockets.path}, PLUGIN_DIR=sockets.plugin,
-                    UPSTREAM_PROXY_PORTS="api:8081 gone:8082").ok()
-    assert sockets.forwarded.read_text() == f"--log {sb.home}/.cache/upstream-proxy.log 8081={sockets.path}/api.sock\n"
-    assert f"{sockets.path}/gone.sock is missing, skipping gone" in run.err
-    assert "🔌 upstream-proxy: 127.0.0.1:8081 → api" in run.out
+def test_the_forwarder_without_a_mount_does_nothing(sb):
+    run = sb.sh(FORWARD_STAGE, CREDENTIAL_PROXY_ROOT=sb.tmp / "absent").ok()
+    assert run.prompt == "" and run.out == ""
 
 
-def test_upstream_proxy_starts_no_forwarder_without_a_socket_and_fails_the_boot_when_it_cannot(sb, relocated, sockets):
-    relocated("upstream-proxy", {"/run/upstream-proxy": sockets.path}, PLUGIN_DIR=sockets.plugin,
-              UPSTREAM_PROXY_PORTS="gone:8082").ok()
-    assert not sockets.forwarded.exists()
-    run = relocated("upstream-proxy", {"/run/upstream-proxy": sockets.path}, PLUGIN_DIR=sockets.plugin,
-                    UPSTREAM_PROXY_PORTS="api:8081", FAIL="1")
-    assert run.code != 0 and sockets.forwarded.exists()  # a port it cannot bind fails the start
+def test_the_forwarder_forwards_each_routes_port_to_its_socket_and_lists_them(sb, mounted):
+    run = mounted.run("8081 api 1\n8082 gone 1\n").ok()
+    assert mounted.forwarded.read_text() == f"--log {sb.home}/.cache/credential-proxy.log 8081={mounted.inst}/api.sock\n"
+    assert f"{mounted.inst}/gone.sock is missing, skipping gone" in run.err
+    assert "🔌 credential-proxy: 127.0.0.1:8081 → api" in run.out
+    assert "- `api` at http://127.0.0.1:8081\n" in run.prompt and "gone" not in run.prompt
+    assert "placeholder keys" in run.prompt
 
 
-proxy = load("plugins/upstream-proxy/host/proxy.py")
+def test_the_forwarder_keeps_a_route_out_of_the_briefing_that_says_so(sb, mounted):
+    """The agent's own route (its model's API) is forwarded, but not the agent's to call."""
+    run = mounted.run("8081 api 0\n").ok()
+    assert mounted.forwarded.read_text().endswith("8081=" + f"{mounted.inst}/api.sock\n")
+    assert run.prompt == ""
+
+
+def test_the_forwarder_starts_nothing_without_a_socket_and_fails_the_boot_when_it_cannot(sb, mounted):
+    mounted.run("8082 gone 1\n").ok()
+    assert not mounted.forwarded.exists()
+    run = mounted.run("8081 api 1\n", FAIL="1")
+    assert run.code != 0 and mounted.forwarded.exists()  # a port it cannot bind fails the start
+
+
+proxy = load("src/services/credproxy/proxy.py")
 
 
 # --- units ---------------------------------------------------------------------------------
@@ -475,12 +487,18 @@ def test_a_routes_containers_decide_which_socket_directories_serve_it(monkeypatc
         for d in ("sandbox", "siblings"):
             found[d] = sorted(p.name for p in (short_tmp / d).iterdir())
             assert oct((short_tmp / d).stat().st_mode & 0o777) == "0o755"
+            found[d + "/routes"] = (short_tmp / d / "routes").read_text()
+            assert oct((short_tmp / d / "routes").stat().st_mode & 0o777) == "0o644"
         assert unix_request(short_tmp / "siblings/demo.sock", "GET", "/x")[0].status == 200
-    routes = [{"name": "both", "upstream": "https://a.example"},
-              {"name": "agent", "upstream": "https://a.example", "containers": "sandbox"},
-              {"name": "demo", "upstream": "https://a.example", "containers": "siblings"}]
+    routes = [{"name": "both", "upstream": "https://a.example", "port": 8081},
+              {"name": "agent", "upstream": "https://a.example", "containers": "sandbox", "port": 8082, "brief": False},
+              {"name": "demo", "upstream": "https://a.example", "containers": "siblings", "port": 8082},
+              {"name": "portless", "upstream": "https://a.example", "containers": "sandbox"}]
     assert run_proxy(monkeypatch, short_tmp, routes, while_up) == 0
-    assert found == {"sandbox": ["agent.sock", "both.sock"], "siblings": ["both.sock", "demo.sock"]}
+    assert found == {"sandbox": ["agent.sock", "both.sock", "portless.sock", "routes"],
+                     "siblings": ["both.sock", "demo.sock", "routes"],
+                     # what the container's forwarder bridges: "<port> <name> <brief>", a route of a port each
+                     "sandbox/routes": "8081 both 1\n8082 agent 0\n", "siblings/routes": "8081 both 1\n8082 demo 1\n"}
 
 
 @pytest.mark.parametrize("routes, message", [
@@ -488,6 +506,8 @@ def test_a_routes_containers_decide_which_socket_directories_serve_it(monkeypatc
      "route 'api': containers is sandbox, siblings or both, not 'demo'"),
     ([{"name": "api", "upstream": "http://x", "allowMethods": []}], "route 'api': route 'api': allowMethods is empty"),
     ([{"name": "x" * 120, "upstream": "http://x"}], "socket path too long"),
+    ([{"name": "a b", "upstream": "http://x"}], "route 'a b': a name takes letters"),
+    ([{"name": "api", "upstream": "http://x", "port": "eighty"}], "route 'api': port must be a number"),
     ([{"name": "api", "upstream": "http://x", "auth": {"credential": "nobody"}}],
      "route 'api': auth.credential 'nobody' needs the authentications file"),
 ])
@@ -495,7 +515,7 @@ def test_a_bad_route_fails_the_start_saying_what_is_wrong(monkeypatch, capsys, s
     assert run_proxy(monkeypatch, short_tmp, routes) == 1
     assert message in capsys.readouterr().err
 
-forward = load("plugins/upstream-proxy/bin/forward.py")
+forward = load("src/services/credproxy/forward.py")
 
 
 def test_bridge_relays_both_ways_and_closes():
@@ -615,3 +635,119 @@ def test_the_detached_child_serves_every_route_with_its_output_in_the_log(forked
         (("127.0.0.1", p), (p, s)) for p, s in sorted(zip(forked.ports, ["/run/a.sock", "/run/b.sock"]))]
     assert forked.dups == {0: os.devnull, 1: str(forked.log), 2: str(forked.log)}
     assert forked.log.stat().st_mode & 0o777 == 0o600
+
+
+# --- providers: an agent's or a plugin's code saying what authenticates a request ------------
+
+PROVIDER = '''
+calls = []
+
+class Headers:
+    def __init__(self, options, core):
+        if options.get("fail"):
+            raise ValueError("no login here")
+        self.options, self.core = options, core
+
+    def headers(self):
+        calls.append(1)
+        return {"Authorization": f"Bearer {self.options['token']}-{len(calls)}"}
+
+def provider(options, core):
+    return Headers(options, core)
+'''
+
+
+@pytest.fixture
+def providers(tmp_path, monkeypatch):
+    """A directory providers may be loaded from (as agents/ and plugins/ are), with one in it."""
+    root = tmp_path / "agents"
+    (root / "a/host").mkdir(parents=True)
+    (root / "a/host/p.py").write_text(PROVIDER)
+    monkeypatch.setattr(proxy, "PROVIDER_ROOTS", (f"{root}/",))
+    return root
+
+
+def test_the_providers_may_be_loaded_from_the_agents_and_the_plugins_alone():
+    assert proxy.PROVIDER_ROOTS == (f"{REPO}/agents/", f"{REPO}/plugins/")
+
+
+def test_a_provider_says_the_headers_of_every_request(providers, served):
+    up = served(auth={"provider": str(providers / "a/host/p.py"), "options": {"token": "t"}})
+    up.request("GET", "/x", headers={"Authorization": "Bearer placeholder"})
+    up.request("GET", "/x")
+    assert [up.headers(i)["authorization"] for i in (0, 1)] == ["Bearer t-1", "Bearer t-2"]
+    assert route(auth={"provider": str(providers / "a/host/p.py"), "options": {"token": "t"}}).injector.kind() == "provider"
+
+
+@pytest.mark.parametrize("auth, message", [
+    ({"provider": "/etc/passwd"}, "is not a provider of an agent's or a plugin's"),
+    ({"provider": "{root}/../outside.py"}, "is not a provider of an agent's or a plugin's"),
+    ({"provider": "{root}/a/host/link.py"}, "is not a provider of an agent's or a plugin's"),
+    ({"provider": "{root}/a/host/none.py"}, "has no provider(options, core)"),
+    ({"provider": "{root}/a/host/p.py", "options": ["x"]}, "auth.options must be an object"),
+    ({"provider": "{root}/a/host/p.py", "credential": "api"}, "a credential or a provider, not both"),
+    ({"provider": "{root}/a/host/p.py", "options": {"fail": True}}, "no login here"),
+    ({"provider": 7}, "is not a provider"),
+])
+def test_a_provider_that_cannot_be_is_refused_at_the_start(providers, auth, message):
+    (providers.parent / "outside.py").write_text(PROVIDER)
+    (providers / "a/host/link.py").symlink_to(providers.parent / "outside.py")  # out of the roots, by a link
+    (providers / "a/host/none.py").write_text("x = 1\n")
+    auth = {k: v.replace("{root}", str(providers)) if isinstance(v, str) else v for k, v in auth.items()}
+    with pytest.raises(ValueError, match=re.escape(message)):
+        route(auth=auth)
+
+
+def test_a_provider_names_the_types_and_fields_of_credential_it_takes(auth):
+    auth({"t": {"type": "claude-token", "token": "oat"}, "empty": {"type": "claude-token"}})
+    assert proxy.credential("t", ("claude-token",), {"claude-token": ["token"]})["token"] == "oat"
+    with pytest.raises(ValueError, match="a route takes an api-key"):
+        proxy.credential("t")
+    with pytest.raises(ValueError, match="lacks token"):
+        proxy.credential("empty", ("claude-token",), {"claude-token": ["token"]})
+
+
+# --- streamed answers ----------------------------------------------------------------------
+
+def test_a_streaming_route_relays_the_answer_chunked_and_unrewritten(served):
+    up = served(stream=True, port=8080)
+    up.reply = (200, {"Content-Type": "text/event-stream", "Content-Length": "99", "Location": "https://api.example.com/n"},
+                b"event: a\ndata: https://api.example.com\n\n" * 3)
+    resp, data = up.request("POST", "/v1/messages", body=b'{"say": "http://127.0.0.1:8080"}',
+                            headers={"Content-Type": "application/json"})
+    assert resp.status == 200 and resp.getheader("Transfer-Encoding") == "chunked"
+    assert resp.getheader("Content-Length") is None and resp.getheader("Location") == "https://api.example.com/n"
+    assert data == b"event: a\ndata: https://api.example.com\n\n" * 3
+    # rewriteUrls still says what goes out: a streaming route of the agent's own turns it off
+    assert up.seen[0].data == b'{"say": "https://api.example.com"}'
+
+
+@pytest.mark.parametrize("method, status", [("HEAD", 200), ("GET", 204)])
+def test_a_streaming_route_sends_no_body_where_there_is_none(served, method, status):
+    up = served(stream=True)
+    up.reply = (status, {"Content-Type": "application/json"}, b"")
+    resp, data = up.request(method, "/x")
+    assert (resp.status, data, resp.getheader("Content-Length")) == (status, b"", "0")
+
+
+def test_a_streaming_routes_error_passes_through_whole(served):
+    up = served(stream=True)
+    up.reply = (429, {"Content-Type": "application/json"}, b'{"error": "slow down"}')
+    resp, data = up.request("GET", "/x")
+    assert (resp.status, data) == (429, b'{"error": "slow down"}')
+
+
+def test_a_streaming_route_waits_longer_on_its_upstream(served):
+    timeouts = []
+    up = served(stream=True)
+    plain = proxy._open
+
+    def recording(req, timeout=None):
+        timeouts.append(timeout)
+        return plain(req, timeout=timeout)
+    proxy._open = recording
+    try:
+        up.request("GET", "/x")
+    finally:
+        proxy._open = plain
+    assert timeouts == [proxy.STREAM_TIMEOUT]

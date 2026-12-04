@@ -70,7 +70,10 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     assert run["Image"] == image and "Cmd" not in run
     assert calls(done, "start") == [["start", "--attach", "--interactive", f"{1:064x}"]]
     assert run["HostConfig"]["NetworkMode"] == "bridge" and run["HostConfig"]["PortBindings"] == {}  # publishes nothing
-    assert (env["CLAUDE_CODE_OAUTH_TOKEN"], env["CLAUDE_EFFORT"]) == ("oauth-tok", "high")
+    # Claude's token stays with the host's credential proxy: the container gets its address and a placeholder.
+    assert (env["CLAUDE_CODE_OAUTH_TOKEN"], env["ANTHROPIC_BASE_URL"], env["CLAUDE_EFFORT"]) \
+        == ("proxied-on-the-host", "http://127.0.0.1:47920", "high")
+    assert "oauth-tok" not in json.dumps(done.calls)
     # The repo's own secret is neither a sandbox setting nor forwarded anywhere.
     assert "hunter2" not in json.dumps(done.calls)
 
@@ -91,9 +94,11 @@ def test_host_proxy_runs_exactly_as_long_as_the_container(sb, run_sh, short_tmp)
     done = run_sh(config=config)
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")
-    assert env_of(run)["UPSTREAM_PROXY_PORTS"] == f"api:{port}"
-    [proxy_dir] = glob.glob(f"{short_tmp}/upstream-proxy-*")
-    assert os.listdir(proxy_dir) == ["lock"], "the proxy outlived run.sh"
+    targets = [b.split(":")[1] for b in run["HostConfig"]["Binds"]]
+    assert {"/run/credential-proxy/upstream-proxy", "/run/credential-proxy/claude"} <= set(targets)
+    proxy_dirs = glob.glob(f"{short_tmp}/credential-proxy-*")
+    assert len(proxy_dirs) == 2  # upstream-proxy's, and the claude agent's
+    assert all(os.listdir(d) == ["lock"] for d in proxy_dirs), "a proxy outlived run.sh"
 
 
 def test_web_describes_the_project_and_starts_nothing(sb, run_sh):
@@ -159,7 +164,7 @@ def test_the_container_exit_status_is_the_runs(sb, run_sh):
 
 def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tmp):
     """The web UI stops a session with a SIGHUP to its process group: the stage's exit hooks run
-    (upstream-proxy's proxy stops), while `docker run` is left to the `docker rm` that follows."""
+    (the credential proxies stop), while `docker run` is left to the `docker rm` that follows."""
     started = sb.tmp / "started"
     sb.docker(on_start=f'trap "" HUP; echo $$ >"{started}"; sleep 30\n')
     with socket.socket() as s:
@@ -180,11 +185,11 @@ def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tm
             time.sleep(0.1)
         else:
             raise AssertionError((sb.tmp / "err").read_text())
-        [proxy_dir] = glob.glob(f"{short_tmp}/upstream-proxy-*")
-        assert "proxy.pid" in os.listdir(proxy_dir)
+        proxy_dirs = glob.glob(f"{short_tmp}/credential-proxy-*")
+        assert proxy_dirs and all("proxy.pid" in os.listdir(d) for d in proxy_dirs)
         os.killpg(proc.pid, signal.SIGHUP)
         assert proc.wait(timeout=30) == 128 + signal.SIGHUP, (sb.tmp / "err").read_text()
-        assert os.listdir(proxy_dir) == ["lock"]  # the stage's exit hook stopped upstream-proxy's
+        assert all(os.listdir(d) == ["lock"] for d in proxy_dirs)  # the stage's exit hooks stopped the proxies
         os.kill(int(started.read_text()), 0)  # the docker client is still there
     finally:
         if started.exists() and started.read_text().strip():

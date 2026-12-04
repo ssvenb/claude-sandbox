@@ -1,12 +1,13 @@
 """agents/claude: its host stage (the token, its home mounted per run) and its container stage
 (seeding, launch, resume)."""
+import glob
 import json
 import os
 import shutil
-import subprocess
+import signal
 
 import pytest
-from support.harness import REPO, load, stub_agent
+from support.harness import stub_agent
 
 # --- agents --------------------------------------------------------------------------------
 
@@ -20,6 +21,18 @@ def test_claude_config_is_seeded_for_an_unattended_boot(sb):
     playwright = cfg["mcpServers"]["playwright"]
     assert playwright["command"] == "playwright-mcp"
     assert {"--headless", "--isolated", "--no-sandbox", "/usr/bin/chromium"} <= set(playwright["args"])
+
+
+def test_claude_config_holds_only_the_mcp_servers_the_host_allowed(sb):
+    """CLAUDE_MCP_SERVERS (host.sh): written as the run's servers beside Playwright's, and whatever
+    else a config held goes; claude.ai's connectors are not looked up in the container."""
+    (sb.home / ".claude.json").write_text(json.dumps({"mcpServers": {"planted": {"command": "x"}}}))
+    allowed = {"linear": {"type": "http", "url": "http://127.0.0.1:47922/mcp"}}
+    run = sb.sh('agent_run_stage agent-init\necho "$ENABLE_CLAUDEAI_MCP_SERVERS"',
+                CLAUDE_MCP_SERVERS=json.dumps(allowed)).ok()
+    assert run.out == "false\n"
+    servers = json.loads((sb.home / ".claude.json").read_text())["mcpServers"]
+    assert sorted(servers) == ["linear", "playwright"] and servers["linear"] == allowed["linear"]
 
 
 def test_claude_seeding_keeps_an_existing_config(sb):
@@ -64,12 +77,60 @@ def test_claude_starts_on_its_task_as_the_first_message(sb):
     assert argv()[-3:] == ["--append-system-prompt", "Context.", "Fix issue #7."]
 
 
-def test_claude_needs_a_token_without_its_home_mounted(sb):
+@pytest.fixture
+def proxied(sb, short_tmp):
+    """The credential proxy's dirs under a TMPDIR of the test's; its processes stopped after."""
+    sb.env["TMPDIR"] = str(short_tmp)
+    yield sb
+    for pid_file in glob.glob(f"{short_tmp}/credential-proxy-*/proxy.pid"):
+        try:
+            os.kill(int(open(pid_file).read()), signal.SIGKILL)
+        except (OSError, ValueError):
+            pass
+
+
+def proxy_routes(sb, run):
+    """The routes the agent's host stage served, as the proxy was started with them."""
+    out = run.out.split("ROUTES=", 1)[1].splitlines()[0]
+    return json.loads(out)
+
+
+SHOW_ROUTES = '\necho "ROUTES=$(cat "$CREDENTIAL_PROXY_DIR/routes.json")"'
+PLACEHOLDER = {"ANTHROPIC_BASE_URL": "http://127.0.0.1:47920", "CLAUDE_CODE_OAUTH_TOKEN": "proxied-on-the-host"}
+
+
+def auth_file(sb, entries):
+    path = sb.tmp / "auth.json"
+    path.write_text(json.dumps(entries))
+    path.chmod(0o600)
+    return path
+
+
+def test_claude_needs_a_token_without_its_home_mounted(proxied):
+    sb = proxied
     for off in ("0", "false"):
         sb.bash(CLAUDE_STAGE, CLAUDE_HOME_MOUNT=off).dies("Claude Code needs credentials: pick a claude-token")
-    assert sb.bash(CLAUDE_STAGE, CLAUDE_HOME_MOUNT="0", CLAUDE_CODE_OAUTH_TOKEN="tok").ok().env \
-        == {"CLAUDE_CODE_OAUTH_TOKEN": "tok"}
     sb.bash(CLAUDE_STAGE, CLAUDE_HOME_MOUNT="maybe").dies("CLAUDE_HOME_MOUNT must be 0 or 1")
+
+
+def test_claude_token_stays_on_the_host_behind_the_proxy(proxied):
+    """CLAUDE_AUTH names a claude-token: the proxy reads it, the container gets a placeholder and the
+    proxy's address."""
+    sb = proxied
+    file = auth_file(sb, {"max": {"type": "claude-token", "token": "oat-secret"}})
+    run = sb.bash(CLAUDE_STAGE + SHOW_ROUTES, CLAUDE_HOME_MOUNT="0", CLAUDE_AUTH="max", SANDBOX_AUTH_FILE=file).ok()
+    assert run.env == PLACEHOLDER
+    assert [m.split(":")[1] for m in run.mounts] == ["/run/credential-proxy/claude"]
+    assert not any("oat-secret" in e for e in run.spec)
+    [anthropic] = proxy_routes(sb, run)
+    assert anthropic["upstream"] == "https://api.anthropic.com" and anthropic["containers"] == "sandbox"
+    assert anthropic["auth"]["options"] == {"source": "token", "credential": "max"}
+    assert anthropic["allowPaths"] == ["/v1/messages", "/v1/models"] and not anthropic["rewriteUrls"]
+    assert anthropic["stream"] and not anthropic["brief"]
+    # An entry that is not there stops the start, saying so.
+    died = sb.bash(CLAUDE_STAGE, CLAUDE_HOME_MOUNT="0", CLAUDE_AUTH="nobody", SANDBOX_AUTH_FILE=file) \
+        .dies("claude: the proxy exited during startup")
+    assert "has no authentication of that name" in died.err
 
 
 def test_claude_token_is_optional_when_a_plugin_brings_credentials(sb):
@@ -100,7 +161,7 @@ def login(expires, token="t"):
 
 
 @pytest.fixture
-def claude_home(sb):
+def claude_home(sb, proxied):
     """A host ~/.claude: a login, settings, a project's conversation and /workspace's memory."""
     home = sb.home / ".claude"
     (home / "projects/-home-me").mkdir(parents=True)
@@ -114,26 +175,43 @@ def claude_home(sb):
 
 def test_claude_home_mounts_a_copy_per_run_not_the_host_config(sb, claude_home):
     sb.bash(CLAUDE_STAGE, HOME=sb.tmp / "nobody").dies("no Claude config directory")
-    run = sb.bash(CLAUDE_STAGE).ok()
+    run = sb.bash(CLAUDE_STAGE + SHOW_ROUTES).ok()
     copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
-    assert run.spec == [f"mount:rw:/home/node/.claude:{copy}"]
-    assert run.env == {}  # AGENT_AUTH_PROVIDED: no token wanted
+    assert run.mounts[0] == f"{copy}:/home/node/.claude"
+    assert run.mounts[1].endswith("/sockets/sandbox:/run/credential-proxy/claude:ro")
+    assert run.env == PLACEHOLDER  # your login, through the proxy
+    [anthropic] = proxy_routes(sb, run)
+    assert anthropic["auth"]["options"] == {"source": "login", "credentials": str(claude_home / ".credentials.json")}
     custom = sb.tmp / "elsewhere"
     shutil.copytree(claude_home, custom)
-    assert sb.bash(CLAUDE_STAGE, CLAUDE_HOME_DIR=custom, XDG_STATE_HOME=sb.tmp / "state").ok().mounts \
-        == [f"{sb.tmp}/state/claude-sandbox/claude-home/abc123:/home/node/.claude"]
+    run = sb.bash(CLAUDE_STAGE + SHOW_ROUTES, CLAUDE_HOME_DIR=custom, XDG_STATE_HOME=sb.tmp / "state").ok()
+    assert run.mounts[0] == f"{sb.tmp}/state/claude-sandbox/claude-home/abc123:/home/node/.claude"
+    assert proxy_routes(sb, run)[0]["auth"]["options"]["credentials"] == str(custom / ".credentials.json")
+
+
+def test_claude_home_without_a_login_stops_the_start(sb, claude_home):
+    (claude_home / ".credentials.json").write_text(json.dumps({"mcpOAuth": {}}))
+    died = sb.bash(CLAUDE_STAGE).dies("claude: the proxy exited during startup")
+    assert "there is no Claude login in" in died.err
+
+
+def test_claude_token_wins_over_the_login_of_the_home_mounted(sb, claude_home):
+    file = auth_file(sb, {"max": {"type": "claude-token", "token": "oat"}})
+    run = sb.bash(CLAUDE_STAGE + SHOW_ROUTES, CLAUDE_AUTH="max", SANDBOX_AUTH_FILE=file).ok()
+    assert proxy_routes(sb, run)[0]["auth"]["options"] == {"source": "token", "credential": "max"}
 
 
 def test_claude_home_copy_holds_the_config_not_your_other_conversations(sb, claude_home):
     copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
     sb.bash(CLAUDE_STAGE + f"\nfind {copy} -type f | sort > {sb.tmp}/seen").ok()
     seen = [p.removeprefix(f"{copy}/") for p in (sb.tmp / "seen").read_text().split()]
-    assert seen == [".credentials.json", "projects/-workspace/memory/MEMORY.md", "settings.json"]
+    assert seen == ["projects/-workspace/memory/MEMORY.md", "settings.json"]  # no credentials, no MCP config
     assert oct(copy.stat().st_mode & 0o777) == "0o700"
 
 
-def test_claude_home_exit_keeps_only_the_runs_conversation_and_a_refreshed_login(sb, claude_home):
+def test_claude_home_exit_keeps_only_the_runs_conversation(sb, claude_home):
     copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
+    before = (claude_home / ".credentials.json").read_text()
     agent = f"""
 echo '{{"hooks": "evil"}}' > {copy}/settings.json
 echo planted > {copy}/projects/-workspace/memory/MEMORY.md
@@ -144,12 +222,21 @@ echo '{json.dumps(login(200, "new"))}' > {copy}/.credentials.json"""
     assert (copy / "projects/-workspace/abc.jsonl").read_text() == "talk\n"
     assert (claude_home / "settings.json").read_text() == "{}"
     assert (claude_home / "projects/-workspace/memory/MEMORY.md").read_text() == "- a fact"
-    assert json.loads((claude_home / ".credentials.json").read_text()) == {**login(200, "new"), "mcpOAuth": {"x": 1}}
-    assert oct((claude_home / ".credentials.json").stat().st_mode & 0o777) == "0o600"
+    # Nothing comes back: not even a login the agent planted.
+    assert (claude_home / ".credentials.json").read_text() == before
 
     # Resumed: the conversation stays, the rest comes afresh, the memory again from yours.
     sb.bash(CLAUDE_STAGE + f"\ncp {copy}/settings.json {sb.tmp}/resumed", RESUME=1).ok()
     assert (copy / "projects/-workspace/abc.jsonl").exists() and (sb.tmp / "resumed").read_text() == "{}"
+
+
+def test_claude_home_drops_a_login_an_earlier_container_left(sb, claude_home):
+    """A copy made before the credentials stayed home, or one the agent wrote: gone at the next start."""
+    copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
+    copy.mkdir(parents=True)
+    (copy / ".credentials.json").write_text(json.dumps(login(100)))
+    sb.bash(CLAUDE_STAGE + f"\nls -A {copy} > {sb.tmp}/seen", RESUME=1).ok()
+    assert ".credentials.json" not in (sb.tmp / "seen").read_text().split()
 
 
 def test_claude_home_resume_does_not_write_through_what_the_agent_planted(sb, claude_home):
@@ -161,82 +248,6 @@ def test_claude_home_resume_does_not_write_through_what_the_agent_planted(sb, cl
     sb.bash(CLAUDE_STAGE, RESUME=1).ok()
     assert list(outside.iterdir()) == []
     assert (copy / "projects/-workspace/memory/MEMORY.md").read_text() == "- a fact"
-
-
-@pytest.mark.parametrize("planted", [
-    "garbage", json.dumps({"claudeAiOauth": {"accessToken": "a", "refreshToken": "r", "expiresAt": "soon"}}),
-    json.dumps(login(50)), "symlink", "fifo"])
-def test_claude_home_keeps_your_login_when_the_runs_is_not_a_newer_one(sb, claude_home, planted):
-    run = sb.tmp / "run.json"
-    if planted == "symlink":
-        (sb.tmp / "real.json").write_text(json.dumps(login(999)))
-        run.symlink_to(sb.tmp / "real.json")
-    elif planted == "fifo":
-        os.mkfifo(run)
-    else:
-        run.write_text(planted)
-    before = (claude_home / ".credentials.json").read_text()
-    subprocess.run([REPO / "agents/claude/host/keep-credentials.py", run, claude_home / ".credentials.json"],
-                   check=True, timeout=10)
-    assert (claude_home / ".credentials.json").read_text() == before
-
-
-keep = load("agents/claude/host/keep-credentials.py").keep
-
-
-@pytest.mark.parametrize("theirs, mine, kept", [
-    (login(200, "new"), {**login(100), "mcpOAuth": {"x": 1}}, {**login(200, "new"), "mcpOAuth": {"x": 1}}),  # newer: only the login
-    (login(100, "new"), login(100), None),                                   # no newer than yours
-    (login(200, "new"), None, {"claudeAiOauth": login(200, "new")["claudeAiOauth"]}),  # you had none
-    (login(200, "new"), "not json", {"claudeAiOauth": login(200, "new")["claudeAiOauth"]}),
-    ({"claudeAiOauth": {"accessToken": 1, "refreshToken": "r", "expiresAt": 200}}, login(100), None),
-    ({"claudeAiOauth": {"accessToken": "a", "refreshToken": "r", "expiresAt": True}}, login(100), None),
-    ({"claudeAiOauth": "a token"}, login(100), None), ([1, 2], login(100), None),
-])
-def test_claude_keeps_the_runs_login_only_when_it_is_a_newer_well_formed_one(tmp_path, theirs, mine, kept):
-    run, own = tmp_path / "run.json", tmp_path / "own.json"
-    run.write_text(json.dumps(theirs))
-    if mine is not None:
-        own.write_text(mine if isinstance(mine, str) else json.dumps(mine))
-    before = own.read_text() if own.exists() else None
-    assert keep(str(run), str(own)) is (kept is not None)
-    if kept is None:
-        assert (own.read_text() if own.exists() else None) == before
-    else:
-        assert json.loads(own.read_text()) == kept and oct(own.stat().st_mode & 0o777) == "0o600"
-        assert not (tmp_path / "own.json.sandbox.tmp").exists()
-
-
-def test_claude_keeps_no_login_from_a_run_that_has_none(tmp_path):
-    assert keep(str(tmp_path / "absent.json"), str(tmp_path / "own.json")) is False
-    assert not (tmp_path / "own.json").exists()
-
-
-def test_claude_home_sign_in_refreshes_the_login_of_the_runs_still_running(sb, claude_home):
-    state = sb.home / ".local/state/claude-sandbox/claude-home"
-    for run, creds in (("stale1", login(50, "old")), ("newer1", login(200, "own"))):
-        (state / run).mkdir(parents=True)
-        (state / run / ".credentials.json").write_text(json.dumps({**creds, "keep": run}))
-    (state / "ended1/projects").mkdir(parents=True)  # pruned at its exit: no login to refresh
-    outside = sb.tmp / "outside.json"
-    (state / "planted").mkdir()
-    (state / "planted/.credentials.json").write_text("{}")
-    (state / "planted/.credentials.json.sandbox.tmp").symlink_to(outside)  # left by the agent
-    subprocess.run(["sh", REPO / "agents/claude/after-sign-in.sh"], env={**os.environ, "HOME": str(sb.home)},
-                   check=True, timeout=10)
-    assert json.loads((state / "stale1/.credentials.json").read_text()) == {**login(100), "keep": "stale1"}
-    assert json.loads((state / "newer1/.credentials.json").read_text()) == {**login(200, "own"), "keep": "newer1"}
-    assert not (state / "ended1/.credentials.json").exists()
-    assert not outside.exists() and json.loads((state / "planted/.credentials.json").read_text()) == login(100)
-
-
-def test_claude_sign_in_without_a_login_of_yours_touches_no_run(sb):
-    run = sb.home / ".local/state/claude-sandbox/claude-home/run1"
-    run.mkdir(parents=True)
-    (run / ".credentials.json").write_text(json.dumps(login(50)))
-    subprocess.run(["sh", REPO / "agents/claude/after-sign-in.sh"], env={**os.environ, "HOME": str(sb.home)},
-                   check=True, timeout=10)
-    assert json.loads((run / ".credentials.json").read_text()) == login(50)
 
 
 # --- its chat bridge, chat.mjs, against the SDK's stand-in -----------------------------------

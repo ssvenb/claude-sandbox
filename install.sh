@@ -113,7 +113,7 @@ fi
 if have docker && have python3 && ! host_info >/dev/null; then
   warn "docker is installed but its daemon does not answer: start it, and run $host_hint (it sets up claude-sandbox's Docker broker for you)."
 fi
-have flock || warn "flock (util-linux) is missing: the upstream-proxy plugin needs it."
+have flock || warn "flock (util-linux) is missing: the credential proxy (upstream-proxy, the claude agent) needs it."
 if [ ${#MISSING[@]} -gt 0 ]; then
   if [ "$(uname -s)" = Linux ]; then
     die "Missing: ${MISSING[*]}. Have them installed as root, then run ./install.sh again:

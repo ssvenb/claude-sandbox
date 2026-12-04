@@ -2,7 +2,7 @@
 # The demo container's entrypoint (host.sh starts it from the run's image): as root, take the host
 # user's uid for node, as entrypoint.sh does, so the checkout mounted at /workspace is node's, and run
 # the root stage of the plugins host.sh shared with it ($DEMO_SERVER_PLUGINS: Sysbox's Docker daemon,
-# certificates). Then, as node: their agent stage (a proxy's forwarder), the demo's own setup
+# certificates). Then, as node: the credential proxy's forwarder, their agent stage, the demo's own setup
 # commands ($DEMO_SERVER_SETUP, a JSON array) once, then $DEMO_SERVER_COMMAND in /workspace,
 # restarted whenever a file there changes, and every 10 seconds while it is not running (the agent
 # may still be installing what it needs).
@@ -29,6 +29,12 @@ if [ -n "${DEMO_SERVER_PLUGINS:-}" ]; then
   AGENT_PROMPT_FILE=$(mktemp)  # a briefing nobody reads: there is no agent here
   export AGENT_PROMPT_FILE ENABLED_PLUGINS="$DEMO_SERVER_PLUGINS"
   plugin_run_stage agent-init
+fi
+# The routes host.sh shared with it (upstream-proxy's for siblings): their loopback ports.
+if [ -d "${CREDENTIAL_PROXY_ROOT:-/run/credential-proxy}" ]; then
+  # shellcheck source=/dev/null  # in the image
+  . "${SANDBOX_LIB:-/usr/local/lib/sandbox}/credential-proxy.sh"
+  AGENT_PROMPT_FILE="" credential_proxy_forward
 fi
 
 cd "${DEMO_SERVER_DIR:-/workspace}"

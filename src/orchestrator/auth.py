@@ -162,12 +162,14 @@ def entry(env: dict, name: str, kind: str, entries: dict | None = None, known: d
 
 
 def apply_auth(env: dict, owners) -> list[str]:
-    """For each (owner, settings) — the enabled plugins and the agent — fills, in place, the
-    variables each of its "auth" settings with `fills` names an entry for. The names used."""
+    """For each (owner, settings) — the enabled plugins and the agent — checks the entry each of its
+    "auth" settings names, and fills, in place, the variables of those with `fills`. One without
+    (the claude agent's token, which its proxy reads itself) is checked all the same, so a name
+    that is not there stops the run before anything starts. The names used."""
     used, entries, known = [], None, None
     for owner, settings in owners:
         for spec in expand_kinds(settings):
-            if spec.get("type") != "auth" or not spec.get("fills") or not env.get(spec.get("env") or ""):
+            if spec.get("type") != "auth" or not isinstance(spec.get("auth"), str) or not env.get(spec.get("env") or ""):
                 continue
             name = env[spec["env"]]
             entries = load(env) if entries is None else entries
@@ -177,7 +179,7 @@ def apply_auth(env: dict, owners) -> list[str]:
             except Die as e:
                 raise Die(f"{owner}: {spec['env']}={name}: {e}") from None
             required = known[spec["auth"]]["required"]
-            for key, var in spec["fills"].items():
+            for key, var in (spec.get("fills") or {}).items():
                 if file_field(key):  # a required one even while missing: its stage says where it belongs
                     try:
                         path = file_path(env, name, key)

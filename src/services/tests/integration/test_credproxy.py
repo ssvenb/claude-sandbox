@@ -1,5 +1,5 @@
-"""plugins/upstream-proxy running: a client's request through bin/forward.py's port, to host/proxy.py's
-socket, to a fake upstream. What each does to a request is in ../unit/test_upstream_proxy.py."""
+"""The core credential proxy running: a client's request through forward.py's port, to proxy.py's
+socket, to a fake upstream. What each does to a request is in ../unit/test_credproxy.py."""
 import http.client
 import json
 import os
@@ -13,8 +13,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from support.harness import REPO, load
 
-PROXY = REPO / "plugins/upstream-proxy/host/proxy.py"
-forward = load("plugins/upstream-proxy/bin/forward.py")
+PROXY = REPO / "src/services/credproxy/proxy.py"
+forward = load("src/services/credproxy/forward.py")
 
 
 # --- the running proxy ---------------------------------------------------------------------
@@ -104,7 +104,7 @@ class Proxy:
                 raise AssertionError(f"proxy exited: {self.proc.stderr.read()}")
             assert time.time() < deadline, "proxy sockets never appeared"
             time.sleep(0.05)
-        # forward.py's bridge to the api route, as the container's agent-init.sh starts it
+        # forward.py's bridge to the api route, as the container's credential-proxy.sh starts it
         lsock = socket.socket()
         lsock.bind(("127.0.0.1", 0))
         lsock.listen()

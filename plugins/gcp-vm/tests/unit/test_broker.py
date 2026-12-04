@@ -1,8 +1,10 @@
 """plugins/gcp-vm/host/broker.py: the VM it makes, the quota it checks, when it deletes the VM."""
 import json
 import os
+import shlex
 import socket
 import stat
+import subprocess
 import threading
 
 import pytest
@@ -56,12 +58,59 @@ def test_up_creates_one_nested_kvm_vm_google_deletes_after_five_hours(make, gce)
                                   "maxRunDuration": {"seconds": "18000"}}
     assert inst["labels"] == {"claude-sandbox-run": "abc123", "claude-sandbox-host": broker.host_id()}
     assert inst["tags"] == {"items": ["claude-sandbox-vm"]} and inst["serviceAccounts"] == []
-    keys = {i["key"]: i["value"] for i in inst["metadata"]["items"]}
-    agent, brk = keys["ssh-keys"].split("\n")
-    assert agent.startswith("agent:ssh-ed25519 ") and brk.startswith("broker:ssh-ed25519 ")
-    assert keys["block-project-ssh-keys"] == "TRUE"
+    meta = {i["key"]: i["value"] for i in inst["metadata"]["items"]}
+    assert meta["block-project-ssh-keys"] == "TRUE" and "ssh-keys" not in meta
     assert b.instance_body()["networkInterfaces"] == [{"network": "global/networks/default", "accessConfigs": [
         {"type": "ONE_TO_ONE_NAT", "name": "External NAT"}]}]
+
+
+def test_up_works_where_an_organization_policy_requires_os_login(make, gce):
+    """constraints/compute.requireOsLogin refuses any VM with enable-oslogin FALSE (issue #175)."""
+    gce.require_os_login = True
+    assert make().up()["vm"]["name"] == "sandbox-vm-abc123"
+    [inst] = gce.instances.values()
+    assert "enable-oslogin" not in {i["key"] for i in inst["metadata"]["items"]}
+
+
+def test_the_startup_script_installs_both_keys_as_local_users_and_gives_the_agent_sudo(make, gce, tmp_path):
+    """Local users' authorized_keys work with OS Login on or off, unlike metadata ssh-keys."""
+    b = make()
+    b.up()
+    [inst] = gce.instances.values()
+    script = {i["key"]: i["value"] for i in inst["metadata"]["items"]}["startup-script"]
+    assert subprocess.run(["bash", "-n"], input=script, text=True).returncode == 0
+    assert f"add agent {shlex.quote(b.agent_pub)}" in script and f"add broker {shlex.quote(b.broker_pub)}" in script
+    assert "agent ALL=(ALL) NOPASSWD:ALL" in script and "broker ALL" not in script
+
+
+def test_the_startup_script_makes_each_user_and_its_authorized_keys(make, gce, tmp_path):
+    """The script run against stand-ins for useradd and friends, in a scratch root."""
+    make().up()
+    [inst] = gce.instances.values()
+    script = {i["key"]: i["value"] for i in inst["metadata"]["items"]}["startup-script"]
+    root, bin_ = tmp_path / "root", tmp_path / "bin"
+    (root / "etc/sudoers.d").mkdir(parents=True)
+    bin_.mkdir()
+    for name, body in {
+        "id": 'grep -q "^$2:" "$ROOT/passwd"',
+        "useradd": 'u=${!#}; echo "$u:x:1000:1000::$ROOT/home/$u:/bin/bash" >>"$ROOT/passwd"; mkdir -p "$ROOT/home/$u"',
+        "getent": 'grep "^$2:" "$ROOT/passwd"',
+        "chown": "true",
+    }.items():
+        (bin_ / name).write_text(f"#!/bin/bash\n{body}\n")
+        (bin_ / name).chmod(0o755)
+    (root / "passwd").write_text("")
+    env = {**os.environ, "ROOT": str(root), "PATH": f"{bin_}:{os.environ['PATH']}"}
+    script = script.replace("/etc/sudoers.d/", f"{root}/etc/sudoers.d/")
+    for _ in range(2):  # every boot: a second run changes nothing
+        assert subprocess.run(["bash", "-c", script], env=env).returncode == 0
+    for user in ("agent", "broker"):
+        keys = root / "home" / user / ".ssh" / "authorized_keys"
+        assert keys.read_text().startswith("ssh-ed25519 ") and keys.read_text().endswith(f" {user}\n")
+        assert stat.S_IMODE(keys.stat().st_mode) == 0o600
+        assert stat.S_IMODE(keys.parent.stat().st_mode) == 0o700
+    assert (root / "passwd").read_text().count("\n") == 2
+    assert (root / "etc/sudoers.d/90-claude-sandbox-agent").read_text() == "agent ALL=(ALL) NOPASSWD:ALL\n"
 
 
 def test_up_again_is_the_same_vm(make, gce):

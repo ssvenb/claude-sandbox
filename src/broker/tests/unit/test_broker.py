@@ -28,10 +28,11 @@ class Recorded(broker.Connection):
         b = broker.Broker({ME}, broker.Sources(roots, read_only), docker="docker", stage_dir="/nonexistent",
                           binding=False)
         super().__init__(b, None, ME)
-        self.calls, self.streams, self.images = [], [], images or {}
+        self.calls, self.streams, self.images, self.envs = [], [], images or {}, []
 
-    def run(self, argv):
+    def run(self, argv, env=None):
         self.calls.append(argv)
+        self.envs.append(env)
         if argv[0] == "ps":
             return MINE["Id"] + "\n" if f"label={api.OWNER}={ME}" in argv else ""
         if argv[:3] == api.INSPECT_CONTAINERS:
@@ -45,8 +46,9 @@ class Recorded(broker.Connection):
             return CID + "\n"
         return ""
 
-    def stream(self, argv, tty, interactive, started=None):
+    def stream(self, argv, tty, interactive, started=None, env=None):
         self.streams.append((argv, tty, interactive))
+        self.envs.append(env)
         return 0
 
     def ran(self):
@@ -79,6 +81,19 @@ def test_ops_on_the_callers_own_containers_go_by_their_id(tmp_path):
                                          ["start", "--attach", "--interactive", "a" * 64]]
     assert r.execute("sandbox.inspect", {"id": "sandbox-abc123"})["name"] == "sandbox-abc123"
     assert [c["name"] for c in r.execute("sandbox.list", {})] == ["sandbox-abc123"]
+
+
+def test_the_broker_hands_docker_env_values_in_its_environment_under_its_own(tmp_path, monkeypatch):
+    """#84: the value in docker's environment, not its argv; never over the broker's own PATH & co."""
+    ran = []
+    monkeypatch.setattr(broker.subprocess, "run", lambda argv, env, **kw: ran.append((argv, env)) or
+                        type("Done", (), {"returncode": 0, "stdout": CID, "stderr": ""})())
+    s = broker.Connection(broker.Broker({ME}, broker.Sources([str(tmp_path)]), docker="docker", stage_dir="/nonexistent",
+                                     binding=False), None, ME)
+    s.run(["create", "--env", "TOKEN", "--", "img"], env={"TOKEN": "t", "PATH": "/evil"})
+    [(argv, env)] = ran
+    assert argv == ["docker", "create", "--env", "TOKEN", "--", "img"]
+    assert env["TOKEN"] == "t" and env["PATH"] == s.env()["PATH"] and "t" not in argv
 
 
 @pytest.mark.parametrize("op, args", [

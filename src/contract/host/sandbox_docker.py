@@ -138,15 +138,15 @@ class LocalDocker(Docker, api.Executor):
         self.io = (stdin, stdout, stderr)
         return self.execute(op, args)
 
-    def run(self, argv):
-        done = subprocess.run(["docker", *argv], env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
+    def run(self, argv, env=None):
+        done = subprocess.run(["docker", *argv], env={**self.env, **(env or {})}, stdin=subprocess.DEVNULL, capture_output=True,
                               text=True, check=False)
         if done.returncode:
             message = done.stderr.strip() or f"docker {argv[0]} failed"
             raise (NoSuchContainer if "No such container" in message else DockerFailed)(message)
         return done.stdout
 
-    def stream(self, argv, tty, interactive, started=None):
+    def stream(self, argv, tty, interactive, started=None, env=None):
         stdin, stdout, stderr = self.io
         feed = None
         if not interactive or stdin is None:
@@ -157,7 +157,7 @@ class LocalDocker(Docker, api.Executor):
             stdin_arg = stdin
         else:
             stdin_arg, feed = subprocess.PIPE, _writer(stdin)
-        proc = subprocess.Popen(["docker", *argv], env=self.env, stdin=stdin_arg, stdout=stdout, stderr=stderr)
+        proc = subprocess.Popen(["docker", *argv], env={**self.env, **(env or {})}, stdin=stdin_arg, stdout=stdout, stderr=stderr)
         if feed:
             def write():
                 try:

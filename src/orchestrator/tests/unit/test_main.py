@@ -41,11 +41,17 @@ def orchestrate(sb, monkeypatch):
             self.record.finished = True
             return 0
 
+    def shown(argv, env):
+        """The argv as if each `--env NAME` whose value docker gets in its environment said it."""
+        env = env or {}
+        return [f"{a}={env[a]}" if i and argv[i - 1] == "--env" and a in env else a for i, a in enumerate(argv)]
+
     class Docker(sandbox_docker.LocalDocker):
         """This user's own Docker (the argv it builds is the broker's too), docker itself stood in
         for: what it builds and starts in .calls, what it looks up in .inspected."""
 
-        def run(self, argv):
+        def run(self, argv, env=None):
+            argv = shown(argv, env)
             if argv[0] == "images":  # the image, labelled with run.label
                 run.inspected.append(argv)
                 return "1" * 64 + "\n" if run.label else ""
@@ -57,8 +63,8 @@ def orchestrate(sb, monkeypatch):
             run.calls.append((argv, self.env))
             return "c" * 64 + "\n"
 
-        def stream(self, argv, tty, interactive, started=None):
-            run.calls.append((argv, self.env))
+        def stream(self, argv, tty, interactive, started=None, env=None):
+            run.calls.append((shown(argv, env), self.env))
             return run.codes["build" if argv[0] == "build" else "run"]
 
     monkeypatch.setattr(main, "Stage", Stage)

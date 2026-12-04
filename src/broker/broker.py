@@ -273,14 +273,14 @@ class Connection(api.Executor):
         return {"PATH": os.environ.get("PATH", "/usr/sbin:/usr/bin:/sbin:/bin"), "HOME": os.environ.get("HOME", "/root"),
                 "LANG": "C.UTF-8", "DOCKER_CLI_HINTS": "false", "BUILDX_BUILDER": "default"}
 
-    def run(self, argv):
-        done = subprocess.run([self.broker.docker, *argv], env=self.env(), stdin=subprocess.DEVNULL,
+    def run(self, argv, env=None):
+        done = subprocess.run([self.broker.docker, *argv], env={**(env or {}), **self.env()}, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, check=False)
         if done.returncode:
             raise DockerFailed(done.stderr.strip() or f"docker {argv[0]} failed")
         return done.stdout
 
-    def stream(self, argv, tty, interactive, started=None):
+    def stream(self, argv, tty, interactive, started=None, env=None):
         if tty:
             master, slave = os.openpty()
             self.tty = master
@@ -291,7 +291,8 @@ class Connection(api.Executor):
         with self.proc_lock:
             if self.gone:
                 return 130
-            self.proc = proc = subprocess.Popen([self.broker.docker, *argv], env=self.env(), start_new_session=True,
+            self.proc = proc = subprocess.Popen([self.broker.docker, *argv], env={**(env or {}), **self.env()},
+                                                start_new_session=True,
                                                 **stdio)
         pumps = []
         if tty:

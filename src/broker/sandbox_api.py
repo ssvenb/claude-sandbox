@@ -226,14 +226,39 @@ def parse_request(data):
 
 # --- the argv, from a checked request -------------------------------------------------------------
 
+# Names the docker client, the Go runtime or the C library it may link read from docker's own
+# environment (#84). An env value goes to docker as `--env NAME` alone, the value in docker's
+# environment (which only its own user and root may read, unlike its command line), unless its name
+# is one of these: those stay `--env NAME=VALUE`, so a request never sets docker's own (or, in the
+# broker, root's) PATH, LD_PRELOAD or DOCKER_HOST. Matched case-blind; one too many only stays visible.
+DOCKER_READS = re.compile(
+    r"(PATH|HOME|USER|LOGNAME|SHELL|PWD|TMPDIR|TZ|TZDIR|LANG|LANGUAGE|TERM|TERMINFO|NO_COLOR|"
+    r"GCONV_PATH|LOCPATH|NLSPATH|HOSTALIASES|RES_OPTIONS|LOCALDOMAIN|GLIBC_TUNABLES|NIS_PATH|"
+    r"SSH_AUTH_SOCK|SSH_ASKPASS|SSH_ASKPASS_REQUIRE|DISPLAY|"
+    r"GO[A-Z0-9]*|"  # the Go runtime's (GODEBUG, GOMAXPROCS, …): never an underscore
+    r"(LC|LD|MALLOC|DOCKER|BUILDX|BUILDKIT|COMPOSE|SSL|XDG|OTEL|NOTARY|TERMINFO)_.*|"
+    r".*_(PROXY|PATH|DIR|DIRS|FILE|SOCK|CONFIG))\Z", re.IGNORECASE)
+
+
+def hidden_env(env):
+    """Of a checked env, what goes in docker's environment, not on its command line."""
+    return {k: v for k, v in env.items() if not DOCKER_READS.match(k)}
+
+
+def env_argv(env):
+    argv = []
+    for k, v in env.items():
+        argv += ["--env", k if not DOCKER_READS.match(k) else f"{k}={v}"]
+    return argv
+
+
 def create_argv(a, owner, sources=None):
     """`docker create` for a checked sandbox.create. `sources`: what each mount's source is handed
     to docker as (the broker's staged copies), else the sources themselves."""
     argv = ["create", "--label", f"{OWNER}={owner}", "--pull", "never", "--name", a["name"]]
     argv += [flag for flag, on in (("--interactive", a["interactive"]), ("--tty", a["tty"]), ("--rm", a["remove"]),
                                    ("--init", a["init"])) if on]
-    for k, v in a["env"].items():
-        argv += ["--env", f"{k}={v}"]
+    argv += env_argv(a["env"])
     for n, m in enumerate(a["mounts"]):
         source = sources[n] if sources is not None else m["source"]
         argv += ["--volume", f"{source}:{m['target']}:{'ro' if m['readonly'] else 'rw'}"]
@@ -272,8 +297,7 @@ def exec_argv(a, cid):
     for flag, key in (("--user", "user"), ("--workdir", "workdir")):
         if a[key] is not None:
             argv += [flag, a[key]]
-    for k, v in a["env"].items():
-        argv += ["--env", f"{k}={v}"]
+    argv += env_argv(a["env"])
     argv += [flag for flag, on in (("--interactive", a["interactive"]), ("--tty", a["tty"])) if on]
     return [*argv, cid, *a["command"]]
 
@@ -374,11 +398,11 @@ class Executor:
 
     owner = 0
 
-    def run(self, argv):  # docker's stdout, or DockerFailed
+    def run(self, argv, env=None):  # docker's stdout, or DockerFailed; `env`: hidden_env's, added to docker's own
         raise NotImplementedError
 
-    def stream(self, argv, tty, interactive, started=None):  # docker with the caller's stdio: its exit status;
-        # `started`: a container this starts, whose staged mounts go once it runs (started())
+    def stream(self, argv, tty, interactive, started=None, env=None):  # docker with the caller's stdio: its exit
+        # status; `started`: a container this starts, whose staged mounts go once it runs (started())
         raise NotImplementedError
 
     def resolve(self, name):  # the id of the caller's container `name` (or NoSuchContainer)
@@ -419,7 +443,7 @@ class Executor:
             self.allow_image(a["image"])
             sources = self.stage(a["mounts"])
             try:
-                cid = self.run(create_argv(a, self.owner, sources)).strip()
+                cid = self.run(create_argv(a, self.owner, sources), env=hidden_env(a["env"])).strip()
             except BaseException:
                 self.unstage()
                 raise
@@ -442,7 +466,8 @@ class Executor:
             self.removed(cid)
             return {}
         if op == "sandbox.exec":
-            return self.stream(exec_argv(a, self.resolve(a["id"])), a["tty"], a["interactive"])
+            return self.stream(exec_argv(a, self.resolve(a["id"])), a["tty"], a["interactive"],
+                               env=hidden_env(a["env"]))
         if op == "sandbox.logs":
             return self.stream(logs_argv(a, self.resolve(a["id"])), False, False)
         if op == "sandbox.inspect":

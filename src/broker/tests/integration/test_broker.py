@@ -34,6 +34,9 @@ here = {{here!r}}
 with open(here + "/log", "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
 args = sys.argv[1:]
+with open(here + "/envlog", "a") as f:  # what each `--env NAME` alone finds in docker's environment
+    f.write(json.dumps({{a: os.environ.get(a) for i, a in enumerate(args) if i and args[i - 1] == "--env"
+                         and "=" not in a}}) + "\\n")
 state = here + "/containers.json"
 cs = json.load(open(state)) if os.path.exists(state) else []
 def value(flag):
@@ -123,7 +126,7 @@ def test_a_sandbox_is_created_owned_started_and_streams_its_stdio(box):
     cid = box.docker.create(name="sandbox-abc123", image="claude-agent:claude", interactive=True,
                             env={"A": "1"}, mounts=[{"source": f"{box.tmp}/w", "target": "/workspace"}])
     assert box.ran("create") == [["create", "--label", f"claude-sandbox.owner={os.getuid()}", "--pull", "never",
-                                  "--name", "sandbox-abc123", "--interactive", "--env", "A=1",
+                                  "--name", "sandbox-abc123", "--interactive", "--env", "A",
                                   "--volume", f"{box.tmp}/w:/workspace:rw", "--network", "bridge", "--", "claude-agent:claude"]]
     r, w = os.pipe()
     out = box.tmp / "out"
@@ -224,6 +227,23 @@ def test_the_broker_and_local_docker_run_the_same_argv(box):
     local.create(**request)
     via_broker, via_local = box.ran("create")
     assert via_broker == via_local
+
+
+def test_env_values_reach_docker_in_its_environment_never_its_command_line(box):
+    """#84: /proc/<pid>/cmdline is anyone's to read, /proc/<pid>/environ only its user's and root's."""
+    env = {"TOKEN": "s3cret", "SSH_PRIVATE_KEY": "-----BEGIN KEY-----\nabc\n-----END KEY-----\n", "HTTP_PROXY": "http://p"}
+    box.docker.create(name="sandbox-abc123", image="claude-agent:claude", env=env)
+    local = sandbox_docker.LocalDocker({**box.env, "PATH": f"{box.bin}:{os.environ['PATH']}"})
+    local.create(name="sandbox-def456", image="claude-agent:claude", env=env)
+    cid = box.docker.list()[0]["id"]
+    with open(box.tmp / "out", "wb") as f:
+        assert box.docker.exec(cid, ["true"], env={"TOKEN": "t2"}, stdin=None, stdout=f.fileno()) == 7
+    for argv in box.ran("create") + box.ran("exec"):
+        assert not any("s3cret" in a or "BEGIN" in a or "t2" in a for a in argv)
+        assert "HTTP_PROXY=http://p" in argv or argv[0] == "exec"  # one docker reads itself: as it was
+    envs = [json.loads(line) for line in (box.tmp / "envlog").read_text().splitlines()]
+    hidden = {"TOKEN": "s3cret", "SSH_PRIVATE_KEY": env["SSH_PRIVATE_KEY"]}
+    assert [e for e in envs if e] == [hidden, hidden, {"TOKEN": "t2"}]
 
 
 def test_a_user_the_broker_is_not_for_is_turned_away(short_tmp):

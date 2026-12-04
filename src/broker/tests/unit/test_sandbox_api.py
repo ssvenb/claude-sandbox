@@ -87,9 +87,9 @@ def test_a_create_argv_carries_only_flags_of_the_fixed_list_and_the_owner():
 def test_a_value_never_becomes_a_flag_of_its_own():
     """Every value goes as one argument after its flag, or after `--`: a command or an env value
     that looks like a flag stays a value."""
-    a = api.check("sandbox.create", {**CLEANUP, "env": {"X": "--privileged"}, "command": ["--privileged"]})
+    a = api.check("sandbox.create", {**CLEANUP, "env": {"HTTP_PROXY": "--privileged"}, "command": ["--privileged"]})
     argv = api.create_argv(a, 1)
-    assert argv[argv.index("--env") + 1] == "X=--privileged" and argv[-1] == "--privileged"
+    assert argv[argv.index("--env") + 1] == "HTTP_PROXY=--privileged" and argv[-1] == "--privileged"
     assert argv.index("--privileged") > argv.index("--")
 
 
@@ -128,3 +128,44 @@ def test_dockers_json_is_cut_down_to_the_api():
                  "ports": [{"container": 5173, "proto": "tcp", "host_ip": "127.0.0.1", "host_port": 49153}]}
     assert api.info({"Runtimes": {"runc": {}, "sysbox-runc": {}}, "ServerVersion": "27"}) == {
         "runtimes": ["runc", "sysbox-runc"], "version": "27"}
+
+
+# --- env values off docker's command line (#84) ----------------------------------------------------
+
+def test_an_env_value_goes_in_dockers_environment_not_on_its_command_line():
+    env = {"GITHUB_TOKEN": "ghp_secret", "SSH_PRIVATE_KEY": "-----BEGIN\nkey\n-----END\n", "GOOGLE_API_KEY": "g"}
+    for argv in (api.create_argv(api.check("sandbox.create", {**CLEANUP, "env": env}), 1),
+                 api.exec_argv(api.check("sandbox.exec", {"id": "x", "command": ["sh"], "env": env}), "c")):
+        assert [argv[i + 1] for i, a in enumerate(argv) if a == "--env"] == list(env)
+        assert not any("secret" in a or "BEGIN" in a for a in argv)
+    assert api.hidden_env(env) == env
+
+
+@pytest.mark.parametrize("name", [
+    "PATH", "HOME", "LD_PRELOAD", "LD_LIBRARY_PATH", "ld_preload", "DOCKER_HOST", "DOCKER_CONFIG", "BUILDX_BUILDER",
+    "HTTPS_PROXY", "no_proxy", "GODEBUG", "GOMAXPROCS", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_FILE", "MALLOC_ARENA_MAX",
+    "GLIBC_TUNABLES", "GCONV_PATH", "XDG_CONFIG_HOME", "OTEL_EXPORTER_OTLP_ENDPOINT", "TZ"])
+def test_a_name_docker_itself_reads_stays_on_the_command_line(name):
+    """Never docker's own (in the broker: root's) environment, so a request cannot preload a library
+    into it or point it at another daemon."""
+    a = api.check("sandbox.create", {**CLEANUP, "env": {name: "/tmp/x", "TOKEN": "t"}})
+    assert api.hidden_env(a["env"]) == {"TOKEN": "t"}
+    argv = api.create_argv(a, 1)
+    assert [argv[i + 1] for i, x in enumerate(argv) if x == "--env"] == [f"{name}=/tmp/x", "TOKEN"]
+
+
+def test_the_executor_hands_docker_the_values_it_left_off():
+    seen = []
+
+    class Fake(api.Executor):
+        def run(self, argv, env=None):
+            seen.append((argv[0], env))
+            return "c" * 64
+
+        def stream(self, argv, tty, interactive, started=None, env=None):
+            seen.append((argv[0], env))
+            return 0
+
+    Fake().execute("sandbox.create", {**CLEANUP, "env": {"TOKEN": "t", "PATH": "/p"}})
+    Fake().execute("sandbox.exec", {"id": "x", "command": ["sh"], "env": {"TOKEN": "u"}})
+    assert seen == [("create", {"TOKEN": "t"}), ("exec", {"TOKEN": "u"})]

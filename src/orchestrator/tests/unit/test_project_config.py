@@ -167,7 +167,7 @@ def test_the_authentication_types_are_those_the_plugins_and_agents_declare(sb):
 def test_the_repos_plugins_and_agents_declare_every_type_the_core_used_to_list():
     from orchestrator import auth
     assert set(auth.types({})) == {"github-app", "gcp-service-account", "api-key", "oauth2-client",
-                                   "netbird-setup-key", "claude-token", "copilot-token"}
+                                   "netbird-pat", "netbird-setup-key", "claude-token", "copilot-token"}
 
 
 @pytest.mark.parametrize("kinds, message", [

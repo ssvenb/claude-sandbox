@@ -1,13 +1,14 @@
 {
   "name": "netbird",
   "title": "NetBird mesh network",
-  "description": "Enrolls the container as its own NetBird peer, so the agent reaches a private mesh network without the host's peer or the NetBird PAT ever entering the sandbox.",
+  "description": "Enrolls the container as its own NetBird peer, so the agent reaches a private mesh network without the host's peer or the NetBird PAT ever entering the sandbox: given a netbird-pat, the host mints a single-use, ephemeral, short-lived setup key for each run, limited to the configured groups, and deletes it and the run's peer when the run ends.",
   "scope": "project",
   "priority": 5,
   "provides": ["mesh-network"],
   "requires": [],
   "requiredEnv": ["NB_AUTH"],
   "authTypes": {
+    "netbird-pat": {"required": ["key"], "optional": ["managementUrl"], "secrets": ["key"]},
     "netbird-setup-key": {"required": ["key"], "optional": ["managementUrl"], "secrets": ["key"]}
   },
   "settings": [
@@ -15,20 +16,33 @@
       "key": "auth",
       "env": "NB_AUTH",
       "type": "auth",
-      "auth": "netbird-setup-key",
-      "label": "Setup key",
-      "description": "The netbird-setup-key the peer enrols with (preferably ephemeral; never the NetBird PAT), and the management server it belongs to.",
-      "fills": {
-        "key": "NB_SETUP_KEY",
-        "managementUrl": "NB_MANAGEMENT_URL"
-      }
+      "auth": ["netbird-pat", "netbird-setup-key"],
+      "label": "Credential",
+      "description": "A netbird-pat (preferred): a personal access token, of a service user allowed to manage setup keys and peers, that stays on the host, which mints a setup key for each run with it (single-use, ephemeral, expiring after Key lifetime, limited to Groups) and deletes it and the run's peer when the run ends. Or a netbird-setup-key (weaker): a key you made, handed to the container as is, which the agent can read and reuse for as long as it is valid. Either's managementUrl names a self-hosted server (default: NetBird Cloud); a netbird-pat's must also serve the REST API under /api."
+    },
+    {
+      "key": "groups",
+      "type": "list",
+      "items": {"type": "string", "placeholder": "sandboxes"},
+      "label": "Groups",
+      "description": "A netbird-pat only, and required with one: the groups (names or IDs) the run's peer joins, and so the access policies it falls under. Give it groups whose policies allow no more than the agent should reach."
+    },
+    {
+      "key": "keyExpiry",
+      "env": "NB_KEY_EXPIRY",
+      "type": "integer",
+      "label": "Key lifetime (seconds)",
+      "description": "A netbird-pat only: how long the setup key minted for a run is valid. It is minted before the image is built, so a long build counts against it.",
+      "default": 600,
+      "min": 60,
+      "max": 86400
     },
     {
       "key": "hostname",
       "env": "NB_HOSTNAME",
       "type": "string",
       "label": "Peer name",
-      "description": "Name in the NetBird dashboard.",
+      "description": "Name in the NetBird dashboard. With a netbird-pat, the peer of this name is deleted when the run ends.",
       "placeholder": "sandbox-<RUN_ID>"
     }
   ]

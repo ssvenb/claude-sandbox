@@ -135,7 +135,7 @@ WEB_JSON='{"lists":[],"notes":[],"session_items":[],"run_items":[],"live":[],"co
 # and a session's own row (web_session_item, web_run_items,
 # web_tie_items). An item is {title, url} plus optional `ref` (a short id shown first, "#12"),
 # `note` ("Draft"), `status` ("ok", "fail" or "pending", e.g. a pull request's CI; "done",
-# e.g. a merged one) with its `status_text`, and anything a later plugin may want to read, such as the `branch` of a pull
+# e.g. a merged one) with its `status_text`, `icon` (one the page draws before the ref: "vm"), and anything a later plugin may want to read, such as the `branch` of a pull
 # request. On a session's row it is a button opening `url` in a tab of its own, showing its status
 # mark and `ref`.
 #

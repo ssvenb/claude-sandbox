@@ -143,6 +143,7 @@ class Item(Shape):
     ref: Optional[str] = None
     port: Optional[int] = Field(None, description="The port a running session serves it on: a live server (dev-server's demo)")
     up: Optional[bool] = Field(None, description='It answers yet: a demo is published before its server listens')
+    icon: Optional[str] = Field(None, description='An icon of the page\'s drawn before its ref ("vm"); one it lacks, none')
     note: Optional[str] = None
     status: Optional[ItemStatus] = None
     status_text: Optional[str] = None

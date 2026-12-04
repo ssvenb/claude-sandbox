@@ -399,6 +399,50 @@ def test_a_vm_google_deleted_is_forgotten_and_up_makes_another(make, gce):
     assert "vm" in b.up() and gce.instances
 
 
+# --- the web UI -----------------------------------------------------------------------------
+
+def test_the_vm_is_a_chip_on_its_runs_session_while_it_exists(make, tmp_path):
+    items = tmp_path / "items.json"
+    items.write_text(json.dumps([{"run_id": "other1", "title": "VM", "url": "u"}]))
+    b = make(items_file=str(items))
+    assert json.loads(items.read_text()) == [{"run_id": "other1", "title": "VM", "url": "u"}]
+    b.up()
+    other, mine = json.loads(items.read_text())
+    assert other["run_id"] == "other1"
+    assert mine == {"run_id": "abc123", "ref": "VM", "icon": "vm",
+                    "title": f"VM sandbox-vm-abc123: n2-standard-4 in {b.zone}",
+                    "url": f"https://console.cloud.google.com/compute/instancesDetail/zones/{b.zone}/instances/"
+                           f"sandbox-vm-abc123?project={fake.PROJECT}"}
+    b.down("asked to")
+    assert json.loads(items.read_text()) == [{"run_id": "other1", "title": "VM", "url": "u"}]
+
+
+def test_a_vm_google_deleted_is_no_chip_any_more(make, gce, tmp_path):
+    items = tmp_path / "items.json"
+    b = make(items_file=str(items))
+    b.up()
+    gce.instances.clear()
+    b.probe = None
+    b.clock.now += broker.PROBE_EVERY
+    b.tick()
+    assert json.loads(items.read_text()) == []
+
+
+def test_publish_starts_a_missing_or_broken_file_afresh(tmp_path):
+    items = tmp_path / "items.json"
+    broker.publish(str(items), "abc123", {"title": "VM", "url": "u"})
+    assert json.loads(items.read_text()) == [{"title": "VM", "url": "u", "run_id": "abc123"}]
+    items.write_text("{not json")
+    broker.publish(str(items), "abc123", None)
+    assert json.loads(items.read_text()) == []
+
+
+def test_without_an_items_file_nothing_is_published(make, tmp_path):
+    b = make()
+    b.up()
+    assert not list(tmp_path.glob("**/*.json"))
+
+
 # --- the run's start ------------------------------------------------------------------------
 
 def test_a_resumed_run_keeps_its_vm_while_its_keys_are_still_there(make, gce, tmp_path):

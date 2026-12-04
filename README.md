@@ -737,7 +737,8 @@ requests, issues, …) and a **session's window**, where an item is a small
 button with its status mark and `ref` that opens its `url` in a tab of its own (a run's pull
 request, with its CI). An item is `{title, url}` plus optional `ref` (a short id shown first,
 `#12`), `note` (`Draft`), `status` (`ok`, `fail` or `pending`: a mark before it, e.g. CI) with its
-`status_text`, and any field a later plugin may read.
+`status_text`, `icon` (one of the page's, drawn before the `ref`: `vm`; one it lacks, none), and
+any field a later plugin may read.
 
 | Call | Puts on the page |
 |------|------------------|
@@ -1024,6 +1025,11 @@ tries them in name order, creating the VM in the first with room. A zone out of 
 anything else (a permission, the quota) ends it there, as no other zone would fix it. Only when no
 zone has room does `vm up` exit 4. `vm status` says which zone the VM is in, and `vm down`, the idle
 watch and a resumed run go to that zone.
+
+**In the web UI.** While the VM exists, the run's session card and its chat header show a **VM** chip
+with a server icon, which opens the VM in the Google Cloud console. The broker writes it to
+`~/.local/state/claude-sandbox/gcp-vm/items.json` (every run's, under a lock), which `web.sh` hands
+the web server as `web_live_items`; it goes when the VM does.
 
 **SSH.** The broker makes two keys per run: its own, which never leaves this machine, and the
 agent's, which `agent-init.sh` fetches into `~/.ssh/gcp-vm`. Both go into the VM's

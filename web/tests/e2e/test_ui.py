@@ -966,8 +966,8 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
     # A group's settings, behind its gear: who works on the repo, for every project of it.
     board.click("button[aria-label='Settings of group work']")
     board.wait_for_selector("dialog[open] form h2:text-is('work')")
-    assert board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)") == ["plugin-git-workspace"]
-    assert not board.query_selector("dialog[open] .nav")  # one section: no nav
+    assert board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)") == ["plugin-gcp-vm", "plugin-git-workspace"]
+    board.click("dialog[open] [data-nav='plugin-git-workspace']")  # two sections: one at a time
     assert not board.query_selector("[name='plugins.git-workspace.baseBranch']")  # the project's
     board.fill("input[name='plugins.git-workspace.branchPrefix']", "bot")
     board.click("dialog button[type=submit]")

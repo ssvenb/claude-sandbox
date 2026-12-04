@@ -32,6 +32,9 @@ mkdir -p -m 700 "$GCP_VM_DIR/sandbox"
 GCP_VM_PID_FILE=$GCP_VM_DIR/broker.pid
 GCP_VM_LOG=$GCP_VM_DIR/broker.log
 GCP_VM_SOCK=$GCP_VM_DIR/sandbox/vm.sock
+# Where the broker shows the run's VM to the web UI while it exists (web.sh), one file for every run.
+GCP_VM_ITEMS=$HOME/.local/state/claude-sandbox/gcp-vm/items.json
+mkdir -p "${GCP_VM_ITEMS%/*}"
 
 # A broker of this run still going (its run.sh killed, the run resumed): it ends, and its VM with it.
 if _pid=$(cat "$GCP_VM_PID_FILE" 2>/dev/null) && kill -0 "$_pid" 2>/dev/null; then
@@ -42,7 +45,8 @@ unset _pid
 rm -f "$GCP_VM_SOCK"
 
 GCP_VM_ARGS=(--state-dir "$GCP_VM_DIR" --run-id "$RUN_ID" --project "$GCP_VM_PROJECT" --region "$GCP_VM_REGION"
-             --service-account "$GCP_VM_SERVICE_ACCOUNT" --owner-pid "$$")
+             --service-account "$GCP_VM_SERVICE_ACCOUNT" --owner-pid "$$"
+             --items-file "$GCP_VM_ITEMS")
 [ -z "${GCP_VM_CREDENTIAL_FILE:-}" ] || GCP_VM_ARGS+=(--credential-file "$GCP_VM_CREDENTIAL_FILE")
 [ -z "${GCP_VM_MACHINE_TYPE:-}" ] || GCP_VM_ARGS+=(--machine-type "$GCP_VM_MACHINE_TYPE")
 [ -z "${GCP_VM_DISK_GB:-}" ] || GCP_VM_ARGS+=(--disk-gb "$GCP_VM_DISK_GB")

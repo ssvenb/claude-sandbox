@@ -95,8 +95,12 @@ def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_
     assert ui(vscode, Host="evil.example").status == 403
     assert ui("/plugins/token-auth/0a1b2c/").status == 502  # serves nothing
     assert ui("/pluginsx").status == 404
-    # The run's session deleted: its container and data directory go with it.
+    homes = ui.tmp / ".local/state/claude-sandbox/claude-home"
+    (homes / "0a1b2c/projects").mkdir(parents=True)
+    (homes / "ffffff").mkdir()  # another run's
+    # The run's session deleted: its container and data directory go with it, and its agent's home copy.
     assert json.load(ui(f"/api/sessions/{s['id']}", method="DELETE")) == {"failed": []}
+    assert not (homes / "0a1b2c").exists() and (homes / "ffffff").is_dir()
     assert not store.exists() and f"claude-sandbox-vscode-{os.getuid()}-0a1b2c" in Path(f"{docker}.rm").read_text()
     assert ui(vscode).status == 502  # nor is it started again
 
@@ -419,12 +423,12 @@ def test_serve_oauth_runs_the_server_behind_the_proxy_and_ends_with_it(tmp_path)
         p.kill()
 
 
-def test_an_agents_sign_in_over_http_redirects_to_its_link_and_takes_its_code_once(signing_agent, tmp_path, monkeypatch):
+def test_an_agents_sign_in_over_http_gives_its_link_and_takes_its_code_once(signing_agent, tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     call = api_server(tmp_path, monkeypatch)
     try:
-        status, _, headers = call("GET", "/api/agents/a/sign-in")  # a link the page follows: no fetch
-        assert (status, headers["Location"]) == (302, "https://claude.com/x?a=1")
+        assert call("GET", "/api/agents/a/sign-in")[0] == 405  # no GET starts one: an <img> could
+        assert call("POST", "/api/agents/a/sign-in/start")[:2] == (200, {"url": "https://claude.com/x?a=1"})
         assert call("POST", "/api/agents/a/sign-in", {"code": "good"})[:2] == (200, {})
         assert call("POST", "/api/agents/a/sign-in", {"code": "good"})[:2] == (409, {"error": "no sign-in under way: start it again"})
         assert call("GET", "/api/agents/a/sign-in-status")[0] == 400  # it declares no sign-in check

@@ -105,12 +105,13 @@ describe('sessions', () => {
   });
 
   it("updates the server, and signs an agent in on it", async () => {
-    expect(server.signInUrl('claude')).toBe('/api/agents/claude/sign-in');
     await server.syncServer();
+    await server.startSignIn('claude');
     await server.sendSignInCode('claude', '1234');
     await server.getSignInStatus('claude');
     expect(calls).toEqual([
       ['POST', '/api/server/sync', undefined],
+      ['POST', '/api/agents/claude/sign-in/start', undefined],
       ['POST', '/api/agents/claude/sign-in', { code: '1234' }],
       ['GET', '/api/agents/claude/sign-in-status', undefined],
     ]);

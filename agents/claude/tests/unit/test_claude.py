@@ -343,3 +343,20 @@ def test_claudes_plan_waits_for_the_pages_go_ahead(tmp_path, bridge, wrapped_sdk
     assert json.loads(b.until(lambda e: e["type"] == "result")["output"]) == decided
     b.close()
 
+
+
+def test_claude_forget_run_deletes_the_runs_home_copy_alone(sb, claude_home):
+    """#86: once the run is gone for good (forget-run.sh, run by a driver), so is its copy."""
+    import subprocess
+    from pathlib import Path
+    homes = sb.home / ".local/state/claude-sandbox/claude-home"
+    sb.bash(CLAUDE_STAGE).ok()
+    (homes / "def456").mkdir()  # another run's
+    assert (homes / "abc123/projects").is_dir()
+    script = Path(__file__).parents[2] / "forget-run.sh"
+    subprocess.run(["sh", str(script)], env={"PATH": os.environ["PATH"], "HOME": str(sb.home), "RUN_ID": "abc123"}, check=True)
+    assert sorted(p.name for p in homes.iterdir()) == ["def456"] and claude_home.is_dir()
+    # No RUN_ID: it deletes nothing (rather than every run's).
+    assert subprocess.run(["sh", str(script)], env={"PATH": os.environ["PATH"], "HOME": str(sb.home)},
+                          capture_output=True).returncode != 0
+    assert (homes / "def456").is_dir()

@@ -72,9 +72,11 @@ export const saveGroup = (name: string, config: JsonObject) => put<ProjectConfig
 // The server itself, and the agents' sign-ins on it.
 /** Pulls main, runs install.sh and, under systemd, restarts the server. */
 export const syncServer = () => post<{ restarting: boolean }>('/api/server/sync');
-/** A link to follow, not to fetch: it starts the agent's sign-in and goes on to its page. */
-export const signInUrl = (agent: string) => `/api/agents/${part(agent)}/sign-in`;
-export const sendSignInCode = (agent: string, code: string) => post(signInUrl(agent), { code });
+const signIn = (agent: string) => `/api/agents/${part(agent)}/sign-in`;
+/** Starts the agent's sign-in (dropping one under way): the link to its page. A POST, never a link
+ *  to follow, so no other site can start one (and cancel yours). */
+export const startSignIn = (agent: string) => post<{ url: string }>(`${signIn(agent)}/start`);
+export const sendSignInCode = (agent: string, code: string) => post(signIn(agent), { code });
 export const getSignInStatus = (agent: string) => api<{ signedIn: boolean }>(`/api/agents/${part(agent)}/sign-in-status`);
 
 const suggested = new Map<string, Promise<Suggestions>>();

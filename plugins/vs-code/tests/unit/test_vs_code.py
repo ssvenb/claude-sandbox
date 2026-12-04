@@ -59,20 +59,22 @@ def test_vs_code_names_a_url_repos_dir_after_the_repo(sb):
         assert run.mounts == [f"{sb.home}/.agent-workspaces/widgets-20260102-abc123:/workspace"]
 
 
-def test_vs_code_cleanup_can_be_turned_off(sb):
+def test_vs_code_always_removes_the_mirror_on_exit(sb):
+    """#86: no setting keeps it, so mirrors cannot pile up on this machine run after run; nor does a
+    VS_CODE_CLEANUP=0 from before, in the project's file or your environment."""
     mirrors = sb.home / ".agent-workspaces"
-    sb.plugin("vs-code", VS_CODE_CLEANUP=0).ok()
-    assert (mirrors / "project-20260102-abc123").is_dir()
+    sb.config({"plugins": {"vs-code": {"cleanup": False}}})
+    run = sb.plugin("vs-code", VS_CODE_CLEANUP=0).ok()
+    assert "Removing" in run.out and not (mirrors / "project-20260102-abc123").exists()
 
 
 def test_vs_code_resume_reuses_and_empties_the_runs_dir(sb):
     old = sb.home / ".agent-workspaces/project-20251231-abc123"
     old.mkdir(parents=True)
     (old / "uncommitted.txt").write_text("x")
-    run = sb.plugin("vs-code", RESUME=1, VS_CODE_CLEANUP=0).ok()
+    run = sb.plugin("vs-code", RESUME=1).ok()
     assert run.mounts == [f"{old}:/workspace"]
     assert "Clearing" in run.out
-    assert list(old.iterdir()) == []
 
 
 def test_vs_code_tells_the_page_where_a_runs_checkout_is(sb, described):
@@ -82,8 +84,8 @@ def test_vs_code_tells_the_page_where_a_runs_checkout_is(sb, described):
 
 
 def test_vs_code_mirrors_into_one_place_that_nothing_moves(sb):
-    """Its directory is no setting: ~/.agent-workspaces, whatever your environment exports."""
-    assert [s["key"] for s in json.loads((REPO / "plugins/vs-code/plugin.json").read_text())["settings"]] == ["cleanup"]
+    """Its directory is no setting, nor anything else: ~/.agent-workspaces, whatever your environment exports."""
+    assert "settings" not in json.loads((REPO / "plugins/vs-code/plugin.json").read_text())
     run = sb.plugin("vs-code", AGENT_WORKSPACE_DIR=sb.tmp / "elsewhere", VS_CODE_DIR=sb.tmp / "elsewhere").ok()
     assert run.mounts == [f"{sb.home}/.agent-workspaces/project-20260102-abc123:/workspace"]
 

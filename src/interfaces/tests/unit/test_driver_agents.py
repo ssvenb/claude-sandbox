@@ -175,3 +175,32 @@ def test_a_hook_runs_in_the_environment_it_is_given(agent, tmp_path):
 def test_a_refusal_is_the_interfaces_own():
     """What a driver catches: a HookFailed is a Die, and NoSignIn one of them."""
     assert issubclass(signin.NoSignIn, signin.HookFailed) and issubclass(signin.HookFailed, signin.Die)
+
+
+# --- a run gone for good ------------------------------------------------------------------------------
+
+def test_a_run_gone_for_good_runs_each_agents_forget_run_sh_with_its_id(agent, tmp_path):
+    """#86: what an agent keeps of a run on this machine (its home copy) goes once the run does."""
+    (tmp_path / "agents/a/forget-run.sh").write_text('echo "$RUN_ID" > "${0%/*}/forgot"\n')
+    (tmp_path / "agents/b/forget-run.sh").write_text('echo "$RUN_ID" > "${0%/*}/forgot"\n')
+    (tmp_path / "agents/c").mkdir()  # no manifest: no agent
+    (tmp_path / "agents/c/forget-run.sh").write_text('echo "$RUN_ID" > "${0%/*}/forgot"\n')
+    assert signin.forget_run("0a1b2c") == []
+    assert [(tmp_path / f"agents/{n}/forgot").read_text() for n in "ab"] == ["0a1b2c\n"] * 2
+    assert not (tmp_path / "agents/c/forgot").exists()
+
+
+def test_a_forget_run_sh_that_fails_says_why_and_the_others_still_run(agent, tmp_path):
+    (tmp_path / "agents/a/forget-run.sh").write_text("echo 'files owned by root' >&2; exit 1\n")
+    (tmp_path / "agents/b/forget-run.sh").write_text('touch "${0%/*}/forgot"\n')
+    assert signin.forget_run("0a1b2c") == ["a: files owned by root"]
+    assert (tmp_path / "agents/b/forgot").exists()
+
+
+@pytest.mark.parametrize("run_id", ["", "../x", "0A1B2C", "0a1b2c/..", None, "0a1b2"])
+def test_only_a_run_id_is_forgotten(agent, tmp_path, run_id):
+    """It ends up in a path the hooks delete."""
+    (tmp_path / "agents/a/forget-run.sh").write_text('touch "${0%/*}/forgot"\n')
+    with pytest.raises(signin.HookFailed, match="not a run id"):
+        signin.forget_run(run_id)
+    assert not (tmp_path / "agents/a/forgot").exists()

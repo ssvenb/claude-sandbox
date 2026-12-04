@@ -330,6 +330,10 @@ export interface SideId {
   id: string;
 }
 
+export interface SignInLink {
+  url: string;
+}
+
 export interface SignInStatus {
   signedIn: boolean;
 }

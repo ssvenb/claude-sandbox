@@ -257,3 +257,18 @@ def test_copilots_plan_waits_for_the_pages_go_ahead(tmp_path, bridge, wrapped_sd
     b.say(type="answer", id=asked["id"], **said)
     assert json.loads(b.until(lambda e: e["type"] == "text" and e["id"] == "answered")["text"]) == decided
     b.close()
+
+
+def test_copilot_forget_run_deletes_the_runs_home_copy_alone(proxied):
+    """#86: once the run is gone for good (forget-run.sh, run by a driver), so is its copy."""
+    import subprocess
+    from pathlib import Path
+    sb = proxied
+    state = sb.tmp / "state"
+    homes = state / "claude-sandbox/copilot-home"
+    (homes / "abc123/session-state").mkdir(parents=True)
+    (homes / "def456").mkdir()  # another run's
+    script = Path(__file__).parents[2] / "forget-run.sh"
+    subprocess.run(["sh", str(script)], env={"PATH": os.environ["PATH"], "HOME": str(sb.home), "XDG_STATE_HOME": str(state),
+                                             "RUN_ID": "abc123"}, check=True)
+    assert sorted(p.name for p in homes.iterdir()) == ["def456"]

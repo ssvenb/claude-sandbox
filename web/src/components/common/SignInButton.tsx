@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { message } from '../../api/client';
-import { getSignInStatus, sendSignInCode, signInUrl } from '../../api/sessions';
+import { getSignInStatus, sendSignInCode, startSignIn } from '../../api/sessions';
 
 interface Props {
   /** The agent whose `signIn` (its agent.json) the server runs: agents/<agent>. */
@@ -40,8 +40,8 @@ export function SignInRow({ agent, label, icon }: Props & { icon?: ReactNode }) 
   );
 }
 
-/** Signs an agent's CLI on the server in afresh: a tab the server sends on to the sign-in page its
- *  command prints, and a dialog here for the code that page ends on. Asked for from the agent's row
+/** Signs an agent's CLI on the server in afresh: a tab sent on to the sign-in page its command
+ *  prints (startSignIn), and a dialog here for the code that page ends on. Asked for from the agent's row
  *  in the Agents settings (SignInRow); and when the server finds it signed out (its `signedIn`, on
  *  load and each time the page comes back into view), it asks to sign in again; a No holds until it
  *  is seen signed in once more. The dashboard holds it all the time. */
@@ -69,9 +69,18 @@ export function SignIn({ agent, label }: Props) {
 
   const open = () => {
     ask.current!.close();
-    window.open(signInUrl(agent), '_blank');  // a real link, so no popup blocker
+    // Opened on the click, so no popup blocker; sent on once the server has the link.
+    const tab = window.open('', '_blank');
     setError('');
     dialog.current!.showModal();
+    if (tab) tab.opener = null;  // the sign-in page gets no handle on this one
+    startSignIn(agent).then(({ url }) => {
+      if (tab) tab.location.href = url;
+      else setError(`Open ${url} to sign in.`);
+    }, err => {
+      tab?.close();
+      setError(message(err));
+    });
   };
   const opener = useRef(open);
   opener.current = open;

@@ -73,6 +73,7 @@ def api(tmp_path, monkeypatch):
         await api_app.app(scope, receive, send)
     monkeypatch.setattr(state, "sessions", {"c1": Chat()})
     monkeypatch.setattr(state, "described", {})
+    monkeypatch.setattr(sessions, "forget_run", lambda run_id: [])  # no agent's hook on this machine
     client = TestClient(app, raise_server_exceptions=False, follow_redirects=False)
     client.chat = state.sessions["c1"]
     return client
@@ -211,6 +212,18 @@ def test_deleting_a_runs_last_session_ends_its_plugin_servers(api, monkeypatch):
     assert api.delete("/api/sessions/c3").json() == {"failed": []} and len(ended) == 1
 
 
+def test_deleting_a_runs_last_session_drops_what_its_agent_kept_of_it(api, monkeypatch):
+    """#86: the run's agent home copy (its conversations) went nowhere, and piled up on the host."""
+    forgotten = []
+    monkeypatch.setattr(sessions, "forget_run", lambda run_id: forgotten.append(run_id) or ["claude: busy"])
+    state.sessions["c2"] = Chat("c2")  # the run goes on in another session
+    assert api.delete("/api/sessions/c1").json() == {"failed": []} and forgotten == []
+    assert api.delete("/api/sessions/c2").json() == {"failed": ["claude: busy"]} and forgotten == ["0a1b2c"]
+    state.sessions["c3"] = Chat("c3")
+    state.sessions["c3"].run_id = None  # never got a run
+    assert api.delete("/api/sessions/c3").json() == {"failed": []} and forgotten == ["0a1b2c"]
+
+
 def test_what_deleting_a_session_offers_to_tidy_is_asked_afresh(api, monkeypatch):
     described = []
     monkeypatch.setattr(plugins, "describe", lambda project, keep=False: described.append((project, keep)))
@@ -323,15 +336,23 @@ def test_authentications_and_their_files_are_read_saved_and_deleted(api, monkeyp
     assert done == [{"x": {"type": "api-key"}}, ("coder", "privateKeyFile", b"\x00key"), ("coder", "privateKeyFile", None)]
 
 
-def test_an_agents_sign_in_is_a_link_to_follow_then_its_code(api, monkeypatch):
+def test_an_agents_sign_in_is_started_by_a_post_for_its_link_then_its_code(api, monkeypatch):
     codes = []
     monkeypatch.setattr(signin, "sign_in", lambda agent: f"https://claude.com/{agent}")
     monkeypatch.setattr(signin, "sign_in_code", lambda agent, code: codes.append((agent, code)))
     monkeypatch.setattr(signin, "signed_in", lambda agent: agent == "a")
-    got = api.get("/api/agents/a/sign-in")
-    assert (got.status_code, got.headers["Location"]) == (302, "https://claude.com/a")
+    assert api.post("/api/agents/a/sign-in/start").json() == {"url": "https://claude.com/a"}
     assert api.post("/api/agents/a/sign-in", json={"code": "c"}).json() == {} and codes == [("a", "c")]
     assert api.get("/api/agents/a/sign-in-status").json() == {"signedIn": True}
+
+
+def test_no_get_starts_an_agents_sign_in(api, monkeypatch):
+    """#86: a GET passes guard() without an Origin, so any page could start one with an <img>."""
+    started = []
+    monkeypatch.setattr(signin, "sign_in", lambda agent: started.append(agent) or "https://claude.com/a")
+    for path in ("/api/agents/a/sign-in", "/api/agents/a/sign-in/start"):
+        assert api.get(path, follow_redirects=False).status_code == 405
+    assert started == []
 
 
 def test_the_pages_are_the_built_apps_index_or_how_to_build_it(api, monkeypatch, tmp_path):

@@ -387,7 +387,7 @@ def test_the_coupling_this_replaced_would_be_reported():
 # --- a driver and what the sandbox ships -----------------------------------------------------------
 
 # The files a driver would read or run to know what the sandbox ships, or to run an agent's hooks.
-MANIFEST_NAMES = re.compile(r"\b(?:(?:plugin|agent|kernel)\.json|after-sign-in\.sh)\b")
+MANIFEST_NAMES = re.compile(r"\b(?:(?:plugin|agent|kernel)\.json|after-sign-in\.sh|forget-run\.sh)\b")
 
 
 def manifest_reads(path: str, text: str) -> list[str]:
@@ -406,6 +406,7 @@ def test_a_driver_reads_no_manifest_and_runs_no_hook_itself():
     ('for m in root.glob("*/plugin.json"):\n    pass\n', ["plugin.json"]),
     ('path = paths.AGENTS / name / "agent.json"\n', ["agent.json"]),
     ('subprocess.run(["sh", str(found / "after-sign-in.sh")])\n', ["after-sign-in.sh"]),
+    ('shutil.rmtree(paths.AGENTS / name / "forget-run.sh")\n', ["forget-run.sh"]),
     ('"""Reads what agent.json says."""\n# kernel.json too\nx = 1\n', []),
 ])
 def test_a_manifest_read_is_seen_and_a_docstring_is_not(text, found):

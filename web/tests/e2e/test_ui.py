@@ -1105,7 +1105,7 @@ def test_the_menus_sign_in_to_claude_opens_its_page_and_takes_the_code_in_a_dial
     def sign_in():
         with board.context.expect_page() as tab:
             board.click("[data-card='agents-claude-code'] button[aria-label='Sign in to Claude']")
-        tab.value.wait_for_url(page)  # the server sent the tab on to the page claude printed
+        tab.value.wait_for_url(page)  # the page sent the tab on to the link claude printed
         tab.value.close()
 
     board.click("button[aria-label='Agents']")  # signing an agent in: a row of its section in the Agents settings

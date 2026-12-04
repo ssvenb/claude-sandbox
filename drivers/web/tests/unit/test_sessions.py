@@ -640,3 +640,15 @@ def test_a_snapshot_is_everything_a_page_draws_the_session_from():
     snap = s.snapshot()
     assert set(snap) == {"type", "events", "info", "todos", "tasks", "sides", "ready", "status", "session"}
     assert (snap["type"], snap["ready"], snap["status"], snap["session"]["id"]) == ("snapshot", True, "idle", s.id)
+
+
+def test_forgetting_a_run_says_what_failed_and_a_refusal_too(monkeypatch):
+    """forget_run(): the driver interface's agents.forget_run, a refusal (a Die) one more failure."""
+    from interfaces.driver.host import Die, agents
+    monkeypatch.setattr(agents, "forget_run", lambda run_id: [f"claude: {run_id} busy"])
+    assert sessions.forget_run("0a1b2c") == ["claude: 0a1b2c busy"]
+
+    def refuse(run_id):
+        raise Die("not a run id: 'x'")
+    monkeypatch.setattr(agents, "forget_run", refuse)
+    assert sessions.forget_run("x") == ["not a run id: 'x'"]

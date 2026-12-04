@@ -6,15 +6,5 @@
   "priority": 15,
   "provides": ["workspace-mirror"],
   "requires": [],
-  "requiredEnv": [],
-  "settings": [
-    {
-      "key": "cleanup",
-      "env": "VS_CODE_CLEANUP",
-      "type": "boolean",
-      "label": "Delete the mirror on exit",
-      "description": "Off keeps it for inspection, one leftover directory per run.",
-      "default": true
-    }
-  ]
+  "requiredEnv": []
 }

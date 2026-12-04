@@ -479,7 +479,7 @@ enabled plugins' `install.sh` execute and a disabled plugin's dependencies stay 
 | Plugin | Priority | Default | Agent | Provides | Requires | Owns |
 |--------|---------:|---------|-------|----------|----------|------|
 | `ca-certs` | 1 | off | any | `ca-certs` | — | installs the host's extra root CAs (or `$CA_CERTS_DIR`) into the container trust store; sets `NODE_EXTRA_CA_CERTS` / `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` |
-| `netbird` | 5 | off | any | `mesh-network` | — | NetBird client install; enrols the container as its own peer (`sandbox-<RUN_ID>`) from the `netbird-setup-key` authentication `NB_AUTH` names, adding `NET_ADMIN` + `/dev/net/tun` |
+| `netbird` | 5 | off | any | `mesh-network` | — | NetBird client install; enrols the container as its own peer (`sandbox-<RUN_ID>`), adding `NET_ADMIN` + `/dev/net/tun`. With a `netbird-pat` authentication (`NB_AUTH`), the host mints a single-use, ephemeral setup key for each run (expiring after `keyExpiry` seconds, default 600; joining only `groups`) and deletes it and the run's peer when the run ends; the PAT never enters the container. A `netbird-setup-key` is the weaker fallback: passed in as is, readable and reusable by the agent while valid |
 | `token-auth` | 10 | on | any | `token-auth` | — | every short-lived token, minted on the host from what never enters the container and refreshed for the life of the run (`plugins/token-auth/host/credentials.sh`), mounted read-only at `/run/credentials`; one entry of `.tokens` per kind, each naming an authentication, and only the configured kinds' tools built in (no tokens: nothing). See [Tokens](#tokens-token-auth). `github-app`: `gh` CLI install; App installation tokens (re-minted every 40 min): `github-token`, scoped to the run's repo (push, pull requests, issues), and `github-token-all`, every repo of the App read-only plus issues; `gh auth login` with the first, and `gh` (`github-app/bin/gh`) and git use the second for any other repo; briefs the agent to open a pull request for its work and fix whatever fails until its CI is green; lists the project's pull requests and issues on the page. `gcp-service-account`: Google Cloud CLI install; 1h service-account tokens made the container's ambient identity: `gcloud` reads the token file, a stand-in GCE metadata server serves the client libraries |
 | `upstream-proxy` | 15 | on | any | `upstream-proxy` | — | credential-injecting reverse proxies on the HOST, one per route from the project config, shared by all of a project's running sandboxes, bind-mounted (read-only) as unix sockets and bridged to loopback ports; no routes configured → does nothing |
 | `git-workspace` | 20 | on | any | `workspace` | — | clone the `origin` remote of `run.sh`'s cwd (or the project's URL) into `/workspace` with whatever credentials the run has, or for a project with no repo start an empty one there; per-run branch named after the agent (or `$BRANCH_PREFIX`) and the date, its commit identity, resume briefing; with `branchGuard` (default on) a git `pre-push` hook, for every agent, pushes nothing but that branch |
@@ -1167,7 +1167,8 @@ Those the plugins and agents here declare:
 | `gcp-service-account` | a `gcp-service-account` entry of a role's `.auth["<group>"]`, a route's `auth.credential` (`upstream-proxy`), `.plugins["gcp-vm"].auth` | `serviceAccount`; optional `project`, `credentialFile` (a workload identity federation config, used instead of your application default credentials) |
 | `api-key` | a route's `auth.credential` (`upstream-proxy`) | `key` |
 | `oauth2-client` | a route's `auth.credential` (`upstream-proxy`) | `tokenUrl`, `clientId`, `clientSecret`; optional `audience` |
-| `netbird-setup-key` | `.plugins["netbird"].auth` | `key`; optional `managementUrl` (a self-hosted server) |
+| `netbird-pat` | `.plugins["netbird"].auth` | `key`: a personal access token (of a service user that may manage setup keys and peers), which stays on the host; optional `managementUrl` (a self-hosted server, serving the REST API under `/api` too) |
+| `netbird-setup-key` | `.plugins["netbird"].auth` | `key`, handed to the container as is (weaker than a `netbird-pat`); optional `managementUrl` (a self-hosted server) |
 | `claude-token` | `.agents["claude"].auth` | `token`, from `claude setup-token` |
 | `copilot-token` | `.agents["copilot"].auth` | `token`: a fine-grained PAT with "Copilot Requests", or a Copilot/`gh` OAuth token |
 
@@ -1184,8 +1185,8 @@ setting of type `auth` naming the type it takes, and which of its own variables 
 entry fills; its stages then read those variables, which nothing else sets:
 
 ```json
-{"key": "auth", "env": "NB_AUTH", "type": "auth", "auth": "netbird-setup-key", "label": "Setup key",
- "fills": {"key": "NB_SETUP_KEY", "managementUrl": "NB_MANAGEMENT_URL"}}
+{"key": "auth", "env": "GCP_VM_AUTH", "type": "auth", "auth": "gcp-service-account", "label": "Service account",
+ "fills": {"serviceAccount": "GCP_VM_SERVICE_ACCOUNT", "project": "GCP_VM_AUTH_PROJECT"}}
 ```
 
 A list of `{kind, auth}` entries declares `kinds` instead, one variable and one `fills` per kind
@@ -1196,7 +1197,7 @@ kind's variables, as an `auth` setting of its own would:
 "kinds": {"github-app": {"env": "GH_AUTH", "fills": {"appId": "GH_APP_ID", "privateKeyFile": "GH_PRIVATE_KEY_FILE"}}}
 ```
 
-Without `fills` (a route's `credential`) the setting only names the entry,
+Without `fills` (a route's `credential`; netbird's `auth`, which takes a `netbird-pat` or a `netbird-setup-key`) the setting only names the entry,
 and its owner reads the file itself, from `$SANDBOX_AUTH_FILE`, which `run.sh` hands every stage.
 
 ### Watching and starting: `web_poll`, `web_start`

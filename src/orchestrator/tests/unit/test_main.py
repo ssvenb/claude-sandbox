@@ -113,10 +113,11 @@ def value(argv, flag):
     (["--project", "app", "--task", "Fix it", "--set", "A=1", "--set", "B=x=y"],
      {"project": "app", "task": "Fix it", "set": {"A": "1", "B": "x=y"}}),
     (["--project", "app", "--role", "reviewer"], {"project": "app", "role": "reviewer"}),
+    (["--run-id", "0a1b2c", "--branch", "fix/login-2"], {"run_id": "0a1b2c", "branch": "fix/login-2"}),
 ])
 def test_parse_reads_the_options(argv, opts):
     default = {"resume": False, "web": None, "action": None, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
-               "role": ""}
+               "role": "", "branch": ""}
     assert main.parse(argv) == {**default, **opts}
 
 
@@ -129,6 +130,11 @@ def test_parse_reads_the_options(argv, opts):
     (["--task"], "--task needs the task's text."),
     (["--project"], "--project needs the project's name."),
     (["--role"], "--role needs the role's name."),
+    (["--branch"], "--branch needs a branch's name (got '')."),
+    (["--branch", "--force"], "--branch needs a branch's name (got '--force')."),
+    (["--branch", "a..b"], "--branch needs a branch's name (got 'a..b')."),
+    (["--branch", "a b"], "--branch needs a branch's name (got 'a b')."),
+    (["--branch", "x.lock"], "--branch needs a branch's name (got 'x.lock')."),
     (["--web-action", "p", "act"], "--web-action needs a plugin, an action and its argument."),
     (["--set", "CLAUDE_EFFORT"], "--set needs NAME=VALUE."),
     (["--set", "=1"], "--set needs NAME=VALUE."),
@@ -252,7 +258,14 @@ def test_resume_run_id_task_and_chat_reach_docker_run(orchestrate):
     assert {"RUN_ID=0a1b2c", "RESUME=0", "AGENT_TASK=Fix #7: it's \"broken\""} <= set(create[2]["Env"])
     assert create[1] == "sandbox-0a1b2c"
     orchestrate()
-    assert not any(a.startswith(("AGENT_TASK=", "AGENT_UI=")) for a in docker(orchestrate, "create")[0][2]["Env"])
+    assert not any(a.startswith(("AGENT_TASK=", "AGENT_UI=", "RUN_BRANCH=")) for a in docker(orchestrate, "create")[0][2]["Env"])
+
+
+def test_branch_reaches_the_container_fresh_or_resumed(orchestrate):
+    """The run works on that existing branch (git-workspace): a resumed run is given it again."""
+    for resume in ("--run-id", "--resume"):
+        orchestrate(resume, "0a1b2c", "--branch", "fix/login")
+        assert env_of(docker(orchestrate, "create")[0])["RUN_BRANCH"] == "fix/login"
 
 
 def test_your_environment_carries_no_setting_and_set_does_for_this_run_alone(orchestrate):

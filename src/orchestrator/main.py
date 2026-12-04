@@ -14,7 +14,7 @@ import shutil
 import signal
 import sys
 
-from . import SANDBOX, Die, say
+from . import BRANCH, SANDBOX, Die, say
 from .agents import resolve_agent, resolve_version
 from .auth import apply_auth, auth_file
 from .config import apply_settings, declared, load_project, repo_dir, project_file, without_settings
@@ -24,7 +24,7 @@ from .stage import Stage, StageFailed, environ
 from sandbox_docker import DockerFailed, Refused, connect, spec as sandbox_spec
 
 USAGE = ("Usage: {} [--project NAME] [--role ROLE] [--resume <RUN_ID> | --run-id <RUN_ID> | --web | --web-action <PLUGIN> <ACTION> <ARG>] "
-         "[--task TEXT] [--chat] [--set NAME=VALUE]…   (RUN_ID is 6 hex chars)")
+         "[--branch BRANCH] [--task TEXT] [--chat] [--set NAME=VALUE]…   (RUN_ID is 6 hex chars)")
 
 
 class Usage(Exception):
@@ -35,7 +35,7 @@ class Usage(Exception):
 
 def parse(argv: list[str]) -> dict:
     opts = {"resume": False, "web": None, "action": None, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
-            "role": ""}
+            "role": "", "branch": ""}
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -68,6 +68,13 @@ def parse(argv: list[str]) -> dict:
             i += 2
             if not opts["role"]:
                 raise Usage("--role needs the role's name.")
+        # An existing branch of the repo (a pull request's) the run works on, instead of a branch
+        # of its own (git-workspace). A resumed run is given it again: it is the run's.
+        elif arg == "--branch":
+            opts["branch"] = argv[i + 1] if i + 1 < len(argv) else ""
+            i += 2
+            if not BRANCH.fullmatch(opts["branch"]):
+                raise Usage(f"--branch needs a branch's name (got '{opts['branch']}').")
         # The agent's first message, so it starts working without anyone typing (Resolve).
         elif arg == "--task":
             opts["task"] = argv[i + 1] if i + 1 < len(argv) else ""
@@ -217,6 +224,8 @@ def run(opts: dict) -> int:
                 core["AGENT_UI"] = "chat"
             if opts["task"]:
                 core["AGENT_TASK"] = opts["task"]
+            if opts["branch"]:
+                core["RUN_BRANCH"] = opts["branch"]
             # The role's briefing, which the agent's briefing opens with (agent-setup.sh).
             if project.briefing:
                 core["ROLE_BRIEFING"] = project.briefing

@@ -173,10 +173,12 @@ def test_sessions_are_listed_started_and_read(api, monkeypatch):
     assert api.get("/api/sessions/c1").json() == Chat().json()
     got = api.post("/api/sessions", json={"project": "proj", "kind": "run", "task": "go", "images": [{"type": "image/png", "data": "AA=="}]})
     assert (got.status_code, got.json()["id"]) == (201, "c2")
-    assert started == [("proj", "run", None, "go", [{"type": "image/png", "data": "AA==", "name": None}], {"role": None})]
+    assert started == [("proj", "run", None, "go", [{"type": "image/png", "data": "AA==", "name": None}], {"role": None, "branch": None})]
     assert "ui" not in got.json()  # every session is a chat
     api.post("/api/sessions", json={"project": "proj", "kind": "run", "task": "review", "role": "reviewer"})
-    assert started[-1] == ("proj", "run", None, "review", None, {"role": "reviewer"})
+    assert started[-1] == ("proj", "run", None, "review", None, {"role": "reviewer", "branch": None})
+    api.post("/api/sessions", json={"project": "proj", "kind": "run", "branch": "fix/login"})
+    assert started[-1] == ("proj", "run", None, None, None, {"role": None, "branch": "fix/login"})
 
 
 @pytest.mark.parametrize("body", [{"project": "/etc", "kind": "run"}, {"project": "proj", "kind": "shell"},

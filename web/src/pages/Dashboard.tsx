@@ -17,6 +17,7 @@ import { useSettingsWindow } from '../hooks/useSettingsWindow';
 import { projectName } from '../lib/session';
 import { useDashboard } from '../hooks/useDashboard';
 import { endedIn, isLive, listedIn, runningIn, tiedItems } from '../lib/board';
+import { openPulls } from '../lib/items';
 
 export default function Dashboard() {
   const board = useDashboard();
@@ -42,6 +43,7 @@ export default function Dashboard() {
     [start, stop, remove, show, openItem, configure, configureSandbox, configureProjects, configureAgents, configureRoles]);
 
   const itemsOf = (s: Session) => tiedItems(state, plugins, s);
+  const pulls = Object.fromEntries(state.projects.map(p => [p, openPulls(plugins[p])]));
   const groups = state.projects.map(project => ({ project, sessions: runningIn(state, project) })).filter(g => g.sessions.length);
 
   return (
@@ -51,7 +53,7 @@ export default function Dashboard() {
         {!loaded ? <Loading as="p" text="Reading your projects" /> : (
           <>
             <div className="top">
-              {!!state.projects.length && <NewSession projects={state.projects} roles={state.roles} />}
+              {!!state.projects.length && <NewSession projects={state.projects} roles={state.roles} pulls={pulls} />}
               <BoardMenuButton />
               <ThemeSwitch />
             </div>

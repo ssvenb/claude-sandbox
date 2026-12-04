@@ -17,10 +17,12 @@ from pathlib import Path
 from domain import errors, messages, plugins, projects, state
 from infra import paths, processes
 
+from orchestrator import BRANCH
+
 sys.path.insert(0, str(paths.ROOT / "src/contract/host"))
 import sandbox_docker  # noqa: E402  the host's Docker: through the broker where there is one
 
-META = ("id", "project", "kind", "run_id", "started", "role")
+META = ("id", "project", "kind", "run_id", "started", "role", "branch")
 
 
 SAVED = ("exit", "events", "info", "todos", "tasks", "ready", "state", "waiting", "pending", "title", "activity",
@@ -42,17 +44,18 @@ class Session:
     page opened later (or again) starts from the whole conversation; streamed text is folded into
     the block it belongs to on the way in."""
 
-    def __init__(self, project, kind, run_id, task=None, images=None, role=""):
+    def __init__(self, project, kind, run_id, task=None, images=None, role="", branch=""):
         self.id = secrets.token_hex(4)
         self.project, self.kind, self.run_id = project, kind, run_id
         self.role = role  # the role its run takes (roles.json); "" for none
+        self.branch = branch  # the existing branch its run works on (a pull request's); "" for one of its own
         self.started, self.exit = time.time(), None
         self._fresh()
         self.dir = paths.STATE / self.id
         self.dir.mkdir(parents=True)
         (self.dir / "meta.json").write_text(json.dumps({k: getattr(self, k) for k in META}))
         try:
-            processes.hold(self.dir, processes.command(self.project, self.kind, self.run_id, self.role), Path.home())
+            processes.hold(self.dir, processes.command(self.project, self.kind, self.run_id, self.role, self.branch), Path.home())
             self._attach(0)
         except OSError:
             shutil.rmtree(self.dir, ignore_errors=True)
@@ -457,7 +460,7 @@ class Session:
         return "working" if status == "idle" and self.tasks else status  # what it started in the background runs on
 
     def json(self):
-        return {**{k: getattr(self, k) for k in ("id", "project", "kind", "run_id", "role", "started", "exit")},
+        return {**{k: getattr(self, k) for k in ("id", "project", "kind", "run_id", "role", "branch", "started", "exit")},
                 "status": self.shown(), "workspace": plugins.checkout(self.project, self.run_id),
                 "plugins": state.described.get(self.project, {}).get("plugins", []),
                 "items": [plugins.answering(i) for i in plugins.live_items(self.project, self.run_id) if plugins.fits(i)] if self.exit is None else [],
@@ -542,10 +545,14 @@ def remove(s):
         drop(s)
 
 
-def start(project, kind, run_id, task=None, images=None, role=None):
+def start(project, kind, run_id, task=None, images=None, role=None, branch=None):
     """A new session, or the live one it would double. A new run takes `role`, any (the first
-    without one: named here, so resuming it takes the same); a resumed one the role it ran as."""
+    without one: named here, so resuming it takes the same); a resumed one the role it ran as.
+    A new run on `branch` (a pull request's) works on that existing branch instead of one of its
+    own; a resumed one goes back to the branch it ran on."""
     images = messages.pictures(images)
+    if branch is not None and (kind != "run" or not isinstance(branch, str) or not BRANCH.fullmatch(branch)):
+        raise ValueError("a branch starts a new run, and is a branch's name")
     if (task is not None or images) and (kind != "run" or not isinstance(task or "", str) or not ((task or "").strip() or images)):
         raise ValueError("a task starts a new run, and is text")
     if kind == "run":
@@ -566,8 +573,10 @@ def start(project, kind, run_id, task=None, images=None, role=None):
             drop(s)
         if role is None and ended:
             role = ended.role
+        if branch is None:
+            branch = ended.branch if ended else ""
         role = projects.session_role(role, resumed=kind == "resume")
-        s = Session(project, kind, run_id, task, images, role=role)
+        s = Session(project, kind, run_id, task, images, role=role, branch=branch)
         if ended:
             s.carry(ended)
         state.sessions[s.id] = s

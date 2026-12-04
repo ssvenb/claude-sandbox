@@ -101,6 +101,8 @@ export interface Item {
   status_text?: string | null;
   run_id?: string | null;
   section?: string | null;
+  /** The branch it is on: a pull request's, which a new session can be started on */
+  branch?: string | null;
   /** A button that starts a session on `task` */
   start?: Start | null;
 }
@@ -147,6 +149,8 @@ export interface NewSession {
   images?: Picture[] | null;
   /** The role it runs as, any; the first without */
   role?: string | null;
+  /** An existing branch its run works on (a pull request's) instead of one of its own */
+  branch?: string | null;
   /** Every session is a chat */
   ui?: "chat";
 }
@@ -248,6 +252,8 @@ export interface Session {
   run_id: string | null;
   /** The role it runs as; "" for none */
   role: string;
+  /** The existing branch its run works on (a pull request's); "" for one of its own */
+  branch?: string;
   started: number;
   /** Its exit code once it has ended */
   exit: number | null;

@@ -248,3 +248,32 @@ def test_git_workspace_tells_no_run_to_commit_push_or_open_a_pull_request(sb, re
         prompt = provision(sb, relocated, BASE_BRANCH="main", **env)[0].prompt.lower()
         assert "commit" not in prompt and "push it" not in prompt and "push your" not in prompt
         assert "push follow-up" not in prompt and "open a new pr" not in prompt
+
+
+def test_git_workspace_puts_a_run_started_on_a_branch_on_that_branch_and_guards_it(sb, relocated):
+    """run.sh --branch (a pull request's): the run works on that existing branch, fresh or resumed,
+    and it is the one branch the guard lets it push."""
+    origin = origin_with(sb, "main", "fix/login", "claude-code/20251231-abc123")
+    sb.stub("gh", 'echo "$*" >>"$HOME/gh-calls"; echo "#9 https://github.com/o/r/pull/9"')
+    for resume in ("0", "1"):
+        run, said = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", RUN_BRANCH="fix/login",
+                              BRANCH_GUARD="1", RESUME=resume)
+        assert said[0] == said[2] == "fix/login"
+        assert git("log", "-1", "--format=%s", cwd=sb.tmp / "ws") == "fix/login\n"
+        assert git("rev-parse", "--abbrev-ref", "@{upstream}", cwd=sb.tmp / "ws") == "origin/fix/login\n"
+        assert run.prompt.startswith(f"You are working in an isolated clone at {sb.tmp}/ws on the existing branch fix/login, "
+                                     "which this sandbox run (RUN_ID=abc123) was started on. It is the branch of the open "
+                                     "pull request #9 https://github.com/o/r/pull/9.")
+        assert run.prompt.endswith(" Only this branch can be pushed: a pre-push hook rejects any other ref.\n")
+    assert (sb.home / "gh-calls").read_text().startswith("pr view fix/login --json number,url,state")
+
+
+def test_git_workspace_refuses_a_branch_origin_does_not_have(sb, relocated):
+    shutil.rmtree(sb.tmp / "ws", ignore_errors=True)
+    relocated("git-workspace", {"/workspace": sb.tmp / "ws"}, REPO_URL=origin_with(sb, "main"), BASE_BRANCH="main",
+              RUN_BRANCH="from-a-fork").dies("origin has no branch 'from-a-fork' to work on")
+
+
+def test_git_workspace_refuses_a_branch_without_a_repo(sb, relocated):
+    relocated("git-workspace", {"/workspace": sb.tmp / "ws"}, RUN_BRANCH="fix/login").dies(
+        "the run was started on the branch 'fix/login', but its project has no repo")

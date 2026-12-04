@@ -11,10 +11,11 @@ import sys
 from infra import paths
 
 
-def command(project, kind, run_id, role=""):
-    """A session's run.sh: its agent behind its chat bridge, as `role`. Its task goes as its first prompt."""
+def command(project, kind, run_id, role="", branch=""):
+    """A session's run.sh: its agent behind its chat bridge, as `role`, on `branch` if it has one.
+    Its task goes as its first prompt."""
     return [str(paths.RUN_SH), "--project", project, "--resume" if kind == "resume" else "--run-id", run_id, "--chat"] \
-        + (["--role", role] if role else [])
+        + (["--role", role] if role else []) + (["--branch", branch] if branch else [])
 
 
 def connect(path):

@@ -33,3 +33,11 @@ export function sections(said: ProjectInfo): ItemList[] {
   }
   return lists;
 }
+
+/** A project's open pull requests whose branch a new session can be started on: what its plugins
+ *  listed with a `branch`, merged ones left out. */
+export function openPulls(said: ProjectInfo | undefined): Item[] {
+  if (!said) return [];
+  const all = [...said.lists.flatMap(list => list.items), ...(said.run_items ?? [])];
+  return all.filter((i, at) => i.branch && i.status !== 'done' && all.findIndex(o => o.url === i.url) === at);
+}

@@ -18,11 +18,17 @@ The rest of the core, beside it under src/:
 
 Plugins and agents stay shell: their host.sh and web.sh are sourced by one bash process per run.
 """
+import re
 import sys
 from pathlib import Path
 
 SANDBOX = Path(__file__).resolve().parent.parent.parent  # the sandbox checkout: run.sh, plugins/, agents/
 sys.path.insert(0, str(SANDBOX / "src/contract/host"))  # sandbox_docker: the host's Docker, through the broker or not
+
+
+# A branch `run.sh --branch` takes: a git branch's name, never one that git or a shell would read
+# as more (an option, a range, a path out of refs/heads).
+BRANCH = re.compile(r"(?!-)(?!.*\.\.)(?!.*//)(?!.*\.lock$)[A-Za-z0-9._/-]{1,200}(?<![./])")
 
 
 class Die(Exception):

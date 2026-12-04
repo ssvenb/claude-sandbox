@@ -28,7 +28,7 @@ class Recorded(broker.Connection):
         b = broker.Broker({ME}, broker.Sources(roots, read_only), docker="docker", stage_dir="/nonexistent",
                           binding=False)
         super().__init__(b, None, ME)
-        self.calls, self.streams, self.images = [], [], images or {}
+        self.calls, self.streams, self.images, self.bodies = [], [], images or {}, []
 
     def run(self, argv):
         self.calls.append(argv)
@@ -41,9 +41,11 @@ class Recorded(broker.Connection):
             if argv[2] not in self.images:
                 raise api.DockerFailed("No such image")
             return json.dumps([self.images[argv[2]]])
-        if argv[0] == "create":
-            return CID + "\n"
         return ""
+
+    def engine_create(self, name, body):
+        self.bodies.append((name, body))
+        return CID
 
     def stream(self, argv, tty, interactive, started=None):
         self.streams.append((argv, tty, interactive))
@@ -64,8 +66,18 @@ def create(tmp_path, **args):
 def test_a_container_is_created_with_the_callers_uid_as_its_owner(tmp_path):
     (tmp_path / "w").mkdir()
     r = create(tmp_path, mounts=[{"source": f"{tmp_path}/w", "target": "/workspace"}], features=["tun"])
-    [argv] = r.ran()
-    assert argv[:3] == ["create", "--label", f"claude-sandbox.owner={ME}"] and f"{tmp_path}/w:/workspace:rw" in argv
+    assert r.ran() == []
+    [(name, body)] = r.bodies
+    assert name == "sandbox-abc123" and body["Labels"] == {"claude-sandbox.owner": str(ME)}
+    assert body["HostConfig"]["Binds"] == [f"{tmp_path}/w:/workspace:rw"]
+
+
+def test_a_creates_env_values_reach_dockers_api_never_a_command_line(tmp_path):
+    """#84: a docker argv is in /proc/<pid>/cmdline, which every user on the host may read."""
+    r = create(tmp_path, env={"NB_SETUP_KEY": "s3cret", "SSH_PRIVATE_KEY": "-----BEGIN\nkey\n-----END"})
+    assert not any("s3cret" in a or "BEGIN" in a for argv in r.calls for a in argv)
+    [(_, body)] = r.bodies
+    assert body["Env"] == ["NB_SETUP_KEY=s3cret", "SSH_PRIVATE_KEY=-----BEGIN\nkey\n-----END"]
 
 
 def test_ops_on_the_callers_own_containers_go_by_their_id(tmp_path):
@@ -115,7 +127,7 @@ def test_a_read_only_source_is_mounted_read_only_whatever_was_asked(tmp_path):
     certs.mkdir()
     r = Recorded([], read_only=[str(certs)])
     r.execute("sandbox.create", {"name": "x", "image": "claude-agent:c", "mounts": [{"source": str(certs), "target": "/c"}]})
-    assert f"{certs}:/c:ro" in r.ran()[0]
+    assert r.bodies[0][1]["HostConfig"]["Binds"] == [f"{certs}:/c:ro"]
 
 
 def refused(argv, tmp_path, match=None):
@@ -124,7 +136,7 @@ def refused(argv, tmp_path, match=None):
     r = Recorded([str(tmp_path)])
     with pytest.raises(broker.Refused, match=match):
         r.execute("sandbox.create", {"name": "x", "image": "claude-agent:c", "mounts": mounts})
-    assert r.ran() == []
+    assert r.ran() == [] and r.bodies == []
 
 
 def test_a_mount_from_outside_the_roots_is_refused(tmp_path):

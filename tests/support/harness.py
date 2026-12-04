@@ -22,6 +22,8 @@ REPO = Path(__file__).resolve().parents[2]
 
 sys.path.insert(0, str(REPO / "src"))
 import orchestrator  # noqa: E402
+sys.path.insert(0, str(REPO / "tests/stubs"))
+import fake_engine  # noqa: E402
 from orchestrator import config as host_config, scopes  # noqa: E402
 
 HOST_LIBS = "\n".join(f". src/{lib}.sh" for lib in (
@@ -150,8 +152,8 @@ class Sandbox:
 
     def docker(self, on_start: str = "", on_exec: str = "", on_build: str = "", images=(), runtimes: str = "runc",
                info_fails: bool = False, ports=None) -> "FakeDocker":
-        """`docker` on PATH: tests/stubs/fake_docker.py, which keeps the containers it is asked to
-        create, knows `images`, and runs the sh snippets given for an attached start, an exec, a build."""
+        """`docker` on PATH: tests/stubs/fake_docker.py, with tests/stubs/fake_engine.py as Docker's
+        API at DOCKER_HOST, which keep the containers they are asked to create, knows `images`, and runs the sh snippets given for an attached start, an exec, a build."""
         fake = FakeDocker(self.tmp / "fake-docker")
         shutil.rmtree(fake.dir, ignore_errors=True)  # a fresh Docker each time it is asked for
         fake.dir.mkdir()
@@ -165,6 +167,8 @@ class Sandbox:
         if ports is not None:
             (fake.dir / "ports.json").write_text(json.dumps(ports))
         self.env["FAKE_DOCKER"] = str(fake.dir)
+        # A create goes to Docker's API, not the CLI: the engine keeps it where fake_docker.py finds it.
+        self.env["DOCKER_HOST"] = fake_engine.serve(lambda name, body: fake_engine.fake_docker_create(fake.dir, name, body))
         self.stub("docker", f'exec "{sys.executable}" "{REPO}/tests/stubs/fake_docker.py" "$@"\n')
         return fake
 
@@ -236,9 +240,9 @@ class FakeDocker:
         found = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         return [c for c in found if verb is None or c[0] == verb]
 
-    def created(self) -> list[list[str]]:
-        """Each `docker create`'s argv."""
-        return self.calls("create")
+    def created(self) -> list[dict]:
+        """Each create's body, as Docker's API got it (its name added as "name")."""
+        return [{**body, "name": name} for _, name, body in self.calls("create")]
 
     def running(self, name: str, image: str = "sha256:" + "1" * 64) -> None:
         """A container that is there already (the run's sandbox, say), this user's."""

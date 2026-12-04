@@ -83,8 +83,8 @@ def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_
     assert ui(vscode, b"body").read().startswith(b"POST /plugins/vs-code/0a1b2c/ ")  # the same server again
     assert ui("/plugins/vs-code/0a1b2c").read().startswith(b"GET /plugins/vs-code/0a1b2c ")
     created = json.loads(Path(f"{docker}.create").read_text())
-    assert created[created.index("--network") + 1] == "none"
-    volumes = [created[i + 1] for i, a in enumerate(created) if a == "--volume"]
+    assert created["HostConfig"]["NetworkMode"] == "none"
+    volumes = created["HostConfig"]["Binds"]
     store = ui.tmp / ".local/share/claude-sandbox/vscode/0a1b2c"
     assert f"{mirror}:{mirror}:rw" in volumes and not any("ffffff" in v or v.startswith(f"{mirror.parent}:") for v in volumes)
     assert f"{store}/settings.json:/data/data/User/settings.json:ro" in volumes

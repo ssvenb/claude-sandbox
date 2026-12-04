@@ -1,6 +1,7 @@
 """What the web server's tests share: its pages built, a server to ask in this process, chat
 sessions on a stand-in run.sh, what a restart does. The fixtures on them are in web_fixtures.py."""
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -11,7 +12,7 @@ import urllib.request
 
 import pytest
 
-from support.harness import REPO
+from support.harness import REPO, fake_engine
 
 sys.path.insert(0, str(REPO / "src/server"))
 import main
@@ -50,9 +51,9 @@ def configured(tmp_path, monkeypatch, name="proj", repo=None):
     return listing
 
 
-# Stands in for `docker` as LocalDocker calls it (src/contract/host/sandbox_docker.py): its
-# `create` of VS Code's container is kept beside it, whose `start --attach` serves on the WEB_SOCKET
-# it was given, echoing each request's head back as the response body. `info` answers; `rm` is
+# Stands in for `docker` as LocalDocker calls it (src/contract/host/sandbox_docker.py), with
+# vscode_engine() as Docker's API: the create of VS Code's container is kept beside it (.create),
+# whose `start --attach` serves on the WEB_SOCKET it was given, echoing each request's head back as the response body. `info` answers; `rm` is
 # logged beside it (.rm), the rest (build) does nothing.
 FAKE_DOCKER = r"""#!/usr/bin/env python3
 import json, os, socket, sys
@@ -60,16 +61,12 @@ args = sys.argv[1:]
 kept = os.path.realpath(__file__) + ".create"
 if args[0] == "info":
     print(json.dumps({"Runtimes": {"runc": {}}, "ServerVersion": "27.0"}))
-elif args[0] == "create":
-    assert args[-1] == "--serve" and any(a.startswith("WEB_SOCKET=") for a in args)
-    json.dump(args, open(kept, "w"))
-    print("c" * 64)
 elif args[0] == "rm":
     open(os.path.realpath(__file__) + ".rm", "a").write(args[-1] + "\n")
 elif args[:3] == ["inspect", "--type", "container"]:
     print(json.dumps([{"Id": "c" * 64, "Config": {"Tty": False}}]))
 elif args[0] == "start" and "--attach" in args:
-    env = dict(a.split("=", 1) for a in json.load(open(kept)) if "=" in a and a.split("=")[0].isupper())
+    env = dict(e.split("=", 1) for e in json.load(open(kept))["Env"])
     s = socket.socket(socket.AF_UNIX)
     s.bind(env["WEB_SOCKET"])
     s.listen()
@@ -81,6 +78,17 @@ elif args[0] == "start" and "--attach" in args:
         c.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + head)
         c.close()
 """
+
+
+def vscode_engine(fake_docker):
+    """Docker's API for FAKE_DOCKER at `fake_docker`: a create kept beside it, as its start reads it.
+    Its DOCKER_HOST."""
+    def create(name, body):
+        assert body["Cmd"][-1] == "--serve" and any(e.startswith("WEB_SOCKET=") for e in body["Env"])
+        with open(os.path.realpath(fake_docker) + ".create", "w") as f:
+            json.dump({**body, "name": name}, f)
+        return "c" * 64
+    return fake_engine.serve(create)
 
 
 STUB = REPO / "tests/stubs/chat_run.py"  # a sandbox that boots, then an agent speaking chat events

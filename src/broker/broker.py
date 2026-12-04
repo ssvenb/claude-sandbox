@@ -6,11 +6,13 @@ runs claude-sandbox is not in it. This service runs as root instead, on a unix s
 user may open (install-host.sh's systemd units, socket-activated), and runs for them the typed
 operations of sandbox_api.py, beside it: {"v": 1, "op": …, "args": {…}}, one a connection. It
 never takes a docker argv, the caller's environment or their file descriptors: it builds the argv
-itself from the checked request (sandbox_api.Executor), and streams what an op prints and reads
+itself from the checked request (sandbox_api.Executor), except sandbox.create's, which goes to
+Docker's API on its socket as a JSON body, so the container's env (the run's secrets) is on no
+command line another user could read (#84); and it streams what an op prints and reads
 (an exec, an attached start, a build's context) as frames on the connection, through a pty of
 its own when the caller asked for a terminal.
 
-    broker.py --user NAME [--socket PATH] [--docker PATH] [--stage-dir DIR] [--allow-root DIR]...
+    broker.py --user NAME [--socket PATH] [--docker PATH] [--docker-socket PATH] [--stage-dir DIR] [--allow-root DIR]...
               [--allow-mount-ro PATH]...
 
 Beyond what sandbox_api checks of a request's fields, the broker holds:
@@ -280,6 +282,9 @@ class Connection(api.Executor):
             raise DockerFailed(done.stderr.strip() or f"docker {argv[0]} failed")
         return done.stdout
 
+    def engine_create(self, name, body):
+        return api.engine_create(self.broker.docker_socket, name, body)
+
     def stream(self, argv, tty, interactive, started=None):
         if tty:
             master, slave = os.openpty()
@@ -446,8 +451,8 @@ def peer_uid(conn):
 
 
 class Broker:
-    def __init__(self, uids, sources, docker="docker", stage_dir=STAGE, binding=True):
-        self.uids, self.sources, self.docker = set(uids), sources, docker
+    def __init__(self, uids, sources, docker="docker", stage_dir=STAGE, binding=True, docker_socket=api.DOCKER_SOCKET):
+        self.uids, self.sources, self.docker, self.docker_socket = set(uids), sources, docker, docker_socket
         self.stage_dir, self.binding = stage_dir, binding
         self.lock = threading.Lock()
 
@@ -522,6 +527,7 @@ def main(argv=None):
     p.add_argument("--user", required=True, help="the user it runs docker for")
     p.add_argument("--socket", default=SOCKET)
     p.add_argument("--docker", default="docker")
+    p.add_argument("--docker-socket", default=api.DOCKER_SOCKET, help="Docker's API, where sandbox.create goes")
     p.add_argument("--stage-dir", default=STAGE)
     p.add_argument("--allow-root", action="append", default=[], help="another directory mounts may come from")
     p.add_argument("--allow-mount-ro", action="append", default=["/usr/local/share/ca-certificates"],
@@ -531,7 +537,8 @@ def main(argv=None):
     user = pwd.getpwnam(opts.user)
     roots = [user.pw_dir, "/tmp", "/var/tmp", f"/run/user/{user.pw_uid}", *opts.allow_root]
     broker = Broker({user.pw_uid}, Sources([r for r in roots if os.path.isdir(r)], opts.allow_mount_ro),
-                    docker=opts.docker, stage_dir=opts.stage_dir, binding=not opts.no_bind)
+                    docker=opts.docker, stage_dir=opts.stage_dir, binding=not opts.no_bind,
+                    docker_socket=opts.docker_socket)
     broker.prepare()
     # At once, whatever its threads are doing: what it leaves (staged mounts) the next one's prepare()
     # clears, and the docker clients it started hold the sessions' stdio (KillMode=process) and stay.

@@ -41,12 +41,15 @@ def run_sh(sb, short_tmp):
 
 
 def calls(done, command):
-    """Its docker calls of `command`; "run": the sandbox's `create` (its start follows it)."""
-    return [c for c in done.calls if c[0] == {"run": "create"}.get(command, command)]
+    """Its docker calls of `command`; "run": the body of the sandbox's create, through Docker's API
+    (its start follows it)."""
+    if command == "run":
+        return [c[2] for c in done.calls if c[0] == "create"]
+    return [c for c in done.calls if c[0] == command]
 
 
 def env_of(create):
-    return dict(create[i + 1].split("=", 1) for i, a in enumerate(create) if a == "--env")
+    return dict(e.split("=", 1) for e in create["Env"])
 
 
 def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
@@ -64,11 +67,12 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     assert calls(done, "images") == [["images", "--quiet", "--no-trunc", image]]
     env = env_of(run)
     assert re.fullmatch(r"[0-9a-f]{6}", env["RUN_ID"]) and env["ENABLED_PLUGINS"] == plugins
-    assert run[-2:] == ["--", image] and calls(done, "start") == [["start", "--attach", "--interactive", f"{1:064x}"]]
-    assert run[run.index("--network") + 1] == "bridge" and "--publish" not in run  # publishes nothing
+    assert run["Image"] == image and "Cmd" not in run
+    assert calls(done, "start") == [["start", "--attach", "--interactive", f"{1:064x}"]]
+    assert run["HostConfig"]["NetworkMode"] == "bridge" and run["HostConfig"]["PortBindings"] == {}  # publishes nothing
     assert (env["CLAUDE_CODE_OAUTH_TOKEN"], env["CLAUDE_EFFORT"]) == ("oauth-tok", "high")
     # The repo's own secret is neither a sandbox setting nor forwarded anywhere.
-    assert not any("hunter2" in arg for call in done.calls for arg in call)
+    assert "hunter2" not in json.dumps(done.calls)
 
 
 def test_resume_reuses_the_run_id(sb, run_sh):
@@ -141,7 +145,7 @@ def test_an_image_nothing_changed_for_is_not_built_again(sb, run_sh):
     again = run_sh()
     assert again.returncode == 0 and calls(again, "build") == [build]  # no second build
     assert f"🧱 Image up to date: {build[2]}" in again.stdout
-    assert calls(again, "run")[-1][-1] == build[2]
+    assert calls(again, "run")[-1]["Image"] == build[2]
     newer = run_sh(config={**BASE, "agentVersion": "1.2.4"})  # a new CLI release: built again
     assert len(calls(newer, "build")) == 2
 
@@ -206,7 +210,7 @@ def test_project_names_its_file_and_the_repo_it_works_on(sb, run_sh):
     done = run_sh("--project", "app", config=None)
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")
-    assert any("/repo-" in a and a.endswith(":/workspace:rw") for a in run) and f"📄 Project config: {listing / 'app.json'}" in done.stdout
+    assert any("/repo-" in a and a.endswith(":/workspace:rw") for a in run["HostConfig"]["Binds"]) and f"📄 Project config: {listing / 'app.json'}" in done.stdout
 
 
 def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
@@ -230,6 +234,6 @@ def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
     assert "TOKEN_AUTH_KINDS=gcp-service-account" in build
     env = env_of(run)
     assert (env["GCP_SERVICE_ACCOUNT"], env["GCP_PROJECT"]) == ("sa@p.iam.gserviceaccount.com", "p")
-    assert any(re.fullmatch(r"\S+/credentials:/run/credentials:ro", a) for a in run)
+    assert any(re.fullmatch(r"\S+/credentials:/run/credentials:ro", a) for a in run["HostConfig"]["Binds"])
     assert "🔑 Credentials: gcp-token" in done.stdout and "🔐 Authentication: data" in done.stdout
 

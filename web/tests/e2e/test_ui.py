@@ -21,7 +21,7 @@ import urllib.request
 import pytest
 
 from support.harness import REPO
-from support.web import FAKE_DOCKER, STUB
+from support.web import FAKE_DOCKER, STUB, vscode_engine
 
 sync_api = pytest.importorskip("playwright.sync_api")
 
@@ -30,9 +30,9 @@ RUN = "abc123"  # the run the fixture's first pull request and checkout belong t
 # `docker exec … python3 - ARG…` (git-workspace's changes, run in the run's container) runs here, in
 # the checkout the server runs it in, without the server's environment as in a container; asked
 # first for the agent's uid:gid (`docker exec -u 0 …`), it answers with ours.
-# VS Code's container (its create, inspect and attached start) and `info` are FAKE_DOCKER's; every
-# other docker call does nothing.
-DOCKER = ('#!/bin/sh\ncase $1 in create|inspect|start|info) exec fake-docker "$@" ;; esac\n[ "$1" = exec ] || exit 0\n'
+# VS Code's container (its inspect and attached start; its create, through Docker's API, is
+# vscode_engine's) and `info` are FAKE_DOCKER's; every other docker call does nothing.
+DOCKER = ('#!/bin/sh\ncase $1 in inspect|start|info) exec fake-docker "$@" ;; esac\n[ "$1" = exec ] || exit 0\n'
           '[ "$3" = 0 ] && { echo "$(id -u):$(id -g)"; exit 0; }\n'
           'while [ "$1" != python3 ]; do shift; done\nexec env -u WEB_RUN_ID "$@"\n')
 
@@ -86,7 +86,8 @@ def board(tmp_path, browser, ui_dist):
                             stdout=subprocess.PIPE, text=True,
                             env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
                                  "SHELL": "/bin/sh", "XDG_DATA_HOME": str(tmp_path / "data"), "STUB_BOOT": "0.02",
-                                 "CLAUDE_SANDBOX_BROKER": ""})  # the stand-in docker, never a host's broker
+                                 "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
+                                 "DOCKER_HOST": vscode_engine(tmp_path / "bin/fake-docker")})
     base = proc.stdout.readline().split()[1]
     # Items on another origin, as GitHub's are: localhost is the same server, another origin.
     elsewhere = base.replace("127.0.0.1", "localhost")

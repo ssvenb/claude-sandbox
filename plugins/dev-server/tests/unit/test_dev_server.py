@@ -1,6 +1,7 @@
 """plugins/dev-server: its command, and the demo container beside the sandbox."""
 import json
 import os
+import shutil
 import signal
 import subprocess
 import time
@@ -43,7 +44,11 @@ PORTS = {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]}
 
 
 def env_of(create):
-    return dict(create[i + 1].split("=", 1) for i, a in enumerate(create) if a == "--env")
+    return dict(e.split("=", 1) for e in create["Env"])
+
+
+def binds(create):
+    return create["HostConfig"]["Binds"]
 
 
 def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb):
@@ -61,15 +66,15 @@ def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb):
         return create
 
     both = demo_run("virtualization dev-server")
-    assert "--runtime=sysbox-runc" in both  # virtualization's Docker: Sysbox, and the daemon it starts
+    assert both["HostConfig"]["Runtime"] == "sysbox-runc"  # virtualization's Docker: Sysbox, and the daemon it starts
     assert env_of(both)["DEMO_SERVER_PLUGINS"] == "virtualization"
-    assert not any(".claude" in a for a in both)  # the agent's home only with .agentHome
+    assert not any(".claude" in a for a in binds(both))  # the agent's home only with .agentHome
     sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "agentHome": True}}})
     copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
-    assert f"{copy}:/home/node/.claude:rw" in demo_run("dev-server", home=True)  # the run's copy, never ~/.claude
+    assert f"{copy}:/home/node/.claude:rw" in binds(demo_run("dev-server", home=True))  # the run's copy, never ~/.claude
     sb.config(DEMO)
     alone = demo_run("dev-server")  # what the sandbox has not, the demo has not either
-    assert "--runtime=sysbox-runc" not in alone and not any(".claude" in a for a in alone)
+    assert "Runtime" not in alone["HostConfig"] and not any(".claude" in a for a in binds(alone))
     assert env_of(alone)["DEMO_SERVER_PLUGINS"] == ""
 
 
@@ -95,9 +100,34 @@ def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_
     assert (run.env["API_URL"], env_of(create)["API_URL"]) == ("agent", "demo")
     assert (run.env["UPSTREAM_PROXY_PORTS"], env_of(create)["UPSTREAM_PROXY_PORTS"]) == ("agent:18080", "demo:18080")
     assert run.mounts == [f"{proxy_dir}/sockets/sandbox:/run/upstream-proxy:ro"]
-    assert f"{proxy_dir}/sockets/siblings:/run/upstream-proxy:ro" in create
-    assert not any("sockets/sandbox" in a for a in create)
+    assert f"{proxy_dir}/sockets/siblings:/run/upstream-proxy:ro" in binds(create)
+    assert not any("sockets/sandbox" in a for a in binds(create))
     assert env_of(create)["DEMO_SERVER_PLUGINS"] == "upstream-proxy"
+
+
+def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, short_tmp):
+    """#84: a value the plugins pass the demo container (upstream-proxy's containerEnv, a token) was
+    in the argv of jq and of `sandbox_docker spec`/`run`, which every user on the host may read."""
+    (sb.home / ".agent-workspaces/project-20260102-abc123").mkdir(parents=True)
+    items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
+    sb.config({"plugins": {**DEMO["plugins"], "upstream-proxy": {"routes": [
+        {"port": 18080, "upstream": "http://127.0.0.1:9", "name": "demo", "containers": "siblings",
+         "containerEnv": {"API_KEY": "s3cret-value"}}]}}})
+    docker = sb.docker(ports=PORTS)
+    docker.running("sandbox-abc123")
+    argv_log = sb.tmp / "argv.log"
+    for tool in ("jq", "python3"):  # every jq and python3 the stage starts, its argv logged
+        sb.stub(tool, f'printf "%s\\n" "$*" >>"{argv_log}"\nexec "{shutil.which(tool)}" "$@"\n')
+    try:
+        sb.staged("ENABLED_PLUGINS='upstream-proxy dev-server'\nplugins_host_stage\n"
+                  f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done', TMPDIR=str(short_tmp)).ok()
+    finally:
+        for pid_file in short_tmp.glob("upstream-proxy-*/proxy.pid"):
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
+    [create] = docker.created()
+    assert env_of(create)["API_KEY"] == "s3cret-value"  # it got there
+    assert "sandbox_docker.py" in argv_log.read_text()  # the log saw the calls
+    assert "s3cret-value" not in argv_log.read_text()
 
 
 @pytest.mark.parametrize("bind, name, via_web, url", [
@@ -121,12 +151,13 @@ def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(s
     assert item["run_id"] == "abc123" and item["url"] == url
     assert (item["port"], item["upstream"]) == (5173, ["127.0.0.1", 49153])  # what the web UI relays to
     [create] = docker.created()
-    assert f"{mirror}:/workspace:rw" in create
-    assert create[create.index("--publish") + 1] == f"{'127.0.0.1' if via_web else bind or '127.0.0.1'}::5173"
+    assert f"{mirror}:/workspace:rw" in binds(create)
+    assert create["HostConfig"]["PortBindings"] == {
+        "5173/tcp": [{"HostIp": "127.0.0.1" if via_web else bind or "127.0.0.1", "HostPort": ""}]}
     assert env_of(create)["DEMO_SERVER_SETUP"] == '["echo $DEMO_TOKEN >.token"]'
-    assert create[create.index("--name") + 1] == "sandbox-demo-abc123"
-    assert create[create.index("--"):] == ["--", "sha256:" + "a" * 64]  # the run's own image
-    assert "--runtime=sysbox-runc" not in create and not any("docker.sock" in a or ".claude" in a for a in create)
+    assert create["name"] == "sandbox-demo-abc123"
+    assert create["Image"] == "sha256:" + "a" * 64  # the run's own image
+    assert "Runtime" not in create["HostConfig"] and not any("docker.sock" in a or ".claude" in a for a in binds(create))
     assert [c[-1] for c in docker.calls("rm")] == ["sandbox-demo-abc123"]  # gone with the run
     assert json.loads(items.read_text()) == []
 

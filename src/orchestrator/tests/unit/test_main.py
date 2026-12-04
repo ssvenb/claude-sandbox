@@ -42,8 +42,9 @@ def orchestrate(sb, monkeypatch):
             return 0
 
     class Docker(sandbox_docker.LocalDocker):
-        """This user's own Docker (the argv it builds is the broker's too), docker itself stood in
-        for: what it builds and starts in .calls, what it looks up in .inspected."""
+        """This user's own Docker (what it sends is the broker's too), docker itself stood in for:
+        what it builds and starts in .calls (a create: ["create", name, its API body]), what it
+        looks up in .inspected."""
 
         def run(self, argv):
             if argv[0] == "images":  # the image, labelled with run.label
@@ -53,9 +54,13 @@ def orchestrate(sb, monkeypatch):
                 return json.dumps([{"Id": "1" * 64, "RepoTags": [run.inspected[-1][-1]],
                                     "Config": {"Labels": {"claude-sandbox.inputs": run.label}}}])
             if argv[:3] == ["inspect", "--type", "container"]:
-                return json.dumps([{"Id": "c" * 64, "Config": {"Tty": "--tty" in run.calls[-1][0]}}])
+                return json.dumps([{"Id": "c" * 64, "Config": {"Tty": run.calls[-1][0][2]["Tty"]}}])
             run.calls.append((argv, self.env))
             return "c" * 64 + "\n"
+
+        def engine_create(self, name, body):
+            run.calls.append((["create", name, body], self.env))
+            return "c" * 64
 
         def stream(self, argv, tty, interactive, started=None):
             run.calls.append((argv, self.env))
@@ -83,8 +88,13 @@ def orchestrate(sb, monkeypatch):
 
 
 def docker(orchestrate, command):
-    """The docker argv of that command (build, create, start), as the run had it run."""
+    """The docker argv of that command (build, create, start), as the run had it run; a create's
+    is ["create", name, the body Docker's API was sent]."""
     return [argv for argv, _ in orchestrate.calls if argv[0] == command]
+
+
+def env_of(create):
+    return dict(e.split("=", 1) for e in create[2]["Env"])
 
 
 def value(argv, flag):
@@ -148,16 +158,17 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
             "--build-arg", "B=1"]
     assert build == ["build", "--tag", image, "--label", f"claude-sandbox.inputs={main.image_inputs(REPO, args)}",
                      *args, "-"]  # its context, this checkout, packed on stdin
-    env = dict(e.split("=", 1) for e in value(create, "--env"))
+    env = env_of(create)
     run_id = env["RUN_ID"]
     assert len(run_id) == 6 and int(run_id, 16) >= 0
     today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
     assert env == {"RUN_ID": run_id, "RUN_DATE": today, "RESUME": "0", "AGENT": "claude", "HOST_UID": str(os.getuid()),
                    "ENABLED_PLUGINS": "demo", "FROM_STAGE": "1"}
-    assert create[:7] == ["create", "--label", f"claude-sandbox.owner={os.getuid()}", "--pull", "never",
-                          "--name", f"sandbox-{run_id}"]
-    assert {"--interactive", "--tty", "--rm"} <= set(create) and value(create, "--add-host") == ["host.docker.internal:host-gateway"]
-    assert create[create.index("--"):] == ["--", image]
+    body = create[2]
+    assert create[1] == f"sandbox-{run_id}" and body["Labels"] == {"claude-sandbox.owner": str(os.getuid())}
+    assert body["OpenStdin"] and body["Tty"] and body["HostConfig"]["AutoRemove"]
+    assert body["HostConfig"]["ExtraHosts"] == ["host.docker.internal:host-gateway"]
+    assert body["Image"] == image and "Cmd" not in body
     assert start == ["start", "--attach", "--interactive", "c" * 64]
     assert build_env is run_env and run_env["EXPORTED"] == "1"  # the stage's environment, exports and all
     [host] = orchestrate.stages
@@ -175,7 +186,7 @@ def test_the_image_is_the_projects_agents(sb, orchestrate):
     assert orchestrate(config={"agent": "copilot"}) == 0
     [build], [create] = docker(orchestrate, "build"), docker(orchestrate, "create")
     assert build[2].startswith("claude-agent:copilot-") and build[5:7] == ["--build-arg", "AGENT=copilot"]
-    assert "AGENT=copilot" in value(create, "--env") and create[-1] == build[2]
+    assert env_of(create)["AGENT"] == "copilot" and create[2]["Image"] == build[2]
     assert orchestrate.stages[0].env["AGENT_DIR"] == str(REPO / "agents/copilot")
 
 
@@ -185,7 +196,7 @@ def test_each_variant_of_the_image_has_a_tag_of_its_own(orchestrate):
     def image(**config):
         assert orchestrate(config={**BASE, **config}) == 0
         [build], [create] = docker(orchestrate, "build"), docker(orchestrate, "create")
-        assert create[-1] == build[2]
+        assert create[2]["Image"] == build[2]
         return build[2]
     base = image()
     assert image(plugins={"demo": {"enabled": False}}) != base  # another plugin mix
@@ -221,7 +232,7 @@ def test_an_image_whose_label_is_its_inputs_digest_is_not_built_again(orchestrat
     assert orchestrate.inspected == [["images", "--quiet", "--no-trunc", image]]
     orchestrate.label = label
     assert orchestrate() == 0
-    assert docker(orchestrate, "build") == [] and docker(orchestrate, "create")[0][-1] == image
+    assert docker(orchestrate, "build") == [] and docker(orchestrate, "create")[0][2]["Image"] == image
     assert f"🧱 Image up to date: {image}" in capsys.readouterr().out
     orchestrate.label = "0" * 64  # built from something else: built again
     assert orchestrate() == 0 and len(docker(orchestrate, "build")) == 1
@@ -231,15 +242,15 @@ def test_resume_run_id_task_and_chat_reach_docker_run(orchestrate):
     orchestrate("--resume", "0a1b2c", "--chat")
     [create] = docker(orchestrate, "create")
     # A chat has no terminal: its stdio is the bridge's wire.
-    assert "--interactive" in create and "--tty" not in create and "AGENT_UI=chat" in value(create, "--env")
-    assert {"RUN_ID=0a1b2c", "RESUME=1"} <= set(value(create, "--env")) and orchestrate.stages[0].env["RESUME"] == "1"
+    assert create[2]["OpenStdin"] and not create[2]["Tty"] and env_of(create)["AGENT_UI"] == "chat"
+    assert {"RUN_ID=0a1b2c", "RESUME=1"} <= set(create[2]["Env"]) and orchestrate.stages[0].env["RESUME"] == "1"
     orchestrate("--run-id", "0a1b2c", "--task", "Fix #7: it's \"broken\"")
     [create] = docker(orchestrate, "create")
-    assert {"--interactive", "--tty"} <= set(create)
-    assert {"RUN_ID=0a1b2c", "RESUME=0", "AGENT_TASK=Fix #7: it's \"broken\""} <= set(value(create, "--env"))
-    assert value(create, "--name") == ["sandbox-0a1b2c"]
+    assert create[2]["OpenStdin"] and create[2]["Tty"]
+    assert {"RUN_ID=0a1b2c", "RESUME=0", "AGENT_TASK=Fix #7: it's \"broken\""} <= set(create[2]["Env"])
+    assert create[1] == "sandbox-0a1b2c"
     orchestrate()
-    assert not any(a.startswith(("AGENT_TASK=", "AGENT_UI=")) for a in value(docker(orchestrate, "create")[0], "--env"))
+    assert not any(a.startswith(("AGENT_TASK=", "AGENT_UI=")) for a in docker(orchestrate, "create")[0][2]["Env"])
 
 
 def test_your_environment_carries_no_setting_and_set_does_for_this_run_alone(orchestrate):
@@ -410,7 +421,7 @@ def test_the_run_uses_the_broker_where_there_is_one_and_says_which_docker(orches
 def test_the_roles_briefing_reaches_the_container_and_its_name_the_stages(sb, orchestrate, capsys):
     assert orchestrate(config={**BASE, "briefing": "Review, never push."}) == 0
     [create] = docker(orchestrate, "create")
-    env = dict(e.split("=", 1) for e in value(create, "--env"))
+    env = env_of(create)
     assert env["ROLE_BRIEFING"] == "Review, never push."
     assert orchestrate.stages[0].env["SANDBOX_ROLE"] == "test"
     assert "🎭 Role: test" in capsys.readouterr().out

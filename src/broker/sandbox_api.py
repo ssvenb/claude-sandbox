@@ -2,8 +2,10 @@
 
 Shared by the broker (broker.py, as root, which checks a request and runs it) and by its client
 (src/contract/host/sandbox_docker.py: BrokerDocker over the broker's socket, LocalDocker running
-`docker` itself where there is no broker). Both build the very same `docker` argv from a checked
-request, here, so the two cannot drift apart; nothing else in claude-sandbox speaks Docker's CLI.
+`docker` itself where there is no broker). Both build the very same Docker request from a checked
+request, here, so the two cannot drift apart: sandbox.create's JSON body for Docker's API on its
+socket (create_body: a container's env, the run's secrets, on no command line), every other op's
+`docker` argv. Nothing else in claude-sandbox speaks Docker's CLI or API.
 
 A request is {"v": 1, "op": OP, "args": {...}}; OPS says what each op takes. `check(op, args)`
 refuses an unknown op, an unknown field, a value of the wrong type or outside what it allows, and
@@ -13,8 +15,11 @@ root's copy of this directory.
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import re
+import socket
+import urllib.parse
 
 VERSION = 1
 OWNER = "claude-sandbox.owner"  # set by whoever creates a container: whose it is (the caller's uid)
@@ -27,22 +32,22 @@ USER = re.compile(r"[A-Za-z0-9_.-]{1,64}(:[A-Za-z0-9_.-]{1,64})?\Z")
 LABEL_KEY = re.compile(r"claude-sandbox\.[a-z0-9_.-]{1,64}\Z")
 HOST_IP = re.compile(r"(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9A-Fa-f:]{2,39})\Z")
 
-# What a plugin may add to a container, by name, and the flags each one is.
+# What a plugin may add to a container, by name, and the HostConfig each one is.
 FEATURES = {
-    "tun": ["--cap-add=NET_ADMIN", "--device=/dev/net/tun"],  # netbird's WireGuard, in its own netns
-    "net_admin": ["--cap-add=NET_ADMIN"],
-    "kvm": ["--device=/dev/kvm"],  # permissions' kvm option
-    "sysbox": ["--runtime=sysbox-runc"],  # permissions' docker option: a Docker daemon of its own
+    "tun": {"CapAdd": ["NET_ADMIN"], "Devices": ["/dev/net/tun"]},  # netbird's WireGuard, in its own netns
+    "net_admin": {"CapAdd": ["NET_ADMIN"]},
+    "kvm": {"Devices": ["/dev/kvm"]},  # permissions' kvm option
+    "sysbox": {"Runtime": "sysbox-runc"},  # permissions' docker option: a Docker daemon of its own
 }
-# Every flag a `docker` argv built here may carry (create_argv & co.): the test that it carries
-# nothing else is how a request's fields stay fields.
+# Every flag a `docker` argv built here may carry (start_argv & co.): the test that it carries
+# nothing else is how a request's fields stay fields. sandbox.create is no argv at all (create_body).
 FLAGS = {
-    "--label", "--pull", "--name", "--interactive", "--tty", "--rm", "--init", "--env", "--volume",
-    "--publish", "--network", "--user", "--workdir", "--entrypoint", "--add-host", "--cap-drop",
-    "--security-opt", "--attach", "--force", "--time", "--follow", "--tail", "--quiet", "--tag",
-    "--build-arg", "--target", "--type", "--format", "--no-trunc", "--all", "--filter",
-    *(flag.split("=")[0] for flags in FEATURES.values() for flag in flags),
+    "--interactive", "--tty", "--user", "--workdir", "--attach", "--force", "--time", "--follow", "--tail",
+    "--quiet", "--tag", "--label", "--build-arg", "--target", "--type", "--format", "--no-trunc", "--all", "--filter",
 }
+# Docker's Engine API, as sandbox.create speaks it (20.10 and later: host-gateway).
+ENGINE = "/v1.41"
+DOCKER_SOCKET = "/var/run/docker.sock"
 
 
 class Refused(Exception):
@@ -188,7 +193,7 @@ OPS = {
     "sandbox.start": {"id": ID, "attach": (_bool, False), "interactive": (_bool, False)},
     "sandbox.stop": {"id": ID, "timeout": (_optional(_int(0, 3600, "timeout")), None)},
     "sandbox.remove": {"id": ID, "force": (_bool, False)},
-    "sandbox.exec": {"id": ID, "command": (_list(_text), REQUIRED), "env": (_env, dict),
+    "sandbox.exec": {"id": ID, "command": (_list(_text), REQUIRED),
                      "user": (_optional(_str(USER, "user")), None), "workdir": (_optional(_path), None),
                      "interactive": (_bool, False), "tty": (_bool, False)},
     "sandbox.list": {"name": (_optional(_str(NAME, "name")), None), "labels": (_labels, dict)},
@@ -224,36 +229,101 @@ def parse_request(data):
     return data.get("op"), check(data.get("op"), data.get("args"))
 
 
-# --- the argv, from a checked request -------------------------------------------------------------
+# --- sandbox.create: a body for Docker's API, never an argv ---------------------------------------
+# A container's env holds the run's secrets (tokens, SSH keys): on a `docker create --env` command
+# line they were in /proc/<pid>/cmdline, which every user on the host may read (#84). As the JSON
+# body of POST /containers/create on Docker's socket, they are in no process's argv or environment.
 
-def create_argv(a, owner, sources=None):
-    """`docker create` for a checked sandbox.create. `sources`: what each mount's source is handed
-    to docker as (the broker's staged copies), else the sources themselves."""
-    argv = ["create", "--label", f"{OWNER}={owner}", "--pull", "never", "--name", a["name"]]
-    argv += [flag for flag, on in (("--interactive", a["interactive"]), ("--tty", a["tty"]), ("--rm", a["remove"]),
-                                   ("--init", a["init"])) if on]
-    for k, v in a["env"].items():
-        argv += ["--env", f"{k}={v}"]
+def create_body(a, owner, sources=None):
+    """POST /containers/create's body for a checked sandbox.create (its name goes in the query).
+    `sources`: what each mount's source is handed to docker as (the broker's staged copies), else
+    the sources themselves. What `docker create` with the same flags would send."""
+    host = {"NetworkMode": a["network"], "Binds": [], "PortBindings": {}}
     for n, m in enumerate(a["mounts"]):
         source = sources[n] if sources is not None else m["source"]
-        argv += ["--volume", f"{source}:{m['target']}:{'ro' if m['readonly'] else 'rw'}"]
+        host["Binds"].append(f"{source}:{m['target']}:{'ro' if m['readonly'] else 'rw'}")
+    exposed = {}
     for p in a["ports"]:
-        host_ip = f"[{p['host_ip']}]" if ":" in p["host_ip"] else p["host_ip"]
-        argv += ["--publish", f"{host_ip}:{p['host_port'] or ''}:{p['container']}"]
-    argv += ["--network", a["network"]]
+        key = f"{p['container']}/tcp"
+        exposed[key] = {}
+        host["PortBindings"].setdefault(key, []).append(
+            {"HostIp": p["host_ip"], "HostPort": str(p["host_port"]) if p["host_port"] else ""})
+    caps, devices = [], []
     for feature in dict.fromkeys(a["features"]):
-        argv += FEATURES[feature]
+        f = FEATURES[feature]
+        caps += [c for c in f.get("CapAdd", []) if c not in caps]
+        devices += [d for d in f.get("Devices", []) if d not in devices]
+        if "Runtime" in f:
+            host["Runtime"] = f["Runtime"]
+    if caps:
+        host["CapAdd"] = caps
+    if devices:
+        host["Devices"] = [{"PathOnHost": d, "PathInContainer": d, "CgroupPermissions": "rwm"} for d in devices]
     if a["host_gateway"]:
-        argv += ["--add-host", "host.docker.internal:host-gateway"]
+        host["ExtraHosts"] = ["host.docker.internal:host-gateway"]
     if a["drop_capabilities"]:
-        argv += ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
-    for flag, key in (("--user", "user"), ("--workdir", "workdir"), ("--entrypoint", "entrypoint")):
+        host["CapDrop"], host["SecurityOpt"] = ["ALL"], ["no-new-privileges"]
+    if a["remove"]:
+        host["AutoRemove"] = True
+    if a["init"]:
+        host["Init"] = True
+    body = {"Image": a["image"], "Env": [f"{k}={v}" for k, v in a["env"].items()],
+            "Labels": {OWNER: str(owner), **a["labels"]}, "Tty": a["tty"],
+            "OpenStdin": a["interactive"], "StdinOnce": a["interactive"], "AttachStdin": a["interactive"],
+            "AttachStdout": True, "AttachStderr": True,
+            "ExposedPorts": exposed, "HostConfig": host}
+    for field, key in (("User", "user"), ("WorkingDir", "workdir")):
         if a[key] is not None:
-            argv += [flag, a[key]]
-    for k, v in a["labels"].items():
-        argv += ["--label", f"{k}={v}"]
-    return [*argv, "--", a["image"], *a["command"]]
+            body[field] = a[key]
+    if a["entrypoint"] is not None:
+        body["Entrypoint"] = [a["entrypoint"]]
+    if a["command"]:
+        body["Cmd"] = list(a["command"])
+    return body
 
+
+class _UnixHTTP(http.client.HTTPConnection):
+    def __init__(self, path, timeout):
+        super().__init__("localhost", timeout=timeout)
+        self.socket_path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.socket_path)
+
+
+def engine_create(socket_path, name, body, timeout=300):
+    """A container created through Docker's API on its unix socket `socket_path`: its id, or DockerFailed."""
+    conn = _UnixHTTP(socket_path, timeout)
+    try:
+        conn.request("POST", f"{ENGINE}/containers/create?{urllib.parse.urlencode({'name': name})}",
+                     json.dumps(body), {"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        data = resp.read()
+    except (OSError, http.client.HTTPException) as e:
+        raise DockerFailed(f"Docker's API ({socket_path}) does not answer: {e}") from None
+    finally:
+        conn.close()
+    try:
+        answer = json.loads(data or b"{}")
+    except ValueError:
+        answer = {}
+    if resp.status != 201 or not isinstance(answer.get("Id"), str):
+        raise DockerFailed(answer.get("message") if isinstance(answer, dict) and answer.get("message")
+                           else f"docker create: {resp.status} {resp.reason}")
+    return answer["Id"]
+
+
+def unix_socket(docker_host):
+    """The socket path of a DOCKER_HOST, or a context's endpoint: unix:// only."""
+    if not docker_host.startswith("unix://"):
+        raise DockerFailed(f"Docker at {docker_host!r}: claude-sandbox creates containers through Docker's API "
+                           "on a unix socket (unix://…), which keeps their environment off every command line")
+    return docker_host[len("unix://"):]
+
+
+# --- the argv of the other ops, from a checked request ---------------------------------------------
 
 def start_argv(a, cid):
     return ["start", *(["--attach"] if a["attach"] else []), *(["--interactive"] if a["attach"] and a["interactive"] else []), cid]
@@ -272,8 +342,6 @@ def exec_argv(a, cid):
     for flag, key in (("--user", "user"), ("--workdir", "workdir")):
         if a[key] is not None:
             argv += [flag, a[key]]
-    for k, v in a["env"].items():
-        argv += ["--env", f"{k}={v}"]
     argv += [flag for flag, on in (("--interactive", a["interactive"]), ("--tty", a["tty"])) if on]
     return [*argv, cid, *a["command"]]
 
@@ -377,6 +445,9 @@ class Executor:
     def run(self, argv):  # docker's stdout, or DockerFailed
         raise NotImplementedError
 
+    def engine_create(self, name, body):  # POST /containers/create on Docker's socket: the id
+        raise NotImplementedError
+
     def stream(self, argv, tty, interactive, started=None):  # docker with the caller's stdio: its exit status;
         # `started`: a container this starts, whose staged mounts go once it runs (started())
         raise NotImplementedError
@@ -419,7 +490,7 @@ class Executor:
             self.allow_image(a["image"])
             sources = self.stage(a["mounts"])
             try:
-                cid = self.run(create_argv(a, self.owner, sources)).strip()
+                cid = self.engine_create(a["name"], create_body(a, self.owner, sources))
             except BaseException:
                 self.unstage()
                 raise

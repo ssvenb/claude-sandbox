@@ -238,3 +238,27 @@ def test_git_workspace_resumes_the_runs_branch_and_points_at_its_pull_request(sb
 def test_git_workspace_resuming_a_run_that_never_pushed_starts_its_branch_afresh(sb, relocated):
     run, said = provision(sb, relocated, REPO_URL=origin_with(sb, "main"), BASE_BRANCH="main", RESUME="1")
     assert said[2] == "claude-code/20260102-abc123" and "off main" in run.prompt
+
+
+def test_git_workspace_does_not_tell_a_run_that_cannot_push_to_commit_and_push(sb, relocated):
+    """A role whose GitHub token cannot push (access review or read, a reviewer's) is told where its
+    clone is and that it stays on the base branch, not to commit and push (#185)."""
+    origin = origin_with(sb, "main")
+    for access in ("review", "read"):
+        run, said = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", BRANCH_GUARD="1", GH_ACCESS=access)
+        assert said[2] == "claude-code/20260102-abc123"
+        assert run.prompt == (f"You are working in an isolated clone at {sb.tmp}/ws of the base branch main, checked out "
+                              "as claude-code/20260102-abc123 for this sandbox run (RUN_ID=abc123). "
+                              "This run cannot push: leave the clone on main.\n")
+    for access in ("write", "merge"):
+        run, _ = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", BRANCH_GUARD="1", GH_ACCESS=access)
+        assert "Commit and push your work to this branch." in run.prompt
+        assert "Only this branch can be pushed" in run.prompt
+
+
+def test_git_workspace_resuming_a_run_that_cannot_push_points_at_no_pull_request(sb, relocated):
+    origin = origin_with(sb, "main", "claude-code/20251231-abc123")
+    sb.stub("gh", 'echo "$*" >>"$HOME/gh-calls"; echo "#7 https://github.com/o/r/pull/7"')
+    run, _ = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", RESUME="1", GH_ACCESS="review")
+    assert "pull request" not in run.prompt and "push follow-up" not in run.prompt
+    assert not (sb.home / "gh-calls").exists()

@@ -94,6 +94,8 @@ export interface Item {
   port?: number | null;
   /** It answers yet: a demo is published before its server listens */
   up?: boolean | null;
+  /** An icon of the page's drawn before its ref ("vm"); one it lacks, none */
+  icon?: string | null;
   note?: string | null;
   status?: "ok" | "fail" | "pending" | "done" | null;
   status_text?: string | null;

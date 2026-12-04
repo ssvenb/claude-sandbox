@@ -48,7 +48,8 @@ def running(tmp_path, short_tmp, request):
            "GCP_VM_SSH_PORT": str(sshd.getsockname()[1]), "PYTHONPATH": str(fake.google_stub(tmp_path / "stub"))}
     proc = subprocess.Popen([sys.executable, str(BROKER), "--state-dir", str(state), "--run-id", "abc123",
                              "--project", fake.PROJECT, "--region", fake.REGION, "--service-account", "vms@p.iam.gserviceaccount.com",
-                             "--owner-pid", str(os.getpid()), *getattr(request, "param", ())],
+                             "--owner-pid", str(os.getpid()),
+                             *(a.replace("{items}", str(short_tmp / "items.json")) for a in getattr(request, "param", ()))],
                             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     sock = state / "sandbox" / "vm.sock"
     for _ in range(100):
@@ -78,6 +79,22 @@ def test_up_ssh_down(running):
     assert json.loads(running("status").stdout)["vm"]["machineType"] == "n2-standard-4"
     assert running("down").returncode == 0 and running.gce.instances == {}
     assert json.loads(running("status").stdout) == {"vm": None}
+
+
+@pytest.fixture
+def items_file(short_tmp):
+    return short_tmp / "items.json"
+
+
+@pytest.mark.parametrize("running", [("--items-file", "{items}")], indirect=True)
+def test_the_vm_is_on_the_web_uis_session_while_it_exists(running, items_file):
+    assert running("up").returncode == 0
+    [item] = json.loads(items_file.read_text())
+    assert (item["run_id"], item["ref"], item["icon"]) == ("abc123", "VM", "vm")
+    assert running("down").returncode == 0 and json.loads(items_file.read_text()) == []
+    assert running("up").returncode == 0 and json.loads(items_file.read_text())
+    running.proc.send_signal(signal.SIGTERM)  # the run ends
+    assert running.proc.wait(timeout=20) == 0 and json.loads(items_file.read_text()) == []
 
 
 def test_up_where_an_organization_policy_requires_os_login(running):

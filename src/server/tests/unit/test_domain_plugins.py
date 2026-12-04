@@ -268,6 +268,13 @@ def test_a_running_sessions_live_items_are_read_afresh_on_every_poll(tmp_path):
     assert plugins.live_items("/p", "0a1b2c") == []
 
 
+def test_an_item_may_name_an_icon_the_page_draws(tmp_path):
+    """gcp-vm's VM: {"icon": "vm"}; a name the page lacks still fits, drawn without one."""
+    assert plugins.fits({"url": "https://console", "title": "VM", "icon": "vm"})
+    assert plugins.fits({"url": "u", "title": "t", "icon": "unknown"})
+    assert not plugins.fits({"url": "u", "title": "t", "icon": 3})
+
+
 def test_a_runs_port_is_published_where_its_live_item_says(tmp_path):
     live = tmp_path / "items.json"
     live.write_text(json.dumps([{"run_id": "0a1b2c", "port": 5173, "upstream": ["127.0.0.1", 40001]},

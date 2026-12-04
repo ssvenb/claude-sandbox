@@ -32,12 +32,16 @@ The VM is deleted
   - by Google itself after MAX_RUN (scheduling.maxRunDuration with instanceTerminationAction
     DELETE), whatever happens to this host;
   - by a later broker on this host, which deletes this host's VMs whose run has no broker left.
+
+With --items-file, the VM is also a chip on the run's session in the web UI while it exists (web.sh's
+web_live_items): the file holds every run's, rewritten under a lock (items-file.lock).
 """
 from __future__ import annotations
 
 import argparse
 import base64
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -136,6 +140,7 @@ class Compute:
     """The few Compute Engine calls the broker makes, on one project."""
 
     def __init__(self, project: str, token, api: str = API):
+        self.project = project
         self.base, self.token = f"{api.rstrip('/')}/projects/{project}", token
 
     def call(self, method: str, path: str, body: dict | None = None, query: dict | None = None):
@@ -185,6 +190,25 @@ def ed25519_pair(path: str, comment: str) -> tuple[str, bool]:
     return f"{public.decode()} {comment}", made
 
 
+def publish(path: str, run_id: str, item: dict | None) -> None:
+    """The run's item in the web UI's live items file at path (web_live_items), or none with None;
+    the other runs' left as they are."""
+    with open(path + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            with open(path) as fh:
+                items = json.load(fh)
+        except (OSError, ValueError):
+            items = []
+        items = [i for i in items if isinstance(i, dict) and i.get("run_id") != run_id] if isinstance(items, list) else []
+        if item:
+            items.append({**item, "run_id": run_id})
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w") as fh:
+            json.dump(items, fh)
+        os.replace(tmp, path)  # the web server reads it whole or not at all
+
+
 def host_id() -> str:
     """This host and user, as a label value: which VMs a broker here may sweep."""
     return hashlib.sha256(f"{socket.gethostname()}:{os.getuid()}".encode()).hexdigest()[:12]
@@ -202,13 +226,14 @@ def broker_alive(state_root: str, run_id: str) -> bool:
 class Broker:
     def __init__(self, compute: Compute, *, run_id: str, region: str, machine_type: str, image: str,
                  disk_gb: int, disk_type: str, network: str, subnetwork: str, state_dir: str,
-                 vm_service_account: str = "", ssh_port: int = 22, clock=time.monotonic):
+                 vm_service_account: str = "", ssh_port: int = 22, items_file: str = "", clock=time.monotonic):
         self.compute, self.run_id, self.region = compute, run_id, region
         self.zone = ""                   # the zone the VM is in, once it is somewhere
         self.machine_type, self.image, self.disk_gb, self.disk_type = machine_type, image, disk_gb, disk_type
         self.network, self.subnetwork = network, subnetwork
         self.vm_service_account = vm_service_account
         self.state_dir, self.ssh_port, self.clock = state_dir, ssh_port, clock
+        self.items_file = items_file
         self.name = f"sandbox-vm-{run_id}"
         self.host = host_id()
         self.broker_key = os.path.join(state_dir, "broker_ed25519")
@@ -216,13 +241,37 @@ class Broker:
         self.broker_pub, made_broker = ed25519_pair(self.broker_key, BROKER_USER)
         self.agent_pub, made_agent = ed25519_pair(self.agent_key, AGENT_USER)
         self.fresh_keys = made_broker or made_agent
-        self.vm: dict | None = None      # {name, ip, machineType, zone, deadline}
+        self._vm: dict | None = None     # {name, ip, machineType, zone, deletedBy}
         self.busy = threading.Lock()     # one up or down at a time
         self.state = threading.Lock()    # connections and last_active
         self.connections = 0
         self.last_active = clock()
         self.last_probe = 0.0
         self._cpus: int | None = None
+
+    @property
+    def vm(self) -> dict | None:
+        return self._vm
+
+    @vm.setter
+    def vm(self, vm: dict | None) -> None:
+        """The VM, shown on the run's session in the web UI while there is one."""
+        self._vm = vm
+        if self.items_file:
+            try:
+                publish(self.items_file, self.run_id, self.item())
+            except OSError as e:
+                log(f"publishing the VM to the web UI failed: {e}")
+
+    def item(self) -> dict | None:
+        """The VM as the web UI draws it (models.Item): a chip opening it in the Cloud console."""
+        vm = self._vm
+        if not vm:
+            return None
+        return {"title": f"VM {vm['name']}: {vm['machineType']} in {vm['zone']}",
+                "ref": "VM", "icon": "vm",
+                "url": f"https://console.cloud.google.com/compute/instancesDetail/zones/{vm['zone']}/instances/"
+                       f"{vm['name']}?project={urllib.parse.quote(self.compute.project)}"}
 
     # --- what the agent asks -------------------------------------------------------------
 
@@ -661,6 +710,7 @@ def main(argv=None) -> int:
     p.add_argument("--credential-file", default="")
     p.add_argument("--vm-service-account", default="", help="attached to the VM (default: none)")
     p.add_argument("--owner-pid", type=int, default=0, help="the run's shell: the run ends with it")
+    p.add_argument("--items-file", default="", help="the web UI's live items file (web_live_items) the VM is shown in")
     p.add_argument("--api", default=os.environ.get("GCP_VM_API", API), help=argparse.SUPPRESS)
     p.add_argument("--ssh-port", type=int, default=int(os.environ.get("GCP_VM_SSH_PORT", 22)), help=argparse.SUPPRESS)
     args = p.parse_args(argv)
@@ -675,7 +725,8 @@ def main(argv=None) -> int:
     broker = Broker(Compute(args.project, token, args.api), run_id=args.run_id, region=args.region,
                     machine_type=args.machine_type, image=args.image, disk_gb=args.disk_gb,
                     disk_type=args.disk_type, network=args.network, subnetwork=args.subnetwork,
-                    state_dir=args.state_dir, vm_service_account=args.vm_service_account, ssh_port=args.ssh_port)
+                    state_dir=args.state_dir, vm_service_account=args.vm_service_account, ssh_port=args.ssh_port,
+                    items_file=args.items_file)
     try:
         broker.resume()
     except GceError as e:

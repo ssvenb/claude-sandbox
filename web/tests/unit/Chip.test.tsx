@@ -14,6 +14,14 @@ describe('Chip', () => {
     expect(onClick).toHaveBeenCalled();
   });
 
+  it('draws the icon it names before its ref, and none it does not know', () => {
+    const { container, rerender } = render(<Chip item={item({ ref: 'VM', title: 'VM sandbox-vm-1', icon: 'vm' })} />);
+    expect([container.querySelectorAll('svg').length, container.firstElementChild!.firstElementChild!.tagName, container.textContent])
+      .toEqual([1, 'svg', 'VM']);
+    rerender(<Chip item={item({ ref: 'VM', title: 'VM', icon: 'toString' })} />);
+    expect(container.querySelector('svg')).toBeNull();
+  });
+
   it("is a server's button with a lamp lit once it answers", () => {
     const { container, rerender } = render(<Chip item={item({ title: 'Preview', port: 3000, up: false })} />);
     expect([container.firstElementChild!.className, screen.getByLabelText('starting').className]).toEqual(['chip live', 'lamp live']);

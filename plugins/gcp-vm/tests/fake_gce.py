@@ -108,6 +108,7 @@ class InMemory:
 
     def __init__(self, state: GceState, error_class):
         self.state, self.error = state, error_class
+        self.project = PROJECT
 
     def call(self, method, path, body=None, query=None):
         status, answer = self.state.answer(method, f"/projects/{PROJECT}/{path}".rstrip("/"), body, query or {})

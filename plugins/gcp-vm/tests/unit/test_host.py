@@ -55,6 +55,13 @@ def test_starts_the_runs_broker_and_hands_over_its_socket_alone(vm_sb):
     assert "one n2-standard-4 VM on demand in p/europe-west4" in run.out
 
 
+def test_the_broker_shows_the_vm_to_the_web_ui_in_the_file_web_sh_names(vm_sb, described):
+    items = f"{vm_sb.home}/.local/state/claude-sandbox/gcp-vm/items.json"
+    run = stage_then(vm_sb, "tr '\\0' ' ' </proc/$GCP_VM_PID/cmdline", **settings())
+    assert f"--items-file {items}" in run.out
+    assert described("gcp-vm", **settings())["live"] == [items]
+
+
 def test_the_project_and_machine_type_come_from_the_settings(vm_sb):
     run = stage_then(vm_sb, 'sleep 0.5; cat "$GCP_VM_LOG"', **settings(GCP_VM_MACHINE_TYPE="n2-standard-8"))
     assert run.env == {"GCP_VM_MACHINE_TYPE": "n2-standard-8"}

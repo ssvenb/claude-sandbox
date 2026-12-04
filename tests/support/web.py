@@ -52,8 +52,8 @@ def configured(tmp_path, monkeypatch, name="proj", repo=None):
 
 # Stands in for `docker` as LocalDocker calls it (src/contract/host/sandbox_docker.py): its
 # `create` of VS Code's container is kept beside it, whose `start --attach` serves on the WEB_SOCKET
-# it was given, echoing each request's head back as the response body. `info` answers; the rest
-# (build, rm) does nothing.
+# it was given, echoing each request's head back as the response body. `info` answers; `rm` is
+# logged beside it (.rm), the rest (build) does nothing.
 FAKE_DOCKER = r"""#!/usr/bin/env python3
 import json, os, socket, sys
 args = sys.argv[1:]
@@ -64,6 +64,8 @@ elif args[0] == "create":
     assert args[-1] == "--serve" and any(a.startswith("WEB_SOCKET=") for a in args)
     json.dump(args, open(kept, "w"))
     print("c" * 64)
+elif args[0] == "rm":
+    open(os.path.realpath(__file__) + ".rm", "a").write(args[-1] + "\n")
 elif args[:3] == ["inspect", "--type", "container"]:
     print(json.dumps([{"Id": "c" * 64, "Config": {"Tty": False}}]))
 elif args[0] == "start" and "--attach" in args:

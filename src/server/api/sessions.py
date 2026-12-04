@@ -35,13 +35,16 @@ def get_session(sid: str):
 @router.delete("/api/sessions/{sid}", response_model=m.Failed)
 def delete_session(sid: str, req: Optional[m.Tidy] = None):
     """Gone from the list, stopped first if it still runs; with `tidy`, the urls of its run's items
-    the page's user said yes to tidying up too (cleanup-offers). Says which failed."""
+    the page's user said yes to tidying up too (cleanup-offers). The last session of its run takes
+    the run's plugin servers with it (VS Code's container and data). Says which failed."""
     s = session(sid)
     s.stop()
     with state.lock:
         offered = plugins.offers(s)
         sessions.drop(s)
-    return {"failed": plugins.tidy(s, req.tidy if req else [], offered)}
+        last = s.run_id and not any(o.run_id == s.run_id for o in state.sessions.values())
+    failed = plugins.tidy(s, req.tidy if req else [], offered)
+    return {"failed": failed + (plugins.end_servers(s.project, s.run_id) if last else [])}
 
 
 @router.post("/api/sessions/{sid}/stop", response_model=m.Ok)

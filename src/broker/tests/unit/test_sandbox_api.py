@@ -16,9 +16,11 @@ SANDBOX = {"name": "sandbox-abc123", "image": "claude-agent:claude-1a2b", "inter
            "env": {"RUN_ID": "abc123", "NB_SETUP_KEY": "k"},
            "mounts": [{"source": "/home/u/.agent-workspaces/r-abc123", "target": "/workspace"},
                       {"source": "/tmp/sandbox-credentials-x/credentials", "target": "/run/credentials", "readonly": True}]}
-VSCODE = {"name": "claude-sandbox-vscode-1000", "image": "claude-sandbox-vscode", "remove": True, "init": True,
-          "user": "1000:1000", "drop_capabilities": True, "env": {"HOME": "/data"},
-          "mounts": [{"source": "/home/u/.local/share/claude-sandbox/vscode", "target": "/data"}],
+VSCODE = {"name": "claude-sandbox-vscode-1000-abc123", "image": "claude-sandbox-vscode", "remove": True, "init": True,
+          "user": "1000:1000", "drop_capabilities": True, "env": {"HOME": "/data"}, "network": "none",
+          "mounts": [{"source": "/home/u/.local/share/claude-sandbox/vscode/abc123/data", "target": "/data"},
+                     {"source": "/home/u/.local/share/claude-sandbox/vscode/abc123/settings.json",
+                      "target": "/data/data/User/settings.json", "readonly": True}],
           "command": ["python3", "/opt/vscode/vscode.py", "--serve"]}
 DEMO = {"name": "sandbox-demo-abc123", "image": "sha256:" + "a" * 64, "remove": True,
         "entrypoint": "/opt/plugins/dev-server/bin/demo-server", "ports": [{"container": 5173, "host_ip": "0.0.0.0"}],

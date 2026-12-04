@@ -1,88 +1,134 @@
 #!/usr/bin/env python3
 """VS Code in the browser (`code serve-web`), for opening a run's mirrored checkout: the server the
-web server starts on first use and tunnels /plugins/vs-code/ to (web_server in ../web.sh),
-on the unix socket WEB_SOCKET names, under the base path WEB_BASE. It serves any folder
-(`?folder=`), so one is enough for all projects and runs.
+web server starts on first use for each run and tunnels /plugins/vs-code/<run id>/ to (web_server
+in ../web.sh), on the unix socket WEB_SOCKET names, under the base path WEB_BASE.
 
-VS Code in a browser is a shell, and the folders it opens are the agent's: their .vscode/ and
+VS Code in a browser is a shell, and the folder it opens is the agent's: its .vscode/ and
 .git/config run code once trusted or used. So it runs in a container of its own (../vscode.Dockerfile),
-not on this machine: as you (so the mirrors stay yours), with no capabilities, and with nothing
-mounted but the mirrors, its data directory and the socket's directory. Its terminal, tasks and git
-are a shell in there. It runs without a connection token: the web server's tunnel is the only way
-in, behind its guard (and a token would not survive anyway: the server refuses its token cookie on
-any navigation another origin started).
+one for each run, not on this machine: as you (so the mirror stays yours), with no capabilities, no
+network, and nothing mounted but that run's mirror, the run's own data directory
+(…/claude-sandbox/vscode/<RUN_ID>) and the socket's directory. Its terminal, tasks and git are a
+shell in there. It runs without a connection token: the web server's tunnel is the only way in,
+behind its guard (and a token would not survive anyway: the server refuses its token cookie on any
+navigation another origin started).
 
-`vscode.py <mirrors>` starts that container, building its image first; inside, `vscode.py --serve`
-applies SETTINGS and becomes `code serve-web`.
+`vscode.py <mirrors>` starts the run's container (WEB_RUN_ID), building its image first; inside,
+`vscode.py --serve` applies MACHINE and becomes `code serve-web`. With WEB_DELETE=1 (the run's
+session deleted) it removes the run's container and data directory instead.
 """
+import glob
 import json
 import os
+import re
+import shutil
 import sys
 from pathlib import Path
 
-# Settings every VS Code tab gets, by the file under the data directory they go in. Copilot's chat
-# pane has no place here: the agent works in the sandbox, VS Code is for reading and editing what it
-# did. Workspace trust is application-scoped, so it is only read from the user's settings.
-SETTINGS = {
-    "Machine": {"chat.disableAIFeatures": True},
-    "User": {
-        "security.workspace.trust.enabled": True,  # off would trust every folder
-        "security.workspace.trust.startupPrompt": "never",  # no dialog whose button trusts the folder
-        "security.workspace.trust.banner": "always",
-    },
+# Settings every VS Code tab gets. Copilot's chat pane has no place here: the agent works in the
+# sandbox, VS Code is for reading and editing what it did. Applied over what is there on each start.
+MACHINE = {"chat.disableAIFeatures": True}
+# Workspace trust is application-scoped, so only read from the user's settings: that file is
+# written here, on this machine, and mounted read-only, so nothing in VS Code can turn trust off.
+USER = {
+    "security.workspace.trust.enabled": True,  # off would trust every folder
+    "security.workspace.trust.startupPrompt": "never",  # no dialog whose button trusts the folder
+    "security.workspace.trust.banner": "always",
 }
+USER_FILE = "data/User/settings.json"  # under the server's data directory, /data
+USER_DIRS = ("data", "data/User")  # the directories on the way to it
 IMAGE = "claude-sandbox-vscode"
 HERE = Path(__file__).resolve().parent
 
 
 def data(data):
-    """VS Code's data directory (extensions, settings), with SETTINGS applied over what is already
-    there: other settings changed in VS Code itself are kept. Run in the container: the directory
-    is its to write, so this machine never follows what it planted there."""
-    for scope, ours in SETTINGS.items():
-        file = data / f"data/{scope}/settings.json"
-        file.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            settings = json.loads(file.read_text())
-        except FileNotFoundError:
-            settings = {}
-        except ValueError:  # edited in VS Code, with comments: not ours to rewrite
-            continue
-        if settings | ours != settings:
-            file.write_text(json.dumps(settings | ours, indent=2) + "\n")
+    """VS Code's data directory (extensions, settings), with MACHINE applied over what is already
+    there: other settings changed in VS Code itself are kept, a file that is not plain JSON (one
+    with comments) is replaced. Run in the container: the directory is its to write, so this machine
+    never follows what it planted there."""
+    file = data / "data/Machine/settings.json"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        settings = json.loads(file.read_text())
+    except (FileNotFoundError, ValueError):
+        settings = {}
+    if not isinstance(settings, dict):
+        settings = {}
+    if not file.exists() or settings | MACHINE != settings:
+        file.write_text(json.dumps(settings | MACHINE, indent=2) + "\n")
     return data
 
 
-def run(mirrors, store):
-    """VS Code's container, as the broker's sandbox.create takes it. The mirrors and the socket keep
-    their paths, so `?folder=` and WEB_SOCKET mean the same in there."""
+def mount_point(root, rel):
+    """An empty file at root/rel for a mount to cover, so docker need not make one (as root): made
+    without following any symlink on the way, since the container writes under root."""
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        *dirs, name = rel.split("/")
+        for d in dirs:
+            try:
+                os.mkdir(d, 0o700, dir_fd=fd)
+            except FileExistsError:
+                pass
+            sub = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = sub
+        os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=fd))
+    finally:
+        os.close(fd)
+
+
+def name(run_id):
+    return f"{IMAGE}-{os.getuid()}-{run_id}"
+
+
+def run(mirror, store, run_id):
+    """The run's VS Code container, as the broker's sandbox.create takes it. The mirror and the
+    socket keep their paths, so `?folder=` and WEB_SOCKET mean the same in there."""
     sockets = os.path.dirname(os.environ["WEB_SOCKET"])
-    return {"name": f"{IMAGE}-{os.getuid()}", "image": IMAGE, "remove": True, "init": True,
+    return {"name": name(run_id), "image": IMAGE, "remove": True, "init": True, "network": "none",
             "user": f"{os.getuid()}:{os.getgid()}", "drop_capabilities": True,
-            "env": {"HOME": "/data", "WEB_SOCKET": os.environ["WEB_SOCKET"], "WEB_BASE": os.environ["WEB_BASE"]},
-            "mounts": [{"source": str(store), "target": "/data"}, {"source": str(mirrors), "target": str(mirrors)},
+            "env": {"HOME": "/data", "WEB_SOCKET": os.environ["WEB_SOCKET"], "WEB_BASE": os.environ["WEB_BASE"],
+                    "WEB_FOLDER": str(mirror)},
+            # The settings file read-only, and each directory on the way to it a mount point of its
+            # own: one can't be renamed, else the container would move the file aside and write another.
+            "mounts": [{"source": f"{store}/data", "target": "/data"},
+                       *({"source": f"{store}/data/{d}", "target": f"/data/{d}"} for d in USER_DIRS),
+                       {"source": f"{store}/settings.json", "target": f"/data/{USER_FILE}", "readonly": True},
+                       {"source": str(mirror), "target": str(mirror)},
                        {"source": sockets, "target": sockets},
                        {"source": str(HERE), "target": "/opt/vscode", "readonly": True}],
             "command": ["python3", "/opt/vscode/vscode.py", "--serve"]}
 
 
 def main(argv):
-    if argv == ["--serve"]:  # in the container
+    if argv == ["--serve"]:  # in the container, its server unpacked in the image (no network)
         os.execvp("code", ["code", "serve-web", "--socket-path", os.environ["WEB_SOCKET"],
                            "--without-connection-token", "--server-base-path", os.environ["WEB_BASE"],
-                           "--server-data-dir", str(data(Path("/data"))), "--cli-data-dir", "/data/cli",
+                           "--server-data-dir", str(data(Path("/data"))), "--cli-data-dir", "/opt/vscode-cli",
+                           "--commit-id", os.environ["VSCODE_COMMIT"], "--default-folder", os.environ["WEB_FOLDER"],
                            "--accept-server-license-terms"])
     sys.path.insert(0, str(HERE.parents[2] / "src/contract/host"))
     import sandbox_docker  # the host's Docker, through the broker where there is one
-    [mirrors] = argv
-    store = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "claude-sandbox/vscode"
-    for host_dir in (mirrors, store):
-        os.makedirs(host_dir, exist_ok=True)  # or docker creates them, as root
+    run_id = os.environ.get("WEB_RUN_ID", "")
+    if not re.fullmatch(r"[0-9a-f]{6}", run_id):
+        sys.exit(f"vscode.py: no run id in WEB_RUN_ID ({run_id!r})")
+    store = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "claude-sandbox/vscode" / run_id
     docker = sandbox_docker.connect()
+    if os.environ.get("WEB_DELETE") == "1":  # the run is over
+        docker.remove(name(run_id), force=True)
+        shutil.rmtree(store, ignore_errors=True)
+        sys.exit(f"vscode.py: could not remove {store}" if store.exists() else 0)
+    [mirrors] = argv
+    mirror = next(iter(sorted(glob.glob(f"{glob.escape(mirrors)}/*-{run_id}"))), None)
+    if not mirror:
+        sys.exit(f"vscode.py: run {run_id} has no mirror in {mirrors}")
+    os.makedirs(store / "data", exist_ok=True)  # or docker creates it, as root
+    mount_point(store / "data", USER_FILE)
+    (store / "settings.json").write_text(json.dumps(USER, indent=2) + "\n")  # out of the container's reach
     if docker.build(IMAGE, dockerfile=(HERE.parent / "vscode.Dockerfile").read_text(), quiet=True):
         sys.exit(f"vscode.py: docker did not build {IMAGE}")
-    docker.remove(f"{IMAGE}-{os.getuid()}", force=True)  # a server before this one's
-    sys.exit(docker.start(docker.create(**run(mirrors, store)), attach=True))
+    docker.remove(name(run_id), force=True)  # a server of this run's before this one
+    sys.exit(docker.start(docker.create(**run(mirror, store, run_id)), attach=True))
 
 
 if __name__ == "__main__":

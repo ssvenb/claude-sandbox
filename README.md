@@ -238,19 +238,22 @@ chat, VS Code and its pull request (the last two only while the page that opened
 not been reloaded).
 
 The VS Code icon in a session's tab opens VS Code in the browser on that run's checkout (the `vs-code`
-mirror of `/workspace`), again one tab per run. It runs in a Docker container of its own, not on
-this machine: the first click builds its image (`claude-sandbox-vscode`: Debian and VS Code's
-standalone CLI, a minute or two) and starts one `code serve-web` in it, accepting the VS Code
-Server license terms on your behalf, which downloads its server on first use; it stops with the
-web UI. That container runs as you, with no capabilities, and sees only the mirror directory
-(`~/.agent-workspaces`) and its data, which (extensions,
-settings, the downloaded server) lives in `~/.local/share/claude-sandbox/vscode`. The checkout is
-the agent's: its tasks, debug configs, `.git/config` and the integrated terminal all run in that
-container, never on this machine. It opens in restricted mode besides, without asking to trust
-it, as the folder's tasks would otherwise run on folder open. Copilot's chat is switched off
-(`chat.disableAIFeatures`) — the agent works in the sandbox. The first folder a browser opens may
-still show the empty chat pane; close it once and VS Code keeps it closed. Don't run `git` or an
-editor of your own in the mirror: those run on this machine. It listens on a unix socket only your user can reach and is served under `/plugins/vs-code/` of the
+mirror of `/workspace`), again one tab per run. Each run's VS Code runs in a Docker container of
+its own (`claude-sandbox-vscode-<uid>-<RUN_ID>`), not on this machine: the first click builds its
+image (`claude-sandbox-vscode`: Debian, VS Code's standalone CLI and its server, a pinned release
+checked against its SHA-256, a minute or two) and starts `code serve-web` in it, accepting the VS
+Code Server license terms on your behalf. That container runs as you, with no capabilities and no
+network, and sees only that run's mirror, the run's own data directory
+(`~/.local/share/claude-sandbox/vscode/<RUN_ID>`: extensions, settings) and its socket's directory;
+nothing is shared between runs. Deleting the run's last session removes the container and that data
+directory. The checkout is the agent's: its tasks, debug configs, `.git/config` and the integrated
+terminal all run in that container, never on this machine. It opens in restricted mode besides,
+without asking to trust it, as the folder's tasks would otherwise run on folder open: the user
+settings that say so are written on this machine and mounted read-only, so nothing in VS Code can
+switch workspace trust off. Copilot's chat is switched off (`chat.disableAIFeatures`) — the agent
+works in the sandbox. Don't run `git` or an editor of your own in the mirror: those run on this
+machine (see the plugin's description). It listens on a unix socket only your user can reach and is
+served under `/plugins/vs-code/<RUN_ID>/` of the
 web UI itself, so there is no second port to open or to forward over an SSH tunnel.
 
 Resuming brings back the agent's conversation as well as the branch: each run's conversation is
@@ -756,7 +759,7 @@ any field a later plugin may read.
 | `web_on_status CMD [ARG]…` | nothing: a command the server runs on this machine each time one of the project's sessions changes status as its dot shows it (idle with background tasks running counts as working), with `{project, run_id, session, url, status, before}` as JSON on stdin; `url` is the session's page, a status is `starting`, `working`, `idle`, `question` or `null` once it ended (agent-status posts its webhook from it) |
 | `web_checkout GLOB` | where a run's `/workspace` is on this machine, `{run_id}` standing for the run: its session's `workspace` |
 | `web_command NAME CMD [ARG]…` | a command the server runs in a run's checkout (see `web_checkout`), with the run's id in `WEB_RUN_ID`, when the plugin's page code asks (`GET /api/sessions/<id>/plugins/<plugin>/commands/<NAME>`); the JSON it prints is the answer. The checkout is the agent's, `.git/config` included: run git there through `docker exec … sandbox-$WEB_RUN_ID`, never on this machine |
-| `web_server CMD [ARG]…` | an HTTP server of the plugin's, started on the first request under `/plugins/<plugin>/` and handed every such request (WebSockets too), behind the web UI's own guard; one for all projects, listening on the unix socket `$WEB_SOCKET` under the base path `$WEB_BASE` |
+| `web_server CMD [ARG]…` | an HTTP server of the plugin's for a run, started on the first request under `/plugins/<plugin>/<run id>/` and handed every such request (WebSockets too), behind the web UI's own guard; one for each run (`$WEB_RUN_ID`), listening on the unix socket `$WEB_SOCKET` under the base path `$WEB_BASE`. Deleting the run's last session stops it and runs `CMD` once more with `WEB_DELETE=1`, to remove what it kept for the run |
 
 Anything else a plugin draws itself, in `plugins/<name>/web/index.tsx`: React, typechecked and
 bundled with the page, reaching the page's own modules as `@ui/…`. Its default export fills the

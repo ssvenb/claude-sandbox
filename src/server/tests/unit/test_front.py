@@ -1,4 +1,4 @@
-"""src/server/front.py: the guard, a plugin's server under /plugins/<name>/, a run's demo subdomain, what a page loads."""
+"""src/server/front.py: the guard, a run's plugin server under /plugins/<name>/<run id>/, a run's demo subdomain, what a page loads."""
 import asyncio
 import socket
 import warnings
@@ -119,22 +119,32 @@ def test_a_request_from_another_site_is_forbidden_and_logged(through, capsys):
     assert e.value.code == 1008 and through.relayed == []
 
 
-def test_a_plugins_server_is_started_on_first_use_and_relayed_to_on_its_socket(through, monkeypatch):
-    monkeypatch.setattr(plugins, "plugin_server", lambda name: f"/run/{name}/socket")
-    assert through.get("/plugins/vs-code/?folder=/x").text == "relayed"
-    assert through.get("/plugins/vs-code").text == "relayed"
+def test_a_runs_plugin_server_is_started_on_first_use_and_relayed_to_on_its_socket(through, monkeypatch):
+    monkeypatch.setattr(plugins, "plugin_server", lambda name, run_id: f"/run/{name}-{run_id}/socket")
+    assert through.get("/plugins/vs-code/0a1b2c/?folder=/x").text == "relayed"
+    assert through.get("/plugins/vs-code/0a1b2c").text == "relayed"
+    assert through.get("/plugins/vs-code/ffffff/").text == "relayed"  # another run's, its own
     assert through.get("/pluginsx").text == "app"
     assert [(p, uds, drop) for p, uds, drop, _ in through.relayed] == [
-        ("/plugins/vs-code/", "/run/vs-code/socket", False), ("/plugins/vs-code", "/run/vs-code/socket", False)]
+        ("/plugins/vs-code/0a1b2c/", "/run/vs-code-0a1b2c/socket", False),
+        ("/plugins/vs-code/0a1b2c", "/run/vs-code-0a1b2c/socket", False),
+        ("/plugins/vs-code/ffffff/", "/run/vs-code-ffffff/socket", False)]
+
+
+@pytest.mark.parametrize("path", ["/plugins/vs-code/", "/plugins/vs-code", "/plugins/vs-code/0A1B2C/", "/plugins/vs-code/x/"])
+def test_a_plugin_server_without_a_run_is_a_bad_gateway(through, monkeypatch, path):
+    monkeypatch.setattr(plugins, "plugin_server", lambda *_: pytest.fail("started"))
+    got = through.get(path)
+    assert got.status_code == 502 and "/plugins/<plugin>/<run id>/" in got.json()["error"]
 
 
 def test_a_plugins_server_that_will_not_start_is_a_bad_gateway(through, monkeypatch):
-    def fail(name):
-        raise ValueError(f"no project here has a server of the plugin {name}")
+    def fail(name, run_id):
+        raise ValueError(f"no session of run {run_id} here has a server of the plugin {name}")
     monkeypatch.setattr(plugins, "plugin_server", fail)
-    got = through.get("/plugins/github-auth/")
-    assert (got.status_code, got.json()) == (502, {"error": "no project here has a server of the plugin github-auth"})
-    with pytest.raises(WebSocketDisconnect) as e, through.websocket_connect("/plugins/github-auth/ws"):
+    got = through.get("/plugins/github-auth/0a1b2c/")
+    assert (got.status_code, got.json()) == (502, {"error": "no session of run 0a1b2c here has a server of the plugin github-auth"})
+    with pytest.raises(WebSocketDisconnect) as e, through.websocket_connect("/plugins/github-auth/0a1b2c/ws"):
         pass
     assert e.value.code == 1011
 

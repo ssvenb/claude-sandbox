@@ -1,4 +1,4 @@
-"""What comes before the API: the guard, a plugin's server under /plugins/<name>/, a run's demo
+"""What comes before the API: the guard, a plugin's server for a run under /plugins/<name>/<run id>/, a run's demo
 subdomain, and what a page loads."""
 import re
 import socket
@@ -29,7 +29,7 @@ def guard(c, headers):
 class Front:
     """What comes before the API, as ASGI: a demo subdomain relayed (behind whatever sign-in is in
     front of us, serve-oauth.sh, not our guard: the page is the sandbox's, on an origin of its own),
-    then our guard, a plugin's server under /plugins/<name>/, and what a page loads."""
+    then our guard, a plugin's server for a run under /plugins/<name>/<run id>/, and what a page loads."""
 
     def __init__(self, app, c):
         self.app, self.c = app, c
@@ -52,9 +52,11 @@ class Front:
             if scope["type"] == "websocket":
                 return await send({"type": "websocket.close", "code": 1008})
             return await JSONResponse({"error": "forbidden"}, 403)(scope, receive, send)
-        if m := re.match(r"/plugins/([\w-]+)(?:/|$)", scope["path"]):  # started on first use
+        if m := re.match(r"/plugins/([\w-]+)(?:/|$)", scope["path"]):  # a run's, started on first use
             try:
-                path = await run_in_threadpool(plugins.plugin_server, m[1])
+                if not (run := re.match(r"/plugins/[\w-]+/([0-9a-f]{6})(?:/|$)", scope["path"])):
+                    raise ValueError("a plugin's server is a run's: /plugins/<plugin>/<run id>/")
+                path = await run_in_threadpool(plugins.plugin_server, m[1], run[1])
             except (ValueError, OSError) as e:
                 if scope["type"] == "websocket":
                     return await send({"type": "websocket.close", "code": 1011})

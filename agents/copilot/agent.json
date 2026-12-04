@@ -10,6 +10,9 @@
     "branchPrefix": "copilot",
     "userName": "GitHub Copilot CLI"
   },
+  "authTypes": {
+    "copilot-token": {"required": ["token"], "optional": [], "secrets": ["token"]}
+  },
   "settings": [
     {
       "key": "homeMount",

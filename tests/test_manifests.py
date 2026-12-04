@@ -7,6 +7,8 @@ import sys
 import pytest
 from support.harness import REPO
 
+from orchestrator import auth
+
 PLUGINS = sorted(p.parent.name for p in REPO.glob("plugins/*/plugin.json"))
 AGENTS = sorted(p.parent.name for p in REPO.glob("agents/*/agent.json"))
 
@@ -64,6 +66,7 @@ def setting_vars(settings):
 SETTING_VARS = {v for path in [*REPO.glob("plugins/*/plugin.json"), *REPO.glob("agents/*/agent.json"),
                                REPO / "src/orchestrator/kernel.json"]
                 for v in setting_vars(json.loads(path.read_text()).get("settings", []))}
+AUTH_TYPES = auth.types({"PLUGIN_ROOT": str(REPO / "plugins"), "AGENT_ROOT": str(REPO / "agents")})
 TYPES = {"boolean", "string", "path", "text", "integer", "enum", "list", "map", "object", "json", "auth"}
 # Who declares settings: the kernel, each agent, each plugin.
 OWNERS = ([("kernel", REPO / "src/orchestrator/kernel.json")] + [(f"agents/{a}", REPO / "agents" / a / "agent.json") for a in AGENTS]
@@ -76,12 +79,11 @@ def check_spec(spec, where, top=False):
     if top:
         assert "key" in spec, f"{where}: where it sits in the project's file"
     if spec["type"] == "auth":
-        from orchestrator.auth import TYPES as AUTH_TYPES
         kinds = [spec["auth"]] if isinstance(spec["auth"], str) else spec["auth"]
         assert kinds and set(kinds) <= set(AUTH_TYPES), where
         if "fills" in spec:  # what an entry of that type holds, into variables no project may set
             assert isinstance(spec["auth"], str) and "env" in spec, where
-            held = set(sum(AUTH_TYPES[spec["auth"]], ()))
+            held = set(auth.fields(AUTH_TYPES[spec["auth"]]))
             assert set(spec["fills"]) <= held, f"{where}: fills what a {spec['auth']} does not hold"
             assert not set(spec["fills"].values()) & SETTING_VARS, f"{where}: a filled variable must not be a setting"
     if spec["type"] == "enum":
@@ -89,14 +91,13 @@ def check_spec(spec, where, top=False):
     if spec["type"] == "list":
         check_spec(spec.get("items", {"type": "string"}), where + "[]")
     if "kinds" in spec:  # {kind, auth} entries, each kind read from a variable of its own (token-auth's tokens)
-        from orchestrator.auth import TYPES as AUTH_TYPES
         assert spec["type"] == "list" and spec["items"]["type"] == "object", where
         fields = {f["key"]: f for f in spec["items"]["fields"]}
         assert fields["kind"]["type"] == "enum" and fields["kind"]["choices"] == list(spec["kinds"]), where
         assert fields["auth"]["type"] == "auth" and fields["auth"]["auth"] == list(spec["kinds"]), where
         for kind, declared in spec["kinds"].items():
             assert kind in AUTH_TYPES and declared["env"], f"{where}: {kind}"
-            assert set(declared["fills"]) <= set(sum(AUTH_TYPES[kind], ())), f"{where}: fills what a {kind} does not hold"
+            assert set(declared["fills"]) <= set(auth.fields(AUTH_TYPES[kind])), f"{where}: fills what a {kind} does not hold"
             assert not set(declared["fills"].values()) & SETTING_VARS, f"{where}: a filled variable must not be a setting"
     if spec["type"] == "object":
         keys = [f["key"] for f in spec["fields"]]

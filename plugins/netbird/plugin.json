@@ -7,6 +7,9 @@
   "provides": ["mesh-network"],
   "requires": [],
   "requiredEnv": ["NB_AUTH"],
+  "authTypes": {
+    "netbird-setup-key": {"required": ["key"], "optional": ["managementUrl"], "secrets": ["key"]}
+  },
   "settings": [
     {
       "key": "auth",

@@ -12,6 +12,9 @@
     "branchPrefix": "claude-code",
     "userName": "Claude Code"
   },
+  "authTypes": {
+    "claude-token": {"required": ["token"], "optional": [], "secrets": ["token"]}
+  },
   "settings": [
     {
       "key": "effort",

@@ -9,7 +9,7 @@ from infra import storage
 
 from orchestrator import Die, auth
 
-# What GET /api/auth shows for a secret (auth.SECRETS) that is set; PUT back, it keeps the saved value.
+# What GET /api/auth shows for a secret (a type's `secrets`, auth.types) that is set; PUT back, it keeps the saved value.
 MASKED = "(saved, not shown)"
 
 
@@ -32,23 +32,27 @@ def read_auth():
     """Your authentications with every secret masked, and what each type holds. Keys and tokens are
     only ever written here, never read back: whoever reaches the API does not get them."""
     path = auth.auth_file(os.environ)
-    entries = {name: {k: MASKED if k in auth.SECRETS and v not in (None, "") else v for k, v in e.items()}
+    known = auth.types(os.environ)
+    secrets = auth.secrets(known)  # of every type: an entry of a type no longer declared is masked too
+    entries = {name: {k: MASKED if k in secrets and v not in (None, "") else v for k, v in e.items()}
                if isinstance(e, dict) else e for name, e in stored_auth().items()}
-    return {"file": str(path), "exists": path.exists(), "config": entries, "files": auth_files(),
-            "types": {t: {"required": list(r), "optional": list(o)} for t, (r, o) in auth.TYPES.items()}}
+    return {"file": str(path), "exists": path.exists(), "config": entries, "files": auth_files(known),
+            "types": {t: {part: list(v) for part, v in held.items()} for t, held in known.items()}}
 
 
-FILE_FIELDS = sorted({f for r, o in auth.TYPES.values() for f in (*r, *o) if auth.file_field(f)})
+def file_fields(known):
+    """Every field of a declared type that is a file."""
+    return sorted({f for held in known.values() for f in auth.fields(held) if auth.file_field(f)})
 
 
-def auth_files():
+def auth_files(known):
     """Which files are in place, uploaded or put there by hand: entry name → field → what it is
     (describe_file)."""
-    found = {}
+    found, fields = {}, file_fields(known)
     for d in sorted(auth.files_dir(os.environ).glob("*/")):
         if not auth.NAME.fullmatch(d.name):
             continue
-        have = {f: describe_file(p, f) for f in FILE_FIELDS if (p := auth.file_path(os.environ, d.name, f)).is_file()}
+        have = {f: describe_file(p, f) for f in fields if (p := auth.file_path(os.environ, d.name, f)).is_file()}
         if have:
             found[d.name] = have
     return found
@@ -87,8 +91,9 @@ MAX_AUTH_FILE = 1 << 20
 def put_auth_file(name, field, data):
     """Stores an uploaded file at its place for the entry `name`, readable by you alone; `data`
     None deletes it. Whether it is there now (never where: that is no business of the page)."""
-    if field not in FILE_FIELDS:
-        raise ValueError(f"{field} is not a file of an authentication (those are: {', '.join(FILE_FIELDS)})")
+    fields = file_fields(auth.types(os.environ))
+    if field not in fields:
+        raise ValueError(f"{field} is not a file of an authentication (those are: {', '.join(fields)})")
     try:
         path = auth.file_path(os.environ, name, field)
     except Die as e:
@@ -116,15 +121,15 @@ def write_auth(entries):
     """Replaces the authentications' file, readable by you alone, once each entry is a complete one of its type."""
     if not isinstance(entries, dict):
         raise ValueError("the authentications must be a JSON object of entries keyed by name")
-    stored = None
+    stored, known = None, auth.types(os.environ)
     for name, e in entries.items():
-        if not isinstance(e, dict) or e.get("type") not in auth.TYPES:
-            raise ValueError(f"{name}: .type must be one of {', '.join(auth.TYPES)}")
+        if not isinstance(e, dict) or e.get("type") not in known:
+            raise ValueError(f"{name}: .type must be one of {', '.join(known)}")
         for k in [k for k in e if auth.file_field(k)]:  # a file has its own place (auth.file_path), no path
             del e[k]
-        if any(map(auth.file_field, (*auth.TYPES[e["type"]][0], *auth.TYPES[e["type"]][1]))) and not auth.NAME.fullmatch(name):
+        if any(map(auth.file_field, auth.fields(known[e["type"]]))) and not auth.NAME.fullmatch(name):
             raise ValueError(f"{name}: a name with a file takes letters, digits, '_', '-' and '.' only")
-        for k in auth.SECRETS:  # left as read_auth showed it: the value saved under this name
+        for k in known[e["type"]]["secrets"]:  # left as read_auth showed it: the value saved under this name
             if e.get(k) == MASKED:
                 stored = stored_auth() if stored is None else stored
                 saved = stored.get(name) if isinstance(stored.get(name), dict) else {}
@@ -132,7 +137,7 @@ def write_auth(entries):
                     raise ValueError(f"{name}: no {k} saved under this name (renamed?): enter it again")
                 e[k] = saved[k]
         try:
-            auth.entry(os.environ, name, e["type"], entries)
+            auth.entry(os.environ, name, e["type"], entries, known)
         except Die as err:
             raise ValueError(str(err)) from None
     storage.write_json(auth.auth_file(os.environ), entries, 0o600)

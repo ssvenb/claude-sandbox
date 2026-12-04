@@ -67,21 +67,36 @@ describe('ListControl', () => {
     };
     const items = (url: string) => ({ type: 'string' as const, suggest: 'connectors', suggestFrom: url });
 
-    it('offers the names not in the list yet, each added with a click', async () => {
+    it('ticks what is available, a checkbox each, and keeps a ticked one no longer there', async () => {
       const fetch = serve({ connectors: ['Google Drive', 'Notion', 'Linear'], servers: [] });
-      const { draft } = control({ type: 'list', items: items('/s1') }, ['Notion']);
-      fireEvent.click(await screen.findByRole('button', { name: 'Add Google Drive' }));
-      expect(draft).toEqual({ value: ['Notion', 'Google Drive'] });
-      expect(screen.queryByRole('button', { name: 'Add Google Drive' })).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Add Notion' })).toBeNull();
-      expect(screen.getByRole('button', { name: 'Add Linear' })).toBeTruthy();
+      const { draft } = control({ type: 'list', items: items('/s1') }, ['Notion', 'Gone']);
+      await screen.findByRole('checkbox', { name: 'Google Drive' });
+      const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
+      expect(boxes.map(b => [b.name.split('.').at(-1), b.checked])).toEqual(
+        [['Google Drive', false], ['Notion', true], ['Linear', false], ['Gone', true]]);
+      expect(screen.queryByRole('textbox')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Google Drive' }));
+      expect(draft).toEqual({ value: ['Notion', 'Gone', 'Google Drive'] });
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Gone' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Notion' }));
+      expect(draft).toEqual({ value: ['Google Drive'] });
       expect(fetch).toHaveBeenCalledWith('/s1', undefined);
     });
 
-    it('says why there are none', async () => {
+    it('says when none is available', async () => {
+      serve({ connectors: [] });
+      control({ type: 'list', items: items('/s4') });
+      expect(await screen.findByText('None found.')).toBeTruthy();
+    });
+
+    it('says why there are none, and takes names typed instead', async () => {
       serve({ connectors: 'sign in to Claude on this machine' });
-      control({ type: 'list', items: items('/s2') });
+      const { draft } = control({ type: 'list', items: items('/s2') }, ['Notion']);
       expect(await screen.findByText('sign in to Claude on this machine')).toBeTruthy();
+      expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('Notion');
+      add();
+      expect(draft).toEqual({ value: ['Notion', ''] });
     });
 
     it('says why they could not be fetched', async () => {

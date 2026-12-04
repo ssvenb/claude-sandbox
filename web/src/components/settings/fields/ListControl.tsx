@@ -8,10 +8,10 @@ import { ObjectFields } from './ObjectControl';
 import { useFocusNew } from './useFocusNew';
 
 /** A list of a few choices: a chip to tick for each. */
-function ChoiceChips({ items, name, id, list, put }: { items: SettingSpec; name: string; id?: string; list: () => Json[]; put: (a: Json[]) => void }) {
+function ChoiceChips({ choices, name, id, list, put }: { choices: (string | number)[]; name: string; id?: string; list: () => Json[]; put: (a: Json[]) => void }) {
   return (
     <div className="chips" id={id} role="group">
-      {(items.choices ?? []).map(c => (
+      {choices.map(c => (
         <label key={c}>
           <input type="checkbox" name={`${name}.${c}`} checked={list().includes(c)}
             onChange={e => put(e.target.checked ? [...list(), c] : list().filter(x => x !== c))} />
@@ -36,18 +36,6 @@ function useSuggestions(items: SettingSpec): string[] | string | undefined {
     return () => { live = false; };
   }, [suggest, suggestFrom]);
   return got;
-}
-
-/** The suggestions not in the list yet, a chip each that adds it; or why there are none. */
-function Suggested({ got, list, add }: { got: string[] | string | undefined; list: Json[]; add: (name: string) => void }) {
-  if (typeof got === 'string') return <p className="suggested hint">{got}</p>;
-  const left = (got ?? []).filter(n => !list.includes(n));
-  if (!left.length) return null;
-  return (
-    <div className="suggested chips">
-      {left.map(n => <button type="button" key={n} aria-label={'Add ' + n} onClick={() => add(n)}>+ {n}</button>)}
-    </div>
-  );
 }
 
 /** An object in a list: its name (and the choice it was given first: an auth's type) on a row to
@@ -79,7 +67,8 @@ function Item({ items, v, i, slot, name, drop, grouped }: { items: SettingSpec; 
 }
 
 /** A list: a row per entry with its own remove button, objects as cards; a list of a few choices
- *  is a set of chips to tick. One an agent suggests entries for offers those, a chip each. */
+ *  is a set of chips to tick. So is one an agent suggests entries for (`suggest`): what is available,
+ *  and what is ticked though no longer there; where the agent cannot say, why, over rows to type in. */
 export function ListControl({ spec, slot, name, set, id }: ControlProps) {
   const items: SettingSpec = spec.items ?? { type: 'string' };
   const box = useRef<HTMLDivElement>(null);
@@ -90,7 +79,13 @@ export function ListControl({ spec, slot, name, set, id }: ControlProps) {
   const list = (): Json[] => (slot.get() as Json[] | undefined) ?? [];
   const put = (a: Json[]) => set(a.length ? a : undefined);
   const suggested = useSuggestions(items);
-  if (items.type === 'enum') return <ChoiceChips items={items} name={name} id={id} list={list} put={put} />;
+  if (items.type === 'enum') return <ChoiceChips choices={items.choices ?? []} name={name} id={id} list={list} put={put} />;
+  if (items.suggest && typeof suggested !== 'string') {
+    const choices = [...new Set([...(suggested ?? []), ...list().filter(v => v !== '' && v !== null).map(String)])];
+    if (suggested && !choices.length) return <p className="suggested hint">None found.</p>;
+    return <ChoiceChips choices={choices} name={name} id={id} list={list} put={put} />;
+  }
+  const why = typeof suggested === 'string' && <p className="suggested hint">{suggested}</p>;
 
   const at = (i: number): Slot => ({
     get: () => list()[i],
@@ -144,7 +139,7 @@ export function ListControl({ spec, slot, name, set, id }: ControlProps) {
         );
       })}
       <button type="button" className="add" onClick={add}>Add</button>
-      <Suggested got={suggested} list={list()} add={n => put([...list(), n])} />
+      {why}
     </div>
   );
 }

@@ -443,8 +443,9 @@ user) once a sign-in succeeded, e.g. to hand the new login to the runs still goi
 none: its runs never hold the login, the proxy reads it from your `~/.claude` on every request.
 An optional `suggest` is a command, run in the agent's directory with its `system` settings as
 their variables, that prints JSON: `{key: [name, ...]}`, or for a key a message saying why there
-are none. A list setting whose `items` name one of its keys (`"suggest": "connectors"`) offers the
-names not in it yet in the settings form, a chip each that adds it
+are none. A list setting whose `items` name one of its keys (`"suggest": "connectors"`) is a
+checkbox per name in the settings form, ticked for those in the list (and one ticked that is no
+longer there, to untick); where the agent says why there are none, its rows to type in
 (`GET /api/agents/<name>/suggestions`; the server gives such items `suggestFrom`, that path).
 Claude's is `host/routes.py --suggest`: your claude.ai connectors and your Claude config's MCP servers.
 
@@ -470,8 +471,8 @@ Claude's `host.sh` declares routes for the [credential proxy](#the-credential-pr
   (`AGENT_AUTH_PROVIDED=1`, with neither of the two) gets no route.
 - **MCP**: what the claude agent's `mcp` setting allows, `{"connectors": [...], "servers": [...]}`.
   It is of scope `role`, so a role sets it per project group (`groupSettings`); **unset, a run
-  reaches no MCP server** but the image's own Playwright one. The settings form offers yours to
-  pick, listed on this machine (agent.json's `suggest`).
+  reaches no MCP server** but the image's own Playwright one. The settings form lists yours, on
+  this machine, a checkbox each: what is ticked, the run reaches (agent.json's `suggest`).
   - `connectors`: claude.ai connectors by name or id. `host/routes.py` lists yours with your login
     (a `claude-token` cannot) at each start; each allowed one goes into the run's config as an
     `http` server `claude_ai_<Name>` at `http://127.0.0.1:47921/v1/mcp/<id>`, with the session

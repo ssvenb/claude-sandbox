@@ -26,6 +26,15 @@ def test_the_spec_is_sandbox_creates_fields(sb, tmp_path):
                                    "ports": [{"container": 5173, "host_port": None, "host_ip": "127.0.0.1"}]}
 
 
+def test_the_spec_and_a_request_may_come_on_stdin(sb, tmp_path):
+    """`-`: what carries a secret, on stdin rather than the command line every user may read (#84)."""
+    run = sb.bash('pass_value TOKEN "a b\nc"\npass_feature kvm\n'
+                  'printf "%s\\0" "${SANDBOX_SPEC[@]}" | sandbox_docker spec -').ok()
+    assert json.loads(run.out) == {"env": {"TOKEN": "a b\nc"}, "features": ["kvm"], "mounts": [], "ports": []}
+    run = sb.bash('echo \'{"name": "x", "image": "alpine"}\' | sandbox_docker sandbox.create -')
+    assert run.code == 125 and "image 'alpine'" in run.err  # read, checked, refused
+
+
 @pytest.mark.parametrize("snippet, message", [
     ("pass_feature privileged", "wants the feature 'privileged': there are tun, net_admin, kvm and sysbox"),
     ("pass_port 80x", "pass_port takes port numbers"),

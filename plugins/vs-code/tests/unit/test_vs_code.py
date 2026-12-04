@@ -40,9 +40,9 @@ def test_vs_code_removes_what_its_containers_wrote_as_root(sb):
     # Any of the sandbox's images (each variant has a tag of its own), with nothing but the mirror.
     assert docker.calls("images")[0][-1] == "claude-agent"
     [create] = docker.created()[:1]
-    assert f"{run_dir}:/mirror:rw" in create and create[create.index("--network") + 1] == "none"
-    assert create[create.index("--entrypoint") + 1] == "find" and create[create.index("--user") + 1] == "0"
-    assert create[create.index("--"):] == ["--", "0123abcd0123", "/mirror", "-mindepth", "1", "-delete"]
+    assert create["HostConfig"]["Binds"] == [f"{run_dir}:/mirror:rw"] and create["HostConfig"]["NetworkMode"] == "none"
+    assert create["Entrypoint"] == ["find"] and create["User"] == "0"
+    assert (create["Image"], create["Cmd"]) == ("0123abcd0123", ["/mirror", "-mindepth", "1", "-delete"])
 
 
 def test_vs_code_says_how_to_remove_what_it_cannot(sb):

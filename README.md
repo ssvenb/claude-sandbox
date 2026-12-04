@@ -695,7 +695,7 @@ Available helpers:
 | `pass_mount HOST_PATH CONTAINER_PATH [ro\|rw]` | mounts the host path; aborts if it does not exist. Where the [Docker broker](#the-docker-broker) runs it must be yours, under your home, `/tmp`, `/var/tmp` or `/run/user/<uid>`, with no symlink on the way |
 | `pass_feature NAME` | what the container may do beyond the ordinary, from a closed list: `tun` (a tun device and `NET_ADMIN`, netbird's), `net_admin`, `kvm` (`/dev/kvm`), `sysbox` (the Sysbox runtime) |
 | `pass_port CONTAINER_PORT [HOST_PORT] [HOST_IP]` | publishes a port on this machine (`127.0.0.1`, a port Docker picks, by default; a host port 1024 or above) |
-| `sandbox_docker OP [JSON]` | the host's Docker, through the broker where there is one: an op of the [sandbox API](#the-docker-broker), its result as JSON (`sandbox_docker run JSON`: create and start; `sandbox_docker spec ENTRY…`: what the helpers above collected, as `sandbox.create`'s fields) |
+| `sandbox_docker OP [JSON\|-]` | the host's Docker, through the broker where there is one: an op of the [sandbox API](#the-docker-broker), its result as JSON (`sandbox_docker run JSON`: create and start; `sandbox_docker spec ENTRY…`: what the helpers above collected, as `sandbox.create`'s fields). `-` reads the JSON (`spec -`: the entries, NUL-separated) from stdin: pass anything holding an env value that way, never as an argument, which every user on the machine can read |
 | `sibling_pass [HELPER ARG...]` | runs one of the `pass_` helpers above for the run's [sibling containers](#sibling-plugins) (dev-server's demo) instead of the sandbox; once called, siblings take only what came this way from the plugin, not a copy of its sandbox entries |
 | `after_host_stages FUNCTION` | runs the shell function `FUNCTION` once every host stage (every plugin's, then the agent's) is done, before the build: for what needs a value a plugin of a higher priority sets, as token-auth's minting needs git-workspace's `REPO_URL` |
 | `die MESSAGE` | prints the message and aborts the run |
@@ -1378,13 +1378,14 @@ checkout NAME can write.
 
 claude-sandbox never hands it a `docker` command line. It speaks a small typed API
 ([src/broker/sandbox_api.py](src/broker/sandbox_api.py)): one JSON request a connection,
-`{"v": 1, "op": …, "args": {…}}`, each op's fields checked (an unknown one is refused), and the
-`docker` argv built from them there, by the broker alone:
+`{"v": 1, "op": …, "args": {…}}`, each op's fields checked (an unknown one is refused), and what
+Docker gets built from them there, by the broker alone: for `sandbox.create`, a JSON body for
+Docker's API (`POST /containers/create` on its socket), for every other op a `docker` argv:
 
 | Op | What it takes |
 |----|---------------|
 | `sandbox.create` | `name`, `image` (`claude-agent[:…]`, `claude-sandbox-…[:…]`, or the id of one, or of one of your containers' images), `env`, `mounts` (`source`, `target`, `readonly`), `features` (`tun`, `net_admin`, `kvm`, `sysbox`), `ports` (`container`, `host_ip`, `host_port` ≥ 1024), `network` (`bridge`, `none`), `user`, `workdir`, `entrypoint`, `command`, `labels` (`claude-sandbox.*`), `interactive`, `tty`, `remove`, `init`, `host_gateway`, `drop_capabilities` |
-| `sandbox.start`, `stop`, `remove`, `exec`, `inspect`, `logs`, `list` | your own containers alone (labelled `claude-sandbox.owner=<uid>` as the broker made them): another's is no such container |
+| `sandbox.start`, `stop`, `remove`, `exec` (no `env`), `inspect`, `logs`, `list` | your own containers alone (labelled `claude-sandbox.owner=<uid>` as the broker made them): another's is no such container |
 | `image.build` | `tag` (`claude-agent[:…]`, `claude-sandbox-…`), `build_args`, `labels`, `target`; the context a tar on the connection, packed by the client as you (following `.dockerignore`): no `--allow`, `--network`, `--secret` or path of yours |
 | `image.list`, `image.prune` (dangling ones), `host.info` (runtimes, version) | |
 
@@ -1397,6 +1398,16 @@ component (`O_NOFOLLOW`) and hands Docker a bind mount of that open file in its 
 `/run/claude-sandbox-broker`, until the container has started, so nothing NAME renames or swaps in
 afterwards changes what is mounted. The host's CA certificates (`/usr/local/share/ca-certificates`)
 are mounted read-only.
+
+A container's `env` holds the run's secrets (the agent's token, `SSH_PRIVATE_KEY`, `NB_SETUP_KEY`,
+`upstream-proxy`'s `containerEnv`). A process's command line (`ps`, `/proc/<pid>/cmdline`) is
+readable by every user on the host, so `env` is never on one: neither the broker nor your own
+`docker` (no broker) runs `docker create --env NAME=VALUE`; the values go in the body of Docker's
+API request, on its socket. Without a broker, that is the socket of `DOCKER_HOST` or of the current
+docker context, which must be a unix socket (`unix://…`): a `tcp://` or `ssh://` Docker is refused.
+Plugins hand `sandbox_docker` requests that carry env values on stdin (`sandbox_docker run -`), not
+as an argument. Still visible to those who may read them anyway: `docker inspect` (the `docker`
+group, which is root), and `/proc/<pid>/environ` of the container's processes (their uid, and root).
 
 The orchestrator, the web UI's server and the plugins call it through
 [src/contract/host/sandbox_docker.py](src/contract/host/sandbox_docker.py) (a plugin's host.sh as

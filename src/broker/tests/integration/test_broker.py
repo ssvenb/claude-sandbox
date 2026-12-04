@@ -1,7 +1,8 @@
 """The broker and its client together (#156): src/broker/broker.py on a socket of its own, and
 src/contract/host/sandbox_docker.py (BrokerDocker, its command line) talking to it, docker itself
 a stand-in that keeps its containers in a file and logs every call. Not as root, so the broker
-hands docker the checked paths rather than staged mounts (--no-bind)."""
+hands docker the checked paths rather than staged mounts (--no-bind). A create goes to Docker's API
+(tests/stubs/fake_engine.py, on a socket of its own), which keeps it where the stand-in finds it."""
 import io
 import json
 import os
@@ -19,12 +20,14 @@ ROOT = Path(__file__).resolve().parents[4]
 BROKER = ROOT / "src/broker/broker.py"
 CLIENT = ROOT / "src/contract/host/sandbox_docker.py"
 sys.path.insert(0, str(CLIENT.parent))
+sys.path.insert(0, str(ROOT / "tests/stubs"))
+import fake_engine  # noqa: E402
 import sandbox_docker  # noqa: E402
 
 ME = pwd.getpwuid(os.getuid()).pw_name
 CID = "f" * 64
 
-# The stand-in. `create` keeps the container (its name, owner label, tty) and answers its id; `ps`
+# The stand-in. `ps`
 # lists those with the label it is asked for; `inspect` answers them as docker does. `start --attach`
 # and `exec` say whether they have a terminal, echo a line of stdin when interactive, and exit 7
 # (or wait for a signal, with the file `sleep`); `build` keeps its stdin, the context.
@@ -38,14 +41,7 @@ state = here + "/containers.json"
 cs = json.load(open(state)) if os.path.exists(state) else []
 def value(flag):
     return [args[i + 1] for i, a in enumerate(args) if a == flag]
-if args[0] == "create":
-    labels = dict(v.split("=", 1) for v in value("--label"))
-    cid = "{CID}"[:-len(str(len(cs)))] + str(len(cs))
-    cs.append({{"Id": cid, "Name": "/" + value("--name")[0], "Image": "sha256:" + "1" * 64,
-               "Config": {{"Tty": "--tty" in args, "Labels": labels}}, "State": {{"Status": "created"}}}})
-    json.dump(cs, open(state, "w"))
-    print(cid)
-elif args[0] == "ps":
+if args[0] == "ps":
     want = [f.split("=", 1)[1] for f in value("--filter")]
     for c in cs:
         if all(c["Config"]["Labels"].get(w.split("=", 1)[0]) == w.split("=", 1)[1] for w in want):
@@ -76,6 +72,21 @@ elif args[0] == "info":
 """
 
 
+def engine(here):
+    """Docker's API: a create kept as the stand-in keeps its containers, and logged in `api`."""
+    def create(name, body):
+        with open(here / "api", "a") as f:
+            f.write(json.dumps([name, body]) + "\n")
+        state = here / "containers.json"
+        cs = json.loads(state.read_text()) if state.exists() else []
+        cid = CID[:-len(str(len(cs)))] + str(len(cs))
+        cs.append({"Id": cid, "Name": "/" + name, "Image": "sha256:" + "1" * 64,
+                   "Config": {"Tty": body["Tty"], "Labels": body["Labels"]}, "State": {"Status": "created"}})
+        state.write_text(json.dumps(cs))
+        return cid
+    return fake_engine.serve(create)
+
+
 def wait_for(path):
     for _ in range(200):
         if path.exists():
@@ -97,6 +108,11 @@ def box(short_tmp):
         def ran(self, verb):
             return [c for c in self.calls() if c[0] == verb]
 
+        def created(self):
+            """Each create Docker's API got: [name, body]."""
+            api = self.tmp / "api"
+            return [json.loads(line) for line in api.read_text().splitlines()] if api.exists() else []
+
         def cli(self, *args, **kw):
             return subprocess.run([sys.executable, str(CLIENT), *args], env=self.env, capture_output=True, text=True,
                                   timeout=30, **kw)
@@ -107,9 +123,11 @@ def box(short_tmp):
     (bin_dir / "docker").write_text(FAKE.replace("{here!r}", repr(str(short_tmp))))
     (bin_dir / "docker").chmod(0o755)
     b.bin = bin_dir
-    b.env = {"PATH": os.environ["PATH"], "CLAUDE_SANDBOX_BROKER": str(b.sock), "HOME": str(short_tmp)}
+    docker_host = engine(short_tmp)
+    b.env = {"PATH": os.environ["PATH"], "CLAUDE_SANDBOX_BROKER": str(b.sock), "HOME": str(short_tmp),
+             "DOCKER_HOST": docker_host}  # LocalDocker's, in the tests that use it
     proc = subprocess.Popen([sys.executable, "-I", str(BROKER), "--user", ME, "--socket", str(b.sock),
-                             "--docker", str(bin_dir / "docker"), "--stage-dir", str(short_tmp / "stage"),
+                             "--docker", str(bin_dir / "docker"), "--docker-socket", docker_host.removeprefix("unix://"), "--stage-dir", str(short_tmp / "stage"),
                              "--allow-root", str(short_tmp), "--no-bind"])
     wait_for(b.sock)
     b.docker = sandbox_docker.BrokerDocker(str(b.sock))
@@ -122,9 +140,10 @@ def test_a_sandbox_is_created_owned_started_and_streams_its_stdio(box):
     (box.tmp / "w").mkdir()
     cid = box.docker.create(name="sandbox-abc123", image="claude-agent:claude", interactive=True,
                             env={"A": "1"}, mounts=[{"source": f"{box.tmp}/w", "target": "/workspace"}])
-    assert box.ran("create") == [["create", "--label", f"claude-sandbox.owner={os.getuid()}", "--pull", "never",
-                                  "--name", "sandbox-abc123", "--interactive", "--env", "A=1",
-                                  "--volume", f"{box.tmp}/w:/workspace:rw", "--network", "bridge", "--", "claude-agent:claude"]]
+    [(name, body)] = box.created()
+    assert name == "sandbox-abc123" and body["Labels"] == {"claude-sandbox.owner": str(os.getuid())}
+    assert (body["Image"], body["Env"], body["OpenStdin"]) == ("claude-agent:claude", ["A=1"], True)
+    assert body["HostConfig"] == {"NetworkMode": "bridge", "Binds": [f"{box.tmp}/w:/workspace:rw"], "PortBindings": {}}
     r, w = os.pipe()
     out = box.tmp / "out"
     with open(out, "wb") as f:
@@ -158,7 +177,21 @@ def test_what_could_reach_the_host_is_refused_and_never_reaches_docker(box):
         answer = json.loads(c.makefile().readline())
         c.close()
         assert answer.get("refused") and answer["error"].startswith("refused"), request
-    assert box.calls() == []
+    assert box.calls() == [] and box.created() == []
+
+
+def test_a_creates_env_is_on_no_command_line_through_the_broker_or_local_docker(box):
+    """#84: `docker create --env NAME=VALUE` put the run's secrets in /proc/<pid>/cmdline (the root
+    broker's docker, or your own), which every user on the host may read."""
+    secrets = {"NB_SETUP_KEY": "s3cret-key", "SSH_PRIVATE_KEY": "-----BEGIN KEY-----\nabc\n-----END KEY-----\n"}
+    box.docker.create(name="sandbox-abc123", image="claude-agent:claude", env=secrets)
+    local = sandbox_docker.LocalDocker({**box.env, "PATH": f"{box.bin}:{os.environ['PATH']}"})
+    local.create(name="sandbox-def456", image="claude-agent:claude", env=secrets)
+    done = box.cli("run", "-", input=json.dumps({"name": "sandbox-x", "image": "claude-agent:c", "env": secrets,
+                                                 "detach": True}))
+    assert done.returncode == 0, done.stderr
+    assert [body["Env"] for _, body in box.created()] == [[f"{k}={v}" for k, v in secrets.items()]] * 3
+    assert box.calls() and not any("s3cret" in a or "BEGIN" in a for argv in box.calls() for a in argv)
 
 
 def test_another_users_container_is_not_there(box):
@@ -215,15 +248,15 @@ def test_the_command_line_answers_json_and_says_refusals(box):
     assert done.returncode == 1 and "no such container" in done.stderr
 
 
-def test_the_broker_and_local_docker_run_the_same_argv(box):
-    """The same request, through the broker and as this user's own docker: one argv."""
+def test_the_broker_and_local_docker_send_docker_the_same(box):
+    """The same request, through the broker and as this user's own docker: one create."""
     request = {"name": "sandbox-abc123", "image": "claude-agent:claude", "features": ["tun", "kvm"],
                "ports": [{"container": 3000}], "env": {"A": "1"}, "remove": True, "host_gateway": True}
     box.docker.create(**request)
     local = sandbox_docker.LocalDocker({**box.env, "PATH": f"{box.bin}:{os.environ['PATH']}"})
     local.create(**request)
-    via_broker, via_local = box.ran("create")
-    assert via_broker == via_local
+    via_broker, via_local = box.created()
+    assert via_broker == via_local and via_broker[1]["Env"] == ["A=1"]
 
 
 def test_a_user_the_broker_is_not_for_is_turned_away(short_tmp):

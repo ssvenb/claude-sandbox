@@ -7,8 +7,10 @@
     LocalDocker   `docker` itself, for a user who is (a laptop), or root
 
 connect() picks one, once: the broker where its socket is, else local (CLAUDE_SANDBOX_BROKER="" says
-local). Both build the same `docker` argv from the same request (sandbox_api.Executor): the broker
-runs it as root, after what it checks beyond the request; LocalDocker runs it as you.
+local). Both build the same Docker request from the same request (sandbox_api.Executor): the
+broker runs it as root, after what it checks beyond the request; LocalDocker runs it as you. A
+sandbox.create goes to Docker's API on its unix socket (LocalDocker's: DOCKER_HOST, else the docker
+context's), so the container's env is on no command line (#84).
 
 The orchestrator, the web UI's server and the plugins' Python import this; a plugin's host.sh
 calls it through `sandbox_docker OP [JSON]` (src/contract/host/plugins.sh), which prints an op's
@@ -90,8 +92,8 @@ class Docker:
         except NoSuchContainer:
             return False
 
-    def exec(self, id, command, env=None, user=None, workdir=None, interactive=False, tty=False, **io):
-        return self.op("sandbox.exec", {"id": id, "command": list(command), "env": env or {}, "user": user,
+    def exec(self, id, command, user=None, workdir=None, interactive=False, tty=False, **io):
+        return self.op("sandbox.exec", {"id": id, "command": list(command), "user": user,
                                         "workdir": workdir, "interactive": interactive, "tty": tty},
                        **({"stdin": INHERIT if interactive else None, "tty_in": tty} | io))
 
@@ -137,6 +139,20 @@ class LocalDocker(Docker, api.Executor):
     def op(self, op, args, stdin=None, stdout=1, stderr=2, tty_in=False):
         self.io = (stdin, stdout, stderr)
         return self.execute(op, args)
+
+    def engine_create(self, name, body):
+        return api.engine_create(self.engine_socket(), name, body)
+
+    def engine_socket(self):
+        """Docker's socket as the docker CLI would find it: DOCKER_HOST, else the current context's
+        endpoint (Docker Desktop's, rootless), else the default one."""
+        host = self.env.get("DOCKER_HOST")
+        if not host:
+            try:
+                host = self.run(["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]).strip()
+            except DockerFailed:
+                host = ""
+        return api.unix_socket(host or f"unix://{api.DOCKER_SOCKET}")
 
     def run(self, argv):
         done = subprocess.run(["docker", *argv], env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
@@ -422,17 +438,21 @@ def spec(entries):
 
 # --- the command line, for the shell stages ---------------------------------------------------------
 
-def main(argv):
-    """sandbox_docker.py OP [JSON]: the op's result as JSON on stdout, or its stream and exit status;
+def main(argv, stdin=None):
+    """sandbox_docker.py OP [JSON|-]: the op's result as JSON on stdout, or its stream and exit status;
     `run JSON`: a sandbox.create then its start.
-    sandbox_docker.py spec ENTRY...: the entries as sandbox.create's fields. Refused: 125."""
+    sandbox_docker.py spec ENTRY... | spec -: the entries as sandbox.create's fields. Refused: 125.
+    `-` reads the JSON (or the entries, NUL-separated) from stdin: what carries an env value (a
+    secret) goes there, never as an argument, which every user on the host may read (#84)."""
+    stdin = sys.stdin if stdin is None else stdin
     if argv[:1] == ["spec"]:
-        print(json.dumps(spec(argv[1:])))
+        entries = [e for e in stdin.read().split("\0") if e] if argv[1:] == ["-"] else argv[1:]
+        print(json.dumps(spec(entries)))
         return 0
     if not argv or len(argv) > 2:
-        print("usage: sandbox_docker.py OP [JSON] | spec ENTRY...", file=sys.stderr)
+        print("usage: sandbox_docker.py OP [JSON|-] | spec ENTRY... | spec -", file=sys.stderr)
         return 2
-    op, args = argv[0], json.loads(argv[1]) if len(argv) > 1 else {}
+    op, args = argv[0], json.loads(stdin.read() if argv[1:] == ["-"] else argv[1]) if len(argv) > 1 else {}
     try:
         docker = connect()
         if op == "run":  # sandbox.create, then sandbox.start: attached (its exit status), or detached (its id)

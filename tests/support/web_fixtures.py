@@ -14,7 +14,7 @@ from support.harness import REPO
 sys.path.insert(0, str(REPO / "src/server"))
 from domain import sessions, state
 from infra import paths
-from support.web import STUB, UI, build_ui  # noqa: F401
+from support.web import STUB, UI, build_ui, vscode_engine  # noqa: F401
 
 
 @pytest.fixture(scope="session")
@@ -37,7 +37,8 @@ def ui(tmp_path, ui_dist):
     proc = subprocess.Popen([sys.executable, REPO / "src/server/main.py", "--port", "0", "--projects", listing,
                              ], stdout=subprocess.PIPE, text=True,
                             env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
-                                 "CLAUDE_SANDBOX_BROKER": ""})  # the stand-in docker, never a host's broker
+                                 "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
+                                 "DOCKER_HOST": vscode_engine(tmp_path / "bin/docker")})
     base = proc.stdout.readline().split()[1]
 
     def call(path, body=None, method=None, **headers):

@@ -3,13 +3,15 @@
 tests' host stages, run.sh and the web server reach through the sandbox API (#156). Its state is
 in $FAKE_DOCKER (a directory; tests/support/harness.py's Sandbox.docker sets it up):
 
-  calls.jsonl     every call's argv, a JSON line each (what the tests read back)
-  containers.json what `create` made: name, image, labels, tty, the create argv
+  calls.jsonl     every call's argv, a JSON line each (what the tests read back); a create, which
+                  comes through Docker's API (tests/stubs/fake_engine.py's fake_docker_create), is
+                  ["create", NAME, BODY]
+  containers.json what a create made: name, image, labels, tty, the create's body
   images.json     [{Id, RepoTags, Config: {Labels}}]: what `images` and `image inspect` know (and
                   what `build` built)
   runtimes        `info`'s runtimes, space-separated (runc); info-fails: `info` fails
   on-start, on-exec, on-build   sh run for an attached start, an exec, a build (their argv as
-                  "$@", the container's create argv in $CREATE), its status theirs
+                  "$@"), its status theirs
 """
 import json
 import os
@@ -51,10 +53,10 @@ def find(ref):
     return next((c for c in containers if ref in (c["Id"], c["Name"].lstrip("/"))), None)
 
 
-def hook(name, extra_env=None):
+def hook(name):
     if not os.path.exists(path(name)):
         return 0
-    return subprocess.call(["sh", path(name), *args], env={**os.environ, **(extra_env or {})})
+    return subprocess.call(["sh", path(name), *args])
 
 
 def missing(ref):
@@ -63,16 +65,7 @@ def missing(ref):
 
 
 verb = args[0]
-if verb == "create":
-    image = args[args.index("--") + 1]
-    labels = dict(v.split("=", 1) for v in values("--label"))
-    cid = f"{len(containers) + 1:064x}"
-    containers.append({"Id": cid, "Name": "/" + values("--name")[0], "Image": image, "create": args,
-                       "Config": {"Tty": "--tty" in args, "Labels": labels}, "State": {"Status": "created"},
-                       "NetworkSettings": {"Ports": {}}})
-    save()
-    print(cid)
-elif verb == "ps":
+if verb == "ps":
     want = [f.split("=", 1)[1].split("=", 1) for f in values("--filter")]
     for c in containers:
         if all(c["Config"]["Labels"].get(k) == v for k, v in want):
@@ -91,7 +84,7 @@ elif verb == "start":
         c["NetworkSettings"]["Ports"] = load("ports.json", {})
     save()
     if "--attach" in args:
-        sys.exit(hook("on-start", {"CREATE": json.dumps(c["create"])}))
+        sys.exit(hook("on-start"))
 elif verb == "exec":
     sys.exit(hook("on-exec"))
 elif verb == "rm":

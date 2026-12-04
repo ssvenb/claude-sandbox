@@ -1,5 +1,5 @@
 """src/broker/sandbox_api.py (#156): the typed requests the broker and LocalDocker take, and the
-`docker` argv both build from them."""
+Docker request both build from them: sandbox.create's body for Docker's API, the other ops' argv."""
 import importlib.util
 from pathlib import Path
 
@@ -75,38 +75,116 @@ def test_unknown_ops_versions_and_fields_are_refused():
             api.parse_request(data)
 
 
-def test_a_create_argv_carries_only_flags_of_the_fixed_list_and_the_owner():
+def test_a_create_is_a_body_for_dockers_api_owned_by_the_caller():
     full = {**SANDBOX, **VSCODE, "features": sorted(api.FEATURES), "ports": [{"container": 1, "host_port": 2000}],
-            "workdir": "/w", "entrypoint": "/e", "labels": {"claude-sandbox.run": "abc123"}}
-    argv = api.create_argv(api.check("sandbox.create", full), 1000)
-    options = argv[1:argv.index("--")]
-    flags = [o.split("=")[0] for o in options if o.startswith("-")]
-    assert set(flags) <= api.FLAGS and "--privileged" not in api.FLAGS
-    assert argv[1:5] == ["--label", "claude-sandbox.owner=1000", "--pull", "never"]
-    assert argv[argv.index("--") + 1:] == ["claude-sandbox-vscode", "python3", "/opt/vscode/vscode.py", "--serve"]
+            "workdir": "/w", "entrypoint": "/e", "labels": {"claude-sandbox.run": "abc123"}, "network": "bridge"}
+    body = api.create_body(api.check("sandbox.create", full), 1000)
+    assert body["Labels"] == {"claude-sandbox.owner": "1000", "claude-sandbox.run": "abc123"}
+    assert body["Image"] == "claude-sandbox-vscode" and body["Cmd"] == ["python3", "/opt/vscode/vscode.py", "--serve"]
+    assert body["Entrypoint"] == ["/e"] and body["User"] == "1000:1000" and body["WorkingDir"] == "/w"
+    assert body["Tty"] and body["OpenStdin"] and body["StdinOnce"] and body["Env"] == ["HOME=/data"]  # as `create -i`
+    host = body["HostConfig"]
+    assert host["NetworkMode"] == "bridge" and host["AutoRemove"] and host["Init"]
+    assert host["CapDrop"] == ["ALL"] and host["SecurityOpt"] == ["no-new-privileges"]
+    assert host["ExtraHosts"] == ["host.docker.internal:host-gateway"]
+    assert body["ExposedPorts"] == {"1/tcp": {}} and host["PortBindings"] == {"1/tcp": [{"HostIp": "127.0.0.1", "HostPort": "2000"}]}
+    assert set(host) <= {"NetworkMode", "Binds", "PortBindings", "CapAdd", "Devices", "Runtime", "ExtraHosts", "CapDrop",
+                         "SecurityOpt", "AutoRemove", "Init"}  # never Privileged, PidMode, …
 
 
-def test_a_value_never_becomes_a_flag_of_its_own():
-    """Every value goes as one argument after its flag, or after `--`: a command or an env value
-    that looks like a flag stays a value."""
-    a = api.check("sandbox.create", {**CLEANUP, "env": {"X": "--privileged"}, "command": ["--privileged"]})
-    argv = api.create_argv(a, 1)
-    assert argv[argv.index("--env") + 1] == "X=--privileged" and argv[-1] == "--privileged"
-    assert argv.index("--privileged") > argv.index("--")
+def test_a_plain_create_leaves_dockers_defaults_be():
+    body = api.create_body(api.check("sandbox.create", {"name": "x", "image": "claude-agent:c"}), 1)
+    assert "Cmd" not in body and "Entrypoint" not in body and "User" not in body
+    assert body["HostConfig"] == {"NetworkMode": "bridge", "Binds": [], "PortBindings": {}}
 
 
-def test_features_are_their_flags():
+def test_env_values_go_in_the_body_as_they_are():
+    """#84: no argv, so a value is never a flag and a multi-line one (an SSH key) stays whole."""
+    a = api.check("sandbox.create", {**CLEANUP, "env": {"X": "--privileged", "K": "-----BEGIN\nkey\n"}})
+    assert api.create_body(a, 1)["Env"] == ["X=--privileged", "K=-----BEGIN\nkey\n"]
+
+
+def test_features_are_their_host_config():
     a = api.check("sandbox.create", {**CLEANUP, "features": ["tun", "kvm", "sysbox", "net_admin"]})
-    argv = api.create_argv(a, 1)
-    assert argv.count("--cap-add=NET_ADMIN") == 2 and "--device=/dev/net/tun" in argv
-    assert "--device=/dev/kvm" in argv and "--runtime=sysbox-runc" in argv
+    host = api.create_body(a, 1)["HostConfig"]
+    assert host["CapAdd"] == ["NET_ADMIN"] and host["Runtime"] == "sysbox-runc"
+    assert [d["PathOnHost"] for d in host["Devices"]] == ["/dev/net/tun", "/dev/kvm"]
+
+
+def test_an_ipv6_port_and_one_docker_picks():
+    a = api.check("sandbox.create", {**DEMO, "ports": [{"container": 5173, "host_ip": "::1"}]})
+    assert api.create_body(a, 1)["HostConfig"]["PortBindings"] == {"5173/tcp": [{"HostIp": "::1", "HostPort": ""}]}
 
 
 def test_staged_sources_stand_in_for_the_requested_ones():
     a = api.check("sandbox.create", SANDBOX)
-    argv = api.create_argv(a, 1, sources=["/run/b/1", "/run/b/2"])
-    assert "/run/b/1:/workspace:rw" in argv and "/run/b/2:/run/credentials:ro" in argv
-    assert not any("agent-workspaces" in x for x in argv)
+    binds = api.create_body(a, 1, sources=["/run/b/1", "/run/b/2"])["HostConfig"]["Binds"]
+    assert binds == ["/run/b/1:/workspace:rw", "/run/b/2:/run/credentials:ro"]
+
+
+def test_an_exec_takes_no_env():
+    """It would be a `docker exec --env NAME=VALUE` argv, there for every user to read (#84)."""
+    with pytest.raises(api.Refused, match="unknown field 'env'"):
+        api.check("sandbox.exec", {"id": "x", "command": ["sh"], "env": {"A": "1"}})
+
+
+def test_only_a_unix_socket_is_dockers_api():
+    assert api.unix_socket("unix:///run/user/1000/docker.sock") == "/run/user/1000/docker.sock"
+    with pytest.raises(api.DockerFailed, match="unix socket"):
+        api.unix_socket("tcp://10.0.0.1:2376")
+
+
+def test_the_engine_answers_an_id_or_its_message(short_tmp):
+    import json
+    import socket
+    import threading
+    sock = str(short_tmp / "d.sock")
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(sock)
+    server.listen()
+    got = []
+
+    def answer(status, payload):
+        c, _ = server.accept()
+        data = b""
+        while b"\r\n\r\n" not in data:
+            data += c.recv(65536)
+        head, _, rest = data.partition(b"\r\n\r\n")
+        length = int(next(l.split(b":")[1] for l in head.split(b"\r\n") if l.lower().startswith(b"content-length")))
+        while len(rest) < length:
+            rest += c.recv(65536)
+        got.append((head.split(b"\r\n")[0].decode(), json.loads(rest)))
+        body = json.dumps(payload).encode()
+        c.sendall(f"HTTP/1.1 {status} X\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+        c.close()
+
+    t = threading.Thread(target=lambda: (answer(201, {"Id": "c1", "Warnings": []}),
+                                         answer(404, {"message": "No such image: claude-agent:x"})))
+    t.start()
+    assert api.engine_create(sock, "sandbox-x", {"Env": ["A=1"]}) == "c1"
+    with pytest.raises(api.DockerFailed, match="No such image"):
+        api.engine_create(sock, "sandbox-y", {})
+    t.join()
+    assert got[0] == ("POST /v1.41/containers/create?name=sandbox-x HTTP/1.1", {"Env": ["A=1"]})
+    with pytest.raises(api.DockerFailed, match="does not answer"):
+        api.engine_create(str(short_tmp / "none.sock"), "x", {})
+
+
+def test_the_other_ops_argv_carry_only_flags_of_the_fixed_list():
+    argvs = [api.exec_argv(api.check("sandbox.exec", {"id": "x", "command": ["sh", "--privileged"], "user": "0",
+                                                      "workdir": "/w", "interactive": True, "tty": True}), "c"),
+             api.start_argv(api.check("sandbox.start", {"id": "x", "attach": True, "interactive": True}), "c"),
+             api.stop_argv(api.check("sandbox.stop", {"id": "x", "timeout": 3}), "c"),
+             api.remove_argv(api.check("sandbox.remove", {"id": "x", "force": True}), "c"),
+             api.logs_argv(api.check("sandbox.logs", {"id": "x", "follow": True, "tail": 5}), "c"),
+             api.build_argv(api.check("image.build", {"tag": "claude-agent:x", "build_args": {"A": "1"}, "quiet": True,
+                                                      "labels": {"claude-sandbox.i": "d"}, "target": "t"})),
+             api.list_argv(7, api.check("sandbox.list", {"labels": {"claude-sandbox.run": "r"}})),
+             api.images_argv(api.check("image.list", {"reference": "claude-agent"}))]
+    for argv in argvs:
+        options = argv[:argv.index("c")] if "c" in argv else argv  # an exec's command comes after its container
+        assert {o for o in options if o.startswith("-") and o != "-"} <= api.FLAGS, argv
+    assert "--privileged" not in api.FLAGS and "--env" not in api.FLAGS
 
 
 def test_the_other_ops_argv():

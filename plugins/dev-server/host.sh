@@ -77,11 +77,13 @@ demo_server_items() {
 }
 
 # The demo container, as the broker's sandbox.create takes it (src/contract/host/sandbox_docker.py).
-DEMO_SERVER_REQUEST=$(jq -n --argjson spec "$(sandbox_docker spec ${DEMO_SERVER_SPEC[@]+"${DEMO_SERVER_SPEC[@]}"})" \
+# Its env holds what the plugins pass it (tokens): on stdin, never an argument (#84).
+DEMO_SERVER_REQUEST=$({ [ ${#DEMO_SERVER_SPEC[@]} -eq 0 ] || printf '%s\0' "${DEMO_SERVER_SPEC[@]}"; } \
+  | sandbox_docker spec - | jq \
   --arg name "sandbox-demo-$RUN_ID" --arg mirror "$DEMO_SERVER_MIRROR" --arg bind "$DEMO_SERVER_BIND" \
   --argjson port "$DEMO_SERVER_PORT" --arg plugins "$DEMO_SERVER_PLUGINS" --arg uid "$(id -u)" \
   --arg command "$DEV_SERVER_COMMAND" --arg setup "$DEMO_SERVER_SETUP" '
-  $spec + {name: $name, remove: true, entrypoint: "/opt/plugins/dev-server/bin/demo-server",
+  . as $spec | $spec + {name: $name, remove: true, entrypoint: "/opt/plugins/dev-server/bin/demo-server",
     mounts: ($spec.mounts + [{source: $mirror, target: "/workspace"}]),
     ports: ($spec.ports + [{container: $port, host_ip: $bind}]),
     env: ($spec.env + {DEMO_SERVER_PLUGINS: $plugins, HOST_UID: $uid, DEMO_SERVER_COMMAND: $command,
@@ -91,7 +93,7 @@ DEMO_SERVER_REQUEST=$(jq -n --argjson spec "$(sandbox_docker spec ${DEMO_SERVER_
 (
   name=sandbox-demo-$RUN_ID
   until image=$(sandbox_docker sandbox.inspect "{\"id\": \"sandbox-$RUN_ID\"}" 2>/dev/null | jq -er .image); do sleep 2; done
-  sandbox_docker run "$(jq --arg image "$image" '. + {image: $image, detach: true}' <<<"$DEMO_SERVER_REQUEST")" >/dev/null || exit 1
+  jq --arg image "$image" '. + {image: $image, detach: true}' <<<"$DEMO_SERVER_REQUEST" | sandbox_docker run - >/dev/null || exit 1
   published=$(sandbox_docker sandbox.inspect "{\"id\": \"$name\"}" \
     | jq -r --argjson port "$DEMO_SERVER_PORT" '[.ports[] | select(.container == $port and .host_port)][0].host_port')
   url="http://$DEMO_SERVER_HOST:$published/"

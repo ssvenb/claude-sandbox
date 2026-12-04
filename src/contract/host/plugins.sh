@@ -94,10 +94,12 @@ sibling_pass() {
   SANDBOX_SPEC=(${sandbox[@]+"${sandbox[@]}"})
 }
 
-# sandbox_docker OP [JSON]: the host's Docker, through the broker where there is one
+# sandbox_docker OP [JSON|-]: the host's Docker, through the broker where there is one
 # (src/contract/host/sandbox_docker.py): an op's result as JSON, or its stream. `sandbox_docker run
 # JSON` is sandbox.create then sandbox.start (attached, or with "detach": true printing the id);
-# `sandbox_docker spec ENTRY...` makes SANDBOX_SPEC entries sandbox.create's fields.
+# `sandbox_docker spec ENTRY...` makes SANDBOX_SPEC entries sandbox.create's fields. `-` reads the
+# JSON (spec: the entries, NUL-separated) from stdin: whatever holds an env value (a secret) goes
+# there, never as an argument, which every user on this machine can read (ps, /proc/<pid>/cmdline).
 _SANDBOX_DOCKER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sandbox_docker.py"
 sandbox_docker() { python3 "$_SANDBOX_DOCKER" "$@"; }
 

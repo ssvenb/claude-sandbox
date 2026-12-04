@@ -19,6 +19,12 @@ describe('ChatHeader', () => {
     expect(container.querySelector('.state')!.textContent).toBe('Working');
   });
 
+  it('names the role it runs as after its run, its description on hover', () => {
+    const { container } = header({ role: { name: 'coder', label: 'Coder', description: 'Writes it' } });
+    const who = container.querySelector('.who span')!;
+    expect([who.textContent, who.getAttribute('title')]).toEqual(['demo / r1 / Coder / claude, opus', 'Writes it']);
+  });
+
   it("stops and deletes the session; an ended one only deletes", () => {
     const { onStop, onDelete, unmount } = header();
     fireEvent.click(screen.getByRole('button', { name: 'Stop session' }));

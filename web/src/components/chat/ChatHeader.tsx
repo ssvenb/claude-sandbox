@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { AgentInfo } from '../../api/events';
-import type { Item, Session, SessionStatus } from '../../api/types';
-import { projectName, SHORT, titled } from '../../lib/session';
+import type { Item, RoleInfo, Session, SessionStatus } from '../../api/types';
+import { projectName, roleName, SHORT, titled } from '../../lib/session';
 import { Chip } from '../common/Chip';
 import { HomeLink } from '../common/HomeLink';
 import { Icon } from '../common/Icon';
@@ -13,6 +13,8 @@ interface Props {
   /** The session is no longer there. */
   gone: boolean;
   info: AgentInfo;
+  /** The role it runs as, if any. */
+  role?: RoleInfo | null;
   /** How it is doing, or null once it ended. */
   state: SessionStatus | null;
   /** What its project's plugins tie to its run, and what it publishes: its pull request, its ports. */
@@ -27,8 +29,8 @@ interface Props {
   onDelete: () => void;
 }
 
-/** Which session this is and how it is doing, with the buttons that end it. */
-export function ChatHeader({ session, gone, info, state, items, bar, actions, start, end, onStop, onDelete }: Props) {
+/** Which session this is (its project, run, role and agent) and how it is doing, with the buttons that end it. */
+export function ChatHeader({ session, gone, info, role, state, items, bar, actions, start, end, onStop, onDelete }: Props) {
   // On a phone the chips and the buttons (not the theme switch) drop down in a row of their own, on request.
   const [more, setMore] = useState(false);
   if (gone) {
@@ -47,7 +49,7 @@ export function ChatHeader({ session, gone, info, state, items, bar, actions, st
       <HomeLink />
       <div className="who">
         <b title={session.title || ''}>{titled(session)}</b>
-        <span>{[projectName(session.project), session.run_id, agent].filter(Boolean).join(' / ')}</span>
+        <span title={role?.description ?? ''}>{[projectName(session.project), session.run_id, role && roleName(role), agent].filter(Boolean).join(' / ')}</span>
       </div>
       <span className={'state ' + (state ?? 'ended')}>
         <span className={'lamp ' + (state ?? '')} />

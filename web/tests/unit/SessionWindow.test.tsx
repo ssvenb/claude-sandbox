@@ -11,7 +11,7 @@ describe('SessionWindow', () => {
   it('is a window named for its session, how it is doing spelled out for a screen reader', () => {
     const { container } = onBoard(<SessionWindow session={session({ title: 'Fix it', status: 'question' })} items={[]} />);
     expect(screen.getByRole('article').getAttribute('aria-label')).toBe('Fix it: waiting on your answer');
-    expect(container.querySelector('article')!.className).toBe('window question');
+    expect(container.querySelector('article')!.className).toBe('window question bare');
   });
 
   it('says what the session is at: messages waiting, the tool it runs, else what it last said', () => {
@@ -19,6 +19,26 @@ describe('SessionWindow', () => {
     expect(doing(session({ status: 'starting', waiting: 1 }))).toBe('1 message waiting');
     expect(doing(session({ status: 'working', activity: 'Run make' }))).toBe('Run make');
     expect(doing(session({ status: 'idle', said: '# Done\n\nAll **good**' }))).toBe(' Done All good');
+  });
+
+  it('names the role it runs as beside its chips, its description on hover; nothing without one', () => {
+    const { container, unmount } = onBoard(<SessionWindow session={session()} items={[item({ ref: '#3' })]} role={{ name: 'coder', label: 'Coder', description: 'Writes it' }} />);
+    const role = container.querySelector('.chips .role')!;
+    expect([role.textContent, role.getAttribute('title'), container.querySelector('.chips')!.firstElementChild]).toEqual(['Coder', 'Writes it', role]);
+    unmount();
+    expect(onBoard(<SessionWindow session={session()} items={[]} role={null} />).container.querySelector('.role')).toBeNull();
+  });
+
+  it('has a row of pills, over its name, only with a role or items: else it is bare, its name beside its buttons', () => {
+    const pills = (role: { name: string } | null, items = [] as ReturnType<typeof item>[]) => {
+      const { container, unmount } = onBoard(<SessionWindow session={session({ status: 'idle' })} items={items} role={role} />);
+      const got = [container.querySelector('article')!.className, container.querySelector('.chips')?.textContent ?? null];
+      unmount();
+      return got;
+    };
+    expect(pills(null)).toEqual(['window idle bare', null]);
+    expect(pills({ name: 'coder' })).toEqual(['window idle', 'coder']);
+    expect(pills(null, [item({ ref: '#3', title: 'Fix' })])[0]).toBe('window idle');
   });
 
   it('opens, stops and deletes its session, and opens its items', () => {

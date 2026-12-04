@@ -20,7 +20,7 @@ import { useFollowScroll } from '../hooks/useFollowScroll';
 import { usePane } from '../hooks/usePane';
 import { useTabIdentity } from '../hooks/useTabIdentity';
 import { here } from '../lib/items';
-import { projectName, sessionIdFromLocation, titled } from '../lib/session';
+import { projectName, roleOf, sessionIdFromLocation, titled } from '../lib/session';
 import { PLUGINS } from '../plugins';
 
 export default function Chat() {
@@ -88,7 +88,7 @@ export default function Chat() {
 
   return (
     <ChatContext value={actions}>
-      <ChatHeader session={session} gone={gone} info={info} state={state} items={chips}
+      <ChatHeader session={session} gone={gone} info={info} role={session && roleOf(session, chat.roles)} state={state} items={chips}
         bar={slot('bar')} actions={slot('actions')} onStop={chat.stop} onDelete={chat.remove}
         start={<PaneToggle side="left" what="changed files" pane={left} />}
         end={sided && (

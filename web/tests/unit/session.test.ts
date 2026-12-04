@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '@ui/api/types';
-import { label, projectName, sessionIdFromLocation, sessionPage, titled } from '@ui/lib/session';
+import { label, projectName, roleName, roleOf, sessionIdFromLocation, sessionPage, titled } from '@ui/lib/session';
 
 const session = (over: Partial<Session>) => ({ id: 'ab12', run_id: '0a1b2c', kind: 'run', title: '', ...over }) as Session;
 
@@ -18,6 +18,18 @@ describe('session', () => {
   it('titles a session by what it was first asked, else by its run', () => {
     expect(titled(session({ title: 'Fix the login' }))).toBe('Fix the login');
     expect(titled(session({}))).toBe('Session 0a1b2c');
+  });
+
+  it('names a role by its label, else its name', () => {
+    expect(roleName({ name: 'coder', label: 'Coder' })).toBe('Coder');
+    expect(roleName({ name: 'reviewer' })).toBe('reviewer');
+  });
+
+  it('finds the role a session runs as: none without, its name alone once no longer listed', () => {
+    const roles = [{ name: 'coder', label: 'Coder', description: 'Writes it' }];
+    expect(roleOf({ role: 'coder' }, roles)).toEqual(roles[0]);
+    expect(roleOf({ role: 'gone' }, roles)).toEqual({ name: 'gone' });
+    expect(roleOf({ role: '' }, roles)).toBeNull();
   });
 
   it("finds a session's page by its id, and the id again from the page's address", () => {

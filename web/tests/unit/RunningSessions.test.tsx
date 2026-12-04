@@ -14,4 +14,11 @@ describe('RunningSessions', () => {
     expect(groups[0]!.textContent).toContain('#3');
     expect(container.querySelector('h2')!.textContent).toBe('Running now');
   });
+
+  it('names the role each session runs as, by its label where the roles give one', () => {
+    const a = session({ id: 'a', role: 'coder' }), b = session({ id: 'b', role: 'reviewer' }), c = session({ id: 'c', role: '' });
+    const { container } = onBoard(<RunningSessions groups={[{ project: '/p/demo', sessions: [a, b, c] }]} itemsOf={() => []}
+      roles={[{ name: 'coder', label: 'Coder' }, { name: 'reviewer' }]} />);
+    expect([...container.querySelectorAll('.window')].map(w => w.querySelector('.role')?.textContent ?? null)).toEqual(['Coder', 'reviewer', null]);
+  });
 });

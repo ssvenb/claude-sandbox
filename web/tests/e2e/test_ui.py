@@ -381,6 +381,9 @@ def test_a_running_session_is_a_window_with_its_stop_button_top_right(board):
     stop, delete, card = (board.locator(q).bounding_box() for q in
                           (".window button[aria-label='Stop session']", ".window button[aria-label='Delete session']", ".window"))
     assert stop["y"] - card["y"] < 20 and stop["x"] < delete["x"] and card["x"] + card["width"] - delete["x"] - delete["width"] < 20
+    # Its pills (its preview, its pull request) on top, beside those buttons, and its name under them.
+    pill, name = (board.locator(q).bounding_box() for q in (".window .chips a.chip >> nth=0", ".window .open"))
+    assert pill["y"] - card["y"] < 20 and pill["x"] - card["x"] < 30 and pill["y"] + pill["height"] <= name["y"]
     board.click(".window button[aria-label='Stop session']")
     board.wait_for_selector(".window", state="detached")  # stopped, not opened
 
@@ -894,7 +897,10 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     board.select_option("select[name='role']", "reviewer")
     with board.context.expect_page() as tab:
         board.click("button[aria-label='Start session']")
+    # …which its chat's header names, and so does its window on the board.
+    tab.value.wait_for_selector("#bar .who span:has-text('/ reviewer')")
     tab.value.close()
+    board.wait_for_selector(".window .chips .role:text-is('reviewer')")
     started = json.loads(board.evaluate("fetch('/api/sessions').then(r => r.text())"))["sessions"]
     assert [s["role"] for s in started if s["kind"] == "run"] == ["reviewer"]
 

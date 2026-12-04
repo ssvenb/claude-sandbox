@@ -88,7 +88,8 @@
   .group > h3, .project h3 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -.012em; overflow-wrap: anywhere; min-width: 0; }
   .group > h3 { margin-bottom: 8px; }
   .windows { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
-  .window { position: relative; display: grid; grid-template-rows: auto 1fr auto; gap: 6px; min-height: 112px; padding: 12px 10px 10px 16px;
+  /* Its pills on top beside its buttons, then its name and what it is at; without pills, its name beside the buttons. */
+  .window { position: relative; display: grid; grid-template: "chips acts" auto "title title" auto "doing doing" 1fr / minmax(0, 1fr) auto; gap: 6px; min-height: 112px; padding: 12px 10px 10px 16px;
             background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; text-align: left; min-width: 0; }
   /* The colour along its top is cut to the card's own rounded shape: a layer as large as the card, painted 4px deep. */
   .window::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
@@ -98,21 +99,22 @@
   .window.idle { --top: var(--ok); }
   .window.question { border-color: var(--ask); }
   /* How it is doing is the colour along its top, and nothing else: its name, and the buttons that stop and delete it. */
-  .window .name { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
-  .window .name .icon { margin-top: -2px; position: relative; z-index: 1; }  /* above the window's own click */
-  .window .name .stop { margin-left: auto; }
-  .window button.open { all: unset; cursor: pointer; flex: 1; min-width: 0; font-size: 17px; font-weight: 650; letter-spacing: -.012em; line-height: 1.25;
+  .window.bare { grid-template: "title acts" auto "doing doing" 1fr / minmax(0, 1fr) auto; }
+  .window .acts { grid-area: acts; display: flex; align-items: flex-start; gap: 4px; }
+  .window .acts .icon { margin-top: -2px; position: relative; z-index: 1; }  /* above the window's own click */
+  .window button.open { all: unset; grid-area: title; cursor: pointer; min-width: 0; font-size: 17px; font-weight: 650; letter-spacing: -.012em; line-height: 1.25;
                         display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .window button.open::after { content: ""; position: absolute; inset: 0; border-radius: 14px; }  /* the whole window opens it */
   .window button.open:focus-visible::after { outline: 2px solid var(--link); outline-offset: 2px; }
   .window:hover { border-color: var(--muted); }
   .window.question:hover { border-color: var(--ask); }
   .window .doing { color: var(--muted); font-size: 13.5px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; padding-right: 6px;
-                   -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; align-self: start; }
+                   -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; align-self: start; grid-area: doing; }
   .window .doing.tool { font-family: var(--mono); font-size: 12px; }
-  .window .chips { display: flex; gap: 6px; min-width: 0; overflow: hidden; }
-  .window .chips:empty { display: none; }
+  .window .chips { grid-area: chips; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
   .window .chips > * { position: relative; z-index: 1; }
+  .window .chips .role { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--rule);
+                         color: var(--muted); font-size: 12px; white-space: nowrap; flex: none; }
 
   /* The right: a panel per project, its buttons, then what its plugins list (issues, …). */
   .project { padding: 14px 16px 12px; background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; }

@@ -365,10 +365,18 @@ def test_a_plugins_command_runs_in_the_runs_checkout(tmp_path, monkeypatch):
     assert plugins.plugin_command("/proj", "0a1b2c", "p", "list") is None
 
 
-def test_a_plugin_no_project_serves_has_no_server():
-    state.described["/p"] = {"servers": {"p": ["serve"]}}
-    with pytest.raises(ValueError, match="no project here has a server of the plugin q"):
-        plugins.plugin_server("q")
+def runs(**projects):
+    """Listed sessions: run id → its project."""
+    state.sessions.update({f"s{n}": NS(project=p, run_id=r) for n, (r, p) in enumerate(projects.items())})
+
+
+def test_a_plugin_no_project_of_the_run_serves_has_no_server():
+    state.described.update({"/p": {"servers": {"p": ["serve"]}}, "/q": {"servers": {"q": ["serve"]}}})
+    runs(a0a0a0="/p")
+    with pytest.raises(ValueError, match="no session of run a0a0a0 here has a server of the plugin q"):
+        plugins.plugin_server("q", "a0a0a0")  # another project's plugin
+    with pytest.raises(ValueError, match="no session of run ffffff here"):
+        plugins.plugin_server("p", "ffffff")  # no such run listed
 
 
 @pytest.fixture
@@ -392,30 +400,77 @@ def spawn(monkeypatch):
         shutil.rmtree(os.path.dirname(os.path.dirname(proc.env["WEB_SOCKET"])), ignore_errors=True)
 
 
-def test_a_plugins_server_starts_on_first_use_on_a_socket_of_its_own(spawn):
+def test_a_plugins_server_starts_on_first_use_on_a_socket_of_its_own_for_each_run(spawn):
     state.described["/p"] = {"servers": {"p": ["serve"]}}
-    path = plugins.plugin_server("p")
+    runs(a0a0a0="/p", b1b1b1="/p")
+    path = plugins.plugin_server("p", "a0a0a0")
     [proc] = spawn
-    assert path == proc.env["WEB_SOCKET"] and path.endswith("/socket/socket") and proc.env["WEB_BASE"] == "/plugins/p"
+    assert path == proc.env["WEB_SOCKET"] and path.endswith("/socket/socket")
+    assert proc.env["WEB_BASE"] == "/plugins/p/a0a0a0" and proc.env["WEB_RUN_ID"] == "a0a0a0"
     assert os.stat(os.path.dirname(os.path.dirname(path))).st_mode & 0o777 == 0o700 and proc.kw["start_new_session"]
-    assert plugins.plugin_server("p") == path and len(spawn) == 1  # the same server again
+    assert plugins.plugin_server("p", "a0a0a0") == path and len(spawn) == 1  # the same server again
+    other = plugins.plugin_server("p", "b1b1b1")  # another run: a server, socket and directory of its own
+    assert len(spawn) == 2 and os.path.dirname(other) != os.path.dirname(path)
+    assert spawn[1].env["WEB_BASE"] == "/plugins/p/b1b1b1"
 
 
 def test_a_plugins_server_that_will_not_start_says_what_it_printed(spawn):
     state.described["/p"] = {"servers": {"p": ["serve", 2, "starting\nerror: no such option\n"], "q": ["serve", 1, ""]}}
+    runs(a0a0a0="/p")
     with pytest.raises(ValueError, match=r"^p's server exited with 2: error: no such option$"):
-        plugins.plugin_server("p")
-    run_dir = os.path.dirname(os.path.dirname(plugins.servers["p"][1]))
+        plugins.plugin_server("p", "a0a0a0")
+    run_dir = os.path.dirname(os.path.dirname(plugins.servers[("p", "a0a0a0")][1]))
     with pytest.raises(ValueError):  # a second try starts afresh, and clears the failed one away
-        plugins.plugin_server("p")
+        plugins.plugin_server("p", "a0a0a0")
     assert not os.path.exists(run_dir) and len(spawn) == 2
     with pytest.raises(ValueError, match=r"^q's server exited with 1$"):
-        plugins.plugin_server("q")
+        plugins.plugin_server("q", "a0a0a0")
 
 
 def test_a_plugins_server_that_never_listens_is_given_up(spawn, monkeypatch):
     monkeypatch.setattr(plugins, "time", NS(sleep=lambda _: None))
     state.described["/p"] = {"servers": {"p": ["serve"]}}
     monkeypatch.setattr(plugins.Path, "touch", lambda self: None)
+    runs(a0a0a0="/p")
     with pytest.raises(ValueError, match="p's server did not start listening"):
-        plugins.plugin_server("p")
+        plugins.plugin_server("p", "a0a0a0")
+
+
+def test_a_runs_end_stops_its_servers_and_has_each_remove_what_it_kept(monkeypatch, tmp_path):
+    """end_servers(): the run's running servers' process groups stopped and their sockets gone, other
+    runs' left running; then each of the project's servers run with WEB_DELETE=1, started or not."""
+    state.described["/p"] = {"servers": {"p": ["serve", "a"], "q": ["serve", "b"]}}
+    killed, dirs = [], {}
+    for key in [("p", "a0a0a0"), ("q", "a0a0a0"), ("p", "b1b1b1")]:
+        (tmp_path / "-".join(key) / "socket").mkdir(parents=True)
+        dirs[key] = tmp_path / "-".join(key)
+    procs = {key: NS(pid=n, wait=lambda timeout=None: 0) for n, key in enumerate(dirs, 100)}
+    monkeypatch.setattr(plugins, "servers", {key: (procs[key], f"{dirs[key]}/socket/socket") for key in dirs})
+    monkeypatch.setattr(plugins.os, "killpg", lambda pid, sig: killed.append((pid, sig)))
+    asked = []
+
+    def run(command, env, **kw):
+        asked.append((command, env["WEB_RUN_ID"], env["WEB_DELETE"]))
+        return subprocess.CompletedProcess(command, 1 if command[-1] == "b" else 0, "", "busy\nstill busy\n")
+    monkeypatch.setattr(plugins.subprocess, "run", run)
+    assert plugins.end_servers("/p", "a0a0a0") == ["q: still busy"]
+    assert killed == [(100, plugins.signal.SIGTERM), (101, plugins.signal.SIGTERM)]
+    assert list(plugins.servers) == [("p", "b1b1b1")] and dirs[("p", "b1b1b1")].exists()
+    assert not dirs[("p", "a0a0a0")].exists() and not dirs[("q", "a0a0a0")].exists()
+    assert asked == [(["serve", "a"], "a0a0a0", "1"), (["serve", "b"], "a0a0a0", "1")]
+    asked.clear()
+    assert plugins.end_servers("/p", "c2c2c2") == ["q: still busy"]  # none running: each still removes its own
+    assert [a[1] for a in asked] == ["c2c2c2", "c2c2c2"]
+
+
+def test_a_runs_server_that_will_not_stop_is_killed(monkeypatch, tmp_path):
+    (tmp_path / "socket").mkdir()
+    signals = []
+
+    def wait(timeout=None):
+        if timeout:
+            raise subprocess.TimeoutExpired("serve", timeout)
+    monkeypatch.setattr(plugins, "servers", {("p", "a0a0a0"): (NS(pid=7, wait=wait), f"{tmp_path}/socket/socket")})
+    monkeypatch.setattr(plugins.os, "killpg", lambda pid, sig: signals.append(sig))
+    assert plugins.end_servers("/gone", "a0a0a0") == []  # a project no longer described: nothing more to run
+    assert signals == [plugins.signal.SIGTERM, plugins.signal.SIGKILL] and not tmp_path.exists()

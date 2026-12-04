@@ -10,6 +10,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import main
 import pytest
@@ -59,11 +60,12 @@ def test_only_what_the_build_made_for_the_pages_is_served(ui, path):
     assert ui(path).status == 404
 
 
-def test_a_plugins_server_starts_on_first_use_behind_the_guarded_tunnel(ui):
-    vscode = "/plugins/vs-code/"  # vs-code serves VS Code
+def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_ends_with_the_run(ui):
+    vscode = "/plugins/vs-code/0a1b2c/"  # vs-code serves VS Code, one for each run
     json.load(ui("/api/projects/" + ui.project))
     mirror = ui.tmp / ".agent-workspaces/proj-20261112-0a1b2c"
     mirror.mkdir(parents=True)
+    (ui.tmp / ".agent-workspaces/proj-20261112-ffffff").mkdir()  # another run's
     # run.sh itself fails here, but the session keeps its run id, as an ended run does.
     s = json.load(ui("/api/sessions", json.dumps({"project": ui.project, "kind": "resume",
                                                   "run_id": "0a1b2c"}).encode()))
@@ -77,14 +79,26 @@ def test_a_plugins_server_starts_on_first_use_behind_the_guarded_tunnel(ui):
     docker.write_text(FAKE_DOCKER)
 
     seen = ui(vscode + "?folder=/x").read()  # started afresh, the failed one gone
-    assert seen.startswith(b"GET /plugins/vs-code/?folder=/x HTTP/1.1\r\n")  # its path as it came
-    assert ui(vscode, b"body").read().startswith(b"POST /plugins/vs-code/ ")  # the same server again
-    assert ui("/plugins/vs-code").read().startswith(b"GET /plugins/vs-code ")
+    assert seen.startswith(b"GET /plugins/vs-code/0a1b2c/?folder=/x HTTP/1.1\r\n")  # its path as it came
+    assert ui(vscode, b"body").read().startswith(b"POST /plugins/vs-code/0a1b2c/ ")  # the same server again
+    assert ui("/plugins/vs-code/0a1b2c").read().startswith(b"GET /plugins/vs-code/0a1b2c ")
+    created = json.loads(Path(f"{docker}.create").read_text())
+    assert created[created.index("--network") + 1] == "none"
+    volumes = [created[i + 1] for i, a in enumerate(created) if a == "--volume"]
+    store = ui.tmp / ".local/share/claude-sandbox/vscode/0a1b2c"
+    assert f"{mirror}:{mirror}:rw" in volumes and not any("ffffff" in v or v.startswith(f"{mirror.parent}:") for v in volumes)
+    assert f"{store}/settings.json:/data/data/User/settings.json:ro" in volumes
+    assert ui("/plugins/vs-code/ffffff/").status == 502  # no session of that run here
+    assert ui("/plugins/vs-code/").status == 502  # no run named
     # What a plugin serves may be a shell on this machine: our own page only.
     assert ui(vscode, Origin="http://evil.example").status == 403
     assert ui(vscode, Host="evil.example").status == 403
-    assert ui("/plugins/token-auth/").status == 502  # serves nothing
+    assert ui("/plugins/token-auth/0a1b2c/").status == 502  # serves nothing
     assert ui("/pluginsx").status == 404
+    # The run's session deleted: its container and data directory go with it.
+    assert json.load(ui(f"/api/sessions/{s['id']}", method="DELETE")) == {"failed": []}
+    assert not store.exists() and f"claude-sandbox-vscode-{os.getuid()}-0a1b2c" in Path(f"{docker}.rm").read_text()
+    assert ui(vscode).status == 502  # nor is it started again
 
 
 def test_a_plugins_websocket_passes_the_tunnel_as_it_came(tmp_path, monkeypatch):
@@ -101,19 +115,19 @@ def test_a_plugins_websocket_passes_the_tunnel_as_it_came(tmp_path, monkeypatch)
     path = str(tmp_path / "socket")
     plugin = unix_serve(echo, path, subprotocols=["vscode"])
     threading.Thread(target=plugin.serve_forever, daemon=True).start()
-    monkeypatch.setattr(plugins, "plugin_server", lambda name: path)
+    monkeypatch.setattr(plugins, "plugin_server", lambda name, run_id: path)
     call = api_server(tmp_path, monkeypatch)
     port = call.server.server_address[1]
     try:
-        with ws(f"ws://127.0.0.1:{port}/plugins/vs-code/ws?t=1", subprotocols=["vscode"],
+        with ws(f"ws://127.0.0.1:{port}/plugins/vs-code/0a1b2c/ws?t=1", subprotocols=["vscode"],
                 origin=f"http://127.0.0.1:{port}") as c:
-            assert json.loads(c.recv(timeout=5)) == {"host": f"127.0.0.1:{port}", "path": "/plugins/vs-code/ws?t=1"}
+            assert json.loads(c.recv(timeout=5)) == {"host": f"127.0.0.1:{port}", "path": "/plugins/vs-code/0a1b2c/ws?t=1"}
             assert c.subprotocol == "vscode"
             c.send("text")
             c.send(b"\x00bytes")
             assert (c.recv(timeout=5), c.recv(timeout=5)) == ("text", b"\x00bytes")
         with pytest.raises(InvalidStatus):  # another site's page
-            ws(f"ws://127.0.0.1:{port}/plugins/vs-code/ws", origin="http://evil.example")
+            ws(f"ws://127.0.0.1:{port}/plugins/vs-code/0a1b2c/ws", origin="http://evil.example")
     finally:
         call.server.shutdown()
         plugin.shutdown()

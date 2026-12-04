@@ -5,6 +5,7 @@ import glob
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -277,35 +278,44 @@ def plugin_command(project, run_id, plugin, name):
 
 
 servers_lock = threading.Lock()
-servers = {}  # plugin → (process, path of the unix socket it listens on): its web_server, running
+servers = {}  # (plugin, run_id) → (process, path of the unix socket it listens on): its web_server, running
 
 
-def plugin_server(plugin):
-    """The socket of a plugin's own HTTP server (web_server), started on first use: one for every
-    project, as the first project described with it says to start it."""
-    command = next((d["servers"][plugin] for d in list(state.described.values())
-                    if isinstance(d.get("servers"), dict) and plugin in d["servers"]), None)
+def server_command(project, plugin):
+    """How the project's plugin says to start its server (web_server), or None."""
+    said = state.described.get(project, {}).get("servers")
+    return said.get(plugin) if isinstance(said, dict) else None
+
+
+def plugin_server(plugin, run_id):
+    """The socket of a plugin's own HTTP server for a run (web_server), started on first use: one
+    for each run, as the project of the run's session says to start it, with the run in WEB_RUN_ID
+    and its paths under /plugins/<plugin>/<run_id>."""
+    with state.lock:
+        project = next((s.project for s in state.sessions.values() if s.run_id == run_id), None)
+    command = server_command(project, plugin) if project else None
     if not command:
-        raise ValueError(f"no project here has a server of the plugin {plugin}")
+        raise ValueError(f"no session of run {run_id} here has a server of the plugin {plugin}")
     with servers_lock:
-        proc, path = servers.get(plugin, (None, None))
+        proc, path = servers.get((plugin, run_id), (None, None))
         if proc is None or proc.poll() is not None:
             if proc:  # it died: its socket and log go with it
                 shutil.rmtree(os.path.dirname(os.path.dirname(path)), ignore_errors=True)
             # What a plugin serves may be a shell on your account (VS Code is). A socket in a 0700
             # directory keeps other local users out, and the only way in for a browser is
             # front.py's relay, behind the same guard as the chats: it needs no login of its own.
-            run_dir = tempfile.mkdtemp(prefix=f"sandbox-{plugin}-")
+            run_dir = tempfile.mkdtemp(prefix=f"sandbox-{plugin}-{run_id}-")
             # The socket in a directory of its own, which the server may hand a container (VS Code's
             # is one): what it plants there must not reach the log, nor be followed (connect()).
             os.mkdir(run_dir + "/socket")
             path = run_dir + "/socket/socket"
             with open(run_dir + "/log", "wb") as log:
                 proc = subprocess.Popen(
-                    command, env={**os.environ, "WEB_SOCKET": path, "WEB_BASE": f"/plugins/{plugin}"},
+                    command, env={**os.environ, "WEB_SOCKET": path, "WEB_BASE": f"/plugins/{plugin}/{run_id}",
+                                  "WEB_RUN_ID": run_id},
                     stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                     start_new_session=True)  # a group of its own, to stop its children with it
-            servers[plugin] = (proc, path)
+            servers[(plugin, run_id)] = (proc, path)
         for _ in range(1800):  # the first request would otherwise come before it listens; a first
             # start may build an image first (VS Code's), hence the minutes
             if proc.poll() is not None:
@@ -316,3 +326,32 @@ def plugin_server(plugin):
                 return path
             time.sleep(0.1)
         raise ValueError(f"{plugin}'s server did not start listening")
+
+
+def end_servers(project, run_id):
+    """A run whose last session was deleted: its plugins' servers stopped (their process groups),
+    and each server's command run once more with WEB_DELETE=1, to remove what it kept for the run
+    (VS Code's container and data directory), started this time or not. Returns what failed."""
+    with servers_lock:
+        running = [(key, servers.pop(key)) for key in [k for k in servers if k[1] == run_id]]
+    for (plugin, _), (proc, path) in running:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+        except ProcessLookupError:
+            pass
+        shutil.rmtree(os.path.dirname(os.path.dirname(path)), ignore_errors=True)
+    failed = []
+    said = state.described.get(project, {}).get("servers")
+    for plugin, command in (said.items() if isinstance(said, dict) else ()):
+        try:
+            done = subprocess.run(command, env={**os.environ, "WEB_RUN_ID": run_id, "WEB_DELETE": "1"},
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+            if done.returncode:
+                failed.append(f"{plugin}: " + (done.stderr.strip().splitlines() or ["could not remove its server"])[-1])
+        except (OSError, subprocess.TimeoutExpired) as e:
+            failed.append(f"{plugin}: {e}")
+    return failed

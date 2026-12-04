@@ -2,7 +2,7 @@
 """Web UI to orchestrate sandboxes: a dashboard of the configured projects with their sessions and
 whatever their enabled plugins have to show (`run.sh --web`: open pull requests and issues, say);
 a chat page per session, each in its own tab; and what a
-plugin serves itself (web_server: VS Code in the browser, say), on our origin under /plugins/<name>/.
+plugin serves itself (web_server: VS Code in the browser, say), on our origin under /plugins/<name>/<run id>/, one for each run.
 
 Runs on the HOST, as you, next to run.sh — a session is `run.sh --project <name> --chat`: the agent behind its chat bridge (agents/<name>/chat.mjs), whose events (src/services/chat/chat-bridge.mjs)
 come out of run.sh's stdout and go to the page as server-sent events, while prompts come back as

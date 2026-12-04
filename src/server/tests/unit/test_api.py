@@ -197,6 +197,18 @@ def test_a_deleted_session_is_stopped_forgotten_and_its_run_tidied_as_asked(api,
     assert api.delete("/api/sessions/c1").json() == {"failed": ["#3: gone"]} and asked[-1] == ("c1", [], ["offer"])
 
 
+def test_deleting_a_runs_last_session_ends_its_plugin_servers(api, monkeypatch):
+    ended = []
+    monkeypatch.setattr(plugins, "end_servers", lambda project, run_id: ended.append((project, run_id)) or ["vs-code: busy"])
+    state.sessions["c2"] = Chat("c2")  # the run goes on in another session
+    assert api.delete("/api/sessions/c1").json() == {"failed": []} and ended == []
+    assert api.delete("/api/sessions/c2").json() == {"failed": ["vs-code: busy"]}
+    assert ended == [("proj", "0a1b2c")]
+    state.sessions["c3"] = Chat("c3")
+    state.sessions["c3"].run_id = None  # never got a run
+    assert api.delete("/api/sessions/c3").json() == {"failed": []} and len(ended) == 1
+
+
 def test_what_deleting_a_session_offers_to_tidy_is_asked_afresh(api, monkeypatch):
     described = []
     monkeypatch.setattr(plugins, "describe", lambda project, keep=False: described.append((project, keep)))

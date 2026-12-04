@@ -5,7 +5,7 @@ import { LEAVE } from '@ui/plugins';
 import ui from '../../web/index';
 import { serve, session } from '../../../../web/tests/unit/fixtures';
 
-const URL = '/plugins/vs-code/?folder=%2Fhome%2Fme%2Fmirror';
+const URL = '/plugins/vs-code/0a1b2c/?folder=%2Fhome%2Fme%2Fmirror';  // its run's VS Code
 let tab: { close: ReturnType<typeof vi.fn>; location: { replace: ReturnType<typeof vi.fn> } };
 
 const button = (s: Session | null) => {
@@ -30,6 +30,7 @@ describe('vs-code', () => {
   it("offers nothing while the run's checkout is not mirrored here", () => {
     expect(button(session({ workspace: null }))).toEqual({});
     expect(button(null)).toEqual({});
+    expect(button(session({ workspace: '/home/me/mirror', run_id: null }))).toEqual({});  // no run, no VS Code of its own
   });
 
   it('opens VS Code on the mirrored checkout in a tab of its own, once it answers', async () => {

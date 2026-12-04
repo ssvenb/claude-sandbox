@@ -683,7 +683,7 @@ def test_deleting_a_session_closes_its_tabs_and_only_its_own(board):
     session = opens_tab(board, lambda: board.click(".window .open"))
     session.on("dialog", lambda d: d.accept())
     code = opens_tab(session, lambda: session.click("button[aria-label='VS Code']"))  # from the session's own page
-    assert "/plugins/vs-code/?folder=" in code.url
+    assert f"/plugins/vs-code/{RUN}/?folder=" in code.url  # its run's own VS Code
     its_pr = opens_tab(board, lambda: board.click(f"{ROW} a.chip:has-text('#3')"))
     issue = opens_tab(board, lambda: board.click("text=A bug"))
 

@@ -231,9 +231,11 @@ web_command() {
     --args -- "${@:2}" <<<"$WEB_JSON")
 }
 
-# web_server <command> [args…]: an HTTP server of the plugin's, which the web server starts on the
-# first request under /plugins/<plugin>/ and passes every such request to, behind its own guard.
-# One for all projects. It listens on the unix socket WEB_SOCKET names, its paths under WEB_BASE.
+# web_server <command> [args…]: an HTTP server of the plugin's for a run, which the web server starts
+# on the first request under /plugins/<plugin>/<run id>/ and passes every such request to, behind its
+# own guard. One for each run, named in WEB_RUN_ID. It listens on the unix socket WEB_SOCKET names,
+# its paths under WEB_BASE. Once the run's last session is deleted it is stopped, and the command is
+# run once more with WEB_DELETE=1 (and WEB_RUN_ID), to remove whatever it kept for the run.
 web_server() {
   WEB_JSON=$(jq -c --arg plugin "$PLUGIN_NAME" '.servers[$plugin] = $ARGS.positional' --args -- "$@" <<<"$WEB_JSON")
 }

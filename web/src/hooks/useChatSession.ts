@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { message } from '../api/client';
 import type { Answers, StreamMessage } from '../api/events';
 import * as server from '../api/sessions';
-import type { AppState, Item, Picture, Upload } from '../api/types';
+import type { AppState, Item, Picture, RoleInfo, Upload } from '../api/types';
 import { deleteAfterAsking, stopAfterAsking } from '../lib/sessionActions';
 import { announceDeleted, onSessionDeleted, sessionTab } from '../lib/tabs';
 import { Transcript } from '../lib/transcript';
@@ -18,6 +18,8 @@ export interface ChatSession {
   version: number;
   /** What the project's plugins tie to this run (its pull request). */
   items: Item[];
+  /** The roles there are, to name the one the session runs as. */
+  roles: RoleInfo[];
   /** The session is no longer there. */
   gone: boolean;
   /** An interrupt is on its way. */
@@ -52,6 +54,7 @@ export function useChatSession(id: string): ChatSession {
   const [transcript] = useState(() => new Transcript());
   const [version, update] = useReducer((n: number) => n + 1, 0);
   const [items, setItems] = useState<Item[]>([]);
+  const [roles, setRoles] = useState<RoleInfo[]>([]);
   const [gone, setGone] = useState(false);
   const [halting, setHalting] = useState(false);
   const described = useRef(false);
@@ -64,8 +67,10 @@ export function useChatSession(id: string): ChatSession {
 
   // The session as the server lists it now; no longer listed, it is gone and so is this tab.
   const poll = useCallback(async () => {
-    const known: Pick<AppState, 'sessions'> = { sessions: transcript.session ? [transcript.session] : [] };
-    const s = (await server.getState().catch(() => known)).sessions.find(s => s.id === id);
+    const known: Pick<AppState, 'sessions'> & Partial<AppState> = { sessions: transcript.session ? [transcript.session] : [] };
+    const state = await server.getState().catch(() => known);
+    if (state.roles) setRoles(state.roles);
+    const s = state.sessions.find(s => s.id === id);
     if (s) transcript.session = s;
     else {
       setGone(true);
@@ -98,6 +103,8 @@ export function useChatSession(id: string): ChatSession {
     onError: closed => { if (closed) void poll(); },
   });
   useEffect(() => { if (gone) closeStream(); }, [gone, closeStream]);
+  // The roles at once, not only at the first poll: the header names the session's from the start.
+  useEffect(() => { server.getState().then(s => setRoles(s.roles), () => {}); }, []);
   usePolling(poll, 3000);
   usePolling(describe, 60000);
 
@@ -184,5 +191,5 @@ export function useChatSession(id: string): ChatSession {
     interruptSide: (side: string) => void server.interruptSession(id, side).catch(e => alert(message(e))),
   }), [id, transcript, poll, leave, deliver]);
 
-  return { transcript, version, items, gone, halting, interrupt, ...actions };
+  return { transcript, version, items, roles, gone, halting, interrupt, ...actions };
 }

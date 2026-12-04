@@ -894,7 +894,10 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     board.select_option("select[name='role']", "reviewer")
     with board.context.expect_page() as tab:
         board.click("button[aria-label='Start session']")
+    # …which its chat's header names, and so does its window on the board.
+    tab.value.wait_for_selector("#bar .who span:has-text('/ reviewer')")
     tab.value.close()
+    board.wait_for_selector(".window .chips .role:text-is('reviewer')")
     started = json.loads(board.evaluate("fetch('/api/sessions').then(r => r.text())"))["sessions"]
     assert [s["role"] for s in started if s["kind"] == "run"] == ["reviewer"]
 

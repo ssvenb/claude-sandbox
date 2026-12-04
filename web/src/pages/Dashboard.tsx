@@ -59,7 +59,7 @@ export default function Dashboard() {
             </div>
             {state.projects.length ? (
               <div className={'board' + (groups.length ? '' : ' quiet')}>
-                {!!groups.length && <RunningSessions groups={groups} itemsOf={itemsOf} />}
+                {!!groups.length && <RunningSessions groups={groups} itemsOf={itemsOf} roles={state.roles} />}
                 <aside className="projects">
                   <h2 className="band">Projects</h2>
                   {state.projects.map(project => {

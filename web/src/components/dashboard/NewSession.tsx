@@ -2,12 +2,11 @@ import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useAutoGrow } from '../../hooks/useAutoGrow';
 import { usePastedImages } from '../../hooks/usePastedImages';
 import type { Item, RoleInfo } from '../../api/types';
-import { projectName } from '../../lib/session';
+import { projectName, roleName } from '../../lib/session';
 import { Icon } from '../common/Icon';
 import { ImageTray } from '../common/Pictures';
 import { useDashboardActions } from './DashboardContext';
 
-const roleName = (r: RoleInfo) => r.label || r.name;
 const pullName = (i: Item) => (i.ref ? i.ref + ' ' : '') + i.title;
 
 /** Starting a session is writing its first message (pictures pasted into it go along), with the

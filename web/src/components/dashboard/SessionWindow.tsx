@@ -1,5 +1,5 @@
-import type { Item, Session } from '../../api/types';
-import { SAYS, titled } from '../../lib/session';
+import type { Item, RoleInfo, Session } from '../../api/types';
+import { roleName, SAYS, titled } from '../../lib/session';
 import { Chip } from '../common/Chip';
 import { Icon } from '../common/Icon';
 import { useDashboardActions } from './DashboardContext';
@@ -22,11 +22,13 @@ interface Props {
   session: Session;
   /** Its pull request, its ports. */
   items: Item[];
+  /** The role it runs as, if any. */
+  role?: RoleInfo | null;
 }
 
-/** A running session as a window: what it was asked and what it is at right now. How it is
- *  doing is its colour (its class), spelled out only for a screen reader. */
-export function SessionWindow({ session: s, items }: Props) {
+/** A running session as a window: what it was asked and what it is at right now, the role it runs
+ *  as beside its chips. How it is doing is its colour (its class), spelled out only for a screen reader. */
+export function SessionWindow({ session: s, items, role }: Props) {
   const { show, stop, remove } = useDashboardActions();
   return (
     <article className={'window ' + s.status} aria-label={`${titled(s)}: ${s.status ? SAYS[s.status] : ''}`}>
@@ -36,7 +38,9 @@ export function SessionWindow({ session: s, items }: Props) {
         <button className="icon" onClick={() => remove(s)} aria-label="Delete session" title="Delete"><Icon name="trash" /></button>
       </div>
       <Doing session={s} />
-      <div className="chips"><SessionChips session={s} items={items} /></div>
+      <div className="chips">
+        {role && <span className="role" title={role.description ?? ''}>{roleName(role)}</span>}
+        <SessionChips session={s} items={items} /></div>
     </article>
   );
 }

@@ -113,6 +113,8 @@
   .window .chips { display: flex; gap: 6px; min-width: 0; overflow: hidden; }
   .window .chips:empty { display: none; }
   .window .chips > * { position: relative; z-index: 1; }
+  .window .chips .role { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--rule);
+                         color: var(--muted); font-size: 12px; white-space: nowrap; flex: none; }
 
   /* The right: a panel per project, its buttons, then what its plugins list (issues, …). */
   .project { padding: 14px 16px 12px; background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; }

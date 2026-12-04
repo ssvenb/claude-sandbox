@@ -1,5 +1,5 @@
 // What a session is called, and how it says it is doing.
-import type { Session, SessionStatus } from '../api/types';
+import type { RoleInfo, Session, SessionStatus } from '../api/types';
 
 /** A project's name: the last part of its path. */
 export const projectName = (path: string): string => path.replace(/\/+$/, '').split('/').pop() ?? '';
@@ -9,6 +9,13 @@ export const label = (s: Session): string => s.run_id + (s.kind === 'resume' ? '
 
 /** What a session is called: what it was first asked, else its run. */
 export const titled = (s: Session): string => s.title || 'Session ' + s.run_id;
+
+/** What the page calls a role: its label, else its name. */
+export const roleName = (r: RoleInfo): string => r.label || r.name;
+
+/** The role a session runs as, as the roles list it: null for none; one no longer listed by its name alone. */
+export const roleOf = (s: Pick<Session, 'role'>, roles: RoleInfo[]): RoleInfo | null =>
+  s.role ? roles.find(r => r.name === s.role) ?? { name: s.role } : null;
 
 export const SAYS: Record<SessionStatus, string> = {
   starting: 'starting its sandbox',

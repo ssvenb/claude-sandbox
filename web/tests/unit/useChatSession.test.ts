@@ -50,6 +50,13 @@ describe('useChatSession', () => {
     expect(result.current.items.map(i => i.url)).toEqual(['pr']);
   });
 
+  it('keeps the roles the server lists, to name the one the session runs as', async () => {
+    server.routes['GET /api/state'] = { ...state([mine]), roles: [{ name: 'coder', label: 'Coder' }] };
+    const { result } = await opened();
+    await flush();
+    expect(result.current.roles).toEqual([{ name: 'coder', label: 'Coder' }]);
+  });
+
   it('closes the stream once the session is over, or was already', async () => {
     const { stream } = await opened();
     await act(async () => stream.send({ type: 'exit', code: 0 }));

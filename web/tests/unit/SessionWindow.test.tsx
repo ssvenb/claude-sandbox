@@ -21,6 +21,14 @@ describe('SessionWindow', () => {
     expect(doing(session({ status: 'idle', said: '# Done\n\nAll **good**' }))).toBe(' Done All good');
   });
 
+  it('names the role it runs as beside its chips, its description on hover; nothing without one', () => {
+    const { container, unmount } = onBoard(<SessionWindow session={session()} items={[item({ ref: '#3' })]} role={{ name: 'coder', label: 'Coder', description: 'Writes it' }} />);
+    const role = container.querySelector('.chips .role')!;
+    expect([role.textContent, role.getAttribute('title'), container.querySelector('.chips')!.firstElementChild]).toEqual(['Coder', 'Writes it', role]);
+    unmount();
+    expect(onBoard(<SessionWindow session={session()} items={[]} role={null} />).container.querySelector('.role')).toBeNull();
+  });
+
   it('opens, stops and deletes its session, and opens its items', () => {
     const s = session();
     const { actions } = onBoard(<SessionWindow session={s} items={[item({ ref: '#3' })]} />);

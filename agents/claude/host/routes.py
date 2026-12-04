@@ -8,7 +8,8 @@ routes       for credential_proxy_serve: Anthropic's API (with --token or --logi
              proxy for the connectors allowed, one per remote MCP server allowed. Each names
              host/credentials.py, which the proxy loads: what authenticates them stays here.
 mcpServers   what agent-init.sh writes into the run's ~/.claude.json: the allowed ones alone, each
-             remote one (a connector too) pointed at its route's loopback port.
+             remote one (a connector too) pointed at its route's loopback port; a connector with
+             the session headers Claude Code sends its own (one id per start).
 
     routes.py --port N --dir ~/.claude --home ~ [--token NAME | --login] [--mcp JSON]
 
@@ -27,6 +28,7 @@ import re
 import sys
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -35,6 +37,9 @@ API = "https://api.anthropic.com"
 MCP_PROXY = "https://mcp-proxy.anthropic.com"
 CONNECTORS_BETA = "mcp-servers-2025-12-04"
 TIMEOUT = 30
+# What Claude Code sends its own claude.ai connectors with, the bearer aside: the proxy answers 400
+# to a request without them. Both carry its session id.
+SESSION_HEADERS = ("X-Mcp-Client-Session-Id", "X-Claude-Code-Session-Id")
 # Anthropic's API as Claude Code calls it on ANTHROPIC_BASE_URL: its messages (and token counts), the
 # models it may pick. Nothing else of the account the login is good for.
 API_PATHS = ["/v1/messages", "/v1/models"]
@@ -112,6 +117,7 @@ def connectors(wanted: list[str], login, port: int, credentials: str) -> tuple[l
     except Exception as e:
         raise Refused(f"could not list your claude.ai connectors: {e}") from None
     servers, paths = {}, []
+    session = str(uuid.uuid4())
     for name in wanted:
         match = [c for c in listed if name in (c.get("id"), c.get("display_name"), c.get("name"))]
         if not match:
@@ -123,7 +129,7 @@ def connectors(wanted: list[str], login, port: int, credentials: str) -> tuple[l
         path = f"/v1/mcp/{found['id']}"
         paths.append(path)
         servers[connector_name(str(found.get("display_name") or found.get("name") or found["id"]))] = \
-            {"type": "http", "url": local(port, path)}
+            {"type": "http", "url": local(port, path), "headers": dict.fromkeys(SESSION_HEADERS, session)}
     return [route("claude-connectors", port, MCP_PROXY, {"source": "login", "credentials": credentials}, paths)], servers
 
 

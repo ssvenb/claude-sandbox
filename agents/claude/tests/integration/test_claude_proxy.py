@@ -148,3 +148,26 @@ def test_an_allowed_mcp_server_gets_its_headers_and_token_on_the_host(host, upst
     finally:
         proc.kill()
         proc.wait()
+
+
+def test_a_connector_reaches_claude_ais_mcp_proxy_with_your_login_and_its_session(host, upstream, short_tmp,
+                                                                                   monkeypatch):
+    """What the run's Claude Code sends a connector (its config entry's URL and headers) reaches the
+    proxy with your login and the session headers claude.ai's MCP proxy wants (issue #190)."""
+    monkeypatch.setattr(routes, "list_connectors", lambda token: [{"id": "mcpsrv_02Notion", "display_name": "Notion"}])
+    planned = plan(host, connectors=["Notion"])
+    entry = planned["mcpServers"]["claude_ai_Notion"]
+    assert entry["url"] == "http://127.0.0.1:47921/v1/mcp/mcpsrv_02Notion"
+    proc = start(short_tmp, planned["routes"], upstream)
+    try:
+        conn = connect(short_tmp / "sandbox/claude-connectors.sock")
+        conn.request("POST", "/v1/mcp/mcpsrv_02Notion", body=b'{"jsonrpc": "2.0"}',
+                     headers={"Content-Type": "application/json", **entry["headers"]})
+        assert conn.getresponse().read().count(b"event:") == 3
+        [seen] = upstream.seen
+        assert seen["headers"]["authorization"] == "Bearer sk-ant-oat-real"
+        session = entry["headers"]["X-Mcp-Client-Session-Id"]
+        assert (seen["headers"]["x-mcp-client-session-id"], seen["headers"]["x-claude-code-session-id"]) == (session, session)
+    finally:
+        proc.kill()
+        proc.wait()

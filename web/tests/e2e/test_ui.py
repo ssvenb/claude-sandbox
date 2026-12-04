@@ -631,7 +631,8 @@ def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projec
     listed = board.query_selector(".project li:has-text(\"Agent's work\")")
     assert "CI: 1 of 2 checks failed" in listed.query_selector("a").get_attribute("title")
     assert board.query_selector("text=Went in") is None  # its merged one: on a session's row only
-    assert board.query_selector("text=By hand") is None  # a pull request of no run: nowhere
+    assert board.query_selector("#board .board >> text=By hand") is None  # a pull request of no run: on no panel or row,
+    assert board.query_selector("select[name='pull'] option:text-is('#4 By hand')")  # only a branch to start a session on
     listed.query_selector("button:has-text('Resume')").click()
     board.wait_for_selector(f"{ROW} a.chip.fail")
     # Now on its session's window, and no longer a section of the panel.
@@ -641,7 +642,8 @@ def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projec
     assert "Agent's work" in board.get_attribute(f"{ROW} a.chip.fail", "title")
     assert "CI: 1 of 2 checks failed" in board.get_attribute(f"{ROW} a.chip.fail", "title")
     assert board.query_selector("a.chip.done")  # the run's merged one, too
-    assert board.query_selector("text=By hand") is None  # a pull request of no run: nowhere
+    assert board.query_selector("#board .board >> text=By hand") is None  # a pull request of no run: on no panel or row,
+    assert board.query_selector("select[name='pull'] option:text-is('#4 By hand')")  # only a branch to start a session on
     pr = opens_tab(board, lambda: board.click(f"{ROW} a.chip.fail"))
     assert pr.url.endswith("/pr/3")
     again_opens_nothing(board, lambda: board.click(".window a.chip.fail"))  # the same tab, from its window

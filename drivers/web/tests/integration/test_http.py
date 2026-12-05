@@ -21,7 +21,8 @@ from domain import (
     sessions,
     state,
 )
-from infra import paths, processes
+
+from interfaces.driver.host import sessions as held
 from support.harness import REPO
 from support.web import FAKE_DOCKER, UI, api_server, configured
 
@@ -285,20 +286,21 @@ def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_yo
     assert not key.exists() and json.load(ui("/api/auth"))["files"] == {}
 
 
-def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypatch):
+def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypatch, session_daemon):
     docker = tmp_path / "docker"
     docker.write_text(f'#!/bin/sh\necho "$*" >>"{tmp_path}/docker-calls"\n')
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
-    monkeypatch.setattr(processes, "command", lambda *_: ["sleep", "30"])
+    monkeypatch.setattr(held, "command", lambda *_: ["sleep", "30"])  # what a session's process is
     monkeypatch.setattr(chat_api, "KEEPALIVE", 0.2)
     server = main.serve(0, configured(tmp_path, monkeypatch))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
     post = lambda path, method="POST": urllib.request.urlopen(urllib.request.Request(
         base + path, b"", headers={"Origin": base}, method=method), timeout=5)
-    stopped = sessions.start(str(tmp_path), "resume", "0a1b2c")
-    deleted = sessions.start(str(tmp_path), "resume", "3d4e5f")
+    # As the session daemon has them: the server only mirrors what it is told of them.
+    stopped = session_daemon.of(sessions.start(str(tmp_path), "resume", "0a1b2c"))
+    deleted = session_daemon.of(sessions.start(str(tmp_path), "resume", "3d4e5f"))
     try:
         urllib.request.urlopen(f"{base}/api/sessions/{stopped.id}/events", timeout=5).close()
         for _ in range(10):  # a few keepalives: the closed tab is long noticed
@@ -357,13 +359,14 @@ def test_a_chat_streams_its_events_and_takes_answers_and_interrupts(chat, tmp_pa
         assert read(lambda e: e["type"] == "status")["state"] == "question"
         assert post(f"/api/sessions/{s['id']}/questions/{asked['id']}/answer", {"answers": {"Which database?": "SQLite"}}) == 200
         assert read(lambda e: e["type"] == "text" and e["id"] == "a1")["text"] == "Going with **SQLite**."
-        with state.lock:  # the answer is kept with its question, for a page opened later
-            assert [(e["answers"], e.get("done")) for e in live.events if e["type"] == "ask"] == [
+        with chat.daemon.all.lock:  # the answer is kept with its question, for a page opened later
+            assert [(e["answers"], e.get("done")) for e in chat.real(live).events if e["type"] == "ask"] == [
                 ({"Which database?": "SQLite"}, True)]
         read(lambda e: e["type"] == "status" and e["state"] == "idle")
 
         assert post(f"/api/sessions/{s['id']}/messages", {"text": "a long one"}) == 200
         read(lambda e: e["type"] == "tool" and e["name"] == "Bash")
+        sessions.sync()  # as a running server follows the daemon (restore())
         assert live.json()["activity"] == "Bash: Wait a long time"
         assert post(f"/api/sessions/{s['id']}/interrupt") == 200
         assert read(lambda e: e["type"] == "result" and e["id"] == "b2")["error"] is True

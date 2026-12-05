@@ -3,7 +3,6 @@ sessions on a stand-in run.sh, what a restart does. The fixtures on them are in 
 import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import threading
@@ -107,15 +106,12 @@ def sent_prompts(chat):
 
 
 def restart():
-    """What a restart of the server does to its sessions: this one stops listening (saving what it
-    knew), and a new one takes them back from their holders."""
+    """What a restart of the server does to its sessions: nothing. They are the session daemon's,
+    and the new server takes them up as the daemon lists them."""
+    sessions.following.set()
     with state.lock:
-        for s in state.sessions.values():
-            s.save()
-            s._data = s._end = s.save = s.close = lambda *_: None  # the old server is gone: it does nothing more
-            if hasattr(s, "sock"):
-                s.sock.shutdown(socket.SHUT_RDWR)
         state.sessions.clear()
+    sessions.following.clear()
     sessions.restore()
     return {s.id: s for s in state.sessions.values()}
 

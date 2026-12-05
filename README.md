@@ -223,7 +223,7 @@ terminal would, through the vendor's own SDK — the
 [GitHub Copilot SDK](https://www.npmjs.com/package/@github/copilot-sdk) for `copilot` — so settings, hooks,
 MCP servers, skills, slash commands and the run's conversation are the ones the terminal has, and
 a run started in one can be resumed in the other. What differs per agent ends at the bridge: each
-translates its SDK's messages into one set of chat events ([src/services/agent/container/chat-bridge.mjs](src/services/agent/container/chat-bridge.mjs)
+translates its SDK's messages into one set of chat events ([src/services/sandbox/container/chat-wire.mjs](src/services/sandbox/container/chat-wire.mjs)
 lists them) on the container's stdout, and takes prompts, answers, interrupts and model changes on
 its stdin, so the page knows no agent. Every session is a chat: an agent without a `chat.mjs` cannot be
 started with `--chat`, so it has no place in the web UI (run it with `run.sh` in your terminal).
@@ -280,10 +280,9 @@ chat its markdown ([react-markdown](https://github.com/remarkjs/react-markdown),
 diffs ([jsdiff](https://github.com/kpdecker/jsdiff)), all bundled; only the fonts come from a CDN. To work on it, run the server and `npm run dev` in
 `web`, which serves the pages with hot reload and passes `/api` on to the server on port 8787.
 It listens on loopback only and has no login — use an SSH tunnel to reach it from elsewhere.
-Sessions outlive the server: each runs under `drivers/web/infra/holder.py`, which keeps its output while no server
-listens, and the next server takes them back from `~/.local/state/claude-sandbox/sessions`, running or
-ended, so a restart (the dashboard's update button, say) cuts nothing off. One whose holder went without saying how it ended (the machine rebooted) is resumed, once Docker answers, and carries on as it was. Under systemd each holder
-runs in a scope of its own (`systemd-run --user --scope`), outside the server unit's cgroup.
+Sessions are not the server's own: they are the [session daemon](#the-session-daemon)'s, which keeps each one's
+conversation, so a restart of the server (the dashboard's update button, say) cuts nothing off, and
+a session something else started for you is on the dashboard too. One whose holder went without saying how it ended (the machine rebooted) is resumed by the server, once Docker answers, and carries on as it was.
 
 ### How the server is built
 
@@ -299,12 +298,12 @@ runs in a scope of its own (`systemd-run --user --scope`), outside the server un
   is `errors.NotFound` or `errors.Conflict`, which the API answers with 404 and 409. What
   everything shares while the server runs is in `domain/state.py` (its sessions, what
   plugins last said, the lock over them), not scattered over modules.
-- **`infra/`**: what touches the machine: paths, a run as a process (the driver interface's) and
-  the holder processes, unix sockets, files written in one step.
+- **`infra/`**: what touches the machine: paths, a run as a process (the driver interface's),
+  unix sockets, files written in one step.
 
 A module names another's by its module (`sessions.start(…)`, `state.sessions`), never by
 importing the name alone: where the layers meet stays visible, and a test can replace what a
-module uses. The domain is threads and locks, as the sessions' holders are; `async` is for the
+module uses. The domain is threads and locks; `async` is for the
 edge only (a chat's event stream, the proxy). `main.py` starts it all.
 
 ### The API
@@ -390,9 +389,12 @@ The core is five layers under [src/](src), and what is written against them besi
  ║ │  stage helpers (for layers 4 and 5 and the services below)                          │ ║
  ║ │    spec.sh: pass_* · sibling_pass · on_exit · after_host_stages · die               │ ║
  ║ │    sandbox_docker, docker.py: the host's Docker for a plugin's own script           │ ║
+ ║ │    container/chat-wire.mjs: the chat events every agent's bridge speaks             │ ║
  ║ │  the sandbox itself (for layer 5 alone)                                             │ ║
  ║ │    stage.py: a host stage as a process, alive while the run is                      │ ║
  ║ │    sandbox.py: the run's image and container, built · started · removed             │ ║
+ ║ │    sessions.py · daemon.py · client.py · holder.py: the session daemon, one per     │ ║
+ ║ │      user: every held run and its conversation, for whichever driver asks           │ ║
  ║ └─────────────────────────────────────────────────────────────────────────────────────┘ ║
  ║ ┌──────────────────┐ ┌──────────────────┐ ┌─────────────────────────────┐               ║
  ║ │ agent            │ │ credentials      │ │ credproxy                   │               ║
@@ -401,7 +403,7 @@ The core is five layers under [src/](src), and what is written against them besi
  ║ │ briefing, policy,│ │  refresh, mount  │ │   routes · auth providers   │               ║
  ║ │ launch wrapper,  │ │  at              │ │   keys never leave the host │               ║
  ║ │ its home, who it │ │  /run/credentials│ │ container/ forward.py       │               ║
- ║ │ is; chat bridge  │ │                  │ │   socket → loopback port    │               ║
+ ║ │ is; its SDK, CLI │ │                  │ │   socket → loopback port    │               ║
  ║ └──────────────────┘ └──────────────────┘ └─────────────────────────────┘               ║
  ║       (no service talks to another, but for the sandbox service's stage helpers)        ║
  ╚══════════════════════════════════════════╤══════════════════════════════════════════════╝
@@ -439,11 +441,13 @@ The rules, which [tests/test_architecture.py](tests/test_architecture.py) holds 
   plugin does.
 - **The sandbox service is two things, told apart by the file.** Its *stage helpers* are what a
   host stage is sourced with (`spec.sh`: `pass_*`, `sibling_pass`, `on_exit`, `after_host_stages`,
-  `die`, `sandbox_docker`) and the host's Docker for a plugin's own script (`docker.py`): layers 4
+  `die`, `sandbox_docker`), the host's Docker for a plugin's own script (`docker.py`) and the
+  chat events an agent's bridge speaks (`container/chat-wire.mjs`): layers 4
   and 5 and the other services may use them, and so every plugin and agent. *The sandbox itself*
   is everything else of it (`stage.py`, a host stage as a process; `sandbox.py`, a run's image and
-  container: built, started, removed): the driver interface's alone. A plugin that could start or
-  remove a run's sandbox would be a second place a run is put together.
+  container: built, started, removed; the [session daemon](#the-session-daemon) and its client):
+  the driver interface's alone. A plugin that could start or
+  remove a run's sandbox, or talk to another run's agent, would be a second place a run is put together.
 - **An implementation uses its interface and what that may use**: a plugin the plugin interface
   and the services (of the sandbox service, its stage helpers); an agent the same through the agent
   interface; a driver the driver interface alone.
@@ -493,22 +497,67 @@ the code to it.
 |-------|-----------|-----------|----------------|
 | 1 | [src/broker](src/broker) | `broker.py` (the root service), `sandbox_api.py` (the typed operations it shares with its client): see [The Docker broker](#the-docker-broker) | — |
 | 2 | [src/orchestration](src/orchestration) | `sandbox_docker.py` (the host's Docker: the broker's only client, or your own docker), `image.py` (tag, inputs, one build at a time) | `entrypoint.sh` (the agent's user, `/workspace`, the root stage, the drop to `node`), `agent-setup.sh` (the agent stage), `sandbox-node-bins.sh` |
-| 3 | [src/services/sandbox](src/services/sandbox) | its stage helpers: `spec.sh` (what a host stage is sourced with: `pass_*`, `sibling_pass`, `sandbox_docker`, `after_host_stages`, `on_exit`, `die`), `docker.py` (the host's Docker for a plugin's own script); the sandbox itself, for the driver interface alone: `stage.py` (a host stage as a process), `sandbox.py` (a run's image and container: built, started, removed) | — |
-| 3 | [src/services/agent](src/services/agent) | `agent-service.sh`: the agent's home for a sibling container (`AGENT_HOME_SPEC`), credentials a plugin brings (`agent_auth_provide`) | `agent-service.sh`: the briefing (`agent_brief`), the managed policy (`agent_settings_add`, `merge-settings.py` over `settings-base.json`), the launch command (`agent_launch_wrap`), who the agent is (`agent_identity`); `chat-bridge.mjs`, the wire the agents' chat bridges share |
+| 3 | [src/services/sandbox](src/services/sandbox) | its stage helpers: `spec.sh` (what a host stage is sourced with: `pass_*`, `sibling_pass`, `sandbox_docker`, `after_host_stages`, `on_exit`, `die`), `docker.py` (the host's Docker for a plugin's own script); the sandbox itself, for the driver interface alone: `stage.py` (a host stage as a process), `sandbox.py` (a run's image and container: built, started, removed), and the [session daemon](#the-session-daemon): `sessions.py` (every held run and its conversation), `daemon.py` (serves them on a socket), `client.py` (asks it), `holder.py` (holds one session's process) | `chat-wire.mjs`, the wire the agents' chat bridges speak (a stage helper: an agent may use it) |
+| 3 | [src/services/agent](src/services/agent) | `agent-service.sh`: the agent's home for a sibling container (`AGENT_HOME_SPEC`), credentials a plugin brings (`agent_auth_provide`) | `agent-service.sh`: the briefing (`agent_brief`), the managed policy (`agent_settings_add`, `merge-settings.py` over `settings-base.json`), the launch command (`agent_launch_wrap`), who the agent is (`agent_identity`); `chat-bridge.mjs`, how a chat bridge finds its agent's SDK and CLI |
 | 3 | [src/services/credentials](src/services/credentials) | `credentials.sh`: `register_credential`, minted once every host stage is done, refreshed for the life of the run | the files at `/run/credentials` (a read-only mount) |
 | 3 | [src/services/credproxy](src/services/credproxy) | `credential-proxy.sh` (`credential_proxy_serve`), `proxy.py`: see [The credential proxy](#the-credential-proxy) | `credential-proxy.sh` (`credential_proxy_forward`), `forward.py` |
 | 4 | [src/interfaces/plugin](src/interfaces/plugin) | `plugins.py` (which plugins run), `plugins.sh` (sources their `host.sh` and `web.sh`; `web_*`, `plugin_siblings`, `plugin_spec`), `config.sh` (`plugin_config`) | `plugins.sh` (runs their `root-init.sh` and `agent-init.sh`, hands their `settings.json` to the agent service) |
 | 4 | [src/interfaces/agent](src/interfaces/agent) | `agents.py` (which agent runs, and its version), `agents.sh` (sources its `home.sh` and `host.sh`) | `agents.sh` (runs its `agent-init.sh` and `launch.sh`, says who it is, opens and closes its briefing) |
-| 5 | [src/interfaces/driver](src/interfaces/driver) | `config.py`, `scopes.py`, `auth.py`, `kernel.json` (the configuration, `REPO_URL` among it), `catalog.py` (what the sandbox ships, for a driver), `agents.py` (an agent's hooks, run for a driver), `runs.py` (a run, and what a driver may ask without starting one), `stage.sh` (the host stages, in order) | `root-stage.sh`, `agent-stage.sh` (the boot's stages, in order) |
+| 5 | [src/interfaces/driver](src/interfaces/driver) | `config.py`, `scopes.py`, `auth.py`, `kernel.json` (the configuration, `REPO_URL` among it), `catalog.py` (what the sandbox ships, for a driver), `agents.py` (an agent's hooks, run for a driver), `runs.py` (a run, and what a driver may ask without starting one), `sessions.py` (the runs held on this machine, for a driver: a run as a session of the session daemon), `stage.sh` (the host stages, in order) | `root-stage.sh`, `agent-stage.sh` (the boot's stages, in order) |
 | — | [src/common](src/common) | `SANDBOX` (the checkout), `Die` (a refusal), `say` (a line said at once): for layers 3, 4 and 5 | — |
 
 A driver is anything that starts runs for someone: [drivers/cli](drivers/cli) is `run.sh`, a run
 in your terminal, and [drivers/web](drivers/web) the web UI's server. Both use the one driver
-interface: its Python (`interfaces.driver.host`: `config`, `scopes`, `auth`, `catalog`, `agents`, `runs`) in their own
-process, and, for a run that must outlive them (a session survives a restart of the server), the
-same run as a process of its own (`runs.command()`, which takes `run.sh`'s arguments).
+interface: its Python (`interfaces.driver.host`: `config`, `scopes`, `auth`, `catalog`, `agents`, `runs`, `sessions`) in their own
+process, and, for a run that must outlive them, a session: the same run as a process of its own
+(`runs.command()`, which takes `run.sh`'s arguments), held by the session daemon (`sessions`).
 
-**Where new code goes.** What Docker itself is asked (a new operation, a new field of a container):
+#### The session daemon
+
+A run that must outlive whoever started it is a **session**: its process is held, and all that
+is known of it kept, by one daemon per user ([src/services/sandbox/host](src/services/sandbox/host):
+`daemon.py`, started by the first driver that asks and gone again a minute after nothing runs and
+nobody asks). So no driver owns a session: what the web UI started, `run.sh --list` lists, and a
+restart of either ends nothing.
+
+```
+ driver (the web UI's server, run.sh --list)        the driver interface's sessions.py
+      │  start · list · attach · prompt · tell · stop · remove · watch
+      ▼                                             one JSON line a request, on
+ session daemon   daemon.py, sessions.py           ~/.local/state/claude-sandbox/sessions/daemon.sock
+      │  every session: who it is (its run, its starter's project, role and branch),
+      │  and a chat's conversation: its events folded, the prompts typed before its agent
+      │  was ready, the question that is open, its side chats
+      ▼
+ holder.py, one per session    keeps what the process prints, takes what it is sent
+      ▼
+ the run, as a process of its own (runs.command()): the host stage, the image, the container
+```
+
+- **The conversation lives in the daemon**, once. A driver is told it whole (a snapshot) and
+  then event by event (`attach`), and what a list says of every session whenever that changes
+  (`watch`); it keeps none of it. The web UI's server mirrors the list and adds what only a
+  dashboard knows (a tool call in a few words, the run's checkout and items, the role a new run takes).
+- **A session's process is its holder's**, not the daemon's: the daemon leaving, being updated
+  (a driver of newer code has the running one make way, and starts its own) or crashing ends no
+  session. The next daemon takes every session back from its folder, running or ended; one whose
+  holder went without a word (the machine rebooted) is ended and marked lost, for its starter to resume.
+- **A session runs with its starter's environment**, handed over when it is started: whichever
+  driver asked first started the daemon, and its environment is nobody else's.
+- **One run, one session.** A session carries a key (its project and run id); the daemon hands
+  back the live one of that key rather than start a second container on its branch, whichever
+  driver asks, and a resumed run takes over from its ended session: its name, and what was typed
+  and picked but never reached its agent.
+- **Stopping is the daemon's**: it hangs up the session's process and removes the run's container
+  (`sandbox.py`), so the sandbox service is the one place a run's sandbox is built, started and ended.
+- **Agent-agnostic**: the daemon knows the chat events of `container/chat-wire.mjs` and no agent;
+  what a session runs (`argv`) and what it is a session of (`meta`) are its starter's business.
+
+`run.sh --list` prints them: each session's id, project, run, role, status, start and name.
+
+**Where new code goes.** What every driver should see or do of a held run (a new thing to ask of
+a session, a new kind of session): the session daemon, and the driver interface's `sessions`.
+What Docker itself is asked (a new operation, a new field of a container):
 layer 2, which only the services use. Something a plugin needs from Docker (a new kind of thing to
 hand the container, a new `pass_*`): the sandbox service's stage helpers. What builds, starts or
 ends a run's sandbox: the sandbox service itself, which only the driver interface uses. Something
@@ -577,7 +626,7 @@ An agent is a directory under `agents/<name>/`. Only `agent.json` is required; t
 | `agent-init.sh` | `node` | in the container, before the plugins' agent stage |
 | `launch.sh` | `node` | last: turns `$AGENT_PROMPT` into flags and starts the agent |
 | `web/index.tsx` | your browser | the agent's own part of the web UI, bundled with it when it is built: its items in the dashboard's menu |
-| `chat.mjs` | `node` | in place of the agent's TUI for a web chat (`run.sh --chat`): drives the agent through its SDK and speaks the chat events of [src/services/agent/container/chat-bridge.mjs](src/services/agent/container/chat-bridge.mjs) on stdio |
+| `chat.mjs` | `node` | in place of the agent's TUI for a web chat (`run.sh --chat`): drives the agent through its SDK and speaks the chat events of [src/services/sandbox/container/chat-wire.mjs](src/services/sandbox/container/chat-wire.mjs) on stdio (and finds its SDK and CLI with [src/services/agent/container/chat-bridge.mjs](src/services/agent/container/chat-bridge.mjs)) |
 
 `agent.json` carries `name`, `description`, `managedSettings` — the path the agent reads its
 managed (enterprise) policy from, which is where plugin `settings.json` fragments are merged.
@@ -1745,12 +1794,12 @@ sits beside it, each kind in a directory of its own.
 | [Dockerfile](Dockerfile) | image: base tools, agent install stage, plugin install stage, the core's `container/` sides, permissions |
 | [src/broker/](src/broker) | **layer 1, the Docker broker**: `sandbox_api.py` (the typed operations, their checks and the `docker` argv, shared with the client), `broker.py` (the root service that runs them for the sandboxes' user; see [The Docker broker](#the-docker-broker)) |
 | [src/orchestration/](src/orchestration) | **layer 2, Docker orchestration**, which only the services use: `host/` (the host's Docker: `sandbox_docker.py`, the broker's client or your own docker; `image.py`), `container/` (**from started container to running agent**: `entrypoint.sh`, `agent-setup.sh`) |
-| [src/services/](src/services) | **layer 3, what plugins, agents and the driver interface share**: `sandbox/` (a run's sandbox: its stage helpers, what a host stage is sourced with, `pass_*`, `on_exit`, `sandbox_docker`; and, for the driver interface alone, the host stage as a process and the run's image and container), `agent/` (what plugins say to the agent: briefing, managed policy, launch wrapper; `chat-bridge.mjs`, the chat events the agents' `chat.mjs` speak and the web UI draws), `credentials/` (short-lived tokens minted on the host), `credproxy/` (the credential proxy) |
+| [src/services/](src/services) | **layer 3, what plugins, agents and the driver interface share**: `sandbox/` (a run's sandbox: its stage helpers, what a host stage is sourced with, `pass_*`, `on_exit`, `sandbox_docker`; `chat-wire.mjs`, the chat events the agents' `chat.mjs` speak and the web UI draws; and, for the driver interface alone, the host stage as a process, the run's image and container, and the session daemon, which holds every run that outlives its starter and keeps its conversation), `agent/` (what plugins say to the agent: briefing, managed policy, launch wrapper; `chat-bridge.mjs`, how a chat bridge finds its agent's SDK and CLI), `credentials/` (short-lived tokens minted on the host), `credproxy/` (the credential proxy) |
 | [src/interfaces/plugin/](src/interfaces/plugin), [src/interfaces/agent/](src/interfaces/agent) | **layer 4, what a plugin and an agent are written against**: which of them run (`host/plugins.py`, `host/agents.py`), what their `host.sh` / `web.sh` are sourced with (`host/plugins.sh`: `web_*`, `plugin_config`; `host/agents.sh`), what runs their stages in the image (`container/`) |
 | [src/common/](src/common) | **beside the layers**: the checkout's path, a refusal (`Die`), a line said (`say`), for layers 3, 4 and 5 |
-| [src/interfaces/driver/](src/interfaces/driver) | **layer 5, what a driver is written against, and where a run is put together**: project config and settings (`host/config.py`, `scopes.py`), named authentications (`auth.py`), the sandbox's own settings (`kernel.json`), the run (`runs.py`), its host stages in order (`stage.sh`), the boot's stages in order (`container/`) |
-| [drivers/cli/](drivers/cli) | the command line driver: `run.sh` (the launcher, in the uv environment), `main.py` |
-| [drivers/web/](drivers/web) | **the web UI's server**, a driver: `main.py` (starts it), `api/` (the routes by resource, and their shapes in `api/models.py`), `front.py` and `proxy.py` (the guard, a tunnel to a plugin's server such as `code serve-web`, demo subdomains), `domain/` (sessions, projects, plugins, authentications, sign-ins: what the server is about, HTTP aside), `infra/` (paths, the processes and sockets, `holder.py`: what keeps a session running through a restart of the server), `serve.sh` (starts it in the uv environment), `serve-oauth.sh` (the same behind Google sign-in) |
+| [src/interfaces/driver/](src/interfaces/driver) | **layer 5, what a driver is written against, and where a run is put together**: project config and settings (`host/config.py`, `scopes.py`), named authentications (`auth.py`), the sandbox's own settings (`kernel.json`), the run (`runs.py`), the runs held on this machine (`sessions.py`), its host stages in order (`stage.sh`), the boot's stages in order (`container/`) |
+| [drivers/cli/](drivers/cli) | the command line driver: `run.sh` (the launcher, in the uv environment), `main.py` (a run in this terminal; `--list`, the sessions held on this machine) |
+| [drivers/web/](drivers/web) | **the web UI's server**, a driver: `main.py` (starts it), `api/` (the routes by resource, and their shapes in `api/models.py`), `front.py` and `proxy.py` (the guard, a tunnel to a plugin's server such as `code serve-web`, demo subdomains), `domain/` (sessions, projects, plugins, authentications, sign-ins: what the server is about, HTTP aside), `infra/` (paths, the plugin servers' sockets, files written in one step), `serve.sh` (starts it in the uv environment), `serve-oauth.sh` (the same behind Google sign-in) |
 | [web/](web) | the web UI's pages — a React app (Vite, TypeScript): the dashboard and a session's chat (`src/pages`), their components by feature (`src/components`), `src/hooks`, `src/api`, `src/lib`, `src/styles` |
 | [agents/](agents) | the agents themselves |
 | [plugins/](plugins) | the plugins themselves |

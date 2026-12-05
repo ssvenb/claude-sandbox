@@ -4,10 +4,12 @@ whatever their enabled plugins have to show (`run.sh --web`: open pull requests 
 a chat page per session, each in its own tab; and what a
 plugin serves itself (web_server: VS Code in the browser, say), on our origin under /plugins/<name>/<run id>/, one for each run.
 
-Runs on the HOST, as you, next to run.sh — a session is `run.sh --project <name> --chat`: the agent behind its chat bridge (agents/<name>/chat.mjs), whose events (src/services/agent/container/chat-bridge.mjs)
-come out of run.sh's stdout and go to the page as server-sent events, while prompts come back as
+Runs on the HOST, as you, next to run.sh — a session is `run.sh --project <name> --chat`: the agent behind its chat bridge (agents/<name>/chat.mjs). It is not this server's process: the sandbox's session daemon
+holds it and keeps its conversation (the driver interface's `sessions`), so it outlives this server
+and whatever else starts runs for you sees it too. Its events (src/services/sandbox/container/chat-wire.mjs)
+go to the page as server-sent events, while prompts come back as
 POSTs. The page is there from the first moment: what is typed while the sandbox still builds and
-boots waits here and is handed to the agent the moment it is ready. There is no shell on this
+boots waits with the daemon and is handed to the agent the moment it is ready. There is no shell on this
 machine: every session is a sandbox, and every session is a chat.
 
     drivers/web/main.py [--port 8787] [--bind 127.0.0.1 [--insecure-no-login]] [--allow-host NAME]... [--projects DIR]
@@ -16,9 +18,9 @@ There is no login: it listens on loopback only, unless --insecure-no-login. The 
 serve-oauth.sh, which puts a Google sign-in in front of it.
 
 DIR holds a <name>.json per project (default ~/.config/claude-sandbox/projects), its settings and
-the repo it works on, and is re-read on every request. Sessions outlive this process: each
-runs under drivers/web/infra/holder.py, which keeps its output while no server listens, and a server that starts
-takes back the sessions the last one left (STATE), running or ended — a restart cuts nothing off.
+the repo it works on, and is re-read on every request. Sessions outlive this process: they are
+the session daemon's, each under a holder of its own, and a server that starts takes up what the
+daemon holds, running or ended, whoever started it — a restart cuts nothing off.
 """
 import argparse
 import ipaddress
@@ -37,7 +39,7 @@ import uvicorn
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))  # the driver interface, which all of it goes through
 from api.app import app
 from api.common import Conf
-from domain import plugins, sessions, state
+from domain import plugins, sessions
 from front import Front
 
 
@@ -148,10 +150,7 @@ if __name__ == "__main__":
         server.serve_forever()
     except KeyboardInterrupt:
         pass
-    finally:
-        with state.lock:  # they run on: what the next server takes them back from
-            for s in list(state.sessions.values()):
-                s.save()
+    finally:  # the sessions run on: they are the session daemon's, which the next server asks again
         for proc, path in plugins.servers.values():
             try:  # what it spawned may outlive it (the `code` CLI leaves its server running)
                 os.killpg(proc.pid, signal.SIGTERM)

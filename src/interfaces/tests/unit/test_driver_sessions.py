@@ -1,0 +1,66 @@
+"""src/interfaces/driver/host/sessions.py: sessions, for a driver: a run as a chat session of the
+sandbox's session daemon, and the daemon as a driver asks it."""
+import os
+from pathlib import Path
+
+import pytest
+
+from interfaces.driver.host import runs, sessions
+from services.sandbox.host import client, sessions as service
+
+
+def test_a_session_is_a_run_of_the_driver_interfaces_as_a_chat_under_its_run_id():
+    run = [*runs.command(), "--project", "app"]  # a process of its own, which takes run.sh's arguments
+    assert sessions.command("app", "run", "0a1b2c") == [*run, "--run-id", "0a1b2c", "--chat"]
+    assert sessions.command("app", "resume", "0a1b2c") == [*run, "--resume", "0a1b2c", "--chat"]
+    assert sessions.command("app", "run", "0a1b2c", "reviewer")[-3:] == ["--chat", "--role", "reviewer"]
+    assert sessions.command("app", "resume", "0a1b2c", "", "fix/x")[-3:] == ["--chat", "--branch", "fix/x"]
+
+
+@pytest.fixture
+def asked(monkeypatch, tmp_path):
+    """The session daemon, as it is asked: what a start was given."""
+    asked = []
+    monkeypatch.setattr(client.Client, "call", lambda self, op, **args: asked.append((op, args)) or {"session": {"id": "x"}, "new": True})
+    return asked
+
+
+def test_a_run_is_started_with_this_drivers_environment_and_what_makes_it_one_run(asked, monkeypatch, tmp_path):
+    monkeypatch.setenv("SANDBOX_WEB_BIND", "127.0.0.1")
+    held = sessions.connect(tmp_path)
+    assert isinstance(held, client.Client) and held.dir == tmp_path
+    told = held.run("app", "resume", "0a1b2c", role="reviewer", branch="fix/x", info={"model": "fable"})
+    assert told == {"session": {"id": "x"}, "new": True}
+    [(op, args)] = asked
+    assert op == "start" and args["argv"] == sessions.command("app", "resume", "0a1b2c", "reviewer", "fix/x")
+    assert (args["cwd"], args["ui"], args["run_id"], args["key"]) == (str(Path.home()), "chat", "0a1b2c", "app/0a1b2c")
+    assert args["meta"] == {"project": "app", "kind": "resume", "role": "reviewer", "branch": "fix/x"}
+    assert args["info"] == {"model": "fable"} and args["prompt"] is None
+    # Its own environment, not the daemon's: whichever driver asked first started the daemon.
+    assert args["env"] == dict(os.environ) and args["env"]["SANDBOX_WEB_BIND"] == "127.0.0.1"
+
+
+def test_a_new_runs_task_and_pictures_are_its_first_message(asked, tmp_path):
+    held = sessions.connect(tmp_path)
+    held.run("app", "run", "0a1b2c", task="fix it")
+    held.run("app", "run", "0a1b2c", images=[{"type": "image/png", "data": "aGk="}])
+    assert [args["prompt"] for _, args in asked] == [{"text": "fix it", "images": None},
+                                                     {"text": "", "images": [{"type": "image/png", "data": "aGk="}]}]
+
+
+@pytest.mark.parametrize("kind, run_id, branch, error", [
+    ("shell", "0a1b2c", "", "kind must be run or resume"), ("run", "x; rm -rf", "", "6-hex-char run_id"),
+    ("run", None, "", "6-hex-char run_id"), ("run", "0a1b2c", "-rf", "a branch is a branch's name"),
+    ("run", "0a1b2c", "a..b", "a branch is a branch's name"),
+])
+def test_a_run_that_is_none_is_refused_before_the_daemon_is_asked(asked, tmp_path, kind, run_id, branch, error):
+    with pytest.raises(ValueError, match=error):
+        sessions.connect(tmp_path).run("app", kind, run_id, branch=branch)
+    assert asked == []
+
+
+def test_a_driver_hears_a_refusal_as_the_interfaces_own():
+    """A driver uses its interface alone: what the daemon refuses with, and what checks a first message, come through it."""
+    assert (sessions.NotFound, sessions.Conflict, sessions.Failed) == (service.NotFound, service.Conflict, client.Failed)
+    assert sessions.pictures is service.pictures and sessions.RUN_ID is service.RUN_ID
+    assert sessions.key("app", "0a1b2c") == "app/0a1b2c"

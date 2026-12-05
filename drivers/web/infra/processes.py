@@ -1,22 +1,9 @@
-"""What runs a session on this machine: a run of the driver interface's (paths.RUN, which takes
-run.sh's arguments), under drivers/web/infra/holder.py
-(in a systemd scope of its own where there is one), and the unix sockets plugin servers listen on.
+"""The unix sockets plugin servers listen on. A session's process is not this server's to run: it is
+held by the sandbox's session daemon (the driver interface's `sessions`).
 """
 import os
-import shutil
 import socket
 import stat
-import subprocess
-import sys
-
-from infra import paths
-
-
-def command(project, kind, run_id, role="", branch=""):
-    """A session's run: its agent behind its chat bridge, as `role`, on `branch` if it has one.
-    Its task goes as its first prompt."""
-    return [*paths.RUN, "--project", project, "--resume" if kind == "resume" else "--run-id", run_id, "--chat"] \
-        + (["--role", role] if role else []) + (["--branch", branch] if branch else [])
 
 
 def connect(path):
@@ -46,23 +33,3 @@ def _socket_fd(path):
         os.close(fd)
         raise
     return fd
-
-
-scoped = []
-
-
-def hold(folder, argv, cwd):
-    """Starts a session's process under drivers/web/infra/holder.py, which outlives this server. Under systemd
-    it goes into a scope of its own: restarting this server's unit stops everything in its cgroup.
-    The scope comes from the manager this server runs under: the user's, or the system's for a system unit."""
-    if not scoped:
-        units = [["systemd-run", *user, "--scope", "--quiet", "--collect", "--"] for user in (["--user"], [])]
-        under = os.environ.get("INVOCATION_ID") and shutil.which("systemd-run")
-        ok = next((u for u in units if under and subprocess.run(u + ["true"], capture_output=True).returncode == 0), [])
-        if under and not ok:
-            print("  no systemd scope for sessions: a restart of this unit stops them all"
-                  " (give its unit KillMode=process)", file=sys.stderr, flush=True)
-        scoped.append(ok)
-    with open(folder / "log", "ab") as log:  # what the holder itself says, should it fail
-        subprocess.Popen(scoped[0] + [sys.executable, str(paths.HOLDER), str(folder), "--", *argv], cwd=cwd,
-                         start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)

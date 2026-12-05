@@ -224,7 +224,7 @@ def test_scripts_run_directly_are_executable_in_git():
     listed = subprocess.run(["git", "ls-files", "-s"], cwd=REPO, capture_output=True, text=True,
                             check=True).stdout
     modes = {line.split("\t")[1]: line.split()[0] for line in listed.splitlines()}
-    direct = ["run.sh", "drivers/cli/run.sh", "install.sh", "drivers/web/serve.sh", "drivers/web/main.py", "drivers/web/infra/holder.py",
+    direct = ["run.sh", "drivers/cli/run.sh", "install.sh", "drivers/web/serve.sh", "drivers/web/main.py", "src/services/sandbox/host/holder.py", "src/services/sandbox/host/daemon.py",
               "src/orchestration/container/agent-setup.sh", "src/orchestration/host/configure-build-cache.sh",
               "src/interfaces/driver/host/stage.sh", "src/services/credproxy/host/proxy.py", "src/services/credproxy/container/forward.py"] + [
         path for path in modes if re.match(r"plugins/.+/(host|root|bin)/", path) and not path.endswith(".sh")

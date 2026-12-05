@@ -139,11 +139,15 @@ def board(tmp_path, browser, ui_dist):
     for s in json.load(urllib.request.urlopen(base + "/api/state"))["sessions"]:  # they would outlive the server
         urllib.request.urlopen(urllib.request.Request(f"{base}/api/sessions/{s['id']}", method="DELETE"))
     for _ in range(100):  # each one's folder goes once it has ended
-        if not any(tmp_path.glob(".local/state/claude-sandbox/sessions/*")):
+        if not any(tmp_path.glob(".local/state/claude-sandbox/sessions/*/meta.json")):
             break
         time.sleep(0.05)
     proc.terminate()
     proc.wait(10)
+    # The session daemon the server started outlives it, as it should: this test's goes with the test.
+    sys.path.insert(0, str(REPO / "src"))
+    from services.sandbox.host import client as session_client
+    session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
 
 
 def opens_tab(page, click):

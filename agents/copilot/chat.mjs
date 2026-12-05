@@ -1,11 +1,18 @@
 #!/usr/bin/env node
 // Chat bridge (runs as 'node', started by launch.sh when the session is a web chat): Copilot CLI
 // through the GitHub Copilot SDK instead of its TUI, speaking the sandbox's chat events on stdio
-// (src/services/agent/container/chat-bridge.mjs). The SDK drives the same `copilot` runtime the terminal would, over
+// (src/services/sandbox/container/chat-wire.mjs). The SDK drives the same `copilot` runtime the terminal would, over
 // JSON-RPC, with its sessions, tools, skills and slash commands; only the screen is ours.
 
 const lib = process.env.SANDBOX_LIB || '/usr/local/lib/sandbox';
-const { emit, clip, sdk, commands, executable, questions, images, attach } = await import(`${lib}/services/agent/container/chat-bridge.mjs`);
+const { emit, clip, commands, questions, images, attach } = await import(`${lib}/services/sandbox/container/chat-wire.mjs`);
+const { sdk, executable } = await import(`${lib}/services/agent/container/chat-bridge.mjs`);
+
+// The agent's CLI; without one, the page is told and the bridge ends.
+const cli = (name, given) => executable(name, given).catch(e => {
+  emit({ type: 'notice', level: 'error', text: e.message });
+  process.exit(1);
+});
 
 emit({ type: 'hello', agent: 'copilot' });
 const { CopilotClient, RuntimeConnection, approveAll } = await sdk('@github/copilot-sdk');
@@ -103,7 +110,7 @@ async function todos() {
 // ---- the session ------------------------------------------------------------------------------
 
 const client = new CopilotClient({ connection: RuntimeConnection.forStdio({
-  path: await executable('copilot', process.env.COPILOT_CLI_PATH) }) });
+  path: await cli('copilot', process.env.COPILOT_CLI_PATH) }) });
 
 const config = {
   streaming: true,

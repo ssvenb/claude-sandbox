@@ -1,8 +1,8 @@
 """A session's conversation: its events as they come, and what the page tells its agent."""
 import asyncio
 import json
+import threading
 
-from domain import state
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
@@ -34,12 +34,17 @@ async def get_events(sid: str):
     event as it comes."""
     s = session(sid)
     listener = Listener()
-    with state.lock:  # snapshot and subscription in one step, so no event is lost or doubled
-        first = json.dumps(s.snapshot())
-        if s.exit is None:
-            s.listeners.append(listener)
-        else:
-            listener.q.put_nowait(None)
+    # The snapshot and what follows it come from the session daemon in one step, so no event is
+    # lost or doubled; a thread hands them on, as reading them blocks.
+    snapshot, following, attached = await asyncio.to_thread(s.events)
+    first = json.dumps(snapshot)
+
+    def relay():
+        for message in following:
+            if "event" in message:
+                listener.put(message["event"])
+        listener.put(None)  # it ended, or the daemon went: the page asks again and is told which
+    threading.Thread(target=relay, daemon=True).start()
 
     async def stream():
         try:
@@ -54,9 +59,7 @@ async def get_events(sid: str):
                     break
                 yield f"data: {json.dumps(event)}\n\n"
         finally:  # the stream ended, or its tab was closed
-            with state.lock:
-                if listener in s.listeners:
-                    s.listeners.remove(listener)
+            attached.close()
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 

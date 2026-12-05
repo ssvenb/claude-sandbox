@@ -4,6 +4,7 @@ import json
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -15,6 +16,12 @@ sys.path.insert(0, str(REPO / "drivers/web"))
 from domain import sessions, state
 from infra import paths
 from support.web import STUB, UI, build_ui, vscode_engine  # noqa: F401
+
+from interfaces.driver.host import runs
+from interfaces.driver.host import sessions as held
+from services.sandbox.host import client as session_client
+from services.sandbox.host import daemon as session_daemon_
+from services.sandbox.host import sessions as held_sessions
 
 
 @pytest.fixture(scope="session")
@@ -52,16 +59,38 @@ def ui(tmp_path, ui_dist):
     for s in json.load(call("/api/state"))["sessions"]:  # they would outlive the server
         call(f"/api/sessions/{s['id']}", method="DELETE")
     for _ in range(100):  # each one's folder goes once it has ended
-        if not any(tmp_path.glob(".local/state/claude-sandbox/sessions/*")):
+        if not any(tmp_path.glob(".local/state/claude-sandbox/sessions/*/meta.json")):
             break
         time.sleep(0.05)
     proc.terminate()
     proc.wait(5)
+    # The session daemon the server started outlives it, as it should: this test's goes with the test.
+    session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
 
 
 @pytest.fixture
-def chat(tmp_path, monkeypatch):
-    """Starts chat sessions on the stub in place of run.sh; `chat.until(s, test)` waits for it."""
+def session_daemon(tmp_path, monkeypatch):
+    """The session daemon in this process, its sessions in tmp_path/state, and the server asking
+    that one (never yours): `.all` are its sessions, `.of(s)` the one a server's session mirrors."""
+    folder = tmp_path / "state"
+    monkeypatch.setattr(paths, "STATE", folder)
+    monkeypatch.setattr(session_daemon_, "SETTLE", 0.01)
+    served = session_daemon_.Daemon(held_sessions.Sessions(folder))
+    served.all = served.sessions
+    served.of = lambda s: served.all.get(s.id)
+    threading.Thread(target=served.serve, daemon=True).start()
+    monkeypatch.setattr(sessions.daemon, "client", held.Sessions(folder, spawn=False))
+    monkeypatch.setattr(state, "sessions", {})
+    sessions.following.clear()
+    yield served
+    sessions.following.set()  # a server that followed it (restore()) stops
+    served.close()
+
+
+@pytest.fixture
+def chat(tmp_path, monkeypatch, session_daemon):
+    """Starts chat sessions on the stub in place of run.sh; `chat.until(s, test)` waits for it,
+    `test` asked of the daemon's session (its events, its state), and `s` brought up to date."""
     stub = tmp_path / "run.sh"
     shutil.copy(STUB, stub)
     stub.chmod(0o755)
@@ -71,6 +100,7 @@ def chat(tmp_path, monkeypatch):
     docker.write_text("#!/bin/sh\n[ \"$1\" != info ] || echo '{\"Runtimes\": {}}'\n")
     docker.chmod(0o755)
     monkeypatch.setattr(paths, "RUN", [str(stub)])
+    monkeypatch.setattr(runs, "command", lambda: [str(stub)])  # what a session's process is
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
     monkeypatch.setenv("STUB_BOOT", "0.05")
     started = []
@@ -81,19 +111,25 @@ def chat(tmp_path, monkeypatch):
         return s
 
     def until(s, test, within=10):
+        real = session_daemon.all.sessions.get(s.id)
         for _ in range(within * 50):
-            with state.lock:
-                if test(s):
-                    return
+            with session_daemon.all.lock:
+                done = real is not None and test(real)
+                if done:
+                    s.taken(real.summary())
+                    return real
             time.sleep(0.02)
-        raise AssertionError(f"still {s.status()}: {s.events[-3:]}")
-    start.until, start.tmp = until, tmp_path
+        raise AssertionError(f"still {real and real.status()}: {real and real.events[-3:]}")
+    start.until, start.tmp, start.real, start.daemon = until, tmp_path, session_daemon.of, session_daemon
     yield start
-    started = [state.sessions.get(s.id, s) for s in started]  # the one a restart took it back as
-    for s in started:
-        s.stop()
-    for s in started:
-        until(s, lambda s: s.exit is not None)
+    live = session_daemon.all.live()
+    for real in live:
+        real.stop()
+    for real in live:
+        for _ in range(500):
+            if real.exit is not None:
+                break
+            time.sleep(0.02)
     state.sessions.clear()
 
 

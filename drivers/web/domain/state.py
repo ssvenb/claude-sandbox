@@ -8,4 +8,4 @@ import threading
 page_origin = None
 sessions = {}
 described = {}  # project → what describe() last said about it
-lock = threading.RLock()  # guards `sessions` and every session's events/listeners/exit
+lock = threading.RLock()  # guards `sessions` and what each one last said of itself (the mirror of the daemon's)

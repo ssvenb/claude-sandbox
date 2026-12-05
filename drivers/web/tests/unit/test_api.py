@@ -1,5 +1,6 @@
 """drivers/web/api: each route, the domain behind it stood in for, and how an error becomes its answer."""
 import asyncio
+import time
 import warnings
 
 import pytest
@@ -32,7 +33,7 @@ class Chat:
     exit, project, run_id = None, "proj", "0a1b2c"
 
     def __init__(self, sid="c1"):
-        self.id, self.told, self.listeners = sid, [], []
+        self.id, self.told, self.following, self.closed = sid, [], [], 0
 
     def tell(self, command):
         self.told.append(("tell", command))
@@ -56,8 +57,10 @@ class Chat:
                 "status": "idle", "workspace": None, "plugins": [], "items": [], "title": "", "activity": "", "said": "",
                 "agent": None, "model": None, "cost": None, "context": None, "waiting": 0, "todos": []}
 
-    def snapshot(self):
-        return {"type": "snapshot", "events": [{"type": "user", "text": "hi"}]}
+    def events(self):
+        """Its snapshot, then what the daemon says after it (`following`), and what to close."""
+        closing = type("Stream", (), {"close": lambda _: setattr(self, "closed", self.closed + 1)})()
+        return {"type": "snapshot", "events": [{"type": "user", "text": "hi"}]}, iter(self.following), closing
 
 
 @pytest.fixture
@@ -135,25 +138,24 @@ def test_each_kind_of_error_has_its_status(api, monkeypatch, error, status):
 
 
 def test_a_chats_events_are_its_snapshot_then_each_event_as_it_comes(api, monkeypatch):
-    class Live(list):
-        def append(self, listener):
-            super().append(listener)
-            listener.put({"type": "text", "text": "hello"})
-            listener.loop.call_later(0.3, listener.put, None)  # its end, after a keepalive or two
+    def following():
+        yield {"event": {"type": "text", "text": "hello"}}
+        time.sleep(0.3)  # its end, after a keepalive or two
+        yield {"end": True}
     monkeypatch.setattr(chat_api, "KEEPALIVE", 0.1)
-    api.chat.listeners = Live()
+    api.chat.following = following()
     got = api.get("/api/sessions/c1/events")
     assert got.headers["Content-Type"].startswith("text/event-stream") and got.headers["Cache-Control"] == "no-cache"
     blocks = got.text.split("\n\n")
     assert blocks[:2] == ['data: {"type": "snapshot", "events": [{"type": "user", "text": "hi"}]}',
                           'data: {"type": "text", "text": "hello"}']
-    assert ": keepalive" in blocks and api.chat.listeners == []  # let go of once it ended
+    assert ": keepalive" in blocks and api.chat.closed == 1  # let go of once it ended
 
 
 def test_an_ended_chats_events_are_its_snapshot_alone(api):
-    api.chat.exit = 0
+    api.chat.exit = 0  # nothing follows: the daemon says it has ended at once
     assert api.get("/api/sessions/c1/events").text == 'data: {"type": "snapshot", "events": [{"type": "user", "text": "hi"}]}\n\n'
-    assert api.chat.listeners == []
+    assert api.chat.closed == 1
 
 
 def test_an_event_for_a_server_that_has_gone_is_dropped():

@@ -3,7 +3,7 @@
 
 `--web` prints web.json from next to it (or from $STUB_DIR), `--web-action` is logged to `actions`. A session
 (`--chat`) is a sandbox that boots (a few lines of output, STUB_BOOT seconds apart), then an
-agent behind a chat bridge, speaking src/services/agent/container/chat-bridge.mjs on stdio (the boot waits for as long
+agent behind a chat bridge, speaking src/services/sandbox/container/chat-wire.mjs on stdio (the boot waits for as long
 as a file `hold` lies next to this one): each prompt gets a turn
 that thinks, runs tools and answers. What the prompt says picks the turn:
 

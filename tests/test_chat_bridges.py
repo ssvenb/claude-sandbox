@@ -16,6 +16,21 @@ def of(events, kind):
     return [e for e in events if e["type"] == kind]
 
 
+@pytest.mark.parametrize("agent, given", [("claude", "CLAUDE_BIN"), ("copilot", "COPILOT_CLI_PATH")])
+def test_a_bridge_whose_agent_has_no_cli_tells_the_page_and_ends(tmp_path, bridge, agent, given):
+    bin = tmp_path / "bin"  # a PATH holding no agent
+    bin.mkdir()
+    for tool in ("node", "sh"):
+        (bin / tool).symlink_to(shutil.which(tool))
+    b = bridge(agent, tmp_path, [], PATH=str(bin), **{given: ""})
+    try:
+        b.until(lambda e: e == {"type": "notice", "level": "error",
+                                "text": f"There is no {agent} on the PATH: the agent cannot start."})
+        assert b.proc.wait(10) == 1
+    finally:
+        b.proc.kill()
+
+
 CLAUDE_TURN = [
     {"type": "stream_event", "parent_tool_use_id": None, "event": {"type": "message_start", "message": {"id": "m1"}}},
     {"type": "stream_event", "parent_tool_use_id": None,

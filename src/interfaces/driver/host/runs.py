@@ -103,7 +103,7 @@ def parse(argv: list[str]) -> dict:
             if not opts["task"]:
                 raise Usage("--task needs the task's text.")
         # No terminal: the agent runs behind its chat bridge (agents/<name>/chat.mjs) and this
-        # process's stdin and stdout carry the chat's commands and events (the agent service's chat-bridge.mjs).
+        # process's stdin and stdout carry the chat's commands and events (the sandbox service's chat-wire.mjs).
         # What the web UI starts; prompts arrive as commands, so there is no --task with it.
         elif arg == "--chat":
             opts["chat"] = True

@@ -15,9 +15,10 @@ another driver. A plugin, an agent or a driver uses its own interface and what t
 use; a driver, its interface alone.
 
 The sandbox service (src/services/sandbox) is two things, told apart by the file: its stage
-helpers (HELPERS: what a host stage is sourced with, and the host's Docker for a plugin's own
-script), which layers 4 and 5 and the other services may use, and the sandbox itself (everything
-else of it: a run's image and container, its host stage as a process), which is the driver
+helpers (HELPERS: what a host stage is sourced with, the host's Docker for a plugin's own script,
+the chat events an agent's bridge speaks), which layers 4 and 5 and the other services may use, and
+the sandbox itself (everything else of it: a run's image and container, its host stage as a
+process, the session daemon that holds every run and its conversation), which is the driver
 interface's alone. Every core component keeps what runs on the host (host/) apart from what runs in the image
 (container/), and only container/ directories are copied into the image; the broker, which only
 ever runs on the host, has no such split (HOST_ONLY).
@@ -54,7 +55,8 @@ COMMON = "common"
 # The sandbox service's stage helpers, by file; the rest of it is the sandbox itself (SANDBOX_API).
 SANDBOX_SERVICE = "services/sandbox"
 SANDBOX_API = "services/sandbox:sandbox"
-HELPERS = {"src/services/sandbox/host/spec.sh", "src/services/sandbox/host/docker.py"}
+HELPERS = {"src/services/sandbox/host/spec.sh", "src/services/sandbox/host/docker.py",
+           "src/services/sandbox/container/chat-wire.mjs"}  # the last: what every agent's chat bridge speaks
 CODE = {".py", ".sh", ".mjs", ""}  # "" : a script without an extension (bin/)
 # Components that only ever run on the host: no host/ and container/ in them, and none in the image.
 HOST_ONLY = {"broker"}
@@ -583,6 +585,12 @@ def test_what_may_use_what(user, used, ok):
     ("src/services/sandbox/host/sandbox.py", "from services.sandbox.host.stage import Stage\nimport sandbox_docker\n",
      {"orchestration": "imports sandbox_docker"}),
     ("src/interfaces/driver/host/x.py", "from common.host import Die\n", {COMMON: "imports common.host"}),
+    # The session daemon is the sandbox itself: a driver reaches it through its interface, a plugin not at all.
+    ("src/interfaces/driver/host/x.py", "from services.sandbox.host import client\n", {SANDBOX_API: "imports services.sandbox.host.client"}),
+    ("plugins/git-workspace/host/x.py", "from services.sandbox.host.sessions import Sessions\n", {SANDBOX_API: "imports services.sandbox.host.sessions"}),
+    ("agents/claude/chat.mjs", "import(`${lib}/services/sandbox/container/chat-wire.mjs`)\n",
+     {SANDBOX_SERVICE: "names the path services/sandbox/container/chat-wire.mjs"}),
+    ("drivers/web/domain/x.py", "from services.sandbox.host import client\n", {SANDBOX_API: "imports services.sandbox.host.client"}),
 ])
 def test_a_use_is_seen_and_a_comment_is_not(path, text, used):
     found = uses(path, text, path_patterns(COMPONENTS), shell_functions(FILES))
@@ -598,6 +606,9 @@ def test_a_break_of_the_layering_would_be_reported():
                        ("src/interfaces/driver/host/x.py", "import sandbox_docker\n"),
                        ("src/interfaces/plugin/host/x.py", "from orchestration.host import image\n"),
                        ("plugins/git-workspace/host/x.py", "from services.sandbox.host import sandbox\n"),
+                       ("plugins/git-workspace/host/x.py", "from services.sandbox.host import client\n"),
+                       ("agents/claude/host/x.py", "from services.sandbox.host.daemon import Daemon\n"),
+                       ("drivers/web/domain/x.py", "from services.sandbox.host import client\n"),
                        ("plugins/git-workspace/host/x.py", "import services.sandbox.host\n"),
                        ("src/services/credproxy/host/x.py", "from services.sandbox.host.stage import Stage\n"),
                        ("src/services/credproxy/host/x.py", "from services.agent.host import x\n"),

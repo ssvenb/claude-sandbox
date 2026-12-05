@@ -22,8 +22,9 @@ def test_a_file_replaced_keeps_its_mode_unless_given_one(tmp_path):
 
 
 def test_a_write_that_fails_leaves_the_file_and_nothing_else(tmp_path):
-    path = tmp_path / "b.json"
+    (tmp_path / "config").mkdir()
+    path = tmp_path / "config/b.json"
     path.write_text("{}")
     with pytest.raises(TypeError):
         storage.write_json(path, {"x": object()})
-    assert path.read_text() == "{}" and list(tmp_path.iterdir()) == [path]
+    assert path.read_text() == "{}" and list(path.parent.iterdir()) == [path]

@@ -1,5 +1,5 @@
 // A chat session's events, as /api/sessions/<id>/events sends them: a snapshot of everything so
-// far, then one event at a time (src/services/agent/container/chat-bridge.mjs speaks them, drivers/web/domain/sessions.py adds a few).
+// far, then one event at a time (src/services/sandbox/container/chat-wire.mjs speaks them, the session daemon, src/services/sandbox/host/sessions.py, adds a few).
 import type { Picture, Session, SessionStatus } from './types';
 
 export interface Model {

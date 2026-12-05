@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Holds one web UI session's process, so that it outlives the server (a restart, an update).
+"""Holds one session's process, so that it outlives the session daemon (sessions.py: a restart, an
+update) and whichever driver started it.
 
     holder.py DIR -- ARGV...
 
 Runs ARGV on pipes (a chat: stdout and stderr merged), in a session of its own, and keeps all it
-prints in DIR/out. The server talks to it over DIR/sock in JSON lines. Its first line is
+prints in DIR/out. The daemon talks to it over DIR/sock in JSON lines. Its first line is
 {"from": N}: the output from byte N on (negative: the last -N bytes), answered by {"from": M}
 (where it really starts) and then {"o": base64} as it comes; then {"in": base64} and
 {"eof": true} (closes its stdin) go the other way. Once the process has ended, a client is
 told {"exit": code} after its output, and the holder leaves (DIR/exit has the code too) — not
-before a client has heard it, so a server that was away when it ended still learns how.
+before a client has heard it, so a daemon that was away when it ended still learns how.
 """
 import base64
 import json

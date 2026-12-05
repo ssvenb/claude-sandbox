@@ -1,4 +1,4 @@
-"""src/orchestration/host/spec.sh: what a host stage is sourced with to hand the sandbox something
+"""src/services/sandbox/host/spec.sh: what a host stage is sourced with to hand the sandbox something
 (pass_*, sibling_pass, spec_owner), the host's Docker (sandbox_docker), and what runs later
 (after_host_stages, on_exit)."""
 import json
@@ -89,7 +89,7 @@ def test_entries_are_their_owners_and_a_sibling_takes_them_by_owner(sb):
 
 
 def test_an_owner_may_be_kept_from_handing_siblings_anything(sb):
-    """An agent's stages: layer 2 does not know what an agent is, only that this owner has no say there."""
+    """An agent's stages: the sandbox service does not know what an agent is, only that this owner has no say there."""
     sb.bash("spec_owner claude \"Agent 'claude'\" no\nsibling_pass pass_value X 1").dies("sibling_pass is for a plugin's host.sh")
     sb.bash("sibling_pass pass_value X 1").dies("sibling_pass is for a plugin's host.sh")  # nor nobody
     sb.bash("spec_owner claude \"Agent 'claude'\" no\npass_mount /no/such /x").dies("Agent 'claude' wants to mount '/no/such'")
@@ -98,5 +98,5 @@ def test_an_owner_may_be_kept_from_handing_siblings_anything(sb):
 
 def test_sourcing_it_twice_keeps_what_was_handed(sb):
     """Every library that needs the helpers sources this file itself."""
-    run = sb.bash('pass_value A 1\non_exit "echo hook"\n. src/orchestration/host/spec.sh\npass_value B 2').ok()
+    run = sb.bash('pass_value A 1\non_exit "echo hook"\n. src/services/sandbox/host/spec.sh\npass_value B 2').ok()
     assert run.spec == ["env:A=1", "env:B=2"] and run.out == "hook\n"

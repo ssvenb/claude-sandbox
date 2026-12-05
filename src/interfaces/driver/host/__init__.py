@@ -9,12 +9,12 @@ drivers/cli, the web UI's server in drivers/web) uses, and where a run is put to
     stage.sh    the host stages of a run, in order (bash: the plugins' and agents' scripts stay shell)
 
 It uses the plugin and agent interfaces (layer 4) to learn which plugins and which agent there
-are, and layer 2 to build the image and start the container; it never talks to the broker, and a
-driver never reaches past it.
+are, and the sandbox service (layer 3) to hold the host stage, build the image and start the
+container; it uses neither layer 2 nor the broker, and a driver never reaches past it.
 """
 import re
 
-from orchestration.host import SANDBOX, Die, say  # noqa: F401  what a driver says a refusal with
+from common.host import SANDBOX, Die, say  # noqa: F401  what a driver says a refusal with
 
 # A branch `run.sh --branch` takes: a git branch's name, never one that git or a shell would read
 # as more (an option, a range, a path out of refs/heads).

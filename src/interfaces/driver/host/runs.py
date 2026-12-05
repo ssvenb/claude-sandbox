@@ -7,7 +7,8 @@ sandbox's own directory.
 
 This is where the layers are put together: the project's configuration (config.py, scopes.py,
 auth.py), which agent and plugins run (the agent and plugin interfaces), their host stages
-(stage.sh, held by layer 2's stage.py), and the image and container (layer 2).
+(stage.sh, held by the sandbox service's stage.py), and the image and container (the sandbox
+service's too: layer 3, the only one to use layer 2).
 
 A driver uses it in one of two ways:
 
@@ -32,10 +33,9 @@ from pathlib import Path
 
 from interfaces.agent.host.agents import resolve_agent, resolve_version
 from interfaces.plugin.host.plugins import discover, plugin_root, resolve, validate
-from orchestration.host import SANDBOX, Die, say
-from orchestration.host.image import LABEL as INPUTS_LABEL, build_lock, inputs as image_inputs, lock_file, tag as image_tag
-from orchestration.host.stage import Stage, StageFailed, with_python
-from sandbox_docker import DockerFailed, Refused, connect, spec as sandbox_spec
+from common.host import SANDBOX, Die, say
+from services.sandbox.host import sandbox
+from services.sandbox.host.stage import Stage, StageFailed, with_python
 
 from . import BRANCH
 from .auth import apply_auth, auth_file
@@ -144,25 +144,18 @@ def command() -> list[str]:
 
 def container_name(run_id: str) -> str:
     """The name of a run's container."""
-    return f"sandbox-{run_id}"
+    return sandbox.container_name(run_id)
 
 
 def remove(run_id: str) -> bool:
     """Removes a run's container, running or not: what stops a run whose process cannot (the
     docker client forwards a signal rather than dying of it). Whether there was one."""
-    try:
-        return connect().remove(container_name(run_id), force=True)
-    except (Refused, DockerFailed, OSError) as e:
-        raise Die(str(e)) from None
+    return sandbox.remove(run_id)
 
 
 def docker_ready() -> bool:
     """Whether the host's Docker answers (after a boot it may take a while)."""
-    try:
-        connect().info()
-        return True
-    except (Refused, DockerFailed, OSError):
-        return False
+    return sandbox.ready()
 
 
 def run(opts: dict) -> int:
@@ -247,8 +240,8 @@ def run(opts: dict) -> int:
     try:
         env = stage.report.env
         # The host's Docker: install-host.sh's broker where there is one, this user's own otherwise.
-        docker = connect(env)
-        say(f"🐳 Docker: {docker.describe()}")
+        host = sandbox.Host(env)
+        say(f"🐳 Docker: {host.describe()}")
         say(f"🤖 Agent: {agent.name}")
         say(f"🔌 Plugins: {' '.join(names) or '<none>'}")
 
@@ -257,51 +250,28 @@ def run(opts: dict) -> int:
         version = resolve_version(agent, env)
         build_args = ["--build-arg", f"AGENT={agent.name}", "--build-arg", f"AGENT_VERSION={version}",
                       "--build-arg", f"ENABLED_PLUGINS={' '.join(names)}", *stage.report.build]
-        image = image_tag(agent.name, build_args)
-        # Nothing it is built from changed since it was: no build at all, which on a slow disk spares
-        # minutes of context transfer and cache checks. Asked under the lock, as another session
-        # may just have built it.
-        digest = image_inputs(SANDBOX, build_args)
-        try:
-            with build_lock(lock_file(env), say=say):
-                if any(i["labels"].get(INPUTS_LABEL) == digest for i in docker.images(image) if image in i["tags"]):
-                    say(f"🧱 Image up to date: {image}")
-                else:
-                    built = docker.build(image, context=str(SANDBOX), labels={INPUTS_LABEL: digest},
-                                         build_args=dict(a.split("=", 1) for a in build_args[1::2]))
-                    if built:
-                        return built
-
-            # What the plugins handed the sandbox (env, mounts, features), and the host's own
-            # services at host.docker.internal from inside: the container has a network of its
-            # own, and nothing it serves is published (dev-server's demo container shows you the checkout).
-            handed = sandbox_spec(stage.report.spec)
-            core = {"RUN_ID": env["RUN_ID"], "RUN_DATE": env["RUN_DATE"], "RESUME": "1" if opts["resume"] else "0",
-                    "AGENT": agent.name,
-                    # Whose the host's mounts are (Claude's ~/.claude): the agent's user takes that uid.
-                    "HOST_UID": str(os.getuid()), "ENABLED_PLUGINS": " ".join(names)}
-            # A chat has no terminal to attach: its stdio is the bridge's wire, which a pty would mangle.
-            if opts["chat"]:
-                core["AGENT_UI"] = "chat"
-            if opts["task"]:
-                core["AGENT_TASK"] = opts["task"]
-            if opts["branch"]:
-                core["RUN_BRANCH"] = opts["branch"]
-            # Where the work lands (targetBranch, the role's per project group): git-workspace cuts
-            # from it, a forge's tools aim pull requests at it, so it is the core's to hand over.
-            if env.get("TARGET_BRANCH"):
-                core["TARGET_BRANCH"] = env["TARGET_BRANCH"]
-            # The role's briefing, which the agent's briefing opens with (agent-stage.sh).
-            if project.briefing:
-                core["ROLE_BRIEFING"] = project.briefing
-            cid = docker.create(name=container_name(env["RUN_ID"]), image=image, env={**core, **handed["env"]},
-                                mounts=handed["mounts"], features=handed["features"], ports=handed["ports"],
-                                interactive=True, tty=not opts["chat"], remove=True, host_gateway=True)
-            # The web UI removes the container by name to stop a session.
-            code = docker.start(cid, attach=True, interactive=True)
-        except (Refused, DockerFailed) as e:
-            raise Die(f"Docker: {e}") from None
-        return code if code >= 0 else 128 - code
+        core = {"RUN_ID": env["RUN_ID"], "RUN_DATE": env["RUN_DATE"], "RESUME": "1" if opts["resume"] else "0",
+                "AGENT": agent.name,
+                # Whose the host's mounts are (Claude's ~/.claude): the agent's user takes that uid.
+                "HOST_UID": str(os.getuid()), "ENABLED_PLUGINS": " ".join(names)}
+        # A chat has no terminal to attach: its stdio is the bridge's wire, which a pty would mangle.
+        if opts["chat"]:
+            core["AGENT_UI"] = "chat"
+        if opts["task"]:
+            core["AGENT_TASK"] = opts["task"]
+        if opts["branch"]:
+            core["RUN_BRANCH"] = opts["branch"]
+        # Where the work lands (targetBranch, the role's per project group): git-workspace cuts
+        # from it, a forge's tools aim pull requests at it, so it is the core's to hand over.
+        if env.get("TARGET_BRANCH"):
+            core["TARGET_BRANCH"] = env["TARGET_BRANCH"]
+        # The role's briefing, which the agent's briefing opens with (agent-stage.sh).
+        if project.briefing:
+            core["ROLE_BRIEFING"] = project.briefing
+        # The image and the container are the sandbox service's: built unless it is up to date,
+        # then run with what the plugins handed it (the stage's spec) over the core's own.
+        return host.run(env["RUN_ID"], variant=agent.name, build_args=build_args, spec=stage.report.spec,
+                        env=core, tty=not opts["chat"])
     finally:
         stage.finish()
 

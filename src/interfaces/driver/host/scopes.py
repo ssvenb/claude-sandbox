@@ -33,7 +33,7 @@ import json
 import re
 from pathlib import Path
 
-from orchestration.host import Die
+from common.host import Die
 
 SCOPES = ("system", "group", "role", "project")
 # What a file of that scope holds besides the declared settings.

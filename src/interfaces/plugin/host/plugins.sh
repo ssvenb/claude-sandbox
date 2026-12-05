@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Layer 4, the plugin interface, host side: what a plugin's host.sh and web.sh are sourced with,
 # and what sources them. Sourced by the driver interface's stage.sh (bash, on YOUR machine) after
-# layer 2's spec.sh, whose helpers (die, pass_env, pass_mount, on_exit, …) a host.sh uses as they
+# the sandbox service's spec.sh, whose helpers (die, pass_env, pass_mount, on_exit, …) a host.sh uses as they
 # are, and after the services (layer 3) a plugin may call.
 #
 # A plugin is a directory under plugins/ with a plugin.json manifest and optional lifecycle
@@ -17,8 +17,8 @@
 # (src/services/agent), and what a container beside the sandbox takes from other plugins comes
 # through plugin_siblings and plugin_spec below.
 
-# shellcheck source=src/orchestration/host/spec.sh
-. "$(dirname "${BASH_SOURCE[0]}")/../../../orchestration/host/spec.sh"
+# shellcheck source=src/services/sandbox/host/spec.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../../../services/sandbox/host/spec.sh"
 # shellcheck source=src/services/agent/host/agent-service.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../../../services/agent/host/agent-service.sh"
 # shellcheck source=src/services/credentials/host/credentials.sh
@@ -151,7 +151,7 @@ web_server() {
 # --- framework -----------------------------------------------------------------------------
 
 # Source each enabled plugin's host.sh so it can validate its config and add to SANDBOX_SPEC. Which
-# entries each one added is layer 2's to keep (spec_owner), for plugin_spec.
+# entries each one added is the sandbox service's to keep (spec_owner), for plugin_spec.
 plugins_host_stage() {
   # A name no host.sh uses: they are sourced into this function, and may set any other.
   local _plugins_host_name

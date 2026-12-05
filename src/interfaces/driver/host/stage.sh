@@ -1,8 +1,8 @@
 #!/bin/bash
 # Layer 5, the driver interface, host side: the host stages of a run, as one bash, started by
-# runs.py (through layer 2's stage.py) once it has resolved the project's settings, the agent and
+# runs.py (through the sandbox service's stage.py) once it has resolved the project's settings, the agent and
 # the plugins. It is what puts the layers together on YOUR machine: it sources the plugin and agent
-# interfaces (layer 4, which bring the services and layer 2's helpers with them), and says which
+# interfaces (layer 4, which bring the services with them, the sandbox service's stage helpers among them), and says which
 # stages run, in which order. What they produced is reported to stage.py (spec.sh's stage_report).
 #
 #   stage.sh host                           the agent's home.sh, plugins' host.sh, the agent's host.sh, what
@@ -18,8 +18,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../../../.."
 : "${SANDBOX_STAGE_REPORT_FD:?stage.sh is started by run.sh}" "${SANDBOX_STAGE_REPORT:?stage.sh is started by run.sh}"
 
-# shellcheck source=src/orchestration/host/spec.sh
-. src/orchestration/host/spec.sh
+# shellcheck source=src/services/sandbox/host/spec.sh
+. src/services/sandbox/host/spec.sh
 # shellcheck source=src/interfaces/plugin/host/plugins.sh
 . src/interfaces/plugin/host/plugins.sh
 # shellcheck source=src/interfaces/agent/host/agents.sh

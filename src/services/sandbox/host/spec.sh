@@ -1,8 +1,9 @@
 # shellcheck shell=bash
-# Layer 2, Docker orchestration, host side: what a host stage is sourced with to hand the sandbox
-# something. A host stage is one bash on YOUR machine (stage.py holds it) that lives as long as
-# the run does. Nothing here knows a plugin, an agent or a service: they call these helpers, and
-# whoever sources them (the plugin and agent interfaces) says who is adding (spec_owner).
+# Layer 3, the sandbox service, host side: its stage helpers, what a host stage is sourced with to
+# hand the sandbox something. A host stage is one bash on YOUR machine (stage.py holds it) that
+# lives as long as the run does. Nothing here knows a plugin, an agent or another service: they
+# call these helpers, and whoever sources them (the plugin and agent interfaces) says who is adding
+# (spec_owner). This file is all of the sandbox service they may use (tests/test_architecture.py).
 #
 #   pass_env, pass_value, pass_mount, pass_feature, pass_port   what the sandbox's container gets
 #   pass_build_arg                                              what its image is built with
@@ -139,7 +140,7 @@ sibling_pass() {
 # `sandbox_docker spec ENTRY...` makes SANDBOX_SPEC entries sandbox.create's fields. `-` reads the
 # JSON (spec: the entries, NUL-separated) from stdin: whatever holds an env value (a secret) goes
 # there, never as an argument, which every user on this machine can read (ps, /proc/<pid>/cmdline).
-_SANDBOX_DOCKER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sandbox_docker.py"
+_SANDBOX_DOCKER="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../orchestration/host" && pwd)/sandbox_docker.py"
 sandbox_docker() { python3 "$_SANDBOX_DOCKER" "$@"; }
 
 # --- later in the run, and once it is over ---------------------------------------------------

@@ -366,11 +366,11 @@ The core is five layers under [src/](src), and what is written against them besi
  ║ L5  DRIVER INTERFACE        src/interfaces/driver/{host,container}    composition root  ║
  ║     config: system · groups · roles · projects · scopes → resolved settings             ║
  ║     (auth.json only as a path: its secrets are read by the credential proxy alone)      ║
- ║     which plugins and which agent run  →  their stages, in order  →  a run on L2        ║
+ ║     which plugins and which agent run  →  their stages, in order  →  a run's sandbox    ║
  ║     runs: start · resume · describe (--web) · remove · the same as a process of its own ║
  ╚══════════════╤═══════════════════════════════════╤═════════════════════════════╤════════╝
                 │ loads                             │ loads                       │ relaxed:
-                ▼                                   ▼                             │ uses L2
+                ▼                                   ▼                             │ uses L3
  ╔════════════════════════════════════╗  ╔═══════════════════════════════════╗    │ directly
  ║ L4  PLUGIN INTERFACE               ║  ║ L4  AGENT INTERFACE               ║    │
  ║     src/interfaces/plugin/         ║  ║     src/interfaces/agent/         ║    │
@@ -380,51 +380,76 @@ The core is five layers under [src/](src), and what is written against them besi
  ║  │  upstream-proxy → routes     │  ║  ║  │  host/routes.py             │  ║    │
  ║  │  token-auth → credentials    │  ║  ║  │  host/credentials.py        │  ║    │
  ║  └──────────────────────────────┘  ║  ║  └─────────────────────────────┘  ║    │
- ╚════════╤══════════════╤════════════╝  ╚════════╤═════════════════╤════════╝    │
-          │ L3           │ relaxed: L2            │ L3              │ relaxed: L2 │
-          ▼              │                        ▼                 │             │
- ╔═══════════════════════│════════════════════════════════════════│═════════════│════════╗
- ║ L3  SERVICES          │      src/services/<name>/{host,container}/             │        ║
- ║ ┌──────────────────┐ ┌┴─────────────────┐ ┌─────────────────────────────┐     │        ║
- ║ │ agent            │ │ credentials      │ │ credproxy                   │     │        ║
- ║ │ plugins say,     │ │ host/            │ │ host/      proxy.py         │     │        ║
- ║ │ the agent gets:  │ │  register, mint, │ │   credential_proxy_serve    │     │        ║
- ║ │ briefing, policy,│ │  refresh, mount  │ │   routes · auth providers   │     │        ║
- ║ │ launch wrapper,  │ │  at              │ │   keys never leave the host │     │        ║
- ║ │ its home, who it │ │  /run/credentials│ │ container/ forward.py       │     │        ║
- ║ │ is; chat bridge  │ │                  │ │   socket → loopback port    │     │        ║
- ║ └──────────────────┘ └──────────────────┘ └─────────────────────────────┘     │        ║
- ║                   (no service talks to another service)                        │        ║
- ╚══════════════════════════════════════╤═════════════════════════════════════════╧═══════╝
-                                        ▼                              ▼
+ ╚════════╤═══════════════════════════╝  ╚════════╤══════════════════════════╝    │
+          │ the services; of sandbox,             │ the same                      │ of sandbox,
+          ▼ its stage helpers alone               ▼                               ▼ the sandbox too
+ ╔═════════════════════════════════════════════════════════════════════════════════════════╗
+ ║ L3  SERVICES                 src/services/<name>/{host,container}/                      ║
+ ║ ┌─────────────────────────────────────────────────────────────────────────────────────┐ ║
+ ║ │ sandbox                                                                             │ ║
+ ║ │  stage helpers (for layers 4 and 5 and the services below)                          │ ║
+ ║ │    spec.sh: pass_* · sibling_pass · on_exit · after_host_stages · die               │ ║
+ ║ │    sandbox_docker, docker.py: the host's Docker for a plugin's own script           │ ║
+ ║ │  the sandbox itself (for layer 5 alone)                                             │ ║
+ ║ │    stage.py: a host stage as a process, alive while the run is                      │ ║
+ ║ │    sandbox.py: the run's image and container, built · started · removed             │ ║
+ ║ └─────────────────────────────────────────────────────────────────────────────────────┘ ║
+ ║ ┌──────────────────┐ ┌──────────────────┐ ┌─────────────────────────────┐               ║
+ ║ │ agent            │ │ credentials      │ │ credproxy                   │               ║
+ ║ │ plugins say,     │ │ host/            │ │ host/      proxy.py         │               ║
+ ║ │ the agent gets:  │ │  register, mint, │ │   credential_proxy_serve    │               ║
+ ║ │ briefing, policy,│ │  refresh, mount  │ │   routes · auth providers   │               ║
+ ║ │ launch wrapper,  │ │  at              │ │   keys never leave the host │               ║
+ ║ │ its home, who it │ │  /run/credentials│ │ container/ forward.py       │               ║
+ ║ │ is; chat bridge  │ │                  │ │   socket → loopback port    │               ║
+ ║ └──────────────────┘ └──────────────────┘ └─────────────────────────────┘               ║
+ ║       (no service talks to another, but for the sandbox service's stage helpers)        ║
+ ╚══════════════════════════════════════════╤══════════════════════════════════════════════╝
+                                            │ ONLY L3 uses L2 (strict)
+                                            ▼
  ╔═════════════════════════════════════════════════════════════════════════════════════════╗
  ║ L2  DOCKER ORCHESTRATION    src/orchestration/{host,container}/                         ║
- ║  host/       the sandbox's spec (env, mounts, ports, features) · build args · the image ║
- ║              create/start/remove · a host stage as a process (alive while the run is)   ║
+ ║  host/       the host's Docker (the broker's client, or your own docker) · the image:   ║
+ ║              its tag per variant, whether it needs building, one build at a time        ║
  ║  container/  entrypoint (as root) → setpriv → agent-setup (as node): two places to run  ║
  ║              a script during the boot, which the image fills                            ║
  ╚══════════════════════════════════════════╤══════════════════════════════════════════════╝
                                             │ ONLY L2 talks to L1 (strict)
                                             ▼
  ╔═════════════════════════════════════════════════════════════════════════════════════════╗
- ║ L1  BROKER   src/broker/        root · socket-activated · typed {"v":1,"op":…} API     ║
+ ║ L1  BROKER   src/broker/        root · socket-activated · typed {"v":1,"op":…} API      ║
  ╚══════════════════════════════════════════╤══════════════════════════════════════════════╝
                                             ▼
                                        Docker daemon
+
+  beside the layers:  src/common   where the checkout is · a refusal (Die) · a line said (say)
+                                   layers 3, 4 and 5 may use it; it uses nothing
 ```
 
 The rules, which [tests/test_architecture.py](tests/test_architecture.py) holds the code to:
 
-- **A layer uses only the one below it.** Layers 4 and 5 may use layer 2 as well (a plugin hands
-  the sandbox a mount with `pass_mount`, the driver interface builds the image); nothing but layer 2
-  uses the broker.
+- **A layer uses only the one below it.** Layer 5 may use layer 3 as well (the driver interface
+  has the sandbox service hold a run's host stage and build and start its sandbox): the one
+  exception. So only the services use layer 2, and nothing but layer 2 uses the broker.
 - **Components of one layer do not use each other**: no service another service, no plugin another
   plugin or the agent, no agent a plugin, no driver another driver. What a plugin has for the agent
   goes through the agent service; what one plugin takes from another (a container beside the
-  sandbox) comes through its interface.
-- **An implementation uses its interface and what that may use**: a plugin the plugin interface,
-  the services and layer 2; an agent the same through the agent interface; a driver the driver
-  interface alone.
+  sandbox) comes through its interface. One thing every service may use of another: the sandbox
+  service's stage helpers (below), since a service hands the sandbox a mount or a value as a
+  plugin does.
+- **The sandbox service is two things, told apart by the file.** Its *stage helpers* are what a
+  host stage is sourced with (`spec.sh`: `pass_*`, `sibling_pass`, `on_exit`, `after_host_stages`,
+  `die`, `sandbox_docker`) and the host's Docker for a plugin's own script (`docker.py`): layers 4
+  and 5 and the other services may use them, and so every plugin and agent. *The sandbox itself*
+  is everything else of it (`stage.py`, a host stage as a process; `sandbox.py`, a run's image and
+  container: built, started, removed): the driver interface's alone. A plugin that could start or
+  remove a run's sandbox would be a second place a run is put together.
+- **An implementation uses its interface and what that may use**: a plugin the plugin interface
+  and the services (of the sandbox service, its stage helpers); an agent the same through the agent
+  interface; a driver the driver interface alone.
+- **`src/common` is beside the layers**: where the checkout is, a refusal (`Die`) and a line for
+  whoever watches (`say`), which layers 3, 4 and 5 all need and which is none's own. They may use
+  it, and it uses nothing. A driver gets the same names from its interface.
 - **Host and container sides are apart**, the same way in every component: `host/` runs on your
   machine, `container/` in the image. The broker alone, which only ever runs on the host (as root),
   has no such split: its files are in `src/broker` itself. Neither names the other's files, and the image copies only
@@ -467,13 +492,15 @@ the code to it.
 | Layer | Component | Host side | Container side |
 |-------|-----------|-----------|----------------|
 | 1 | [src/broker](src/broker) | `broker.py` (the root service), `sandbox_api.py` (the typed operations it shares with its client): see [The Docker broker](#the-docker-broker) | — |
-| 2 | [src/orchestration](src/orchestration) | `sandbox_docker.py` (the host's Docker: the broker's only client, or your own docker), `image.py` (tag, inputs, one build at a time), `stage.py` (a host stage as a process), `spec.sh` (what a host stage is sourced with: `pass_*`, `sibling_pass`, `sandbox_docker`, `after_host_stages`, `on_exit`) | `entrypoint.sh` (the agent's user, `/workspace`, the root stage, the drop to `node`), `agent-setup.sh` (the agent stage), `sandbox-node-bins.sh` |
+| 2 | [src/orchestration](src/orchestration) | `sandbox_docker.py` (the host's Docker: the broker's only client, or your own docker), `image.py` (tag, inputs, one build at a time) | `entrypoint.sh` (the agent's user, `/workspace`, the root stage, the drop to `node`), `agent-setup.sh` (the agent stage), `sandbox-node-bins.sh` |
+| 3 | [src/services/sandbox](src/services/sandbox) | its stage helpers: `spec.sh` (what a host stage is sourced with: `pass_*`, `sibling_pass`, `sandbox_docker`, `after_host_stages`, `on_exit`, `die`), `docker.py` (the host's Docker for a plugin's own script); the sandbox itself, for the driver interface alone: `stage.py` (a host stage as a process), `sandbox.py` (a run's image and container: built, started, removed) | — |
 | 3 | [src/services/agent](src/services/agent) | `agent-service.sh`: the agent's home for a sibling container (`AGENT_HOME_SPEC`), credentials a plugin brings (`agent_auth_provide`) | `agent-service.sh`: the briefing (`agent_brief`), the managed policy (`agent_settings_add`, `merge-settings.py` over `settings-base.json`), the launch command (`agent_launch_wrap`), who the agent is (`agent_identity`); `chat-bridge.mjs`, the wire the agents' chat bridges share |
 | 3 | [src/services/credentials](src/services/credentials) | `credentials.sh`: `register_credential`, minted once every host stage is done, refreshed for the life of the run | the files at `/run/credentials` (a read-only mount) |
 | 3 | [src/services/credproxy](src/services/credproxy) | `credential-proxy.sh` (`credential_proxy_serve`), `proxy.py`: see [The credential proxy](#the-credential-proxy) | `credential-proxy.sh` (`credential_proxy_forward`), `forward.py` |
 | 4 | [src/interfaces/plugin](src/interfaces/plugin) | `plugins.py` (which plugins run), `plugins.sh` (sources their `host.sh` and `web.sh`; `web_*`, `plugin_siblings`, `plugin_spec`), `config.sh` (`plugin_config`) | `plugins.sh` (runs their `root-init.sh` and `agent-init.sh`, hands their `settings.json` to the agent service) |
 | 4 | [src/interfaces/agent](src/interfaces/agent) | `agents.py` (which agent runs, and its version), `agents.sh` (sources its `home.sh` and `host.sh`) | `agents.sh` (runs its `agent-init.sh` and `launch.sh`, says who it is, opens and closes its briefing) |
 | 5 | [src/interfaces/driver](src/interfaces/driver) | `config.py`, `scopes.py`, `auth.py`, `kernel.json` (the configuration, `REPO_URL` among it), `catalog.py` (what the sandbox ships, for a driver), `agents.py` (an agent's hooks, run for a driver), `runs.py` (a run, and what a driver may ask without starting one), `stage.sh` (the host stages, in order) | `root-stage.sh`, `agent-stage.sh` (the boot's stages, in order) |
+| — | [src/common](src/common) | `SANDBOX` (the checkout), `Die` (a refusal), `say` (a line said at once): for layers 3, 4 and 5 | — |
 
 A driver is anything that starts runs for someone: [drivers/cli](drivers/cli) is `run.sh`, a run
 in your terminal, and [drivers/web](drivers/web) the web UI's server. Both use the one driver
@@ -481,10 +508,12 @@ interface: its Python (`interfaces.driver.host`: `config`, `scopes`, `auth`, `ca
 process, and, for a run that must outlive them (a session survives a restart of the server), the
 same run as a process of its own (`runs.command()`, which takes `run.sh`'s arguments).
 
-**Where new code goes.** Something a plugin needs from Docker (a new kind of thing to hand the
-container): layer 2. Something several plugins or agents need that is not Docker's (a credential,
-a proxy, a word to the agent): a service of its own under `src/services`, with its `host/` and
-`container/`. A new hook for plugins or agents (a stage, a manifest key): their interface. What a
+**Where new code goes.** What Docker itself is asked (a new operation, a new field of a container):
+layer 2, which only the services use. Something a plugin needs from Docker (a new kind of thing to
+hand the container, a new `pass_*`): the sandbox service's stage helpers. What builds, starts or
+ends a run's sandbox: the sandbox service itself, which only the driver interface uses. Something
+several plugins or agents need otherwise (a credential, a proxy, a word to the agent): a service
+of its own under `src/services`, with its `host/` and `container/`. A new hook for plugins or agents (a stage, a manifest key): their interface. What a
 run is, or what configures it: the driver interface. A new way to start runs (a bot, a scheduler):
 a directory under `drivers/`.
 
@@ -496,7 +525,8 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
   ├─ src/interfaces/driver/host/stage.sh (one bash, alive until the container is gone; its exit hooks run then)
   │    ├─ the agent's home.sh, each enabled plugin's host.sh, then the agent's host.sh, add to the sandbox's spec (env, mounts, features)
   │    └─ mints the credentials they registered, mounts them at /run/credentials (ro), refreshes them in the background
-  ├─ docker build --build-arg AGENT=... --build-arg ENABLED_PLUGINS=... (skipped when nothing it reads changed)
+  ├─ the sandbox service (src/services/sandbox/host/sandbox.py), handed the build args and the spec:
+  │    docker build --build-arg AGENT=... --build-arg ENABLED_PLUGINS=... (skipped when nothing it reads changed)
   └─ sandbox.create + sandbox.start (the Docker broker, or your docker) → entrypoint.sh (root; layer 2)
        ├─ the agent's user takes your uid, /workspace is chowned to it
        ├─ root-stage.sh (the driver interface's)
@@ -1694,8 +1724,9 @@ as an argument. Still visible to those who may read them anyway: `docker inspect
 group, which is root), and `/proc/<pid>/environ` of the container's processes (their uid, and root).
 
 Its one client is layer 2's
-[src/orchestration/host/sandbox_docker.py](src/orchestration/host/sandbox_docker.py), which the driver interface and the plugins call (a plugin's host.sh as
-`sandbox_docker OP [JSON]`): `BrokerDocker` where the broker's socket is (or the one
+[src/orchestration/host/sandbox_docker.py](src/orchestration/host/sandbox_docker.py), which only the services use: the sandbox service
+([src/services/sandbox](src/services/sandbox)) calls it for the driver interface's runs and hands it on to the plugins (a plugin's host.sh as
+`sandbox_docker OP [JSON]`, its Python as `services.sandbox.host.docker`): `BrokerDocker` where the broker's socket is (or the one
 `CLAUDE_SANDBOX_BROKER` names), `LocalDocker` otherwise, which runs the very same argv as you (a
 laptop, where you own Docker anyway; `CLAUDE_SANDBOX_BROKER=""` asks for it). The run says which:
 `🐳 Docker: …`.
@@ -1713,9 +1744,10 @@ sits beside it, each kind in a directory of its own.
 | [pyproject.toml](pyproject.toml), [uv.lock](uv.lock) | the uv project: Python version, and the test tools as its `dev` group |
 | [Dockerfile](Dockerfile) | image: base tools, agent install stage, plugin install stage, the core's `container/` sides, permissions |
 | [src/broker/](src/broker) | **layer 1, the Docker broker**: `sandbox_api.py` (the typed operations, their checks and the `docker` argv, shared with the client), `broker.py` (the root service that runs them for the sandboxes' user; see [The Docker broker](#the-docker-broker)) |
-| [src/orchestration/](src/orchestration) | **layer 2, Docker orchestration**: `host/` (the host's Docker: `sandbox_docker.py`, the broker's client or your own docker; `image.py`; `stage.py` and `spec.sh`, a host stage and what it is sourced with: `pass_*`, `on_exit`), `container/` (**from started container to running agent**: `entrypoint.sh`, `agent-setup.sh`) |
-| [src/services/](src/services) | **layer 3, what plugins and agents share that is not Docker's**: `agent/` (what plugins say to the agent: briefing, managed policy, launch wrapper; `chat-bridge.mjs`, the chat events the agents' `chat.mjs` speak and the web UI draws), `credentials/` (short-lived tokens minted on the host), `credproxy/` (the credential proxy) |
+| [src/orchestration/](src/orchestration) | **layer 2, Docker orchestration**, which only the services use: `host/` (the host's Docker: `sandbox_docker.py`, the broker's client or your own docker; `image.py`), `container/` (**from started container to running agent**: `entrypoint.sh`, `agent-setup.sh`) |
+| [src/services/](src/services) | **layer 3, what plugins, agents and the driver interface share**: `sandbox/` (a run's sandbox: its stage helpers, what a host stage is sourced with, `pass_*`, `on_exit`, `sandbox_docker`; and, for the driver interface alone, the host stage as a process and the run's image and container), `agent/` (what plugins say to the agent: briefing, managed policy, launch wrapper; `chat-bridge.mjs`, the chat events the agents' `chat.mjs` speak and the web UI draws), `credentials/` (short-lived tokens minted on the host), `credproxy/` (the credential proxy) |
 | [src/interfaces/plugin/](src/interfaces/plugin), [src/interfaces/agent/](src/interfaces/agent) | **layer 4, what a plugin and an agent are written against**: which of them run (`host/plugins.py`, `host/agents.py`), what their `host.sh` / `web.sh` are sourced with (`host/plugins.sh`: `web_*`, `plugin_config`; `host/agents.sh`), what runs their stages in the image (`container/`) |
+| [src/common/](src/common) | **beside the layers**: the checkout's path, a refusal (`Die`), a line said (`say`), for layers 3, 4 and 5 |
 | [src/interfaces/driver/](src/interfaces/driver) | **layer 5, what a driver is written against, and where a run is put together**: project config and settings (`host/config.py`, `scopes.py`), named authentications (`auth.py`), the sandbox's own settings (`kernel.json`), the run (`runs.py`), its host stages in order (`stage.sh`), the boot's stages in order (`container/`) |
 | [drivers/cli/](drivers/cli) | the command line driver: `run.sh` (the launcher, in the uv environment), `main.py` |
 | [drivers/web/](drivers/web) | **the web UI's server**, a driver: `main.py` (starts it), `api/` (the routes by resource, and their shapes in `api/models.py`), `front.py` and `proxy.py` (the guard, a tunnel to a plugin's server such as `code serve-web`, demo subdomains), `domain/` (sessions, projects, plugins, authentications, sign-ins: what the server is about, HTTP aside), `infra/` (paths, the processes and sockets, `holder.py`: what keeps a session running through a restart of the server), `serve.sh` (starts it in the uv environment), `serve-oauth.sh` (the same behind Google sign-in) |

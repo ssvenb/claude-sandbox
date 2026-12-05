@@ -10,8 +10,8 @@ import pytest
 from support.harness import REPO, git
 
 from interfaces.driver.host import runs
-from orchestration.host import stage
-import sandbox_docker  # noqa: E402  (orchestration.host put it on the path)
+from services.sandbox.host import sandbox, stage
+import sandbox_docker  # noqa: E402  (the sandbox service put layer 2's flat module on the path)
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"auth": "tok"}}, "plugins": {"demo": {"enabled": True}}}
 NEEDY = {**BASE, "plugins": {"demo": {"enabled": True}, "needy": {"enabled": True}}}  # a plugin is off until switched on
@@ -72,7 +72,7 @@ def orchestrate(sb, monkeypatch):
             return run.codes["build" if argv[0] == "build" else "run"]
 
     monkeypatch.setattr(runs, "Stage", Stage)
-    monkeypatch.setattr(runs, "connect", lambda env: Docker(env))
+    monkeypatch.setattr(sandbox, "connect", lambda env: Docker(env))
     monkeypatch.setattr(runs, "resolve_version", lambda agent, env: env.get("AGENT_VERSION", ""))
 
     def run(*argv, config=BASE, prog="run.sh", **env):
@@ -164,10 +164,10 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
     assert orchestrate() == 0
     [(build, build_env), (create, run_env), (start, _)] = orchestrate.calls
     image = build[2]
-    assert image == runs.image_tag("claude", ["AGENT=claude", "ENABLED_PLUGINS=demo", "B=1"])  # this variant's own
+    assert image == sandbox.image_tag("claude", ["AGENT=claude", "ENABLED_PLUGINS=demo", "B=1"])  # this variant's own
     args = ["--build-arg", "AGENT=claude", "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", "ENABLED_PLUGINS=demo",
             "--build-arg", "B=1"]
-    assert build == ["build", "--tag", image, "--label", f"claude-sandbox.inputs={runs.image_inputs(REPO, args)}",
+    assert build == ["build", "--tag", image, "--label", f"claude-sandbox.inputs={sandbox.image_inputs(REPO, args)}",
                      *args, "-"]  # its context, this checkout, packed on stdin
     env = env_of(create)
     run_id = env["RUN_ID"]
@@ -230,7 +230,7 @@ def test_the_image_builds_under_the_hosts_build_lock(sb, orchestrate, monkeypatc
 
         def __exit__(self, *exc):
             held.append(("released", len(orchestrate.calls)))
-    monkeypatch.setattr(runs, "build_lock", Lock)
+    monkeypatch.setattr(sandbox, "build_lock", Lock)
     assert orchestrate() == 0
     # Around the build alone: taken before it, let go before the container starts.
     assert held == [("taken", str(sb.home / ".local/state/claude-sandbox/build.lock"), 0), ("released", 1)]
@@ -451,7 +451,7 @@ def test_the_run_uses_the_broker_where_there_is_one_and_says_which_docker(orches
 
         def images(self, image):
             raise sandbox_docker.Refused("nothing more")
-    monkeypatch.setattr(runs, "connect", lambda env: asked.append(env.get("CLAUDE_SANDBOX_BROKER")) or Broker())
+    monkeypatch.setattr(sandbox, "connect", lambda env: asked.append(env.get("CLAUDE_SANDBOX_BROKER")) or Broker())
     assert orchestrate(CLAUDE_SANDBOX_BROKER="/x.sock") == 1
     out = capsys.readouterr()
     assert asked == ["/x.sock"] and "🐳 Docker: the broker at /run/claude-sandbox/broker.sock" in out.out
@@ -502,7 +502,7 @@ def test_a_runs_container_is_removed_by_its_run_id(monkeypatch):
             if name == "sandbox-bad000":
                 raise sandbox_docker.Refused("refused: no")
             return name != "sandbox-gone00"
-    monkeypatch.setattr(runs, "connect", Docker)
+    monkeypatch.setattr(sandbox, "connect", Docker)
     assert runs.container_name("0a1b2c") == "sandbox-0a1b2c"
     assert runs.remove("0a1b2c") is True and runs.remove("gone00") is False  # whether there was one
     with pytest.raises(runs.Die, match="refused: no"):  # a driver hears a refusal as the interface's own
@@ -521,5 +521,5 @@ def test_docker_is_ready_once_it_answers(monkeypatch, failure):
             if isinstance(answer, Exception):
                 raise answer
             return answer
-    monkeypatch.setattr(runs, "connect", Docker)
+    monkeypatch.setattr(sandbox, "connect", Docker)
     assert runs.docker_ready() is False and runs.docker_ready() is True

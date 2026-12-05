@@ -20,12 +20,12 @@
 #   forget-run.sh  run by sh on the host by a driver once a run is gone for good (RUN_ID set) —
 #                  deletes what home.sh keeps of the run on this machine
 #
-# Its scripts use layer 2's helpers (die, pass_env, pass_mount, …) and the services (layer 3): the
+# Its scripts use the sandbox service's stage helpers (die, pass_env, pass_mount, …) and the services (layer 3): the
 # credential proxy for its model's API, the agent service for what plugins say to it. An agent
 # never calls a plugin.
 
-# shellcheck source=src/orchestration/host/spec.sh
-. "$(dirname "${BASH_SOURCE[0]}")/../../../orchestration/host/spec.sh"
+# shellcheck source=src/services/sandbox/host/spec.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../../../services/sandbox/host/spec.sh"
 # shellcheck source=src/services/agent/host/agent-service.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../../../services/agent/host/agent-service.sh"
 # shellcheck source=src/services/credentials/host/credentials.sh

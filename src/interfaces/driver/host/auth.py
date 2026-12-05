@@ -39,7 +39,7 @@ from pathlib import Path
 
 from interfaces.agent.host.agents import agent_root
 from interfaces.plugin.host.plugins import plugin_root
-from orchestration.host import Die
+from common.host import Die
 
 from .config import expand_kinds, tostring
 

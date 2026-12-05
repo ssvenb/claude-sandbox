@@ -26,10 +26,10 @@ sys.path.insert(0, str(REPO / "tests/stubs"))
 import fake_engine  # noqa: E402
 from interfaces.driver.host import config as host_config, scopes  # noqa: E402
 
-# What stage.sh sources: layer 2's helpers, then the plugin and agent interfaces, which bring the
-# services with them.
+# What stage.sh sources: the sandbox service's stage helpers, then the plugin and agent interfaces,
+# which bring the services with them.
 HOST_LIBS = "\n".join(f". src/{lib}.sh" for lib in (
-    "orchestration/host/spec", "interfaces/plugin/host/plugins", "interfaces/agent/host/agents"))
+    "services/sandbox/host/spec", "interfaces/plugin/host/plugins", "interfaces/agent/host/agents"))
 
 
 def load(rel: str):

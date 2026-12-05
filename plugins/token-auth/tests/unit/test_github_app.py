@@ -131,6 +131,8 @@ def test_github_lists_pull_requests_and_issues_and_git_workspace_ties_them_to_ru
     task = issue["start"]["task"]
     assert task.startswith("Resolve GitHub issue #7: i (u7).")
     assert "gh issue view 7 --comments" in task and 'Closes #7' in task
+    # Questions or decisions the issue leaves open go to the user before any change is made.
+    assert "open questions or decisions" in task and "ask the user" in task
     # Watching CI to green is the briefing's, for every session, not repeated here.
     assert "gh pr checks" not in task
     # Without git-workspace nobody claims the branch, so the page offers no resume.

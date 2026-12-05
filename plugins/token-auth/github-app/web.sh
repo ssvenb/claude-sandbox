@@ -100,10 +100,11 @@ web_run_items "$github_items"
 # …and merged ones, so a session shows its work went in: status "done", nothing left to close.
 github_items merged '{ref: "#\(.number)", title, url, branch: .headRefName, note: "Merged", status: "done", status_text: "Merged"}'
 web_run_items "$github_items"
-# Resolve: a session told to fix the issue, reading it in full itself (the title is all we send);
+# Resolve: a session told to fix the issue, reading it in full itself (the title is all we send)
+# and asking the user whatever questions or decisions the issue leaves open;
 # seeing its pull request's CI through to green is in every session's briefing (agent-init.sh).
 # shellcheck disable=SC2016  # jq, not shell
 github_items issues '{ref: "#\(.number)", title, url, start: {label: "Resolve",
-  task: "Resolve GitHub issue #\(.number): \(.title) (\(.url)). Read it in full first, with its comments: `gh issue view \(.number) --comments`. Then fix it: make the change, add or update tests and run them, commit, push your branch and open a pull request whose description says \"Closes #\(.number)\"."}}'
+  task: "Resolve GitHub issue #\(.number): \(.title) (\(.url)). Read it in full first, with its comments: `gh issue view \(.number) --comments`. If it lists any open questions or decisions, ask the user about each before you change anything. Then fix it: make the change, add or update tests and run them, commit, push your branch and open a pull request whose description says \"Closes #\(.number)\"."}}'
 web_list Issues "$github_items"
 return 0

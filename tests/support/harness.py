@@ -127,7 +127,7 @@ class Sandbox:
         group = parts["project"].setdefault("group", "test")
         parts["system"]["groups"] = sorted({*parts["system"].get("groups", []), group})
         own = {k: v for k, v in parts["role"].items() if k in scopes.OWN_KEYS["role"]}
-        if assigned := {k: v for k, v in parts["role"].items() if k in scopes.ROLE_PART_KEYS}:
+        if assigned := {k: v for k, v in parts["role"].items() if k not in scopes.OWN_KEYS["role"]}:
             own["groupSettings"] = {group: assigned}
         groups_dir = self.tmp / "groups"
         groups_dir.mkdir(exist_ok=True)

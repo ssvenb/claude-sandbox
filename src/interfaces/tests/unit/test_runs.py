@@ -273,6 +273,16 @@ def test_branch_reaches_the_container_fresh_or_resumed(orchestrate):
         assert env_of(docker(orchestrate, "create")[0])["RUN_BRANCH"] == "fix/login"
 
 
+def test_the_target_branch_reaches_the_container_as_the_cores(orchestrate):
+    """targetBranch, the sandbox's own setting (the role's per project group): what several plugins
+    read (git-workspace cuts from it, token-auth's gh aims pull requests at it) is the core's."""
+    orchestrate(config={**BASE, "targetBranch": "develop"})
+    assert env_of(docker(orchestrate, "create")[0])["TARGET_BRANCH"] == "develop"
+    assert orchestrate.stages[0].env["TARGET_BRANCH"] == "develop"
+    orchestrate()
+    assert not any(a.startswith("TARGET_BRANCH=") for a in docker(orchestrate, "create")[0][2]["Env"])
+
+
 def test_your_environment_carries_no_setting_and_set_does_for_this_run_alone(orchestrate):
     """Not CLAUDE_EFFORT from your shell: --set alone overrides a setting, and only a setting."""
     config = {**BASE, "agents": {"claude": {**BASE["agents"]["claude"], "effort": "high"}}}

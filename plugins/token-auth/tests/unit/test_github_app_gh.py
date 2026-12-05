@@ -11,7 +11,7 @@ OWN = "https://github.com/Acme/widgets.git"
 @pytest.fixture
 def gh(tmp_path):
     real = tmp_path / "real-gh"
-    real.write_text('#!/bin/sh\necho "${GH_TOKEN:-login}"\n')
+    real.write_text('#!/bin/sh\necho "${GH_TOKEN:-login}"\necho "$*" >"${0%/*}/args"\n')
     real.chmod(0o755)
     all_token = tmp_path / "all"
     all_token.write_text("ghs_all\n")
@@ -28,12 +28,13 @@ def gh(tmp_path):
     subprocess.run(["git", "init", "-q", str(own)], check=True)
     subprocess.run(["git", "-C", str(own), "remote", "add", "origin", OWN], check=True)
 
-    def call(*args, cwd=own, repo_url=OWN):
-        env = {**os.environ, "REPO_URL": repo_url}
+    def call(*args, cwd=own, repo_url=OWN, target=""):
+        env = {**os.environ, "REPO_URL": repo_url, "TARGET_BRANCH": target}
         env.pop("GH_TOKEN", None)
         return subprocess.run([str(wrapper), *args], cwd=cwd, env=env, capture_output=True, text=True,
                               check=True).stdout.strip()
     call.other = other
+    call.args = lambda: (tmp_path / "args").read_text().strip()
     return call
 
 
@@ -55,3 +56,26 @@ def test_token_follows_the_target_repo(gh, args, token):
 def test_another_checkout_and_no_own_repo_get_the_all_token(gh):
     assert gh("pr", "list", cwd=gh.other) == "ghs_all"
     assert gh("pr", "list", repo_url="") == "ghs_all"
+
+
+@pytest.mark.parametrize("args, passed", [
+    (["pr", "create", "--fill"], "pr create --fill --base develop"),
+    (["pr", "create", "--base", "main"], "pr create --base main"),
+    (["pr", "create", "-B", "main"], "pr create -B main"),
+    (["pr", "create", "--base=main"], "pr create --base=main"),
+    (["pr", "create", "-Bmain"], "pr create -Bmain"),
+    (["pr", "create", "--repo", "acme/other"], "pr create --repo acme/other"),  # not the run's repo
+    (["pr", "list"], "pr list"),
+])
+def test_a_pull_request_targets_the_groups_target_branch(gh, args, passed):
+    """git-workspace's TARGET_BRANCH, as gh spells it: --base, unless the call names its own."""
+    gh(*args, target="develop")
+    assert gh.args() == passed
+
+
+def test_without_a_target_branch_a_pull_request_targets_the_default_branch(gh, tmp_path):
+    gh("pr", "create", "--fill")
+    assert gh.args() == "pr create --fill"
+    (tmp_path / "all").unlink()  # no read-only token: still the target branch
+    gh("pr", "create", target="develop")
+    assert gh.args() == "pr create --base develop"

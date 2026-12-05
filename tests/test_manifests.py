@@ -198,7 +198,7 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(tmp_path / "settings.json"))
     group = parts["project"]["group"]
     role = {k: v for k, v in parts["role"].items() if k in scopes.OWN_KEYS["role"]}
-    role["groupSettings"] = {group: {k: v for k, v in parts["role"].items() if k in scopes.ROLE_PART_KEYS}}
+    role["groupSettings"] = {group: {k: v for k, v in parts["role"].items() if k not in scopes.OWN_KEYS["role"]}}
     assert parts["project"].get("repo") and role["briefing"] and role["groupSettings"][group]["plugins"]["token-auth"]["tokens"]
     assert parts["group"]["plugins"]["git-workspace"]["branchPrefix"]  # who works on the repo is the group's
     assert "git-workspace" not in role["groupSettings"][group]["plugins"]

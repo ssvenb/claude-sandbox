@@ -52,6 +52,21 @@ def test_git_workspace_base_branch_must_exist_on_origin(sb):
     sb.plugin("git-workspace", BASE_BRANCH="nope").dies("origin has no branch 'nope'")
 
 
+def test_git_workspace_cuts_from_the_target_branch_unless_the_project_names_a_base(sb):
+    """TARGET_BRANCH, the core's (the role's targetBranch for the project's group): where the work
+    lands. A run's branch is cut from it unless the project names its own base branch."""
+    origin = checkout_with_origin(sb)
+    git("push", "-q", origin, "main:develop", cwd=sb.cwd)
+    git("fetch", "-q", "origin", cwd=sb.cwd)
+    assert sb.plugin("git-workspace", TARGET_BRANCH="develop").ok().env["BASE_BRANCH"] == "develop"
+    assert sb.plugin("git-workspace", TARGET_BRANCH="develop", BASE_BRANCH="main").ok().env["BASE_BRANCH"] == "main"
+    sb.plugin("git-workspace", TARGET_BRANCH="nope", BASE_BRANCH="main").dies(
+        "origin has no branch 'nope' for the work to land on")
+    url = "git@github.com:acme/w.git"  # no checkout: the container finds out
+    assert sb.plugin("git-workspace", HOST_CWD="", REPO_URL=url, TARGET_BRANCH="develop").ok().env == {
+        "REPO_URL": url, "BASE_BRANCH": "develop", "BRANCH_GUARD": "1"}
+
+
 def test_git_workspace_branch_prefix_comes_from_the_projects_file_alone(sb):
     checkout_with_origin(sb)
     prefix = lambda **env: sb.plugin("git-workspace", **env).ok().env.get("BRANCH_PREFIX")  # noqa: E731
@@ -156,6 +171,14 @@ def test_git_workspace_tells_the_page_how_to_list_a_runs_changes(sb, described):
     assert [c.endswith("/plugins/git-workspace/host/changes.py") for c in changes()] == [True]
     sb.config({"plugins": {"git-workspace": {"baseBranch": "trunk"}}})
     assert changes()[1:] == ["trunk"]
+
+
+def test_git_workspace_lists_a_runs_changes_since_its_target_branch(sb, described):
+    changes = lambda: described("git-workspace")["commands"]["git-workspace"]["changes"][1:]  # noqa: E731
+    sb.config({"targetBranch": "develop"})
+    assert changes() == ["develop"]
+    sb.config({"targetBranch": "develop", "plugins": {"git-workspace": {"baseBranch": "trunk"}}})
+    assert changes() == ["trunk"]
 
 
 # --- agent-init.sh: the run's clone and branch, in /workspace (here a directory of the test's) ---
@@ -279,3 +302,26 @@ def test_git_workspace_refuses_a_branch_origin_does_not_have(sb, relocated):
 def test_git_workspace_refuses_a_branch_without_a_repo(sb, relocated):
     relocated("git-workspace", {"/workspace": sb.tmp / "ws"}, RUN_BRANCH="fix/login").dies(
         "the run was started on the branch 'fix/login', but its project has no repo")
+
+
+def test_git_workspace_tells_the_run_where_its_work_lands(sb, relocated):
+    """The target branch (the core's TARGET_BRANCH): the run's branch is cut from it (the host stage hands it over as
+    BASE_BRANCH too), and the agent hears where a pull request of it goes. Forge-neutral: no gh."""
+    origin = origin_with(sb, "main", "develop", "claude-code/20251231-abc123")
+    sb.stub("gh", "exit 1")
+    run, _ = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="develop", TARGET_BRANCH="develop")
+    assert git("log", "-1", "--format=%s", cwd=sb.tmp / "ws") == "develop\n"
+    assert ("off develop. Its work lands on develop: a pull or merge request for it targets develop, "
+            "not the repository's default branch.") in run.prompt
+    run, _ = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", TARGET_BRANCH="develop", RESUME="1")
+    assert "Its work lands on develop" in run.prompt
+    run, _ = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main")
+    assert "lands on" not in run.prompt
+    run, _ = provision(sb, relocated, TARGET_BRANCH="develop")  # no remote
+    assert "lands on" not in run.prompt
+
+
+def test_git_workspace_refuses_a_base_branch_a_url_repo_does_not_have(sb, relocated):
+    shutil.rmtree(sb.tmp / "ws", ignore_errors=True)
+    relocated("git-workspace", {"/workspace": sb.tmp / "ws"}, REPO_URL=origin_with(sb, "main"),
+              BASE_BRANCH="develop").dies("origin has no branch 'develop' to cut from")

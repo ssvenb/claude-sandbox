@@ -10,13 +10,13 @@ from interfaces.driver.host import config as project_config
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    """A sandbox declaring token-auth (its tokens what a role sets per group), git-workspace (its
+    """A sandbox declaring its own targetBranch (a role's per group), token-auth (its tokens what a role sets per group), git-workspace (its
     branch prefix a project group's, its base branch the project's) and one
     system-scoped plugin, two project groups, and its files' places."""
     def put(path, data):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data))
-    put(tmp_path / "kernel.json", {"settings": []})
+    put(tmp_path / "kernel.json", {"settings": [{"key": "targetBranch", "scope": "role", "type": "string"}]})
     put(tmp_path / "plugins/token-auth/plugin.json", {"settings": [
         {"key": "tokens", "scope": "role", "type": "list", "items": {"type": "enum", "choices": ["read", "write"]}}]})
     put(tmp_path / "plugins/git-workspace/plugin.json", {"settings": [
@@ -49,6 +49,9 @@ def test_roles_are_written_read_and_deleted(home):
              "groupSettings": {"work": tokens(["write"]), "home": tokens(["read"])}}
     roles.write_role("coder", coder)
     roles.write_role("reader", {"groupSettings": {"work": tokens(["read"])}})
+    roles.write_role("hotfix", {"groupSettings": {"work": {"targetBranch": "release"}}})  # the sandbox's own, a role's
+    assert roles.read_roles()["config"]["hotfix"] == {"groupSettings": {"work": {"targetBranch": "release"}}}
+    roles.delete_role("hotfix")
     got = roles.read_roles()
     assert got["exists"] and got["file"].endswith("roles.json")
     assert got["config"] == {"coder": coder, "reader": {"groupSettings": {"work": tokens(["read"])}}}
@@ -68,7 +71,8 @@ def test_roles_are_written_read_and_deleted(home):
     ("coder", {"groupSettings": []}, ".groupSettings must be an object keyed by project group"),
     ("coder", {"groupSettings": {"play": {}}}, r"no project group 'play' \(there: work, home\)"),
     ("coder", {"groupSettings": {"work": []}}, r'\.groupSettings\["work"\] must be an object'),
-    ("coder", {"groupSettings": {"work": {"briefing": "B"}}}, r"holds only agents and plugins, not briefing"),
+    ("coder", {"groupSettings": {"work": {"briefing": "B"}}}, r"holds settings only, not briefing"),
+    ("coder", {"groupSettings": {"work": {"agent": "copilot"}}}, r"\.agent belongs in the project's file"),
     ("coder", {"groupSettings": {"work": tokens(["all"])}}, r'\.groupSettings\["work"\]: .*tokens\[0\] is not a valid enum'),
     ("coder", {"groupSettings": {"work": tokens("write")}}, r'\.groupSettings\["work"\]: .*tokens must be a list'),
     ("coder", {"groupSettings": {"work": {"plugins": {"git-workspace": {"branchPrefix": "x"}}}}},

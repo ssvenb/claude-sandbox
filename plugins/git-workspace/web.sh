@@ -8,4 +8,6 @@ web_tie_items 'if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .bran
 
 # And the files a run changed on its branch, which web/ lists beside its chat: what host/changes.py
 # says, run by the web server in the run's checkout (where a mirror plugin keeps one: web_checkout).
-web_command changes "$PLUGIN_DIR/host/changes.py" ${BASE_BRANCH:+"$BASE_BRANCH"}
+# Since the branch the run left: its project's base branch, else its role's target branch.
+since=${BASE_BRANCH:-${TARGET_BRANCH:-}}
+web_command changes "$PLUGIN_DIR/host/changes.py" ${since:+"$since"}

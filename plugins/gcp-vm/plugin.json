@@ -1,7 +1,7 @@
 {
   "name": "gcp-vm",
   "title": "Google Cloud VM",
-  "description": "One Compute Engine VM per sandbox, with nested KVM, that the agent starts with `vm up` and reaches with `ssh vm`. A broker on the host creates it as a gcp-service-account authentication that never enters the container (the VM itself has no service account unless vmAuth names one), relays its SSH and deletes it on `vm down`, after 5 minutes with nothing connected and none of the agent's processes left in it, when the run ends, and (Google itself) 5 hours after it started. When the project's quota has no room, `vm up` says so and `vm quota` tells the agent when it has.",
+  "description": "One Compute Engine VM per sandbox, with nested KVM, that the agent starts with its start tool (MCP, over `vm up`) and reaches with `ssh vm`. A broker on the host creates it as a gcp-service-account authentication that never enters the container (the VM itself has no service account unless vmAuth names one), relays its SSH and deletes it on `vm down`, after 5 minutes with nothing connected and none of the agent's processes left in it, when the run ends, and (Google itself) 5 hours after it started. When the project's quota has no room, its status tool says so, and when it has.",
   "scope": "project",
   "priority": 26,
   "provides": [
@@ -116,7 +116,7 @@
       "env": "GCP_VM_BRIEFING",
       "type": "text",
       "label": "Briefing",
-      "description": "What the agent is told about its VM beyond how to use it: where the project's disk images are and how to fetch them in the VM, say.",
+      "description": "What the agent is told about its VM beyond how to use it (in its VM tools' description): where the project's disk images are and how to fetch them in the VM, say.",
       "placeholder": "The Windows image is gs://my-images/win11.qcow2: in the VM, `gcloud storage cp` it to ~/."
     }
   ]

@@ -14,6 +14,16 @@
 # $AGENT_TASK (run.sh --task) is the conversation's first message: the agent starts on it at once.
 # A web chat (run.sh --chat) has no terminal: the agent runs behind its chat bridge, which drives
 # it through the Claude Agent SDK and resumes the same conversation, on the sandbox's own Node.
+#
+# The plugins' MCP servers ($AGENT_MCP_SERVERS) join the ones agent-init.sh gave it in ~/.claude.json,
+# where the terminal and the chat bridge's Claude Code both find them.
+if [ -n "${AGENT_MCP_SERVERS:-}" ]; then
+  tmp=$(mktemp)
+  jq --argjson plugins "$AGENT_MCP_SERVERS" '.mcpServers = ((.mcpServers // {}) + ($plugins | map_values({type: "stdio"} + .)))' \
+    "$HOME/.claude.json" >"$tmp" && mv -f "$tmp" "$HOME/.claude.json"
+  rm -f "$tmp"
+  unset tmp
+fi
 if [ "${AGENT_UI:-}" = chat ]; then
   exec "${SANDBOX_NODE:-node}" "$AGENT_DIR/chat.mjs"
 fi

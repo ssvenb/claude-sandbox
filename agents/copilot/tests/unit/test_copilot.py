@@ -29,6 +29,19 @@ def test_copilot_launch(sb, prompt):
         assert "do not take any action on it" in message
 
 
+def test_copilot_is_given_the_plugins_mcp_servers_for_the_session(sb):
+    """$AGENT_MCP_SERVERS (agent_mcp_server) as --additional-mcp-config: local servers, every tool
+    of theirs, beside those of its own ~/.copilot/mcp-config.json."""
+    argv = stub_agent(sb)
+    plugins = {"gcp-vm": {"command": "python3", "args": ["-I", "/opt/plugins/gcp-vm/bin/mcp-server"]}}
+    sb.sh("agent_run_stage launch", AGENT="copilot", AGENT_LAUNCH_CMD="fake-agent", RUN_ID="0a1b2c",
+          AGENT_MCP_SERVERS=json.dumps(plugins)).ok()
+    flag, config, *rest = argv()[1:]
+    assert flag == "--additional-mcp-config" and rest == ["--name=sandbox-0a1b2c"]
+    assert json.loads(config) == {"mcpServers": {"gcp-vm": {
+        "type": "local", "tools": ["*"], "command": "python3", "args": ["-I", "/opt/plugins/gcp-vm/bin/mcp-server"]}}}
+
+
 @pytest.mark.parametrize("status, calls, code", [
     (0, ["--allow-all --resume=sandbox-0a1b2c"], 0),                    # resumed, then quit
     (2, ["--allow-all --resume=sandbox-0a1b2c", "--allow-all --name=sandbox-0a1b2c"], 0),  # none saved

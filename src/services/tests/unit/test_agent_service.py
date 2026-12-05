@@ -99,3 +99,27 @@ def test_a_plugin_may_bring_the_agents_credentials(sb):
     ask = 'agent_auth_provided && echo provided || echo "not provided"'
     assert sb.bash(f"{ask}\nagent_auth_provide\n{ask}").ok().out == "not provided\nprovided\n"
     assert sb.bash(ask, AGENT_AUTH_PROVIDED="1").ok().out == "provided\n"  # or the stage's environment says so
+
+
+# --- the tools it is given -----------------------------------------------------------------------
+
+def test_mcp_servers_are_collected_for_the_agents_launch(tmp_path):
+    """Each a name, a command and its arguments (dashes and spaces kept as they are); a second of a
+    name replaces the first."""
+    done = sh('agent_mcp_server dev-server python3 -I "/opt/plugins/dev-server/bin/mcp-server"\n'
+              'agent_mcp_server gcp_vm first\nagent_mcp_server gcp_vm vm --flag "two words" -n\n'
+              'sh -c \'echo "$AGENT_MCP_SERVERS"\'', tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {
+        "dev-server": {"command": "python3", "args": ["-I", "/opt/plugins/dev-server/bin/mcp-server"]},
+        "gcp_vm": {"command": "vm", "args": ["--flag", "two words", "-n"]}}
+
+
+@pytest.mark.parametrize("call, message", [
+    ('agent_mcp_server "x; touch pwned" cmd', "is not a server's name"),
+    ("agent_mcp_server '' cmd", "is not a server's name"),
+    ("agent_mcp_server name", "name has no command"),
+])
+def test_an_mcp_server_without_a_name_or_a_command_is_refused(tmp_path, call, message):
+    done = sh(f"cd {tmp_path}\n{call}\necho \"[${{AGENT_MCP_SERVERS:-}}]\"", tmp_path)
+    assert done.returncode != 0 and message in done.stderr and not (tmp_path / "pwned").exists()

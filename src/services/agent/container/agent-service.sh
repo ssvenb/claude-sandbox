@@ -11,6 +11,10 @@
 #   agent_settings_add FILE...              its managed policy: the fragments merged over
 #                                           settings-base.json, where it reads one (agent_settings_write)
 #   agent_launch_wrap COMMAND               $AGENT_LAUNCH_CMD: what starts it instead of its own binary
+#   agent_mcp_server NAME COMMAND [ARG...]  $AGENT_MCP_SERVERS: stdio MCP servers, {NAME: {command,
+#                                           args}}, whose tools it is given: what a plugin offers it
+#                                           to call, which its briefing then need not describe
+#                                           (mcp_tools.py, beside this file, is how a plugin writes one)
 #
 #   the agent says (the agent interface)    a plugin reads
 #   agent_identity_set FIELD VALUE          agent_identity FIELD: name, gitName, gitEmail, branchPrefix
@@ -64,6 +68,22 @@ agent_briefing_close() {
 agent_launch_wrap() {
   AGENT_LAUNCH_CMD=$1
   export AGENT_LAUNCH_CMD
+}
+
+# --- the tools it is given -------------------------------------------------------------------
+
+# agent_mcp_server NAME COMMAND [ARG...]: the agent gets the stdio MCP server COMMAND ARG... as NAME
+# (the agent's launch turns $AGENT_MCP_SERVERS into its own config). A second one of a name replaces
+# the first.
+agent_mcp_server() {
+  case ${1:-} in ''|*[!A-Za-z0-9_-]*) echo "❌ agent_mcp_server: '${1:-}' is not a server's name" >&2; return 1 ;; esac
+  [ -n "${2:-}" ] || { echo "❌ agent_mcp_server: $1 has no command" >&2; return 1; }
+  _agent_mcp_name=$1
+  shift
+  AGENT_MCP_SERVERS=$(jq -cn --argjson servers "${AGENT_MCP_SERVERS:-"{}"}" --arg name "$_agent_mcp_name" \
+    '$servers + {($name): {command: $ARGS.positional[0], args: $ARGS.positional[1:]}}' --args -- "$@") || return 1
+  export AGENT_MCP_SERVERS
+  unset _agent_mcp_name
 }
 
 # --- the managed settings --------------------------------------------------------------------

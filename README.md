@@ -457,7 +457,7 @@ What the core hands every stage, and so every plugin and agent may read:
 | `PROJECT_CONFIG_FILE`, `PROJECT_CONFIG_JSON`, `SANDBOX_AUTH_FILE` | the project's file, the run's merged configuration, where the authentications are (their contents never) |
 | `PLUGIN_NAME`, `PLUGIN_DIR` / `AGENT_DIR` | the plugin or agent being sourced |
 | `SANDBOX_WEB_BIND`, `SANDBOX_WEB_NAME`, `SANDBOX_WEB_SUBDOMAINS` | where the web UI listens, when a run is its session |
-| `TARGET_BRANCH` | where the run's work lands: the role's `targetBranch` for the project's group ("" for the repo's default branch); in the container too |
+| `TARGET_BRANCH` | where the run's work lands: the role's `targetBranch` for the project's group ("" for the repo's default branch, or when the project's `roleTargetBranch` is off); in the container too, where git-workspace expands its `{branch}` to the run's branch |
 | in the container: `HOST_UID`, `RUN_BRANCH`, `AGENT_UI`, `AGENT_TASK`, `SANDBOX_LIB` | its user's uid, a branch it was started on, chat or terminal, its first message, where the core's container sides are |
 | for the agent: `AGENT_PROMPT`, `AGENT_LAUNCH_CMD` | its briefing and launch command, as the agent service has them |
 
@@ -1588,10 +1588,11 @@ own section holds more: see its manifest, or the settings form):
 | `.agents["copilot"].auth` | Name of the `copilot-token` authentication Copilot runs with. Required unless `homeMount` is on, or a plugin provides the agent's credentials |
 | `.agents["copilot"].homeMount` | `true` (default) mounts a per-run copy of `~/.copilot`, without its login (which runs Copilot through the credential proxy); `false` leaves it out |
 | `.agents["copilot"].homeDir` | Host dir copied as the agent's `~/.copilot` (default `$HOME/.copilot`) |
-| `targetBranch` | A role's, per project group (`groupSettings.<group>.targetBranch`). Branch its work lands on, handed to every stage as `TARGET_BRANCH`: git-workspace cuts runs from it when the project sets no `baseBranch`, forge plugins open pull requests against it (token-auth's `gh` adds `--base`) (default: the repo's default branch) |
+| `targetBranch` | A role's, per project group (`groupSettings.<group>.targetBranch`). Branch its work lands on, handed to every stage as `TARGET_BRANCH`: git-workspace cuts runs from it when the project sets no `baseBranch`, forge plugins open pull requests against it (token-auth's `gh` adds `--base`) (default: the repo's default branch). `{branch}` stands for the run's own branch (`integration/{branch}`): git-workspace expands it in the container, where `TARGET_BRANCH` is then the expanded name, and since such a branch is made later (once the run's tests pass, say), runs are not cut from it and origin need not have it at start |
+| `roleTargetBranch` | Whether the role's `targetBranch` for the project's group applies to this project; `false` keeps its work on the repo's default branch, for a project of the group with no such flow (default: `true`) |
 | `.plugins["<name>"].enabled` | Whether the plugin runs (default: off; every plugin is off until switched on) |
 | `.plugins["token-auth"].tokens` | A role's, per project group. The short-lived tokens the sandbox holds: `{"kind": "github-app" \| "gcp-service-account", "auth": <authentication>}`, one per kind (default none) |
-| `.plugins["git-workspace"].baseBranch` | Branch to cut from (default: the role's `targetBranch` for the project's group, else the repo's own default branch, via `origin/HEAD`) |
+| `.plugins["git-workspace"].baseBranch` | Branch to cut from (default: the role's `targetBranch` for the project's group unless it names `{branch}`, else the repo's own default branch, via `origin/HEAD`) |
 | `.plugins["git-workspace"].branchGuard` | A project group's. Let the agent's git push only its own branch, through a `pre-push` hook for every agent; `git push --no-verify` skips it (default: `true`) |
 | `.plugins["git-workspace"].userName`, `.userEmail` | A project group's. Commit identity (default: the branch prefix and `<prefix>@sandbox.local` when one is set, else the agent manifest's) |
 | `.plugins["git-workspace"].branchPrefix` | A project group's. Leading segment of the per-run branch name (default: the agent manifest's `branchPrefix`, else the agent's directory name) |

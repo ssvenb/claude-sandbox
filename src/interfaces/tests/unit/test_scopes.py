@@ -155,6 +155,21 @@ def test_a_roles_target_branch_for_the_projects_group_reaches_the_stages(sb):
     assert staged("hotfix").endswith("trunk release\n")
 
 
+def test_a_project_can_keep_its_default_branch_whatever_its_groups_role_target(sb):
+    """roleTargetBranch off: a project of the group with no such flow lands on its default branch;
+    --set TARGET_BRANCH still names one for a run (#199)."""
+    files(sb, {"group": "work", "roleTargetBranch": False},
+          {"coder": {"groupSettings": {"work": {"targetBranch": "integration/{branch}"}}}}, WORK)
+    env = sb._env({"SANDBOX_ROLE": "coder"})
+    config.apply_settings(env, config.load_project(env))
+    assert "TARGET_BRANCH" not in env
+    config.apply_settings(env, config.load_project(env), {"TARGET_BRANCH": "develop"})
+    assert env["TARGET_BRANCH"] == "develop"
+    files(sb, {"group": "work", "roleTargetBranch": True},
+          {"coder": {"groupSettings": {"work": {"targetBranch": "integration/{branch}"}}}}, WORK)
+    assert sb.staged('echo "$TARGET_BRANCH"', SANDBOX_ROLE="coder").ok().out.endswith("integration/{branch}\n")
+
+
 def test_a_target_branch_is_refused_in_a_groups_file(sb):
     files(sb, {"group": "work"}, {}, WORK, {"work": {"targetBranch": "develop"}})
     sb.staged("true").dies("targetBranch belongs in a role")

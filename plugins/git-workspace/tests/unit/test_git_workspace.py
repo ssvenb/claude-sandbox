@@ -67,6 +67,30 @@ def test_git_workspace_cuts_from_the_target_branch_unless_the_project_names_a_ba
         "REPO_URL": url, "BASE_BRANCH": "develop", "BRANCH_GUARD": "1"}
 
 
+def test_git_workspace_neither_cuts_from_nor_requires_a_target_of_the_runs_own_branch(sb):
+    """A target naming {branch} (integration/{branch}) is made later, from the run's branch: the run
+    is cut from the project's base branch, else the default one, and origin need not have it yet (#199)."""
+    checkout_with_origin(sb)
+    target = "integration/{branch}"
+    assert sb.plugin("git-workspace", TARGET_BRANCH=target).ok().env["BASE_BRANCH"] == "main"
+    assert sb.plugin("git-workspace", TARGET_BRANCH=target, BASE_BRANCH="main").ok().env["BASE_BRANCH"] == "main"
+    url = "git@github.com:acme/w.git"
+    assert sb.plugin("git-workspace", HOST_CWD="", REPO_URL=url, TARGET_BRANCH=target).ok().env == {
+        "REPO_URL": url, "BRANCH_GUARD": "1"}
+
+
+def test_git_workspace_shows_a_runs_changes_since_its_base_not_a_target_of_its_own(sb):
+    """web.sh: since the base branch, else the target the run was cut from; never one naming {branch}."""
+    out = sb.tmp / "web.json"
+    web = (f"PLUGIN_NAME=git-workspace PLUGIN_DIR={REPO}/plugins/git-workspace\n"
+           f". {REPO}/plugins/git-workspace/web.sh\nprintf '%s' \"$WEB_JSON\" >{out}")
+    since = lambda **env: json.loads((sb.bash(web, **env).ok(), out.read_text())[1])[  # noqa: E731
+        "commands"]["git-workspace"]["changes"][1:]
+    assert since(TARGET_BRANCH="develop") == ["develop"]
+    assert since(TARGET_BRANCH="integration/{branch}") == []
+    assert since(TARGET_BRANCH="integration/{branch}", BASE_BRANCH="trunk") == ["trunk"]
+
+
 def test_git_workspace_branch_prefix_comes_from_the_projects_file_alone(sb):
     checkout_with_origin(sb)
     prefix = lambda **env: sb.plugin("git-workspace", **env).ok().env.get("BRANCH_PREFIX")  # noqa: E731
@@ -319,6 +343,28 @@ def test_git_workspace_tells_the_run_where_its_work_lands(sb, relocated):
     assert "lands on" not in run.prompt
     run, _ = provision(sb, relocated, TARGET_BRANCH="develop")  # no remote
     assert "lands on" not in run.prompt
+
+
+def test_git_workspace_expands_a_target_of_the_runs_own_branch(sb, relocated):
+    """integration/{branch}: {branch} is the run's branch, and TARGET_BRANCH the expanded name for the
+    agent's tools (token-auth's gh), the agent told it does not exist yet (#199)."""
+    origin = origin_with(sb, "main", "fix/login")
+    sb.stub("gh", "exit 1")
+    shutil.rmtree(sb.tmp / "ws", ignore_errors=True)
+    run = relocated("git-workspace", {"/workspace": sb.tmp / "ws"}, after='sh -c \'echo "$TARGET_BRANCH"\'',
+                    REPO_URL=origin, BASE_BRANCH="main", TARGET_BRANCH="integration/{branch}").ok()
+    assert run.out.endswith("integration/claude-code/20260102-abc123\n")  # exported
+    assert git("log", "-1", "--format=%s", cwd=sb.tmp / "ws") == "main\n"  # cut from the base
+    assert (" Its work lands on integration/claude-code/20260102-abc123: a pull or merge request for it targets "
+            "integration/claude-code/20260102-abc123, not the repository's default branch. "
+            "integration/claude-code/20260102-abc123 does not exist yet: it is created once this branch's unit "
+            "tests pass, so open the pull request after that.") in run.prompt
+    shutil.rmtree(sb.tmp / "ws", ignore_errors=True)
+    run = relocated("git-workspace", {"/workspace": sb.tmp / "ws"}, after='echo "$TARGET_BRANCH"', REPO_URL=origin,
+                    BASE_BRANCH="main", RUN_BRANCH="fix/login", TARGET_BRANCH="{branch}-a/{branch}").ok()
+    assert run.out.endswith("fix/login-a/fix/login\n")  # every {branch}, on a branch it was started on too
+    run, _ = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main", TARGET_BRANCH="develop")
+    assert "does not exist yet" not in run.prompt
 
 
 def test_git_workspace_refuses_a_base_branch_a_url_repo_does_not_have(sb, relocated):

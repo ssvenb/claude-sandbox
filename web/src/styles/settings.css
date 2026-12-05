@@ -138,13 +138,15 @@
   .row button.open { cursor: pointer; }
   .row button.open:hover { background: var(--sunk); }
   .row .open b { font-weight: 600; }
-  .row .open .id, .row .open .about, .row .open .hop { color: var(--muted); font-size: 13px; }
-  .row .open .about { order: 9; flex-basis: 100%; }
+  .row .open .id, .row .open .hop { color: var(--muted); font-size: 13px; }
   .row .open .hop { margin-left: auto; }
   /* Its ›, in the middle of the row's right end however many lines the row has. */
   .row button.open { position: relative; padding-right: 32px; }
   .row .open svg { position: absolute; right: 9px; top: 50%; width: 14px; height: 14px; margin-top: -7px; color: var(--muted); }
   .row button.open:hover svg { color: var(--ink); }
+  /* A row's ⓘ, between its › and its ✕: its tip opens leftwards, and a row without one keeps its › in line. */
+  .row > .open:not(:has(+ .info)) { margin-right: 24px; }
+  @supports (position-area: bottom) { .row > .tip { position-area: bottom span-left; } }
   /* A project group: a list of its own, its head the group. */
   .project-group { margin-top: 14px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 12px; }
   .project-group > .row.head { margin: 0 -10px; padding: 0 10px; border-radius: 11px 11px 0 0; background: var(--sunk); }

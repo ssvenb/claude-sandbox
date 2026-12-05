@@ -95,31 +95,33 @@ def mcp(monkeypatch, tmp_path):
     return module
 
 
+def ask(mcp, method, **params):
+    from services.agent.container.mcp_tools import answer
+    return answer("orchestrator", mcp.tools(), {"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+
+
 def test_it_says_its_tools_with_their_parameters(mcp):
-    init = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-    assert init["result"]["protocolVersion"] == mcp.PROTOCOL and init["result"]["capabilities"] == {"tools": {}}
-    tools = {t["name"]: t for t in mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]}
+    tools = {t["name"]: t for t in ask(mcp, "tools/list")["result"]["tools"]}
+    assert list(tools) == ["group", "start_session", "list_sessions", "read_session", "send_message", "answer_question",
+                           "interrupt_session", "stop_session", "resume_session"]
     assert tools["start_session"]["inputSchema"]["required"] == ["project", "role", "task"]
     assert set(tools["read_session"]["inputSchema"]["properties"]) == {"id", "after"}
-    assert mcp.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
-    assert mcp.handle({"jsonrpc": "2.0", "id": 3, "method": "ping"})["result"] == {}
-    assert mcp.handle({"jsonrpc": "2.0", "id": 4, "method": "resources/list"})["error"]["code"] == -32601
 
 
 def test_a_tool_is_a_request_of_the_contract_and_a_refusal_an_error_result(mcp, monkeypatch):
     asked = []
     monkeypatch.setattr(mcp.delegation, "ask", lambda op, **args: asked.append((op, args)) or {"id": "s1"})
-    result = mcp.call("send_message", {"id": "s1", "text": "hi", "extra": "dropped"})
+    result = ask(mcp, "tools/call", name="send_message", arguments={"id": "s1", "text": "hi", "extra": "dropped"})["result"]
     assert asked == [("send", {"id": "s1", "text": "hi"})] and json.loads(result["content"][0]["text"]) == {"id": "s1"}
-    assert "isError" not in result
+    assert result["isError"] is False
 
     def refuse(op, **args):
         raise mcp.delegation.Refused("not yours", "not-found")
     monkeypatch.setattr(mcp.delegation, "ask", refuse)
-    assert mcp.call("stop_session", {"id": "x"}) == {"content": [{"type": "text", "text": "Refused (not-found): not yours"}], "isError": True}
-    assert mcp.call("rm_rf", {})["isError"] is True
+    assert ask(mcp, "tools/call", name="stop_session", arguments={"id": "x"})["result"] == {
+        "content": [{"type": "text", "text": "Refused (not-found): not yours"}], "isError": True}
 
 
 def test_without_its_server_a_tool_says_so(mcp):
-    result = mcp.call("group", {})
+    result = ask(mcp, "tools/call", name="group", arguments={})["result"]
     assert result["isError"] and "does not answer" in result["content"][0]["text"]

@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""The agent's tools for its VM (agent-init.sh gives them it): `start`, which has bin/vm bring the
+VM up in the background and returns at once, and `status`, which the agent polls until the VM is
+up, or says why it could not be. What the VM is, and how long it lives, is in their description,
+so the briefing need not say it.
+
+A start's state is a directory (GCP_VM_MCP_STATE, default /tmp/gcp-vm-mcp): `vm up`'s output and
+stderr, its pid, and its exit status once it is done, so a start outlives this server (the agent restarted).
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, os.environ.get("SANDBOX_LIB", "/usr/local/lib/sandbox"))
+from services.agent.container.mcp_tools import Tool, serve
+
+VM = str(Path(__file__).resolve().parent / "vm")
+STATE = Path(os.environ.get("GCP_VM_MCP_STATE", "/tmp/gcp-vm-mcp"))
+QUOTA, CAPACITY = 3, 4
+
+
+def vm(op: str) -> tuple[int, str, str]:
+    done = subprocess.run([VM, op], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+    return done.returncode, done.stdout, done.stderr
+
+
+def broker_says(stderr: str) -> str:
+    """What bin/vm said, without its own advice (which names its CLI, not these tools)."""
+    lines = [line.removeprefix("vm: ") for line in stderr.splitlines()]
+    return " ".join(line for line in lines if line and not line.startswith(("starting this", "poll `vm quota`", "no zone of the region has room")))
+
+
+def starting() -> float | None:
+    """Since when a start runs, None if none does."""
+    if (STATE / "rc").exists() or not (STATE / "pid").exists():
+        return None
+    try:
+        os.kill(int((STATE / "pid").read_text()), 0)
+    except (ValueError, OSError):  # gone without saying how it ended (killed): no start runs
+        return None
+    return (STATE / "pid").stat().st_mtime
+
+
+def start(_args: dict) -> tuple[str, bool]:
+    if starting() is not None:
+        return "The VM is already starting: call status until it is up.", False
+    rc, out, err = vm("status")
+    if rc != 0:
+        return broker_says(err) or "The VM's broker did not answer.", True
+    if (json.loads(out or "{}")).get("vm"):
+        return f"The VM is already up: `ssh vm` reaches it.\n{out.strip()}", False
+    STATE.mkdir(parents=True, exist_ok=True)
+    for name in ("rc", "out", "err", "pid"):
+        (STATE / name).unlink(missing_ok=True)
+    # Its own session, so it outlives this server; the shell records how it ended.
+    up = subprocess.Popen(["sh", "-c", '"$0" up >"$1/out" 2>"$1/err"; echo $? >"$1/rc"', VM, str(STATE)],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+    (STATE / "pid").write_text(str(up.pid))
+    return "Starting the VM: that takes a minute or two. Call status until it says it is up.", False
+
+
+def status(_args: dict) -> tuple[str, bool]:
+    since = starting()
+    if since is not None:
+        return f"The VM is starting ({int(time.time() - since)}s so far): call status again in a little while.", False
+    rc, out, err = vm("status")
+    if rc != 0:
+        return broker_says(err) or "The VM's broker did not answer.", True
+    if (json.loads(out or "{}")).get("vm"):
+        return f"The VM is up: `ssh vm` reaches it.\n{out.strip()}", False
+    last = (STATE / "rc").read_text().strip() if (STATE / "rc").exists() else ""
+    if not last or last == "0":
+        return "There is no VM: start creates one.", False
+    said = broker_says((STATE / "err").read_text() if (STATE / "err").exists() else "")
+    if last == str(QUOTA):
+        room, _, _ = vm("quota")
+        if room == 0:
+            return f"The last start failed: {said} There is room now: call start again.", False
+        return (f"The last start failed: {said} There is still no room. That is not an error to work around: "
+                "call status again every minute or so, until it says there is room, then start."), False
+    if last == str(CAPACITY):
+        return f"The last start failed: {said} Call start again in a few minutes.", False
+    return f"The last start failed: {said}", True
+
+
+def tools() -> list[Tool]:
+    machine = os.environ.get("GCP_VM_MACHINE_TYPE") or "n2-standard-4"
+    about = (
+        f"This sandbox may run one Google Compute Engine VM ({machine}, nested KVM on: /dev/kvm works in it), "
+        "for what this container cannot do. Once it is up, `ssh vm`, `scp` and `rsync -e ssh` reach it as the "
+        "user `agent`, with sudo. It is deleted by itself after 5 minutes with no `ssh vm` connection open and "
+        "none of your processes left in it (a job you leave running in it, with nohup or tmux, keeps it), "
+        "5 hours after it started whatever you do, and when this sandbox ends: keep nothing in it you need. "
+        "`vm down` in the shell deletes it at once; delete it when you are done.")
+    project = os.environ.get("GCP_VM_BRIEFING", "").strip()
+    if project:
+        about += f"\n\nFrom the project: {project}"
+    return [
+        Tool("start", "Start this sandbox's VM in the background (a minute or two), or say it is already up; "
+             "returns at once: call status until it is up. " + about, handler=start),
+        Tool("status", "Whether this sandbox's VM is up, still starting, or why its last start failed "
+             "(the project's quota or the region's capacity full: it says when to start again). " + about,
+             handler=status),
+    ]
+
+
+if __name__ == "__main__":
+    serve("gcp-vm", tools())

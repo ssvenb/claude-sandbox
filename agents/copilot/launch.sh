@@ -15,12 +15,12 @@
 if [ "${AGENT_UI:-}" = chat ]; then
   exec "${SANDBOX_NODE:-node}" "$AGENT_DIR/chat.mjs"
 fi
-# The MCP servers plugins gave it (the agent service's $AGENT_MCP_SERVERS), in its own format.
-mcp=
-if [ -n "${AGENT_MCP_SERVERS:-}" ]; then
-  mcp=$(printf '%s' "$AGENT_MCP_SERVERS" | jq -c '{mcpServers: map_values({type: "local", command, args, tools: ["*"]})}')
-fi
 session="sandbox-${RUN_ID:?}"
+# The plugins' MCP servers ($AGENT_MCP_SERVERS), beside those of its own config (the chat bridge
+# hands them its session itself).
+mcp=
+[ -z "${AGENT_MCP_SERVERS:-}" ] ||
+  mcp=$(printf '%s' "$AGENT_MCP_SERVERS" | jq -c '{mcpServers: map_values({type: "local", tools: ["*"]} + .)}')
 if [ -n "$AGENT_TASK" ]; then
   AGENT_PROMPT="${AGENT_PROMPT:+$AGENT_PROMPT
 
@@ -33,7 +33,7 @@ fi
 if [ "${RESUME:-0}" = 1 ]; then
   started=$(date +%s)
   # shellcheck disable=SC2086
-  ${AGENT_LAUNCH_CMD:-copilot} --allow-all --resume="$session" ${mcp:+--additional-mcp-config "$mcp"} ${AGENT_PROMPT:+-i "$AGENT_PROMPT"} && exit 0
+  ${AGENT_LAUNCH_CMD:-copilot} --allow-all ${mcp:+--additional-mcp-config "$mcp"} --resume="$session" ${AGENT_PROMPT:+-i "$AGENT_PROMPT"} && exit 0
   status=$?
   # No session by that name: the CLI refuses at once with status 2. Anything else is the end of
   # a resumed session and stays its result.
@@ -41,4 +41,4 @@ if [ "${RESUME:-0}" = 1 ]; then
   echo "No saved Copilot session for this run; starting a new one."
 fi
 # shellcheck disable=SC2086
-${AGENT_LAUNCH_CMD:-copilot} --allow-all --name="$session" ${mcp:+--additional-mcp-config "$mcp"} ${AGENT_PROMPT:+-i "$AGENT_PROMPT"}
+${AGENT_LAUNCH_CMD:-copilot} --allow-all ${mcp:+--additional-mcp-config "$mcp"} --name="$session" ${AGENT_PROMPT:+-i "$AGENT_PROMPT"}

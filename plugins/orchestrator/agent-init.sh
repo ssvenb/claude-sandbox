@@ -3,7 +3,7 @@
 # which asks the host's delegation server through the delegation service), and its briefing on them.
 
 [ -S "${DELEGATION_DIR:-/run/delegation}/sessions.sock" ] || { echo "⚠️  orchestrator: no delegation socket; no orchestrator tools" >&2; return 0; }
-agent_mcp_add orchestrator python3 "$PLUGIN_DIR/bin/orchestrator-mcp"
+agent_mcp_server orchestrator python3 "$PLUGIN_DIR/bin/orchestrator-mcp"
 echo "🎼 orchestrator: the tools are the MCP server 'orchestrator'"
 
 agent_briefing_is_open || return 0

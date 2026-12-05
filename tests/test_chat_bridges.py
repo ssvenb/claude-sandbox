@@ -343,6 +343,15 @@ COPILOT_TURN = [
 ]
 
 
+def test_copilot_chat_is_given_the_plugins_mcp_servers_as_its_terminal_is(tmp_path, bridge):
+    """$AGENT_MCP_SERVERS: the session's mcpServers, local ones with every tool, as launch.sh's flag."""
+    plugins = {"dev-server": {"command": "python3", "args": ["-I", "/opt/plugins/dev-server/bin/mcp-server"]}}
+    b = bridge("copilot", tmp_path, COPILOT_TURN, AGENT_MCP_SERVERS=json.dumps(plugins))
+    b.until(lambda e: e["type"] == "ready")
+    assert b.calls()[1]["create"]["mcpServers"] == {"dev-server": {
+        "type": "local", "tools": ["*"], "command": "python3", "args": ["-I", "/opt/plugins/dev-server/bin/mcp-server"]}}
+
+
 def test_copilot_is_started_as_the_terminal_would_and_its_events_become_chat_events(tmp_path, bridge):
     b = bridge("copilot", tmp_path, COPILOT_TURN, AGENT_PROMPT="Brief.")
     ready = b.until(lambda e: e["type"] == "ready")
@@ -435,23 +444,3 @@ def test_a_turn_the_api_failed_is_tried_again_until_the_user_steps_in(tmp_path, 
     prompts = [c["prompt"] for c in b.calls() if "prompt" in c]
     assert prompts == ["do it", prompts[1]] and prompts[1].startswith("<api-retry>")
     assert any(e["type"] == "notice" and "trying again" in e["text"] for e in b.events)
-
-
-# --- the MCP servers plugins give the agent (the agent service's agent_mcp_add) ---------------------
-
-MCP = '{"orchestrator": {"command": "python3", "args": ["/opt/plugins/orchestrator/bin/orchestrator-mcp"]}}'
-
-
-def test_claude_is_handed_the_plugins_mcp_servers_as_stdio_servers(tmp_path, bridge):
-    b = bridge("claude", tmp_path, CLAUDE_TURN, AGENT_MCP_SERVERS=MCP)
-    b.until(lambda e: e["type"] == "ready")
-    assert b.calls()[0]["options"]["mcpServers"] == {
-        "orchestrator": {"type": "stdio", "command": "python3", "args": ["/opt/plugins/orchestrator/bin/orchestrator-mcp"]}}
-
-
-def test_copilot_is_handed_the_plugins_mcp_servers_as_local_servers_with_every_tool(tmp_path, bridge):
-    b = bridge("copilot", tmp_path, COPILOT_TURN, AGENT_MCP_SERVERS=MCP)
-    b.until(lambda e: e["type"] == "ready")
-    assert b.calls()[1]["create"]["mcpServers"] == {
-        "orchestrator": {"type": "local", "command": "python3", "args": ["/opt/plugins/orchestrator/bin/orchestrator-mcp"],
-                         "tools": ["*"]}}

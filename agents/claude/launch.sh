@@ -15,15 +15,14 @@
 # A web chat (run.sh --chat) has no terminal: the agent runs behind its chat bridge, which drives
 # it through the Claude Agent SDK and resumes the same conversation, on the sandbox's own Node.
 #
-# The MCP servers plugins gave it (the agent service's $AGENT_MCP_SERVERS) join its config's, for
-# the TUI; the chat bridge hands them the SDK as well.
+# The plugins' MCP servers ($AGENT_MCP_SERVERS) join the ones agent-init.sh gave it in ~/.claude.json,
+# where the terminal and the chat bridge's Claude Code both find them.
 if [ -n "${AGENT_MCP_SERVERS:-}" ]; then
-  [ -f "$HOME/.claude.json" ] || echo '{}' >"$HOME/.claude.json"
-  mcp_tmp=$(mktemp)
-  jq --argjson added "$AGENT_MCP_SERVERS" \
-    '.mcpServers = ((.mcpServers // {}) + ($added | map_values({type: "stdio", command, args})))' \
-    "$HOME/.claude.json" >"$mcp_tmp" && mv -f "$mcp_tmp" "$HOME/.claude.json"
-  unset mcp_tmp
+  tmp=$(mktemp)
+  jq --argjson plugins "$AGENT_MCP_SERVERS" '.mcpServers = ((.mcpServers // {}) + ($plugins | map_values({type: "stdio"} + .)))' \
+    "$HOME/.claude.json" >"$tmp" && mv -f "$tmp" "$HOME/.claude.json"
+  rm -f "$tmp"
+  unset tmp
 fi
 if [ "${AGENT_UI:-}" = chat ]; then
   exec "${SANDBOX_NODE:-node}" "$AGENT_DIR/chat.mjs"

@@ -21,6 +21,8 @@ const cwd = process.cwd();
 // The same session launch.sh names for the TUI, so a run resumes in either.
 const name = `sandbox-${process.env.RUN_ID}`;
 const briefing = process.env.AGENT_PROMPT || '';
+const mcpServers = process.env.AGENT_MCP_SERVERS && Object.fromEntries(Object.entries(JSON.parse(process.env.AGENT_MCP_SERVERS))
+  .map(([name, server]) => [name, { type: 'local', tools: ['*'], ...server }]));
 const asking = questions();
 const fail = text => emit({ type: 'notice', level: 'error', text });
 
@@ -112,16 +114,13 @@ async function todos() {
 const client = new CopilotClient({ connection: RuntimeConnection.forStdio({
   path: await cli('copilot', process.env.COPILOT_CLI_PATH) }) });
 
-// The MCP servers plugins gave it (the agent service's agent_mcp_add): {name: {command, args}}.
-const added = (() => { try { return JSON.parse(process.env.AGENT_MCP_SERVERS || '{}') || {}; } catch { return {}; } })();
-const mcpServers = Object.fromEntries(Object.entries(added).map(([name, s]) => [name, { type: 'local', command: s.command, args: s.args || [], tools: ['*'] }]));
-
 const config = {
   streaming: true,
-  ...(Object.keys(mcpServers).length && { mcpServers }),
   workingDirectory: cwd,
   // The briefing is context, not a task: it belongs in the system prompt, where it costs no turn.
   ...(briefing && { systemMessage: { mode: 'append', content: briefing } }),
+  // The plugins' MCP servers, as launch.sh hands them the terminal's Copilot.
+  ...(mcpServers && { mcpServers }),
   // The sandbox is the boundary, not the prompts: as `copilot --allow-all`.
   onPermissionRequest: approveAll,
   onUserInputRequest: async request => {

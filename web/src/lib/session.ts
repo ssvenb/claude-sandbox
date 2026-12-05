@@ -1,8 +1,31 @@
 // What a session is called, and how it says it is doing.
-import type { RoleInfo, Session, SessionStatus } from '../api/types';
+import type { NewSession, RoleInfo, Session, SessionStatus } from '../api/types';
 
 /** A project's name: the last part of its path. */
 export const projectName = (path: string): string => path.replace(/\/+$/, '').split('/').pop() ?? '';
+
+/** A project group's run (an orchestrator): it has a group instead of a project. */
+export const isGroupRun = (s: Pick<Session, 'project' | 'group'>): boolean => !s.project && !!s.group;
+
+/** Where a session runs, by name: its project's, else its project group's. */
+export const placeName = (s: Pick<Session, 'project' | 'group'>): string => isGroupRun(s) ? s.group! : projectName(s.project);
+
+/** What resumes a session's run: of its project, or of its project group. */
+export const resumeOf = (s: Session): NewSession =>
+  isGroupRun(s) ? { group: s.group!, kind: 'resume', run_id: s.run_id } : { project: s.project, kind: 'resume', run_id: s.run_id };
+
+/** The session of the orchestrator that started `s` (its parent run), the live one first, if it is listed. */
+export function parentOf(s: Pick<Session, 'parent'>, sessions: Session[]): Session | undefined {
+  const of = sessions.filter(o => !!s.parent && o.run_id === s.parent);
+  return of.find(o => o.exit === null) ?? of[0];
+}
+
+/** Which orchestrator started a session, in words: its run, with its title where it is listed; "" for none. */
+export function startedBy(s: Pick<Session, 'parent'>, sessions: Session[]): string {
+  if (!s.parent) return '';
+  const by = parentOf(s, sessions);
+  return `Started by orchestrator ${s.parent}` + (by?.title ? ` (${by.title})` : '');
+}
 
 /** A session's short name: its run. */
 export const label = (s: Session): string => s.run_id + (s.kind === 'resume' ? ' (resumed)' : '');

@@ -25,6 +25,8 @@
 . "$(dirname "${BASH_SOURCE[0]}")/../../../services/credentials/host/credentials.sh"
 # shellcheck source=src/services/credproxy/host/credential-proxy.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../../../services/credproxy/host/credential-proxy.sh"
+# shellcheck source=src/services/delegation/host/delegation.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../../../services/delegation/host/delegation.sh"
 # shellcheck source=src/interfaces/plugin/host/config.sh
 . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
 

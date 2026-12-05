@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""orchestrator-mcp: the orchestrator's tools, an MCP server on stdio (JSON-RPC, a message a line),
+which the agent starts itself (agent-init.sh registers it through the agent service). Each tool is a
+request of the delegation contract, asked through the delegation service's container side: what
+answers it on the host, and what it checks there, this knows nothing of.
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.environ.get("SANDBOX_LIB") or "/usr/local/lib/sandbox", "services/delegation/container"))
+import delegation  # noqa: E402
+
+PROTOCOL = "2025-06-18"
+ID = {"type": "string", "description": "The session's id (or its run's), as list_sessions gives it."}
+
+# name: (the contract's op, what it does, its parameters, which of them it needs)
+TOOLS = {
+    "group": ("group", "The project group: its projects, the roles you may start sessions as, how many sessions "
+              "may run at once and how many of yours run now.", {}, []),
+    "start_session": ("start", "Start a session: an agent in a sandbox of its own on one of the group's projects, as a "
+                      "role, with `task` as its first message. Returns the session.",
+                      {"project": {"type": "string", "description": "One of the group's projects."},
+                       "role": {"type": "string", "description": "One of the roles you may start."},
+                       "task": {"type": "string", "description": "Its first message: what to do, and what done means."}},
+                      ["project", "role", "task"]),
+    "list_sessions": ("list", "The sessions you started, running and ended, with their status.", {}, []),
+    "read_session": ("read", "A session's status, its conversation from the event index `after` on (what it said, the "
+                     "tools it ran, its questions), its open question, and `next`: the `after` to read only what is new.",
+                     {"id": ID, "after": {"type": "integer", "minimum": 0, "description": "Read from this event on (0: all)."}},
+                     ["id"]),
+    "send_message": ("send", "Send a session a message, as its user would.",
+                     {"id": ID, "text": {"type": "string"}}, ["id", "text"]),
+    "answer_question": ("answer", "Answer the question a session waits on (read_session's `question`): one answer, an "
+                        "option's label or your own words, per question asked.",
+                        {"id": ID, "question": {"type": "string", "description": "The question's id."},
+                         "answers": {"type": "object", "additionalProperties": {"type": "string"},
+                                     "description": "{the question's text: your answer}"}},
+                        ["id", "question", "answers"]),
+    "interrupt_session": ("interrupt", "Interrupt what a session is doing (it stays running, waiting for a message).",
+                          {"id": ID}, ["id"]),
+    "stop_session": ("stop", "Stop a session: its sandbox ends, it stays listed, to resume.", {"id": ID}, ["id"]),
+    "resume_session": ("resume", "Start a stopped session again, where it left off.", {"id": ID}, ["id"]),
+}
+
+
+def tools():
+    return [{"name": name, "description": text,
+             "inputSchema": {"type": "object", "properties": props, "required": needed, "additionalProperties": False}}
+            for name, (_, text, props, needed) in TOOLS.items()]
+
+
+def call(name, arguments):
+    if name not in TOOLS:
+        return {"content": [{"type": "text", "text": f"No tool {name!r}."}], "isError": True}
+    op, _, props, _ = TOOLS[name]
+    args = {k: v for k, v in (arguments or {}).items() if k in props}
+    try:
+        result = delegation.ask(op, **args)
+    except delegation.Refused as e:
+        return {"content": [{"type": "text", "text": f"Refused ({e.kind}): {e}"}], "isError": True}
+    return {"content": [{"type": "text", "text": json.dumps(result, indent=1, ensure_ascii=False)}]}
+
+
+def handle(message):
+    """The answer to a JSON-RPC message, or None for a notification."""
+    method, mid = message.get("method"), message.get("id")
+    if mid is None:
+        return None
+    if method == "initialize":
+        asked = (message.get("params") or {}).get("protocolVersion")
+        result = {"protocolVersion": asked if isinstance(asked, str) else PROTOCOL,
+                  "capabilities": {"tools": {}}, "serverInfo": {"name": "orchestrator", "version": "1"}}
+    elif method == "ping":
+        result = {}
+    elif method == "tools/list":
+        result = {"tools": tools()}
+    elif method == "tools/call":
+        params = message.get("params") or {}
+        result = call(params.get("name"), params.get("arguments"))
+    else:
+        return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"no method {method!r}"}}
+    return {"jsonrpc": "2.0", "id": mid, "result": result}
+
+
+def main():
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            answer = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "not JSON"}}
+        else:
+            answer = handle(message) if isinstance(message, dict) else None
+        if answer is not None:
+            sys.stdout.write(json.dumps(answer, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

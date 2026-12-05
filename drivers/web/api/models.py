@@ -59,7 +59,9 @@ class Upload(Shape):
 
 
 class NewSession(Shape):
-    project: str
+    """A session to start: a project's, or a project group's (an orchestrator), exactly one of them."""
+    project: Optional[str] = Field(None, description="The project it runs on")
+    group: Optional[str] = Field(None, description="The project group it runs for instead: an orchestrator, which starts sessions on the group's projects")
     kind: SessionKind
     run_id: Optional[str] = None
     task: Optional[str] = None
@@ -190,7 +192,9 @@ class PlanItem(Shape):
 
 class Session(Shape):
     id: str
-    project: str
+    project: str = Field(description='Its project; "" for a project group\'s')
+    group: str = Field("", description='The project group whose run it is (an orchestrator, no project); "" for a project\'s')
+    parent: str = Field("", description='The run id of the orchestrator that started it; "" for one started otherwise')
     kind: SessionKind
     run_id: Optional[str]
     role: str = Field(description='The role it runs as; "" for none')
@@ -221,6 +225,7 @@ class RoleInfo(Shape):
 
 class AppState(Shape):
     projects: List[str]
+    groups: List[str] = Field(description="The project groups, which an orchestrator session may be started for")
     roles: List[RoleInfo] = Field(description="The roles, in their order: every project's sessions take one")
     projects_file: str
     sessions: List[Session]

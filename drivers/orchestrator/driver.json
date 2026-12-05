@@ -1,0 +1,6 @@
+{
+  "name": "orchestrator",
+  "description": "Serves the delegation contract to one orchestrator run: the sessions its agent starts on the projects of its project group, and their conversations.",
+  "serves": ["delegation"],
+  "command": "main.py"
+}

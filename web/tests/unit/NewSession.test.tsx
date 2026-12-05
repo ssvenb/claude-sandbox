@@ -85,4 +85,22 @@ describe('NewSession', () => {
     onBoard(<NewSession projects={['/code/a']} />);
     expect(screen.queryByRole('combobox', { name: 'Pull request' })).toBeNull();
   });
+
+  it('offers the project groups too: a group starts an orchestrator, with no pull request to pick', async () => {
+    const pulls = { '/code/a': [item({ url: 'https://gh/a/pull/7', ref: '#7', title: 'Fix login', branch: 'fix/login' })] };
+    const { actions, container } = onBoard(<NewSession projects={['/code/a']} groups={['work']} roles={[{ name: 'lead' }]} pulls={pulls} />);
+    const picker = screen.getByRole('combobox', { name: 'Project' }) as HTMLSelectElement;
+    expect([...picker.options].map(o => o.text)).toEqual(['a', 'work']);
+    expect(container.querySelector('optgroup')!.getAttribute('label')).toBe('Project groups');
+    fireEvent.change(picker, { target: { value: '@work' } });
+    expect(screen.queryByRole('combobox', { name: 'Pull request' })).toBeNull();
+    fireEvent.change(field(), { target: { value: 'Split it up' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
+    expect(actions.start).toHaveBeenLastCalledWith({ group: 'work', kind: 'run', task: 'Split it up', images: undefined, role: 'lead' });
+  });
+
+  it('offers a picker for one project when there is a project group beside it', () => {
+    onBoard(<NewSession projects={['/code/a']} groups={['work']} />);
+    expect(screen.getByRole('combobox', { name: 'Project' })).toBeTruthy();
+  });
 });

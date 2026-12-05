@@ -26,7 +26,7 @@ from pathlib import Path
 
 HERE = Path(os.environ.get("STUB_DIR") or Path(__file__).resolve().parent)  # where it keeps its files
 args = sys.argv[1:]
-if args[:1] == ["--project"]:  # which project: all the same to the stub
+if args[:1] in (["--project"], ["--group"]):  # which project, or project group: all the same to the stub
     args = args[2:]
 
 

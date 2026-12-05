@@ -54,4 +54,12 @@ describe('ChatHeader', () => {
     unmount();
     expect(header({ session: null }).container.querySelector('header')!.childElementCount).toBe(0);
   });
+
+  it("names a project group's session (an orchestrator) by its group, and the orchestrator that started one", () => {
+    const { container, unmount } = header({ session: session({ project: '', group: 'work', run_id: 'ffffff', title: 'Split it up' }) });
+    expect(container.querySelector('.who span')!.textContent).toBe('work (project group) / ffffff / claude, opus');
+    unmount();
+    const { container: child } = header({ startedBy: 'Started by orchestrator ffffff (Split it up)' });
+    expect(child.querySelector('.who .parent')!.textContent).toBe('Started by orchestrator ffffff (Split it up)');
+  });
 });

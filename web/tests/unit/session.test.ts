@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '@ui/api/types';
-import { label, projectName, roleName, roleOf, sessionIdFromLocation, sessionPage, titled } from '@ui/lib/session';
+import { isGroupRun, label, parentOf, placeName, projectName, resumeOf, roleName, roleOf, sessionIdFromLocation, sessionPage, startedBy, titled } from '@ui/lib/session';
 
 const session = (over: Partial<Session>) => ({ id: 'ab12', run_id: '0a1b2c', kind: 'run', title: '', ...over }) as Session;
 
@@ -36,5 +36,26 @@ describe('session', () => {
     expect(sessionPage({ id: 'ab12' })).toBe('/chat#ab12');
     location.hash = '#ab12';
     expect(sessionIdFromLocation()).toBe('ab12');
+  });
+
+  it("names where a session runs: its project, else its project group (an orchestrator's)", () => {
+    expect([isGroupRun({ project: '/code/demo', group: '' }), placeName({ project: '/code/demo', group: '' })]).toEqual([false, 'demo']);
+    expect([isGroupRun({ project: '', group: 'work' }), placeName({ project: '', group: 'work' })]).toEqual([true, 'work']);
+    expect(placeName({ project: '/code/demo' })).toBe('demo');  // a server that says no group
+  });
+
+  it("resumes a run of its project, or of its project group", () => {
+    expect(resumeOf(session({ project: 'demo', exit: 0 }))).toEqual({ project: 'demo', kind: 'resume', run_id: '0a1b2c' });
+    expect(resumeOf(session({ project: '', group: 'work', exit: 0 }))).toEqual({ group: 'work', kind: 'resume', run_id: '0a1b2c' });
+  });
+
+  it('says which orchestrator started a session, by its title where it is listed, the live one first', () => {
+    const old = session({ id: 'o1', run_id: 'ffffff', group: 'work', title: 'Before', exit: 0 });
+    const live = session({ id: 'o2', run_id: 'ffffff', group: 'work', title: 'Split it up', exit: null });
+    const child = session({ id: 'c', parent: 'ffffff' });
+    expect(parentOf(child, [old, live, child])).toBe(live);
+    expect(startedBy(child, [old, live, child])).toBe('Started by orchestrator ffffff (Split it up)');
+    expect(startedBy(child, [child])).toBe('Started by orchestrator ffffff');  // deleted meanwhile
+    expect([parentOf(session({}), [old]), startedBy(session({ parent: '' }), [old])]).toEqual([undefined, '']);
   });
 });

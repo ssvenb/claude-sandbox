@@ -176,19 +176,51 @@ def test_sessions_are_listed_started_and_read(api, monkeypatch):
     assert api.get("/api/sessions/c1").json() == Chat().json()
     got = api.post("/api/sessions", json={"project": "proj", "kind": "run", "task": "go", "images": [{"type": "image/png", "data": "AA=="}]})
     assert (got.status_code, got.json()["id"]) == (201, "c2")
-    assert started == [("proj", "run", None, "go", [{"type": "image/png", "data": "AA==", "name": None}], {"role": None, "branch": None})]
+    assert started == [("proj", "run", None, "go", [{"type": "image/png", "data": "AA==", "name": None}], {"role": None, "branch": None, "group": None})]
     assert "ui" not in got.json()  # every session is a chat
     api.post("/api/sessions", json={"project": "proj", "kind": "run", "task": "review", "role": "reviewer"})
-    assert started[-1] == ("proj", "run", None, "review", None, {"role": "reviewer", "branch": None})
+    assert started[-1] == ("proj", "run", None, "review", None, {"role": "reviewer", "branch": None, "group": None})
     api.post("/api/sessions", json={"project": "proj", "kind": "run", "branch": "fix/login"})
-    assert started[-1] == ("proj", "run", None, None, None, {"role": None, "branch": "fix/login"})
+    assert started[-1] == ("proj", "run", None, None, None, {"role": None, "branch": "fix/login", "group": None})
 
 
 @pytest.mark.parametrize("body", [{"project": "/etc", "kind": "run"}, {"project": "proj", "kind": "shell"},
-                                  {"project": "proj", "kind": "run", "ui": "terminal"}])
+                                  {"project": "proj", "kind": "run", "ui": "terminal"}, {"kind": "run"},
+                                  {"project": "proj", "group": "work", "kind": "run"}, {"group": "play", "kind": "run"}])
 def test_a_session_of_no_project_or_not_a_chat_is_not_started(api, monkeypatch, body):
+    monkeypatch.setattr(projects, "groups", lambda: ["work"])
     monkeypatch.setattr(sessions, "start", lambda *_, **__: pytest.fail("started"))
     assert api.post("/api/sessions", json=body).status_code == 400
+
+
+def test_a_project_groups_session_is_started_for_a_configured_group(api, monkeypatch):
+    """An orchestrator: a session of a project group rather than of a project."""
+    started = []
+    monkeypatch.setattr(projects, "groups", lambda: ["work"])
+    monkeypatch.setattr(sessions, "start", lambda *args, **kw: started.append((*args, kw)) or Chat("c2"))
+    got = api.post("/api/sessions", json={"group": "work", "kind": "run", "task": "split it up", "role": "lead"})
+    assert got.status_code == 201
+    assert started == [(None, "run", None, "split it up", None, {"role": "lead", "branch": None, "group": "work"})]
+
+
+def group_chat(sid="g1"):
+    """A project group's session: no project, so no plugins."""
+    chat = Chat(sid)
+    chat.project, chat.group = "", "work"
+    return chat
+
+
+def test_a_project_groups_session_is_deleted_with_no_plugins_to_ask(api, monkeypatch):
+    forgotten = []
+    monkeypatch.setattr(plugins, "describe", lambda *_, **__: pytest.fail("described"))
+    monkeypatch.setattr(plugins, "end_servers", lambda *_: pytest.fail("no servers"))
+    monkeypatch.setattr(plugins, "plugin_command", lambda *_: pytest.fail("no plugins"))
+    monkeypatch.setattr(sessions, "forget_run", lambda run_id: forgotten.append(run_id) or [])
+    state.sessions["g1"] = group_chat()
+    assert api.get("/api/sessions/g1/cleanup-offers").json() == {"offers": []}
+    assert api.get("/api/sessions/g1/plugins/p/commands/list").json() == {"result": None}
+    state.sessions.pop("c1")
+    assert api.delete("/api/sessions/g1").json() == {"failed": []} and forgotten == ["0a1b2c"] and state.sessions == {}
 
 
 def test_a_deleted_session_is_stopped_forgotten_and_its_run_tidied_as_asked(api, monkeypatch):
@@ -245,7 +277,9 @@ def test_a_plugins_command_answers_what_it_printed(api, monkeypatch):
 
 def test_the_dashboards_state_is_one_call(api, monkeypatch):
     monkeypatch.setattr(roles, "about", lambda: [{"name": "coder", "label": "Coder"}])
+    monkeypatch.setattr(projects, "groups", lambda: ["work"])
     got = api.get("/api/state").json()
+    assert got["groups"] == ["work"]  # an orchestrator may be started for each
     assert got["projects"] == ["proj"] and got["projects_file"].endswith("/projects") and [s["id"] for s in got["sessions"]] == ["c1"]
     assert got["roles"] == [{"name": "coder", "label": "Coder"}]  # every project's
 

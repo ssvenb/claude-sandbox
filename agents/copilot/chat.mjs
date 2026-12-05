@@ -112,8 +112,13 @@ async function todos() {
 const client = new CopilotClient({ connection: RuntimeConnection.forStdio({
   path: await cli('copilot', process.env.COPILOT_CLI_PATH) }) });
 
+// The MCP servers plugins gave it (the agent service's agent_mcp_add): {name: {command, args}}.
+const added = (() => { try { return JSON.parse(process.env.AGENT_MCP_SERVERS || '{}') || {}; } catch { return {}; } })();
+const mcpServers = Object.fromEntries(Object.entries(added).map(([name, s]) => [name, { type: 'local', command: s.command, args: s.args || [], tools: ['*'] }]));
+
 const config = {
   streaming: true,
+  ...(Object.keys(mcpServers).length && { mcpServers }),
   workingDirectory: cwd,
   // The briefing is context, not a task: it belongs in the system prompt, where it costs no turn.
   ...(briefing && { systemMessage: { mode: 'append', content: briefing } }),

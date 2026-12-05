@@ -99,3 +99,20 @@ def test_a_plugin_may_bring_the_agents_credentials(sb):
     ask = 'agent_auth_provided && echo provided || echo "not provided"'
     assert sb.bash(f"{ask}\nagent_auth_provide\n{ask}").ok().out == "not provided\nprovided\n"
     assert sb.bash(ask, AGENT_AUTH_PROVIDED="1").ok().out == "provided\n"  # or the stage's environment says so
+
+
+# --- MCP servers ---------------------------------------------------------------------------------
+
+def test_a_plugins_mcp_servers_reach_the_agent_by_name_with_their_command_and_arguments(tmp_path):
+    out = sh('agent_mcp_add orchestrator python3 /opt/x --flag "two words"\nagent_mcp_add pw playwright-mcp\n'
+             'agent_mcp_add orchestrator python3 /opt/y\nsh -c \'printf %s "$AGENT_MCP_SERVERS"\'', tmp_path)
+    assert json.loads(out.stdout) == {"orchestrator": {"command": "python3", "args": ["/opt/y"]},  # the last one of a name
+                                      "pw": {"command": "playwright-mcp", "args": []}}
+
+
+@pytest.mark.parametrize("call, message", [("agent_mcp_add 'a b' x", "is not an MCP server's name"),
+                                           ("agent_mcp_add '$(id)' x", "is not an MCP server's name"),
+                                           ("agent_mcp_add lonely", "needs a command")])
+def test_an_mcp_server_that_is_none_is_refused(tmp_path, call, message):
+    done = sh(call, tmp_path)
+    assert done.returncode == 1 and message in done.stderr

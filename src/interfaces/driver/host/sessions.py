@@ -10,7 +10,8 @@ other driver sees it and may talk to it.
     held.list(), held.get(id), held.snapshot(id), held.prompt(id, …), held.tell(id, command),
     held.side(id, …), held.stop(id), held.remove(id), held.attach(id), held.watch()
 
-A summary's `meta` is what run() was given: {project, kind, role, branch}. A refusal is NotFound,
+A summary's `meta` is what run() was given: {project, kind, role, branch}, and of a project group's
+run its `group` (its project is ""), of one another run's agent started its `parent` (that run's id). A refusal is NotFound,
 Conflict or a ValueError; Failed when the daemon cannot be reached.
 """
 from __future__ import annotations
@@ -22,44 +23,55 @@ from services.sandbox.host import client as _client
 from services.sandbox.host.sessions import RUN_ID, Conflict, NotFound, pictures  # noqa: F401  what a driver hears a refusal as, and checks a first message with
 
 from . import BRANCH, runs
+from .scopes import ROLE_NAME
 
 Failed = _client.Failed
 
 
-def command(project, kind, run_id, role="", branch=""):
+def command(project, kind, run_id, role="", branch="", group="", parent=""):
     """A chat session's run, as a process of its own: its agent behind its chat bridge, as `role`,
-    on `branch` if it has one. Its task goes as its first prompt."""
-    return [*runs.command(), "--project", project, "--resume" if kind == "resume" else "--run-id", run_id, "--chat"] \
-        + (["--role", role] if role else []) + (["--branch", branch] if branch else [])
+    on `branch` if it has one; a project group's (`group`, no project) instead of a project's; started
+    by the run `parent`'s agent. Its task goes as its first prompt."""
+    of = ["--group", group] if group else ["--project", project]
+    return [*runs.command(), *of, "--resume" if kind == "resume" else "--run-id", run_id, "--chat"] \
+        + (["--role", role] if role else []) + (["--branch", branch] if branch else []) \
+        + (["--parent", parent] if parent else [])
 
 
-def key(project, run_id):
+def key(project, run_id, group=""):
     """What makes two sessions the same run: the daemon hands back the live one rather than start
-    a second container on its branch."""
-    return f"{project}/{run_id}"
+    a second container on its branch. A project group's run is its group's, apart from any project's."""
+    return f"@{group}/{run_id}" if group else f"{project}/{run_id}"
 
 
 class Sessions(_client.Client):
     """The session daemon, as a driver asks it."""
     NotFound, Conflict, Failed = NotFound, Conflict, Failed
 
-    def run(self, project, kind, run_id, role="", branch="", info=None, task=None, images=None):
+    def run(self, project, kind, run_id, role="", branch="", info=None, task=None, images=None, group="", parent="", env=None):
         """A chat session of `project`'s run `run_id`, new (`kind` run) or resumed (resume), with
-        this process's environment: {"session": its summary, "new": whether it was started now}
-        (the live one of that run otherwise). `info` is what its agent offered the last time
-        (models, commands), shown until it says so itself; `task` and `images` are a new one's
-        first message."""
+        this process's environment (or `env`): {"session": its summary, "new": whether it was
+        started now} (the live one of that run otherwise). `info` is what its agent offered the
+        last time (models, commands), shown until it says so itself; `task` and `images` are a new
+        one's first message. With `group` (and no project), a project group's run; with `parent`,
+        one the run of that id started."""
         if kind not in ("run", "resume") or not RUN_ID.fullmatch(run_id or ""):
             raise ValueError("kind must be run or resume, with a 6-hex-char run_id")
         if branch and not BRANCH.fullmatch(branch):
             raise ValueError("a branch is a branch's name")
-        return self.start(argv=command(project, kind, run_id, role, branch), cwd=Path.home(), env=dict(os.environ),
-                          ui="chat", run_id=run_id, key=key(project, run_id),
-                          meta={"project": project, "kind": kind, "role": role, "branch": branch}, info=info,
+        if bool(group) == bool(project) or (group and (branch or not ROLE_NAME.fullmatch(group))):
+            raise ValueError("a run is a project's, or a project group's (with no branch)")
+        if parent and not RUN_ID.fullmatch(parent):
+            raise ValueError("a parent is a run's id")
+        meta = {"project": project, "kind": kind, "role": role, "branch": branch,
+                **({"group": group} if group else {}), **({"parent": parent} if parent else {})}
+        return self.start(argv=command(project, kind, run_id, role, branch, group, parent), cwd=Path.home(),
+                          env=dict(os.environ) if env is None else env, ui="chat", run_id=run_id,
+                          key=key(project, run_id, group), meta=meta, info=info,
                           prompt={"text": task or "", "images": images} if task or images else None)
 
 
-    def terminal(self, args, *, project="", kind="run", run_id, role="", branch="", title="", size=None):
+    def terminal(self, args, *, project="", kind="run", run_id, role="", branch="", title="", size=None, group="", parent=""):
         """A run on a terminal of its own, to attach to (terminal.attach): `args` are run.sh's, the
         run's id among them, and it starts in this process's directory with its environment.
         {"session": its summary, "new": whether it was started now}. Without a project the
@@ -68,8 +80,9 @@ class Sessions(_client.Client):
             raise ValueError("a run id is 6 hex chars")
         where = os.getcwd()
         return self.start(argv=[*runs.command(), *args], cwd=where, env=dict(os.environ), ui="terminal", run_id=run_id,
-                          key=key(project or where, run_id), title=title, size=size,
-                          meta={"project": project, "kind": kind, "role": role, "branch": branch, "cwd": where})
+                          key=key(project or where, run_id, group), title=title, size=size,
+                          meta={"project": project, "kind": kind, "role": role, "branch": branch, "cwd": where,
+                                **({"group": group} if group else {}), **({"parent": parent} if parent else {})})
 
     def find(self, name):
         """The session `name` names: by its id, or by its run's (the live one first). NotFound without one."""

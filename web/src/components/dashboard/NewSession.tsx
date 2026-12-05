@@ -8,21 +8,26 @@ import { ImageTray } from '../common/Pictures';
 import { useDashboardActions } from './DashboardContext';
 
 const pullName = (i: Item) => (i.ref ? i.ref + ' ' : '') + i.title;
+/** A project group in the project picker: '@' and its name, which no project's starts with. */
+const GROUP = '@';
 
 /** Starting a session is writing its first message (pictures pasted into it go along), with the
  *  project it is for, the role it runs as (any, the first unless another is picked), the open pull
  *  request whose branch it works on (none unless one is picked: a branch of its own) and the
- *  button that starts it on the card's bottom line, as in a chat. */
-export function NewSession({ projects, roles: offered = [], pulls = {} }: {
-  projects: string[]; roles?: RoleInfo[]; pulls?: Record<string, Item[]>;
+ *  button that starts it on the card's bottom line, as in a chat. The project picker offers the
+ *  project groups too: a group's session is an orchestrator, which starts sessions on the group's
+ *  projects (it has no branch, so no pull request to pick). */
+export function NewSession({ projects, groups = [], roles: offered = [], pulls = {} }: {
+  projects: string[]; groups?: string[]; roles?: RoleInfo[]; pulls?: Record<string, Item[]>;
 }) {
   const { start } = useDashboardActions();
   const text = useRef<HTMLTextAreaElement>(null);
   const [project, setProject] = useState(projects[0]!);
-  const chosen = projects.includes(project) ? project : projects[0]!;
+  const group = project.startsWith(GROUP) && groups.includes(project.slice(1)) ? project.slice(1) : null;
+  const chosen = group !== null ? project : projects.includes(project) ? project : projects[0]!;
   const [role, setRole] = useState('');
   const as = offered.some(r => r.name === role) ? role : offered[0]?.name;
-  const open = pulls[chosen] ?? [];
+  const open = group === null ? pulls[chosen] ?? [] : [];
   const [pull, setPull] = useState('');
   const on = open.find(i => i.url === pull);
   const [busy, setBusy] = useState(false);
@@ -38,7 +43,7 @@ export function NewSession({ projects, roles: offered = [], pulls = {} }: {
     grow();
     setBusy(true);
     try {
-      await start({ project: chosen, kind: 'run', task: task || undefined, images: images.length ? images : undefined, ...(as ? { role: as } : {}), ...(on?.branch ? { branch: on.branch } : {}) });
+      await start({ ...(group !== null ? { group } : { project: chosen }), kind: 'run', task: task || undefined, images: images.length ? images : undefined, ...(as ? { role: as } : {}), ...(on?.branch ? { branch: on.branch } : {}) });
     } finally {
       setBusy(false);
     }
@@ -56,9 +61,14 @@ export function NewSession({ projects, roles: offered = [], pulls = {} }: {
         onChange={grow} onPaste={pictures.onPaste} onKeyDown={onKeyDown} />
       <div className="bar">
         <div className="picks">
-        {projects.length > 1 ? (
+        {projects.length + groups.length > 1 ? (
           <select name="project" aria-label="Project" value={chosen} onChange={e => setProject(e.target.value)}>
             {projects.map(p => <option key={p} value={p}>{projectName(p)}</option>)}
+            {!!groups.length && (
+              <optgroup label="Project groups">
+                {groups.map(g => <option key={g} value={GROUP + g} title={`An orchestrator for the project group ${g}`}>{g}</option>)}
+              </optgroup>
+            )}
           </select>
         ) : <span className="project">{projectName(projects[0]!)}</span>}
         {offered.length > 1 ? (

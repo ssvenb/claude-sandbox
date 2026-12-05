@@ -288,3 +288,27 @@ def test_an_unreadable_manifest_declares_nothing(sb):
     assert [o.manifest for w, o in owners.items() if w[0:1] == ("plugins",)] == [{}, {"settings": [{"key": "k", "env": "GOOD_K"}, "junk"]}, {}]
     assert owners[("plugins", "good")].settings == [{"key": "k", "env": "GOOD_K"}]
     assert "GOOD_K" in config.owned_names(list(owners.values())) and "AGENT" in config.owned_names(list(owners.values()))
+
+
+# --- a project group's run ------------------------------------------------------------------
+
+def test_a_project_groups_run_takes_the_systems_the_groups_and_the_roles_part_for_it_and_no_projects(sb):
+    """No project's file (even one named in the environment): an orchestrator's run, whose role
+    assigns it its settings for the group (token-auth's tokens) as it does a project's run of it."""
+    sb.config({"repo": "/x", "plugins": {"git-workspace": {"branchPrefix": "work", "baseBranch": "trunk"},
+                                         "token-auth": {"tokens": [{"kind": "github-app", "auth": "lead"}]}}})
+    env = sb._env({})
+    project = config.load_project(env, None, "test")
+    assert (project.group, project.own, project.config_file, project.role) == ("test", False, "", "test")
+    assert project.config == {"groups": ["test"], "plugins": {"git-workspace": {"branchPrefix": "work"},
+                                          "token-auth": {"tokens": [{"kind": "github-app", "auth": "lead"}]}}}
+    assert config.apply_settings(env, project) == ["plugins.token-auth.tokens"]
+    assert env["GH_AUTH"] == "lead"
+    # A project's run is of its file's group.
+    assert config.load_project(sb._env({})).group == "test"
+
+
+def test_a_project_group_there_is_not_is_refused(sb):
+    sb.config({})
+    with pytest.raises(driver.Die, match="No project group 'other' in .*settings.json \\(there: test\\)"):
+        config.load_project(sb._env({}), None, "other")

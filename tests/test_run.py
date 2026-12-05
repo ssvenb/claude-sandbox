@@ -242,3 +242,17 @@ def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
     assert any(re.fullmatch(r"\S+/credentials:/run/credentials:ro", a) for a in run["HostConfig"]["Binds"])
     assert "🔑 Credentials: gcp-token" in done.stdout and "🔐 Authentication: data" in done.stdout
 
+
+
+def test_an_orchestrator_is_a_project_groups_run_with_its_delegation_server_and_socket(sb, run_sh, short_tmp):
+    """run.sh --group, the orchestrator plugin switched on by the role for the group: the real
+    drivers/orchestrator serves the run's socket, mounted read-only, and goes with the run."""
+    done = run_sh("--group", "test", config={**BASE, "plugins": {**BASE["plugins"], "orchestrator": {"enabled": True, "maxSessions": 2}}})
+    assert done.returncode == 0, done.stderr
+    [run] = calls(done, "run")
+    env = env_of(run)
+    assert env["ENABLED_PLUGINS"] == "orchestrator"  # the project's plugins are not a group's run's
+    assert any(re.fullmatch(rf"{short_tmp}/delegation-{os.getuid()}/{env['RUN_ID']}/sandbox:/run/delegation:ro", b)
+               for b in run["HostConfig"]["Binds"])
+    assert "🗂️  Project group: test" in done.stdout and "🎼 orchestrator: up to 2 sessions at once in the project group test" in done.stdout
+    assert not os.path.exists(f"{short_tmp}/delegation-{os.getuid()}/{env['RUN_ID']}")  # the server went with the run

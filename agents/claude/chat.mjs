@@ -27,6 +27,9 @@ const home = process.env.CLAUDE_CONFIG_DIR || `${process.env.HOME}/.claude`;
 const transcripts = `${home}/projects/${cwd.replace(/[^A-Za-z0-9]/g, '-')}`;
 const resumed = process.env.RESUME === '1' && existsSync(`${transcripts}/${session}.jsonl`);
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+// The MCP servers plugins gave it (the agent service's agent_mcp_add): {name: {command, args}}.
+const added = (() => { try { return JSON.parse(process.env.AGENT_MCP_SERVERS || '{}') || {}; } catch { return {}; } })();
+const mcpServers = Object.fromEntries(Object.entries(added).map(([name, s]) => [name, { type: 'stdio', command: s.command, args: s.args || [] }]));
 
 // ---- what Claude says, as chat events --------------------------------------------------------
 
@@ -208,6 +211,7 @@ const q = query({
     effort: EFFORTS.includes(process.env.CLAUDE_EFFORT) ? process.env.CLAUDE_EFFORT : 'medium',
     model: startModel(process.env),
     systemPrompt: { type: 'preset', preset: 'claude_code', ...(briefing && { append: briefing }) },
+    ...(Object.keys(mcpServers).length && { mcpServers }),
     ...(resumed ? { resume: session } : { sessionId: session }),
     stderr: text => process.stderr.write(text),
     // Claude Code says when a turn is over (session_state_changed) only when asked to.

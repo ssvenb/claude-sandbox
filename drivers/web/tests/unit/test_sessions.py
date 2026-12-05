@@ -205,10 +205,53 @@ def test_a_session_is_drawn_from_what_it_and_its_projects_plugins_say(holds, mon
     s = start("resume", "0a1b2c")
     got = s.json()
     assert (got["plugins"], got["workspace"], got["items"]) == (["git-workspace"], str(tmp_path / "x-0a1b2c"), [{**good, "up": True}])
-    assert set(got) == {"id", "project", "kind", "run_id", "role", "branch", "started", "exit", "status", "workspace", "plugins",
+    assert set(got) == {"id", "project", "group", "parent", "kind", "run_id", "role", "branch", "started", "exit", "status", "workspace", "plugins",
                         "items", "title", "activity", "said", "agent", "model", "cost", "context", "waiting", "todos"}
     ended(holds, s)
     assert s.json()["items"] == [] and s.json()["exit"] == 0  # an ended one shows none
+
+
+# ---- a project group's: an orchestrator ----------------------------------------------------------------
+
+def test_a_project_groups_session_is_a_run_of_the_group_with_no_project(holds, roles):
+    s = sessions.start("", "run", None, "split it up", role="reviewer", group="work")
+    real = holds.real(s)
+    assert holds[-1][1] == held.command("", "run", s.run_id, "reviewer", group="work")
+    assert (real.key, real.meta) == (f"@work/{s.run_id}", {"project": "", "kind": "run", "role": "reviewer", "branch": "", "group": "work"})
+    got = s.json()
+    assert (got["project"], got["group"], got["parent"], got["workspace"], got["plugins"], got["items"]) == ("", "work", "", None, [], [])
+    assert sessions.start("", "run", None, group="work") is not s  # a new run
+    assert sessions.start("", "resume", s.run_id, group="work") is s  # its live one
+    assert sessions.start("/p", "resume", s.run_id) is not s  # a project's run is apart from the group's
+
+
+def test_a_project_groups_session_draws_on_no_plugin_of_a_project(holds, monkeypatch):
+    state.described[""] = {"plugins": ["git-workspace"], "checkout": "/*-{run_id}", "live": ["/x"]}
+    monkeypatch.setattr(plugins, "checkout", lambda *_: pytest.fail("no checkout"))
+    monkeypatch.setattr(plugins, "live_items", lambda *_: pytest.fail("no items"))
+    s = sessions.start("", "run", None, group="work")
+    say(holds.real(s), {"type": "ready", "agent": "claude", "model": "fable"})
+    sessions.sync()
+    assert s.ready and "" not in plugins.agent_offers()  # its offers are no project's
+    assert (s.json()["plugins"], s.json()["workspace"], s.json()["items"]) == ([], None, [])
+
+
+@pytest.mark.parametrize("project, group, branch", [("", None, None), ("/p", "work", None), ("", "work", "fix/x")])
+def test_a_session_is_a_projects_or_a_project_groups_without_a_branch(holds, project, group, branch):
+    with pytest.raises(ValueError):
+        sessions.start(project, "run", None, branch=branch, group=group)
+    assert holds == []
+
+
+def test_a_session_an_orchestrator_started_names_it_and_a_group_session_is_mirrored(holds):
+    """What another driver started (the orchestrator's own): listed, with its parent and its group."""
+    holds.all.start(argv=["run.sh"], cwd="/", run_id="0a1b2c", key="/q/0a1b2c",
+                    meta={"project": "/q", "kind": "run", "parent": "ffffff"})
+    holds.all.start(argv=["run.sh"], cwd="/", run_id="ffffff", key="@work/ffffff",
+                    meta={"project": "", "kind": "run", "group": "work"})
+    sessions.sync()
+    assert sorted((s.project, s.group, s.parent) for s in state.sessions.values()) == [("", "work", ""), ("/q", "", "ffffff")]
+    assert sorted(s.json()["parent"] for s in state.sessions.values()) == ["", "ffffff"]
 
 
 # ---- what the pages ask of it ----------------------------------------------------------------------
@@ -295,16 +338,17 @@ def test_sessions_that_went_with_the_machine_are_resumed_once_docker_answers(mon
     monkeypatch.setattr(sessions.runs, "docker_ready", ready)
     monkeypatch.setattr(sessions.time, "sleep", lambda _: None)
 
-    def resume(project, kind, run_id, role=None):
+    def resume(project, kind, run_id, role=None, group=None):
         if run_id == "bad":
             raise ValueError("no such run")
-        resumed.append((project, kind, run_id, role))
+        resumed.append((project, kind, run_id, role, group))
     monkeypatch.setattr(sessions, "start", resume)
-    a, b, gone = NS(id="a", project="/p", run_id="r1", role="reviewer"), NS(id="b", project="/p", run_id="bad", role=""), NS(id="c")
-    state.sessions.update(a=a, b=b, c=NS())  # c: resumed or deleted meanwhile
-    sessions.revive([a, b, gone])
-    assert asked == ["info"] * 3 and resumed == [("/p", "resume", "r1", "reviewer")]
-    assert "could not resume session b (/p bad): no such run" in capsys.readouterr().err
+    a, b, gone = NS(id="a", project="/p", group="", run_id="r1", role="reviewer"), NS(id="b", project="", group="work", run_id="bad", role=""), NS(id="c")
+    orchestrator = NS(id="o", project="", group="work", run_id="r2", role="lead")
+    state.sessions.update(a=a, b=b, c=NS(), o=orchestrator)  # c: resumed or deleted meanwhile
+    sessions.revive([a, b, gone, orchestrator])
+    assert asked == ["info"] * 3 and resumed == [("/p", "resume", "r1", "reviewer", None), ("", "resume", "r2", "lead", "work")]
+    assert "could not resume session b (@work bad): no such run" in capsys.readouterr().err
 
 
 def test_a_daemon_that_does_not_answer_is_said_and_asked_again(monkeypatch, capsys):

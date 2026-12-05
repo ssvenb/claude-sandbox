@@ -6,6 +6,8 @@ drivers/cli, the web UI's server in drivers/web) uses, and where a run is put to
     auth.py     the named authentications (~/.config/claude-sandbox/auth.json) plugins and agents take
     kernel.json the sandbox's own settings, declared as plugins declare theirs
     runs.py     a run: its arguments, the run itself, and what a driver may ask without starting one
+    delegation.py the contract an orchestrator's driver serves its run's agent: the group's projects
+                and roles, and the sessions it starts on them
     sessions.py the runs held on this machine, whoever started them: a run as a session of the session daemon
     terminal.py a terminal attached to a session that runs in one
     stage.sh    the host stages of a run, in order (bash: the plugins' and agents' scripts stay shell)
@@ -21,3 +23,5 @@ from common.host import SANDBOX, Die, say  # noqa: F401  what a driver says a re
 # A branch `run.sh --branch` takes: a git branch's name, never one that git or a shell would read
 # as more (an option, a range, a path out of refs/heads).
 BRANCH = re.compile(r"(?!-)(?!.*\.\.)(?!.*//)(?!.*\.lock$)[A-Za-z0-9._/-]{1,200}(?<![./])")
+# A run's id: 6 lowercase hex chars, DNS-safe.
+RUN_ID = re.compile(r"[0-9a-f]{6}")

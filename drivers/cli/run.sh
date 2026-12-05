@@ -3,7 +3,7 @@
 # credentials stay; the container only ever receives what the agent and the enabled plugins hand it.
 #
 #   run.sh [--resume <RUN_ID> | --run-id <RUN_ID> | --web | --web-action <PLUGIN> <ACTION> <ARG>]
-#          [--project NAME] [--role ROLE] [--branch BRANCH] [--task TEXT] [--chat] [--set NAME=VALUE]…
+#          [--project NAME | --group NAME] [--role ROLE] [--branch BRANCH] [--task TEXT] [--chat] [--parent RUN_ID] [--set NAME=VALUE]…
 #
 # This is the command line driver: the launcher of the driver interface (src/interfaces/driver/host,
 # Python; the plugins' and the agent's host.sh and web.sh are bash, sourced by its stage.sh), which

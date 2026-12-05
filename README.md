@@ -33,6 +33,7 @@ echo '{"group": "work", "repo": "https://github.com/me/my-repo"}' > ~/.config/cl
 claude-sandbox --project my-repo                   # build + fresh run (generates a RUN_ID); the same as <checkout>/run.sh
 claude-sandbox --project my-repo --resume a1b2c3   # re-attach to an existing run: its branch and its conversation
 claude-sandbox --project my-repo --branch fix/x    # a fresh run on an existing branch (a pull request's), not one of its own
+claude-sandbox --group work --role lead            # a project group's run, no repo: an orchestrator (see "Orchestrator")
 claude-sandbox --list                              # what runs on this machine, started here or in the web UI
 claude-sandbox --attach a1b2c3                     # this terminal on one of them again (by its run's or its session's id)
 claude-sandbox --stop a1b2c3                       # stop one, and forget it
@@ -496,9 +497,10 @@ What the core hands every stage, and so every plugin and agent may read:
 | `PROJECT_CONFIG_FILE`, `PROJECT_CONFIG_JSON`, `SANDBOX_AUTH_FILE` | the project's file, the run's merged configuration, where the authentications are (their contents never) |
 | `PLUGIN_NAME`, `PLUGIN_DIR` / `AGENT_DIR` | the plugin or agent being sourced |
 | `SANDBOX_WEB_BIND`, `SANDBOX_WEB_NAME`, `SANDBOX_WEB_SUBDOMAINS` | where the web UI listens, when a run is its session |
+| `SANDBOX_GROUP` | the run's project group: its project's, or the one `--group` names (a project group's run, with no repo) |
 | `TARGET_BRANCH` | where the run's work lands: the role's `targetBranch` for the project's group ("" for the repo's default branch, or when the project's `roleTargetBranch` is off); in the container too, where git-workspace expands its `{branch}` to the run's branch |
 | in the container: `HOST_UID`, `RUN_BRANCH`, `AGENT_UI`, `AGENT_TASK`, `SANDBOX_LIB` | its user's uid, a branch it was started on, chat or terminal, its first message, where the core's container sides are |
-| for the agent: `AGENT_PROMPT`, `AGENT_LAUNCH_CMD` | its briefing and launch command, as the agent service has them |
+| for the agent: `AGENT_PROMPT`, `AGENT_LAUNCH_CMD`, `AGENT_MCP_SERVERS` | its briefing, its launch command and the MCP servers plugins gave it, as the agent service has them |
 
 The list is `STAGE_ENV` in [tests/test_architecture.py](tests/test_architecture.py), which holds
 the code to it.
@@ -510,14 +512,17 @@ the code to it.
 | 3 | [src/services/sandbox](src/services/sandbox) | its stage helpers: `spec.sh` (what a host stage is sourced with: `pass_*`, `sibling_pass`, `sandbox_docker`, `after_host_stages`, `on_exit`, `die`), `docker.py` (the host's Docker for a plugin's own script); the sandbox itself, for the driver interface alone: `stage.py` (a host stage as a process), `sandbox.py` (a run's image and container: built, started, removed), and the [session daemon](#the-session-daemon): `sessions.py` (every held run and its conversation), `daemon.py` (serves them on a socket), `client.py` (asks it), `holder.py` (holds one session's process) | `chat-wire.mjs`, the wire the agents' chat bridges speak (a stage helper: an agent may use it) |
 | 3 | [src/services/agent](src/services/agent) | `agent-service.sh`: the agent's home for a sibling container (`AGENT_HOME_SPEC`), credentials a plugin brings (`agent_auth_provide`) | `agent-service.sh`: the briefing (`agent_brief`), the managed policy (`agent_settings_add`, `merge-settings.py` over `settings-base.json`), the launch command (`agent_launch_wrap`), who the agent is (`agent_identity`); `chat-bridge.mjs`, how a chat bridge finds its agent's SDK and CLI |
 | 3 | [src/services/credentials](src/services/credentials) | `credentials.sh`: `register_credential`, minted once every host stage is done, refreshed for the life of the run | the files at `/run/credentials` (a read-only mount) |
+| 3 | [src/services/delegation](src/services/delegation) | `contract.py`: the delegation contract (the requests an orchestrator's agent may make of the sessions of its project group, and their answers); `delegation.sh` (`delegation_serve`, a stage helper: a server of it for the run, its socket mounted read-only at `/run/delegation`) | `delegation.py`, the contract's client: what a plugin's tool asks through |
 | 3 | [src/services/credproxy](src/services/credproxy) | `credential-proxy.sh` (`credential_proxy_serve`), `proxy.py`: see [The credential proxy](#the-credential-proxy) | `credential-proxy.sh` (`credential_proxy_forward`), `forward.py` |
 | 4 | [src/interfaces/plugin](src/interfaces/plugin) | `plugins.py` (which plugins run), `plugins.sh` (sources their `host.sh` and `web.sh`; `web_*`, `plugin_siblings`, `plugin_spec`), `config.sh` (`plugin_config`) | `plugins.sh` (runs their `root-init.sh` and `agent-init.sh`, hands their `settings.json` to the agent service) |
 | 4 | [src/interfaces/agent](src/interfaces/agent) | `agents.py` (which agent runs, and its version), `agents.sh` (sources its `home.sh` and `host.sh`) | `agents.sh` (runs its `agent-init.sh` and `launch.sh`, says who it is, opens and closes its briefing) |
-| 5 | [src/interfaces/driver](src/interfaces/driver) | `config.py`, `scopes.py`, `auth.py`, `kernel.json` (the configuration, `REPO_URL` among it), `catalog.py` (what the sandbox ships, for a driver), `agents.py` (an agent's hooks, run for a driver), `runs.py` (a run, and what a driver may ask without starting one), `sessions.py` (the runs held on this machine, for a driver: a run as a session of the session daemon), `terminal.py` (a terminal attached to one), `stage.sh` (the host stages, in order) | `root-stage.sh`, `agent-stage.sh` (the boot's stages, in order) |
+| 5 | [src/interfaces/driver](src/interfaces/driver) | `config.py`, `scopes.py`, `auth.py`, `kernel.json` (the configuration, `REPO_URL` among it), `catalog.py` (what the sandbox ships, for a driver, and the driver that serves a contract of the core's: `server()`), `delegation.py` (the delegation contract, for the driver that serves it), `agents.py` (an agent's hooks, run for a driver), `runs.py` (a run, and what a driver may ask without starting one), `sessions.py` (the runs held on this machine, for a driver: a run as a session of the session daemon), `terminal.py` (a terminal attached to one), `stage.sh` (the host stages, in order) | `root-stage.sh`, `agent-stage.sh` (the boot's stages, in order) |
 | — | [src/common](src/common) | `SANDBOX` (the checkout), `Die` (a refusal), `say` (a line said at once): for layers 3, 4 and 5 | — |
 
 A driver is anything that starts runs for someone: [drivers/cli](drivers/cli) is `run.sh`, a run
-with your terminal attached to it, and [drivers/web](drivers/web) the web UI's server. Both use the one driver
+with your terminal attached to it, [drivers/web](drivers/web) the web UI's server, and
+[drivers/orchestrator](drivers/orchestrator) what an [orchestrator](#orchestrator)'s agent starts
+runs through: one process per orchestrator run, serving it the delegation contract. Both use the one driver
 interface: its Python (`interfaces.driver.host`: `config`, `scopes`, `auth`, `catalog`, `agents`, `runs`, `sessions`, `terminal`) in their own
 process, and, for a run that must outlive them, a session: the same run as a process of its own
 (`runs.command()`, which takes `run.sh`'s arguments), held by the session daemon (`sessions`).
@@ -575,7 +580,12 @@ closed terminal ends anything.
   with its project's (it works until it ends, and is stopped and deleted there like any), and its
   page says where to attach.
 
-`run.sh --list` prints them: each session's id, project, run, role, status, start and name;
+A session carries what its starter says it is (`meta`): its project, role and branch; of a project
+group's run (an orchestrator's) its `group`, its project empty; of a run an orchestrator started its
+`parent`, that orchestrator's run id.
+
+`run.sh --list` prints them: each session's id, project (`@<group>` for a project group's run), run,
+role, parent, status, start and name;
 `run.sh --attach <id>` and `run.sh --stop <id>` take a session's id or its run's.
 
 **Where new code goes.** What every driver should see or do of a held run (a new thing to ask of
@@ -622,6 +632,10 @@ What the plugins have for the agent on the way goes through the agent service
   agent gets it as `$AGENT_PROMPT`.
 - **`agent_launch_wrap COMMAND`** has the agent started by a wrapper: `$AGENT_LAUNCH_CMD`, which is
   empty for the agent's own default (`claude`, `copilot`).
+- **`agent_mcp_add NAME COMMAND [ARG...]`** gives the agent a tool over MCP: a server it starts
+  itself on stdio. Each agent adds `$AGENT_MCP_SERVERS` (`{name: {command, args}}`) to its own
+  config as it launches (Claude: `~/.claude.json` and its SDK's `mcpServers`; Copilot:
+  `--additional-mcp-config` and its SDK's `mcpServers`).
 - **`agent_identity FIELD`** says who the agent is (`name`, `gitName`, `gitEmail`, `branchPrefix`,
   from its manifest), for a plugin that works in its name: git-workspace's commits and branch.
 
@@ -809,6 +823,7 @@ enabled plugins' `install.sh` execute and a disabled plugin's dependencies stay 
 | `permissions` | 25 | off | any | `permissions` | — | what the agent may run as root, all off by default: `.sudo` gives passwordless `sudo` for everything; `.tools` for chosen tools only — `apt` (`apt`, `apt-get`, `dpkg`), `npm`, `pip` (`pip`, `pip3`), `chown` (`chown`, `chmod`), `mount` (`mount`, `umount`), `network` (`ip`, `iptables`, `ip6tables`), `tcpdump`, `strace` — building into the image those it lacks; `.homeInstalls` points `npm -g`/`pip` at the agent's home, no root needed; `.docker` installs Docker Engine, CLI, compose and buildx, runs the sandbox under the host's [Sysbox](https://github.com/nestybox/sysbox) runtime (`--runtime=sysbox-runc`, refuses to start without it) and starts a Docker daemon of its own inside, so the agent sees neither the host's containers nor another sandbox's; `.kvm` passes the host's `/dev/kvm` through (refuses to start without it) and installs QEMU; briefs the agent on what it may do. Most of these can make the agent root, so they are conveniences, not a boundary |
 | `project-setup` | 25 | on | any | `project-setup` | — | sets the sandbox up for the target repo, from its project config: builds into the image (at `docker build`, so a change rebuilds it) the project's Node.js named by `.node` (a major, `"22"`, or an exact release, `"22.13.0"`, from nodejs.org into `/opt/node`, on PATH; unset, the agent's shell has no `node`, `npm` or `npx`, and `.npm` is refused), the recipes in `.tools` (`python-pip`, `terraform`, `ruff`, `chromium` — the Debian browser Claude's Playwright MCP drives — and `playwright`, its own Chromium in `/ms-playwright`; all of them when unset, none for `[]`) and the packages in `.apt`, `.npm` (global) and `.pip`; then runs the `.setup` shell commands (installing dependencies, building) as the agent user in the provisioned `/workspace` at every boot; the core image has only what a fresh Debian (trixie) has, plus `jq`, and a Node.js of the sandbox's own (copied from the official `node` image into `/opt/sandbox-node`, off the agent's PATH) that the agent's CLI, its chat bridge and its MCP servers run on |
 | `dev-server` | 28 | on | any | `dev-server` | — | starts the project's server (`.plugins["dev-server"].command`) in `/workspace` at every boot, after `project-setup`, for the agent's own checks (`bin/sandbox-server` restarts it), unpublished; with a `.port`, runs the same command in a sibling container on the HOST from the run's checkout (`vs-code`'s mirror), after `.demoSetup`, restarted on every change, with what the [sibling plugins](#sibling-plugins) hand the sandbox (and, with `.agentHome` true, the agent's home: your Claude login), and publishes that port as a button on the run's session; see [Dev server](#dev-server); nothing configured → does nothing |
+| `orchestrator` | 60 | off | any | `orchestration` | — | makes a project group's run an [orchestrator](#orchestrator): its agent's tools (an MCP server, `bin/orchestrator-mcp`) start sessions on the group's projects as other roles and steer them, through the run's delegation server on the HOST (`drivers/orchestrator`, started by `delegation_serve`); switched on per role and project group (`groupSettings.<group>.plugins.orchestrator.enabled`), with `maxSessions` (default 3) and `roles` (the roles it may start; any but its own when empty) |
 | `gcp-vm` | 26 | off | any | `gcp-vm` | — | one Compute Engine VM per sandbox, nested KVM on: a broker on the HOST (`host/broker.py`, one per run) creates it as the `gcp-service-account` authentication `.auth` names (which never enters the container) when the agent runs `vm up`, relays `ssh vm` to it through a unix socket, and deletes it on `vm down`, after 5 minutes with no connection and none of the agent's processes in it, when the run ends and (Google) 5 hours after it started; `vm quota` tells the agent when the project's quota has room again; installs `ssh`; see [Google Cloud VMs](#google-cloud-vms) |
 
 Disable them all and the agent starts plain, in an empty `/workspace` with no GitHub access.
@@ -1357,6 +1372,49 @@ The host's own services are at `host.docker.internal` from inside, if they liste
 other than loopback; the host's `localhost` is out of the agent's reach. Unix sockets created in a
 container are reachable from the host with Docker Engine on Linux, not through Docker Desktop's VM.
 
+### Orchestrator
+
+An orchestrator is an agent that works at the level of a project group: it is given a role like any
+session, runs in a sandbox, has no repo of its own (an empty `/workspace`), and gets work done by
+starting sessions on the projects of its group and talking to them.
+
+```bash
+# roles.json: the lead role is an orchestrator in the group work, handing out coder and reviewer
+{"lead": {"briefing": "Plan the work across the group's projects; hand it to coder sessions.",
+          "groupSettings": {"work": {"plugins": {
+            "orchestrator": {"enabled": true, "maxSessions": 3, "roles": ["coder", "reviewer"]},
+            "token-auth": {"tokens": [{"kind": "github-app", "auth": "lead", "access": "read"}]}}}}}}
+claude-sandbox --group work --role lead          # or pick the group in the dashboard's project picker
+```
+
+- **A project group's run** (`--group`): its configuration is the system's settings, the group's and
+  what its role assigns the group, and no project's. Its tokens are its role's for the group as for
+  any run of it (`token-auth`'s `tokens`, a role setting per group); with no repo, a GitHub App's
+  `github-token` is minted for every repository of the App read-only, plus issues, to plan from.
+- **Its tools** are the MCP server `orchestrator` (`plugins/orchestrator/bin/orchestrator-mcp`):
+  `group`, `start_session` {project, role, task}, `list_sessions`, `read_session` {id, after},
+  `send_message`, `answer_question`, `interrupt_session`, `stop_session`, `resume_session`. Each is
+  a request of the delegation contract (`src/services/delegation`), asked over the socket its host
+  stage mounted read-only at `/run/delegation`: the run's capability, which nothing else has.
+- **What serves it** is [drivers/orchestrator](drivers/orchestrator), one process per orchestrator
+  run, started by the plugin's host stage (`delegation_serve`, which runs the driver that declares
+  `"serves": ["delegation"]` in its `driver.json`, as the driver interface names it in
+  `$SANDBOX_DELEGATION_SERVER`) and ended with the run. It reaches the sessions through the driver
+  interface's `sessions` alone, and checks every request on the host: the project is one of the
+  group's, the role is not the orchestrator's own (and one of `roles`, when set), a session asked
+  about is one this orchestrator started (its `parent`), and no more than `maxSessions` of them run
+  at once. Nothing the socket carries is trusted: names and text are data.
+- **The sessions it starts** are sessions of the [session daemon](#the-session-daemon) like any:
+  the dashboard and `run.sh --list` show them, marked with their parent, and a person may watch,
+  write to them or answer their questions there (whoever answers first settles it). Their briefing
+  opens by saying an agent started them, not a person. They run on when the orchestrator stops or
+  is deleted; a resumed orchestrator (the same run) lists them again and may resume those that were
+  stopped. It hears of their changes by reading them again (`read_session`'s `next` says where to
+  go on from).
+- **A role it can start is a privilege it holds**: with any role but its own, it can start a
+  reviewer that may merge what its coder sessions opened. Name the roles it may start (`roles`)
+  where that is not wanted.
+
 ### Google Cloud VMs
 
 The `gcp-vm` plugin gives a sandbox one Compute Engine VM of its own, with nested virtualization on
@@ -1817,16 +1875,17 @@ sits beside it, each kind in a directory of its own.
 | [Dockerfile](Dockerfile) | image: base tools, agent install stage, plugin install stage, the core's `container/` sides, permissions |
 | [src/broker/](src/broker) | **layer 1, the Docker broker**: `sandbox_api.py` (the typed operations, their checks and the `docker` argv, shared with the client), `broker.py` (the root service that runs them for the sandboxes' user; see [The Docker broker](#the-docker-broker)) |
 | [src/orchestration/](src/orchestration) | **layer 2, Docker orchestration**, which only the services use: `host/` (the host's Docker: `sandbox_docker.py`, the broker's client or your own docker; `image.py`), `container/` (**from started container to running agent**: `entrypoint.sh`, `agent-setup.sh`) |
-| [src/services/](src/services) | **layer 3, what plugins, agents and the driver interface share**: `sandbox/` (a run's sandbox: its stage helpers, what a host stage is sourced with, `pass_*`, `on_exit`, `sandbox_docker`; `chat-wire.mjs`, the chat events the agents' `chat.mjs` speak and the web UI draws; and, for the driver interface alone, the host stage as a process, the run's image and container, and the session daemon, which holds every run that outlives its starter and keeps its conversation), `agent/` (what plugins say to the agent: briefing, managed policy, launch wrapper; `chat-bridge.mjs`, how a chat bridge finds its agent's SDK and CLI), `credentials/` (short-lived tokens minted on the host), `credproxy/` (the credential proxy) |
+| [src/services/](src/services) | **layer 3, what plugins, agents and the driver interface share**: `sandbox/` (a run's sandbox: its stage helpers, what a host stage is sourced with, `pass_*`, `on_exit`, `sandbox_docker`; `chat-wire.mjs`, the chat events the agents' `chat.mjs` speak and the web UI draws; and, for the driver interface alone, the host stage as a process, the run's image and container, and the session daemon, which holds every run that outlives its starter and keeps its conversation), `agent/` (what plugins say to the agent: briefing, managed policy, launch wrapper, MCP servers; `chat-bridge.mjs`, how a chat bridge finds its agent's SDK and CLI), `credentials/` (short-lived tokens minted on the host), `credproxy/` (the credential proxy), `delegation/` (the contract between an orchestrator's agent and what serves it on the host) |
 | [src/interfaces/plugin/](src/interfaces/plugin), [src/interfaces/agent/](src/interfaces/agent) | **layer 4, what a plugin and an agent are written against**: which of them run (`host/plugins.py`, `host/agents.py`), what their `host.sh` / `web.sh` are sourced with (`host/plugins.sh`: `web_*`, `plugin_config`; `host/agents.sh`), what runs their stages in the image (`container/`) |
 | [src/common/](src/common) | **beside the layers**: the checkout's path, a refusal (`Die`), a line said (`say`), for layers 3, 4 and 5 |
-| [src/interfaces/driver/](src/interfaces/driver) | **layer 5, what a driver is written against, and where a run is put together**: project config and settings (`host/config.py`, `scopes.py`), named authentications (`auth.py`), the sandbox's own settings (`kernel.json`), the run (`runs.py`), the runs held on this machine (`sessions.py`), its host stages in order (`stage.sh`), the boot's stages in order (`container/`) |
+| [src/interfaces/driver/](src/interfaces/driver) | **layer 5, what a driver is written against, and where a run is put together**: project config and settings (`host/config.py`, `scopes.py`), named authentications (`auth.py`), the sandbox's own settings (`kernel.json`), the run (`runs.py`), the runs held on this machine (`sessions.py`), the delegation contract for the driver that serves it (`delegation.py`), its host stages in order (`stage.sh`), the boot's stages in order (`container/`) |
 | [drivers/cli/](drivers/cli) | the command line driver: `run.sh` (the launcher, in the uv environment), `main.py` (a run as a session with this terminal attached; `--list`, `--attach`, `--stop`: the sessions held on this machine) |
+| [drivers/orchestrator/](drivers/orchestrator) | the orchestrator driver: `main.py`, one process per orchestrator run, serving its agent the delegation contract on the run's socket and checking every request; `driver.json` says it serves it |
 | [drivers/web/](drivers/web) | **the web UI's server**, a driver: `main.py` (starts it), `api/` (the routes by resource, and their shapes in `api/models.py`), `front.py` and `proxy.py` (the guard, a tunnel to a plugin's server such as `code serve-web`, demo subdomains), `domain/` (sessions, projects, plugins, authentications, sign-ins: what the server is about, HTTP aside), `infra/` (paths, the plugin servers' sockets, files written in one step), `serve.sh` (starts it in the uv environment), `serve-oauth.sh` (the same behind Google sign-in) |
 | [web/](web) | the web UI's pages — a React app (Vite, TypeScript): the dashboard and a session's chat (`src/pages`), their components by feature (`src/components`), `src/hooks`, `src/api`, `src/lib`, `src/styles` |
 | [agents/](agents) | the agents themselves |
 | [plugins/](plugins) | the plugins themselves |
-| [tests/](tests) | what the tests share and what spans components: `support/` (the harness and the fixtures, registered by the root [conftest.py](conftest.py)), `stubs/`, the architecture's rules (`test_architecture.py`), `run.sh` end to end, the manifests, every agent's launch and chat bridge, and `e2e/` (boots the built image). Each component keeps its own tests beside it: `src/<part>/tests`, `plugins/<name>/tests`, `agents/<name>/tests`, `drivers/web/tests`, `web/tests` (the page's under vitest, `npm test` in web, and the pages in a browser, `web/tests/e2e`), each with `unit/` (one part, what it talks to stood in for) and `integration/` (parts run together). `uv run pytest` runs every Python one; CI runs a component's only when something it depends on changed |
+| [tests/](tests) | what the tests share and what spans components: `support/` (the harness and the fixtures, registered by the root [conftest.py](conftest.py)), `stubs/`, the architecture's rules (`test_architecture.py`), `run.sh` end to end, the manifests, every agent's launch and chat bridge, and `e2e/` (boots the built image). Each component keeps its own tests beside it: `src/<part>/tests`, `plugins/<name>/tests`, `agents/<name>/tests`, `drivers/web/tests`, `drivers/orchestrator/tests`, `web/tests` (the page's under vitest, `npm test` in web, and the pages in a browser, `web/tests/e2e`), each with `unit/` (one part, what it talks to stood in for) and `integration/` (parts run together). `uv run pytest` runs every Python one; CI runs a component's only when something it depends on changed |
 
 ## Dependencies
 

@@ -72,6 +72,7 @@ class Project:
     config_file: str
     config: dict | None = None             # the run's configuration: the project's file, its group's, the system's, its role's for the group
     own: bool = False                      # whether there is a project's file
+    group: str = ""                        # its project group ("": none: a directory run.sh is started in)
     role: str = ""                         # the role it runs as ("": none)
     briefing: str = ""                     # that role's briefing
 
@@ -98,13 +99,17 @@ def _refuse_misplaced(config: dict, scope: str, where: str, owners) -> None:
         raise Die(f"{where}: " + "; ".join(wrong) + ". Move them there (the web UI's settings do).")
 
 
-def load_project(env: dict, role: str | None = None) -> Project:
+def load_project(env: dict, role: str | None = None, group: str | None = None) -> Project:
     """The run's configuration: the project's file (PROJECT_CONFIG_FILE, which `--project` sets),
     if any, for the checkout at $HOST_CWD, with the role it runs as (`role`, else $SANDBOX_ROLE,
     else the first role) and the sandbox's own settings laid beside it (scopes.py). A project's
     file names its group, one of the system's; that group's settings (who works on the repo) and
-    what the role assigns it (its authentication methods) are the run's."""
-    project = Project(env.get("HOST_CWD") or ".", env.get("PROJECT_CONFIG_FILE") or "")
+    what the role assigns it (its authentication methods) are the run's.
+
+    A run of a project group (`group`, which `--group` sets) has no project's file and no repo:
+    its configuration is the system's, the group's and what the role assigns the group, nothing
+    else (an orchestrator's, which starts sessions on the group's projects)."""
+    project = Project(env.get("HOST_CWD") or ".", "" if group else env.get("PROJECT_CONFIG_FILE") or "")
     owners = declared(env)
     path = Path(project.config_file)
     own = None
@@ -127,25 +132,30 @@ def load_project(env: dict, role: str | None = None) -> Project:
             raise Die(f"{where}: .group must name one of the project groups in {scopes.system_file(env)}"
                       f" (there: {', '.join(groups) or 'none'}).")
         project.own = True
+        project.group = own["group"]
+    elif group:
+        if group not in groups:
+            raise Die(f"No project group '{group}' in {scopes.system_file(env)} (there: {', '.join(groups) or 'none'}).")
+        project.group = group
     roles = scopes.load_roles(env)
     project.role = scopes.pick_role(env, roles, role or env.get("SANDBOX_ROLE") or "")
     parts = {"project": own or {}, "group": {}, "role": {}, "system": system}
-    if own is not None:
-        parts["group"] = scopes.load_group(env, own["group"])
-        at = f"Group '{own['group']}' settings '{scopes.group_file(env, own['group'])}'"
+    if project.group:
+        parts["group"] = scopes.load_group(env, project.group)
+        at = f"Group '{project.group}' settings '{scopes.group_file(env, project.group)}'"
         _check_shape(parts["group"], at)
         _refuse_misplaced(parts["group"], "group", at, owners)
     if project.role:
         found = roles[project.role]
         where = f"Role '{project.role}' in {scopes.roles_file(env)}"
-        if own is not None:
-            parts["role"] = scopes.role_part(found, own["group"], where)
-            at = f'{where}, .groupSettings["{own["group"]}"]'
+        if project.group:
+            parts["role"] = scopes.role_part(found, project.group, where)
+            at = f'{where}, .groupSettings["{project.group}"]'
             _check_shape(parts["role"], at)
             _refuse_misplaced(parts["role"], "role", at, owners)
         briefing = found.get("briefing") or ""
         project.briefing = "\n".join(briefing) if isinstance(briefing, list) else str(briefing)
-    if own is not None or parts["role"] or parts["system"]:
+    if own is not None or project.group or parts["role"] or parts["system"]:
         project.config = scopes.merge(parts, owners)
     return project
 

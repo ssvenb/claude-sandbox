@@ -109,3 +109,13 @@ def test_a_chat_runs_on_through_a_restart_of_the_server(chat):
     first, following, stream = again.events()
     assert first["events"][-1]["type"] == "exit" and list(following) == [{"end": True}]
     stream.close()
+
+
+def test_a_project_groups_session_runs_as_a_projects_does(chat):
+    """An orchestrator: run.sh is given the group instead of a project, and the chat goes on as any."""
+    s = sessions.start("", "run", None, "split it up", group="work")
+    real = chat.until(s, lambda r: r.ready and len(sent_prompts(chat)) == 1)
+    assert (real.key, real.meta["group"]) == (f"@work/{s.run_id}", "work") and sent_prompts(chat) == ["split it up"]
+    assert (s.json()["project"], s.json()["group"], s.json()["workspace"], s.json()["plugins"]) == ("", "work", None, [])
+    s.stop()
+    chat.until(s, lambda r: r.exit is not None)

@@ -1,5 +1,5 @@
 import type { Item, Session } from '../../api/types';
-import { titled } from '../../lib/session';
+import { resumeOf, titled } from '../../lib/session';
 import { BusyButton } from '../common/BusyButton';
 import { Icon } from '../common/Icon';
 import { useDashboardActions } from './DashboardContext';
@@ -13,7 +13,7 @@ export interface EndedSession {
   resumable: boolean;
 }
 
-/** A project's ended sessions, at the foot of its panel: to read, to resume, to delete. */
+/** A project's ended sessions (or a project group's), at the foot of its panel: to read, to resume, to delete. */
 export function EndedSessions({ ended }: { ended: EndedSession[] }) {
   const { show, start, remove } = useDashboardActions();
   if (!ended.length) return null;
@@ -29,7 +29,7 @@ export function EndedSessions({ ended }: { ended: EndedSession[] }) {
           </button>
           <SessionChips session={s} items={items} />
           {resumable && (
-            <BusyButton className="icon play" onClick={() => start({ project: s.project, kind: 'resume', run_id: s.run_id! })}
+            <BusyButton className="icon play" onClick={() => start(resumeOf(s))}
               aria-label="Resume session" title="Resume">
               <Icon name="play" />
             </BusyButton>

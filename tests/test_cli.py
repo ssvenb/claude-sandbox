@@ -31,14 +31,19 @@ def test_the_sessions_are_rows_under_their_columns_the_running_ones_first(monkey
         summary("first000", started=1_800_000_060.0),
         summary("clean000", exit=0, status=None, started=1_800_000_900.0, run_id="", meta={}),
         summary("boots000", started=1_800_000_700.0, status=None, title="two\n lines"),
+        summary("child000", started=1_800_000_800.0, meta={"project": "app", "role": "coder", "parent": "ffffff"}),
+        summary("lead0000", started=1_800_000_850.0, run_id="ffffff", meta={"project": "", "group": "work", "role": "lead"}),
     ])
     assert lines[0].split() == list(cli.COLUMNS)
-    assert [line.split()[0] for line in lines[1:]] == ["first000", "later000", "boots000", "ended000", "clean000"]
-    assert lines[1] == "first000  app               0a1b2c  coder  working    2027-01-15 08:01  Fix the board"
-    assert lines[2].startswith("later000  a-longer-project  0a1b2c  -      question   2027-01-15 08:10  x x x") and lines[2].endswith("x …")
-    assert lines[3].split()[4] == "starting" and lines[3].endswith("two lines")  # one line each, whatever its name
-    assert lines[4] == "ended000  app               0a1b2c  coder  ended (3)  2027-01-15 08:00"  # nothing trails a row
-    assert lines[5].split()[1:5] == ["-", "-", "-", "ended"]
+    assert [line.split()[0] for line in lines[1:]] == ["first000", "later000", "boots000", "child000", "lead0000", "ended000", "clean000"]
+    assert lines[1] == "first000  app               0a1b2c  coder  -       working    2027-01-15 08:01  Fix the board"
+    assert lines[2].startswith("later000  a-longer-project  0a1b2c  -      -       question   2027-01-15 08:10  x x x") and lines[2].endswith("x …")
+    assert lines[3].split()[5] == "starting" and lines[3].endswith("two lines")  # one line each, whatever its name
+    # What an orchestrator started says whose it is; an orchestrator, a project group's run, its group.
+    assert lines[4].split()[1:6] == ["app", "0a1b2c", "coder", "ffffff", "working"]
+    assert lines[5].split()[1:6] == ["@work", "ffffff", "lead", "-", "working"]
+    assert lines[6] == "ended000  app               0a1b2c  coder  -       ended (3)  2027-01-15 08:00"  # nothing trails a row
+    assert lines[7].split()[1:6] == ["-", "-", "-", "-", "ended"]
     assert len({line.index("STATUS") if "STATUS" in line else lines[0].index("STATUS") for line in lines}) == 1
 
 
@@ -85,13 +90,13 @@ def test_run_sh_lists_what_another_driver_started(state, tmp_path):
     assert listed.returncode == 0 and listed.stderr == ""
     head, row = listed.stdout.splitlines()
     assert head.split() == list(cli.COLUMNS)
-    assert row.split()[:5] == [started["id"], "app", "0a1b2c", "reviewer", "starting"] and row.endswith("Review pull request #12")
+    assert row.split()[:6] == [started["id"], "app", "0a1b2c", "reviewer", "-", "starting"] and row.endswith("Review pull request #12")
 
 
 def test_the_usage_names_what_the_command_line_adds():
     asked = subprocess.run([REPO / "run.sh", "--help"], capture_output=True, text=True, timeout=60)
     usage, *ours = asked.stderr.splitlines()
-    assert asked.returncode == 0 and usage.startswith(f"Usage: {REPO / 'run.sh'} [--project NAME]")
+    assert asked.returncode == 0 and usage.startswith(f"Usage: {REPO / 'run.sh'} [--project NAME | --group NAME]")
     assert [line.split()[:2] for line in ours] == [[str(REPO / "run.sh"), flag] for flag in ("--list", "--attach", "--stop")]
     wrong = subprocess.run([REPO / "run.sh", "--nope"], capture_output=True, text=True, timeout=60)
     assert wrong.returncode == 1 and wrong.stderr.splitlines()[0] == "Unknown argument: --nope" and "--stop" in wrong.stderr.splitlines()[-1]
@@ -194,7 +199,7 @@ def test_a_run_in_a_terminal_is_a_session_with_the_terminal_attached_and_ends_wi
     t = terminals("--task", "say hi", rows=30, cols=100)
     shown = t.until("agent up in 30 100")  # the session's terminal is the size of this one
     assert "🤖 Agent: claude" in shown and "🎭 Role:" in shown  # all the run says, from its start
-    [[sid, project, run_id, role, status, *rest]] = terminals.listed()  # as the web UI's server sees it too
+    [[sid, project, run_id, role, _parent, status, *rest]] = terminals.listed()  # as the web UI's server sees it too
     assert (status, " ".join(rest[2:])) == ("working", "say hi") and len(run_id) == 6
     assert terminals.held.get(sid)["ui"] == "terminal"
     t.type(b"hello\n")
@@ -210,7 +215,7 @@ def test_closing_the_terminal_leaves_the_run_running_to_attach_to_again(terminal
     t.type(b"before\n")
     t.until("you said: before")
     t.close()  # the window goes
-    assert [row[:5] for row in terminals.listed()] == [[terminals.held.find("0a1b2c")["id"], "-", "0a1b2c", "-", "working"]]
+    assert [row[:6] for row in terminals.listed()] == [[terminals.held.find("0a1b2c")["id"], "-", "0a1b2c", "-", "-", "working"]]
     back = terminals("--attach", "0a1b2c", rows=20, cols=60)  # by its run's id, from another terminal
     back.until("you said: before")  # what it printed meanwhile
     back.type(b"stty size\n")  # typed there, read here by the stand-in agent's `read`
@@ -297,7 +302,8 @@ def test_a_run_in_a_terminal_is_started_as_a_session_under_an_id_of_its_own_and_
     assert cli.main(["--project", "app", "--role", "coder", "--task", "fix it"], prog="claude-sandbox") == 3
     [(_, args, how)] = [a for a in at_a_terminal.held.asked if a[0] == "terminal"]
     assert args == ["--project", "app", "--role", "coder", "--task", "fix it", "--run-id", "0a1b2c"]  # the id it is found by later
-    assert how == {"project": "app", "kind": "run", "run_id": "0a1b2c", "role": "coder", "branch": "", "title": "fix it", "size": [30, 100]}
+    assert how == {"project": "app", "kind": "run", "run_id": "0a1b2c", "role": "coder", "branch": "", "title": "fix it", "size": [30, 100],
+                   "group": "", "parent": ""}
     assert at_a_terminal.attached == [("sess0000", {"redraw": False})] and at_a_terminal.ran == []
     assert at_a_terminal.held.asked[-1] == ("remove", "sess0000")  # its end was seen here
     assert capsys.readouterr().err == ""

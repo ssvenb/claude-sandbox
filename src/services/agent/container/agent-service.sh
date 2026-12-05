@@ -11,6 +11,8 @@
 #   agent_settings_add FILE...              its managed policy: the fragments merged over
 #                                           settings-base.json, where it reads one (agent_settings_write)
 #   agent_launch_wrap COMMAND               $AGENT_LAUNCH_CMD: what starts it instead of its own binary
+#   agent_mcp_add NAME COMMAND [ARG...]     $AGENT_MCP_SERVERS: MCP servers it runs over stdio, as
+#                                           {name: {command, args}}, which it adds to its own config
 #
 #   the agent says (the agent interface)    a plugin reads
 #   agent_identity_set FIELD VALUE          agent_identity FIELD: name, gitName, gitEmail, branchPrefix
@@ -64,6 +66,22 @@ agent_briefing_close() {
 agent_launch_wrap() {
   AGENT_LAUNCH_CMD=$1
   export AGENT_LAUNCH_CMD
+}
+
+# --- MCP servers -----------------------------------------------------------------------------
+
+# agent_mcp_add NAME COMMAND [ARG...]: a tool the agent gets over MCP, a server it starts itself on
+# stdio. Each agent writes $AGENT_MCP_SERVERS into its own config as it launches.
+agent_mcp_add() {
+  case $1 in ''|*[!A-Za-z0-9_-]*) echo "❌ agent_mcp_add: '$1' is not an MCP server's name" >&2; return 1 ;; esac
+  [ $# -ge 2 ] || { echo "❌ agent_mcp_add: $1 needs a command" >&2; return 1; }
+  _agent_mcp_name=$1
+  shift
+  # NUL-separated on stdin: an argument may be anything, an option's look included.
+  AGENT_MCP_SERVERS=$(printf '%s\0' "$@" | jq -Rsc --argjson servers "${AGENT_MCP_SERVERS:-"{}"}" --arg name "$_agent_mcp_name" \
+    'split("\u0000")[:-1] as $argv | $servers + {($name): {command: $argv[0], args: $argv[1:]}}')
+  export AGENT_MCP_SERVERS
+  unset _agent_mcp_name
 }
 
 # --- the managed settings --------------------------------------------------------------------

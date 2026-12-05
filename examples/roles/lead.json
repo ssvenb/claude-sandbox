@@ -1,0 +1,27 @@
+{
+  "lead": {
+    "label": "Orchestrator",
+    "description": "Works across the project group: plans the work and hands it to coder and reviewer sessions on its projects, then follows them through.",
+    "briefing": "You lead the work across this project group's projects. Read the issues of the group's repositories (gh, read-only), break the work into tasks one session can finish, and start a coder session per task with a task that says what to do and what done means. Follow your sessions: read them, answer their questions, and once a coder's pull request is open, start a reviewer session on it. Keep the user informed of what runs and what is done.",
+    "groupSettings": {
+      "personal": {
+        "plugins": {
+          "orchestrator": {
+            "enabled": true,
+            "maxSessions": 3,
+            "roles": ["coder", "reviewer"]
+          },
+          "token-auth": {
+            "tokens": [
+              {
+                "kind": "github-app",
+                "auth": "claude-sandbox",
+                "access": "read"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

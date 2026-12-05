@@ -113,13 +113,38 @@ else
   fi
 fi
 
+# A target naming {branch} (integration/{branch}) is this run's own: {branch} becomes the run's
+# branch, now that it is known, and TARGET_BRANCH the expanded name for the agent's tools (token-auth's
+# gh aims pull requests at it). It does not exist yet: something else creates it later.
+target_later=
+case "${TARGET_BRANCH:-}" in
+  *'{branch}'*)
+    target_later=1
+    _rest=$TARGET_BRANCH
+    TARGET_BRANCH=
+    while :; do
+      case $_rest in
+        *'{branch}'*) TARGET_BRANCH="$TARGET_BRANCH${_rest%%\{branch\}*}$AGENT_BRANCH"; _rest=${_rest#*\{branch\}} ;;
+        *) break ;;
+      esac
+    done
+    TARGET_BRANCH="$TARGET_BRANCH$_rest"
+    unset _rest
+    export TARGET_BRANCH
+    ;;
+esac
+
 # Where the work lands (the core's TARGET_BRANCH: a role's targetBranch for the project's group), for a run of its own branch: one started on an
 # existing branch has its pull request, if any, already aimed. What a pull request is, and how the
 # agent opens one, is the forge's (token-auth's gh passes --base); this only says where it goes.
 if [ -n "${TARGET_BRANCH:-}" ] && [ -n "${REPO_URL:-}" ] && [ -z "${RUN_BRANCH:-}" ]; then
   printf " Its work lands on %s: a pull or merge request for it targets %s, not the repository's default branch." \
     "$TARGET_BRANCH" "$TARGET_BRANCH" | agent_brief
+  [ -z "$target_later" ] ||
+    printf " %s does not exist yet: it is created once this branch's unit tests pass, so open the pull request after that." \
+      "$TARGET_BRANCH" | agent_brief
 fi
+unset target_later
 
 # The branch guard (branchGuard): git runs bin/hooks/ for every agent, whose pre-push refuses any
 # ref but this run's branch. GIT_CONFIG_* outranks the repo's own core.hooksPath; the hooks chain to

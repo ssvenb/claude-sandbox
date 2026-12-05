@@ -10,7 +10,13 @@
 # TARGET_BRANCH, the core's (the sandbox's targetBranch, a role's per project group), is where the
 # work lands: a run's branch is cut from it unless the project names its own BASE_BRANCH. What a
 # pull request is, and aiming one at it, is a forge's (token-auth's gh): git knows branches.
-[ -n "${BASE_BRANCH:-}" ] || BASE_BRANCH=${TARGET_BRANCH:-}
+# A target naming {branch} (integration/{branch}) is the run's own, made later (once its tests pass,
+# say): no run is cut from it, nor does origin have it yet. The agent stage expands it.
+case "${TARGET_BRANCH:-}" in
+  *'{branch}'*) cut_from_target= ;;
+  *) cut_from_target=${TARGET_BRANCH:-} ;;
+esac
+[ -n "${BASE_BRANCH:-}" ] || BASE_BRANCH=$cut_from_target
 if [ -z "$HOST_CWD" ]; then
   if [ -n "${REPO_URL:-}" ]; then
     pass_value REPO_URL "$REPO_URL"
@@ -41,7 +47,7 @@ else
 
   pass_value BASE_BRANCH "$BASE_BRANCH"
 
-  if [ -n "${TARGET_BRANCH:-}" ]; then
+  if [ -n "$cut_from_target" ]; then
     git -C "$HOST_CWD" rev-parse --verify --quiet "refs/remotes/origin/$TARGET_BRANCH" >/dev/null ||
       die "git-workspace: origin has no branch '$TARGET_BRANCH' for the work to land on (set the role's target branch for this project group, or run 'git fetch origin')"
   fi

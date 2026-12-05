@@ -46,8 +46,18 @@
       "env": "TARGET_BRANCH",
       "type": "string",
       "label": "Target branch",
-      "description": "Branch the role's work lands on in this project group: pull (merge) requests target it, and runs cut their branches from it unless the project sets a base branch. Default: the repo's default branch.",
+      "description": "Branch the role's work lands on in this project group: pull (merge) requests target it, and runs cut their branches from it unless the project sets a base branch. {branch} stands for the run's own branch (integration/{branch}): such a target is created later, so runs are neither cut from it nor need it to exist yet. Default: the repo's default branch.",
       "placeholder": "develop"
+    },
+    {
+      "key": "roleTargetBranch",
+      "scope": "project",
+      "section": "general",
+      "env": "ROLE_TARGET_BRANCH",
+      "type": "boolean",
+      "label": "Role's target branch",
+      "description": "Whether the work lands on the target branch the role sets for the project's group. Off: on the repo's default branch, for a project of the group with no such flow.",
+      "default": true
     }
   ]
 }

@@ -326,6 +326,9 @@ def apply_settings(env: dict, project: Project, sets: dict | None = None) -> lis
                 for kind, name in entries.items():
                     env[kinds_of(spec)[kind]["env"]] = name
                 applied.append(where)
+    # A project of the group with no such flow keeps its repo's default branch (roleTargetBranch off).
+    if env.get("ROLE_TARGET_BRANCH") == "0":
+        env.pop("TARGET_BRANCH", None)
     owned = owned_names(owners)
     for key, value in (sets or {}).items():
         if key not in owned:

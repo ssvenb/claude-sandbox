@@ -864,7 +864,8 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     assert json.loads(roles.read_text())["reviewer"] == {}
     board.click("dialog[open] button:text-is('Cancel')")
     board.click("button[aria-label='Roles']")
-    board.click("button[aria-label='Edit role coder']")
+    assert board.inner_text("button[aria-label='Edit role coder']") == "Coder"  # its label alone
+    board.click(".row:has(> [aria-label='Edit role coder'])", position={"x": 400, "y": 20})  # anywhere on the row opens it
     board.wait_for_selector("dialog[open] form h2:text-is('coder')")
     cards = board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)")
     assert cards == ["general", "group-work", "group-home"]  # a section per group: nothing else is a role's

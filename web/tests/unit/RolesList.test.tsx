@@ -18,10 +18,11 @@ describe('RolesList', () => {
     expect(container.querySelectorAll('header p, .body > p')).toHaveLength(0);
   });
 
-  it('lists each role by its label and name, what it is for behind an ⓘ; a click opens it', () => {
+  it('lists each role by its label alone (its name without one), what it is for behind an ⓘ; a click opens it', () => {
     const onEdit = vi.fn();
     render(<RolesList roles={roles({ coder: { label: 'Coder', description: 'Codes.' }, bare: {} })} onEdit={onEdit} onClose={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'Edit role coder' }).textContent).toBe('Codercoder');
+    expect(screen.getByRole('button', { name: 'Edit role coder' }).textContent).toBe('Coder');
+    expect(screen.getByRole('button', { name: 'Edit role bare' }).textContent).toBe('bare');
     const info = screen.getByRole('button', { name: 'About Coder' });
     expect(document.getElementById(info.getAttribute('popovertarget')!)!.textContent).toBe('CoderCodes.');
     expect(screen.queryByRole('button', { name: 'About bare' })).toBeNull();

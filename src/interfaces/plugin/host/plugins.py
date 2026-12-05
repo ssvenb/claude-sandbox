@@ -16,7 +16,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from orchestration.host import SANDBOX, Die
+from common.host import SANDBOX, Die
 
 ON, OFF = {"1", "true", "yes", "on"}, {"0", "false", "no", "off"}
 ENABLED_BY = ("switch", "settings")  # what switches a plugin on: its `enabled`, or its settings

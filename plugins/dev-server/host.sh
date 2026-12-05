@@ -76,7 +76,7 @@ demo_server_items() {
   ) 9>"$DEMO_SERVER_STATE/items.lock"
 }
 
-# The demo container, as the broker's sandbox.create takes it (src/orchestration/host/sandbox_docker.py).
+# The demo container, as the broker's sandbox.create takes it (layer 2's sandbox_docker.py, through the sandbox service's `sandbox_docker`).
 # Its env holds what the plugins pass it (tokens): on stdin, never an argument (#84).
 DEMO_SERVER_REQUEST=$({ [ ${#DEMO_SERVER_SPEC[@]} -eq 0 ] || printf '%s\0' "${DEMO_SERVER_SPEC[@]}"; } \
   | sandbox_docker spec - | jq \

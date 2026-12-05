@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Layer 3, the credential proxy service, host side: what any agent's or plugin's host stage declares
 # routes with. Sourced by the plugin and agent interfaces into the host stage's shell; it hands the
-# sandbox its sockets through layer 2's helpers (spec.sh).
+# sandbox its sockets through the sandbox service's stage helpers (spec.sh).
 #
 #   credential_proxy_serve <instance> <routes-json>
 #
@@ -30,8 +30,8 @@
 
 [ -z "${_SANDBOX_CREDENTIAL_PROXY_SH:-}" ] || return 0
 _SANDBOX_CREDENTIAL_PROXY_SH=1
-# shellcheck source=src/orchestration/host/spec.sh
-. "$(dirname "${BASH_SOURCE[0]}")/../../../orchestration/host/spec.sh"
+# shellcheck source=src/services/sandbox/host/spec.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../../../services/sandbox/host/spec.sh"
 
 CREDENTIAL_PROXY_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/proxy.py"
 CREDENTIAL_PROXY_MOUNT=/run/credential-proxy

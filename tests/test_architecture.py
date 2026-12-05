@@ -6,12 +6,19 @@
     3  services                    src/services/<name>
     2  Docker orchestration        src/orchestration
     1  the broker                  src/broker
+    beside them: src/common, what layers 3, 4 and 5 all say a refusal with; it uses nothing
 
-A layer uses only the one below it; layers 4 and 5 may use layer 2 as well, and nothing but layer
-2 uses the broker. Components of one layer do not use each other: no service another service, no
-plugin another plugin or the agent, no agent a plugin, no driver another driver. A plugin, an
-agent or a driver uses its own interface and what that interface may use; a driver, its interface
-alone. Every core component keeps what runs on the host (host/) apart from what runs in the image
+A layer uses only the one below it; layer 5 may use layer 3 as well. So only the services use
+layer 2, and nothing but layer 2 uses the broker. Components of one layer do not use each other: no
+service another service, no plugin another plugin or the agent, no agent a plugin, no driver
+another driver. A plugin, an agent or a driver uses its own interface and what that interface may
+use; a driver, its interface alone.
+
+The sandbox service (src/services/sandbox) is two things, told apart by the file: its stage
+helpers (HELPERS: what a host stage is sourced with, and the host's Docker for a plugin's own
+script), which layers 4 and 5 and the other services may use, and the sandbox itself (everything
+else of it: a run's image and container, its host stage as a process), which is the driver
+interface's alone. Every core component keeps what runs on the host (host/) apart from what runs in the image
 (container/), and only container/ directories are copied into the image; the broker, which only
 ever runs on the host, has no such split (HOST_ONLY).
 
@@ -42,29 +49,52 @@ SERVICE_LAYER = 3
 INTERFACE = {"plugins": "interfaces/plugin", "agents": "interfaces/agent", "drivers": "interfaces/driver"}
 # Modules imported by their bare name, with their directory on sys.path, and whose they are.
 FLAT_MODULES = {"sandbox_docker": "orchestration", "sandbox_api": "broker", "broker": "broker"}
+# Beside the layers: layers 3, 4 and 5 may use it, and it uses nothing.
+COMMON = "common"
+# The sandbox service's stage helpers, by file; the rest of it is the sandbox itself (SANDBOX_API).
+SANDBOX_SERVICE = "services/sandbox"
+SANDBOX_API = "services/sandbox:sandbox"
+HELPERS = {"src/services/sandbox/host/spec.sh", "src/services/sandbox/host/docker.py"}
 CODE = {".py", ".sh", ".mjs", ""}  # "" : a script without an extension (bin/)
 # Components that only ever run on the host: no host/ and container/ in them, and none in the image.
 HOST_ONLY = {"broker"}
 
 
 def layer(component: str):
-    """A core component's layer; None for a plugin, an agent or a driver."""
+    """A core component's layer; None for a plugin, an agent or a driver, and for src/common."""
     return SERVICE_LAYER if component.startswith("services/") else LAYER.get(component)
 
 
 def allowed(user: str, used: str) -> bool:
-    """Whether code of `user` may use `used` (both: components, as component_of names them)."""
-    if user == used:
+    """Whether code of `user` may use `used` (both: components, as component_of names them; `used`
+    may be SANDBOX_API, the part of the sandbox service that is not its stage helpers)."""
+    if user == used or (user == SANDBOX_SERVICE and used == SANDBOX_API):
         return True
     kind = user.split("/")[0]
     if kind == "drivers":
         return used == INTERFACE[kind]
     if kind in INTERFACE:  # a plugin or an agent: its interface, and what that may use
         return used == INTERFACE[kind] or allowed(INTERFACE[kind], used)
-    a, b = layer(user), layer(used)
-    if a is None or b is None:  # nothing in the core uses a plugin, an agent or a driver
+    a = layer(user)
+    if a is None:  # src/common uses nothing
         return False
-    return b == a - 1 or (a in (4, 5) and b == 2)
+    if used == COMMON:
+        return a >= SERVICE_LAYER
+    if used == SANDBOX_API:  # the sandbox itself: the driver interface's alone
+        return user == "interfaces/driver"
+    b = layer(used)
+    if b is None:  # nothing in the core uses a plugin, an agent or a driver
+        return False
+    if a == b:  # one layer: only a service, and of the sandbox service its stage helpers
+        return a == SERVICE_LAYER and used == SANDBOX_SERVICE
+    return b == a - 1 or (a, b) == (5, SERVICE_LAYER)
+
+
+def part_of(path: str):
+    """A file's component as another's use of it counts: SANDBOX_API for what is the sandbox
+    service's but not one of its stage helpers."""
+    component = component_of(path)
+    return SANDBOX_API if component == SANDBOX_SERVICE and path not in HELPERS else component
 
 
 def component_of(path: str):
@@ -126,13 +156,21 @@ def imports_of(text: str) -> set[str]:
     return found
 
 
-def component_of_module(module: str):
+def component_of_module(module: str, others=()):
+    """The component a Python module is of. Of the sandbox service, which part: a stage helper by
+    its file, else the sandbox itself, and so is the package alone (`import services.sandbox.host`),
+    unless one of `others`, imported with it, says which of its modules is meant."""
     parts = module.split(".")
     if parts[0] in FLAT_MODULES:
         return FLAT_MODULES[parts[0]]
     if parts[0] in ("services", "interfaces") and len(parts) > 1:
-        return "/".join(parts[:2])
-    return parts[0] if parts[0] in LAYER else None
+        component = "/".join(parts[:2])
+        if component != SANDBOX_SERVICE:
+            return component
+        if len(parts) < 4:
+            return None if any(o.startswith(module + ".") for o in others) else SANDBOX_API
+        return SANDBOX_SERVICE if f"src/{'/'.join(parts[:4])}.py" in HELPERS else SANDBOX_API
+    return parts[0] if parts[0] in LAYER or parts[0] == COMMON else None
 
 
 # A path into a component: src/<component>/…, or as the image and the libraries name it
@@ -150,15 +188,32 @@ def path_patterns(components) -> dict[str, re.Pattern]:
 
 
 def shell_functions(files) -> dict[str, str]:
-    """Every public shell function the core defines, and the component that defines it."""
+    """Every public shell function the core defines, and the component that defines it (part_of:
+    a function of the sandbox service outside its stage helpers is the sandbox's own)."""
     owners = {}
     for path in files:
         if not path.startswith("src/") or not path.endswith(".sh"):
             continue
         for name in re.findall(r"^\s*([a-z][a-z0-9_]*)\(\)\s*\{", (REPO / path).read_text(), flags=re.M):
-            assert owners.setdefault(name, component_of(path)) == component_of(path), \
-                f"{name}() is defined by both {owners[name]} and {component_of(path)}"
+            assert owners.setdefault(name, part_of(path)) == part_of(path), \
+                f"{name}() is defined by both {owners[name]} and {part_of(path)}"
     return owners
+
+
+# A path into the sandbox service, with the file it names, if it names one.
+_SANDBOX_PATH = re.compile(rf"(?<![\w-])(?:src/)?{SANDBOX_SERVICE}(?:/(host|container)(?:/([\w.-]+))?)?(?![\w-])")
+
+
+def sandbox_paths(code: str) -> dict[str, str]:
+    """Which parts of the sandbox service `code` names by path: {part: the path}. A stage helper by
+    its file; a directory of it, or any other file, is the sandbox itself."""
+    found = {}
+    for m in _SANDBOX_PATH.finditer(code):
+        if not m.group(0).startswith("src/") and not m.group(1):
+            continue  # "services/sandbox" alone is a path only under src/ (path_patterns)
+        helper = m.group(2) and f"src/{SANDBOX_SERVICE}/{m.group(1)}/{m.group(2)}" in HELPERS
+        found.setdefault(SANDBOX_SERVICE if helper else SANDBOX_API, f"names the path {m.group(0)}")
+    return found
 
 
 def uses(path: str, text: str, patterns, functions) -> dict[str, str]:
@@ -166,8 +221,9 @@ def uses(path: str, text: str, patterns, functions) -> dict[str, str]:
     own, found = component_of(path), {}
     code = code_of(path, text)
     if is_python(path):
-        for module in sorted(imports_of(text)):
-            used = component_of_module(module)
+        modules = sorted(imports_of(text))
+        for module in modules:
+            used = component_of_module(module, modules)
             if used:
                 found.setdefault(used, f"imports {module}")
     else:
@@ -176,10 +232,16 @@ def uses(path: str, text: str, patterns, functions) -> dict[str, str]:
             if name in functions:
                 found.setdefault(functions[name], f"calls {name}")
     for used, pattern in patterns.items():
+        if used == SANDBOX_SERVICE:  # by the file named: its stage helpers, or the sandbox itself
+            for part, how in sandbox_paths(code).items():
+                found.setdefault(part, how)
+            continue
         m = pattern.search(code)
         if m:
             found.setdefault(used, f"names the path {m.group(0)}")
     found.pop(own, None)
+    if own == SANDBOX_SERVICE:
+        found.pop(SANDBOX_API, None)
     return found
 
 
@@ -203,9 +265,12 @@ def test_every_layer_uses_only_what_it_may():
 def test_every_component_is_one_the_rules_know():
     """A new directory under src/ is a decision about its layer: it is made here, not by default."""
     core = sorted(c for c in COMPONENTS if c.split("/")[0] not in INTERFACE)
+    assert COMMON in core
+    core.remove(COMMON)  # beside the layers
     assert all(layer(c) for c in core), [c for c in core if not layer(c)]
     assert {c for c in core if layer(c) != SERVICE_LAYER} == set(LAYER)
     assert HOST_ONLY <= set(core)
+    assert all((REPO / helper).is_file() for helper in HELPERS), HELPERS
 
 
 def test_every_core_component_keeps_its_host_side_apart_from_its_container_side():
@@ -225,7 +290,7 @@ def test_every_core_component_keeps_its_host_side_apart_from_its_container_side(
             continue
         other = {"host": "container", "container": "host"}.get(side(path))
         code = code_of(path, (REPO / path).read_text())
-        if other and re.search(rf"(?:{'|'.join(map(re.escape, LAYER))}|services/[a-z]+)/{other}(?![\w-])", code):
+        if other and re.search(rf"(?:{'|'.join(map(re.escape, [*LAYER, COMMON]))}|services/[a-z]+)/{other}(?![\w-])", code):
             crossing.append(path)
     assert not crossing, f"a {'/'.join(('host', 'container'))} side naming the other's files: {crossing}"
 
@@ -238,6 +303,14 @@ def test_the_image_takes_only_container_sides():
     # And every container side there is: one nobody copies would be missing at boot.
     sides = {str(p.relative_to(REPO)) for p in (REPO / "src").glob("**/container") if "tests" not in p.parts}
     assert sides <= {p.rstrip("/") for p in copied}, sides - set(copied)
+
+
+def test_only_the_services_reach_layer_two():
+    """Docker is the services': what a plugin, an agent or the driver interface needs of it, the
+    sandbox service hands them (its stage helpers, its sandbox)."""
+    patterns, functions = path_patterns(["orchestration"]), {}
+    reaching = {component_of(p) for p in FILES if "orchestration" in uses(p, (REPO / p).read_text(), patterns, functions)}
+    assert reaching and all(layer(c) == SERVICE_LAYER for c in reaching), reaching
 
 
 def test_only_layer_two_reaches_the_broker():
@@ -418,21 +491,42 @@ def test_a_manifest_read_is_seen_and_a_docstring_is_not(text, found):
 @pytest.mark.parametrize("user, used, ok", [
     ("orchestration", "broker", True),
     ("services/credproxy", "orchestration", True),
+    ("services/sandbox", "orchestration", True),
     ("services/credproxy", "broker", False),            # strict: only layer 2
-    ("services/credproxy", "services/agent", False),    # no service another service
+    ("services/credproxy", "services/agent", False),    # no service another service,
+    ("services/credproxy", SANDBOX_SERVICE, True),      # but for the sandbox service's stage helpers
+    ("services/credproxy", SANDBOX_API, False),         # and never the sandbox itself
+    ("services/sandbox", "services/credproxy", False),
+    ("services/sandbox", SANDBOX_API, True),            # its own
     ("interfaces/plugin", "services/agent", True),
-    ("interfaces/plugin", "orchestration", True),       # relaxed for layer 4
+    ("interfaces/plugin", SANDBOX_SERVICE, True),       # the stage helpers
+    ("interfaces/plugin", SANDBOX_API, False),          # not what builds and starts a sandbox
+    ("interfaces/agent", SANDBOX_API, False),
+    ("interfaces/plugin", "orchestration", False),      # only the services use layer 2
     ("interfaces/plugin", "broker", False),
     ("interfaces/plugin", "interfaces/agent", False),   # the same layer
     ("interfaces/driver", "interfaces/plugin", True),
-    ("interfaces/driver", "orchestration", True),       # relaxed for layer 5
-    ("interfaces/driver", "services/agent", False),
+    ("interfaces/driver", "orchestration", False),      # only the services use layer 2
+    ("interfaces/driver", "services/agent", True),      # relaxed for layer 5: the services
+    ("interfaces/driver", SANDBOX_SERVICE, True),
+    ("interfaces/driver", SANDBOX_API, True),           # the sandbox itself: the driver interface's alone
     ("interfaces/driver", "broker", False),
     ("orchestration", "services/agent", False),         # never upwards
     ("orchestration", "interfaces/plugin", False),
+    ("services/agent", COMMON, True),                   # beside the layers, for layers 3, 4 and 5
+    ("interfaces/plugin", COMMON, True),
+    ("interfaces/driver", COMMON, True),
+    ("plugins/git-workspace", COMMON, True),
+    ("orchestration", COMMON, False),
+    ("broker", COMMON, False),
+    ("drivers/web", COMMON, False),                     # a driver: its interface alone
+    (COMMON, "orchestration", False),                   # it uses nothing
+    (COMMON, "services/agent", False),
     ("plugins/git-workspace", "interfaces/plugin", True),
     ("plugins/git-workspace", "services/agent", True),
-    ("plugins/git-workspace", "orchestration", True),
+    ("plugins/git-workspace", SANDBOX_SERVICE, True),
+    ("plugins/git-workspace", SANDBOX_API, False),
+    ("plugins/git-workspace", "orchestration", False),
     ("plugins/git-workspace", "broker", False),
     ("plugins/git-workspace", "plugins/token-auth", False),
     ("plugins/git-workspace", "agents/claude", False),
@@ -443,6 +537,10 @@ def test_a_manifest_read_is_seen_and_a_docstring_is_not(text, found):
     ("agents/claude", "interfaces/plugin", False),
     ("drivers/web", "interfaces/driver", True),
     ("drivers/web", "orchestration", False),            # a driver: its interface alone
+    ("drivers/web", SANDBOX_SERVICE, False),
+    ("drivers/web", SANDBOX_API, False),
+    ("agents/claude", SANDBOX_SERVICE, True),
+    ("agents/claude", SANDBOX_API, False),
     ("drivers/web", "drivers/cli", False),
     ("interfaces/driver", "drivers/cli", False),
     ("interfaces/plugin", "plugins/git-workspace", False),
@@ -468,6 +566,23 @@ def test_what_may_use_what(user, used, ok):
     ("src/interfaces/driver/container/agent-stage.sh", "credential_proxy_forward\n", {"services/credproxy": "calls credential_proxy_forward"}),
     ("agents/claude/chat.mjs", "// plugins/token-auth\nimport(`${lib}/services/agent/container/chat-bridge.mjs`)\n",
      {"services/agent": "names the path services/agent/container"}),
+    # The sandbox service, by the file used: a stage helper, or the sandbox itself.
+    ("plugins/git-workspace/host.sh", 'pass_mount "$dir" /workspace\n', {SANDBOX_SERVICE: "calls pass_mount"}),
+    ("plugins/git-workspace/host/x.py", "from services.sandbox.host import docker\n", {SANDBOX_SERVICE: "imports services.sandbox.host.docker"}),
+    ("plugins/git-workspace/host/x.py", "from services.sandbox.host.docker import connect\n", {SANDBOX_SERVICE: "imports services.sandbox.host.docker"}),
+    ("plugins/git-workspace/host/x.py", "from services.sandbox.host import sandbox\n", {SANDBOX_API: "imports services.sandbox.host.sandbox"}),
+    ("plugins/git-workspace/host/x.py", "from services.sandbox.host.stage import Stage\n", {SANDBOX_API: "imports services.sandbox.host.stage"}),
+    ("plugins/git-workspace/host/x.py", "import services.sandbox.host\n", {SANDBOX_API: "imports services.sandbox.host"}),
+    ("plugins/git-workspace/host/x.py", "from services.sandbox.host import docker, sandbox\n",
+     {SANDBOX_SERVICE: "imports services.sandbox.host.docker", SANDBOX_API: "imports services.sandbox.host.sandbox"}),
+    ("src/services/credentials/host/credentials.sh", '. "$here/../../../services/sandbox/host/spec.sh"\n',
+     {SANDBOX_SERVICE: "names the path services/sandbox/host/spec.sh"}),
+    ("src/services/credentials/host/credentials.sh", 'python3 "$here/../../../services/sandbox/host/sandbox.py"\n',
+     {SANDBOX_API: "names the path services/sandbox/host/sandbox.py"}),
+    ("plugins/git-workspace/host.sh", 'ls "$SANDBOX/src/services/sandbox"\n', {SANDBOX_API: "names the path src/services/sandbox"}),
+    ("src/services/sandbox/host/sandbox.py", "from services.sandbox.host.stage import Stage\nimport sandbox_docker\n",
+     {"orchestration": "imports sandbox_docker"}),
+    ("src/interfaces/driver/host/x.py", "from common.host import Die\n", {COMMON: "imports common.host"}),
 ])
 def test_a_use_is_seen_and_a_comment_is_not(path, text, used):
     found = uses(path, text, path_patterns(COMPONENTS), shell_functions(FILES))
@@ -480,6 +595,13 @@ def test_a_break_of_the_layering_would_be_reported():
     for path, text in (("drivers/web/domain/x.py", "import sandbox_docker\n"),
                        ("plugins/git-workspace/agent-init.sh", "x=$(agent_meta .git)\n"),
                        ("src/orchestration/container/entrypoint.sh", '. "$SANDBOX_LIB/interfaces/driver/container/root-stage.sh"\n'),
-                       ("src/interfaces/driver/container/agent-stage.sh", "credential_proxy_forward\n")):
+                       ("src/interfaces/driver/host/x.py", "import sandbox_docker\n"),
+                       ("src/interfaces/plugin/host/x.py", "from orchestration.host import image\n"),
+                       ("plugins/git-workspace/host/x.py", "from services.sandbox.host import sandbox\n"),
+                       ("plugins/git-workspace/host/x.py", "import services.sandbox.host\n"),
+                       ("src/services/credproxy/host/x.py", "from services.sandbox.host.stage import Stage\n"),
+                       ("src/services/credproxy/host/x.py", "from services.agent.host import x\n"),
+                       ("src/common/host/x.py", "from orchestration.host import image\n"),
+                       ("drivers/web/domain/x.py", "from common.host import Die\n")):
         used = uses(path, text, patterns, functions)
         assert used and not all(allowed(component_of(path), c) for c in used), path

@@ -12,7 +12,7 @@
 #   register_credential github-token 2400 github_auth_mint
 #
 # The function prints the credential on stdout. It is first called once every host stage has run
-# (credentials_start, which the first register_credential hands layer 2's after_host_stages), so
+# (credentials_start, which the first register_credential hands the sandbox service's after_host_stages), so
 # that what every stage handed the sandbox is settled by then — and fails the run if it
 # fails, then again every INTERVAL seconds in the background, replacing the file atomically. The
 # deadline is wall-clock, checked every minute: sleep's clock stops while the host is suspended, so
@@ -24,8 +24,8 @@
 
 [ -z "${_SANDBOX_CREDENTIALS_SH:-}" ] || return 0
 _SANDBOX_CREDENTIALS_SH=1
-# shellcheck source=src/orchestration/host/spec.sh
-. "$(dirname "${BASH_SOURCE[0]}")/../../../orchestration/host/spec.sh"
+# shellcheck source=src/services/sandbox/host/spec.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../../../services/sandbox/host/spec.sh"
 
 CREDENTIALS=()   # "<name> <interval> <function>"
 

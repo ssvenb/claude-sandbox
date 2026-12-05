@@ -1,4 +1,4 @@
-"""src/orchestration/host/stage.py: a host stage's bash process and its report, around a stand-in
+"""src/services/sandbox/host/stage.py: a host stage's bash process and its report, around a stand-in
 for the script the driver interface names."""
 import os
 import sys
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from orchestration.host import stage
+from services.sandbox.host import stage
 
 @pytest.fixture
 def script(tmp_path):

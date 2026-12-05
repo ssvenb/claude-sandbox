@@ -45,6 +45,7 @@ jobs:
               - src/orchestration/**
               - src/services/**
               - src/interfaces/**
+              - src/common/**
             # The core alone.
             core:
               - *shared
@@ -75,7 +76,9 @@ jobs:
               - install-host.sh
               - src/broker/**
               - src/orchestration/host/**
+              - src/services/*/host/**
               - src/interfaces/*/host/**
+              - src/common/**
               - drivers/web/**
               - plugins/*/plugin.json
               - agents/*/agent.json

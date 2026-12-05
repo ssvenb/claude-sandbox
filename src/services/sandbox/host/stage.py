@@ -1,6 +1,6 @@
 """A host stage as a process: one bash running a stage script, which lives as long as the run does.
 
-Whoever composes a run (the driver interface, layer 5) names the script; this layer only holds the
+Whoever composes a run (the driver interface, layer 5) names the script; this service only holds the
 process and reads what it reports. The script is sourced with spec.sh's helpers, which write the
 report: files in a directory (NUL-separated lists `spec`, `build`, `env`; anything else by its
 name, such as a JSON document), then one line, "done", on a pipe.
@@ -21,7 +21,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import SANDBOX, Die
+from common.host import SANDBOX, Die
 
 # What bash itself puts in its environment, not anything a plugin exported.
 SHELL_NOISE = {"_", "SHLVL", "PWD", "OLDPWD"}

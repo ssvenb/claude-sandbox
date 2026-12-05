@@ -88,10 +88,280 @@ def test_run_sh_lists_what_another_driver_started(state, tmp_path):
     assert row.split()[:5] == [started["id"], "app", "0a1b2c", "reviewer", "starting"] and row.endswith("Review pull request #12")
 
 
-def test_the_usage_names_list_too():
+def test_the_usage_names_what_the_command_line_adds():
     asked = subprocess.run([REPO / "run.sh", "--help"], capture_output=True, text=True, timeout=60)
-    usage, ours = asked.stderr.splitlines()
+    usage, *ours = asked.stderr.splitlines()
     assert asked.returncode == 0 and usage.startswith(f"Usage: {REPO / 'run.sh'} [--project NAME]")
-    assert ours.split() == [str(REPO / "run.sh"), "--list", *"the sessions held on this machine, whoever started them".split()]
+    assert [line.split()[:2] for line in ours] == [[str(REPO / "run.sh"), flag] for flag in ("--list", "--attach", "--stop")]
     wrong = subprocess.run([REPO / "run.sh", "--nope"], capture_output=True, text=True, timeout=60)
-    assert wrong.returncode == 1 and wrong.stderr.splitlines()[0] == "Unknown argument: --nope" and "--list" in wrong.stderr.splitlines()[-1]
+    assert wrong.returncode == 1 and wrong.stderr.splitlines()[0] == "Unknown argument: --nope" and "--stop" in wrong.stderr.splitlines()[-1]
+
+
+# ---- in a terminal: a run is a session, with the terminal attached to it ----------------------------
+
+import fcntl  # noqa: E402
+import json  # noqa: E402
+import pty  # noqa: E402
+import select  # noqa: E402
+import signal  # noqa: E402
+import termios  # noqa: E402
+
+# The agent in its container, stood in for (fake docker's attached start): it says it is up, says
+# back what it is told, and leaves with status 5 when told "bye".
+AGENT = 'echo "agent up in $(stty size)"; while read -r line; do echo "you said: $line"; [ "$line" != bye ] || exit 5; done'
+BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
+
+
+class Terminal:
+    """A terminal of this test's own with `argv` running in it: what it shows, what is typed, its end."""
+
+    def __init__(self, argv, env, cwd, rows=30, cols=100):
+        self.ours, theirs = pty.openpty()
+        fcntl.ioctl(self.ours, termios.TIOCSWINSZ, __import__("struct").pack("HHHH", rows, cols, 0, 0))
+        self.proc = subprocess.Popen([str(a) for a in argv], stdin=theirs, stdout=theirs, stderr=theirs, env=env, cwd=cwd,
+                                     start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+        os.close(theirs)
+        self.shown = ""
+
+    def until(self, text, within=30):
+        end = time.monotonic() + within
+        while text not in self.shown:
+            ready, _, _ = select.select([self.ours], [], [], max(0, end - time.monotonic()))
+            if not ready:
+                raise AssertionError(f"no {text!r} in what the terminal shows:\n{self.shown}")
+            try:
+                data = os.read(self.ours, 65536)
+            except OSError:
+                data = b""
+            if not data:
+                raise AssertionError(f"it ended without {text!r}:\n{self.shown}")
+            self.shown += data.decode(errors="replace")
+        return self.shown
+
+    def type(self, data):
+        os.write(self.ours, data)
+
+    def ended(self, within=30):
+        """Its exit status, with all it showed read."""
+        end = time.monotonic() + within
+        while self.proc.poll() is None and time.monotonic() < end:
+            if select.select([self.ours], [], [], 0.05)[0]:
+                try:
+                    self.shown += os.read(self.ours, 65536).decode(errors="replace")
+                except OSError:
+                    pass
+        return self.proc.wait(1)
+
+    def close(self):
+        """The window is closed: whatever runs in it is hung up on."""
+        os.close(self.ours)
+        self.ours = None
+        return self.proc.wait(30)
+
+
+@pytest.fixture
+def terminals(sb, state):
+    """run.sh in terminals of this test's own, against a stand-in docker whose container is AGENT
+    and a session daemon of this test's own: `terminals(*args)` opens one, `.listed()` is what
+    `run.sh --list` says from a script, `.held` the daemon's client."""
+    fake = sb.docker(on_start=AGENT)
+    auth = sb.tmp / "auth.json"
+    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    auth.chmod(0o600)
+    sb.env.update(SANDBOX_AUTH_FILE=str(auth), XDG_STATE_HOME=str(state), SANDBOX_SESSIONS_IDLE="30", TERM="xterm")
+    sb.config(BASE)
+    opened = []
+
+    def open_(*args, **size):
+        opened.append(Terminal([REPO / "run.sh", *args], sb._env({}), sb.cwd, **size))
+        return opened[-1]
+
+    def listed():
+        done = subprocess.run([REPO / "run.sh", "--list"], env=sb._env({}), cwd=sb.cwd, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+        return [line.split() for line in done.stdout.splitlines()[1:]]
+    open_.listed, open_.fake, open_.held = listed, fake, sessions.connect(state / "claude-sandbox/sessions")
+    open_.run = lambda *args: subprocess.run([REPO / "run.sh", *args], env=sb._env({}), cwd=sb.cwd, capture_output=True, text=True, timeout=60)
+    yield open_
+    for t in opened:
+        if t.proc.poll() is None:
+            t.proc.kill()
+        if t.ours is not None:
+            os.close(t.ours)
+
+
+def test_a_run_in_a_terminal_is_a_session_with_the_terminal_attached_and_ends_with_its_status(terminals):
+    t = terminals("--task", "say hi", rows=30, cols=100)
+    shown = t.until("agent up in 30 100")  # the session's terminal is the size of this one
+    assert "🤖 Agent: claude" in shown and "🎭 Role:" in shown  # all the run says, from its start
+    [[sid, project, run_id, role, status, *rest]] = terminals.listed()  # as the web UI's server sees it too
+    assert (status, " ".join(rest[2:])) == ("working", "say hi") and len(run_id) == 6
+    assert terminals.held.get(sid)["ui"] == "terminal"
+    t.type(b"hello\n")
+    t.until("you said: hello")
+    t.type(b"bye\n")
+    assert t.ended() == 5  # the container's status is run.sh's
+    assert terminals.listed() == []  # its end was seen here: nothing left to list
+
+
+def test_closing_the_terminal_leaves_the_run_running_to_attach_to_again(terminals):
+    t = terminals("--run-id", "0a1b2c")
+    t.until("agent up")
+    t.type(b"before\n")
+    t.until("you said: before")
+    t.close()  # the window goes
+    assert [row[:5] for row in terminals.listed()] == [[terminals.held.find("0a1b2c")["id"], "-", "0a1b2c", "-", "working"]]
+    back = terminals("--attach", "0a1b2c", rows=20, cols=60)  # by its run's id, from another terminal
+    back.until("you said: before")  # what it printed meanwhile
+    back.type(b"stty size\n")  # typed there, read here by the stand-in agent's `read`
+    back.until("you said: stty size")
+    back.type(b"\x10\x11")  # Ctrl-P Ctrl-Q
+    assert back.ended() == 0 and "Detached: session" in back.shown and "--attach" in back.shown
+    assert len(terminals.listed()) == 1  # it runs on
+    again = terminals("--resume", "0a1b2c")  # the same run, asked for again: its live session, not a second container
+    again.until("is running already")
+    again.type(b"bye\n")
+    assert again.ended() == 5 and terminals.listed() == []
+    assert [c[0] for c in terminals.fake.calls()].count("start") == 1
+
+
+def test_a_session_is_stopped_and_forgotten_from_anywhere(terminals):
+    t = terminals("--run-id", "0a1b2c")
+    t.until("agent up")
+    t.close()
+    stopped = terminals.run("--stop", "0a1b2c")
+    assert (stopped.returncode, stopped.stderr) == (0, "") and stopped.stdout.startswith("Stopped ")
+    assert terminals.listed() == []
+    assert ["rm", "--force", "sandbox-0a1b2c"] in terminals.fake.calls()  # its container goes with it
+    missing = terminals.run("--stop", "0a1b2c")
+    assert missing.returncode == 1 and "no session '0a1b2c'" in missing.stderr
+
+
+def test_without_a_terminal_the_run_is_this_process_and_no_session(terminals, state):
+    done = terminals.run("--task", "from a script")
+    assert done.returncode == 0 and "🤖 Agent: claude" in done.stdout and "agent up" in done.stdout
+    assert not (state / "claude-sandbox/sessions/daemon.sock").exists()  # nobody was asked to hold it
+    refused = terminals.run("--attach", "0a1b2c")
+    assert refused.returncode == 1  # nothing to attach: no session, and no terminal either
+
+
+# ---- which way a command line goes ------------------------------------------------------------------
+
+class Held:
+    """The session daemon's client, stood in for: what it was asked."""
+    NotFound, Conflict, Failed = sessions.NotFound, sessions.Conflict, sessions.Failed
+
+    def __init__(self, listed=()):
+        self.asked, self.listed, self.new = [], list(listed), True
+
+    def terminal(self, args, **how):
+        self.asked.append(("terminal", args, how))
+        return {"session": {"id": "sess0000", "run_id": how["run_id"], "exit": None}, "new": self.new}
+
+    def find(self, name):
+        return sessions.Sessions.find(self, name)
+
+    def list(self):
+        return self.listed
+
+    def get(self, sid):
+        self.asked.append(("get", sid))
+        return {"id": sid, "exit": 0 if sum(a[0] == "get" for a in self.asked) > 1 else None}
+
+    def stop(self, sid):
+        self.asked.append(("stop", sid))
+
+    def remove(self, sid):
+        self.asked.append(("remove", sid))
+
+
+@pytest.fixture
+def at_a_terminal(monkeypatch):
+    """main() as in a terminal, the daemon and the attaching stood in for: `.held`, `.attached`
+    (how each attach was asked for), `.how` (what the next one answers), `.ran` (runs in this process)."""
+    held = Held()
+    at = type("At", (), {"held": held, "attached": [], "how": ("ended", 0), "ran": []})()
+    monkeypatch.setattr(sessions, "connect", lambda: held)
+    monkeypatch.setattr(cli, "in_a_terminal", lambda: at.tty)
+    monkeypatch.setattr(cli.terminal, "attach", lambda held, sid, **how: at.attached.append((sid, how)) or at.how)
+    monkeypatch.setattr(cli.terminal, "size_of", lambda fd: [30, 100])
+    monkeypatch.setattr(cli.runs, "main", lambda argv, prog: at.ran.append(argv) or 7)
+    monkeypatch.setattr(cli.time, "sleep", lambda _: None)
+    at.tty = True
+    return at
+
+
+def test_a_run_in_a_terminal_is_started_as_a_session_under_an_id_of_its_own_and_attached_to(at_a_terminal, monkeypatch, capsys):
+    monkeypatch.setattr(cli.secrets, "token_hex", lambda n: "0a1b2c")
+    at_a_terminal.how = ("ended", 3)
+    assert cli.main(["--project", "app", "--role", "coder", "--task", "fix it"], prog="claude-sandbox") == 3
+    [(_, args, how)] = [a for a in at_a_terminal.held.asked if a[0] == "terminal"]
+    assert args == ["--project", "app", "--role", "coder", "--task", "fix it", "--run-id", "0a1b2c"]  # the id it is found by later
+    assert how == {"project": "app", "kind": "run", "run_id": "0a1b2c", "role": "coder", "branch": "", "title": "fix it", "size": [30, 100]}
+    assert at_a_terminal.attached == [("sess0000", {"redraw": False})] and at_a_terminal.ran == []
+    assert at_a_terminal.held.asked[-1] == ("remove", "sess0000")  # its end was seen here
+    assert capsys.readouterr().err == ""
+
+
+def test_a_resumed_run_keeps_its_id_and_one_that_runs_already_is_attached_to(at_a_terminal, capsys):
+    at_a_terminal.held.new = False
+    at_a_terminal.how = ("detached", None)
+    assert cli.main(["--resume", "ffffff", "--branch", "fix/x"], prog="run.sh") == 0
+    [(_, args, how)] = [a for a in at_a_terminal.held.asked if a[0] == "terminal"]
+    assert args == ["--resume", "ffffff", "--branch", "fix/x"] and (how["kind"], how["run_id"], how["branch"]) == ("resume", "ffffff", "fix/x")
+    assert at_a_terminal.attached == [("sess0000", {"redraw": True})]  # mid-screen: what runs there draws itself again
+    said = capsys.readouterr().err
+    assert "Run ffffff is running already" in said and "Detached: session sess0000 runs on.  run.sh --attach sess0000   run.sh --stop sess0000" in said
+    assert ("remove", "sess0000") not in at_a_terminal.held.asked  # it runs on
+
+
+@pytest.mark.parametrize("argv", [["--project", "app"], ["--task", "x"]])
+def test_without_a_terminal_a_run_is_this_process(at_a_terminal, argv):
+    at_a_terminal.tty = False
+    assert cli.main(argv) == 7 and at_a_terminal.ran == [argv] and at_a_terminal.held.asked == []
+
+
+@pytest.mark.parametrize("argv", [["--project", "app", "--web"], ["--project", "app", "--web-action", "p", "a", "x"],
+                                  ["--project", "app", "--run-id", "0a1b2c", "--chat"]])
+def test_what_starts_no_run_of_its_own_or_is_a_sessions_own_process_is_this_process_even_in_a_terminal(at_a_terminal, argv):
+    assert cli.main(argv) == 7 and at_a_terminal.ran == [argv] and at_a_terminal.held.asked == []
+
+
+def test_a_killed_runs_status_is_128_more_than_its_signal(at_a_terminal):
+    at_a_terminal.how = ("ended", -9)
+    assert cli.main(["--project", "app"]) == 137
+
+
+def test_attach_finds_the_session_by_either_id_and_needs_a_terminal(at_a_terminal, capsys):
+    at_a_terminal.held.listed = [{"id": "sess0000", "run_id": "0a1b2c", "exit": None}, {"id": "done0000", "run_id": "ffffff", "exit": 4}]
+    at_a_terminal.how = ("detached", None)
+    assert cli.main(["--attach", "0a1b2c"]) == 0 and at_a_terminal.attached == [("sess0000", {"redraw": True})]
+    at_a_terminal.how = ("ended", 4)
+    assert cli.main(["--attach", "done0000"]) == 4  # one that ended while nobody watched: how, and then it is forgotten
+    assert at_a_terminal.attached[-1] == ("done0000", {"redraw": False}) and at_a_terminal.held.asked[-1] == ("remove", "done0000")
+    capsys.readouterr()
+    at_a_terminal.tty = False
+    assert cli.main(["--attach", "0a1b2c"]) == 1 and "--attach needs a terminal" in capsys.readouterr().err
+    assert cli.main(["--attach", "nope"]) == 1 and "no session 'nope'" in capsys.readouterr().err
+
+
+def test_stop_waits_for_the_session_to_end_and_forgets_it(at_a_terminal, capsys):
+    at_a_terminal.held.listed = [{"id": "sess0000", "run_id": "0a1b2c", "exit": None}]
+    assert cli.main(["--stop", "sess0000"]) == 0
+    assert at_a_terminal.held.asked == [("stop", "sess0000"), ("get", "sess0000"), ("get", "sess0000"), ("remove", "sess0000")]
+    assert capsys.readouterr().out == "Stopped sess0000.\n"
+
+
+def test_what_the_daemon_refuses_is_said_and_is_status_1(at_a_terminal, capsys):
+    def refuse(args, **how):
+        raise sessions.Failed("the session daemon did not start: see /x/daemon.log")
+    at_a_terminal.held.terminal = refuse
+    assert cli.main(["--project", "app"]) == 1
+    assert capsys.readouterr().err == "❌ the session daemon did not start: see /x/daemon.log\n"
+
+
+def test_someone_sits_at_it_when_both_what_is_typed_and_what_is_shown_are_a_terminals(monkeypatch):
+    tty, pipe = type("Tty", (), {"isatty": lambda self: True})(), type("Pipe", (), {"isatty": lambda self: False})()
+    for stdin, stdout, sits in ((tty, tty, True), (pipe, tty, False), (tty, pipe, False), (pipe, pipe, False)):
+        monkeypatch.setattr(cli, "sys", type("Sys", (), {"stdin": stdin, "stdout": stdout})())
+        assert cli.in_a_terminal() is sits

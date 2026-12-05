@@ -36,7 +36,9 @@ META = ("id", "ui", "run_id", "key", "started", "meta")
 SAVED = ("exit", "events", "info", "todos", "tasks", "ready", "state", "waiting", "pending", "title", "tool",
          "said", "cost", "context", "sent", "offset", "sides", "sided", "stopped_in", "killed", "resuming")  # of a chat
 
-UIS = ("chat",)  # what a session's stdio is: a chat bridge's wire
+UIS = ("chat", "terminal")  # what a session's stdio is: a chat bridge's wire, or a terminal someone attaches theirs to
+TAIL = 1 << 16  # bytes of what a terminal session printed last that someone attaching is shown
+SIZE = (24, 80)  # a terminal's rows and columns until it is told
 RUN_ID = re.compile(r"[0-9a-f]{6}")
 STATES = {"working", "idle", "question"}  # what a chat's agent says it is doing
 RS = b"\x1e"  # leads each chat event on a chat session's stdout; any other line is boot output
@@ -167,10 +169,12 @@ def scope():
     return scoped[0]
 
 
-def hold(folder, argv, cwd, env=None):
-    """Starts a session's process under holder.py, which outlives this daemon, in a scope of its own."""
+def hold(folder, argv, cwd, env=None, size=None):
+    """Starts a session's process under holder.py, which outlives this daemon, in a scope of its
+    own: on pipes, or with `size` (rows, columns) on a terminal of its own."""
+    terminal = ["--pty", f"{size[0]}x{size[1]}"] if size else []
     with open(folder / "log", "ab") as log:  # what the holder itself says, should it fail
-        subprocess.Popen(scope() + [sys.executable, str(HOLDER), str(folder), "--", *argv], cwd=cwd, env=env,
+        subprocess.Popen(scope() + [sys.executable, str(HOLDER), str(folder), *terminal, "--", *argv], cwd=cwd, env=env,
                          start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
 
 
@@ -193,9 +197,12 @@ class Session:
 
     What it runs is its starter's business: `argv`, in `cwd`, with `env`. So is `meta` (which
     project, as which role), kept and handed back as it came. `run_id` names its sandbox's
-    container, which stop() removes; `key` is what makes two sessions the same run."""
+    container, which stop() removes; `key` is what makes two sessions the same run.
 
-    def __init__(self, sessions, *, ui, run_id, key, argv, cwd, env, meta=None, info=None):
+    A terminal's (`ui` "terminal") is a run someone attaches their terminal to: bytes both ways,
+    nothing of them understood, and what it printed kept by its holder alone."""
+
+    def __init__(self, sessions, *, ui, run_id, key, argv, cwd, env, meta=None, info=None, title="", size=None):
         self.all, self.lock = sessions, sessions.lock
         self.id = secrets.token_hex(4)
         self.ui, self.run_id, self.key = ui, run_id, key
@@ -203,11 +210,12 @@ class Session:
         self.started, self.exit = time.time(), None
         self._fresh()
         self.info = dict(info or {})  # what its agent offered the last time, until it says so itself
+        self.title = title
         self.dir = sessions.dir / self.id
         self.dir.mkdir(parents=True)
         (self.dir / "meta.json").write_text(json.dumps({k: getattr(self, k) for k in META}))
         try:
-            hold(self.dir, argv, cwd, env)
+            hold(self.dir, argv, cwd, env, **({"size": size or SIZE} if ui == "terminal" else {}))
             self._attach(0)
         except OSError:
             shutil.rmtree(self.dir, ignore_errors=True)
@@ -259,6 +267,11 @@ class Session:
                     break
         except (OSError, ValueError):
             pass
+        if code == -1:  # it went without telling us: what it wrote down, if it ended in order
+            try:
+                code = int((self.dir / "exit").read_text())
+            except (OSError, ValueError):
+                pass
         with self.lock:
             self._end(code)
             if self.id not in self.all.sessions:  # deleted while it ran: drop() left the rest to us
@@ -352,6 +365,12 @@ class Session:
         self.offset, self.partial = start, b""
 
     def _data(self, data):
+        if self.ui == "terminal":  # bytes for whoever is attached, and nothing kept: its holder has them
+            with self.lock:
+                self.offset += len(data)
+                for q in self.listeners:
+                    q.put(data)
+            return
         *lines, self.partial = (self.partial + data).split(b"\n")
         for raw in lines:
             self._line(raw)
@@ -490,8 +509,36 @@ class Session:
             del side["events"][:-EVENTS]
         self._tell(e)
 
+    def chat(self):
+        """Refuses what only a chat takes."""
+        if self.ui != "chat":
+            raise Conflict("this session runs in a terminal: attach to it there (run.sh --attach)")
+
+    def type(self, data):
+        """What someone attached to a terminal session typed."""
+        if self.ui == "terminal" and self.exit is None:
+            self._ctl({"in": base64.b64encode(data).decode()})
+
+    def resize(self, rows, cols):
+        """An attached terminal's size, for the session's own to take."""
+        if self.ui == "terminal" and self.exit is None and all(isinstance(n, int) and 0 < n < 10000 for n in (rows, cols)):
+            self._ctl({"size": [rows, cols]})
+
+    def printed(self, most=TAIL, since=None):
+        """The last of what a terminal session printed, as its holder kept it (all of it with
+        `most` None), or what it printed from its byte `since` on (someone attaching anew, who saw
+        the rest). Caller holds `lock`: up to what was handed on so far, and not a byte more."""
+        try:
+            with open(self.dir / "out", "rb") as out:
+                start = 0 if most is None else max(0, self.offset - most)
+                out.seek(min(self.offset, max(0, since)) if isinstance(since, int) else start)
+                return out.read(self.offset - out.tell())
+        except OSError:
+            return b""
+
     def side(self, sid, text, close=False):
         """A question for a side chat (a new one without `sid`), or the end of one. Says which."""
+        self.chat()
         with self.lock:
             if close:
                 if self.sides.pop(str(sid), None) is None:
@@ -527,6 +574,7 @@ class Session:
         `nonce`, the page's own name for the message, goes on its event: the page knows it as the
         one it already shows, and a message sent again under it (the page could not tell it
         arrived) is taken once."""
+        self.chat()
         images, files = pictures(images), uploads(files)
         if not isinstance(text, str) or not (text.strip() or images or files):
             raise ValueError("a prompt is text")
@@ -556,6 +604,7 @@ class Session:
 
     def tell(self, command):
         """interrupt, answer, model, effort, task, background: straight to the bridge, which knows what they mean."""
+        self.chat()
         with self.lock:
             if command.get("type") == "answer":
                 for ask in self.events:
@@ -568,8 +617,13 @@ class Session:
                 self.info[command["type"]] = command.get("id", command.get("level"))
                 self.all.changed(self)
 
-    def snapshot(self):
-        """Everything a page needs to draw the session from nothing. Caller holds `lock`."""
+    def snapshot(self, most=TAIL, since=None):
+        """Everything a page needs to draw the session from nothing; of a terminal's, the last of
+        what it printed (`most` bytes, all with None; or from its byte `since` on) and how many
+        bytes it has printed by now (`offset`). Caller holds `lock`."""
+        if self.ui == "terminal":
+            return {"type": "terminal", "printed": base64.b64encode(self.printed(most, since)).decode(), "offset": self.offset,
+                    "session": self.summary()}
         return {"type": "snapshot", "events": self.events, "info": self.info, "todos": self.todos, "tasks": self.tasks,
                 "sides": list(self.sides.values()), "ready": self.ready, "status": self.status(), "session": self.summary()}
 
@@ -601,6 +655,8 @@ class Session:
         """Takes over from the ended session of its run: its name, the prompts and picks that never
         reached its agent, and the turn or question it was stopped in. Caller holds `lock`."""
         self.title = self.title or old.title
+        if "terminal" in (self.ui, old.ui):  # nothing of a conversation to take over, either way
+            return
         if old.resuming:  # stopped again before it could carry on
             self.resuming = old.resuming
         elif old.stopped_in in ("working", "question"):
@@ -611,9 +667,12 @@ class Session:
             self.prompt(command.get("text", ""), command.get("images"), command.get("files"))
 
     def status(self):
-        """starting until the agent is ready, then what its bridge says: working, idle, question."""
+        """starting until the agent is ready, then what its bridge says: working, idle, question.
+        A terminal's says nothing of itself: it works for as long as it runs."""
         if self.exit is not None:
             return None
+        if self.ui == "terminal":
+            return "working"
         return self.state if self.ready else "starting"
 
     def shown(self):
@@ -692,12 +751,14 @@ class Sessions:
         with self.lock:
             return [s for s in self.sessions.values() if s.exit is None]
 
-    def start(self, *, argv, cwd, env=None, ui="chat", run_id="", key="", meta=None, info=None, prompt=None):
+    def start(self, *, argv, cwd, env=None, ui="chat", run_id="", key="", meta=None, info=None, prompt=None, title="", size=None):
         """A new session running `argv`, or the live one of the same `key` it would double: two
         containers of one run would push over each other. Returns it, and whether it is new. An
         ended one of that key goes: a run is one session however often it is resumed, and the new
         one takes over from it (carry()). `prompt` ({text, images}) is a new one's first message,
-        there before anything it prints: checked first, so no session is started for one refused."""
+        there before anything it prints: checked first, so no session is started for one refused.
+        A terminal's has a `title` instead, what a list names it by, and its terminal's `size`
+        (rows, columns) to start with."""
         if ui not in UIS:
             raise ValueError(f"a session is one of: {', '.join(UIS)}")
         if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
@@ -708,6 +769,11 @@ class Sessions:
             raise ValueError("a session's key is text, its meta and info objects")
         if env is not None and not (isinstance(env, dict) and all(isinstance(v, str) for v in env.values())):
             raise ValueError("a session's environment is names and values")
+        if not isinstance(title, str) or (ui == "terminal" and prompt is not None):
+            raise ValueError("a terminal session has a title, a chat a first message")
+        if size is not None and not (isinstance(size, (list, tuple)) and len(size) == 2
+                                     and all(isinstance(n, int) and 0 < n < 10000 for n in size)):
+            raise ValueError("a terminal's size is its rows and columns")
         if prompt is not None:
             if not isinstance(prompt, dict) or not isinstance(prompt.get("text", ""), str):
                 raise ValueError("a prompt is text")
@@ -723,7 +789,8 @@ class Sessions:
                     return s, False
                 ended = ended or s
                 self.drop(s)
-            s = Session(self, ui=ui, run_id=run_id, key=key, argv=argv, cwd=cwd, env=env, meta=meta, info=info)
+            s = Session(self, ui=ui, run_id=run_id, key=key, argv=argv, cwd=cwd, env=env, meta=meta, info=info,
+                        title=" ".join(title.split())[:140], size=tuple(size) if size else None)
             if ended:
                 s.carry(ended)
             self.sessions[s.id] = s
@@ -748,12 +815,13 @@ class Sessions:
 
     # --- for a client that draws one, or lists them all ------------------------------------------------
 
-    def listen(self, s):
+    def listen(self, s, most=TAIL, since=None):
         """A session's conversation so far and a queue of what comes after it, in one step, so no
-        event is lost or doubled; `None` on the queue ends it (so does an ended session, at once)."""
+        event is lost or doubled; `None` on the queue ends it (so does an ended session, at once).
+        A terminal's: the last of what it printed, then bytes as they come, and how it ended."""
         q = queue.Queue()
         with self.lock:
-            first = s.snapshot()
+            first = s.snapshot(most, since) if s.ui == "terminal" else s.snapshot()
             if s.exit is None:
                 s.listeners.append(q)
             else:

@@ -14,7 +14,11 @@ or {"error": {"kind": NotFound | Conflict | ValueError | Failed, "message": …}
 after their answer, a line per message, until the client hangs up:
 
     attach {id}    {"ok": the conversation's snapshot}, then {"event": …} each; {"end": true}
-                   once the session has ended
+                   once the session has ended. A terminal session's: {"ok": {type: terminal,
+                   printed: the last of what it printed (`most` bytes of it, all with null; or
+                   from its byte `since` on), in base64, offset: how many bytes it printed by
+                   then}}, then {"o": base64} as it prints, and the client's own lines the other
+                   way: {"in": base64} (what was typed), {"size": [rows, cols]}
     watch          {"ok": [every session's summary]}, then {"session": summary} for one that
                    changed and {"gone": id} for one forgotten
 
@@ -22,6 +26,7 @@ and {"ping": true} in between, which keeps whatever is in between from timing it
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import queue
@@ -135,7 +140,7 @@ class Daemon:
                     raise ValueError("a request's args are an object")
                 stream = STREAMS.get(op)
                 if stream:
-                    return stream(self, args, send, lambda q: self._hangup(conn, q))
+                    return stream(self, args, send, lambda q, said=None: self._hangup(reader, q, said))
                 handler = OPS.get(op)
                 if handler is None:
                     raise ValueError(f"no such op: {op!r}")
@@ -152,6 +157,10 @@ class Daemon:
         except OSError:  # the client went
             pass
         finally:
+            try:  # hung up for good: a thread that still reads what the client sends holds it open otherwise
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             conn.close()
             with self.lock:
                 self.clients -= 1
@@ -160,13 +169,18 @@ class Daemon:
     # --- what goes on after its answer ---------------------------------------------------------------
 
     @staticmethod
-    def _hangup(conn, q):
-        """Puts HANGUP on `q` once the client has hung up (a closed tab): a stream sends nothing more
-        to read after its request, so the end of what it sends is all there is to wait for."""
+    def _hangup(reader, q, said=None):
+        """Puts HANGUP on `q` once the client has hung up (a closed tab, a terminal that went).
+        Until then, each line it sends after its request goes to `said` (what someone attached to
+        a terminal session types); a stream that takes none just waits for the end."""
         def wait():
             try:
-                while conn.recv(4096):
-                    pass
+                for line in reader:
+                    if said:
+                        try:
+                            said(json.loads(line))
+                        except (ValueError, TypeError, KeyError, AttributeError):
+                            pass
             except OSError:
                 pass
             q.put(HANGUP)
@@ -174,10 +188,16 @@ class Daemon:
 
     def _attach(self, args, send, hangup):
         s = self.sessions.get(args["id"])
-        first, q = self.sessions.listen(s)
+        first, q = self.sessions.listen(s, args.get("most", held.TAIL), args.get("since"))
+
+        def said(message):  # of a terminal session: what was typed, and the size of the terminal it is shown in
+            if "in" in message:
+                s.type(base64.b64decode(message["in"]))
+            elif "size" in message:
+                s.resize(*message["size"])
         try:
             send({"ok": first})
-            hangup(q)
+            hangup(q, said)
             while not self.closing.is_set():
                 try:
                     event = q.get(timeout=PING)
@@ -189,7 +209,7 @@ class Daemon:
                 if event is None:
                     send({"end": True})
                     return
-                send({"event": event})
+                send({"o": base64.b64encode(event).decode()} if isinstance(event, bytes) else {"event": event})
         finally:
             self.sessions.unlisten(s, q)
 
@@ -224,7 +244,7 @@ class Daemon:
 def _start(d, a):
     s, new = d.sessions.start(argv=a["argv"], cwd=a["cwd"], env=a.get("env"), ui=a.get("ui", "chat"),
                               run_id=a.get("run_id", ""), key=a.get("key", ""), meta=a.get("meta"), info=a.get("info"),
-                              prompt=a.get("prompt"))
+                              prompt=a.get("prompt"), title=a.get("title", ""), size=a.get("size"))
     with d.sessions.lock:
         return {"session": s.summary(), "new": new}
 

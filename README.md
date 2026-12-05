@@ -33,7 +33,17 @@ echo '{"group": "work", "repo": "https://github.com/me/my-repo"}' > ~/.config/cl
 claude-sandbox --project my-repo                   # build + fresh run (generates a RUN_ID); the same as <checkout>/run.sh
 claude-sandbox --project my-repo --resume a1b2c3   # re-attach to an existing run: its branch and its conversation
 claude-sandbox --project my-repo --branch fix/x    # a fresh run on an existing branch (a pull request's), not one of its own
+claude-sandbox --list                              # what runs on this machine, started here or in the web UI
+claude-sandbox --attach a1b2c3                     # this terminal on one of them again (by its run's or its session's id)
+claude-sandbox --stop a1b2c3                       # stop one, and forget it
 ```
+
+In a terminal, a run does not end with the terminal: it is a session of the
+[session daemon](#the-session-daemon), with your terminal attached to it. Close the window, or
+detach with **Ctrl-P Ctrl-Q**, and it runs on; `--attach` brings it back, here or over another
+SSH connection, and the web UI lists it with its project's sessions. It ends when its agent does
+(its status is then `run.sh`'s), or with `--stop`. Without a terminal (a pipe, a script) the run
+is the `run.sh` process itself, as it ever was.
 
 The host needs Docker with the [Sysbox](https://github.com/nestybox/sysbox) runtime (for the
 `permissions` plugin's `docker` option, off by default), `git`, `jq`, `curl` and [uv](https://docs.astral.sh/uv/) (which brings Python),
@@ -503,12 +513,12 @@ the code to it.
 | 3 | [src/services/credproxy](src/services/credproxy) | `credential-proxy.sh` (`credential_proxy_serve`), `proxy.py`: see [The credential proxy](#the-credential-proxy) | `credential-proxy.sh` (`credential_proxy_forward`), `forward.py` |
 | 4 | [src/interfaces/plugin](src/interfaces/plugin) | `plugins.py` (which plugins run), `plugins.sh` (sources their `host.sh` and `web.sh`; `web_*`, `plugin_siblings`, `plugin_spec`), `config.sh` (`plugin_config`) | `plugins.sh` (runs their `root-init.sh` and `agent-init.sh`, hands their `settings.json` to the agent service) |
 | 4 | [src/interfaces/agent](src/interfaces/agent) | `agents.py` (which agent runs, and its version), `agents.sh` (sources its `home.sh` and `host.sh`) | `agents.sh` (runs its `agent-init.sh` and `launch.sh`, says who it is, opens and closes its briefing) |
-| 5 | [src/interfaces/driver](src/interfaces/driver) | `config.py`, `scopes.py`, `auth.py`, `kernel.json` (the configuration, `REPO_URL` among it), `catalog.py` (what the sandbox ships, for a driver), `agents.py` (an agent's hooks, run for a driver), `runs.py` (a run, and what a driver may ask without starting one), `sessions.py` (the runs held on this machine, for a driver: a run as a session of the session daemon), `stage.sh` (the host stages, in order) | `root-stage.sh`, `agent-stage.sh` (the boot's stages, in order) |
+| 5 | [src/interfaces/driver](src/interfaces/driver) | `config.py`, `scopes.py`, `auth.py`, `kernel.json` (the configuration, `REPO_URL` among it), `catalog.py` (what the sandbox ships, for a driver), `agents.py` (an agent's hooks, run for a driver), `runs.py` (a run, and what a driver may ask without starting one), `sessions.py` (the runs held on this machine, for a driver: a run as a session of the session daemon), `terminal.py` (a terminal attached to one), `stage.sh` (the host stages, in order) | `root-stage.sh`, `agent-stage.sh` (the boot's stages, in order) |
 | — | [src/common](src/common) | `SANDBOX` (the checkout), `Die` (a refusal), `say` (a line said at once): for layers 3, 4 and 5 | — |
 
 A driver is anything that starts runs for someone: [drivers/cli](drivers/cli) is `run.sh`, a run
-in your terminal, and [drivers/web](drivers/web) the web UI's server. Both use the one driver
-interface: its Python (`interfaces.driver.host`: `config`, `scopes`, `auth`, `catalog`, `agents`, `runs`, `sessions`) in their own
+with your terminal attached to it, and [drivers/web](drivers/web) the web UI's server. Both use the one driver
+interface: its Python (`interfaces.driver.host`: `config`, `scopes`, `auth`, `catalog`, `agents`, `runs`, `sessions`, `terminal`) in their own
 process, and, for a run that must outlive them, a session: the same run as a process of its own
 (`runs.command()`, which takes `run.sh`'s arguments), held by the session daemon (`sessions`).
 
@@ -517,11 +527,12 @@ process, and, for a run that must outlive them, a session: the same run as a pro
 A run that must outlive whoever started it is a **session**: its process is held, and all that
 is known of it kept, by one daemon per user ([src/services/sandbox/host](src/services/sandbox/host):
 `daemon.py`, started by the first driver that asks and gone again a minute after nothing runs and
-nobody asks). So no driver owns a session: what the web UI started, `run.sh --list` lists, and a
-restart of either ends nothing.
+nobody asks). So no driver owns a session: what the web UI started, `run.sh --list` lists, what
+`run.sh` started in a terminal is on the dashboard, and neither a restart of the server nor a
+closed terminal ends anything.
 
 ```
- driver (the web UI's server, run.sh --list)        the driver interface's sessions.py
+ driver (the web UI's server, run.sh)                the driver interface's sessions.py, terminal.py
       │  start · list · attach · prompt · tell · stop · remove · watch
       ▼                                             one JSON line a request, on
  session daemon   daemon.py, sessions.py           ~/.local/state/claude-sandbox/sessions/daemon.sock
@@ -529,7 +540,8 @@ restart of either ends nothing.
       │  and a chat's conversation: its events folded, the prompts typed before its agent
       │  was ready, the question that is open, its side chats
       ▼
- holder.py, one per session    keeps what the process prints, takes what it is sent
+ holder.py, one per session    keeps what the process prints, takes what it is sent; on pipes (a
+      │                        chat) or on a terminal of its own (a run started in a terminal)
       ▼
  the run, as a process of its own (runs.command()): the host stage, the image, the container
 ```
@@ -553,7 +565,18 @@ restart of either ends nothing.
 - **Agent-agnostic**: the daemon knows the chat events of `container/chat-wire.mjs` and no agent;
   what a session runs (`argv`) and what it is a session of (`meta`) are its starter's business.
 
-`run.sh --list` prints them: each session's id, project, run, role, status, start and name.
+- **Two kinds of session.** A *chat* is an agent behind its chat bridge, on pipes: the daemon
+  understands what it prints, and keeps its conversation. A *terminal* session is a run on a
+  terminal of its own (its holder's), which is what `run.sh` starts in a terminal: bytes both ways,
+  nothing of them understood, what it printed kept by its holder alone. Whoever attaches
+  ([terminal.py](src/interfaces/driver/host/terminal.py)) is shown the last of that, then what
+  comes, types into it, and has its terminal's size taken over; a daemon that went meanwhile is
+  attached to anew from the last byte shown, without a word. The web UI lists a terminal session
+  with its project's (it works until it ends, and is stopped and deleted there like any), and its
+  page says where to attach.
+
+`run.sh --list` prints them: each session's id, project, run, role, status, start and name;
+`run.sh --attach <id>` and `run.sh --stop <id>` take a session's id or its run's.
 
 **Where new code goes.** What every driver should see or do of a held run (a new thing to ask of
 a session, a new kind of session): the session daemon, and the driver interface's `sessions`.
@@ -1798,7 +1821,7 @@ sits beside it, each kind in a directory of its own.
 | [src/interfaces/plugin/](src/interfaces/plugin), [src/interfaces/agent/](src/interfaces/agent) | **layer 4, what a plugin and an agent are written against**: which of them run (`host/plugins.py`, `host/agents.py`), what their `host.sh` / `web.sh` are sourced with (`host/plugins.sh`: `web_*`, `plugin_config`; `host/agents.sh`), what runs their stages in the image (`container/`) |
 | [src/common/](src/common) | **beside the layers**: the checkout's path, a refusal (`Die`), a line said (`say`), for layers 3, 4 and 5 |
 | [src/interfaces/driver/](src/interfaces/driver) | **layer 5, what a driver is written against, and where a run is put together**: project config and settings (`host/config.py`, `scopes.py`), named authentications (`auth.py`), the sandbox's own settings (`kernel.json`), the run (`runs.py`), the runs held on this machine (`sessions.py`), its host stages in order (`stage.sh`), the boot's stages in order (`container/`) |
-| [drivers/cli/](drivers/cli) | the command line driver: `run.sh` (the launcher, in the uv environment), `main.py` (a run in this terminal; `--list`, the sessions held on this machine) |
+| [drivers/cli/](drivers/cli) | the command line driver: `run.sh` (the launcher, in the uv environment), `main.py` (a run as a session with this terminal attached; `--list`, `--attach`, `--stop`: the sessions held on this machine) |
 | [drivers/web/](drivers/web) | **the web UI's server**, a driver: `main.py` (starts it), `api/` (the routes by resource, and their shapes in `api/models.py`), `front.py` and `proxy.py` (the guard, a tunnel to a plugin's server such as `code serve-web`, demo subdomains), `domain/` (sessions, projects, plugins, authentications, sign-ins: what the server is about, HTTP aside), `infra/` (paths, the plugin servers' sockets, files written in one step), `serve.sh` (starts it in the uv environment), `serve-oauth.sh` (the same behind Google sign-in) |
 | [web/](web) | the web UI's pages — a React app (Vite, TypeScript): the dashboard and a session's chat (`src/pages`), their components by feature (`src/components`), `src/hooks`, `src/api`, `src/lib`, `src/styles` |
 | [agents/](agents) | the agents themselves |

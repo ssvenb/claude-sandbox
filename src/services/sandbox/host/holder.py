@@ -2,33 +2,60 @@
 """Holds one session's process, so that it outlives the session daemon (sessions.py: a restart, an
 update) and whichever driver started it.
 
-    holder.py DIR -- ARGV...
+    holder.py DIR [--pty ROWSxCOLS] -- ARGV...
 
-Runs ARGV on pipes (a chat: stdout and stderr merged), in a session of its own, and keeps all it
+Runs ARGV on pipes (a chat: stdout and stderr merged), or with --pty on a terminal of its own of
+that size (a run someone attaches their terminal to), in a session of its own, and keeps all it
 prints in DIR/out. The daemon talks to it over DIR/sock in JSON lines. Its first line is
 {"from": N}: the output from byte N on (negative: the last -N bytes), answered by {"from": M}
 (where it really starts) and then {"o": base64} as it comes; then {"in": base64} and
-{"eof": true} (closes its stdin) go the other way. Once the process has ended, a client is
+{"eof": true} (closes its stdin; nothing on a terminal, which is hung up instead) go the other way,
+and {"size": [rows, cols]} for a terminal that changed its size. Once the process has ended, a client is
 told {"exit": code} after its output, and the holder leaves (DIR/exit has the code too) — not
 before a client has heard it, so a daemon that was away when it ended still learns how.
 """
 import base64
+import fcntl
 import json
 import os
 import queue
 import select
 import socket
 import subprocess
+import struct
 import sys
+import termios
 import threading
 from pathlib import Path
 
 
+def resize(fd, rows, cols):
+    """The terminal's size, which its foreground process hears of (SIGWINCH)."""
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
+def on_terminal(argv, rows, cols):
+    """ARGV on a terminal of its own, which it controls (so Ctrl-C and a resize reach what runs in
+    it): its pid, and the terminal's other end, to read and to write."""
+    ours, theirs = os.openpty()
+    resize(ours, rows, cols)
+    child = subprocess.Popen(argv, stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True,
+                             preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+    os.close(theirs)
+    return child.pid, ours
+
+
 def main():
-    folder, argv = Path(sys.argv[1]), sys.argv[3:]
-    child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             start_new_session=True)  # a group of its own, to stop as one
-    pid, out_fd, in_fd = child.pid, child.stdout.fileno(), child.stdin.fileno()
+    folder, rest = Path(sys.argv[1]), sys.argv[2:]
+    terminal = rest[0] == "--pty"
+    if terminal:
+        rows, cols = (int(n) for n in rest[1].split("x"))
+        pid, out_fd = on_terminal(rest[3:], rows, cols)
+        in_fd = out_fd
+    else:
+        child = subprocess.Popen(rest[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 start_new_session=True)  # a group of its own, to stop as one
+        pid, out_fd, in_fd = child.pid, child.stdout.fileno(), child.stdin.fileno()
     log = open(folder / "out", "a+b", buffering=0)
     (folder / "pid").write_text(str(pid))
     total = 0
@@ -43,7 +70,8 @@ def main():
                     data = data[os.write(in_fd, data):]
             except OSError:
                 return
-        os.close(in_fd)
+        if not terminal:  # a terminal is read from the same end: it is hung up, not closed
+            os.close(in_fd)
     threading.Thread(target=feed, daemon=True).start()
 
     def since(n):
@@ -68,9 +96,11 @@ def main():
             clients.pop(c, None)
             return False
 
-    def told(c):
-        """Once the process has ended, a client that has heard it all is done with, and so are we."""
-        if code is not None and send(c, {"exit": code}):
+    def told(heard):
+        """Once the process has ended, the clients that have heard it all are done with, and so are
+        we: every one of `heard`, not the first alone (a daemon on its way out and the one that
+        takes its place may both be attached for a moment)."""
+        if code is not None and [c for c in list(heard) if send(c, {"exit": code})]:
             (folder / "sock").unlink(missing_ok=True)
             sys.exit(0)
 
@@ -89,8 +119,7 @@ def main():
                     code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
                     (folder / "exit").write_text(str(code))
                     inbox.put(None)
-                    for c in attached():
-                        told(c)
+                    told(attached())
                     continue
                 total += len(data)
                 log.write(data)
@@ -119,11 +148,16 @@ def main():
                         start, data = since(int(msg["from"]))
                         clients[r][1] = True
                         if send(r, {"from": start}) and (not data or send(r, {"o": base64.b64encode(data).decode()})):
-                            told(r)
+                            told([r])
                     elif "in" in msg and code is None:
                         inbox.put(base64.b64decode(msg["in"]))
                     elif msg.get("eof"):
                         inbox.put(None)
+                    elif terminal and "size" in msg and code is None:
+                        try:
+                            resize(out_fd, int(msg["size"][0]), int(msg["size"][1]))
+                        except (OSError, ValueError, TypeError, IndexError, struct.error):
+                            pass
                     if r not in clients:  # a send to it failed
                         break
 

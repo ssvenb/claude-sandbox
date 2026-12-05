@@ -5,6 +5,8 @@ other driver sees it and may talk to it.
 
     held = connect()                    the session daemon of this user (started when none answers)
     held.run(project, kind, run_id, …)  a chat session of a run: {"session": summary, "new": …}
+    held.terminal(args, …)              the same run on a terminal of its own, to attach one's
+                                        own to (terminal.py): what run.sh is in a terminal
     held.list(), held.get(id), held.snapshot(id), held.prompt(id, …), held.tell(id, command),
     held.side(id, …), held.stop(id), held.remove(id), held.attach(id), held.watch()
 
@@ -39,6 +41,7 @@ def key(project, run_id):
 
 class Sessions(_client.Client):
     """The session daemon, as a driver asks it."""
+    NotFound, Conflict, Failed = NotFound, Conflict, Failed
 
     def run(self, project, kind, run_id, role="", branch="", info=None, task=None, images=None):
         """A chat session of `project`'s run `run_id`, new (`kind` run) or resumed (resume), with
@@ -54,6 +57,27 @@ class Sessions(_client.Client):
                           ui="chat", run_id=run_id, key=key(project, run_id),
                           meta={"project": project, "kind": kind, "role": role, "branch": branch}, info=info,
                           prompt={"text": task or "", "images": images} if task or images else None)
+
+
+    def terminal(self, args, *, project="", kind="run", run_id, role="", branch="", title="", size=None):
+        """A run on a terminal of its own, to attach to (terminal.attach): `args` are run.sh's, the
+        run's id among them, and it starts in this process's directory with its environment.
+        {"session": its summary, "new": whether it was started now}. Without a project the
+        directory is what makes it one run."""
+        if not RUN_ID.fullmatch(run_id or ""):
+            raise ValueError("a run id is 6 hex chars")
+        where = os.getcwd()
+        return self.start(argv=[*runs.command(), *args], cwd=where, env=dict(os.environ), ui="terminal", run_id=run_id,
+                          key=key(project or where, run_id), title=title, size=size,
+                          meta={"project": project, "kind": kind, "role": role, "branch": branch, "cwd": where})
+
+    def find(self, name):
+        """The session `name` names: by its id, or by its run's (the live one first). NotFound without one."""
+        listed = self.list()
+        for s in sorted(listed, key=lambda s: s["exit"] is not None):
+            if name in (s["id"], s["run_id"]):
+                return s
+        raise NotFound(f"no session {name!r}: `--list` says which there are")
 
 
 def connect(folder=None) -> Sessions:

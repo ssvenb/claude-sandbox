@@ -35,7 +35,7 @@ def held(monkeypatch, tmp_path):
         pass
     holds = Holds()
     holds.all = sessions.Sessions(tmp_path / "state")
-    monkeypatch.setattr(sessions, "hold", lambda folder, argv, cwd, env=None: holds.append((folder, argv, cwd)))
+    monkeypatch.setattr(sessions, "hold", lambda folder, argv, cwd, env=None, size=None: holds.append((folder, argv, cwd)))
     monkeypatch.setattr(sessions.Session, "_attach", lambda self, start, tries=100: setattr(self, "pid", 4242))
     monkeypatch.setattr(sessions.Session, "_ctl", lambda self, message: self.__dict__.setdefault("ctl", []).append(message))
     global ALL
@@ -431,7 +431,7 @@ def test_a_session_talks_to_its_holder_on_its_socket(monkeypatch, tmp_path):
     monkeypatch.setattr(sessions.Session, "_ctl", CTL)
     s = sessions.Session.__new__(sessions.Session)
     s.all, s.lock = ALL, ALL.lock
-    s.id, s.run_id, s.dir = "x", "0a1b2c", tmp_path / "s/x"
+    s.id, s.ui, s.run_id, s.dir = "x", "chat", "0a1b2c", tmp_path / "s/x"
     s._fresh()
     s.dir.mkdir(parents=True)
     with pytest.raises(FileNotFoundError):
@@ -584,7 +584,7 @@ def test_a_session_that_is_not_one_is_refused_and_starts_nothing(held, bad, erro
 
 def test_a_session_runs_under_its_holder_in_a_folder_of_its_own_with_its_starters_environment(monkeypatch):
     started = []
-    monkeypatch.setattr(sessions, "hold", lambda folder, argv, cwd, env=None: started.append((folder, argv, cwd, env)))
+    monkeypatch.setattr(sessions, "hold", lambda folder, argv, cwd, env=None, size=None: started.append((folder, argv, cwd, env)))
     s, new = ALL.start(argv=["run.sh", "--chat"], cwd="/home/me", env={"SANDBOX_WEB_BIND": "127.0.0.1"}, run_id="0a1b2c",
                        key="/p/0a1b2c", meta={"project": "/p", "role": "coder"})
     assert new and ALL.sessions == {s.id: s} and s.dir == ALL.dir / s.id
@@ -761,3 +761,140 @@ def test_a_first_message_is_there_before_anything_the_session_prints_and_only_a_
     assert new and [e["type"] for e in s.events] == ["user", "boot"] and s.title == "first, please"
     same, new = ALL.start(argv=["x"], cwd="/", key="k", prompt={"text": "not for a run that is live"})
     assert same is s and not new and [e["type"] for e in s.events].count("user") == 1
+
+
+# ---- a run on a terminal of its own -----------------------------------------------------------------
+
+def terminal(**kw):
+    s, _ = ALL.start(**{"argv": ["run.sh"], "cwd": "/", "ui": "terminal", "run_id": "0a1b2c", "key": "/p/0a1b2c", **kw})
+    return s
+
+
+def test_a_terminal_session_runs_on_a_terminal_of_its_size_and_is_named_by_its_title(held, monkeypatch):
+    sized = []
+    monkeypatch.setattr(sessions, "hold", lambda folder, argv, cwd, env=None, size=None: sized.append(size))
+    s = terminal(title="  fix\n the board ", size=[30, 100])
+    assert sized == [(30, 100)] and s.summary()["ui"] == "terminal"
+    assert (s.title, s.status(), s.shown(), s.summary()["ready"]) == ("fix the board", "working", "working", False)
+    terminal(key="other")  # one not told its size: a terminal's usual
+    assert sized[-1] == sessions.SIZE
+    start()  # a chat is on pipes
+    assert sized[-1] is None
+
+
+@pytest.mark.parametrize("bad, error", [
+    ({"size": [0, 80]}, "rows and columns"), ({"size": [24]}, "rows and columns"), ({"size": "24x80"}, "rows and columns"),
+    ({"size": [24, 80.5]}, "rows and columns"), ({"title": 7}, "a terminal session has a title"),
+    ({"prompt": {"text": "hi"}}, "a terminal session has a title"),
+])
+def test_a_terminal_session_that_is_not_one_is_refused(held, bad, error):
+    with pytest.raises(ValueError, match=error):
+        terminal(**bad)
+    assert held == []
+
+
+def test_what_a_terminal_session_prints_goes_to_whoever_is_attached_and_nothing_is_kept(held):
+    s = terminal()
+    (s.dir / "out").write_bytes(b"printed before anyone attached, ")  # as its holder keeps it
+    s._data(b"printed before anyone attached, ")
+    first, q = ALL.listen(s)
+    assert first == {"type": "terminal", "printed": base64.b64encode(b"printed before anyone attached, ").decode(),
+                     "offset": 32, "session": s.summary()}
+    with open(s.dir / "out", "ab") as out:
+        out.write(sessions.RS + b'{"type": "ready"}\n\x1b[2J')
+    s._data(sessions.RS + b'{"type": "ready"}\n\x1b[2J')  # bytes, whatever they are: nothing of them is understood
+    assert q.get_nowait() == sessions.RS + b'{"type": "ready"}\n\x1b[2J' and s.events == [] and s.ready is False
+    assert s.offset == len((s.dir / "out").read_bytes())
+    assert base64.b64decode(ALL.listen(s, 5)[0]["printed"]) == b"\n\x1b[2J"  # the last of it
+    assert base64.b64decode(ALL.listen(s, None)[0]["printed"]).startswith(b"printed before")  # or all of it
+    with open(s.dir / "out", "ab") as out:
+        out.write(b"written by its holder, not handed on yet")
+    assert len(base64.b64decode(ALL.listen(s, None)[0]["printed"])) == s.offset  # not a byte ahead of what follows
+    # Someone attaching anew, who saw its first 32 bytes: the rest, whatever `most` says.
+    again = ALL.listen(s, 3, since=32)[0]
+    assert base64.b64decode(again["printed"]) == sessions.RS + b'{"type": "ready"}\n\x1b[2J' and again["offset"] == s.offset
+    assert ALL.listen(s, since=10 ** 9)[0]["printed"] == "" and ALL.listen(s, since=-5)[0]["offset"] == s.offset
+    s._end(3)
+    assert [q.get_nowait() for _ in range(q.qsize())] == [{"type": "exit", "code": 3}, None] and s.status() is None
+
+
+def test_what_is_typed_and_the_terminals_size_go_to_its_holder(held):
+    s = terminal()
+    s.type(b"ls\r\x03")
+    s.resize(40, 120)
+    s.resize(0, 120)  # not a size
+    s.resize("40", 120)
+    assert s.ctl == [{"in": base64.b64encode(b"ls\r\x03").decode()}, {"size": [40, 120]}]
+    s._end(0)
+    s.type(b"x")
+    s.resize(40, 120)
+    assert len(s.ctl) == 2  # ended: nobody to tell
+    chat = start()
+    chat.type(b"x")
+    chat.resize(40, 120)
+    assert "ctl" not in chat.__dict__  # a chat takes prompts, not keys
+
+
+def test_a_terminal_session_takes_nothing_of_a_chat():
+    s = terminal()
+    for ask in (lambda: s.prompt("hi"), lambda: s.tell({"type": "interrupt"}), lambda: s.side(None, "why?")):
+        with pytest.raises(sessions.Conflict, match="runs in a terminal"):
+            ask()
+    assert "ctl" not in s.__dict__ and s.events == []
+
+
+def test_a_run_resumed_the_other_way_takes_over_the_name_and_nothing_of_a_conversation():
+    """Regression: a terminal run always shows as working, so a chat that resumed one told its
+    agent it had been stopped mid-turn; and a terminal that resumed a chat was refused its prompts."""
+    was = terminal(title="in a terminal")
+    was._end(0)
+    chat = ready(start("resume", "0a1b2c"))
+    assert (chat.title, chat.resuming, sent(chat)) == ("in a terminal", None, [])
+    chat.prompt("typed, never sent")
+    other = start("resume", "ffffff", task="waiting")
+    other._end(0)
+    again = terminal(run_id="ffffff", key="/p/ffffff")
+    assert again.title == "waiting" and again.waiting == [] and "ctl" not in again.__dict__
+
+
+def test_a_terminal_session_is_taken_back_as_one_by_the_next_daemon(held):
+    s = terminal(title="kept")
+    s._data(b"x" * 10)
+    ALL.save()
+    after = sessions.Sessions(ALL.dir)
+    after.restore()
+    [back] = after.sessions.values()
+    assert (back.ui, back.title, back.offset, back.status()) == ("terminal", "kept", 10, "working")
+
+
+def test_a_terminals_holder_is_asked_for_a_terminal_of_that_size(spawned, tmp_path, monkeypatch):
+    monkeypatch.delenv("INVOCATION_ID", raising=False)
+    sessions.hold(tmp_path, ["run.sh"], "/home", size=(30, 100))
+    [(cmd, _)] = spawned[0]
+    assert cmd == [sessions.sys.executable, str(sessions.HOLDER), str(tmp_path), "--pty", "30x100", "--", "run.sh"]
+
+
+def test_a_holder_that_went_without_telling_left_how_it_ended_written_down(monkeypatch, tmp_path):
+    """Regression: a holder that told another client and left was taken for killed (-1)."""
+    monkeypatch.setattr(sessions.Session, "_attach", ATTACH)
+    s = sessions.Session.__new__(sessions.Session)
+    s.all, s.lock = ALL, ALL.lock
+    s.id, s.ui, s.run_id, s.dir = "x", "chat", "0a1b2c", tmp_path / "s/x"
+    s._fresh()
+    s.dir.mkdir(parents=True)
+    holder = socket.socket(socket.AF_UNIX)
+    holder.bind(str(s.dir / "sock"))
+    holder.listen()
+    (s.dir / "pid").write_text("99")
+    s.exit = None
+    ALL.sessions[s.id] = s
+    s._attach(0)
+    c, _ = holder.accept()
+    (s.dir / "exit").write_text("6")
+    c.close()  # gone, without a word to us
+    for _ in range(200):
+        if s.exit is not None:
+            break
+        threading.Event().wait(0.02)
+    assert s.exit == 6
+    holder.close()

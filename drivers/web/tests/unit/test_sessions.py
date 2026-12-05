@@ -18,7 +18,7 @@ from services.sandbox.host import sessions as service
 def holds(monkeypatch, session_daemon):
     """Sessions held by no holder: what the daemon would start is noted, what it tells it kept (`ctl`)."""
     holds = type("Holds", (list,), {})()
-    monkeypatch.setattr(service, "hold", lambda folder, argv, cwd, env=None: holds.append((folder, argv, cwd, env)))
+    monkeypatch.setattr(service, "hold", lambda folder, argv, cwd, env=None, size=None: holds.append((folder, argv, cwd, env)))
     monkeypatch.setattr(service.Session, "_attach", lambda self, start, tries=100: setattr(self, "pid", 4242))
     monkeypatch.setattr(service.Session, "_ctl", lambda self, message: self.__dict__.setdefault("ctl", []).append(message))
     monkeypatch.setattr(state, "described", {})
@@ -333,3 +333,61 @@ def test_forgetting_a_run_says_what_failed_and_a_refusal_too(monkeypatch):
         raise Die("not a run id: 'x'")
     monkeypatch.setattr(agents, "forget_run", refuse)
     assert sessions.forget_run("x") == ["not a run id: 'x'"]
+
+
+# ---- a run someone started in a terminal ------------------------------------------------------------
+
+def terminal(holds, **more):
+    """A session run.sh started in a terminal, for the project /p: the daemon's, and its mirror here."""
+    real, _ = holds.all.start(**{"argv": ["run.sh"], "cwd": "/", "ui": "terminal", "run_id": "0a1b2c", "key": held.key("/p", "0a1b2c"),
+                                 "title": "fix the board", "meta": {"project": "/p", "kind": "run", "role": "coder", "branch": ""}, **more})
+    sessions.sync()
+    return real, state.sessions[real.id]
+
+
+def test_a_run_started_in_a_terminal_is_listed_with_the_projects_sessions(holds):
+    real, s = terminal(holds)
+    got = s.json()
+    assert (got["project"], got["run_id"], got["role"], got["status"], got["title"]) == ("/p", "0a1b2c", "coder", "working", "fix the board")
+    assert "ui" not in got  # the page draws it as any session: it works until it ends
+    assert start("resume", "0a1b2c") is s and len(holds) == 1  # the same run: no second container beside it
+
+
+def test_a_terminal_sessions_page_says_where_it_runs_and_hears_of_its_end(holds):
+    real, s = terminal(holds)
+    real._data(b"printed before the page opened")
+    first, following, stream = s.events()
+    assert first["type"] == "snapshot" and first["session"] == s.json() and first["ready"] is False
+    [notice] = first["events"]
+    assert notice["type"] == "notice" and f"run.sh --attach {s.id}" in notice["text"]
+    real._data(b"what it prints is for the terminal attached to it")
+    with holds.all.lock:
+        real._end(0)
+    assert list(following) == [{"event": {"type": "exit", "code": 0}}, {"end": True}]
+    stream.close()
+
+
+def test_a_terminal_session_takes_no_messages_from_the_page_but_is_stopped_and_deleted_there(holds, monkeypatch):
+    killed = []
+    monkeypatch.setattr(service.os, "killpg", lambda pid, sig: killed.append(pid))
+    monkeypatch.setattr(service, "remove_container", lambda run_id: None)
+    real, s = terminal(holds)
+    with pytest.raises(errors.Conflict, match="runs in a terminal"):  # 409
+        s.prompt("hi")
+    with pytest.raises(errors.Conflict, match="runs in a terminal"):
+        s.tell({"type": "interrupt"})
+    s.stop()
+    assert killed == [4242]
+    sessions.remove(s)
+    assert state.sessions == {} and holds.all.sessions == {}
+
+
+def test_a_terminal_run_lost_with_the_machine_is_its_users_to_start_again(holds):
+    """A chat is resumed for its user (revive()); what someone ran in a terminal is not turned into a chat."""
+    real, s = terminal(holds)
+    chat = start("resume", "ffffff")
+    with holds.all.lock:
+        for lost in (real, holds.real(chat)):
+            lost.revive = True
+            lost._end(-1)
+    assert [x.id for x in sessions.sync()] == [chat.id]

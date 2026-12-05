@@ -14,7 +14,7 @@ from services.sandbox.host import client, daemon, sessions
 @pytest.fixture
 def served(monkeypatch, tmp_path):
     """A daemon in this process over sessions of no holder: `served.all`, and `served.client`."""
-    monkeypatch.setattr(sessions, "hold", lambda folder, argv, cwd, env=None: None)
+    monkeypatch.setattr(sessions, "hold", lambda folder, argv, cwd, env=None, size=None: None)
     monkeypatch.setattr(sessions.Session, "_attach", lambda self, start, tries=100: setattr(self, "pid", 4242))
     monkeypatch.setattr(sessions.Session, "_ctl", lambda self, message: self.__dict__.setdefault("ctl", []).append(message))
     monkeypatch.setattr(daemon, "SETTLE", 0.01)
@@ -197,7 +197,7 @@ def test_a_daemon_takes_the_place_of_a_socket_one_left_behind(tmp_path):
 
 
 def test_an_idle_daemon_leaves_once_nothing_runs_and_nobody_asks(monkeypatch, tmp_path):
-    monkeypatch.setattr(sessions, "hold", lambda folder, argv, cwd, env=None: None)
+    monkeypatch.setattr(sessions, "hold", lambda folder, argv, cwd, env=None, size=None: None)
     monkeypatch.setattr(sessions.Session, "_attach", lambda self, start, tries=100: setattr(self, "pid", 4242))
     d = daemon.Daemon(sessions.Sessions(tmp_path / "state"), idle=0.1)
     thread = threading.Thread(target=d.serve, daemon=True)
@@ -243,3 +243,49 @@ def test_a_daemon_that_went_as_it_was_asked_is_asked_once_more(served, monkeypat
     served.close()
     with pytest.raises(client.Failed):
         quiet.list()
+
+
+def test_a_terminal_session_is_attached_to_both_ways(served):
+    told, s = started(served, ui="terminal", title="fix it", size=[30, 100])
+    assert (told["session"]["ui"], told["session"]["title"], told["session"]["status"]) == ("terminal", "fix it", "working")
+    (s.dir / "out").write_bytes(b"0123456789")
+    s._data(b"0123456789")
+    stream = served.client.attach(s.id, most=4)
+    messages = iter(stream)
+    first = next(messages)["ok"]
+    assert first["type"] == "terminal" and base64.b64decode(first["printed"]) == b"6789"
+    assert stream.send({"in": base64.b64encode(b"ls\r").decode()}) and stream.send({"size": [40, 120]})
+    assert stream.send({"junk": 1}) and stream.send({"size": "wide"}) and stream.send({"in": "%%"})  # none of them ends it
+    until(lambda: len(s.__dict__.get("ctl", [])) >= 2)
+    assert s.ctl[:2] == [{"in": base64.b64encode(b"ls\r").decode()}, {"size": [40, 120]}]
+    s._data(b"\x1b[2Jdrawn")
+    assert next(messages) == {"o": base64.b64encode(b"\x1b[2Jdrawn").decode()}
+    with served.all.lock:
+        s._end(5)
+    assert list(messages) == [{"event": {"type": "exit", "code": 5}}, {"end": True}]
+    assert not stream.send({"in": ""}) or True  # to a stream that ended: not an error
+    whole = next(iter(served.client.attach(s.id, most=None)))["ok"]
+    assert base64.b64decode(whole["printed"]) == b"0123456789" and whole["session"]["exit"] == 5
+
+
+def test_a_chat_takes_no_keys_from_whoever_attached(served):
+    _, s = started(served)
+    stream = served.client.attach(s.id)
+    next(iter(stream))
+    stream.send({"in": base64.b64encode(b"x").decode()})
+    stream.send({"size": [40, 120]})
+    time.sleep(0.1)
+    assert "ctl" not in s.__dict__
+    stream.close()
+
+
+def test_a_daemon_that_closes_hangs_up_on_whoever_is_attached(served):
+    """Regression: a stream's connection stayed open under the thread that reads what its client
+    sends, so a terminal attached to a daemon that left was never told, and never attached anew."""
+    _, s = started(served, ui="terminal")
+    stream = served.client.attach(s.id)
+    messages = iter(stream)
+    next(messages)
+    served.close()
+    assert list(messages) == []  # it ends, without a word: what the session prints from here on is its holder's to keep
+    until(lambda: not s.listeners)

@@ -7,7 +7,8 @@ open and hand over what comes, message by message.
     c.start(argv=…, cwd=…, …)    {"session": summary, "new": whether it is}
     c.list(), c.get(id), c.snapshot(id), c.prompt(id, …), c.tell(id, command), c.side(id, …),
     c.stop(id), c.remove(id)
-    for message in c.attach(id): …     the snapshot first ({"ok": …}), then {"event": …}
+    for message in c.attach(id): …     the snapshot first ({"ok": …}), then {"event": …}; of a
+                                       terminal session {"o": base64}, and the stream takes send()
     for message in c.watch(): …        every summary first ({"ok": […]}), then {"session"|"gone": …}
 
 A refusal is the sessions' own exception: NotFound, Conflict, ValueError; anything else Failed.
@@ -46,6 +47,15 @@ class Stream:
 
     def __init__(self, conn, reader, first):
         self.conn, self.reader, self.first = conn, reader, first
+
+    def send(self, message):
+        """A line of this client's own, for a stream that takes them (a terminal session's: what was
+        typed, the terminal's size). Whether it went: not to a daemon that is gone."""
+        try:
+            self.conn.sendall(json.dumps(message, separators=(",", ":")).encode() + b"\n")
+            return True
+        except OSError:
+            return False
 
     def __iter__(self):
         yield {"ok": self.first}
@@ -190,9 +200,9 @@ class Client:
 
     # --- what it is asked --------------------------------------------------------------------------
 
-    def start(self, *, argv, cwd, env=None, ui="chat", run_id="", key="", meta=None, info=None, prompt=None):
+    def start(self, *, argv, cwd, env=None, ui="chat", run_id="", key="", meta=None, info=None, prompt=None, title="", size=None):
         return self.call("start", argv=[str(a) for a in argv], cwd=str(cwd), env=env, ui=ui, run_id=run_id, key=key,
-                         meta=meta or {}, info=info or {}, prompt=prompt)
+                         meta=meta or {}, info=info or {}, prompt=prompt, title=title, size=size)
 
     def list(self):
         return self.call("list")
@@ -218,8 +228,11 @@ class Client:
     def remove(self, sid):
         return self.call("remove", id=sid)
 
-    def attach(self, sid):
-        return self.stream("attach", id=sid)
+    def attach(self, sid, **from_):
+        """A session's conversation and what follows. Of a terminal's, `most` bytes of what it
+        printed last come first (all of it with most=None), or what it printed from its byte
+        `since` on, and the stream takes send()."""
+        return self.stream("attach", id=sid, **from_)
 
     def watch(self):
         return self.stream("watch")

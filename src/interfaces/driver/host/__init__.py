@@ -6,6 +6,8 @@ drivers/cli, the web UI's server in drivers/web) uses, and where a run is put to
     auth.py     the named authentications (~/.config/claude-sandbox/auth.json) plugins and agents take
     kernel.json the sandbox's own settings, declared as plugins declare theirs
     runs.py     a run: its arguments, the run itself, and what a driver may ask without starting one
+    sessions.py the runs held on this machine, whoever started them: a run as a session of the session daemon
+    terminal.py a terminal attached to a session that runs in one
     stage.sh    the host stages of a run, in order (bash: the plugins' and agents' scripts stay shell)
 
 It uses the plugin and agent interfaces (layer 4) to learn which plugins and which agent there

@@ -1,18 +1,33 @@
 #!/usr/bin/env python3
-"""The command line driver: `run.sh`, a run in this terminal, and what is held on this machine
-whoever started it (`run.sh --list`: the sessions of the sandbox's session daemon, the web UI's
-among them). All it adds to the driver interface (src/interfaces/driver/host) is the launcher
-beside it, the name the usage is printed under, and how a list of sessions reads in a terminal."""
+"""The command line driver: `run.sh`. In a terminal, a run is a session of the sandbox's session
+daemon with this terminal attached to it: closing the terminal, or detaching (Ctrl-P Ctrl-Q),
+leaves it running, and the web UI lists it as it lists its own.
+
+    run.sh [a run's arguments]   starts the run and attaches this terminal to it
+    run.sh --list                the sessions held on this machine, whoever started them
+    run.sh --attach <id>         attaches this terminal to one of them (by session or run id)
+    run.sh --stop <id>           stops one and forgets it
+
+Without a terminal (a pipe, a script) and for what starts no run of its own (--web, --chat: a
+session's own process), the run is this process, as the driver interface runs it. All this adds to
+the driver interface (src/interfaces/driver/host) is the launcher beside it, the name the usage is
+printed under, and how sessions read in a terminal."""
 import datetime
 import os
+import secrets
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from interfaces.driver.host import runs, sessions  # noqa: E402
+from interfaces.driver.host import runs, sessions, terminal  # noqa: E402
 
 COLUMNS = ("SESSION", "PROJECT", "RUN", "ROLE", "STATUS", "STARTED", "TITLE")
+OURS = ("       {0} --list           the sessions held on this machine, whoever started them\n"
+        "       {0} --attach <id>    attach this terminal to one (Ctrl-P Ctrl-Q detaches; it runs on)\n"
+        "       {0} --stop <id>      stop one and forget it")
+STOPPING = 30  # seconds a stopped session is given to end
 
 
 def status(s):
@@ -38,20 +53,77 @@ def listing(summaries):
     return ["  ".join([*(cell.ljust(width) for cell, width in zip(row, widths)), row[-1]]).rstrip() for row in rows]
 
 
-def main(argv, prog="run.sh"):
-    if argv == ["--list"]:
-        try:
-            print("\n".join(listing(sessions.connect().list())), flush=True)
-        except sessions.Failed as e:
-            print(f"❌ {e}", file=sys.stderr, flush=True)
-            return 1
+def in_a_terminal():
+    """Whether someone sits at this: what they type and what they are shown are both a terminal's."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def say(text):
+    print(text, file=sys.stderr, flush=True)
+
+
+def attached(held, s, prog, **how):
+    """This terminal on the session `s` until it ends or the terminal detaches: the exit status.
+    One that ended here is forgotten, as its end was seen; a detached one runs on, and how to get
+    back to it is said."""
+    how, code = terminal.attach(held, s["id"], **how)
+    if how == "detached":
+        say(f"\r\n⏏  Detached: session {s['id']} runs on.  {prog} --attach {s['id']}   {prog} --stop {s['id']}")
         return 0
-    code = runs.main(argv, prog=prog)
+    held.remove(s["id"])
+    return code if code >= 0 else 128 - code
+
+
+def held_run(held, argv, opts, prog):
+    """The run `argv` asks for, as a session with this terminal attached to it."""
+    run_id = opts["run_id"] or secrets.token_hex(3)
+    args = argv if opts["run_id"] else [*argv, "--run-id", run_id]
+    started = held.terminal(args, project=opts["project"] or "", kind="resume" if opts["resume"] else "run", run_id=run_id,
+                            role=opts["role"], branch=opts["branch"], title=opts["task"], size=terminal.size_of(1))
+    if not started["new"]:
+        say(f"▶  Run {run_id} is running already: attached to its session {started['session']['id']}.")
+    return attached(held, started["session"], prog, redraw=not started["new"])
+
+
+def stop(held, s):
+    """Stops the session `s` and forgets it."""
+    held.stop(s["id"])
+    for _ in range(STOPPING * 10):
+        if held.get(s["id"])["exit"] is not None:
+            break
+        time.sleep(0.1)
+    held.remove(s["id"])
+    print(f"Stopped {s['id']}.", flush=True)
+    return 0
+
+
+def main(argv, prog="run.sh"):
     try:
-        runs.parse(argv)
-    except runs.Usage:  # the run's usage was printed: ours goes with it
-        print(f"       {prog} --list   the sessions held on this machine, whoever started them", file=sys.stderr, flush=True)
-    return code
+        if argv == ["--list"]:
+            print("\n".join(listing(sessions.connect().list())), flush=True)
+            return 0
+        if argv[:1] in (["--attach"], ["--stop"]) and len(argv) == 2:
+            held = sessions.connect()
+            s = held.find(argv[1])
+            if argv[0] == "--stop":
+                return stop(held, s)
+            if not in_a_terminal():
+                raise sessions.Conflict("--attach needs a terminal")
+            return attached(held, s, prog, redraw=s["exit"] is None)
+        try:
+            opts = runs.parse(argv)
+        except runs.Usage:  # the run's usage is printed with why: ours goes with it
+            code = runs.main(argv, prog=prog)
+            say(OURS.format(prog))
+            return code
+        # A terminal attaches to a session; without one (a pipe, a script), and for what is a
+        # session's own process or starts no run, the run is this process.
+        if opts["web"] or opts["chat"] or not in_a_terminal():
+            return runs.main(argv, prog=prog)
+        return held_run(sessions.connect(), argv, opts, prog)
+    except (sessions.Failed, sessions.NotFound, sessions.Conflict, ValueError) as e:
+        say(f"❌ {e}")
+        return 1
 
 
 if __name__ == "__main__":

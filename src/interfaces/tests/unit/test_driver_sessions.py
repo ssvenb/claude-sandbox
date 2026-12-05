@@ -64,3 +64,32 @@ def test_a_driver_hears_a_refusal_as_the_interfaces_own():
     assert (sessions.NotFound, sessions.Conflict, sessions.Failed) == (service.NotFound, service.Conflict, client.Failed)
     assert sessions.pictures is service.pictures and sessions.RUN_ID is service.RUN_ID
     assert sessions.key("app", "0a1b2c") == "app/0a1b2c"
+
+
+def test_a_run_in_a_terminal_starts_where_this_process_is_with_its_arguments_and_environment(asked, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TERM", "xterm")
+    held = sessions.connect(tmp_path)
+    held.terminal(["--project", "app", "--task", "fix it", "--run-id", "0a1b2c"], project="app", run_id="0a1b2c", role="coder",
+                  title="fix it", size=[30, 100])
+    held.terminal(["--resume", "ffffff"], kind="resume", run_id="ffffff")  # no project: the directory it is run in
+    [(_, first), (_, second)] = asked
+    assert first["argv"] == [*runs.command(), "--project", "app", "--task", "fix it", "--run-id", "0a1b2c"]
+    assert (first["ui"], first["cwd"], first["run_id"], first["key"], first["title"], first["size"]) == (
+        "terminal", str(tmp_path), "0a1b2c", "app/0a1b2c", "fix it", [30, 100])
+    assert first["meta"] == {"project": "app", "kind": "run", "role": "coder", "branch": "", "cwd": str(tmp_path)}
+    assert first["env"]["TERM"] == "xterm" and first["prompt"] is None
+    assert (second["key"], second["meta"]["kind"], second["meta"]["project"]) == (f"{tmp_path}/ffffff", "resume", "")
+    with pytest.raises(ValueError, match="a run id is 6 hex chars"):
+        held.terminal([], run_id="nope")
+
+
+def test_a_session_is_found_by_its_id_or_its_runs_the_live_one_first(monkeypatch, tmp_path):
+    listed = [{"id": "ended000", "run_id": "0a1b2c", "exit": 0}, {"id": "live0000", "run_id": "0a1b2c", "exit": None},
+              {"id": "other000", "run_id": "ffffff", "exit": None}]
+    monkeypatch.setattr(client.Client, "call", lambda self, op, **args: listed)
+    held = sessions.connect(tmp_path)
+    assert held.find("0a1b2c")["id"] == "live0000" and held.find("ended000")["id"] == "ended000" and held.find("ffffff")["id"] == "other000"
+    with pytest.raises(sessions.NotFound, match="no session 'nope'"):
+        held.find("nope")
+    assert (held.NotFound, held.Conflict, held.Failed) == (sessions.NotFound, sessions.Conflict, sessions.Failed)

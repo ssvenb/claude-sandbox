@@ -46,6 +46,7 @@ class Session:
         """What the daemon says of it now. Caller holds `lock`."""
         meta = summary.get("meta") or {}
         self.id, self.run_id, self.started, self.exit = summary["id"], summary["run_id"], summary["started"], summary["exit"]
+        self.ui = summary.get("ui", "chat")  # "terminal": a run someone started in a terminal (run.sh), listed here too
         self.project, self.kind = meta.get("project", ""), meta.get("kind", "run")
         self.role, self.branch = meta.get("role", ""), meta.get("branch", "")
         self.shows, self.ready = summary["status"], summary["ready"]
@@ -99,12 +100,22 @@ class Session:
         """Its conversation, for a page: everything it needs to draw the session from nothing (a
         snapshot, `session` as this server shows it), then what to read each event after it from:
         a stream of {"event": …}, ended by {"end": true}; close() it when the page goes."""
-        stream = daemon.ask("attach", self.id)
+        stream = daemon.ask("attach", self.id, **({"most": 0} if self.ui == "terminal" else {}))
         messages_ = iter(stream)
         first = next(messages_)["ok"]
+        if first.get("type") == "terminal":
+            # Nothing of a terminal is a conversation to draw: the page says where it runs, and
+            # hears of its end (what it prints meanwhile is for the terminal attached to it).
+            first = {"type": "snapshot", "events": [{"type": "notice", "level": "info", "text": TERMINAL.format(self.id)}],
+                     "info": {}, "todos": [], "tasks": [], "sides": [], "ready": False, "status": self.shown()}
+            messages_ = (message for message in messages_ if "o" not in message)
         with state.lock:
             first["session"] = self.json()
         return first, messages_, stream
+
+
+TERMINAL = ("This session runs in a terminal, started there with run.sh: attach a terminal to it with "
+            "`run.sh --attach {0}`, or stop it here.")
 
 
 def take(summary):
@@ -126,7 +137,8 @@ def sync():
     with state.lock:
         for gone in state.sessions.keys() - {s["id"] for s in listed}:
             del state.sessions[gone]
-        return [s for s in map(take, listed) if s and s.lost]
+        # A chat is resumed for its user; a run someone started in a terminal is theirs to start again.
+        return [s for s in map(take, listed) if s and s.lost and s.ui == "chat"]
 
 
 following = threading.Event()  # set: follow() ends (a server that goes just goes; its tests say so)

@@ -450,11 +450,36 @@ def test_a_run_another_runs_agent_started_is_told_so_before_its_roles_briefing(o
     assert runs.started_by("") == ""
 
 
-def test_the_stages_are_told_what_serves_the_delegation_contract(orchestrate):
-    """The driver that declares it (drivers/orchestrator), for a plugin's host stage to start per run."""
-    assert orchestrate() == 0
-    server = json.loads(orchestrate.stages[0].env["SANDBOX_DELEGATION_SERVER"])
-    assert server == [runs.sys.executable, str(REPO / "drivers/orchestrator/main.py")]
+def test_the_stages_have_the_runs_starters_environment_in_a_file_for_the_runs_own_time(orchestrate):
+    """What a session this run's agent starts runs with (delegation_serve hands it over): the
+    environment the run started with, without its settings and before anything of the run."""
+    seen = {}
+    real = runs.Stage
+
+    def look(script, mode, *args, env, stdout=None):
+        path = runs.Path(env["SANDBOX_STARTER_ENV"])
+        seen.update(json.loads(path.read_text()), mode=oct(path.stat().st_mode & 0o777), path=str(path))
+        return real(script, mode, *args, env=env, stdout=stdout)
+    runs.Stage = look
+    try:
+        assert orchestrate("--group", "test", CLAUDE_EFFORT="max", SOMETHING_OF_YOURS="kept",
+                           **{k: None for k in ("RUN_ID", "RUN_DATE", "RESUME", "AGENT", "HOST_CWD")}) == 0
+    finally:
+        runs.Stage = real
+    assert seen["SOMETHING_OF_YOURS"] == "kept" and seen["mode"] == "0o600"
+    # Nothing of the run (what runs.run adds for its stages), and no setting of yours (CLAUDE_EFFORT).
+    added = set(orchestrate.stages[0].env) - set(seen)
+    assert "CLAUDE_EFFORT" not in seen
+    assert {"RUN_ID", "RUN_DATE", "SANDBOX_GROUP", "SANDBOX_ROLE", "HOST_CWD", "REPO_URL", "PROJECT_CONFIG_JSON",
+            "ENABLED_PLUGINS", "SANDBOX_STARTER_ENV"} <= added
+    assert not runs.Path(seen["path"]).exists()  # gone with the run
+
+
+def test_a_refusing_stage_leaves_no_starters_environment_behind(orchestrate, tmp_path, monkeypatch):
+    monkeypatch.setattr(runs.tempfile, "tempdir", str(tmp_path))
+    orchestrate.refuse = 3
+    assert orchestrate() == 3
+    assert list(tmp_path.glob("claude-sandbox-starter-*")) == []
 
 
 # --- --web, --web-action --------------------------------------------------------------------

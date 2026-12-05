@@ -2,13 +2,15 @@
 what of the configuration it checks requests against."""
 import json
 
-from interfaces.driver.host import delegation
+from interfaces.driver.host import config, delegation
 from services.delegation.host import contract
 
 
 def test_a_driver_speaks_the_services_contract_through_its_interface():
-    assert (delegation.request, delegation.ok, delegation.refusal, delegation.Refused) == (
-        contract.request, contract.ok, contract.refusal, contract.Refused)
+    assert (delegation.request, delegation.ok, delegation.refusal, delegation.Refused, delegation.opening,
+            delegation.ask_service, delegation.root) == (contract.request, contract.ok, contract.refusal, contract.Refused,
+                                                         contract.opening, contract.ask_service, contract.root)
+    assert not hasattr(delegation, "starter_env")  # what a session starts with is what its run's open handed over
 
 
 def test_a_groups_projects_are_those_whose_file_names_it(tmp_path):
@@ -19,6 +21,7 @@ def test_a_groups_projects_are_those_whose_file_names_it(tmp_path):
     env = {"SANDBOX_PROJECTS_DIR": str(tmp_path)}
     assert delegation.projects(env, "work") == ["api", "app"]
     assert delegation.projects(env, "home") == ["blog"] and delegation.projects(env, "other") == []
+    assert [config.project_group(env, n) for n in ("app", "none", "broken", "list", "missing")] == ["work", "", "", "", ""]
 
 
 def test_the_roles_are_named_and_described_and_none_without_a_readable_file(tmp_path):
@@ -29,9 +32,3 @@ def test_the_roles_are_named_and_described_and_none_without_a_readable_file(tmp_
     roles.write_text("[]")
     assert delegation.roles({"SANDBOX_ROLES_FILE": str(roles)}) == {}
 
-
-def test_a_session_the_server_starts_inherits_nothing_of_the_orchestrators_own_run():
-    environ = {"HOME": "/h", "PATH": "/bin", "SANDBOX_WEB_BIND": "127.0.0.1", "RUN_ID": "abc123", "SANDBOX_ROLE": "lead",
-               "SANDBOX_GROUP": "work", "PROJECT_CONFIG_JSON": "{}", "HOST_CWD": "", "GH_AUTH": "lead", "GH_APP_ID": "7",
-               "CLAUDE_EFFORT": "max", "SANDBOX_DELEGATION_SERVER": "[]", "ENABLED_PLUGINS": "orchestrator"}
-    assert delegation.starter_env(environ) == {"HOME": "/h", "PATH": "/bin", "SANDBOX_WEB_BIND": "127.0.0.1"}

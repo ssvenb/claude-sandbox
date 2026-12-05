@@ -233,7 +233,8 @@ def test_with_the_host_ready_it_installs_without_calling_sudo(host):
     done = host.install()
     assert done.returncode == 0, done.stdout + done.stderr
     assert "does not answer" not in done.stderr and "does not list it as a runtime" not in done.stderr
-    assert calls(done, "sudo", "apt-get", "usermod", "systemctl") == []
+    # Nothing machine-wide: a user's own service (the orchestrator's, systemctl --user) is not root's.
+    assert [c for c in calls(done, "sudo", "apt-get", "usermod", "systemctl") if not c.startswith("systemctl --user")] == []
     assert "uv sync" in "\n".join(done.log)
 
 
@@ -252,7 +253,7 @@ def test_a_small_build_cache_is_said_with_the_install_host_command_and_left_alon
     done = host.install()
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Docker's build cache is not set up" in done.stderr and f"run: sudo {HOST_CMD}" in done.stderr
-    assert done.keep == "2GB" and calls(done, "sudo", "systemctl") == ["sudo -n true"]
+    assert done.keep == "2GB" and [c for c in calls(done, "sudo", "systemctl") if not c.startswith("systemctl --user")] == ["sudo -n true"]
 
 
 def test_with_yes_and_working_sudo_it_runs_install_host_for_this_user_first(host):
@@ -277,3 +278,14 @@ def test_bind_has_the_web_service_listen_there_saying_it_has_no_login(host):
     dropin = (host.tmp / "home/.config/systemd/user/claude-sandbox-web.service.d/bind.conf").read_text()
     # main.py refuses an address off loopback without it: serve-oauth.sh is the way with a login.
     assert dropin.splitlines()[-1] == f"ExecStart={REPO}/drivers/web/serve.sh --bind box.vpn.example --insecure-no-login"
+
+
+def test_the_orchestrator_service_is_a_user_service_of_this_checkout_web_ui_or_not(host):
+    """One per user: what serves the orchestrator runs' sockets, run.sh's as the web UI's."""
+    host.stub("systemctl", 'case "$*" in *cat*) exit 1 ;; esac\n')
+    done = host.run(REPO / "install.sh", "--yes", "--no-launchers", "--no-web")
+    assert done.returncode == 0, done.stdout + done.stderr
+    unit = (host.tmp / "home/.config/systemd/user/claude-sandbox-orchestrator.service").read_text()
+    assert f"ExecStart={REPO}/drivers/orchestrator/serve.sh" in unit.splitlines() and "Restart=on-failure" in unit
+    assert "systemctl --user enable --now claude-sandbox-orchestrator.service" in done.log
+    assert not (host.tmp / "home/.config/systemd/user/claude-sandbox-web.service").exists()

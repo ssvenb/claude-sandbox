@@ -1,5 +1,6 @@
-"""drivers/orchestrator/main.py: the delegation contract served to one orchestrator run, every request
-checked against its project group, its role, its limit and the sessions it started."""
+"""drivers/orchestrator/main.py: the user's orchestrator service, opening and closing each orchestrator
+run's socket, and the delegation contract served there, every request checked against the run's
+project group, its role, its limit and the sessions it started."""
 import json
 import os
 
@@ -62,6 +63,7 @@ def orch(tmp_path):
     return main.Orchestrator(held, run_id="abc123", group="work", role="lead", max_sessions=2, env=env)
 
 
+
 def ask(orch, op, **args):
     """A request as the socket brings it: checked for its shape, then served."""
     return orch.handle(*delegation.request(json.dumps({"v": 1, "op": op, "args": args}).encode()))
@@ -86,8 +88,7 @@ def test_a_start_is_a_session_of_a_groups_project_as_another_role_marked_as_its_
     [(_, project, kind, run_id, kw)] = orch.held.asked
     assert (project, kind, kw["role"], kw["task"], kw["parent"]) == ("api", "run", "coder", "Fix #12", "abc123")
     assert sessions.RUN_ID.fullmatch(run_id)
-    assert kw["env"] == {"HOME": "/h", "SANDBOX_PROJECTS_DIR": orch.env["SANDBOX_PROJECTS_DIR"],
-                         "SANDBOX_ROLES_FILE": orch.env["SANDBOX_ROLES_FILE"]}  # not the orchestrator's own run's
+    assert kw["env"] is orch.env  # its run's starter's, as the open handed it over
     assert view == {"id": "new0", "run_id": run_id, "project": "api", "role": "coder", "status": "starting", "title": "t",
                     "said": "s", "started": 0, "exit": None}
 
@@ -213,24 +214,132 @@ def test_what_the_daemon_refuses_or_cannot_do_is_a_refusal_of_the_contracts(orch
     refused(orch, "list", "unavailable", "the session daemon: no daemon")
 
 
-@pytest.mark.parametrize("argv, message", [
-    (["--socket", "/s", "--run-id", "nope", "--group", "g"], "--run-id is a run's id"),
-    (["--socket", "/s", "--run-id", "abc123", "--group", "g", "--max-sessions", "0"], "--max-sessions is 1 or more"),
-    (["--run-id", "abc123", "--group", "g"], "--socket"),
-])
-def test_its_command_line_is_checked(argv, message, capsys):
-    with pytest.raises(SystemExit):
-        main.parse(argv)
-    assert message in capsys.readouterr().err
+# --- the service: every orchestrator run's socket ------------------------------------------------------
+
+@pytest.fixture
+def service(short_tmp):
+    service = main.Service(Held(), short_tmp)
+    yield service
+    with service.lock:
+        for run_id in list(service.runs):
+            service._close(run_id)
 
 
-def test_its_command_line_takes_the_roles_it_may_start():
-    opts = main.parse(["--socket", "/s", "--run-id", "abc123", "--group", "g", "--role", "lead", "--roles", "coder, reviewer,,",
-                       "--owner-pid", "1"])
-    assert (opts.roles, opts.max_sessions, opts.role, opts.owner_pid) == (["coder", "reviewer"], 3, "lead", 1)
+def opening(**more):
+    return {"run_id": "abc123", "group": "work", "role": "lead", "owner_pid": os.getpid(), "max_sessions": 2,
+            "roles": ["coder"], "env": {"HOME": "/h"}, **more}
 
 
-def test_it_declares_that_it_serves_the_delegation_contract():
-    manifest = json.loads((main.Path(main.__file__).parent / "driver.json").read_text())
-    assert manifest["serves"] == ["delegation"] and manifest["command"] == "main.py"
-    assert os.access(main.__file__, os.X_OK)
+def asked(path, op, **args):
+    import socket
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(str(path))
+        s.sendall(json.dumps({"v": 1, "op": op, "args": args}).encode() + b"\n")
+        return json.loads(s.makefile("rb").readline())
+
+
+def test_an_open_is_a_socket_of_the_runs_own_in_a_directory_holding_it_alone(service, short_tmp):
+    folder = main.Path(service.handle("open", opening())["dir"])
+    assert folder == short_tmp / "abc123" and os.listdir(folder) == ["sessions.sock"]
+    assert (folder.stat().st_mode & 0o777) == 0o700 and (os.stat(folder / "sessions.sock").st_mode & 0o077) == 0  # yours alone
+    orch = service.runs["abc123"][0].orchestrator
+    assert (orch.group, orch.role, orch.max, orch.allowed, orch.env) == ("work", "lead", 2, ("coder",), {"HOME": "/h"})
+    assert asked(folder / "sessions.sock", "list") == {"ok": []}  # the contract, served
+    state = json.loads((short_tmp / "state/abc123.json").read_text())
+    assert state == opening() and (os.stat(short_tmp / "state/abc123.json").st_mode & 0o777) == 0o600
+
+
+def test_a_second_open_of_a_run_replaces_the_first_in_the_same_directory(service, short_tmp):
+    """A resumed run, or the service restarting: a container that has the directory mounted keeps it."""
+    first = service.handle("open", opening())["dir"]
+    inode = os.stat(first).st_ino
+    second = service.handle("open", opening(group="home"))["dir"]
+    assert first == second and os.stat(second).st_ino == inode
+    assert service.runs["abc123"][0].orchestrator.group == "home" and asked(main.Path(second) / "sessions.sock", "group")["ok"]["group"] == "home"
+
+
+def test_a_close_takes_the_socket_its_directory_and_its_state(service, short_tmp):
+    service.handle("open", opening())
+    assert service.handle("close", {"run_id": "abc123"}) == {}
+    assert not (short_tmp / "abc123").exists() and not (short_tmp / "state/abc123.json").exists() and service.runs == {}
+    assert service.handle("close", {"run_id": "abc123"}) == {}  # closed already: nothing to do
+    with pytest.raises(delegation.Refused, match="run_id"):
+        service.handle("close", {"run_id": "../x"})
+
+
+@pytest.mark.parametrize("op, args, match", [("open", opening(run_id="nope"), "run_id"), ("open", opening(env=None), "env"),
+                                             ("shell", {}, "no op 'shell'")])
+def test_what_is_no_request_of_the_service_is_refused(service, op, args, match):
+    with pytest.raises(delegation.Refused, match=match):
+        service.handle(op, args)
+    assert service.runs == {}
+
+
+def test_a_run_whose_host_stage_is_gone_is_closed(service, short_tmp):
+    import subprocess
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    service.handle("open", opening(owner_pid=gone.pid))
+    service.handle("open", opening(run_id="0a1b2c"))
+    service.reap()
+    assert list(service.runs) == ["0a1b2c"] and not (short_tmp / "abc123").exists()
+
+
+def test_a_restarted_service_opens_again_what_was_open_of_the_runs_still_going(short_tmp):
+    import subprocess
+    first = main.Service(Held(), short_tmp)
+    folder = first.handle("open", opening())["dir"]
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    first.handle("open", opening(run_id="0a1b2c", owner_pid=gone.pid))
+    (short_tmp / "state/ffffff.json").write_text("{")  # unreadable: dropped
+    for server, _ in first.runs.values():  # the service goes; its state stays
+        server.shutdown()
+        server.server_close()
+    again = main.Service(Held(), short_tmp)
+    again.restore()
+    try:
+        assert list(again.runs) == ["abc123"] and asked(main.Path(folder) / "sessions.sock", "list") == {"ok": []}
+        assert sorted(p.name for p in (short_tmp / "state").iterdir()) == ["abc123.json"]
+        assert not (short_tmp / "0a1b2c").exists()
+    finally:
+        with again.lock:
+            again._close("abc123")
+
+
+def test_the_service_answers_on_its_socket_and_refuses_what_is_no_request(service, short_tmp):
+    control = main.Control(str(short_tmp / "service.sock"), service)
+    import threading
+    threading.Thread(target=control.serve_forever, daemon=True).start()
+    try:
+        env = {"SANDBOX_DELEGATION_DIR": str(short_tmp)}
+        assert delegation.ask_service("hello", {}, env) == {"pid": os.getpid()}
+        assert delegation.ask_service("open", opening(), env) == {"dir": str(short_tmp / "abc123")}
+        with pytest.raises(delegation.Refused, match="max_sessions"):
+            delegation.ask_service("open", opening(max_sessions=0), env)
+        import socket
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(str(short_tmp / "service.sock"))
+            s.sendall(b"nonsense\n")
+            assert json.loads(s.makefile("rb").readline())["error"]["message"] == "a request is a JSON line"
+    finally:
+        control.shutdown()
+        control.server_close()
+
+
+def test_its_root_is_its_users_alone(tmp_path):
+    root = tmp_path / "root"
+    main.own_root(root)
+    assert (root.stat().st_mode & 0o777) == 0o700
+    link = tmp_path / "link"
+    link.symlink_to(root)
+    with pytest.raises(SystemExit, match="is not yours"):
+        main.own_root(link)
+    assert main.parse(["--root", str(root)]).root == root
+    assert main.parse([]).root == delegation.root()
+
+
+def test_it_is_started_in_the_checkouts_environment_by_its_launcher():
+    launcher = main.Path(main.__file__).parent / "serve.sh"
+    assert os.access(launcher, os.X_OK) and "drivers/orchestrator/main.py" in launcher.read_text()
+    assert not (main.Path(main.__file__).parent / "driver.json").exists()  # nothing in the core looks it up

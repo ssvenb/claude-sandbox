@@ -1,29 +1,39 @@
 #!/usr/bin/env python3
-"""The orchestrator driver: serves the delegation contract to one orchestrator run, on the socket its
-host stage mounts into the run's container (the delegation service's delegation_serve starts it,
-one per run, and stops it with the run). Its agent starts sessions on the projects of its project
-group, as any role but its own, and talks to them: reads them, sends them messages, answers their
-questions, interrupts them, stops and resumes them. They are sessions of the session daemon like
-any other: the dashboard and `run.sh --list` show them, marked with their parent, and a person may
-answer a question there first.
+"""The orchestrator driver: one long-running service of this user's that serves the delegation
+contract to every orchestrator run on this machine. It is started by hand or by its systemd user unit
+(install.sh registers claude-sandbox-orchestrator.service), never by a run: a run's host stage asks
+it, on its socket, for a socket of the run's own (the delegation service's delegation_serve), mounts
+that read-only into the run's container, and asks it to close it once the run is over.
 
-    main.py --socket PATH --run-id ID --group G --role R --owner-pid PID [--max-sessions N] [--roles a,b]
+    main.py [--root DIR]          DIR: where it listens (service.sock) and keeps each run's directory
+                                  (the delegation service's root(): $XDG_RUNTIME_DIR's, by default)
 
-Nothing the socket carries is trusted. For every request it checks that the project is one of the
-group's, that the role is not the orchestrator's own (and one of --roles, when given), that a session
-it is asked about is one this orchestrator started (its `parent`, which the session daemon keeps),
-and that no more than --max-sessions of them run at once. A resumed orchestrator (the same run id)
-finds the sessions it started before, running or stopped, and may resume those.
+On a run's socket, its agent starts sessions on the projects of its project group, as any role but
+its own, and talks to them: reads them, sends them messages, answers their questions, interrupts
+them, stops and resumes them. They are sessions of the session daemon like any other: the dashboard
+and `run.sh --list` show them, marked with their parent, and a person may answer a question there
+first. They run with the environment the run's open handed over: its starter's.
+
+Nothing a run's socket carries is trusted. For every request it checks that the project is one of
+the group's, that the role is not the orchestrator's own (and one of its roles, when it was given
+some), that a session it is asked about is one this orchestrator started (its `parent`, which the
+session daemon keeps), and that no more than its limit of them run at once. A resumed orchestrator
+(the same run id) finds the sessions it started before, running or stopped, and may resume those.
+
+What it opened it keeps in its root's state/, so a restart of the service (an update) opens the
+runs' sockets again where their containers have them; a run whose host stage is gone is closed.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import secrets
+import shutil
+import signal
 import socketserver
 import sys
 import threading
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
@@ -37,10 +47,10 @@ STATUS = ("starting", "working", "idle", "question")
 class Orchestrator:
     """One orchestrator run's view of the sessions: what it may start, and the ones it started."""
 
-    def __init__(self, held, *, run_id, group, role, max_sessions=MAX_SESSIONS, allowed=(), env=None):
+    def __init__(self, held, *, run_id, group, role, env, max_sessions=MAX_SESSIONS, allowed=()):
         self.held, self.run_id, self.group, self.role = held, run_id, group, role
         self.max, self.allowed = max_sessions, tuple(allowed)
-        self.env = dict(os.environ) if env is None else env
+        self.env = env  # its run's starter's: what the sessions it starts run with, and whose configuration it checks
         self.lock = threading.Lock()  # one start at a time: the limit holds
 
     # --- what it may start ---------------------------------------------------------------------
@@ -99,7 +109,7 @@ class Orchestrator:
             self._may(project, role)
             self._room()
             started = self.held.run(project, "run", secrets.token_hex(3), role=role, task=task, parent=self.run_id,
-                                    env=delegation.starter_env(self.env))
+                                    env=self.env)
         return self.view(started["session"])
 
     def list_(self):
@@ -148,7 +158,7 @@ class Orchestrator:
             self._may(meta.get("project", ""), meta.get("role", ""))
             self._room()
             started = self.held.run(meta["project"], "resume", s["run_id"], role=meta.get("role", ""),
-                                    branch=meta.get("branch", ""), parent=self.run_id, env=delegation.starter_env(self.env))
+                                    branch=meta.get("branch", ""), parent=self.run_id, env=self.env)
         return self.view(started["session"])
 
     def handle(self, op, args):
@@ -227,61 +237,186 @@ class Handler(socketserver.StreamRequestHandler):
             pass
 
 
-def watch_owner(pid, server, every=2):
-    """Ends the server once its run's stage is gone, however it went."""
-    while True:
-        time.sleep(every)
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+class Service:
+    """Every orchestrator run's socket, opened and closed as their host stages ask (`handle`)."""
+
+    def __init__(self, held, root, every=5):
+        self.held, self.root, self.every = held, Path(root), every
+        self.runs = {}  # run id: (its server, its owner's pid)
+        self.lock = threading.Lock()
+
+    def _state(self, run_id):
+        return self.root / "state" / f"{run_id}.json"
+
+    def open(self, args):
+        """A run's socket, in a directory of its own that holds nothing else (its container gets
+        it): {"dir": …}. Another of that run's goes first (a resumed run)."""
+        a = delegation.opening(args)
+        run_id = a["run_id"]
+        with self.lock:
+            # Its directory stays: a container that runs already has it mounted (a restart of the
+            # service), and finds the socket made anew in it.
+            self._close(run_id, keep=True)
+            folder = self.root / run_id
+            folder.mkdir(mode=0o700, exist_ok=True)
+            (folder / delegation.SOCKET).unlink(missing_ok=True)
+            orchestrator = Orchestrator(self.held, run_id=run_id, group=a["group"], role=a["role"], env=a["env"],
+                                        max_sessions=a["max_sessions"], allowed=a["roles"])
+            old = os.umask(0o077)
+            try:
+                server = Server(str(folder / delegation.SOCKET), orchestrator)
+            finally:
+                os.umask(old)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.runs[run_id] = (server, a["owner_pid"])
+            state = self._state(run_id)
+            state.parent.mkdir(mode=0o700, exist_ok=True)
+            fd = os.open(state, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump(a, f)
+        print(f"orchestrator: opened run {run_id} of group {a['group']} as {a['role'] or 'no role'}", flush=True)
+        return {"dir": str(folder)}
+
+    def close(self, run_id):
+        if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
+            raise delegation.Refused("run_id: a run's id, 6 hex chars", "invalid")
+        with self.lock:
+            self._close(run_id)
+        return {}
+
+    def _close(self, run_id, keep=False):
+        """Its socket goes, and (unless it is opened again: `keep`) its directory and its state.
+        Caller holds `lock`."""
+        server, _ = self.runs.pop(run_id, (None, None))
+        if server is not None:
             server.shutdown()
-            return
-        except PermissionError:
+            server.server_close()
+            print(f"orchestrator: closed run {run_id}", flush=True)
+        if not keep:
+            shutil.rmtree(self.root / run_id, ignore_errors=True)
+            self._state(run_id).unlink(missing_ok=True)
+
+    def restore(self):
+        """Opens again what was open when the service last went, of the runs still going."""
+        for state in sorted((self.root / "state").glob("*.json")):
+            try:
+                a = json.loads(state.read_text())
+                if not alive(a["owner_pid"]):
+                    raise ValueError("its run is over")
+                self.open(a)
+            except (OSError, ValueError, KeyError, TypeError, delegation.Refused):
+                with self.lock:
+                    self._close(state.stem)
+
+    def reap(self):
+        """Closes the runs whose host stage is gone, however it went."""
+        with self.lock:
+            gone = [run_id for run_id, (_, pid) in self.runs.items() if not alive(pid)]
+            for run_id in gone:
+                self._close(run_id)
+
+    def watch(self, stop):
+        while not stop.wait(self.every):
+            self.reap()
+
+    def handle(self, op, args):
+        if op == "hello":
+            return {"pid": os.getpid()}
+        if op == "open":
+            return self.open(args)
+        if op == "close":
+            return self.close((args or {}).get("run_id") if isinstance(args, dict) else None)
+        raise delegation.Refused(f"no op {op!r}: there are hello, open, close", "invalid")
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+class Control(socketserver.ThreadingUnixStreamServer):
+    """The service's own socket: what the runs' host stages ask."""
+    daemon_threads = True
+
+    def __init__(self, path, service):
+        self.service = service
+        super().__init__(path, ControlHandler)
+
+
+class ControlHandler(socketserver.StreamRequestHandler):
+    def handle(self):
+        line = self.rfile.readline(delegation.TEXT * 64)
+        try:
+            try:
+                request = json.loads(line)
+            except ValueError:
+                raise delegation.Refused("a request is a JSON line", "invalid") from None
+            if not isinstance(request, dict) or request.get("v") != delegation.VERSION:
+                raise delegation.Refused(f"a request is {{\"v\": {delegation.VERSION}, \"op\": …, \"args\": …}}", "invalid")
+            answer = delegation.ok(self.server.service.handle(request.get("op"), request.get("args")))
+        except delegation.Refused as e:
+            answer = delegation.refusal(e)
+        except Exception as e:  # noqa: BLE001  the service stays up for the next request
+            print(f"orchestrator: {e!r}", file=sys.stderr, flush=True)
+            answer = delegation.refusal(delegation.Refused("the service failed at that; see its log", "failed"))
+        try:
+            self.wfile.write(answer)
+        except OSError:
             pass
 
 
+def own_root(root: Path):
+    """The service's root, yours alone: made if missing, refused if it is not yours."""
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if root.is_symlink() or root.stat().st_uid != os.getuid():
+        raise SystemExit(f"orchestrator: {root} is not yours; remove it and start again")
+    os.chmod(root, 0o700)
+
+
 def parse(argv):
-    p = argparse.ArgumentParser(prog="orchestrator", description="Serves the delegation contract to one orchestrator run.")
-    p.add_argument("--socket", required=True)
-    p.add_argument("--run-id", required=True)
-    p.add_argument("--group", required=True)
-    p.add_argument("--role", default="")
-    p.add_argument("--owner-pid", type=int)
-    p.add_argument("--max-sessions", type=int, default=MAX_SESSIONS)
-    p.add_argument("--roles", default="", help="the roles it may start, comma-separated (any but its own without)")
+    p = argparse.ArgumentParser(prog="orchestrator", description="Serves the delegation contract to this user's orchestrator runs.")
+    p.add_argument("--root", type=Path, default=None, help="where it listens and keeps the runs' directories")
     opts = p.parse_args(argv)
-    if not RUN_ID.fullmatch(opts.run_id):
-        p.error("--run-id is a run's id: 6 hex chars")
-    if opts.max_sessions < 1:
-        p.error("--max-sessions is 1 or more")
-    opts.roles = [r for r in (x.strip() for x in opts.roles.split(",")) if r]
+    opts.root = opts.root or delegation.root()
     return opts
 
 
 def main(argv=None):
     opts = parse(sys.argv[1:] if argv is None else argv)
-    orchestrator = Orchestrator(sessions.connect(), run_id=opts.run_id, group=opts.group, role=opts.role,
-                                max_sessions=opts.max_sessions, allowed=opts.roles)
+    own_root(opts.root)
+    path = opts.root / delegation.SERVICE
     try:
-        os.unlink(opts.socket)
-    except FileNotFoundError:
-        pass
+        delegation.ask_service("hello", {}, {"SANDBOX_DELEGATION_DIR": str(opts.root)})
+        print(f"orchestrator: another one answers at {path} already", file=sys.stderr, flush=True)
+        return 1
+    except delegation.Refused:
+        path.unlink(missing_ok=True)
+    service = Service(sessions.connect(), opts.root)
     old = os.umask(0o077)
     try:
-        server = Server(opts.socket, orchestrator)
+        control = Control(str(path), service)
     finally:
         os.umask(old)
-    if opts.owner_pid:
-        threading.Thread(target=watch_owner, args=(opts.owner_pid, server), daemon=True).start()
-    print(f"orchestrator: serving run {opts.run_id} of group {opts.group} on {opts.socket}", flush=True)
+    service.restore()
+    stop = threading.Event()
+    threading.Thread(target=service.watch, args=(stop,), daemon=True).start()
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda *_: threading.Thread(target=control.shutdown, daemon=True).start())
+    print(f"orchestrator: serving the delegation contract at {path}", flush=True)
     try:
-        server.serve_forever()
+        control.serve_forever()
     finally:
-        server.server_close()
-        try:
-            os.unlink(opts.socket)
-        except OSError:
-            pass
+        stop.set()
+        control.server_close()
+        path.unlink(missing_ok=True)
+        # The runs' sockets go with it, their state stays: the next service opens them again.
+        for server, _ in list(service.runs.values()):
+            server.server_close()
     return 0
 
 

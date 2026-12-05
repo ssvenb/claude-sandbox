@@ -179,6 +179,16 @@ def project_file(env: dict, name: str) -> Path:
     return path
 
 
+def project_group(env: dict, name: str) -> str:
+    """The project group a project's file names: "" for one that names none, or cannot be read."""
+    try:
+        own = json.loads((projects_dir(env) / f"{name}.json").read_text())
+    except (OSError, ValueError, UnicodeDecodeError):
+        return ""
+    group = own.get("group") if isinstance(own, dict) else None
+    return group if isinstance(group, str) else ""
+
+
 _URL = re.compile(r"[a-z][a-z0-9+.-]*://|[\w.-]+@[\w.-]+:")  # https://…, ssh://…, git@github.com:…
 
 

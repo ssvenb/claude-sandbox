@@ -66,22 +66,3 @@ def test_without_a_kernel_the_sandbox_declares_nothing(shipped):
     (shipped / "kernel.json").unlink()
     assert catalog.kernel() == {}
 
-
-def test_what_serves_a_contract_is_the_driver_that_declares_it_run_by_this_python(tmp_path):
-    def driver(name, manifest, command="main.py"):
-        (tmp_path / name).mkdir()
-        (tmp_path / name / "driver.json").write_text(json.dumps(manifest))
-        if command:
-            (tmp_path / name / command).write_text("")
-    driver("a-web", {"serves": []})
-    driver("b-broken", {"serves": ["delegation"], "command": "../escape.py"})
-    driver("c-missing", {"serves": ["delegation"], "command": "gone.py"}, command=None)
-    driver("d-orchestrator", {"serves": ["delegation"], "command": "main.py"})
-    env = {"DRIVER_ROOT": str(tmp_path)}
-    assert catalog.server("delegation", env) == [catalog.sys.executable, str(tmp_path / "d-orchestrator/main.py")]
-    assert catalog.server("other", env) == []
-    assert catalog.server("delegation", {"DRIVER_ROOT": str(tmp_path / "none")}) == []
-
-
-def test_the_checkouts_orchestrator_serves_delegation():
-    assert catalog.server("delegation", {})[1].endswith("drivers/orchestrator/main.py")

@@ -1,13 +1,9 @@
-"""plugins/orchestrator: its host stage (the run's delegation server, with the role's limits for the
-group), its agent stage (the MCP server registered with the agent, and the briefing) and the MCP
+"""plugins/orchestrator: its host stage (the run's socket, which it asks the delegation service for,
+with the role's limits for the group), its agent stage (the MCP server registered with the agent, and the briefing) and the MCP
 server itself (bin/orchestrator-mcp)."""
-import glob
 import importlib.machinery
 import importlib.util
 import json
-import os
-import signal
-import sys
 
 import pytest
 from support.harness import REPO
@@ -15,42 +11,51 @@ from support.harness import REPO
 
 @pytest.fixture
 def served(sb, short_tmp):
-    """A stand-in for what serves the delegation contract: logs its argv, binds its socket."""
-    script = sb.tmp / "serve.py"
-    script.write_text(f"""import json, socket, sys, time
-argv = sys.argv[1:]
-open({str(sb.tmp / 'argv')!r}, 'w').write(json.dumps(argv))
-s = socket.socket(socket.AF_UNIX); s.bind(argv[argv.index('--socket') + 1]); s.listen()
-time.sleep(60)
-""")
-    sb.env.update(TMPDIR=str(short_tmp), SANDBOX_DELEGATION_SERVER=json.dumps([sys.executable, str(script)]), SANDBOX_GROUP="test")
+    """A stand-in for the delegation service at short_tmp: it keeps each open's arguments
+    (served.opened) and answers with a directory of the run's."""
+    import socket
+    import threading
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(short_tmp / "service.sock"))
+    server.listen()
+    sb.opened = []
+
+    def loop():
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            with conn:
+                request = json.loads(conn.makefile("rb").readline())
+                if request["op"] == "open":
+                    sb.opened.append(request["args"])
+                    (short_tmp / request["args"]["run_id"]).mkdir(exist_ok=True)
+                conn.sendall(json.dumps({"ok": {"dir": str(short_tmp / request["args"]["run_id"])}}).encode() + b"\n")
+    threading.Thread(target=loop, daemon=True).start()
+    starter = sb.tmp / "starter.json"
+    starter.write_text(json.dumps({"HOME": "/h"}))
+    sb.env.update(SANDBOX_DELEGATION_DIR=str(short_tmp), SANDBOX_STARTER_ENV=str(starter), SANDBOX_GROUP="test", SANDBOX_ROLE="test")
     yield sb
-    for pid_file in glob.glob(f"{short_tmp}/delegation-*/*/server.pid"):
-        try:
-            os.kill(int(open(pid_file).read()), signal.SIGKILL)
-        except (OSError, ValueError):
-            pass
+    server.close()
 
 
-def argv(sb):
-    return json.loads((sb.tmp / "argv").read_text())
-
-
-def test_it_is_switched_on_by_a_role_for_a_group_and_starts_the_runs_server_with_its_limits(served):
+def test_it_is_switched_on_by_a_role_for_a_group_and_opens_the_runs_socket_with_its_limits(served):
     served.config({"plugins": {"orchestrator": {"enabled": True, "maxSessions": 2, "roles": ["coder", "reviewer"]}}})
     roles = json.loads((served.tmp / "roles.json").read_text())
     assert roles["test"]["groupSettings"]["test"]["plugins"]["orchestrator"]["enabled"] is True  # the role's, for the group
     run = served.plugin("orchestrator").ok()
     assert [m.split(":")[1:] for m in run.mounts] == [["/run/delegation", "ro"]]
-    given = argv(served)
-    assert given[given.index("--group") + 1] == "test" and given[-4:] == ["--max-sessions", "2", "--roles", "coder,reviewer"]
+    [opened] = served.opened
+    assert (opened["group"], opened["role"], opened["max_sessions"], opened["roles"], opened["env"]) == (
+        "test", "test", 2, ["coder", "reviewer"], {"HOME": "/h"})
     assert "up to 2 sessions at once in the project group test, as coder,reviewer" in run.out
 
 
 def test_by_default_three_sessions_as_any_role_but_its_own(served):
     served.config({"plugins": {"orchestrator": {"enabled": True}}})
     served.plugin("orchestrator").ok()
-    assert argv(served)[-4:] == ["--max-sessions", "3", "--roles", ""]
+    assert (served.opened[0]["max_sessions"], served.opened[0]["roles"]) == (3, [])
 
 
 @pytest.mark.parametrize("setting, message", [({"maxSessions": 0}, "maxSessions is a number from 1 on"),

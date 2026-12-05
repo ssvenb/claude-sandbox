@@ -29,6 +29,7 @@ import secrets
 import shutil
 import signal
 import sys
+import tempfile
 from pathlib import Path
 
 from interfaces.agent.host.agents import resolve_agent, resolve_version
@@ -38,7 +39,6 @@ from services.sandbox.host import sandbox
 from services.sandbox.host.stage import Stage, StageFailed, with_python
 
 from . import BRANCH, RUN_ID
-from .catalog import server
 from .auth import apply_auth, auth_file
 from .config import apply_settings, declared, load_project, repo_dir, repo_url, project_file, without_settings
 from .scopes import ROLE_NAME
@@ -180,6 +180,9 @@ def docker_ready() -> bool:
 def run(opts: dict) -> int:
     # Your environment, but none of the sandbox's settings: those come from the project's file alone.
     env = without_settings(dict(os.environ), declared(os.environ))
+    # That, before anything of this run is added, is its starter's environment: what a session this
+    # run's agent starts runs with (the delegation service's delegation_serve hands it over).
+    starter = dict(env)
     # The repo the agent works on: the project's, or the directory you launched from — plugins read
     # it as $HOST_CWD, never as $PWD.
     env["HOST_CWD"] = os.getcwd()
@@ -237,11 +240,6 @@ def run(opts: dict) -> int:
         used = []
     if used:
         say(f"🔐 Authentication: {' '.join(used)}", file=out)
-    # What serves the delegation contract (the services' delegation): the driver that declares it
-    # does, started per run by a plugin's host stage (delegation_serve), for whichever run has one.
-    delegation = server("delegation")
-    if delegation:
-        env["SANDBOX_DELEGATION_SERVER"] = json.dumps(delegation)
     if not shutil.which("jq"):
         raise Die("jq is required on the host: the plugins' stages read their settings with it.")
     stage_env = environ(env, config=project.config, agent_dir=agent.dir, enabled=names,
@@ -266,7 +264,12 @@ def run(opts: dict) -> int:
 
     # The agent's host stage comes last, so a plugin bringing credentials of its own
     # (the agent service's agent_auth_provide) is already accounted for.
-    stage = Stage(STAGE_SH, "host", env=stage_env)
+    stage_env["SANDBOX_STARTER_ENV"] = starter_file(starter)
+    try:
+        stage = Stage(STAGE_SH, "host", env=stage_env)
+    except BaseException:  # a refusing stage: nothing of the run is left behind
+        Path(stage_env["SANDBOX_STARTER_ENV"]).unlink(missing_ok=True)
+        raise
     try:
         env = stage.report.env
         # The host's Docker: install-host.sh's broker where there is one, this user's own otherwise.
@@ -306,6 +309,16 @@ def run(opts: dict) -> int:
                         env=core, tty=not opts["chat"])
     finally:
         stage.finish()
+        Path(stage_env["SANDBOX_STARTER_ENV"]).unlink(missing_ok=True)
+
+
+def starter_file(starter: dict) -> str:
+    """The run's starter's environment in a file of its own, yours alone, for as long as the run is:
+    its path. A file rather than a variable: the stages and what they start would all carry it."""
+    fd, path = tempfile.mkstemp(prefix="claude-sandbox-starter-", suffix=".json")
+    with os.fdopen(fd, "w") as f:
+        json.dump(starter, f)
+    return path
 
 
 def started_by(parent: str) -> str:

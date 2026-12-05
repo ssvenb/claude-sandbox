@@ -1,7 +1,8 @@
-"""The orchestrator as a whole on this machine: its server (drivers/orchestrator) on a socket of its
-own, a session daemon of the test's own holding real processes (tests/stubs/chat_run.py stands in for
-a run), and the agent's side as the container has it: the plugin's MCP server
-(plugins/orchestrator/bin/orchestrator-mcp) asking through the delegation service's client."""
+"""The orchestrator as a whole on this machine: the service (drivers/orchestrator) on its socket, asked
+for a run's own as a run's host stage asks it, a session daemon of the test's own holding real
+processes (tests/stubs/chat_run.py stands in for a run), and the agent's side as the container has it:
+the plugin's MCP server (plugins/orchestrator/bin/orchestrator-mcp) asking through the delegation
+service's client, on the run's socket."""
 import json
 import os
 import subprocess
@@ -12,7 +13,7 @@ import time
 import pytest
 from support.harness import REPO, load
 
-from interfaces.driver.host import sessions
+from interfaces.driver.host import delegation, sessions
 
 main = load("drivers/orchestrator/main.py")
 STUB = REPO / "tests/stubs/chat_run.py"
@@ -20,8 +21,9 @@ STUB = REPO / "tests/stubs/chat_run.py"
 
 @pytest.fixture
 def world(tmp_path, short_tmp, monkeypatch):
-    """Projects app (group work) and blog (group home), roles lead, coder; a daemon; the server of
-    orchestrator run abc123 (role lead, group work, 1 session at once) on short_tmp/sessions.sock."""
+    """Projects app (group work) and blog (group home), roles lead, coder; a daemon; the service in
+    short_tmp, and the socket it opened for orchestrator run abc123 (role lead, group work, 1 session
+    at once), with the environment its starter had."""
     for name, group in (("app", "work"), ("blog", "home")):
         (tmp_path / f"{name}.json").write_text(json.dumps({"group": group}))
     (tmp_path / "roles.json").write_text(json.dumps({"lead": {}, "coder": {}}))
@@ -36,12 +38,15 @@ def world(tmp_path, short_tmp, monkeypatch):
     held = sessions.connect(tmp_path / "sessions")
     env = {**os.environ, "SANDBOX_PROJECTS_DIR": str(tmp_path), "SANDBOX_ROLES_FILE": str(tmp_path / "roles.json"),
            "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
-    orchestrator = main.Orchestrator(held, run_id="abc123", group="work", role="lead", max_sessions=1, env=env)
-    server = main.Server(str(short_tmp / "sessions.sock"), orchestrator)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    service = main.Service(held, short_tmp)
+    control = main.Control(str(short_tmp / delegation.SERVICE), service)
+    threading.Thread(target=control.serve_forever, daemon=True).start()
+    opened = delegation.ask_service("open", {"run_id": "abc123", "group": "work", "role": "lead", "owner_pid": os.getpid(),
+                                             "max_sessions": 1, "roles": [], "env": env},
+                                    {"SANDBOX_DELEGATION_DIR": str(short_tmp)})
     mcp = subprocess.Popen([sys.executable, str(REPO / "plugins/orchestrator/bin/orchestrator-mcp")], stdin=subprocess.PIPE,
                            stdout=subprocess.PIPE, text=True, env={**os.environ, "SANDBOX_LIB": str(REPO / "src"),
-                                                                    "DELEGATION_DIR": str(short_tmp)})
+                                                                    "DELEGATION_DIR": opened["dir"]})
     calls = iter(range(1, 10**6))
 
     def rpc(method, **params):
@@ -66,8 +71,9 @@ def world(tmp_path, short_tmp, monkeypatch):
     yield world
     mcp.stdin.close()
     mcp.wait(10)
-    server.shutdown()
-    server.server_close()
+    delegation.ask_service("close", {"run_id": "abc123"}, {"SANDBOX_DELEGATION_DIR": str(short_tmp)})
+    control.shutdown()
+    control.server_close()
     try:
         for s in held.list():
             held.remove(s["id"])

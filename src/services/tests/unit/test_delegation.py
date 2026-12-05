@@ -4,6 +4,7 @@ the container's client of it (container/delegation.py)."""
 import json
 import os
 import socket
+import subprocess
 import sys
 import threading
 
@@ -118,47 +119,130 @@ def test_without_the_socket_the_client_says_nothing_answers(tmp_path, monkeypatc
     assert e.value.kind == "unreachable"
 
 
+# --- the service: where it is, what an open takes, how it is asked ---------------------------------
+
+def test_the_service_lives_under_the_users_runtime_directory_or_where_it_is_told():
+    assert contract.root({"SANDBOX_DELEGATION_DIR": "/x"}) == contract.Path("/x")
+    assert contract.service_socket({"XDG_RUNTIME_DIR": "/run/user/7"}) == contract.Path("/run/user/7/claude-sandbox-delegation/service.sock")
+    assert contract.root({}) == contract.Path(f"/tmp/claude-sandbox-delegation-{os.getuid()}")
+
+
+OPEN = {"run_id": "abc123", "group": "work", "role": "lead", "owner_pid": 42, "max_sessions": 2, "roles": ["coder"],
+        "env": {"HOME": "/h"}}
+
+
+def test_an_open_is_checked_for_its_shape():
+    assert contract.opening(OPEN) == OPEN
+    assert contract.opening({**OPEN, "role": ""})["role"] == ""
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"run_id": "nope"}, "run_id"), ({"group": "../x"}, "group"), ({"role": "a b"}, "role"),
+    ({"owner_pid": 0}, "owner_pid"), ({"owner_pid": True}, "owner_pid"), ({"max_sessions": 0}, "max_sessions"),
+    ({"roles": "coder"}, "roles"), ({"roles": ["a b"]}, "roles"), ({"env": {"A": 1}}, "env"), ({"env": None}, "env"),
+])
+def test_an_open_that_is_none_is_refused(change, message):
+    with pytest.raises(contract.Refused, match=message):
+        contract.opening({**OPEN, **change})
+
+
+@pytest.fixture
+def service(short_tmp):
+    """A stand-in service at short_tmp/service.sock: answers each request with `service.answer(request)`,
+    and keeps what it was asked in `service.asked`."""
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(short_tmp / "service.sock"))
+    server.listen()
+    service = type("Service", (), {})()
+    service.asked, service.root = [], short_tmp
+
+    def answer(request):
+        if request["op"] != "open":
+            return {"ok": {}}
+        (short_tmp / request["args"]["run_id"]).mkdir(exist_ok=True)
+        return {"ok": {"dir": str(short_tmp / request["args"]["run_id"])}}
+    service.answer = answer
+
+    def loop():
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            with conn:
+                request = json.loads(conn.makefile("rb").readline())
+                service.asked.append(request)
+                conn.sendall(json.dumps(service.answer(request)).encode() + b"\n")
+    threading.Thread(target=loop, daemon=True).start()
+    yield service
+    server.close()
+
+
+def test_the_service_is_asked_a_request_a_connection(service):
+    env = {"SANDBOX_DELEGATION_DIR": str(service.root)}
+    assert contract.ask_service("close", {"run_id": "abc123"}, env) == {}
+    assert service.asked == [{"v": 1, "op": "close", "args": {"run_id": "abc123"}}]
+    service.answer = lambda r: {"error": {"kind": "invalid", "message": "run_id: no"}}
+    with pytest.raises(contract.Refused, match="run_id: no"):
+        contract.ask_service("close", {"run_id": "x"}, env)
+
+
+def test_a_service_that_does_not_answer_is_said_with_how_to_start_it(tmp_path):
+    with pytest.raises(contract.Refused, match="does not answer at .*service.sock .*claude-sandbox-orchestrator") as e:
+        contract.ask_service("hello", {}, {"SANDBOX_DELEGATION_DIR": str(tmp_path)})
+    assert e.value.kind == "unreachable"
+
+
 # --- the stage helper ------------------------------------------------------------------------------
 
 @pytest.fixture
-def server_cmd(sb):
-    """A stand-in for what serves the contract: logs its argv, binds the socket, waits until killed."""
-    script = sb.tmp / "serve.py"
-    script.write_text(f"""import json, socket, sys, time
-argv = sys.argv[1:]
-open({str(sb.tmp / 'argv')!r}, 'w').write(json.dumps(argv))
-s = socket.socket(socket.AF_UNIX); s.bind(argv[argv.index('--socket') + 1]); s.listen()
-time.sleep(60)
-""")
-    return json.dumps([sys.executable, str(script)])
+def starter(sb):
+    path = sb.tmp / "starter.json"
+    path.write_text(json.dumps({"HOME": "/h", "PATH": "/bin"}))
+    return path
 
 
-def test_delegation_serve_starts_the_runs_server_mounts_its_socket_read_only_and_stops_it_with_the_run(sb, server_cmd, short_tmp):
-    run = sb.bash(DELEGATION + 'delegation_serve --max-sessions 2\necho "pid=$DELEGATION_PID dir=$DELEGATION_DIR"\n'
-                  'stage_run_exit_hooks\nkill -0 "$DELEGATION_PID" 2>/dev/null && echo alive || echo gone\n'
-                  '[ -e "$DELEGATION_DIR" ] && echo kept || echo removed',
-                  SANDBOX_DELEGATION_SERVER=server_cmd, SANDBOX_GROUP="work", SANDBOX_ROLE="lead", TMPDIR=str(short_tmp)).ok()
-    root = short_tmp / f"delegation-{os.getuid()}/abc123"
-    assert run.mounts == [f"{root}/sandbox:/run/delegation:ro"]
-    argv = json.loads((sb.tmp / "argv").read_text())
-    assert argv[:8] == ["--socket", f"{root}/sandbox/sessions.sock", "--run-id", "abc123", "--group", "work", "--role", "lead"]
-    assert argv[8] == "--owner-pid" and argv[10:] == ["--max-sessions", "2"]
-    assert run.out.splitlines()[-2:] == ["gone", "removed"]
+def test_delegation_serve_opens_the_runs_socket_with_its_starters_environment_and_closes_it_with_the_run(sb, service, starter):
+    run = sb.bash(DELEGATION + 'delegation_serve --max-sessions 2 --roles coder,reviewer\nstage_run_exit_hooks',
+                  SANDBOX_DELEGATION_DIR=str(service.root), SANDBOX_GROUP="work", SANDBOX_ROLE="lead",
+                  SANDBOX_STARTER_ENV=str(starter)).ok()
+    assert run.mounts == [f"{service.root}/abc123:/run/delegation:ro"]
+    [opened, closed] = service.asked
+    assert opened["op"] == "open" and closed == {"v": 1, "op": "close", "args": {"run_id": "abc123"}}
+    args = opened["args"]
+    assert {k: v for k, v in args.items() if k != "owner_pid"} == {
+        "run_id": "abc123", "group": "work", "role": "lead", "max_sessions": 2, "roles": ["coder", "reviewer"],
+        "env": {"HOME": "/h", "PATH": "/bin"}}
+    assert args["owner_pid"] > 1  # the stage's bash: its socket goes when it does, however it goes
 
 
 @pytest.mark.parametrize("env, message", [
-    ({"SANDBOX_DELEGATION_SERVER": None, "SANDBOX_GROUP": "work"}, "nothing on this machine serves the delegation contract"),
     ({"SANDBOX_GROUP": ""}, "the run has no project group"),
+    ({"SANDBOX_STARTER_ENV": None}, "the run's starter environment is not there"),
 ])
-def test_delegation_serve_refuses_without_a_server_or_a_group(sb, server_cmd, short_tmp, env, message):
-    env = {"SANDBOX_DELEGATION_SERVER": server_cmd, "TMPDIR": str(short_tmp), **env}
+def test_delegation_serve_refuses_without_a_group_or_the_starters_environment(sb, service, starter, env, message):
+    env = {"SANDBOX_DELEGATION_DIR": str(service.root), "SANDBOX_GROUP": "work", "SANDBOX_STARTER_ENV": str(starter), **env}
     sb.bash(DELEGATION + "spec_owner demo \"Plugin 'demo'\"\ndelegation_serve", **env).dies(message)
+    assert service.asked == []
 
 
-def test_a_server_that_does_not_start_is_a_refusal_with_its_log(sb, short_tmp):
-    failing = json.dumps([sys.executable, "-c", "import sys; print('cannot bind'); sys.exit(3)"])
-    sb.bash(DELEGATION + "delegation_serve", SANDBOX_DELEGATION_SERVER=failing, SANDBOX_GROUP="work",
-            TMPDIR=str(short_tmp)).dies("the server exited as it started.\ncannot bind")
+def test_without_the_service_the_run_is_refused_saying_how_to_start_it(sb, starter, tmp_path):
+    sb.bash(DELEGATION + "delegation_serve", SANDBOX_DELEGATION_DIR=str(tmp_path), SANDBOX_GROUP="work",
+            SANDBOX_STARTER_ENV=str(starter)).dies("delegation: the delegation service does not answer")
+
+
+def test_what_the_service_refuses_refuses_the_run(sb, service, starter):
+    service.answer = lambda r: {"error": {"kind": "invalid", "message": "group: a name"}}
+    sb.bash(DELEGATION + "delegation_serve", SANDBOX_DELEGATION_DIR=str(service.root), SANDBOX_GROUP="work",
+            SANDBOX_STARTER_ENV=str(starter)).dies("delegation: group: a name")
+
+
+def test_its_command_line_refuses_an_unreadable_environment(tmp_path, capsys):
+    assert contract.main(["open", "--run-id", "abc123", "--group", "g", "--owner-pid", "1", "--env-file", str(tmp_path / "none")]) == 1
+    assert "cannot be read" in capsys.readouterr().err
+    done = subprocess.run([sys.executable, str(REPO / "src/services/delegation/host/contract.py"), "close", "--run-id", "abc123"],
+                          env={"SANDBOX_DELEGATION_DIR": str(tmp_path), "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+    assert done.returncode == 1 and "does not answer" in done.stderr  # it runs on its own, as delegation.sh runs it
 
 
 def test_the_plugin_interface_brings_it_to_every_host_stage(sb):

@@ -137,11 +137,7 @@ def read_config(project):
 
 def group_of(project):
     """The group a project's file names; "" when it cannot be read or names none."""
-    try:
-        found = read_json(config_file(project)).get("group")
-    except ValueError:
-        return ""
-    return found if isinstance(found, str) else ""
+    return project_config.project_group(os.environ, project)
 
 
 def groups():

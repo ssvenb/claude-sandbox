@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# Host stage: this run's delegation server (the delegation service's delegation_serve starts the
-# driver that serves the contract, drivers/orchestrator, one per run) and its socket, read-only at
+# Host stage: this run's socket, which the delegation service's delegation_serve asks the user's
+# orchestrator service for (it runs on its own: claude-sandbox-orchestrator.service), read-only at
 # /run/delegation in the container. The limits are the role's for the run's project group.
 
 ORCHESTRATOR_MAX=$(plugin_config .maxSessions 3)

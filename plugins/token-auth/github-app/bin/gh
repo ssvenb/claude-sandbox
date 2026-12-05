@@ -2,20 +2,23 @@
 # gh, with the token for the repo it acts on. The run's own repo (REPO_URL) gets gh's login, the
 # token scoped to it that may push and open pull requests; any other repo gets github-token-all,
 # which reads every repo of the App and writes issues (#85).
+# A pull request created on the run's own repo targets git-workspace's TARGET_BRANCH (targetBranch,
+# the role's for the project's group) unless the call names a base of its own: gh's spelling of a forge-neutral
+# setting.
 # shortcut: the repo is read only from -R/--repo, `gh api [/]repos/O/N…`, `gh repo <cmd> O/N` and
 # the working directory's origin; teach it another form when an agent hits one.
 real=/usr/bin/gh
 all=/run/credentials/github-token-all
 case "${1:-}" in auth|config|"") exec "$real" "$@" ;; esac
-[ -r "$all" ] || exec "$real" "$@"
 
 # owner/name of a repo URL or owner/name, lowercased (GitHub names are case-insensitive).
 slug() { printf '%s\n' "$1" | sed -E 's#/+$##; s#\.git$##; s#^.*[/:]([^/:]+/[^/:]+)$#\1#' | tr 'A-Z' 'a-z'; }
 
-target= prev=
+target= prev= base=
 for a in "$@"; do
   case "$prev" in -R|--repo) target=$a ;; esac
   case "$a" in
+    -B|-B?*|--base|--base=*) base=1 ;;
     --repo=*) target=${a#--repo=} ;;
     -R?*) target=${a#-R} ;;
     repos/*/*|/repos/*/*) [ "$1" != api ] || [ -n "$target" ] || target=$(printf '%s' "$a" | sed -E 's#^/?repos/([^/]+/[^/?]+).*#\1#') ;;
@@ -25,7 +28,12 @@ done
 [ -n "$target" ] || [ "$1" != repo ] || case "${3:-}" in -*) ;; */*) target=$3 ;; esac
 [ -n "$target" ] || target=$(git remote get-url origin 2>/dev/null) || target=
 
-if [ -n "${REPO_URL:-}" ] && [ "$(slug "$target")" = "$(slug "$REPO_URL")" ]; then
+own=
+[ -z "${REPO_URL:-}" ] || [ "$(slug "$target")" != "$(slug "$REPO_URL")" ] || own=1
+if [ -n "$own" ] && [ -n "${TARGET_BRANCH:-}" ] && [ -z "$base" ] && [ "$1" = pr ] && [ "${2:-}" = create ]; then
+  set -- "$@" --base "$TARGET_BRANCH"
+fi
+if [ -n "$own" ] || [ ! -r "$all" ]; then
   exec "$real" "$@"
 fi
 GH_TOKEN=$(cat "$all") exec "$real" "$@"

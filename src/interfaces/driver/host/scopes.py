@@ -14,7 +14,8 @@ sits in one of them, as its manifest says (`"scope"` on the setting, else on the
              routes, sudo, Docker)
     role     what a role assigns for each project group:     ~/.config/claude-sandbox/roles.json,
              its authentication methods (token-auth's        a role per key, under
-             tokens)                                         "groupSettings"
+             tokens), where its work lands                   "groupSettings"
+             (git-workspace's targetBranch)
 
 The system's, a group's and the project's files have the project file's shape ("agent" at the
 top, "agents", "plugins"); a key sits only in the file of its scope, so they never overlap. A

@@ -287,6 +287,10 @@ def run(opts: dict) -> int:
                 core["AGENT_TASK"] = opts["task"]
             if opts["branch"]:
                 core["RUN_BRANCH"] = opts["branch"]
+            # Where the work lands (targetBranch, the role's per project group): git-workspace cuts
+            # from it, a forge's tools aim pull requests at it, so it is the core's to hand over.
+            if env.get("TARGET_BRANCH"):
+                core["TARGET_BRANCH"] = env["TARGET_BRANCH"]
             # The role's briefing, which the agent's briefing opens with (agent-stage.sh).
             if project.briefing:
                 core["ROLE_BRIEFING"] = project.briefing

@@ -2,9 +2,8 @@
 # gh, with the token for the repo it acts on. The run's own repo (REPO_URL) gets gh's login, the
 # token scoped to it that may push and open pull requests; any other repo gets github-token-all,
 # which reads every repo of the App and writes issues (#85).
-# A pull request created on the run's own repo targets git-workspace's TARGET_BRANCH (targetBranch,
-# the role's for the project's group) unless the call names a base of its own: gh's spelling of a forge-neutral
-# setting.
+# A pull request created on the run's own repo targets the core's TARGET_BRANCH (a role's
+# targetBranch for the project's group) unless the call names a base of its own.
 # shortcut: the repo is read only from -R/--repo, `gh api [/]repos/O/N…`, `gh repo <cmd> O/N` and
 # the working directory's origin; teach it another form when an agent hits one.
 real=/usr/bin/gh

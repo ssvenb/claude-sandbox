@@ -26,7 +26,7 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
     assert at("agents", "claude", "auth") == at("agents", "copilot", "auth") == "system"
     assert at("plugins", "agent-status", "webhook") == at("plugins", "agent-status", "enabled") == "project"
     assert at("plugins", "token-auth", "tokens") == "role"  # what a role assigns per group
-    assert at("plugins", "git-workspace", "targetBranch") == "role"  # where a role's work lands, per group
+    assert at("targetBranch") == "role"  # where a role's work lands, per group: the sandbox's own, git and forges read it
     assert at("plugins", "token-auth", "enabled") == "project"
     assert at("plugins", "git-workspace", "baseBranch") == at("plugins", "git-workspace", "enabled") == "project"
     for key in ("branchGuard", "branchPrefix", "userName", "userEmail"):  # who works on the repo: the group's
@@ -80,8 +80,11 @@ def test_a_roles_part_is_what_it_sets_for_the_group(owners):
         scopes.role_part({"groupSettings": []}, "work")
     with pytest.raises(driver.Die, match=r'\.groupSettings\["work"\] must be an object'):
         scopes.role_part({"groupSettings": {"work": []}}, "work")
-    with pytest.raises(driver.Die, match=r'\.groupSettings\["work"\] holds only agents and plugins, not briefing'):
-        scopes.role_part({"groupSettings": {"work": {"briefing": "B"}}}, "work")
+    with pytest.raises(driver.Die, match=r'\.groupSettings\["work"\] holds settings only, not briefing, repo'):
+        scopes.role_part({"groupSettings": {"work": {"briefing": "B", "repo": "r"}}}, "work")
+    # The sandbox's own settings of scope "role" sit at its top level (where every other one is misplaced).
+    assert scopes.role_part({"groupSettings": {"work": {"targetBranch": "develop"}}}, "work") == {"targetBranch": "develop"}
+    assert scopes.misplaced({"targetBranch": "develop", "agent": "claude"}, "role", owners) == [".agent belongs in the project's file"]
 
 
 def test_the_groups_are_the_systems_names():
@@ -145,17 +148,15 @@ def test_a_roles_target_branch_for_the_projects_group_reaches_the_stages(sb):
     """targetBranch: what a role sets for each project group, as its tokens are; the project's own
     base branch stays the project's."""
     files(sb, {"group": "work", "plugins": {"git-workspace": {"baseBranch": "trunk"}}},
-          {"coder": {"groupSettings": {"work": git(targetBranch="develop"), "home": git(targetBranch="next")}},
-           "hotfix": {"groupSettings": {"work": git(targetBranch="release")}}}, WORK)
+          {"coder": {"groupSettings": {"work": {"targetBranch": "develop"}, "home": {"targetBranch": "next"}}},
+           "hotfix": {"groupSettings": {"work": {"targetBranch": "release"}}}}, WORK)
     staged = lambda role: sb.staged('echo "$BASE_BRANCH $TARGET_BRANCH"', SANDBOX_ROLE=role).ok().out  # noqa: E731
     assert staged("coder").endswith("trunk develop\n")
     assert staged("hotfix").endswith("trunk release\n")
-    url = "https://example.com/w.git"
-    assert sb.plugin("git-workspace", HOST_CWD="", REPO_URL=url, SANDBOX_ROLE="coder").ok().env["TARGET_BRANCH"] == "develop"
 
 
 def test_a_target_branch_is_refused_in_a_groups_file(sb):
-    files(sb, {"group": "work"}, {}, WORK, {"work": git(targetBranch="develop")})
+    files(sb, {"group": "work"}, {}, WORK, {"work": {"targetBranch": "develop"}})
     sb.staged("true").dies("targetBranch belongs in a role")
 
 

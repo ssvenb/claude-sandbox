@@ -58,8 +58,8 @@ interface Section extends CardSpec { owner?: string }
 
 /** The settings as a form, a card per section: first those the sandbox defines (General, Agent,
  *  Agents), then each agent's and plugin's own. A role's form is its own fields and a card per
- *  project group with its settings there (those of scope "role": its authentication methods), each
- *  owner's under its name; a project group's form is its settings of scope "group" (who works on the repo). An agent or a plugin puts each of its settings in one
+ *  project group with its settings there (those of scope "role": where its work lands, the sandbox's
+ *  own, first; its authentication methods), each agent's and plugin's under its name; a project group's form is its settings of scope "group" (who works on the repo). An agent or a plugin puts each of its settings in one
  *  of the sandbox's (by its key), there under its readable name, or in one of its own (by its title;
  *  its readable name by default), never in another's. Only the settings made in `scope` get a control, each plugin switched in it a switch.
  *  Whatever the form has no control for stays as it is. */
@@ -108,9 +108,15 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
         }
         return o;
       };
+      // The sandbox's own first (where the work lands), at the part's top level, under no owner's name.
+      const part: Holder = create => {
+        if (create) ((draft.groupSettings ??= {}) as JsonObject)[g] ??= {};
+        return object(object(draft.groupSettings)?.[g]);
+      };
       sections.push({ key: 'group-' + g, title: `Group ${g}`, description: `What a session of this role holds, and how it works, in a project of group ${g}.`,
-        fields: owners.flatMap(([kind, o]) => o.settings.filter(mine).map(s =>
-          ({ ...field(at(kind, o.name), `groupSettings.${g}.${kind}.${o.name}`, s), group: o.title ?? o.name }))) });
+        fields: [...declared.kernel.settings.filter(mine).map(s => field(part, `groupSettings.${g}`, s)),
+          ...owners.flatMap(([kind, o]) => o.settings.filter(mine).map(s =>
+            ({ ...field(at(kind, o.name), `groupSettings.${g}.${kind}.${o.name}`, s), group: o.title ?? o.name })))] });
     }
     return render();
   }

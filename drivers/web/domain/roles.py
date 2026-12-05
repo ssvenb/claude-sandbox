@@ -56,8 +56,8 @@ def check_role(role):
         at = f'.groupSettings["{group}"]'
         if not isinstance(part, dict):
             raise ValueError(f"{at} must be an object (the project file's shape)")
-        if extra := sorted(set(part) - set(scopes.ROLE_PART_KEYS)):
-            raise ValueError(f"{at} holds only {' and '.join(scopes.ROLE_PART_KEYS)}, not {', '.join(extra)}")
+        if extra := sorted(set(part) & scopes.FILE_KEYS):
+            raise ValueError(f"{at} holds settings only, not {', '.join(extra)}")
         try:
             projects.check_config(part, "role")
         except ValueError as e:

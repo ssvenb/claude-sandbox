@@ -1,7 +1,7 @@
 {
   "name": "git-workspace",
   "title": "Git workspace",
-  "description": "Clones the target repo into /workspace (or, for a project with no repo, starts an empty one there) and puts the agent on its own <prefix>/<date>-<RUN_ID> branch (or the existing branch run.sh --branch names: a pull request's), committing under the agent's own git identity, resuming an existing one when asked. Optionally keeps the agent on that branch. Who works on the repo (the branch prefix, the commit author, the branch guard) is not set in a project: it is its project group's, shared by every project in it. Where the work lands (the target branch, which forge plugins such as token-auth's gh open pull requests against) is the role's, per project group. The base branch is the project's.",
+  "description": "Clones the target repo into /workspace (or, for a project with no repo, starts an empty one there) and puts the agent on its own <prefix>/<date>-<RUN_ID> branch (or the existing branch run.sh --branch names: a pull request's), committing under the agent's own git identity, resuming an existing one when asked. Optionally keeps the agent on that branch. Who works on the repo (the branch prefix, the commit author, the branch guard) is not set in a project: it is its project group's, shared by every project in it. The base branch is the project's; where the work lands is the core's (TARGET_BRANCH, a role's targetBranch per project group), which it cuts from unless the project names a base branch.",
   "scope": "project",
   "priority": 20,
   "enabledBy": "settings",
@@ -39,15 +39,6 @@
       "label": "Commit author email",
       "description": "Email the agent's commits are authored under. Default: <branch prefix>@sandbox.local when a prefix is set, else <agent>@sandbox.local.",
       "placeholder": "claude@sandbox.local"
-    },
-    {
-      "key": "targetBranch",
-      "scope": "role",
-      "env": "TARGET_BRANCH",
-      "type": "string",
-      "label": "Target branch",
-      "description": "Branch the role's work lands on in this project group: pull (merge) requests target it, and runs cut their branches from it unless the project sets a base branch. Default: the repo's default branch.",
-      "placeholder": "develop"
     },
     {
       "key": "baseBranch",

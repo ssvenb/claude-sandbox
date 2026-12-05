@@ -113,7 +113,7 @@ else
   fi
 fi
 
-# Where the work lands (targetBranch, the role's for the project's group), for a run of its own branch: one started on an
+# Where the work lands (the core's TARGET_BRANCH: a role's targetBranch for the project's group), for a run of its own branch: one started on an
 # existing branch has its pull request, if any, already aimed. What a pull request is, and how the
 # agent opens one, is the forge's (token-auth's gh passes --base); this only says where it goes.
 if [ -n "${TARGET_BRANCH:-}" ] && [ -n "${REPO_URL:-}" ] && [ -z "${RUN_BRANCH:-}" ]; then

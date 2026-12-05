@@ -52,29 +52,19 @@ def test_git_workspace_base_branch_must_exist_on_origin(sb):
     sb.plugin("git-workspace", BASE_BRANCH="nope").dies("origin has no branch 'nope'")
 
 
-def test_git_workspace_cuts_from_and_hands_over_the_groups_target_branch(sb):
-    """targetBranch, a role's for the project's group: where its work lands. A run's branch is cut from it unless
-    the project names its own base branch; forge plugins read TARGET_BRANCH (token-auth's gh)."""
+def test_git_workspace_cuts_from_the_target_branch_unless_the_project_names_a_base(sb):
+    """TARGET_BRANCH, the core's (the role's targetBranch for the project's group): where the work
+    lands. A run's branch is cut from it unless the project names its own base branch."""
     origin = checkout_with_origin(sb)
     git("push", "-q", origin, "main:develop", cwd=sb.cwd)
     git("fetch", "-q", "origin", cwd=sb.cwd)
-    env = sb.plugin("git-workspace", TARGET_BRANCH="develop").ok().env
-    assert (env["BASE_BRANCH"], env["TARGET_BRANCH"]) == ("develop", "develop")
-    env = sb.plugin("git-workspace", TARGET_BRANCH="develop", BASE_BRANCH="main").ok().env
-    assert (env["BASE_BRANCH"], env["TARGET_BRANCH"]) == ("main", "develop")
+    assert sb.plugin("git-workspace", TARGET_BRANCH="develop").ok().env["BASE_BRANCH"] == "develop"
+    assert sb.plugin("git-workspace", TARGET_BRANCH="develop", BASE_BRANCH="main").ok().env["BASE_BRANCH"] == "main"
     sb.plugin("git-workspace", TARGET_BRANCH="nope", BASE_BRANCH="main").dies(
         "origin has no branch 'nope' for the work to land on")
     url = "git@github.com:acme/w.git"  # no checkout: the container finds out
     assert sb.plugin("git-workspace", HOST_CWD="", REPO_URL=url, TARGET_BRANCH="develop").ok().env == {
-        "REPO_URL": url, "BASE_BRANCH": "develop", "TARGET_BRANCH": "develop", "BRANCH_GUARD": "1"}
-    # No repo, no remote: nothing for the work to land on.
-    assert sb.plugin("git-workspace", HOST_CWD="", TARGET_BRANCH="develop").ok().env == {"BRANCH_GUARD": "1"}
-
-
-def test_git_workspace_target_branch_is_a_roles_per_project_group(sb):
-    manifest = json.loads((REPO / "plugins/git-workspace/plugin.json").read_text())
-    spec = next(s for s in manifest["settings"] if s["key"] == "targetBranch")
-    assert (spec["scope"], spec["env"]) == ("role", "TARGET_BRANCH")
+        "REPO_URL": url, "BASE_BRANCH": "develop", "BRANCH_GUARD": "1"}
 
 
 def test_git_workspace_branch_prefix_comes_from_the_projects_file_alone(sb):
@@ -185,9 +175,9 @@ def test_git_workspace_tells_the_page_how_to_list_a_runs_changes(sb, described):
 
 def test_git_workspace_lists_a_runs_changes_since_its_target_branch(sb, described):
     changes = lambda: described("git-workspace")["commands"]["git-workspace"]["changes"][1:]  # noqa: E731
-    sb.config({"plugins": {"git-workspace": {"targetBranch": "develop"}}})
+    sb.config({"targetBranch": "develop"})
     assert changes() == ["develop"]
-    sb.config({"plugins": {"git-workspace": {"targetBranch": "develop", "baseBranch": "trunk"}}})
+    sb.config({"targetBranch": "develop", "plugins": {"git-workspace": {"baseBranch": "trunk"}}})
     assert changes() == ["trunk"]
 
 
@@ -315,7 +305,7 @@ def test_git_workspace_refuses_a_branch_without_a_repo(sb, relocated):
 
 
 def test_git_workspace_tells_the_run_where_its_work_lands(sb, relocated):
-    """The target branch (the role's, for the project's group): the run's branch is cut from it (the host stage hands it over as
+    """The target branch (the core's TARGET_BRANCH): the run's branch is cut from it (the host stage hands it over as
     BASE_BRANCH too), and the agent hears where a pull request of it goes. Forge-neutral: no gh."""
     origin = origin_with(sb, "main", "develop", "claude-code/20251231-abc123")
     sb.stub("gh", "exit 1")

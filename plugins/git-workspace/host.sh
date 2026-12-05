@@ -7,15 +7,14 @@
 # set, is the clone's own default branch, read in the container. A project with no repo at all has
 # no REPO_URL either: the agent stage starts an empty repo instead.
 #
-# TARGET_BRANCH (targetBranch, what the role sets for the project's group) is where the work lands: a run's branch is cut
-# from it unless the project names its own BASE_BRANCH, and forge plugins (token-auth's gh) open
-# pull requests against it. Git knows branches, not pull requests: what one is, is theirs.
+# TARGET_BRANCH, the core's (the sandbox's targetBranch, a role's per project group), is where the
+# work lands: a run's branch is cut from it unless the project names its own BASE_BRANCH. What a
+# pull request is, and aiming one at it, is a forge's (token-auth's gh): git knows branches.
 [ -n "${BASE_BRANCH:-}" ] || BASE_BRANCH=${TARGET_BRANCH:-}
 if [ -z "$HOST_CWD" ]; then
   if [ -n "${REPO_URL:-}" ]; then
     pass_value REPO_URL "$REPO_URL"
     [ -z "${BASE_BRANCH:-}" ] || pass_value BASE_BRANCH "$BASE_BRANCH"
-    [ -z "${TARGET_BRANCH:-}" ] || pass_value TARGET_BRANCH "$TARGET_BRANCH"
   fi
 else
   git -C "$HOST_CWD" rev-parse --git-dir >/dev/null 2>&1 ||
@@ -45,7 +44,6 @@ else
   if [ -n "${TARGET_BRANCH:-}" ]; then
     git -C "$HOST_CWD" rev-parse --verify --quiet "refs/remotes/origin/$TARGET_BRANCH" >/dev/null ||
       die "git-workspace: origin has no branch '$TARGET_BRANCH' for the work to land on (set the role's target branch for this project group, or run 'git fetch origin')"
-    pass_value TARGET_BRANCH "$TARGET_BRANCH"
   fi
 fi
 

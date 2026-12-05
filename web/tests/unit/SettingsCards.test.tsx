@@ -166,7 +166,7 @@ describe('SettingsCards', () => {
     const scoped: ProjectConfig = {
       file: '', exists: true, config: {},
       kernel: { sections, settings: [{ key: 'agent', label: 'Agent', scope: 'project', section: 'agent', type: 'enum', choices: ['claude', 'copilot'], default: 'claude' },
-        { key: 'memory', label: 'Memory', scope: 'project' }] },
+        { key: 'memory', label: 'Memory', scope: 'project' }, { key: 'target', label: 'Target', scope: 'role' }] },
       agents: [
         { name: 'claude', title: 'Claude Code', section: 'agents', settings: [{ key: 'model', label: 'Model', scope: 'project', section: 'agent' }, { key: 'mirror', label: 'Mirror', scope: 'system' }] },
         { name: 'copilot', title: 'GitHub Copilot', section: 'agents', settings: [{ key: 'tone', label: 'Tone', scope: 'project', section: 'agent' }, { key: 'dir', label: 'Copilot dir', scope: 'system' }] },
@@ -187,21 +187,23 @@ describe('SettingsCards', () => {
       at('role', draft);
       expect(titles()).toEqual(['General', 'Group work', 'Group home']);
       expect(labels('general')).toEqual(['Label', 'Description', 'Briefing']);
-      expect(labels('group-work')).toEqual(['Tokens', 'Prefix']);
-      expect(groups('group-home')).toEqual(['tokens', 'git']);  // each owner's under its name
+      expect(labels('group-work')).toEqual(['Target', 'Tokens', 'Prefix']);  // the sandbox's own first
+      expect(groups('group-home')).toEqual(['tokens', 'git']);  // each owner's under its name; the sandbox's under none
       expect(card('group-home').textContent).toContain('Minted.');
       expect(screen.queryByRole('switch', { hidden: true })).toBeNull();
       fireEvent.click(card('group-home').querySelector<HTMLButtonElement>('button.add')!);
       fireEvent.change(card('group-work').querySelector<HTMLInputElement>("input[name='groupSettings.work.plugins.git.prefix']")!,
         { target: { value: 'bot' } });
+      fireEvent.change(card('group-work').querySelector<HTMLInputElement>("input[name='groupSettings.work.target']")!,
+        { target: { value: 'develop' } });
       expect(draft).toEqual({ groupSettings: {  // each group's in the project file's shape, under its name
-        home: { plugins: { tokens: { tokens: [''] } } }, work: { plugins: { git: { prefix: 'bot' } } } } });
+        home: { plugins: { tokens: { tokens: [''] } } }, work: { target: 'develop', plugins: { git: { prefix: 'bot' } } } } });
     });
 
     it("a project's form names its repo and its group, of those there are, and has every setting but a role's", () => {
       const draft: JsonObject = { group: 'home' };
       at('project', draft);
-      expect(labels('general')).toEqual(['Repository', 'Group*', 'Memory']);
+      expect(labels('general')).toEqual(['Repository', 'Group*', 'Memory']);  // not Target: a role's
       const group = document.querySelector<HTMLSelectElement>('select[name=group]')!;
       expect(group.value).toBe('home');
       expect([...group.options].map(o => o.value)).toContain('work');

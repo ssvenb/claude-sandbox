@@ -1,5 +1,5 @@
 {
-  "description": "The sandbox itself: which agent runs, and its version.",
+  "description": "The sandbox itself: which agent runs, and its version; where a role's work lands.",
   "sections": [
     {
       "key": "general",
@@ -38,6 +38,16 @@
       "label": "Agent version",
       "description": "Pins the agent CLI's version. Empty: the latest release, checked on every run.",
       "placeholder": "latest"
+    },
+    {
+      "key": "targetBranch",
+      "scope": "role",
+      "section": "general",
+      "env": "TARGET_BRANCH",
+      "type": "string",
+      "label": "Target branch",
+      "description": "Branch the role's work lands on in this project group: pull (merge) requests target it, and runs cut their branches from it unless the project sets a base branch. Default: the repo's default branch.",
+      "placeholder": "develop"
     }
   ]
 }

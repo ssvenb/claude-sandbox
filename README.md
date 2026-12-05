@@ -508,7 +508,7 @@ the code to it.
 | 1 | [src/broker](src/broker) | `broker.py` (the root service), `sandbox_api.py` (the typed operations it shares with its client): see [The Docker broker](#the-docker-broker) | — |
 | 2 | [src/orchestration](src/orchestration) | `sandbox_docker.py` (the host's Docker: the broker's only client, or your own docker), `image.py` (tag, inputs, one build at a time) | `entrypoint.sh` (the agent's user, `/workspace`, the root stage, the drop to `node`), `agent-setup.sh` (the agent stage), `sandbox-node-bins.sh` |
 | 3 | [src/services/sandbox](src/services/sandbox) | its stage helpers: `spec.sh` (what a host stage is sourced with: `pass_*`, `sibling_pass`, `sandbox_docker`, `after_host_stages`, `on_exit`, `die`), `docker.py` (the host's Docker for a plugin's own script); the sandbox itself, for the driver interface alone: `stage.py` (a host stage as a process), `sandbox.py` (a run's image and container: built, started, removed), and the [session daemon](#the-session-daemon): `sessions.py` (every held run and its conversation), `daemon.py` (serves them on a socket), `client.py` (asks it), `holder.py` (holds one session's process) | `chat-wire.mjs`, the wire the agents' chat bridges speak (a stage helper: an agent may use it) |
-| 3 | [src/services/agent](src/services/agent) | `agent-service.sh`: the agent's home for a sibling container (`AGENT_HOME_SPEC`), credentials a plugin brings (`agent_auth_provide`) | `agent-service.sh`: the briefing (`agent_brief`), the managed policy (`agent_settings_add`, `merge-settings.py` over `settings-base.json`), the launch command (`agent_launch_wrap`), who the agent is (`agent_identity`); `chat-bridge.mjs`, how a chat bridge finds its agent's SDK and CLI |
+| 3 | [src/services/agent](src/services/agent) | `agent-service.sh`: the agent's home for a sibling container (`AGENT_HOME_SPEC`), credentials a plugin brings (`agent_auth_provide`) | `agent-service.sh`: the briefing (`agent_brief`), the tools (`agent_mcp_server`, `mcp_tools.py`), the managed policy (`agent_settings_add`, `merge-settings.py` over `settings-base.json`), the launch command (`agent_launch_wrap`), who the agent is (`agent_identity`); `chat-bridge.mjs`, how a chat bridge finds its agent's SDK and CLI |
 | 3 | [src/services/credentials](src/services/credentials) | `credentials.sh`: `register_credential`, minted once every host stage is done, refreshed for the life of the run | the files at `/run/credentials` (a read-only mount) |
 | 3 | [src/services/credproxy](src/services/credproxy) | `credential-proxy.sh` (`credential_proxy_serve`), `proxy.py`: see [The credential proxy](#the-credential-proxy) | `credential-proxy.sh` (`credential_proxy_forward`), `forward.py` |
 | 4 | [src/interfaces/plugin](src/interfaces/plugin) | `plugins.py` (which plugins run), `plugins.sh` (sources their `host.sh` and `web.sh`; `web_*`, `plugin_siblings`, `plugin_spec`), `config.sh` (`plugin_config`) | `plugins.sh` (runs their `root-init.sh` and `agent-init.sh`, hands their `settings.json` to the agent service) |
@@ -620,6 +620,13 @@ What the plugins have for the agent on the way goes through the agent service
   Copilot: first message), which opens with the briefing of the role the run takes. Stage script
   stdout is *not* visible to the agent, so anything the agent must know has to go this way. The
   agent gets it as `$AGENT_PROMPT`.
+- **`agent_mcp_server NAME COMMAND [ARG...]`** gives the agent a stdio MCP server: what a plugin
+  offers the agent to *call* (dev-server's server, gcp-vm's VM) is a tool, whose description says
+  what it is, rather than a paragraph of the briefing. The agent gets them as `$AGENT_MCP_SERVERS`
+  (`{NAME: {command, args}}`): Claude in `~/.claude.json`, Copilot with `--additional-mcp-config`
+  (its chat bridge: the session's `mcpServers`). A plugin writes one with
+  `src/services/agent/container/mcp_tools.py`. What the agent must *know* before it acts (its
+  branch, its sudo, its tokens) stays in the briefing.
 - **`agent_launch_wrap COMMAND`** has the agent started by a wrapper: `$AGENT_LAUNCH_CMD`, which is
   empty for the agent's own default (`claude`, `copilot`).
 - **`agent_identity FIELD`** says who the agent is (`name`, `gitName`, `gitEmail`, `branchPrefix`,
@@ -808,8 +815,8 @@ enabled plugins' `install.sh` execute and a disabled plugin's dependencies stay 
 | `vs-code` | 15 | on | any | `workspace-mirror` | — | bind-mounts `~/.agent-workspaces/<project>-<date>-<RUN_ID>` (created if missing) at `/workspace`, so the agent's checkout is visible on the host; removed when the container exits, always (what the agent's own containers wrote there as another user, which your `rm` cannot delete, is removed by root in a throwaway container of the sandbox's image); complements `git-workspace` |
 | `permissions` | 25 | off | any | `permissions` | — | what the agent may run as root, all off by default: `.sudo` gives passwordless `sudo` for everything; `.tools` for chosen tools only — `apt` (`apt`, `apt-get`, `dpkg`), `npm`, `pip` (`pip`, `pip3`), `chown` (`chown`, `chmod`), `mount` (`mount`, `umount`), `network` (`ip`, `iptables`, `ip6tables`), `tcpdump`, `strace` — building into the image those it lacks; `.homeInstalls` points `npm -g`/`pip` at the agent's home, no root needed; `.docker` installs Docker Engine, CLI, compose and buildx, runs the sandbox under the host's [Sysbox](https://github.com/nestybox/sysbox) runtime (`--runtime=sysbox-runc`, refuses to start without it) and starts a Docker daemon of its own inside, so the agent sees neither the host's containers nor another sandbox's; `.kvm` passes the host's `/dev/kvm` through (refuses to start without it) and installs QEMU; briefs the agent on what it may do. Most of these can make the agent root, so they are conveniences, not a boundary |
 | `project-setup` | 25 | on | any | `project-setup` | — | sets the sandbox up for the target repo, from its project config: builds into the image (at `docker build`, so a change rebuilds it) the project's Node.js named by `.node` (a major, `"22"`, or an exact release, `"22.13.0"`, from nodejs.org into `/opt/node`, on PATH; unset, the agent's shell has no `node`, `npm` or `npx`, and `.npm` is refused), the recipes in `.tools` (`python-pip`, `terraform`, `ruff`, `chromium` — the Debian browser Claude's Playwright MCP drives — and `playwright`, its own Chromium in `/ms-playwright`; all of them when unset, none for `[]`) and the packages in `.apt`, `.npm` (global) and `.pip`; then runs the `.setup` shell commands (installing dependencies, building) as the agent user in the provisioned `/workspace` at every boot; the core image has only what a fresh Debian (trixie) has, plus `jq`, and a Node.js of the sandbox's own (copied from the official `node` image into `/opt/sandbox-node`, off the agent's PATH) that the agent's CLI, its chat bridge and its MCP servers run on |
-| `dev-server` | 28 | on | any | `dev-server` | — | starts the project's server (`.plugins["dev-server"].command`) in `/workspace` at every boot, after `project-setup`, for the agent's own checks (`bin/sandbox-server` restarts it), unpublished; with a `.port`, runs the same command in a sibling container on the HOST from the run's checkout (`vs-code`'s mirror), after `.demoSetup`, restarted on every change, with what the [sibling plugins](#sibling-plugins) hand the sandbox (and, with `.agentHome` true, the agent's home: your Claude login), and publishes that port as a button on the run's session; see [Dev server](#dev-server); nothing configured → does nothing |
-| `gcp-vm` | 26 | off | any | `gcp-vm` | — | one Compute Engine VM per sandbox, nested KVM on: a broker on the HOST (`host/broker.py`, one per run) creates it as the `gcp-service-account` authentication `.auth` names (which never enters the container) when the agent runs `vm up`, relays `ssh vm` to it through a unix socket, and deletes it on `vm down`, after 5 minutes with no connection and none of the agent's processes in it, when the run ends and (Google) 5 hours after it started; `vm quota` tells the agent when the project's quota has room again; installs `ssh`; see [Google Cloud VMs](#google-cloud-vms) |
+| `dev-server` | 28 | on | any | `dev-server` | — | starts the project's server (`.plugins["dev-server"].command`) in `/workspace` at every boot, after `project-setup`, for the agent's own checks (its MCP tools, `bin/mcp-server`, over `bin/sandbox-server`, restart it), unpublished; with a `.port`, runs the same command in a sibling container on the HOST from the run's checkout (`vs-code`'s mirror), after `.demoSetup`, restarted on every change, with what the [sibling plugins](#sibling-plugins) hand the sandbox (and, with `.agentHome` true, the agent's home: your Claude login), and publishes that port as a button on the run's session; see [Dev server](#dev-server); nothing configured → does nothing |
+| `gcp-vm` | 26 | off | any | `gcp-vm` | — | one Compute Engine VM per sandbox, nested KVM on: a broker on the HOST (`host/broker.py`, one per run) creates it as the `gcp-service-account` authentication `.auth` names (which never enters the container) when the agent calls its `start` tool (`bin/mcp-server`, over `vm up`), relays `ssh vm` to it through a unix socket, and deletes it on `vm down`, after 5 minutes with no connection and none of the agent's processes in it, when the run ends and (Google) 5 hours after it started; its `status` tool tells the agent when the project's quota has room again; installs `ssh`; see [Google Cloud VMs](#google-cloud-vms) |
 
 Disable them all and the agent starts plain, in an empty `/workspace` with no GitHub access.
 
@@ -1328,8 +1335,9 @@ effect only once no sandbox of the project is running; a named credential is rea
 
 A sandbox publishes no ports: it has a network of its own, and nothing it listens on reaches you.
 The `dev-server` plugin runs the project's server twice. In the sandbox, at every boot in
-`/workspace` after `project-setup`, for the agent's own checks; the agent controls it with
-`/opt/plugins/dev-server/bin/sandbox-server start|stop|restart|status|log`. And, with a `port`, for
+`/workspace` after `project-setup`, for the agent's own checks; the agent controls it with its
+`dev-server` MCP tools (`status`, `start`, `stop`, `restart`, `log`: `bin/mcp-server`), which run
+`/opt/plugins/dev-server/bin/sandbox-server start|stop|restart|status|log`, as you can in its shell. And, with a `port`, for
 you: once the run's container is up, its `host.sh` starts a sibling container,
 `sandbox-demo-<RUN_ID>`, from the same image, with the run's checkout (`vs-code`'s mirror) at
 `/workspace`. There `plugins/dev-server/bin/demo-server` runs the `demoSetup` commands once (what
@@ -1360,8 +1368,9 @@ container are reachable from the host with Docker Engine on Linux, not through D
 ### Google Cloud VMs
 
 The `gcp-vm` plugin gives a sandbox one Compute Engine VM of its own, with nested virtualization on
-(`/dev/kvm` works in it), for what the container cannot do. The agent starts it with `vm up` and
-reaches it with `ssh vm` (`scp`, `rsync -e ssh` too), as the user `agent`, with sudo.
+(`/dev/kvm` works in it), for what the container cannot do. The agent starts it with its `gcp-vm`
+MCP tools (`bin/mcp-server`): `start` runs `vm up` in the background and returns at once, `status`
+says whether the VM is up, still starting, or why it could not start. It reaches it with `ssh vm` (`scp`, `rsync -e ssh` too), as the user `agent`, with sudo.
 
 ```json
 { "plugins": { "gcp-vm": { "enabled": true, "machineType": "n2-standard-8" } } }
@@ -1389,8 +1398,10 @@ agent's PATH) asks the broker:
 | `vm status`, `vm down` | what the VM is; deletes it | 0 |
 
 When `vm up` finds no room (its own check, or Google refusing with `QUOTA_EXCEEDED` because another
-sandbox was quicker), it creates nothing and says which quota is full; the agent is briefed to poll
-`vm quota` until it exits 0 and then run `vm up` again.
+sandbox was quicker), it creates nothing and says which quota is full; the agent's `status` tool
+then checks `vm quota` each time it is called, and says to call `start` again once there is room.
+What the VM is, how long it lives and the project's own `briefing` on it are in the tools'
+descriptions, not the agent's briefing.
 
 **Zones.** The VMs run in a `region`, not a zone: `vm up` lists the region's zones that are `UP` and
 tries them in name order, creating the VM in the first with room. A zone out of the machine type
@@ -1618,6 +1629,7 @@ What it may say:
 | Helper | Effect |
 |--------|--------|
 | `agent_brief [TEXT...]` | adds to the agent's briefing (system prompt for Claude, first message for Copilot): each `TEXT` a line, or its stdin (`printf … \| agent_brief`, `agent_brief <<EOF`). `agent_briefing_is_open` says whether there is an agent to tell (not in dev-server's demo container) |
+| `agent_mcp_server NAME COMMAND [ARG...]` | gives the agent the stdio MCP server `COMMAND ARG...` as `NAME`, its tools offered to it as tools (a plugin writes one with `mcp_tools.py` of the agent service: `sys.path` gets `$SANDBOX_LIB`, then `from services.agent.container.mcp_tools import Tool, serve`) |
 | `agent_launch_wrap COMMAND` | replaces the agent's default binary in its `launch.sh`; word-split, so it may include flags up to the point the agent's own flags begin |
 | `agent_identity FIELD` | prints `name`, `gitName`, `gitEmail` or `branchPrefix` of the agent that runs |
 | any `export` | inherited by the agent and by its hooks (this is how git-workspace's `pre-push` hook sees `$AGENT_BRANCH`) |

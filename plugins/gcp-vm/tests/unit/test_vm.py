@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 
 import pytest
 from support.harness import REPO, stage
@@ -15,13 +16,27 @@ VM = REPO / "plugins/gcp-vm/bin/vm"
 
 @pytest.fixture
 def broker_sock(short_tmp):
-    """answers(dict op -> answer): a socket answering each request with the answer for its op;
-    `ssh` answers its answer and then echoes. The requests made are in .seen."""
+    """answers(dict op -> answer, or a function giving it: one that waits holds that request back
+    while others are answered): a socket answering each request with the answer for its op; `ssh`
+    answers its answer and then echoes. The requests made are in .seen."""
     path = short_tmp / "vm.sock"
     server = socket.socket(socket.AF_UNIX)
     server.bind(str(path))
     server.listen()
     answers, seen = {}, []
+
+    def one(conn):
+        with conn:
+            f = conn.makefile("rb")
+            request = json.loads(f.readline())
+            seen.append(request)
+            said = answers[request["op"]]
+            said = said() if callable(said) else said
+            conn.sendall(json.dumps(said).encode() + b"\n")
+            if request["op"] == "ssh" and said.get("ok"):
+                while data := conn.recv(1024):
+                    conn.sendall(data)
+            f.close()
 
     def serve():
         while True:
@@ -29,18 +44,16 @@ def broker_sock(short_tmp):
                 conn, _ = server.accept()
             except OSError:
                 return
-            with conn:
-                f = conn.makefile("rb")
-                request = json.loads(f.readline())
-                seen.append(request)
-                conn.sendall(json.dumps(answers[request["op"]]).encode() + b"\n")
-                if request["op"] == "ssh" and answers["ssh"].get("ok"):
-                    while data := conn.recv(1024):
-                        conn.sendall(data)
-                f.close()
+            threading.Thread(target=one, args=(conn,), daemon=True).start()
     threading.Thread(target=serve, daemon=True).start()
     serve.path, serve.answers, serve.seen = path, answers, seen
     yield serve
+    # Wakes the accept() blocked in serve(): closed alone, it would go on accepting on the fd number,
+    # which a later test's socket may get, and answer that test's requests with these answers.
+    try:
+        server.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
     server.close()
 
 
@@ -100,30 +113,156 @@ def test_no_broker_is_a_clear_error(short_tmp):
 # --- agent-init.sh --------------------------------------------------------------------------
 
 def test_agent_stage_does_nothing_without_the_socket(sb, short_tmp):
-    run = stage(sb, "gcp-vm", GCP_VM_SOCKET=short_tmp / "none.sock", PLUGIN_DIR=REPO / "plugins/gcp-vm")
-    assert run.prompt == "" and not (sb.home / ".ssh").exists()
+    run = sb.sh(f'. {REPO}/plugins/gcp-vm/agent-init.sh\necho "[${{AGENT_MCP_SERVERS:-}}]"',
+                GCP_VM_SOCKET=short_tmp / "none.sock", PLUGIN_DIR=REPO / "plugins/gcp-vm").ok()
+    assert run.prompt == "" and run.out == "[]\n" and not (sb.home / ".ssh").exists()
 
 
-def test_agent_stage_sets_up_ssh_vm_and_briefs_the_agent(sb, broker_sock):
+def test_agent_stage_sets_up_ssh_vm_and_gives_the_agent_its_tools(sb, broker_sock):
+    """What the VM is and how long it lives is in the tools' description: the briefing says nothing."""
     broker_sock.answers["key"] = {"key": "PRIVATE\n"}
     (sb.home / ".ssh").mkdir(mode=0o700)
     (sb.home / ".ssh" / "config").write_text("Host other\n  User me\n")
     env = dict(GCP_VM_SOCKET=broker_sock.path, PLUGIN_DIR=REPO / "plugins/gcp-vm", GCP_VM_MACHINE_TYPE="n2-standard-8")
-    run = stage(sb, "gcp-vm", **env)
+    run = sb.sh(f'. {REPO}/plugins/gcp-vm/agent-init.sh\necho "$AGENT_MCP_SERVERS"', **env).ok()
     key = sb.home / ".ssh" / "gcp-vm"
     assert key.read_text() == "PRIVATE\n" and stat.S_IMODE(key.stat().st_mode) == 0o600
     conf = (sb.home / ".ssh" / "gcp-vm.conf").read_text()
     assert f"ProxyCommand {REPO}/plugins/gcp-vm/bin/vm proxy" in conf and f"IdentityFile {key}" in conf
     assert "User agent" in conf
     assert (sb.home / ".ssh" / "config").read_text() == "Include gcp-vm.conf\n\nHost other\n  User me\n"
-    assert "n2-standard-8" in run.prompt and "vm quota" in run.prompt and "5 minutes" in run.prompt
+    assert run.prompt == ""
+    assert json.loads(run.out.splitlines()[-1]) == {
+        "gcp-vm": {"command": "python3", "args": ["-I", f"{REPO}/plugins/gcp-vm/bin/mcp-server"]}}
     stage(sb, "gcp-vm", **env)  # a second boot (a resumed run) includes it once
     assert (sb.home / ".ssh" / "config").read_text().count("Include gcp-vm.conf") == 1
 
 
-def test_agent_stage_adds_the_projects_own_briefing(sb, broker_sock):
-    broker_sock.answers["key"] = {"key": "PRIVATE\n"}
-    run = stage(sb, "gcp-vm", GCP_VM_SOCKET=broker_sock.path, PLUGIN_DIR=REPO / "plugins/gcp-vm",
-                GCP_VM_BRIEFING="The Windows image is gs://images/win11.qcow2: `gcloud storage cp` it in the VM.")
-    assert run.prompt.rstrip().endswith("The Windows image is gs://images/win11.qcow2: `gcloud storage cp` it in the VM.")
-    assert "## Your Google Cloud VM" in run.prompt
+# --- the agent's tools: bin/mcp-server -----------------------------------------------------------
+
+MCP_SERVER = REPO / "plugins/gcp-vm/bin/mcp-server"
+
+
+class Mcp:
+    """bin/mcp-server as the agent runs it, for the whole test: call(name) is a tool's (text, isError)."""
+
+    def __init__(self, sock, state, **env):
+        self.proc = subprocess.Popen(["python3", "-I", str(MCP_SERVER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     text=True, env={**os.environ, "SANDBOX_LIB": str(REPO / "src"),
+                                                     "GCP_VM_SOCKET": str(sock.path), "GCP_VM_MCP_STATE": str(state), **env})
+        self.id = 0
+        assert self.send("initialize", {"protocolVersion": "2025-06-18"})["serverInfo"]["name"] == "gcp-vm"
+
+    def send(self, method, params=None):
+        self.id += 1
+        self.proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.id, "method": method, "params": params or {}}) + "\n")
+        self.proc.stdin.flush()
+        return json.loads(self.proc.stdout.readline())["result"]
+
+    def call(self, name):
+        result = self.send("tools/call", {"name": name, "arguments": {}})
+        return result["content"][0]["text"], result["isError"]
+
+    def until(self, name, done, tries=100):
+        for _ in range(tries):
+            said = self.call(name)
+            if done(said[0]):
+                return said
+            time.sleep(0.05)
+        raise AssertionError(f"{name} kept saying {said}")
+
+
+@pytest.fixture
+def mcp(broker_sock, short_tmp):
+    servers = []
+
+    def start(**env):
+        servers.append(Mcp(broker_sock, short_tmp / "state", **env))
+        return servers[-1]
+    yield start
+    for s in servers:
+        s.proc.kill()
+
+
+def test_the_agent_has_a_start_and_a_status_tool_that_say_what_the_vm_is(mcp, broker_sock):
+    tools = mcp(GCP_VM_MACHINE_TYPE="n2-standard-8",
+                GCP_VM_BRIEFING="The Windows image is gs://images/win11.qcow2.").send("tools/list")["tools"]
+    assert [t["name"] for t in tools] == ["start", "status"]
+    for tool in tools:
+        text = tool["description"]
+        assert "n2-standard-8" in text and "`ssh vm`" in text and "5 minutes" in text and "5 hours" in text
+        assert text.endswith("From the project: The Windows image is gs://images/win11.qcow2.")
+    assert "returns at once" in tools[0]["description"]
+
+
+def test_start_returns_at_once_and_status_says_when_the_vm_is_up(mcp, broker_sock):
+    release = threading.Event()
+    up = {"vm": {"name": "sandbox-vm-abc123", "zone": "europe-west4-a"}}
+    broker_sock.answers["status"] = {"vm": None}
+    broker_sock.answers["up"] = lambda: (release.wait(10), broker_sock.answers.update(status=up), up)[2]
+    agent = mcp()
+    assert agent.call("status") == ("There is no VM: start creates one.", False)
+    assert agent.call("start") == ("Starting the VM: that takes a minute or two. Call status until it says it is up.", False)
+    assert agent.until("status", lambda t: "starting" in t)[0].startswith("The VM is starting (")
+    assert agent.call("start") == ("The VM is already starting: call status until it is up.", False)
+    release.set()
+    text, failed = agent.until("status", lambda t: "is up" in t)
+    assert not failed and text.startswith("The VM is up: `ssh vm` reaches it.") and "sandbox-vm-abc123" in text
+    assert agent.call("start")[0].startswith("The VM is already up")
+    assert [r["op"] for r in broker_sock.seen].count("up") == 1
+
+
+def test_a_start_outlives_the_server_that_began_it(mcp, broker_sock):
+    """The agent restarted mid-start: its next server still knows the VM is starting."""
+    release = threading.Event()
+    broker_sock.answers["status"] = {"vm": None}
+    broker_sock.answers["up"] = lambda: (release.wait(10), {"error": "gce", "message": "boom"})[1]
+    first = mcp()
+    first.call("start")
+    first.proc.kill()
+    second = mcp()
+    assert second.until("status", lambda t: "starting" in t)[0].startswith("The VM is starting")
+    release.set()
+    assert second.until("status", lambda t: "failed" in t) == ("The last start failed: boom", True)
+
+
+@pytest.mark.parametrize("room, says", [
+    (True, "There is room now: call start again."),
+    (False, "There is still no room. That is not an error to work around: call status again every minute or so"),
+])
+def test_status_after_a_start_the_quota_refused_says_whether_there_is_room_now(mcp, broker_sock, room, says):
+    broker_sock.answers["status"] = {"vm": None}
+    broker_sock.answers["up"] = {"error": "quota", "message": "N2_CPUS is full"}
+    broker_sock.answers["quota"] = {"available": room, "blocking": []}
+    agent = mcp()
+    agent.call("start")
+    text, failed = agent.until("status", lambda t: "failed" in t)
+    assert not failed and text.startswith("The last start failed: N2_CPUS is full ") and says in text
+    assert "vm quota" not in text  # the CLI's advice is not the tools'
+
+
+def test_status_after_no_zone_had_room_says_to_start_again_later(mcp, broker_sock):
+    broker_sock.answers["status"] = {"vm": None}
+    broker_sock.answers["up"] = {"error": "capacity", "message": "no zone in europe-west4 had room"}
+    agent = mcp()
+    agent.call("start")
+    assert agent.until("status", lambda t: "failed" in t) == (
+        "The last start failed: no zone in europe-west4 had room Call start again in a few minutes.", False)
+
+
+def test_a_start_killed_before_it_ended_is_not_starting_forever(mcp, broker_sock, short_tmp):
+    broker_sock.answers["status"] = {"vm": None}
+    state = short_tmp / "state"
+    state.mkdir()
+    (state / "pid").write_text("999999999")  # no such process, and no exit status written
+    assert mcp().call("status") == ("There is no VM: start creates one.", False)
+
+
+def test_the_tools_say_when_the_broker_is_not_there(mcp, short_tmp):
+    agent = Mcp(type("S", (), {"path": short_tmp / "none.sock"}), short_tmp / "state")
+    try:
+        text, failed = agent.call("start")
+        assert failed and "the broker is not reachable" in text
+        assert agent.call("status")[1]
+    finally:
+        agent.proc.kill()

@@ -21,6 +21,8 @@ const cwd = process.cwd();
 // The same session launch.sh names for the TUI, so a run resumes in either.
 const name = `sandbox-${process.env.RUN_ID}`;
 const briefing = process.env.AGENT_PROMPT || '';
+const mcpServers = process.env.AGENT_MCP_SERVERS && Object.fromEntries(Object.entries(JSON.parse(process.env.AGENT_MCP_SERVERS))
+  .map(([name, server]) => [name, { type: 'local', tools: ['*'], ...server }]));
 const asking = questions();
 const fail = text => emit({ type: 'notice', level: 'error', text });
 
@@ -117,6 +119,8 @@ const config = {
   workingDirectory: cwd,
   // The briefing is context, not a task: it belongs in the system prompt, where it costs no turn.
   ...(briefing && { systemMessage: { mode: 'append', content: briefing } }),
+  // The plugins' MCP servers, as launch.sh hands them the terminal's Copilot.
+  ...(mcpServers && { mcpServers }),
   // The sandbox is the boundary, not the prompts: as `copilot --allow-all`.
   onPermissionRequest: approveAll,
   onUserInputRequest: async request => {

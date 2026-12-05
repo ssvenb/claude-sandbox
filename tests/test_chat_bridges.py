@@ -343,6 +343,15 @@ COPILOT_TURN = [
 ]
 
 
+def test_copilot_chat_is_given_the_plugins_mcp_servers_as_its_terminal_is(tmp_path, bridge):
+    """$AGENT_MCP_SERVERS: the session's mcpServers, local ones with every tool, as launch.sh's flag."""
+    plugins = {"dev-server": {"command": "python3", "args": ["-I", "/opt/plugins/dev-server/bin/mcp-server"]}}
+    b = bridge("copilot", tmp_path, COPILOT_TURN, AGENT_MCP_SERVERS=json.dumps(plugins))
+    b.until(lambda e: e["type"] == "ready")
+    assert b.calls()[1]["create"]["mcpServers"] == {"dev-server": {
+        "type": "local", "tools": ["*"], "command": "python3", "args": ["-I", "/opt/plugins/dev-server/bin/mcp-server"]}}
+
+
 def test_copilot_is_started_as_the_terminal_would_and_its_events_become_chat_events(tmp_path, bridge):
     b = bridge("copilot", tmp_path, COPILOT_TURN, AGENT_PROMPT="Brief.")
     ready = b.until(lambda e: e["type"] == "ready")

@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""The agent's tools for the project's server (agent-init.sh gives them it): bin/sandbox-server's
+status, start, stop, restart and log, as MCP tools, so its briefing need not describe them."""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.environ.get("SANDBOX_LIB", "/usr/local/lib/sandbox"))
+from services.agent.container.mcp_tools import Tool, serve
+
+SERVER = str(Path(__file__).resolve().parent / "sandbox-server")
+LOG = os.environ.get("SANDBOX_SERVER_LOG", "/tmp/sandbox-server.log")
+
+
+def run(*args: str) -> tuple[str, bool]:
+    done = subprocess.run([SERVER, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+    text = (done.stdout + done.stderr).strip()
+    # status says "Not running." with 3: an answer, not a failure.
+    return text, done.returncode not in (0, 3) if args[0] == "status" else done.returncode != 0
+
+
+def tools() -> list[Tool]:
+    command = os.environ.get("DEV_SERVER_COMMAND", "")
+    about = (f"The project's server: `{command}`, run in /workspace, started at boot for your own checks "
+             f"(nothing this container listens on reaches the user). Its output goes to {LOG}.")
+    lines = {"lines": {"type": "integer", "description": "How many of its last lines (default 100)."}}
+    return [
+        Tool("status", f"Whether the project's server is running. {about}", handler=lambda a: run("status")),
+        Tool("restart", f"Restart the project's server, after changes it does not pick up by itself. {about}",
+             handler=lambda a: run("restart")),
+        Tool("start", f"Start the project's server, if it is not running. {about}", handler=lambda a: run("start")),
+        Tool("stop", f"Stop the project's server and everything it started. {about}", handler=lambda a: run("stop")),
+        Tool("log", f"The end of the project's server's output. {about}", lines,
+             handler=lambda a: run("log", str(int(a.get("lines") or 100)))),
+    ]
+
+
+if __name__ == "__main__":
+    serve("dev-server", tools())

@@ -59,6 +59,29 @@ def test_claude_launch(sb, prompt, effort, tail):
 CLAUDE_SESSION = "5a4db0c0-0000-4000-8000-0000000a1b2c"
 
 
+@pytest.mark.parametrize("ui", ["", "chat"])
+def test_claude_is_given_the_plugins_mcp_servers_beside_its_own(sb, ui):
+    """$AGENT_MCP_SERVERS (agent_mcp_server) joins ~/.claude.json's servers as stdio ones, before
+    the terminal or the chat bridge starts: both read them there."""
+    (sb.home / ".claude.json").write_text(json.dumps({"theme": "light", "mcpServers": {"playwright": {"command": "p"}}}))
+    stub_agent(sb)
+    sb.stub("sandbox-node", "exit 0\n")
+    plugins = {"dev-server": {"command": "python3", "args": ["-I", "/opt/plugins/dev-server/bin/mcp-server"]}}
+    sb.sh("agent_run_stage launch", AGENT_LAUNCH_CMD="fake-agent", RUN_ID="0a1b2c", AGENT_UI=ui,
+          SANDBOX_NODE=sb.tmp / "bin/sandbox-node", AGENT_MCP_SERVERS=json.dumps(plugins)).ok()
+    cfg = json.loads((sb.home / ".claude.json").read_text())
+    assert cfg["theme"] == "light" and cfg["mcpServers"] == {
+        "playwright": {"command": "p"},
+        "dev-server": {"type": "stdio", "command": "python3", "args": ["-I", "/opt/plugins/dev-server/bin/mcp-server"]}}
+
+
+def test_claude_without_plugin_mcp_servers_leaves_its_config_alone(sb):
+    (sb.home / ".claude.json").write_text('{"theme": "light"}')
+    stub_agent(sb)
+    sb.sh("agent_run_stage launch", AGENT_LAUNCH_CMD="fake-agent", RUN_ID="0a1b2c").ok()
+    assert (sb.home / ".claude.json").read_text() == '{"theme": "light"}'
+
+
 @pytest.mark.parametrize("saved, flag", [(True, "--resume"), (False, "--session-id")])
 def test_claude_resume_continues_the_runs_conversation_when_it_was_kept(sb, saved, flag):
     if saved:  # what the mounted ~/.claude holds after the run's first container

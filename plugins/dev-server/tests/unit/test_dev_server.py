@@ -299,15 +299,69 @@ def test_sandbox_server_restart_logs_and_refuses_without_a_command(sb, server):
     assert server("bounce") == (2, f"Usage: {REPO}/plugins/dev-server/bin/sandbox-server start|stop|restart|status|log [lines]\n")
 
 
-def test_dev_server_starts_the_server_at_boot_and_briefs_the_agent(sb, server):
-    assert sb.sh(f". {REPO}/plugins/dev-server/agent-init.sh").ok().prompt == ""  # no command: nothing
-    run = sb.sh(f". {REPO}/plugins/dev-server/agent-init.sh", PLUGIN_DIR=REPO / "plugins/dev-server", **server.env).ok()
+def test_dev_server_starts_the_server_at_boot_and_gives_the_agent_its_tools(sb, server):
+    """The server's tools say what it is: the briefing says nothing."""
+    assert sb.sh(f". {REPO}/plugins/dev-server/agent-init.sh\necho \"[${{AGENT_MCP_SERVERS:-}}]\"").ok().out == "[]\n"
+    run = sb.sh(f'. {REPO}/plugins/dev-server/agent-init.sh\necho "$AGENT_MCP_SERVERS"',
+                PLUGIN_DIR=REPO / "plugins/dev-server", **server.env).ok()
     assert server("status")[0] == 0
-    assert "## Dev server" in run.prompt and f"`{REPO}/plugins/dev-server/bin/sandbox-server start|stop|restart|status|log`" in run.prompt
-    assert "with `echo $$ >" in run.prompt
+    assert run.prompt == ""
+    assert json.loads(run.out.splitlines()[-1]) == {"dev-server": {"command": "python3", "args": ["-I", f"{REPO}/plugins/dev-server/bin/mcp-server"]}}
 
 
 def test_dev_server_that_will_not_start_still_boots(sb, server):
     run = sb.sh(f". {REPO}/plugins/dev-server/agent-init.sh", PLUGIN_DIR=REPO / "plugins/dev-server",
                 **{**server.env, "SANDBOX_SERVER_DIR": sb.tmp / "absent"}).ok()
-    assert "dev-server: could not start" in run.err and "## Dev server" in run.prompt
+    assert "dev-server: could not start" in run.err and run.code == 0
+
+
+# --- the agent's tools: bin/mcp-server -----------------------------------------------------------
+
+MCP_SERVER = REPO / "plugins/dev-server/bin/mcp-server"
+
+
+def mcp(sb, server, *calls, **env):
+    """bin/mcp-server as the agent runs it, handed `calls` (tool name, arguments) after the handshake:
+    {"tools": the listing, "results": each call's (text, isError)}."""
+    lines = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+             {"jsonrpc": "2.0", "method": "notifications/initialized"},
+             {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}]
+    lines += [{"jsonrpc": "2.0", "id": 2 + i, "method": "tools/call", "params": {"name": n, "arguments": a}}
+              for i, (n, a) in enumerate(calls)]
+    done = subprocess.run(["python3", "-I", str(MCP_SERVER)], capture_output=True, text=True, timeout=30,
+                          input="".join(json.dumps(m) + "\n" for m in lines),
+                          env=sb._env({**server.env, "SANDBOX_LIB": REPO / "src", **env}))
+    answers = {a["id"]: a for a in map(json.loads, done.stdout.splitlines())}
+    assert answers[0]["result"]["serverInfo"]["name"] == "dev-server", done.stderr
+    results = [answers[2 + i]["result"] for i in range(len(calls))]
+    return {"tools": answers[1]["result"]["tools"],
+            "results": [(r["content"][0]["text"], r["isError"]) for r in results]}
+
+
+def test_the_agents_tools_say_what_the_server_is(sb, server):
+    tools = {t["name"]: t for t in mcp(sb, server)["tools"]}
+    assert sorted(tools) == ["log", "restart", "start", "status", "stop"]
+    for tool in tools.values():
+        assert f"`echo $$ >{sb.tmp}/child; exec sleep 60`, run in /workspace" in tool["description"]
+        assert f"{server.log}" in tool["description"] and "nothing this container listens on reaches the user" in tool["description"]
+    assert tools["log"]["inputSchema"]["properties"]["lines"]["type"] == "integer"
+
+
+def test_the_agents_tools_control_the_server(sb, server):
+    results = mcp(sb, server, ("status", {}), ("start", {}), ("status", {}), ("restart", {}), ("stop", {}))["results"]
+    assert results[0] == ("Not running.", False)  # an answer, not a failure
+    assert results[1][0].startswith("Started: ") and not results[1][1]
+    assert results[2][0].startswith("Running (pid ") and not results[2][1]
+    assert results[3][0].startswith("Stopped.\nStarted: ") and not results[3][1]
+    assert results[4] == ("Stopped.", False)
+    assert not server.pid.exists()
+
+
+def test_the_agents_log_tool_reads_the_servers_last_lines(sb, server):
+    server.log.write_text("one\ntwo\nthree\n")
+    assert mcp(sb, server, ("log", {"lines": 2}), ("log", {}))["results"] == [("two\nthree", False), ("one\ntwo\nthree", False)]
+
+
+def test_the_agents_tools_say_when_the_server_cannot_start(sb, server):
+    assert mcp(sb, server, ("start", {}), DEV_SERVER_COMMAND="")["results"] == [
+        ('No server configured (plugins["dev-server"].command).', True)]

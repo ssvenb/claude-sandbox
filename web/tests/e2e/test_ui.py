@@ -344,7 +344,10 @@ def test_what_runs_in_the_background_has_a_panel_of_its_own_where_each_task_can_
 def test_the_first_message_is_a_card_with_its_project_and_start_button_under_the_text(board):
     card, field = (board.locator(sel).bounding_box() for sel in (".starter", ".starter textarea"))
     button = lambda: board.locator(".starter .bar button[type=submit]").bounding_box()  # noqa: E731
-    assert board.inner_text(".starter .bar .project") == "proj"  # one project: named, nothing to pick
+    # One project, and the project groups an orchestrator may be started for: the project first.
+    assert board.input_value(".starter .bar select[name=project]") == "proj"
+    assert board.eval_on_selector_all(".starter .bar select[name=project] optgroup[label='Project groups'] option",
+                                      "os => os.map(o => o.textContent)") == ["work", "home"]
     before = button()
     assert before["y"] >= field["y"] + field["height"] and before["y"] + before["height"] <= card["y"] + card["height"]
     board.fill(".starter textarea", "one\ntwo\nthree\nfour")
@@ -877,8 +880,9 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     assert board.eval_on_selector("textarea[name='briefing']", "e => e.getBoundingClientRect().height") >= 300  # a page of text
     board.fill("textarea[name='briefing']", "You write code.")
     heads = board.eval_on_selector_all("[data-card=group-home] h4.group", "hs => hs.map(h => h.textContent)")
-    # each owner's under its name (Claude Code's MCP servers, token-auth's methods); who works on the repo is the group's
-    assert heads == ["Claude Code", "Authentication methods"]
+    # each owner's under its name (Claude Code's MCP servers, the orchestrator's switch and limits, token-auth's
+    # methods); who works on the repo is the group's
+    assert heads == ["Claude Code", "Orchestrator", "Authentication methods"]
     assert board.query_selector("[data-card=group-home] input[name='groupSettings.home.targetBranch']")  # the sandbox's own, a role's
     options = lambda sel: board.eval_on_selector_all(sel + " option", "os => os.map(o => o.value)")  # noqa: E731
     assert board.input_value("select[name='groupSettings.work.plugins.token-auth.tokens.0.auth']") == "coder"

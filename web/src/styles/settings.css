@@ -138,13 +138,21 @@
   .row button.open { cursor: pointer; }
   .row button.open:hover { background: var(--sunk); }
   .row .open b { font-weight: 600; }
-  .row .open .id, .row .open .about, .row .open .hop { color: var(--muted); font-size: 13px; }
-  .row .open .about { order: 9; flex-basis: 100%; }
+  .row .open .id, .row .open .hop { color: var(--muted); font-size: 13px; }
   .row .open .hop { margin-left: auto; }
   /* Its ›, in the middle of the row's right end however many lines the row has. */
   .row button.open { position: relative; padding-right: 32px; }
   .row .open svg { position: absolute; right: 9px; top: 50%; width: 14px; height: 14px; margin-top: -7px; color: var(--muted); }
   .row button.open:hover svg { color: var(--ink); }
+  /* A row whose open button has an ⓘ beside its name: the button takes clicks on the whole row (bar its ⓘ
+     and ✕, above it), its › at the row's right end before the ✕. */
+  .row.stretched { position: relative; isolation: isolate; }
+  .row.stretched > button.open { flex: none; position: static; padding-right: 0; margin-right: 0; }
+  .row.stretched > button.open::before { content: ""; position: absolute; inset: 3px 36px 3px 0; z-index: -1; border-radius: 8px; }
+  .row.stretched > button.open:hover { background: none; }
+  .row.stretched > button.open:hover::before { background: var(--sunk); }
+  .row.stretched > button.open svg { right: 45px; }
+  .row.stretched > .remove { width: 30px; margin-left: auto; }
   /* A project group: a list of its own, its head the group. */
   .project-group { margin-top: 14px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 12px; }
   .project-group > .row.head { margin: 0 -10px; padding: 0 10px; border-radius: 11px 11px 0 0; background: var(--sunk); }

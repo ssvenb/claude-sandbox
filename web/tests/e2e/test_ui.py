@@ -847,9 +847,15 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     (home / "auth.json").chmod(0o600)
     roles = home / "roles.json"
     tokens = lambda name: {"token-auth": {"tokens": [{"kind": "github-app", "auth": name}]}}  # noqa: E731
-    roles.write_text(json.dumps({"coder": {"label": "Coder", "groupSettings": {"work": {"plugins": tokens("coder")}}}}))
+    roles.write_text(json.dumps({"coder": {"label": "Coder", "description": "Writes code.", "groupSettings": {"work": {"plugins": tokens("coder")}}}}))
     board.click("button[aria-label='Roles']")
     board.wait_for_selector("dialog[open] form h2:text-is('Roles')")
+    # What a role is for is behind its ⓘ, not in the row.
+    assert "Writes code." not in board.inner_text("button[aria-label='Edit role coder']")
+    board.click("button[aria-label='About Coder']")
+    assert board.inner_text(".tip:popover-open") == "Coder\n\nWrites code."
+    board.keyboard.press("Escape")  # closes the tip, not the dialog
+    board.wait_for_selector(".tip:popover-open", state="detached")
 
     # Added at once, then opened.
     board.fill("input[name='new-role']", "reviewer")
@@ -858,7 +864,8 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     assert json.loads(roles.read_text())["reviewer"] == {}
     board.click("dialog[open] button:text-is('Cancel')")
     board.click("button[aria-label='Roles']")
-    board.click("button[aria-label='Edit role coder']")
+    assert board.inner_text("button[aria-label='Edit role coder']") == "Coder"  # its label alone
+    board.click(".row:has(> [aria-label='Edit role coder'])", position={"x": 400, "y": 20})  # anywhere on the row opens it
     board.wait_for_selector("dialog[open] form h2:text-is('coder')")
     cards = board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)")
     assert cards == ["general", "group-work", "group-home"]  # a section per group: nothing else is a role's
@@ -887,7 +894,7 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(roles.read_text())["coder"] == {
-        "label": "Coder", "briefing": "You write code.",
+        "label": "Coder", "description": "Writes code.", "briefing": "You write code.",
         "groupSettings": {"work": {"plugins": tokens("reviewer")}}}
 
     # A new session of any project is started as the role picked.

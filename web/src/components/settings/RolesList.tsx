@@ -1,12 +1,14 @@
 // The roles: who an agent is (its briefing) and the authentication methods it holds in each project
 // group, each under a name any session picks from. Added and deleted at once; a row opens the
-// role's own sheet (SettingsCards, scope "role").
+// role's own sheet (SettingsCards, scope "role"). A row shows the role's label (its name
+// without one), what it is for behind an ⓘ beside it, as everywhere.
 import { useRef, useState, type FormEvent } from 'react';
 import { message } from '../../api/client';
 import { deleteRole, saveRole } from '../../api/sessions';
 import type { JsonObject, ProjectConfig } from '../../api/types';
 import { BusyButton } from '../common/BusyButton';
 import { Icon } from '../common/Icon';
+import { Info } from './Field';
 import { SheetHead } from './SheetHead';
 import { isObject } from './slots';
 
@@ -59,12 +61,12 @@ export function RolesList({ roles, onEdit, onClose }: Props) {
           <p className="error" role="alert">{error}</p>
           {!Object.keys(listed).length && <p className="hint">No roles yet. Without one, a session runs with no briefing and no authentication.</p>}
           {Object.entries(listed).map(([n, role]) => (
-            <div className="row" key={n}>
+            <div className="row stretched" key={n}>
               <button type="button" className="open" onClick={() => onEdit(n)} aria-label={'Edit role ' + n}>
-                <b>{text(role, 'label') || n}</b>{text(role, 'label') && <span className="id mono">{n}</span>}
-                {text(role, 'description') && <span className="about">{text(role, 'description')}</span>}
+                <b>{text(role, 'label') || n}</b>
                 <Icon name="forward" />
               </button>
+              {text(role, 'description') && <Info text={text(role, 'description')} about={text(role, 'label') || n} />}
               <BusyButton className="remove" title="Delete" aria-label={'Delete role ' + n} onClick={() => remove(n)}>✕</BusyButton>
             </div>
           ))}

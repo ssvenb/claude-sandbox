@@ -20,7 +20,7 @@ import { useFollowScroll } from '../hooks/useFollowScroll';
 import { usePane } from '../hooks/usePane';
 import { useTabIdentity } from '../hooks/useTabIdentity';
 import { here } from '../lib/items';
-import { projectName, roleOf, sessionIdFromLocation, titled } from '../lib/session';
+import { placeName, roleOf, sessionIdFromLocation, titled } from '../lib/session';
 import { PLUGINS } from '../plugins';
 
 export default function Chat() {
@@ -33,7 +33,7 @@ export default function Chat() {
 
   // As on the dashboard's cards: idle with background tasks still running counts as working.
   const lamp = state === 'idle' && t.tasks.length ? 'working' : state;
-  useTabIdentity(session && `${titled(session)} · ${projectName(session.project)}`, !session ? 'starting' : lamp ?? 'unlit');
+  useTabIdentity(session && `${titled(session)} · ${placeName(session)}`, !session ? 'starting' : lamp ?? 'unlit');
 
   // The column keeps its newest line in view, until the reader scrolls up.
   const scroller = useRef<HTMLElement>(null), log = useRef<HTMLDivElement>(null);
@@ -88,7 +88,7 @@ export default function Chat() {
 
   return (
     <ChatContext value={actions}>
-      <ChatHeader session={session} gone={gone} info={info} role={session && roleOf(session, chat.roles)} state={state} items={chips}
+      <ChatHeader session={session} gone={gone} info={info} role={session && roleOf(session, chat.roles)} startedBy={chat.startedBy} state={state} items={chips}
         bar={slot('bar')} actions={slot('actions')} onStop={chat.stop} onDelete={chat.remove}
         start={<PaneToggle side="left" what="changed files" pane={left} />}
         end={sided && (

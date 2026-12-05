@@ -1,0 +1,126 @@
+"""The orchestrator as a whole on this machine: the service (drivers/orchestrator) on its socket, asked
+for a run's own as a run's host stage asks it, a session daemon of the test's own holding real
+processes (tests/stubs/chat_run.py stands in for a run), and the agent's side as the container has it:
+the plugin's MCP server (plugins/orchestrator/bin/orchestrator-mcp) asking through the delegation
+service's client, on the run's socket."""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+from support.harness import REPO, load
+
+from interfaces.driver.host import delegation, sessions
+
+main = load("drivers/orchestrator/main.py")
+STUB = REPO / "tests/stubs/chat_run.py"
+
+
+@pytest.fixture
+def world(tmp_path, short_tmp, monkeypatch):
+    """Projects app (group work) and blog (group home), roles lead, coder; a daemon; the service in
+    short_tmp, and the socket it opened for orchestrator run abc123 (role lead, group work, 1 session
+    at once), with the environment its starter had."""
+    for name, group in (("app", "work"), ("blog", "home")):
+        (tmp_path / f"{name}.json").write_text(json.dumps({"group": group}))
+    (tmp_path / "roles.json").write_text(json.dumps({"lead": {}, "coder": {}}))
+    docker = tmp_path / "bin/docker"
+    docker.parent.mkdir()
+    docker.write_text("#!/bin/sh\n")
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
+    monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
+    monkeypatch.setenv("SANDBOX_SESSIONS_IDLE", "30")
+    monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])  # a run: the stand-in
+    held = sessions.connect(tmp_path / "sessions")
+    env = {**os.environ, "SANDBOX_PROJECTS_DIR": str(tmp_path), "SANDBOX_ROLES_FILE": str(tmp_path / "roles.json"),
+           "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
+    service = main.Service(held, short_tmp)
+    control = main.Control(str(short_tmp / delegation.SERVICE), service)
+    threading.Thread(target=control.serve_forever, daemon=True).start()
+    opened = delegation.ask_service("open", {"run_id": "abc123", "group": "work", "role": "lead", "owner_pid": os.getpid(),
+                                             "max_sessions": 1, "roles": [], "env": env},
+                                    {"SANDBOX_DELEGATION_DIR": str(short_tmp)})
+    mcp = subprocess.Popen([sys.executable, str(REPO / "plugins/orchestrator/bin/orchestrator-mcp")], stdin=subprocess.PIPE,
+                           stdout=subprocess.PIPE, text=True, env={**os.environ, "SANDBOX_LIB": str(REPO / "src"),
+                                                                    "DELEGATION_DIR": opened["dir"]})
+    calls = iter(range(1, 10**6))
+
+    def rpc(method, **params):
+        mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": next(calls), "method": method, "params": params}) + "\n")
+        mcp.stdin.flush()
+        return json.loads(mcp.stdout.readline())
+
+    def tool(name, **arguments):
+        result = rpc("tools/call", name=name, arguments=arguments)["result"]
+        text = result["content"][0]["text"]
+        return (text if result.get("isError") else json.loads(text)), bool(result.get("isError"))
+
+    def until(sid, test, within=15):
+        for _ in range(within * 20):
+            read, _ = tool("read_session", id=sid)
+            if test(read):
+                return read
+            time.sleep(0.05)
+        raise AssertionError(f"still: {read}")
+    world = type("World", (), {})()
+    world.held, world.rpc, world.tool, world.until, world.tmp = held, rpc, tool, until, tmp_path
+    yield world
+    mcp.stdin.close()
+    mcp.wait(10)
+    delegation.ask_service("close", {"run_id": "abc123"}, {"SANDBOX_DELEGATION_DIR": str(short_tmp)})
+    control.shutdown()
+    control.server_close()
+    try:
+        for s in held.list():
+            held.remove(s["id"])
+        for _ in range(250):
+            if not any((tmp_path / "sessions").glob("*/pid")):
+                break
+            time.sleep(0.02)
+    finally:
+        held.spawn = False
+        held.shutdown()
+
+
+def test_an_orchestrator_starts_a_session_reads_it_answers_its_question_and_stops_and_resumes_it(world):
+    assert world.rpc("initialize", protocolVersion="2025-03-26")["result"]["protocolVersion"] == "2025-03-26"
+    names = [t["name"] for t in world.rpc("tools/list")["result"]["tools"]]
+    assert names == ["group", "start_session", "list_sessions", "read_session", "send_message", "answer_question",
+                     "interrupt_session", "stop_session", "resume_session"]
+    group, _ = world.tool("group")
+    assert (group["projects"], [r["name"] for r in group["roles"]], group["max"]) == (["app"], ["coder"], 1)
+
+    refusal, failed = world.tool("start_session", project="blog", role="coder", task="x")
+    assert failed and refusal == "Refused (forbidden): 'blog' is not a project of the group 'work'"
+    started, _ = world.tool("start_session", project="app", role="coder", task="ask which database")
+    sid = started["id"]
+    # The session daemon's like any other session: the dashboard and run.sh --list see whose it is.
+    [held] = world.held.list()
+    assert held["meta"]["parent"] == "abc123" and held["meta"]["project"] == "app"
+    refusal, failed = world.tool("start_session", project="app", role="coder", task="two")
+    assert failed and "the most it may have at once" in refusal
+
+    read = world.until(sid, lambda r: r["question"])
+    assert read["session"]["status"] == "question" and read["question"]["questions"][0]["options"] == ["SQLite", "Postgres"]
+    assert {"type": "user", "text": "ask which database"} in read["events"]
+    world.tool("answer_question", id=sid, question=read["question"]["id"], answers={"Which database?": "Postgres"})
+    read = world.until(sid, lambda r: r["session"]["status"] == "idle")
+    assert read["events"][-1] == {"type": "agent", "text": "Going with **Postgres**."}
+    later = world.tool("read_session", id=sid, after=read["next"])[0]
+    assert later["events"] == []
+
+    world.tool("send_message", id=sid, text="and the tests")
+    world.until(sid, lambda r: any(e.get("text", "").startswith("Done with “and the tests”") for e in r["events"]))
+
+    world.tool("stop_session", id=sid)
+    world.until(sid, lambda r: r["session"]["status"] == "ended")
+    [listed], _ = world.tool("list_sessions")
+    assert listed["status"] == "ended"  # a restarted orchestrator finds it still
+    resumed, _ = world.tool("resume_session", id=listed["run_id"])
+    assert resumed["run_id"] == listed["run_id"] and resumed["status"] in ("starting", "working", "idle")
+    [again] = world.held.list()
+    assert again["meta"]["parent"] == "abc123" and again["meta"]["kind"] == "resume"

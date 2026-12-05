@@ -24,4 +24,11 @@ describe('EndedSessions', () => {
     fireEvent.click(screen.getByRole('link', { name: /#3/ }));
     expect(actions.openItem).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ ref: '#3' }), a);
   });
+
+  it("resumes a project group's session as the group's", async () => {
+    const o = session({ id: 'o', project: '', group: 'work', exit: 0, run_id: 'ffffff' });
+    const { actions } = onBoard(<EndedSessions ended={[{ session: o, items: [], resumable: true }]} />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume session' })); });
+    expect(actions.start).toHaveBeenCalledWith({ group: 'work', kind: 'resume', run_id: 'ffffff' });
+  });
 });

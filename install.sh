@@ -255,6 +255,44 @@ UNIT
   fi
 fi
 
+# The orchestrator service: one per user, serving the delegation contract to every orchestrator run
+# (the orchestrator plugin's host stage asks it for the run's socket). Registered like the web UI's.
+if have systemctl; then
+  step "Orchestrator service (systemd)"
+  oservice=claude-sandbox-orchestrator.service
+  ounits="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+  ostart="ExecStart=$here/drivers/orchestrator/serve.sh"
+  if [ -f "$ounits/$oservice" ] && ! grep -qxF "$ostart" "$ounits/$oservice"; then
+    sed -i "s|^ExecStart=.*|$ostart|" "$ounits/$oservice"
+    systemctl --user daemon-reload
+    systemctl --user restart "$oservice" || true
+    ok "$oservice (now runs $here/drivers/orchestrator/serve.sh)"
+  elif systemctl --user cat "$oservice" >/dev/null 2>&1; then
+    ok "$oservice (already registered)"
+  elif systemctl --user show-environment >/dev/null 2>&1; then
+    mkdir -p "$ounits"
+    # PATH as this shell has it: the sessions it starts run docker, uv, git and jq.
+    cat >"$ounits/$oservice" <<UNIT
+[Unit]
+Description=claude-sandbox orchestrator service (the delegation contract for orchestrator runs)
+
+[Service]
+$ostart
+Environment="PATH=$PATH"
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+    systemctl --user daemon-reload
+    systemctl --user enable --now "$oservice"
+    ok "$oservice (user service)"
+  else
+    warn "no systemd user session: $oservice not registered; start $here/drivers/orchestrator/serve.sh yourself for orchestrator runs."
+  fi
+fi
+
 step "Done"
 say "  A project is a file in ~/.config/claude-sandbox/projects, its name the file's:"
 say "    echo '{\"repo\": \"https://github.com/owner/repo\"}' > ~/.config/claude-sandbox/projects/my-app.json"

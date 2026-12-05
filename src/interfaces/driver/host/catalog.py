@@ -51,3 +51,4 @@ def agents(env=None) -> list[tuple[str, dict]]:
 def owners(env=None) -> list[config.Owner]:
     """The sandbox, its agents and its plugins as the scopes take them (scopes.py): what each declares."""
     return config.declared(os.environ if env is None else env)
+

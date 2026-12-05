@@ -34,3 +34,4 @@ def test_a_bridge_without_its_cli_says_so_and_ends(tmp_path, bridge, agent, cli,
     assert notice == {"type": "notice", "level": "error", "text": f"There is no {cli} on the PATH: the agent cannot start."}
     assert b.proc.wait(10) == 1
     assert b.proc.stderr.read() == ""
+

@@ -21,4 +21,14 @@ describe('RunningSessions', () => {
       roles={[{ name: 'coder', label: 'Coder' }, { name: 'reviewer' }]} />);
     expect([...container.querySelectorAll('.window')].map(w => w.querySelector('.role')?.textContent ?? null)).toEqual(['Coder', 'reviewer', null]);
   });
+
+  it("heads a project group's sessions with its name, marked as a project group, and says which orchestrator started a session", () => {
+    const o = session({ id: 'o', project: '', group: 'work', run_id: 'ffffff', title: 'Split it up' });
+    const child = session({ id: 'c', parent: 'ffffff' });
+    const { container } = onBoard(<RunningSessions groups={[{ project: '', group: 'work', sessions: [o] }, { project: '/p/demo', sessions: [child] }]}
+      itemsOf={() => []} startedBy={s => (s.parent ? 'Started by orchestrator ' + s.parent : '')} />);
+    expect([...container.querySelectorAll('.group > h3')].map(h => h.textContent)).toEqual(['work · project group', 'demo']);
+    const [first, second] = [...container.querySelectorAll('.window')];
+    expect([first!.querySelector('.parent'), second!.querySelector('.parent')!.getAttribute('title')]).toEqual([null, 'Started by orchestrator ffffff']);
+  });
 });

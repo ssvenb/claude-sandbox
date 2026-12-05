@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { endedIn, holder, isLive, listedIn, runningIn, tiedItems } from '@ui/lib/board';
+import { endedFor, endedIn, holder, isLive, listedIn, runningFor, runningIn, tiedItems } from '@ui/lib/board';
 import { item, project, session, state } from './fixtures';
 
 describe('board', () => {
@@ -59,5 +59,19 @@ describe('board', () => {
       { title: 'Pull requests', items: [item({ url: 'theirs' })] },
       { title: 'Orphans', items: [item({ url: 'gone run', run_id: 'ffff', section: 'Orphans' })] },
     ]);
+  });
+
+  it("lists a project group's sessions (its orchestrators) apart from any project's, the ones waiting on you first", () => {
+    const s = state([
+      session({ id: 'idle', project: '', group: 'work', status: 'idle' }),
+      session({ id: 'question', project: '', group: 'work', status: 'question' }),
+      session({ id: 'ended', project: '', group: 'work', exit: 0 }),
+      session({ id: 'other', project: '', group: 'play' }),
+      session({ id: 'project', project: 'demo' }),
+    ]);
+    expect(runningFor(s, 'work').map(x => x.id)).toEqual(['question', 'idle']);
+    expect(endedFor(s, 'work').map(x => x.id)).toEqual(['ended']);
+    expect(runningIn(s, 'demo').map(x => x.id)).toEqual(['project']);
+    expect(tiedItems(s, { '': project({ run_items: [item({ run_id: '0a1b2c' })] }) }, s.sessions[0]!)).toEqual([]);  // no plugins
   });
 });

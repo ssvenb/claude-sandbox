@@ -1,0 +1,250 @@
+"""src/services/delegation: the contract between an orchestrator's container and what serves it on the
+host (host/contract.py), the stage helper that starts its server for a run (host/delegation.sh) and
+the container's client of it (container/delegation.py)."""
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+
+import pytest
+from support.harness import REPO, load
+
+from services.delegation.host import contract
+
+DELEGATION = ". src/services/delegation/host/delegation.sh\n"
+
+
+def line(op, **args):
+    return json.dumps({"v": 1, "op": op, "args": args}).encode()
+
+
+# --- the contract ------------------------------------------------------------------------------
+
+def test_a_request_is_checked_for_its_shape_and_comes_back_as_its_op_and_arguments():
+    assert contract.request(line("group")) == ("group", {})
+    assert contract.request(line("start", project="app", role="coder", task="Fix #12")) == (
+        "start", {"project": "app", "role": "coder", "task": "Fix #12"})
+    assert contract.request(line("read", id="s1")) == ("read", {"id": "s1", "after": None})
+    assert contract.request(line("read", id="s1", after=4)) == ("read", {"id": "s1", "after": 4})
+    assert contract.request(line("answer", id="s1", question="q1", answers={"Which?": "A"}))[1]["answers"] == {"Which?": "A"}
+    assert set(contract.OPS) == {"group", "start", "list", "read", "send", "answer", "interrupt", "stop", "resume"}
+
+
+@pytest.mark.parametrize("raw, message", [
+    (b"not json", "a request is a JSON line"),
+    (b'{"op": "group"}', "a request is {\"v\": 1"),
+    (line("shell"), "no op 'shell'"),
+    (line("group", x=1), "group takes no arguments"),
+    (line("start", project="app", role="coder"), "start needs task"),
+    (line("start", project="../etc", role="coder", task="x"), "project: a name"),
+    (line("start", project="app", role="co der", task="x"), "role: a name"),
+    (line("start", project="app", role="coder", task="   "), "task: text"),
+    (line("start", project="app", role="coder", task="x" * (contract.TEXT + 1)), "task: text"),
+    (line("send", id="a/b", text="hi"), "id: an id"),
+    (line("read", id="s1", after=-1), "after: a number"),
+    (line("read", id="s1", after=True), "after: a number"),
+    (line("answer", id="s1", question="q1", answers={}), "answers:"),
+    (line("answer", id="s1", question="q1", answers={"a": 1}), "answers:"),
+    (b"x" * (contract.LINE + 1), "too long"),
+])
+def test_a_request_that_is_none_is_refused_saying_why(raw, message):
+    with pytest.raises(contract.Refused, match=message) as e:
+        contract.request(raw)
+    assert e.value.kind == "invalid"
+
+
+def test_an_answer_is_a_json_line_of_its_value_or_of_the_refusal():
+    assert json.loads(contract.ok({"a": "é"})) == {"ok": {"a": "é"}} and contract.ok(1).endswith(b"\n")
+    assert json.loads(contract.refusal(contract.Refused("no", "forbidden"))) == {"error": {"kind": "forbidden", "message": "no"}}
+
+
+# --- the container's client --------------------------------------------------------------------
+
+@pytest.fixture
+def served(short_tmp, monkeypatch):
+    """A socket at short_tmp/sessions.sock that answers each request with `served.answer(request)`;
+    the container's client pointed at it."""
+    path = short_tmp / "sessions.sock"
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(path))
+    server.listen()
+    served = type("Served", (), {})()
+    served.asked = []
+    served.answer = lambda request: {"ok": request["op"]}
+
+    def loop():
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            with conn:
+                request = json.loads(conn.makefile("rb").readline())
+                served.asked.append(request)
+                answer = served.answer(request)
+                if answer is not None:
+                    conn.sendall(json.dumps(answer).encode() + b"\n")
+    threading.Thread(target=loop, daemon=True).start()
+    monkeypatch.setenv("DELEGATION_DIR", str(short_tmp))
+    served.client = load("src/services/delegation/container/delegation.py")
+    yield served
+    server.close()
+
+
+def test_the_client_asks_a_request_a_connection_and_hands_back_its_value(served):
+    assert served.client.available()
+    assert served.client.ask("read", id="s1", after=None) == "read"
+    assert served.asked == [{"v": 1, "op": "read", "args": {"id": "s1"}}]  # what was left out is not sent
+
+
+def test_the_client_says_a_refusal_as_the_server_did(served):
+    served.answer = lambda request: {"error": {"kind": "forbidden", "message": "not one of the group's"}}
+    with pytest.raises(served.client.Refused, match="not one of the group's") as e:
+        served.client.ask("start", project="x", role="y", task="z")
+    assert e.value.kind == "forbidden"
+    served.answer = lambda request: None  # hangs up without a word
+    with pytest.raises(served.client.Refused, match="hung up") as e:
+        served.client.ask("group")
+    assert e.value.kind == "unreachable"
+
+
+def test_without_the_socket_the_client_says_nothing_answers(tmp_path, monkeypatch):
+    monkeypatch.setenv("DELEGATION_DIR", str(tmp_path))
+    client = load("src/services/delegation/container/delegation.py")
+    assert not client.available()
+    with pytest.raises(client.Refused, match="does not answer") as e:
+        client.ask("group")
+    assert e.value.kind == "unreachable"
+
+
+# --- the service: where it is, what an open takes, how it is asked ---------------------------------
+
+def test_the_service_lives_under_the_users_runtime_directory_or_where_it_is_told():
+    assert contract.root({"SANDBOX_DELEGATION_DIR": "/x"}) == contract.Path("/x")
+    assert contract.service_socket({"XDG_RUNTIME_DIR": "/run/user/7"}) == contract.Path("/run/user/7/claude-sandbox-delegation/service.sock")
+    assert contract.root({}) == contract.Path(f"/tmp/claude-sandbox-delegation-{os.getuid()}")
+
+
+OPEN = {"run_id": "abc123", "group": "work", "role": "lead", "owner_pid": 42, "max_sessions": 2, "roles": ["coder"],
+        "env": {"HOME": "/h"}}
+
+
+def test_an_open_is_checked_for_its_shape():
+    assert contract.opening(OPEN) == OPEN
+    assert contract.opening({**OPEN, "role": ""})["role"] == ""
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"run_id": "nope"}, "run_id"), ({"group": "../x"}, "group"), ({"role": "a b"}, "role"),
+    ({"owner_pid": 0}, "owner_pid"), ({"owner_pid": True}, "owner_pid"), ({"max_sessions": 0}, "max_sessions"),
+    ({"roles": "coder"}, "roles"), ({"roles": ["a b"]}, "roles"), ({"env": {"A": 1}}, "env"), ({"env": None}, "env"),
+])
+def test_an_open_that_is_none_is_refused(change, message):
+    with pytest.raises(contract.Refused, match=message):
+        contract.opening({**OPEN, **change})
+
+
+@pytest.fixture
+def service(short_tmp):
+    """A stand-in service at short_tmp/service.sock: answers each request with `service.answer(request)`,
+    and keeps what it was asked in `service.asked`."""
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(short_tmp / "service.sock"))
+    server.listen()
+    service = type("Service", (), {})()
+    service.asked, service.root = [], short_tmp
+
+    def answer(request):
+        if request["op"] != "open":
+            return {"ok": {}}
+        (short_tmp / request["args"]["run_id"]).mkdir(exist_ok=True)
+        return {"ok": {"dir": str(short_tmp / request["args"]["run_id"])}}
+    service.answer = answer
+
+    def loop():
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            with conn:
+                request = json.loads(conn.makefile("rb").readline())
+                service.asked.append(request)
+                conn.sendall(json.dumps(service.answer(request)).encode() + b"\n")
+    threading.Thread(target=loop, daemon=True).start()
+    yield service
+    server.close()
+
+
+def test_the_service_is_asked_a_request_a_connection(service):
+    env = {"SANDBOX_DELEGATION_DIR": str(service.root)}
+    assert contract.ask_service("close", {"run_id": "abc123"}, env) == {}
+    assert service.asked == [{"v": 1, "op": "close", "args": {"run_id": "abc123"}}]
+    service.answer = lambda r: {"error": {"kind": "invalid", "message": "run_id: no"}}
+    with pytest.raises(contract.Refused, match="run_id: no"):
+        contract.ask_service("close", {"run_id": "x"}, env)
+
+
+def test_a_service_that_does_not_answer_is_said_with_how_to_start_it(tmp_path):
+    with pytest.raises(contract.Refused, match="does not answer at .*service.sock .*claude-sandbox-orchestrator") as e:
+        contract.ask_service("hello", {}, {"SANDBOX_DELEGATION_DIR": str(tmp_path)})
+    assert e.value.kind == "unreachable"
+
+
+# --- the stage helper ------------------------------------------------------------------------------
+
+@pytest.fixture
+def starter(sb):
+    path = sb.tmp / "starter.json"
+    path.write_text(json.dumps({"HOME": "/h", "PATH": "/bin"}))
+    return path
+
+
+def test_delegation_serve_opens_the_runs_socket_with_its_starters_environment_and_closes_it_with_the_run(sb, service, starter):
+    run = sb.bash(DELEGATION + 'delegation_serve --max-sessions 2 --roles coder,reviewer\nstage_run_exit_hooks',
+                  SANDBOX_DELEGATION_DIR=str(service.root), SANDBOX_GROUP="work", SANDBOX_ROLE="lead",
+                  SANDBOX_STARTER_ENV=str(starter)).ok()
+    assert run.mounts == [f"{service.root}/abc123:/run/delegation:ro"]
+    [opened, closed] = service.asked
+    assert opened["op"] == "open" and closed == {"v": 1, "op": "close", "args": {"run_id": "abc123"}}
+    args = opened["args"]
+    assert {k: v for k, v in args.items() if k != "owner_pid"} == {
+        "run_id": "abc123", "group": "work", "role": "lead", "max_sessions": 2, "roles": ["coder", "reviewer"],
+        "env": {"HOME": "/h", "PATH": "/bin"}}
+    assert args["owner_pid"] > 1  # the stage's bash: its socket goes when it does, however it goes
+
+
+@pytest.mark.parametrize("env, message", [
+    ({"SANDBOX_GROUP": ""}, "the run has no project group"),
+    ({"SANDBOX_STARTER_ENV": None}, "the run's starter environment is not there"),
+])
+def test_delegation_serve_refuses_without_a_group_or_the_starters_environment(sb, service, starter, env, message):
+    env = {"SANDBOX_DELEGATION_DIR": str(service.root), "SANDBOX_GROUP": "work", "SANDBOX_STARTER_ENV": str(starter), **env}
+    sb.bash(DELEGATION + "spec_owner demo \"Plugin 'demo'\"\ndelegation_serve", **env).dies(message)
+    assert service.asked == []
+
+
+def test_without_the_service_the_run_is_refused_saying_how_to_start_it(sb, starter, tmp_path):
+    sb.bash(DELEGATION + "delegation_serve", SANDBOX_DELEGATION_DIR=str(tmp_path), SANDBOX_GROUP="work",
+            SANDBOX_STARTER_ENV=str(starter)).dies("delegation: the delegation service does not answer")
+
+
+def test_what_the_service_refuses_refuses_the_run(sb, service, starter):
+    service.answer = lambda r: {"error": {"kind": "invalid", "message": "group: a name"}}
+    sb.bash(DELEGATION + "delegation_serve", SANDBOX_DELEGATION_DIR=str(service.root), SANDBOX_GROUP="work",
+            SANDBOX_STARTER_ENV=str(starter)).dies("delegation: group: a name")
+
+
+def test_its_command_line_refuses_an_unreadable_environment(tmp_path, capsys):
+    assert contract.main(["open", "--run-id", "abc123", "--group", "g", "--owner-pid", "1", "--env-file", str(tmp_path / "none")]) == 1
+    assert "cannot be read" in capsys.readouterr().err
+    done = subprocess.run([sys.executable, str(REPO / "src/services/delegation/host/contract.py"), "close", "--run-id", "abc123"],
+                          env={"SANDBOX_DELEGATION_DIR": str(tmp_path), "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+    assert done.returncode == 1 and "does not answer" in done.stderr  # it runs on its own, as delegation.sh runs it
+
+
+def test_the_plugin_interface_brings_it_to_every_host_stage(sb):
+    assert sb.bash("declare -F delegation_serve").ok().out.strip() == "delegation_serve"
+    assert (REPO / "src/services/delegation/container/delegation.py").is_file()

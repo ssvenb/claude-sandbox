@@ -24,21 +24,24 @@ interface Props {
   items: Item[];
   /** The role it runs as, if any. */
   role?: RoleInfo | null;
+  /** Which orchestrator started it, in words, if one did. */
+  startedBy?: string;
 }
 
 /** A running session as a window: its pills on top (the role it runs as, its items) beside the
  *  buttons that stop and delete it, then what it was asked and what it is at right now; without
- *  pills (`bare`) its name sits beside the buttons. How it is doing is its colour (its class),
+ *  pills (`bare`) its name sits beside the buttons. One an orchestrator started says so in a pill. How it is doing is its colour (its class),
  *  spelled out only for a screen reader. */
-export function SessionWindow({ session: s, items, role }: Props) {
+export function SessionWindow({ session: s, items, role, startedBy }: Props) {
   const { show, stop, remove } = useDashboardActions();
-  const bare = !role && !items.length;
+  const bare = !role && !items.length && !startedBy;
   return (
     <article className={'window ' + s.status + (bare ? ' bare' : '')} aria-label={`${titled(s)}: ${s.status ? SAYS[s.status] : ''}`}>
       <button className="open" onClick={() => show(s)} title={s.title || ''}>{titled(s)}</button>
       {!bare && (
         <div className="chips">
           {role && <span className="role" title={role.description ?? ''}>{roleName(role)}</span>}
+          {startedBy && <span className="parent" title={startedBy}>by orchestrator {s.parent}</span>}
           <SessionChips session={s} items={items} />
         </div>
       )}

@@ -1,0 +1,127 @@
+"""plugins/orchestrator: its host stage (the run's socket, which it asks the delegation service for,
+with the role's limits for the group), its agent stage (the MCP server registered with the agent, and the briefing) and the MCP
+server itself (bin/orchestrator-mcp)."""
+import importlib.machinery
+import importlib.util
+import json
+
+import pytest
+from support.harness import REPO
+
+
+@pytest.fixture
+def served(sb, short_tmp):
+    """A stand-in for the delegation service at short_tmp: it keeps each open's arguments
+    (served.opened) and answers with a directory of the run's."""
+    import socket
+    import threading
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(short_tmp / "service.sock"))
+    server.listen()
+    sb.opened = []
+
+    def loop():
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            with conn:
+                request = json.loads(conn.makefile("rb").readline())
+                if request["op"] == "open":
+                    sb.opened.append(request["args"])
+                    (short_tmp / request["args"]["run_id"]).mkdir(exist_ok=True)
+                conn.sendall(json.dumps({"ok": {"dir": str(short_tmp / request["args"]["run_id"])}}).encode() + b"\n")
+    threading.Thread(target=loop, daemon=True).start()
+    starter = sb.tmp / "starter.json"
+    starter.write_text(json.dumps({"HOME": "/h"}))
+    sb.env.update(SANDBOX_DELEGATION_DIR=str(short_tmp), SANDBOX_STARTER_ENV=str(starter), SANDBOX_GROUP="test", SANDBOX_ROLE="test")
+    yield sb
+    server.close()
+
+
+def test_it_is_switched_on_by_a_role_for_a_group_and_opens_the_runs_socket_with_its_limits(served):
+    served.config({"plugins": {"orchestrator": {"enabled": True, "maxSessions": 2, "roles": ["coder", "reviewer"]}}})
+    roles = json.loads((served.tmp / "roles.json").read_text())
+    assert roles["test"]["groupSettings"]["test"]["plugins"]["orchestrator"]["enabled"] is True  # the role's, for the group
+    run = served.plugin("orchestrator").ok()
+    assert [m.split(":")[1:] for m in run.mounts] == [["/run/delegation", "ro"]]
+    [opened] = served.opened
+    assert (opened["group"], opened["role"], opened["max_sessions"], opened["roles"], opened["env"]) == (
+        "test", "test", 2, ["coder", "reviewer"], {"HOME": "/h"})
+    assert "up to 2 sessions at once in the project group test, as coder,reviewer" in run.out
+
+
+def test_by_default_three_sessions_as_any_role_but_its_own(served):
+    served.config({"plugins": {"orchestrator": {"enabled": True}}})
+    served.plugin("orchestrator").ok()
+    assert (served.opened[0]["max_sessions"], served.opened[0]["roles"]) == (3, [])
+
+
+@pytest.mark.parametrize("setting, message", [({"maxSessions": 0}, "maxSessions is a number from 1 on"),
+                                              ({"roles": "coder"}, "roles is a list of role names")])
+def test_limits_that_are_none_are_refused(served, setting, message):
+    served.config({"plugins": {"orchestrator": {"enabled": True, **setting}}})
+    served.plugin("orchestrator").dies(message)
+
+
+def test_the_agent_gets_the_mcp_server_and_the_briefing_when_the_socket_is_there(sb, short_tmp):
+    import socket
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(str(short_tmp / "sessions.sock"))
+    run = sb.sh('ENABLED_PLUGINS=orchestrator plugin_run_stage agent-init; printf %s "$AGENT_MCP_SERVERS"',
+                DELEGATION_DIR=str(short_tmp)).ok()
+    servers = json.loads(run.out.splitlines()[-1])
+    assert servers == {"orchestrator": {"command": "python3", "args": [str(REPO / "plugins/orchestrator/bin/orchestrator-mcp")]}}
+    assert "## You are an orchestrator" in run.prompt and "list_sessions" in run.prompt
+    s.close()
+
+
+def test_without_the_socket_the_agent_gets_nothing_of_it(sb, tmp_path):
+    run = sb.sh('ENABLED_PLUGINS=orchestrator plugin_run_stage agent-init; printf "[%s]" "${AGENT_MCP_SERVERS:-}"',
+                DELEGATION_DIR=str(tmp_path)).ok()
+    assert run.out.endswith("[]") and run.prompt == "" and "no delegation socket" in run.err
+
+
+# --- the MCP server -------------------------------------------------------------------------------
+
+@pytest.fixture
+def mcp(monkeypatch, tmp_path):
+    monkeypatch.setenv("DELEGATION_DIR", str(tmp_path))
+    monkeypatch.setenv("SANDBOX_LIB", str(REPO / "src"))
+    loader = importlib.machinery.SourceFileLoader("orchestrator_mcp", str(REPO / "plugins/orchestrator/bin/orchestrator-mcp"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def ask(mcp, method, **params):
+    from services.agent.container.mcp_tools import answer
+    return answer("orchestrator", mcp.tools(), {"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+
+
+def test_it_says_its_tools_with_their_parameters(mcp):
+    tools = {t["name"]: t for t in ask(mcp, "tools/list")["result"]["tools"]}
+    assert list(tools) == ["group", "start_session", "list_sessions", "read_session", "send_message", "answer_question",
+                           "interrupt_session", "stop_session", "resume_session"]
+    assert tools["start_session"]["inputSchema"]["required"] == ["project", "role", "task"]
+    assert set(tools["read_session"]["inputSchema"]["properties"]) == {"id", "after"}
+
+
+def test_a_tool_is_a_request_of_the_contract_and_a_refusal_an_error_result(mcp, monkeypatch):
+    asked = []
+    monkeypatch.setattr(mcp.delegation, "ask", lambda op, **args: asked.append((op, args)) or {"id": "s1"})
+    result = ask(mcp, "tools/call", name="send_message", arguments={"id": "s1", "text": "hi", "extra": "dropped"})["result"]
+    assert asked == [("send", {"id": "s1", "text": "hi"})] and json.loads(result["content"][0]["text"]) == {"id": "s1"}
+    assert result["isError"] is False
+
+    def refuse(op, **args):
+        raise mcp.delegation.Refused("not yours", "not-found")
+    monkeypatch.setattr(mcp.delegation, "ask", refuse)
+    assert ask(mcp, "tools/call", name="stop_session", arguments={"id": "x"})["result"] == {
+        "content": [{"type": "text", "text": "Refused (not-found): not yours"}], "isError": True}
+
+
+def test_without_its_server_a_tool_says_so(mcp):
+    result = ask(mcp, "tools/call", name="group", arguments={})["result"]
+    assert result["isError"] and "does not answer" in result["content"][0]["text"]

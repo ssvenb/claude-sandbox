@@ -49,6 +49,9 @@ class Session:
         self.ui = summary.get("ui", "chat")  # "terminal": a run someone started in a terminal (run.sh), listed here too
         self.project, self.kind = meta.get("project", ""), meta.get("kind", "run")
         self.role, self.branch = meta.get("role", ""), meta.get("branch", "")
+        # A project group's run (an orchestrator) has a group instead of a project; a run another
+        # run's agent started names that run (its parent).
+        self.group, self.parent = meta.get("group", ""), meta.get("parent", "")
         self.shows, self.ready = summary["status"], summary["ready"]
         self.title, self.said = summary["title"], summary["said"]
         tool = summary.get("tool")
@@ -70,10 +73,12 @@ class Session:
         return self.shows
 
     def json(self):
-        return {**{k: getattr(self, k) for k in ("id", "project", "kind", "run_id", "role", "branch", "started", "exit")},
-                "status": self.shown(), "workspace": plugins.checkout(self.project, self.run_id),
-                "plugins": state.described.get(self.project, {}).get("plugins", []),
-                "items": [plugins.answering(i) for i in plugins.live_items(self.project, self.run_id) if plugins.fits(i)] if self.exit is None else [],
+        """As the page shows it. A project group's has no project: no checkout, no plugins, no items."""
+        project, live = self.project, self.project and self.exit is None
+        return {**{k: getattr(self, k) for k in ("id", "project", "group", "parent", "kind", "run_id", "role", "branch", "started", "exit")},
+                "status": self.shown(), "workspace": plugins.checkout(project, self.run_id) if project else None,
+                "plugins": state.described.get(project, {}).get("plugins", []) if project else [],
+                "items": [plugins.answering(i) for i in plugins.live_items(project, self.run_id) if plugins.fits(i)] if live else [],
                 "title": self.title, "activity": self.activity, "said": self.said,
                 "agent": self.info.get("agent"), "model": self.info.get("model"), "cost": self.cost,
                 "context": self.context, "waiting": self.waiting, "todos": self.todos}
@@ -120,8 +125,9 @@ TERMINAL = ("This session runs in a terminal, started there with run.sh: attach 
 
 def take(summary):
     """The mirror of a session the daemon says there is, new or known. Caller holds `lock`.
-    None for one that is no run of a project (another kind of driver's)."""
-    if not (summary.get("meta") or {}).get("project"):
+    None for one that is no run of a project or of a project group (another kind of driver's)."""
+    meta = summary.get("meta") or {}
+    if not (meta.get("project") or meta.get("group")):
         return None
     s = state.sessions.get(summary["id"])
     if s is None:
@@ -203,9 +209,9 @@ def revive(ended):
             if state.sessions.get(s.id) is not s:  # resumed or deleted meanwhile
                 continue
         try:
-            start(s.project, "resume", s.run_id, role=s.role)
+            start(s.project, "resume", s.run_id, role=s.role, group=s.group or None)
         except (OSError, ValueError, held.Failed) as e:
-            print(f"  could not resume session {s.id} ({s.project} {s.run_id}): {e}", file=sys.stderr, flush=True)
+            print(f"  could not resume session {s.id} ({s.project or '@' + s.group} {s.run_id}): {e}", file=sys.stderr, flush=True)
 
 
 def drop(s):
@@ -224,12 +230,18 @@ def remove(s):
         drop(s)
 
 
-def start(project, kind, run_id, task=None, images=None, role=None, branch=None):
+def start(project, kind, run_id, task=None, images=None, role=None, branch=None, group=None):
     """A new session, or the live one it would double. A new run takes `role`, any (the first
     without one: named here, so resuming it takes the same); a resumed one the role it ran as.
     A new run on `branch` (a pull request's) works on that existing branch instead of one of its
-    own; a resumed one goes back to the branch it ran on."""
+    own; a resumed one goes back to the branch it ran on. With `group` (and project ""), a project
+    group's run: an orchestrator, which starts sessions on the group's projects; it has no branch."""
     images = held.pictures(images)  # checked before a run is started for them
+    project, group = project or "", group or ""
+    if bool(project) == bool(group):
+        raise ValueError("a session is a project's, or a project group's")
+    if group and branch is not None:
+        raise ValueError("a project group's run has no branch")
     if branch is not None and (kind != "run" or not isinstance(branch, str) or not BRANCH.fullmatch(branch)):
         raise ValueError("a branch starts a new run, and is a branch's name")
     if (task is not None or images) and (kind != "run" or not isinstance(task or "", str) or not ((task or "").strip() or images)):
@@ -241,7 +253,7 @@ def start(project, kind, run_id, task=None, images=None, role=None, branch=None)
     with state.lock:
         ended = None
         for s in list(state.sessions.values()):
-            if (s.project, s.run_id) != (project, run_id):
+            if (s.project, s.group, s.run_id) != (project, group, run_id):
                 continue
             # Two containers on one branch would push over each other: hand back the live one.
             # An ended one stays (its tab shows how it ended) until the next one of its run replaces it:
@@ -257,8 +269,9 @@ def start(project, kind, run_id, task=None, images=None, role=None, branch=None)
         # The daemon forgets the ended ones of this run as it starts the new one, which takes over
         # from them: its name, what was typed and picked but never reached its agent.
         started = daemon.ask("run", project, kind, run_id, role=role, branch=branch,
-                             info=plugins.agent_offers().get(project, {}), task=task, images=images)
+                             info=plugins.agent_offers().get(project, {}) if project else {}, task=task, images=images,
+                             **({"group": group} if group else {}))
         for s in list(state.sessions.values()):
-            if (s.project, s.run_id) == (project, run_id) and s.id != started["session"]["id"]:
+            if (s.project, s.group, s.run_id) == (project, group, run_id) and s.id != started["session"]["id"]:
                 del state.sessions[s.id]
         return take(started["session"])

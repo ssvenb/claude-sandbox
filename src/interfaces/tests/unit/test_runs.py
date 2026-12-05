@@ -119,10 +119,12 @@ def value(argv, flag):
      {"project": "app", "task": "Fix it", "set": {"A": "1", "B": "x=y"}}),
     (["--project", "app", "--role", "reviewer"], {"project": "app", "role": "reviewer"}),
     (["--run-id", "0a1b2c", "--branch", "fix/login-2"], {"run_id": "0a1b2c", "branch": "fix/login-2"}),
+    (["--group", "work", "--role", "lead"], {"group": "work", "role": "lead"}),
+    (["--project", "app", "--parent", "ffffff"], {"project": "app", "parent": "ffffff"}),
 ])
 def test_parse_reads_the_options(argv, opts):
     default = {"resume": False, "web": None, "action": None, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
-               "role": "", "branch": ""}
+               "group": None, "role": "", "branch": "", "parent": ""}
     assert runs.parse(argv) == {**default, **opts}
 
 
@@ -145,11 +147,16 @@ def test_parse_reads_the_options(argv, opts):
     (["--set", "=1"], "--set needs NAME=VALUE."),
     (["--resume", "0a1b2c", "--task", "Fix it"], "--task starts a fresh run; it cannot resume one."),
     (["--chat", "--task", "Fix it"], "--chat takes its prompts as commands; it has no --task."),
+    (["--group"], "--group needs a project group's name."),
+    (["--group", "../x"], "--group needs a project group's name."),
+    (["--group", "work", "--project", "app"], "a run is a project's or a project group's, not both."),
+    (["--group", "work", "--branch", "fix/x"], "a project group's run has no repo, so no branch to work on."),
+    (["--parent", "nope"], "--parent needs the run id of the run that started this one (got 'nope')."),
 ])
 def test_a_bad_command_line_says_why_and_how_and_starts_nothing(orchestrate, capsys, argv, message):
     assert orchestrate(*argv, prog="/bin/claude-sandbox") == 1
     said, usage = capsys.readouterr().err.splitlines()
-    assert message in said and usage.startswith("Usage: /bin/claude-sandbox [--project NAME]")
+    assert message in said and usage.startswith("Usage: /bin/claude-sandbox [--project NAME | --group NAME]")
     assert (orchestrate.stages, orchestrate.calls) == ([], [])
 
 
@@ -409,6 +416,72 @@ def test_without_a_project_the_checkout_launched_from_is_the_repo(sb, orchestrat
     assert orchestrate.stages[0].env["REPO_URL"] == "https://github.com/acme/here.git"
 
 
+# --- --group, --parent ----------------------------------------------------------------------
+
+def test_a_project_groups_run_has_no_repo_and_the_groups_and_its_roles_settings(sb, orchestrate, capsys):
+    """An orchestrator's: no project's file (one named in your environment is not its), an empty
+    /workspace, what the system, the group and the role's part for the group say; SANDBOX_GROUP
+    for every stage."""
+    config = {**BASE, "repo": "https://github.com/acme/app.git", "targetBranch": "main"}
+    assert orchestrate("--group", "test", config=config) == 0
+    env = orchestrate.stages[0].env
+    assert (env["HOST_CWD"], env["REPO_URL"], env["SANDBOX_GROUP"], env["SANDBOX_ROLE"]) == ("", "", "test", "test")
+    resolved = json.loads(env["PROJECT_CONFIG_JSON"])
+    assert "repo" not in resolved and "group" not in resolved  # the project's own: not this run's
+    assert "plugins" not in resolved and env["ENABLED_PLUGINS"] == ""  # nor are the plugins it switches on
+    assert resolved["targetBranch"] == "main" and env["TARGET_BRANCH"] == "main"  # the role's, for the group
+    assert "🗂️  Project group: test" in capsys.readouterr().out
+    # A project's run names its group too.
+    assert orchestrate(config=config) == 0
+    assert orchestrate.stages[0].env["SANDBOX_GROUP"] == "test"
+
+
+def test_a_group_there_is_not_is_refused(orchestrate, capsys):
+    assert orchestrate("--group", "elsewhere") == 1
+    assert "No project group 'elsewhere'" in capsys.readouterr().err and orchestrate.stages == []
+
+
+def test_a_run_another_runs_agent_started_is_told_so_before_its_roles_briefing(orchestrate):
+    assert orchestrate("--parent", "ffffff", config={**BASE, "briefing": "Review, never push."}) == 0
+    [create] = docker(orchestrate, "create")
+    briefing = env_of(create)["ROLE_BRIEFING"]
+    assert briefing.startswith("This session was started by another agent (an orchestrator, run ffffff), not by a person.")
+    assert briefing.endswith("\n\nReview, never push.")
+    assert runs.started_by("") == ""
+
+
+def test_the_stages_have_the_runs_starters_environment_in_a_file_for_the_runs_own_time(orchestrate):
+    """What a session this run's agent starts runs with (delegation_serve hands it over): the
+    environment the run started with, without its settings and before anything of the run."""
+    seen = {}
+    real = runs.Stage
+
+    def look(script, mode, *args, env, stdout=None):
+        path = runs.Path(env["SANDBOX_STARTER_ENV"])
+        seen.update(json.loads(path.read_text()), mode=oct(path.stat().st_mode & 0o777), path=str(path))
+        return real(script, mode, *args, env=env, stdout=stdout)
+    runs.Stage = look
+    try:
+        assert orchestrate("--group", "test", CLAUDE_EFFORT="max", SOMETHING_OF_YOURS="kept",
+                           **{k: None for k in ("RUN_ID", "RUN_DATE", "RESUME", "AGENT", "HOST_CWD")}) == 0
+    finally:
+        runs.Stage = real
+    assert seen["SOMETHING_OF_YOURS"] == "kept" and seen["mode"] == "0o600"
+    # Nothing of the run (what runs.run adds for its stages), and no setting of yours (CLAUDE_EFFORT).
+    added = set(orchestrate.stages[0].env) - set(seen)
+    assert "CLAUDE_EFFORT" not in seen
+    assert {"RUN_ID", "RUN_DATE", "SANDBOX_GROUP", "SANDBOX_ROLE", "HOST_CWD", "REPO_URL", "PROJECT_CONFIG_JSON",
+            "ENABLED_PLUGINS", "SANDBOX_STARTER_ENV"} <= added
+    assert not runs.Path(seen["path"]).exists()  # gone with the run
+
+
+def test_a_refusing_stage_leaves_no_starters_environment_behind(orchestrate, tmp_path, monkeypatch):
+    monkeypatch.setattr(runs.tempfile, "tempdir", str(tmp_path))
+    orchestrate.refuse = 3
+    assert orchestrate() == 3
+    assert list(tmp_path.glob("claude-sandbox-starter-*")) == []
+
+
 # --- --web, --web-action --------------------------------------------------------------------
 
 def test_web_describes_the_project_on_stdout_alone_and_builds_nothing(orchestrate, capsys):
@@ -488,7 +561,7 @@ def test_a_run_as_a_process_of_its_own_takes_the_command_lines_arguments(sb):
     command = runs.command()
     assert command[0] == runs.sys.executable and command[1].endswith("src/interfaces/driver/host/__main__.py")
     done = subprocess.run([*command, "--help"], capture_output=True, text=True, cwd=sb.cwd, env=sb._env({}))
-    assert done.returncode == 0 and done.stderr.startswith("Usage: run.sh [--project NAME]")
+    assert done.returncode == 0 and done.stderr.startswith("Usage: run.sh [--project NAME | --group NAME]")
     bad = subprocess.run([*command, "--run-id", "nothex"], capture_output=True, text=True, cwd=sb.cwd, env=sb._env({}))
     assert bad.returncode == 1 and "Invalid RUN_ID 'nothex'" in bad.stderr
 

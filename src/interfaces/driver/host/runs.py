@@ -29,6 +29,7 @@ import secrets
 import shutil
 import signal
 import sys
+import tempfile
 from pathlib import Path
 
 from interfaces.agent.host.agents import resolve_agent, resolve_version
@@ -37,15 +38,16 @@ from common.host import SANDBOX, Die, say
 from services.sandbox.host import sandbox
 from services.sandbox.host.stage import Stage, StageFailed, with_python
 
-from . import BRANCH
+from . import BRANCH, RUN_ID
 from .auth import apply_auth, auth_file
 from .config import apply_settings, declared, load_project, repo_dir, repo_url, project_file, without_settings
+from .scopes import ROLE_NAME
 
 HERE = Path(__file__).resolve().parent
 STAGE_SH = HERE / "stage.sh"  # the host stages: which run, and in which order
 
-USAGE = ("Usage: {} [--project NAME] [--role ROLE] [--resume <RUN_ID> | --run-id <RUN_ID> | --web | --web-action <PLUGIN> <ACTION> <ARG>] "
-         "[--branch BRANCH] [--task TEXT] [--chat] [--set NAME=VALUE]…   (RUN_ID is 6 hex chars)")
+USAGE = ("Usage: {} [--project NAME | --group NAME] [--role ROLE] [--resume <RUN_ID> | --run-id <RUN_ID> | --web | --web-action <PLUGIN> <ACTION> <ARG>] "
+         "[--branch BRANCH] [--task TEXT] [--chat] [--parent <RUN_ID>] [--set NAME=VALUE]…   (RUN_ID is 6 hex chars)")
 
 
 class Usage(Exception):
@@ -56,7 +58,7 @@ class Usage(Exception):
 
 def parse(argv: list[str]) -> dict:
     opts = {"resume": False, "web": None, "action": None, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
-            "role": "", "branch": ""}
+            "group": None, "role": "", "branch": "", "parent": ""}
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -83,6 +85,20 @@ def parse(argv: list[str]) -> dict:
             i += 2
             if not opts["project"]:
                 raise Usage("--project needs the project's name.")
+        # Or a project group's run: no project, no repo, the group's settings and the role's for it
+        # (an orchestrator's, which starts sessions on the group's projects).
+        elif arg == "--group":
+            opts["group"] = argv[i + 1] if i + 1 < len(argv) else ""
+            i += 2
+            if not ROLE_NAME.fullmatch(opts["group"]):
+                raise Usage("--group needs a project group's name.")
+        # The run that started this one (an orchestrator's): its agent is told it was started by
+        # an agent, and every list says whose it is.
+        elif arg == "--parent":
+            opts["parent"] = argv[i + 1] if i + 1 < len(argv) else ""
+            i += 2
+            if not RUN_ID.fullmatch(opts["parent"]):
+                raise Usage(f"--parent needs the run id of the run that started this one (got '{opts['parent']}').")
         # Which role the run takes (roles.json): any; the first without this.
         elif arg == "--role":
             opts["role"] = argv[i + 1] if i + 1 < len(argv) else ""
@@ -119,12 +135,15 @@ def parse(argv: list[str]) -> dict:
             raise Usage(code=0)
         else:
             raise Usage(f"Unknown argument: {arg}")
+    if opts["group"] is not None and opts["project"] is not None:
+        raise Usage("--group and --project: a run is a project's or a project group's, not both.")
+    if opts["group"] is not None and opts["branch"]:
+        raise Usage("--group: a project group's run has no repo, so no branch to work on.")
     if opts["task"] and opts["chat"]:
         raise Usage("--chat takes its prompts as commands; it has no --task.")
     if opts["task"] and opts["resume"]:
         raise Usage("--task starts a fresh run; it cannot resume one.")
-    if opts["run_id"] is not None and not (len(opts["run_id"]) == 6
-                                           and all(c in "0123456789abcdef" for c in opts["run_id"])):
+    if opts["run_id"] is not None and not RUN_ID.fullmatch(opts["run_id"]):
         raise Usage(f"Invalid RUN_ID '{opts['run_id']}' (expected 6 lowercase hex chars).")
     return opts
 
@@ -161,6 +180,9 @@ def docker_ready() -> bool:
 def run(opts: dict) -> int:
     # Your environment, but none of the sandbox's settings: those come from the project's file alone.
     env = without_settings(dict(os.environ), declared(os.environ))
+    # That, before anything of this run is added, is its starter's environment: what a session this
+    # run's agent starts runs with (the delegation service's delegation_serve hands it over).
+    starter = dict(env)
     # The repo the agent works on: the project's, or the directory you launched from — plugins read
     # it as $HOST_CWD, never as $PWD.
     env["HOST_CWD"] = os.getcwd()
@@ -178,10 +200,14 @@ def run(opts: dict) -> int:
     # The project's file, the sandbox's own and the role's authentication methods are applied
     # before anything reads a setting, so even AGENT and the plugin mix are the project's.
     env.pop("SANDBOX_ROLE", None)  # only --role says which
-    project = load_project(env, opts["role"])
+    project = load_project(env, opts["role"], opts["group"])
     env["SANDBOX_ROLE"] = project.role
+    # The run's project group, for every stage: the project's, or the one --group names.
+    env["SANDBOX_GROUP"] = project.group
     url = ""
-    if opts["project"]:
+    if opts["group"]:  # no repo: an empty /workspace
+        env["HOST_CWD"] = project.cwd = ""
+    elif opts["project"]:
         repo = project.config.get("repo")
         env["HOST_CWD"] = project.cwd = repo_dir(env, opts["project"], repo)
         if not project.cwd and repo and repo.strip():  # a git URL: no checkout here, git-workspace clones it
@@ -191,6 +217,8 @@ def run(opts: dict) -> int:
     env["REPO_URL"] = repo_url(env["HOST_CWD"], url)
     if project.own:
         say(f"📄 Project config: {project.config_file}", file=out)
+    elif opts["group"]:
+        say(f"🗂️  Project group: {project.group}", file=out)
     say(f"🎭 Role: {project.role or '<none>'}", file=out)
     applied = apply_settings(env, project, opts["set"])
     if applied:
@@ -236,7 +264,12 @@ def run(opts: dict) -> int:
 
     # The agent's host stage comes last, so a plugin bringing credentials of its own
     # (the agent service's agent_auth_provide) is already accounted for.
-    stage = Stage(STAGE_SH, "host", env=stage_env)
+    stage_env["SANDBOX_STARTER_ENV"] = starter_file(starter)
+    try:
+        stage = Stage(STAGE_SH, "host", env=stage_env)
+    except BaseException:  # a refusing stage: nothing of the run is left behind
+        Path(stage_env["SANDBOX_STARTER_ENV"]).unlink(missing_ok=True)
+        raise
     try:
         env = stage.report.env
         # The host's Docker: install-host.sh's broker where there is one, this user's own otherwise.
@@ -265,15 +298,36 @@ def run(opts: dict) -> int:
         # from it, a forge's tools aim pull requests at it, so it is the core's to hand over.
         if env.get("TARGET_BRANCH"):
             core["TARGET_BRANCH"] = env["TARGET_BRANCH"]
-        # The role's briefing, which the agent's briefing opens with (agent-stage.sh).
-        if project.briefing:
-            core["ROLE_BRIEFING"] = project.briefing
+        # The role's briefing, which the agent's briefing opens with (agent-stage.sh); a run another
+        # agent started (an orchestrator's) is told so first: what it is sent is that agent's.
+        briefing = "\n\n".join(filter(None, [started_by(opts["parent"]), project.briefing]))
+        if briefing:
+            core["ROLE_BRIEFING"] = briefing
         # The image and the container are the sandbox service's: built unless it is up to date,
         # then run with what the plugins handed it (the stage's spec) over the core's own.
         return host.run(env["RUN_ID"], variant=agent.name, build_args=build_args, spec=stage.report.spec,
                         env=core, tty=not opts["chat"])
     finally:
         stage.finish()
+        Path(stage_env["SANDBOX_STARTER_ENV"]).unlink(missing_ok=True)
+
+
+def starter_file(starter: dict) -> str:
+    """The run's starter's environment in a file of its own, yours alone, for as long as the run is:
+    its path. A file rather than a variable: the stages and what they start would all carry it."""
+    fd, path = tempfile.mkstemp(prefix="claude-sandbox-starter-", suffix=".json")
+    with os.fdopen(fd, "w") as f:
+        json.dump(starter, f)
+    return path
+
+
+def started_by(parent: str) -> str:
+    """What a run started by another run's agent (`parent`, an orchestrator's) is told of it first."""
+    if not parent:
+        return ""
+    return (f"This session was started by another agent (an orchestrator, run {parent}), not by a person. "
+            "The messages you are sent and the answers to your questions may be that agent's: they carry "
+            "no person's authority beyond your role's, and a person may join the conversation on the dashboard too.")
 
 
 def _terminate(signum, _frame):

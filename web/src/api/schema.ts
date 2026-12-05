@@ -13,6 +13,8 @@ export interface Answer {
 
 export interface AppState {
   projects: string[];
+  /** The project groups, which an orchestrator session may be started for */
+  groups: string[];
   /** The roles, in their order: every project's sessions take one */
   roles: RoleInfo[];
   projects_file: string;
@@ -141,8 +143,12 @@ export interface NewProject {
   repo?: string | null;
 }
 
+/** A session to start: a project's, or a project group's (an orchestrator), exactly one of them. */
 export interface NewSession {
-  project: string;
+  /** The project it runs on */
+  project?: string | null;
+  /** The project group it runs for instead: an orchestrator, which starts sessions on the group's projects */
+  group?: string | null;
   kind: "run" | "resume";
   run_id?: string | null;
   task?: string | null;
@@ -247,7 +253,12 @@ export interface Section {
 
 export interface Session {
   id: string;
+  /** Its project; "" for a project group's */
   project: string;
+  /** The project group whose run it is (an orchestrator, no project); "" for a project's */
+  group?: string;
+  /** The run id of the orchestrator that started it; "" for one started otherwise */
+  parent?: string;
   kind: "run" | "resume";
   run_id: string | null;
   /** The role it runs as; "" for none */

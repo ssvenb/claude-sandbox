@@ -137,12 +137,13 @@ RUN chown -R root:root /opt/plugins \
 #   orchestration   layer 2: the entrypoint and the part of the boot that runs as 'node'
 #   services        layer 3: the agent service (the briefing, the managed policy, how a chat bridge
 #                   finds its agent), the sandbox service (the chat bridges' wire), the credential
-#                   proxy's forwarder
+#                   proxy's forwarder, the delegation contract's client
 #   interfaces      layer 4: what runs the plugins' and the agent's stages; layer 5: which of them
 #                   run, in which order
 COPY src/orchestration/container /usr/local/lib/sandbox/orchestration/container
 COPY src/services/agent/container /usr/local/lib/sandbox/services/agent/container
 COPY src/services/credproxy/container /usr/local/lib/sandbox/services/credproxy/container
+COPY src/services/delegation/container /usr/local/lib/sandbox/services/delegation/container
 COPY src/services/sandbox/container /usr/local/lib/sandbox/services/sandbox/container
 COPY src/interfaces/plugin/container /usr/local/lib/sandbox/interfaces/plugin/container
 COPY src/interfaces/agent/container /usr/local/lib/sandbox/interfaces/agent/container

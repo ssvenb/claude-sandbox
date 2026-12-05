@@ -5,6 +5,7 @@ import { message } from '../api/client';
 import type { Answers, StreamMessage } from '../api/events';
 import * as server from '../api/sessions';
 import type { AppState, Item, Picture, RoleInfo, Upload } from '../api/types';
+import { resumeOf, startedBy } from '../lib/session';
 import { deleteAfterAsking, stopAfterAsking } from '../lib/sessionActions';
 import { announceDeleted, onSessionDeleted, sessionTab } from '../lib/tabs';
 import { Transcript } from '../lib/transcript';
@@ -20,6 +21,8 @@ export interface ChatSession {
   items: Item[];
   /** The roles there are, to name the one the session runs as. */
   roles: RoleInfo[];
+  /** Which orchestrator started the session, in words; "" for none. */
+  startedBy: string;
   /** The session is no longer there. */
   gone: boolean;
   /** An interrupt is on its way. */
@@ -55,6 +58,7 @@ export function useChatSession(id: string): ChatSession {
   const [version, update] = useReducer((n: number) => n + 1, 0);
   const [items, setItems] = useState<Item[]>([]);
   const [roles, setRoles] = useState<RoleInfo[]>([]);
+  const [by, setBy] = useState('');
   const [gone, setGone] = useState(false);
   const [halting, setHalting] = useState(false);
   const described = useRef(false);
@@ -71,7 +75,10 @@ export function useChatSession(id: string): ChatSession {
     const state = await server.getState().catch(() => known);
     if (state.roles) setRoles(state.roles);
     const s = state.sessions.find(s => s.id === id);
-    if (s) transcript.session = s;
+    if (s) {
+      transcript.session = s;
+      setBy(startedBy(s, state.sessions));
+    }
     else {
       setGone(true);
       leave();
@@ -81,7 +88,7 @@ export function useChatSession(id: string): ChatSession {
 
   const describe = useCallback(async () => {
     const session = transcript.session;
-    if (!session?.run_id) return;
+    if (!session?.run_id || !session.project) return;  // a project group's has no plugins
     const said = await server.getProject(session.project).catch(() => null);
     if (!said) return;
     described.current = true;
@@ -103,8 +110,15 @@ export function useChatSession(id: string): ChatSession {
     onError: closed => { if (closed) void poll(); },
   });
   useEffect(() => { if (gone) closeStream(); }, [gone, closeStream]);
-  // The roles at once, not only at the first poll: the header names the session's from the start.
-  useEffect(() => { server.getState().then(s => setRoles(s.roles), () => {}); }, []);
+  // The roles at once, not only at the first poll: the header names the session's from the start,
+  // and the orchestrator that started it.
+  useEffect(() => {
+    server.getState().then(state => {
+      setRoles(state.roles);
+      const s = state.sessions.find(s => s.id === id);
+      if (s) setBy(startedBy(s, state.sessions));
+    }, () => {});
+  }, [id]);
   usePolling(poll, 3000);
   usePolling(describe, 60000);
 
@@ -142,7 +156,7 @@ export function useChatSession(id: string): ChatSession {
       const session = transcript.session;
       if (!session?.run_id) return;
       try {
-        const s = await server.startSession({ project: session.project, kind: 'resume', run_id: session.run_id });
+        const s = await server.startSession(resumeOf(session));
         window.name = sessionTab(s.id);
         location.hash = s.id;
         location.reload();
@@ -191,5 +205,5 @@ export function useChatSession(id: string): ChatSession {
     interruptSide: (side: string) => void server.interruptSession(id, side).catch(e => alert(message(e))),
   }), [id, transcript, poll, leave, deliver]);
 
-  return { transcript, version, items, roles, gone, halting, interrupt, ...actions };
+  return { transcript, version, items, roles, startedBy: by, gone, halting, interrupt, ...actions };
 }

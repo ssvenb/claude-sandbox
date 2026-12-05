@@ -228,4 +228,27 @@ describe('useChatSession', () => {
       'POST /api/sessions/ab12/sides/s1/interrupt', 'DELETE /api/sessions/ab12/sides/s1',
     ]);
   });
+
+  it('says which orchestrator started the session, and asks no project about a project group\'s', async () => {
+    const orchestrator = session({ id: 'o1', project: '', group: 'work', run_id: 'ffffff', title: 'Split it up' });
+    const child = { ...mine, parent: 'ffffff' };
+    server.routes['GET /api/state'] = state([child, orchestrator]);
+    const { result } = await opened(snapshot(child));
+    await flush();
+    expect(result.current.startedBy).toBe('Started by orchestrator ffffff (Split it up)');
+    FakeEventSource.sources = [];
+    const group = renderHook(() => useChatSession('o1'));
+    await act(async () => FakeEventSource.sources[0]!.send(snapshot(orchestrator)));
+    await flush();
+    expect(group.result.current.startedBy).toBe('');
+    expect(server.calls.filter(([key]) => key.startsWith('GET /api/projects/'))).toEqual([['GET /api/projects/demo', undefined]]);  // the child's only
+  });
+
+  it("resumes a project group's run as the group's", async () => {
+    const orchestrator = session({ id: 'ab12', project: '', group: 'work', run_id: 'ffffff', exit: 0 });
+    server.routes['POST /api/sessions'] = session({ id: 'cd34', project: '', group: 'work' });
+    const { result } = await opened(snapshot(orchestrator));
+    await act(() => result.current.resume());
+    expect(server.calls.at(-1)).toEqual(['POST /api/sessions', { group: 'work', kind: 'resume', run_id: 'ffffff' }]);
+  });
 });

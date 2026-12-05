@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from interfaces.driver.host import runs, sessions, terminal  # noqa: E402
 
-COLUMNS = ("SESSION", "PROJECT", "RUN", "ROLE", "STATUS", "STARTED", "TITLE")
+COLUMNS = ("SESSION", "PROJECT", "RUN", "ROLE", "PARENT", "STATUS", "STARTED", "TITLE")
 OURS = ("       {0} --list           the sessions held on this machine, whoever started them\n"
         "       {0} --attach <id>    attach this terminal to one (Ctrl-P Ctrl-Q detaches; it runs on)\n"
         "       {0} --stop <id>      stop one and forget it")
@@ -47,7 +47,8 @@ def listing(summaries):
         meta = s.get("meta") or {}
         started = datetime.datetime.fromtimestamp(s["started"]).strftime("%Y-%m-%d %H:%M")
         title = " ".join(str(s.get("title") or "").split())
-        rows.append((s["id"], meta.get("project") or "-", s["run_id"] or "-", meta.get("role") or "-", status(s), started,
+        where = meta.get("project") or (f"@{meta['group']}" if meta.get("group") else "-")  # a project group's run: @group
+        rows.append((s["id"], where, s["run_id"] or "-", meta.get("role") or "-", meta.get("parent") or "-", status(s), started,
                      title[:60] + ("…" if len(title) > 60 else "")))
     widths = [max(len(row[i]) for row in rows) for i in range(len(COLUMNS) - 1)]
     return ["  ".join([*(cell.ljust(width) for cell, width in zip(row, widths)), row[-1]]).rstrip() for row in rows]
@@ -79,7 +80,8 @@ def held_run(held, argv, opts, prog):
     run_id = opts["run_id"] or secrets.token_hex(3)
     args = argv if opts["run_id"] else [*argv, "--run-id", run_id]
     started = held.terminal(args, project=opts["project"] or "", kind="resume" if opts["resume"] else "run", run_id=run_id,
-                            role=opts["role"], branch=opts["branch"], title=opts["task"], size=terminal.size_of(1))
+                            role=opts["role"], branch=opts["branch"], title=opts["task"], size=terminal.size_of(1),
+                            group=opts["group"] or "", parent=opts["parent"])
     if not started["new"]:
         say(f"▶  Run {run_id} is running already: attached to its session {started['session']['id']}.")
     return attached(held, started["session"], prog, redraw=not started["new"])

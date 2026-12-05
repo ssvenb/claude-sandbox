@@ -51,4 +51,11 @@ describe('SessionWindow', () => {
     expect([actions.show, actions.stop, actions.remove].map(f => f.mock.calls[0])).toEqual([[s], [s], [s]]);
     expect(actions.openItem.mock.calls[0]![2]).toBe(s);
   });
+
+  it('says in a pill which orchestrator started it, in full on hover', () => {
+    const { container } = onBoard(<SessionWindow session={session({ parent: 'ffffff' })} items={[]} startedBy="Started by orchestrator ffffff (Split it up)" />);
+    const pill = container.querySelector('.chips .parent')!;
+    expect([pill.textContent, pill.getAttribute('title')]).toEqual(['by orchestrator ffffff', 'Started by orchestrator ffffff (Split it up)']);
+    expect(container.querySelector('article')!.className).toBe('window idle');  // not bare: it has a pill
+  });
 });

@@ -18,9 +18,14 @@ def list_sessions():
 
 @router.post("/api/sessions", response_model=m.Session, status_code=201)
 def create_session(req: m.NewSession, c: Conf = Depends(conf)):
-    if req.project not in projects.projects(c.projects_file):
+    if bool(req.project) == bool(req.group):
+        raise ValueError("a session is a project's or a project group's, one of them")
+    if req.project and req.project not in projects.projects(c.projects_file):
         raise ValueError("not a configured project")
-    s = sessions.start(req.project, req.kind, req.run_id, req.task, dumps(req.images), role=req.role, branch=req.branch)
+    if req.group and req.group not in projects.groups():
+        raise ValueError("not a configured project group")
+    s = sessions.start(req.project, req.kind, req.run_id, req.task, dumps(req.images), role=req.role, branch=req.branch,
+                       group=req.group)
     with state.lock:
         return s.json()
 
@@ -37,7 +42,7 @@ def delete_session(sid: str, req: Optional[m.Tidy] = None):
     """Gone from the list, stopped first if it still runs; with `tidy`, the urls of its run's items
     the page's user said yes to tidying up too (cleanup-offers). The last session of its run takes
     the run's plugin servers with it (VS Code's container and data), and what its agent kept of it
-    (its home copy). Says which failed."""
+    (its home copy). A project group's has no plugins: nothing to tidy, no servers. Says which failed."""
     s = session(sid)
     s.stop()
     with state.lock:
@@ -46,7 +51,7 @@ def delete_session(sid: str, req: Optional[m.Tidy] = None):
         last = s.run_id and not any(o.run_id == s.run_id for o in state.sessions.values())
     failed = plugins.tidy(s, req.tidy if req else [], offered)
     if last:
-        failed += plugins.end_servers(s.project, s.run_id) + sessions.forget_run(s.run_id)
+        failed += (plugins.end_servers(s.project, s.run_id) if s.project else []) + sessions.forget_run(s.run_id)
     return {"failed": failed}
 
 
@@ -60,8 +65,11 @@ def stop_session(sid: str):
 @router.get("/api/sessions/{sid}/cleanup-offers", response_model=m.Offers)
 def cleanup_offers(sid: str):
     """What its page asks about before deleting it, one yes/no each. Described afresh first: the
-    pull request a run opened a moment ago is offered too, and one closed or merged since is not."""
+    pull request a run opened a moment ago is offered too, and one closed or merged since is not.
+    A project group's has no plugins, so nothing."""
     s = session(sid)
+    if not s.project:
+        return {"offers": []}
     plugins.describe(s.project, keep=True)
     with state.lock:
         found = plugins.offers(s)
@@ -73,4 +81,6 @@ def cleanup_offers(sid: str):
 @router.get("/api/sessions/{sid}/plugins/{plugin}/commands/{name}", response_model=m.PluginResult)
 def run_plugin_command(sid: str, plugin: str, name: str):
     s = session(sid)
+    if not s.project:  # a project group's: no plugins
+        return {"result": None}
     return {"result": plugins.plugin_command(s.project, s.run_id, plugin, name)}

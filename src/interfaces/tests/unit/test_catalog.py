@@ -65,3 +65,4 @@ def test_the_owners_are_the_sandbox_its_agents_and_its_plugins(shipped):
 def test_without_a_kernel_the_sandbox_declares_nothing(shipped):
     (shipped / "kernel.json").unlink()
     assert catalog.kernel() == {}
+

@@ -15,6 +15,10 @@ def test_a_session_is_a_run_of_the_driver_interfaces_as_a_chat_under_its_run_id(
     assert sessions.command("app", "resume", "0a1b2c") == [*run, "--resume", "0a1b2c", "--chat"]
     assert sessions.command("app", "run", "0a1b2c", "reviewer")[-3:] == ["--chat", "--role", "reviewer"]
     assert sessions.command("app", "resume", "0a1b2c", "", "fix/x")[-3:] == ["--chat", "--branch", "fix/x"]
+    # A project group's run, and one another run's agent started.
+    assert sessions.command("", "run", "0a1b2c", "lead", group="work") == [
+        *runs.command(), "--group", "work", "--run-id", "0a1b2c", "--chat", "--role", "lead"]
+    assert sessions.command("app", "run", "0a1b2c", "coder", parent="ffffff")[-2:] == ["--parent", "ffffff"]
 
 
 @pytest.fixture
@@ -38,6 +42,32 @@ def test_a_run_is_started_with_this_drivers_environment_and_what_makes_it_one_ru
     assert args["info"] == {"model": "fable"} and args["prompt"] is None
     # Its own environment, not the daemon's: whichever driver asked first started the daemon.
     assert args["env"] == dict(os.environ) and args["env"]["SANDBOX_WEB_BIND"] == "127.0.0.1"
+
+
+def test_a_project_groups_run_is_its_groups_and_one_an_orchestrator_started_names_it(asked, tmp_path):
+    held = sessions.connect(tmp_path)
+    held.run("", "run", "0a1b2c", role="lead", group="work")
+    held.run("app", "run", "abcdef", role="coder", parent="0a1b2c", task="fix it", env={"HOME": "/h"})
+    [(_, lead), (_, child)] = asked
+    assert lead["key"] == "@work/0a1b2c" and lead["argv"] == sessions.command("", "run", "0a1b2c", "lead", group="work")
+    assert lead["meta"] == {"project": "", "kind": "run", "role": "lead", "branch": "", "group": "work"}
+    assert child["key"] == "app/abcdef" and child["argv"][-2:] == ["--parent", "0a1b2c"]
+    assert child["meta"] == {"project": "app", "kind": "run", "role": "coder", "branch": "", "parent": "0a1b2c"}
+    assert child["env"] == {"HOME": "/h"}  # its starter's, given: an orchestrator's server hands its own run's less
+    assert sessions.key("", "0a1b2c", "work") == "@work/0a1b2c"
+
+
+@pytest.mark.parametrize("project, group, branch, parent, error", [
+    ("app", "work", "", "", "a run is a project's, or a project group's"),
+    ("", "", "", "", "a run is a project's, or a project group's"),
+    ("", "work", "fix/x", "", "a run is a project's, or a project group's"),
+    ("", "../x", "", "", "a run is a project's, or a project group's"),
+    ("app", "", "", "nope", "a parent is a run's id"),
+])
+def test_a_group_or_a_parent_that_is_none_is_refused(asked, tmp_path, project, group, branch, parent, error):
+    with pytest.raises(ValueError, match=error):
+        sessions.connect(tmp_path).run(project, "run", "0a1b2c", branch=branch, group=group, parent=parent)
+    assert asked == []
 
 
 def test_a_new_runs_task_and_pictures_are_its_first_message(asked, tmp_path):

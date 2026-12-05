@@ -41,6 +41,7 @@ jobs:
             core_code: &core_code
               - run.sh
               - drivers/cli/**
+              - drivers/orchestrator/**
               - src/broker/**
               - src/orchestration/**
               - src/services/**
@@ -111,7 +112,7 @@ jobs:
               - agents/**
 
   core:
-    name: Core (broker, orchestration, services, interfaces)
+    name: Core (broker, orchestration, services, interfaces, the orchestrator driver)
     needs: changes
     if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
@@ -124,7 +125,7 @@ jobs:
         with:
           node-version: "22"
       - run: uv sync --frozen
-      - run: uv run pytest -q -rs src  # -rs: say why a test was skipped
+      - run: uv run pytest -q -rs src drivers/orchestrator  # -rs: say why a test was skipped
 
   plugins-agents:
     name: Plugins and agents

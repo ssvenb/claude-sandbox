@@ -242,3 +242,35 @@ def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
     assert any(re.fullmatch(r"\S+/credentials:/run/credentials:ro", a) for a in run["HostConfig"]["Binds"])
     assert "🔑 Credentials: gcp-token" in done.stdout and "🔐 Authentication: data" in done.stdout
 
+
+
+def test_an_orchestrator_is_a_project_groups_run_with_a_socket_the_users_service_opens_for_it(sb, run_sh, short_tmp):
+    """run.sh --group, the orchestrator plugin switched on by the role for the group: the user's
+    orchestrator service (drivers/orchestrator, started on its own, as its systemd unit starts it)
+    opens the run's socket, which the container gets read-only, and closes it with the run."""
+    root = short_tmp / "d"
+    service = subprocess.Popen([REPO / "drivers/orchestrator/serve.sh", "--root", root], stdout=subprocess.PIPE, text=True,
+                               env={**os.environ, "XDG_STATE_HOME": str(sb.tmp / "state")})
+    try:
+        assert "serving the delegation contract" in service.stdout.readline()
+        done = run_sh("--group", "test", config={**BASE, "plugins": {**BASE["plugins"], "orchestrator": {"enabled": True, "maxSessions": 2}}},
+                      SANDBOX_DELEGATION_DIR=str(root), SOMETHING_OF_YOURS="kept")
+        assert done.returncode == 0, done.stderr
+        [run] = calls(done, "run")
+        env = env_of(run)
+        assert env["ENABLED_PLUGINS"] == "orchestrator"  # the project's plugins are not a group's run's
+        assert f"{root}/{env['RUN_ID']}:/run/delegation:ro" in run["HostConfig"]["Binds"]
+        assert "🗂️  Project group: test" in done.stdout and "🎼 orchestrator: up to 2 sessions at once in the project group test" in done.stdout
+        assert not (root / env["RUN_ID"]).exists() and list((root / "state").iterdir()) == []  # closed with the run
+        assert list(short_tmp.glob("claude-sandbox-starter-*")) == []  # and its starter's environment gone
+    finally:
+        service.terminate()
+        service.wait(10)
+    assert not (root / "service.sock").exists()
+
+
+def test_without_the_orchestrator_service_an_orchestrator_does_not_start_and_says_why(sb, run_sh, short_tmp):
+    done = run_sh("--group", "test", config={**BASE, "plugins": {"orchestrator": {"enabled": True}}},
+                  SANDBOX_DELEGATION_DIR=str(short_tmp / "none"))
+    assert done.returncode == 1 and "the delegation service does not answer" in done.stderr
+    assert calls(done, "run") == []

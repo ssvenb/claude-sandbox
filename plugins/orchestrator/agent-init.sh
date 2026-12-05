@@ -1,0 +1,32 @@
+# shellcheck shell=sh
+# Agent stage: the orchestrator's tools, an MCP server the agent starts itself (bin/orchestrator-mcp,
+# which asks the host's delegation server through the delegation service), and its briefing on them.
+
+[ -S "${DELEGATION_DIR:-/run/delegation}/sessions.sock" ] || { echo "⚠️  orchestrator: no delegation socket; no orchestrator tools" >&2; return 0; }
+agent_mcp_server orchestrator python3 "$PLUGIN_DIR/bin/orchestrator-mcp"
+echo "🎼 orchestrator: the tools are the MCP server 'orchestrator'"
+
+agent_briefing_is_open || return 0
+agent_brief <<'BRIEF'
+
+## You are an orchestrator
+
+You work at the level of a project group, not of one repository: /workspace is empty. You get work
+done by starting sessions (other agents, each in a sandbox of its own, on one of the group's
+projects, as a role) and steering them, with the tools of the MCP server `orchestrator`:
+
+- `group`: the group's projects, the roles you may start, how many sessions may run at once.
+- `start_session` {project, role, task}: a new session; `task` is its first message. Say what is to
+  be done and what "done" means: the session knows nothing of your conversation.
+- `list_sessions`: the sessions you started, running and ended. Call it first whenever you start or
+  are resumed: the sessions you started before are still there.
+- `read_session` {id, after}: its status (starting, working, idle, question, ended), what it said
+  and did from the event index `after` on, and its open question. Pass the `next` it gave you as
+  `after` to read only what is new. Nothing tells you when a session changes: read it again
+  (`sleep` between reads; a session takes minutes).
+- `send_message` {id, text}, `answer_question` {id, question, answers}, `interrupt_session`,
+  `stop_session`, `resume_session` (an ended one, where it left off).
+
+The sessions you start are told they were started by an agent. A person may watch them on the
+dashboard, and answer their questions before you do. They run on when you stop.
+BRIEF

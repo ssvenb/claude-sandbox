@@ -35,7 +35,7 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md).
 ### install-host.sh
 
 - **INST-10** If `install-host.sh` is not run as root, then install-host.sh shall refuse to run.
-- **INST-11** When `sudo ./install-host.sh --user NAME` is run, install-host.sh shall set up the machine-wide part for user NAME, who runs the sandboxes: install `git`, `jq`, `curl` and `python3` from the package manager, Docker with [its script](https://get.docker.com), Sysbox from its latest `.deb` (Debian/Ubuntu hosts), configure [Docker's build cache](#dockers-build-cache), and set up [the Docker broker](ARCHITECTURE.md#the-docker-broker) for NAME.
+- **INST-11** When `sudo ./install-host.sh --user NAME` is run, install-host.sh shall install and set up the system-wide tools the sandbox needs, for user NAME, who runs the sandboxes.
 - **INST-12** Where `--sysbox-version VERSION --sysbox-sha256 HASH` are given (e.g. `--sysbox-version 0.6.7`), install-host.sh shall install that pinned Sysbox version, verified against HASH.
 - **INST-13** The sandbox shall not require user NAME to be in the `docker` group.
 - **INST-14** Where `--remove-from-docker-group` is given, install-host.sh shall remove user NAME from the `docker` group.
@@ -46,7 +46,7 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ### install.sh
 
-- **INST-19** When `./install.sh` is run as NAME without root, install.sh shall install uv from its installer, the uv environment, Node 22 from nodejs.org into `~/.local/node`, the web UI, the launchers and the systemd user service.
+- **INST-19** When `./install.sh` is run as NAME without root, install.sh shall install the tools the sandbox needs, the web UI, and the commands and background service that start it.
 - **INST-20** install.sh shall never install anything machine-wide.
 - **INST-21** If the host lacks something install-host.sh provides, then install.sh shall name it, with `run: sudo ./install-host.sh --user NAME`.
 - **INST-22** If the host lacks `git`, `jq`, `curl` or Docker, then install.sh shall stop there, failing.

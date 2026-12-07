@@ -240,7 +240,7 @@ def test_token_auth_github_app_logs_gh_in_with_the_minted_token(image):
                                   "", "!GH_TOKEN=$(cat /run/credentials/github-token-all) /usr/bin/gh auth git-credential",
                                   "", "!/usr/bin/gh auth git-credential"]
     assert b.briefing.startswith(ROLE_BRIEFING)  # the plugins' briefings follow the role's
-    assert "which it may push to and open pull requests" in b.briefing and "github-token-all" in b.briefing
+    assert "which it may use with these permissions and no others: " in b.briefing and "github-token-all" in b.briefing
 
 
 def test_token_auth_without_kinds_logs_nothing_in(image):

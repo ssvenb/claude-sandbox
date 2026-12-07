@@ -278,8 +278,10 @@ def test_a_plugins_command_answers_what_it_printed(api, monkeypatch):
 def test_the_dashboards_state_is_one_call(api, monkeypatch):
     monkeypatch.setattr(roles, "about", lambda: [{"name": "coder", "label": "Coder"}])
     monkeypatch.setattr(projects, "groups", lambda: ["work"])
+    monkeypatch.setattr(projects, "group_of", lambda name: "work")
     got = api.get("/api/state").json()
     assert got["groups"] == ["work"]  # an orchestrator may be started for each
+    assert got["project_groups"] == {"proj": "work"}  # the start box picks a group, then one of its projects
     assert got["projects"] == ["proj"] and got["projects_file"].endswith("/projects") and [s["id"] for s in got["sessions"]] == ["c1"]
     assert got["roles"] == [{"name": "coder", "label": "Coder"}]  # every project's
 

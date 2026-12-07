@@ -4,6 +4,7 @@ import subprocess
 import time
 
 import pytest
+from support.harness import REPO
 
 # --- agent-init.sh: gh and git logged in with the minted token, in /run/credentials (here the test's) ---
 
@@ -210,3 +211,12 @@ def test_github_lists_with_the_projects_app_token_minted_once(sb, described, git
     mint.write_text('#!/bin/sh\necho "mint-gh-token: HTTP 401" >&2\nexit 1\n')
     said = described("token-auth", **{**app, "GH_APP_ID": 8})  # another App: not the kept token
     assert said["lists"] == [] and said["notes"] == ["mint-gh-token: HTTP 401"]
+
+
+def test_github_auth_without_the_granted_permissions_briefs_the_roles_access(sb, relocated, creds):
+    """A run whose minter wrote no github-permissions: what its access asks for (TOK-25, TOK-36)."""
+    sb.stub("sleep", "exit 1")
+    (creds / "github-permissions").unlink()
+    run = relocated("token-auth/github-app", {"/run/credentials": creds}, REPO_URL="https://github.com/o/r.git",
+                    GH_ACCESS="review", PLUGIN_DIR=REPO / "plugins/token-auth").ok()
+    assert "no others: contents: read, pull_requests: write, issues: read, actions: read, checks: read, statuses: read, metadata: read." in run.prompt

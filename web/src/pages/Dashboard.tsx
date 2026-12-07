@@ -83,7 +83,7 @@ export default function Dashboard() {
         {!loaded ? <Loading as="p" text="Reading your projects" /> : (
           <>
             <div className="top">
-              {!!state.projects.length && <NewSession projects={state.projects} groups={projectGroups} roles={state.roles} branches={branches} pick={pick} />}
+              {!!state.projects.length && <NewSession projects={state.projects} groups={projectGroups} projectGroups={state.project_groups} roles={state.roles} branches={branches} pick={pick} />}
               <BoardMenuButton />
               <ThemeSwitch />
             </div>

@@ -27,7 +27,10 @@ describe('Dashboard', () => {
     // A panel for each project, then one for each project group with ended sessions ("quiet" has none).
     expect([...container.querySelectorAll('aside .project h3')].map(h => h.textContent)).toEqual(['demo', 'workproject group']);
     expect(screen.getByRole('button', { name: 'Earlier' })).toBeTruthy();
-    expect([...container.querySelectorAll('optgroup option')].map(o => o.textContent)).toEqual(['work', 'quiet']);
+    // The start box: a group ("demo" is in none), then one of its projects.
+    fireEvent.click(screen.getByRole('button', { name: 'Group', exact: true }));
+    expect(screen.getAllByRole('option').map(o => o.textContent)).toEqual(['work', 'quiet', 'No group']);
+    expect(screen.getByRole('option', { selected: true }).textContent).toBe('No group');
   });
 
   it("continues on an ended session's branch, from its row or asked by its page (WEB-153)", async () => {
@@ -40,11 +43,12 @@ describe('Dashboard', () => {
     vi.stubGlobal('fetch', vi.fn(server.fetch));
     history.replaceState(null, '', '/?continue=d');
     render(<Dashboard />);
-    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Branch' }).textContent).toBe('claude-code/20261201-abcdef'));
-    expect((screen.getByRole('combobox', { name: 'Project' }) as HTMLSelectElement).value).toBe('demo');
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Branch', exact: true }).textContent).toBe('claude-code/20261201-abcdef'));
+    expect(screen.getByRole('button', { name: 'Project', exact: true }).textContent).toBe('demo');
     expect(location.search).toBe('');
-    fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), { target: { value: 'other' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Project', exact: true }));
+    fireEvent.click(screen.getByRole('option', { name: 'other' }));
     fireEvent.click(screen.getByRole('button', { name: /Continue on this branch/ }));
-    expect(screen.getByRole('button', { name: 'Branch' }).textContent).toBe('claude-code/20261201-abcdef');
+    expect(screen.getByRole('button', { name: 'Branch', exact: true }).textContent).toBe('claude-code/20261201-abcdef');
   });
 });

@@ -2,34 +2,40 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { useAutoGrow } from '../../hooks/useAutoGrow';
 import { usePastedImages } from '../../hooks/usePastedImages';
 import type { RoleInfo } from '../../api/types';
-import type { BranchChoice } from '../../lib/branches';
+import { ago, type BranchChoice } from '../../lib/branches';
 import { projectName, roleName } from '../../lib/session';
 import { Icon } from '../common/Icon';
 import { ImageTray } from '../common/Pictures';
-import { BranchPicker } from './BranchPicker';
+import { Picker } from './Picker';
 import { useDashboardActions } from './DashboardContext';
 
 /** A project's branches for the start box, and why they could not be listed, if they could not. */
 export interface Branches { choices: BranchChoice[]; error?: string | null }
 /** What the start box is to be set to (Continue on this branch): `n` tells one ask from the next. */
 export interface Pick { project: string; branch: string; n: number }
-/** A project group in the project picker: '@' and its name, which no project's starts with. */
-const GROUP = '@';
+/** The project pick's choice of the whole group, an orchestrator: no project's name. */
+const ALL = '@';
 
 /** Starting a session is writing its first message (pictures pasted into it go along), with the
  *  project it is for, the role it runs as (any, the first unless another is picked), the branch it
  *  works on (a new one of its own unless one of the project's is picked) and the button that starts
- *  it on the card's bottom line, as in a chat. The project picker offers the project groups too: a
- *  group's session is an orchestrator, which starts sessions on the group's projects (it has no
- *  branch to pick). */
-export function NewSession({ projects, groups = [], roles: offered = [], branches = {}, pick }: {
-  projects: string[]; groups?: string[]; roles?: RoleInfo[]; branches?: Record<string, Branches>; pick?: Pick;
+ *  it on the card's bottom line, as in a chat. The project is picked in two steps: its group, then
+ *  one of the group's projects or all of them, the group's session: an orchestrator, which starts
+ *  sessions on the group's projects (it has no branch to pick). */
+export function NewSession({ projects, groups = [], projectGroups = {}, roles: offered = [], branches = {}, pick }: {
+  projects: string[]; groups?: string[]; projectGroups?: Record<string, string>; roles?: RoleInfo[];
+  branches?: Record<string, Branches>; pick?: Pick;
 }) {
   const { start } = useDashboardActions();
   const text = useRef<HTMLTextAreaElement>(null);
+  const groupOf = (p: string) => projectGroups[p] ?? '';
+  const offeredGroups = [...groups, ...(projects.some(p => !groups.includes(groupOf(p))) ? [''] : [])];
+  const [wanted, setGroup] = useState(groupOf(projects[0]!));
+  const inGroup = offeredGroups.includes(wanted) ? wanted : offeredGroups[0]!;
+  const mine = projects.filter(p => groups.includes(inGroup) ? groupOf(p) === inGroup : !groups.includes(groupOf(p)));
   const [project, setProject] = useState(projects[0]!);
-  const group = project.startsWith(GROUP) && groups.includes(project.slice(1)) ? project.slice(1) : null;
-  const chosen = group !== null ? project : projects.includes(project) ? project : projects[0]!;
+  const chosen = project === ALL && inGroup ? ALL : mine.includes(project) ? project : mine[0] ?? ALL;
+  const group = chosen === ALL ? inGroup : null;
   const [role, setRole] = useState('');
   const as = offered.some(r => r.name === role) ? role : offered[0]?.name;
   const listed = group === null ? branches[chosen] : undefined;
@@ -37,6 +43,7 @@ export function NewSession({ projects, groups = [], roles: offered = [], branche
   // Continue on this branch: the project and the branch it asks for, the message to write.
   useEffect(() => {
     if (!pick) return;
+    setGroup(projectGroups[pick.project] ?? '');
     setProject(pick.project);
     setBranch(pick.branch);
     text.current?.focus();
@@ -72,25 +79,27 @@ export function NewSession({ projects, groups = [], roles: offered = [], branche
         onChange={grow} onPaste={pictures.onPaste} onKeyDown={onKeyDown} />
       <div className="bar">
         <div className="picks">
-        {projects.length + groups.length > 1 ? (
-          <select name="project" aria-label="Project" value={chosen} onChange={e => { setProject(e.target.value); setBranch(''); }}>
-            {projects.map(p => <option key={p} value={p}>{projectName(p)}</option>)}
-            {!!groups.length && (
-              <optgroup label="Project groups">
-                {groups.map(g => <option key={g} value={GROUP + g} title={`An orchestrator for the project group ${g}`}>{g}</option>)}
-              </optgroup>
-            )}
-          </select>
-        ) : <span className="project">{projectName(projects[0]!)}</span>}
+        {offeredGroups.length > 1 ? (
+          <Picker name="Group" value={inGroup} onChange={v => { setGroup(v); setProject(''); setBranch(''); }}
+            search={offeredGroups.length > 8 ? 'Search groups' : undefined}
+            choices={offeredGroups.map(g => ({ value: g, text: g || 'No group' }))} />
+        ) : inGroup && <span className="group">{inGroup}</span>}
+        {mine.length + (inGroup ? 1 : 0) > 1 ? (
+          <Picker name="Project" value={chosen} onChange={v => { setProject(v); setBranch(''); }}
+            search={mine.length > 8 ? 'Search projects' : undefined}
+            choices={[...(inGroup ? [{ value: ALL, text: 'All projects', title: `An orchestrator for the project group ${inGroup}` }] : []),
+              ...mine.map(p => ({ value: p, text: projectName(p) }))]} />
+        ) : <span className="project">{chosen === ALL ? 'All projects' : projectName(chosen)}</span>}
         {offered.length > 1 ? (
-          <select name="role" aria-label="Role" value={as} onChange={e => setRole(e.target.value)}
-            title={offered.find(r => r.name === as)?.description ?? ''}>
-            {offered.map(r => <option key={r.name} value={r.name} title={r.description ?? ''}>{roleName(r)}</option>)}
-          </select>
+          <Picker name="Role" value={as ?? ''} onChange={setRole}
+            choices={offered.map(r => ({ value: r.name, text: roleName(r), title: r.description ?? undefined }))} />
         ) : offered.length === 1 && <span className="role" title={offered[0]!.description ?? ''}>{roleName(offered[0]!)}</span>}
         {group === null && (
-          <BranchPicker choices={listed?.choices ?? []} value={branch} onChange={setBranch}
-            error={listed?.error} />
+          <Picker name="Branch" value={branch} onChange={setBranch} mono search="Search branches"
+            problem={listed?.error && `Could not list the branches: ${listed.error}`}
+            choices={[{ value: '', text: 'New branch' }, ...(listed?.choices ?? []).map(b => ({
+              value: b.branch, aside: ago(b.date), title: b.branch,
+              label: [b.pull, b.by].filter(Boolean).join(' ') || undefined }))]} />
         )}
         </div>
         <button type="submit" className={'glyph primary' + (busy ? ' busy' : '')} disabled={busy} title="Start session" aria-label="Start session">

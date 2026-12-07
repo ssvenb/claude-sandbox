@@ -37,7 +37,10 @@ unset GH_TOKEN_FILE
 # capped at what the App's installation accepted, to /run/credentials/github-permissions). What the
 # agent does with them (open a pull request, review one) is its role's briefing's to say.
 agent_briefing_is_open || return 0
-_gh_granted=$(cat /run/credentials/github-permissions 2>/dev/null) || _gh_granted='{}'
+# Without it (a minter of old), what the role's access asks for (permissions.json).
+_gh_granted=$(cat /run/credentials/github-permissions 2>/dev/null) ||
+  _gh_granted=$(jq -c --arg a "${GH_ACCESS:-write}" '.access[$a] + {metadata: "read"}' "$PLUGIN_DIR/github-app/permissions.json" 2>/dev/null) ||
+  _gh_granted='{}'
 _gh_may="which it may use with these permissions and no others: $(printf '%s' "$_gh_granted" | jq -r 'to_entries | map("\(.key): \(.value)") | join(", ")' 2>/dev/null)"
 _gh_writes=$(printf '%s' "$_gh_granted" | jq -r 'any(.[]; . == "write")' 2>/dev/null)
 agent_brief <<BRIEF

@@ -321,6 +321,8 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 
 - **WEB-27** The web UI home page shall be a dashboard of all the user's sandboxes.
 - **WEB-28** The dashboard shall show on top a box to start a session by writing its first message, with the project it is for beside it.
+- **WEB-154** Where more than one project group exists, the start box shall offer a pick of the project group, with **No group** for the projects in none.
+- **WEB-155** The start box's project pick shall offer only the picked group's projects, and **All projects** (the group's run, ORC-74) where the pick is a project group.
 - **WEB-29** Where more than one role exists, the start box shall offer the role the session runs as, defaulting to the first role.
 - **WEB-123** The start box shall let every project be started as every role.
 - **WEB-30** The start box shall offer a pick of the branch the session works on: **New branch** (the default: a branch of its own), or any branch of the chosen project's remote, with or without a pull request, on which the session works and pushes (`run.sh --branch`, given again on resume; GW-05, GW-11).
@@ -824,11 +826,11 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
           "groupSettings": {"work": {"plugins": {
             "orchestrator": {"enabled": true, "maxSessions": 3, "roles": ["coder", "reviewer"]},
             "token-auth": {"tokens": [{"kind": "github-app", "auth": "lead", "access": "read"}]}}}}}}
-claude-sandbox --group work --role lead          # or pick the group in the dashboard's project picker
+claude-sandbox --group work --role lead          # or pick the group and All projects in the dashboard's start box
 ```
 
 - **ORC-51** When `claude-sandbox --group <group> --role <role>` is run, run.sh shall start the project group's run.
-- **ORC-74** When the user picks a project group in the dashboard's project picker, the web UI shall start the group's run.
+- **ORC-74** When the user starts a session on **All projects** of a project group in the dashboard's start box (WEB-155), the web UI shall start the group's run.
 - **ORC-52** A project group's run shall be configured by the system's settings, the group's settings and what its role assigns the group, and by no project's settings.
 - **ORC-53** A project group's run shall get the tokens its role assigns for the group (`token-auth`'s `tokens`, a role setting per group), as for any run of that role.
 - **ORC-54** Where a project group's run has a GitHub App token, the orchestrator shall mint the `github-token` for every repository of the App, read-only plus issues.

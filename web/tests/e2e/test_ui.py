@@ -191,6 +191,20 @@ ROW = ".window"  # a running session, under its project on the left
 NOBODY = ".board:not(:has(.running)):not(:has(ul.ended))"  # no session left, running or ended
 
 
+def choices(board, name, part=".name"):
+    """The choices a start box pick (Project, Role, Branch) offers: the text of each one's part."""
+    board.click(f".starter .pick[aria-label='{name}']")
+    texts = board.eval_on_selector_all(f".starter .choices [role=option] {part}", "ns => ns.map(n => n.textContent)")
+    board.keyboard.press("Escape")
+    return texts
+
+
+def choose(board, name, text):
+    """Picks the choice named `text` in a start box pick."""
+    board.click(f".starter .pick[aria-label='{name}']")
+    board.click(f".starter .choices [role=option]:has(.name:text-is('{text}'))")
+
+
 def state(board):
     return json.load(urllib.request.urlopen(board.base + "/api/state"))["sessions"]
 
@@ -344,10 +358,11 @@ def test_what_runs_in_the_background_has_a_panel_of_its_own_where_each_task_can_
 def test_the_first_message_is_a_card_with_its_project_and_start_button_under_the_text(board):
     card, field = (board.locator(sel).bounding_box() for sel in (".starter", ".starter textarea"))
     button = lambda: board.locator(".starter .bar button[type=submit]").bounding_box()  # noqa: E731
-    # One project, and the project groups an orchestrator may be started for: the project first.
-    assert board.input_value(".starter .bar select[name=project]") == "proj"
-    assert board.eval_on_selector_all(".starter .bar select[name=project] optgroup[label='Project groups'] option",
-                                      "os => os.map(o => o.textContent)") == ["work", "home"]
+    # The project's group, then its project, or all of them: an orchestrator.
+    assert board.text_content(".starter .bar .pick[aria-label=Group]") == "work"
+    assert choices(board, "Group") == ["work", "home"]
+    assert board.text_content(".starter .bar .pick[aria-label=Project]") == "proj"
+    assert choices(board, "Project") == ["All projects", "proj"]
     before = button()
     assert before["y"] >= field["y"] + field["height"] and before["y"] + before["height"] <= card["y"] + card["height"]
     board.fill(".starter textarea", "one\ntwo\nthree\nfour")
@@ -640,7 +655,7 @@ def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projec
     assert "CI: 1 of 2 checks failed" in listed.query_selector("a").get_attribute("title")
     assert board.query_selector("text=Went in") is None  # its merged one: on a session's row only
     assert board.query_selector("#board .board >> text=By hand") is None  # a pull request of no run: on no panel or row,
-    assert board.query_selector("select[name='pull'] option:text-is('#4 By hand')")  # only a branch to start a session on
+    assert "#4" in choices(board, "Branch", ".label")  # only a branch to start a session on
     listed.query_selector("button:has-text('Resume')").click()
     board.wait_for_selector(f"{ROW} a.chip.fail")
     # Now on its session's window, and no longer a section of the panel.
@@ -651,7 +666,7 @@ def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projec
     assert "CI: 1 of 2 checks failed" in board.get_attribute(f"{ROW} a.chip.fail", "title")
     assert board.query_selector("a.chip.done")  # the run's merged one, too
     assert board.query_selector("#board .board >> text=By hand") is None  # a pull request of no run: on no panel or row,
-    assert board.query_selector("select[name='pull'] option:text-is('#4 By hand')")  # only a branch to start a session on
+    assert "#4" in choices(board, "Branch", ".label")  # only a branch to start a session on
     pr = opens_tab(board, lambda: board.click(f"{ROW} a.chip.fail"))
     assert pr.url.endswith("/pr/3")
     again_opens_nothing(board, lambda: board.click(".window a.chip.fail"))  # the same tab, from its window
@@ -908,8 +923,8 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
         "groupSettings": {"work": {"plugins": tokens("reviewer")}}}
 
     # A new session of any project is started as the role picked.
-    board.wait_for_selector("select[name='role'] option:text-is('Coder')", state="attached")
-    board.select_option("select[name='role']", "reviewer")
+    board.wait_for_selector(".starter .pick[aria-label=Role]")
+    choose(board, "Role", "reviewer")
     with board.context.expect_page() as tab:
         board.click("button[aria-label='Start session']")
     # …which its chat's header names, and so does its window on the board.
@@ -920,9 +935,8 @@ def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     assert [s["role"] for s in started if s["kind"] == "run"] == ["reviewer"]
 
     # …and on the branch of the open pull request picked, which the run is given again (--branch).
-    assert board.eval_on_selector_all("select[name='pull'] option", "os => os.map(o => o.text)") == [
-        "New branch", "#4 By hand"]  # #3 says no branch; #2 is merged
-    board.select_option("select[name='pull']", label="#4 By hand")
+    assert choices(board, "Branch") == ["New branch", "fix/by-hand"]  # #3 says no branch; #2 is merged
+    choose(board, "Branch", "fix/by-hand")
     with board.context.expect_page() as tab:
         board.click("button[aria-label='Start session']")
     tab.value.close()

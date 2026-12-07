@@ -254,6 +254,7 @@ def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_yo
     assert post("/api/projects", {"name": "new", "repo": new, "group": "work"}).status == 201
     assert json.loads((ui.tmp / "projects/new.json").read_text()) == {"group": "work", "plugins": {"git-workspace": {"repo": new}}}
     assert json.load(ui("/api/state"))["projects"] == ["new", ui.project]
+    assert json.load(ui("/api/state"))["project_groups"]["new"] == "work"
     assert json.load(ui("/api/projects"))["projects"] == ["new", ui.project]
     assert post("/api/projects", {"name": "new", "repo": new, "group": "work"}).status == 409  # there is one of that name
     assert ui("/api/projects/new", method="DELETE").status == 200

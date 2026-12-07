@@ -15,6 +15,8 @@ export interface AppState {
   projects: string[];
   /** The project groups, which an orchestrator session may be started for */
   groups: string[];
+  /** The project group of each project; "" for none */
+  project_groups: Record<string, string>;
   /** The roles, in their order: every project's sessions take one */
   roles: RoleInfo[];
   projects_file: string;

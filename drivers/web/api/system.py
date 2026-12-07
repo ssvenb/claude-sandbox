@@ -14,7 +14,8 @@ def get_state(c: Conf = Depends(conf)):
     with state.lock:
         live = [s.json() for s in state.sessions.values()]
     names = projects.projects(c.projects_file)
-    return {"projects": names, "groups": projects.groups(), "roles": roles.about(), "projects_file": str(c.projects_file),
+    return {"projects": names, "groups": projects.groups(), "project_groups": {n: projects.group_of(n) for n in names},
+            "roles": roles.about(), "projects_file": str(c.projects_file),
             "sessions": live}
 
 

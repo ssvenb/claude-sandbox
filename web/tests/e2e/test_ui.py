@@ -829,7 +829,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     # The JSON view edits the whole file; a typo there is reported, not saved.
     board.click(".modes button:has-text('JSON')")
     text = board.input_value("textarea[name='json']")
-    assert json.loads(text)["plugins"]["git-workspace"] == {"baseBranch": "dev", "extra": 1}  # what no form control holds stays
+    assert json.loads(text)["plugins"]["git-workspace"] == {"repo": str(board.project), "baseBranch": "dev", "extra": 1}  # "extra": what no form control holds stays
     edited = json.loads(text)
     edited["plugins"]["git-workspace"]["baseBranch"] = "main"
     text = json.dumps(edited)
@@ -843,7 +843,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     board.fill("textarea[name='json']", text)
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
-    assert json.loads(file.read_text())["plugins"]["git-workspace"] == {"baseBranch": "main", "extra": 1}
+    assert json.loads(file.read_text())["plugins"]["git-workspace"] == {"repo": str(board.project), "baseBranch": "main", "extra": 1}
 
 
 def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):

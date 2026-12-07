@@ -26,7 +26,9 @@ trusted: every name and text is data, checked here for its shape and by the serv
 reach.
 
     group                                   {group, projects, roles, max, running}: what it may start
-    start      {project, role, task}        a new session on one of the group's projects: its view
+    start      {project, role, task, branch?}  a new session on one of the group's projects: its view; on
+                                            `branch`, an existing branch of its repo it works on and
+                                            pushes to, else on a branch of its own
     list                                    the sessions it started, running and ended: their views
     read       {id, after?}                 one of them: {session: view, events: [...], next, question}
                                             (events from the index `after` on; `next` is where to go on)
@@ -60,12 +62,13 @@ TEXT = 100_000                     # characters of a task or a message
 LINE = 4 * TEXT                    # bytes of a request's line
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")  # a project's or a role's name
 SID = re.compile(r"[A-Za-z0-9_-]{1,64}")                  # a session's id, a question's
+BRANCH = re.compile(r"(?![-./])(?!.*\.\.)(?!.*//)(?!.*\.lock$)[A-Za-z0-9._/-]{1,200}(?<![./])")  # a branch's name
 ANSWERS = 20                                              # questions one answer settles
 
 # Each op's arguments: name → its kind (and whether it may be left out).
 OPS = {
     "group": {},
-    "start": {"project": "name", "role": "name", "task": "text"},
+    "start": {"project": "name", "role": "name", "task": "text", "branch": "branch?"},
     "list": {},
     "read": {"id": "sid", "after": "index?"},
     "send": {"id": "sid", "text": "text"},
@@ -88,6 +91,9 @@ def _check(kind: str, name: str, value):
     if kind == "name":
         if not isinstance(value, str) or not NAME.fullmatch(value):
             raise Refused(f"{name}: a name of letters, digits, '_', '-' and '.'", "invalid")
+    elif kind == "branch":
+        if not isinstance(value, str) or not BRANCH.fullmatch(value):
+            raise Refused(f"{name}: a branch's name (letters, digits, '/', '.', '_', '-'; no '..')", "invalid")
     elif kind == "sid":
         if not isinstance(value, str) or not SID.fullmatch(value):
             raise Refused(f"{name}: an id of letters, digits, '_' and '-'", "invalid")

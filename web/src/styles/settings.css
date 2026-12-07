@@ -195,6 +195,7 @@
                  border: 1px solid var(--rule); border-radius: 999px; cursor: pointer; }
   .chips label:has(input:checked) { border-color: var(--link); color: var(--link); }
   .chips input { margin: 0; accent-color: var(--link); }
+  .chips > .hint { flex-basis: 100%; padding: 0; }
   /* A file of an authentication, drawn without text. With none there, a dashed place to drop one
      on (or tap to browse); with one there, a card: the file's tile with a tick on the left, replace
      and delete on the right. Either takes a file dropped on it. */

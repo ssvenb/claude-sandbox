@@ -417,6 +417,14 @@ def test_what_a_request_carries_is_handed_on_as_plain_data():
     assert common.dumps([m.Upload(name="f", data="AA==")]) == [{"name": "f", "data": "AA=="}]
 
 
+def test_a_plugins_suggestions_are_its_suggest_commands(api, monkeypatch):
+    asked = []
+    monkeypatch.setattr(projects, "plugin_suggestions", lambda *a: asked.append(a) or {"permissions": {}, "error": "why"})
+    got = api.post("/api/plugins/token-auth/suggestions", json={"group": "work", "value": {"kind": "github-app"}})
+    assert got.json() == {"permissions": {}, "error": "why"}
+    assert asked == [("token-auth", "work", {"kind": "github-app"})]
+
+
 def test_an_agents_suggestions_are_its_commands(api, monkeypatch):
     monkeypatch.setattr(signin, "suggestions", lambda agent: {"servers": [agent], "connectors": "not signed in"})
     assert api.get("/api/agents/a/suggestions").json() == {"servers": ["a"], "connectors": "not signed in"}

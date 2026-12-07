@@ -111,6 +111,14 @@ web_on_status() {
   WEB_JSON=$(jq -c --arg plugin "$PLUGIN_NAME" '.on_status[$plugin] = $ARGS.positional' --args -- "$@" <<<"$WEB_JSON")
 }
 
+# web_branches <json-array>: branches of the project's remote, for the start box to put a session
+# on: each {branch, date} (the name; its last commit's time, ISO 8601). A later plugin may tie each
+# to a run (web_tie_items, which reads `.branch`).
+web_branches() { WEB_JSON=$(jq -c --argjson b "$1" '.branches += $b' <<<"$WEB_JSON"); }
+
+# web_branches_failed <text>: why the project's branches could not be listed (the start box says so).
+web_branches_failed() { WEB_JSON=$(jq -c --arg why "$1" '.branches_error = $why' <<<"$WEB_JSON"); }
+
 # web_note <text>: one line shown with the project, for what kept a plugin from listing anything.
 web_note() { WEB_JSON=$(jq -c --arg note "$1" '.notes += [$note]' <<<"$WEB_JSON"); }
 
@@ -123,7 +131,7 @@ web_map_items() { WEB_JSON=$(jq -c "(.lists[].items[], .run_items[]) |= ($1)" <<
 # section with a Resume button. A tied run item (web_run_items) shows on that row, or with no
 # session listed under the `section` it names, if any.
 web_tie_items() {
-  WEB_JSON=$(jq -c "(.lists[].items[], .run_items[]) |= (. as \$i | (\$i | $1) as \$r
+  WEB_JSON=$(jq -c "(.lists[].items[], .run_items[], .branches[]?) |= (. as \$i | (\$i | $1) as \$r
     | if (\$r // \"\") == \"\" then \$i else \$i + {run_id: \$r} end)" <<<"$WEB_JSON")
 }
 

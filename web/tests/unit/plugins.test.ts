@@ -3,8 +3,9 @@ import { AGENTS, LEAVE, PLUGINS } from '@ui/plugins';
 
 describe('plugins', () => {
   it("finds every plugin's page code, named after its folder, in the order of its name", () => {
-    expect(PLUGINS.map(p => p.name)).toEqual(['git-workspace', 'vs-code']);
-    for (const p of PLUGINS) expect(p.useChat).toBeTypeOf('function');
+    expect(PLUGINS.map(p => p.name)).toEqual(['git-workspace', 'token-auth', 'vs-code']);
+    for (const p of PLUGINS) expect(p.useChat ?? p.controls).toBeTruthy();
+    expect(PLUGINS.find(p => p.name === 'token-auth')!.controls!['github-permissions']).toBeTypeOf('function');
   });
 
   it("finds every agent's page code the same way", () => {

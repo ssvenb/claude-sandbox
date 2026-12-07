@@ -20,7 +20,9 @@ TOOLS = {
                       "role, with `task` as its first message. Returns the session.",
                       {"project": {"type": "string", "description": "One of the group's projects."},
                        "role": {"type": "string", "description": "One of the roles you may start."},
-                       "task": {"type": "string", "description": "Its first message: what to do, and what done means."}},
+                       "task": {"type": "string", "description": "Its first message: what to do, and what done means."},
+                       "branch": {"type": "string", "description": "An existing branch of the project's repo to work on and "
+                                  "push to (a pull request's, or one another session pushed). Leave it out for a branch of its own."}},
                       ["project", "role", "task"]),
     "list_sessions": ("list", "The sessions you started, running and ended, with their status.", {}, []),
     "read_session": ("read", "A session's status, its conversation from the event index `after` on (what it said, the "

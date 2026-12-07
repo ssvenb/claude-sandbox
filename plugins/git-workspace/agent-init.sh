@@ -48,6 +48,7 @@ else
     BASE_BRANCH=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null) || BASE_BRANCH=origin/main
     BASE_BRANCH=${BASE_BRANCH#origin/}
   fi
+  export BASE_BRANCH  # what the branch guard takes a new branch's changes against (bin/push-paths)
   git config user.name "${agent_git_name:-$agent_name}"
   git config user.email "${agent_git_email:-$agent_name@sandbox.local}"
 

@@ -10,6 +10,7 @@ import { StringControl } from './fields/StringControl';
 import { SwitchControl } from './fields/SwitchControl';
 import { TextControl } from './fields/TextControl';
 import type { Slot, Value } from './slots';
+import { PLUGINS } from '../../plugins';
 
 /** What every kind of control is given. What is typed is the control's own until it is a value
  *  (a number, JSON that parses): it holds its text, and is drawn anew only when its value is reset. */
@@ -23,14 +24,19 @@ export interface ControlProps {
   ariaLabel?: string;
   /** The object the value is a field of, if it is one. */
   parent?: () => JsonObject;
+  /** Inside an object: a sibling field, its spec and where its value lives (for a control that
+   *  draws it too: `drawnBy`). */
+  sibling?: (key: string) => { spec: SettingSpec; slot: Slot } | undefined;
 }
 
 /** What a field shows while it is empty: its default, else its own placeholder. */
 export const placeholder = (spec: SettingSpec): string =>
   spec.default !== undefined && spec.default !== null ? String(spec.default) : spec.placeholder || '';
 
-/** A setting's control, by its type. */
+/** A setting's control: one its plugin draws (`control`), else by its type. */
 export function Control({ kind, ...props }: ControlProps & { kind: SettingType }) {
+  const Own = props.spec.control ? PLUGINS.find(p => p.controls?.[props.spec.control!])?.controls?.[props.spec.control] : undefined;
+  if (Own) return <Own {...props} />;
   switch (kind) {
     case 'boolean': return <SwitchControl {...props} />;
     case 'enum': return <EnumControl {...props} />;

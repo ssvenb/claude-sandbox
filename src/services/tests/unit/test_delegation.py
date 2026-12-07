@@ -25,7 +25,8 @@ def line(op, **args):
 def test_a_request_is_checked_for_its_shape_and_comes_back_as_its_op_and_arguments():
     assert contract.request(line("group")) == ("group", {})
     assert contract.request(line("start", project="app", role="coder", task="Fix #12")) == (
-        "start", {"project": "app", "role": "coder", "task": "Fix #12"})
+        "start", {"project": "app", "role": "coder", "task": "Fix #12", "branch": None})
+    assert contract.request(line("start", project="app", role="coder", task="Go on", branch="fix/login"))[1]["branch"] == "fix/login"
     assert contract.request(line("read", id="s1")) == ("read", {"id": "s1", "after": None})
     assert contract.request(line("read", id="s1", after=4)) == ("read", {"id": "s1", "after": 4})
     assert contract.request(line("answer", id="s1", question="q1", answers={"Which?": "A"}))[1]["answers"] == {"Which?": "A"}

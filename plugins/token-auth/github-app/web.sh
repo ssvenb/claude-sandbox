@@ -39,7 +39,7 @@ github_app_token() {
 
 # Only with an App (GH_AUTH, ../web.sh): its token is all the page asks with, never a gh login.
 gh_token=
-github_app_token || return 0
+github_app_token || { web_branches_failed "the GitHub App's token could not be minted"; return 0; }
 
 # github <github.py args…>: github.py on the project's repo, as its account, its output in
 # github_out; when it fails, its first line of complaint becomes a note. Not in a subshell, or the
@@ -90,7 +90,9 @@ github_ci='def ci:
 # without a reload.
 web_poll 60
 
-github list || return 0
+github list || { web_branches_failed "GitHub did not list them (see the project's notes)"; return 0; }
+# The repo's branches, for the start box to put a session on (newest commit first).
+web_branches "$(jq -c '(.branches // []) | map({branch: .name, date})' <<<"$github_out")"
 # Open pull requests, with their CI, offering to be closed with their run's session…
 github_items open "$github_ci"' {ref: "#\(.number)", title, url, branch: .headRefName, sha: .headRefOid, section: "Pull requests",
     on_delete: {action: "close-pr", arg: "\(.number)",

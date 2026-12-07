@@ -1,24 +1,29 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useAutoGrow } from '../../hooks/useAutoGrow';
 import { usePastedImages } from '../../hooks/usePastedImages';
-import type { Item, RoleInfo } from '../../api/types';
+import type { RoleInfo } from '../../api/types';
+import type { BranchChoice } from '../../lib/branches';
 import { projectName, roleName } from '../../lib/session';
 import { Icon } from '../common/Icon';
 import { ImageTray } from '../common/Pictures';
+import { BranchPicker } from './BranchPicker';
 import { useDashboardActions } from './DashboardContext';
 
-const pullName = (i: Item) => (i.ref ? i.ref + ' ' : '') + i.title;
+/** A project's branches for the start box, and why they could not be listed, if they could not. */
+export interface Branches { choices: BranchChoice[]; error?: string | null }
+/** What the start box is to be set to (Continue on this branch): `n` tells one ask from the next. */
+export interface Pick { project: string; branch: string; n: number }
 /** A project group in the project picker: '@' and its name, which no project's starts with. */
 const GROUP = '@';
 
 /** Starting a session is writing its first message (pictures pasted into it go along), with the
- *  project it is for, the role it runs as (any, the first unless another is picked), the open pull
- *  request whose branch it works on (none unless one is picked: a branch of its own) and the
- *  button that starts it on the card's bottom line, as in a chat. The project picker offers the
- *  project groups too: a group's session is an orchestrator, which starts sessions on the group's
- *  projects (it has no branch, so no pull request to pick). */
-export function NewSession({ projects, groups = [], roles: offered = [], pulls = {} }: {
-  projects: string[]; groups?: string[]; roles?: RoleInfo[]; pulls?: Record<string, Item[]>;
+ *  project it is for, the role it runs as (any, the first unless another is picked), the branch it
+ *  works on (a new one of its own unless one of the project's is picked) and the button that starts
+ *  it on the card's bottom line, as in a chat. The project picker offers the project groups too: a
+ *  group's session is an orchestrator, which starts sessions on the group's projects (it has no
+ *  branch to pick). */
+export function NewSession({ projects, groups = [], roles: offered = [], branches = {}, pick }: {
+  projects: string[]; groups?: string[]; roles?: RoleInfo[]; branches?: Record<string, Branches>; pick?: Pick;
 }) {
   const { start } = useDashboardActions();
   const text = useRef<HTMLTextAreaElement>(null);
@@ -27,9 +32,15 @@ export function NewSession({ projects, groups = [], roles: offered = [], pulls =
   const chosen = group !== null ? project : projects.includes(project) ? project : projects[0]!;
   const [role, setRole] = useState('');
   const as = offered.some(r => r.name === role) ? role : offered[0]?.name;
-  const open = group === null ? pulls[chosen] ?? [] : [];
-  const [pull, setPull] = useState('');
-  const on = open.find(i => i.url === pull);
+  const listed = group === null ? branches[chosen] : undefined;
+  const [branch, setBranch] = useState('');
+  // Continue on this branch: the project and the branch it asks for, the message to write.
+  useEffect(() => {
+    if (!pick) return;
+    setProject(pick.project);
+    setBranch(pick.branch);
+    text.current?.focus();
+  }, [pick]);
   const [busy, setBusy] = useState(false);
   const pictures = usePastedImages();
   const grow = useAutoGrow(text, 0.3);
@@ -43,7 +54,7 @@ export function NewSession({ projects, groups = [], roles: offered = [], pulls =
     grow();
     setBusy(true);
     try {
-      await start({ ...(group !== null ? { group } : { project: chosen }), kind: 'run', task: task || undefined, images: images.length ? images : undefined, ...(as ? { role: as } : {}), ...(on?.branch ? { branch: on.branch } : {}) });
+      await start({ ...(group !== null ? { group } : { project: chosen }), kind: 'run', task: task || undefined, images: images.length ? images : undefined, ...(as ? { role: as } : {}), ...(group === null && branch ? { branch } : {}) });
     } finally {
       setBusy(false);
     }
@@ -62,7 +73,7 @@ export function NewSession({ projects, groups = [], roles: offered = [], pulls =
       <div className="bar">
         <div className="picks">
         {projects.length + groups.length > 1 ? (
-          <select name="project" aria-label="Project" value={chosen} onChange={e => setProject(e.target.value)}>
+          <select name="project" aria-label="Project" value={chosen} onChange={e => { setProject(e.target.value); setBranch(''); }}>
             {projects.map(p => <option key={p} value={p}>{projectName(p)}</option>)}
             {!!groups.length && (
               <optgroup label="Project groups">
@@ -77,12 +88,9 @@ export function NewSession({ projects, groups = [], roles: offered = [], pulls =
             {offered.map(r => <option key={r.name} value={r.name} title={r.description ?? ''}>{roleName(r)}</option>)}
           </select>
         ) : offered.length === 1 && <span className="role" title={offered[0]!.description ?? ''}>{roleName(offered[0]!)}</span>}
-        {!!open.length && (
-          <select name="pull" aria-label="Pull request" value={on?.url ?? ''} onChange={e => setPull(e.target.value)}
-            title={on ? `On ${on.branch}: ${pullName(on)}` : 'On a new branch of its own'}>
-            <option value="">New branch</option>
-            {open.map(i => <option key={i.url} value={i.url} title={`${i.branch}: ${i.title}`}>{pullName(i)}</option>)}
-          </select>
+        {group === null && (
+          <BranchPicker choices={listed?.choices ?? []} value={branch} onChange={setBranch}
+            error={listed?.error} />
         )}
         </div>
         <button type="submit" className={'glyph primary' + (busy ? ' busy' : '')} disabled={busy} title="Start session" aria-label="Start session">

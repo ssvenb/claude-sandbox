@@ -19,6 +19,9 @@ interface Props {
   onClose: () => void;
   /** After the file was written. */
   onSaved: () => void;
+  /** The roles there are, and the one whose file this is: what a list of roles offers. */
+  roles?: string[];
+  role?: string;
 }
 
 type Mode = 'form' | 'json';
@@ -37,7 +40,7 @@ export function fileOf(draft: JsonObject): JsonObject {
   return next;
 }
 
-export function SettingsForm({ path, config, save: write, cards, onClose, onSaved }: Props) {
+export function SettingsForm({ path, config, save: write, cards, onClose, onSaved, roles, role }: Props) {
   const draft = useRef(clone(config));
   const [mode, setMode] = useState<Mode>('form');
   const [gen, setGen] = useState(0);  // the body is drawn anew from the draft, after the other view
@@ -49,7 +52,8 @@ export function SettingsForm({ path, config, save: write, cards, onClose, onSave
   const form = useMemo<FormHandle>(() => ({
     changed,
     mark: (token, isBad) => void (isBad ? bad.current.add(token) : bad.current.delete(token)),
-  }), []);
+    roles, role,
+  }), [roles, role]);
 
   // What the file becomes, from whichever view is open.
   function result(): JsonObject {

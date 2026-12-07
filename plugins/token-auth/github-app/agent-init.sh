@@ -33,15 +33,13 @@ echo "✅ GitHub CLI authenticated successfully for the Agent!"
 ) </dev/null >/dev/null 2>&1 &
 unset GH_TOKEN_FILE
 
-# What the tokens may do, by the access the run's role gives them (GH_ACCESS). What the agent does
-# with them (open a pull request, review one) is its role's briefing's to say.
+# What the tokens may do: the permissions the run's token is granted (the host's minter writes them,
+# capped at what the App's installation accepted, to /run/credentials/github-permissions). What the
+# agent does with them (open a pull request, review one) is its role's briefing's to say.
 agent_briefing_is_open || return 0
-case "${GH_ACCESS:-write}" in
-  merge) _gh_may="which it may push to and merge pull requests of (nothing of its workflows, issues or other settings)" ;;
-  review) _gh_may="which it may read and review, approve and comment pull requests of, but not push to" ;;
-  read) _gh_may="which it may only read" ;;
-  *) _gh_may="which it may push to and open pull requests, issues and workflow runs on" ;;
-esac
+_gh_granted=$(cat /run/credentials/github-permissions 2>/dev/null) || _gh_granted='{}'
+_gh_may="which it may use with these permissions and no others: $(printf '%s' "$_gh_granted" | jq -r 'to_entries | map("\(.key): \(.value)") | join(", ")' 2>/dev/null)"
+_gh_writes=$(printf '%s' "$_gh_granted" | jq -r 'any(.[]; . == "write")' 2>/dev/null)
 agent_brief <<BRIEF
 
 ## GitHub
@@ -49,7 +47,7 @@ agent_brief <<BRIEF
 You are authenticated with GitHub (\`gh\`, and git through it), with two tokens, both re-minted
 every 40 minutes. \`/run/credentials/github-token\` is scoped to this run's repository, $_gh_may.
 It is what \`gh\` is logged in with. \`/run/credentials/github-token-all\` reaches every other
-repository of the GitHub App, read-only$([ "${GH_ACCESS:-write}" = read ] || printf ' except that it may create issues (not comment on or close them)').
+repository of the GitHub App, read-only$([ "$_gh_writes" != true ] || printf ' except that it may create issues (not comment on or close them)').
 \`gh\` (a wrapper at \`/usr/local/bin/gh\`) and git pick the token by the repository a command
 targets: \`-R/--repo\`, \`gh api repos/OWNER/NAME/…\`, \`gh repo <cmd> OWNER/NAME\`, else the current
 directory's origin. If a call is refused (401, 403, or 404 on a repository that exists), it
@@ -57,8 +55,9 @@ probably went out with the wrong token: name the repository with \`--repo\`, or 
 e.g. \`GH_TOKEN=\$(cat /run/credentials/github-token-all) /usr/bin/gh …\`. Writing anything but
 issues to another repository is not possible.
 BRIEF
-unset _gh_may
-[ "${GH_ACCESS:-write}" != read ] || return 0
+unset _gh_may _gh_granted
+[ "$_gh_writes" = true ] || { unset _gh_writes; return 0; }
+unset _gh_writes
 agent_brief <<'BRIEF'
 
 If the sandbox itself gets in your way (a hook blocks something it should not, a tool or

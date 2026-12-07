@@ -1,7 +1,7 @@
 // The server's API, call by call: its resources, as drivers/web/api's routes name them.
 import { api, del, post, put } from './client';
 import type { Answers } from './events';
-import type { AppState, AuthConfig, AuthFileInfo, Group, JsonObject, NewSession, Offer, Picture, ProjectConfig, Upload, ProjectInfo, Session, Suggestions } from './types';
+import type { AppState, AuthConfig, AuthFileInfo, Group, Json, JsonObject, NewSession, Offer, Picture, ProjectConfig, Upload, ProjectInfo, Session, Suggestions } from './types';
 
 const session = (id: string) => `/api/sessions/${encodeURIComponent(id)}`;
 const project = (name: string) => `/api/projects/${encodeURIComponent(name)}`;
@@ -37,6 +37,10 @@ export const backgroundTask = (id: string, call: string) => post(`${session(id)}
 /** What a plugin's command (web_command) says about the session's run: null where it has none. */
 export const askPlugin = <T>(id: string, plugin: string, name: string) =>
   api<{ result: T | null }>(`${session(id)}/plugins/${part(plugin)}/commands/${part(name)}`).then(r => r.result);
+
+/** What a plugin's `suggest` offers its control (its own shape), for settings made for a project group. */
+export const pluginSuggestions = <T>(plugin: string, group: string, value: Json) =>
+  post<T>(`/api/plugins/${part(plugin)}/suggestions`, { group, value });
 
 // A project's settings, its ~/.config/claude-sandbox/projects/<name>.json.
 export const getConfig = (name: string) => api<ProjectConfig>(project(name) + '/config');

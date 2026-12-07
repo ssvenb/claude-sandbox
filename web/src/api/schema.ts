@@ -51,6 +51,15 @@ export interface AuthType {
   optional: string[];
 }
 
+/** A branch of a project's remote (web_branches), for the start box. */
+export interface Branch {
+  branch: string;
+  /** When its last commit was made (ISO 8601) */
+  date?: string | null;
+  /** The run whose branch it is, as a plugin tied it (web_tie_items) */
+  run_id?: string | null;
+}
+
 export interface Code {
   code: string;
 }
@@ -205,12 +214,17 @@ export interface PluginManifest {
   requiredEnv?: string[];
   /** Its section of .claude-sandbox.example.json */
   example?: unknown;
+  /** Whether it has a `suggest` command, which POST /api/plugins/<name>/suggestions runs for its controls */
+  suggest?: boolean;
 }
 
 export interface PluginResult {
   /** What the plugin's command printed; null where it has none */
   result?: unknown;
 }
+
+/** What a plugin's `suggest` printed: a JSON object of its own, for its own control. */
+export type PluginSuggestions = Record<string, unknown>;
 
 /** A file of settings, a project's, the roles' or this machine's, with what the sandbox declares. */
 export interface ProjectConfig {
@@ -231,6 +245,10 @@ export interface ProjectInfo {
   plugins?: string[] | null;
   run_items?: Item[] | null;
   session_items?: Item[] | null;
+  /** Its remote's branches, as a plugin listed them; none listed: null */
+  branches?: Branch[] | null;
+  /** Why its branches could not be listed */
+  branches_error?: string | null;
 }
 
 export interface Projects {
@@ -296,7 +314,7 @@ export interface Sessions {
  * than the page reads: that goes along too.
  */
 export interface SettingSpec {
-  type?: "string" | "path" | "boolean" | "enum" | "integer" | "text" | "json" | "list" | "map" | "object" | "file";
+  type?: "string" | "path" | "boolean" | "enum" | "integer" | "text" | "json" | "list" | "map" | "object" | "file" | "role";
   key?: string;
   env?: string;
   label?: string;
@@ -324,6 +342,10 @@ export interface SettingSpec {
   suggest?: string;
   /** Where the page gets the suggestions (the server sets it) */
   suggestFrom?: string;
+  /** A plugin's: the control its page code draws for it (its web/index.tsx's `controls`), instead of its type's */
+  control?: string;
+  /** Inside an object: the sibling field whose control draws this one too; the form draws it on its own nowhere */
+  drawnBy?: string;
   [key: string]: unknown;
 }
 
@@ -359,6 +381,14 @@ export interface Start {
  * why there are none.
  */
 export type Suggestions = Record<string, string[] | string>;
+
+/** What a plugin's control asks its plugin's `suggest` about. */
+export interface SuggestionsAsked {
+  /** The project group the settings are made for */
+  group: string;
+  /** What the control holds, saved or not */
+  value?: Json;
+}
 
 export interface Synced {
   /** Under systemd: the server restarts itself */

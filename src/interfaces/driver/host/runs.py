@@ -181,6 +181,7 @@ def run(opts: dict) -> int:
     # Your environment, but none of the sandbox's settings: those come from the project's file alone.
     env = without_settings(dict(os.environ), declared(os.environ))
     env.pop("REPO_URL", None)  # the core's: a project's settings, or the checkout's origin, never your shell's
+    env.pop("PUSH_PATHS", None)  # the core's: what the run's push credentials allow, never your shell's
     # That, before anything of this run is added, is its starter's environment: what a session this
     # run's agent starts runs with (the delegation service's delegation_serve hands it over).
     starter = dict(env)

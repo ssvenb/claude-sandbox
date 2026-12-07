@@ -12,7 +12,7 @@ from support.harness import REPO
 @pytest.fixture
 def github(sb):
     """A fake GitHub API for token-auth's github-app/github.py (GITHUB_API_URL), and a GitHub App whose minter
-    (.mint, in a copy of the plugins) says token "tok". Set .open/.merged/.issues (entries as `gh … --json`
+    (.mint, in a copy of the plugins) says token "tok". Set .open/.merged/.issues/.branches (entries as `gh … --json`
     gives them), .fail (a status to answer with); read .requests: (method, path, token, body)."""
     class Api(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
@@ -25,7 +25,8 @@ def github(sb):
                 pr = lambda p: {**{k: v for k, v in p.items() if k != "statusCheckRollup"}, "commits": {"nodes": [  # noqa: E731
                     {"commit": {"statusCheckRollup": {"contexts": {"nodes": p["statusCheckRollup"]}} if p["statusCheckRollup"] else None}}]}}
                 out, status = {"data": {"repository": {"open": {"nodes": [pr(p) for p in api.open]},
-                    "merged": {"nodes": api.merged}, "issues": {"nodes": api.issues}}}}, 200
+                    "merged": {"nodes": api.merged}, "issues": {"nodes": api.issues},
+                    "branches": {"nodes": api.branches}}}}, 200
             else:
                 out, status = {}, 200
             data = json.dumps(out).encode()
@@ -39,7 +40,7 @@ def github(sb):
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
-    api = types.SimpleNamespace(open=[], merged=[], issues=[], fail=None, requests=[])
+    api = types.SimpleNamespace(open=[], merged=[], issues=[], branches=[], fail=None, requests=[])
     threading.Thread(target=server.serve_forever, daemon=True).start()
     sb.env["GITHUB_API_URL"] = f"http://127.0.0.1:{server.server_port}"
     plugins = sb.tmp / "plugins"

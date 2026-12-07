@@ -14,6 +14,8 @@ export interface ChatActions {
   /** A message that could not be sent: tries again, or takes it back into the field to change. */
   resend: (nonce: string) => void;
   edit: (nonce: string) => void;
+  /** The session's project ("" for a project group's run, which has no branch). */
+  project?: string;
 }
 
 export const ChatContext = createContext<ChatActions | null>(null);

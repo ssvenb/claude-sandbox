@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The GitHub API calls web.sh makes, as the token in $GH_TOKEN, on the repo of $REPO_URL:
 
-    github.py list               {"open": [...], "merged": [...], "issues": [...]}, each entry in
-                                 the shape `gh <pr|issue> list --json` gives (statusCheckRollup a list)
+    github.py list               {"open": [...], "merged": [...], "issues": [...], "branches": [...]}, each
+                                 pull request and issue in the shape `gh <pr|issue> list --json` gives
+                                 (statusCheckRollup a list), each branch {name, date: its last commit's}
     github.py close <n> <text>   comment <text> on pull request <n>, then close it
 
 One GraphQL query a list, so the page polling every minute costs one request. A failure is one
@@ -28,6 +29,8 @@ LIST = """query($owner: String!, $name: String!) { repository(owner: $owner, nam
   merged: pullRequests(states: MERGED, first: 50, orderBy: {field: CREATED_AT, direction: DESC}) { nodes {
     number title url headRefName } }
   issues(states: OPEN, first: 50, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number title url } }
+  branches: refs(refPrefix: "refs/heads/", first: 100, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) { nodes {
+    name target { ... on Commit { committedDate } } } }
 } }"""
 
 
@@ -58,7 +61,9 @@ def main(argv):
             commits = pr.pop("commits")["nodes"]
             rollup = commits and commits[0]["commit"]["statusCheckRollup"]
             pr["statusCheckRollup"] = rollup["contexts"]["nodes"] if rollup else []
-        print(json.dumps({"open": prs, "merged": data["merged"]["nodes"], "issues": data["issues"]["nodes"]}))
+        branches = [{"name": b["name"], "date": (b.get("target") or {}).get("committedDate")} for b in (data.get("branches") or {}).get("nodes") or []]
+        print(json.dumps({"open": prs, "merged": data["merged"]["nodes"], "issues": data["issues"]["nodes"],
+                          "branches": branches}))
     elif argv[:1] == ["close"] and len(argv) == 3 and argv[1].isdigit():
         call("POST", f"{API}/repos/{owner}/{name}/issues/{argv[1]}/comments", json={"body": argv[2]})
         call("PATCH", f"{API}/repos/{owner}/{name}/pulls/{argv[1]}", json={"state": "closed"})

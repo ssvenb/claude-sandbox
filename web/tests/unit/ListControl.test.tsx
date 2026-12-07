@@ -1,5 +1,10 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { render } from '@testing-library/react';
+import type { JsonObject } from '@ui/api/types';
+import { Field } from '@ui/components/settings/Field';
+import { FormContext } from '@ui/components/settings/FormContext';
+import { slot } from '@ui/components/settings/slots';
 import { control } from './controls';
 
 const add = () => fireEvent.click(screen.getByRole('button', { name: 'Add' }));
@@ -27,6 +32,18 @@ describe('ListControl', () => {
     const { draft } = control({ type: 'list', items: { type: 'integer' } }, [1]);
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '7' } });
     expect(draft).toEqual({ value: [7] });
+  });
+
+  it("offers every role but the one being edited, and says what nothing ticked means (WEB-146, WEB-147, ORC-83)", () => {
+    const draft: JsonObject = {};
+    const form = { changed: () => {}, mark: () => {}, roles: ['lead', 'coder', 'reviewer'], role: 'lead' };
+    const spec = { key: 'value', type: 'list' as const, items: { type: 'role' as const }, placeholder: 'Nothing ticked: any role but its own.' };
+    render(<FormContext value={form}><Field spec={spec} slot={slot(() => draft, 'value')} name="value" /></FormContext>);
+    expect(screen.getByText('Nothing ticked: any role but its own.')).toBeTruthy();
+    const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
+    expect(boxes.map(b => b.name)).toEqual(['value.coder', 'value.reviewer']);
+    fireEvent.click(boxes[1]!);
+    expect(draft).toEqual({ value: ['reviewer'] });
   });
 
   it('ticks a list of a few choices as chips', () => {

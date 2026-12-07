@@ -1,5 +1,6 @@
 """The plugin and agent manifests, and the invariants they must keep."""
 import json
+import os
 import re
 import subprocess
 import sys
@@ -62,7 +63,7 @@ SETTING_VARS = {v for path in [*REPO.glob("plugins/*/plugin.json"), *REPO.glob("
                                REPO / "src/interfaces/driver/host/kernel.json"]
                 for v in setting_vars(json.loads(path.read_text()).get("settings", []))}
 AUTH_TYPES = auth.types({"PLUGIN_ROOT": str(REPO / "plugins"), "AGENT_ROOT": str(REPO / "agents")})
-TYPES = {"boolean", "string", "path", "text", "integer", "enum", "list", "map", "object", "json", "auth"}
+TYPES = {"boolean", "string", "path", "text", "integer", "enum", "list", "map", "object", "json", "auth", "role"}
 # Who declares settings: the kernel, each agent, each plugin.
 OWNERS = ([("kernel", REPO / "src/interfaces/driver/host/kernel.json")] + [(f"agents/{a}", REPO / "agents" / a / "agent.json") for a in AGENTS]
           + [(f"plugins/{p}", REPO / "plugins" / p / "plugin.json") for p in PLUGINS])
@@ -96,6 +97,8 @@ def check_spec(spec, where, top=False):
             assert not set(declared["fills"].values()) & SETTING_VARS, f"{where}: a filled variable must not be a setting"
     if spec["type"] == "object":
         keys = [f["key"] for f in spec["fields"]]
+        for f in spec["fields"]:  # drawn by a sibling's control: one that has a control of its plugin's
+            assert "drawnBy" not in f or any(g["key"] == f["drawnBy"] and g.get("control") for g in spec["fields"]), where
         assert len(keys) == len(set(keys)), where
         for f in spec["fields"]:
             check_spec(f, f"{where}.{f['key']}")
@@ -308,3 +311,12 @@ def test_the_plugins_run_by_their_settings_are_those_with_settings_to_say_so():
     for name in by:
         assert json.loads((REPO / f"plugins/{name}/plugin.json").read_text())["settings"], name
 
+
+
+@pytest.mark.parametrize("plugin", PLUGINS)
+def test_a_plugins_suggest_is_a_program_of_its_own(plugin):
+    """A plugin's `suggest` (ARCHITECTURE.md, "Declaring settings"): an executable in its directory."""
+    program = json.loads((REPO / "plugins" / plugin / "plugin.json").read_text()).get("suggest")
+    if program is not None:
+        path = REPO / "plugins" / plugin / program
+        assert ".." not in program.split("/") and path.is_file() and os.access(path, os.X_OK), plugin

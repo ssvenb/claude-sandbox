@@ -6,6 +6,7 @@
   "priority": 10,
   "enabledBy": "settings",
   "requiredEnv": [],
+  "suggest": "github-app/permissions.py",
   "authTypes": {
     "github-app": {"required": ["appId", "privateKeyFile"], "optional": ["host", "username"], "secrets": []},
     "gcp-service-account": {"required": [], "optional": ["serviceAccount", "project", "credentialFile"], "secrets": []}
@@ -41,8 +42,26 @@
             "type": "enum",
             "choices": ["write", "merge", "review", "read"],
             "label": "Access",
-            "description": "What the token for the run's repository may do. write: push, open pull requests and issues, run workflows. merge: push and merge pull requests, nothing of workflows or issues. review: read, and review, approve and comment pull requests; no push. read: read only. A GitHub App never gets more than it is installed with.",
+            "description": "What the token for the run's repository may do, unless its permissions are chosen one by one. write: push, open pull requests and issues, run workflows. merge: push and merge pull requests, nothing of workflows or issues. review: read, and review, approve and comment pull requests; no push. read: read only. A GitHub App never gets more than it is installed with.",
             "default": "write",
+            "when": {"kind": ["github-app"]}
+          },
+          {
+            "key": "permissions",
+            "type": "map",
+            "choices": ["read", "write"],
+            "control": "github-permissions",
+            "label": "Permissions",
+            "description": "The token's permissions for the run's repository, one by one (a repository permission: read or write); set, they win over its access. metadata: read always. Capped at what the App's installation has accepted, which the form lists for the group's repos.",
+            "when": {"kind": ["github-app"]}
+          },
+          {
+            "key": "allowedPaths",
+            "type": "list",
+            "items": {"type": "string", "placeholder": "docs/**", "monospace": true},
+            "drawnBy": "permissions",
+            "label": "Allowed files",
+            "description": "Glob patterns of the paths a push may change (* within a directory, ** any number of them), where the token writes contents. Empty: any. A guardrail: the branch guard checks it, and git push --no-verify skips that.",
             "when": {"kind": ["github-app"]}
           }
         ]

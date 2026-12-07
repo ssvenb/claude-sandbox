@@ -8,7 +8,7 @@ import re
 from domain import errors, state
 from infra import paths, storage
 
-from interfaces.driver.host import Die, auth, catalog, scopes
+from interfaces.driver.host import Die, auth, catalog, scopes, suggest
 from interfaces.driver.host import config as project_config
 
 
@@ -57,6 +57,14 @@ def offered(spec, entries, problem=""):
     return spec
 
 
+def plugin_suggestions(plugin, group, value):
+    """What the plugin's `suggest` offers its control; one it does not have is a bad request."""
+    try:
+        return suggest.suggest(plugin, group, value)
+    except suggest.SuggestFailed as e:
+        raise ValueError(str(e)) from None
+
+
 def plugin_manifests():
     """Every plugin the sandbox ships, as its manifest says, for the page's configuration dialog:
     the settings it declares, and its section from the example config."""
@@ -71,6 +79,7 @@ def plugin_manifests():
                       "enabledBy": "settings" if meta.get("enabledBy") == "settings" else "switch",
                       "requiredAgent": meta.get("requiredAgent"), "example": example.get(name),
                       **{k: meta[k] for k in ("title", "section") if isinstance(meta.get(k), str)},
+                      **({"suggest": True} if isinstance(meta.get("suggest"), str) else {}),
                       "settings": meta.get("settings", [])})
     return found
 
@@ -235,7 +244,9 @@ def check_setting(spec, value, where):
         return
     elif kind == "map":
         ok = isinstance(value, dict) and all(isinstance(v, (str, int, float)) and not isinstance(v, bool)
-                                             for v in value.values())
+                                             and (not spec.get("choices") or v in spec["choices"]) for v in value.values())
+    elif kind == "role":  # a role's name; whether there is one, the run that names it checks
+        ok = isinstance(value, str) and bool(scopes.ROLE_NAME.fullmatch(value))
     elif kind == "object":
         if not isinstance(value, dict):
             raise ValueError(f"{where} must be an object")
@@ -252,7 +263,8 @@ def check_setting(spec, value, where):
         ok = True
     if not ok:
         raise ValueError(f"{where} is not a valid {kind}" + (
-            f" (one of {', '.join(map(str, spec['choices']))})" if kind == "enum" else ""))
+            f" (one of {', '.join(map(str, spec['choices']))})" if kind == "enum" else
+            f" (each value one of {', '.join(map(str, spec['choices']))})" if kind == "map" and spec.get("choices") else ""))
 
 
 def shown(field, siblings, fields):

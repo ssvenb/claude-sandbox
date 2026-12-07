@@ -42,3 +42,10 @@ def get_config(name: str, c: Conf = Depends(conf)):
 def put_config(name: str, config: Dict[str, Any], c: Conf = Depends(conf)):
     projects.write_config(known(c, name), config)
     return projects.read_config(name)
+
+
+@router.post("/api/plugins/{plugin}/suggestions", response_model=m.PluginSuggestions)
+def plugin_suggestions(plugin: str, req: m.SuggestionsAsked):
+    """What a plugin's `suggest` offers its control, for settings made for a project group. A POST:
+    the value asked about goes along, and the plugin may ask a service on your behalf."""
+    return projects.plugin_suggestions(plugin, req.group, req.value)

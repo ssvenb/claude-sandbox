@@ -12,6 +12,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **SEC-03** The sandbox shall treat whatever runs in the container as a guardrail that keeps a well-meaning agent on track, never as a defence against one that is not.
 - **SEC-04** Where git-workspace's branch guard (`branchGuard`) is on, the sandbox shall install a `pre-push` hook that rejects pushes of other branches; it shall be on by default (a guardrail).
 - **SEC-21** The sandbox shall let `git push --no-verify` skip the branch guard: it is a guardrail, not a boundary.
+- **SEC-25** The sandbox shall treat a role's allowed files (a github-app token's `allowedPaths`) as a guardrail, not a boundary: only the branch guard checks them, which `git push --no-verify` skips (SEC-21), and nothing outside the sandbox enforces them.
 - **SEC-05** The sandbox shall make the managed settings, `/opt/plugins` and `/opt/agents` root-owned and read-only in the container (a guardrail).
 - **SEC-06** The sandbox shall rely on the forge's branch protection and on what the token may do, not on the branch guard, to keep a branch safe.
 - **SEC-07** The sandbox shall pin the agent version at image build time.

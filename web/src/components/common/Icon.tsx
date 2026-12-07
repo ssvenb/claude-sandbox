@@ -21,6 +21,8 @@ const ICONS = {
       </g>
     ),
   },
+  // A branch to go on working on: a git fork, a line leaving the trunk.
+  branch: { body: <g fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round"><circle cx="6" cy="4.5" r="1.8" /><circle cx="6" cy="15.5" r="1.8" /><circle cx="14" cy="6.5" r="1.8" /><path d="M6 6.3v7.4M14 8.3c0 4-8 2.6-8 5.4" /></g> },
   // A role: who an agent is.
   person: { body: stroke('M10 10a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM3.8 17a6.2 6.2 0 0 1 12.4 0', 1.8) },
   // The projects, kept in folders by group.

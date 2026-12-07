@@ -9,6 +9,7 @@ import urllib.request
 
 import jwt as pyjwt
 import pytest
+import sys
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from support.harness import REPO
@@ -52,6 +53,8 @@ def gh_env(monkeypatch, app_key):
     monkeypatch.setenv("GH_PRIVATE_KEY_FILE", str(app_key / "key.pem"))
     monkeypatch.delenv("GH_HOST", raising=False)
     monkeypatch.delenv("REPO_URL", raising=False)
+    monkeypatch.delenv("GH_ACCESS", raising=False)
+    monkeypatch.delenv("GH_PERMISSIONS", raising=False)
 
 
 API = "https://api.github.com"
@@ -144,6 +147,56 @@ def test_github_token_access_is_the_roles(gh_env, monkeypatch, access, repo, eve
         assert json.loads(api.requests[1].data)["permissions"] == wanted
 
 
+EVERYTHING = {k: "write" for k in ("contents", "pull_requests", "issues", "workflows", "actions", "checks", "statuses",
+                                   "pages")} | {"metadata": "read"}
+
+
+def mint_with(monkeypatch, argv=(), granted=EVERYTHING):
+    monkeypatch.setenv("REPO_URL", "https://github.com/acme/widgets.git")
+    monkeypatch.setattr("sys.argv", ["mint.py", *argv])
+    api = FakeAPI(monkeypatch, {
+        ("GET", f"{API}/repos/acme/widgets/installation"): (200, {"id": 7, "permissions": granted}),
+        ("POST", f"{API}/app/installations/7/access_tokens"): (201, {"token": "t"}),
+    })
+    run(GH_MINT)
+    return api
+
+
+@pytest.mark.parametrize("access", [None, "write", "read"])
+def test_github_token_permissions_win_over_access(gh_env, monkeypatch, access):
+    """TOK-35, TOK-37: the role's permissions, exactly, plus metadata: read; its access, set or not, is not asked."""
+    if access:
+        monkeypatch.setenv("GH_ACCESS", access)
+    monkeypatch.setenv("GH_PERMISSIONS", json.dumps({"contents": "write", "pages": "read"}))
+    api = mint_with(monkeypatch)
+    assert json.loads(api.requests[1].data)["permissions"] == {"contents": "write", "pages": "read", "metadata": "read"}
+
+
+def test_github_token_permissions_are_capped_and_warned_of(gh_env, monkeypatch, capsys):
+    """TOK-13 holds for chosen permissions too."""
+    monkeypatch.setenv("GH_PERMISSIONS", json.dumps({"contents": "write", "pull_requests": "read"}))
+    api = mint_with(monkeypatch, granted={"contents": "read", "metadata": "read"})
+    assert json.loads(api.requests[1].data)["permissions"] == {"contents": "read", "metadata": "read"}
+    assert "lacks contents: write, pull_requests: read" in capsys.readouterr().err
+
+
+def test_github_token_all_ignores_the_chosen_permissions(gh_env, monkeypatch):
+    """TOK-33: read-only plus issues, whatever the role chooses."""
+    monkeypatch.setenv("GH_PERMISSIONS", json.dumps({"pages": "write"}))
+    api = mint_with(monkeypatch, ["--all"])
+    assert json.loads(api.requests[1].data)["permissions"] == {
+        "contents": "read", "pull_requests": "read", "issues": "write", "actions": "read", "checks": "read",
+        "statuses": "read", "metadata": "read"}
+
+
+def test_github_granted_says_what_the_token_gets_and_mints_nothing(gh_env, monkeypatch, capsys):
+    """TOK-25: the briefing's source, capped at the installation."""
+    monkeypatch.setenv("GH_PERMISSIONS", json.dumps({"contents": "write", "pages": "write"}))
+    api = mint_with(monkeypatch, ["--granted"], granted={"contents": "write", "pages": "read", "metadata": "read"})
+    assert json.loads(capsys.readouterr().out) == {"contents": "write", "metadata": "read", "pages": "read"}
+    assert [r.get_method() for r in api.requests] == ["GET"]
+
+
 def test_github_token_access_that_is_none_says_so(gh_env, monkeypatch):
     monkeypatch.setenv("GH_ACCESS", "admin")
     with pytest.raises(SystemExit, match="GH_ACCESS must be one of write, merge, review, read"):
@@ -224,3 +277,52 @@ def test_github_key_this_user_cannot_read_says_so(gh_env, monkeypatch, app_key, 
     with pytest.raises(SystemExit) as e:
         run(GH_MINT)
     assert "is not readable by this user" in str(e.value)
+
+
+# --- permissions.py: what the settings form offers a role's github-app token (TOK-41, TOK-42, TOK-44, TOK-49) ---
+LISTER = REPO / "plugins/token-auth/github-app/permissions.py"
+
+
+def listed(monkeypatch, capsys, asked):
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(asked)))
+    runpy.run_path(str(LISTER), run_name="__main__")
+    return json.loads(capsys.readouterr().out)
+
+
+def test_the_union_of_what_the_groups_installations_accepted(gh_env, monkeypatch, capsys):
+    api = FakeAPI(monkeypatch, {
+        ("GET", f"{API}/repos/acme/a/installation"): (200, {"permissions": {"contents": "write", "metadata": "read", "members": "read"}}),
+        ("GET", f"{API}/repos/acme/b/installation"): (200, {"permissions": {"pages": "read", "metadata": "read"}}),
+    })
+    got = listed(monkeypatch, capsys, {"repos": ["https://github.com/acme/a.git", "git@github.com:acme/b.git",
+                                                 "https://github.com/acme/a"], "value": {}})
+    assert got == {"permissions": {  # repository permissions only: no org's members
+        "contents": {"name": "Contents", "lacking": ["acme/b"]},
+        "metadata": {"name": "Metadata", "lacking": []},
+        "pages": {"name": "Pages", "lacking": ["acme/a"]}}}
+    assert len(api.requests) == 2  # each repo asked once
+
+
+def test_what_cannot_be_asked_is_said(gh_env, monkeypatch, capsys):
+    FakeAPI(monkeypatch, {
+        ("GET", f"{API}/repos/acme/a/installation"): (404, {"message": "Not Found"}),
+        ("GET", f"{API}/repos/acme/b/installation"): (200, {"permissions": {"issues": "write"}}),
+    })
+    got = listed(monkeypatch, capsys, {"repos": ["https://github.com/acme/a", "https://github.com/acme/b"]})
+    assert got == {"permissions": {"issues": {"name": "Issues", "lacking": []}},
+                   "error": "acme/a: the App is not installed on it"}
+
+
+@pytest.mark.parametrize("asked, error", [
+    ({"repos": []}, "no project of the group has a GitHub repo"),
+    ({"repos": ["https://github.com/acme/a"]}, "cannot sign with the App's key"),
+])
+def test_nothing_to_ask_with_says_why(gh_env, monkeypatch, capsys, tmp_path, asked, error):
+    monkeypatch.setenv("GH_PRIVATE_KEY_FILE", str(tmp_path / "none.pem"))
+    got = listed(monkeypatch, capsys, asked)
+    assert got["permissions"] == {} and error in got["error"]
+
+
+def test_without_an_authentication_it_asks_to_pick_one(monkeypatch, capsys):
+    monkeypatch.delenv("GH_APP_ID", raising=False)
+    assert listed(monkeypatch, capsys, {"repos": ["https://github.com/acme/a"]})["error"] == "pick the token's authentication first"

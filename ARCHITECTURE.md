@@ -23,7 +23,9 @@ Two rules every change is held to:
 
 What several plugins share is therefore the core's: the repo (git-workspace's `repo` setting, a git URL,
 which the core hands every stage as `REPO_URL`; `HOST_CWD` for a run without a project), the branches
-(`RUN_BRANCH`, `TARGET_BRANCH`) and the run's mirror of `/workspace` on this machine
+(`RUN_BRANCH`, `TARGET_BRANCH`), the paths a push may change (`PUSH_PATHS`, a JSON list of glob
+patterns: whichever plugin holds the run's push credentials sets it, from what its role allows, and
+a branch guard checks pushes against it; unset, any path) and the run's mirror of `/workspace` on this machine
 (`workspace_mirror`, `WORKSPACE_MIRROR`). [tests/test_architecture.py](tests/test_architecture.py)
 refuses a plugin that uses another's files or variables, [tests/test_manifests.py](tests/test_manifests.py)
 a manifest that relates a plugin to another.
@@ -526,10 +528,12 @@ settings and most plugins read theirs. The rest:
 
 | Key | Meaning |
 |-----|---------|
-| `type` | `boolean` (a switch), `string`, `path` (a text field), `text` (several lines), `integer` (with optional `min`/`max`), `enum` (a dropdown of `choices`), `list` (of `items`, itself a type: a list of enums is a set of checkboxes), `map` (name → value pairs), `object` (its own `fields`), `json` (anything, edited as JSON), `auth` (the name of one of your [authentications](REQUIREMENTS.md#authentications) of the type(s) its `auth` names: a dropdown of those configured, see there) |
+| `type` | `boolean` (a switch), `string`, `path` (a text field), `text` (several lines), `integer` (with optional `min`/`max`), `enum` (a dropdown of `choices`), `role` (a role's name), `list` (of `items`, itself a type: a list of enums or of roles is a set of checkboxes, the roles all but the one being edited), `map` (name → value pairs, each value one of `choices` where it has some), `object` (its own `fields`), `json` (anything, edited as JSON), `auth` (the name of one of your [authentications](REQUIREMENTS.md#authentications) of the type(s) its `auth` names: a dropdown of those configured, see there) |
 | `label`, `description` | What the form shows. |
 | `default` | What applies while it is unset; shown as the placeholder or the switch's resting state. Informational: the owner still applies its own default. |
-| `placeholder` | An example value, for settings without a fixed default. |
+| `placeholder` | An example value, for settings without a fixed default; on a list of checkboxes, what nothing ticked means. |
+| `control` | A plugin's: the control its page code draws for the setting (its `web/index.tsx`'s `controls`, by this name) instead of its type's; the server still checks the value against its type. token-auth draws a github-app token's `permissions` so. |
+| `drawnBy` | Inside an object: the sibling field whose `control` draws this one too (token-auth's `allowedPaths`, under contents); the form draws it nowhere else. |
 | `required` | The value must be set (inside an `object`; a plugin's `requiredEnv` is marked as well). |
 | `pattern` | A regular expression a string must match whole. |
 | `monospace` | Draw the field in a fixed-width font (commands, paths). |
@@ -537,6 +541,14 @@ settings and most plugins read theirs. The rest:
 | `title` | On a list's `object` items: the field whose value titles each item. |
 | `scope` | The layer it is made on: `system`, `group`, `project` or `role` (default: its manifest's). |
 | `section` | Where the form shows it: a section the sandbox defines (its key), else one of its owner's own (its title). Default: its manifest's. |
+
+A plugin's manifest may name a `suggest` program (relative to its directory) for its controls: the
+web UI server (`POST /api/plugins/<name>/suggestions`, `src/interfaces/driver/host/suggest.py`) runs it
+on this machine with `{group, repos, value}` on stdin (the project group the settings are made for,
+the repo of each of its projects, the control's value, saved or not) and, where the value is an
+entry of a `kinds` list, its authentication filled in as for a run; the JSON object it prints is the
+answer, what kept it from answering said in it. token-auth's lists the permissions the GitHub App's
+installations on the group's repos accepted, with the App's key, which never leaves this machine.
 
 `tests/test_manifests.py` keeps the declarations sound: every setting has a key, unique to its
 owner, no two owners read the same variable, and no owner shows a setting in another's section.
@@ -656,6 +668,8 @@ any field a later plugin may read.
 | `web_map_items JQ_FILTER` | rewrites every item listed so far (by plugins of a lower `priority`) |
 | `web_live_items FILE` | items from a JSON array in FILE, each with its `run_id`, on the row of that run's running session; the server re-reads the file on every poll, so it suits what comes and goes within seconds (a run's demo server, see [Dev server](REQUIREMENTS.md#dev-server)); `{host}` in a `url` stands for the host name the page was opened by, `{hostport}` for that with its port; an item with a `port` and an `upstream` (`[address, port]` on this machine) is what the web UI's subdomain `<RUN_ID>-<port>.<host>` relays to |
 | `web_note TEXT` | one line saying why there is nothing to list |
+| `web_branches JSON_ARRAY` | the project's remote branches, each `{branch, date}` (its last commit's time), for the start box to put a session on; `web_tie_items` ties them to runs too, so a branch shows the session that pushed it |
+| `web_branches_failed TEXT` | why the branches could not be listed, which the start box says |
 | `web_poll SECONDS` | nothing: has the server describe the project at least this often, page or no page (see [Watching and starting](#watching-and-starting-web_poll-web_start)) |
 | `web_start JSON` | nothing: a session the server starts by itself, once per `key`, removed when its agent has finished |
 | `web_on_status CMD [ARG]…` | nothing: a command the server runs on this machine each time one of the project's sessions changes status as its dot shows it (idle with background tasks running counts as working), with `{project, run_id, session, url, status, before}` as JSON on stdin; `url` is the session's page, a status is `starting`, `working`, `idle`, `question` or `null` once it ended (agent-status posts its webhook from it) |
@@ -1138,7 +1152,7 @@ The agent controls it with its `dev-server` MCP tools (`status`, `start`, `stop`
 
 ### Orchestrator: tools and delegation contract
 
-- **Its tools** are the MCP server `orchestrator` (`plugins/orchestrator/bin/orchestrator-mcp`): `group`, `start_session` {project, role, task}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session`, `resume_session`. Each is a request of the delegation contract (`src/services/delegation`), asked over the socket its host stage mounted read-only at `/run/delegation`: the run's capability, which nothing else has.
+- **Its tools** are the MCP server `orchestrator` (`plugins/orchestrator/bin/orchestrator-mcp`): `group`, `start_session` {project, role, task, branch?}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session`, `resume_session`. Each is a request of the delegation contract (`src/services/delegation`), asked over the socket its host stage mounted read-only at `/run/delegation`: the run's capability, which nothing else has.
 
 ### Orchestrator: delegation service
 

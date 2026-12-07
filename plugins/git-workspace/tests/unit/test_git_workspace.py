@@ -126,7 +126,7 @@ def test_git_workspace_lists_the_files_a_run_changed_since_it_left_main(tmp_path
 
 
 def test_git_workspace_lists_everything_in_a_repo_with_no_branch_to_have_left(tmp_path):
-    """A project with no repo: git-workspace starts one of the run's own, no remote, only the run's
+    """A project with no repo: the core starts one of the run's own, no remote, git-workspace only the run's
     branch. What its agent committed is changed as much as what it did not."""
     git = lambda *a: subprocess.run(["git", "-C", tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", *a],  # noqa: E731
                                     check=True, capture_output=True)
@@ -212,9 +212,12 @@ SHOW = 'printf "%s\\n" "$AGENT_BRANCH" "$AGENT_BRANCH_PREFIX" "$(git symbolic-re
 
 
 def provision(sb, relocated, **env):
-    """git-workspace's agent-init.sh in a fresh /workspace; what it exported and made:
+    """git-workspace's agent-init.sh in a fresh /workspace (with no REPO_URL, the empty repo the
+    core starts there, as agent-stage.sh does); what it exported and made:
     (Run, [branch, prefix, HEAD, name, email, count])."""
     shutil.rmtree(sb.tmp / "ws", ignore_errors=True)
+    if not env.get("REPO_URL"):
+        git("init", "-q", "-b", "main", sb.tmp / "ws", cwd=sb.tmp)
     run = relocated("git-workspace", {"/workspace": sb.tmp / "ws"}, after=SHOW, **env).ok()
     return run, run.out.splitlines()[-6:]
 
@@ -231,7 +234,7 @@ def origin_with(sb, *branches):
     return origin
 
 
-def test_git_workspace_without_a_repo_starts_one_of_the_runs_own(sb, relocated):
+def test_git_workspace_without_a_repo_puts_the_cores_empty_one_on_the_runs_branch(sb, relocated):
     run, said = provision(sb, relocated, BRANCH_GUARD="1")
     assert said == ["claude-code/20260102-abc123", "claude-code", "claude-code/20260102-abc123",
                     "Claude Code", "claude@sandbox.local", "1"]

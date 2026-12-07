@@ -5,7 +5,7 @@
 
 # A project whose repo is a git URL has no checkout here (HOST_CWD is empty): BASE_BRANCH, unless
 # set, is the clone's own default branch, read in the container. A project with no repo at all has
-# no REPO_URL either: the agent stage starts an empty repo instead.
+# no REPO_URL either: the core starts an empty repo in the container, which the agent stage puts on the run's branch.
 #
 # TARGET_BRANCH, the core's (the sandbox's targetBranch, a role's per project group), is where the
 # work lands: a run's branch is cut from it unless the project names its own BASE_BRANCH. What a

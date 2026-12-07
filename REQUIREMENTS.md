@@ -91,7 +91,7 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md).
 - **CFG-02** The sandbox shall take no run configuration from anywhere but the project file: not the sandbox's own directory, not a `.env` file, not the shell's exports.
 - **CFG-03** When `run.sh --project <name>` is given, run.sh shall use the project file `<name>.json`.
 - **CFG-04** The sandbox shall take the repo the agent works on from its own top-level `repo` setting: a path on this machine, a git URL, or none (empty, or only blanks).
-- **CFG-05** Where no repo is named, the git-workspace plugin (run by its project group's settings) shall start an empty repo with no remote in the container.
+- **CFG-05** Where no repo is named, the sandbox shall start an empty repo with no remote in the container.
 - **CFG-06** Where a project names a repo, the sandbox shall run every plugin whose manifest names `repo` in its `enabledByCore` (git-workspace).
 - **CFG-07** If a file holds, in a plugin's or an agent's section, a key that owner no longer declares but the sandbox does (`.plugins["git-workspace"].repo`), then the sandbox shall refuse it, naming the sandbox's own key it moved to.
 - **CFG-08** Where the repo is a path, the sandbox shall give plugins the path as `$HOST_CWD` and its `origin` as `$REPO_URL`.
@@ -682,7 +682,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 
 - **GW-01** The git-workspace plugin shall be available for any agent and run when the project names a repo or its project group's settings set it up.
 - **GW-02** The git-workspace plugin shall clone the `origin` remote of `run.sh`'s working directory (or the project's URL) into `/workspace` with whatever credentials the run has.
-- **GW-03** Where the project has no repo, the git-workspace plugin shall start an empty repo in `/workspace`.
+- **GW-03** Where the project has no repo, the git-workspace plugin shall put the empty repo the sandbox started in `/workspace` on the run's branch.
 - **GW-04** The git-workspace plugin shall create a per-run branch named after the agent (or `$BRANCH_PREFIX`) and the date.
 - **GW-05** Where `run.sh --branch` names an existing branch (`RUN_BRANCH`, e.g. a pull request's), the git-workspace plugin shall work on that branch, and the branch guard shall let the agent push it.
 - **GW-06** The git-workspace plugin shall set the agent's commit identity.

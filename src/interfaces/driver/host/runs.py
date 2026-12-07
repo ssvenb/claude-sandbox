@@ -292,6 +292,9 @@ def run(opts: dict) -> int:
             core["AGENT_TASK"] = opts["task"]
         if opts["branch"]:
             core["RUN_BRANCH"] = opts["branch"]
+        # The repo the run works on; with none, the container starts an empty one (agent-stage.sh).
+        if env.get("REPO_URL"):
+            core["REPO_URL"] = env["REPO_URL"]
         # Where the work lands (targetBranch, the role's per project group): git-workspace cuts
         # from it, a forge's tools aim pull requests at it, so it is the core's to hand over.
         if env.get("TARGET_BRANCH"):

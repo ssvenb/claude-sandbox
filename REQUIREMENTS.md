@@ -29,7 +29,7 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ### Host prerequisites
 
-- **INST-08** The sandbox shall require on the host: Docker, `git`, `jq`, `curl` and [uv](https://docs.astral.sh/uv/) (which brings Python), plus Node 20.19+ to build the web UI.
+- **INST-08** The sandbox shall require on the host only Docker and the common tools that `install-host.sh` and `install.sh` set up.
 - **INST-09** Where the `permissions` plugin's `docker` option is on (off by default), the sandbox shall require Docker's [Sysbox](https://github.com/nestybox/sysbox) runtime on the host.
 
 ### install-host.sh
@@ -49,7 +49,7 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md).
 - **INST-19** When `./install.sh` is run as NAME without root, install.sh shall install the tools the sandbox needs, the web UI, and the commands and background service that start it.
 - **INST-20** install.sh shall never install anything machine-wide.
 - **INST-21** If the host lacks something install-host.sh provides, then install.sh shall name it, with `run: sudo ./install-host.sh --user NAME`.
-- **INST-22** If the host lacks `git`, `jq`, `curl` or Docker, then install.sh shall stop there, failing.
+- **INST-22** If the host lacks a tool install.sh cannot install itself, then install.sh shall stop with an error.
 - **INST-23** Where sudo works without a password, install.sh shall offer to run `sudo ./install-host.sh --user NAME` first.
 - **INST-24** Where sudo works without a password and `--yes` is given, install.sh shall run `sudo ./install-host.sh --user NAME` without asking, so that a single `./install.sh --yes` sets everything up.
 - **INST-25** When install.sh is run again, install.sh shall complete safely.

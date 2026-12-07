@@ -275,6 +275,37 @@ def test_each_side_of_the_dashboard_scrolls_on_its_own_under_a_chat_bar_that_sta
     assert box(".starter")["y"] < 20
 
 
+
+def test_on_a_phone_the_chat_bar_keeps_its_picks_and_button_apart_and_inside_it(board):
+    board.set_viewport_size({"width": 375, "height": 700})
+    board.evaluate("""() => {  // every pick there is, with names as long as real ones
+        const {state} = dashboard, p = state.projects[0], q = p + '-claude-sandbox-with-a-long-name';
+        state.projects = [p, q];
+        state.project_groups = {...state.project_groups, [q]: state.project_groups[p]};
+        state.roles = [{name: 'coder', description: null}, {name: 'reviewer', description: null}];
+        dashboard.render();
+    }""")
+    assert board.locator(".starter .pick").count() == 4
+    choose(board, "Project", board.evaluate("dashboard.state.projects[1]").split("/")[-1])
+    card = board.locator(".starter").bounding_box()
+    parts = [board.locator(sel).nth(k).bounding_box()
+             for sel in (".starter .pick", ".starter .picks > span", ".starter button[type=submit]")
+             for k in range(board.locator(sel).count())]
+    assert len(parts) == 5
+    for b in parts:  # each one whole, inside the card
+        assert card["x"] <= b["x"] and b["x"] + b["width"] <= card["x"] + card["width"] + 0.5, (b, card)
+    for i, a in enumerate(parts):  # and none over another
+        for b in parts[i + 1:]:
+            apart = (a["x"] + a["width"] <= b["x"] + 0.5 or b["x"] + b["width"] <= a["x"] + 0.5
+                     or a["y"] + a["height"] <= b["y"] + 0.5 or b["y"] + b["height"] <= a["y"] + 0.5)
+            assert apart, (a, b)
+
+    board.set_viewport_size({"width": 1280, "height": 700})  # on a desk they fit: one line, a long one cut, side by side
+    pills = [board.locator(".starter .pick").nth(k).bounding_box() for k in range(4)]
+    assert len({b["y"] for b in pills}) == 1 and pills[1]["width"] <= 260
+    assert all(abs(b["x"] - (a["x"] + a["width"]) - 6) < 1 for a, b in zip(pills, pills[1:]))
+
+
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="  # one pixel
 PASTE = """(el, data) => {
     const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0)), files = new DataTransfer();

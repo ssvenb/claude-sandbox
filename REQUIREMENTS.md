@@ -50,7 +50,7 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md); the security requirements a
 - **INST-22** If the host lacks a tool install.sh cannot install itself, then install.sh shall stop with an error.
 - **INST-23** Where sudo works without a password, install.sh shall offer to run `sudo ./install-host.sh --user NAME` first.
 - **INST-24** Where sudo works without a password and `--yes` is given, install.sh shall run `sudo ./install-host.sh --user NAME` without asking, so that a single `./install.sh --yes` sets everything up.
-- **INST-25** When install.sh is run again, install.sh shall complete safely.
+- **INST-25** When install.sh is run again, install.sh shall exit with status 0 and leave what the first run set up as it was.
 - **INST-26** Where `--no-web` is given, install.sh shall set up `run.sh` alone.
 - **INST-27** Where `--dev` is given, install.sh shall also install the test tools.
 - **INST-28** Where `--project DIR` is given, install.sh shall configure DIR's repo (its `origin`) as a project, writing `<its name>.json` unless that file already exists.
@@ -233,7 +233,7 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 - **SET-27** Where `.plugins["permissions"].docker` is `true`, the permissions plugin shall give the sandbox a Docker daemon of its own, under the host's Sysbox runtime (default `false`).
 - **SET-28** Where `.plugins["permissions"].kvm` is `true`, the permissions plugin shall give the sandbox the host's `/dev/kvm` and QEMU, for accelerated VMs (default `false`).
 - **SET-29** The ca-certs plugin shall add the extra root certificates (PEM or DER) from the host directory `.plugins["ca-certs"].dir` (default `/usr/local/share/ca-certificates`).
-- **SET-30** Each plugin's own section may hold further settings, declared in its manifest and shown in the settings form.
+- **SET-30** Where a plugin's manifest declares further settings, the sandbox shall take them from the plugin's own section and the settings form shall show them.
 
 ### Environment
 
@@ -431,7 +431,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-113** The checkout's tasks, debug configs, `.git/config` and the integrated terminal shall all run in the VS Code container, never on the host machine.
 - **WEB-115** VS Code shall have Copilot's chat switched off (`chat.disableAIFeatures`).
 - **WEB-116** VS Code shall listen on a unix socket only the user can reach and be served under `/plugins/vs-code/<RUN_ID>/` of the web UI itself, so there is no second port to open or to forward over an SSH tunnel.
-- **WEB-117** The user should not run `git` or an editor of their own in the mirror, since those run on the host machine (see the plugin's description).
+- **WEB-117** The vs-code plugin's description shall warn the user not to run `git` or an editor of their own in the mirror: those run on the host machine.
 
 ### Development server
 
@@ -754,7 +754,7 @@ claude-sandbox --group work --role lead          # or pick the group in the dash
 - **ORC-60** A run shall never start the delegation service.
 - **ORC-61** When an orchestrator run starts, the orchestrator plugin shall ask the delegation service to open a socket of the run's own and mount the directory it answers with into the container.
 - **ORC-62** When an orchestrator run is over, the orchestrator plugin shall ask the delegation service to close the run's socket; if the run's host stage is gone, then the delegation service shall close it by itself.
-- **ORC-63** If the delegation service is not running when an orchestrator run starts, then the run shall be refused with a message saying how to start the service.
+- **ORC-63** If the delegation service is not running when an orchestrator run starts, then the orchestrator plugin shall refuse the run, with a message saying how to start the service.
 - **ORC-64** When the delegation service restarts, it shall open again the sockets it had opened, where the containers have them.
 - **ORC-65** The delegation service shall check every request on the host and refuse it unless: the project is one of the group's; the role is not the orchestrator's own role, and is one of `roles` when `roles` is set; a session asked about is one this orchestrator started (its `parent`); and no more than `maxSessions` of its sessions run at once.
 - **ORC-66** The delegation service shall trust nothing the socket carries: names and text shall be treated as data.
@@ -837,7 +837,7 @@ claude-sandbox --group work --role lead          # or pick the group in the dash
 - **VM-82** The gcp-vm plugin shall have Google delete the VM 5 hours after it started, whatever happens to the host (`scheduling.maxRunDuration` with `instanceTerminationAction: DELETE`).
 - **VM-83** When a broker starts on the host, it shall delete the VMs of runs that have no broker left (e.g. after a reboot).
 - **VM-84** When a run is resumed, the broker shall find the run's existing VM (an aggregated list by label).
-- **VM-85** The boot disk shall be deleted with the VM.
+- **VM-85** The gcp-vm plugin shall create the VM's boot disk to be deleted with the VM.
 
 #### VM service account
 

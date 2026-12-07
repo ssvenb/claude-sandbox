@@ -80,7 +80,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Plugins › permissions
 
-- **PERM-10** The permissions plugin's grants shall be treated as conveniences, not a security boundary, since most of them can make the agent root.
+- **PERM-10** The sandbox shall not rely on the permissions plugin's grants as a security boundary: most of them can make the agent root.
 
 ## Plugins › dev-server
 
@@ -100,4 +100,4 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Plugins › virtualization
 
-- **VIRT-04** Where `docker` is on, no limit set inside the container (sudo, the branch guard, a role's briefing's rules) shall be relied upon, since the docker group is root in the container; only the run's tokens and grants limit the agent.
+- **VIRT-04** Where `docker` is on, the sandbox shall rely on no limit set inside the container (sudo, the branch guard, a role's briefing's rules): the docker group is root in the container; only the run's tokens and grants limit the agent.

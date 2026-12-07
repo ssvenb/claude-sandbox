@@ -201,7 +201,7 @@ def check_config(config, scope="project"):
 
 
 def check_setting(spec, value, where):
-    """One value against the type its owner declared for it (see README, "Declaring settings")."""
+    """One value against the type its owner declared for it (see ARCHITECTURE.md, "Declaring settings")."""
     kind = spec.get("type", "string")
     if value is None:
         raise ValueError(f"{where} must not be null: leave it out instead")
@@ -277,8 +277,10 @@ def add_project(name, repo, group):
         raise ValueError("a project's name is letters, digits, '.', '-' and '_', not starting with '.' or '-'")
     if config_file(name).exists():
         raise errors.Conflict(f"there is a project '{name}' already")
-    if repo is not None and not isinstance(repo, str):
-        raise ValueError("a project's repo is a path on this machine or a git URL, or empty for none")
+    try:
+        project_config.check_repo(name, repo)
+    except Die as e:
+        raise ValueError(str(e)) from None
     config = {"group": group} | ({} if repo is None or (isinstance(repo, str) and not repo.strip())
                                  else {"plugins": {"git-workspace": {"repo": repo}}})
     check_config(config)

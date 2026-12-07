@@ -5,8 +5,6 @@
   "scope": "project",
   "priority": 30,
   "requiredAgent": "claude",
-  "provides": ["agent-status"],
-  "requires": [],
   "requiredEnv": [],
   "settings": [
     {

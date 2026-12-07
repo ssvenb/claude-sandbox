@@ -1,0 +1,924 @@
+# Requirements of claude-sandbox
+
+What the sandbox must do, as functional requirements in
+[EARS](https://alistairmavin.com/ears/) (Easy Approach to Requirements Syntax) form:
+
+| Pattern | Template |
+|---------|----------|
+| Ubiquitous | The *system* shall *response*. |
+| Event-driven | When *trigger*, the *system* shall *response*. |
+| State-driven | While *state*, the *system* shall *response*. |
+| Optional feature | Where *feature*, the *system* shall *response*. |
+| Unwanted behaviour | If *condition*, then the *system* shall *response*. |
+
+Each requirement has a stable ID (`AREA-nn`); a removed one's ID is not reused. How the
+sandbox is built to meet them, and the architectural rules (a plugin-agnostic core, independent
+plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md); the security requirements are in
+[SECURITY.md](SECURITY.md).
+
+## Installation and running
+
+### Sessions
+
+- **INST-01** When `run.sh` is started in a terminal, run.sh shall run the session as a session of the [session daemon](ARCHITECTURE.md#the-session-daemon), with the terminal attached to it.
+- **INST-02** When the terminal of a session is closed, or the user detaches with **Ctrl-P Ctrl-Q**, the sandbox shall keep the session running.
+- **INST-03** When `run.sh --attach` is given, run.sh shall reattach to a running session, from the same terminal or over another SSH connection.
+- **INST-04** The web UI shall list a terminal-started session among its project's sessions.
+- **INST-05** When a session's agent ends, the sandbox shall end the session, and the session's exit status shall be `run.sh`'s.
+- **INST-06** When `run.sh --stop` is given, run.sh shall end the session.
+- **INST-07** If `run.sh` is started without a terminal (a pipe, a script), then run.sh shall stop with an error message.
+
+### Host prerequisites
+
+- **INST-08** The sandbox shall require on the host only Docker and the common tools that `install-host.sh` and `install.sh` set up.
+- **INST-09** Where the `permissions` plugin's `docker` option is on (off by default), the sandbox shall require Docker's [Sysbox](https://github.com/nestybox/sysbox) runtime on the host.
+
+### install-host.sh
+
+- **INST-10** If `install-host.sh` is not run as root, then install-host.sh shall refuse to run.
+- **INST-11** When `sudo ./install-host.sh --user NAME` is run, install-host.sh shall install and set up the system-wide tools the sandbox needs, for user NAME, who runs the sandboxes.
+- **INST-12** Where `--sysbox-version VERSION --sysbox-sha256 HASH` are given (e.g. `--sysbox-version 0.6.7`), install-host.sh shall install that pinned Sysbox version, verified against HASH.
+- **INST-15** install-host.sh shall never restart Docker while containers are running.
+- **INST-16** install-host.sh shall touch no home directory.
+- **INST-18** When install-host.sh is run a second time, install-host.sh shall change nothing.
+
+### install.sh
+
+- **INST-19** When `./install.sh` is run as NAME without root, install.sh shall install the tools the sandbox needs, the web UI, and the commands and background service that start it.
+- **INST-20** install.sh shall never install anything machine-wide.
+- **INST-21** If the host lacks something install-host.sh provides, then install.sh shall name it, with `run: sudo ./install-host.sh --user NAME`.
+- **INST-22** If the host lacks a tool install.sh cannot install itself, then install.sh shall stop with an error.
+- **INST-23** Where sudo works without a password, install.sh shall offer to run `sudo ./install-host.sh --user NAME` first.
+- **INST-24** Where sudo works without a password and `--yes` is given, install.sh shall run `sudo ./install-host.sh --user NAME` without asking, so that a single `./install.sh --yes` sets everything up.
+- **INST-25** When install.sh is run again, install.sh shall complete safely.
+- **INST-26** Where `--no-web` is given, install.sh shall set up `run.sh` alone.
+- **INST-27** Where `--dev` is given, install.sh shall also install the test tools.
+- **INST-28** Where `--project DIR` is given, install.sh shall configure DIR's repo (its `origin`) as a project, writing `<its name>.json` unless that file already exists.
+- **INST-29** Where `--bind HOST` is given, install.sh shall have the systemd service listen on HOST (a VPN name, say) rather than loopback.
+- **INST-30** Where `--insecure-no-login` is given with `--bind HOST`, install.sh shall have the service listen on HOST without a login.
+
+### Image build
+
+- **INST-31** run.sh shall build the agent image itself.
+- **INST-32** run.sh shall run one image build at a time on the host; while one session's build runs, a second session starting shall wait for it.
+- **INST-33** run.sh shall tag each agent's and project's image on its own: `claude-agent:$AGENT-<project>`, `claude-agent:$AGENT-group-<group>` for a project group's run, and `claude-agent:$AGENT-<directory>` for a run without a project.
+- **INST-34** When the image is rebuilt, run.sh shall move the tag to the new image and prune the sandbox's images it left untagged (the project's old one among them), except an image a running container still uses.
+- **INST-35** When nothing a build reads (the Dockerfile, the files it copies, the build args) has changed since the image was built, run.sh shall not run `docker build` at all.
+- **INST-36** While the build inputs are unchanged, the sandbox shall not pick up a newer base image until the next build that does run (a new CLI release, say).
+- **INST-37** The sandbox shall support building the image without running, manually: `docker build -t claude-agent:claude --build-arg AGENT=claude .`.
+- **INST-38** The Dockerfile shall leave project-setup's recipe tools out by default; where `--build-arg "BUILD_TOOLS=python-pip terraform ruff chromium playwright"` is given, the build shall include them.
+
+### Docker's build cache
+
+- **INST-39** When `/etc/docker/daemon.json` keeps less than 40 GB of build cache, install-host.sh shall set the BuildKit garbage collector to keep 40 GB:
+
+```json
+{ "builder": { "gc": { "enabled": true, "defaultKeepStorage": "40GB" } } }
+```
+
+- **INST-40** When install-host.sh changes `/etc/docker/daemon.json`, install-host.sh shall keep whatever else the file says, save the old file as `daemon.json.bak`, and restart Docker.
+- **INST-41** If containers are running when the build cache would be configured, then install-host.sh shall change nothing and say so.
+- **INST-42** When the build cache setting is already in place, install-host.sh shall leave it unchanged.
+- **INST-43** install.sh shall only check the build cache setting and, if it is not set, name the command that sets it (`sudo ./install-host.sh --user NAME`).
+
+## Configuration
+
+### Project file
+
+- **CFG-01** The sandbox shall read a project's settings from `~/.config/claude-sandbox/projects/<name>.json` (directory overridable with `SANDBOX_PROJECTS_DIR`), the one place they are made: the sandbox's own at the top level, an agent's under `.agents["<agent>"]`, a plugin's (and whether it runs) under `.plugins["<plugin>"]`, each under the key its owner declares (see [Declaring settings](ARCHITECTURE.md#declaring-settings)).
+- **CFG-02** The sandbox shall take no run configuration from anywhere but the project file: not the sandbox's own directory, not a `.env` file, not the shell's exports.
+- **CFG-03** When `run.sh --project <name>` is given, run.sh shall use the project file `<name>.json`.
+- **CFG-04** The sandbox shall take the repo the agent works on from the git-workspace plugin's `repo` setting (`.plugins["git-workspace"].repo`): a git URL, or none (empty, or only blanks).
+- **CFG-05** Where no repo is named, the sandbox shall start an empty repo with no remote in the container.
+- **CFG-06** The sandbox shall run the git-workspace plugin only when its repo or another of its settings is set.
+- **CFG-08** If a project's repo is not a git URL (a path on this machine, say), then the sandbox shall refuse it.
+- **CFG-09** Where a project names a repo, the sandbox shall not clone it on the host: `$HOST_CWD` shall be empty, `$REPO_URL` shall be the URL, and the git-workspace plugin shall clone it in the container with the project's credentials (token-auth's github-app, or none for a public repo).
+- **CFG-10** When `run.sh` is started without `--project`, run.sh shall work on the directory it was started in, with no project file: plugins get the directory as `$HOST_CWD` and its `origin` as `$REPO_URL`.
+- **CFG-11** Where `PROJECT_CONFIG_FILE` is set, run.sh shall use the file it names as the project file.
+- **CFG-12** The sandbox shall treat the project file and every key in it as optional; a plugin that reads config shall work without one.
+- **CFG-13** The sandbox shall pass nothing in the project file to the container by itself; only what a plugin hands over via `pass_*` shall cross over. See [.claude-sandbox.example.json](.claude-sandbox.example.json).
+
+Example:
+
+```json
+{
+  "plugins": {
+    "git-workspace": { "repo": "https://github.com/me/my-repo" },
+    "upstream-proxy": {
+      "routes": [ { "name": "azure-openai", "port": 8082, "upstream": "${AZURE_OPENAI_ENDPOINT}",
+                    "auth": { "credential": "azure-openai", "header": "api-key" } } ]
+    },
+    "project-setup": {
+      "node": "22",
+      "tools": ["python-pip"],
+      "apt": ["ripgrep"],
+      "npm": ["pnpm@9"],
+      "pip": ["ruff"],
+      "setup": ["make bootstrap"]
+    }
+  }
+}
+```
+
+### Plugin access to configuration
+
+- **CFG-14** The sandbox shall give a plugin's `host.sh` its own section of the run's configuration (`.plugins["<this plugin>"]`, the files of every layer laid side by side) through `plugin_config` (scalars) and `plugin_config_json` (objects and arrays), each taking a jq filter relative to that section and a fallback.
+- **CFG-15** If the file, the section or the key is missing, then `plugin_config` / `plugin_config_json` shall return the given fallback.
+
+```sh
+# shellcheck shell=bash
+ROUTES=$(plugin_config_json '.routes' '[]')
+PREFIX=$(plugin_config '.branchPrefix' "")
+```
+
+## Authentications
+
+### The authentication file
+
+- **AUTH-01** The sandbox shall read the identities a sandbox may act as (a GitHub App, a Google Cloud service account, …) from `~/.config/claude-sandbox/auth.json`, configured once per machine outside every project, each under a name.
+- **AUTH-02** Where `SANDBOX_AUTH_FILE` is set, the sandbox shall read the authentication file from that path instead.
+
+```json
+{
+  "coder":    {"type": "github-app", "appId": "123456"},
+  "reviewer": {"type": "github-app", "appId": "234567"},
+  "data":     {"type": "gcp-service-account", "serviceAccount": "sandbox@my-project.iam.gserviceaccount.com"},
+  "openai":   {"type": "api-key", "key": "sk-…"}
+}
+```
+
+- **AUTH-03** The sandbox shall treat a field whose name ends in `File` (a private key, a credential config) as a file, not a configured value: the web UI's menu General shall upload the file for its entry, keep it readable by the user alone, and show whether it is in place.
+- **AUTH-04** Where an optional `File` field's file is in place, the sandbox shall use it.
+- **AUTH-06** The authentication file shall be the only place a key, a token or an identity is configured; no plugin or agent shall have a setting holding one, and a project shall only name an entry.
+- **AUTH-07** The web UI's settings form shall offer, for an authentication setting, a dropdown of the entries of the right type, by name only; the entries' contents shall reach the page only in the menu's General, which edits the authentication file.
+- **AUTH-08** When `run.sh --set <VAR>=<entry>` is given (e.g. `run.sh --set GH_AUTH=reviewer`), run.sh shall use that entry for that run only.
+- **AUTH-09** The sandbox shall pass nothing of the authentication file to the container but what a plugin hands over.
+- **AUTH-10** The sandbox shall mint GitHub and Google tokens on the host.
+- **AUTH-11** The upstream-proxy plugin shall keep its credentials in its host process.
+
+### Authentication types
+
+- **AUTH-12** The sandbox shall take authentication types only from the plugins and agents, each declaring those its settings take in its manifest's `authTypes`: the fields an entry of the type must hold (`required`), those it may (`optional`), and which hold a secret itself (`secrets`).
+
+```json
+"authTypes": {"netbird-setup-key": {"required": ["key"], "optional": ["managementUrl"], "secrets": ["key"]}}
+```
+
+- **AUTH-14** Where several plugins declare the same type identically, the sandbox shall accept it.
+- **AUTH-15** If a type is declared differently by two plugins or agents, then the sandbox shall run nothing.
+- **AUTH-16** The sandbox shall provide these types, as declared by its plugins and agents:
+
+| Type | Named by | Fields |
+|------|----------|--------|
+| `github-app` | a `github-app` entry of a role's `.auth["<group>"]` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server), `username` (what git and `gh` in the container authenticate as; default: the App's bot) |
+| `gcp-service-account` | a `gcp-service-account` entry of a role's `.auth["<group>"]`, a route's `auth.credential` (`upstream-proxy`), `.plugins["gcp-vm"].auth` | `serviceAccount`; optional `project`, `credentialFile` (a workload identity federation config, used instead of your application default credentials) |
+| `api-key` | a route's `auth.credential` (`upstream-proxy`) | `key` |
+| `oauth2-client` | a route's `auth.credential` (`upstream-proxy`) | `tokenUrl`, `clientId`, `clientSecret`; optional `audience` |
+| `netbird-pat` | `.plugins["netbird"].auth` | `key`: a personal access token (of a service user that may manage setup keys and peers), which stays on the host; optional `managementUrl` (a self-hosted server, serving the REST API under `/api` too) |
+| `netbird-setup-key` | `.plugins["netbird"].auth` | `key`, handed to the container as is (weaker than a `netbird-pat`); optional `managementUrl` (a self-hosted server) |
+| `claude-token` | `.agents["claude"].auth` | `token`, from `claude setup-token` |
+| `copilot-token` | `.agents["copilot"].auth` | `token`: a fine-grained PAT with "Copilot Requests", or a Copilot/`gh` OAuth token |
+
+### Authentication settings
+
+- **AUTH-17** The sandbox shall let a plugin or agent declare a setting of type `auth` naming the authentication type it takes and, in `fills`, which of its own variables each field of the entry fills; the sandbox shall set those variables from the named entry and nothing else shall set them.
+
+```json
+{"key": "auth", "env": "GCP_VM_AUTH", "type": "auth", "auth": "gcp-service-account", "label": "Service account",
+ "fills": {"serviceAccount": "GCP_VM_SERVICE_ACCOUNT", "project": "GCP_VM_AUTH_PROJECT"}}
+```
+
+- **AUTH-18** Where a setting is a list of `{kind, auth}` entries declaring `kinds` (token-auth's `tokens`), the sandbox shall send each entry's authentication to its kind's variable and fill that kind's `fills` variables, as an `auth` setting of its own would.
+
+```json
+"kinds": {"github-app": {"env": "GH_AUTH", "fills": {"appId": "GH_APP_ID", "privateKeyFile": "GH_PRIVATE_KEY_FILE"}}}
+```
+
+- **AUTH-19** Where an authentication setting has no `fills` (a route's `credential`; netbird's `auth`, which takes a `netbird-pat` or a `netbird-setup-key`), the setting shall only name the entry, and its owner shall read the authentication file itself from `$SANDBOX_AUTH_FILE`, which run.sh shall hand every stage.
+
+## Settings
+
+### Sandbox and agent settings
+
+- **SET-01** The sandbox shall run the agent named by `agent`, a directory name under `agents/` (default `claude`).
+- **SET-02** Where `agentVersion` is set, the sandbox shall pin the agent CLI to that version; otherwise it shall use the latest release, checked on every run.
+- **SET-03** The claude agent shall run Claude Code with the `claude-token` authentication named by `.agents["claude"].auth`.
+- **SET-04** If `.agents["claude"].auth` is not set, `homeMount` is off, and no plugin provides the agent's credentials, then the sandbox shall refuse the run (the setting is required).
+- **SET-05** The claude agent shall run Claude Code at the reasoning effort `.agents["claude"].effort`: `low`, `medium` (default), `high`, `xhigh`, `max`.
+- **SET-06** Where `.agents["claude"].model` is set, the claude agent shall start Claude Code on that model, an alias (`opus`) or a full id; otherwise on Claude Code's own default.
+- **SET-08** The claude agent shall copy `.agents["claude"].homeDir` (default `$HOME/.claude`) as the agent's `~/.claude`.
+- **SET-09** The copilot agent shall run Copilot with the `copilot-token` authentication named by `.agents["copilot"].auth`.
+- **SET-10** If `.agents["copilot"].auth` is not set, `homeMount` is off, and no plugin provides the agent's credentials, then the sandbox shall refuse the run (the setting is required).
+- **SET-12** The copilot agent shall copy `.agents["copilot"].homeDir` (default `$HOME/.copilot`) as the agent's `~/.copilot`.
+
+### Target branch
+
+- **SET-13** The sandbox shall take `targetBranch` from the role's settings per project group (`groupSettings.<group>.targetBranch`), default the repo's default branch, and hand it to every stage as `TARGET_BRANCH`.
+- **SET-14** Where the project sets no `baseBranch`, the git-workspace plugin shall cut runs from `targetBranch`.
+- **SET-15** Forge plugins shall open pull requests against `targetBranch` (token-auth's `gh` adds `--base`).
+- **SET-16** Where `targetBranch` contains `{branch}` (e.g. `integration/{branch}`), the git-workspace plugin shall expand it to the run's own branch in the container, where `TARGET_BRANCH` shall then be the expanded name; runs shall not be cut from it, and origin need not have it at start.
+- **SET-17** Where `roleTargetBranch` is `false`, the sandbox shall not apply the role's `targetBranch` for the project's group to this project, keeping its work on the repo's default branch (default: `true`).
+
+### Plugin settings
+
+- **SET-18** The sandbox shall run a plugin only where `.plugins["<name>"].enabled` is on; every plugin shall be off until switched on.
+- **SET-19** The token-auth plugin shall hold the short-lived tokens listed in `.plugins["token-auth"].tokens` (a role's, per project group): `{"kind": "github-app" | "gcp-service-account", "auth": <authentication>}`, one per kind (default none).
+- **SET-20** The git-workspace plugin shall cut the run's branch from `.plugins["git-workspace"].baseBranch`; by default from the role's `targetBranch` for the project's group unless it names `{branch}`, else from the repo's own default branch via `origin/HEAD`.
+- **SET-21** While `.plugins["git-workspace"].branchGuard` (a project group's; default `true`) is on, the git-workspace plugin shall let the agent's git push only its own branch, through a `pre-push` hook for every agent; `git push --no-verify` shall skip it.
+- **SET-22** The git-workspace plugin shall commit with `.plugins["git-workspace"].userName` and `.userEmail` (a project group's); by default the branch prefix and `<prefix>@sandbox.local` when a prefix is set, else the agent manifest's identity.
+- **SET-23** The git-workspace plugin shall begin the per-run branch name with `.plugins["git-workspace"].branchPrefix` (a project group's); by default the agent manifest's `branchPrefix`, else the agent's directory name.
+- **SET-24** Where `.plugins["permissions"].sudo` is `true`, the permissions plugin shall grant passwordless `sudo` for any command (default `false`).
+- **SET-25** The permissions plugin shall let the agent `sudo` the tools listed in `.plugins["permissions"].tools` without full sudo: any of `apt`, `npm`, `pip`, `chown`, `mount`, `network`, `tcpdump`, `strace` (default none).
+- **SET-26** Where `.plugins["permissions"].homeInstalls` is `true`, the permissions plugin shall make `npm install -g` (with the project's Node, project-setup's `.node`) and `pip install` install into the agent's home (default `false`).
+- **SET-27** Where `.plugins["permissions"].docker` is `true`, the permissions plugin shall give the sandbox a Docker daemon of its own, under the host's Sysbox runtime (default `false`).
+- **SET-28** Where `.plugins["permissions"].kvm` is `true`, the permissions plugin shall give the sandbox the host's `/dev/kvm` and QEMU, for accelerated VMs (default `false`).
+- **SET-29** The ca-certs plugin shall add the extra root certificates (PEM or DER) from the host directory `.plugins["ca-certs"].dir` (default `/usr/local/share/ca-certificates`).
+- **SET-30** Each plugin's own section may hold further settings, declared in its manifest and shown in the settings form.
+
+### Environment
+
+- **SET-31** The sandbox shall take from the environment only where its files are: `SANDBOX_PROJECTS_DIR` (default `~/.config/claude-sandbox/projects`) and `SANDBOX_AUTH_FILE` (default `~/.config/claude-sandbox/auth.json`, see [Authentications](#authentications)).
+- **SET-32** When the web UI starts `run.sh`, the web UI shall set `SANDBOX_WEB_BIND` (the address it listens on) and `SANDBOX_WEB_NAME` (the host name its `--bind` gave for it).
+- **SET-33** Plugins that publish what a session serves shall default to the host name in `SANDBOX_WEB_NAME`.
+- **SET-34** Where the web UI is served through `serve-oauth.sh`, the web UI shall set `SANDBOX_WEB_SUBDOMAINS=1`, and what a session serves shall be reached through the web UI's subdomains, behind its sign-in.
+
+### Mounts and ownership
+
+- **SET-35** The sandbox's core shall add no volume mounts to the container; mounts shall come only from plugins via `pass_mount`.
+- **SET-36** The sandbox shall give the agent's user, `node`, the uid of whoever runs `run.sh`, so that what is mounted from the host is the agent's own and what the agent writes in `/workspace` belongs to the user; a web server running as a service user (not uid 1000) shall still hand its sessions a `~/.claude` they can read, and be able to delete a run's mirror afterwards.
+
+## Web UI
+
+### Installation and launch
+
+- **WEB-01** When `./install.sh` is given one or more `--project <dir>` options, the installer shall build the web UI and configure each given directory's repo (its `origin`) as a project.
+
+```bash
+./install.sh --project ~/code/my-repo --project ~/code/other-repo   # builds the UI, configures the projects
+claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR, --allow-host NAME)
+```
+
+- **WEB-02** When `claude-sandbox-web` is run, the web UI server shall serve the web UI on `http://127.0.0.1:8787` by default.
+- **WEB-03** Where `--port N` is given, the web UI server shall listen on port `N`.
+- **WEB-04** Where `--projects DIR` is given, the web UI server shall read the projects from `DIR`.
+- **WEB-05** Where `--allow-host NAME` is given, the web UI server shall accept requests whose Host is `NAME`.
+- **WEB-06** The web UI shall treat each `<name>.json` file in `~/.config/claude-sandbox/projects` as a project.
+- **WEB-07** The web UI server shall need only `python3` and [uv](https://docs.astral.sh/uv/) on the host, and shall not need `gh`.
+- **WEB-08** When the web UI server is started, it shall keep its uv environment in sync.
+- **WEB-09** If the web pages have not been built, then the web UI server shall answer page requests with 503 and say that the pages are not built.
+- **WEB-10** When `./install.sh` is run, or `npm ci && npm run build` is run in `web`, the build shall produce the web pages (Node 20 or later, with npm) that the server hands out.
+- **WEB-11** The web UI shall pick its page by the address: `/` shall show the dashboard and `/chat#<id>` the conversation of session `<id>`.
+
+### Network exposure
+
+### Google sign-in
+
+- **WEB-15** When `drivers/web/serve-oauth.sh` is run, it shall run the web UI server on `127.0.0.1:8786` (overridable by `SANDBOX_WEB_UPSTREAM_PORT`) and [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) (installed separately) on `0.0.0.0:4180` in front of it with Google sign-in.
+
+```bash
+export OAUTH2_PROXY_CLIENT_ID=... OAUTH2_PROXY_CLIENT_SECRET=... \
+       OAUTH2_PROXY_COOKIE_SECRET=$(openssl rand -hex 16)
+drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levatioai.com] [-- oauth2-proxy flag...]
+```
+
+- **WEB-16** `serve-oauth.sh` shall take the OAuth client from `OAUTH2_PROXY_CLIENT_ID`, `OAUTH2_PROXY_CLIENT_SECRET` and `OAUTH2_PROXY_COOKIE_SECRET`, the public host name from `--host`, the proxy port from `--port` (default `4180`), the permitted email domain from `--domain` (default `levatioai.com`), and shall pass any arguments after `--` on to oauth2-proxy.
+- **WEB-17** While behind `serve-oauth.sh`, the web UI shall let through only accounts of the one configured email domain.
+- **WEB-18** The OAuth client shall be a Google Cloud *Web application* client with the redirect URI `https://<host>/oauth2/callback`, created in the Console (Google Auth Platform → Clients), since Google has no API, and so no Terraform resource, for these clients; a consent screen of type **Internal** additionally keeps out every account outside the Workspace.
+- **WEB-19** Since oauth2-proxy sets its cookie `Secure`, the signed-in web UI shall be served over HTTPS, either behind a TLS proxy or by passing `-- --https-address=:443 --tls-cert-file=... --tls-key-file=...`.
+
+### Demo servers behind sign-in
+
+- **WEB-20** While behind `serve-oauth.sh`, the web UI shall serve each session's demo server (see [Dev server](#dev-server)) behind the same sign-in on its own subdomain `https://<RUN_ID>-<port>.<host>/`, which requires a DNS record and TLS certificate for `*.<host>` (over NetBird: a wildcard DNS record for the peer's address).
+- **WEB-21** The sign-in proxy shall set its cookie for the whole domain, keeping the name `_oauth2_proxy`.
+- **WEB-23** The demo servers shall listen on `127.0.0.1` only, whatever address the web UI server has.
+- **WEB-24** The web UI server shall pass the Host header through to the demo unchanged, so a demo that checks it must accept the subdomain.
+- **WEB-25** Where `--allow-host <host>` is given, this repo's own server shall accept `<RUN_ID>-<port>.<host>`; where `--allow-host .<host>` is given, it shall accept any name under `<host>`.
+- **WEB-26** When a user signs in from a demo's page (an expired cookie), the web UI shall land them on the dashboard, after which the demo's button works.
+
+### Dashboard: starting a session
+
+- **WEB-27** The web UI home page shall be a dashboard of all the user's sandboxes.
+- **WEB-28** The dashboard shall show on top a box to start a session by writing its first message, with the project it is for beside it.
+- **WEB-29** Where more than one role exists, the start box shall offer the role the session runs as, defaulting to the first role, and every project shall be startable as every role.
+- **WEB-30** Where the chosen project has open pull requests on a branch of its repo, the start box shall offer a third pick that puts the session on that pull request's branch instead of a new branch of its own (`run.sh --branch`, given again on resume), so a reviewer reads the pull request where it is and a coder pushes follow-ups to it.
+
+### Dashboard: running sessions and projects
+
+- **WEB-31** The dashboard shall show, under the start box on the left, what is **running now**, grouped by project, as a **window** per running session, with the sessions waiting on the user's answer first.
+- **WEB-32** Each running session's window shall say what it was asked and what it is doing right now, with its pull request, its demo server and, top right, its stop button.
+- **WEB-33** While no session is running, the dashboard shall omit the running-now side and let the projects take the width.
+- **WEB-34** The dashboard shall show on the right every listed **project** with what its plugins list (its issues), its ended sessions at the foot of its panel, and a **+** button for a new session (`run.sh --project <name> --chat`).
+- **WEB-35** The web UI shall not offer a shell on the host machine, since the server runs as the user and a shell would be the user's account to anyone who reaches the page.
+- **WEB-36** Sessions shall be held by the [session daemon](ARCHITECTURE.md#the-session-daemon), not the web UI server, so a restart of the server (the dashboard's update button, say) cuts no session off and a session something else started for the user is shown on the dashboard too.
+- **WEB-37** If a session's holder went without saying how it ended (the machine rebooted), then the web UI server shall resume it once Docker answers, and the session shall carry on as it was.
+
+### Dashboard: plugin-provided project content
+
+- **WEB-38** The web UI shall draw what a project shows beyond its sessions from what `run.sh --web` prints for the project, which is what each enabled plugin's `web.sh` described, not from the web UI itself.
+- **WEB-39** When a plugin is switched off for a project, the web UI shall no longer show that plugin's part of the page.
+- **WEB-40** Where `token-auth` has a github-app token and the project's `origin` is on GitHub, the dashboard shall list the project's open pull requests with their CI status, and its issues, using a token of the project's GitHub App (which needs read access to issues, checks and commit statuses, and write to pull requests to close one).
+- **WEB-41** The dashboard shall make each listed pull request and issue a link to its GitHub page, opening one tab per item and bringing that tab to the front when it is already open.
+- **WEB-42** Where `git-workspace` is enabled, the web UI shall recognise its per-run branches among the pull requests and list the files a run changed (left of its chat on a wide screen, behind a button in its header on a narrow one).
+- **WEB-43** Where `vs-code` is enabled, the web UI shall say where a run's checkout is.
+- **WEB-44** When a pull request is on a per-run branch (`<prefix>/<date>-<RUN_ID>`), the dashboard shall give it a **Resume** button that runs `run.sh --resume <RUN_ID>`; an ended session in the list shall have one too.
+- **WEB-45** When the user clicks an issue's **Resolve**, the web UI shall start a new session whose first message (`run.sh --task`) names the issue and tells the agent to read it with `gh issue view`, fix it with tests, push and open a pull request that closes it, so that the agent begins on it straight away.
+- **WEB-46** Seeing the resolving pull request's CI through to green shall be part of every session's briefing (`token-auth`'s github-app), not of the Resolve task.
+
+### Claude sign-in state
+
+- **WEB-47** When the dashboard loads, and each time it comes back into view, the web UI shall check whether the server's Claude is signed in (`claude auth status`).
+- **WEB-48** If the server's Claude is signed out, then the dashboard shall ask whether to sign in again.
+- **WEB-49** When the user answers **Not now**, the dashboard shall not ask again until Claude has been seen signed in once more.
+
+### Project settings form
+
+- **WEB-50** When the user clicks a project's gear button, the web UI shall open the project's settings, saved to the project's file (its repo and its project group among them), showing only the settings made in that project's file (a role's and this machine's are in their own forms).
+- **WEB-51** The settings form shall be drawn from what the sandbox, each agent and each plugin declare (see [Declaring settings](ARCHITECTURE.md#declaring-settings)): a switch per plugin and, per setting, a toggle, text field, number field, dropdown, list or name/value editor.
+- **WEB-52** The settings form shall show each setting's default and offer a **reset** that unsets the setting again.
+- **WEB-53** The settings form shall offer a filter that narrows the form.
+- **WEB-54** The settings form shall offer a **JSON** view that edits the whole file.
+- **WEB-55** When settings are saved, the web UI server shall check every declared value against its type before writing.
+- **WEB-56** When settings are saved, the web UI server shall keep whatever the file holds that the form has no control for.
+- **WEB-57** When a settings file is saved, the next session shall read the file.
+
+### Settings menu
+
+- **WEB-58** The web UI shall offer a menu (a sidebar on a desk, **⋯** on a phone) that opens the settings, a sheet per layer.
+- **WEB-59** Every settings sheet shall be headed by its path (e.g. `Projects / work / my-app`), with the layers above it linking back to them.
+- **WEB-60** Where a settings form has several sections, the web UI shall list them in a nav on its left and show the one picked there.
+- **WEB-61** The web UI shall light a section's lamp when the file holds something of that section, and shall say so for a plugin that is switched off.
+
+#### General
+
+- **WEB-62** The **General** sheet shall hold this machine's settings: the user's [authentications](#authentications), an entry each with the fields of its type, saved readable by the user alone, and the rest of this machine's settings (`settings.json`: its CA certificates…).
+- **WEB-63** The **General** sheet's JSON view shall hold both files, under `auth` and `machine`.
+- **WEB-64** When the user clicks **Update and restart** under **Server**, the web UI server shall pull main, run `install.sh` and restart the server.
+
+#### Projects
+
+- **WEB-65** The **Projects** sheet shall list the project groups, each with its projects, letting a group be added first and its projects (a name and its repo) under it, all added and deleted at once.
+- **WEB-66** When a project is deleted, the web UI shall delete only the project's file.
+- **WEB-67** If a project to be deleted has sessions, then the web UI shall refuse the deletion.
+- **WEB-68** When a project group is deleted, the web UI shall delete its settings with it.
+- **WEB-69** If a project group to be deleted still contains a project or a role, then the web UI shall refuse the deletion.
+- **WEB-70** When a group's row is clicked, the web UI shall open the group's settings (`groups/<name>.json`: who works on the repo, for every project of it); when a project's row is clicked, it shall open the project's settings.
+
+#### Agents
+
+- **WEB-71** The **Agents** sheet shall have a section per agent, showing what it takes from this machine (its config directory, whether it is mounted, its token; in `settings.json`) and what the agent adds.
+- **WEB-72** When the user clicks Claude's **Sign in to Claude**, the web UI server shall run `claude auth login` on the server (its `~/.claude`, which `CLAUDE_HOME_MOUNT` copies for each session) and a new tab shall go on to claude.com's sign-in (see an agent's [`signIn`](#agents)).
+- **WEB-73** When the user pastes the code that the sign-in page ends on into the dialog on the dashboard, the web UI shall sign the server's Claude in, and the running sessions' copies of `~/.claude` shall take the new login.
+
+#### Roles
+
+- **WEB-74** The **Roles** sheet shall list the roles (`roles.json`), added and deleted at once, each opening as a form of its label, description and briefing and a section per project group with its authentication methods there.
+
+### Session chat
+
+- **WEB-75** When a session is opened, the web UI shall show it in a browser tab of its own as a **chat**.
+- **WEB-76** The chat shall show the user's messages, the agent's answers (markdown, streamed as it writes), what the agent thought, and a line per tool call that opens to show what went in and what came back: an edit as a diff, a command with its output, a subagent with its own calls inside.
+- **WEB-77** The chat shall render markdown without ever rendering it as HTML.
+- **WEB-78** The chat shall show the agent's plan above the composer.
+- **WEB-79** When the agent asks the user a question, the chat shall show it as a card with its choices.
+- **WEB-80** When the user types `/` in the composer, the chat shall offer the agent's own slash commands and skills.
+- **WEB-81** The composer shall offer the agent's models and effort levels.
+- **WEB-82** When the user clicks the stop button or presses **Esc**, the web UI shall interrupt the agent.
+- **WEB-83** When the user clicks a session whose tab is already open, the web UI shall bring that tab to the front instead of opening a second one.
+- **WEB-84** Every session in the web UI shall be a chat; if an agent has no `chat.mjs`, then it cannot be started with `--chat` and shall have no place in the web UI (it is run with `run.sh` in a terminal).
+- **WEB-85** The chat bridge shall drive the same CLI the terminal would, through the vendor's own SDK, so that settings, hooks, MCP servers, skills, slash commands and the run's conversation are the ones the terminal has, and a run started in one can be resumed in the other.
+
+### Session start-up
+
+- **WEB-86** The web UI shall show the chat from the first moment a session is started.
+- **WEB-87** While the image builds and the sandbox boots, the chat shall show what the boot prints.
+- **WEB-88** While the agent is not yet ready, the web UI server shall keep whatever the user writes and hand it to the agent, in order, the moment the agent is ready (an issue's **Resolve** is simply a session whose first message is already written).
+
+### Side chats
+
+- **WEB-89** Where the agent's bridge takes side chats (Claude's does, Copilot's not yet), the web UI shall show right of the chat its **side chats**: questions about the conversation, asked while the agent works on, which the agent never hears of.
+- **WEB-90** Each side chat shall be a tab with a conversation of its own, in which the user can ask again or open another.
+- **WEB-91** With every side-chat question, the side chat shall be given what the run's conversation said since its last question; it may read the files and it shall change nothing.
+- **WEB-92** Side chats shall be kept with the session and come back with a resumed run.
+
+### Layout and appearance
+
+- **WEB-93** While on a wide screen, the web UI shall show the changed files and the side chats as panels on either side of the chat.
+- **WEB-94** When the user drags a panel's edge (or focuses it and uses the arrow keys), the web UI shall resize the panel; when the user double-clicks the edge, it shall restore the panel's first width.
+- **WEB-95** When the user clicks the button at a panel's end of the header, the web UI shall put the panel away.
+- **WEB-96** The browser shall remember both panels' widths and visibility.
+- **WEB-97** While on a narrow screen, the web UI shall open the changed files and the side chats each over the chat from its button.
+- **WEB-98** The pages shall follow the browser's light or dark setting, and the switch in their header shall pin one.
+- **WEB-99** The pages shall be laid out for a phone as well as a desk.
+- **WEB-100** While on a touch keyboard, Enter shall start a new line and the send button shall send.
+
+### Session lifecycle
+
+- **WEB-101** A session shall run until the user ends it: closing its tab, or the whole browser, shall leave it running, and clicking it shall open it again with the whole conversation.
+- **WEB-102** When the user clicks **Stop** (the red square, on its window and in its tab), the web UI shall remove the session's container and keep it listed among its project's ended sessions, its tab showing how it ended, so it can be read and resumed with the play button.
+- **WEB-103** When a stopped chat is resumed, it shall carry on as it was stopped: one stopped mid-turn or mid-question shall be told so (in a tag its replay leaves out), and what was typed or picked before its agent was ready shall still reach it.
+- **WEB-104** When the user clicks **Delete** (the trash can, in its tab and on an ended session), the web UI shall stop the session if it still runs, remove it from the list and close its tabs: its chat, VS Code and its pull request (the last two only while the page that opened them has not been reloaded).
+- **WEB-105** When a run is resumed, the web UI shall bring back the agent's conversation as well as the branch, each run's conversation being keyed to its RUN_ID (Claude Code `--session-id`, Copilot `--name`).
+- **WEB-106** Where Claude's `CLAUDE_HOME_MOUNT` / Copilot's `COPILOT_HOME_MOUNT` (the run's copy) mounts the agent's home directory from the host (both on by default), the transcript shall outlive the container.
+- **WEB-107** If the agent's home directory is not mounted from the host, then a resumed run shall start a new conversation on the old branch.
+
+### VS Code
+
+- **WEB-108** When the user clicks the VS Code icon in a session's tab, the web UI shall open VS Code in the browser on that run's checkout (its mirror of `/workspace`, MIR-01), one tab per run.
+- **WEB-109** Each run's VS Code shall run in a Docker container of its own (`claude-sandbox-vscode-<uid>-<RUN_ID>`), not on the host machine.
+- **WEB-110** When VS Code is first opened, the web UI shall build its image (`claude-sandbox-vscode`: Debian, VS Code's standalone CLI and its server, a pinned release checked against its SHA-256, a minute or two) and start `code serve-web` in it, accepting the VS Code Server license terms on the user's behalf.
+- **WEB-111** The VS Code container shall run as the user, with no capabilities and no network, and shall see only that run's mirror, the run's own data directory (`~/.local/share/claude-sandbox/vscode/<RUN_ID>`: extensions, settings) and its socket's directory; nothing shall be shared between runs.
+- **WEB-112** When the run's last session is deleted, the web UI shall remove the VS Code container and that data directory.
+- **WEB-113** The checkout's tasks, debug configs, `.git/config` and the integrated terminal shall all run in the VS Code container, never on the host machine.
+- **WEB-115** VS Code shall have Copilot's chat switched off (`chat.disableAIFeatures`).
+- **WEB-116** VS Code shall listen on a unix socket only the user can reach and be served under `/plugins/vs-code/<RUN_ID>/` of the web UI itself, so there is no second port to open or to forward over an SSH tunnel.
+- **WEB-117** The user should not run `git` or an editor of their own in the mirror, since those run on the host machine (see the plugin's description).
+
+### Development server
+
+- **WEB-118** When `npm run dev` is run in `web` alongside the server, it shall serve the pages with hot reload and pass `/api` on to the server on port 8787.
+
+## Agents
+
+- **AGT-01** The sandbox shall run exactly one agent per container, chosen with `AGENT`.
+- **AGT-02** Where `AGENT` is unset, the sandbox shall run the `claude` agent.
+- **AGT-03** The sandbox shall support the agents `claude` (Claude Code, `@anthropic-ai/claude-code`, npm) and `copilot` (GitHub Copilot CLI, `@github/copilot`, npm).
+- **AGT-04** When the image is built, the sandbox shall ship every agent's files in the image but run only the selected agent's `install.sh`, so that an unused agent's binaries stay out of the image.
+- **AGT-05** The sandbox shall tag the image per agent, so that switching between agents does not rebuild the image.
+
+### claude
+
+- **AGT-06** The claude agent shall take its credentials either from a `claude-token` authentication named by `CLAUDE_AUTH`, or from the user's login with `CLAUDE_HOME_MOUNT`.
+- **AGT-07** Where `CLAUDE_HOME_MOUNT` is not set, the claude agent shall treat it as on.
+- **AGT-08** The claude agent shall keep both kinds of credential on the host, behind the [credential proxy](ARCHITECTURE.md#the-credential-proxy).
+- **AGT-09** The claude agent shall be launched as `claude --dangerously-skip-permissions --effort ${CLAUDE_EFFORT:-medium} --model ${CLAUDE_MODEL:-opus} [--append-system-prompt briefing]` (effort default `medium`, model default `opus`, briefing appended only when there is one).
+- **AGT-10** The claude agent shall declare an `anthropic` route for the credential proxy to Anthropic's API, allowing only the paths `/v1/messages` and `/v1/models` with the methods `GET` and `POST`.
+- **AGT-11** Where `CLAUDE_AUTH` names a `claude-token`, the `anthropic` route shall add that token; otherwise it shall add the user's login from `~/.claude/.credentials.json`.
+- **AGT-12** When the user's login needs refreshing, the credential proxy shall refresh it itself on the host, under a lock on the `~/.claude` directory, and write it back, so that the user's own Claude Code on the host keeps working with it.
+- **AGT-13** When the user signs in on the dashboard, the `anthropic` route shall use the new login at once.
+- **AGT-14** The claude agent's container shall get `ANTHROPIC_BASE_URL=http://127.0.0.1:47920` and `CLAUDE_CODE_OAUTH_TOKEN=proxied-on-the-host`.
+- **AGT-15** If a plugin supplies Claude's credentials itself (`agent_auth_provide`) and neither `CLAUDE_AUTH` nor the login is used, then the claude agent shall declare no `anthropic` route.
+
+#### MCP servers
+
+- **AGT-16** The claude agent shall let a run reach only the MCP servers its `mcp` setting allows, in the form `{"connectors": [...], "servers": [...]}`.
+- **AGT-17** The claude agent's `mcp` setting shall be of scope `role`, so that a role sets it per project group (`groupSettings`).
+- **AGT-18** If the `mcp` setting is unset, then the run shall reach no MCP server except the image's own Playwright one.
+- **AGT-19** The settings form shall list the user's MCP connectors and servers on this machine with a checkbox each, and the run shall reach what is ticked (agent.json's `suggest`).
+- **AGT-20** The `connectors` list shall name claude.ai connectors by name or id.
+- **AGT-21** When a run starts, the host shall list the user's claude.ai connectors with the user's login.
+- **AGT-22** If the only credential is a `claude-token`, then the host shall not be able to list claude.ai connectors (a `claude-token` cannot list them).
+- **AGT-23** The claude agent shall put each allowed connector into the run's config as an `http` server named `claude_ai_<Name>` at `http://127.0.0.1:47921/v1/mcp/<id>`, with the session headers Claude Code sends its own connectors (`X-Mcp-Client-Session-Id`, `X-Claude-Code-Session-Id`, one id per start).
+- **AGT-24** If a connector request lacks those session headers, then the credential proxy shall answer 400.
+- **AGT-25** The credential proxy shall forward connector requests over the route `claude-connectors` to `https://mcp-proxy.anthropic.com`, letting through only the connector paths, with the user's login.
+- **AGT-26** The claude agent in the container shall list no claude.ai connectors itself (`ENABLE_CLAUDEAI_MCP_SERVERS=false`).
+- **AGT-27** The `servers` list shall name MCP servers of the user's Claude config (`claude mcp add --scope user`, in `~/.claude.json`, or a `.claude.json` in `$CLAUDE_HOME_DIR`).
+- **AGT-28** Where an allowed server is remote (`http`, `sse`), the claude agent shall give it a credential-proxy route of its own, `mcp-<name>`, on a port from 47922 on, to its origin (for an `http` server, its path alone), with the headers the user's config gives it and the OAuth token the user's Claude Code keeps for it (`mcpOAuth`).
+- **AGT-29** When a remote MCP server's OAuth token needs refreshing, the host shall refresh it on the host where the server's authorization server says how.
+- **AGT-30** Where an allowed server is `stdio`, the claude agent shall run it in the container as configured, and the agent shall have whatever its `env` holds.
+- **AGT-31** The run's `~/.claude.json` shall contain the allowed connectors and servers and Playwright's, and no others.
+- **AGT-32** If the `mcp` setting names a connector or server that does not exist, then the sandbox shall stop the start, saying which ones there are.
+
+```json
+// roles.json
+{"coder": {"groupSettings": {"work": {"agents": {"claude": {"mcp": {
+  "connectors": ["Linear"], "servers": ["sentry"]}}}}}}}
+```
+
+### copilot
+
+- **AGT-33** The copilot agent shall take its credentials either from a `copilot-token` authentication named by `COPILOT_AUTH`, or from the user's `copilot login` with `COPILOT_HOME_MOUNT`.
+- **AGT-34** Where `COPILOT_HOME_MOUNT` is not set, the copilot agent shall treat it as on.
+- **AGT-35** If `COPILOT_HOME_MOUNT` is `0`, then the copilot agent shall require `COPILOT_AUTH`.
+- **AGT-36** The copilot agent shall keep both kinds of credential on the host, behind the [credential proxy](ARCHITECTURE.md#the-credential-proxy).
+- **AGT-37** The copilot agent shall be launched as `copilot --allow-all [-i briefing]` (briefing passed only when there is one).
+- **AGT-38** While `COPILOT_HOME_MOUNT` is on, the copilot agent shall mount a per-run copy of `~/.copilot` (or `$COPILOT_HOME_DIR`) at `/home/node/.copilot`, kept at `~/.local/state/claude-sandbox/copilot-home/<RUN_ID>`.
+- **AGT-39** The copilot agent shall keep the run's sessions (`session-state/`) across starts until the run's session is deleted in the web UI.
+- **AGT-40** The copilot agent shall copy nothing of the per-run home back to the user's `~/.copilot`.
+- **AGT-42** If `config.json` is not JSON, then the copilot agent shall not copy it at all.
+- **AGT-43** The copilot agent shall declare a `github` route for the credential proxy to GitHub's API, allowing only its `/copilot_internal/` paths with `GET` and `POST`.
+- **AGT-44** The copilot agent shall declare a `copilot-api` route for the credential proxy to the Copilot API GitHub names for the account (`/copilot_internal/user`'s `endpoints.api`), asked on the host at each start.
+- **AGT-45** If the host cannot determine the account's Copilot API endpoint, then the `copilot-api` route shall use `https://api.githubcopilot.com`.
+- **AGT-46** Where `COPILOT_AUTH` names a `copilot-token`, both Copilot routes shall add that token; otherwise they shall add the token of the account `copilot login` last signed in, as stored by Copilot CLI in `config.json` when it stores tokens as plain text (no system keychain, or `"storeTokenPlaintext": true`).
+- **AGT-47** If the user's Copilot login is stored in a system keychain, then the copilot agent shall not be able to use it, and the user shall pick a `copilot-token` instead.
+- **AGT-48** The copilot agent's container shall get `COPILOT_DEBUG_GITHUB_API_URL=http://127.0.0.1:47930`, `COPILOT_API_URL=http://127.0.0.1:47931` and `COPILOT_GITHUB_TOKEN=proxied-on-the-host`, so that Copilot CLI (1.0.120) sends every request of both APIs through the proxy.
+- **AGT-50** Where a plugin supplies the agent's credentials itself (`agent_auth_provide` in that plugin's `host.sh`), the agent's host stage shall skip its own token check.
+
+## Workspace mirror
+
+- **MIR-01** When a plugin's host stage asks for it, the sandbox shall mirror the container's `/workspace` into `~/.agent-workspaces/<repo>-<date>-<RUN_ID>` on this machine, named after the checkout or the repo in its git URL, and hand its path to every later stage.
+- **MIR-02** The sandbox shall make at most one mirror per run, whichever and however many plugins ask for it, and none when no plugin asks.
+- **MIR-03** When a run is resumed, the sandbox shall reuse the directory that carries the run's RUN_ID, emptied first, since a clone needs an empty target.
+- **MIR-04** When the container exits, the sandbox shall always remove the mirror, including what the agent's own containers wrote there as another user (removed by root in a throwaway container of the sandbox's image, with no network).
+- **MIR-05** If the sandbox cannot remove everything in a mirror, then it shall say how to: `sudo rm -rf '<dir>'`.
+- **MIR-06** The mirror's place shall be no setting: `~/.agent-workspaces`, whatever the environment exports.
+- **MIR-07** The web UI shall run a plugin's page commands (`web_command`) in a run's mirror, and run none for a run that has no mirror.
+
+## Plugins
+
+### Enabling plugins
+
+- **PLG-01** The sandbox shall ship all plugins in the image, each one off until switched on.
+- **PLG-02** Where a plugin has a switch, the sandbox shall run that plugin when the project's file switches it on via `.plugins["<name>"].enabled`, accepting `true`/`false` or `1|yes|on` / `0|no|off`.
+- **PLG-03** If a plugin's `.plugins["<name>"].enabled` holds a value other than `true`, `false`, `1`, `yes`, `on`, `0`, `no` or `off`, then the sandbox shall abort the run.
+- **PLG-04** Where a plugin is enabled by its settings (`"enabledBy": "settings"`), the sandbox shall run it, without a switch, once the run's configuration (the project's file, its group's, its role's) gives any of its settings a value other than an empty one (`null`, `""`, `[]`, `{}`).
+- **PLG-05** The sandbox shall enable by settings: git-workspace (its repo, or another of its settings), token-auth (set up by its role), permissions, virtualization and project-setup (a switch or a list of theirs set), and upstream-proxy (a route).
+- **PLG-06** When a form leaves a switch of a settings-enabled plugin at its default, the sandbox shall leave it unset, so that with none of its switches on the plugin stays off.
+- **PLG-07** The project's form shall show a settings-enabled plugin only where it has settings to make there.
+- **PLG-08** If a plugin's `requiredAgent` is not the running agent, then the sandbox shall skip that plugin however it is set, and keep its settings in the file for when that agent runs again.
+- **PLG-09** The sandbox shall install into the image only the enabled plugins, so that a disabled plugin's dependencies stay out of the image.
+- **PLG-10** When the set of enabled plugins changes, the next `./run.sh` shall rebuild the affected image layers.
+- **PLG-11** While all plugins are disabled, or none is shipped, the sandbox shall start the agent plain, in an empty `/workspace` with no GitHub access.
+- **PLG-12** Each plugin shall work whether or not any other plugin is enabled.
+
+### ca-certs
+
+- **CA-01** The ca-certs plugin shall be off by default and available for any agent.
+- **CA-02** Where the ca-certs plugin is enabled, it shall install the host's extra root CAs (or those in `$CA_CERTS_DIR`) into the container's trust store, so HTTPS from inside the sandbox verifies like it does on the host.
+- **CA-03** Where the ca-certs plugin is enabled, it shall set `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` in the container.
+
+### netbird
+
+- **NB-01** The netbird plugin shall be off by default and available for any agent.
+- **NB-02** Where the netbird plugin is enabled, it shall install the NetBird client and enrol the container as its own peer named `sandbox-<RUN_ID>`, adding `NET_ADMIN` and `/dev/net/tun` to the container.
+- **NB-03** Where the netbird plugin uses a `netbird-pat` authentication (`NB_AUTH`), the host shall mint a single-use, ephemeral setup key for each run, expiring after `keyExpiry` seconds (default 600) and joining only the configured `groups`.
+- **NB-04** Where the netbird plugin uses a `netbird-pat` authentication, the PAT shall never enter the container.
+- **NB-05** When a run using a `netbird-pat` authentication ends, the host shall delete the run's setup key and the run's peer.
+- **NB-06** Where the netbird plugin uses a `netbird-setup-key` authentication (the weaker fallback), the plugin shall pass the key into the container as is, where it is readable and reusable by the agent while valid.
+
+### token-auth
+
+- **TOK-01** The token-auth plugin shall be available for any agent and run when its role sets up tokens.
+- **TOK-02** The token-auth plugin shall own every short-lived token the sandbox holds, minted on the host from what never enters the container and refreshed for the life of the run.
+- **TOK-03** The token-auth plugin shall accept one entry of `tokens` per kind at most, each naming one of the user's [authentications](#authentications) of that kind.
+- **TOK-04** The token-auth plugin shall take its tokens from the role, per project group: a run is handed its role's tokens for its project's group.
+
+```json
+{ "coder": { "briefing": "…", "groupSettings": { "work": { "plugins": { "token-auth": { "tokens": [
+  { "kind": "github-app", "auth": "coder" },
+  { "kind": "gcp-service-account", "auth": "data" } ] } } } } } }
+```
+
+- **TOK-05** The token-auth plugin shall build into the image only the configured kinds' tools.
+- **TOK-06** While no tokens are configured, the token-auth plugin shall build in and mint nothing.
+- **TOK-07** The sandbox shall resolve each token entry's authentication into its kind's variable (`GH_AUTH`, `GCP_AUTH`), whose fields fill the kind's own variables (`GH_APP_ID`, `GCP_SERVICE_ACCOUNT`, …).
+- **TOK-08** Where a single run passes `run.sh --set <VAR>=<auth>` (e.g. `--set GH_AUTH=reviewer`), the sandbox shall use that authentication for that kind in that run.
+- **TOK-09** When every host stage is done, the token-auth plugin shall mint each token for the first time.
+- **TOK-10** When minting a github-app token, the token-auth plugin shall pick the App installation that owns the run's `REPO_URL`, independent of whether any other plugin has run.
+- **TOK-11** If a first mint fails or produces empty output, then the sandbox shall abort the run with the minter's stderr, before the image is built.
+- **TOK-12** If a mint succeeds but has something to say, then the sandbox shall show it as a warning.
+- **TOK-13** If the GitHub App's installation lacks a permission, then the github-app minter shall leave that permission out and name it in a warning (`gh pr checks` needs `checks` and `statuses`: read).
+- **TOK-14** While `run.sh` runs, the token-auth plugin shall refresh every token every 40 minutes in the background (tokens live 1 hour).
+- **TOK-15** The token-auth plugin shall track the refresh deadline in wall-clock time, checked once a minute, so that a suspended host re-mints as soon as it wakes.
+- **TOK-16** If a refresh fails, then the token-auth plugin shall keep the previous token and retry a minute later.
+- **TOK-17** The token-auth plugin shall write each refresh attempt to the refresh log `run.sh` names at startup, not to the agent's terminal.
+- **TOK-19** When a token is refreshed, the token-auth plugin shall replace its file atomically.
+- **TOK-20** Where the github-app kind is configured, the token-auth plugin shall install the `gh` CLI.
+- **TOK-21** Where the github-app kind is configured, the token-auth plugin shall mint `github-token`, scoped to the run's repo (push, pull requests, issues), and `github-token-all`, covering every repo of the App read-only plus issues, both App installation tokens re-minted every 40 minutes.
+- **TOK-22** Where the github-app kind is configured, the token-auth plugin shall log `gh` in (`gh auth login`) with `github-token`, and `gh` and git shall use `github-token-all` for any other repo.
+- **TOK-23** When the github-app token changes, the token-auth plugin shall re-run `gh auth login`.
+- **TOK-24** When `gh pr create` opens a pull request on the run's repo without a `--base`, the sandbox shall target the role's target branch for the project's group (`targetBranch`, the core's `TARGET_BRANCH`).
+- **TOK-25** Where the github-app kind is configured, the token-auth plugin shall brief the agent on what its token may do, by its role's `access` (what to do with it, such as opening a pull request, is left to the role's briefing).
+- **TOK-26** Where the github-app kind is configured, the token-auth plugin shall list the project's pull requests and issues on the page.
+- **TOK-27** Where the gcp-service-account kind is configured, the token-auth plugin shall install the Google Cloud CLI.
+- **TOK-28** Where the gcp-service-account kind is configured, the sandbox shall mint, with the user's application default credentials, a 1-hour token for the configured service account as `gcp-token` (the user needs `roles/iam.serviceAccountTokenCreator` on it).
+- **TOK-29** Where the gcp-service-account kind is configured, the token-auth plugin shall make the service account the container's ambient Google identity, so `gcloud` and every Google client library work unmodified against real endpoints with real TLS and no emulator variables.
+- **TOK-30** Where the gcp-service-account kind is configured, `gcloud` in the container shall read the token file on every call.
+- **TOK-31** Where the gcp-service-account kind is configured, the token-auth plugin shall run a stand-in GCE metadata server on a free loopback port that hands the token to the client libraries, which find it through `GCE_METADATA_HOST`.
+- **TOK-32** The token-auth plugin shall give the agent the current GCP token, but never anything it could mint a new one from; what the agent can do is decided by the account's IAM roles alone.
+
+### upstream-proxy
+
+- **UPX-01** The upstream-proxy plugin shall be available for any agent and run when a route is configured.
+- **UPX-02** If no routes are configured, then the upstream-proxy plugin shall do nothing.
+- **UPX-03** The upstream-proxy plugin shall route the project's routes through the core [credential proxy](ARCHITECTURE.md#the-credential-proxy): credential-injecting reverse proxies on the host, one per route, bind-mounted read-only into the container as unix sockets and bridged to loopback ports.
+- **UPX-04** A route's `auth.credential` shall name one of the user's [authentications](#authentications), whose type determines how the proxy authenticates:
+
+| Type | Sent as |
+|------|---------|
+| `api-key` (a model provider's key, say) | `Authorization: Bearer <key>` (OpenAI and most others), or as it is in the header `auth.header` names (`x-api-key` for Anthropic, `api-key` for Azure OpenAI) |
+| `oauth2-client` | `Authorization: Bearer <token>`, a client-credentials token from its `tokenUrl` (with its `audience`), cached until a minute before it expires |
+| `gcp-service-account` | `Authorization: Bearer <token>`, minted with your application default credentials for its `serviceAccount` (none: your own account), see below |
+
+```json
+{ "name": "azure-openai", "port": 8082, "upstream": "https://my-resource.openai.azure.com",
+  "auth": { "credential": "azure-openai", "header": "api-key" },
+  "containerEnv": { "AZURE_OPENAI_ENDPOINT": "http://127.0.0.1:8082" },
+  "credentialEnv": ["AZURE_OPENAI_API_KEY"] }
+```
+
+- **UPX-05** The upstream-proxy plugin shall set the container variables a route's `containerEnv` gives.
+- **UPX-06** The upstream-proxy plugin shall set each variable a route's `credentialEnv` names to the placeholder `proxied-on-the-host` in the container (there is no value to configure).
+- **UPX-08** If a route's credential names an authentication the file lacks, or one of another type, or the file is readable by others, then `run.sh` shall fail at startup.
+- **UPX-09** Where a route names no credential, the proxy shall add none.
+- **UPX-10** A route's `containers` shall say who reaches it: `sandbox`, `siblings` (the run's containers beside the sandbox, e.g. dev-server's demo) or `both`, the default.
+- **UPX-11** The upstream-proxy plugin shall give the sandbox and the siblings each a socket directory of its own and the `containerEnv` and `credentialEnv` of their routes alone, so two routes may share a port and a variable, one per side.
+
+```json
+{ "routes": [
+  { "name": "api-agent", "containers": "sandbox", "port": 8082, "upstream": "https://api.example.com",
+    "auth": { "credential": "api-test" }, "containerEnv": { "API_URL": "http://127.0.0.1:8082" } },
+  { "name": "api-demo", "containers": "siblings", "port": 8082, "upstream": "https://api.example.com",
+    "allowMethods": ["GET"], "auth": { "credential": "api-demo" },
+    "containerEnv": { "API_URL": "http://127.0.0.1:8082" } } ] }
+```
+
+- **UPX-12** The separation of sandbox and sibling routes shall be treated as access separation, not a boundary against the agent: whatever a demo route reaches the agent reaches too, one restart later, so a demo shall be given different or less access, never more.
+- **UPX-13** Where a route's `auth.credential` is a `gcp-service-account`, the host proxy shall mint the token itself by impersonating the route's `serviceAccount` with the user's application default credentials, cache it, and re-mint it before it expires; no credential shall enter the container.
+- **UPX-14** Where a route uses a `gcp-service-account` credential, the user's host identity shall need `roles/iam.serviceAccountTokenCreator` on the service account.
+- **UPX-15** Where a route sets `accessBoundary` (optional, Cloud Storage only), the proxy shall exchange the token through a [Credential Access Boundary](https://cloud.google.com/iam/docs/downscoping-short-lived-credentials) at `sts.googleapis.com`, downscoping it to the listed buckets/prefixes/roles.
+- **UPX-16** Where a route sets `allowMethods` and/or `allowPaths`, the proxy shall refuse any other method or path with 403 before it reaches the upstream.
+- **UPX-17** Where a route sets neither `allowMethods` nor `allowPaths`, the proxy shall relay every method and every path.
+- **UPX-18** The proxy shall match `allowPaths` prefixes on whole path segments (`/v1/models` does not cover `/v1/modelsX`).
+- **UPX-19** If a request path contains a `.` or `..` segment, percent-encoded or not, then the proxy shall refuse it.
+- **UPX-20** The proxy shall send the credential to the route's configured upstream only; the agent shall not be able to change the host.
+- **UPX-21** When the upstream answers with a 3xx, the proxy shall not follow it but hand it back to the agent with its `Location` header rewritten like any other header, without the credential.
+- **UPX-22** Where a route uses a `gcp-service-account` credential, the container shall have `STORAGE_EMULATOR_HOST` pointing the Python/Go/Node storage clients at the proxy (unauthenticated) and `CLOUDSDK_API_ENDPOINT_OVERRIDES_STORAGE` doing the same for `gcloud storage`, and plain `curl http://127.0.0.1:<port>/storage/v1/b/my-bucket/o` shall work.
+- **UPX-23** If a GCP route's login is bad or a grant is missing, then `run.sh` shall fail at startup.
+- **UPX-24** Sandboxes of the same project (launched from the same checkout, with the same routes and env file) shall share one host proxy: the first `run.sh` starts it, later ones reuse it, and the last one to exit stops it.
+- **UPX-25** The host proxy shall load the env file once, at start, so a rotated key there takes effect only once no sandbox of the project is running; a named credential shall be read on every request.
+
+### git-workspace
+
+- **GW-01** The git-workspace plugin shall be available for any agent and run when its repo or another of its settings is set (in the project's file or its project group's settings).
+- **GW-02** The git-workspace plugin shall clone the `origin` remote of `run.sh`'s working directory (or the project's URL) into `/workspace` with whatever credentials the run has.
+- **GW-03** Where the project has no repo, the git-workspace plugin shall put the empty repo the sandbox started in `/workspace` on the run's branch.
+- **GW-04** The git-workspace plugin shall create a per-run branch named after the agent (or `$BRANCH_PREFIX`) and the date.
+- **GW-05** Where `run.sh --branch` names an existing branch (`RUN_BRANCH`, e.g. a pull request's), the git-workspace plugin shall work on that branch, and the branch guard shall let the agent push it.
+- **GW-06** The git-workspace plugin shall set the agent's commit identity.
+- **GW-07** When asked to resume, the git-workspace plugin shall give the agent a resume briefing.
+- **GW-08** The git-workspace plugin shall brief the agent on where the clone is, on which branch, and where its work lands (the core's `TARGET_BRANCH`, a role's `targetBranch` for the project's group), and nothing of what to do with it (commit, push, open a pull request are the role's briefing's to say, as `examples/roles/coder.json` does).
+- **GW-09** Where the project sets no `baseBranch`, the git-workspace plugin shall cut the run's branch from the target branch.
+- **GW-10** Where `branchGuard` is on (default on), the git-workspace plugin shall install a git `pre-push` hook that, for every agent, pushes nothing but the run's branch.
+
+### vs-code
+
+- **VSC-01** The vs-code plugin shall be available for any agent.
+- **VSC-02** The vs-code plugin shall have the sandbox mirror the run's `/workspace` on this machine (MIR-01), so the agent's checkout is visible on the host.
+
+### permissions
+
+- **PERM-01** The permissions plugin shall be off by default, available for any agent, with every grant off by default.
+- **PERM-02** Where `.sudo` is set, the permissions plugin shall give the agent passwordless `sudo` for everything.
+- **PERM-03** Where `.tools` lists tools, the permissions plugin shall give the agent `sudo` for those tools only, building into the image those it lacks: `apt` (`apt`, `apt-get`, `dpkg`), `npm`, `pip` (`pip`, `pip3`), `chown` (`chown`, `chmod`), `mount` (`mount`, `umount`), `network` (`ip`, `iptables`, `ip6tables`), `tcpdump`, `strace`.
+- **PERM-04** Where `.homeInstalls` is set, the permissions plugin shall point `npm -g` and `pip` at the agent's home, so no root is needed.
+- **PERM-09** The permissions plugin shall brief the agent on what it may do.
+
+### project-setup
+
+- **PS-01** The project-setup plugin shall be available for any agent and run when one of its switches or lists is set.
+- **PS-02** The project-setup plugin shall build the project's tools into the image at `docker build`, so that a change to them rebuilds the image.
+- **PS-03** Where `.node` is set to a major (`"22"`) or an exact release (`"22.13.0"`), the project-setup plugin shall install that Node.js from nodejs.org into `/opt/node`, on the agent's PATH.
+- **PS-04** Where `.node` is unset, the agent's shell shall have no `node`, `npm` or `npx`.
+- **PS-05** If `.npm` is set while `.node` is unset, then the project-setup plugin shall refuse it.
+- **PS-06** The project-setup plugin shall install the recipes listed in `.tools` (`python-pip`, `terraform`, `ruff`, `chromium` — the Debian browser Claude's Playwright MCP drives — and `playwright`, its own Chromium in `/ms-playwright`): all of them when `.tools` is unset, none for `[]`.
+- **PS-07** The project-setup plugin shall install the packages listed in `.apt`, `.npm` (global) and `.pip`.
+- **PS-08** When the sandbox boots, the project-setup plugin shall run the `.setup` shell commands (installing dependencies, building) as the agent user in the provisioned `/workspace`, at every boot.
+- **PS-09** The core image shall have only what a fresh Debian (trixie) has, plus `jq`, and a Node.js of the sandbox's own in `/opt/sandbox-node`, off the agent's PATH, which the agent's CLI, its chat bridge and its MCP servers run on.
+
+### dev-server
+
+- **DEV-01** The dev-server plugin shall be available for any agent.
+- **DEV-02** If nothing is configured, then the dev-server plugin shall do nothing.
+- **DEV-03** When the sandbox boots, the dev-server plugin shall start the project's server (`.plugins["dev-server"].command`) in `/workspace`, after `project-setup`, unpublished, for the agent's own checks; the agent's MCP tools shall be able to restart it.
+- **DEV-04** Where `.port` is set, the dev-server plugin shall run the same command in a sibling container on the host from the run's checkout (its mirror, MIR-01), after `.demoSetup`, restarted on every change, and publish that port as a button on the run's session.
+- **DEV-05** Where `.port` is set, the sibling container shall get what the [sibling plugins](ARCHITECTURE.md#sibling-plugins) hand the sandbox and, only where `.agentHome` is true, the agent's home (the user's Claude login). See [Dev server](#dev-server).
+
+#### In the sandbox
+
+- **DEV-50** The sandbox shall publish no ports: nothing the sandbox listens on shall be reachable from the host.
+- **DEV-51** Where the dev-server plugin is enabled, the dev-server plugin shall run the project's server (`command`) in the sandbox at every boot, in `/workspace`, after `project-setup` has run, for the agent's own checks.
+- **DEV-52** The dev-server plugin shall give the agent `dev-server` MCP tools `status`, `start`, `stop`, `restart` and `log` to control the in-sandbox server.
+- **DEV-53** The dev-server plugin shall provide the command `/opt/plugins/dev-server/bin/sandbox-server start|stop|restart|status|log` in the sandbox, with the same effect as the MCP tools, usable from the sandbox's shell.
+
+#### The demo container
+
+- **DEV-54** Where the dev-server plugin's `port` is set, when the run's container is up, the dev-server plugin shall start a sibling container `sandbox-demo-<RUN_ID>` from the same image, with the run's checkout (its mirror, MIR-01) at `/workspace`.
+
+```json
+{ "plugins": { "dev-server": { "command": "pnpm dev --host 0.0.0.0 --port 3000", "port": 3000,
+                               "demoSetup": ["./scripts/seed-demo-data"] } } }
+```
+
+- **DEV-55** Where `demoSetup` is set, the dev-server plugin shall run the `demoSetup` commands once in the demo container before the server command (for what the demo needs and the sandbox must not have, e.g. its own credentials, seed data).
+- **DEV-56** The dev-server plugin shall run in the demo container the same `command` as in the sandbox.
+- **DEV-57** When a file the agent edits changes, the dev-server plugin shall restart the demo server, except for changes under `.git`, `node_modules`, `.venv`, `__pycache__` or `dist`.
+- **DEV-58** While the demo server is not running, the dev-server plugin shall try to start it again every 10 seconds.
+- **DEV-59** The dev-server plugin shall publish the demo container's `port` on the host at a free port, on the address the web UI listens on (`SANDBOX_WEB_BIND`; `127.0.0.1` for a run started from a terminal; `127.0.0.1` under `serve-oauth.sh`, whose links are the web UI's subdomains, see [Web UI](#web-ui)).
+- **DEV-60** The dev-server plugin shall show the published demo port as a button on the run's session, on the dashboard and in the run's chat.
+- **DEV-61** When the run ends, the dev-server plugin shall remove the demo container with it.
+- **DEV-62** The demo container's output shall be available through `docker logs sandbox-demo-<RUN_ID>`.
+- **DEV-63** The demo server command shall listen on all addresses in the demo container (e.g. `--host 0.0.0.0`) to be reachable.
+- **DEV-64** The dev-server plugin shall run the agent's code only in the demo container, never on the host.
+- **DEV-65** The dev-server plugin shall give the demo container what the [sibling plugins](ARCHITECTURE.md#sibling-plugins) hand the sandbox and run their container stages: `upstream-proxy`'s routes whose `containers` is `siblings` or `both`, `ca-certs`' certificates, and `permissions`' sudo, Sysbox and Docker daemon, so that what the demo starts stays inside it.
+- **DEV-66** Where `.agentHome` is true (default false), the dev-server plugin shall mount the agent's home (Claude's copy of your `~/.claude`: its settings and conversations, no login) in the demo container; hooks or settings written there shall never come back to the user's own `~/.claude`.
+
+#### Host access
+
+- **DEV-69** Unix sockets created in a container shall be reachable from the host with Docker Engine on Linux, and not through Docker Desktop's VM.
+
+### orchestrator
+
+- **ORC-01** The orchestrator plugin shall be off by default and available for any agent.
+- **ORC-02** Where the orchestrator plugin is enabled, it shall make a project group's run an [orchestrator](#orchestrator): its agent's tools (an MCP server) start sessions on the group's projects as other roles and steer them, through the run's socket, which the user's orchestrator service on the host opens for it.
+- **ORC-03** The orchestrator plugin shall be switched on per role and project group (`groupSettings.<group>.plugins.orchestrator.enabled`).
+- **ORC-04** The orchestrator plugin shall limit concurrently started sessions to `maxSessions` (default 3).
+- **ORC-05** The orchestrator plugin shall start only the roles listed in `roles`, or any role but its own when `roles` is empty.
+
+#### Orchestrator runs
+
+- **ORC-50** Where the `orchestrator` plugin is enabled in a role's settings for a project group, the run of that role on that group shall be an orchestrator: an agent that runs in a sandbox with a role, has no repo of its own (an empty `/workspace`), and gets work done by starting sessions on the group's projects and talking to them.
+
+```bash
+# roles.json: the lead role is an orchestrator in the group work, handing out coder and reviewer
+{"lead": {"briefing": "Plan the work across the group's projects; hand it to coder sessions.",
+          "groupSettings": {"work": {"plugins": {
+            "orchestrator": {"enabled": true, "maxSessions": 3, "roles": ["coder", "reviewer"]},
+            "token-auth": {"tokens": [{"kind": "github-app", "auth": "lead", "access": "read"}]}}}}}}
+claude-sandbox --group work --role lead          # or pick the group in the dashboard's project picker
+```
+
+- **ORC-51** A project group's run shall be startable with `claude-sandbox --group <group> --role <role>` or by picking the group in the dashboard's project picker.
+- **ORC-52** A project group's run shall be configured by the system's settings, the group's settings and what its role assigns the group, and by no project's settings.
+- **ORC-53** A project group's run shall get the tokens its role assigns for the group (`token-auth`'s `tokens`, a role setting per group), as for any run of that role.
+- **ORC-54** Where a project group's run has a GitHub App token, the orchestrator shall mint the `github-token` for every repository of the App, read-only plus issues.
+
+#### Tools
+
+- **ORC-55** The orchestrator shall have an MCP server `orchestrator` with the tools `group`, `start_session` {project, role, task}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session` and `resume_session`.
+- **ORC-57** The `read_session` tool shall return a `next` value saying where to continue reading from; the orchestrator shall learn of its sessions' changes by reading them again.
+
+#### Delegation service
+
+- **ORC-58** The delegation service shall run as one long-running service per user, `claude-sandbox-orchestrator.service`, registered as a systemd user unit by `install.sh`, or started by hand with `drivers/orchestrator/serve.sh`.
+- **ORC-59** The delegation service shall listen in `$XDG_RUNTIME_DIR/claude-sandbox-delegation`, or where `$SANDBOX_DELEGATION_DIR` is set, in that directory.
+- **ORC-60** A run shall never start the delegation service.
+- **ORC-61** When an orchestrator run starts, the orchestrator plugin shall ask the delegation service to open a socket of the run's own and mount the directory it answers with into the container.
+- **ORC-62** When an orchestrator run is over, the orchestrator plugin shall ask the delegation service to close the run's socket; if the run's host stage is gone, then the delegation service shall close it by itself.
+- **ORC-63** If the delegation service is not running when an orchestrator run starts, then the run shall be refused with a message saying how to start the service.
+- **ORC-64** When the delegation service restarts, it shall open again the sockets it had opened, where the containers have them.
+- **ORC-65** The delegation service shall check every request on the host and refuse it unless: the project is one of the group's; the role is not the orchestrator's own role, and is one of `roles` when `roles` is set; a session asked about is one this orchestrator started (its `parent`); and no more than `maxSessions` of its sessions run at once.
+- **ORC-66** The delegation service shall trust nothing the socket carries: names and text shall be treated as data.
+
+#### Sessions it starts
+
+- **ORC-67** The orchestrator's sessions shall run with the orchestrator run's starter's environment (your environment less every setting, as the driver interface had it before adding anything of the run); nothing of the orchestrator's run (its role, its group, its settings) shall reach them.
+- **ORC-68** The orchestrator's sessions shall be sessions of the [session daemon](ARCHITECTURE.md#the-session-daemon) like any other: the dashboard and `run.sh --list` shall show them, marked with their parent.
+- **ORC-69** A person shall be able to watch, write to and answer the questions of an orchestrator's session; when both a person and the orchestrator answer a question, whoever answers first shall settle it.
+- **ORC-70** The briefing of a session started by the orchestrator shall open by saying an agent started it, not a person.
+- **ORC-71** When the orchestrator stops or is deleted, the sessions it started shall keep running.
+- **ORC-72** When an orchestrator run is resumed (the same run), the orchestrator shall list again the sessions it started and may resume those that were stopped.
+- **ORC-73** Where `roles` is not set, the orchestrator shall be able to start sessions with any role but its own (e.g. a reviewer that may merge what its coder sessions opened); `roles` shall restrict which roles it may start.
+
+### gcp-vm
+
+- **VM-01** The gcp-vm plugin shall be off by default and available for any agent.
+- **VM-02** Where the gcp-vm plugin is enabled, it shall provide one Compute Engine VM per sandbox with nested KVM on, created by a broker on the host (one per run) as the `gcp-service-account` authentication `.auth` names, which never enters the container.
+- **VM-03** When the agent calls its `start` tool (over `vm up`), the gcp-vm plugin shall create the VM.
+- **VM-04** The gcp-vm plugin shall relay `ssh vm` to the VM through a unix socket, and install `ssh` in the container.
+- **VM-05** The gcp-vm plugin shall delete the VM on `vm down`, after 5 minutes with no connection and none of the agent's processes in it, and when the run ends; Google shall delete it 5 hours after it started.
+- **VM-06** The gcp-vm plugin's `status` tool shall tell the agent when the project's quota has room again. See [Google Cloud VMs](#gcp-vm).
+
+#### VM and agent tools
+
+- **VM-50** Where the gcp-vm plugin is enabled, the gcp-vm plugin shall give the sandbox one Compute Engine VM of its own, with nested virtualization on (`/dev/kvm` works in it).
+
+```json
+{ "plugins": { "gcp-vm": { "enabled": true, "machineType": "n2-standard-8" } } }
+```
+
+- **VM-51** The gcp-vm plugin shall take `machineType` from the project's settings, and `auth`, `region`, `project` and `vmAuth` from the project group's settings (`groups/<name>.json`).
+
+```json
+{ "plugins": { "gcp-vm": { "auth": "vms", "region": "europe-west4", "project": "my-sandbox-vms",
+                           "vmAuth": "vm-image-reader" } } }
+```
+
+- **VM-52** The gcp-vm plugin shall give the agent `gcp-vm` MCP tools `start` and `status`.
+- **VM-53** When the agent calls `start`, the gcp-vm plugin shall run `vm up` in the background and return at once.
+- **VM-54** When the agent calls `status`, the gcp-vm plugin shall say whether the VM is up, still starting, or why it could not start.
+- **VM-55** The agent shall reach the VM with `ssh vm` (and `scp`, `rsync -e ssh`) as the user `agent`, with sudo.
+- **VM-56** The gcp-vm plugin shall describe what the VM is, how long it lives and the project's own `briefing` on it in the MCP tools' descriptions, not in the agent's briefing.
+- **VM-57** Where a project's `briefing` setting is set, the gcp-vm plugin shall add its words to the agent's briefing on the VM (in the tools' descriptions).
+
+#### Broker
+
+- **VM-58** The gcp-vm plugin shall start one broker per run on the host, and hand the container nothing but its socket `/run/gcp-vm/vm.sock`.
+- **VM-60** The gcp-vm plugin shall put a `vm` command on the agent's PATH that asks the broker.
+- **VM-61** When the agent runs `vm up`, the broker shall create the run's VM `sandbox-vm-<RUN_ID>` (or find it if it exists) and wait until its SSH takes a login, exiting 0.
+- **VM-62** When the agent runs `vm quota`, the broker shall say whether one more VM fits in the project's quota now and, if not, which quota is full (the machine family's vCPUs, else `CPUS`; `CPUS_ALL_REGIONS`; `INSTANCES`; the disk's GB; `IN_USE_ADDRESSES`), exiting 0 when there is room and 3 when there is none.
+- **VM-63** When the agent runs `vm status`, the broker shall say what the VM is, including the zone it is in, exiting 0.
+- **VM-64** When the agent runs `vm down`, the broker shall delete the VM, exiting 0.
+- **VM-65** If `vm up` finds no room in the quota (by its own check, or by Google refusing with `QUOTA_EXCEEDED`), then the broker shall create nothing, say which quota is full and exit 3.
+- **VM-66** While `vm up` has failed for lack of quota, the `status` tool shall check `vm quota` each time it is called and say to call `start` again once there is room.
+
+#### Zones
+
+- **VM-67** The gcp-vm plugin shall run VMs in a `region`, not a zone: `vm up` shall list the region's zones that are `UP` and try them in name order, creating the VM in the first with room.
+- **VM-68** If a zone is out of the machine type (`ZONE_RESOURCE_POOL_EXHAUSTED`, a stockout, or the type not offered there), then `vm up` shall move on to the next zone.
+- **VM-69** If creating the VM in a zone fails for any other reason (a permission, the quota), then `vm up` shall stop there without trying other zones.
+- **VM-70** If no zone of the region has room for the machine type, then `vm up` shall exit 4.
+- **VM-71** The broker shall go to the VM's zone for `vm down`, the idle watch and a resumed run.
+
+#### Web UI
+
+- **VM-72** While the VM exists, the web UI shall show a **VM** chip with a server icon on the run's session card and its chat header, which opens the VM in the Google Cloud console; the chip shall go when the VM does.
+
+#### SSH
+
+- **VM-76** The `ssh vm` connection shall go through `vm proxy` as its `ProxyCommand`, which the broker relays to the VM's port 22.
+- **VM-77** The broker shall give the VM an external address and the network tag `claude-sandbox-vm`; a firewall rule shall let the host in to that tag on TCP 22.
+
+#### VM lifetime
+
+- **VM-78** When the agent runs `vm down`, the gcp-vm plugin shall delete the VM.
+- **VM-79** When no `ssh vm` connection is open and none of the agent's processes is left in the VM for 5 minutes, the broker shall delete the VM.
+- **VM-80** While no `ssh vm` connection is open, the broker shall log in with its own key once a minute and count the processes in the `agent` user's slice of the cgroup tree (all but its systemd manager), so that a detached process (`nohup`, `tmux`) keeps the VM until it ends.
+- **VM-81** When the run ends (its exit hook, or the broker noticing the run's shell is gone), the broker shall delete the VM.
+- **VM-82** The gcp-vm plugin shall have Google delete the VM 5 hours after it started, whatever happens to the host (`scheduling.maxRunDuration` with `instanceTerminationAction: DELETE`).
+- **VM-83** When a broker starts on the host, it shall delete the VMs of runs that have no broker left (e.g. after a reboot).
+- **VM-84** When a run is resumed, the broker shall find the run's existing VM (an aggregated list by label).
+- **VM-85** The boot disk shall be deleted with the VM.
+
+#### VM service account
+
+- **VM-86** The VM shall have no service account by default, so the agent has no Google identity in it.
+- **VM-87** Where the group's `vmAuth` names a `gcp-service-account` authentication, the broker shall attach that authentication's `serviceAccount` (only that field is used) to the VM with the `cloud-platform` scope, so its IAM roles are the limit.
+
+```json
+"vm-image-reader": {"type": "gcp-service-account", "serviceAccount": "vm-image-reader@my-sandbox-vms.iam.gserviceaccount.com"}
+```
+
+- **VM-88** If the broker cannot attach the `vmAuth` service account (lacking `iam.serviceAccounts.actAs` on it, or `compute.instances.setServiceAccount`), then `vm up` shall say which account it could not attach and what the broker lacks.
+
+```bash
+gcloud iam service-accounts add-iam-policy-binding vm-image-reader@my-sandbox-vms.iam.gserviceaccount.com \
+  --role roles/iam.serviceAccountUser --member serviceAccount:sandbox-vms@my-sandbox-vms.iam.gserviceaccount.com
+```
+
+#### Setup and required permissions
+
+- **VM-89** The gcp-vm plugin shall require, once per GCP project, a service account for the broker with the custom role below (or `roles/compute.instanceAdmin.v1`, which grants far more), `roles/iam.serviceAccountTokenCreator` on it for the user, a firewall rule letting the host's address in on `tcp:22` to the tag `claude-sandbox-vm`, and a `gcp-service-account` authentication for it (e.g. `"vms": {"type": "gcp-service-account", "serviceAccount": "sandbox-vms@my-sandbox-vms.iam.gserviceaccount.com"}`). A GCP project of its own keeps the VMs' quota apart from everything else's.
+
+```bash
+gcloud iam service-accounts create sandbox-vms --project my-sandbox-vms
+gcloud iam roles create sandboxVmBroker --project my-sandbox-vms --permissions \
+  compute.instances.create,compute.instances.get,compute.instances.delete,compute.instances.list,\
+compute.instances.setMetadata,compute.instances.setLabels,compute.instances.setTags,\
+compute.instances.setServiceAccount,compute.disks.create,compute.disks.delete,compute.projects.get,\
+compute.regions.get,compute.zones.list,compute.machineTypes.get,compute.zoneOperations.get,compute.subnetworks.use,\
+compute.subnetworks.useExternalIp
+gcloud projects add-iam-policy-binding my-sandbox-vms --role projects/my-sandbox-vms/roles/sandboxVmBroker \
+  --member serviceAccount:sandbox-vms@my-sandbox-vms.iam.gserviceaccount.com
+gcloud iam service-accounts add-iam-policy-binding sandbox-vms@my-sandbox-vms.iam.gserviceaccount.com \
+  --role roles/iam.serviceAccountTokenCreator --member user:you@example.com
+gcloud compute firewall-rules create sandbox-vm-ssh --project my-sandbox-vms --network default \
+  --allow tcp:22 --target-tags claude-sandbox-vm --source-ranges "$(curl -s https://ifconfig.me)/32"
+```
+
+- **VM-90** The broker shall need exactly these permissions:
+
+| Permission | For |
+|------------|-----|
+| `compute.instances.create`, `.setMetadata`, `.setLabels`, `.setTags`, `compute.disks.create` | `vm up`: the VM, its SSH keys, its run and host labels, its network tag, its boot disk |
+| `compute.instances.setServiceAccount` | `vm up` with `vmAuth` |
+| `compute.instances.get`, `compute.zoneOperations.get` | waiting for it to run; noticing it is gone |
+| `compute.instances.delete`, `compute.disks.delete` | `vm down`, idle, the run's end, the sweep (the boot disk goes with the VM) |
+| `compute.instances.list` | the sweep, and finding a resumed run's VM (an aggregated list by label) |
+| `compute.zones.list` | `vm up`: which of the region's zones are `UP` (without it, every zone the region lists is tried) |
+| `compute.projects.get`, `compute.regions.get`, `compute.machineTypes.get` | the quota check |
+| `compute.subnetworks.use`, `compute.subnetworks.useExternalIp` | the VM's interface and its external address, with `network` or `subnetwork` alike |
+
+- **VM-91** If the broker lacks `compute.zones.list`, then `vm up` shall try every zone the region lists.
+- **VM-92** The gcp-vm plugin shall name every VM and its boot disk `sandbox-vm-<RUN_ID>`, so that the instance and disk permissions (`compute.instances.*` but `list`, and `compute.disks.*`) can be granted under an IAM condition; the other permissions (on operations, the region, the project, the subnetwork) are granted without one.
+
+```
+resource.name.extract("/instances/{name}").startsWith("sandbox-vm-") ||
+resource.name.extract("/disks/{name}").startsWith("sandbox-vm-")
+```
+
+- **VM-93** The broker shall not require `compute.diskTypes.get` (the disk type is a URL in the request) nor `compute.networks.use` (only a legacy network without subnets would need it).
+- **VM-94** Where a custom `image` in a project of your own is used, the broker's identity shall need `compute.images.useReadOnly` there; Google's public images grant it to everyone.
+- **VM-95** The gcp-vm plugin shall use Debian 12 as the VM image by default; the image shall have systemd and Google's guest agent (which runs the startup script that installs the SSH keys).
+- **VM-96** The machine type shall support nested virtualization (N1, N2, N2D, C2, C3, …; not E2 or Arm), and the organization policy `constraints/compute.disableNestedVirtualization` shall not be enforced.
+- **VM-97** The broker shall require `ssh` on the host, and shall log to `$TMPDIR/gcp-vm-<uid>/<RUN_ID>/broker.log`.
+
+### agent-status
+
+- **AST-01** The agent-status plugin shall run only for the `claude` agent.
+- **AST-02** Where the agent-status plugin is enabled, it shall tell the terminal `run.sh` runs in whether the agent is working, idle or waiting on a question (an iTerm2/WezTerm user variable).
+- **AST-03** Where `webhook` (a URL matching `https?://\S+`) is set, the agent-status plugin shall send a JSON POST, with a link to the session, when a session the web UI runs goes idle (nothing left running in the background, as its dot shows) or needs the user.
+- **AST-04** Where `webhookType` is `generic` (the default), the webhook body shall be `{text, content, project, run_id, status, url}`; where it is `google-chat`, the body shall be `{text}` alone.
+
+### data-mounts
+
+- **DM-01** Where the data-mounts plugin is enabled, it shall mount the project's persistent data directory `~/.local/share/claude-sandbox/data/<project>` on the host at `/data`, so files survive from one session to the next.
+- **DM-02** Where `readOnly` is on (default off), the data-mounts plugin shall let the agent read `/data` but not change it.
+- **DM-03** While `readOnly` is off, anything the agent writes to `/data` shall land on the host as the user.
+
+### virtualization
+
+- **VIRT-01** The virtualization plugin shall run when one of its switches is set, as a project's need: whatever role a session takes, it has them.
+- **VIRT-02** Where `docker` is on (default off), the virtualization plugin shall install Docker Engine, CLI, compose and buildx with a daemon of the sandbox's own, running the sandbox under the host's Sysbox runtime (`sysbox-runc`), never the host's socket, so the agent sees neither the host's containers nor another sandbox's.
+- **VIRT-03** If `docker` is on and the host lacks the Sysbox runtime, then the sandbox shall refuse to start.
+- **VIRT-05** Where `kvm` is on (default off), the virtualization plugin shall pass the host's `/dev/kvm` through and ship QEMU.
+- **VIRT-06** If `kvm` is on and the host lacks `/dev/kvm`, then the sandbox shall refuse to start.

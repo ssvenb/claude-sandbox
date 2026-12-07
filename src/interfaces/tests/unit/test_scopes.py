@@ -39,7 +39,7 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
 def test_split_and_merge_are_each_others_inverse(owners):
     whole = {"group": "work", "agent": "claude", "groups": ["work"],
              "agents": {"claude": {"effort": "high", "homeDir": "/h"}},
-             "plugins": {"token-auth": {"tokens": []}, "git-workspace": {"repo": "/r", "baseBranch": "main", "branchGuard": False},
+             "plugins": {"token-auth": {"tokens": []}, "git-workspace": {"repo": "u", "baseBranch": "main", "branchGuard": False},
                          "ca-certs": {"enabled": True}}}
     parts = scopes.split(whole, owners)
     assert parts == {
@@ -47,7 +47,7 @@ def test_split_and_merge_are_each_others_inverse(owners):
         "group": {"plugins": {"git-workspace": {"branchGuard": False}}},
         "role": {"plugins": {"token-auth": {"tokens": []}}},
         "project": {"group": "work", "agent": "claude", "agents": {"claude": {"effort": "high"}},
-                    "plugins": {"git-workspace": {"repo": "/r", "baseBranch": "main"}}}}
+                    "plugins": {"git-workspace": {"repo": "u", "baseBranch": "main"}}}}
     assert scopes.merge(parts, owners) == whole
 
 
@@ -58,16 +58,13 @@ def test_merge_takes_from_each_file_only_its_own_keys(owners):
 
 
 def test_misplaced_keys_are_named_with_the_file_they_belong_in(owners):
-    assert scopes.misplaced({"briefing": "B", "plugins": {"token-auth": {"tokens": []}}, "repo": "x"}, "project", owners) == [
-        ".briefing belongs in a role", '.plugins["token-auth"].tokens belongs in a role',
-        '.repo is no longer the file\'s own: it is .plugins["git-workspace"].repo now']
+    assert scopes.misplaced({"briefing": "B", "plugins": {"token-auth": {"tokens": []}, "git-workspace": {"repo": "x"}}}, "project", owners) == [
+        ".briefing belongs in a role", '.plugins["token-auth"].tokens belongs in a role']
     assert scopes.misplaced({"plugins": {"git-workspace": {"userName": "Bot"}}}, "project", owners) == [
         '.plugins["git-workspace"].userName belongs in the project group\'s settings']
     assert scopes.misplaced({"plugins": {"git-workspace": {"userName": "Bot"}}}, "role", owners) == [
         '.plugins["git-workspace"].userName belongs in the project group\'s settings']
-    assert scopes.misplaced({"repo": "x", "groups": []}, "system", owners) == [
-        '.repo is no longer the file\'s own: it is .plugins["git-workspace"].repo now']
-    assert scopes.misplaced({"plugins": {"git-workspace": {"repo": "x"}}}, "system", owners) == [
+    assert scopes.misplaced({"plugins": {"git-workspace": {"repo": "x"}}, "groups": []}, "system", owners) == [
         '.plugins["git-workspace"].repo belongs in the project\'s file']
     assert scopes.misplaced({"groups": []}, "project", owners) == [".groups belongs in the sandbox's settings"]
 

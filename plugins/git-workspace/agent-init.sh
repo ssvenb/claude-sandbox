@@ -1,7 +1,7 @@
 # shellcheck shell=sh
 # Agent stage: provision /workspace and the per-run branch: a clone of REPO_URL (whatever
 # credentials the run has authenticate it: token-auth's github-app, none for a public repo),
-# or, for a project with no repo, an empty repository of its own with no remote.
+# or, for a project with no repo, the empty repository the core started there: put on the branch.
 
 # Prefix and commit identity come from the running agent (what it says of itself through the agent
 # service), so a copilot run is not signed as Claude Code. An explicit BRANCH_PREFIX names the
@@ -31,11 +31,12 @@ if [ -z "${REPO_URL:-}" ] && [ -n "${RUN_BRANCH:-}" ]; then
   echo "❌ git-workspace: the run was started on the branch '$RUN_BRANCH', but its project has no repo to have it" >&2
   exit 1
 elif [ -z "${REPO_URL:-}" ]; then
-  git init -q -b "$AGENT_BRANCH" /workspace
   cd /workspace
+  # The core's empty repo: on the run's branch, unless it has commits already (a resumed run's).
+  git rev-parse -q --verify HEAD >/dev/null || git symbolic-ref HEAD "refs/heads/$AGENT_BRANCH"
   git config user.name "${agent_git_name:-$agent_name}"
   git config user.email "${agent_git_email:-$agent_name@sandbox.local}"
-  echo "✅ Started an empty repository on branch $AGENT_BRANCH in /workspace (RUN_ID=$RUN_ID)"
+  echo "✅ Put the empty repository in /workspace on branch $AGENT_BRANCH"
   printf 'You are working in a new git repository at /workspace, with no remote, on the branch %s, created for this sandbox run (RUN_ID=%s).' \
     "$AGENT_BRANCH" "$RUN_ID" | agent_brief
 else

@@ -6,8 +6,6 @@
   "enabledBy": "settings",
   "scope": "project",
   "sibling": true,
-  "provides": ["virtualization"],
-  "requires": [],
   "requiredEnv": [],
   "settings": [
     {

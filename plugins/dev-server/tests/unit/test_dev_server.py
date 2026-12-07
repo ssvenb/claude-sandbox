@@ -32,13 +32,11 @@ DEMO = {"plugins": {"dev-server": {"command": "npm run dev -- --host 0.0.0.0 --p
                                    "demoSetup": ["echo $DEMO_TOKEN >.token"]}}}
 
 
-def test_dev_server_demo_needs_a_port_number_valid_setup_and_the_mirror(sb):
+def test_dev_server_demo_needs_a_port_number_and_valid_setup(sb):
     sb.config({"plugins": {"dev-server": {"command": "make serve", "port": "web"}}})
     sb.plugin("dev-server").dies("port must be a port number")
     sb.config({"plugins": {"dev-server": {"command": "make serve", "port": 80, "demoSetup": "make creds"}}})
     sb.plugin("dev-server").dies("demoSetup must be an array of strings")
-    sb.config(DEMO)
-    sb.plugin("dev-server").dies("needs vs-code's mirror")
 
 
 PORTS = {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]}
@@ -53,7 +51,6 @@ def binds(create):
 
 
 def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb):
-    (sb.home / ".agent-workspaces/project-20260102-abc123").mkdir(parents=True)
     (sb.home / ".claude").mkdir()
     items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
     sb.config(DEMO)
@@ -82,7 +79,6 @@ def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb):
 def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_not(sb, short_tmp):
     """upstream-proxy's routes for siblings reach the demo container, those for the sandbox the
     sandbox, and neither plugin knows the other: the contract's sibling_pass and plugin_spec."""
-    (sb.home / ".agent-workspaces/project-20260102-abc123").mkdir(parents=True)
     items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
     route = {"port": 18080, "upstream": "http://127.0.0.1:9"}
     sb.config({"plugins": {**DEMO["plugins"], "upstream-proxy": {"routes": [
@@ -100,10 +96,12 @@ def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_
     [create] = docker.created()
     [proxy_dir] = short_tmp.glob("credential-proxy-*")
     assert (run.env["API_URL"], env_of(create)["API_URL"]) == ("agent", "demo")
-    assert run.mounts == [f"{proxy_dir}/sockets/sandbox:/run/credential-proxy/upstream-proxy:ro"]
+    # The sandbox's /workspace mirrored on this machine, which the demo serves: the core's, no other plugin's.
+    mirror = sb.home / ".agent-workspaces/project-20260102-abc123"
+    assert run.mounts == [f"{proxy_dir}/sockets/sandbox:/run/credential-proxy/upstream-proxy:ro", f"{mirror}:/workspace"]
     assert f"{proxy_dir}/sockets/siblings:/run/credential-proxy/upstream-proxy:ro" in binds(create)
     # Which port is which socket: the routes file beside them, each side its own.
-    assert run.out.endswith("18080 agent 1\n18080 demo 1\n")
+    assert "18080 agent 1\n18080 demo 1\n🧹 Removing" in run.out
     assert not any("sockets/sandbox" in a for a in binds(create))
     assert env_of(create)["DEMO_SERVER_PLUGINS"] == "upstream-proxy"
 
@@ -111,7 +109,6 @@ def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_
 def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, short_tmp):
     """#84: a value the plugins pass the demo container (upstream-proxy's containerEnv, a token) was
     in the argv of jq and of `sandbox_docker spec`/`run`, which every user on the host may read."""
-    (sb.home / ".agent-workspaces/project-20260102-abc123").mkdir(parents=True)
     items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
     sb.config({"plugins": {**DEMO["plugins"], "upstream-proxy": {"routes": [
         {"port": 18080, "upstream": "http://127.0.0.1:9", "name": "demo", "containers": "siblings",
@@ -139,8 +136,7 @@ def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, short_tm
     # Behind serve-oauth.sh's sign-in: on loopback alone, linked as the web UI's subdomain it relays.
     ("0.0.0.0", None, "1", "//abc123-5173.{hostport}/")])
 def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(sb, bind, name, via_web, url):
-    mirror = sb.home / ".agent-workspaces/project-20260102-abc123"
-    mirror.mkdir(parents=True)
+    mirror = sb.home / ".agent-workspaces/project-20260102-abc123"  # made by the core, for this plugin alone
     docker = sb.docker(ports=PORTS)
     docker.running("sandbox-abc123", image="sha256:" + "a" * 64)
     sb.config(DEMO)
@@ -150,7 +146,7 @@ def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(s
                     f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done; cat "{items}"',
                     SANDBOX_WEB_BIND=bind, SANDBOX_WEB_NAME=name, SANDBOX_WEB_SUBDOMAINS=via_web).ok()
     assert run.env == {"DEV_SERVER_COMMAND": DEMO["plugins"]["dev-server"]["command"]}  # the sandbox's own
-    [item] = json.loads(run.out.splitlines()[-1])
+    [item] = json.loads(next(line for line in reversed(run.out.splitlines()) if line.startswith("[")))
     assert item["run_id"] == "abc123" and item["url"] == url
     assert (item["port"], item["upstream"]) == (5173, ["127.0.0.1", 49153])  # what the web UI relays to
     [create] = docker.created()
@@ -213,7 +209,6 @@ def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_chang
 
 
 def test_dev_server_demo_takes_the_agents_home_only_when_told_plainly(sb):
-    (sb.home / ".agent-workspaces/project-20260102-abc123").mkdir(parents=True)
     sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "agentHome": "yes"}}})
     sb.plugin("dev-server").dies("agentHome must be true or false")
 

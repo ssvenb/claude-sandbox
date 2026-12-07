@@ -258,25 +258,17 @@ def test_the_projects_are_the_json_files_of_their_directory(sb):
             config.project_file({"SANDBOX_PROJECTS_DIR": str(listing)}, name)
 
 
-@pytest.mark.parametrize("repo, found", [
+@pytest.mark.parametrize("repo, refused", [
     (None, ""), ("", ""), (" ", ""), ("https://github.com/a/b.git", ""), ("ssh://git@host/a.git", ""),
-    ("git@github.com:a/b.git", ""), ("~/code", "{home}/code"), ("{tmp}/code", "{tmp}/code"),
-    (5, "❌ its repo (REPO_URL) must be a path on this machine or a git URL."),
-    ("code", "❌ repo 'code' must be an absolute path (or ~/…) or a git URL."),
-    ("{tmp}/none", "❌ repo {tmp}/none is not a directory."),
+    ("git@github.com:a/b.git", ""), ("~/code", "~/code"), ("/srv/code", "/srv/code"), ("code", "code"), (5, "5"),
 ])
-def test_a_projects_repo_is_a_directory_here_or_a_url_cloned_in_the_container(sb, monkeypatch, repo, found):
-    monkeypatch.setenv("HOME", str(sb.home))
-    (sb.home / "code").mkdir()
-    (sb.tmp / "code").mkdir()
-
-    def fill(s):
-        return s.format(home=sb.home, tmp=sb.tmp) if isinstance(s, str) else s
-    try:
-        got = config.repo_dir({}, "app", fill(repo))
-    except driver.Die as e:
-        got = f"❌ {e}".replace("Project 'app': ", "")
-    assert got == fill(found)
+def test_a_projects_repo_is_a_git_url_or_none(repo, refused):
+    """Never a path on this machine: a project's repo is cloned in the container alone."""
+    if not refused:
+        assert config.check_repo("app", repo) is None
+        return
+    with pytest.raises(driver.Die, match=r"Project 'app': its repo must be a git URL"):
+        config.check_repo("app", repo)
 
 
 def test_an_unreadable_manifest_declares_nothing(sb):
@@ -295,7 +287,7 @@ def test_an_unreadable_manifest_declares_nothing(sb):
 def test_a_project_groups_run_takes_the_systems_the_groups_and_the_roles_part_for_it_and_no_projects(sb):
     """No project's file (even one named in the environment): an orchestrator's run, whose role
     assigns it its settings for the group (token-auth's tokens) as it does a project's run of it."""
-    sb.config({"plugins": {"git-workspace": {"repo": "/x", "branchPrefix": "work", "baseBranch": "trunk"},
+    sb.config({"plugins": {"git-workspace": {"repo": "https://github.com/a/x", "branchPrefix": "work", "baseBranch": "trunk"},
                                          "token-auth": {"tokens": [{"kind": "github-app", "auth": "lead"}]}}})
     env = sb._env({})
     project = config.load_project(env, None, "test")

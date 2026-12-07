@@ -1,4 +1,5 @@
-"""run.sh end to end, with `docker` replaced by a stand-in that records its command lines
+"""A run end to end, as the session daemon starts one (runs.command(): run.sh's arguments, its
+pipeline; run.sh itself refuses a run without a terminal, see test_cli.py), with `docker` replaced by a stand-in that records its command lines
 (tests/stubs/fake_docker.py, as LocalDocker calls it: the argv the broker builds too)."""
 import glob
 import json
@@ -11,7 +12,9 @@ import subprocess
 import time
 
 import pytest
-from support.harness import REPO, FakeDocker, git
+from support.harness import REPO, FakeDocker
+
+from interfaces.driver.host import runs
 
 # A plugin is off until a project switches it on: these are the ones that need neither the network,
 # a GitHub App nor a Docker socket.
@@ -33,7 +36,7 @@ def run_sh(sb, short_tmp):
     def run(*args, config=BASE, timeout=60, **env):
         if config is not None:
             sb.config(config)
-        done = subprocess.run([REPO / "run.sh", *args], cwd=sb.cwd, env=sb._env(env),
+        done = subprocess.run([*runs.command(), *args], cwd=sb.cwd, env=sb._env(env),
                               capture_output=True, text=True, timeout=timeout, check=False)
         done.calls = FakeDocker(sb.tmp / "fake-docker").calls()
         return done
@@ -108,7 +111,8 @@ def test_web_describes_the_project_and_starts_nothing(sb, run_sh):
     said = json.loads(done.stdout)
     assert said["agent"] == "claude" and "dev-server" in said["plugins"]
     assert said["live"] == [f"{sb.home}/.local/state/claude-sandbox/dev-server/items.json"]
-    assert said["lists"] == [] and "checkout" not in said  # vs-code is off in BASE
+    # Where a run's mirror would be, the core's: a run of this project has none (no plugin asks for it).
+    assert said["lists"] == [] and said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
     assert done.calls == []
 
 
@@ -121,7 +125,7 @@ def test_one_image_build_at_a_time(sb, run_sh, tmp_path):
     fcntl.flock(held, fcntl.LOCK_EX)
     sb.config(BASE)
     out = open(tmp_path / "out", "w")
-    proc = subprocess.Popen([REPO / "run.sh"], cwd=sb.cwd, env=sb._env({}), stdout=out, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen(runs.command(), cwd=sb.cwd, env=sb._env({}), stdout=out, stderr=subprocess.STDOUT)
     try:
         for _ in range(300):
             if "Waiting for another session's image build" in (tmp_path / "out").read_text():
@@ -205,18 +209,13 @@ def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tm
 
 
 def test_project_names_its_file_and_the_repo_it_works_on(sb, run_sh):
-    """`--project NAME`: ~/.config/claude-sandbox/projects/NAME.json is its config, and its repo,
-    not the directory run.sh was started in, is the one the agent works on."""
+    """`--project NAME`: ~/.config/claude-sandbox/projects/NAME.json is its config, and its repo (a
+    git URL, git-workspace's), not the directory run.sh was started in, is the one the agent works on."""
     listing = sb.home / ".config/claude-sandbox/projects"
     listing.mkdir(parents=True)
-    # A checkout with an origin to clone: naming it runs git-workspace, which needs one.
-    origin, repo = sb.tmp / "origin.git", sb.tmp / "repo"
-    git("init", "-q", "--bare", "-b", "main", origin, cwd=sb.tmp)
-    git("clone", "-q", origin, repo, cwd=sb.tmp)
-    git("commit", "-q", "--allow-empty", "-m", "init", cwd=repo)
-    git("push", "-q", "origin", "HEAD:main", cwd=repo)
-    mirror = {**BASE["plugins"], "vs-code": {"enabled": True}, "git-workspace": {"repo": str(repo)}}  # names its mirror after the repo
-    sb.config({**BASE, "plugins": mirror}).rename(listing / "app.json")  # its role's where they go
+    # vs-code names its mirror after the repo; naming one runs git-workspace.
+    plugins = {**BASE["plugins"], "vs-code": {"enabled": True}, "git-workspace": {"repo": "https://github.com/acme/repo.git"}}
+    sb.config({**BASE, "plugins": plugins}).rename(listing / "app.json")  # its role's where they go
     done = run_sh("--project", "app", config=None)
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")

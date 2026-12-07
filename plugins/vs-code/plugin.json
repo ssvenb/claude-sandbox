@@ -1,10 +1,8 @@
 {
   "name": "vs-code",
   "title": "VS Code",
-  "description": "Mirrors the container's /workspace into ~/.agent-workspaces/<project>-<date>-<RUN_ID> on the host, so you can watch and open the agent's checkout in a local editor. Supplies the storage only — a workspace plugin still fills it. Its VS Code button opens the mirror in VS Code in the browser, one container per run with no network. Security: the agent writes everything in the mirror, including .vscode/ tasks, settings and launch configs and .git/config. Nothing stops you from opening the mirror in your own editor or running git there, and those run on this machine: an accepted risk. Don't, or never grant it workspace trust.",
+  "description": "Has the core mirror the container's /workspace into ~/.agent-workspaces/<project>-<date>-<RUN_ID> on the host, so you can watch and open the agent's checkout in a local editor. Its VS Code button opens the mirror in VS Code in the browser, one container per run with no network. Security: the agent writes everything in the mirror, including .vscode/ tasks, settings and launch configs and .git/config. Nothing stops you from opening the mirror in your own editor or running git there, and those run on this machine: an accepted risk. Don't, or never grant it workspace trust.",
   "scope": "project",
   "priority": 15,
-  "provides": ["workspace-mirror"],
-  "requires": [],
   "requiredEnv": []
 }

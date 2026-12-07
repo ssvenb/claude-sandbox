@@ -6,8 +6,6 @@
   "priority": 25,
   "enabledBy": "settings",
   "sibling": true,
-  "provides": ["permissions"],
-  "requires": [],
   "requiredEnv": [],
   "settings": [
     {

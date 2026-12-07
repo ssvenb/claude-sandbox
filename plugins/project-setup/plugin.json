@@ -5,8 +5,6 @@
   "scope": "project",
   "priority": 25,
   "enabledBy": "settings",
-  "provides": ["project-setup"],
-  "requires": [],
   "requiredEnv": [],
   "settings": [
     {

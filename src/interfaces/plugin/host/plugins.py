@@ -28,10 +28,7 @@ class Plugin:
     priority: float = 50
     required_agent: str = ""
     enabled_by: str = "switch"            # "switch": its `enabled`; "settings": any of its settings set
-    conflicts: list = field(default_factory=list)
     required_env: list = field(default_factory=list)
-    provides: list = field(default_factory=list)
-    requires: list = field(default_factory=list)
     settings: list = field(default_factory=list)  # as declared: its "auth" ones name authentications (auth.py)
 
 
@@ -40,9 +37,7 @@ def plugin_root(env: dict) -> Path:
 
 
 def discover(root: Path) -> list[Plugin]:
-    """Every plugin on disk, in priority order (then by name)."""
-    if not root.is_dir():
-        raise Die(f"Plugin directory not found: {root}")
+    """Every plugin on disk, in priority order (then by name): none at all is a run of none."""
     found = []
     for path in sorted(root.glob("*/plugin.json")):
         try:
@@ -58,12 +53,10 @@ def discover(root: Path) -> list[Plugin]:
                 raise ValueError
             found.append(Plugin(path.parent.name, float(50 if priority is None else priority),
                                 m.get("requiredAgent") or "", enabled_by,
-                                *(list(m.get(k) or []) for k in ("conflicts", "requiredEnv", "provides", "requires")),
+                                list(m.get("requiredEnv") or []),
                                 [s for s in m.get("settings") or [] if isinstance(s, dict)]))
         except (TypeError, ValueError):
             raise Die(f"Malformed manifest: {path}") from None
-    if not found:
-        raise Die(f"No plugins found in {root}")
     return sorted(found, key=lambda p: (p.priority, p.name))
 
 
@@ -92,38 +85,28 @@ def resolve(plugins: list[Plugin], env: dict, project, agent: str) -> list[Plugi
 
 def configured(p: Plugin, project) -> bool:
     """Whether the run's configuration (the project's file, its group's, its role's) sets any of the
-    plugin's settings to anything but nothing (null, "", [], {}). A form leaves a switch at its
-    default unset, so a plugin of switches runs once one of them is switched on."""
+    plugin's settings to anything but nothing (`empty`). A form leaves a switch at its default
+    unset, so a plugin of switches runs once one of them is switched on."""
     section = ((project.config or {}).get("plugins") or {}).get(p.name)
     if not isinstance(section, dict):
         return False
     for spec in p.settings:
-        value = section.get(spec.get("key"))
-        if value not in (None, "", [], {}):
+        if not empty(section.get(spec.get("key"))):
             return True
     return False
 
 
-def validate(enabled: list[Plugin], everything: list[Plugin], env: dict) -> None:
-    """Refuses a mix that cannot run: conflicting plugins, unset required settings, a capability
-    nobody provides."""
-    names = {p.name for p in enabled}
-    for p in enabled:
-        for other in p.conflicts:
-            if other in names:
-                raise Die(f"Plugins '{p.name}' and '{other}' cannot be enabled together. Disable one of them "
-                          "in the project's file.")
-    provided = set()
+def empty(value) -> bool:
+    """A setting set to nothing: null, "" (or only blanks), [], {}."""
+    return value in (None, [], {}) or (isinstance(value, str) and not value.strip())
+
+
+def validate(enabled: list[Plugin], env: dict) -> None:
+    """Refuses a plugin whose required settings are unset. Plugins are independent of each other: none
+    requires, provides or conflicts with another (ARCHITECTURE.md, Architectural requirements)."""
     for p in enabled:
         for var in p.required_env:
             if not env.get(var):
                 spec = next((s for s in p.settings if s.get("env") == var), {})
                 raise Die(f"Plugin '{p.name}' requires its {spec.get('label') or var} to be set in the project's file"
                           + (f' (.plugins["{p.name}"].{spec["key"]})' if spec.get("key") else ""))
-        provided.update(p.provides)
-    for p in enabled:
-        for cap in p.requires:
-            if cap not in provided:
-                providers = ",".join(q.name for q in everything if cap in q.provides)
-                raise Die(f"Plugin '{p.name}' requires the '{cap}' capability. "
-                          f"Enable one of: {providers or '<none available>'}")

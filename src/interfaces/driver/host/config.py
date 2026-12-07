@@ -1,8 +1,8 @@
 """Per-project configuration: a project's file, ~/.config/claude-sandbox/projects/<name>.json
 (`run.sh --project <name>`), the one place a project, its agent and its plugins are configured.
 
-The file names the repo the agent works on (a setting the core takes as REPO_URL: git-workspace's
-"repo", a path on this machine or a git URL, cloned only in the container) and how it wants to be
+The file names the repo the agent works on (git-workspace's "repo", which every stage gets as
+REPO_URL: a git URL, never cloned on the host) and how it wants to be
 sandboxed; the sandbox's own directory contributes nothing, and neither do your shell's exports
 nor any .env file. Each setting sits with its owner,
 under the key it declares: the sandbox's own at the top, an agent's under "agents", a plugin's
@@ -192,22 +192,13 @@ def project_group(env: dict, name: str) -> str:
 _URL = re.compile(r"[a-z][a-z0-9+.-]*://|[\w.-]+@[\w.-]+:")  # https://…, ssh://…, git@github.com:…
 
 
-def repo_dir(env: dict, name: str, repo) -> str:
-    """The project's repo on this machine: its path, or "" for a git URL — nothing is cloned on the
-    host; git-workspace clones the URL in the container, with the project's credentials — or for
-    none, where git-workspace starts an empty repo in the container."""
+def check_repo(name: str, repo) -> None:
+    """Refuses a project's repo that is not a git URL (nothing is cloned on the host: a plugin may
+    clone the URL in the container); none (empty) is fine."""
     if repo is None or (isinstance(repo, str) and not repo.strip()):
-        return ""
-    if not isinstance(repo, str):
-        raise Die(f"Project '{name}': its repo (REPO_URL) must be a path on this machine or a git URL.")
-    if _URL.match(repo):
-        return ""
-    path = Path(repo).expanduser()
-    if not path.is_absolute():
-        raise Die(f"Project '{name}': repo '{repo}' must be an absolute path (or ~/…) or a git URL.")
-    if not path.is_dir():
-        raise Die(f"Project '{name}': repo {path} is not a directory.")
-    return str(path)
+        return
+    if not isinstance(repo, str) or not _URL.match(repo.strip()):
+        raise Die(f"Project '{name}': its repo must be a git URL (https://…, ssh://…, git@host:…), or empty for none.")
 
 
 def repo_url(cwd: str, url: str = "") -> str:

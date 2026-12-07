@@ -1,11 +1,12 @@
 # shellcheck shell=bash
 # Host stage: the repo coordinates the agent stage needs. Which repo is the core's: REPO_URL, the
-# project's git URL or its checkout's origin (the driver interface works it out, for every stage).
+# project's git URL, or for a run without a project the origin of the checkout it was started in
+# (HOST_CWD; the driver interface works it out, for every stage).
 # What this adds is checked here, where it is cheap, and the base branch.
 
 # A project whose repo is a git URL has no checkout here (HOST_CWD is empty): BASE_BRANCH, unless
 # set, is the clone's own default branch, read in the container. A project with no repo at all has
-# no REPO_URL either: the agent stage starts an empty repo instead.
+# no REPO_URL either: the core starts an empty repo in the container, which the agent stage puts on the run's branch.
 #
 # TARGET_BRANCH, the core's (the sandbox's targetBranch, a role's per project group), is where the
 # work lands: a run's branch is cut from it unless the project names its own BASE_BRANCH. What a
@@ -24,7 +25,7 @@ if [ -z "$HOST_CWD" ]; then
   fi
 else
   git -C "$HOST_CWD" rev-parse --git-dir >/dev/null 2>&1 ||
-    die "git-workspace: $HOST_CWD is not a git repository (set the project's git-workspace repo to one)"
+    die "git-workspace: $HOST_CWD is not a git repository (start run.sh in one, or name a project)"
 
   [ -n "${REPO_URL:-}" ] || die "git-workspace: $HOST_CWD has no 'origin' remote to clone from (or an empty one)"
 

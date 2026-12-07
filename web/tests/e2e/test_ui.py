@@ -77,7 +77,7 @@ def board(tmp_path, browser, ui_dist):
     checkout = tmp_path / f"mirrors/proj-20261112-{RUN}"
     checkout.mkdir(parents=True)
     (tmp_path / "projects").mkdir()
-    (tmp_path / "projects/proj.json").write_text(json.dumps({"group": "work", "plugins": {"git-workspace": {"repo": str(project)}}}))
+    (tmp_path / "projects/proj.json").write_text(json.dumps({"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git"}}}))
     (tmp_path / ".config/claude-sandbox").mkdir(parents=True)
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
     proc = subprocess.Popen([sys.executable, sandbox / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / "projects"],
@@ -764,7 +764,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     picked from those there are."""
     file = board.project.parent / "projects/proj.json"
     file.write_text(json.dumps({"group": "work",
-                                "plugins": {"git-workspace": {"repo": str(board.project), "baseBranch": "dev", "extra": 1},
+                                "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git", "baseBranch": "dev", "extra": 1},
                                             "retired": {"x": 1}}}))
     board.click("button[aria-label='Settings']")
     board.wait_for_selector("dialog[open] [data-nav='plugin-virtualization']:has-text('Docker and VMs')")  # its readable name
@@ -773,7 +773,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     assert board.is_visible("select[name='group']") and not board.is_visible("input[name='plugins.git-workspace.baseBranch']")  # one section at a time
     assert not board.query_selector("dialog .nav .lamp")  # the nav: names alone
     assert board.input_value("input[name='plugins.git-workspace.baseBranch']") == "dev"
-    assert board.input_value("input[name='plugins.git-workspace.repo']") == str(board.project)  # the repo it works on: git-workspace's
+    assert board.input_value("input[name='plugins.git-workspace.repo']") == "https://github.com/o/proj.git"  # the repo it works on: git-workspace's
     assert board.input_value("select[name='group']") == "work"
     assert board.eval_on_selector_all("select[name='group'] option", "os => os.map(o => o.value)") == ["", "work", "home"]
     assert "extra" in board.text_content("[data-card='plugin-git-workspace'] .kept")
@@ -815,7 +815,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(file.read_text()) == {
         "group": "home",
-        "plugins": {"git-workspace": {"repo": str(board.project), "baseBranch": "dev", "extra": 1}, "retired": {"x": 1},
+        "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git", "baseBranch": "dev", "extra": 1}, "retired": {"x": 1},
                     "virtualization": {"kvm": True}, "project-setup": {"apt": ["ripgrep"]},
                     "upstream-proxy": {"routes": [{"name": "api", "upstream": "https://api.example.com", "port": 8081}]}}}
 
@@ -829,7 +829,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     # The JSON view edits the whole file; a typo there is reported, not saved.
     board.click(".modes button:has-text('JSON')")
     text = board.input_value("textarea[name='json']")
-    assert json.loads(text)["plugins"]["git-workspace"] == {"repo": str(board.project), "baseBranch": "dev", "extra": 1}  # "extra": what no form control holds stays
+    assert json.loads(text)["plugins"]["git-workspace"] == {"repo": "https://github.com/o/proj.git", "baseBranch": "dev", "extra": 1}  # "extra": what no form control holds stays
     edited = json.loads(text)
     edited["plugins"]["git-workspace"]["baseBranch"] = "main"
     text = json.dumps(edited)
@@ -843,7 +843,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     board.fill("textarea[name='json']", text)
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
-    assert json.loads(file.read_text())["plugins"]["git-workspace"] == {"repo": str(board.project), "baseBranch": "main", "extra": 1}
+    assert json.loads(file.read_text())["plugins"]["git-workspace"] == {"repo": "https://github.com/o/proj.git", "baseBranch": "main", "extra": 1}
 
 
 def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
@@ -984,10 +984,10 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
     board.wait_for_selector("[aria-label='Group play']")
     assert json.loads(settings.read_text())["groups"] == ["work", "home", "play"]
     board.fill("input[name='new-project.play.name']", "other")
-    board.fill("input[name='new-project.play.repo']", "~/code/other")
+    board.fill("input[name='new-project.play.repo']", "https://github.com/o/other.git")
     board.click("[aria-label='Group play'] button.add")
     board.wait_for_selector("[aria-label='Group play'] button[aria-label='Delete project other']")
-    assert json.loads((board.project.parent / "projects/other.json").read_text()) == {"group": "play", "plugins": {"git-workspace": {"repo": "~/code/other"}}}
+    assert json.loads((board.project.parent / "projects/other.json").read_text()) == {"group": "play", "plugins": {"git-workspace": {"repo": "https://github.com/o/other.git"}}}
     board.on("dialog", lambda d: d.accept())
     board.click("button[aria-label='Delete group play']")
     board.wait_for_selector("dialog .error:has-text('still used by project other')")  # a group with a project stays

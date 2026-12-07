@@ -14,8 +14,15 @@ SANDBOX_LIB="${SANDBOX_LIB:-/usr/local/lib/sandbox}"
 agent_stage_open "${ROLE_BRIEFING:-}"
 unset ROLE_BRIEFING
 
-# The agent seeds its own config first, then the plugins authenticate, provision /workspace and
-# set up guardrails. With every plugin off, /workspace is simply an empty directory.
+# A project with no repo (no REPO_URL) works in an empty repo of its own, no remote: the core's,
+# whichever plugins run. A resumed run's (a mirrored /workspace) is kept: git init leaves it be.
+if [ -z "${REPO_URL:-}" ]; then
+  git init -q -b main /workspace
+  echo "✅ Started an empty repository in /workspace (RUN_ID=${RUN_ID:-})"
+fi
+
+# The agent seeds its own config first, then the plugins authenticate, provision /workspace (a
+# clone of REPO_URL) and set up guardrails.
 agent_run_stage agent-init
 plugin_run_stage agent-init
 

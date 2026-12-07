@@ -150,7 +150,7 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     put = lambda config, **headers: ui(f"/api/projects/{ui.project}/config", json.dumps(config).encode(),
                                        "PUT", **headers)
     got = json.load(ui(f"/api/projects/{ui.project}/config"))
-    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"group": "work", "plugins": {"vs-code": {"enabled": True}, "git-workspace": {"repo": str(ui.tmp / "proj")}}})
+    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git"}, "vs-code": {"enabled": True}}})
     virt = next(p for p in got["plugins"] if p["name"] == "virtualization")  # every plugin, as its manifest says
     assert "defaultEnabled" not in virt and virt["description"] and virt["example"]["kvm"] is True
     assert [(s["key"], s["scope"]) for s in virt["settings"]] == [("docker", "project"), ("kvm", "project")]
@@ -187,7 +187,7 @@ def test_roles_are_made_and_every_project_may_be_started_as_each(ui):
     role = lambda name, body=None, method="PUT": ui(f"/api/roles/{name}", None if body is None else json.dumps(body).encode(), method)
     got = json.load(role("coder", {"label": "Coder", "briefing": "Code.", "groupSettings": {"work": {}}}))
     assert got["file"] == str(ui.tmp / ".config/claude-sandbox/roles.json") and list(got["config"]) == ["coder"]
-    assert role("coder", {"repo": "/r"}).status == role("coder", {"agent": "claude"}).status == 400  # a project's key
+    assert role("coder", {"plugins": {"git-workspace": {"repo": "u"}}}).status == role("coder", {"agent": "claude"}).status == 400  # a project's key
     assert role("coder", {"groupSettings": {"play": {}}}).status == 400  # no such group
     for git in ({"baseBranch": "main"}, {"branchPrefix": "coder"}):  # the project's; the group's
         assert role("coder", {"groupSettings": {"work": {"plugins": {"git-workspace": git}}}}).status == 400
@@ -248,12 +248,14 @@ def test_token_auth_takes_one_token_per_kind_of_its_kind(ui):
 
 def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_you_alone(ui):
     post = lambda path, body, method=None: ui(path, json.dumps(body).encode(), method)
-    assert post("/api/projects", {"name": "new", "repo": "~/code/new"}).status == 400  # in no group
-    assert post("/api/projects", {"name": "new", "repo": "~/code/new", "group": "work"}).status == 201
-    assert json.loads((ui.tmp / "projects/new.json").read_text()) == {"group": "work", "plugins": {"git-workspace": {"repo": "~/code/new"}}}
+    new = "https://github.com/o/new"
+    assert post("/api/projects", {"name": "new", "repo": new}).status == 400  # in no group
+    assert post("/api/projects", {"name": "new", "repo": "~/code/new", "group": "work"}).status == 400  # a git URL alone
+    assert post("/api/projects", {"name": "new", "repo": new, "group": "work"}).status == 201
+    assert json.loads((ui.tmp / "projects/new.json").read_text()) == {"group": "work", "plugins": {"git-workspace": {"repo": new}}}
     assert json.load(ui("/api/state"))["projects"] == ["new", ui.project]
     assert json.load(ui("/api/projects"))["projects"] == ["new", ui.project]
-    assert post("/api/projects", {"name": "new", "repo": "/r", "group": "work"}).status == 409  # there is one of that name
+    assert post("/api/projects", {"name": "new", "repo": new, "group": "work"}).status == 409  # there is one of that name
     assert ui("/api/projects/new", method="DELETE").status == 200
     assert json.load(ui("/api/state"))["projects"] == [ui.project]
 

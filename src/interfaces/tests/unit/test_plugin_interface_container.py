@@ -3,6 +3,7 @@ runs the plugins' and the agent's container stages, sourced by `sh`, and what th
 service; then the boot's stages (src/interfaces/driver/container), which say in which order."""
 import json
 import socket
+import shutil
 import subprocess
 
 from support.harness import REPO
@@ -116,7 +117,7 @@ def boot(sb, stage, **env):
     (agents / "a/agent-init.sh").write_text(f'echo "agent-init of the agent" >>{log}\n')
     (agents / "a/launch.sh").write_text(f'echo "launch in $PWD, ROLE_BRIEFING ${{ROLE_BRIEFING-unset}}" >>{log}\nprintf "%s" "$AGENT_PROMPT" >{sb.tmp}/briefing\n')
     (sb.tmp / "work").mkdir(exist_ok=True)
-    script = (DRIVER / f"{stage}.sh").read_text().replace("cd /workspace", f"cd {sb.tmp}/work")
+    script = (DRIVER / f"{stage}.sh").read_text().replace("/workspace", f"{sb.tmp}/work")
     done = subprocess.run(["sh", "-c", f"set -e\n{script}"], capture_output=True, text=True,
                           env=sb._env({"SANDBOX_LIB": REPO / "src", "PLUGIN_ROOT": plugins, "AGENT_ROOT": agents, "AGENT": "a",
                                        "ENABLED_PLUGINS": "two one", "CREDENTIAL_PROXY_ROOT": sb.tmp / "absent", **env}))
@@ -137,3 +138,13 @@ def test_the_agent_stage_runs_the_agent_then_the_plugins_then_launches_it_briefe
     assert (sb.tmp / "briefing").read_text() == "The role.\nagent-init of two\nagent-init of one"
     boot(sb, "agent-stage")
     assert (sb.tmp / "briefing").read_text() == "agent-init of two\nagent-init of one"  # no role, no line of its own
+
+
+def test_the_agent_stage_starts_an_empty_repo_where_no_repo_is_named(sb):
+    """CFG-05: the core's, before any plugin; with a repo named, /workspace is left to the plugins."""
+    boot(sb, "agent-stage")
+    assert subprocess.run(["git", "-C", sb.tmp / "work", "symbolic-ref", "--short", "HEAD"], capture_output=True, text=True).stdout == "main\n"
+    assert subprocess.run(["git", "-C", sb.tmp / "work", "remote"], capture_output=True, text=True).stdout == ""
+    shutil.rmtree(sb.tmp / "work")
+    boot(sb, "agent-stage", REPO_URL="https://github.com/acme/app.git")
+    assert not (sb.tmp / "work/.git").exists()

@@ -5,8 +5,6 @@
   "scope": "project",
   "priority": 10,
   "enabledBy": "settings",
-  "provides": ["token-auth"],
-  "requires": [],
   "requiredEnv": [],
   "authTypes": {
     "github-app": {"required": ["appId", "privateKeyFile"], "optional": ["host", "username"], "secrets": []},

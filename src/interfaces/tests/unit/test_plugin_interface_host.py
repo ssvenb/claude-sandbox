@@ -46,7 +46,7 @@ printf '%s' "$WEB_JSON" >'""" + str(out) + "'").ok()
 
 
 def test_the_web_helpers_describe_the_page(sb):
-    """web_live_items, web_note, web_checkout, web_command, web_server, web_on_status (whose
+    """web_live_items, web_note, web_command, web_server, web_on_status (whose
     arguments are the command's, options too: jq took `--stat` for its own), and web_map_items
     over the items of sections and of runs alike."""
     out = sb.tmp / "web.json"
@@ -56,7 +56,6 @@ web_run_items '[{"title": "r", "url": "v"}]'
 web_map_items '.title |= ascii_upcase'
 web_live_items /tmp/live.json
 web_note "no token"
-web_checkout '/m/*-{run_id}'
 web_command diff git diff --stat
 web_server node server.mjs "a b"
 web_on_status ./notify.sh --quiet
@@ -64,7 +63,7 @@ printf '%s' "$WEB_JSON" >'""" + str(out) + "'").ok()
     said = json.loads(out.read_text())
     assert said["lists"] == [{"title": "A", "items": [{"title": "A", "url": "u"}]}]
     assert said["run_items"] == [{"title": "R", "url": "v"}]
-    assert (said["live"], said["notes"], said["checkout"]) == (["/tmp/live.json"], ["no token"], "/m/*-{run_id}")
+    assert (said["live"], said["notes"], said["checkout"]) == (["/tmp/live.json"], ["no token"], f"{sb.home}/.agent-workspaces/*-{{run_id}}")
     assert said["commands"] == {"demo": {"diff": ["git", "diff", "--stat"]}}
     assert said["servers"] == {"demo": ["node", "server.mjs", "a b"]}
     assert said["on_status"] == {"demo": ["./notify.sh", "--quiet"]}

@@ -28,7 +28,7 @@ describe('Dashboard', () => {
     expect([...container.querySelectorAll('aside .project h3')].map(h => h.textContent)).toEqual(['demo', 'workproject group']);
     expect(screen.getByRole('button', { name: 'Earlier' })).toBeTruthy();
     // The start box: a group ("demo" is in none), then one of its projects.
-    fireEvent.click(screen.getByRole('button', { name: 'Group', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Group' }));
     expect(screen.getAllByRole('option').map(o => o.textContent)).toEqual(['work', 'quiet', 'No group']);
     expect(screen.getByRole('option', { selected: true }).textContent).toBe('No group');
   });
@@ -43,12 +43,12 @@ describe('Dashboard', () => {
     vi.stubGlobal('fetch', vi.fn(server.fetch));
     history.replaceState(null, '', '/?continue=d');
     render(<Dashboard />);
-    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Branch', exact: true }).textContent).toBe('claude-code/20261201-abcdef'));
-    expect(screen.getByRole('button', { name: 'Project', exact: true }).textContent).toBe('demo');
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Branch' }).textContent).toBe('claude-code/20261201-abcdef'));
+    expect(screen.getByRole('button', { name: 'Project' }).textContent).toBe('demo');
     expect(location.search).toBe('');
-    fireEvent.click(screen.getByRole('button', { name: 'Project', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Project' }));
     fireEvent.click(screen.getByRole('option', { name: 'other' }));
     fireEvent.click(screen.getByRole('button', { name: /Continue on this branch/ }));
-    expect(screen.getByRole('button', { name: 'Branch', exact: true }).textContent).toBe('claude-code/20261201-abcdef');
+    expect(screen.getByRole('button', { name: 'Branch' }).textContent).toBe('claude-code/20261201-abcdef');
   });
 });

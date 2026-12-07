@@ -6,7 +6,7 @@ import { DashboardContext } from '@ui/components/dashboard/DashboardContext';
 
 const field = () => screen.getByRole('textbox', { name: 'First message of a new session' }) as HTMLTextAreaElement;
 /** A pick's button, its choices once opened, and a choice picked. */
-const pickButton = (name: string) => screen.getByRole('button', { name, exact: true });
+const pickButton = (name: string) => screen.getByRole('button', { name });
 const choicesOf = (name: string) => {
   fireEvent.click(pickButton(name));
   const texts = screen.getAllByRole('option').map(o => o.textContent);
@@ -156,7 +156,7 @@ describe('NewSession', () => {
     onBoard(<NewSession projects={['/code/a', '/code/b']} groups={['work']} projectGroups={{ '/code/a': 'work' }} />);
     expect(choicesOf('Group')).toEqual(['work', 'No group']);
     choose('Group', 'No group');
-    expect(screen.queryByRole('button', { name: 'Project', exact: true })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Project' })).toBeNull();
     expect(screen.getByText('b')).toBeTruthy();
   });
 

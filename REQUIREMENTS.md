@@ -25,7 +25,7 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md).
 - **INST-04** The web UI shall list a terminal-started session among its project's sessions.
 - **INST-05** When a session's agent ends, the sandbox shall end the session, and the session's exit status shall be `run.sh`'s.
 - **INST-06** When `run.sh --stop` is given, run.sh shall end the session.
-- **INST-07** While `run.sh` runs without a terminal (a pipe, a script), run.sh shall run the session as the `run.sh` process itself, not through the session daemon.
+- **INST-07** If `run.sh` is started without a terminal (a pipe, a script), then run.sh shall stop with an error message.
 
 ### Host prerequisites
 

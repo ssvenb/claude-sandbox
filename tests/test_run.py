@@ -1,4 +1,5 @@
-"""run.sh end to end, with `docker` replaced by a stand-in that records its command lines
+"""A run end to end, as the session daemon starts one (runs.command(): run.sh's arguments, its
+pipeline; run.sh itself refuses a run without a terminal, see test_cli.py), with `docker` replaced by a stand-in that records its command lines
 (tests/stubs/fake_docker.py, as LocalDocker calls it: the argv the broker builds too)."""
 import glob
 import json
@@ -12,6 +13,8 @@ import time
 
 import pytest
 from support.harness import REPO, FakeDocker, git
+
+from interfaces.driver.host import runs
 
 # A plugin is off until a project switches it on: these are the ones that need neither the network,
 # a GitHub App nor a Docker socket.
@@ -33,7 +36,7 @@ def run_sh(sb, short_tmp):
     def run(*args, config=BASE, timeout=60, **env):
         if config is not None:
             sb.config(config)
-        done = subprocess.run([REPO / "run.sh", *args], cwd=sb.cwd, env=sb._env(env),
+        done = subprocess.run([*runs.command(), *args], cwd=sb.cwd, env=sb._env(env),
                               capture_output=True, text=True, timeout=timeout, check=False)
         done.calls = FakeDocker(sb.tmp / "fake-docker").calls()
         return done
@@ -122,7 +125,7 @@ def test_one_image_build_at_a_time(sb, run_sh, tmp_path):
     fcntl.flock(held, fcntl.LOCK_EX)
     sb.config(BASE)
     out = open(tmp_path / "out", "w")
-    proc = subprocess.Popen([REPO / "run.sh"], cwd=sb.cwd, env=sb._env({}), stdout=out, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen(runs.command(), cwd=sb.cwd, env=sb._env({}), stdout=out, stderr=subprocess.STDOUT)
     try:
         for _ in range(300):
             if "Waiting for another session's image build" in (tmp_path / "out").read_text():

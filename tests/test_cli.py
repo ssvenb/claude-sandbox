@@ -54,8 +54,9 @@ def test_list_asks_the_session_daemon_and_everything_else_is_a_run(monkeypatch, 
     monkeypatch.setattr(cli.runs, "main", lambda argv, prog: ran.append((argv, prog)) or 7)
     assert cli.main(["--list"]) == 0 and ran == []
     assert capsys.readouterr().out.splitlines()[1].startswith("first000  app")
-    assert cli.main(["--project", "app", "--task", "--list"], prog="claude-sandbox") == 7  # a task's text, not ours
-    assert ran == [(["--project", "app", "--task", "--list"], "claude-sandbox")]
+    monkeypatch.setattr(cli, "in_a_terminal", lambda: False)
+    assert cli.main(["--project", "app", "--task", "--list"], prog="claude-sandbox") == 1  # a task's text, not ours: a run
+    assert "claude-sandbox needs a terminal" in capsys.readouterr().err and ran == []
 
 
 def test_a_daemon_that_cannot_be_reached_is_a_refusal(monkeypatch, capsys):
@@ -242,9 +243,9 @@ def test_a_session_is_stopped_and_forgotten_from_anywhere(terminals):
     assert missing.returncode == 1 and "no session '0a1b2c'" in missing.stderr
 
 
-def test_without_a_terminal_the_run_is_this_process_and_no_session(terminals, state):
+def test_without_a_terminal_a_run_is_refused_and_no_session(terminals, state):
     done = terminals.run("--task", "from a script")
-    assert done.returncode == 0 and "🤖 Agent: claude" in done.stdout and "agent up" in done.stdout
+    assert done.returncode == 1 and "needs a terminal" in done.stderr and "agent up" not in done.stdout
     assert not (state / "claude-sandbox/sessions/daemon.sock").exists()  # nobody was asked to hold it
     refused = terminals.run("--attach", "0a1b2c")
     assert refused.returncode == 1  # nothing to attach: no session, and no terminal either
@@ -322,9 +323,10 @@ def test_a_resumed_run_keeps_its_id_and_one_that_runs_already_is_attached_to(at_
 
 
 @pytest.mark.parametrize("argv", [["--project", "app"], ["--task", "x"]])
-def test_without_a_terminal_a_run_is_this_process(at_a_terminal, argv):
+def test_without_a_terminal_a_run_is_refused(at_a_terminal, argv, capsys):
     at_a_terminal.tty = False
-    assert cli.main(argv) == 7 and at_a_terminal.ran == [argv] and at_a_terminal.held.asked == []
+    assert cli.main(argv) == 1 and at_a_terminal.ran == [] and at_a_terminal.held.asked == []
+    assert "run.sh needs a terminal" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("argv", [["--project", "app", "--web"], ["--project", "app", "--web-action", "p", "a", "x"],

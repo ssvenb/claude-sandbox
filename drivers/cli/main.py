@@ -8,8 +8,9 @@ leaves it running, and the web UI lists it as it lists its own.
     run.sh --attach <id>         attaches this terminal to one of them (by session or run id)
     run.sh --stop <id>           stops one and forgets it
 
-Without a terminal (a pipe, a script) and for what starts no run of its own (--web, --chat: a
-session's own process), the run is this process, as the driver interface runs it. All this adds to
+Without a terminal (a pipe, a script) a run is refused: every run is a session of the daemon. What
+starts no run of its own (--web, --chat: a session's own process) is this process, as the driver
+interface runs it. All this adds to
 the driver interface (src/interfaces/driver/host) is the launcher beside it, the name the usage is
 printed under, and how sessions read in a terminal."""
 import datetime
@@ -118,10 +119,12 @@ def main(argv, prog="run.sh"):
             code = runs.main(argv, prog=prog)
             say(OURS.format(prog))
             return code
-        # A terminal attaches to a session; without one (a pipe, a script), and for what is a
-        # session's own process or starts no run, the run is this process.
-        if opts["web"] or opts["chat"] or not in_a_terminal():
+        # What is a session's own process or starts no run is this process; a run is a session,
+        # with this terminal attached: without one (a pipe, a script) there is nothing to attach.
+        if opts["web"] or opts["chat"]:
             return runs.main(argv, prog=prog)
+        if not in_a_terminal():
+            raise sessions.Conflict(f"{prog} needs a terminal: start it in one, or start the run from the web UI")
         return held_run(sessions.connect(), argv, opts, prog)
     except (sessions.Failed, sessions.NotFound, sessions.Conflict, ValueError) as e:
         say(f"❌ {e}")

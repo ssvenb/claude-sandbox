@@ -43,9 +43,6 @@ OWN_KEYS = {"project": ("group",), "role": ("label", "description", "briefing", 
 # the sandbox's own at the top level (targetBranch), agents' and plugins' in their sections.
 FILE_KEYS = frozenset(k for keys in OWN_KEYS.values() for k in keys)
 ROLE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
-# Keys a project's file once held of its own, now an agent's or a plugin's setting: refused at the
-# top level, naming whose they are now.
-RETIRED = ("repo",)
 WHERE = {"system": "the sandbox's settings", "group": "the project group's settings", "role": "a role",
          "project": "the project's file"}
 
@@ -181,11 +178,13 @@ def split(config: dict, owners) -> dict:
 
 def misplaced(config: dict, scope: str, owners) -> list[str]:
     """The keys of `config`, a file of `scope`, that belong in another file: "path → scope" each."""
-    out = []
+    out, index = [], _index(owners)
+    sandbox = {s.get("key") for s in getattr(index.get(()), "settings", [])}
     for path, _ in leaves(config or {}):
-        if len(path) == 1 and path[0] in RETIRED:
-            now = [dotted((*o.where, path[0])) for o in owners if any(s.get("key") == path[0] for s in o.settings)]
-            out.append(f"{dotted(path)} is no longer the file's own: it is {' or '.join(now) or 'no setting'} now")
+        # A key an agent or a plugin no longer declares that the sandbox does: it moved to the top.
+        if (len(path) == 3 and path[2] in sandbox and (owner := index.get(path[:2]))
+                and not any(s.get("key") == path[2] for s in owner.settings)):
+            out.append(f"{dotted(path)} is no longer {path[1]}'s: it is the sandbox's own .{path[2]} now")
             continue
         belongs = scope_at(path, owners)
         if belongs != scope:

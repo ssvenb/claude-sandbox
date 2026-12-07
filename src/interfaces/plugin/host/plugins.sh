@@ -39,7 +39,12 @@ ENABLED_PLUGINS="${ENABLED_PLUGINS:-}"
 # The web UI knows nothing about any plugin: it draws what the enabled plugins of a project
 # describe here, and the page code they bring themselves (web_command, web_server). WEB_JSON is that description, printed by `run.sh --web`.
 
-WEB_JSON='{"lists":[],"notes":[],"session_items":[],"run_items":[],"live":[],"commands":{},"servers":{}}'
+# Where every run's mirror of /workspace is on this machine (see workspace_mirror): no setting.
+WORKSPACE_MIRRORS="$HOME/.agent-workspaces"
+# What the page is told: `checkout` is where a run's /workspace is (its mirror, if it has one), `{run_id}`
+# standing for the run: a session's `workspace`, where web_command runs.
+WEB_JSON=$(jq -cn --arg checkout "$WORKSPACE_MIRRORS/*-{run_id}" \
+  '{lists: [], notes: [], session_items: [], run_items: [], live: [], commands: {}, servers: {}, checkout: $checkout}')
 
 # The page has two places for what a plugin shows: a section of the project's band (web_list),
 # and a session's own row (web_session_item, web_run_items,
@@ -126,14 +131,10 @@ web_tie_items() {
 # failed, the first web_note saying why.
 web_action_done() { WEB_ACTION_DONE=1; }
 
-# web_checkout <glob>: where a run's /workspace is on this machine, `{run_id}` standing for the
-# run: a session's `workspace`, where web_command runs.
-web_checkout() { WEB_JSON=$(jq -c --arg glob "$1" '.checkout = $glob' <<<"$WEB_JSON"); }
-
 # A plugin draws its own part of the page in plugins/<name>/web/index.tsx (see web/src/plugins.ts),
 # and asks the web server for what it needs through these two.
 
-# web_command <name> <command> [args…]: what the web server runs in a run's checkout (web_checkout)
+# web_command <name> <command> [args…]: what the web server runs in a run's checkout (its mirror: workspace_mirror)
 # when the plugin's page code asks (GET /api/sessions/<id>/plugins/<plugin>/commands/<name>): the JSON it
 # prints is the answer.
 web_command() {
@@ -168,6 +169,64 @@ plugins_host_stage() {
     spec_owner
   done
   unset PLUGIN_NAME PLUGIN_DIR
+}
+
+# --- the workspace mirror ------------------------------------------------------------------------
+
+# workspace_mirror: mirror the container's /workspace into a directory on this machine, one per run
+# under WORKSPACE_MIRRORS, for a host.sh that needs it (to open it in an editor, to serve it from a
+# container beside the sandbox), and say where in WORKSPACE_MIRROR. Made by the first host.sh that
+# calls it, the same mirror for every later one: the core's, so that no plugin needs another for it.
+# It only supplies the storage: what fills /workspace is up to the plugins.
+WORKSPACE_MIRROR=""
+workspace_mirror() {
+  [ -z "$WORKSPACE_MIRROR" ] || return 0
+  # Named after the checkout, or for a git-URL project (no checkout) after the repo in the URL.
+  local repo_name
+  repo_name=$(basename "${HOST_CWD:-${REPO_URL:-repo}}" .git)
+  WORKSPACE_MIRROR="$WORKSPACE_MIRRORS/${repo_name##*:}-$RUN_DATE-$RUN_ID"
+  # On --resume the date segment is the day the run was created, not today: reuse the directory
+  # that already carries this RUN_ID rather than opening a second one for the same run.
+  if [ "$RESUME" = 1 ]; then
+    # `|| true`: the host stage runs under `set -euo pipefail`, so a no-match `ls` would abort the run.
+    local existing
+    existing=$(ls -d "$WORKSPACE_MIRRORS"/*-"$RUN_ID" 2>/dev/null | head -n 1) || true
+    [ -n "$existing" ] && WORKSPACE_MIRROR="$existing"
+  fi
+  # A clone refuses a non-empty target, so the mirror has to start empty. Only reachable on
+  # --resume: all that is lost is what the previous container never pushed, which a run without a
+  # mirror loses anyway.
+  if [ -n "$(ls -A "$WORKSPACE_MIRROR" 2>/dev/null)" ]; then
+    echo "⚠️  Clearing $WORKSPACE_MIRROR so the run can populate /workspace from scratch."
+    workspace_mirror_remove "${WORKSPACE_MIRROR:?}" || die "$WORKSPACE_MIRROR has to be empty for the run to start"
+  fi
+  mkdir -p "$WORKSPACE_MIRROR" || die "cannot create $WORKSPACE_MIRROR in $WORKSPACE_MIRRORS"
+  WORKSPACE_MIRROR=$(cd "$WORKSPACE_MIRROR" && pwd)
+  pass_mount "$WORKSPACE_MIRROR" /workspace
+  echo "📂 /workspace is mirrored to $WORKSPACE_MIRROR on this machine"
+  # Dropped once the container is gone (normal exit, failure or Ctrl-C alike), so mirrors don't pile
+  # up on this machine: anything the agent did not push goes with it. Always: kept, they would grow
+  # without limit, run after run (#86).
+  on_exit "echo '🧹 Removing $WORKSPACE_MIRROR'; workspace_mirror_remove '${WORKSPACE_MIRROR:?}' || true"
+}
+
+# workspace_mirror_remove <dir>: delete a run's mirror. What the agent's own containers wrote into it
+# (a database under a Docker daemon of the sandbox's own) belongs to a user of theirs, mapped by Sysbox
+# to a uid that is not yours, so your `rm` cannot delete it: what is left is deleted by root in a
+# throwaway container of the sandbox's image (no network, nothing else mounted), the directory by you.
+workspace_mirror_remove() {
+  local dir=$1
+  rm -rf -- "$dir" 2>/dev/null && return 0
+  # Any of the sandbox's images (each variant has its tag): a run's mirror means one was built.
+  local image
+  image=$(sandbox_docker image.list '{"reference": "claude-agent"}' 2>/dev/null | jq -r '.[0].id // empty') || true
+  [ -z "$image" ] || sandbox_docker run "$(jq -n --arg image "$image" --arg dir "$dir" --arg name "sandbox-cleanup-$RUN_ID" \
+    '{name: $name, image: $image, mounts: [{source: $dir, target: "/mirror"}], network: "none", user: "0",
+      entrypoint: "find", command: ["/mirror", "-mindepth", "1", "-delete"], remove: true}')" >/dev/null 2>&1 || true
+  rm -rf -- "$dir" 2>/dev/null && return 0
+  echo "⚠️  could not remove everything in $dir (files owned by another user, from" \
+    "the agent's containers); remove it with: sudo rm -rf '$dir'" >&2
+  return 1
 }
 
 # A container of the run's own beside the sandbox (dev-server's demo container) may take what some

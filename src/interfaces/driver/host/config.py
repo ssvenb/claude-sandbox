@@ -1,8 +1,8 @@
 """Per-project configuration: a project's file, ~/.config/claude-sandbox/projects/<name>.json
 (`run.sh --project <name>`), the one place a project, its agent and its plugins are configured.
 
-The file names the repo the agent works on (a setting the core takes as REPO_URL: git-workspace's
-"repo", a path on this machine or a git URL, cloned only in the container) and how it wants to be
+The file names the repo the agent works on (the sandbox's own "repo", which every stage gets as
+REPO_URL: a path on this machine or a git URL, never cloned on the host) and how it wants to be
 sandboxed; the sandbox's own directory contributes nothing, and neither do your shell's exports
 nor any .env file. Each setting sits with its owner,
 under the key it declares: the sandbox's own at the top, an agent's under "agents", a plugin's
@@ -10,11 +10,12 @@ under the key it declares: the sandbox's own at the top, an agent's under "agent
 
     ~/.config/claude-sandbox/projects/my-app.json
     {
+      "repo": "~/code/my-app",
       "agent": "copilot",
       "agents": { "claude": { "effort": "high" } },
       "plugins": {
         "upstream-proxy": { "routes": [ ... ] },
-        "git-workspace": { "repo": "~/code/my-app", "baseBranch": "trunk" }
+        "git-workspace": { "baseBranch": "trunk" }
       }
     }
 
@@ -194,8 +195,7 @@ _URL = re.compile(r"[a-z][a-z0-9+.-]*://|[\w.-]+@[\w.-]+:")  # https://…, ssh:
 
 def repo_dir(env: dict, name: str, repo) -> str:
     """The project's repo on this machine: its path, or "" for a git URL — nothing is cloned on the
-    host; git-workspace clones the URL in the container, with the project's credentials — or for
-    none, where git-workspace starts an empty repo in the container."""
+    host: a plugin may clone the URL in the container — or "" for none."""
     if repo is None or (isinstance(repo, str) and not repo.strip()):
         return ""
     if not isinstance(repo, str):

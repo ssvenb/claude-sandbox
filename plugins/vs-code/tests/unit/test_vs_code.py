@@ -11,88 +11,15 @@ from support.harness import REPO
 
 # --- vs-code -----------------------------------------------------------------------
 
-def test_vs_code_mounts_a_fresh_dir_and_removes_it_after(sb):
-    mirrors = sb.home / ".agent-workspaces"
+def test_vs_code_has_the_core_mirror_the_runs_workspace(sb):
     run = sb.plugin("vs-code").ok()
-    run_dir = mirrors / "project-20260102-abc123"
-    assert run.mounts == [f"{run_dir}:/workspace"]
-    assert not run_dir.exists()
+    assert run.mounts == [f"{sb.home}/.agent-workspaces/project-20260102-abc123:/workspace"]
+    assert "settings" not in json.loads((REPO / "plugins/vs-code/plugin.json").read_text())
 
 
-def _undeletable_mirror(sb):
-    """A run's mirror holding a file your rm cannot delete, as one a container's own user wrote."""
-    run_dir = sb.home / ".agent-workspaces/project-20260102-abc123"
-    (run_dir / "neo4j/data").mkdir(parents=True)
-    (run_dir / "neo4j/data/store").write_text("x")
-    (run_dir / "neo4j/data").chmod(0o555)
-    return run_dir
-
-
-def test_vs_code_removes_what_its_containers_wrote_as_root(sb):
-    run_dir = _undeletable_mirror(sb)
-    # Stands in for root in the throwaway container, who may delete anything under the mount.
-    docker = sb.docker(on_start=f'chmod -R u+w "{run_dir}" && find "{run_dir}" -mindepth 1 -delete\n',
-                       images=[{"Id": "0123abcd0123", "RepoTags": ["claude-agent:claude-1"]},
-                               {"Id": "4567cdef4567", "RepoTags": ["claude-agent:copilot-2"]}])
-    run = sb.plugin("vs-code", AGENT="claude", RESUME=1).ok()
-    assert "Clearing" in run.out and "Permission denied" not in run.out + run.err
-    assert not run_dir.exists()  # emptied for the run, then removed on exit
-    # Any of the sandbox's images (each variant has a tag of its own), with nothing but the mirror.
-    assert docker.calls("images")[0][-1] == "claude-agent"
-    [create] = docker.created()[:1]
-    assert create["HostConfig"]["Binds"] == [f"{run_dir}:/mirror:rw"] and create["HostConfig"]["NetworkMode"] == "none"
-    assert create["Entrypoint"] == ["find"] and create["User"] == "0"
-    assert (create["Image"], create["Cmd"]) == ("0123abcd0123", ["/mirror", "-mindepth", "1", "-delete"])
-
-
-def test_vs_code_says_how_to_remove_what_it_cannot(sb):
-    run_dir = _undeletable_mirror(sb)
-    sb.stub("docker", "exit 1")
-    run = sb.plugin("vs-code", RESUME=1).dies("has to be empty")
-    assert f"sudo rm -rf '{run_dir}'" in run.err and "Permission denied" not in run.err
-    (run_dir / "neo4j/data").chmod(0o755)
-
-
-def test_vs_code_names_a_url_repos_dir_after_the_repo(sb):
-    for url in ("https://github.com/acme/widgets.git", "git@github.com:widgets.git"):
-        run = sb.plugin("vs-code", HOST_CWD="", REPO_URL=url).ok()
-        assert run.mounts == [f"{sb.home}/.agent-workspaces/widgets-20260102-abc123:/workspace"]
-
-
-def test_vs_code_always_removes_the_mirror_on_exit(sb):
-    """#86: no setting keeps it, so mirrors cannot pile up on this machine run after run; nor does a
-    VS_CODE_CLEANUP=0 from before, in the project's file or your environment."""
-    mirrors = sb.home / ".agent-workspaces"
-    sb.config({"plugins": {"vs-code": {"cleanup": False}}})
-    run = sb.plugin("vs-code", VS_CODE_CLEANUP=0).ok()
-    assert "Removing" in run.out and not (mirrors / "project-20260102-abc123").exists()
-
-
-def test_vs_code_resume_reuses_and_empties_the_runs_dir(sb):
-    old = sb.home / ".agent-workspaces/project-20251231-abc123"
-    old.mkdir(parents=True)
-    (old / "uncommitted.txt").write_text("x")
-    (old / ".git").mkdir()
-    (old / ".git/config").write_text("x")
-    # What the container gets is looked at once the stage is done, before the exit hooks remove the mirror.
-    run = sb.staged(f"ENABLED_PLUGINS=vs-code\nplugins_host_stage\nls -A {old} > {sb.tmp}/mounted", RESUME=1).ok()
-    assert run.mounts == [f"{old}:/workspace"]
-    assert "Clearing" in run.out
-    assert (sb.tmp / "mounted").read_text() == ""  # emptied: git clone needs it so
-    assert not old.exists()  # and removed on exit, as every run's
-
-
-def test_vs_code_tells_the_page_where_a_runs_checkout_is(sb, described):
-    assert described("vs-code")["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
+def test_vs_code_opens_the_runs_mirror_in_vs_code(sb, described):
     server, mirrors = described("vs-code")["servers"]["vs-code"]  # VS Code, on its first use
     assert server.endswith("/plugins/vs-code/host/vscode.py") and mirrors == f"{sb.home}/.agent-workspaces"
-
-
-def test_vs_code_mirrors_into_one_place_that_nothing_moves(sb):
-    """Its directory is no setting, nor anything else: ~/.agent-workspaces, whatever your environment exports."""
-    assert "settings" not in json.loads((REPO / "plugins/vs-code/plugin.json").read_text())
-    run = sb.plugin("vs-code", AGENT_WORKSPACE_DIR=sb.tmp / "elsewhere", VS_CODE_DIR=sb.tmp / "elsewhere").ok()
-    assert run.mounts == [f"{sb.home}/.agent-workspaces/project-20260102-abc123:/workspace"]
 
 
 @pytest.fixture

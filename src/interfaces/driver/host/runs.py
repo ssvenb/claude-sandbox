@@ -216,7 +216,7 @@ def run(opts: dict) -> int:
     if applied:
         say(f"⚙️  Project settings: {' '.join(applied)}", file=out)
     # The repo, for every stage (the core's, not a plugin's to work out for another): a project's is
-    # REPO_URL as its settings left it, whichever declares it: a checkout on this machine (its path
+    # REPO_URL as its "repo" setting left it: a checkout on this machine (its path
     # becomes HOST_CWD, its origin REPO_URL), a git URL, or none. Never your shell's.
     if opts["project"]:
         env["HOST_CWD"] = project.cwd = repo_dir(env, opts["project"], env.get("REPO_URL", ""))
@@ -258,7 +258,7 @@ def run(opts: dict) -> int:
 
     if opts["chat"] and not (agent.dir / "chat.mjs").is_file():
         raise Die(f"The {agent.name} agent has no chat bridge (agents/{agent.name}/chat.mjs): start it without --chat.")
-    validate(enabled, everything, env)
+    validate(enabled, env)
 
     # The agent's host stage comes last, so a plugin bringing credentials of its own
     # (the agent service's agent_auth_provide) is already accounted for.

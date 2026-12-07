@@ -295,7 +295,7 @@ def test_an_unreadable_manifest_declares_nothing(sb):
 def test_a_project_groups_run_takes_the_systems_the_groups_and_the_roles_part_for_it_and_no_projects(sb):
     """No project's file (even one named in the environment): an orchestrator's run, whose role
     assigns it its settings for the group (token-auth's tokens) as it does a project's run of it."""
-    sb.config({"plugins": {"git-workspace": {"repo": "/x", "branchPrefix": "work", "baseBranch": "trunk"},
+    sb.config({"repo": "/x", "plugins": {"git-workspace": {"branchPrefix": "work", "baseBranch": "trunk"},
                                          "token-auth": {"tokens": [{"kind": "github-app", "auth": "lead"}]}}})
     env = sb._env({})
     project = config.load_project(env, None, "test")

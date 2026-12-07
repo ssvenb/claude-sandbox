@@ -4,8 +4,6 @@
   "description": "Enrolls the container as its own NetBird peer, so the agent reaches a private mesh network without the host's peer or the NetBird PAT ever entering the sandbox: given a netbird-pat, the host mints a single-use, ephemeral, short-lived setup key for each run, limited to the configured groups, and deletes it and the run's peer when the run ends.",
   "scope": "project",
   "priority": 5,
-  "provides": ["mesh-network"],
-  "requires": [],
   "requiredEnv": ["NB_AUTH"],
   "authTypes": {
     "netbird-pat": {"required": ["key"], "optional": ["managementUrl"], "secrets": ["key"]},

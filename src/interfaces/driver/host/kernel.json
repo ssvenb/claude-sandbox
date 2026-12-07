@@ -19,12 +19,26 @@
   ],
   "settings": [
     {
+      "key": "repo",
+      "scope": "project",
+      "section": "general",
+      "env": "REPO_URL",
+      "type": "string",
+      "label": "Repository",
+      "description": "The repo the agent works on: a path on this machine, or a git URL. Every stage gets it as REPO_URL (a checkout's origin for a path, which is HOST_CWD). Empty: no repo.",
+      "placeholder": "https://github.com/owner/repo",
+      "monospace": true
+    },
+    {
       "key": "agent",
       "scope": "project",
       "section": "agent",
       "env": "AGENT",
       "type": "enum",
-      "choices": ["claude", "copilot"],
+      "choices": [
+        "claude",
+        "copilot"
+      ],
       "label": "Agent",
       "description": "Which CLI agent runs in the sandbox.",
       "default": "claude"

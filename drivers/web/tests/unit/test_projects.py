@@ -51,7 +51,7 @@ def shipped(tmp_path, monkeypatch):
 
 
 def test_every_shipped_manifest_is_offered_with_its_settings_and_example(shipped):
-    # The sandbox's sections, and where each owner puts its settings (README, "Declaring settings").
+    # The sandbox's sections, and where each owner puts its settings (ARCHITECTURE.md, "Declaring settings").
     assert projects.kernel_manifest() == {"description": "The sandbox.", "sections": [{"key": "agent", "title": "Agent"}],
                                           "settings": [{"key": "agent", "type": "enum", "choices": ["claude"], "section": "agent", "scope": "project"}]}
     assert projects.agent_manifests() == [{"name": "claude", "description": "Claude.", "title": "Claude Code", "section": "agents",
@@ -156,7 +156,8 @@ def test_a_field_applies_when_its_siblings_have_the_values_it_names(field, sibli
 
 @pytest.mark.parametrize("config, error", [
     ([], "must be a JSON object"),
-    ({"repo": "/r"}, r'\.repo is no longer the file\'s own'),
+    # A key its plugin no longer declares that the sandbox does: named with where it is now.
+    ({"plugins": {"kvm": {"agent": "claude"}}}, r'\.plugins\["kvm"\]\.agent is no longer kvm\'s: it is the sandbox\'s own \.agent now'),
     ({"plugins": []}, ".plugins must be an object"),
     ({"plugins": {"kvm": "on"}}, r'.plugins\["kvm"\] must be an object'),
     ({"plugins": {"kvm": {"enabled": "maybe"}}}, "enabled must be true or false"),
@@ -201,7 +202,7 @@ def test_a_project_is_added_naming_its_group_and_its_repo_or_none(shipped):
     projects.add_project("scratch", " ", "home")
     projects.add_project("bare", None, "work")
     assert [json.loads((shipped / f"projects/{n}.json").read_text()) for n in ("new", "scratch", "bare")] == [
-        {"group": "work", "plugins": {"git-workspace": {"repo": "~/code/new"}}}, {"group": "home"}, {"group": "work"}]
+        {"group": "work", "repo": "~/code/new"}, {"group": "home"}, {"group": "work"}]
     with pytest.raises(errors.Conflict):
         projects.add_project("new", "/r", "work")
 

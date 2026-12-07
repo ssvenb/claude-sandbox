@@ -8,10 +8,11 @@
 #
 #   ~/.config/claude-sandbox/projects/my-app.json
 #   {
+#     "repo": "~/code/my-app",
 #     "agent": "copilot",
 #     "plugins": {
 #       "upstream-proxy": { "routes": [ ... ] },
-#       "git-workspace": { "repo": "~/code/my-app", "baseBranch": "trunk" }
+#       "git-workspace": { "baseBranch": "trunk" }
 #     }
 #   }
 #

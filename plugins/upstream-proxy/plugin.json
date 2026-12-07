@@ -6,8 +6,6 @@
   "priority": 15,
   "enabledBy": "settings",
   "sibling": true,
-  "provides": ["upstream-proxy"],
-  "requires": [],
   "requiredEnv": [],
   "authTypes": {
     "gcp-service-account": {"required": [], "optional": ["serviceAccount", "project", "credentialFile"], "secrets": []},

@@ -108,7 +108,8 @@ def test_web_describes_the_project_and_starts_nothing(sb, run_sh):
     said = json.loads(done.stdout)
     assert said["agent"] == "claude" and "dev-server" in said["plugins"]
     assert said["live"] == [f"{sb.home}/.local/state/claude-sandbox/dev-server/items.json"]
-    assert said["lists"] == [] and "checkout" not in said  # vs-code is off in BASE
+    # Where a run's mirror would be, the core's: a run of this project has none (no plugin asks for it).
+    assert said["lists"] == [] and said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
     assert done.calls == []
 
 
@@ -215,8 +216,8 @@ def test_project_names_its_file_and_the_repo_it_works_on(sb, run_sh):
     git("clone", "-q", origin, repo, cwd=sb.tmp)
     git("commit", "-q", "--allow-empty", "-m", "init", cwd=repo)
     git("push", "-q", "origin", "HEAD:main", cwd=repo)
-    mirror = {**BASE["plugins"], "vs-code": {"enabled": True}, "git-workspace": {"repo": str(repo)}}  # names its mirror after the repo
-    sb.config({**BASE, "plugins": mirror}).rename(listing / "app.json")  # its role's where they go
+    mirror = {**BASE["plugins"], "vs-code": {"enabled": True}}  # names its mirror after the repo
+    sb.config({**BASE, "repo": str(repo), "plugins": mirror}).rename(listing / "app.json")  # its role's where they go
     done = run_sh("--project", "app", config=None)
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")

@@ -29,11 +29,14 @@ def test_plugin_manifest_is_well_formed(name):
     assert isinstance(m.get("priority", 50), int)
     assert "defaultEnabled" not in m  # every plugin is off until a file switches it on
     assert m.get("enabledBy", "switch") in ("switch", "settings")
-    for key in ("provides", "requires", "conflicts", "requiredEnv"):
-        assert isinstance(m.get(key, []), list), key
+    assert isinstance(m.get("requiredEnv", []), list)
+    # Plugins are independent of each other: none requires, provides or conflicts with another.
+    assert not {"provides", "requires", "conflicts"} & set(m)
+    # What runs it of the sandbox's own: settings the sandbox declares, for a plugin its settings run.
+    kernel = {k["key"] for k in json.loads((REPO / "src/interfaces/driver/host/kernel.json").read_text())["settings"]}
+    assert set(m.get("enabledByCore", [])) <= kernel and (not m.get("enabledByCore") or m.get("enabledBy") == "settings")
     assert "secrets" not in m  # gone: nothing in the container is kept from the agent
     assert m.get("requiredAgent", AGENTS[0]) in AGENTS
-    assert set(m.get("conflicts", [])) <= set(PLUGINS)
 
 
 @pytest.mark.parametrize("name", AGENTS)
@@ -43,12 +46,6 @@ def test_agent_manifest_is_well_formed(name):
     assert m["managedSettings"].startswith("/")
     assert m["git"]["branchPrefix"] and m["git"]["userName"]
     assert (REPO / "agents" / name / "launch.sh").is_file()
-
-
-@pytest.mark.parametrize("name", PLUGINS)
-def test_every_required_capability_has_a_provider(name):
-    provided = {cap for p in PLUGINS for cap in manifest(p).get("provides", [])}
-    assert set(manifest(name).get("requires", [])) <= provided
 
 
 @pytest.mark.parametrize("name", PLUGINS)
@@ -109,14 +106,14 @@ def check_spec(spec, where, top=False):
 
 @pytest.mark.parametrize("owner,path", OWNERS, ids=[o for o, _ in OWNERS])
 def test_declared_settings_are_well_formed(owner, path):
-    """What the web UI's settings form is drawn from (see README, "Declaring settings")."""
+    """What the web UI's settings form is drawn from (see ARCHITECTURE.md, "Declaring settings")."""
     settings = json.loads(path.read_text()).get("settings", [])
     for spec in settings:
         check_spec(spec, f"{owner}:{spec.get('key')}", top=True)
     keys = [s["key"] for s in settings]
     assert len(keys) == len(set(keys)), owner
     if owner == "kernel":  # they sit at the top of the file, beside these
-        assert not set(keys) & {"repo", "agents", "plugins"}
+        assert not set(keys) & {"agents", "plugins"}
 
 
 @pytest.mark.parametrize("owner,path", OWNERS, ids=[o for o, _ in OWNERS])
@@ -199,7 +196,7 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     group = parts["project"]["group"]
     role = {k: v for k, v in parts["role"].items() if k in scopes.OWN_KEYS["role"]}
     role["groupSettings"] = {group: {k: v for k, v in parts["role"].items() if k not in scopes.OWN_KEYS["role"]}}
-    assert parts["project"]["plugins"]["git-workspace"]["repo"] and role["briefing"] and role["groupSettings"][group]["plugins"]["token-auth"]["tokens"]
+    assert parts["project"]["repo"] and role["briefing"] and role["groupSettings"][group]["plugins"]["token-auth"]["tokens"]
     assert parts["group"]["plugins"]["git-workspace"]["branchPrefix"]  # who works on the repo is the group's
     assert "git-workspace" not in role["groupSettings"][group]["plugins"]
 

@@ -1,4 +1,4 @@
-"""The architecture, as rules a test holds the code to (README: "Architecture").
+"""The architecture, as rules a test holds the code to (ARCHITECTURE.md).
 
     5  the driver interface        src/interfaces/driver          drivers/<name> are written against it
     4  the plugin interface        src/interfaces/plugin          plugins/<name> are written against it
@@ -261,7 +261,7 @@ def violations() -> list[str]:
 
 def test_every_layer_uses_only_what_it_may():
     wrong = violations()
-    assert not wrong, "The layering (README, Architecture) is broken:\n  " + "\n  ".join(wrong)
+    assert not wrong, "The layering (ARCHITECTURE.md) is broken:\n  " + "\n  ".join(wrong)
 
 
 def test_every_component_is_one_the_rules_know():
@@ -324,12 +324,12 @@ def test_only_layer_two_reaches_the_broker():
 
 # --- variables: what plugins and agents could otherwise say to each other ---------------------------
 
-# What the core hands every stage, host or container (README, Architecture): a plugin or an agent may
+# What the core hands every stage, host or container (ARCHITECTURE.md): a plugin or an agent may
 # read these whoever else sets them too. The host's and the container's own environment (HOME, PATH,
 # …) are not anybody's: nothing in plugins/ or agents/ declares them.
 STAGE_ENV = frozenset("""
     HOME PATH TMPDIR PWD
-    HOST_CWD REPO_URL RUN_ID RUN_DATE RESUME AGENT ENABLED_PLUGINS PROJECT_CONFIG_FILE PROJECT_CONFIG_JSON
+    HOST_CWD REPO_URL WORKSPACE_MIRROR WORKSPACE_MIRRORS RUN_ID RUN_DATE RESUME AGENT ENABLED_PLUGINS PROJECT_CONFIG_FILE PROJECT_CONFIG_JSON
     SANDBOX_AUTH_FILE SANDBOX_ROLE PLUGIN_ROOT PLUGIN_NAME PLUGIN_DIR AGENT_ROOT AGENT_DIR
     SANDBOX_SPEC BUILD_ARGS PLUGIN_SPEC WEB_JSON WEB_ACTION WEB_ACTION_ARG CREDENTIAL_PROXY_DIR AGENT_HOME_SPEC
     SANDBOX_WEB_BIND SANDBOX_WEB_NAME SANDBOX_WEB_SUBDOMAINS
@@ -415,7 +415,7 @@ def implementation_texts() -> dict[str, str]:
 
 def test_no_plugin_or_agent_reads_another_ones_variables():
     wrong = variable_couplings(implementation_texts(), declared_variables(manifests()))
-    assert not wrong, "Plugins and agents talking through variables (README, Architecture):\n  " + "\n  ".join(wrong)
+    assert not wrong, "Plugins and agents talking through variables (ARCHITECTURE.md):\n  " + "\n  ".join(wrong)
 
 
 @pytest.mark.parametrize("path, text, sets, reads", [

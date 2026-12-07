@@ -1,6 +1,7 @@
 """src/interfaces/driver/host/runs.py: the command line, and the run around its stage and `docker`."""
 import datetime
 import json
+import shutil
 import os
 import signal
 import subprocess
@@ -346,11 +347,19 @@ def test_a_refusal_is_said_once_and_starts_nothing(orchestrate, capsys, config, 
     assert (orchestrate.stages, orchestrate.calls) == ([], [])
 
 
-def test_unmet_capabilities_and_conflicts_stop_the_run_before_its_stage(sb, orchestrate, capsys):
+def test_the_core_runs_with_no_plugin_shipped(sb, orchestrate):
+    """A plugin-agnostic core: no plugins directory at all, and a run still starts, its agent plain."""
+    shutil.rmtree(sb.tmp / "plugins")
+    assert orchestrate(config={**BASE, "plugins": {}}) == 0
+    [host] = orchestrate.stages
+    assert host.env["ENABLED_PLUGINS"] == ""
+
+
+def test_an_unset_required_setting_stops_the_run_before_its_stage(sb, orchestrate, capsys):
     (sb.tmp / "plugins/needy").mkdir()
-    (sb.tmp / "plugins/needy/plugin.json").write_text(json.dumps({"requires": ["git"]}))
+    (sb.tmp / "plugins/needy/plugin.json").write_text(json.dumps({"requiredEnv": ["NEEDY_KEY"], "settings": [{"key": "key", "env": "NEEDY_KEY"}]}))
     assert orchestrate(config=NEEDY) == 1
-    assert "Plugin 'needy' requires the 'git' capability" in capsys.readouterr().err and orchestrate.stages == []
+    assert "Plugin 'needy' requires its NEEDY_KEY" in capsys.readouterr().err and orchestrate.stages == []
 
 
 def test_a_refusing_stage_is_the_runs_exit_status_and_says_nothing_more(orchestrate, capsys):
@@ -381,14 +390,13 @@ def projects(sb):
     listing = sb.home / ".config/claude-sandbox/projects"
     listing.mkdir(parents=True)
 
-    # The repo is a setting the core takes as REPO_URL, whichever plugin declares it: git-workspace's.
-    (sb.tmp / "plugins/git-workspace").mkdir(parents=True)
-    (sb.tmp / "plugins/git-workspace/plugin.json").write_text((REPO / "plugins/git-workspace/plugin.json").read_text())
+    # The repo is the sandbox's own setting (REPO_URL), which a plugin may name to run by.
+    (sb.tmp / "plugins/cloner").mkdir(parents=True)
+    (sb.tmp / "plugins/cloner/plugin.json").write_text(json.dumps({"enabledBy": "settings", "enabledByCore": ["repo"]}))
 
     def project(repo, **config):
         # Its own part in its file, its role's and the sandbox's where sb.config puts them.
-        plugins = {**BASE["plugins"], **({"git-workspace": {"repo": repo}} if repo is not None else {})}
-        path = sb.config({**BASE, **config, "plugins": plugins})
+        path = sb.config({**BASE, **config, **({"repo": repo} if repo is not None else {})})
         path.rename(listing / "app.json")
         return listing / "app.json"
     return project
@@ -406,18 +414,19 @@ def test_a_project_names_its_file_and_its_repo_is_worked_on(sb, orchestrate, pro
     git("remote", "add", "origin", "git@github.com:acme/w.git", cwd=repo)
     assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 0
     assert orchestrate.stages[0].env["REPO_URL"] == "git@github.com:acme/w.git"
-    assert json.loads(env["PROJECT_CONFIG_JSON"])["plugins"]["git-workspace"]["repo"] == str(repo)
-    assert "git-workspace" in env["ENABLED_PLUGINS"].split()  # naming a repo runs it
+    assert json.loads(env["PROJECT_CONFIG_JSON"])["repo"] == str(repo)
+    assert "cloner" in env["ENABLED_PLUGINS"].split()  # naming a repo runs a plugin that says so
     assert f"📄 Project config: {path}" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("repo, url", [("https://github.com/acme/private-widgets.git", True), (None, False), ("  ", False)])
 def test_a_projects_git_url_is_cloned_in_the_container_alone(orchestrate, projects, repo, url):
-    """No repo here: HOST_CWD is empty, and a URL is REPO_URL, for git-workspace to clone."""
+    """No repo here: HOST_CWD is empty, and a URL is REPO_URL, for a plugin to clone."""
     projects(repo)
     assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None, REPO_URL="from your shell") == 0
     env = orchestrate.stages[0].env
     assert (env["HOST_CWD"], env["REPO_URL"]) == ("", repo if url else "")
+    assert ("cloner" in env["ENABLED_PLUGINS"].split()) == url  # an empty repo runs nothing
 
 
 def test_without_a_project_the_checkout_launched_from_is_the_repo(sb, orchestrate):
@@ -433,7 +442,7 @@ def test_a_project_groups_run_has_no_repo_and_the_groups_and_its_roles_settings(
     """An orchestrator's: no project's file (one named in your environment is not its), an empty
     /workspace, what the system, the group and the role's part for the group say; SANDBOX_GROUP
     for every stage."""
-    config = {**BASE, "plugins": {"git-workspace": {"repo": "https://github.com/acme/app.git"}}, "targetBranch": "main"}
+    config = {**BASE, "repo": "https://github.com/acme/app.git", "targetBranch": "main"}
     assert orchestrate("--group", "test", config=config) == 0
     env = orchestrate.stages[0].env
     assert (env["HOST_CWD"], env["REPO_URL"], env["SANDBOX_GROUP"], env["SANDBOX_ROLE"]) == ("", "", "test", "test")
@@ -507,7 +516,7 @@ def test_web_describes_the_project_on_stdout_alone_and_builds_nothing(orchestrat
 
 def test_web_is_not_validated(sb, orchestrate, capsys):
     (sb.tmp / "plugins/needy").mkdir()
-    (sb.tmp / "plugins/needy/plugin.json").write_text(json.dumps({"requires": ["git"]}))
+    (sb.tmp / "plugins/needy/plugin.json").write_text(json.dumps({"requiredEnv": ["NEEDY_KEY"], "settings": [{"key": "key", "env": "NEEDY_KEY"}]}))
     assert orchestrate("--web", config=NEEDY) == 0
     assert json.loads(capsys.readouterr().out)["plugins"] == ["demo", "needy"]
 

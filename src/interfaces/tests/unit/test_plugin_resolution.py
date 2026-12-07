@@ -19,7 +19,7 @@ def resolve(sb, root, validate=False, **env):
         found = plugins.discover(root)
         enabled = plugins.resolve(found, env, project, env.get("AGENT") or "claude")
         if validate:
-            plugins.validate(enabled, found, env)
+            plugins.validate(enabled, env)
     except driver.Die as e:
         return f"❌ {e}"
     return " ".join(p.name for p in enabled)
@@ -42,10 +42,10 @@ def test_plugins_run_in_priority_then_name_order(sb, fake_plugins):
     assert resolve(sb, fake_plugins.root) == "alpha zeta beta mid"
 
 
-def test_discovery_failures(sb, fake_plugins):
-    assert resolve(sb, fake_plugins.root) == f"❌ Plugin directory not found: {fake_plugins.root}"
+def test_no_plugin_at_all_runs_none_and_a_broken_manifest_is_refused(sb, fake_plugins):
+    assert resolve(sb, fake_plugins.root) == ""  # no plugins directory: the core runs without
     fake_plugins.root.mkdir()
-    assert "No plugins found" in resolve(sb, fake_plugins.root)
+    assert resolve(sb, fake_plugins.root) == ""
     (fake_plugins.root / "broken").mkdir()
     (fake_plugins.root / "broken/plugin.json").write_text("{nope")
     assert "Malformed manifest" in resolve(sb, fake_plugins.root)
@@ -112,15 +112,6 @@ def test_agent_specific_plugins_drop_out_for_other_agents(sb, fake_plugins):
     assert resolve(sb, fake_plugins.root, AGENT="copilot") == "any"
 
 
-def test_conflicting_plugins_cannot_run_together(sb, fake_plugins):
-    fake_plugins("a", conflicts=["b"])
-    fake_plugins("b")
-    switch(sb, on=("a", "b"))
-    assert "Plugins 'a' and 'b' cannot be enabled together" in resolve(sb, fake_plugins.root, True)
-    switch(sb, on=("a",), off=("b",))
-    assert resolve(sb, fake_plugins.root, True) == "a"
-
-
 def test_required_settings_must_be_set(sb, fake_plugins):
     fake_plugins("needy", requiredEnv=["NEEDY_KEY"],
                  settings=[{"key": "key", "env": "NEEDY_KEY", "label": "Key"}])
@@ -129,19 +120,6 @@ def test_required_settings_must_be_set(sb, fake_plugins):
         sb, fake_plugins.root, True, PLUGIN_ROOT=fake_plugins.root)
     switch(sb, on=("needy",), needy={"key": "x"})
     assert resolve(sb, fake_plugins.root, True, PLUGIN_ROOT=fake_plugins.root) == "needy"
-
-
-def test_required_capabilities_name_their_providers(sb, fake_plugins):
-    fake_plugins("consumer", requires=["workspace"])
-    fake_plugins("prov-a", provides=["workspace"])
-    fake_plugins("prov-b", provides=["workspace", "other"])
-    fake_plugins("lonely", requires=["nothing-provides-this"])
-    switch(sb, on=("consumer",))
-    assert "requires the 'workspace' capability. Enable one of: prov-a,prov-b" in resolve(sb, fake_plugins.root, True)
-    switch(sb, on=("consumer", "prov-b"))
-    assert resolve(sb, fake_plugins.root, True) == "consumer prov-b"
-    switch(sb, on=("lonely",))
-    assert "<none available>" in resolve(sb, fake_plugins.root, True)
 
 
 def test_host_stage_sources_each_enabled_plugin_with_its_name_and_dir(sb, fake_plugins):
@@ -154,7 +132,7 @@ def test_host_stage_sources_each_enabled_plugin_with_its_name_and_dir(sb, fake_p
     assert "after=[unset]" in run.out
 
 
-@pytest.mark.parametrize("manifest", ["[]", '{"priority": "high"}', '{"conflicts": 5}'])
+@pytest.mark.parametrize("manifest", ["[]", '{"priority": "high"}', '{"requiredEnv": 5}'])
 def test_a_manifest_must_be_an_object_of_the_right_types(sb, fake_plugins, manifest):
     fake_plugins.root.mkdir(parents=True)
     (fake_plugins.root / "odd").mkdir()

@@ -6,7 +6,7 @@
 #
 # The command runs in the sandbox at every boot, for the agent's own checks (agent-init.sh); nothing
 # there is published. With a port, it runs a second time for you: once the run's container is up, a
-# sibling one from the same image serves the agent's checkout (vs-code's mirror), runs
+# sibling one from the same image serves the agent's checkout (the run's mirror), runs
 # demoSetup first, restarts the command on every change (bin/demo-server), and its port is published
 # as a button on the run's session. The agent's code runs in there, never on this machine. It gets
 # what the sibling plugins hand the sandbox, and with .agentHome true the agent's home (the run's
@@ -46,9 +46,9 @@ case $(plugin_config '.agentHome' 'false') in
   *) die "dev-server: .plugins[\"dev-server\"].agentHome must be true or false." ;;
 esac
 
-# vs-code (priority 15) made the mirror already.
-DEMO_SERVER_MIRROR=$(ls -d "$HOME/.agent-workspaces"/*-"$RUN_ID" 2>/dev/null | head -n 1) || true
-[ -n "$DEMO_SERVER_MIRROR" ] || die "dev-server: a port needs vs-code's mirror of /workspace, which the demo container serves."
+# The run's mirror of /workspace, which the demo container serves (the core's).
+workspace_mirror
+DEMO_SERVER_MIRROR=$WORKSPACE_MIRROR
 
 # Where the web UI listens (drivers/web/main.py exports it for every run it starts), so the link
 # works from wherever the page was opened: {host} is the name the page was opened by. Behind

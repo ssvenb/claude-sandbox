@@ -4,8 +4,9 @@ import type { ReactNode } from 'react';
 import { vi } from 'vitest';
 import { ChatContext } from '@ui/components/chat/ChatContext';
 
-export function inChat(ui: ReactNode) {
+export function inChat(ui: ReactNode, more: { project?: string; branch?: string } = {}) {
   const actions = {
+    ...more,
     answer: vi.fn(), resume: vi.fn(async () => {}), stopTask: vi.fn(async (_task: string): Promise<unknown> => ({})),
     background: vi.fn(async (_call: string): Promise<unknown> => ({})), resend: vi.fn(), edit: vi.fn(),
   };

@@ -237,7 +237,7 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 ### Plugin settings
 
 - **SET-18** The sandbox shall run a plugin only where `.plugins["<name>"].enabled` is on; every plugin shall be off until switched on.
-- **SET-19** The token-auth plugin shall hold the short-lived tokens listed in `.plugins["token-auth"].tokens` (a role's, per project group): `{"kind": "github-app" | "gcp-service-account", "auth": <authentication>}`, one per kind (default none).
+- **SET-19** The token-auth plugin shall hold the short-lived tokens listed in `.plugins["token-auth"].tokens` (a role's, per project group): `{"kind": "github-app" | "gcp-service-account", "auth": <authentication>}`, one per kind (default none), a github-app entry with optional `"access": "write" | "merge" | "review" | "read"` (default `write`), `"permissions": {<repository permission>: "read" | "write"}` and `"allowedPaths": [<glob pattern>]`.
 - **SET-20** The git-workspace plugin shall cut the run's branch from `.plugins["git-workspace"].baseBranch`; by default from the role's `targetBranch` for the project's group unless it names `{branch}`, else from the repo's own default branch via `origin/HEAD`.
 - **SET-21** While `.plugins["git-workspace"].branchGuard` (a project group's; default `true`) is on, the git-workspace plugin shall let the agent's git push only its own branch, through a `pre-push` hook for every agent.
 - **SET-39** While the branch guard is on, `git push --no-verify` shall skip it.
@@ -321,9 +321,17 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 
 - **WEB-27** The web UI home page shall be a dashboard of all the user's sandboxes.
 - **WEB-28** The dashboard shall show on top a box to start a session by writing its first message, with the project it is for beside it.
+- **WEB-154** Where more than one project group exists, the start box shall offer a pick of the project group, with **No group** for the projects in none.
+- **WEB-155** The start box's project pick shall offer only the picked group's projects, and **All projects** (the group's run, ORC-74) where the pick is a project group.
 - **WEB-29** Where more than one role exists, the start box shall offer the role the session runs as, defaulting to the first role.
 - **WEB-123** The start box shall let every project be started as every role.
-- **WEB-30** Where the chosen project has open pull requests on a branch of its repo, the start box shall offer a third pick that puts the session on that pull request's branch instead of a new branch of its own (`run.sh --branch`, given again on resume), so a reviewer reads the pull request where it is and a coder pushes follow-ups to it.
+- **WEB-30** The start box shall offer a pick of the branch the session works on: **New branch** (the default: a branch of its own), or any branch of the chosen project's remote, with or without a pull request, on which the session works and pushes (`run.sh --branch`, given again on resume; GW-05, GW-11).
+- **WEB-148** The start box's branch pick shall be searchable by the branch's name and its label.
+- **WEB-149** The start box shall list the branches by their last commit, newest first.
+- **WEB-150** Where a session pushed a branch, the start box shall label it with that session's role and title.
+- **WEB-151** Where a branch has an open pull request, the start box shall label it with the pull request's number.
+- **WEB-152** If the project's branches cannot be listed, then the start box shall say why and still offer **New branch**.
+- **WEB-153** Where an ended session has a branch, its view shall have a **Continue on this branch** button that opens the start box with the session's project and branch chosen.
 
 ### Dashboard: running sessions and projects
 
@@ -369,6 +377,8 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-55** When settings are saved, the web UI server shall check every declared value against its type before writing.
 - **WEB-56** When settings are saved, the web UI server shall keep whatever the file holds that the form has no control for.
 - **WEB-57** When a settings file is saved, the next session shall read the file.
+- **WEB-146** Where a list setting's items are of type `role`, the settings form shall show a checkbox per role of `roles.json`, leaving out the role being edited.
+- **WEB-156** Where a list setting of checkboxes declares `"default": "all"`, the settings form shall show every box ticked while the setting is unset, and leave it unset when every box is ticked.
 
 ### Settings menu
 
@@ -614,26 +624,46 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **TOK-11** If a first mint fails or produces empty output, then the sandbox shall abort the run with the minter's stderr, before the image is built.
 - **TOK-12** If a mint succeeds but has something to say, then the sandbox shall show it as a warning.
 - **TOK-13** If the GitHub App's installation lacks a permission, then the github-app minter shall leave that permission out and name it in a warning (`gh pr checks` needs `checks` and `statuses`: read).
+- **TOK-35** Where a github-app token entry sets `permissions`, the github-app minter shall ask for `github-token` with exactly those permissions, whatever its `access` says; an empty map asks for `metadata: read` alone (TOK-48).
+- **TOK-36** Where a github-app token entry sets no `permissions`, the github-app minter shall ask for `github-token` with the permissions its `access` names: `write` (contents, pull requests, issues, actions and workflows: write), `merge` (contents and pull requests: write), `review` (pull requests: write) or `read`, each with read on contents, pull requests, issues, actions, checks and statuses.
+- **TOK-37** The github-app minter shall always ask for `metadata: read`.
+- **TOK-38** If a github-app token entry's `permissions` is not a map of repository permissions to `read` or `write`, then the token-auth plugin shall stop the run with an error message naming the wrong entry.
 - **TOK-14** While `run.sh` runs, the token-auth plugin shall refresh every token every 40 minutes in the background (tokens live 1 hour).
 - **TOK-15** The token-auth plugin shall track the refresh deadline in wall-clock time, checked once a minute, so that a suspended host re-mints as soon as it wakes.
 - **TOK-16** If a refresh fails, then the token-auth plugin shall keep the previous token and retry a minute later.
 - **TOK-17** The token-auth plugin shall write each refresh attempt to the refresh log `run.sh` names at startup, not to the agent's terminal.
 - **TOK-19** When a token is refreshed, the token-auth plugin shall replace its file atomically.
 - **TOK-20** Where the github-app kind is configured, the token-auth plugin shall install the `gh` CLI.
-- **TOK-21** Where the github-app kind is configured, the token-auth plugin shall mint `github-token`, an App installation token scoped to the run's repo (push, pull requests, issues), re-minted every 40 minutes.
+- **TOK-21** Where the github-app kind is configured, the token-auth plugin shall mint `github-token`, an App installation token scoped to the run's repo with the permissions its role chooses (TOK-35, TOK-36), re-minted every 40 minutes.
 - **TOK-33** Where the github-app kind is configured, the token-auth plugin shall mint `github-token-all`, an App installation token covering every repo of the App read-only plus issues, re-minted every 40 minutes.
 - **TOK-22** Where the github-app kind is configured, the token-auth plugin shall log `gh` in (`gh auth login`) with `github-token`.
 - **TOK-34** Where the github-app kind is configured, `gh` and git shall use `github-token-all` for any repo but the run's.
 - **TOK-23** When the github-app token changes, the token-auth plugin shall re-run `gh auth login`.
 - **TOK-24** When `gh pr create` opens a pull request on the run's repo without a `--base`, the sandbox shall target the role's target branch for the project's group (`targetBranch`, the core's `TARGET_BRANCH`).
-- **TOK-25** Where the github-app kind is configured, the token-auth plugin shall brief the agent on what its token may do, by its role's `access` (what to do with it, such as opening a pull request, is left to the role's briefing).
+- **TOK-25** Where the github-app kind is configured, the token-auth plugin shall brief the agent on what its token may do, by the permissions the minter actually grants it (what to do with it, such as opening a pull request, is left to the role's briefing).
 - **TOK-26** Where the github-app kind is configured, the token-auth plugin shall list the project's pull requests and issues on the page.
+- **TOK-39** Where the github-app kind is configured, the token-auth plugin shall list every branch of the project's repo, page by page, each with the time of its last commit, for the start box (WEB-30).
+- **TOK-40** Where a github-app token entry's `allowedPaths` is set and its contents permission is `write`, the token-auth plugin shall hand the run those patterns as the paths a push may change (`PUSH_PATHS`, GW-12).
 - **TOK-27** Where the gcp-service-account kind is configured, the token-auth plugin shall install the Google Cloud CLI.
 - **TOK-28** Where the gcp-service-account kind is configured, the sandbox shall mint, with the user's application default credentials, a 1-hour token for the configured service account as `gcp-token` (the user needs `roles/iam.serviceAccountTokenCreator` on it).
 - **TOK-29** Where the gcp-service-account kind is configured, the token-auth plugin shall make the service account the container's ambient Google identity, so `gcloud` and every Google client library work unmodified against real endpoints with real TLS and no emulator variables.
 - **TOK-30** Where the gcp-service-account kind is configured, `gcloud` in the container shall read the token file on every call.
 - **TOK-31** Where the gcp-service-account kind is configured, the token-auth plugin shall run a stand-in GCE metadata server on a free loopback port that hands the token to the client libraries, which find it through `GCE_METADATA_HOST`.
 - **TOK-32** The token-auth plugin shall give the agent the current GCP token, but never anything it could mint a new one from; what the agent can do is decided by the account's IAM roles alone.
+
+#### Choosing a role's GitHub permissions
+
+- **TOK-41** When a role's settings show a github-app token of a project group, the web UI server shall ask GitHub, with the App's key, for the permissions the App's installation on each repo of the group's projects has accepted (`GET /repos/{owner}/{repo}/installation`).
+- **TOK-42** The settings form shall list under the token every repository permission of the union of those accepted permissions and of the token's saved `permissions`.
+- **TOK-43** The settings form shall show each listed permission with its readable name (GitHub's key on hover), a **Read** and a **Write** checkbox.
+- **TOK-44** Where some of the group's repos' installations lack a listed permission, the settings form shall mark it with the repos that lack it.
+- **TOK-45** When the user ticks a permission's **Write**, the settings form shall tick its **Read** too.
+- **TOK-46** When the user unticks a permission's **Read**, the settings form shall untick its **Write** too.
+- **TOK-52** While a token's `permissions` is unset, the settings form shall tick the boxes its `access` names (TOK-36), and a box ticked shall set `permissions` to them with that change.
+- **TOK-48** The settings form shall show `metadata` as **Read**, ticked and not to be unticked.
+- **TOK-49** If the accepted permissions cannot be fetched (the key is unreadable, the App is not installed, the group has no repo, GitHub does not answer), then the settings form shall say why and still list the token's saved `permissions` to edit, keeping them as saved.
+- **TOK-50** While the chosen permissions leave `contents`, `pull_requests`, `checks` or `statuses` below read, the settings form shall show a warning naming them that does not block saving: `gh` and the dashboard's pull requests with their CI (WEB-40) need them.
+- **TOK-51** While the token's contents permission is **Write**, the settings form shall show its allowed files (`allowedPaths`) under the contents permission; otherwise it shall hide them.
 
 ### upstream-proxy
 
@@ -703,6 +733,10 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **GW-08** The git-workspace plugin shall brief the agent on where the clone is, on which branch, and where its work lands (the core's `TARGET_BRANCH`, a role's `targetBranch` for the project's group), and nothing of what to do with it (commit, push, open a pull request are the role's briefing's to say, as `examples/roles/coder.json` does).
 - **GW-09** Where the project sets no `baseBranch`, the git-workspace plugin shall cut the run's branch from the target branch.
 - **GW-10** Where `branchGuard` is on (default on), the git-workspace plugin shall install a git `pre-push` hook that, for every agent, pushes nothing but the run's branch.
+- **GW-12** Where the branch guard is on and the run has push paths (`PUSH_PATHS`, glob patterns in which `*` matches within a directory and `**` any number of directories), the branch guard's `pre-push` hook shall reject a push that changes a path matching none of the patterns.
+- **GW-13** The branch guard shall count as changed every path a push adds, edits or deletes, and both the old and the new path of a rename.
+- **GW-14** For a branch the remote has, the branch guard shall take the changes against what the remote branch has; for a new branch, against the branch it was cut from.
+- **GW-15** When the branch guard rejects a push for its paths, it shall name every changed path outside the patterns.
 
 ### vs-code
 
@@ -792,18 +826,20 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
           "groupSettings": {"work": {"plugins": {
             "orchestrator": {"enabled": true, "maxSessions": 3, "roles": ["coder", "reviewer"]},
             "token-auth": {"tokens": [{"kind": "github-app", "auth": "lead", "access": "read"}]}}}}}}
-claude-sandbox --group work --role lead          # or pick the group in the dashboard's project picker
+claude-sandbox --group work --role lead          # or pick the group and All projects in the dashboard's start box
 ```
 
 - **ORC-51** When `claude-sandbox --group <group> --role <role>` is run, run.sh shall start the project group's run.
-- **ORC-74** When the user picks a project group in the dashboard's project picker, the web UI shall start the group's run.
+- **ORC-74** When the user starts a session on **All projects** of a project group in the dashboard's start box (WEB-155), the web UI shall start the group's run.
 - **ORC-52** A project group's run shall be configured by the system's settings, the group's settings and what its role assigns the group, and by no project's settings.
 - **ORC-53** A project group's run shall get the tokens its role assigns for the group (`token-auth`'s `tokens`, a role setting per group), as for any run of that role.
 - **ORC-54** Where a project group's run has a GitHub App token, the orchestrator shall mint the `github-token` for every repository of the App, read-only plus issues.
 
 #### Tools
 
-- **ORC-55** The orchestrator shall have an MCP server `orchestrator` with the tools `group`, `start_session` {project, role, task}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session` and `resume_session`.
+- **ORC-55** The orchestrator shall have an MCP server `orchestrator` with the tools `group`, `start_session` {project, role, task, branch?}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session` and `resume_session`.
+- **ORC-81** Where `start_session` names a `branch`, the session it starts shall work on that existing branch of the project's repo and may push to it, as `run.sh --branch` does (GW-05, GW-11), rather than cut a branch of its own.
+- **ORC-82** If `start_session`'s `branch` is not a branch name (1 to 200 letters, digits, `/`, `.`, `_`, `-`; not starting with `-`, `.` or `/`; not ending with `.`, `/` or `.lock`; no `..` or `//`), then the delegation service shall refuse the request.
 - **ORC-57** The `read_session` tool shall return a `next` value saying where to continue reading from.
 - **ORC-75** The orchestrator's tools shall not push its sessions' changes to it: it learns of them by reading them again.
 
@@ -833,6 +869,7 @@ claude-sandbox --group work --role lead          # or pick the group in the dash
 - **ORC-72** When an orchestrator run is resumed (the same run), the orchestrator shall list again the sessions it started.
 - **ORC-80** When an orchestrator run is resumed, the orchestrator shall be able to resume the sessions it started that were stopped.
 - **ORC-73** Where `roles` is not set, the orchestrator shall be able to start sessions with any role but its own (e.g. a reviewer that may merge what its coder sessions opened); where it is set, ORC-05 applies.
+- **ORC-83** The settings form shall show the orchestrator's `roles` as a checkbox per role of `roles.json` but the one being edited, every box ticked while `roles` is unset (ORC-73, WEB-156).
 
 ### gcp-vm
 

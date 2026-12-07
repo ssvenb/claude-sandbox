@@ -123,6 +123,7 @@ function Body({ settings, onClose, onSaved, onEditRole, onEditGroup, onEditProje
   return (
     <SettingsForm key={settings.opening} path={[{ label: 'Roles', go: onOpenRoles }, { label: role }]}
       config={isObject(found as JsonObject) ? (found as JsonObject) : {}} save={c => saveRole(role, c)}
+      roles={Object.keys(roles.config)} role={role}
       cards={(draft, query) => <SettingsCards declared={roles} scope="role" groups={groups} draft={draft} query={query} />}
       onClose={onClose} onSaved={() => onSaved()} />
   );

@@ -3,6 +3,7 @@
 // the places they may fill.
 import type { ComponentType, ReactNode } from 'react';
 import type { Session } from './api/types';
+import type { ControlProps } from './components/settings/Control';
 
 /** What a plugin adds to a session's chat page. */
 export interface ChatParts {
@@ -18,6 +19,9 @@ export interface ChatParts {
 
 /** A plugin's page code: the default export of its web/index.tsx. */
 export interface PluginUI {
+  /** Controls of its own for its settings, by name: a setting naming one (`control`) is drawn by
+   *  it instead of by its type's. Given what every control is (the settings form's ControlProps). */
+  controls?: Record<string, ComponentType<ControlProps>>;
   /** A hook, called on every draw of a session's chat page: with the session while its project
    *  enables the plugin, null while it does not, the page has no session yet, or it is gone. */
   useChat?: (session: Session | null) => ChatParts;

@@ -1,0 +1,40 @@
+{
+  "about": "A GitHub App's repository permissions, read by mint.py, permissions.py and the settings form (web/index.tsx): their readable names, what each `access` level asks for, and what the sandbox needs to work (gh, the dashboard's pull requests with their CI).",
+  "names": {
+    "actions": "Actions",
+    "administration": "Administration",
+    "attestations": "Attestations",
+    "checks": "Checks",
+    "codespaces": "Codespaces",
+    "contents": "Contents",
+    "dependabot_secrets": "Dependabot secrets",
+    "deployments": "Deployments",
+    "discussions": "Discussions",
+    "environments": "Environments",
+    "issues": "Issues",
+    "merge_queues": "Merge queues",
+    "metadata": "Metadata",
+    "packages": "Packages",
+    "pages": "Pages",
+    "pull_requests": "Pull requests",
+    "repository_advisories": "Repository security advisories",
+    "repository_custom_properties": "Custom properties",
+    "repository_hooks": "Webhooks",
+    "repository_projects": "Projects",
+    "secret_scanning_alerts": "Secret scanning alerts",
+    "secrets": "Secrets",
+    "security_events": "Code scanning alerts",
+    "single_file": "Single file",
+    "statuses": "Commit statuses",
+    "vulnerability_alerts": "Dependabot alerts",
+    "workflows": "Workflows"
+  },
+  "access": {
+    "write": {"contents": "write", "pull_requests": "write", "issues": "write", "actions": "write", "workflows": "write",
+              "checks": "read", "statuses": "read"},
+    "merge": {"contents": "write", "pull_requests": "write", "issues": "read", "actions": "read", "checks": "read", "statuses": "read"},
+    "review": {"contents": "read", "pull_requests": "write", "issues": "read", "actions": "read", "checks": "read", "statuses": "read"},
+    "read": {"contents": "read", "pull_requests": "read", "issues": "read", "actions": "read", "checks": "read", "statuses": "read"}
+  },
+  "needs": ["contents", "pull_requests", "checks", "statuses"]
+}

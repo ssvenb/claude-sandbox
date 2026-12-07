@@ -25,6 +25,16 @@ describe('EndedSessions', () => {
     expect(actions.openItem).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ ref: '#3' }), a);
   });
 
+  it('continues on the branch of a session that has one (WEB-153)', () => {
+    const a = session({ id: 'a', exit: 0, run_id: 'r1' }), b = session({ id: 'b', exit: 0, run_id: 'r2' });
+    const { actions } = onBoard(<EndedSessions ended={[
+      { session: a, items: [], resumable: true, branch: 'claude-code/20261207-abcdef' }, { session: b, items: [], resumable: true }]} />);
+    const buttons = screen.getAllByRole('button', { name: /Continue on this branch/ });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]!);
+    expect(actions.continueOn).toHaveBeenCalledWith('demo', 'claude-code/20261207-abcdef');
+  });
+
   it("resumes a project group's session as the group's", async () => {
     const o = session({ id: 'o', project: '', group: 'work', exit: 0, run_id: 'ffffff' });
     const { actions } = onBoard(<EndedSessions ended={[{ session: o, items: [], resumable: true }]} />);

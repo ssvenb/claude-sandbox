@@ -278,8 +278,10 @@ def test_a_plugins_command_answers_what_it_printed(api, monkeypatch):
 def test_the_dashboards_state_is_one_call(api, monkeypatch):
     monkeypatch.setattr(roles, "about", lambda: [{"name": "coder", "label": "Coder"}])
     monkeypatch.setattr(projects, "groups", lambda: ["work"])
+    monkeypatch.setattr(projects, "group_of", lambda name: "work")
     got = api.get("/api/state").json()
     assert got["groups"] == ["work"]  # an orchestrator may be started for each
+    assert got["project_groups"] == {"proj": "work"}  # the start box picks a group, then one of its projects
     assert got["projects"] == ["proj"] and got["projects_file"].endswith("/projects") and [s["id"] for s in got["sessions"]] == ["c1"]
     assert got["roles"] == [{"name": "coder", "label": "Coder"}]  # every project's
 
@@ -415,6 +417,14 @@ def test_the_api_describes_itself_as_openapi(api):
 def test_what_a_request_carries_is_handed_on_as_plain_data():
     assert common.dumps(None) is None
     assert common.dumps([m.Upload(name="f", data="AA==")]) == [{"name": "f", "data": "AA=="}]
+
+
+def test_a_plugins_suggestions_are_its_suggest_commands(api, monkeypatch):
+    asked = []
+    monkeypatch.setattr(projects, "plugin_suggestions", lambda *a: asked.append(a) or {"permissions": {}, "error": "why"})
+    got = api.post("/api/plugins/token-auth/suggestions", json={"group": "work", "value": {"kind": "github-app"}})
+    assert got.json() == {"permissions": {}, "error": "why"}
+    assert asked == [("token-auth", "work", {"kind": "github-app"})]
 
 
 def test_an_agents_suggestions_are_its_commands(api, monkeypatch):

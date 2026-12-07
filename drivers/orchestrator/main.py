@@ -104,12 +104,12 @@ class Orchestrator:
                 "roles": [{"name": n, **r} for n, r in self.roles().items()], "max": self.max,
                 "running": sum(1 for s in self.mine() if s["exit"] is None)}
 
-    def start(self, project, role, task):
+    def start(self, project, role, task, branch=None):
         with self.lock:
             self._may(project, role)
             self._room()
-            started = self.held.run(project, "run", secrets.token_hex(3), role=role, task=task, parent=self.run_id,
-                                    env=self.env)
+            started = self.held.run(project, "run", secrets.token_hex(3), role=role, task=task, branch=branch or "",
+                                    parent=self.run_id, env=self.env)
         return self.view(started["session"])
 
     def list_(self):

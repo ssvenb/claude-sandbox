@@ -3,7 +3,8 @@
 # agent-init.sh points core.hooksPath here through GIT_CONFIG_*, which outranks a repo's own
 # core.hooksPath (husky's), so every agent's git runs these. Each name in this directory links here.
 #
-# pre-push lets through only the run's own branch, $AGENT_BRANCH. Then every hook runs the repo's
+# pre-push lets through only the run's own branch, $AGENT_BRANCH, and, where the run has push paths
+# ($PUSH_PATHS), only changes to the files they match (../push-paths). Then every hook runs the repo's
 # own hook of the same name, if it has one, as git would have without this directory. A guardrail:
 # `git push --no-verify` skips it.
 
@@ -19,6 +20,11 @@ if [ "$name" = pre-push ]; then
     echo "Blocked: this run may only push its own branch ${AGENT_BRANCH:-} (got: $remote). Push it with: git push origin ${AGENT_BRANCH:-}" >&2
     exit 1
   done || exit 1
+  # The run's push paths (the core's PUSH_PATHS: a role's allowed files): what the push changes must
+  # match one of them.
+  if [ -n "${PUSH_PATHS:-}" ]; then
+    printf '%s' "$input" | "$(dirname "$0")/../push-paths" || exit 1
+  fi
 fi
 
 # The repo's own hooks: its core.hooksPath (relative to the worktree, where git runs hooks), else

@@ -18,9 +18,10 @@
     {
       "key": "roles",
       "type": "list",
-      "items": {"type": "string", "placeholder": "coder"},
+      "items": {"type": "role"},
+      "default": "all",
       "label": "Roles it may start",
-      "description": "The roles it may hand out. Empty: any but its own. A role it can start is a privilege it holds: a reviewer that may merge, say, merges what its coder sessions opened."
+      "description": "The roles it may hand out. A role it can start is a privilege it holds: a reviewer that may merge, say, merges what its coder sessions opened."
     }
   ]
 }

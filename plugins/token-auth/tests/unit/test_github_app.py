@@ -4,6 +4,7 @@ import subprocess
 import time
 
 import pytest
+from support.harness import REPO
 
 # --- agent-init.sh: gh and git logged in with the minted token, in /run/credentials (here the test's) ---
 
@@ -13,6 +14,7 @@ def creds(sb):
     path = sb.tmp / "creds"
     path.mkdir()
     (path / "github-token").write_text("tok-1\n")
+    (path / "github-permissions").write_text('{"contents": "write", "metadata": "read", "pull_requests": "write"}')
     sb.stub("gh", 'echo "$*" >>"$HOME/gh-calls"; case "$*" in *--with-token*) cat >>"$HOME/gh-calls" ;; esac')
     return path
 
@@ -39,21 +41,23 @@ def test_github_auth_logs_gh_and_git_in_and_briefs_the_agent(sb, relocated, cred
     for url in ("https://github.com/o/r", "https://github.com/o/r.git"):
         assert helpers(sb, url) == ["", "!/usr/bin/gh auth git-credential"]
     # What the tokens may do, never what to do with them: that is the role's briefing.
-    assert "## GitHub" in run.prompt and "which it may push to and open pull requests" in run.prompt
+    assert "## GitHub" in run.prompt
+    assert "which it may use with these permissions and no others: contents: write, metadata: read, pull_requests: write" in run.prompt
     assert "Pull request and CI" not in run.prompt and "gh pr create" not in run.prompt
     assert "except that it may create issues" in run.prompt and "gh issue create --repo ssvenb/claude-sandbox" in run.prompt
 
 
-@pytest.mark.parametrize("access, may, issues", [
-    ("merge", "which it may push to and merge pull requests of", True),
-    ("review", "review, approve and comment pull requests of, but not push to", True),
-    ("read", "which it may only read", False),
+@pytest.mark.parametrize("granted, may, issues", [
+    ('{"contents": "read", "pull_requests": "write"}', "contents: read, pull_requests: write", True),
+    ('{"contents": "read", "metadata": "read"}', "contents: read, metadata: read", False),
 ])
-def test_github_auth_briefs_the_agent_on_its_tokens_access(sb, relocated, creds, access, may, issues):
+def test_github_auth_briefs_the_agent_on_the_permissions_granted(sb, relocated, creds, granted, may, issues):
+    """TOK-25: by what the minter grants (github-permissions), not by the role's access."""
     sb.stub("sleep", "exit 1")
+    (creds / "github-permissions").write_text(granted)
     run = relocated("token-auth/github-app", {"/run/credentials": creds}, REPO_URL="https://github.com/o/r.git",
-                    GH_ACCESS=access).ok()
-    assert may in run.prompt
+                    GH_ACCESS="write").ok()
+    assert "no others: " + may + "." in run.prompt
     assert ("gh issue create" in run.prompt) == issues and ("may create issues" in run.prompt) == issues
 
 
@@ -109,7 +113,12 @@ def test_github_lists_pull_requests_and_issues_and_git_workspace_ties_them_to_ru
     assert described("token-auth git-workspace")["lists"] == []  # no origin: nothing to ask GitHub
     subprocess.run(["git", "-C", sb.cwd, "remote", "add", "origin", "https://github.com/o/r"], check=True)
     github.open, github.merged, github.issues = GH_OPEN, GH_MERGED, GH_ISSUES
+    github.branches = [{"name": "claude-code/20261112-09fc4c", "target": {"committedDate": "2026-12-02T00:00:00Z"}},
+                       {"name": "main", "target": {"committedDate": "2026-12-01T00:00:00Z"}}]
     said = described("token-auth git-workspace")
+    # TOK-39: the repo's branches, for the start box; git-workspace ties a run's own to its run.
+    assert said["branches"] == [{"branch": "claude-code/20261112-09fc4c", "date": "2026-12-02T00:00:00Z", "run_id": "09fc4c"},
+                                {"branch": "main", "date": "2026-12-01T00:00:00Z"}]
     [(method, path, token, body)] = github.requests  # one query for all of it, as the App
     assert (method, path, token, body["variables"]) == ("POST", "/graphql", "tok", {"owner": "o", "name": "r"})
     [issues] = said["lists"]  # pull requests are run items: on their run's row, or (open) under the section they name
@@ -145,6 +154,7 @@ def test_a_failing_github_api_becomes_a_note_on_the_page(sb, described, github):
     github.fail = 401
     said = described("token-auth")
     assert said["lists"] == said["run_items"] == []
+    assert said["branches_error"].startswith("GitHub did not list them")  # WEB-152: the start box says why
     [note] = said["notes"]
     assert note.startswith("github list: POST ") and note.endswith("/graphql: HTTP 401 Bad credentials")
 
@@ -201,3 +211,12 @@ def test_github_lists_with_the_projects_app_token_minted_once(sb, described, git
     mint.write_text('#!/bin/sh\necho "mint-gh-token: HTTP 401" >&2\nexit 1\n')
     said = described("token-auth", **{**app, "GH_APP_ID": 8})  # another App: not the kept token
     assert said["lists"] == [] and said["notes"] == ["mint-gh-token: HTTP 401"]
+
+
+def test_github_auth_without_the_granted_permissions_briefs_the_roles_access(sb, relocated, creds):
+    """A run whose minter wrote no github-permissions: what its access asks for (TOK-25, TOK-36)."""
+    sb.stub("sleep", "exit 1")
+    (creds / "github-permissions").unlink()
+    run = relocated("token-auth/github-app", {"/run/credentials": creds}, REPO_URL="https://github.com/o/r.git",
+                    GH_ACCESS="review", PLUGIN_DIR=REPO / "plugins/token-auth").ok()
+    assert "no others: contents: read, pull_requests: write, issues: read, actions: read, checks: read, statuses: read, metadata: read." in run.prompt

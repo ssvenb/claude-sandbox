@@ -16,8 +16,10 @@ done by starting sessions (other agents, each in a sandbox of its own, on one of
 projects, as a role) and steering them, with the tools of the MCP server `orchestrator`:
 
 - `group`: the group's projects, the roles you may start, how many sessions may run at once.
-- `start_session` {project, role, task}: a new session; `task` is its first message. Say what is to
-  be done and what "done" means: the session knows nothing of your conversation.
+- `start_session` {project, role, task, branch?}: a new session; `task` is its first message. Say what
+  is to be done and what "done" means: the session knows nothing of your conversation. With
+  `branch`, an existing branch of the project's repo (one a session you started pushed, say), it
+  works on that branch and pushes to it instead of cutting its own.
 - `list_sessions`: the sessions you started, running and ended. Call it first whenever you start or
   are resumed: the sessions you started before are still there.
 - `read_session` {id, after}: its status (starting, working, idle, question, ended), what it said

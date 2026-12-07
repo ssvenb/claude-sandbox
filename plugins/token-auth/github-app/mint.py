@@ -2,9 +2,10 @@
 """Mint a short-lived GitHub App installation token and print it to stdout.
 
 Runs on the HOST: reads the App key from $GH_PRIVATE_KEY_FILE, which never enters the
-container. The token is scoped (#85): by default to REPO_URL's repo alone, with the access the run's
-role gives it ($GH_ACCESS: write, merge, review or read); with --all to every repo of the
-installation, read-only except for issues.
+container. The token is scoped (#85): by default to REPO_URL's repo alone, with the permissions the
+run's role chooses ($GH_PERMISSIONS) or its access ($GH_ACCESS: write, merge, review or read); with
+--all to every repo of the installation, read-only except for issues. --granted prints the
+permissions the repo's token would get (JSON), minting nothing.
 Each permission is capped at what the App was granted, so a narrower App still mints (with a warning on stderr). Installation tokens are hard-capped at 1h by GitHub, so run.sh's credential
 refresher (the credentials service, src/services/credentials) calls this at startup and again every 40 minutes.
 """
@@ -23,25 +24,21 @@ GH_HOST = os.environ.get("GH_HOST") or "github.com"
 API = "https://api.github.com" if GH_HOST == "github.com" else f"https://{GH_HOST}/api/v3"
 
 
-# What the run's own repo's token may do, by the access its role gives ($GH_ACCESS): write (push,
-# pull requests, issues, workflows), merge (push and merge, nothing of CI's or of issues), review
-# (approve, comment, request changes: no push) or read. Every repo the App reaches may be read, and
-# filed issues on but under read.
-READ = {"contents": "read", "pull_requests": "read", "issues": "read", "actions": "read",
-        "checks": "read", "statuses": "read", "metadata": "read"}
-ACCESS = {
-    "write": {**READ, "contents": "write", "pull_requests": "write", "issues": "write", "workflows": "write",
-              "actions": "write"},
-    "merge": {**READ, "contents": "write", "pull_requests": "write"},
-    "review": {**READ, "pull_requests": "write"},
-    "read": READ,
-}
+# What the run's own repo's token may do: the permissions its role chooses ($GH_PERMISSIONS, a JSON
+# map: permission → read or write, which host.sh has checked), else those its access names
+# ($GH_ACCESS: write, merge, review or read; permissions.json). metadata: read always. Every repo the
+# App reaches may be read, and filed issues on unless the run's own token writes nothing.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "permissions.json")) as f:
+    KNOWN = json.load(f)
+READ = {**KNOWN["access"]["read"], "metadata": "read"}
 LEVELS = ["read", "write", "admin"]
 access = os.environ.get("GH_ACCESS") or "write"
-if access not in ACCESS:
-    sys.exit(f"mint-gh-token: GH_ACCESS must be one of {', '.join(ACCESS)} (got: {access})")
-REPO_PERMISSIONS = ACCESS[access]
-ALL_PERMISSIONS = {**READ, "issues": "read" if access == "read" else "write"}
+if access not in KNOWN["access"]:
+    sys.exit(f"mint-gh-token: GH_ACCESS must be one of {', '.join(KNOWN['access'])} (got: {access})")
+chosen = json.loads(os.environ.get("GH_PERMISSIONS") or "null")
+REPO_PERMISSIONS = {**(chosen if chosen is not None else KNOWN["access"][access]), "metadata": "read"}  # {}: metadata alone
+writes = any(v == "write" for v in REPO_PERMISSIONS.values())
+ALL_PERMISSIONS = {**READ, "issues": "write" if writes else "read"}
 
 
 def api(path: str, jwt: str, method: str = "GET", body=None):
@@ -95,14 +92,17 @@ every_repo = "--all" in sys.argv[1:] or not repo
 granted = installation.get("permissions", {})
 wanted = ALL_PERMISSIONS if every_repo else REPO_PERMISSIONS
 body = {"permissions": {k: min(v, granted[k], key=LEVELS.index) for k, v in wanted.items() if k in granted}}
-# A permission the App lacks is left out, not refused: say so, or `gh` fails later in the sandbox
-# with nothing but "Resource not accessible by integration" (#166).
-lacking = sorted(f"{k}: {v}" for k, v in wanted.items() if body["permissions"].get(k) != v)
-if lacking:
-    print(f"mint-gh-token: warning: the GitHub App's installation lacks {', '.join(lacking)}; the token "
-          "goes without, and what needs it (e.g. `gh pr checks` needs checks and statuses) will fail. "
-          "Grant it in the App's settings, then accept the new permissions on the installation.", file=sys.stderr)
-if not every_repo:
-    body["repositories"] = [repo[2]]
-token = api(f"/app/installations/{installation['id']}/access_tokens", jwt, "POST", body)["token"]
-print(token)
+if "--granted" in sys.argv[1:]:  # what the token gets, for the agent's briefing: nothing is minted
+    print(json.dumps(body["permissions"], sort_keys=True))
+else:
+    # A permission the App lacks is left out, not refused: say so, or `gh` fails later in the sandbox
+    # with nothing but "Resource not accessible by integration" (#166).
+    lacking = sorted(f"{k}: {v}" for k, v in wanted.items() if body["permissions"].get(k) != v)
+    if lacking:
+        print(f"mint-gh-token: warning: the GitHub App's installation lacks {', '.join(lacking)}; the token "
+              "goes without, and what needs it (e.g. `gh pr checks` needs checks and statuses) will fail. "
+              "Grant it in the App's settings, then accept the new permissions on the installation.", file=sys.stderr)
+    if not every_repo:
+        body["repositories"] = [repo[2]]
+    token = api(f"/app/installations/{installation['id']}/access_tokens", jwt, "POST", body)["token"]
+    print(token)

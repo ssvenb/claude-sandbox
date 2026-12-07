@@ -6,6 +6,9 @@ export interface FormHandle {
   changed: () => void;
   /** A control holds, or no longer holds, what is not a value yet (JSON that does not parse): such block Save. */
   mark: (token: object, bad: boolean) => void;
+  /** The roles there are (roles.json), for a list of them, and the one the form is of, if any. */
+  roles?: string[];
+  role?: string;
 }
 
 export const FormContext = createContext<FormHandle | null>(null);

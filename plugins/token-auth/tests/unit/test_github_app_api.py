@@ -62,7 +62,7 @@ def test_list_asks_one_query_for_the_repo_of_its_url(api, capsys, monkeypatch, u
     [(method, at, body, token)] = api.calls
     assert (method, at, body["variables"], token) == ("POST", "https://api.github.com/graphql",
                                                      {"owner": "o", "name": "r"}, "Bearer ghs-tok")
-    assert json.loads(capsys.readouterr().out) == {"open": [], "merged": [], "issues": []}
+    assert json.loads(capsys.readouterr().out) == {"open": [], "merged": [], "issues": [], "branches": []}
 
 
 def test_list_gives_each_open_pull_request_its_last_commits_checks(api, capsys):
@@ -72,12 +72,27 @@ def test_list_gives_each_open_pull_request_its_last_commits_checks(api, capsys):
         "open": {"nodes": [{"number": 1, "commits": commit({"contexts": {"nodes": checks}})},
                            {"number": 2, "commits": commit(None)},  # no checks at all
                            {"number": 3, "commits": {"nodes": []}}]},  # no commits
-        "merged": {"nodes": [{"number": 9}]}, "issues": {"nodes": [{"number": 7}]}}}})]
+        "merged": {"nodes": [{"number": 9}]}, "issues": {"nodes": [{"number": 7}]},
+        "branches": {"nodes": [{"name": "main", "target": {"committedDate": "2026-12-01T10:00:00Z"}}, {"name": "tag-like", "target": {}}]}}}})]
     github("list")
     assert json.loads(capsys.readouterr().out) == {
         "open": [{"number": 1, "statusCheckRollup": checks}, {"number": 2, "statusCheckRollup": []},
                  {"number": 3, "statusCheckRollup": []}],
-        "merged": [{"number": 9}], "issues": [{"number": 7}]}
+        "merged": [{"number": 9}], "issues": [{"number": 7}],
+        "branches": [{"name": "main", "date": "2026-12-01T10:00:00Z"}, {"name": "tag-like", "date": None}]}
+
+
+def test_list_pages_through_every_branch(api, capsys):
+    """WEB-30, TOK-39: any branch, not the first hundred alone; each page after the cursor of the one before."""
+    node = lambda n: {"name": n, "target": {"committedDate": "2026-12-01T10:00:00Z"}}  # noqa: E731
+    api.replies = [
+        (200, {"data": {"repository": {"open": {"nodes": []}, "merged": {"nodes": []}, "issues": {"nodes": []},
+               "branches": {"nodes": [node("a")], "pageInfo": {"hasNextPage": True, "endCursor": "c1"}}}}}),
+        (200, {"data": {"repository": {"branches": {"nodes": [node("b")], "pageInfo": {"hasNextPage": True, "endCursor": "c2"}}}}}),
+        (200, {"data": {"repository": {"branches": {"nodes": [node("c")], "pageInfo": {"hasNextPage": False, "endCursor": "c3"}}}}})]
+    github("list")
+    assert [b["name"] for b in json.loads(capsys.readouterr().out)["branches"]] == ["a", "b", "c"]
+    assert [c[2]["variables"].get("after") for c in api.calls] == [None, "c1", "c2"]
 
 
 def test_close_comments_then_closes_the_pull_request(api):

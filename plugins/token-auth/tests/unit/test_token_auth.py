@@ -51,7 +51,7 @@ def test_token_auth_builds_in_and_sets_up_only_the_configured_kinds(sb):
     assert run.builds == {"TOKEN_AUTH_KINDS": "github-app gcp-service-account"}
     assert run.env["TOKEN_AUTH_KINDS"] == "github-app gcp-service-account"
     assert run.out.splitlines()[1:] == ["github-token 2400 github_auth_mint", "github-token-all 2400 github_auth_mint_all",
-                                    "gcp-token 2400 gcp_auth_mint", "credentials_start"]
+                                    "github-permissions 2400 github_auth_granted", "gcp-token 2400 gcp_auth_mint", "credentials_start"]
     run = sb.bash(SHOW, GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA).ok()
     assert run.builds == {"TOKEN_AUTH_KINDS": "gcp-service-account"} and "github" not in run.out
 
@@ -168,3 +168,40 @@ def test_github_app_token_access_is_the_roles_entrys(sb, access, outcome):
         assert run.ok().env["GH_ACCESS"] == outcome
     else:
         run.dies(outcome)
+
+
+def github_entry(sb, **entry):
+    key = sb.tmp / "app.pem"
+    key.write_text("k")
+    sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder", **entry}]}}})
+    return sb.staged(SHOW, GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key)
+
+
+def test_github_app_permissions_reach_the_minter(sb):
+    """TOK-35: the role's permissions, as the minter takes them; its access stays for the briefing."""
+    run = github_entry(sb, access="read", permissions={"contents": "write"}).ok()
+    assert run.env["GH_ACCESS"] == "read"
+    assert "github-permissions 2400 github_auth_granted" in run.out
+
+
+@pytest.mark.parametrize("permissions, wrong", [
+    ({"contents": "admin"}, "contents: admin"),
+    ({"members": "read"}, "members: read"),
+    (["contents"], "not a map"),
+])
+def test_github_app_permissions_that_are_none_are_refused(sb, permissions, wrong):
+    """TOK-38: only repository permissions, read or write."""
+    github_entry(sb, permissions=permissions).dies(wrong)
+
+
+@pytest.mark.parametrize("entry, paths", [
+    ({"allowedPaths": ["docs/**", ""]}, '["docs/**"]'),  # access write by default: contents write
+    ({"access": "read", "allowedPaths": ["docs/**"]}, None),
+    ({"permissions": {"contents": "write"}, "allowedPaths": ["a/*"]}, '["a/*"]'),
+    ({"permissions": {"contents": "read"}, "allowedPaths": ["a/*"]}, None),
+    ({"permissions": {}, "allowedPaths": ["a/*"]}, None),  # every box unticked: no contents to write
+    ({}, None),
+])
+def test_github_app_hands_on_allowed_paths_only_with_contents_write(sb, entry, paths):
+    """TOK-40: PUSH_PATHS, the core's, only where the token writes contents."""
+    assert github_entry(sb, **entry).ok().env.get("PUSH_PATHS") == paths

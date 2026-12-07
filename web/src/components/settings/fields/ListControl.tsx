@@ -3,18 +3,25 @@ import { message } from '../../../api/client';
 import { getSuggestions } from '../../../api/sessions';
 import type { Json, SettingSpec } from '../../../api/types';
 import type { ControlProps } from '../Control';
+import { useForm } from '../FormContext';
 import { isObject, type Slot, type Value } from '../slots';
 import { ObjectFields } from './ObjectControl';
 import { useFocusNew } from './useFocusNew';
 
-/** A list of a few choices: a chip to tick for each. */
-function ChoiceChips({ choices, name, id, list, put }: { choices: (string | number)[]; name: string; id?: string; list: () => Json[]; put: (a: Json[]) => void }) {
+/** A list of a few choices: a chip to tick for each. With `all` (`"default": "all"`), unset is
+ *  every choice: all shown ticked, and all ticked is unset again. */
+function ChoiceChips({ choices, name, id, list, put, all }: { choices: (string | number)[]; name: string; id?: string; list: () => Json[]; put: (a: Json[]) => void; all?: boolean }) {
+  const ticked = () => (all && !list().length ? choices : list());
+  const tick = (c: string | number, on: boolean) => {
+    const now = on ? [...ticked(), c] : ticked().filter(x => x !== c);
+    put(all && choices.every(x => now.includes(x)) ? [] : now);
+  };
   return (
     <div className="chips" id={id} role="group">
       {choices.map(c => (
         <label key={c}>
-          <input type="checkbox" name={`${name}.${c}`} checked={list().includes(c)}
-            onChange={e => put(e.target.checked ? [...list(), c] : list().filter(x => x !== c))} />
+          <input type="checkbox" name={`${name}.${c}`} checked={ticked().includes(c)}
+            onChange={e => tick(c, e.target.checked)} />
           {String(c)}
         </label>
       ))}
@@ -79,7 +86,15 @@ export function ListControl({ spec, slot, name, set, id }: ControlProps) {
   const list = (): Json[] => (slot.get() as Json[] | undefined) ?? [];
   const put = (a: Json[]) => set(a.length ? a : undefined);
   const suggested = useSuggestions(items);
-  if (items.type === 'enum') return <ChoiceChips choices={items.choices ?? []} name={name} id={id} list={list} put={put} />;
+  const form = useForm();
+  const all = spec.default === 'all';
+  if (items.type === 'enum') return <ChoiceChips choices={items.choices ?? []} name={name} id={id} list={list} put={put} all={all} />;
+  if (items.type === 'role') {
+    // Every role there is but the one being edited, and what is ticked though no longer there.
+    const ticked = list().filter((v): v is string => typeof v === 'string');
+    const choices = [...new Set([...(form.roles ?? []).filter(r => r !== form.role), ...ticked])];
+    return <ChoiceChips choices={choices} name={name} id={id} list={list} put={put} all={all} />;
+  }
   if (items.suggest) {
     // What the agent cannot list (it says why, or the fetch failed) is none: only what is ticked.
     const available = Array.isArray(suggested) ? suggested : [];

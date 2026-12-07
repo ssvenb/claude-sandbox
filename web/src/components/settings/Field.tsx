@@ -1,6 +1,6 @@
 import { useId } from 'react';
 import type { JsonObject, SettingSpec } from '../../api/types';
-import { Control } from './Control';
+import { Control, type ControlProps } from './Control';
 import { useForm } from './FormContext';
 import type { Slot, Value } from './slots';
 
@@ -19,6 +19,7 @@ export interface FieldProps {
    *  greyed out, its control taking no input; its description stays within reach. */
   disabled?: boolean;
   parent?: () => JsonObject;
+  sibling?: ControlProps['sibling'];
 }
 
 /** An ⓘ that shows `text` in a view of its own, over the form, until clicked away. */
@@ -35,7 +36,7 @@ export function Info({ text, about }: { text: string; about: string }) {
 const WIDE = ['list', 'map', 'object', 'json', 'text'];
 
 /** One setting: its label, its control, and its description behind an ⓘ. */
-export function Field({ spec, slot, name, required, ariaLabel, head, hidden, disabled, parent }: FieldProps) {
+export function Field({ spec, slot, name, required, ariaLabel, head, hidden, disabled, parent, sibling }: FieldProps) {
   const form = useForm();
   const id = useId();
   const kind = spec.type ?? 'string';
@@ -43,7 +44,7 @@ export function Field({ spec, slot, name, required, ariaLabel, head, hidden, dis
     slot.set(v);
     form.changed();
   };
-  const control = <Control kind={kind} spec={spec} slot={slot} name={name} set={set} id={id} ariaLabel={ariaLabel} parent={parent} />;
+  const control = <Control kind={kind} spec={spec} slot={slot} name={name} set={set} id={id} ariaLabel={ariaLabel} parent={parent} sibling={sibling} />;
   if (head) return <div className="control">{control}</div>;
   return (
     <div className={'field' + (WIDE.includes(kind) ? ' wide' : '') + (hidden ? ' hidden' : '') + (disabled ? ' disabled' : '')}>

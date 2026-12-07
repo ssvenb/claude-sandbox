@@ -135,6 +135,16 @@ class Suggestions(RootModel[Dict[str, Union[List[str], str]]]):
     why there are none."""
 
 
+class SuggestionsAsked(Shape):
+    """What a plugin's control asks its plugin's `suggest` about."""
+    group: str = Field(description="The project group the settings are made for")
+    value: Any = Field(None, json_schema_extra={"tsType": "Json"}, description="What the control holds, saved or not")
+
+
+class PluginSuggestions(RootModel[Dict[str, Any]]):
+    """What a plugin's `suggest` printed: a JSON object of its own, for its own control."""
+
+
 class Synced(Shape):
     restarting: bool = Field(description='Under systemd: the server restarts itself')
 
@@ -170,6 +180,13 @@ class ItemList(Shape):
     items: List[Item]
 
 
+class Branch(Shape):
+    """A branch of a project's remote (web_branches), for the start box."""
+    branch: str
+    date: Optional[str] = Field(None, description="When its last commit was made (ISO 8601)")
+    run_id: Optional[str] = Field(None, description="The run whose branch it is, as a plugin tied it (web_tie_items)")
+
+
 class ProjectInfo(Shape):
     """What a project's plugins say about it (`run.sh --web`), as far as the page is concerned."""
     lists: List[ItemList]
@@ -178,6 +195,8 @@ class ProjectInfo(Shape):
     plugins: Optional[List[str]] = None
     run_items: Optional[List[Item]] = None
     session_items: Optional[List[Item]] = None
+    branches: Optional[List[Branch]] = Field(None, description="Its remote's branches, as a plugin listed them; none listed: null")
+    branches_error: Optional[str] = Field(None, description="Why its branches could not be listed")
 
 
 class Context(Shape):
@@ -226,6 +245,7 @@ class RoleInfo(Shape):
 class AppState(Shape):
     projects: List[str]
     groups: List[str] = Field(description="The project groups, which an orchestrator session may be started for")
+    project_groups: Dict[str, str] = Field(description='The project group of each project; "" for none')
     roles: List[RoleInfo] = Field(description="The roles, in their order: every project's sessions take one")
     projects_file: str
     sessions: List[Session]
@@ -251,7 +271,7 @@ class Offers(Shape):
     offers: List[Offer]
 
 
-SettingType = Literal["string", "path", "boolean", "enum", "integer", "text", "json", "list", "map", "object", "file"]
+SettingType = Literal["string", "path", "boolean", "enum", "integer", "text", "json", "list", "map", "object", "file", "role"]
 
 
 class SettingSpec(BaseModel):
@@ -281,6 +301,8 @@ class SettingSpec(BaseModel):
     when: Dict[str, List[Any]] = Field(None, json_schema_extra={"tsType": "Record<string, Json[]>"}, description='Shown only while these settings hold one of these values')
     suggest: str = Field(None, description="An agent's: the key of its suggestions (GET suggestFrom) its entries may be picked from")
     suggestFrom: str = Field(None, description="Where the page gets the suggestions (the server sets it)")
+    control: str = Field(None, description="A plugin's: the control its page code draws for it (its web/index.tsx's `controls`), instead of its type's")
+    drawnBy: str = Field(None, description="Inside an object: the sibling field whose control draws this one too; the form draws it on its own nowhere")
 
 
 class SettingsPart(Shape):
@@ -297,6 +319,7 @@ class PluginManifest(SettingsPart):
     requiredAgent: Optional[str] = None  # sent as null when a plugin names none
     requiredEnv: List[str] = None
     example: Any = Field(None, description='Its section of .claude-sandbox.example.json')
+    suggest: bool = Field(None, description="Whether it has a `suggest` command, which POST /api/plugins/<name>/suggestions runs for its controls")
 
 
 class Section(Shape):

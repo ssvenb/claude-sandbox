@@ -5,6 +5,7 @@ import { message } from '../api/client';
 import type { Answers, StreamMessage } from '../api/events';
 import * as server from '../api/sessions';
 import type { AppState, Item, Picture, RoleInfo, Upload } from '../api/types';
+import { branchOf } from '../lib/branches';
 import { resumeOf, startedBy } from '../lib/session';
 import { deleteAfterAsking, stopAfterAsking } from '../lib/sessionActions';
 import { announceDeleted, onSessionDeleted, sessionTab } from '../lib/tabs';
@@ -19,6 +20,8 @@ export interface ChatSession {
   version: number;
   /** What the project's plugins tie to this run (its pull request). */
   items: Item[];
+  /** The branch the session works on, once its project said ("" until then, or for none). */
+  branch: string;
   /** The roles there are, to name the one the session runs as. */
   roles: RoleInfo[];
   /** Which orchestrator started the session, in words; "" for none. */
@@ -57,6 +60,7 @@ export function useChatSession(id: string): ChatSession {
   const [transcript] = useState(() => new Transcript());
   const [version, update] = useReducer((n: number) => n + 1, 0);
   const [items, setItems] = useState<Item[]>([]);
+  const [branch, setBranch] = useState('');
   const [roles, setRoles] = useState<RoleInfo[]>([]);
   const [by, setBy] = useState('');
   const [gone, setGone] = useState(false);
@@ -94,6 +98,7 @@ export function useChatSession(id: string): ChatSession {
     described.current = true;
     setItems([...(said.session_items ?? []), ...(said.run_items ?? []), ...(said.lists ?? []).flatMap(l => l.items)]
       .filter(i => i.run_id === session.run_id));
+    setBranch(branchOf(session, said));
   }, [transcript]);
 
   const closeStream = useEventStream(server.eventsUrl(id), {
@@ -205,5 +210,5 @@ export function useChatSession(id: string): ChatSession {
     interruptSide: (side: string) => void server.interruptSession(id, side).catch(e => alert(message(e))),
   }), [id, transcript, poll, leave, deliver]);
 
-  return { transcript, version, items, roles, startedBy: by, gone, halting, interrupt, ...actions };
+  return { transcript, version, items, branch, roles, startedBy: by, gone, halting, interrupt, ...actions };
 }

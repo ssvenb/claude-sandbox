@@ -19,14 +19,35 @@
   .starter .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 8px 10px; }
   /* The project reads as a quiet pill: its name, and a chevron when there is a choice. */
   .starter .picks { display: flex; gap: 6px; min-width: 0; }
-  .starter select, .starter .project, .starter .role { min-width: 0; max-width: 260px; height: 32px; padding: 0 28px 0 12px; border: 1px solid var(--rule);
+  .starter .group, .starter .project, .starter .role { min-width: 0; max-width: 260px; height: 32px; padding: 0 28px 0 12px; border: 1px solid var(--rule);
                     border-radius: 999px; background: var(--sunk); font-size: 13.5px; font-weight: 550; color: var(--ink);
                     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .starter select { appearance: none; cursor: pointer;
+  .starter .group, .starter .project, .starter .role { display: inline-flex; align-items: center; padding-right: 12px; color: var(--muted); }
+  /* Each pick (project, role, branch): a pill like the project's, opening a list under it, searched where there are many. */
+  .picker { position: relative; min-width: 0; }
+  .picker > .pick { display: inline-flex; align-items: center; max-width: 260px; height: 32px; padding: 0 28px 0 12px; color: var(--ink);
                     background: var(--sunk) no-repeat right 10px center / 12px
-                      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M4.5 7.5 10 13l5.5-5.5' fill='none' stroke='%23888' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
-  .starter select:hover { border-color: var(--muted); }
-  .starter .project, .starter .role { display: inline-flex; align-items: center; padding-right: 12px; color: var(--muted); }
+                      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M4.5 7.5 10 13l5.5-5.5' fill='none' stroke='%23888' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+                    font-size: 13.5px; font-weight: 550; white-space: nowrap; }
+  .picker > .pick > span { overflow: hidden; text-overflow: ellipsis; }
+  .picker .mono { font-family: var(--mono); font-size: 12.5px; }
+  .choices { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; min-width: 200px; width: max-content; max-width: min(460px, 86vw);
+             display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--rule); border-radius: 14px;
+             box-shadow: var(--shadow); overflow: hidden; }
+  .choices:has(input) { width: min(460px, 86vw); }
+  .choices input { margin: 8px 8px 2px; padding: 7px 12px; border: 1px solid var(--rule); border-radius: 999px; background: var(--sunk);
+                   color: var(--ink); font: inherit; font-size: 14px; outline: 0; }
+  .choices input:focus { border-color: var(--lamp); }
+  .choices ul { list-style: none; margin: 0; padding: 6px; max-height: min(360px, 50vh); overflow-y: auto; outline: 0; }
+  .choices h6 { margin: 8px 10px 4px; font-size: 12px; font-weight: 500; color: var(--muted); }
+  .choices [role=option] { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; padding: 6px 10px; border-radius: 9px; cursor: pointer; font-size: 13.5px; }
+  .choices [role=option]:hover, .choices [role=option][aria-selected=true] { background: var(--sunk); }
+  .choices [role=option][aria-selected=true] { box-shadow: inset 3px 0 0 var(--lamp-fill); }
+  .choices .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .choices .when { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .choices .label { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .choices .none { padding: 6px 10px; color: var(--muted); }
+  .choices .why { margin: 0; padding: 8px 14px 10px; border-top: 1px solid var(--rule); color: var(--fail); font-size: 12.5px; }
 
   /* The rest, about this web UI as a whole (components/dashboard/BoardMenu): on a desk a sidebar
      down the page's left, the street the building stands on; on a phone a popover from a button

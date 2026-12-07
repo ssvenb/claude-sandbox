@@ -93,6 +93,20 @@ def test_a_start_is_a_session_of_a_groups_project_as_another_role_marked_as_its_
                     "said": "s", "started": 0, "exit": None}
 
 
+def test_a_start_on_a_branch_works_on_that_branch(orch):
+    """ORC-81: like run.sh --branch; without one, a branch of its own."""
+    ask(orch, "start", project="api", role="coder", task="Go on", branch="claude-code/20261207-abcdef")
+    ask(orch, "start", project="api", role="reviewer", task="New")
+    assert [kw["branch"] for *_, kw in orch.held.asked] == ["claude-code/20261207-abcdef", ""]
+
+
+@pytest.mark.parametrize("branch", ["-x", "a..b", "../main", "/abs", "a b", "x.lock", "a//b", "a.", "a/", "x" * 201, "", 7])
+def test_a_start_on_a_branch_that_is_no_branch_is_refused(orch, branch):
+    """ORC-82, ORC-66: the name is checked as data before anything starts."""
+    refused(orch, "start", "invalid", "branch", project="api", role="coder", task="x", branch=branch)
+    assert orch.held.asked == []
+
+
 @pytest.mark.parametrize("project, role, kind, match", [
     ("blog", "coder", "forbidden", "'blog' is not a project of the group 'work'"),
     ("nope", "coder", "forbidden", "not a project of the group"),

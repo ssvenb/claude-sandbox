@@ -1,0 +1,107 @@
+// token-auth's control of a role's github-app token's permissions (TOK-41..TOK-51), drawn in the
+// token's entry as the settings form draws it.
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import type { JsonObject, SettingSpec } from '@ui/api/types';
+import { Field } from '@ui/components/settings/Field';
+import { slot } from '@ui/components/settings/slots';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { inForm } from '../../../../web/tests/unit/controls';
+import { serve } from '../../../../web/tests/unit/fixtures';
+import manifest from '../../plugin.json';
+import { groupOf, missing, tick } from '../../web/Permissions';
+
+const ROUTE = 'POST /api/plugins/token-auth/suggestions';
+const entrySpec = (manifest.settings[0]!.items as SettingSpec);
+
+function token(entry: JsonObject, offered: unknown) {
+  const server = serve({ [ROUTE]: offered as never });
+  vi.stubGlobal('fetch', vi.fn(server.fetch));
+  const draft: JsonObject = { value: entry };
+  inForm(() => <Field spec={{ ...entrySpec, key: 'value' }} slot={slot(() => draft, 'value')} name="groupSettings.work.plugins.token-auth.tokens.0" />);
+  return { draft, server, entry: () => draft.value as JsonObject };
+}
+
+const box = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement;
+const OFFERED = { permissions: { contents: { name: 'Contents', lacking: [] }, pages: { name: 'Pages', lacking: ['acme/b'] },
+                                 metadata: { name: 'Metadata', lacking: [] } } };
+
+describe('the permissions of a github-app token', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks what the group's installations accepted, with the token's authentication, and lists that and what is saved", async () => {
+    const { server } = token({ kind: 'github-app', auth: 'coder', permissions: { issues: 'read' } }, OFFERED);
+    await screen.findByText('Not accepted on acme/b');
+    expect(server.calls).toEqual([[ROUTE, { group: 'work', value: { kind: 'github-app', auth: 'coder' } }]]);
+    const rows = [...document.querySelectorAll('.permissions tbody th')].map(th => th.querySelector('.name')!.textContent + ' ' + th.getAttribute('title'));
+    expect(rows).toEqual(['Contents contents', 'Issues issues', 'Metadata metadata', 'Pages pages']);  // GitHub's key: on hover
+    expect(document.querySelector('.permissions tbody code')).toBeNull();  // not twice
+    expect(box('Issues: read').checked).toBe(true);
+    expect(box('Metadata: read').checked && box('Metadata: read').disabled).toBe(true);  // TOK-48
+  });
+
+  it('keeps every box unticked as an empty map, never falling back to its access (TOK-35)', async () => {
+    const { entry } = token({ kind: 'github-app', auth: 'coder', access: 'write', permissions: { issues: 'read' } }, OFFERED);
+    await screen.findByText('Not accepted on acme/b');
+    fireEvent.click(box('Issues: read'));
+    expect(entry().permissions).toEqual({});
+    expect(box('Contents: write').checked).toBe(false);
+  });
+
+  it('ticks Read with Write, and unticks Write with Read', async () => {
+    const { entry } = token({ kind: 'github-app', auth: 'coder', permissions: { contents: 'read' } }, OFFERED);
+    await screen.findByText('Not accepted on acme/b');
+    fireEvent.click(box('Pages: write'));
+    expect(entry().permissions).toEqual({ contents: 'read', pages: 'write' });
+    expect(box('Pages: read').checked).toBe(true);
+    fireEvent.click(box('Pages: read'));
+    expect(entry().permissions).toEqual({ contents: 'read' });
+    expect(box('Pages: write').checked).toBe(false);
+  });
+
+  it("shows the access's permissions until a box is ticked, which writes them all", async () => {
+    const { entry } = token({ kind: 'github-app', auth: 'coder', access: 'review' }, OFFERED);
+    expect(screen.queryByText(/decides/)).toBeNull();  // no words on what decides them
+    expect(box('Pull requests: write').checked).toBe(true);
+    await screen.findByText('Not accepted on acme/b');
+    fireEvent.click(box('Pages: read'));
+    expect(entry().permissions).toEqual({ contents: 'read', pull_requests: 'write', issues: 'read', actions: 'read', checks: 'read', statuses: 'read', pages: 'read' });
+    expect(entry().access).toBe('review');  // kept: the permissions win
+    expect(screen.queryByRole('group', { name: 'Access' })).toBeNull();
+  });
+
+  it("says why nothing could be listed and keeps what is saved", async () => {
+    const { entry } = token({ kind: 'github-app', auth: 'coder', permissions: { contents: 'write' } }, { permissions: {}, error: 'acme/a: the App is not installed on it' });
+    await screen.findByText(/Could not list every permission: acme\/a: the App is not installed on it/);
+    expect(box('Contents: write').checked).toBe(true);
+    expect(entry().permissions).toEqual({ contents: 'write' });
+  });
+
+  it('warns, without blocking, while something the sandbox needs is below read', async () => {
+    token({ kind: 'github-app', auth: 'coder', permissions: { contents: 'write' } }, OFFERED);
+    expect(screen.getByText(/Below read: Pull requests, Checks, Commit statuses/)).toBeTruthy();
+  });
+
+  it('shows the allowed files under contents only while contents is written', async () => {
+    const { entry } = token({ kind: 'github-app', auth: 'coder', permissions: { contents: 'read' } }, OFFERED);
+    expect(screen.queryByText('Allowed files')).toBeNull();
+    fireEvent.click(box('Contents: write'));
+    const row = document.querySelector('.permissions tr.paths')!;
+    expect(row.previousElementSibling!.textContent).toContain('Contents');
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.change(row.querySelector('input')!, { target: { value: 'docs/**' } });
+    expect(entry().allowedPaths).toEqual(['docs/**']);
+    await waitFor(() => expect(document.querySelectorAll('.fields > .field label')).toBeTruthy());
+    expect([...document.querySelectorAll('.fields > .field > .label label')].map(l => l.textContent)).not.toContain('Allowed files');
+  });
+});
+
+describe('the helpers', () => {
+  it('ticks as the boxes do', () => {
+    expect(tick({}, 'a', 'write', true)).toEqual({ a: 'write' });
+    expect(tick({ a: 'write' }, 'a', 'read', true)).toEqual({ a: 'write' });
+    expect(tick({ a: 'write' }, 'a', 'write', false)).toEqual({ a: 'read' });
+    expect(tick({ a: 'write' }, 'a', 'read', false)).toEqual({});
+  });
+  it('names what the sandbox needs', () => expect(missing({ contents: 'read', checks: 'write' })).toEqual(['pull_requests', 'statuses']));
+  it('finds the group in a setting\'s place', () => expect(groupOf('groupSettings.work.plugins.token-auth.tokens.0')).toBe('work'));
+});

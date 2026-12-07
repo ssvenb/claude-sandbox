@@ -21,6 +21,8 @@ export interface DashboardActions {
   configureAgents: () => Promise<void>;
   /** Opens the roles: who an agent is, and its authentication methods per project group. */
   configureRoles: () => Promise<void>;
+  /** Sets the start box to a project and one of its branches (Continue on this branch). */
+  continueOn: (project: string, branch: string) => void;
 }
 
 export const DashboardContext = createContext<DashboardActions | null>(null);

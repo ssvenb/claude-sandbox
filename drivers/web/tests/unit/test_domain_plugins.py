@@ -69,6 +69,15 @@ def test_an_item_a_plugin_lists_that_the_page_cannot_draw_is_left_out_with_a_not
     assert plugins.drawable({}) == {"lists": [], "run_items": [], "session_items": [], "notes": []}
 
 
+def test_branches_are_listed_newest_first_and_why_none_are_is_kept():
+    """WEB-149, WEB-152: the start box's branches, newest commit first; one it cannot draw left out."""
+    got = plugins.drawable({"branches": [{"branch": "old", "date": "2026-01-01T00:00:00Z"}, {"branch": "nodate"},
+                                         {"branch": "new", "date": "2026-12-01T00:00:00Z", "run_id": "abcdef"}, {"date": "x"}]})
+    assert [b["branch"] for b in got["branches"]] == ["new", "old", "nodate"]
+    assert plugins.drawable({"branches_error": "no token"})["branches_error"] == "no token"
+    assert "branches" not in plugins.drawable({})
+
+
 def test_a_project_is_described_by_run_sh_web(monkeypatch):
     calls = ran(monkeypatch, stdout=json.dumps({"lists": []}))
     got = plugins.describe("p")

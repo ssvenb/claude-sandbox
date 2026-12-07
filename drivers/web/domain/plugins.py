@@ -45,12 +45,13 @@ def describe(project, keep=False):
 
 
 ITEM = TypeAdapter(m.Item)
+BRANCH = TypeAdapter(m.Branch)
 
 
-def fits(item):
-    """Whether the page can draw an item (models.Item): plugins make theirs in shell, with jq."""
+def fits(item, shape=ITEM):
+    """Whether the page can draw an item (models.Item, or another shape): plugins make theirs in shell, with jq."""
     try:
-        ITEM.validate_python(item)
+        shape.validate_python(item)
         return True
     except ValidationError:
         return False
@@ -70,6 +71,12 @@ def drawable(found):
              if isinstance(l, dict) and isinstance(l.get("title"), str)]
     if isinstance(found.get("lists"), list) and (left := len(found["lists"]) - len(lists)):
         notes.append(f"{left} list{'s' * (left > 1)} of the project left out: not a list the page can draw (a title and items)")
+    branches = found.get("branches")
+    if isinstance(branches, list):  # listed: newest commit first, those the page cannot draw left out
+        branches = sorted((b for b in branches if fits(b, BRANCH)), key=lambda b: b.get("date") or "", reverse=True)
+    found = {k: v for k, v in found.items() if k not in ("branches", "branches_error")} | (
+        {"branches": branches} if isinstance(branches, list) else {}) | (
+        {"branches_error": found["branches_error"]} if isinstance(found.get("branches_error"), str) else {})
     return {**found, "lists": lists, "run_items": keep(found.get("run_items"), "the run items"),
             "session_items": keep(found.get("session_items"), "the session items"), "notes": notes}
 

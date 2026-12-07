@@ -238,6 +238,23 @@ def test_with_the_host_ready_it_installs_without_calling_sudo(host):
     assert "uv sync" in "\n".join(done.log)
 
 
+def test_a_second_run_succeeds_and_leaves_what_the_first_set_up(host):
+    def home():
+        root = host.tmp / "home"
+        return {p: (os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None)
+                for p in root.rglob("*")}
+
+    # A systemd user session without the orchestrator's unit yet: the first run registers it.
+    host.stub("systemctl", '[ "$1 $2" != "--user cat" ] || [ -e "$HOME/.config/systemd/user/$3" ]\n')
+    first = host.install()
+    assert first.returncode == 0, first.stdout + first.stderr
+    before = home()
+    assert before  # not vacuous: the first run left something in $HOME
+    again = host.install()
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert home() == before
+
+
 def test_what_is_missing_is_named_with_the_install_host_command(host):
     done = host.install(missing=("jq", "docker"))
     assert done.returncode == 1

@@ -37,6 +37,16 @@ A refusal or an error is "If …, then … shall stop with an error message / re
 - Name settings by their place in the file (`.plugins["git-workspace"].repo`), the actor by what it is (run.sh, the sandbox, the web UI server, a plugin by name).
 - No rationale paragraphs: a short clause after a colon at most.
 
+## Quality check
+
+Every requirement, new or changed, passes these before it goes in:
+
+- **Testable**: a test can show it holds or fails. No "fast", "safe", "user-friendly", "properly", "as needed", "etc.": name the number, the limit or the observable result (`within 5 s`, `exit status 1`, `answer 403`).
+- **One behaviour**: one trigger, one response. Two independent "and"s become two requirements.
+- **The need, not the solution**: state what the user or the sandbox gets, not the widget or library that gives it, unless the solution itself is required.
+- **Unambiguous actor**: "shall", with the actor that does it; no "should", "may", "can" or passive voice that hides who.
+- **Bounded**: where a value, list or option has limits, name them (allowed values, default, what happens outside them, as its own unwanted-behaviour requirement).
+
 ## Changing one
 
 1. Show the adjusted wording first when the user asks for it, or when the change is not mechanical.

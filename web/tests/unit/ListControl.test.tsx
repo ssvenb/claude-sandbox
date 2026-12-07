@@ -34,16 +34,27 @@ describe('ListControl', () => {
     expect(draft).toEqual({ value: [7] });
   });
 
-  it("offers every role but the one being edited, and says what nothing ticked means (WEB-146, WEB-147, ORC-83)", () => {
+  it("offers every role but the one being edited, all ticked while unset (WEB-146, WEB-156, ORC-83)", () => {
     const draft: JsonObject = {};
     const form = { changed: () => {}, mark: () => {}, roles: ['lead', 'coder', 'reviewer'], role: 'lead' };
-    const spec = { key: 'value', type: 'list' as const, items: { type: 'role' as const }, placeholder: 'Nothing ticked: any role but its own.' };
+    const spec = { key: 'value', type: 'list' as const, items: { type: 'role' as const }, default: 'all' };
     render(<FormContext value={form}><Field spec={spec} slot={slot(() => draft, 'value')} name="value" /></FormContext>);
-    expect(screen.getByText('Nothing ticked: any role but its own.')).toBeTruthy();
-    const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
-    expect(boxes.map(b => b.name)).toEqual(['value.coder', 'value.reviewer']);
-    fireEvent.click(boxes[1]!);
+    const boxes = () => screen.getAllByRole('checkbox') as HTMLInputElement[];
+    expect(boxes().map(b => b.name)).toEqual(['value.coder', 'value.reviewer']);
+    expect(boxes().map(b => b.checked)).toEqual([true, true]);
+    fireEvent.click(boxes()[0]!);
     expect(draft).toEqual({ value: ['reviewer'] });
+  });
+
+  it('leaves a list with "default": "all" unset once every box is ticked again (WEB-156)', () => {
+    const draft: JsonObject = { value: ['reviewer'] };
+    const form = { changed: () => {}, mark: () => {}, roles: ['lead', 'coder', 'reviewer'], role: 'lead' };
+    const spec = { key: 'value', type: 'list' as const, items: { type: 'role' as const }, default: 'all' };
+    render(<FormContext value={form}><Field spec={spec} slot={slot(() => draft, 'value')} name="value" /></FormContext>);
+    const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
+    expect(boxes.map(b => b.checked)).toEqual([false, true]);
+    fireEvent.click(boxes[0]!);
+    expect(draft.value).toBeUndefined();
   });
 
   it('ticks a list of a few choices as chips', () => {

@@ -378,7 +378,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-56** When settings are saved, the web UI server shall keep whatever the file holds that the form has no control for.
 - **WEB-57** When a settings file is saved, the next session shall read the file.
 - **WEB-146** Where a list setting's items are of type `role`, the settings form shall show a checkbox per role of `roles.json`, leaving out the role being edited.
-- **WEB-147** Where a list setting declares a `placeholder`, the settings form shall show it while nothing of the list is ticked.
+- **WEB-156** Where a list setting of checkboxes declares `"default": "all"`, the settings form shall show every box ticked while the setting is unset, and leave it unset when every box is ticked.
 
 ### Settings menu
 
@@ -655,7 +655,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 
 - **TOK-41** When a role's settings show a github-app token of a project group, the web UI server shall ask GitHub, with the App's key, for the permissions the App's installation on each repo of the group's projects has accepted (`GET /repos/{owner}/{repo}/installation`).
 - **TOK-42** The settings form shall list under the token every repository permission of the union of those accepted permissions and of the token's saved `permissions`.
-- **TOK-43** The settings form shall show each listed permission with its readable name, GitHub's key, a **Read** and a **Write** checkbox.
+- **TOK-43** The settings form shall show each listed permission with its readable name (GitHub's key on hover), a **Read** and a **Write** checkbox.
 - **TOK-44** Where some of the group's repos' installations lack a listed permission, the settings form shall mark it with the repos that lack it.
 - **TOK-45** When the user ticks a permission's **Write**, the settings form shall tick its **Read** too.
 - **TOK-46** When the user unticks a permission's **Read**, the settings form shall untick its **Write** too.
@@ -869,7 +869,7 @@ claude-sandbox --group work --role lead          # or pick the group and All pro
 - **ORC-72** When an orchestrator run is resumed (the same run), the orchestrator shall list again the sessions it started.
 - **ORC-80** When an orchestrator run is resumed, the orchestrator shall be able to resume the sessions it started that were stopped.
 - **ORC-73** Where `roles` is not set, the orchestrator shall be able to start sessions with any role but its own (e.g. a reviewer that may merge what its coder sessions opened); where it is set, ORC-05 applies.
-- **ORC-83** The settings form shall show the orchestrator's `roles` as a checkbox per role of `roles.json` but the one being edited, saying that with none ticked it may start any role but its own.
+- **ORC-83** The settings form shall show the orchestrator's `roles` as a checkbox per role of `roles.json` but the one being edited, every box ticked while `roles` is unset (ORC-73, WEB-156).
 
 ### gcp-vm
 

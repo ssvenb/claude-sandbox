@@ -67,7 +67,6 @@ export function PermissionsControl({ spec, slot, name, set, id, parent, sibling 
 
   return (
     <div className="permissions" id={id}>
-      {!saved && <p className="note">Its access, <b>{access}</b>, decides these until a box is ticked.</p>}
       {offered === undefined && <p className="note">Asking GitHub what the App’s installations accepted…</p>}
       {offered?.error && <p className="note problem" role="status">Could not list every permission: {offered.error}. The saved ones are shown.</p>}
       {!!short.length && (
@@ -83,9 +82,8 @@ export function PermissionsControl({ spec, slot, name, set, id, parent, sibling 
             const gone = lacking(k);
             return [
               <tr key={k} className={gone.length ? 'lacking' : undefined}>
-                <th scope="row">
+                <th scope="row" title={k}>
                   <span className="name">{NAMES[k] ?? k}</span>
-                  <code>{k}</code>
                   {!!gone.length && <span className="gone">Not accepted on {gone.join(', ')}</span>}
                 </th>
                 {[lv0, lv1].map(level => (

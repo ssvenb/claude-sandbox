@@ -19,9 +19,9 @@
       "key": "roles",
       "type": "list",
       "items": {"type": "role"},
-      "placeholder": "Nothing ticked: it may start any role but its own.",
+      "default": "all",
       "label": "Roles it may start",
-      "description": "The roles it may hand out. Nothing ticked: any but its own. A role it can start is a privilege it holds: a reviewer that may merge, say, merges what its coder sessions opened."
+      "description": "The roles it may hand out. A role it can start is a privilege it holds: a reviewer that may merge, say, merges what its coder sessions opened."
     }
   ]
 }

@@ -32,8 +32,9 @@ describe('the permissions of a github-app token', () => {
     const { server } = token({ kind: 'github-app', auth: 'coder', permissions: { issues: 'read' } }, OFFERED);
     await screen.findByText('Not accepted on acme/b');
     expect(server.calls).toEqual([[ROUTE, { group: 'work', value: { kind: 'github-app', auth: 'coder' } }]]);
-    const rows = [...document.querySelectorAll('.permissions tbody th')].map(th => th.querySelector('.name')!.textContent + ' ' + th.querySelector('code')!.textContent);
-    expect(rows).toEqual(['Contents contents', 'Issues issues', 'Metadata metadata', 'Pages pages']);
+    const rows = [...document.querySelectorAll('.permissions tbody th')].map(th => th.querySelector('.name')!.textContent + ' ' + th.getAttribute('title'));
+    expect(rows).toEqual(['Contents contents', 'Issues issues', 'Metadata metadata', 'Pages pages']);  // GitHub's key: on hover
+    expect(document.querySelector('.permissions tbody code')).toBeNull();  // not twice
     expect(box('Issues: read').checked).toBe(true);
     expect(box('Metadata: read').checked && box('Metadata: read').disabled).toBe(true);  // TOK-48
   });
@@ -51,7 +52,7 @@ describe('the permissions of a github-app token', () => {
 
   it("shows the access's permissions until a box is ticked, which writes them all", async () => {
     const { entry } = token({ kind: 'github-app', auth: 'coder', access: 'review' }, OFFERED);
-    expect(screen.getByText(/decides these until a box is ticked/)).toBeTruthy();
+    expect(screen.queryByText(/decides/)).toBeNull();  // no words on what decides them
     expect(box('Pull requests: write').checked).toBe(true);
     await screen.findByText('Not accepted on acme/b');
     fireEvent.click(box('Pages: read'));
@@ -77,7 +78,7 @@ describe('the permissions of a github-app token', () => {
     expect(screen.queryByText('Allowed files')).toBeNull();
     fireEvent.click(box('Contents: write'));
     const row = document.querySelector('.permissions tr.paths')!;
-    expect(row.previousElementSibling!.textContent).toContain('contents');
+    expect(row.previousElementSibling!.textContent).toContain('Contents');
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     fireEvent.change(row.querySelector('input')!, { target: { value: 'docs/**' } });
     expect(entry().allowedPaths).toEqual(['docs/**']);

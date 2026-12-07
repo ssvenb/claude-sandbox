@@ -530,8 +530,8 @@ settings and most plugins read theirs. The rest:
 |-----|---------|
 | `type` | `boolean` (a switch), `string`, `path` (a text field), `text` (several lines), `integer` (with optional `min`/`max`), `enum` (a dropdown of `choices`), `role` (a role's name), `list` (of `items`, itself a type: a list of enums or of roles is a set of checkboxes, the roles all but the one being edited), `map` (name → value pairs, each value one of `choices` where it has some), `object` (its own `fields`), `json` (anything, edited as JSON), `auth` (the name of one of your [authentications](REQUIREMENTS.md#authentications) of the type(s) its `auth` names: a dropdown of those configured, see there) |
 | `label`, `description` | What the form shows. |
-| `default` | What applies while it is unset; shown as the placeholder or the switch's resting state. Informational: the owner still applies its own default. |
-| `placeholder` | An example value, for settings without a fixed default; on a list of checkboxes, what nothing ticked means. |
+| `default` | What applies while it is unset; shown as the placeholder or the switch's resting state; on a list of checkboxes, `"all"`: every box shown ticked. Informational: the owner still applies its own default. |
+| `placeholder` | An example value, for settings without a fixed default. |
 | `control` | A plugin's: the control its page code draws for the setting (its `web/index.tsx`'s `controls`, by this name) instead of its type's; the server still checks the value against its type. token-auth draws a github-app token's `permissions` so. |
 | `drawnBy` | Inside an object: the sibling field whose `control` draws this one too (token-auth's `allowedPaths`, under contents); the form draws it nowhere else. |
 | `required` | The value must be set (inside an `object`; a plugin's `requiredEnv` is marked as well). |

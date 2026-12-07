@@ -276,12 +276,12 @@ def test_every_example_is_a_file_of_its_layer(checked):
     assert roles and list(EXAMPLES.glob("projects/*.json"))
 
 
-def test_the_example_roles_are_the_coder_the_reviewer_and_their_orchestrator():
-    """Each a roles.json of one role, named after its file, briefed; the lead orchestrates the others."""
+def test_the_example_roles_are_the_coder_the_reviewer_the_requirements_engineer_and_their_orchestrator():
+    """Each a roles.json of one role, named after its file, briefed; the lead orchestrates the coder and the reviewer."""
     for path in EXAMPLES.glob("roles/*.json"):
         [(name, role)] = json.loads(path.read_text()).items()
         assert name == path.stem and role["briefing"].strip(), path
-    assert sorted(p.stem for p in EXAMPLES.glob("roles/*.json")) == ["coder", "lead", "reviewer"]
+    assert sorted(p.stem for p in EXAMPLES.glob("roles/*.json")) == ["coder", "lead", "requirements-engineer", "reviewer"]
     lead = json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]["groupSettings"]["personal"]["plugins"]["orchestrator"]
     assert lead["enabled"] and lead["roles"] == ["coder", "reviewer"]
 

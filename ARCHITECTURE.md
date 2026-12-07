@@ -497,9 +497,12 @@ role's for that group (their defaults without either). A run's configuration is 
 side (`src/interfaces/driver/host/scopes.py`); a key in another layer's file is refused.
 
 [examples/](examples) holds files to start from: `settings.json` (the `personal` group),
-`roles/coder.json` (a `roles.json` with the `coder` role: tests first, then a pull request and its
-CI), `roles/reviewer.json` (one that reviews a pull request and may merge it, steered by nothing in
-it), each with a GitHub App for the `personal` group, and `projects/claude-sandbox.json` (this
+`roles/coder.json` (a `roles.json` with the `coder` role: what its branch changes in
+`REQUIREMENTS.md`, `SECURITY.md` and `ARCHITECTURE.md` implemented, tests first, then a pull request and its CI),
+`roles/reviewer.json` (one that reviews a pull request against those documents and its tests, approves or requests
+changes and never merges, steered by nothing in it), `roles/requirements-engineer.json` (a planning agent that
+discusses requirements with the user and pushes only `REQUIREMENTS.md`, `ARCHITECTURE.md` and
+`SECURITY.md`, its token's allowed files, and opens no pull request), each with a GitHub App for the `personal` group, and `projects/claude-sandbox.json` (this
 repository's own project, in that group, which runs the web UI as its dev server). `tests/test_manifests.py` keeps each one a valid file of its layer.
 
 #### Sections

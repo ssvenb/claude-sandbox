@@ -72,10 +72,11 @@ It is safe to run again;
 `--no-web` sets up `run.sh` alone, `--dev` adds the test tools, `--project DIR` configures DIR as a
 project (`<its name>.json`, unless there is one), `--bind HOST` has the systemd service listen on HOST (a VPN name, say) rather than
 loopback, without a login (`--insecure-no-login`). `run.sh` builds the image itself, one build at a time on the host (a second session
-starting waits for the first one's build), and tags each variant of it on its own:
-`claude-agent:$AGENT-<hash>`, the hash of its build args (the plugin mix, the project's tools) but
-the agent CLI's version. A variant's image from before a new CLI release is left untagged, for
-`docker image prune`. When nothing a build reads has changed since the image was built (the
+starting waits for the first one's build), and tags each agent's and project's on its own:
+`claude-agent:$AGENT-<project>` (`$AGENT-group-<group>` for a project group's run, `$AGENT-<directory>`
+for one without a project). A rebuild moves the tag to the new image and prunes the sandbox's
+images it left untagged, the project's old one among them, unless a running container still uses
+it. When nothing a build reads has changed since the image was built (the
 Dockerfile, the files it copies, the build args: a label on the image holds their digest), there
 is no `docker build` at all; a newer base image then waits for the next build that does run (a new
 CLI release, say). A manual `docker build -t claude-agent:claude --build-arg AGENT=claude .` is

@@ -303,7 +303,10 @@ def run(opts: dict) -> int:
             core["ROLE_BRIEFING"] = briefing
         # The image and the container are the sandbox service's: built unless it is up to date,
         # then run with what the plugins handed it (the stage's spec) over the core's own.
-        return host.run(env["RUN_ID"], variant=agent.name, build_args=build_args, spec=stage.report.spec,
+        # One image per agent and project (a group's run, or the directory launched from, its own):
+        # a rebuild replaces that project's image, never another's.
+        owner = opts["project"] or (f"group-{project.group}" if opts["group"] else Path(env["HOST_CWD"]).name or "here")
+        return host.run(env["RUN_ID"], variant=f"{agent.name}-{owner}", build_args=build_args, spec=stage.report.spec,
                         env=core, tty=not opts["chat"])
     finally:
         stage.finish()

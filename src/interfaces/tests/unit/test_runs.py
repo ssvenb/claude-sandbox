@@ -169,9 +169,10 @@ def test_help_is_the_usage_and_success(orchestrate, capsys):
 
 def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_over(sb, orchestrate, capsys):
     assert orchestrate() == 0
-    [(build, build_env), (create, run_env), (start, _)] = orchestrate.calls
+    [(build, build_env), (prune, _), (create, run_env), (start, _)] = orchestrate.calls
     image = build[2]
-    assert image == sandbox.image_tag("claude", ["AGENT=claude", "ENABLED_PLUGINS=demo", "B=1"])  # this variant's own
+    assert image == sandbox.image_tag("claude-project")  # the agent's and the directory's it was launched from
+    assert prune == ["image", "prune", "--force", "--filter", "label=claude-sandbox.inputs"]  # the one it replaced
     args = ["--build-arg", "AGENT=claude", "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", "ENABLED_PLUGINS=demo",
             "--build-arg", "B=1"]
     assert build == ["build", "--tag", image, "--label", f"claude-sandbox.inputs={sandbox.image_inputs(REPO, args)}",
@@ -210,18 +211,22 @@ def test_the_image_is_the_projects_agents(sb, orchestrate):
     assert orchestrate.stages[0].env["AGENT_DIR"] == str(REPO / "agents/copilot")
 
 
-def test_each_variant_of_the_image_has_a_tag_of_its_own(orchestrate):
+def test_each_project_has_an_image_of_its_own(orchestrate, projects):
     """Regression (#146): every project built to claude-agent:<agent>, so of two sessions starting
-    at once, one could run the image the other had just built (its plugins, its tools)."""
-    def image(**config):
-        assert orchestrate(config={**BASE, **config}) == 0
+    at once, one could run the image the other had just built (its plugins, its tools). Each agent
+    and project has its own tag now, which a rebuild moves on, its old image pruned."""
+    def image(*argv, **kw):
+        assert orchestrate(*argv, **kw) == 0
         [build], [create] = docker(orchestrate, "build"), docker(orchestrate, "create")
-        assert create[2]["Image"] == build[2]
+        assert create[2]["Image"] == build[2] and docker(orchestrate, "image")  # pruned after the build
         return build[2]
-    base = image()
-    assert image(plugins={"demo": {"enabled": False}}) != base  # another plugin mix
-    assert image() == base
-    assert image(agentVersion="1.2.4") == base  # a new CLI replaces the variant's image; the old one is left to prune
+    here = image()
+    assert here == sandbox.image_tag("claude-project")  # the directory launched from
+    assert image(config={**BASE, "plugins": {"demo": {"enabled": False}}}) == here  # another plugin mix: replaced
+    assert image(config={**BASE, "agentVersion": "1.2.4"}) == here  # a new CLI too
+    projects(None)
+    assert image("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == sandbox.image_tag("claude-app")
+    assert image("--group", "test") == sandbox.image_tag("claude-group-test")
 
 
 def test_the_image_builds_under_the_hosts_build_lock(sb, orchestrate, monkeypatch):
@@ -240,7 +245,7 @@ def test_the_image_builds_under_the_hosts_build_lock(sb, orchestrate, monkeypatc
     monkeypatch.setattr(sandbox, "build_lock", Lock)
     assert orchestrate() == 0
     # Around the build alone: taken before it, let go before the container starts.
-    assert held == [("taken", str(sb.home / ".local/state/claude-sandbox/build.lock"), 0), ("released", 1)]
+    assert held == [("taken", str(sb.home / ".local/state/claude-sandbox/build.lock"), 0), ("released", 2)]  # build, prune
     assert docker(orchestrate, "build") == [orchestrate.calls[0][0]]
 
 
@@ -305,7 +310,7 @@ def test_your_environment_carries_no_setting_and_set_does_for_this_run_alone(orc
 def test_the_exit_status_is_the_builds_or_the_containers_and_the_stage_is_let_go(orchestrate, build, run, code):
     orchestrate.codes.update(build=build, run=run)
     assert orchestrate() == code
-    assert len(orchestrate.calls) == (1 if build else 3) and orchestrate.stages[0].finished
+    assert len(orchestrate.calls) == (1 if build else 4) and orchestrate.stages[0].finished
 
 
 def test_the_stage_is_let_go_however_the_run_ends(orchestrate, monkeypatch):

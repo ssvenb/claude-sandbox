@@ -60,7 +60,8 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     [build], [run] = calls(done, "build"), calls(done, "run")
     plugins = "dev-server agent-status"  # project-setup and the proxy: nothing of theirs set, so off
     image = build[2]
-    assert re.fullmatch(r"claude-agent:claude-[0-9a-f]{12}", image)  # this variant's tag
+    assert image == "claude-agent:claude-project"  # the agent's and the project's (the directory launched from)
+    assert calls(done, "image") == [["image", "prune", "--force", "--filter", "label=claude-sandbox.inputs"]]  # the one it replaced
     assert build[3] == "--label" and re.fullmatch(r"claude-sandbox\.inputs=[0-9a-f]{64}", build[4])
     assert build[:3] + build[5:] == ["build", "--tag", image, "--build-arg", "AGENT=claude",
                                      "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", f"ENABLED_PLUGINS={plugins}", "-"]

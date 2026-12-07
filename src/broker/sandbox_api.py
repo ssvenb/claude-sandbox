@@ -371,7 +371,7 @@ def list_argv(owner, a):
 INSPECT_CONTAINERS = ["inspect", "--type", "container"]
 INSPECT_IMAGES = ["image", "inspect"]
 INFO = ["info", "--format", "{{json .}}"]
-PRUNE = ["image", "prune", "--force"]
+PRUNE = ["image", "prune", "--force", "--filter", "label=claude-sandbox.inputs"]  # the sandbox's untagged images alone
 
 
 def images_argv(a):

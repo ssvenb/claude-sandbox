@@ -30,6 +30,11 @@ class Docker:
         self.calls.append(("build", tag, kw))
         return self.codes["build"]
 
+    def prune(self):
+        self.calls.append(("prune",))
+        if self.codes.get("prune"):
+            raise sandbox_docker.DockerFailed("in use")
+
     def create(self, **kw):
         self.calls.append(("create", kw))
         return "c" * 64
@@ -60,8 +65,8 @@ def test_a_host_says_which_docker_it_is(host):
 
 def test_a_run_builds_the_variants_image_and_starts_its_container_attached(host):
     assert run(host, spec=["env:FROM_STAGE=1", "feature:tun"], env={"RUN_ID": "0a1b2c"}) == 0
-    image = sandbox.image_tag("claude", ARGS)
-    [(_, asked), (_, tag, build), (_, create), (_, cid, start)] = host.docker.calls
+    image = sandbox.image_tag("claude")
+    [(_, asked), (_, tag, build), _, (_, create), (_, cid, start)] = host.docker.calls
     assert asked == tag == image
     assert build == {"context": str(REPO), "labels": {sandbox.INPUTS_LABEL: sandbox.image_inputs(REPO, ARGS)},
                      "build_args": {"AGENT": "claude", "ENABLED_PLUGINS": "demo"}}
@@ -86,13 +91,19 @@ def test_an_image_built_from_the_same_inputs_is_not_built_again(host, capsys):
     host.docker.label = sandbox.image_inputs(REPO, ARGS)
     assert run(host) == 0
     assert [c[0] for c in host.docker.calls] == ["images", "create", "start"]
-    assert f"🧱 Image up to date: {sandbox.image_tag('claude', ARGS)}" in capsys.readouterr().out
+    assert f"🧱 Image up to date: {sandbox.image_tag('claude')}" in capsys.readouterr().out
 
 
 def test_an_image_built_from_other_inputs_is_built_again(host):
     host.docker.label = "another digest"
     run(host)
-    assert [c[0] for c in host.docker.calls] == ["images", "build", "create", "start"]
+    assert [c[0] for c in host.docker.calls] == ["images", "build", "prune", "create", "start"]  # the old one gone
+
+
+def test_old_images_left_in_place_do_not_stop_the_run(host, capsys):
+    host.docker.label, host.docker.codes["prune"] = "another digest", 1
+    assert run(host) == 0
+    assert "Old sandbox images not pruned: in use" in capsys.readouterr().out
 
 
 def test_a_failed_build_is_the_runs_exit_status_and_starts_nothing(host):
@@ -121,7 +132,7 @@ def test_the_image_builds_under_the_hosts_build_lock_and_the_container_starts_ou
             held.append(("released", [c[0] for c in host.docker.calls]))
     monkeypatch.setattr(sandbox, "build_lock", Lock)
     run(host)
-    assert held == [("taken", str(tmp_path / "state/claude-sandbox/build.lock"), []), ("released", ["images", "build"])]
+    assert held == [("taken", str(tmp_path / "state/claude-sandbox/build.lock"), []), ("released", ["images", "build", "prune"])]
 
 
 @pytest.mark.parametrize("failure", [sandbox_docker.Refused("nothing more"), sandbox_docker.DockerFailed("no daemon")])

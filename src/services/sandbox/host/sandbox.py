@@ -52,12 +52,12 @@ class Host:
         return self.docker.describe()
 
     def run(self, run_id: str, *, variant: str, build_args: list[str], spec: list[str], env: dict, tty: bool) -> int:
-        """The run's container, from the image of `variant` (an agent's name) built with
-        `build_args` (`--build-arg NAME=VALUE` pairs, the variant's tag made of them): with what
+        """The run's container, from the image of `variant` (its tag's: the driver names it) built
+        with `build_args` (`--build-arg NAME=VALUE` pairs): with what
         `spec` hands it (spec.sh's entries) over `env`, its own. Its exit status, or the build's
         when that failed. A refusal of Docker's is a Die."""
         docker = self.docker
-        image = image_tag(variant, build_args)
+        image = image_tag(variant)
         # Nothing it is built from changed since it was: no build at all, which on a slow disk spares
         # minutes of context transfer and cache checks. Asked under the lock, as another session
         # may just have built it.
@@ -71,6 +71,11 @@ class Host:
                                          build_args=dict(a.split("=", 1) for a in build_args[1::2]))
                     if built:
                         return built
+                    # The image the tag named before is untagged now: gone, unless a container still runs it.
+                    try:
+                        docker.prune()
+                    except (Refused, DockerFailed) as e:
+                        say(f"⚠️  Old sandbox images not pruned: {e}")
 
             # What the plugins handed the sandbox (env, mounts, features), and the host's own
             # services at host.docker.internal from inside: the container has a network of its

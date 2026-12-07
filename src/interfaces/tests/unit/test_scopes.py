@@ -16,7 +16,7 @@ def owners(sb):
 
 def test_each_setting_has_the_scope_its_manifest_declares(owners):
     at = lambda *path: scopes.scope_at(path, owners)  # noqa: E731
-    assert at("repo") == at("group") == "project"
+    assert at("group") == at("plugins", "git-workspace", "repo") == "project"
     assert at("groups") == "system"
     assert scopes.OWN_KEYS["group"] == ()  # a group's file holds declared settings alone
     assert at("briefing") == at("label") == at("description") == at("groupSettings") == "role"
@@ -37,17 +37,17 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
 
 
 def test_split_and_merge_are_each_others_inverse(owners):
-    whole = {"repo": "/r", "group": "work", "agent": "claude", "groups": ["work"],
+    whole = {"group": "work", "agent": "claude", "groups": ["work"],
              "agents": {"claude": {"effort": "high", "homeDir": "/h"}},
-             "plugins": {"token-auth": {"tokens": []}, "git-workspace": {"baseBranch": "main", "branchGuard": False},
+             "plugins": {"token-auth": {"tokens": []}, "git-workspace": {"repo": "/r", "baseBranch": "main", "branchGuard": False},
                          "ca-certs": {"enabled": True}}}
     parts = scopes.split(whole, owners)
     assert parts == {
         "system": {"groups": ["work"], "agents": {"claude": {"homeDir": "/h"}}, "plugins": {"ca-certs": {"enabled": True}}},
         "group": {"plugins": {"git-workspace": {"branchGuard": False}}},
         "role": {"plugins": {"token-auth": {"tokens": []}}},
-        "project": {"repo": "/r", "group": "work", "agent": "claude", "agents": {"claude": {"effort": "high"}},
-                    "plugins": {"git-workspace": {"baseBranch": "main"}}}}
+        "project": {"group": "work", "agent": "claude", "agents": {"claude": {"effort": "high"}},
+                    "plugins": {"git-workspace": {"repo": "/r", "baseBranch": "main"}}}}
     assert scopes.merge(parts, owners) == whole
 
 
@@ -59,12 +59,16 @@ def test_merge_takes_from_each_file_only_its_own_keys(owners):
 
 def test_misplaced_keys_are_named_with_the_file_they_belong_in(owners):
     assert scopes.misplaced({"briefing": "B", "plugins": {"token-auth": {"tokens": []}}, "repo": "x"}, "project", owners) == [
-        ".briefing belongs in a role", '.plugins["token-auth"].tokens belongs in a role']
+        ".briefing belongs in a role", '.plugins["token-auth"].tokens belongs in a role',
+        '.repo is no longer the file\'s own: it is .plugins["git-workspace"].repo now']
     assert scopes.misplaced({"plugins": {"git-workspace": {"userName": "Bot"}}}, "project", owners) == [
         '.plugins["git-workspace"].userName belongs in the project group\'s settings']
     assert scopes.misplaced({"plugins": {"git-workspace": {"userName": "Bot"}}}, "role", owners) == [
         '.plugins["git-workspace"].userName belongs in the project group\'s settings']
-    assert scopes.misplaced({"repo": "x", "groups": []}, "system", owners) == [".repo belongs in the project's file"]
+    assert scopes.misplaced({"repo": "x", "groups": []}, "system", owners) == [
+        '.repo is no longer the file\'s own: it is .plugins["git-workspace"].repo now']
+    assert scopes.misplaced({"plugins": {"git-workspace": {"repo": "x"}}}, "system", owners) == [
+        '.plugins["git-workspace"].repo belongs in the project\'s file']
     assert scopes.misplaced({"groups": []}, "project", owners) == [".groups belongs in the sandbox's settings"]
 
 
@@ -80,8 +84,8 @@ def test_a_roles_part_is_what_it_sets_for_the_group(owners):
         scopes.role_part({"groupSettings": []}, "work")
     with pytest.raises(driver.Die, match=r'\.groupSettings\["work"\] must be an object'):
         scopes.role_part({"groupSettings": {"work": []}}, "work")
-    with pytest.raises(driver.Die, match=r'\.groupSettings\["work"\] holds settings only, not briefing, repo'):
-        scopes.role_part({"groupSettings": {"work": {"briefing": "B", "repo": "r"}}}, "work")
+    with pytest.raises(driver.Die, match=r'\.groupSettings\["work"\] holds settings only, not briefing, group'):
+        scopes.role_part({"groupSettings": {"work": {"briefing": "B", "group": "g"}}}, "work")
     # The sandbox's own settings of scope "role" sit at its top level (where every other one is misplaced).
     assert scopes.role_part({"groupSettings": {"work": {"targetBranch": "develop"}}}, "work") == {"targetBranch": "develop"}
     assert scopes.misplaced({"targetBranch": "develop", "agent": "claude"}, "role", owners) == [".agent belongs in the project's file"]
@@ -183,9 +187,9 @@ def test_another_group_takes_the_roles_settings_and_its_own(sb):
 
 
 def test_without_roles_a_project_runs_as_none(sb):
-    files(sb, {"group": "work", "repo": ""}, {}, {"groups": ["work"]})
+    files(sb, {"group": "work"}, {}, {"groups": ["work"]})
     project = config.load_project(sb._env({}))
-    assert (project.role, project.config) == ("", {"group": "work", "repo": "", "groups": ["work"]})  # no group file: nothing of it
+    assert (project.role, project.config) == ("", {"group": "work", "groups": ["work"]})  # no group file: nothing of it
 
 
 def test_a_run_without_a_projects_file_takes_a_roles_briefing_but_no_authentication(sb):

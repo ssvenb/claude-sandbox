@@ -157,7 +157,8 @@ def test_a_groups_settings_are_read_written_and_go_with_it(home):
     ("work", {"plugins": {"git-workspace": {"baseBranch": "x"}}}, "baseBranch belongs in the project's file"),
     ("work", {"plugins": {"token-auth": {"tokens": []}}}, "tokens belongs in a role"),
     ("work", {"plugins": {"certs": {"dir": "/c"}}}, "dir belongs in the sandbox's settings"),
-    ("work", {"repo": "/r"}, "repo belongs in the project's file"),
+    ("work", {"plugins": {"git-workspace": {"repo": "/r"}}}, "repo belongs in the project's file"),
+    ("work", {"repo": "/r"}, r"\.repo is no longer the file's own"),
     ("work", {"plugins": {"git-workspace": {"branchPrefix": 1}}}, "branchPrefix is not a valid string"),
 ])
 def test_a_groups_settings_are_checked_before_they_are_written(home, name, config, error):

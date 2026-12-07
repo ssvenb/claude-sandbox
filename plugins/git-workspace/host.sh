@@ -24,7 +24,7 @@ if [ -z "$HOST_CWD" ]; then
   fi
 else
   git -C "$HOST_CWD" rev-parse --git-dir >/dev/null 2>&1 ||
-    die "git-workspace: $HOST_CWD is not a git repository (set the project's \"repo\" to one)"
+    die "git-workspace: $HOST_CWD is not a git repository (set the project's git-workspace repo to one)"
 
   [ -n "${REPO_URL:-}" ] || die "git-workspace: $HOST_CWD has no 'origin' remote to clone from (or an empty one)"
 

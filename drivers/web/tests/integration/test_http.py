@@ -150,7 +150,7 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     put = lambda config, **headers: ui(f"/api/projects/{ui.project}/config", json.dumps(config).encode(),
                                        "PUT", **headers)
     got = json.load(ui(f"/api/projects/{ui.project}/config"))
-    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"repo": str(ui.tmp / "proj"), "group": "work", "plugins": {"vs-code": {"enabled": True}}})
+    assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"group": "work", "plugins": {"vs-code": {"enabled": True}, "git-workspace": {"repo": str(ui.tmp / "proj")}}})
     virt = next(p for p in got["plugins"] if p["name"] == "virtualization")  # every plugin, as its manifest says
     assert "defaultEnabled" not in virt and virt["description"] and virt["example"]["kvm"] is True
     assert [(s["key"], s["scope"]) for s in virt["settings"]] == [("docker", "project"), ("kvm", "project")]
@@ -159,8 +159,8 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     claude = next(a for a in got["agents"] if a["name"] == "claude")
     assert any(s["key"] == "effort" for s in claude["settings"])
 
-    config = {"repo": "https://github.com/o/r", "group": "work", "agent": "claude", "agents": {"claude": {"effort": "high"}},
-              "plugins": {"virtualization": {"kvm": True}, "dev-server": {"command": "make"},
+    config = {"group": "work", "agent": "claude", "agents": {"claude": {"effort": "high"}},
+              "plugins": {"git-workspace": {"repo": "https://github.com/o/r"}, "virtualization": {"kvm": True}, "dev-server": {"command": "make"},
                           "permissions": {"sudo": True}, "vs-code": {"enabled": True}},
               "mine": [1]}  # whatever else the file holds is the page's to keep
     saved = json.load(put(config))
@@ -179,7 +179,7 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
                 {"plugins": {"upstream-proxy": {"enabled": True}}},  # no switch: its routes run it
                 {"agents": {"claude": {"homeDir": "/h"}}},
                 {"briefing": "B"}, {"group": "nobody"}, {"group": None}):
-        assert put({"repo": "/r", "group": "work", **bad}).status == 400
+        assert put({"group": "work", **bad}).status == 400
     assert json.loads(file.read_text()) == config  # none of them touched it
 
 
@@ -250,7 +250,7 @@ def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_yo
     post = lambda path, body, method=None: ui(path, json.dumps(body).encode(), method)
     assert post("/api/projects", {"name": "new", "repo": "~/code/new"}).status == 400  # in no group
     assert post("/api/projects", {"name": "new", "repo": "~/code/new", "group": "work"}).status == 201
-    assert json.loads((ui.tmp / "projects/new.json").read_text()) == {"group": "work", "repo": "~/code/new"}
+    assert json.loads((ui.tmp / "projects/new.json").read_text()) == {"group": "work", "plugins": {"git-workspace": {"repo": "~/code/new"}}}
     assert json.load(ui("/api/state"))["projects"] == ["new", ui.project]
     assert json.load(ui("/api/projects"))["projects"] == ["new", ui.project]
     assert post("/api/projects", {"name": "new", "repo": "/r", "group": "work"}).status == 409  # there is one of that name

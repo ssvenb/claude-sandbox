@@ -69,7 +69,7 @@ describe('SettingsCards', () => {
 
   it("puts each setting in the section its owner names: the sandbox's by key, there under the owner's name", () => {
     cards({});
-    expect(labels('general')).toEqual(['Repository', 'Group*', 'Memory']);  // the sandbox's, unnamed: General
+    expect(labels('general')).toEqual(['Group*', 'Memory']);  // the sandbox's, unnamed: General (the repo is a plugin's)
     expect(labels('agent')).toEqual(['Agent', 'Model', 'Enabled', 'Hook']);
     expect(groups('agent')).toEqual(['Claude Code', 'Hooks']);  // the sandbox's own: no heading
     expect(labels('agents')).toEqual(['Home']);
@@ -200,10 +200,10 @@ describe('SettingsCards', () => {
         home: { plugins: { tokens: { tokens: [''] } } }, work: { target: 'develop', plugins: { git: { prefix: 'bot' } } } } });
     });
 
-    it("a project's form names its repo and its group, of those there are, and has every setting but a role's", () => {
+    it("a project's form names its group, of those there are, and has every setting but a role's", () => {
       const draft: JsonObject = { group: 'home' };
       at('project', draft);
-      expect(labels('general')).toEqual(['Repository', 'Group*', 'Memory']);  // not Target: a role's
+      expect(labels('general')).toEqual(['Group*', 'Memory']);  // not Target: a role's
       const group = document.querySelector<HTMLSelectElement>('select[name=group]')!;
       expect(group.value).toBe('home');
       expect([...group.options].map(o => o.value)).toContain('work');

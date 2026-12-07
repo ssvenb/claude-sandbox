@@ -11,7 +11,7 @@ import subprocess
 import time
 
 import pytest
-from support.harness import REPO, FakeDocker
+from support.harness import REPO, FakeDocker, git
 
 # A plugin is off until a project switches it on: these are the ones that need neither the network,
 # a GitHub App nor a Docker socket.
@@ -60,7 +60,8 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     [build], [run] = calls(done, "build"), calls(done, "run")
     plugins = "dev-server agent-status"  # project-setup and the proxy: nothing of theirs set, so off
     image = build[2]
-    assert re.fullmatch(r"claude-agent:claude-[0-9a-f]{12}", image)  # this variant's tag
+    assert image == "claude-agent:claude-project"  # the agent's and the project's (the directory launched from)
+    assert calls(done, "image") == [["image", "prune", "--force", "--filter", "label=claude-sandbox.inputs"]]  # the one it replaced
     assert build[3] == "--label" and re.fullmatch(r"claude-sandbox\.inputs=[0-9a-f]{64}", build[4])
     assert build[:3] + build[5:] == ["build", "--tag", image, "--build-arg", "AGENT=claude",
                                      "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", f"ENABLED_PLUGINS={plugins}", "-"]
@@ -208,10 +209,14 @@ def test_project_names_its_file_and_the_repo_it_works_on(sb, run_sh):
     not the directory run.sh was started in, is the one the agent works on."""
     listing = sb.home / ".config/claude-sandbox/projects"
     listing.mkdir(parents=True)
-    repo = sb.tmp / "repo"
-    repo.mkdir()
-    mirror = {**BASE["plugins"], "vs-code": {"enabled": True}}  # names its mirror after the repo
-    sb.config({"repo": str(repo), **BASE, "plugins": mirror}).rename(listing / "app.json")  # its role's where they go
+    # A checkout with an origin to clone: naming it runs git-workspace, which needs one.
+    origin, repo = sb.tmp / "origin.git", sb.tmp / "repo"
+    git("init", "-q", "--bare", "-b", "main", origin, cwd=sb.tmp)
+    git("clone", "-q", origin, repo, cwd=sb.tmp)
+    git("commit", "-q", "--allow-empty", "-m", "init", cwd=repo)
+    git("push", "-q", "origin", "HEAD:main", cwd=repo)
+    mirror = {**BASE["plugins"], "vs-code": {"enabled": True}, "git-workspace": {"repo": str(repo)}}  # names its mirror after the repo
+    sb.config({**BASE, "plugins": mirror}).rename(listing / "app.json")  # its role's where they go
     done = run_sh("--project", "app", config=None)
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")

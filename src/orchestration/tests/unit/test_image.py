@@ -141,12 +141,11 @@ def test_install_host_sh_configures_the_build_cache_with_the_systems_python():
     assert "configure-build-cache" not in (REPO / "install.sh").read_text()
 
 
-def test_a_variants_tag_is_its_build_args_but_the_cli_version():
-    one = image.tag("claude", ["--build-arg", "AGENT=claude", "--build-arg", "AGENT_VERSION=1", "--build-arg", "BUILD_NODE=22"])
-    assert one.startswith("claude-agent:claude-") and len(one) == len("claude-agent:claude-") + 12
-    assert image.tag("claude", ["--build-arg", "AGENT=claude", "--build-arg", "AGENT_VERSION=2", "--build-arg", "BUILD_NODE=22"]) == one
-    assert image.tag("claude", ["--build-arg", "AGENT=claude", "--build-arg", "AGENT_VERSION=1", "--build-arg", "BUILD_NODE=24"]) != one
-    assert image.tag("claude", ["--build-arg", "BUILD_NODE=22", "--build-arg", "AGENT=claude"]) == one  # order aside
+def test_a_variants_tag_is_its_name_whatever_it_is_built_with():
+    """One tag per agent and project: a rebuild moves it on, and the old image is pruned."""
+    assert image.tag("claude-my-app") == "claude-agent:claude-my-app"
+    assert image.tag("claude-Mein Projekt/ü") == "claude-agent:claude-Mein-Projekt--"  # what a tag may hold
+    assert len(image.tag("claude-" + "x" * 200)) == len("claude-agent:") + 128
 
 
 def test_the_build_lock_lives_in_the_state_dir(tmp_path):

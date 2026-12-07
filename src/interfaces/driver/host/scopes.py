@@ -37,12 +37,15 @@ from common.host import Die
 
 SCOPES = ("system", "group", "role", "project")
 # What a file of that scope holds besides the declared settings.
-OWN_KEYS = {"project": ("repo", "group"), "role": ("label", "description", "briefing", "groupSettings"), "system": ("groups",), "group": ()}
+OWN_KEYS = {"project": ("group",), "role": ("label", "description", "briefing", "groupSettings"), "system": ("groups",), "group": ()}
 # What a role's part for a group never holds: what a file holds of its own (a role's briefing, a
-# project's repo). The rest is settings, each in its part only if its scope is "role" (`misplaced`):
+# project's group). The rest is settings, each in its part only if its scope is "role" (`misplaced`):
 # the sandbox's own at the top level (targetBranch), agents' and plugins' in their sections.
 FILE_KEYS = frozenset(k for keys in OWN_KEYS.values() for k in keys)
 ROLE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+# Keys a project's file once held of its own, now an agent's or a plugin's setting: refused at the
+# top level, naming whose they are now.
+RETIRED = ("repo",)
 WHERE = {"system": "the sandbox's settings", "group": "the project group's settings", "role": "a role",
          "project": "the project's file"}
 
@@ -180,6 +183,10 @@ def misplaced(config: dict, scope: str, owners) -> list[str]:
     """The keys of `config`, a file of `scope`, that belong in another file: "path → scope" each."""
     out = []
     for path, _ in leaves(config or {}):
+        if len(path) == 1 and path[0] in RETIRED:
+            now = [dotted((*o.where, path[0])) for o in owners if any(s.get("key") == path[0] for s in o.settings)]
+            out.append(f"{dotted(path)} is no longer the file's own: it is {' or '.join(now) or 'no setting'} now")
+            continue
         belongs = scope_at(path, owners)
         if belongs != scope:
             out.append(f"{dotted(path)} belongs in {WHERE[belongs]}")

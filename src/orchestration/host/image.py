@@ -19,14 +19,12 @@ from pathlib import Path
 REPOSITORY = "claude-agent"
 
 
-def tag(agent: str, build_args: list[str]) -> str:
-    """The image's tag: one per variant, `claude-agent:<agent>-<hash>`, the hash of the build args
-    (the plugin mix, the project's tools...) but the agent CLI's version. So two projects building
-    at once never tag over each other's image and start the other's, and a variant's old image
-    (an older CLI) is left dangling for `docker image prune`, not piling up under a tag of its own."""
-    pairs = sorted(a for a in build_args if "=" in a and not a.startswith("AGENT_VERSION="))  # NAME=VALUE, not the flags
-    digest = hashlib.sha256("\0".join(pairs).encode()).hexdigest()[:12]
-    return f"{REPOSITORY}:{agent}-{digest}"
+def tag(variant: str) -> str:
+    """The image's tag: one per variant, `claude-agent:<variant>` (the driver's: an agent and a
+    project, `claude-my-app`), whatever its build args. So two projects building at once never tag
+    over each other's image, and a rebuild moves the tag on, leaving the variant's old image
+    untagged for the build to prune rather than piling up under a tag of its own."""
+    return f"{REPOSITORY}:{re.sub(r'[^A-Za-z0-9_.-]', '-', variant)[:128]}"
 
 
 LABEL = "claude-sandbox.inputs"

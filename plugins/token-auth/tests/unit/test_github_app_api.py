@@ -82,6 +82,19 @@ def test_list_gives_each_open_pull_request_its_last_commits_checks(api, capsys):
         "branches": [{"name": "main", "date": "2026-12-01T10:00:00Z"}, {"name": "tag-like", "date": None}]}
 
 
+def test_list_pages_through_every_branch(api, capsys):
+    """WEB-30, TOK-39: any branch, not the first hundred alone; each page after the cursor of the one before."""
+    node = lambda n: {"name": n, "target": {"committedDate": "2026-12-01T10:00:00Z"}}  # noqa: E731
+    api.replies = [
+        (200, {"data": {"repository": {"open": {"nodes": []}, "merged": {"nodes": []}, "issues": {"nodes": []},
+               "branches": {"nodes": [node("a")], "pageInfo": {"hasNextPage": True, "endCursor": "c1"}}}}}),
+        (200, {"data": {"repository": {"branches": {"nodes": [node("b")], "pageInfo": {"hasNextPage": True, "endCursor": "c2"}}}}}),
+        (200, {"data": {"repository": {"branches": {"nodes": [node("c")], "pageInfo": {"hasNextPage": False, "endCursor": "c3"}}}}})]
+    github("list")
+    assert [b["name"] for b in json.loads(capsys.readouterr().out)["branches"]] == ["a", "b", "c"]
+    assert [c[2]["variables"].get("after") for c in api.calls] == [None, "c1", "c2"]
+
+
 def test_close_comments_then_closes_the_pull_request(api):
     github("close", "3", "Bye")
     assert [c[:3] for c in api.calls] == [

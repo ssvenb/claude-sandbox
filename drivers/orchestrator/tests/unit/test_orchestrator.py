@@ -100,7 +100,7 @@ def test_a_start_on_a_branch_works_on_that_branch(orch):
     assert [kw["branch"] for *_, kw in orch.held.asked] == ["claude-code/20261207-abcdef", ""]
 
 
-@pytest.mark.parametrize("branch", ["-x", "a..b", "../main", "/abs", "a b", "x.lock", "a//b", "", 7])
+@pytest.mark.parametrize("branch", ["-x", "a..b", "../main", "/abs", "a b", "x.lock", "a//b", "a.", "a/", "x" * 201, "", 7])
 def test_a_start_on_a_branch_that_is_no_branch_is_refused(orch, branch):
     """ORC-82, ORC-66: the name is checked as data before anything starts."""
     refused(orch, "start", "invalid", "branch", project="api", role="coder", task="x", branch=branch)

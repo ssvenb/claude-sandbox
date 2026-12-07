@@ -58,6 +58,15 @@ describe('Entries', () => {
     expect(actions.resume).toHaveBeenCalled();
   });
 
+  it("continues on its branch from the dashboard's start box, only where it has one (WEB-153)", () => {
+    const log = column(t => t.handle({ type: 'exit', code: 0 }));
+    const { unmount } = inChat(<Entries list={log} />, { project: 'demo', branch: 'fix/x' });
+    expect(screen.getByRole('link', { name: 'Continue on this branch' }).getAttribute('href')).toMatch(/^\/\?continue=/);
+    unmount();
+    inChat(<Entries list={log} />, { project: 'demo', branch: '' });  // its branch not known: nothing to continue on
+    expect(screen.queryByRole('link', { name: 'Continue on this branch' })).toBeNull();
+  });
+
   it('offers no resume for a session without a run', () => {
     const t = new Transcript();
     t.handle({ type: 'exit', code: 0 });

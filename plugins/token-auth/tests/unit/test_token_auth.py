@@ -199,6 +199,7 @@ def test_github_app_permissions_that_are_none_are_refused(sb, permissions, wrong
     ({"access": "read", "allowedPaths": ["docs/**"]}, None),
     ({"permissions": {"contents": "write"}, "allowedPaths": ["a/*"]}, '["a/*"]'),
     ({"permissions": {"contents": "read"}, "allowedPaths": ["a/*"]}, None),
+    ({"permissions": {}, "allowedPaths": ["a/*"]}, None),  # every box unticked: no contents to write
     ({}, None),
 ])
 def test_github_app_hands_on_allowed_paths_only_with_contents_write(sb, entry, paths):

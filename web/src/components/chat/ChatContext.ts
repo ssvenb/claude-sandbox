@@ -16,6 +16,8 @@ export interface ChatActions {
   edit: (nonce: string) => void;
   /** The session's project ("" for a project group's run, which has no branch). */
   project?: string;
+  /** The branch it works on ("" while not known): an ended session's to continue on (WEB-153). */
+  branch?: string;
 }
 
 export const ChatContext = createContext<ChatActions | null>(null);

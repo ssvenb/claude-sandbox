@@ -172,6 +172,13 @@ def test_github_token_permissions_win_over_access(gh_env, monkeypatch, access):
     assert json.loads(api.requests[1].data)["permissions"] == {"contents": "write", "pages": "read", "metadata": "read"}
 
 
+def test_github_token_permissions_that_are_empty_are_metadata_alone(gh_env, monkeypatch):
+    """TOK-35: every box unticked is the least, metadata: read, never its access's (write by default)."""
+    monkeypatch.setenv("GH_PERMISSIONS", "{}")
+    api = mint_with(monkeypatch)
+    assert json.loads(api.requests[1].data)["permissions"] == {"metadata": "read"}
+
+
 def test_github_token_permissions_are_capped_and_warned_of(gh_env, monkeypatch, capsys):
     """TOK-13 holds for chosen permissions too."""
     monkeypatch.setenv("GH_PERMISSIONS", json.dumps({"contents": "write", "pull_requests": "read"}))

@@ -36,7 +36,7 @@ access = os.environ.get("GH_ACCESS") or "write"
 if access not in KNOWN["access"]:
     sys.exit(f"mint-gh-token: GH_ACCESS must be one of {', '.join(KNOWN['access'])} (got: {access})")
 chosen = json.loads(os.environ.get("GH_PERMISSIONS") or "null")
-REPO_PERMISSIONS = {**(chosen if chosen else KNOWN["access"][access]), "metadata": "read"}
+REPO_PERMISSIONS = {**(chosen if chosen is not None else KNOWN["access"][access]), "metadata": "read"}  # {}: metadata alone
 writes = any(v == "write" for v in REPO_PERMISSIONS.values())
 ALL_PERMISSIONS = {**READ, "issues": "write" if writes else "read"}
 

@@ -624,7 +624,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **TOK-11** If a first mint fails or produces empty output, then the sandbox shall abort the run with the minter's stderr, before the image is built.
 - **TOK-12** If a mint succeeds but has something to say, then the sandbox shall show it as a warning.
 - **TOK-13** If the GitHub App's installation lacks a permission, then the github-app minter shall leave that permission out and name it in a warning (`gh pr checks` needs `checks` and `statuses`: read).
-- **TOK-35** Where a github-app token entry sets `permissions`, the github-app minter shall ask for `github-token` with exactly those permissions, whatever its `access` says.
+- **TOK-35** Where a github-app token entry sets `permissions`, the github-app minter shall ask for `github-token` with exactly those permissions, whatever its `access` says; an empty map asks for `metadata: read` alone (TOK-48).
 - **TOK-36** Where a github-app token entry sets no `permissions`, the github-app minter shall ask for `github-token` with the permissions its `access` names: `write` (contents, pull requests, issues, actions and workflows: write), `merge` (contents and pull requests: write), `review` (pull requests: write) or `read`, each with read on contents, pull requests, issues, actions, checks and statuses.
 - **TOK-37** The github-app minter shall always ask for `metadata: read`.
 - **TOK-38** If a github-app token entry's `permissions` is not a map of repository permissions to `read` or `write`, then the token-auth plugin shall stop the run with an error message naming the wrong entry.
@@ -642,7 +642,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **TOK-24** When `gh pr create` opens a pull request on the run's repo without a `--base`, the sandbox shall target the role's target branch for the project's group (`targetBranch`, the core's `TARGET_BRANCH`).
 - **TOK-25** Where the github-app kind is configured, the token-auth plugin shall brief the agent on what its token may do, by the permissions the minter actually grants it (what to do with it, such as opening a pull request, is left to the role's briefing).
 - **TOK-26** Where the github-app kind is configured, the token-auth plugin shall list the project's pull requests and issues on the page.
-- **TOK-39** Where the github-app kind is configured, the token-auth plugin shall list the branches of the project's repo, each with the time of its last commit, for the start box (WEB-30).
+- **TOK-39** Where the github-app kind is configured, the token-auth plugin shall list every branch of the project's repo, page by page, each with the time of its last commit, for the start box (WEB-30).
 - **TOK-40** Where a github-app token entry's `allowedPaths` is set and its contents permission is `write`, the token-auth plugin shall hand the run those patterns as the paths a push may change (`PUSH_PATHS`, GW-12).
 - **TOK-27** Where the gcp-service-account kind is configured, the token-auth plugin shall install the Google Cloud CLI.
 - **TOK-28** Where the gcp-service-account kind is configured, the sandbox shall mint, with the user's application default credentials, a 1-hour token for the configured service account as `gcp-token` (the user needs `roles/iam.serviceAccountTokenCreator` on it).
@@ -839,7 +839,7 @@ claude-sandbox --group work --role lead          # or pick the group and All pro
 
 - **ORC-55** The orchestrator shall have an MCP server `orchestrator` with the tools `group`, `start_session` {project, role, task, branch?}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session` and `resume_session`.
 - **ORC-81** Where `start_session` names a `branch`, the session it starts shall work on that existing branch of the project's repo and may push to it, as `run.sh --branch` does (GW-05, GW-11), rather than cut a branch of its own.
-- **ORC-82** If `start_session`'s `branch` is not a branch name (letters, digits, `/`, `.`, `_`, `-`, not starting with `-`, `.` or `/`, no `..`), then the delegation service shall refuse the request.
+- **ORC-82** If `start_session`'s `branch` is not a branch name (1 to 200 letters, digits, `/`, `.`, `_`, `-`; not starting with `-`, `.` or `/`; not ending with `.`, `/` or `.lock`; no `..` or `//`), then the delegation service shall refuse the request.
 - **ORC-57** The `read_session` tool shall return a `next` value saying where to continue reading from.
 - **ORC-75** The orchestrator's tools shall not push its sessions' changes to it: it learns of them by reading them again.
 

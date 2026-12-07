@@ -29,9 +29,14 @@ LIST = """query($owner: String!, $name: String!) { repository(owner: $owner, nam
   merged: pullRequests(states: MERGED, first: 50, orderBy: {field: CREATED_AT, direction: DESC}) { nodes {
     number title url headRefName } }
   issues(states: OPEN, first: 50, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number title url } }
-  branches: refs(refPrefix: "refs/heads/", first: 100, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) { nodes {
-    name target { ... on Commit { committedDate } } } }
+  BRANCHES
 } }"""
+# The repo's branches, newest commit first, a hundred at a time: LIST asks for the first page,
+# MORE for each after it.
+BRANCHES = """branches: refs(refPrefix: "refs/heads/", first: 100, after: $after, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) {
+    nodes { name target { ... on Commit { committedDate } } } pageInfo { hasNextPage endCursor } }"""
+LIST = LIST.replace("query($owner: String!, $name: String!)", "query($owner: String!, $name: String!, $after: String)").replace("BRANCHES", BRANCHES)
+MORE = f"""query($owner: String!, $name: String!, $after: String) {{ repository(owner: $owner, name: $name) {{ {BRANCHES} }} }}"""
 
 
 def call(method: str, url: str, **kw):
@@ -61,7 +66,13 @@ def main(argv):
             commits = pr.pop("commits")["nodes"]
             rollup = commits and commits[0]["commit"]["statusCheckRollup"]
             pr["statusCheckRollup"] = rollup["contexts"]["nodes"] if rollup else []
-        branches = [{"name": b["name"], "date": (b.get("target") or {}).get("committedDate")} for b in (data.get("branches") or {}).get("nodes") or []]
+        page = data.get("branches") or {}
+        nodes = list(page.get("nodes") or [])
+        while (page.get("pageInfo") or {}).get("hasNextPage"):
+            page = call("POST", GRAPHQL, json={"query": MORE, "variables": {
+                "owner": owner, "name": name, "after": page["pageInfo"]["endCursor"]}})["data"]["repository"]["branches"] or {}
+            nodes += page.get("nodes") or []
+        branches = [{"name": b["name"], "date": (b.get("target") or {}).get("committedDate")} for b in nodes]
         print(json.dumps({"open": prs, "merged": data["merged"]["nodes"], "issues": data["issues"]["nodes"],
                           "branches": branches}))
     elif argv[:1] == ["close"] and len(argv) == 3 and argv[1].isdigit():

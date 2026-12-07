@@ -39,6 +39,14 @@ describe('the permissions of a github-app token', () => {
     expect(box('Metadata: read').checked && box('Metadata: read').disabled).toBe(true);  // TOK-48
   });
 
+  it('keeps every box unticked as an empty map, never falling back to its access (TOK-35)', async () => {
+    const { entry } = token({ kind: 'github-app', auth: 'coder', access: 'write', permissions: { issues: 'read' } }, OFFERED);
+    await screen.findByText('Not accepted on acme/b');
+    fireEvent.click(box('Issues: read'));
+    expect(entry().permissions).toEqual({});
+    expect(box('Contents: write').checked).toBe(false);
+  });
+
   it('ticks Read with Write, and unticks Write with Read', async () => {
     const { entry } = token({ kind: 'github-app', auth: 'coder', permissions: { contents: 'read' } }, OFFERED);
     await screen.findByText('Not accepted on acme/b');

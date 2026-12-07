@@ -1,7 +1,9 @@
 {
-  "repo": "https://github.com/ssvenb/claude-sandbox.git",
   "group": "personal",
   "plugins": {
+    "git-workspace": {
+      "repo": "https://github.com/ssvenb/claude-sandbox.git"
+    },
     "permissions": {
       "sudo": true
     },

@@ -164,8 +164,6 @@ def check_config(config, scope="project"):
     `config` is a file of `scope` (scopes.py), a project's or the machine's."""
     if not isinstance(config, dict):
         raise ValueError("the configuration must be a JSON object")
-    if not isinstance(config.get("repo", ""), str):
-        raise ValueError(".repo must be a path on this machine or a git URL, or empty for none")
     if scope == "project" and (group := config.get("group")) not in (there := groups()):
         raise ValueError(f".group must name one of the project groups ({', '.join(there) or 'none yet'}:"
                          f" made in the sandbox's settings), not {group!r}")
@@ -279,7 +277,10 @@ def add_project(name, repo, group):
         raise ValueError("a project's name is letters, digits, '.', '-' and '_', not starting with '.' or '-'")
     if config_file(name).exists():
         raise errors.Conflict(f"there is a project '{name}' already")
-    config = {"group": group} | ({} if repo is None or (isinstance(repo, str) and not repo.strip()) else {"repo": repo})
+    if repo is not None and not isinstance(repo, str):
+        raise ValueError("a project's repo is a path on this machine or a git URL, or empty for none")
+    config = {"group": group} | ({} if repo is None or (isinstance(repo, str) and not repo.strip())
+                                 else {"plugins": {"git-workspace": {"repo": repo}}})
     check_config(config)
     storage.write_json(config_file(name), config)
 

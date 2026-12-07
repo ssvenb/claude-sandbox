@@ -90,8 +90,6 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
   const general = core.get('general')!;
   if (scope === 'project')
     general.fields.push(
-      { spec: { type: 'string', label: 'Repository', description: 'The repo the agent works on: a path on this machine, or a git URL (cloned only in the container). Empty: a new, empty repo in the container.', placeholder: 'https://github.com/owner/repo', monospace: true },
-        slot: slot(top, 'repo'), name: 'repo' },
       { spec: { type: 'enum', label: 'Group', description: 'The project group it is part of: a session of it takes the group\'s settings (who works on the repo) and what its role sets for the group (its authentication methods). Groups are made in the menu\'s Projects.', choices: groups },
         slot: slot(top, 'group'), name: 'group', required: true },
     );

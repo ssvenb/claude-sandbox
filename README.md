@@ -26,10 +26,11 @@ echo '{"plugins": {"git-workspace": {"branchPrefix": "work"}}}' > ~/.config/clau
 echo '{"coder": {"briefing": "Open a pull request.", "groupSettings": {"work": {"plugins": {
   "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}}}}}' \
   > ~/.config/claude-sandbox/roles.json
-# a project is a file: ~/.config/claude-sandbox/projects/<name>.json, its group, its repo (a git URL
-# or a path on this machine) and its settings (the web UI's gear edits the file). It is the only
-# place a project, its agent and its plugins are configured.
-echo '{"group": "work", "repo": "https://github.com/me/my-repo"}' > ~/.config/claude-sandbox/projects/my-repo.json
+# a project is a file: ~/.config/claude-sandbox/projects/<name>.json, its group, its repo (git-workspace's:
+# a git URL or a path on this machine) and its settings (the web UI's gear edits the file). It is the
+# only place a project, its agent and its plugins are configured.
+echo '{"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/me/my-repo"}}}' \
+  > ~/.config/claude-sandbox/projects/my-repo.json
 claude-sandbox --project my-repo                   # build + fresh run (generates a RUN_ID); the same as <checkout>/run.sh
 claude-sandbox --project my-repo --resume a1b2c3   # re-attach to an existing run: its branch and its conversation
 claude-sandbox --project my-repo --branch fix/x    # a fresh run on an existing branch (a pull request's), not one of its own
@@ -804,8 +805,8 @@ runs when a project's file switches it on (`.plugins["<name>"].enabled`: `true`/
 `1|yes|on` / `0|no|off`; anything else aborts the run). A plugin its settings run
 (`"enabledBy": "settings"`) has no switch: it runs once the run's configuration — the project's
 file, its group's, its role's — gives any of its settings a value other than an empty one
-(`null`, `""`, `[]`, `{}`). Those are git-workspace and token-auth (set up by the project's group
-and its role), permissions, virtualization and project-setup (a switch or a list of theirs set),
+(`null`, `""`, `[]`, `{}`). Those are git-workspace (a project's repo, or its project group's settings)
+and token-auth (set up by its role), permissions, virtualization and project-setup (a switch or a list of theirs set),
 and upstream-proxy (a route). A form leaves a switch at its default unset, so with none of its
 switches on such a plugin stays off; a project's form shows such a plugin only where it has
 settings to make there. A plugin whose
@@ -1131,8 +1132,10 @@ agent's under `.agents["<agent>"]`, a plugin's (and whether it runs) under `.plu
 each under the key its owner declares (see [Declaring settings](#declaring-settings)). Nothing
 else configures a run: not the sandbox's own directory, not a `.env` file, not your shell's
 exports. The file's name is the project's (`run.sh --project
-<name>`), and its `repo` the repo the agent works on: a path on this machine, a git URL, or
-none, for which git-workspace starts an empty repo with no remote in the container. Plugins
+<name>`), and its `.plugins["git-workspace"].repo` the repo the agent works on: a path on this
+machine, a git URL, or none, for which git-workspace (run by its project group's settings) starts an
+empty repo with no remote in the container. Naming a repo always runs git-workspace; a file that
+still has `repo` at the top level is refused, naming where it moved. Plugins
 see a path as `$HOST_CWD`, and its `origin` as `$REPO_URL`; a git URL is not cloned on this machine at all: `$HOST_CWD` is empty,
 `$REPO_URL` is the URL, and git-workspace clones it in the container with the project's
 credentials (token-auth's github-app, or none for a public repo). Without `--project`, `run.sh` works on the directory it was
@@ -1140,8 +1143,8 @@ started in, with no project file (`PROJECT_CONFIG_FILE` names one).
 
 ```json
 {
-  "repo": "https://github.com/me/my-repo",
   "plugins": {
+    "git-workspace": { "repo": "https://github.com/me/my-repo" },
     "upstream-proxy": {
       "routes": [ { "name": "azure-openai", "port": 8082, "upstream": "${AZURE_OPENAI_ENDPOINT}",
                     "auth": { "credential": "azure-openai", "header": "api-key" } } ]

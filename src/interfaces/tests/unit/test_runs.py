@@ -376,9 +376,14 @@ def projects(sb):
     listing = sb.home / ".config/claude-sandbox/projects"
     listing.mkdir(parents=True)
 
+    # The repo is a setting the core takes as REPO_URL, whichever plugin declares it: git-workspace's.
+    (sb.tmp / "plugins/git-workspace").mkdir(parents=True)
+    (sb.tmp / "plugins/git-workspace/plugin.json").write_text((REPO / "plugins/git-workspace/plugin.json").read_text())
+
     def project(repo, **config):
         # Its own part in its file, its role's and the sandbox's where sb.config puts them.
-        path = sb.config({**BASE, **config, **({"repo": repo} if repo is not None else {})})
+        plugins = {**BASE["plugins"], **({"git-workspace": {"repo": repo}} if repo is not None else {})}
+        path = sb.config({**BASE, **config, "plugins": plugins})
         path.rename(listing / "app.json")
         return listing / "app.json"
     return project
@@ -396,7 +401,8 @@ def test_a_project_names_its_file_and_its_repo_is_worked_on(sb, orchestrate, pro
     git("remote", "add", "origin", "git@github.com:acme/w.git", cwd=repo)
     assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 0
     assert orchestrate.stages[0].env["REPO_URL"] == "git@github.com:acme/w.git"
-    assert json.loads(env["PROJECT_CONFIG_JSON"])["repo"] == str(repo)
+    assert json.loads(env["PROJECT_CONFIG_JSON"])["plugins"]["git-workspace"]["repo"] == str(repo)
+    assert "git-workspace" in env["ENABLED_PLUGINS"].split()  # naming a repo runs it
     assert f"📄 Project config: {path}" in capsys.readouterr().out
 
 
@@ -422,12 +428,12 @@ def test_a_project_groups_run_has_no_repo_and_the_groups_and_its_roles_settings(
     """An orchestrator's: no project's file (one named in your environment is not its), an empty
     /workspace, what the system, the group and the role's part for the group say; SANDBOX_GROUP
     for every stage."""
-    config = {**BASE, "repo": "https://github.com/acme/app.git", "targetBranch": "main"}
+    config = {**BASE, "plugins": {"git-workspace": {"repo": "https://github.com/acme/app.git"}}, "targetBranch": "main"}
     assert orchestrate("--group", "test", config=config) == 0
     env = orchestrate.stages[0].env
     assert (env["HOST_CWD"], env["REPO_URL"], env["SANDBOX_GROUP"], env["SANDBOX_ROLE"]) == ("", "", "test", "test")
     resolved = json.loads(env["PROJECT_CONFIG_JSON"])
-    assert "repo" not in resolved and "group" not in resolved  # the project's own: not this run's
+    assert "group" not in resolved  # the project's own: not this run's
     assert "plugins" not in resolved and env["ENABLED_PLUGINS"] == ""  # nor are the plugins it switches on
     assert resolved["targetBranch"] == "main" and env["TARGET_BRANCH"] == "main"  # the role's, for the group
     assert "🗂️  Project group: test" in capsys.readouterr().out

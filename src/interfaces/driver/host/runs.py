@@ -180,6 +180,7 @@ def docker_ready() -> bool:
 def run(opts: dict) -> int:
     # Your environment, but none of the sandbox's settings: those come from the project's file alone.
     env = without_settings(dict(os.environ), declared(os.environ))
+    env.pop("REPO_URL", None)  # the core's: a project's settings, or the checkout's origin, never your shell's
     # That, before anything of this run is added, is its starter's environment: what a session this
     # run's agent starts runs with (the delegation service's delegation_serve hands it over).
     starter = dict(env)
@@ -204,17 +205,8 @@ def run(opts: dict) -> int:
     env["SANDBOX_ROLE"] = project.role
     # The run's project group, for every stage: the project's, or the one --group names.
     env["SANDBOX_GROUP"] = project.group
-    url = ""
-    if opts["group"]:  # no repo: an empty /workspace
+    if opts["group"] or opts["project"]:  # not the directory you launched from: a project's repo is a setting's
         env["HOST_CWD"] = project.cwd = ""
-    elif opts["project"]:
-        repo = project.config.get("repo")
-        env["HOST_CWD"] = project.cwd = repo_dir(env, opts["project"], repo)
-        if not project.cwd and repo and repo.strip():  # a git URL: no checkout here, git-workspace clones it
-            url = repo
-    # The repo's git URL, for every stage (the core's, not a plugin's to work out for another): the
-    # project's URL, or its checkout's origin. Never your shell's.
-    env["REPO_URL"] = repo_url(env["HOST_CWD"], url)
     if project.own:
         say(f"📄 Project config: {project.config_file}", file=out)
     elif opts["group"]:
@@ -223,6 +215,12 @@ def run(opts: dict) -> int:
     applied = apply_settings(env, project, opts["set"])
     if applied:
         say(f"⚙️  Project settings: {' '.join(applied)}", file=out)
+    # The repo, for every stage (the core's, not a plugin's to work out for another): a project's is
+    # REPO_URL as its settings left it, whichever declares it: a checkout on this machine (its path
+    # becomes HOST_CWD, its origin REPO_URL), a git URL, or none. Never your shell's.
+    if opts["project"]:
+        env["HOST_CWD"] = project.cwd = repo_dir(env, opts["project"], env.get("REPO_URL", ""))
+    env["REPO_URL"] = repo_url(env["HOST_CWD"], env.get("REPO_URL", "").strip())
 
     # Agent first: plugins declaring a different requiredAgent are dropped from the run.
     agent = resolve_agent(env)

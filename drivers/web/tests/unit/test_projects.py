@@ -156,7 +156,7 @@ def test_a_field_applies_when_its_siblings_have_the_values_it_names(field, sibli
 
 @pytest.mark.parametrize("config, error", [
     ([], "must be a JSON object"),
-    ({"repo": 1}, ".repo must be a path"),
+    ({"repo": "/r"}, r'\.repo is no longer the file\'s own'),
     ({"plugins": []}, ".plugins must be an object"),
     ({"plugins": {"kvm": "on"}}, r'.plugins\["kvm"\] must be an object'),
     ({"plugins": {"kvm": {"enabled": "maybe"}}}, "enabled must be true or false"),
@@ -179,7 +179,7 @@ def test_a_configuration_run_sh_would_refuse_is_refused_before_it_is_saved(shipp
 
 
 def test_a_configuration_is_saved_with_whatever_else_it_holds(shipped):
-    config = {"repo": "/r", "group": "home", "agent": "claude", "agents": {"claude": {"effort": "high"}, "other": {"x": 1}},
+    config = {"group": "home", "agent": "claude", "agents": {"claude": {"effort": "high"}, "other": {"x": 1}},
               "plugins": {"kvm": {"enabled": True, "briefing": ["a"]}, "unknown": {"enabled": 0}}, "mine": [1]}
     projects.write_config("p", config)
     got = projects.read_config("p")
@@ -201,7 +201,7 @@ def test_a_project_is_added_naming_its_group_and_its_repo_or_none(shipped):
     projects.add_project("scratch", " ", "home")
     projects.add_project("bare", None, "work")
     assert [json.loads((shipped / f"projects/{n}.json").read_text()) for n in ("new", "scratch", "bare")] == [
-        {"group": "work", "repo": "~/code/new"}, {"group": "home"}, {"group": "work"}]
+        {"group": "work", "plugins": {"git-workspace": {"repo": "~/code/new"}}}, {"group": "home"}, {"group": "work"}]
     with pytest.raises(errors.Conflict):
         projects.add_project("new", "/r", "work")
 

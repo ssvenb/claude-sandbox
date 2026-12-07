@@ -1,20 +1,20 @@
 """Per-project configuration: a project's file, ~/.config/claude-sandbox/projects/<name>.json
 (`run.sh --project <name>`), the one place a project, its agent and its plugins are configured.
 
-The file names the repo the agent works on ("repo": a path on this machine, or a git URL, cloned
-only in the container) and how it wants to be sandboxed; the sandbox's own directory contributes
-nothing, and neither do your shell's exports nor any .env file. Each setting sits with its owner,
+The file names the repo the agent works on (a setting the core takes as REPO_URL: git-workspace's
+"repo", a path on this machine or a git URL, cloned only in the container) and how it wants to be
+sandboxed; the sandbox's own directory contributes nothing, and neither do your shell's exports
+nor any .env file. Each setting sits with its owner,
 under the key it declares: the sandbox's own at the top, an agent's under "agents", a plugin's
 (and whether it is enabled) under "plugins".
 
     ~/.config/claude-sandbox/projects/my-app.json
     {
-      "repo": "~/code/my-app",
       "agent": "copilot",
       "agents": { "claude": { "effort": "high" } },
       "plugins": {
         "upstream-proxy": { "routes": [ ... ] },
-        "git-workspace": { "enabled": false, "baseBranch": "trunk" }
+        "git-workspace": { "repo": "~/code/my-app", "baseBranch": "trunk" }
       }
     }
 
@@ -199,7 +199,7 @@ def repo_dir(env: dict, name: str, repo) -> str:
     if repo is None or (isinstance(repo, str) and not repo.strip()):
         return ""
     if not isinstance(repo, str):
-        raise Die(f"Project '{name}': \"repo\" must be a path on this machine or a git URL.")
+        raise Die(f"Project '{name}': its repo (REPO_URL) must be a path on this machine or a git URL.")
     if _URL.match(repo):
         return ""
     path = Path(repo).expanduser()

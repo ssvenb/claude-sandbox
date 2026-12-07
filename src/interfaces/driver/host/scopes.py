@@ -178,14 +178,8 @@ def split(config: dict, owners) -> dict:
 
 def misplaced(config: dict, scope: str, owners) -> list[str]:
     """The keys of `config`, a file of `scope`, that belong in another file: "path → scope" each."""
-    out, index = [], _index(owners)
-    sandbox = {s.get("key") for s in getattr(index.get(()), "settings", [])}
+    out = []
     for path, _ in leaves(config or {}):
-        # A key an agent or a plugin no longer declares that the sandbox does: it moved to the top.
-        if (len(path) == 3 and path[2] in sandbox and (owner := index.get(path[:2]))
-                and not any(s.get("key") == path[2] for s in owner.settings)):
-            out.append(f"{dotted(path)} is no longer {path[1]}'s: it is the sandbox's own .{path[2]} now")
-            continue
         belongs = scope_at(path, owners)
         if belongs != scope:
             out.append(f"{dotted(path)} belongs in {WHERE[belongs]}")

@@ -9,7 +9,7 @@ the agent to a branch, mounting your `~/.claude` — lives in **plugins** that c
 individually. With the defaults, the GitHub App private key never leaves your machine — tokens are
 minted and refreshed on the host, and the container only sees the current short-lived installation
 token — and each run works on its own
-`<prefix>/<yyyymmdd>-<RUN_ID>` branch, the only one its git pushes — a guardrail: everything inside the container is the agent's, and only what crosses to the host is a boundary (see [Security model](REQUIREMENTS.md#security)).
+`<prefix>/<yyyymmdd>-<RUN_ID>` branch, the only one its git pushes — a guardrail: everything inside the container is the agent's, and only what crosses to the host is a boundary (see [Security model](SECURITY.md#security-model)).
 
 ## Quick start
 
@@ -26,10 +26,10 @@ echo '{"plugins": {"git-workspace": {"branchPrefix": "work"}}}' > ~/.config/clau
 echo '{"coder": {"briefing": "Open a pull request.", "groupSettings": {"work": {"plugins": {
   "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}}}}}' \
   > ~/.config/claude-sandbox/roles.json
-# a project is a file: ~/.config/claude-sandbox/projects/<name>.json, its group, its repo (a git URL
-# or a path on this machine; naming one runs git-workspace) and its settings (the web UI's gear edits the file). It is the
+# a project is a file: ~/.config/claude-sandbox/projects/<name>.json, its group, its repo (git-workspace's
+# "repo": a git URL) and its settings (the web UI's gear edits the file). It is the
 # only place a project, its agent and its plugins are configured.
-echo '{"group": "work", "repo": "https://github.com/me/my-repo"}' \
+echo '{"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/me/my-repo"}}}' \
   > ~/.config/claude-sandbox/projects/my-repo.json
 claude-sandbox --project my-repo                   # build + fresh run (generates a RUN_ID); the same as <checkout>/run.sh
 claude-sandbox --project my-repo --resume a1b2c3   # re-attach to an existing run: its branch and its conversation

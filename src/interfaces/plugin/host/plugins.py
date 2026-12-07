@@ -29,7 +29,6 @@ class Plugin:
     required_agent: str = ""
     enabled_by: str = "switch"            # "switch": its `enabled`; "settings": any of its settings set
     required_env: list = field(default_factory=list)
-    enabled_by_core: list = field(default_factory=list)  # the sandbox's own settings that run it too ("enabledByCore")
     settings: list = field(default_factory=list)  # as declared: its "auth" ones name authentications (auth.py)
 
 
@@ -54,7 +53,7 @@ def discover(root: Path) -> list[Plugin]:
                 raise ValueError
             found.append(Plugin(path.parent.name, float(50 if priority is None else priority),
                                 m.get("requiredAgent") or "", enabled_by,
-                                list(m.get("requiredEnv") or []), list(m.get("enabledByCore") or []),
+                                list(m.get("requiredEnv") or []),
                                 [s for s in m.get("settings") or [] if isinstance(s, dict)]))
         except (TypeError, ValueError):
             raise Die(f"Malformed manifest: {path}") from None
@@ -86,13 +85,9 @@ def resolve(plugins: list[Plugin], env: dict, project, agent: str) -> list[Plugi
 
 def configured(p: Plugin, project) -> bool:
     """Whether the run's configuration (the project's file, its group's, its role's) sets any of the
-    plugin's settings, or of the sandbox's own that it names ("enabledByCore"), to anything but
-    nothing (`empty`). A form leaves a switch at its default unset, so a plugin of switches
-    runs once one of them is switched on."""
-    config = project.config or {}
-    if any(not empty(config.get(key)) for key in p.enabled_by_core):
-        return True
-    section = (config.get("plugins") or {}).get(p.name)
+    plugin's settings to anything but nothing (`empty`). A form leaves a switch at its default
+    unset, so a plugin of switches runs once one of them is switched on."""
+    section = ((project.config or {}).get("plugins") or {}).get(p.name)
     if not isinstance(section, dict):
         return False
     for spec in p.settings:

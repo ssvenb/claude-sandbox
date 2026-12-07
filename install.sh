@@ -12,7 +12,7 @@
 #   --dev           also what the tests need: pytest, Playwright and its Chromium
 #   --no-web        skip the web UI (no Node needed): run.sh alone
 #   --no-launchers  do not link `claude-sandbox` and `claude-sandbox-web` into ~/.local/bin
-#   --project DIR   configure DIR as a project (~/.config/claude-sandbox/projects/<its name>.json); repeatable
+#   --project DIR   configure DIR's git repo (its origin) as a project (~/.config/claude-sandbox/projects/<its name>.json); repeatable
 #   --bind HOST     the systemd service listens on HOST (a name or address, e.g. a VPN's) instead of
 #                   loopback; later runs without it keep it. There is no login (it passes --insecure-no-login):
 #                   bind only a private network, or use drivers/web/serve-oauth.sh instead
@@ -187,7 +187,10 @@ if [ "$WEB" = 1 ]; then
     [ -d "$project" ] || die "--project $project: no such directory."
     project=$(cd "$project" && pwd)
     file="$listing/$(basename "$project").json"
-    [ -e "$file" ] || jq -n --arg repo "$project" '{repo: $repo}' >"$file"
+    [ -e "$file" ] && continue
+    # A project's repo is a git URL, cloned in the container alone: the checkout's origin.
+    url=$(git -C "$project" remote get-url origin 2>/dev/null) || die "--project $project: no git checkout with an 'origin' remote."
+    jq -n --arg repo "$url" '{plugins: {"git-workspace": {repo: $repo}}}' >"$file"
   done
   ok "$listing ($(find "$listing" -maxdepth 1 -name '[!.]*.json' | wc -l) configured)"
 fi
@@ -295,8 +298,8 @@ fi
 
 step "Done"
 say "  A project is a file in ~/.config/claude-sandbox/projects, its name the file's:"
-say "    echo '{\"repo\": \"https://github.com/owner/repo\"}' > ~/.config/claude-sandbox/projects/my-app.json"
-say "    # \"repo\": a git URL or a path on this machine; the web UI's gear edits its settings"
+say "    echo '{\"plugins\": {\"git-workspace\": {\"repo\": \"https://github.com/owner/repo\"}}}' > ~/.config/claude-sandbox/projects/my-app.json"
+say "    # git-workspace's \"repo\": a git URL; the web UI's gear edits its settings"
 say "    claude-sandbox --project my-app # or $here/run.sh --project my-app"
 if [ "$WEB" = 1 ]; then
   say "  The web UI, for every project in ${listing/#$HOME/\~}:"

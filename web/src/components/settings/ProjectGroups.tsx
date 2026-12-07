@@ -97,7 +97,7 @@ function NewProject({ group, add }: { group: string; add: (name: string, repo: s
   return (
     <div className="row new">
       <input ref={name} className="key mono" name={`new-project.${group}.name`} placeholder="project name" aria-label={`New project's name in ${group}`} spellCheck={false} />
-      <input ref={repo} className="mono" name={`new-project.${group}.repo`} placeholder="~/code/my-app, a git URL, or empty" aria-label={`New project's repo in ${group}`} spellCheck={false} />
+      <input ref={repo} className="mono" name={`new-project.${group}.repo`} placeholder="a git URL, or empty" aria-label={`New project's repo in ${group}`} spellCheck={false} />
       <BusyButton className="add" onClick={submit}>Add project</BusyButton>
     </div>
   );

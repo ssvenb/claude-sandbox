@@ -36,7 +36,7 @@ def ui(tmp_path, ui_dist):
     listing = tmp_path / "projects"
     listing.mkdir()
     # A plugin is off until switched on: VS Code by the project, git-workspace by its group's settings.
-    (listing / "proj.json").write_text(json.dumps({"group": "work", "repo": str(project), "plugins": {"vs-code": {"enabled": True}}}))
+    (listing / "proj.json").write_text(json.dumps({"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git"}, "vs-code": {"enabled": True}}}))
     (tmp_path / ".config/claude-sandbox/groups").mkdir(parents=True)
     (tmp_path / ".config/claude-sandbox/groups/work.json").write_text(json.dumps({"plugins": {"git-workspace": {"branchGuard": True}}}))
     (tmp_path / ".config/claude-sandbox/roles.json").write_text(json.dumps({"coder": {}}))

@@ -277,10 +277,12 @@ def add_project(name, repo, group):
         raise ValueError("a project's name is letters, digits, '.', '-' and '_', not starting with '.' or '-'")
     if config_file(name).exists():
         raise errors.Conflict(f"there is a project '{name}' already")
-    if repo is not None and not isinstance(repo, str):
-        raise ValueError("a project's repo is a path on this machine or a git URL, or empty for none")
+    try:
+        project_config.check_repo(name, repo)
+    except Die as e:
+        raise ValueError(str(e)) from None
     config = {"group": group} | ({} if repo is None or (isinstance(repo, str) and not repo.strip())
-                                 else {"repo": repo})
+                                 else {"plugins": {"git-workspace": {"repo": repo}}})
     check_config(config)
     storage.write_json(config_file(name), config)
 

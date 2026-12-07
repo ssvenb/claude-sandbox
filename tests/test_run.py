@@ -12,7 +12,7 @@ import subprocess
 import time
 
 import pytest
-from support.harness import REPO, FakeDocker, git
+from support.harness import REPO, FakeDocker
 
 from interfaces.driver.host import runs
 
@@ -209,18 +209,13 @@ def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tm
 
 
 def test_project_names_its_file_and_the_repo_it_works_on(sb, run_sh):
-    """`--project NAME`: ~/.config/claude-sandbox/projects/NAME.json is its config, and its repo,
-    not the directory run.sh was started in, is the one the agent works on."""
+    """`--project NAME`: ~/.config/claude-sandbox/projects/NAME.json is its config, and its repo (a
+    git URL, git-workspace's), not the directory run.sh was started in, is the one the agent works on."""
     listing = sb.home / ".config/claude-sandbox/projects"
     listing.mkdir(parents=True)
-    # A checkout with an origin to clone: naming it runs git-workspace, which needs one.
-    origin, repo = sb.tmp / "origin.git", sb.tmp / "repo"
-    git("init", "-q", "--bare", "-b", "main", origin, cwd=sb.tmp)
-    git("clone", "-q", origin, repo, cwd=sb.tmp)
-    git("commit", "-q", "--allow-empty", "-m", "init", cwd=repo)
-    git("push", "-q", "origin", "HEAD:main", cwd=repo)
-    mirror = {**BASE["plugins"], "vs-code": {"enabled": True}}  # names its mirror after the repo
-    sb.config({**BASE, "repo": str(repo), "plugins": mirror}).rename(listing / "app.json")  # its role's where they go
+    # vs-code names its mirror after the repo; naming one runs git-workspace.
+    plugins = {**BASE["plugins"], "vs-code": {"enabled": True}, "git-workspace": {"repo": "https://github.com/acme/repo.git"}}
+    sb.config({**BASE, "plugins": plugins}).rename(listing / "app.json")  # its role's where they go
     done = run_sh("--project", "app", config=None)
     assert done.returncode == 0, done.stderr
     [run] = calls(done, "run")

@@ -390,33 +390,30 @@ def projects(sb):
     listing = sb.home / ".config/claude-sandbox/projects"
     listing.mkdir(parents=True)
 
-    # The repo is the sandbox's own setting (REPO_URL), which a plugin may name to run by.
+    # The repo is a plugin's setting (git-workspace's, here a stand-in's) declaring REPO_URL, which
+    # the core works out for every stage; setting it runs that plugin, as any of its settings would.
     (sb.tmp / "plugins/cloner").mkdir(parents=True)
-    (sb.tmp / "plugins/cloner/plugin.json").write_text(json.dumps({"enabledBy": "settings", "enabledByCore": ["repo"]}))
+    (sb.tmp / "plugins/cloner/plugin.json").write_text(json.dumps(
+        {"enabledBy": "settings", "settings": [{"key": "repo", "env": "REPO_URL", "type": "string"}]}))
 
     def project(repo, **config):
         # Its own part in its file, its role's and the sandbox's where sb.config puts them.
-        path = sb.config({**BASE, **config, **({"repo": repo} if repo is not None else {})})
+        plugins = {**config.pop("plugins", {}), **({"cloner": {"repo": repo}} if repo is not None else {})}
+        path = sb.config({**BASE, **config, **({"plugins": plugins} if plugins else {})})
         path.rename(listing / "app.json")
         return listing / "app.json"
     return project
 
 
-def test_a_project_names_its_file_and_its_repo_is_worked_on(sb, orchestrate, projects, capsys):
-    """A checkout on this machine: HOST_CWD, and REPO_URL its origin, which every stage gets from
-    the core (no plugin works it out for another): "" while it has none."""
+def test_a_project_names_its_file_and_a_repo_on_this_machine_is_refused(sb, orchestrate, projects, capsys):
+    """A project's repo is a git URL alone: a path on this machine, a checkout even, is refused."""
     repo = sb.tmp / "repo"
     git("init", "-q", repo, cwd=sb.tmp)
     path = projects(str(repo))
-    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None, REPO_URL="from your shell") == 0
-    env = orchestrate.stages[0].env
-    assert (env["PROJECT_CONFIG_FILE"], env["HOST_CWD"], env["REPO_URL"]) == (str(path), str(repo), "")
-    git("remote", "add", "origin", "git@github.com:acme/w.git", cwd=repo)
-    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 0
-    assert orchestrate.stages[0].env["REPO_URL"] == "git@github.com:acme/w.git"
-    assert json.loads(env["PROJECT_CONFIG_JSON"])["repo"] == str(repo)
-    assert "cloner" in env["ENABLED_PLUGINS"].split()  # naming a repo runs a plugin that says so
-    assert f"📄 Project config: {path}" in capsys.readouterr().out
+    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 1
+    said = capsys.readouterr()
+    assert f"📄 Project config: {path}" in said.out and "Project 'app': its repo must be a git URL" in said.err + said.out
+    assert orchestrate.stages == []
 
 
 @pytest.mark.parametrize("repo, url", [("https://github.com/acme/private-widgets.git", True), (None, False), ("  ", False)])
@@ -438,11 +435,11 @@ def test_without_a_project_the_checkout_launched_from_is_the_repo(sb, orchestrat
 
 # --- --group, --parent ----------------------------------------------------------------------
 
-def test_a_project_groups_run_has_no_repo_and_the_groups_and_its_roles_settings(sb, orchestrate, capsys):
+def test_a_project_groups_run_has_no_repo_and_the_groups_and_its_roles_settings(sb, orchestrate, projects, capsys):
     """An orchestrator's: no project's file (one named in your environment is not its), an empty
     /workspace, what the system, the group and the role's part for the group say; SANDBOX_GROUP
     for every stage."""
-    config = {**BASE, "repo": "https://github.com/acme/app.git", "targetBranch": "main"}
+    config = {**BASE, "plugins": {**BASE["plugins"], "cloner": {"repo": "https://github.com/acme/app.git"}}, "targetBranch": "main"}
     assert orchestrate("--group", "test", config=config) == 0
     env = orchestrate.stages[0].env
     assert (env["HOST_CWD"], env["REPO_URL"], env["SANDBOX_GROUP"], env["SANDBOX_ROLE"]) == ("", "", "test", "test")

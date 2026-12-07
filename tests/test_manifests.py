@@ -32,9 +32,7 @@ def test_plugin_manifest_is_well_formed(name):
     assert isinstance(m.get("requiredEnv", []), list)
     # Plugins are independent of each other: none requires, provides or conflicts with another.
     assert not {"provides", "requires", "conflicts"} & set(m)
-    # What runs it of the sandbox's own: settings the sandbox declares, for a plugin its settings run.
-    kernel = {k["key"] for k in json.loads((REPO / "src/interfaces/driver/host/kernel.json").read_text())["settings"]}
-    assert set(m.get("enabledByCore", [])) <= kernel and (not m.get("enabledByCore") or m.get("enabledBy") == "settings")
+    assert "enabledByCore" not in m  # gone: a plugin runs by its own switch or settings alone
     assert "secrets" not in m  # gone: nothing in the container is kept from the agent
     assert m.get("requiredAgent", AGENTS[0]) in AGENTS
 
@@ -196,7 +194,7 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     group = parts["project"]["group"]
     role = {k: v for k, v in parts["role"].items() if k in scopes.OWN_KEYS["role"]}
     role["groupSettings"] = {group: {k: v for k, v in parts["role"].items() if k not in scopes.OWN_KEYS["role"]}}
-    assert parts["project"]["repo"] and role["briefing"] and role["groupSettings"][group]["plugins"]["token-auth"]["tokens"]
+    assert parts["project"]["plugins"]["git-workspace"]["repo"] and role["briefing"] and role["groupSettings"][group]["plugins"]["token-auth"]["tokens"]
     assert parts["group"]["plugins"]["git-workspace"]["branchPrefix"]  # who works on the repo is the group's
     assert "git-workspace" not in role["groupSettings"][group]["plugins"]
 

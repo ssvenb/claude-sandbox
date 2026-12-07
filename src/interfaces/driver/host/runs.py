@@ -40,7 +40,7 @@ from services.sandbox.host.stage import Stage, StageFailed, with_python
 
 from . import BRANCH, RUN_ID
 from .auth import apply_auth, auth_file
-from .config import apply_settings, declared, load_project, repo_dir, repo_url, project_file, without_settings
+from .config import apply_settings, declared, load_project, check_repo, repo_url, project_file, without_settings
 from .scopes import ROLE_NAME
 
 HERE = Path(__file__).resolve().parent
@@ -216,10 +216,11 @@ def run(opts: dict) -> int:
     if applied:
         say(f"⚙️  Project settings: {' '.join(applied)}", file=out)
     # The repo, for every stage (the core's, not a plugin's to work out for another): a project's is
-    # REPO_URL as its "repo" setting left it: a checkout on this machine (its path
-    # becomes HOST_CWD, its origin REPO_URL), a git URL, or none. Never your shell's.
+    # REPO_URL as its settings left it (git-workspace's "repo"), a git URL or none, with no checkout
+    # here (HOST_CWD empty); a run without a project's, the origin of the checkout it was started
+    # in (HOST_CWD). Never your shell's.
     if opts["project"]:
-        env["HOST_CWD"] = project.cwd = repo_dir(env, opts["project"], env.get("REPO_URL", ""))
+        check_repo(opts["project"], env.get("REPO_URL", ""))
     env["REPO_URL"] = repo_url(env["HOST_CWD"], env.get("REPO_URL", "").strip())
 
     # Agent first: plugins declaring a different requiredAgent are dropped from the run.

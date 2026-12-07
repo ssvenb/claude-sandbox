@@ -21,8 +21,8 @@ Two rules every change is held to:
   dependency. The manifest therefore has no `requires`, and no `conflicts` or `provides`, which
   exist only to relate plugins to each other.
 
-What several plugins share is therefore the core's: the repo (the sandbox's `repo` setting, every
-stage's `REPO_URL` and `HOST_CWD`; a plugin runs by it with `enabledByCore`), the branches
+What several plugins share is therefore the core's: the repo (git-workspace's `repo` setting, a git URL,
+which the core hands every stage as `REPO_URL`; `HOST_CWD` for a run without a project), the branches
 (`RUN_BRANCH`, `TARGET_BRANCH`) and the run's mirror of `/workspace` on this machine
 (`workspace_mirror`, `WORKSPACE_MIRROR`). [tests/test_architecture.py](tests/test_architecture.py)
 refuses a plugin that uses another's files or variables, [tests/test_manifests.py](tests/test_manifests.py)
@@ -158,7 +158,7 @@ What the core hands every stage, and so every plugin and agent may read:
 
 | Variable | What |
 |----------|------|
-| `HOST_CWD` | the project's checkout on this machine; empty for a git URL or no repo |
+| `HOST_CWD` | the checkout a run without a project was started in; empty for a project's or a group's run |
 | `WORKSPACE_MIRRORS`, `WORKSPACE_MIRROR` | where every run's mirror of `/workspace` is on this machine; the run's own, once a host.sh asked for it (`workspace_mirror`), else "" |
 | `REPO_URL` | the git URL the repo is cloned from: the project's URL, or its checkout's `origin` ("" for neither) |
 | `RUN_ID`, `RUN_DATE`, `RESUME` | the run: its id, the day it was created, whether it is resumed |
@@ -428,7 +428,6 @@ group), so nothing in the image holds against it.
 | `priority` | number | `50` | Ordering for *all* stages. Lower runs first; ties break alphabetically. Auth (10) before workspace (20) before guards (30) before launch wrappers (40). |
 | `enabledBy` | string | `"switch"` | What runs it: `"switch"`, the project's `.plugins["<name>"].enabled`; `"settings"`, any of its settings set, in whichever file (no switch; an `enabled` is refused). |
 | `requiredAgent` | string | — | Agent this plugin only makes sense for (`claude`, `copilot`, …). Under any other agent the plugin is skipped silently, even if it is enabled. Omit for agent-agnostic plugins. |
-| `enabledByCore` | string[] | `[]` | With `"enabledBy": "settings"`: the sandbox's own settings (`kernel.json`) that run it too, once set (git-workspace's: `["repo"]`). |
 | `requiredEnv` | string[] | `[]` | Variables of its declared settings that must be non-empty while this plugin is enabled (the form marks those settings required). |
 | `sibling` | bool | `false` | What its host.sh hands the sandbox (or, through `sibling_pass`, siblings alone) and its container stages fit any container of the run's own beside the sandbox too, which then takes them; see [Sibling plugins](#sibling-plugins). |
 | `scope` | string | `"project"` | The layer its switch (`enabled`) and its settings are made on: `system` or `project` (`group`: a setting a project group shares with every project of it, such as git-workspace's branch prefix, commit author and branch guard; `role`: one a role sets per project group, token-auth's tokens). See [Declaring settings](#declaring-settings). |

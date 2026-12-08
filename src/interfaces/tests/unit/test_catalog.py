@@ -21,7 +21,7 @@ def shipped(tmp_path, monkeypatch):
     put("plugins/none/host.sh", "")
     put("agents/claude/agent.json", {"signIn": ["claude", "login"]})
     put("agents/odd/agent.json", "nope")
-    put("kernel.json", {"settings": [{"key": "agent", "env": "AGENT"}]})
+    put("kernel.json", {"settings": [{"key": "agent", "env": "AGENT", "type": "enum"}]})
     monkeypatch.setenv("PLUGIN_ROOT", str(tmp_path / "plugins"))
     monkeypatch.setenv("AGENT_ROOT", str(tmp_path / "agents"))
     monkeypatch.setattr(config, "KERNEL", tmp_path / "kernel.json")
@@ -31,7 +31,16 @@ def shipped(tmp_path, monkeypatch):
 def test_the_plugins_and_agents_are_listed_by_name_with_their_manifests_and_a_broken_one_left_out(shipped):
     assert catalog.plugins() == [("a", {"settings": [{"key": "x", "env": "A_X"}]}), ("b", {"description": "B"})]
     assert catalog.agents() == [("claude", {"signIn": ["claude", "login"]})]
-    assert catalog.kernel() == {"settings": [{"key": "agent", "env": "AGENT"}]}
+    assert catalog.kernel() == {"settings": [{"key": "agent", "env": "AGENT", "type": "enum", "choices": ["claude"]}]}
+
+
+def test_the_agent_to_pick_is_one_of_the_agents_shipped(shipped):
+    """The agent setting's choices are the agents there are, not a list kept by hand: one added
+    under agents/ is offered at once, the form and the scopes alike; a broken one is not."""
+    (shipped / "agents/deepseek").mkdir()
+    (shipped / "agents/deepseek/agent.json").write_text("{}")
+    for kernel in (catalog.kernel(), catalog.owners()[0].manifest):
+        assert kernel["settings"][0]["choices"] == ["claude", "deepseek"]
 
 
 def test_nothing_it_hands_a_driver_says_where_the_agents_and_plugins_are(shipped):

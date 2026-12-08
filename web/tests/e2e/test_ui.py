@@ -1003,8 +1003,8 @@ def test_the_menus_settings_and_agents_hold_this_machines_own(board):
     board.click("button[aria-label='Agents']")
     board.wait_for_selector("dialog[open] form h2:text-is('Agents')")
     assert board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)") == [
-        "agents-claude-code", "agents-github-copilot"]  # a section per agent
-    assert board.eval_on_selector_all("dialog[open] .nav .name", "hs => hs.map(h => h.textContent)") == ["Claude Code", "GitHub Copilot"]
+        "agents-claude-code", "agents-github-copilot", "agents-deepseek"]  # a section per agent
+    assert board.eval_on_selector_all("dialog[open] .nav .name", "hs => hs.map(h => h.textContent)") == ["Claude Code", "GitHub Copilot", "DeepSeek"]
     assert board.is_visible("[data-card='agents-claude-code'] button[aria-label='Sign in to Claude']")  # its own row
     for agent in ("claude", "copilot"):
         for name in ("homeDir", "homeMount", "auth"):

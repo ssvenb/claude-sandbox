@@ -5,7 +5,7 @@ import pytest
 from support.harness import REPO
 
 
-@pytest.mark.parametrize("agent", ["claude", "copilot"])
+@pytest.mark.parametrize("agent", ["claude", "copilot", "deepseek"])
 def test_a_chat_launches_the_agents_bridge_instead_of_its_tui(sb, agent):
     """AGENT_UI=chat (run.sh --chat): the bridge takes the agent's place, on the sandbox's own Node,
     with the briefing, the run and the resume flag in its environment; the agent's own CLI is the
@@ -21,7 +21,8 @@ def test_a_chat_launches_the_agents_bridge_instead_of_its_tui(sb, agent):
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
-@pytest.mark.parametrize("agent, cli, given", [("claude", "claude", "CLAUDE_BIN"), ("copilot", "copilot", "COPILOT_CLI_PATH")])
+@pytest.mark.parametrize("agent, cli, given", [("claude", "claude", "CLAUDE_BIN"), ("copilot", "copilot", "COPILOT_CLI_PATH"),
+                                              ("deepseek", "dsh", "DSH_CLI_PATH")])
 def test_a_bridge_without_its_cli_says_so_and_ends(tmp_path, bridge, agent, cli, given):
     """No CLI given and none on the PATH: the page is told why the agent did not start, and the
     bridge ends with a failure, not a stack trace."""

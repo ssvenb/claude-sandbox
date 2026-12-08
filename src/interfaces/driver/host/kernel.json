@@ -24,10 +24,6 @@
       "section": "agent",
       "env": "AGENT",
       "type": "enum",
-      "choices": [
-        "claude",
-        "copilot"
-      ],
       "label": "Agent",
       "description": "Which CLI agent runs in the sandbox.",
       "default": "claude"

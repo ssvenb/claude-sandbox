@@ -20,6 +20,12 @@ Two rules every change is held to:
   on no other plugin's stage running before its own: `priority` orders stages, it is not a
   dependency. The manifest therefore has no `requires`, and no `conflicts` or `provides`, which
   exist only to relate plugins to each other.
+- **Adding a plugin or an agent changes nothing in the kernel.** A new directory under
+  `plugins/` or `agents/`, with its manifest and its stage scripts, is all there is to it: the core
+  finds it there, nothing in `src/`, `drivers/`, `run.sh`, the `Dockerfile`, `kernel.json` or the web
+  UI's own code lists or names it. The agent setting's choices are the agents shipped, worked out
+  where the kernel's manifest is read (`config.kernel()`), not a list kept in `kernel.json`. The
+  kernel changes only for a feature of its own: a mechanism every plugin or agent may use.
 
 What several plugins share is therefore the core's: the repo (git-workspace's `repo` setting, a git URL,
 which the core hands every stage as `REPO_URL`; `HOST_CWD` for a run without a project), the branches
@@ -1034,7 +1040,10 @@ terminal would, through the vendor's own SDK — the
 [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-typescript) for `claude`, the
 [GitHub Copilot SDK](https://www.npmjs.com/package/@github/copilot-sdk) for `copilot` — so settings, hooks,
 MCP servers, skills, slash commands and the run's conversation are the ones the terminal has, and
-a run started in one can be resumed in the other. What differs per agent ends at the bridge: each
+a run started in one can be resumed in the other. DeepSeek Harness (`deepseek`) has no terminal
+interface, so its bridge is its only one: it starts `dsh --profile acp` and drives it with the
+[Agent Client Protocol SDK](https://www.npmjs.com/package/@agentclientprotocol/sdk), and its
+`launch.sh` refuses a terminal. What differs per agent ends at the bridge: each
 translates its SDK's messages into one set of chat events ([src/services/sandbox/container/chat-wire.mjs](src/services/sandbox/container/chat-wire.mjs)
 lists them) on the container's stdout, and takes prompts, answers, interrupts and model changes on
 its stdin, so the page knows no agent.

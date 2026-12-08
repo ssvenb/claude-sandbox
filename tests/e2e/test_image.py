@@ -15,7 +15,7 @@ from support.harness import REPO
 
 BASE = os.environ.get("SANDBOX_E2E_IMAGE")
 AGENT = os.environ.get("SANDBOX_E2E_AGENT", "claude")
-MANAGED = json.loads((REPO / "agents" / AGENT / "agent.json").read_text())["managedSettings"]
+MANAGED = json.loads((REPO / "agents" / AGENT / "agent.json").read_text()).get("managedSettings")  # none: deepseek
 PREFIX = json.loads((REPO / "agents" / AGENT / "agent.json").read_text())["git"]["branchPrefix"]
 # DeepSeek Harness has no terminal interface: its launch.sh refuses one, so a boot into the stand-in
 # agent, which every terminal test below is, is not its to run.

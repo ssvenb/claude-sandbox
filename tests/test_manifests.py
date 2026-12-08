@@ -42,7 +42,7 @@ def test_plugin_manifest_is_well_formed(name):
 def test_agent_manifest_is_well_formed(name):
     m = json.loads((REPO / "agents" / name / "agent.json").read_text())
     assert m["name"] == name
-    assert m["managedSettings"].startswith("/")
+    assert m.get("managedSettings", "/").startswith("/")  # optional: an agent that reads no policy file omits it
     assert m["git"]["branchPrefix"] and m["git"]["userName"]
     assert (REPO / "agents" / name / "launch.sh").is_file()
 

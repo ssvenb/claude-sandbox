@@ -26,9 +26,9 @@ def _read(path: Path):
     return found if isinstance(found, dict) else None
 
 
-def kernel() -> dict:
-    """The sandbox's own manifest: its sections and its settings."""
-    return _read(config.KERNEL) or {}
+def kernel(env=None) -> dict:
+    """The sandbox's own manifest: its sections and its settings, the agents shipped to pick from."""
+    return config.kernel(os.environ if env is None else env)
 
 
 def _each(root: Path, name: str) -> list[tuple[str, dict]]:

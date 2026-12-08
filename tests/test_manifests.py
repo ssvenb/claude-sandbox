@@ -8,7 +8,7 @@ import sys
 import pytest
 from support.harness import REPO
 
-from interfaces.driver.host import auth
+from interfaces.driver.host import auth, config
 
 PLUGINS = sorted(p.parent.name for p in REPO.glob("plugins/*/plugin.json"))
 AGENTS = sorted(p.parent.name for p in REPO.glob("agents/*/agent.json"))
@@ -107,8 +107,10 @@ def check_spec(spec, where, top=False):
 
 @pytest.mark.parametrize("owner,path", OWNERS, ids=[o for o, _ in OWNERS])
 def test_declared_settings_are_well_formed(owner, path):
-    """What the web UI's settings form is drawn from (see ARCHITECTURE.md, "Declaring settings")."""
-    settings = json.loads(path.read_text()).get("settings", [])
+    """What the web UI's settings form is drawn from (see ARCHITECTURE.md, "Declaring settings"):
+    the kernel's as it is handed out, its agent setting's choices the agents shipped."""
+    shipped = config.kernel({"AGENT_ROOT": str(REPO / "agents")}) if owner == "kernel" else json.loads(path.read_text())
+    settings = shipped.get("settings", [])
     for spec in settings:
         check_spec(spec, f"{owner}:{spec.get('key')}", top=True)
     keys = [s["key"] for s in settings]
@@ -172,7 +174,10 @@ def test_every_settings_variable_is_declared_by_exactly_one_owner():
 
 
 def test_the_kernel_offers_every_agent():
-    agent = next(s for s in json.loads((REPO / "src/interfaces/driver/host/kernel.json").read_text())["settings"] if s.get("key") == "agent")
+    """The agents shipped, worked out: adding one changes nothing in the kernel (ARCHITECTURE.md)."""
+    raw = next(s for s in json.loads((REPO / "src/interfaces/driver/host/kernel.json").read_text())["settings"] if s.get("key") == "agent")
+    assert "choices" not in raw
+    agent = next(s for s in config.kernel({"AGENT_ROOT": str(REPO / "agents")})["settings"] if s.get("key") == "agent")
     assert sorted(agent["choices"]) == AGENTS
 
 

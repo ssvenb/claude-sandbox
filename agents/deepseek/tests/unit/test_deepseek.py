@@ -232,7 +232,3 @@ def test_deepseek_ending_is_told(tmp_path, bridge):
     assert b.until(lambda e: e["type"] == "notice" and e["level"] == "error")["text"] == "DeepSeek Harness stopped (exit 1)."
     assert b.proc.wait(10) == 1
 
-
-def test_deepseek_is_offered_as_an_agent():
-    kernel = json.loads((REPO / "src/interfaces/driver/host/kernel.json").read_text())
-    assert "deepseek" in next(s for s in kernel["settings"] if s["key"] == "agent")["choices"]

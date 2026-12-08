@@ -20,6 +20,12 @@ Two rules every change is held to:
   on no other plugin's stage running before its own: `priority` orders stages, it is not a
   dependency. The manifest therefore has no `requires`, and no `conflicts` or `provides`, which
   exist only to relate plugins to each other.
+- **Adding a plugin or an agent changes nothing in the kernel.** A new directory under
+  `plugins/` or `agents/`, with its manifest and its stage scripts, is all there is to it: the core
+  finds it there, nothing in `src/`, `drivers/`, `run.sh`, the `Dockerfile`, `kernel.json` or the web
+  UI's own code lists or names it. The agent setting's choices are the agents shipped, worked out
+  where the kernel's manifest is read (`config.kernel()`), not a list kept in `kernel.json`. The
+  kernel changes only for a feature of its own: a mechanism every plugin or agent may use.
 
 What several plugins share is therefore the core's: the repo (git-workspace's `repo` setting, a git URL,
 which the core hands every stage as `REPO_URL`; `HOST_CWD` for a run without a project), the branches

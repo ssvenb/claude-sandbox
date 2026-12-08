@@ -276,18 +276,31 @@ class Owner:
         return config if isinstance(config, dict) else {}
 
 
+def _read(path) -> dict | None:
+    """A manifest, None when it cannot be read."""
+    try:
+        found = json.loads(Path(path).read_text())
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def kernel(env: dict) -> dict:
+    """The sandbox's own manifest (kernel.json), its agent setting's choices the agents shipped:
+    every one under the agent root whose manifest can be read."""
+    manifest = _read(KERNEL) or {}
+    agents = [p.parent.name for p in sorted(agent_root(env).glob("*/agent.json")) if _read(p) is not None]
+    settings = [{**s, "choices": agents} if isinstance(s, dict) and s.get("key") == "agent" else s
+                for s in manifest.get("settings") or []]
+    return {**manifest, "settings": settings} if "settings" in manifest else manifest
+
+
 def declared(env: dict) -> list[Owner]:
     """The sandbox, every agent and every plugin, with what each declares. A manifest that cannot
     be read declares nothing here; discovering the plugins says what is wrong with it."""
-    def read(path):
-        try:
-            found = json.loads(Path(path).read_text())
-        except (OSError, ValueError, UnicodeDecodeError):
-            return {}
-        return found if isinstance(found, dict) else {}
-    return ([Owner((), read(KERNEL))]
-            + [Owner(("agents", p.parent.name), read(p)) for p in sorted(agent_root(env).glob("*/agent.json"))]
-            + [Owner(("plugins", p.parent.name), read(p)) for p in sorted(plugin_root(env).glob("*/plugin.json"))])
+    return ([Owner((), kernel(env))]
+            + [Owner(("agents", p.parent.name), _read(p) or {}) for p in sorted(agent_root(env).glob("*/agent.json"))]
+            + [Owner(("plugins", p.parent.name), _read(p) or {}) for p in sorted(plugin_root(env).glob("*/plugin.json"))])
 
 
 def owned_names(owners: list[Owner]) -> set[str]:

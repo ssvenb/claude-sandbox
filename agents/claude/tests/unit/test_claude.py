@@ -196,6 +196,8 @@ def test_claude_runs_with_the_profiles_environment_variables_over_its_settings(s
     ({"ANTHROPIC_API_KEY": "sk"}, "ANTHROPIC_API_KEY is the sandbox's own"),
     ({"ANTHROPIC_AUTH_TOKEN": "t"}, "ANTHROPIC_AUTH_TOKEN is the sandbox's own"),
     ({"CLAUDE_CODE_OAUTH_TOKEN": "t"}, "CLAUDE_CODE_OAUTH_TOKEN is the sandbox's own"),
+    ({"DISABLE_AUTOUPDATER": "0"}, "DISABLE_AUTOUPDATER is the sandbox's own"),  # SEC-22
+    ({"ENABLE_CLAUDEAI_MCP_SERVERS": "true"}, "ENABLE_CLAUDEAI_MCP_SERVERS is the sandbox's own"),  # the host's connectors alone
     (["A"], "must be an object of names and values"),
 ])
 def test_claude_refuses_an_environment_variable_it_cannot_take(sb, env, message):

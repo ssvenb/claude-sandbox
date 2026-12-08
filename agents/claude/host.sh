@@ -36,7 +36,8 @@ esac
 pass_env CLAUDE_MODEL  # unset: opus (launch.sh, chat.mjs)
 
 # Environment variables of the profile's (SET-55), for agent-init.sh to put in Claude Code's
-# settings: never one that carries its credentials, or their way (the proxy's).
+# settings: never one that carries its credentials, or their way (the proxy's), nor one the sandbox
+# sets itself (agent-init.sh: no self-update, SEC-22; the host's claude.ai connectors alone).
 if [ -n "${CLAUDE_ENV:-}" ]; then
   jq -e 'type == "object"' <<<"$CLAUDE_ENV" >/dev/null 2>&1 ||
     die "The claude agent's environment variables must be an object of names and values (got: $CLAUDE_ENV)"
@@ -45,6 +46,8 @@ if [ -n "${CLAUDE_ENV:-}" ]; then
     case "$name" in
       ANTHROPIC_BASE_URL|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN)
         die "The claude agent's environment variable $name is the sandbox's own: Claude Code's credentials stay on this machine (pick its OAuth token in the profile)" ;;
+      DISABLE_AUTOUPDATER|ENABLE_CLAUDEAI_MCP_SERVERS)
+        die "The claude agent's environment variable $name is the sandbox's own: it sets it for every run" ;;
     esac
   done < <(jq -r 'keys[]' <<<"$CLAUDE_ENV")
   pass_value CLAUDE_ENV "$(jq -c 'map_values(tostring)' <<<"$CLAUDE_ENV")"

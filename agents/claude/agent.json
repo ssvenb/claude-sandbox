@@ -42,7 +42,7 @@
       "env": "CLAUDE_ENV",
       "type": "map",
       "label": "Environment variables",
-      "description": "Variables Claude Code runs with, as the env of ~/.claude/settings.json sets them (over those of your copied one): CLAUDE_CODE_MAX_OUTPUT_TOKENS, BASH_DEFAULT_TIMEOUT_MS, say. They enter the container: no secrets. Claude Code's credentials (ANTHROPIC_BASE_URL, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN) are the sandbox's own, and refused."
+      "description": "Variables Claude Code runs with, as the env of ~/.claude/settings.json sets them (over those of your copied one): CLAUDE_CODE_MAX_OUTPUT_TOKENS, BASH_DEFAULT_TIMEOUT_MS, say. They enter the container: no secrets. Claude Code's credentials (ANTHROPIC_BASE_URL, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN), and DISABLE_AUTOUPDATER and ENABLE_CLAUDEAI_MCP_SERVERS, are the sandbox's own, and refused."
     },
     {
       "key": "mcp",

@@ -567,7 +567,8 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **AGT-57** If DeepSeek Harness offers no model `DEEPSEEK_MODEL` names, then the chat shall show a warning and keep dsh's default model.
 - **AGT-58** The deepseek agent shall run DeepSeek Harness with every tool call approved (`DSH_PERMISSION_MODE=danger-full-access`) and its telemetry off.
 - **AGT-59** The deepseek agent shall give DeepSeek Harness the briefing as its user-global instructions (`~/.agents/AGENTS.md`).
-- **AGT-60** The deepseek agent shall declare a `deepseek` route for the credential proxy to `https://api.deepseek.com`, allowing only the paths `/anthropic/`, `/models` and `/v1/tools/` with the methods `GET`, `POST` and `DELETE`, which adds the key as `x-api-key`.
+- **AGT-60** The deepseek agent shall declare a `deepseek` route for the credential proxy to the DeepSeek API at `DEEPSEEK_API_URL` (`.agents["deepseek"].apiUrl`, default `https://api.deepseek.com`, a path prefix included), allowing only the paths `/anthropic/`, `/models` and `/v1/tools/` with the methods `GET`, `POST` and `DELETE`, which adds the key as `x-api-key`.
+- **AGT-66** If `DEEPSEEK_API_URL` is not an `http` or `https` URL, then the deepseek agent shall stop the start with an error message.
 - **AGT-61** The deepseek agent's container shall get `DEEPSEEK_BASE_URL=http://127.0.0.1:47940/anthropic` and `DEEPSEEK_API_KEY=proxied-on-the-host`.
 - **AGT-62** The deepseek agent shall keep the run's DeepSeek Harness home (`~/.dsh`) on the host at `~/.local/state/claude-sandbox/deepseek-home/<RUN_ID>`, until the run's session is deleted in the web UI.
 - **AGT-63** When a deepseek run is resumed, the deepseek agent shall carry on the run's conversation, and start a new one if DeepSeek Harness no longer has it.

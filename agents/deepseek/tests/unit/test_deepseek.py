@@ -76,6 +76,19 @@ def test_deepseeks_key_stays_on_the_host_behind_the_proxy(proxied):
     sb.bash(STAGE, AGENT="deepseek", DEEPSEEK_AUTH="nobody", SANDBOX_AUTH_FILE=file).dies("has no authentication of that name")
 
 
+def test_deepseeks_api_url_is_configurable(proxied):
+    """A gateway or a regional endpoint, path prefix and all; an http(s) URL alone."""
+    sb = proxied
+    file = auth_file(sb, {"ds": {"type": "api-key", "key": "k"}})
+    run = sb.bash(STAGE + SHOW_ROUTES, AGENT="deepseek", DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=file,
+                  DEEPSEEK_API_URL="https://gateway.example/deepseek/").ok()
+    [route] = json.loads(run.out.split("ROUTES=", 1)[1].splitlines()[0])
+    assert route["upstream"] == "https://gateway.example/deepseek"
+    for bad in ("api.deepseek.com", "ftp://x", "https://x y"):
+        sb.bash(STAGE, AGENT="deepseek", DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=file,
+                DEEPSEEK_API_URL=bad).dies("DEEPSEEK_API_URL must be an http(s) URL")
+
+
 def test_deepseeks_home_is_kept_per_run_and_forgotten_with_it(proxied):
     sb = proxied
     file = auth_file(sb, {"ds": {"type": "api-key", "key": "k"}})

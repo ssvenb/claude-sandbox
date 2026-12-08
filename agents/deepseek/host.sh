@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # Host stage: the DeepSeek API key stays on this machine. The core credential proxy
-# (credential_proxy_serve) gets a route to DeepSeek's API that adds the api-key DEEPSEEK_AUTH names
+# (credential_proxy_serve) gets a route to DeepSeek's API (DEEPSEEK_API_URL, default
+# https://api.deepseek.com; a gateway's may carry a path prefix) that adds the api-key DEEPSEEK_AUTH names
 # as `x-api-key`: its Anthropic-compatible Messages API, which dsh speaks, the model list and the
 # Search and Fetch APIs of its web tools. The container gets DEEPSEEK_BASE_URL pointed at the route
 # and DEEPSEEK_API_KEY set to the placeholder.
@@ -8,9 +9,12 @@
 # And a per-run DSH_HOME (~/.dsh: its sessions), kept on this machine, so a resumed run carries on
 # its conversation; forget-run.sh removes it once the run is gone for good.
 DEEPSEEK_PROXY_PORT=47940
+DEEPSEEK_API_URL=${DEEPSEEK_API_URL:-https://api.deepseek.com}
+[[ "$DEEPSEEK_API_URL" =~ ^https?://[^[:space:]/]+(/[^[:space:]]*)?$ ]] ||
+  die "deepseek: DEEPSEEK_API_URL must be an http(s) URL (got: $DEEPSEEK_API_URL)"
 if [ -n "${DEEPSEEK_AUTH:-}" ]; then
-  DEEPSEEK_PROXY_ROUTES=$(jq -nc --arg credential "$DEEPSEEK_AUTH" --argjson port "$DEEPSEEK_PROXY_PORT" '[{
-    name: "deepseek", port: $port, upstream: "https://api.deepseek.com", containers: "sandbox",
+  DEEPSEEK_PROXY_ROUTES=$(jq -nc --arg credential "$DEEPSEEK_AUTH" --arg upstream "${DEEPSEEK_API_URL%/}" --argjson port "$DEEPSEEK_PROXY_PORT" '[{
+    name: "deepseek", port: $port, upstream: $upstream, containers: "sandbox",
     allowPaths: ["/anthropic/", "/models", "/v1/tools/"], allowMethods: ["GET", "POST", "DELETE"],
     auth: {credential: $credential, header: "x-api-key"}, rewriteUrls: false, stream: true, brief: false,
     containerEnv: {DEEPSEEK_BASE_URL: "http://127.0.0.1:\($port)/anthropic"}, credentialEnv: ["DEEPSEEK_API_KEY"]}]')

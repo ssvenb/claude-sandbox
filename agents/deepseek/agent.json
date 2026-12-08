@@ -23,6 +23,17 @@
       "placeholder": "deepseek-v4-pro"
     },
     {
+      "key": "apiUrl",
+      "scope": "system",
+      "env": "DEEPSEEK_API_URL",
+      "type": "string",
+      "label": "API URL",
+      "description": "Where DeepSeek's API is: a gateway or another endpoint serving it, path prefix and all. The API key goes there, from the credential proxy on this machine. Default: https://api.deepseek.com.",
+      "placeholder": "https://api.deepseek.com",
+      "pattern": "https?://\\S+",
+      "monospace": true
+    },
+    {
       "key": "auth",
       "scope": "system",
       "env": "DEEPSEEK_AUTH",

@@ -306,3 +306,30 @@ def test_the_orchestrator_service_is_a_user_service_of_this_checkout_web_ui_or_n
     assert f"ExecStart={REPO}/drivers/orchestrator/serve.sh" in unit.splitlines() and "Restart=on-failure" in unit
     assert "systemctl --user enable --now claude-sandbox-orchestrator.service" in done.log
     assert not (host.tmp / "home/.config/systemd/user/claude-sandbox-web.service").exists()
+
+
+# --- install.sh --project, --group (INST-28, INST-45, INST-50, INST-51) -------------------------
+
+def test_a_project_is_configured_in_its_group_which_is_added_once(host):
+    host.stub("jq", 'exec /usr/bin/jq "$@"\n')
+    host.stub("git", 'echo https://github.com/o/app.git\n')  # `remote get-url origin`
+    (checkout := host.tmp / "app").mkdir()
+    config = host.tmp / "home/.config/claude-sandbox"
+    config.mkdir(parents=True)
+    (config / "settings.json").write_text(json.dumps({"groups": ["home"], "agents": {}}))
+    done = host.install("--group", "work", "--project", checkout)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert json.loads((config / "projects/app.json").read_text()) == {
+        "group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/app.git"}}}
+    assert json.loads((config / "settings.json").read_text()) == {"groups": ["home", "work"], "agents": {}}
+    (config / "projects/app.json").write_text('{"group": "work"}')  # yours since: kept (INST-45)
+    assert host.install("--group", "work", "--project", checkout).returncode == 0
+    assert json.loads((config / "settings.json").read_text())["groups"] == ["home", "work"]  # once
+    assert (config / "projects/app.json").read_text() == '{"group": "work"}'
+
+
+def test_a_project_without_a_group_stops_before_anything_changes(host):
+    (checkout := host.tmp / "app").mkdir()
+    done = host.install("--project", checkout)
+    assert done.returncode == 1 and "--project needs --group NAME" in done.stderr
+    assert done.log == [] and not (host.tmp / "home").exists()

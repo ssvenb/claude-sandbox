@@ -26,3 +26,14 @@ jq --argjson allowed "$mcp" '.hasCompletedOnboarding = true
         args: ["--headless", "--isolated", "--no-sandbox", "--executable-path", "/usr/bin/chromium"]}} + $allowed)' \
    "$CONFIG" > "$tmp" && mv -f "$tmp" "$CONFIG"
 unset CONFIG tmp mcp
+
+# The profile's environment variables (CLAUDE_ENV, host.sh: checked there), as Claude Code's own
+# settings carry them: over those of the copied ~/.claude/settings.json.
+if [ -n "${CLAUDE_ENV:-}" ]; then
+  settings="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+  mkdir -p "${settings%/*}"
+  [ -s "$settings" ] || echo '{}' > "$settings"
+  tmp=$(mktemp)
+  jq --argjson env "$CLAUDE_ENV" '.env = ((.env // {}) + $env)' "$settings" > "$tmp" && mv -f "$tmp" "$settings"
+  unset settings tmp
+fi

@@ -193,8 +193,9 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
     assert build_env is run_env and run_env["EXPORTED"] == "1"  # the stage's environment, exports and all
     [host] = orchestrate.stages
     assert (host.mode, host.args, host.finished) == ("host", (), True)
-    assert (host.env["HOST_CWD"], host.env["RUN_ID"], host.env["AGENT"], host.env["ENABLED_PLUGINS"],
-            host.env["RESUME"], host.env["AGENT_DIR"]) == (str(sb.cwd), run_id, "claude", "demo", "0", str(REPO / "agents/claude"))
+    assert (host.env["RUN_ID"], host.env["AGENT"], host.env["ENABLED_PLUGINS"],
+            host.env["RESUME"], host.env["AGENT_DIR"]) == (run_id, "claude", "demo", "0", str(REPO / "agents/claude"))
+    assert "HOST_CWD" not in host.env  # the directory run.sh was started in is nothing to a run (CFG-20)
     # The token's name, not the token: the stage's proxy reads it from the authentications itself.
     assert host.env["CLAUDE_AUTH"] == "tok" and host.env["SANDBOX_AUTH_FILE"] == sb.env["SANDBOX_AUTH_FILE"]
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in host.env and "t" not in host.env.values()
@@ -222,7 +223,7 @@ def test_each_project_has_an_image_of_its_own(orchestrate, projects):
         assert create[2]["Image"] == build[2] and docker(orchestrate, "image")  # pruned after the build
         return build[2]
     here = image()
-    assert here == sandbox.image_tag("claude-project")  # the directory launched from
+    assert here == sandbox.image_tag("claude-project")  # PROJECT_CONFIG_FILE: its name (project.json)
     assert image(config={**BASE, "plugins": {"demo": {"enabled": False}}}) == here  # another plugin mix: replaced
     assert image(config={**BASE, "agentVersion": "1.2.4"}) == here  # a new CLI too
     projects(None)
@@ -277,6 +278,25 @@ def test_resume_run_id_task_and_chat_reach_docker_run(orchestrate):
     assert create[1] == "sandbox-0a1b2c"
     orchestrate()
     assert not any(a.startswith(("AGENT_TASK=", "AGENT_UI=", "RUN_BRANCH=")) for a in docker(orchestrate, "create")[0][2]["Env"])
+
+
+def test_a_resumed_run_takes_the_agent_and_profile_it_started_with_whatever_its_group_names_now(sb, orchestrate, capsys):
+    """SET-54: a new run keeps them (config.pin); its resumption reads them back."""
+    profiles = [{"name": "first", "auth": "tok"}, {"name": "second", "model": "sonnet"}]
+    sb.config({**BASE, "agentProfile": "second"})
+    system = json.loads((sb.tmp / "settings.json").read_text())
+    system["agents"]["claude"]["profiles"] = profiles  # the profiles, as this machine holds them
+    (sb.tmp / "settings.json").write_text(json.dumps(system))
+    assert orchestrate("--run-id", "0a1b2c", config=None) == 0
+    assert orchestrate.stages[0].env["CLAUDE_MODEL"] == "sonnet" and "👤 Agent profile: claude second" in capsys.readouterr().out
+    (sb.tmp / "groups/test.json").write_text(json.dumps({"agent": "copilot"}))  # the group moves on
+    assert orchestrate("--resume", "0a1b2c", config=None) == 0
+    env = orchestrate.stages[0].env
+    assert (env["AGENT"], env["CLAUDE_MODEL"]) == ("claude", "sonnet")
+    assert orchestrate("--resume", "0a1b2c", "--web", config=None) == 0  # what the page asks: as the run is
+    assert orchestrate.stages[0].env["AGENT"] == "claude"
+    assert orchestrate("--run-id", "0d0d0d", config=None) == 0  # a new one: the group's
+    assert orchestrate.stages[0].env["AGENT"] == "copilot"
 
 
 def test_branch_reaches_the_container_fresh_or_resumed(orchestrate):
@@ -418,19 +438,24 @@ def test_a_project_names_its_file_and_a_repo_on_this_machine_is_refused(sb, orch
 
 @pytest.mark.parametrize("repo, url", [("https://github.com/acme/private-widgets.git", True), (None, False), ("  ", False)])
 def test_a_projects_git_url_is_cloned_in_the_container_alone(orchestrate, projects, repo, url):
-    """No repo here: HOST_CWD is empty, and a URL is REPO_URL, for a plugin to clone."""
+    """No repo here: a URL is REPO_URL, for a plugin to clone (CFG-09)."""
     projects(repo)
     assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None, REPO_URL="from your shell") == 0
     env = orchestrate.stages[0].env
-    assert (env["HOST_CWD"], env["REPO_URL"]) == ("", repo if url else "")
+    assert env["REPO_URL"] == (repo if url else "")
     assert ("cloner" in env["ENABLED_PLUGINS"].split()) == url  # an empty repo runs nothing
 
 
-def test_without_a_project_the_checkout_launched_from_is_the_repo(sb, orchestrate):
+def test_without_a_project_or_a_group_no_run_starts_whatever_directory_it_is_in(sb, orchestrate, capsys, monkeypatch):
+    """CFG-20: a checkout with an origin is no project of its own."""
     git("init", "-q", sb.cwd, cwd=sb.tmp)
     git("remote", "add", "origin", "https://github.com/acme/here.git", cwd=sb.cwd)
-    assert orchestrate() == 0
-    assert orchestrate.stages[0].env["REPO_URL"] == "https://github.com/acme/here.git"
+    monkeypatch.chdir(sb.cwd)
+    assert orchestrate(PROJECT_CONFIG_FILE=None) == 1
+    assert "Name the project (--project NAME) or the project group (--group NAME)" in capsys.readouterr().err
+    assert orchestrate.stages == []
+    assert orchestrate(PROJECT_CONFIG_FILE=str(sb.tmp / "none.json")) == 1  # one that names no file
+    assert "No project file" in capsys.readouterr().err and orchestrate.stages == []
 
 
 # --- --group, --parent ----------------------------------------------------------------------
@@ -442,7 +467,7 @@ def test_a_project_groups_run_has_no_repo_and_the_groups_and_its_roles_settings(
     config = {**BASE, "plugins": {**BASE["plugins"], "cloner": {"repo": "https://github.com/acme/app.git"}}, "targetBranch": "main"}
     assert orchestrate("--group", "test", config=config) == 0
     env = orchestrate.stages[0].env
-    assert (env["HOST_CWD"], env["REPO_URL"], env["SANDBOX_GROUP"], env["SANDBOX_ROLE"]) == ("", "", "test", "test")
+    assert (env["REPO_URL"], env["SANDBOX_GROUP"], env["SANDBOX_ROLE"]) == ("", "test", "test")
     resolved = json.loads(env["PROJECT_CONFIG_JSON"])
     assert "group" not in resolved  # the project's own: not this run's
     assert "plugins" not in resolved and env["ENABLED_PLUGINS"] == ""  # nor are the plugins it switches on
@@ -480,14 +505,14 @@ def test_the_stages_have_the_runs_starters_environment_in_a_file_for_the_runs_ow
     runs.Stage = look
     try:
         assert orchestrate("--group", "test", CLAUDE_EFFORT="max", SOMETHING_OF_YOURS="kept",
-                           **{k: None for k in ("RUN_ID", "RUN_DATE", "RESUME", "AGENT", "HOST_CWD")}) == 0
+                           **{k: None for k in ("RUN_ID", "RUN_DATE", "RESUME", "AGENT")}) == 0
     finally:
         runs.Stage = real
     assert seen["SOMETHING_OF_YOURS"] == "kept" and seen["mode"] == "0o600"
     # Nothing of the run (what runs.run adds for its stages), and no setting of yours (CLAUDE_EFFORT).
     added = set(orchestrate.stages[0].env) - set(seen)
     assert "CLAUDE_EFFORT" not in seen
-    assert {"RUN_ID", "RUN_DATE", "SANDBOX_GROUP", "SANDBOX_ROLE", "HOST_CWD", "REPO_URL", "PROJECT_CONFIG_JSON",
+    assert {"RUN_ID", "RUN_DATE", "SANDBOX_GROUP", "SANDBOX_ROLE", "REPO_URL", "PROJECT_CONFIG_JSON",
             "ENABLED_PLUGINS", "SANDBOX_STARTER_ENV"} <= added
     assert not runs.Path(seen["path"]).exists()  # gone with the run
 

@@ -33,7 +33,7 @@ def _repos(env: dict, group: str) -> list[str]:
     for name in config.project_names(directory):
         if config.project_group(env, name) != group:
             continue
-        mine = {**env, "PROJECT_CONFIG_FILE": str(directory / f"{name}.json"), "HOST_CWD": ""}
+        mine = {**env, "PROJECT_CONFIG_FILE": str(directory / f"{name}.json")}
         try:
             config.apply_settings(mine, config.load_project(mine, group=None))
         except Die:

@@ -5,14 +5,16 @@
 # install-host.sh's, run as root: this names what is missing and the command, and never calls sudo
 # but to offer that command where sudo works without a password.
 #
-#   ./install.sh [--yes] [--dev] [--no-web] [--no-launchers] [--project DIR]... [--bind HOST]
+#   ./install.sh [--yes] [--dev] [--no-web] [--no-launchers] [--group NAME [--project DIR]...] [--bind HOST]
 #
 #   --yes           install what is missing without asking: uv and Node into your home; where sudo
 #                   works without a password, the host's part first (sudo ./install-host.sh --user you)
 #   --dev           also what the tests need: pytest, Playwright and its Chromium
 #   --no-web        skip the web UI (no Node needed): run.sh alone
 #   --no-launchers  do not link `claude-sandbox` and `claude-sandbox-web` into ~/.local/bin
-#   --project DIR   configure DIR's git repo (its origin) as a project (~/.config/claude-sandbox/projects/<its name>.json); repeatable
+#   --group NAME    the project group the --project ones are of, added to this machine's groups if new
+#   --project DIR   configure DIR's git repo (its origin) as a project of that group
+#                   (~/.config/claude-sandbox/projects/<its name>.json); repeatable, needs --group
 #   --bind HOST     the systemd service listens on HOST (a name or address, e.g. a VPN's) instead of
 #                   loopback; later runs without it keep it. There is no login (it passes --insecure-no-login):
 #                   bind only a private network, or use drivers/web/serve-oauth.sh instead
@@ -21,10 +23,10 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-YES=0 DEV=0 WEB=1 LAUNCHERS=1 PROJECTS=() BIND=""
+YES=0 DEV=0 WEB=1 LAUNCHERS=1 PROJECTS=() GROUP="" BIND=""
 NODE_MIN=20.19  # what the web UI's build (Vite) needs: web/package.json's engines
 
-usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     -y|--yes) YES=1 ;;
@@ -33,6 +35,8 @@ while [ $# -gt 0 ]; do
     --no-launchers) LAUNCHERS=0 ;;
     --project) [ $# -ge 2 ] || { echo "--project needs a directory." >&2; usage 1 >&2; }
       PROJECTS+=("$2"); shift ;;
+    --group) [ $# -ge 2 ] || { echo "--group needs a project group's name." >&2; usage 1 >&2; }
+      GROUP=$2; shift ;;
     --bind) [ $# -ge 2 ] || { echo "--bind needs a host." >&2; usage 1 >&2; }
       BIND=$2; shift ;;
     -h|--help) usage ;;
@@ -40,6 +44,12 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+# A project is of a group (CFG-19): said before anything changes.
+if [ ${#PROJECTS[@]} -gt 0 ] && [ -z "$GROUP" ]; then
+  echo "❌ --project needs --group NAME: the project group the projects are of." >&2; exit 1
+fi
+[ -z "$GROUP" ] || [[ "$GROUP" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] ||
+  { echo "❌ --group $GROUP: a group's name is letters, digits, '_', '-' and '.'." >&2; exit 1; }
 
 say()  { printf '%s\n' "$*"; }
 step() { printf '\n▸ %s\n' "$*"; }
@@ -180,9 +190,18 @@ if [ "$WEB" = 1 ]; then
   (cd "$here/web" && npm ci --no-audit --no-fund && npm run build)
   ok "built: $here/web/dist"
 
+fi
+
+if [ -n "$GROUP" ]; then
   step "Projects"
-  listing="$HOME/.config/claude-sandbox/projects"
+  config="$HOME/.config/claude-sandbox"
+  listing="$config/projects"
   mkdir -p "$listing"
+  # The group, among this machine's (its settings' "groups"), once.
+  settings="$config/settings.json"
+  [ -s "$settings" ] || echo '{}' >"$settings"
+  jq --arg g "$GROUP" 'if (.groups // []) | index($g) then . else .groups = ((.groups // []) + [$g]) end' "$settings" >"$settings.tmp" &&
+    mv -f "$settings.tmp" "$settings"
   for project in ${PROJECTS[@]+"${PROJECTS[@]}"}; do
     [ -d "$project" ] || die "--project $project: no such directory."
     project=$(cd "$project" && pwd)
@@ -190,9 +209,9 @@ if [ "$WEB" = 1 ]; then
     [ -e "$file" ] && continue
     # A project's repo is a git URL, cloned in the container alone: the checkout's origin.
     url=$(git -C "$project" remote get-url origin 2>/dev/null) || die "--project $project: no git checkout with an 'origin' remote."
-    jq -n --arg repo "$url" '{plugins: {"git-workspace": {repo: $repo}}}' >"$file"
+    jq -n --arg group "$GROUP" --arg repo "$url" '{group: $group, plugins: {"git-workspace": {repo: $repo}}}' >"$file"
   done
-  ok "$listing ($(find "$listing" -maxdepth 1 -name '[!.]*.json' | wc -l) configured)"
+  ok "group $GROUP; $listing ($(find "$listing" -maxdepth 1 -name '[!.]*.json' | wc -l) configured)"
 fi
 
 if [ "$LAUNCHERS" = 1 ]; then
@@ -297,12 +316,12 @@ UNIT
 fi
 
 step "Done"
-say "  A project is a file in ~/.config/claude-sandbox/projects, its name the file's:"
-say "    echo '{\"plugins\": {\"git-workspace\": {\"repo\": \"https://github.com/owner/repo\"}}}' > ~/.config/claude-sandbox/projects/my-app.json"
+say "  A project is a file in ~/.config/claude-sandbox/projects, its name the file's, of a project group of ~/.config/claude-sandbox/settings.json:"
+say "    echo '{\"group\": \"work\", \"plugins\": {\"git-workspace\": {\"repo\": \"https://github.com/owner/repo\"}}}' > ~/.config/claude-sandbox/projects/my-app.json"
 say "    # git-workspace's \"repo\": a git URL; the web UI's gear edits its settings"
 say "    claude-sandbox --project my-app # or $here/run.sh --project my-app"
 if [ "$WEB" = 1 ]; then
-  say "  The web UI, for every project in ${listing/#$HOME/\~}:"
+  say "  The web UI, for every project in ~/.config/claude-sandbox/projects:"
   say "    claude-sandbox-web              # http://127.0.0.1:8787"
   [ -z "$BIND" ] || say "  The service: http://$BIND:8787"
 fi

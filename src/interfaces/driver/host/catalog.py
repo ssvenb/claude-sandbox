@@ -43,9 +43,11 @@ def plugins(env=None) -> list[tuple[str, dict]]:
 
 
 def agents(env=None) -> list[tuple[str, dict]]:
-    """Every agent, by name, with its manifest."""
+    """Every agent, by name, with its manifest and the "profiles" setting the sandbox gives it
+    (config.with_profiles)."""
     env = os.environ if env is None else env
-    return _each(agent_root(env), "agent.json")
+    sandbox = config.kernel(env)
+    return [(n, config.with_profiles(m, sandbox)) for n, m in _each(agent_root(env), "agent.json")]
 
 
 def owners(env=None) -> list[config.Owner]:

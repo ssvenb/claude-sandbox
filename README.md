@@ -3,8 +3,8 @@
 A Docker sandbox for running CLI coding agents autonomously.
 
 The core is repo- and agent-agnostic: it builds an image, starts a container, and launches the
-selected agent with every permission prompt disabled. Which agent that is comes from **`AGENT`**
-(see [agents/](agents)); everything opinionated — GitHub authentication, cloning a repo, pinning
+selected agent with every permission prompt disabled. Which agent that is, and with which of its
+profiles (its token, model, effort, version), is each project group's (see [agents/](agents)); everything opinionated — GitHub authentication, cloning a repo, pinning
 the agent to a branch, mounting your `~/.claude` — lives in **plugins** that can be switched off
 individually. With the defaults, the GitHub App private key never leaves your machine — tokens are
 minted and refreshed on the host, and the container only sees the current short-lived installation
@@ -16,19 +16,23 @@ token — and each run works on its own
 ```bash
 ./install.sh              # once: checks the host, creates the uv environment, builds the web UI,
                           # links `claude-sandbox` and `claude-sandbox-web` into ~/.local/bin
-# every project is part of a project group, defined in this machine's settings
-echo '{"groups": ["work"]}' > ~/.config/claude-sandbox/settings.json
-# a group may have settings of its own, which every project of it shares: who works on the repo
-# (its branch prefix, commit author, branch guard)
+# every project is part of a project group, defined in this machine's settings, beside each agent's
+# profiles (what it runs with: its token, model, effort, version)
+echo '{"groups": ["work"], "agents": {"claude": {"profiles": [{"name": "team", "auth": "team-token", "model": "opus"}]}}}' \
+  > ~/.config/claude-sandbox/settings.json
+# a group may have settings of its own, which every project of it shares: which agent runs, with
+# which profile (its first unless it names another), who works on the repo (its branch prefix,
+# commit author, branch guard)
 mkdir -p ~/.config/claude-sandbox/groups
-echo '{"plugins": {"git-workspace": {"branchPrefix": "work"}}}' > ~/.config/claude-sandbox/groups/work.json
+echo '{"agent": "claude", "agentProfile": "team", "plugins": {"git-workspace": {"branchPrefix": "work"}}}' \
+  > ~/.config/claude-sandbox/groups/work.json
 # a role is a briefing and, per project group, its authentication methods there (see "Authentications")
 echo '{"coder": {"briefing": "Open a pull request.", "groupSettings": {"work": {"plugins": {
   "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}}}}}' \
   > ~/.config/claude-sandbox/roles.json
 # a project is a file: ~/.config/claude-sandbox/projects/<name>.json, its group, its repo (git-workspace's
 # "repo": a git URL) and its settings (the web UI's gear edits the file). It is the
-# only place a project, its agent and its plugins are configured.
+# only place a project and its plugins are configured.
 echo '{"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/me/my-repo"}}}' \
   > ~/.config/claude-sandbox/projects/my-repo.json
 claude-sandbox --project my-repo                   # build + fresh run (generates a RUN_ID); the same as <checkout>/run.sh

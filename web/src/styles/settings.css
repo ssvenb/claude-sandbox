@@ -123,7 +123,7 @@
          border-color: transparent; background: color-mix(in srgb, var(--link) 11%, transparent); }
   .add::before { content: "+"; margin-right: 6px; font-weight: 400; }
   .add:hover { border-color: color-mix(in srgb, var(--link) 45%, transparent); }
-  .remove { flex: none; border-color: transparent; color: var(--muted); padding: 2px 8px; }
+  .remove, .move { flex: none; border-color: transparent; color: var(--muted); padding: 2px 8px; }
   .remove:hover { color: var(--fail); background: var(--fail-wash); }
   .rows { display: grid; }
   .rows > .error { margin: 0; padding: 4px 0 8px; color: var(--fail); }

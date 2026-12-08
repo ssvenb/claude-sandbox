@@ -34,3 +34,18 @@ case "${CLAUDE_EFFORT:-}" in
   *) die "The claude agent's reasoning effort must be one of: low, medium, high, xhigh, max (got: $CLAUDE_EFFORT)" ;;
 esac
 pass_env CLAUDE_MODEL  # unset: opus (launch.sh, chat.mjs)
+
+# Environment variables of the profile's (SET-55), for agent-init.sh to put in Claude Code's
+# settings: never one that carries its credentials, or their way (the proxy's).
+if [ -n "${CLAUDE_ENV:-}" ]; then
+  jq -e 'type == "object"' <<<"$CLAUDE_ENV" >/dev/null 2>&1 ||
+    die "The claude agent's environment variables must be an object of names and values (got: $CLAUDE_ENV)"
+  while IFS= read -r name; do
+    [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "The claude agent's environment variable '$name' is not a variable's name (letters, digits and _)"
+    case "$name" in
+      ANTHROPIC_BASE_URL|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN)
+        die "The claude agent's environment variable $name is the sandbox's own: Claude Code's credentials stay on this machine (pick its OAuth token in the profile)" ;;
+    esac
+  done < <(jq -r 'keys[]' <<<"$CLAUDE_ENV")
+  pass_value CLAUDE_ENV "$(jq -c 'map_values(tostring)' <<<"$CLAUDE_ENV")"
+fi

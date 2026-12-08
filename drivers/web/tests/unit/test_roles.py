@@ -164,3 +164,51 @@ def test_a_groups_settings_are_checked_before_they_are_written(home, name, confi
     with pytest.raises((ValueError, errors.NotFound), match=error):
         roles.write_group(name, config)
     assert not (home / "groups").exists()
+
+
+@pytest.fixture
+def profiles(home):
+    """Two agents, the sandbox's agent and agentProfile a group's, claude's model a profile's."""
+    (home / "kernel.json").write_text(json.dumps({"settings": [
+        {"key": "agent", "scope": "group", "type": "enum", "default": "claude"},
+        {"key": "agentProfile", "scope": "group", "type": "enum", "choicesOf": "agent"}]}))
+    for name in ("claude", "copilot"):
+        (home / f"agents/{name}").mkdir()
+        (home / f"agents/{name}/agent.json").write_text(json.dumps({"settings": [{"key": "model", "scope": "profile", "type": "string"}]}))
+    roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": [{"name": "a"}, {"name": "b", "model": "opus"}]}}}, [])
+    return home
+
+
+def test_a_groups_agent_profile_is_one_of_its_agents_profiles(profiles):
+    """WEB-158: the group's form offers its agent's profiles; the server takes nothing else."""
+    from domain import projects
+    [spec] = [s for s in projects.kernel_manifest()["settings"] if s["key"] == "agentProfile"]
+    assert spec["choicesBy"] == {"claude": ["a", "b"], "copilot": []}
+    roles.write_group("work", {"agentProfile": "b"})  # claude's, the default agent
+    with pytest.raises(ValueError, match=r"\.agentProfile is not a valid enum"):
+        roles.write_group("work", {"agent": "copilot", "agentProfile": "b"})
+    roles.write_group("work", {"agent": "copilot"})
+
+
+@pytest.mark.parametrize("found, error", [
+    ([{"name": "a b"}], r"profiles\[0\]\.name must be 1 to 64 letters"),
+    ([{"name": "a"}, {"name": "a"}], "a second profile named 'a'"),
+    ([{"model": "x"}], r"profiles\[0\]\.name must be"),
+    ([{"name": "a", "model": 1}], r"\.model is not a valid string"),
+])
+def test_a_profile_is_checked_before_it_is_written(profiles, found, error):
+    """SET-47, WEB-159: its name, once per agent; each of its settings as declared."""
+    with pytest.raises(ValueError, match=error):
+        roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": found}}}, [])
+    with pytest.raises(ValueError, match=r"\.model belongs in an agent's profile"):  # CFG-18
+        roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"model": "opus"}}}, [])
+
+
+def test_a_profile_a_group_runs_with_is_not_deleted(profiles):
+    """WEB-160: refused, naming the group; moved or renamed but for that one, fine."""
+    roles.write_group("work", {"agentProfile": "b"})
+    with pytest.raises(errors.Conflict, match=r"the one group work \(claude b\) run with"):
+        roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": [{"name": "a"}]}}}, [])
+    roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": [{"name": "b"}, {"name": "c"}]}}}, [])
+    roles.write_group("work", {"agent": "copilot"})  # another agent's group: claude's b is no longer named
+    roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": []}}}, [])

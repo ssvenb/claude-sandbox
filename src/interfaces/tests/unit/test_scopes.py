@@ -20,10 +20,11 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
     assert at("groups") == "system"
     assert scopes.OWN_KEYS["group"] == ()  # a group's file holds declared settings alone
     assert at("briefing") == at("label") == at("description") == at("groupSettings") == "role"
-    assert at("agent") == at("agentVersion") == "project"
-    assert at("agents", "claude", "effort") == at("agents", "claude", "model") == "project"
+    assert at("agent") == at("agentProfile") == "group"  # which agent a group runs, with which profile (SET-48, SET-49)
+    assert at("agentVersion") == at("agents", "claude", "effort") == at("agents", "claude", "model") == "profile"
+    assert at("agents", "claude", "auth") == at("agents", "copilot", "auth") == at("agents", "deepseek", "apiUrl") == "profile"
     assert at("agents", "claude", "homeDir") == at("agents", "claude", "homeMount") == "system"  # a setting's own scope
-    assert at("agents", "claude", "auth") == at("agents", "copilot", "auth") == "system"
+    assert at("agents", "claude", "profiles") == at("agents", "deepseek", "profiles") == "system"  # SET-45
     assert at("plugins", "agent-status", "webhook") == at("plugins", "agent-status", "enabled") == "project"
     assert at("plugins", "token-auth", "tokens") == "role"  # what a role assigns per group
     assert at("targetBranch") == "role"  # where a role's work lands, per group: the sandbox's own, git and forges read it
@@ -37,22 +38,22 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
 
 
 def test_split_and_merge_are_each_others_inverse(owners):
-    whole = {"group": "work", "agent": "claude", "groups": ["work"],
+    whole = {"group": "work", "agent": "claude", "agentVersion": "1", "groups": ["work"],
              "agents": {"claude": {"effort": "high", "homeDir": "/h"}},
              "plugins": {"token-auth": {"tokens": []}, "git-workspace": {"repo": "u", "baseBranch": "main", "branchGuard": False},
                          "ca-certs": {"enabled": True}}}
     parts = scopes.split(whole, owners)
     assert parts == {
         "system": {"groups": ["work"], "agents": {"claude": {"homeDir": "/h"}}, "plugins": {"ca-certs": {"enabled": True}}},
-        "group": {"plugins": {"git-workspace": {"branchGuard": False}}},
+        "group": {"agent": "claude", "plugins": {"git-workspace": {"branchGuard": False}}},
         "role": {"plugins": {"token-auth": {"tokens": []}}},
-        "project": {"group": "work", "agent": "claude", "agents": {"claude": {"effort": "high"}},
-                    "plugins": {"git-workspace": {"repo": "u", "baseBranch": "main"}}}}
+        "project": {"group": "work", "plugins": {"git-workspace": {"repo": "u", "baseBranch": "main"}}},
+        "profile": {"agentVersion": "1", "agents": {"claude": {"effort": "high"}}}}
     assert scopes.merge(parts, owners) == whole
 
 
 def test_merge_takes_from_each_file_only_its_own_keys(owners):
-    merged = scopes.merge({"project": {"agent": "copilot", "plugins": {"token-auth": {"tokens": [1]}}},
+    merged = scopes.merge({"group": {"agent": "copilot", "plugins": {"token-auth": {"tokens": [1]}}},
                            "role": {"agent": "claude", "plugins": {"token-auth": {"tokens": [2]}}}, "system": {}}, owners)
     assert merged == {"agent": "copilot", "plugins": {"token-auth": {"tokens": [2]}}}
 
@@ -67,6 +68,17 @@ def test_misplaced_keys_are_named_with_the_file_they_belong_in(owners):
     assert scopes.misplaced({"plugins": {"git-workspace": {"repo": "x"}}, "groups": []}, "system", owners) == [
         '.plugins["git-workspace"].repo belongs in the project\'s file']
     assert scopes.misplaced({"groups": []}, "project", owners) == [".groups belongs in the sandbox's settings"]
+
+
+def test_an_agents_and_its_profiles_settings_are_refused_outside_their_files_naming_them(owners):
+    """CFG-18: a project's file sets no agent, no version, nothing of a profile; the machine's sets a
+    profile's settings only in a profile."""
+    assert scopes.misplaced({"group": "g", "agent": "copilot", "agentVersion": "1", "agents": {"claude": {"model": "opus"}}},
+                            "project", owners) == [".agent belongs in the project group's settings",
+                                                   '.agentVersion belongs in an agent\'s profile (.agents["<agent>"].profiles in the sandbox\'s settings)',
+                                                   '.agents["claude"].model belongs in an agent\'s profile (.agents["<agent>"].profiles in the sandbox\'s settings)']
+    assert scopes.misplaced({"agents": {"claude": {"auth": "t", "homeMount": True, "profiles": [{"name": "a", "auth": "t"}]}}},
+                            "system", owners) == ['.agents["claude"].auth belongs in an agent\'s profile (.agents["<agent>"].profiles in the sandbox\'s settings)']
 
 
 def test_a_roles_part_is_what_it_sets_for_the_group(owners):
@@ -85,7 +97,7 @@ def test_a_roles_part_is_what_it_sets_for_the_group(owners):
         scopes.role_part({"groupSettings": {"work": {"briefing": "B", "group": "g"}}}, "work")
     # The sandbox's own settings of scope "role" sit at its top level (where every other one is misplaced).
     assert scopes.role_part({"groupSettings": {"work": {"targetBranch": "develop"}}}, "work") == {"targetBranch": "develop"}
-    assert scopes.misplaced({"targetBranch": "develop", "agent": "claude"}, "role", owners) == [".agent belongs in the project's file"]
+    assert scopes.misplaced({"targetBranch": "develop", "agent": "claude"}, "role", owners) == [".agent belongs in the project group's settings"]
 
 
 def test_the_groups_are_the_systems_names():
@@ -142,7 +154,7 @@ def test_the_run_takes_the_first_role_its_auth_for_the_projects_group_the_groups
     run = sb.staged('echo "$GH_AUTH $BASE_BRANCH $CA_CERTS_DIR"', SANDBOX_ROLE="coder").ok()
     assert run.out.endswith("w trunk /certs\n")
     for role in ("coder", "reviewer"):
-        assert sb.plugin("git-workspace", HOST_CWD="", SANDBOX_ROLE=role).ok().env["BRANCH_PREFIX"] == "coder"
+        assert sb.plugin("git-workspace", SANDBOX_ROLE=role).ok().env["BRANCH_PREFIX"] == "coder"
 
 
 def test_a_roles_target_branch_for_the_projects_group_reaches_the_stages(sb):
@@ -180,7 +192,7 @@ def test_another_group_takes_the_roles_settings_and_its_own(sb):
     files(sb, {"group": "home"}, {"coder": {"groupSettings": per_group()}}, WORK, {"work": git(userName="W"), "home": git(userName="H")})
     plugins = config.load_project(sb._env({})).config["plugins"]
     assert plugins["token-auth"] == {"tokens": TOKENS["home"]} and plugins["git-workspace"] == {"userName": "H"}
-    assert sb.plugin("git-workspace", HOST_CWD="").ok().env["GIT_USER_NAME"] == "H"
+    assert sb.plugin("git-workspace").ok().env["GIT_USER_NAME"] == "H"
 
 
 def test_without_roles_a_project_runs_as_none(sb):
@@ -235,3 +247,79 @@ def test_the_files_are_next_to_the_authentications_by_default(sb):
         "/home/u/.config/claude-sandbox/roles.json", "/home/u/.config/claude-sandbox/settings.json")
     assert str(scopes.roles_file({**env, "XDG_CONFIG_HOME": "/x", "SANDBOX_ROLES_FILE": ""})) == "/x/claude-sandbox/roles.json"
     assert str(scopes.system_file({"SANDBOX_SETTINGS_FILE": "/s.json"})) == "/s.json"
+
+
+# --- the agent's profiles (SET-45..52, SET-54) ------------------------------------------------
+
+PROFILES = {"groups": ["work"], "agents": {"claude": {"homeMount": True, "profiles": [
+    {"name": "login", "effort": "high"},
+    {"name": "team", "auth": "team-token", "model": "opus", "agentVersion": "2.0.1", "env": {"MY_FLAG": "1"}}]}}}
+
+
+def test_a_group_runs_its_agent_with_its_first_profile_unless_it_names_another(sb):
+    """SET-45, SET-46, SET-48, SET-49: the group's agent; the profile laid in where each setting is
+    declared (the sandbox's agentVersion at the top, the agent's in its section)."""
+    files(sb, {"group": "work"}, {}, PROFILES, {"work": {}})
+    first = config.load_project(sb._env({}))
+    assert (first.agent, first.profile, first.config["agents"]["claude"]) == ("claude", "login", {"homeMount": True, "effort": "high", "profiles": PROFILES["agents"]["claude"]["profiles"]})
+    files(sb, {"group": "work"}, {}, PROFILES, {"work": {"agent": "claude", "agentProfile": "team"}})
+    env = sb._env({})
+    team = config.load_project(env)
+    assert (team.agent, team.profile, team.config["agentVersion"]) == ("claude", "team", "2.0.1")
+    config.apply_settings(env, team)
+    assert (env["AGENT"], env["CLAUDE_AUTH"], env["CLAUDE_MODEL"], env["AGENT_VERSION"]) == ("claude", "team-token", "opus", "2.0.1")
+    assert json.loads(env["CLAUDE_ENV"]) == {"MY_FLAG": "1"}  # SET-55: the claude agent's own, a profile's too
+    assert "CLAUDE_EFFORT" not in env  # the other profile's
+
+
+def test_an_agent_without_profiles_runs_on_the_defaults(sb):
+    """SET-50, SET-52: nothing laid in; the agent's login (homeMount) is the machine's."""
+    files(sb, {"group": "work"}, {}, PROFILES, {"work": {"agent": "copilot"}})
+    env = sb._env({})
+    project = config.load_project(env)
+    assert (project.agent, project.profile) == ("copilot", "")
+    config.apply_settings(env, project)
+    assert env["AGENT"] == "copilot" and "COPILOT_AUTH" not in env and "AGENT_VERSION" not in env
+
+
+def test_a_profile_the_group_names_that_is_not_there_is_refused_naming_the_agents_profiles(sb):
+    """SET-51."""
+    files(sb, {"group": "work"}, {}, PROFILES, {"work": {"agentProfile": "gone"}})
+    with pytest.raises(driver.Die, match=r"the profile 'gone' of the claude agent.*\(its profiles: login, team\)"):
+        config.load_project(sb._env({}))
+    files(sb, {"group": "work"}, {}, PROFILES, {"work": {"agent": "copilot", "agentProfile": "login"}})
+    with pytest.raises(driver.Die, match=r"its profiles: none"):
+        config.load_project(sb._env({}))
+
+
+@pytest.mark.parametrize("profiles, message", [
+    ([{"name": ""}], r"profiles\[0\]\.name must be 1 to 64 letters"),
+    ([{"name": "a b"}], r"profiles\[0\]\.name must be 1 to 64"),
+    ([{"name": "x" * 65}], r"profiles\[0\]\.name must be 1 to 64"),
+    ([{}], r"profiles\[0\]\.name must be"),
+    ([{"name": "a"}, {"name": "a"}], "a second profile named 'a'"),
+    ({"name": "a"}, "must be a list of profiles"),
+    ([{"name": "a", "homeMount": True}], "holds homeMount, which is no setting of a profile"),
+])
+def test_a_profile_badly_named_or_named_twice_is_refused(sb, profiles, message):
+    """SET-47, SET-46."""
+    files(sb, {"group": "work"}, {}, {"groups": ["work"], "agents": {"claude": {"profiles": profiles}}}, {"work": {}})
+    with pytest.raises(driver.Die, match=message):
+        config.load_project(sb._env({}))
+    assert config.PROFILE_NAME.fullmatch("A_b-9" + "x" * 59)
+
+
+def test_a_resumed_run_keeps_the_agent_and_profile_it_started_with(sb):
+    """SET-54: whatever the group names by then; a profile gone since is refused, none stays none."""
+    files(sb, {"group": "work"}, {}, PROFILES, {"work": {"agent": "copilot"}})
+    pinned = config.load_project(sb._env({}), pinned={"agent": "claude", "profile": "team"})
+    assert (pinned.agent, pinned.profile, pinned.config["agent"]) == ("claude", "team", "claude")
+    none = config.load_project(sb._env({}), pinned={"agent": "claude", "profile": ""})
+    assert (none.agent, none.profile, "effort" in none.config["agents"]["claude"]) == ("claude", "", False)
+    with pytest.raises(driver.Die, match="The run was started with the profile 'old'"):
+        config.load_project(sb._env({}), pinned={"agent": "claude", "profile": "old"})
+    env = sb._env({})
+    config.pin(env, "abc123", pinned)
+    assert config.read_pinned(env, "abc123") == {"agent": "claude", "profile": "team"}
+    assert config.read_pinned(env, "def456") is None
+    assert config.pinned_file(env, "abc123") == sb.home / ".local/state/claude-sandbox/runs/abc123.json"

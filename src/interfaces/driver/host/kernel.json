@@ -1,5 +1,5 @@
 {
-  "description": "The sandbox itself: which agent runs, and its version; where a role's work lands.",
+  "description": "The sandbox itself: which agent a project group runs, with which of its profiles, and the agent's version; where a role's work lands.",
   "sections": [
     {
       "key": "general",
@@ -9,29 +9,37 @@
     {
       "key": "agent",
       "title": "Agent",
-      "description": "Which agent runs, its version, and how it works: what the agents and the plugins set about the agent itself."
+      "description": "Which agent a project group runs, with which of its profiles, and how it works: what the agents and the plugins set about the agent itself."
     },
     {
       "key": "agents",
       "title": "Agents",
-      "description": "What each agent takes from this machine: its config directory, whether it is mounted, the token it runs with."
+      "description": "What each agent takes from this machine: its config directory, whether it is mounted, its profiles (the token, model, effort and version it runs with)."
     }
   ],
   "settings": [
     {
       "key": "agent",
-      "scope": "project",
+      "scope": "group",
       "section": "agent",
       "env": "AGENT",
       "type": "enum",
       "label": "Agent",
-      "description": "Which CLI agent runs in the sandbox.",
+      "description": "Which CLI agent every session of the group runs, the group's own run among them.",
       "default": "claude"
     },
     {
-      "key": "agentVersion",
-      "scope": "project",
+      "key": "agentProfile",
+      "scope": "group",
       "section": "agent",
+      "type": "enum",
+      "label": "Agent profile",
+      "description": "Which of the agent's profiles (the menu's Agents) its sessions run with. Unset: its first.",
+      "choicesOf": "agent"
+    },
+    {
+      "key": "agentVersion",
+      "scope": "profile",
       "env": "AGENT_VERSION",
       "type": "string",
       "label": "Agent version",

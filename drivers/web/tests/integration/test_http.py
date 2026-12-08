@@ -155,11 +155,11 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     assert "defaultEnabled" not in virt and virt["description"] and virt["example"]["kvm"] is True
     assert [(s["key"], s["scope"]) for s in virt["settings"]] == [("docker", "project"), ("kvm", "project")]
     assert next(p for p in got["plugins"] if p["name"] == "permissions")["scope"] == "project"
-    assert any(s["key"] == "agent" and s["scope"] == "project" for s in got["kernel"]["settings"])  # and the sandbox's own
+    assert any(s["key"] == "agent" and s["scope"] == "group" for s in got["kernel"]["settings"])  # and the sandbox's own
     claude = next(a for a in got["agents"] if a["name"] == "claude")
-    assert any(s["key"] == "effort" for s in claude["settings"])
+    assert any(s["key"] == "effort" and s["scope"] == "profile" for s in claude["settings"])
 
-    config = {"group": "work", "agent": "claude", "agents": {"claude": {"effort": "high"}},
+    config = {"group": "work",
               "plugins": {"git-workspace": {"repo": "https://github.com/o/r"}, "virtualization": {"kvm": True}, "dev-server": {"command": "make"},
                           "permissions": {"sudo": True}, "vs-code": {"enabled": True}},
               "mine": [1]}  # whatever else the file holds is the page's to keep
@@ -178,6 +178,7 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
                 {"plugins": {"token-auth": {"tokens": []}}}, {"plugins": {"git-workspace": {"userName": "Bot"}}},
                 {"plugins": {"upstream-proxy": {"enabled": True}}},  # no switch: its routes run it
                 {"agents": {"claude": {"homeDir": "/h"}}},
+                {"agent": "claude"}, {"agentVersion": "1"}, {"agents": {"claude": {"effort": "high"}}},  # CFG-18: a group's, a profile's
                 {"briefing": "B"}, {"group": "nobody"}, {"group": None}):
         assert put({"group": "work", **bad}).status == 400
     assert json.loads(file.read_text()) == config  # none of them touched it

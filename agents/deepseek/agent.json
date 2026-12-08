@@ -15,7 +15,7 @@
   "settings": [
     {
       "key": "model",
-      "section": "agent",
+      "scope": "profile",
       "env": "DEEPSEEK_MODEL",
       "type": "string",
       "label": "Model",
@@ -24,7 +24,7 @@
     },
     {
       "key": "apiUrl",
-      "scope": "system",
+      "scope": "profile",
       "env": "DEEPSEEK_API_URL",
       "type": "string",
       "label": "API URL",
@@ -35,7 +35,7 @@
     },
     {
       "key": "auth",
-      "scope": "system",
+      "scope": "profile",
       "env": "DEEPSEEK_AUTH",
       "type": "auth",
       "auth": "api-key",

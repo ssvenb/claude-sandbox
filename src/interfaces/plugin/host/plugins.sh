@@ -189,9 +189,9 @@ plugins_host_stage() {
 WORKSPACE_MIRROR=""
 workspace_mirror() {
   [ -z "$WORKSPACE_MIRROR" ] || return 0
-  # Named after the checkout, or for a git-URL project (no checkout) after the repo in the URL.
+  # Named after the repo in the project's URL.
   local repo_name
-  repo_name=$(basename "${HOST_CWD:-${REPO_URL:-repo}}" .git)
+  repo_name=$(basename "${REPO_URL:-repo}" .git)
   WORKSPACE_MIRROR="$WORKSPACE_MIRRORS/${repo_name##*:}-$RUN_DATE-$RUN_ID"
   # On --resume the date segment is the day the run was created, not today: reuse the directory
   # that already carries this RUN_ID rather than opening a second one for the same run.

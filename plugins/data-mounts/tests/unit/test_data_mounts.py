@@ -13,6 +13,6 @@ def test_data_mounts_the_projects_own_directory(sb, config, mode):
 
 def test_data_mounts_names_the_directory_after_the_repo_without_a_project_file(sb):
     data = sb.tmp / "xdg/claude-sandbox/data/my-repo"
-    run = sb.plugin("data-mounts", HOST_CWD="", REPO_URL="https://github.com/me/my-repo.git",
+    run = sb.plugin("data-mounts", REPO_URL="https://github.com/me/my-repo.git",
                     XDG_DATA_HOME=sb.tmp / "xdg")
     assert run.ok().mounts == [f"{data}:/data"]

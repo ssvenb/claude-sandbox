@@ -216,6 +216,21 @@ describe('SettingsCards', () => {
       expect(card('plugin-tokens').querySelector('.fields .field')).toBeNull();  // its switch only: its tokens are a role's
     });
 
+    it("a group's agent profile is a choice of its agent's profiles, the agent's default while it is unset (WEB-158)", () => {
+      const withProfiles: ProjectConfig = { ...declared, kernel: { sections, settings: [
+        { key: 'agent', label: 'Agent', type: 'enum', choices: ['claude', 'copilot'], default: 'claude', section: 'agent', scope: 'group' },
+        { key: 'agentProfile', label: 'Agent profile', type: 'enum', section: 'agent', scope: 'group', choicesOf: 'agent',
+          choices: ['a', 'b', 'c'], choicesBy: { claude: ['a', 'b'], copilot: ['c'] } }] }, agents: [], plugins: [] };
+      const draft: JsonObject = {};
+      inForm(() => <SettingsCards declared={withProfiles} scope="group" draft={draft} query="" />);
+      const options = () => [...document.querySelector<HTMLSelectElement>('select[name=agentProfile]')!.options].map(o => o.value);
+      expect(options()).toEqual(['', 'a', 'b']);
+      fireEvent.change(document.querySelector<HTMLSelectElement>('select[name=agent]')!, { target: { value: 'copilot' } });
+      expect(options()).toEqual(['', 'c']);
+      fireEvent.change(document.querySelector<HTMLSelectElement>('select[name=agentProfile]')!, { target: { value: 'c' } });
+      expect(draft).toEqual({ agent: 'copilot', agentProfile: 'c' });
+    });
+
     it("splits a section by owner into one each, an agent's own rows (an action) under its settings", () => {
       const rows = { claude: [actionRow('agents.claude.row-0', 'Sign in', <button type="button">Sign in</button>)] };
       inForm(() => <SettingsCards declared={scoped} scope="system" draft={{}} query="" shows={c => c === 'agents'} agentRows={rows} byOwner />);

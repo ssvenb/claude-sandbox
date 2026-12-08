@@ -108,7 +108,6 @@ class Sandbox:
             "HOME": str(self.home),
             "LANG": "C.UTF-8",
             "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker (#154)
-            "HOST_CWD": str(self.cwd),
             "RUN_ID": "abc123",
             "RUN_DATE": "20260102",
             "RESUME": "0",
@@ -120,8 +119,18 @@ class Sandbox:
         (interfaces/driver/host/scopes.py): the project's file (in its group, "test" unless it names one),
         that group's settings, the sandbox's own settings (which define that group) and the role `role` (the only one,
         when there is anything of it: its briefing, label and description, and its settings of
-        scope "role" (token-auth's tokens) for the project's group)."""
+        scope "role" (token-auth's tokens) for the project's group). What belongs in an agent's
+        profile (its token, model, effort, the agent's version) is its one profile, "test"."""
         parts = scopes.split(data, host_config.declared(self.env))
+        if profile := parts.pop("profile"):
+            run = data.get("agent") or self.env.get("AGENT") or "claude"
+            agents = profile.pop("agents", {})
+            if profile:  # the sandbox's own (agentVersion): the run's agent's profile
+                agents[run] = {**profile, **agents.get(run, {})}
+            for agent, fields in agents.items():
+                if not (host_config.agent_root(self.env) / agent / "agent.json").is_file():
+                    continue  # no such agent: running it says so
+                parts["system"].setdefault("agents", {}).setdefault(agent, {})["profiles"] = [{"name": "test", **fields}]
         path = self.tmp / "project.json"
         roles, system = self.tmp / "roles.json", self.tmp / "settings.json"
         group = parts["project"].setdefault("group", "test")
@@ -198,8 +207,6 @@ cd "{REPO}"
         """snippet in a stage's shell: the project's config loaded and its settings applied by
         the driver interface first, as run.sh does (a refusal there fails the Run)."""
         merged = self._env(env)
-        # REPO_URL as runs.py resolves it, unless the test names one: a URL repo's, else the checkout's origin.
-        merged["REPO_URL"] = merged.get("REPO_URL") or host_config.repo_url(merged.get("HOST_CWD") or "", "")
         try:
             project = host_config.load_project(merged)
             host_config.apply_settings(merged, project)

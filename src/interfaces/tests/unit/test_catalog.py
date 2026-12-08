@@ -30,8 +30,22 @@ def shipped(tmp_path, monkeypatch):
 
 def test_the_plugins_and_agents_are_listed_by_name_with_their_manifests_and_a_broken_one_left_out(shipped):
     assert catalog.plugins() == [("a", {"settings": [{"key": "x", "env": "A_X"}]}), ("b", {"description": "B"})]
-    assert catalog.agents() == [("claude", {"signIn": ["claude", "login"]})]
+    [(name, manifest)] = catalog.agents()
+    assert (name, manifest["signIn"]) == ("claude", ["claude", "login"])
     assert catalog.kernel() == {"settings": [{"key": "agent", "env": "AGENT", "type": "enum", "choices": ["claude"]}]}
+
+
+def test_each_agent_has_its_profiles_of_what_the_sandbox_and_it_declare_of_scope_profile(shipped):
+    """SET-45, SET-46: a list of this machine's settings, each profile a name and the settings of a profile."""
+    (shipped / "kernel.json").write_text(json.dumps({"settings": [{"key": "agentVersion", "scope": "profile"}, {"key": "agent"}]}))
+    (shipped / "agents/claude/agent.json").write_text(json.dumps(
+        {"settings": [{"key": "auth", "scope": "profile"}, {"key": "homeMount", "scope": "system"}]}))
+    [(_, manifest)] = catalog.agents()
+    profiles = manifest["settings"][-1]
+    assert (profiles["key"], profiles["scope"], profiles["type"], profiles["items"]["title"]) == ("profiles", "system", "list", "name")
+    assert [f["key"] for f in profiles["items"]["fields"]] == ["name", "agentVersion", "auth"]
+    assert profiles["items"]["fields"][0]["required"] and profiles["items"]["fields"][0]["pattern"] == "[A-Za-z0-9_-]{1,64}"
+    assert catalog.owners()[1].manifest == manifest  # what the scopes take: the same
 
 
 def test_the_agent_to_pick_is_one_of_the_agents_shipped(shipped):

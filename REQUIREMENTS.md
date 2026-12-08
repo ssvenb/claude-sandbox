@@ -222,6 +222,8 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 - **SET-04** If the claude agent's profile sets no `auth`, `homeMount` is off, and no plugin provides the agent's credentials, then the sandbox shall refuse the run.
 - **SET-05** The claude agent shall run Claude Code at the reasoning effort the run's profile sets in `effort`: `low`, `medium` (default), `high`, `xhigh`, `max`.
 - **SET-06** Where the run's profile sets `model`, the claude agent shall start Claude Code on that model, an alias (`opus`) or a full id; otherwise on Claude Code's own default.
+- **SET-55** Where the run's profile sets `env` (variable names and their values), the claude agent shall run Claude Code with those environment variables, as `~/.claude/settings.json`'s `env` would, over the ones the copied `~/.claude/settings.json` sets.
+- **SET-56** If the claude agent's profile's `env` names a variable that is not letters, digits and `_` (not starting with a digit), or one that carries Claude Code's credentials or their way (`ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`), then the sandbox shall refuse the run, naming the variable.
 - **SET-08** The claude agent shall copy `.agents["claude"].homeDir` (default `$HOME/.claude`) as the agent's `~/.claude`.
 - **SET-09** Where the run's profile sets `auth`, the copilot agent shall run Copilot with the `copilot-token` authentication it names.
 - **SET-10** If the copilot agent's profile sets no `auth`, `homeMount` is off, and no plugin provides the agent's credentials, then the sandbox shall refuse the run.
@@ -230,7 +232,7 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 ### Agent profiles
 
 - **SET-45** The sandbox shall read each agent's profiles from `.agents["<agent>"].profiles` in this machine's `settings.json`: an ordered list, each profile with a `name`.
-- **SET-46** A profile shall hold the agent's `auth`, `model`, `effort` and `agentVersion` (and the deepseek agent's `apiUrl`), each optional, with the defaults stated where each is required.
+- **SET-46** A profile shall hold the agent's `auth`, `model`, `effort` and `agentVersion` (and the deepseek agent's `apiUrl`, the claude agent's `env`), each optional, with the defaults stated where each is required.
 - **SET-47** If a profile's `name` is not 1 to 64 letters, digits, `-` or `_`, or repeats another profile's name of the same agent, then the web UI server shall refuse to save it and run.sh shall refuse the run.
 - **SET-48** The sandbox shall run every session of a project group, the group's own run (ORC-51) among them, with the agent named by the group's `agent` (`groups/<name>.json`): one of the agents shipped, default `claude`.
 - **SET-49** The sandbox shall run the agent with the profile named by the group's `agentProfile`; where it is unset, with the agent's first profile.

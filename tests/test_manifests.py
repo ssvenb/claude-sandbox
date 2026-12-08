@@ -83,7 +83,8 @@ def check_spec(spec, where, top=False):
             assert set(spec["fills"]) <= held, f"{where}: fills what a {spec['auth']} does not hold"
             assert not set(spec["fills"].values()) & SETTING_VARS, f"{where}: a filled variable must not be a setting"
     if spec["type"] == "enum":
-        assert spec["choices"] and spec.get("default", spec["choices"][0]) in spec["choices"], where
+        if "choicesOf" not in spec:  # else its sibling's value picks them, as the server hands them out (choicesBy)
+            assert spec["choices"] and spec.get("default", spec["choices"][0]) in spec["choices"], where
     if spec["type"] == "list":
         check_spec(spec.get("items", {"type": "string"}), where + "[]")
     if "kinds" in spec:  # {kind, auth} entries, each kind read from a variable of its own (token-auth's tokens)
@@ -120,11 +121,13 @@ def test_declared_settings_are_well_formed(owner, path):
 
 
 @pytest.mark.parametrize("owner,path", OWNERS, ids=[o for o, _ in OWNERS])
-def test_every_scope_is_one_of_the_three_files(owner, path):
-    """Where each setting is made (src/interfaces/driver/host/scopes.py): the manifest's own, each setting's."""
+def test_every_scope_is_one_of_the_files(owner, path):
+    """Where each setting is made (src/interfaces/driver/host/scopes.py): the manifest's own, each
+    setting's, which may be an agent's profile too (in this machine's settings)."""
     manifest = json.loads(path.read_text())
-    for scope in [manifest.get("scope", "project"), *(s.get("scope", "project") for s in manifest.get("settings", []))]:
-        assert scope in ("system", "group", "role", "project"), owner
+    assert manifest.get("scope", "project") in ("system", "group", "role", "project"), owner
+    for scope in [s.get("scope", "project") for s in manifest.get("settings", [])]:
+        assert scope in ("system", "group", "role", "project", "profile"), owner
 
 
 KERNEL = json.loads((REPO / "src/interfaces/driver/host/kernel.json").read_text())
@@ -147,7 +150,7 @@ def test_every_agent_and_plugin_has_a_readable_name(owner, path):
 
 def test_the_sandbox_defines_its_sections_once_and_puts_its_own_settings_in_them():
     assert len(CORE_SECTIONS) == len(KERNEL["sections"]) == len(set(CORE_SECTIONS.values()))
-    assert all(s.get("section") in CORE_SECTIONS for s in KERNEL["settings"])
+    assert all(s.get("section") in CORE_SECTIONS for s in KERNEL["settings"] if s.get("scope") != "profile")  # a profile's: in it
 
 
 def test_a_section_is_the_sandboxs_or_its_owners_own():

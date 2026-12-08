@@ -108,9 +108,23 @@ def suggesting(spec, agent):
 
 
 def kernel_manifest():
-    """The settings of the sandbox itself, outside any agent or plugin."""
+    """The settings of the sandbox itself, outside any agent or plugin: a group's agent profile the
+    choice of its agent's profiles (`choicesBy` that agent, which `choicesOf` names)."""
     meta = _manifest(catalog.kernel())
-    return {"description": meta.get("description", ""), "sections": meta.get("sections", []), "settings": meta.get("settings", [])}
+    by = agent_profiles()
+    settings = [{**s, "choicesBy": by, "choices": sorted({n for names in by.values() for n in names})}
+                if s.get("choicesOf") else s for s in meta.get("settings", [])]
+    return {"description": meta.get("description", ""), "sections": meta.get("sections", []), "settings": settings}
+
+
+def agent_profiles():
+    """Each agent's profiles, by name, in their order (this machine's settings): {agent: [name, ...]}."""
+    try:
+        system = read_json(scopes.system_file(os.environ))
+    except ValueError:
+        system = {}
+    return {name: [p["name"] for p in project_config.profiles_of(system, name) if isinstance(p, dict) and isinstance(p.get("name"), str)]
+            for name, _ in catalog.agents()}
 
 
 def manifest_owners():
@@ -179,6 +193,7 @@ def check_config(config, scope="project"):
     if scope == "system":
         try:
             scopes.groups(config, "the sandbox's settings")
+            project_config.check_profiles(config, "the sandbox's settings")
         except Die as e:
             raise ValueError(str(e)) from None
     plugins = config.get("plugins", {})
@@ -204,6 +219,9 @@ def check_config(config, scope="project"):
     owners += [(("plugins", p["name"]), plugins.get(p["name"], {}), p["settings"]) for p in plugin_manifests()]
     for where, section, settings in owners:
         for spec in settings:
+            if spec.get("choicesOf"):  # one of the choices its sibling's value has (a group's agent's profiles)
+                of = next((s for s in settings if s.get("key") == spec["choicesOf"]), {})
+                spec = {**spec, "choices": spec["choicesBy"].get(section.get(spec["choicesOf"], of.get("default")), [])}
             if "key" in spec and spec["key"] in section:
                 path = (f'.{where[0]}["{where[1]}"]' if where else "") + f'.{spec["key"]}'
                 check_setting(spec, section[spec["key"]], path)

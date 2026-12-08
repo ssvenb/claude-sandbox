@@ -78,6 +78,16 @@ describe('ListControl', () => {
     expect(container.querySelectorAll('.item .toggle')[1]!.getAttribute('aria-expanded')).toBe('true');
   });
 
+  it('moves an object entry up, its order kept (an agent\'s profiles, its first the default: WEB-159)', () => {
+    const items = { type: 'object' as const, title: 'name', fields: [{ key: 'name', type: 'string' as const }] };
+    const { draft } = control({ type: 'list', items }, [{ name: 'a' }, { name: 'b' }, { name: 'c' }]);
+    expect(screen.queryByRole('button', { name: 'Move a up' })).toBeNull();  // the first has nowhere to go
+    fireEvent.click(screen.getByRole('button', { name: 'Move c up' }));
+    expect(draft.value).toEqual([{ name: 'a' }, { name: 'c' }, { name: 'b' }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Move c up' }));
+    expect(draft.value).toEqual([{ name: 'c' }, { name: 'a' }, { name: 'b' }]);
+  });
+
   it('groups objects by a field, the new ones on top', () => {
     const items = { type: 'object' as const, title: 'name', groupBy: 'type', fields: [{ key: 'name' }, { key: 'type' }] };
     const { container } = control({ type: 'list', items }, [{ name: 'b', type: 'ssh' }, { name: 'a', type: 'gcp' }, { name: 'c' }]);

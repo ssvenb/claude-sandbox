@@ -28,7 +28,7 @@ Two rules every change is held to:
   kernel changes only for a feature of its own: a mechanism every plugin or agent may use.
 
 What several plugins share is therefore the core's: the repo (git-workspace's `repo` setting, a git URL,
-which the core hands every stage as `REPO_URL`; `HOST_CWD` for a run without a project), the branches
+which the core hands every stage as `REPO_URL`), the branches
 (`RUN_BRANCH`, `TARGET_BRANCH`), the paths a push may change (`PUSH_PATHS`, a JSON list of glob
 patterns: whichever plugin holds the run's push credentials sets it, from what its role allows, and
 a branch guard checks pushes against it; unset, any path) and the run's mirror of `/workspace` on this machine
@@ -166,9 +166,8 @@ What the core hands every stage, and so every plugin and agent may read:
 
 | Variable | What |
 |----------|------|
-| `HOST_CWD` | the checkout a run without a project was started in; empty for a project's or a group's run |
 | `WORKSPACE_MIRRORS`, `WORKSPACE_MIRROR` | where every run's mirror of `/workspace` is on this machine; the run's own, once a host.sh asked for it (`workspace_mirror`), else "" |
-| `REPO_URL` | the git URL the repo is cloned from: the project's URL, or its checkout's `origin` ("" for neither) |
+| `REPO_URL` | the git URL the repo is cloned from: the project's URL ("" for none, and for a group's run) |
 | `RUN_ID`, `RUN_DATE`, `RESUME` | the run: its id, the day it was created, whether it is resumed |
 | `AGENT`, `ENABLED_PLUGINS`, `SANDBOX_ROLE` | what runs, and as which role |
 | `PROJECT_CONFIG_FILE`, `PROJECT_CONFIG_JSON`, `SANDBOX_AUTH_FILE` | the project's file, the run's merged configuration, where the authentications are (their contents never) |
@@ -473,7 +472,7 @@ or of `~/.copilot`, without its login). `dev-server`'s demo takes it only with `
 Every setting a project can make in its file is declared by its owner — a plugin
 in its `plugin.json`, an agent in its `agent.json`, the sandbox itself in
 [src/interfaces/driver/host/kernel.json](src/interfaces/driver/host/kernel.json) — as a `settings` list. It sits with its owner in the file:
-the sandbox's at the top (`"agent": "copilot"`), an agent's under `.agents["<agent>"]`, a
+the sandbox's at the top (`"roleTargetBranch": false`), an agent's under `.agents["<agent>"]`, a
 plugin's in its own section, `.plugins["<plugin>"]`. The web UI draws its settings form from
 these, and the web server (`drivers/web/domain/projects.py`) checks values against them before it writes the file.
 
@@ -492,9 +491,9 @@ the manifest, else `project`), and the setting is made in that layer's file and 
 
 | Layer | `scope` | File | For |
 |-------|---------|------|-----|
-| Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **General**, **Agents** and **Projects**) | what concerns every sandbox on this machine: the project groups (`"groups"`), an agent's config directory, whether it is mounted, its token; the CA certificates |
-| Per project group | `group` | `~/.config/claude-sandbox/groups/<name>.json` (a group's row in the menu's **Projects**; optional) | what every project of the group shares: who works on the repo (git-workspace's `branchPrefix`, `userName`, `userEmail`, `branchGuard`) |
-| Per project | `project` | `~/.config/claude-sandbox/projects/<name>.json` (a project's gear) | everything else: its group (`"group"`, one of the system's, required), its repo, which agent runs and how, what it may do (sudo), its Node and setup, its dev server, its routes, where its notifications go |
+| Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **General**, **Agents** and **Projects**) | what concerns every sandbox on this machine: the project groups (`"groups"`), an agent's config directory and whether it is mounted, its profiles (`.agents["<agent>"].profiles`: each a `name` and the agent's token, model, effort and version; Claude's environment variables too); the CA certificates |
+| Per project group | `group` | `~/.config/claude-sandbox/groups/<name>.json` (a group's row in the menu's **Projects**; optional) | what every project of the group, and the group's own run, shares: which agent runs and with which of its profiles (the sandbox's own `agent`, `agentProfile`), who works on the repo (git-workspace's `branchPrefix`, `userName`, `userEmail`, `branchGuard`) |
+| Per project | `project` | `~/.config/claude-sandbox/projects/<name>.json` (a project's gear) | everything else: its group (`"group"`, one of the system's, required), its repo, what it may do (sudo), its Node and setup, its dev server, its routes, where its notifications go |
 | Per role and group | `role` | a role in `~/.config/claude-sandbox/roles.json` (the menu's **Roles**) | for each project group, in the project file's shape: its authentication methods (token-auth's `tokens`) and where its work lands (the sandbox's own `targetBranch`, at the top of a group's part): `"groupSettings": {"<group>": {"plugins": { … }}}` |
 
 A role is otherwise a `label`, a `description` and a `briefing`, the text its agent starts with.
@@ -514,7 +513,7 @@ repository's own project, in that group, which runs the web UI as its dev server
 #### Sections
 
 The form has no groups of its own: it is one list of sections. The sandbox defines some in
-`kernel.json` (`general`; `agent`: which agent a project runs and how; `agents`: what each agent takes
+`kernel.json` (`general`; `agent`: which agent a project group runs, with which profile; `agents`: what each agent takes
 from this machine, in Settings), and each owner puts each setting, with `section`, in one of
 those (by its key), there under the owner's readable name (its manifest's `title`), or in a
 section of its own (by its title); without one, a setting goes in the manifest's `section`, else

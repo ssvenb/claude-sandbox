@@ -28,11 +28,11 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
 }) {
   const { start } = useDashboardActions();
   const text = useRef<HTMLTextAreaElement>(null);
+  // A project in no group there is cannot run (CFG-19): it is not offered.
   const groupOf = (p: string) => projectGroups[p] ?? '';
-  const offeredGroups = [...groups, ...(projects.some(p => !groups.includes(groupOf(p))) ? [''] : [])];
   const [wanted, setGroup] = useState(groupOf(projects[0]!));
-  const inGroup = offeredGroups.includes(wanted) ? wanted : offeredGroups[0]!;
-  const mine = projects.filter(p => groups.includes(inGroup) ? groupOf(p) === inGroup : !groups.includes(groupOf(p)));
+  const inGroup = groups.includes(wanted) ? wanted : groups[0] ?? '';
+  const mine = projects.filter(p => groupOf(p) === inGroup);
   const [project, setProject] = useState(projects[0]!);
   const chosen = project === ALL && inGroup ? ALL : mine.includes(project) ? project : mine[0] ?? ALL;
   const group = chosen === ALL ? inGroup : null;
@@ -79,10 +79,10 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
         onChange={grow} onPaste={pictures.onPaste} onKeyDown={onKeyDown} />
       <div className="bar">
         <div className="picks">
-        {offeredGroups.length > 1 ? (
+        {groups.length > 1 ? (
           <Picker name="Group" value={inGroup} onChange={v => { setGroup(v); setProject(''); setBranch(''); }}
-            search={offeredGroups.length > 8 ? 'Search groups' : undefined}
-            choices={offeredGroups.map(g => ({ value: g, text: g || 'No group' }))} />
+            search={groups.length > 8 ? 'Search groups' : undefined}
+            choices={groups.map(g => ({ value: g, text: g }))} />
         ) : inGroup && <span className="group">{inGroup}</span>}
         {mine.length + (inGroup ? 1 : 0) > 1 ? (
           <Picker name="Project" value={chosen} onChange={v => { setProject(v); setBranch(''); }}

@@ -118,7 +118,13 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
     }
     return render();
   }
-  for (const s of declared.kernel.settings.filter(mine)) (core.get(s.section ?? '') ?? general).fields.push(field(top, '', s));
+  /** A setting whose choices the value of another beside it picks (a group's agent profile: its agent's profiles). */
+  const picked = (s: SettingSpec): SettingSpec => {
+    if (!s.choicesOf) return s;
+    const of = draft[s.choicesOf] ?? declared.kernel.settings.find(k => k.key === s.choicesOf)?.default;
+    return { ...s, choices: s.choicesBy?.[String(of)] ?? [] };
+  };
+  for (const s of declared.kernel.settings.filter(mine)) (core.get(s.section ?? '') ?? general).fields.push(field(top, '', picked(s)));
 
   for (const a of declared.agents) {
     const at = section('agents', a.name), owner = 'agent-' + a.name, title = a.title ?? a.name;

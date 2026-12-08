@@ -332,8 +332,8 @@ export interface SettingSpec {
   items?: SettingSpec;
   fields?: SettingSpec[];
   title?: string;
-  /** The file it is made in: this machine's settings, a project group's, a role's for each project group, or the project's */
-  scope?: "system" | "group" | "role" | "project";
+  /** The file it is made in: this machine's settings, a project group's, a role's for each project group, or the project's; or an agent's profile (in this machine's settings, under its profiles) */
+  scope?: "system" | "group" | "role" | "project" | "profile";
   /** Where the form shows it: a section the sandbox defines (its key), else one of its owner's own, titled so; its owner's section by default */
   section?: string;
   /** A list of objects shown in groups by this field's value */
@@ -346,6 +346,10 @@ export interface SettingSpec {
   suggestFrom?: string;
   /** A plugin's: the control its page code draws for it (its web/index.tsx's `controls`), instead of its type's */
   control?: string;
+  /** The setting beside it whose value picks its choices from choicesBy (a group's agent, its profile's) */
+  choicesOf?: string;
+  /** Its choices for each value of choicesOf (the server sets it) */
+  choicesBy?: Record<string, string[]>;
   /** Inside an object: the sibling field whose control draws this one too; the form draws it on its own nowhere */
   drawnBy?: string;
   [key: string]: unknown;

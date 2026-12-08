@@ -166,10 +166,11 @@ def forget_run(run_id: str, env=None) -> list[str]:
     """A run that is gone for good (its last session deleted): each agent's forget-run.sh, if it has
     one, run with RUN_ID to delete what it keeps of the run on this machine (its copy of the agent's
     home, with the run's conversations). Every agent's, whichever ran it: one that did not keeps
-    nothing. What failed, as "<agent>: why"."""
+    nothing. And the agent and profile the run kept for its resumption. What failed, as "<agent>: why"."""
     if not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{6}", run_id):
         raise HookFailed(f"not a run id: {run_id!r}")
     env = dict(os.environ if env is None else env)
+    config.pinned_file(env, run_id).unlink(missing_ok=True)
     failed = []
     for script in sorted(agent_root(env).glob("*/forget-run.sh")):
         name = script.parent.name

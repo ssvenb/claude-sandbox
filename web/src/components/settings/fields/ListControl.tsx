@@ -47,7 +47,7 @@ function useSuggestions(items: SettingSpec): string[] | string | undefined {
 
 /** An object in a list: its name (and the choice it was given first: an auth's type) on a row to
  *  click, its fields folded under it. A new one, nameless yet, starts unfolded. */
-function Item({ items, v, i, slot, name, drop, grouped }: { items: SettingSpec; v: Json; i: number; slot: Slot; name: string; drop: () => void; grouped: boolean }) {
+function Item({ items, v, i, slot, name, drop, up, grouped }: { items: SettingSpec; v: Json; i: number; slot: Slot; name: string; drop: () => void; up?: () => void; grouped: boolean }) {
   const o = isObject(v) ? v : {};
   const named = items.title ? o[items.title] : undefined;
   const title = named ? String(named) : `#${i + 1}`;
@@ -62,6 +62,7 @@ function Item({ items, v, i, slot, name, drop, grouped }: { items: SettingSpec; 
           <b>{title}</b>
           {kind && <span className="count">{String(o[kind.key!])}</span>}
         </button>
+        {up && <button type="button" className="move" title="Move up" aria-label={`Move ${title} up`} onClick={up}>↑</button>}
         <button type="button" className="remove" title="Remove" aria-label={`Remove ${title}`} onClick={drop}>✕</button>
       </div>
       <div className="fold" id={body} inert={!open}>
@@ -113,13 +114,20 @@ export function ListControl({ spec, slot, name, set, id }: ControlProps) {
     setGen(g => g + 1);
     put(a);
   };
+  // An entry's order matters where it is not grouped (an agent's profiles: its first is the default).
+  const up = (i: number) => () => {
+    const a = [...list()];
+    [a[i - 1], a[i]] = [a[i]!, a[i - 1]!];
+    setGen(g => g + 1);
+    put(a);
+  };
   // A new entry starts empty (left out when saved while still empty), its first input focused.
   const add = () => {
     focusNew();
     set([...list(), items.type === 'object' ? {} : '']);
   };
   const item = (v: Json, i: number) =>
-    <Item key={gen + '.' + i} items={items} v={v} i={i} slot={at(i)} name={name} drop={drop(i)} grouped={!!group} />;
+    <Item key={gen + '.' + i} items={items} v={v} i={i} slot={at(i)} name={name} drop={drop(i)} up={!group && i > 0 ? up(i) : undefined} grouped={!!group} />;
   if (group) {
     // New entries stay on top, newest first, while they are edited: no jumping into a group as their type is picked.
     const all = list().map((v, i) => [v, i] as const);

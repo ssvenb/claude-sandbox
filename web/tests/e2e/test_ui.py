@@ -830,7 +830,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
         assert not board.query_selector(f"button[name='enabled-{name}']"), name
     assert board.get_attribute("button[name='enabled-dev-server']", "aria-checked") == "false"  # every switch off until switched on
     assert board.query_selector("[data-card='plugin-permissions']")  # what the agent may do: the project's now
-    assert board.query_selector("[data-card='agent']")  # which agent runs, and how: the project's
+    assert not board.query_selector("select[name='agent']")  # which agent runs: the group's (SET-48)
 
     # A plugin of toggles: switching one on is what runs it.
     board.select_option("select[name='group']", "home")
@@ -1007,13 +1007,18 @@ def test_the_menus_settings_and_agents_hold_this_machines_own(board):
     assert board.eval_on_selector_all("dialog[open] .nav .name", "hs => hs.map(h => h.textContent)") == ["Claude Code", "GitHub Copilot", "DeepSeek"]
     assert board.is_visible("[data-card='agents-claude-code'] button[aria-label='Sign in to Claude']")  # its own row
     for agent in ("claude", "copilot"):
-        for name in ("homeDir", "homeMount", "auth"):
+        for name in ("homeDir", "homeMount"):
             assert board.query_selector(f"[name='agents.{agent}.{name}']"), (agent, name)
+        assert not board.query_selector(f"[name='agents.{agent}.auth']")  # a profile's (SET-46)
+    # Its profiles: added, named, given a model (WEB-159).
+    board.click("[data-card='agents-claude-code'] .field:has(label:text-is('Profiles')) button.add")
+    board.fill("input[name='agents.claude.profiles.0.name']", "team")
+    board.fill("input[name='agents.claude.profiles.0.model']", "opus")
     board.fill("input[name='agents.claude.homeDir']", "/h")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(file.read_text()) == {"groups": ["work", "home"], "plugins": {"ca-certs": {"enabled": True}},
-                                            "agents": {"claude": {"homeDir": "/h"}}}
+                                            "agents": {"claude": {"homeDir": "/h", "profiles": [{"name": "team", "model": "opus"}]}}}
 
 
 def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_groups_settings(board):
@@ -1046,8 +1051,9 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
     # A group's settings, behind its gear: who works on the repo, for every project of it.
     board.click("button[aria-label='Settings of group work']")
     board.wait_for_selector("dialog[open] form h2:text-is('work')")
-    assert board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)") == ["plugin-gcp-vm", "plugin-git-workspace"]
-    board.click("dialog[open] [data-nav='plugin-git-workspace']")  # two sections: one at a time
+    assert board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)") == ["agent", "plugin-gcp-vm", "plugin-git-workspace"]
+    assert board.is_visible("select[name='agent']") and board.query_selector("select[name='agentProfile']")  # which agent, which profile (WEB-158)
+    board.click("dialog[open] [data-nav='plugin-git-workspace']")  # three sections: one at a time
     assert not board.query_selector("[name='plugins.git-workspace.baseBranch']")  # the project's
     board.fill("input[name='plugins.git-workspace.branchPrefix']", "bot")
     board.click("dialog button[type=submit]")

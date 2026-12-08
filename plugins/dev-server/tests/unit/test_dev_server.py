@@ -97,7 +97,7 @@ def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_
     [proxy_dir] = short_tmp.glob("credential-proxy-*")
     assert (run.env["API_URL"], env_of(create)["API_URL"]) == ("agent", "demo")
     # The sandbox's /workspace mirrored on this machine, which the demo serves: the core's, no other plugin's.
-    mirror = sb.home / ".agent-workspaces/project-20260102-abc123"
+    mirror = sb.home / ".agent-workspaces/repo-20260102-abc123"
     assert run.mounts == [f"{proxy_dir}/sockets/sandbox:/run/credential-proxy/upstream-proxy:ro", f"{mirror}:/workspace"]
     assert f"{proxy_dir}/sockets/siblings:/run/credential-proxy/upstream-proxy:ro" in binds(create)
     # Which port is which socket: the routes file beside them, each side its own.
@@ -136,7 +136,7 @@ def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, short_tm
     # Behind serve-oauth.sh's sign-in: on loopback alone, linked as the web UI's subdomain it relays.
     ("0.0.0.0", None, "1", "//abc123-5173.{hostport}/")])
 def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(sb, bind, name, via_web, url):
-    mirror = sb.home / ".agent-workspaces/project-20260102-abc123"  # made by the core, for this plugin alone
+    mirror = sb.home / ".agent-workspaces/repo-20260102-abc123"  # made by the core, for this plugin alone
     docker = sb.docker(ports=PORTS)
     docker.running("sandbox-abc123", image="sha256:" + "a" * 64)
     sb.config(DEMO)

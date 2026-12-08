@@ -152,12 +152,10 @@ describe('NewSession', () => {
     expect(actions.start).toHaveBeenLastCalledWith({ group: 'home', kind: 'run', task: 'Split it up', images: undefined, role: 'lead' });
   });
 
-  it('offers the projects in no group under "No group", which has no orchestrator (WEB-154)', () => {
-    onBoard(<NewSession projects={['/code/a', '/code/b']} groups={['work']} projectGroups={{ '/code/a': 'work' }} />);
-    expect(choicesOf('Group')).toEqual(['work', 'No group']);
-    choose('Group', 'No group');
-    expect(screen.queryByRole('button', { name: 'Project' })).toBeNull();
-    expect(screen.getByText('b')).toBeTruthy();
+  it('offers no "No group": a project in none cannot run (WEB-154, CFG-19)', () => {
+    onBoard(<NewSession projects={['/code/a', '/code/b', '/code/c']} groups={['work', 'home']} projectGroups={{ '/code/a': 'work', '/code/c': 'home' }} />);
+    expect(choicesOf('Group')).toEqual(['work', 'home']);
+    expect(choicesOf('Project')).toEqual(['All projects', 'a']);
   });
 
   it('shows the one group as it is, with a picker for its project or all of them', () => {

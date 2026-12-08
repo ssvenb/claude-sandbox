@@ -329,7 +329,7 @@ def test_only_layer_two_reaches_the_broker():
 # …) are not anybody's: nothing in plugins/ or agents/ declares them.
 STAGE_ENV = frozenset("""
     HOME PATH TMPDIR PWD
-    HOST_CWD REPO_URL WORKSPACE_MIRROR WORKSPACE_MIRRORS RUN_ID RUN_DATE RESUME AGENT ENABLED_PLUGINS PROJECT_CONFIG_FILE PROJECT_CONFIG_JSON
+    REPO_URL WORKSPACE_MIRROR WORKSPACE_MIRRORS RUN_ID RUN_DATE RESUME AGENT ENABLED_PLUGINS PROJECT_CONFIG_FILE PROJECT_CONFIG_JSON
     SANDBOX_AUTH_FILE SANDBOX_ROLE PLUGIN_ROOT PLUGIN_NAME PLUGIN_DIR AGENT_ROOT AGENT_DIR
     SANDBOX_SPEC BUILD_ARGS PLUGIN_SPEC WEB_JSON WEB_ACTION WEB_ACTION_ARG CREDENTIAL_PROXY_DIR AGENT_HOME_SPEC
     SANDBOX_WEB_BIND SANDBOX_WEB_NAME SANDBOX_WEB_SUBDOMAINS
@@ -454,7 +454,7 @@ def test_the_coupling_this_replaced_would_be_reported():
     """token-auth minted for git-workspace's REPO_URL: had REPO_URL not been the core's, that is what
     the rule says of it."""
     texts = implementation_texts()
-    texts["plugins/git-workspace/host.sh"] += '\nWORKSPACE_REPO=$(git -C "$HOST_CWD" remote get-url origin)\n'
+    texts["plugins/git-workspace/host.sh"] += '\nWORKSPACE_REPO=$(git ls-remote --get-url origin)\n'
     texts["plugins/token-auth/github-app/host.sh"] += '\necho "$WORKSPACE_REPO"\n'
     assert variable_couplings(texts, declared_variables(manifests())) == [
         "plugins/token-auth/github-app/host.sh (plugins/token-auth) reads $WORKSPACE_REPO, which is plugins/git-workspace's"]

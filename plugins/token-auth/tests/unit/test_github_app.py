@@ -103,15 +103,14 @@ GH_ISSUES = [{"number": 7, "title": "i", "url": "u7"}]
 
 
 def test_github_asks_about_a_url_repo_without_a_checkout(sb, described, github):
-    described("token-auth", HOST_CWD="", REPO_URL="git@github.com:o/r.git")
+    described("token-auth", REPO_URL="git@github.com:o/r.git")
     [(_, _, token, body)] = github.requests
     assert (token, body["variables"]) == ("tok", {"owner": "o", "name": "r"})
 
 
 def test_github_lists_pull_requests_and_issues_and_git_workspace_ties_them_to_runs(sb, described, github):
-    subprocess.run(["git", "init", "-q", sb.cwd], check=True)
-    assert described("token-auth git-workspace")["lists"] == []  # no origin: nothing to ask GitHub
-    subprocess.run(["git", "-C", sb.cwd, "remote", "add", "origin", "https://github.com/o/r"], check=True)
+    assert described("token-auth git-workspace")["lists"] == []  # no repo: nothing to ask GitHub
+    sb.env["REPO_URL"] = "https://github.com/o/r"  # the project's
     github.open, github.merged, github.issues = GH_OPEN, GH_MERGED, GH_ISSUES
     github.branches = [{"name": "claude-code/20261112-09fc4c", "target": {"committedDate": "2026-12-02T00:00:00Z"}},
                        {"name": "main", "target": {"committedDate": "2026-12-01T00:00:00Z"}}]
@@ -149,8 +148,7 @@ def test_github_lists_pull_requests_and_issues_and_git_workspace_ties_them_to_ru
 
 
 def test_a_failing_github_api_becomes_a_note_on_the_page(sb, described, github):
-    subprocess.run(["git", "init", "-q", sb.cwd], check=True)
-    subprocess.run(["git", "-C", sb.cwd, "remote", "add", "origin", "https://github.com/o/r"], check=True)
+    sb.env["REPO_URL"] = "https://github.com/o/r"  # the project's
     github.fail = 401
     said = described("token-auth")
     assert said["lists"] == said["run_items"] == []
@@ -187,8 +185,7 @@ def test_a_web_action_runs_in_its_plugin_alone_and_fails_unless_done(sb, github)
       {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "NEUTRAL"}], ("pending", "CI: 1 of 2 checks running")),
 ])
 def test_a_pull_requests_ci_status(sb, described, github, rollup, status):
-    subprocess.run(["git", "init", "-q", sb.cwd], check=True)
-    subprocess.run(["git", "-C", sb.cwd, "remote", "add", "origin", "https://github.com/o/r"], check=True)
+    sb.env["REPO_URL"] = "https://github.com/o/r"  # the project's
     github.open = [{"number": 1, "title": "t", "url": "u", "headRefName": "b", "headRefOid": "c", "isDraft": False, "statusCheckRollup": rollup}]
     [item] = described("token-auth")["run_items"]
     assert (item.get("status"), item.get("status_text")) == (status or (None, None))
@@ -196,8 +193,7 @@ def test_a_pull_requests_ci_status(sb, described, github, rollup, status):
 
 def test_github_lists_with_the_projects_app_token_minted_once(sb, described, github):
     """The page asks as the App, with a token kept 40 minutes in a directory only this user can read."""
-    subprocess.run(["git", "init", "-q", sb.cwd], check=True)
-    subprocess.run(["git", "-C", sb.cwd, "remote", "add", "origin", "https://github.com/o/r"], check=True)
+    sb.env["REPO_URL"] = "https://github.com/o/r"  # the project's
     mint, mints = github.mint, sb.tmp / "mints"
     mint.write_text(f'#!/bin/sh\necho "$GH_APP_ID $GH_PRIVATE_KEY_FILE $REPO_URL" >>"{mints}"\necho ghs-app\n')
     app = {"GH_USERNAME": "alice"}

@@ -1,6 +1,7 @@
 """src/interfaces/driver/host/agents.py: an agent's hooks, run for a driver: its CLI signed in on
 this machine through the link it prints and the code, its follow-up, its suggestions."""
 import json
+import os
 import subprocess
 
 import pytest
@@ -185,9 +186,12 @@ def test_a_run_gone_for_good_runs_each_agents_forget_run_sh_with_its_id(agent, t
     (tmp_path / "agents/b/forget-run.sh").write_text('echo "$RUN_ID" > "${0%/*}/forgot"\n')
     (tmp_path / "agents/c").mkdir()  # no manifest: no agent
     (tmp_path / "agents/c/forget-run.sh").write_text('echo "$RUN_ID" > "${0%/*}/forgot"\n')
-    assert signin.forget_run("0a1b2c") == []
+    pinned = tmp_path / "home/.local/state/claude-sandbox/runs/0a1b2c.json"  # the agent and profile it started with (SET-54)
+    pinned.parent.mkdir(parents=True)
+    pinned.write_text("{}")
+    assert signin.forget_run("0a1b2c", {**os.environ, "HOME": str(tmp_path / "home")}) == []
     assert [(tmp_path / f"agents/{n}/forgot").read_text() for n in "ab"] == ["0a1b2c\n"] * 2
-    assert not (tmp_path / "agents/c/forgot").exists()
+    assert not (tmp_path / "agents/c/forgot").exists() and not pinned.exists()
 
 
 def test_a_forget_run_sh_that_fails_says_why_and_the_others_still_run(agent, tmp_path):

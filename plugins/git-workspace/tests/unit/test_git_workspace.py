@@ -8,75 +8,51 @@ import subprocess
 from support.harness import REPO, checkout_with_origin, git
 
 
-def test_git_workspace_needs_a_checkout_with_an_origin(sb):
-    sb.plugin("git-workspace").dies("is not a git repository")
-    git("init", "-q", sb.cwd, cwd=sb.tmp)
-    sb.plugin("git-workspace").dies("has no 'origin' remote")
-
-
-def test_git_workspace_hands_over_the_repo_and_its_default_branch(sb):
-    origin = checkout_with_origin(sb)
-    assert sb.plugin("git-workspace").ok().env == {"REPO_URL": str(origin), "BASE_BRANCH": "main", "BRANCH_GUARD": "1"}
-    # The repo is the core's REPO_URL, not one it works out itself.
-    assert sb.plugin("git-workspace", REPO_URL="https://example.com/core.git").ok().env["REPO_URL"] == "https://example.com/core.git"
+def test_git_workspace_hands_over_the_core_repo_url_and_clones_nothing_here(sb):
+    """GW-02, CFG-09: the repo is the core's REPO_URL, the project's; the directory run.sh was
+    started in is nothing to it, a checkout with an origin even."""
+    checkout_with_origin(sb)
+    url = "https://example.com/core.git"
+    assert sb.plugin("git-workspace", REPO_URL=url).ok().env == {"REPO_URL": url, "BRANCH_GUARD": "1"}
+    assert sb.plugin("git-workspace").ok().env == {"BRANCH_GUARD": "1"}
 
 
 def test_git_workspace_takes_a_url_repo_without_a_checkout(sb):
-    """A project whose repo is a git URL: no HOST_CWD; the container finds the default branch."""
+    """A project whose repo is a git URL: the container finds the default branch."""
     url = "git@github.com:acme/w.git"
-    assert sb.plugin("git-workspace", HOST_CWD="", REPO_URL=url).ok().env == {"REPO_URL": url, "BRANCH_GUARD": "1"}
-    assert sb.plugin("git-workspace", HOST_CWD="", REPO_URL=url, BASE_BRANCH="dev").ok().env == {
+    assert sb.plugin("git-workspace", REPO_URL=url).ok().env == {"REPO_URL": url, "BRANCH_GUARD": "1"}
+    assert sb.plugin("git-workspace", REPO_URL=url, BASE_BRANCH="dev").ok().env == {
         "REPO_URL": url, "BASE_BRANCH": "dev", "BRANCH_GUARD": "1"}
 
 
 def test_git_workspace_without_a_repo_hands_over_none(sb):
     """A project with no repo: the container starts an empty one."""
-    assert sb.plugin("git-workspace", HOST_CWD="").ok().env == {"BRANCH_GUARD": "1"}
+    assert sb.plugin("git-workspace").ok().env == {"BRANCH_GUARD": "1"}
 
 
 def test_git_workspace_branch_guard_can_be_switched_off_and_the_identity_set(sb):
     sb.config({"plugins": {"git-workspace": {"branchGuard": False, "userName": "Bot", "userEmail": "bot@x"}}})
-    assert sb.plugin("git-workspace", HOST_CWD="").ok().env == {"GIT_USER_NAME": "Bot", "GIT_USER_EMAIL": "bot@x"}
-
-
-def test_git_workspace_finds_a_default_branch_not_called_main(sb):
-    checkout_with_origin(sb, branch="trunk")
-    assert sb.plugin("git-workspace").ok().env["BASE_BRANCH"] == "trunk"
-    git("remote", "set-head", "origin", "-d", cwd=sb.cwd)  # no origin/HEAD: ask the remote
-    assert sb.plugin("git-workspace").ok().env["BASE_BRANCH"] == "trunk"
-
-
-def test_git_workspace_base_branch_must_exist_on_origin(sb):
-    checkout_with_origin(sb)
-    assert sb.plugin("git-workspace", BASE_BRANCH="main").ok().env["BASE_BRANCH"] == "main"
-    sb.plugin("git-workspace", BASE_BRANCH="nope").dies("origin has no branch 'nope'")
+    assert sb.plugin("git-workspace").ok().env == {"GIT_USER_NAME": "Bot", "GIT_USER_EMAIL": "bot@x"}
 
 
 def test_git_workspace_cuts_from_the_target_branch_unless_the_project_names_a_base(sb):
     """TARGET_BRANCH, the core's (the role's targetBranch for the project's group): where the work
-    lands. A run's branch is cut from it unless the project names its own base branch."""
-    origin = checkout_with_origin(sb)
-    git("push", "-q", origin, "main:develop", cwd=sb.cwd)
-    git("fetch", "-q", "origin", cwd=sb.cwd)
-    assert sb.plugin("git-workspace", TARGET_BRANCH="develop").ok().env["BASE_BRANCH"] == "develop"
-    assert sb.plugin("git-workspace", TARGET_BRANCH="develop", BASE_BRANCH="main").ok().env["BASE_BRANCH"] == "main"
-    sb.plugin("git-workspace", TARGET_BRANCH="nope", BASE_BRANCH="main").dies(
-        "origin has no branch 'nope' for the work to land on")
-    url = "git@github.com:acme/w.git"  # no checkout: the container finds out
-    assert sb.plugin("git-workspace", HOST_CWD="", REPO_URL=url, TARGET_BRANCH="develop").ok().env == {
+    lands. A run's branch is cut from it unless the project names its own base branch; whether origin
+    has it, the clone in the container finds out."""
+    url = "git@github.com:acme/w.git"
+    assert sb.plugin("git-workspace", REPO_URL=url, TARGET_BRANCH="develop").ok().env == {
         "REPO_URL": url, "BASE_BRANCH": "develop", "BRANCH_GUARD": "1"}
+    assert sb.plugin("git-workspace", REPO_URL=url, TARGET_BRANCH="develop", BASE_BRANCH="main").ok().env["BASE_BRANCH"] == "main"
 
 
 def test_git_workspace_neither_cuts_from_nor_requires_a_target_of_the_runs_own_branch(sb):
     """A target naming {branch} (integration/{branch}) is made later, from the run's branch: the run
     is cut from the project's base branch, else the default one, and origin need not have it yet (#199)."""
-    checkout_with_origin(sb)
     target = "integration/{branch}"
-    assert sb.plugin("git-workspace", TARGET_BRANCH=target).ok().env["BASE_BRANCH"] == "main"
-    assert sb.plugin("git-workspace", TARGET_BRANCH=target, BASE_BRANCH="main").ok().env["BASE_BRANCH"] == "main"
     url = "git@github.com:acme/w.git"
-    assert sb.plugin("git-workspace", HOST_CWD="", REPO_URL=url, TARGET_BRANCH=target).ok().env == {
+    assert sb.plugin("git-workspace", REPO_URL=url, TARGET_BRANCH=target).ok().env == {
         "REPO_URL": url, "BRANCH_GUARD": "1"}
+    assert sb.plugin("git-workspace", REPO_URL=url, TARGET_BRANCH=target, BASE_BRANCH="main").ok().env["BASE_BRANCH"] == "main"
 
 
 def test_git_workspace_shows_a_runs_changes_since_its_base_not_a_target_of_its_own(sb):

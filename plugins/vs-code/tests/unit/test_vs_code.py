@@ -13,7 +13,7 @@ from support.harness import REPO
 
 def test_vs_code_has_the_core_mirror_the_runs_workspace(sb):
     run = sb.plugin("vs-code").ok()
-    assert run.mounts == [f"{sb.home}/.agent-workspaces/project-20260102-abc123:/workspace"]
+    assert run.mounts == [f"{sb.home}/.agent-workspaces/repo-20260102-abc123:/workspace"]
     assert "settings" not in json.loads((REPO / "plugins/vs-code/plugin.json").read_text())
 
 

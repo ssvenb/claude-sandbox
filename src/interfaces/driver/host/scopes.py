@@ -16,6 +16,9 @@ sits in one of them, as its manifest says (`"scope"` on the setting, else on the
              its authentication methods (token-auth's        a role per key, under
              tokens), where its work lands (the              "groupSettings"
              sandbox's targetBranch)
+    profile  an agent's profile: its token, model, effort,   the system's file, a profile each under
+             version (the group picks one: "agent",          .agents["<agent>"].profiles
+             "agentProfile")
 
 The system's, a group's and the project's files have the project file's shape ("agent" at the
 top, "agents", "plugins"); a key sits only in the file of its scope, so they never overlap. A
@@ -35,16 +38,16 @@ from pathlib import Path
 
 from common.host import Die
 
-SCOPES = ("system", "group", "role", "project")
+SCOPES = ("system", "group", "role", "project", "profile")
 # What a file of that scope holds besides the declared settings.
-OWN_KEYS = {"project": ("group",), "role": ("label", "description", "briefing", "groupSettings"), "system": ("groups",), "group": ()}
+OWN_KEYS = {"project": ("group",), "role": ("label", "description", "briefing", "groupSettings"), "system": ("groups",), "group": (), "profile": ()}
 # What a role's part for a group never holds: what a file holds of its own (a role's briefing, a
 # project's group). The rest is settings, each in its part only if its scope is "role" (`misplaced`):
 # the sandbox's own at the top level (targetBranch), agents' and plugins' in their sections.
 FILE_KEYS = frozenset(k for keys in OWN_KEYS.values() for k in keys)
 ROLE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 WHERE = {"system": "the sandbox's settings", "group": "the project group's settings", "role": "a role",
-         "project": "the project's file"}
+         "project": "the project's file", "profile": "an agent's profile (.agents[\"<agent>\"].profiles in the sandbox's settings)"}
 
 
 def config_dir(env: dict) -> Path:

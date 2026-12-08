@@ -4,7 +4,7 @@ import os
 import shutil
 
 import pytest
-from support.harness import REPO, checkout_with_origin, stage
+from support.harness import REPO, stage
 
 
 def test_token_auth_sets_up_only_the_kinds_it_minted_for(sb):
@@ -57,9 +57,9 @@ def test_token_auth_builds_in_and_sets_up_only_the_configured_kinds(sb):
 
 
 def test_token_auth_mints_for_the_runs_repo_without_git_workspace(sb):
-    """The repo a token is scoped to is the core's REPO_URL (the checkout's origin): token-auth
-    needs no other plugin to have worked it out first."""
-    origin = checkout_with_origin(sb)
+    """The repo a token is scoped to is the core's REPO_URL (the project's): token-auth needs no
+    other plugin to have worked it out first."""
+    origin = "https://github.com/acme/app.git"
     root = sb.tmp / "plugins"
     root.mkdir()
     shutil.copytree(REPO / "plugins/token-auth", root / "token-auth")
@@ -69,7 +69,7 @@ def test_token_auth_mints_for_the_runs_repo_without_git_workspace(sb):
     key.write_text("k")
     run = sb.staged("ENABLED_PLUGINS=token-auth\nplugins_host_stage\nstage_run_after_host\n"
                     'cat "$CREDENTIALS_DIR/github-token" "$CREDENTIALS_DIR/github-token-all"',
-                    PLUGIN_ROOT=root, GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key).ok()
+                    PLUGIN_ROOT=root, GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key, REPO_URL=origin).ok()
     assert run.out.splitlines()[-2:] == [f"token for {origin} ", f"token for {origin} --all"]
     assert any(m.endswith("/credentials:/run/credentials:ro") for m in run.mounts)
 

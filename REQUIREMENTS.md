@@ -54,7 +54,9 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md); the security requirements a
 - **INST-25** When install.sh is run again, install.sh shall exit with status 0 and leave what the first run set up as it was.
 - **INST-26** Where `--no-web` is given, install.sh shall set up `run.sh` alone.
 - **INST-27** Where `--dev` is given, install.sh shall also install the test tools.
-- **INST-28** Where `--project DIR` is given, install.sh shall configure DIR's repo (its `origin`) as a project, writing `<its name>.json`.
+- **INST-28** Where `--project DIR --group NAME` is given, install.sh shall configure DIR's repo (its `origin`) as a project of the project group NAME, writing `<its name>.json`.
+- **INST-50** Where `--group NAME` names a group not among the system's `groups`, install.sh shall add it to them.
+- **INST-51** If `--project DIR` is given without `--group NAME`, then install.sh shall stop with an error message before changing anything.
 - **INST-45** Where `--project DIR` is given and `<its name>.json` already exists, install.sh shall leave that file unchanged.
 - **INST-29** Where `--bind HOST` is given, install.sh shall have the systemd service listen on HOST (a VPN name, say) rather than loopback.
 - **INST-30** Where `--insecure-no-login` is given with `--bind HOST`, install.sh shall have the service listen on HOST without a login.
@@ -63,7 +65,7 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md); the security requirements a
 
 - **INST-31** run.sh shall build the agent image itself.
 - **INST-32** run.sh shall run one image build at a time on the host; while one session's build runs, a second session starting shall wait for it.
-- **INST-33** run.sh shall tag each agent's and project's image on its own: `claude-agent:$AGENT-<project>`, `claude-agent:$AGENT-group-<group>` for a project group's run, and `claude-agent:$AGENT-<directory>` for a run without a project.
+- **INST-33** run.sh shall tag each agent's and project's image on its own: `claude-agent:$AGENT-<project>` and `claude-agent:$AGENT-group-<group>` for a project group's run.
 - **INST-34** When the image is rebuilt, run.sh shall move the tag to the new image.
 - **INST-46** When the image is rebuilt, run.sh shall prune the sandbox's images it left untagged (the project's old one among them), except an image a running container still uses.
 - **INST-35** When nothing a build reads (the Dockerfile, the files it copies, the build args) has changed since the image was built, run.sh shall not run `docker build` at all.
@@ -98,13 +100,15 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md); the security requirements a
 - **CFG-05** Where no repo is named, the sandbox shall start an empty repo with no remote in the container.
 - **CFG-06** The sandbox shall run the git-workspace plugin only when its repo or another of its settings is set.
 - **CFG-08** If a project's repo is not a git URL (a path on this machine, say), then the sandbox shall refuse it.
-- **CFG-09** Where a project names a repo, the sandbox shall not clone it on the host: `$HOST_CWD` shall be empty and `$REPO_URL` the URL.
+- **CFG-09** Where a project names a repo, the sandbox shall not clone it on the host: `$REPO_URL` shall be the URL.
 - **CFG-16** Where a project names a repo, the git-workspace plugin shall clone it in the container with the project's credentials (token-auth's github-app, or none for a public repo).
-- **CFG-10** When `run.sh` is started without `--project`, run.sh shall work on the directory it was started in, with no project file: plugins get the directory as `$HOST_CWD` and its `origin` as `$REPO_URL`.
+- **CFG-20** If `run.sh` is asked to start a session with neither `--project` nor `--group` (nor `PROJECT_CONFIG_FILE`), then run.sh shall stop with an error message and exit status 1, whatever directory it was started in.
 - **CFG-11** Where `PROJECT_CONFIG_FILE` is set, run.sh shall use the file it names as the project file.
-- **CFG-12** The sandbox shall treat the project file and every key in it as optional.
+- **CFG-12** The sandbox shall treat every key of the project file but `group` as optional.
 - **CFG-17** A plugin that reads config shall work without a project file.
 - **CFG-13** The sandbox shall pass nothing in the project file to the container by itself; only what a plugin hands over via `pass_*` shall cross over. See [.claude-sandbox.example.json](.claude-sandbox.example.json).
+- **CFG-18** If a project file sets `agent`, `agentVersion` or a profile setting (SET-46), or `settings.json` sets a profile setting outside a profile, then the sandbox shall refuse the file, naming the key.
+- **CFG-19** If a project file names no `group`, or a group not among the system's `groups`, then run.sh shall refuse the run and the web UI server shall refuse to save the file.
 
 Example:
 
@@ -183,12 +187,12 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 |------|----------|--------|
 | `github-app` | a `github-app` entry of a role's `.auth["<group>"]` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server), `username` (what git and `gh` in the container authenticate as; default: the App's bot) |
 | `gcp-service-account` | a `gcp-service-account` entry of a role's `.auth["<group>"]`, a route's `auth.credential` (`upstream-proxy`), `.plugins["gcp-vm"].auth` | `serviceAccount`; optional `project`, `credentialFile` (a workload identity federation config, used instead of your application default credentials) |
-| `api-key` | a route's `auth.credential` (`upstream-proxy`), `.agents["deepseek"].auth` | `key` |
+| `api-key` | a route's `auth.credential` (`upstream-proxy`), a deepseek profile's `auth` | `key` |
 | `oauth2-client` | a route's `auth.credential` (`upstream-proxy`) | `tokenUrl`, `clientId`, `clientSecret`; optional `audience` |
 | `netbird-pat` | `.plugins["netbird"].auth` | `key`: a personal access token (of a service user that may manage setup keys and peers), which stays on the host; optional `managementUrl` (a self-hosted server, serving the REST API under `/api` too) |
 | `netbird-setup-key` | `.plugins["netbird"].auth` | `key`, handed to the container as is (weaker than a `netbird-pat`); optional `managementUrl` (a self-hosted server) |
-| `claude-token` | `.agents["claude"].auth` | `token`, from `claude setup-token` |
-| `copilot-token` | `.agents["copilot"].auth` | `token`: a fine-grained PAT with "Copilot Requests", or a Copilot/`gh` OAuth token |
+| `claude-token` | a claude profile's `auth` | `token`, from `claude setup-token` |
+| `copilot-token` | a copilot profile's `auth` | `token`: a fine-grained PAT with "Copilot Requests", or a Copilot/`gh` OAuth token |
 
 ### Authentication settings
 
@@ -213,16 +217,39 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 
 ### Sandbox and agent settings
 
-- **SET-01** The sandbox shall run the agent named by `agent`, a directory name under `agents/` (default `claude`).
-- **SET-02** Where `agentVersion` is set, the sandbox shall pin the agent CLI to that version; otherwise it shall use the latest release, checked on every run.
-- **SET-03** The claude agent shall run Claude Code with the `claude-token` authentication named by `.agents["claude"].auth`.
-- **SET-04** If `.agents["claude"].auth` is not set, `homeMount` is off, and no plugin provides the agent's credentials, then the sandbox shall refuse the run (the setting is required).
-- **SET-05** The claude agent shall run Claude Code at the reasoning effort `.agents["claude"].effort`: `low`, `medium` (default), `high`, `xhigh`, `max`.
-- **SET-06** Where `.agents["claude"].model` is set, the claude agent shall start Claude Code on that model, an alias (`opus`) or a full id; otherwise on Claude Code's own default.
+- **SET-02** Where the run's profile sets `agentVersion`, the sandbox shall pin the agent CLI to that version; otherwise it shall use the latest release, checked on every run.
+- **SET-03** Where the run's profile sets `auth`, the claude agent shall run Claude Code with the `claude-token` authentication it names.
+- **SET-04** If the claude agent's profile sets no `auth`, `homeMount` is off, and no plugin provides the agent's credentials, then the sandbox shall refuse the run.
+- **SET-05** The claude agent shall run Claude Code at the reasoning effort the run's profile sets in `effort`: `low`, `medium` (default), `high`, `xhigh`, `max`.
+- **SET-06** Where the run's profile sets `model`, the claude agent shall start Claude Code on that model, an alias (`opus`) or a full id; otherwise on Claude Code's own default.
+- **SET-55** Where the run's profile sets `env` (variable names and their values), the claude agent shall run Claude Code with those environment variables, as `~/.claude/settings.json`'s `env` would, over the ones the copied `~/.claude/settings.json` sets.
+- **SET-56** If the claude agent's profile's `env` names a variable that is not letters, digits and `_` (not starting with a digit), or one that carries Claude Code's credentials or their way (`ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`), or one the sandbox sets for Claude Code itself (`DISABLE_AUTOUPDATER`, `ENABLE_CLAUDEAI_MCP_SERVERS`), then the sandbox shall refuse the run, naming the variable.
 - **SET-08** The claude agent shall copy `.agents["claude"].homeDir` (default `$HOME/.claude`) as the agent's `~/.claude`.
-- **SET-09** The copilot agent shall run Copilot with the `copilot-token` authentication named by `.agents["copilot"].auth`.
-- **SET-10** If `.agents["copilot"].auth` is not set, `homeMount` is off, and no plugin provides the agent's credentials, then the sandbox shall refuse the run (the setting is required).
+- **SET-09** Where the run's profile sets `auth`, the copilot agent shall run Copilot with the `copilot-token` authentication it names.
+- **SET-10** If the copilot agent's profile sets no `auth`, `homeMount` is off, and no plugin provides the agent's credentials, then the sandbox shall refuse the run.
 - **SET-12** The copilot agent shall copy `.agents["copilot"].homeDir` (default `$HOME/.copilot`) as the agent's `~/.copilot`.
+
+### Agent profiles
+
+- **SET-45** The sandbox shall read each agent's profiles from `.agents["<agent>"].profiles` in this machine's `settings.json`: an ordered list, each profile with a `name`.
+- **SET-46** A profile shall hold the agent's `auth`, `model`, `effort` and `agentVersion` (and the deepseek agent's `apiUrl`, the claude agent's `env`), each optional, with the defaults stated where each is required.
+- **SET-47** If a profile's `name` is not 1 to 64 letters, digits, `-` or `_`, or repeats another profile's name of the same agent, then the web UI server shall refuse to save it and run.sh shall refuse the run.
+- **SET-48** The sandbox shall run every session of a project group, the group's own run (ORC-51) among them, with the agent named by the group's `agent` (`groups/<name>.json`): one of the agents shipped, default `claude`.
+- **SET-49** The sandbox shall run the agent with the profile named by the group's `agentProfile`; where it is unset, with the agent's first profile.
+- **SET-50** Where the agent has no profile, the sandbox shall run it with the profile settings' defaults.
+- **SET-51** If the group's `agentProfile` names no profile of the group's agent, then run.sh shall refuse the run, naming the agent's profiles.
+- **SET-52** Where the run's profile sets no `auth`, the claude and copilot agents shall run with this machine's login (`.agents["<agent>"].homeMount` and `.homeDir`, set once per agent, not per profile).
+- **SET-54** When a run is resumed, the sandbox shall run it with the agent and the profile it was started with, whatever its group names by then.
+
+```json
+// settings.json
+{"groups": ["work"],
+ "agents": {"claude": {"homeMount": true, "profiles": [
+   {"name": "login", "effort": "high"},
+   {"name": "team", "auth": "team-token", "model": "opus"}]}}}
+// groups/work.json
+{"agent": "claude", "agentProfile": "team"}
+```
 
 ### Target branch
 
@@ -270,10 +297,10 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 
 ### Installation and launch
 
-- **WEB-01** When `./install.sh` is given one or more `--project <dir>` options, the installer shall build the web UI and configure each given directory's repo (its `origin`) as a project.
+- **WEB-01** When `./install.sh` is given one or more `--project <dir>` options, the installer shall build the web UI and configure each given directory's repo (its `origin`) as a project of the `--group` given (INST-28).
 
 ```bash
-./install.sh --project ~/code/my-repo --project ~/code/other-repo   # builds the UI, configures the projects
+./install.sh --group work --project ~/code/my-repo --project ~/code/other-repo   # builds the UI, configures the projects
 claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR, --allow-host NAME)
 ```
 
@@ -321,7 +348,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 
 - **WEB-27** The web UI home page shall be a dashboard of all the user's sandboxes.
 - **WEB-28** The dashboard shall show on top a box to start a session by writing its first message, with the project it is for beside it.
-- **WEB-154** Where more than one project group exists, the start box shall offer a pick of the project group, with **No group** for the projects in none.
+- **WEB-154** Where more than one project group exists, the start box shall offer a pick of the project group.
 - **WEB-155** The start box's project pick shall offer only the picked group's projects, and **All projects** (the group's run, ORC-74) where the pick is a project group.
 - **WEB-29** Where more than one role exists, the start box shall offer the role the session runs as, defaulting to the first role.
 - **WEB-123** The start box shall let every project be started as every role.
@@ -402,11 +429,14 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-68** When a project group is deleted, the web UI shall delete its settings with it.
 - **WEB-69** If a project group to be deleted still contains a project or a role, then the web UI shall refuse the deletion.
 - **WEB-70** When a group's row is clicked, the web UI shall open the group's settings (`groups/<name>.json`: who works on the repo, for every project of it).
+- **WEB-158** The group's settings shall offer its `agent` as a dropdown of the agents shipped, and its `agentProfile` as a dropdown of that agent's profiles.
 - **WEB-131** When a project's row is clicked, the web UI shall open the project's settings.
 
 #### Agents
 
-- **WEB-71** The **Agents** sheet shall have a section per agent, showing what it takes from this machine (its config directory, whether it is mounted, its token; in `settings.json`) and what the agent adds.
+- **WEB-71** The **Agents** sheet shall have a section per agent, showing what it takes from this machine (its config directory, whether it is mounted, its profiles; in `settings.json`) and what the agent adds.
+- **WEB-159** The **Agents** sheet shall list each agent's profiles in order, letting a profile be added, moved, deleted and edited as a form of its settings (SET-46).
+- **WEB-160** If a profile to be deleted is named by a group's `agentProfile`, then the web UI shall refuse the deletion, naming the groups.
 - **WEB-72** When the user clicks Claude's **Sign in to Claude**, the web UI server shall run `claude auth login` on the server (its `~/.claude`, which `CLAUDE_HOME_MOUNT` copies for each session) and a new tab shall go on to claude.com's sign-in (see an agent's [`signIn`](#agents)).
 - **WEB-73** When the user pastes the code that the sign-in page ends on into the dialog on the dashboard, the web UI shall sign the server's Claude in.
 - **WEB-132** When the server's Claude signs in again, the running sessions' copies of `~/.claude` shall take the new login.
@@ -567,7 +597,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **AGT-57** If DeepSeek Harness offers no model `DEEPSEEK_MODEL` names, then the chat shall show a warning and keep dsh's default model.
 - **AGT-58** The deepseek agent shall run DeepSeek Harness with every tool call approved (`DSH_PERMISSION_MODE=danger-full-access`) and its telemetry off.
 - **AGT-59** The deepseek agent shall give DeepSeek Harness the briefing as its user-global instructions (`~/.agents/AGENTS.md`).
-- **AGT-60** The deepseek agent shall declare a `deepseek` route for the credential proxy to the DeepSeek API at `DEEPSEEK_API_URL` (`.agents["deepseek"].apiUrl`, default `https://api.deepseek.com`, a path prefix included), allowing only the paths `/anthropic/`, `/models` and `/v1/tools/` with the methods `GET`, `POST` and `DELETE`, which adds the key as `x-api-key`.
+- **AGT-60** The deepseek agent shall declare a `deepseek` route for the credential proxy to the DeepSeek API at `DEEPSEEK_API_URL` (the profile's `apiUrl`, default `https://api.deepseek.com`, a path prefix included), allowing only the paths `/anthropic/`, `/models` and `/v1/tools/` with the methods `GET`, `POST` and `DELETE`, which adds the key as `x-api-key`.
 - **AGT-66** If `DEEPSEEK_API_URL` is not an `http` or `https` URL, then the deepseek agent shall stop the start with an error message.
 - **AGT-61** The deepseek agent's container shall get `DEEPSEEK_BASE_URL=http://127.0.0.1:47940/anthropic` and `DEEPSEEK_API_KEY=proxied-on-the-host`.
 - **AGT-62** The deepseek agent shall keep the run's DeepSeek Harness home (`~/.dsh`) on the host at `~/.local/state/claude-sandbox/deepseek-home/<RUN_ID>`, until the run's session is deleted in the web UI.
@@ -733,14 +763,14 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **UPX-27** Where a route uses a `gcp-service-account` credential, the container shall have `CLOUDSDK_API_ENDPOINT_OVERRIDES_STORAGE` pointing `gcloud storage` at the proxy.
 - **UPX-28** Where a route uses a `gcp-service-account` credential, plain `curl http://127.0.0.1:<port>/storage/v1/b/my-bucket/o` in the container shall work.
 - **UPX-23** If a GCP route's login is bad or a grant is missing, then `run.sh` shall fail at startup.
-- **UPX-24** Sandboxes of the same project (launched from the same checkout, with the same routes and env file) shall share one host proxy: the first `run.sh` starts it, later ones reuse it, and the last one to exit stops it.
+- **UPX-24** Sandboxes of the same project (with the same routes and env file) shall share one host proxy: the first `run.sh` starts it, later ones reuse it, and the last one to exit stops it.
 - **UPX-25** The host proxy shall load the env file once, at start, so a rotated key there takes effect only once no sandbox of the project is running.
 - **UPX-29** The host proxy shall read a named credential on every request.
 
 ### git-workspace
 
 - **GW-01** The git-workspace plugin shall be available for any agent and run when its repo or another of its settings is set (in the project's file or its project group's settings).
-- **GW-02** The git-workspace plugin shall clone the `origin` remote of `run.sh`'s working directory (or the project's URL) into `/workspace` with whatever credentials the run has.
+- **GW-02** The git-workspace plugin shall clone the project's repo into `/workspace` with whatever credentials the run has.
 - **GW-03** Where the project has no repo, the git-workspace plugin shall put the empty repo the sandbox started in `/workspace` on the run's branch.
 - **GW-04** The git-workspace plugin shall create a per-run branch named after the agent (or `$BRANCH_PREFIX`) and the date.
 - **GW-05** Where `run.sh --branch` names an existing branch (`RUN_BRANCH`, e.g. a pull request's), the git-workspace plugin shall work on that branch.

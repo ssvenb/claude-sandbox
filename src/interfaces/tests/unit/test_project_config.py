@@ -54,16 +54,19 @@ def test_project_config_file_location_can_be_overridden(sb):
 
 def test_the_file_sets_each_setting_under_its_owners_key(sb):
     """The sandbox's own at the top, an agent's under .agents, a plugin's in its section; the
-    stages read them as the variables they declare, a switch as 1 or 0."""
-    sb.config({"agent": "copilot", "agentVersion": 1.5, "agents": {"claude": {"effort": "max", "homeMount": False}},
+    stages read them as the variables they declare, a switch as 1 or 0. The agent's profile (its
+    effort, the version) is laid in where each of its settings is declared."""
+    sb.config({"agent": "claude", "agentVersion": 1.5, "agents": {"claude": {"effort": "max", "homeMount": False}},
                "plugins": {"git-workspace": {"baseBranch": "trunk"}, "permissions": {"sudo": True}}})
-    run = sb.staged('echo "$AGENT $AGENT_VERSION $CLAUDE_EFFORT $CLAUDE_HOME_MOUNT $BASE_BRANCH $PERMISSIONS_SUDO"').ok()
-    assert run.out.endswith("copilot 1.5 max 0 trunk 1\n")
+    run = sb.staged('echo "$AGENT $AGENT_VERSION $CLAUDE_EFFORT $CLAUDE_HOME_MOUNT $BASE_BRANCH $PERMISSIONS_SUDO"', AGENT=None).ok()
+    assert run.out.endswith("claude 1.5 max 0 trunk 1\n")
     env = sb._env({})
     assert config.apply_settings(env, config.load_project(env), {"CLAUDE_EFFORT": "high"}) == [
         "CLAUDE_EFFORT", "agent", "agentVersion", "agents.claude.effort", "agents.claude.homeMount",
         "plugins.git-workspace.baseBranch", "plugins.permissions.sudo"]
     assert env["CLAUDE_EFFORT"] == "high"  # --set: this run alone
+    sb.config({"agent": "copilot", "agents": {"claude": {"effort": "max"}}})  # another agent's profile: not this run's
+    assert sb.staged('echo "$AGENT ${CLAUDE_EFFORT-unset}"', AGENT=None).ok().out.endswith("copilot unset\n")
 
 
 def test_set_takes_only_the_names_settings_are_read_from(sb):

@@ -1,8 +1,9 @@
 """A run, as any driver asks for one: build and launch a coding-agent sandbox container. Runs on
 YOUR machine, where the long-lived credentials stay; the container only ever receives what the
 agent and the enabled plugins hand it. Configuration is project-specific: `--project <name>` reads
-the project's file, ~/.config/claude-sandbox/projects/<name>.json, which names its repo (see
-config.py); without it the directory you launch from is the repo, unconfigured. Never the
+the project's file, ~/.config/claude-sandbox/projects/<name>.json, which names its group and its
+repo (see config.py); `--group <name>` is a project group's run, with no repo. One of them (or
+PROJECT_CONFIG_FILE) is required: the directory you launch from is never the repo, and never is the
 sandbox's own directory.
 
 This is where the layers are put together: the project's configuration (config.py, scopes.py,
@@ -40,7 +41,7 @@ from services.sandbox.host.stage import Stage, StageFailed, with_python
 
 from . import BRANCH, RUN_ID
 from .auth import apply_auth, auth_file
-from .config import apply_settings, declared, load_project, check_repo, repo_url, project_file, without_settings
+from .config import apply_settings, declared, load_project, check_repo, pin, project_file, read_pinned, without_settings
 from .scopes import ROLE_NAME
 
 HERE = Path(__file__).resolve().parent
@@ -180,14 +181,16 @@ def docker_ready() -> bool:
 def run(opts: dict) -> int:
     # Your environment, but none of the sandbox's settings: those come from the project's file alone.
     env = without_settings(dict(os.environ), declared(os.environ))
-    env.pop("REPO_URL", None)  # the core's: a project's settings, or the checkout's origin, never your shell's
+    env.pop("REPO_URL", None)  # the core's: a project's settings, never your shell's
     env.pop("PUSH_PATHS", None)  # the core's: what the run's push credentials allow, never your shell's
     # That, before anything of this run is added, is its starter's environment: what a session this
     # run's agent starts runs with (the delegation service's delegation_serve hands it over).
     starter = dict(env)
-    # The repo the agent works on: the project's, or the directory you launched from — plugins read
-    # it as $HOST_CWD, never as $PWD.
-    env["HOST_CWD"] = os.getcwd()
+    # A run is a project's or a project group's: the directory it was started in is nothing to it.
+    if not (opts["project"] or opts["group"] or env.get("PROJECT_CONFIG_FILE")):
+        raise Die("Name the project (--project NAME) or the project group (--group NAME) to run.")
+    if not (opts["project"] or opts["group"]) and not Path(env["PROJECT_CONFIG_FILE"]).is_file():
+        raise Die(f"No project file {env['PROJECT_CONFIG_FILE']} (PROJECT_CONFIG_FILE).")
     web = opts["web"]
     # --web answers with one JSON document on stdout, so everything else said on the way goes to stderr.
     out = sys.stderr if web else sys.stdout
@@ -202,27 +205,25 @@ def run(opts: dict) -> int:
     # The project's file, the sandbox's own and the role's authentication methods are applied
     # before anything reads a setting, so even AGENT and the plugin mix are the project's.
     env.pop("SANDBOX_ROLE", None)  # only --role says which
-    project = load_project(env, opts["role"], opts["group"])
+    # A resumed run takes the agent and the profile it started with, whatever its group names now.
+    pinned = read_pinned(env, env["RUN_ID"]) if opts["resume"] else None
+    project = load_project(env, opts["role"], opts["group"], pinned)
     env["SANDBOX_ROLE"] = project.role
     # The run's project group, for every stage: the project's, or the one --group names.
     env["SANDBOX_GROUP"] = project.group
-    if opts["group"] or opts["project"]:  # not the directory you launched from: a project's repo is a setting's
-        env["HOST_CWD"] = project.cwd = ""
     if project.own:
         say(f"📄 Project config: {project.config_file}", file=out)
     elif opts["group"]:
         say(f"🗂️  Project group: {project.group}", file=out)
     say(f"🎭 Role: {project.role or '<none>'}", file=out)
+    say(f"👤 Agent profile: {project.agent} {project.profile or '<none: the defaults>'}", file=out)
     applied = apply_settings(env, project, opts["set"])
     if applied:
         say(f"⚙️  Project settings: {' '.join(applied)}", file=out)
-    # The repo, for every stage (the core's, not a plugin's to work out for another): a project's is
-    # REPO_URL as its settings left it (git-workspace's "repo"), a git URL or none, with no checkout
-    # here (HOST_CWD empty); a run without a project's, the origin of the checkout it was started
-    # in (HOST_CWD). Never your shell's.
-    if opts["project"]:
-        check_repo(opts["project"], env.get("REPO_URL", ""))
-    env["REPO_URL"] = repo_url(env["HOST_CWD"], env.get("REPO_URL", "").strip())
+    # The repo, for every stage (the core's, not a plugin's to work out for another): REPO_URL as the
+    # project's settings left it (git-workspace's "repo"), a git URL or none; a group's run has none.
+    check_repo(opts["project"] or Path(project.config_file).stem, env.get("REPO_URL", ""))
+    env["REPO_URL"] = "" if opts["group"] else env.get("REPO_URL", "").strip()
 
     # Agent first: plugins declaring a different requiredAgent are dropped from the run.
     agent = resolve_agent(env)
@@ -264,6 +265,8 @@ def run(opts: dict) -> int:
 
     # The agent's host stage comes last, so a plugin bringing credentials of its own
     # (the agent service's agent_auth_provide) is already accounted for.
+    if not opts["resume"]:
+        pin(env, env["RUN_ID"], project)
     stage_env["SANDBOX_STARTER_ENV"] = starter_file(starter)
     try:
         stage = Stage(STAGE_SH, "host", env=stage_env)
@@ -308,9 +311,9 @@ def run(opts: dict) -> int:
             core["ROLE_BRIEFING"] = briefing
         # The image and the container are the sandbox service's: built unless it is up to date,
         # then run with what the plugins handed it (the stage's spec) over the core's own.
-        # One image per agent and project (a group's run, or the directory launched from, its own):
-        # a rebuild replaces that project's image, never another's.
-        owner = opts["project"] or (f"group-{project.group}" if opts["group"] else Path(env["HOST_CWD"]).name or "here")
+        # One image per agent and project (a group's run its own): a rebuild replaces that project's
+        # image, never another's.
+        owner = f"group-{project.group}" if opts["group"] else opts["project"] or Path(project.config_file).stem
         return host.run(env["RUN_ID"], variant=f"{agent.name}-{owner}", build_args=build_args, spec=stage.report.spec,
                         env=core, tty=not opts["chat"])
     finally:

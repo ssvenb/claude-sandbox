@@ -12,6 +12,7 @@ from domain import errors, projects
 from infra import storage
 
 from interfaces.driver.host import Die, scopes
+from interfaces.driver.host import config as project_config
 
 ABOUT = ("label", "description")  # what the page shows of a role when one is picked
 
@@ -147,4 +148,23 @@ def write_system(config, names):
               if isinstance(role.get("groupSettings"), dict) and set(role["groupSettings"]) - kept]
     if using:
         raise errors.Conflict(f"a project group to remove is still used by {', '.join(using)}: take it out there first")
+    if named := _profiles_named(config):
+        raise errors.Conflict(f"a profile to remove is the one {', '.join(named)} run with: pick another there first")
     storage.write_json(scopes.system_file(os.environ), config)
+
+
+def _profiles_named(config):
+    """The agent profiles `config` (this machine's settings, about to be written) no longer has that
+    a project group's agentProfile names: "group <name> (<agent> <profile>)" each."""
+    names = lambda c, agent: {p.get("name") for p in project_config.profiles_of(c, agent) if isinstance(p, dict)}  # noqa: E731
+    old = projects.read_json(scopes.system_file(os.environ))
+    named = []
+    for group in projects.groups():
+        try:
+            own = projects.read_json(scopes.group_file(os.environ, group))
+        except ValueError:
+            continue
+        agent, profile = own.get("agent") or "claude", own.get("agentProfile")
+        if isinstance(agent, str) and profile in names(old, agent) - names(config, agent):
+            named.append(f"group {group} ({agent} {profile})")
+    return named

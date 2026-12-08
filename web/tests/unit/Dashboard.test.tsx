@@ -27,10 +27,10 @@ describe('Dashboard', () => {
     // A panel for each project, then one for each project group with ended sessions ("quiet" has none).
     expect([...container.querySelectorAll('aside .project h3')].map(h => h.textContent)).toEqual(['demo', 'workproject group']);
     expect(screen.getByRole('button', { name: 'Earlier' })).toBeTruthy();
-    // The start box: a group ("demo" is in none), then one of its projects.
+    // The start box: a group ("demo" is in none, so not offered: WEB-154), then one of its projects.
     fireEvent.click(screen.getByRole('button', { name: 'Group' }));
-    expect(screen.getAllByRole('option').map(o => o.textContent)).toEqual(['work', 'quiet', 'No group']);
-    expect(screen.getByRole('option', { selected: true }).textContent).toBe('No group');
+    expect(screen.getAllByRole('option').map(o => o.textContent)).toEqual(['work', 'quiet']);
+    expect(screen.getByRole('option', { selected: true }).textContent).toBe('work');
   });
 
   it("continues on an ended session's branch, from its row or asked by its page (WEB-153)", async () => {

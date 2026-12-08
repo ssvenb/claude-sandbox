@@ -8,14 +8,14 @@
 #
 #   ~/.config/claude-sandbox/projects/my-app.json
 #   {
-#     "agent": "copilot",
+#     "group": "work",
 #     "plugins": {
 #       "upstream-proxy": { "routes": [ ... ] },
-#       "git-workspace": { "repo": "~/code/my-app", "baseBranch": "trunk" }
+#       "git-workspace": { "repo": "https://github.com/me/my-app.git", "baseBranch": "trunk" }
 #     }
 #   }
 #
-# The file and every key in it are optional. Nothing here is passed to the container — a plugin
+# Every key of it but "group" is optional. Nothing here is passed to the container — a plugin
 # decides what, if anything, crosses over.
 
 PROJECT_CONFIG_FILE="${PROJECT_CONFIG_FILE:-}"
@@ -37,7 +37,7 @@ project_plugin_setting() {
 #
 # Both read from .plugins["<the plugin being sourced>"], so a plugin never has to name itself.
 
-# plugin_config <jq-filter> [default] — a scalar, e.g. plugin_config '.envFile' "$HOST_CWD/.env"
+# plugin_config <jq-filter> [default] — a scalar, e.g. plugin_config '.envFile' ""
 plugin_config() {
   project_plugin_setting "${PLUGIN_NAME:?plugin_config called outside a plugin stage}" "$1" "${2-}"
 }

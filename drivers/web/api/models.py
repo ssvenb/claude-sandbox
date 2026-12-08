@@ -295,13 +295,15 @@ class SettingSpec(BaseModel):
     items: "SettingSpec" = None
     fields: List["SettingSpec"] = None
     title: str = None
-    scope: Literal["system", "group", "role", "project"] = Field(None, description="The file it is made in: this machine's settings, a project group's, a role's for each project group, or the project's")
+    scope: Literal["system", "group", "role", "project", "profile"] = Field(None, description="The file it is made in: this machine's settings, a project group's, a role's for each project group, or the project's; or an agent's profile (in this machine's settings, under its profiles)")
     section: str = Field(None, description="Where the form shows it: a section the sandbox defines (its key), else one of its owner's own, titled so; its owner's section by default")
     groupBy: str = Field(None, description="A list of objects shown in groups by this field's value")
     when: Dict[str, List[Any]] = Field(None, json_schema_extra={"tsType": "Record<string, Json[]>"}, description='Shown only while these settings hold one of these values')
     suggest: str = Field(None, description="An agent's: the key of its suggestions (GET suggestFrom) its entries may be picked from")
     suggestFrom: str = Field(None, description="Where the page gets the suggestions (the server sets it)")
     control: str = Field(None, description="A plugin's: the control its page code draws for it (its web/index.tsx's `controls`), instead of its type's")
+    choicesOf: str = Field(None, description="The setting beside it whose value picks its choices from choicesBy (a group's agent, its profile's)")
+    choicesBy: Dict[str, List[str]] = Field(None, description="Its choices for each value of choicesOf (the server sets it)")
     drawnBy: str = Field(None, description="Inside an object: the sibling field whose control draws this one too; the form draws it on its own nowhere")
 
 

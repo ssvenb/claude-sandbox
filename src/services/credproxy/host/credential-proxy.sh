@@ -132,7 +132,7 @@ credential_proxy_serve() {
   local args=()
   [ -z "${SANDBOX_AUTH_FILE:-}" ] || args=(--auth-file "$SANDBOX_AUTH_FILE")
 
-  key=$(printf '%s\n' "$instance" "${HOST_CWD:-${REPO_URL:-}}" "${SANDBOX_AUTH_FILE:-}" "$routes" | sha256sum | cut -c1-12)
+  key=$(printf '%s\n' "$instance" "${REPO_URL:-}" "${SANDBOX_AUTH_FILE:-}" "$routes" | sha256sum | cut -c1-12)
   dir="${TMPDIR:-/tmp}/credential-proxy-$(id -u)-$key"
   mkdir -p -m 755 "$dir"
   [ -O "$dir" ] && [ ! -L "$dir" ] || die "$instance: '$dir' is not yours; remove it and run again."

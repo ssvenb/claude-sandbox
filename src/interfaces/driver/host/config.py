@@ -1,22 +1,26 @@
 """Per-project configuration: a project's file, ~/.config/claude-sandbox/projects/<name>.json
-(`run.sh --project <name>`), the one place a project, its agent and its plugins are configured.
+(`run.sh --project <name>`), the one place a project and its plugins are configured.
 
-The file names the repo the agent works on (git-workspace's "repo", which every stage gets as
-REPO_URL: a git URL, never cloned on the host) and how it wants to be
-sandboxed; the sandbox's own directory contributes nothing, and neither do your shell's exports
-nor any .env file. Each setting sits with its owner,
+The file names its project group (required) and the repo the agent works on (git-workspace's
+"repo", which every stage gets as REPO_URL: a git URL, never cloned on the host) and how it wants
+to be sandboxed; the sandbox's own directory contributes nothing, and neither do your shell's
+exports nor any .env file. Each setting sits with its owner,
 under the key it declares: the sandbox's own at the top, an agent's under "agents", a plugin's
 (and whether it is enabled) under "plugins".
 
     ~/.config/claude-sandbox/projects/my-app.json
     {
-      "agent": "copilot",
-      "agents": { "claude": { "effort": "high" } },
+      "group": "work",
       "plugins": {
         "upstream-proxy": { "routes": [ ... ] },
-        "git-workspace": { "repo": "~/code/my-app", "baseBranch": "trunk" }
+        "git-workspace": { "repo": "https://github.com/me/my-app.git", "baseBranch": "trunk" }
       }
     }
+
+Which agent runs, and with which of its profiles, is the project group's ("agent",
+"agentProfile"); a profile (its token, model, effort, version) is this machine's, in the sandbox's
+settings under .agents["<agent>"].profiles. The run's profile is laid into its configuration where
+each of its settings is declared, as if it had been set there.
 
 A setting the stages read as a variable also declares that variable's name ("env"): run.sh hands
 the stages its value under that name, so the plugins' scripts read $BASE_BRANCH, while nothing
@@ -26,14 +30,13 @@ authentication its entry names, whose fields fill that kind's variables (auth.py
 setting of its own would. `run.sh --set NAME=VALUE`, by those
 names, sets one for a single run.
 
-The file and every key in it are optional. Nothing here is passed to the container — a plugin
+Every key of the file but "group" is optional. Nothing here is passed to the container — a plugin
 decides what, if anything, crosses over.
 """
 from __future__ import annotations
 
 import json
 import re
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -67,14 +70,15 @@ def tostring(value) -> str:
 
 @dataclass
 class Project:
-    """The project's file, if any, its checkout on this machine, and the role the run takes."""
-    cwd: str
+    """The project's file, if any, and the role the run takes."""
     config_file: str
-    config: dict | None = None             # the run's configuration: the project's file, its group's, the system's, its role's for the group
+    config: dict | None = None             # the run's configuration: the project's file, its group's, the system's, its role's for the group, its agent's profile
     own: bool = False                      # whether there is a project's file
-    group: str = ""                        # its project group ("": none: a directory run.sh is started in)
+    group: str = ""                        # its project group ("": none)
     role: str = ""                         # the role it runs as ("": none)
     briefing: str = ""                     # that role's briefing
+    agent: str = "claude"                  # the agent it runs (its group's)
+    profile: str = ""                      # the agent's profile it runs with ("": none, the settings' defaults)
 
     def plugin_setting(self, plugin: str, key: str) -> str:
         """One scalar of a plugin's section, "" when unset — as project_plugin_setting reads it."""
@@ -99,17 +103,19 @@ def _refuse_misplaced(config: dict, scope: str, where: str, owners) -> None:
         raise Die(f"{where}: " + "; ".join(wrong) + ". Move them there (the web UI's settings do).")
 
 
-def load_project(env: dict, role: str | None = None, group: str | None = None) -> Project:
+def load_project(env: dict, role: str | None = None, group: str | None = None, pinned: dict | None = None) -> Project:
     """The run's configuration: the project's file (PROJECT_CONFIG_FILE, which `--project` sets),
-    if any, for the checkout at $HOST_CWD, with the role it runs as (`role`, else $SANDBOX_ROLE,
-    else the first role) and the sandbox's own settings laid beside it (scopes.py). A project's
-    file names its group, one of the system's; that group's settings (who works on the repo) and
-    what the role assigns it (its authentication methods) are the run's.
+    if any, with the role it runs as (`role`, else $SANDBOX_ROLE, else the first role) and the
+    sandbox's own settings laid beside it (scopes.py). A project's file names its group, one of the
+    system's; that group's settings (which agent runs, with which profile; who works on the repo)
+    and what the role assigns it (its authentication methods) are the run's, and so is the agent's
+    profile, laid in where its settings are declared. `pinned` ({"agent", "profile"}: a resumed
+    run's) is the agent and profile the run started with, whatever the group names by then.
 
     A run of a project group (`group`, which `--group` sets) has no project's file and no repo:
     its configuration is the system's, the group's and what the role assigns the group, nothing
     else (an orchestrator's, which starts sessions on the group's projects)."""
-    project = Project(env.get("HOST_CWD") or ".", "" if group else env.get("PROJECT_CONFIG_FILE") or "")
+    project = Project("" if group else env.get("PROJECT_CONFIG_FILE") or "")
     owners = declared(env)
     path = Path(project.config_file)
     own = None
@@ -118,6 +124,7 @@ def load_project(env: dict, role: str | None = None, group: str | None = None) -
     _check_shape(system, where)
     _refuse_misplaced(system, "system", where, owners)
     groups = scopes.groups(system, where)
+    check_profiles(system, where)
     if project.config_file and path.is_file():
         where = f"Project config '{project.config_file}'"
         try:
@@ -157,7 +164,96 @@ def load_project(env: dict, role: str | None = None, group: str | None = None) -
         project.briefing = "\n".join(briefing) if isinstance(briefing, list) else str(briefing)
     if own is not None or project.group or parts["role"] or parts["system"]:
         project.config = scopes.merge(parts, owners)
+    lay_profile(env, project, system, owners, pinned)
     return project
+
+
+def pinned_file(env: dict, run_id: str) -> Path:
+    """Where a run keeps the agent and the profile it started with ({"agent", "profile"}), for its
+    resumption to take them again: until the run is gone for good (agents.forget_run)."""
+    return Path(env.get("HOME") or Path.home()) / ".local/state/claude-sandbox/runs" / f"{run_id}.json"
+
+
+def read_pinned(env: dict, run_id: str) -> dict | None:
+    """The agent and profile a run started with; None for one that kept none (started before runs did)."""
+    found = _read(pinned_file(env, run_id))
+    return found if found and isinstance(found.get("agent"), str) and isinstance(found.get("profile"), str) else None
+
+
+def pin(env: dict, run_id: str, project: Project) -> None:
+    """Keeps the agent and the profile a new run starts with (pinned_file)."""
+    path = pinned_file(env, run_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"agent": project.agent, "profile": project.profile}))
+
+
+PROFILE_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def profiles_of(system: dict, agent: str) -> list:
+    """An agent's profiles, as the system's settings list them: [] without any."""
+    found = _or((_or(system.get("agents"), {}).get(agent) or {}).get("profiles"), [])
+    return found if isinstance(found, list) else []
+
+
+def check_profiles(system: dict, where: str) -> None:
+    """Refuses the agents' profiles unless each is an object named 1 to 64 letters, digits, '-' or
+    '_', the name once per agent."""
+    for agent, section in _or(system.get("agents"), {}).items():
+        found = section.get("profiles") if isinstance(section, dict) else None
+        if found is None:
+            continue
+        at = f'{where}: .agents["{agent}"].profiles'
+        if not isinstance(found, list) or not all(isinstance(p, dict) for p in found):
+            raise Die(f"{at} must be a list of profiles, each an object.")
+        seen = set()
+        for i, profile in enumerate(found):
+            name = profile.get("name")
+            if not isinstance(name, str) or not PROFILE_NAME.fullmatch(name):
+                raise Die(f"{at}[{i}].name must be 1 to 64 letters, digits, '-' or '_' (got: {name!r}).")
+            if name in seen:
+                raise Die(f"{at}: a second profile named '{name}'; a name is once per agent.")
+            seen.add(name)
+
+
+def lay_profile(env: dict, project: Project, system: dict, owners, pinned: dict | None = None) -> None:
+    """Picks the run's agent (the group's "agent", default claude) and its profile (the group's
+    "agentProfile", else the agent's first; none, without any), or the `pinned` ones, and lays the
+    profile's settings into the run's configuration where each is declared: the sandbox's own
+    (agentVersion) at the top, the agent's in its section."""
+    config = project.config or {}
+    if pinned:
+        agent, wanted = pinned.get("agent") or "claude", pinned.get("profile") or ""
+    else:
+        agent, wanted = config.get("agent") or "claude", config.get("agentProfile") or ""
+    if not isinstance(agent, str) or not isinstance(wanted, str):
+        raise Die(f"Group '{project.group}': .agent and .agentProfile must be names.")
+    profiles = profiles_of(system, agent)
+    names = [p["name"] for p in profiles]
+    if wanted and wanted not in names:
+        whose = "The run was started with" if pinned else f"Group '{project.group}' names"
+        raise Die(f"{whose} the profile '{wanted}' of the {agent} agent, which has none of that name"
+                  f" in {scopes.system_file(env)} (its profiles: {', '.join(names) or 'none'}).")
+    profile = next((p for p in profiles if p["name"] == wanted), profiles[0] if profiles and not pinned else {})
+    project.agent, project.profile = agent, profile.get("name", "")
+    if not profile and not pinned:
+        return
+    config = project.config = {**config, **({"agent": agent} if pinned else {})}
+    by = {o.where: o for o in owners}
+    for key, value in profile.items():
+        if key == "name":
+            continue
+        for where in ((), ("agents", agent)):
+            owner = by.get(where)
+            if owner and scopes.scope_of(owner, key) == "profile" and any(s.get("key") == key for s in owner.settings):
+                section = config
+                for k in where:
+                    section = section.setdefault(k, {})
+                section[key] = value
+                break
+        else:
+            raise Die(f'{scopes.system_file(env)}: the {agent} agent\'s profile \'{profile["name"]}\' holds {key},'
+                      " which is no setting of a profile (they are: its token, model, effort, version).")
 
 
 def projects_dir(env: dict) -> Path:
@@ -199,20 +295,6 @@ def check_repo(name: str, repo) -> None:
         return
     if not isinstance(repo, str) or not _URL.match(repo.strip()):
         raise Die(f"Project '{name}': its repo must be a git URL (https://…, ssh://…, git@host:…), or empty for none.")
-
-
-def repo_url(cwd: str, url: str = "") -> str:
-    """REPO_URL, which every stage gets: the git URL the run's repo is cloned from. A checkout on this
-    machine's (`cwd`) is its origin, "" while it has none (or `cwd` is no git repository); without a
-    checkout, the project's URL (`url`), or "" for a project with no repo."""
-    if not cwd:
-        return url or ""
-    try:
-        done = subprocess.run(["git", "-C", cwd, "remote", "get-url", "origin"], capture_output=True, text=True,
-                              stdin=subprocess.DEVNULL, timeout=30)
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-    return done.stdout.strip() if done.returncode == 0 else ""
 
 
 ON = {"1", "true", "yes", "on"}
@@ -295,11 +377,28 @@ def kernel(env: dict) -> dict:
     return {**manifest, "settings": settings} if "settings" in manifest else manifest
 
 
+def with_profiles(manifest: dict, sandbox: dict) -> dict:
+    """An agent's manifest with its "profiles" setting (of this machine's settings): a list of
+    profiles, each a name and what the sandbox (`sandbox`, its manifest) and the agent declare of
+    scope "profile", which the run's group picks one of."""
+    fields = [s for m in (sandbox, manifest) for s in m.get("settings") or []
+              if isinstance(s, dict) and s.get("scope") == "profile"]
+    name = {"key": "name", "type": "string", "required": True, "pattern": PROFILE_NAME.pattern, "label": "Name",
+            "description": "What a project group picks it by: 1 to 64 letters, digits, '-' or '_'."}
+    profiles = {"key": "profiles", "scope": "system", "type": "list", "label": "Profiles",
+                "description": "What the agent runs with, a profile each: the token, the model, the effort, the version."
+                               " A project group picks one (its first, unless it names another). Without any: the defaults,"
+                               " and this machine's login.",
+                "items": {"type": "object", "title": "name", "fields": [name, *fields]}}
+    return {**manifest, "settings": [*(manifest.get("settings") or []), profiles]}
+
+
 def declared(env: dict) -> list[Owner]:
     """The sandbox, every agent and every plugin, with what each declares. A manifest that cannot
     be read declares nothing here; discovering the plugins says what is wrong with it."""
-    return ([Owner((), kernel(env))]
-            + [Owner(("agents", p.parent.name), _read(p) or {}) for p in sorted(agent_root(env).glob("*/agent.json"))]
+    sandbox = kernel(env)
+    return ([Owner((), sandbox)]
+            + [Owner(("agents", p.parent.name), with_profiles(_read(p) or {}, sandbox)) for p in sorted(agent_root(env).glob("*/agent.json"))]
             + [Owner(("plugins", p.parent.name), _read(p) or {}) for p in sorted(plugin_root(env).glob("*/plugin.json"))])
 
 

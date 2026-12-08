@@ -11,7 +11,7 @@
 #   stage.sh web                            plugins' web.sh: the page's WEB_JSON
 #   stage.sh web-action <plugin> <action> <arg>
 #
-# Its environment carries what runs.py resolved: HOST_CWD, RUN_ID, RUN_DATE, RESUME, AGENT,
+# Its environment carries what runs.py resolved: RUN_ID, RUN_DATE, RESUME, AGENT,
 # AGENT_DIR, ENABLED_PLUGINS, PLUGIN_ROOT, PROJECT_CONFIG_FILE, PROJECT_CONFIG_JSON, and the
 # project's settings already applied.
 set -euo pipefail

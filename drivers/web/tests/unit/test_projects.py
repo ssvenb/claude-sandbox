@@ -54,8 +54,11 @@ def test_every_shipped_manifest_is_offered_with_its_settings_and_example(shipped
     # The sandbox's sections, and where each owner puts its settings (ARCHITECTURE.md, "Declaring settings").
     assert projects.kernel_manifest() == {"description": "The sandbox.", "sections": [{"key": "agent", "title": "Agent"}],
                                           "settings": [{"key": "agent", "type": "enum", "choices": ["claude"], "section": "agent", "scope": "project"}]}
-    assert projects.agent_manifests() == [{"name": "claude", "description": "Claude.", "title": "Claude Code", "section": "agents",
-                                           "settings": [{"key": "effort", "type": "enum", "choices": ["low", "high"], "section": "agent", "scope": "project"}]}]
+    [claude] = projects.agent_manifests()
+    *settings, profiles = claude.pop("settings")
+    assert claude == {"name": "claude", "description": "Claude.", "title": "Claude Code", "section": "agents"}
+    assert settings == [{"key": "effort", "type": "enum", "choices": ["low", "high"], "section": "agent", "scope": "project"}]
+    assert (profiles["key"], profiles["scope"]) == ("profiles", "system")  # its profiles, this machine's (SET-45)
     gh, kvm = projects.plugin_manifests()
     # Each setting says the file it is made in: its own scope, else its manifest's (scopes.py).
     assert kvm == {"name": "kvm", "description": "VMs.", "scope": "project", "enabledBy": "switch", "title": "Virtual machines", "requiredAgent": None,
@@ -268,6 +271,6 @@ def test_an_agents_lists_that_suggest_say_where_from(shipped):
         {"key": "servers", "type": "list", "items": {"type": "string", "suggest": "servers"}}]},
         {"key": "plain", "type": "list"}]}
     (shipped / "agents/claude/agent.json").write_text(json.dumps(put))
-    mcp, plain = projects.agent_manifests()[0]["settings"]
+    mcp, plain, _profiles = projects.agent_manifests()[0]["settings"]
     assert mcp["fields"][0]["items"] == {"type": "string", "suggest": "servers", "suggestFrom": "/api/agents/claude/suggestions"}
     assert plain == {"key": "plain", "type": "list", "scope": "project"}

@@ -15,14 +15,14 @@ def test_workspace_mirror_is_nothing_until_asked_for(sb):
 def test_workspace_mirror_mounts_a_fresh_dir_and_removes_it_after(sb):
     mirrors = sb.home / ".agent-workspaces"
     run = mirror(sb).ok()
-    run_dir = mirrors / "project-20260102-abc123"
+    run_dir = mirrors / "repo-20260102-abc123"
     assert run.mounts == [f"{run_dir}:/workspace"]
     assert not run_dir.exists()
 
 
 def _undeletable_mirror(sb):
     """A run's mirror holding a file your rm cannot delete, as one a container's own user wrote."""
-    run_dir = sb.home / ".agent-workspaces/project-20260102-abc123"
+    run_dir = sb.home / ".agent-workspaces/repo-20260102-abc123"
     (run_dir / "neo4j/data").mkdir(parents=True)
     (run_dir / "neo4j/data/store").write_text("x")
     (run_dir / "neo4j/data").chmod(0o555)
@@ -56,7 +56,7 @@ def test_workspace_mirror_says_how_to_remove_what_it_cannot(sb):
 
 def test_workspace_mirror_names_a_url_repos_dir_after_the_repo(sb):
     for url in ("https://github.com/acme/widgets.git", "git@github.com:widgets.git"):
-        run = mirror(sb, HOST_CWD="", REPO_URL=url).ok()
+        run = mirror(sb, REPO_URL=url).ok()
         assert run.mounts == [f"{sb.home}/.agent-workspaces/widgets-20260102-abc123:/workspace"]
 
 
@@ -64,7 +64,7 @@ def test_workspace_mirror_always_removes_the_mirror_on_exit(sb):
     """#86: no setting keeps it, so mirrors cannot pile up on this machine run after run."""
     mirrors = sb.home / ".agent-workspaces"
     run = mirror(sb).ok()
-    assert "Removing" in run.out and not (mirrors / "project-20260102-abc123").exists()
+    assert "Removing" in run.out and not (mirrors / "repo-20260102-abc123").exists()
 
 
 def test_workspace_mirror_resume_reuses_and_empties_the_runs_dir(sb):
@@ -85,4 +85,4 @@ def test_workspace_mirror_resume_reuses_and_empties_the_runs_dir(sb):
 def test_workspace_mirror_mirrors_into_one_place_that_nothing_moves(sb):
     """Its directory is no setting, nor anything else: ~/.agent-workspaces, whatever your environment exports."""
     run = mirror(sb, AGENT_WORKSPACE_DIR=sb.tmp / "elsewhere", VS_CODE_DIR=sb.tmp / "elsewhere").ok()
-    assert run.mounts == [f"{sb.home}/.agent-workspaces/project-20260102-abc123:/workspace"]
+    assert run.mounts == [f"{sb.home}/.agent-workspaces/repo-20260102-abc123:/workspace"]

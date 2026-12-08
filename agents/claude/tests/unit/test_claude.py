@@ -176,6 +176,35 @@ def test_claude_runs_on_the_model_named_else_opus(sb):
     assert argv()[-4:] == ["--effort", "medium", "--model", "opus"]
 
 
+def test_claude_runs_with_the_profiles_environment_variables_over_its_settings(sb):
+    """SET-55: the host stage hands them over, as strings; the container's Claude Code settings carry
+    them, over those of the copied ~/.claude/settings.json."""
+    agent = lambda env: sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, CLAUDE_ENV=json.dumps(env))  # noqa: E731
+    assert agent({"BASH_DEFAULT_TIMEOUT_MS": 60000, "MY_FLAG": "1"}).ok().env == {
+        "CLAUDE_ENV": '{"BASH_DEFAULT_TIMEOUT_MS":"60000","MY_FLAG":"1"}'}
+    assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1).ok().env == {}  # none: nothing
+    (sb.home / ".claude").mkdir()
+    (sb.home / ".claude/settings.json").write_text(json.dumps({"model": "x", "env": {"MY_FLAG": "0", "KEPT": "k"}}))
+    sb.sh("agent_run_stage agent-init", CLAUDE_ENV='{"MY_FLAG":"1"}').ok()
+    assert json.loads((sb.home / ".claude/settings.json").read_text()) == {"model": "x", "env": {"MY_FLAG": "1", "KEPT": "k"}}
+
+
+@pytest.mark.parametrize("env, message", [
+    ({"1X": "a"}, "'1X' is not a variable's name"),
+    ({"A-B": "a"}, "'A-B' is not a variable's name"),
+    ({"ANTHROPIC_BASE_URL": "http://x"}, "ANTHROPIC_BASE_URL is the sandbox's own"),
+    ({"ANTHROPIC_API_KEY": "sk"}, "ANTHROPIC_API_KEY is the sandbox's own"),
+    ({"ANTHROPIC_AUTH_TOKEN": "t"}, "ANTHROPIC_AUTH_TOKEN is the sandbox's own"),
+    ({"CLAUDE_CODE_OAUTH_TOKEN": "t"}, "CLAUDE_CODE_OAUTH_TOKEN is the sandbox's own"),
+    ({"DISABLE_AUTOUPDATER": "0"}, "DISABLE_AUTOUPDATER is the sandbox's own"),  # SEC-22
+    ({"ENABLE_CLAUDEAI_MCP_SERVERS": "true"}, "ENABLE_CLAUDEAI_MCP_SERVERS is the sandbox's own"),  # the host's connectors alone
+    (["A"], "must be an object of names and values"),
+])
+def test_claude_refuses_an_environment_variable_it_cannot_take(sb, env, message):
+    """SET-56."""
+    sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, CLAUDE_ENV=json.dumps(env)).dies(message)
+
+
 def test_claude_effort_is_validated(sb):
     sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, CLAUDE_EFFORT="turbo").dies("reasoning effort must be one of")
 

@@ -23,6 +23,7 @@ class Bridge:
             env={"PATH": os.environ["PATH"], "HOME": str(tmp), "RUN_ID": "0a1b2c",
                  "SANDBOX_LIB": str(REPO / "src"), "AGENT_SDK_DIR": str(REPO / "tests/stubs/sdk"),
                  "CLAUDE_BIN": "/opt/claude", "COPILOT_CLI_PATH": "/opt/copilot",
+                 "DSH_CLI_PATH": str(REPO / "tests/stubs/sdk/bin/dsh"),
                  "FAKE_LOG": str(self.log), "FAKE_SCRIPT": str(tmp / "script"), **env})
         self.events = []
 

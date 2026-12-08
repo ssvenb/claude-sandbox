@@ -17,6 +17,9 @@ BASE = os.environ.get("SANDBOX_E2E_IMAGE")
 AGENT = os.environ.get("SANDBOX_E2E_AGENT", "claude")
 MANAGED = json.loads((REPO / "agents" / AGENT / "agent.json").read_text())["managedSettings"]
 PREFIX = json.loads((REPO / "agents" / AGENT / "agent.json").read_text())["git"]["branchPrefix"]
+# DeepSeek Harness has no terminal interface: its launch.sh refuses one, so a boot into the stand-in
+# agent, which every terminal test below is, is not its to run.
+TERMINAL = AGENT != "deepseek"
 ROLE_BRIEFING = "## Coding agent\n\nEvery change comes with tests."  # what a role of roles.json says
 pytestmark = pytest.mark.skipif(not BASE, reason="SANDBOX_E2E_IMAGE is not set")
 
@@ -55,6 +58,8 @@ def run_args(plugins, probe, env):
 
 def boot(image, plugins="", probe="", before=None, mounts=(), **env) -> Boot:
     """One sandbox boot, start to finish. `before` runs as root ahead of the entrypoint."""
+    if not TERMINAL:
+        pytest.skip(f"{AGENT} runs only as a web chat")
     cmd = ["docker", "run", "--rm", *run_args(plugins, probe, env), *(a for m in mounts for a in ("-v", m))]
     if before:
         cmd += ["--entrypoint", "sh", image, "-c", f"{before}\nexec /usr/local/lib/sandbox/orchestration/container/entrypoint.sh"]
@@ -91,6 +96,13 @@ def test_a_chat_boots_into_the_agents_bridge_and_its_sdk(image):
     assert events[:1] == [{"type": "hello", "agent": AGENT}], done.stdout + done.stderr
     assert [e["level"] for e in events if e["type"] == "notice"][:1] == ["error"], events
     assert not any(e["type"] == "ready" for e in events)
+
+
+@pytest.mark.skipif(TERMINAL, reason="a terminal agent's CLI is checked in its boot, below")
+def test_a_chat_only_agents_cli_runs_on_the_sandboxs_node(image):
+    done = subprocess.run(["docker", "run", "--rm", "--entrypoint", "sh", image, "-c", "dsh --version"],
+                          capture_output=True, text=True, timeout=600)
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 def test_the_agent_cli_and_every_plugins_tools_are_installed(image):
@@ -174,6 +186,8 @@ def test_the_web_server_lists_a_running_runs_changes_as_its_agent_user(image):
     """changes.py from the host, as the web server runs it (WEB_RUN_ID): into the run's container, as
     the agent. The entrypoint renumbers node to the host user's uid, which `docker exec -u node`
     misses: git there would refuse the checkout as someone else's and find no repository."""
+    if not TERMINAL:
+        pytest.skip(f"{AGENT} runs only as a web chat")
     run_id = os.urandom(3).hex()
     name = f"sandbox-{run_id}"
     subprocess.run(["docker", "run", "-d", "--rm", "--name", name,

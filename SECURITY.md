@@ -79,6 +79,10 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **AGT-41** The copilot agent shall copy `config.json` into the per-run home without the tokens a plain-text login keeps there (`copilotTokens`, `copilot_tokens`, and MCP servers' `authTokens`).
 - **AGT-49** The copilot agent shall ensure a `gho_` login, though good for every repo of the user's, reaches only Copilot's part of GitHub's API.
 
+## Agents › deepseek
+
+- **AGT-65** The deepseek agent shall keep its API key on the host, behind the [credential proxy](ARCHITECTURE.md#the-credential-proxy): no part of the key shall enter the container.
+
 ## Plugins › token-auth
 
 - **TOK-18** The token-auth plugin shall deliver one file per token in a host directory only the user can reach, mounted read-only at `/run/credentials` in the container.

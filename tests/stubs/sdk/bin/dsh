@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stands in for dsh under the deepseek bridge's tests: alive until the bridge closes its stdin; the
+# SDK's stand-in beside it plays the ACP agent.
+exec cat >/dev/null

@@ -183,7 +183,7 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 |------|----------|--------|
 | `github-app` | a `github-app` entry of a role's `.auth["<group>"]` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server), `username` (what git and `gh` in the container authenticate as; default: the App's bot) |
 | `gcp-service-account` | a `gcp-service-account` entry of a role's `.auth["<group>"]`, a route's `auth.credential` (`upstream-proxy`), `.plugins["gcp-vm"].auth` | `serviceAccount`; optional `project`, `credentialFile` (a workload identity federation config, used instead of your application default credentials) |
-| `api-key` | a route's `auth.credential` (`upstream-proxy`) | `key` |
+| `api-key` | a route's `auth.credential` (`upstream-proxy`), `.agents["deepseek"].auth` | `key` |
 | `oauth2-client` | a route's `auth.credential` (`upstream-proxy`) | `tokenUrl`, `clientId`, `clientSecret`; optional `audience` |
 | `netbird-pat` | `.plugins["netbird"].auth` | `key`: a personal access token (of a service user that may manage setup keys and peers), which stays on the host; optional `managementUrl` (a self-hosted server, serving the REST API under `/api` too) |
 | `netbird-setup-key` | `.plugins["netbird"].auth` | `key`, handed to the container as is (weaker than a `netbird-pat`); optional `managementUrl` (a self-hosted server) |
@@ -494,7 +494,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 
 - **AGT-01** The sandbox shall run exactly one agent per container, chosen with `AGENT`.
 - **AGT-02** Where `AGENT` is unset, the sandbox shall run the `claude` agent.
-- **AGT-03** The sandbox shall support the agents `claude` (Claude Code, `@anthropic-ai/claude-code`, npm) and `copilot` (GitHub Copilot CLI, `@github/copilot`, npm).
+- **AGT-03** The sandbox shall support the agents `claude` (Claude Code, `@anthropic-ai/claude-code`, npm), `copilot` (GitHub Copilot CLI, `@github/copilot`, npm) and `deepseek` (DeepSeek Harness, `@deepseek-ai/dsh`, npm).
 - **AGT-04** When the image is built, the sandbox shall ship every agent's files in the image but run only the selected agent's `install.sh`, so that an unused agent's binaries stay out of the image.
 - **AGT-05** The sandbox shall tag the image per agent, so that switching between agents does not rebuild the image.
 
@@ -556,6 +556,22 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **AGT-47** If the user's Copilot login is stored in a system keychain, then the copilot agent shall not be able to use it, and the user shall pick a `copilot-token` instead.
 - **AGT-48** The copilot agent's container shall get `COPILOT_DEBUG_GITHUB_API_URL=http://127.0.0.1:47930`, `COPILOT_API_URL=http://127.0.0.1:47931` and `COPILOT_GITHUB_TOKEN=proxied-on-the-host`, so that Copilot CLI (1.0.120) sends every request of both APIs through the proxy.
 - **AGT-50** Where a plugin supplies the agent's credentials itself (`agent_auth_provide` in that plugin's `host.sh`), the agent's host stage shall skip its own token check.
+
+### deepseek
+
+- **AGT-52** The deepseek agent shall take its credentials from an `api-key` authentication named by `DEEPSEEK_AUTH`.
+- **AGT-53** If `DEEPSEEK_AUTH` is unset and no plugin supplies the agent's credentials, then the deepseek agent shall stop the start with an error message.
+- **AGT-54** The deepseek agent shall run only as a web chat: it shall start `dsh --profile acp` and drive it over the Agent Client Protocol.
+- **AGT-55** If the deepseek agent is started in a terminal (run.sh without `--chat`), then it shall stop with an error message and exit status 1.
+- **AGT-56** The deepseek agent shall start a new conversation on the model `DEEPSEEK_MODEL` names (default `deepseek-v4-pro`).
+- **AGT-57** If DeepSeek Harness offers no model `DEEPSEEK_MODEL` names, then the chat shall show a warning and keep dsh's default model.
+- **AGT-58** The deepseek agent shall run DeepSeek Harness with every tool call approved (`DSH_PERMISSION_MODE=danger-full-access`) and its telemetry off.
+- **AGT-59** The deepseek agent shall give DeepSeek Harness the briefing as its user-global instructions (`~/.agents/AGENTS.md`).
+- **AGT-60** The deepseek agent shall declare a `deepseek` route for the credential proxy to `https://api.deepseek.com`, allowing only the paths `/anthropic/`, `/models` and `/v1/tools/` with the methods `GET`, `POST` and `DELETE`, which adds the key as `x-api-key`.
+- **AGT-61** The deepseek agent's container shall get `DEEPSEEK_BASE_URL=http://127.0.0.1:47940/anthropic` and `DEEPSEEK_API_KEY=proxied-on-the-host`.
+- **AGT-62** The deepseek agent shall keep the run's DeepSeek Harness home (`~/.dsh`) on the host at `~/.local/state/claude-sandbox/deepseek-home/<RUN_ID>`, until the run's session is deleted in the web UI.
+- **AGT-63** When a deepseek run is resumed, the deepseek agent shall carry on the run's conversation, and start a new one if DeepSeek Harness no longer has it.
+- **AGT-64** When a deepseek run is resumed, the chat shall start without the earlier messages: DeepSeek Harness's ACP agent cannot replay them.
 
 ## Workspace mirror
 

@@ -1,0 +1,35 @@
+{
+  "name": "deepseek",
+  "title": "DeepSeek",
+  "description": "DeepSeek Harness (dsh) on DeepSeek V4 Pro, with every tool, path and command pre-approved (danger-full-access). A web chat only: dsh has no terminal interface.",
+  "scope": "project",
+  "section": "agents",
+  "npmPackage": "@deepseek-ai/dsh",
+  "git": {
+    "branchPrefix": "deepseek",
+    "userName": "DeepSeek Harness"
+  },
+  "authTypes": {
+    "api-key": {"required": ["key"], "optional": [], "secrets": ["key"]}
+  },
+  "settings": [
+    {
+      "key": "model",
+      "section": "agent",
+      "env": "DEEPSEEK_MODEL",
+      "type": "string",
+      "label": "Model",
+      "description": "Model DeepSeek Harness starts a conversation on, by its id; the chat's picker can still change it. Default: deepseek-v4-pro.",
+      "placeholder": "deepseek-v4-pro"
+    },
+    {
+      "key": "auth",
+      "scope": "system",
+      "env": "DEEPSEEK_AUTH",
+      "type": "auth",
+      "auth": "api-key",
+      "label": "API key",
+      "description": "The api-key (from platform.deepseek.com) DeepSeek Harness runs with, through the credential proxy, which keeps it on this machine."
+    }
+  ]
+}

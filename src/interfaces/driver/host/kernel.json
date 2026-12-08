@@ -26,7 +26,8 @@
       "type": "enum",
       "choices": [
         "claude",
-        "copilot"
+        "copilot",
+        "deepseek"
       ],
       "label": "Agent",
       "description": "Which CLI agent runs in the sandbox.",

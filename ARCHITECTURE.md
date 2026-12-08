@@ -1034,7 +1034,10 @@ terminal would, through the vendor's own SDK — the
 [Claude Agent SDK](https://github.com/anthropics/claude-agent-sdk-typescript) for `claude`, the
 [GitHub Copilot SDK](https://www.npmjs.com/package/@github/copilot-sdk) for `copilot` — so settings, hooks,
 MCP servers, skills, slash commands and the run's conversation are the ones the terminal has, and
-a run started in one can be resumed in the other. What differs per agent ends at the bridge: each
+a run started in one can be resumed in the other. DeepSeek Harness (`deepseek`) has no terminal
+interface, so its bridge is its only one: it starts `dsh --profile acp` and drives it with the
+[Agent Client Protocol SDK](https://www.npmjs.com/package/@agentclientprotocol/sdk), and its
+`launch.sh` refuses a terminal. What differs per agent ends at the bridge: each
 translates its SDK's messages into one set of chat events ([src/services/sandbox/container/chat-wire.mjs](src/services/sandbox/container/chat-wire.mjs)
 lists them) on the container's stdout, and takes prompts, answers, interrupts and model changes on
 its stdin, so the page knows no agent.

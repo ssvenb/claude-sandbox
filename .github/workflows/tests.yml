@@ -221,7 +221,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        agent: [claude, copilot]
+        agent: [claude, copilot, deepseek]
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6

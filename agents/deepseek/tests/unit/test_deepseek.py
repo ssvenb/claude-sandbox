@@ -232,3 +232,17 @@ def test_deepseek_ending_is_told(tmp_path, bridge):
     assert b.until(lambda e: e["type"] == "notice" and e["level"] == "error")["text"] == "DeepSeek Harness stopped (exit 1)."
     assert b.proc.wait(10) == 1
 
+
+
+@needs_node
+def test_deepseek_tells_the_page_when_its_sdk_cannot_connect(tmp_path, bridge):
+    """An SDK without the connection this bridge drives (the ACP SDK's 2.x dropped it): the page is
+    told, and the bridge ends with a failure, not a stack trace."""
+    pkg = tmp_path / "sdk/node_modules/@agentclientprotocol/sdk"
+    pkg.mkdir(parents=True)
+    (pkg / "package.json").write_text(json.dumps({"name": "@agentclientprotocol/sdk", "type": "module", "exports": "./index.mjs"}))
+    (pkg / "index.mjs").write_text("export const PROTOCOL_VERSION = 1;\n")
+    b = bridge("deepseek", tmp_path, [], AGENT_SDK_DIR=str(tmp_path / "sdk"))
+    notice = b.until(lambda e: e["type"] == "notice")
+    assert notice["level"] == "error" and notice["text"].startswith("DeepSeek Harness did not start:")
+    assert b.proc.wait(10) == 1

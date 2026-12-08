@@ -7,6 +7,6 @@ set -eu
 npm install -g "@deepseek-ai/dsh${AGENT_VERSION:+@$AGENT_VERSION}"
 
 # The Agent Client Protocol SDK, which chat.mjs drives `dsh --profile acp` with for web chats. It
-# lives outside any project.
-npm install --prefix /opt/agent-sdk @agentclientprotocol/sdk
+# lives outside any project. Major 1, as dsh's own: 2.x dropped the ClientSideConnection it uses.
+npm install --prefix /opt/agent-sdk "@agentclientprotocol/sdk@^1"
 rm -rf /root/.npm

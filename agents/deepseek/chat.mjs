@@ -73,15 +73,14 @@ child.on('exit', code => {
   fail(`DeepSeek Harness stopped (exit ${code}).`);
   process.exit(1);
 });
-const conn = new acp.ClientSideConnection(() => ({
-  sessionUpdate: async ({ update: u }) => update(u),
-  // The sandbox is the boundary, not the prompts (danger-full-access asks none anyway).
-  requestPermission: async ({ options }) => ({ outcome: { outcome: 'selected',
-    optionId: (options.find(o => o.kind?.startsWith('allow')) || options[0]).optionId } }),
-}), acp.ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout)));
-
-let sessionId, version;
+let conn, sessionId, version;
 try {
+  conn = new acp.ClientSideConnection(() => ({
+    sessionUpdate: async ({ update: u }) => update(u),
+    // The sandbox is the boundary, not the prompts (danger-full-access asks none anyway).
+    requestPermission: async ({ options }) => ({ outcome: { outcome: 'selected',
+      optionId: (options.find(o => o.kind?.startsWith('allow')) || options[0]).optionId } }),
+  }), acp.ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout)));
   version = (await conn.initialize({ protocolVersion: acp.PROTOCOL_VERSION, clientCapabilities: {} })).agentInfo?.version;
   let opened;
   if (process.env.RESUME === '1') {

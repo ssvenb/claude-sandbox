@@ -67,8 +67,8 @@ def test_git_workspace_shows_a_runs_changes_since_its_base_not_a_target_of_its_o
     assert since(TARGET_BRANCH="integration/{branch}", BASE_BRANCH="trunk") == ["trunk"]
     diff = lambda **env: json.loads((sb.bash(web, **env).ok(), out.read_text())[1])[  # noqa: E731
         "commands"]["git-workspace"]["diff"][1:]
-    assert diff(TARGET_BRANCH="develop") == ["--diff", "develop"]  # the path: the page's arg, after these
-    assert diff(TARGET_BRANCH="integration/{branch}") == ["--diff", ""]
+    assert diff(TARGET_BRANCH="develop") == ["--diff", "develop", "{arg}"]  # the path: the page's arg
+    assert diff(TARGET_BRANCH="integration/{branch}") == ["--diff", "", "{arg}"]
 
 
 def test_git_workspace_branch_prefix_comes_from_the_projects_file_alone(sb):

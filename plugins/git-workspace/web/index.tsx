@@ -1,12 +1,13 @@
 // The files a run's checkout changed, beside its chat on a desk and behind a header button on a
 // smaller screen: what host/changes.py says (web_command in ../web.sh), asked again every few
-// seconds while the tab is in view.
+// seconds while the tab is in view. A click on one shows its diff over the chat (FileDiff).
 import { useEffect, useState } from 'react';
 import { askPlugin } from '@ui/api/sessions';
 import type { Session } from '@ui/api/types';
 import { usePolling } from '@ui/hooks/usePolling';
 import type { PluginUI } from '@ui/plugins';
 import { Changes, type ChangedFile } from './Changes';
+import { FileDiff } from './FileDiff';
 import './changes.css';
 
 const FILES = (
@@ -33,14 +34,16 @@ function useChangedFiles(session: Session | null): ChangedFile[] | null {
 export default {
   useChat(session) {
     const files = useChangedFiles(session);
-    if (!files) return {};
+    const [open, setOpen] = useState<ChangedFile | null>(null);  // as it was when clicked
+    if (!files || !session) return {};
     return {
       bar: files.length > 0 && (
         <button className="icon files side-toggle" popoverTarget="changes" aria-label={`${files.length} changed files`} title="Changed files">
           {FILES}<span>{files.length}</span>
         </button>
       ),
-      aside: <Changes files={files} />,
+      aside: <Changes files={files} onOpen={setOpen} />,
+      over: open && <FileDiff key={open.path} session={session.id} file={open} onClose={() => setOpen(null)} />,
     };
   },
 } satisfies PluginUI;

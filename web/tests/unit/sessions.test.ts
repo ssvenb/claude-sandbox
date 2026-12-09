@@ -75,6 +75,8 @@ describe('sessions', () => {
     answer = { result: [{ path: 'a' }] };
     expect(await server.askPlugin('ab12', 'git-workspace', 'changes')).toEqual([{ path: 'a' }]);
     expect(calls[0]![1]).toBe('/api/sessions/ab12/plugins/git-workspace/commands/changes');
+    await server.askPlugin('ab12', 'git-workspace', 'diff', 'a b/&c.ts');
+    expect(calls[1]![1]).toBe('/api/sessions/ab12/plugins/git-workspace/commands/diff?arg=a%20b%2F%26c.ts');
   });
 
   it("reads and saves a project's settings, and adds and deletes projects", async () => {

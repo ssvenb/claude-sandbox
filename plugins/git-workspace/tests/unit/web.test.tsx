@@ -1,6 +1,7 @@
-import { act, render, renderHook, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Changes, type ChangedFile } from '../../web/Changes';
+import { FileDiff, rows as diffRows } from '../../web/FileDiff';
 import ui from '../../web/index';
 import { serve, session } from '../../../../web/tests/unit/fixtures';
 
@@ -39,6 +40,22 @@ describe('git-workspace', () => {
     expect(result.current.bar).toBe(false);
   });
 
+  it("shows a clicked file's diff over the chat, until it is closed", async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    server.routes['GET /api/sessions/ab12/plugins/git-workspace/commands/diff?arg=b.ts'] = { result: '@@ -1 +1 @@\n-x\n+y\n' };
+    const { result } = changes();
+    await vi.waitFor(() => expect(result.current.aside).toBeTruthy());
+    expect(result.current.over).toBeFalsy();
+    const list = render(<>{result.current.aside}</>);
+    fireEvent.click(within(list.container).getByText('b.ts'));
+    list.unmount();
+    await vi.waitFor(() => expect(result.current.over).toBeTruthy());
+    render(<>{result.current.over}</>);
+    await vi.waitFor(() => expect(screen.getByRole('region', { name: 'Diff of b.ts' }).textContent).toContain('y'));
+    fireEvent.click(screen.getByRole('button', { name: 'Close the diff' }));
+    await vi.waitFor(() => expect(result.current.over).toBeFalsy());
+  });
+
   it('asks again every few seconds while the tab is in view', async () => {
     vi.useFakeTimers({ toFake: ['setInterval'] });
     try {
@@ -61,7 +78,7 @@ describe('git-workspace', () => {
 describe('Changes', () => {
   const tree = (files: ChangedFile[]) => render(<Changes files={files} />).container;
   const rows = (el: Element) =>
-    [...el.querySelectorAll('summary, li.file')].map(r => [...r.children].map(c => c.textContent!.trim()).filter(Boolean).join(' '));
+    [...el.querySelectorAll('summary, li.file > button')].map(r => [...r.children].map(c => c.textContent!.trim()).filter(Boolean).join(' '));
 
   it('says when no file changed yet', () => {
     expect(tree([]).textContent).toContain('No files changed yet.');
@@ -84,5 +101,82 @@ describe('Changes', () => {
     expect(rows(el)).toEqual(['A logo.png binary', 'R odd +1']);
     expect(el.querySelector('.st.A')!.getAttribute('title')).toBe('Added');
     expect(el.querySelector('.st.R')!.getAttribute('title')).toBe('R');
+  });
+});
+
+describe('FileDiff', () => {
+  const DIFF = 'diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,4 +1,3 @@\n a\n-b\n-c\n+B\n d\n\\ No newline at end of file\n';
+  let wide = true;
+  let server: ReturnType<typeof serve>;
+  const ROUTE = 'GET /api/sessions/ab12/plugins/git-workspace/commands/diff?arg=f';
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', () => ({ matches: wide, addEventListener() {}, removeEventListener() {} }));
+    server = serve({ [ROUTE]: { result: DIFF } });
+    vi.stubGlobal('fetch', vi.fn(server.fetch));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const show = (f = file('f', 1, 2)) => render(<FileDiff session="ab12" file={f} onClose={() => {}} />);
+  const table = (el: Element) => [...el.querySelectorAll('tr')].map(r => [...r.children].map(c => c.textContent).join('|'));
+
+  it('reads hunks after the file header, a line starting with --- or +++ inside one being a line', () => {
+    const two = 'diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@ def f():\n--- x\n++++ y\n@@ -10,2 +10 @@\n 9\n-10\n';
+    expect(diffRows(two, false).map(r => (typeof r === 'string' ? r : `${(r as { kind: string }).kind}:${(r as { text: string }).text}:${(r as { old: number }).old ?? (r as { new: number }).new}`)))
+      .toEqual(['@@ -1 +1 @@ def f():', 'del:-- x:1', 'add:+++ y:1', '@@ -10,2 +10 @@', 'same:9:10', 'del:10:11']);
+  });
+
+  it('pairs old lines with new ones side by side, numbered, each hunk under its header', () => {
+    const at = (l: unknown) => l && (l as { text: string }).text;
+    expect(diffRows(DIFF, true).map(r => (Array.isArray(r) ? r.map(at) : r))).toEqual(
+      ['@@ -1,4 +1,3 @@', ['a', 'a'], ['b', 'B'], ['c', null], ['d', 'd']]);
+    expect(diffRows(DIFF, false).map(r => (typeof r === 'string' ? r : [(r as { kind: string }).kind, (r as { text: string }).text])))
+      .toEqual(['@@ -1,4 +1,3 @@', ['same', 'a'], ['del', 'b'], ['del', 'c'], ['add', 'B'], ['same', 'd']]);
+  });
+
+  it('shows side by side on a desk, one column with removed lines above added ones on a smaller screen', async () => {
+    wide = true;
+    const el = show().container;
+    await vi.waitFor(() => expect(el.querySelector('table.split')).toBeTruthy());
+    expect(table(el)).toEqual(['@@ -1,4 +1,3 @@', '1|a|1|a', '2|b|2|B', '3|c||', '4|d|3|d']);
+    wide = false;
+    const one = show().container;
+    await vi.waitFor(() => expect(one.querySelector('table.unified')).toBeTruthy());
+    expect(table(one)).toEqual(['@@ -1,4 +1,3 @@', '1|a', '2|b', '3|c', '2|B', '4|d']);
+    wide = true;
+  });
+
+  it('shows 1000 rows at first, and 1000 more on each click', async () => {
+    const big = '@@ -0,0 +1,2500 @@\n' + Array.from({ length: 2500 }, (_, n) => `+${n}\n`).join('');
+    server.routes[ROUTE] = { result: big };
+    const el = show(file('f', 2500, 0)).container;
+    await vi.waitFor(() => expect(el.querySelectorAll('tr').length).toBe(1001));
+    fireEvent.click(screen.getByRole('button', { name: 'Show 1000 more lines' }));
+    expect(el.querySelectorAll('tr').length).toBe(2001);
+    fireEvent.click(screen.getByRole('button', { name: 'Show 1000 more lines' }));
+    expect(el.querySelectorAll('tr').length).toBe(2501);
+    expect(screen.queryByRole('button', { name: 'Show 1000 more lines' })).toBeNull();
+  });
+
+  it('asks the server nothing for a binary file, nor for one with more than 10,000 lines changed', () => {
+    expect(show(file('f', null, null)).container.textContent).toContain('Binary file');
+    expect(show(file('f', 6000, 4001)).container.textContent).toContain('too large to show');
+    expect(server.calls).toEqual([]);
+    show(file('f', 6000, 4000));
+    expect(server.calls.length).toBe(1);
+  });
+
+  it('says so when the diff cannot be fetched', async () => {
+    server.routes[ROUTE] = { result: null };
+    const el = show().container;
+    await vi.waitFor(() => expect(el.textContent).toContain('could not be fetched'));
+    server.routes[ROUTE] = new Error('gone');
+    const failed = show().container;
+    await vi.waitFor(() => expect(failed.textContent).toContain('could not be fetched'));
+  });
+
+  it('asks once: the file stays as it was when clicked', async () => {
+    const el = show();
+    await vi.waitFor(() => expect(el.container.querySelector('table')).toBeTruthy());
+    el.rerender(<FileDiff session="ab12" file={file('f', 9, 9)} onClose={() => {}} />);
+    expect(server.calls.length).toBe(1);
   });
 });

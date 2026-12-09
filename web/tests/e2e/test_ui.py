@@ -91,7 +91,8 @@ def board(tmp_path, browser, ui_dist):
     elsewhere = base.replace("127.0.0.1", "localhost")
     (sandbox / "web.json").write_text(json.dumps({"notes": [], "agent": "claude", "checkout": f"{tmp_path}/mirrors/*-{{run_id}}",
         "plugins": ["vs-code", "git-workspace", "token-auth"],
-        "commands": {"git-workspace": {"changes": [str(sandbox / "plugins/git-workspace/host/changes.py")]}},
+        "commands": {"git-workspace": {"changes": [str(sandbox / "plugins/git-workspace/host/changes.py")],
+                                       "diff": [str(sandbox / "plugins/git-workspace/host/changes.py"), "--diff", "", "{arg}"]}},
         "servers": {"vs-code": [str(sandbox / "plugins/vs-code/host/vscode.py"), str(tmp_path / "mirrors")]},
         "live": [str(tmp_path / "ports.json")],
         "session_items": [{"run_id": RUN, "ref": "preview", "title": "The run's preview", "url": f"{elsewhere}/preview"}],
@@ -1164,6 +1165,39 @@ def test_the_files_a_runs_checkout_changed_are_beside_its_chat_or_behind_a_heade
     # The list follows the checkout.
     (board.checkout / "web/src/New.tsx").unlink()
     tab.wait_for_function("document.querySelector('header .files')?.innerText === '3'")
+
+
+def test_a_changed_files_diff_shows_over_the_chat_side_by_side_or_in_one_column(board):
+    git = lambda *a: subprocess.run(["git", "-C", board.checkout, "-c", "user.name=t", "-c", "user.email=t@t", *a],  # noqa: E731
+                                    check=True, capture_output=True)
+    git("init", "-q", "-b", "main")
+    (board.checkout / "app.py").write_text("a\nb\n")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    (board.checkout / "app.py").write_text("a\nc\nd\n")
+    s = board.resume()
+    tab = board.context.new_page()
+    tab.set_viewport_size({"width": 1400, "height": 800})
+    tab.goto(f"{board.base}/chat#{s['id']}")
+    tab.click("#changes .file:has-text('app.py')")
+    # On a desk: over the chat, old and new lines side by side.
+    tab.wait_for_selector("#diff table.split")
+    cells = lambda: [[c.strip() for c in r.split("\t")] for r in tab.locator("#diff tr").all_inner_texts()]  # noqa: E731
+    assert cells() == [["@@ -1,2 +1,3 @@"], ["1", "a", "1", "a"], ["2", "b", "2", "c"], ["", "", "3", "d"]]
+    assert tab.is_hidden("#scroll") and tab.is_visible("#changes")
+    (board.checkout / "app.py").write_text("changed again\n")  # the diff stays the file as it was when clicked
+    tab.wait_for_timeout(3500)
+    assert cells()[1] == ["1", "a", "1", "a"]
+    tab.click("button[aria-label='Close the diff']")
+    tab.wait_for_selector("#diff", state="detached")
+    assert tab.is_visible("#scroll")
+    # Narrower: from the header's list, one column, the removed line above the added ones.
+    tab.set_viewport_size({"width": 400, "height": 800})
+    tab.click("header .files")
+    tab.click("#changes .file:has-text('app.py')")
+    tab.wait_for_selector("#diff table.unified")
+    assert tab.is_hidden("#changes")  # the list made way for it
+    assert [c[-1] for c in cells()] == ["@@ -1,2 +1 @@", "a", "b", "changed again"]  # asked afresh: the file as it is now
 
 
 def test_the_menus_sign_in_to_claude_opens_its_page_and_takes_the_code_in_a_dialog(board, tmp_path):

@@ -270,7 +270,9 @@ def test_what_deleting_a_session_offers_to_tidy_is_asked_afresh(api, monkeypatch
 
 def test_a_plugins_command_answers_what_it_printed(api, monkeypatch):
     monkeypatch.setattr(plugins, "plugin_command", lambda *args: {"args": list(args)})
-    assert api.get("/api/sessions/c1/plugins/p/commands/list").json() == {"result": {"args": ["proj", "0a1b2c", "p", "list"]}}
+    assert api.get("/api/sessions/c1/plugins/p/commands/list").json() == {"result": {"args": ["proj", "0a1b2c", "p", "list", None]}}
+    assert api.get("/api/sessions/c1/plugins/p/commands/diff", params={"arg": "--x y"}).json() == {
+        "result": {"args": ["proj", "0a1b2c", "p", "diff", "--x y"]}}
     monkeypatch.setattr(plugins, "plugin_command", lambda *args: None)
     assert api.get("/api/sessions/c1/plugins/p/commands/list").json() == {"result": None}
 

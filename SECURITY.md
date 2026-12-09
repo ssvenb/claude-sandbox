@@ -23,6 +23,8 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **SEC-23** The [credential proxy](ARCHITECTURE.md#the-credential-proxy) shall add every other credential on the host.
 - **SEC-11** The host shall never run what the container wrote.
 - **SEC-12** The host shall list the changes a run made with git inside its container (`docker exec`), never in the run's mirror on the host, whose `.git/config` is the agent's.
+- **SEC-26** The host shall produce a changed file's diff with git inside the run's container (`docker exec`), never in the run's mirror on the host.
+- **SEC-27** If the page asks for the diff of a path that is not among the run's changed files, then the sandbox shall refuse the request without running git on that path.
 - **SEC-13** Where `CLAUDE_HOME_MOUNT` is on, the sandbox shall mount a per-run copy of `~/.claude` without its credentials.
 - **SEC-24** Where `CLAUDE_HOME_MOUNT` is on, the sandbox shall take nothing back from the per-run copy of `~/.claude`.
 - **SEC-14** The host shall check what it connects to each time.

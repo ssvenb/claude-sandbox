@@ -12,3 +12,5 @@ web_tie_items 'if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .bran
 # that is the run's own, {branch}, which no run is cut from).
 case "${TARGET_BRANCH:-}" in *'{branch}'*) since=${BASE_BRANCH:-} ;; *) since=${BASE_BRANCH:-${TARGET_BRANCH:-}} ;; esac
 web_command changes "$PLUGIN_DIR/host/changes.py" ${since:+"$since"}
+# And one of them's diff since the same branch, the page's path in place of {arg} (refused unless changed).
+web_command diff "$PLUGIN_DIR/host/changes.py" --diff "${since:-}" '{arg}'

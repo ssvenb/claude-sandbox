@@ -365,6 +365,8 @@ def test_a_plugins_command_runs_in_the_runs_checkout(tmp_path, monkeypatch):
     monkeypatch.setattr(plugins.subprocess, "run", run_it)
     assert plugins.plugin_command("/proj", "0a1b2c", "p", "list") == [{"path": "a.py"}]
     assert asked == [(["cat", "said"], str(run), "0a1b2c")]
+    assert plugins.plugin_command("/proj", "0a1b2c", "p", "list", "--diff") is None  # no {arg}: takes none
+    assert len(asked) == 1  # refused, not run
     assert plugins.plugin_command("/proj", "ffffff", "p", "list") is None  # no checkout of that run here
     assert plugins.plugin_command("/proj", "0a1b2c", "p", "other") is None  # no such command
     assert plugins.plugin_command("/proj", "0a1b2c", "q", "list") is None  # nor plugin
@@ -372,6 +374,19 @@ def test_a_plugins_command_runs_in_the_runs_checkout(tmp_path, monkeypatch):
     assert plugins.plugin_command("/proj", "0a1b2c", "p", "list") is None
     ran(monkeypatch, raises=subprocess.TimeoutExpired("cat", 20))
     assert plugins.plugin_command("/proj", "0a1b2c", "p", "list") is None
+
+
+def test_a_plugins_command_takes_the_pages_arg_only_where_it_declares_one(tmp_path, monkeypatch):
+    """The arg is data: one argument in place of the command's last, {arg}; a command without one is
+    refused it, and one with it is not run without it."""
+    (tmp_path / "proj-20261112-0a1b2c").mkdir()
+    state.described["/proj"] = {"checkout": f"{tmp_path}/*-{{run_id}}", "commands": {"p": {"diff": ["show", "--x", "{arg}"]}}}
+    asked = []
+    monkeypatch.setattr(plugins.subprocess, "run",
+                        lambda command, **kw: asked.append(command) or subprocess.CompletedProcess(command, 0, "1"))
+    assert plugins.plugin_command("/proj", "0a1b2c", "p", "diff", "-rf x") == 1
+    assert asked == [["show", "--x", "-rf x"]]
+    assert plugins.plugin_command("/proj", "0a1b2c", "p", "diff") is None and len(asked) == 1
 
 
 def runs(**projects):

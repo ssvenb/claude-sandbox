@@ -65,6 +65,10 @@ def test_git_workspace_shows_a_runs_changes_since_its_base_not_a_target_of_its_o
     assert since(TARGET_BRANCH="develop") == ["develop"]
     assert since(TARGET_BRANCH="integration/{branch}") == []
     assert since(TARGET_BRANCH="integration/{branch}", BASE_BRANCH="trunk") == ["trunk"]
+    diff = lambda **env: json.loads((sb.bash(web, **env).ok(), out.read_text())[1])[  # noqa: E731
+        "commands"]["git-workspace"]["diff"][1:]
+    assert diff(TARGET_BRANCH="develop") == ["--diff", "develop", "{arg}"]  # the path: the page's arg
+    assert diff(TARGET_BRANCH="integration/{branch}") == ["--diff", "", "{arg}"]
 
 
 def test_git_workspace_branch_prefix_comes_from_the_projects_file_alone(sb):
@@ -99,6 +103,43 @@ def test_git_workspace_lists_the_files_a_run_changed_since_it_left_main(tmp_path
         {"path": "pic.bin", "status": "A", "added": None, "removed": 0},
     ]
     assert changes("main") == changes()  # the base named, as BASE_BRANCH does
+
+
+def test_git_workspace_gives_a_changed_files_diff_since_the_same_base(tmp_path):
+    git = lambda *a: subprocess.run(["git", "-C", tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", *a],  # noqa: E731
+                                    check=True, capture_output=True)
+    git("init", "-q", "-b", "main")
+    (tmp_path / "keep.txt").write_text("".join(f"{n}\n" for n in range(1, 11)))
+    (tmp_path / "gone.txt").write_text("x\n")
+    (tmp_path / "same.txt").write_text("s\n")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    git("switch", "-qc", "work")
+    (tmp_path / "keep.txt").write_text((tmp_path / "keep.txt").read_text().replace("5\n", "five\n"))
+    git("commit", "-qam", "edit")  # committed on the branch: the base is main, not HEAD
+    (tmp_path / "gone.txt").unlink()
+    (tmp_path / "new file.txt").write_text("1\n")  # untracked
+    diff = lambda *a: subprocess.run([REPO / "plugins/git-workspace/host/changes.py", "--diff", *a],  # noqa: E731
+                                     cwd=tmp_path, capture_output=True, text=True)
+    keep = json.loads(diff("", "keep.txt").stdout)
+    assert keep.split("@@", 1)[1] == " -2,7 +2,7 @@\n 2\n 3\n 4\n-5\n+five\n 6\n 7\n 8\n"  # 3 lines around it
+    assert json.loads(diff("main", "keep.txt").stdout) == keep
+    assert json.loads(diff("", "gone.txt").stdout).endswith("@@ -1 +0,0 @@\n-x\n")
+    assert json.loads(diff("", "new file.txt").stdout).endswith("@@ -0,0 +1 @@\n+1\n")
+
+
+def test_git_workspace_refuses_the_diff_of_a_path_it_did_not_list(tmp_path):
+    """SEC-27: only a changed file's: not an unchanged one, one outside, nor a flag or pathspec git would read."""
+    subprocess.run(["git", "init", "-q", "-b", "main", tmp_path], check=True)
+    (tmp_path / "same.txt").write_text("s\n")
+    subprocess.run(["git", "-C", tmp_path, "add", "."], check=True)
+    subprocess.run(["git", "-C", tmp_path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "s"], check=True)
+    (tmp_path / "new.txt").write_text("n\n")
+    for path in ["same.txt", "/etc/passwd", "../x", "--output=planted", ":(glob)*", "*"]:
+        done = subprocess.run([REPO / "plugins/git-workspace/host/changes.py", "--diff", "main", path],
+                              cwd=tmp_path, capture_output=True, text=True)
+        assert (done.returncode, done.stdout, done.stderr) == (1, "", "changes.py: not a changed file\n"), path
+    assert not (tmp_path / "planted").exists()
 
 
 def test_git_workspace_lists_everything_in_a_repo_with_no_branch_to_have_left(tmp_path):
@@ -145,6 +186,9 @@ def test_git_workspace_lists_a_runs_changes_in_its_container_not_on_the_host(sb)
                                     ["exec", "--user", "999:1000", "--workdir", "/workspace", "--interactive",
                                      "sandbox-abc123", "python3", "-", "trunk"]]
     assert (sb.tmp / "stdin").read_text() == (REPO / "plugins/git-workspace/host/changes.py").read_text()
+    subprocess.run([REPO / "plugins/git-workspace/host/changes.py", "--diff", "", "a.txt"], cwd=checkout,
+                   env=sb._env({"WEB_RUN_ID": "abc123"}), check=True, capture_output=True)  # SEC-26: a diff too
+    assert docker.calls("exec")[-1][-6:] == ["sandbox-abc123", "python3", "-", "--diff", "", "a.txt"] and not planted.exists()
 
 
 def test_git_workspace_says_when_the_runs_container_has_no_agent_user(sb):

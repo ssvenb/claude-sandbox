@@ -268,17 +268,20 @@ def checkout(project, run_id):
     return next(iter(sorted(glob.glob(pattern.replace("{run_id}", run_id)))), None)
 
 
-def plugin_command(project, run_id, plugin, name):
+def plugin_command(project, run_id, plugin, name, arg=None):
     """What a plugin's page code asks of a run (web_command): the plugin's command run in the run's
-    checkout, the run named in WEB_RUN_ID, and the JSON it prints. None when the project's plugin has
-    no such command, the run has no checkout here, or the command failed. The checkout is the agent's:
+    checkout, the run named in WEB_RUN_ID, the page's `arg` in place of its last argument where that
+    is `{arg}`, and the JSON it prints. None when the project's plugin has no such command, the run
+    has no checkout here, the command failed, or it takes an arg it was not given or was given one
+    it does not take. The checkout is the agent's:
     a command must not run git (or anything that reads its files as config) in it on this machine."""
     command = state.described.get(project, {}).get("commands", {}).get(plugin, {}).get(name)
     root = checkout(project, run_id)
-    if not command or not root:
+    takes = command[-1:] == ["{arg}"] if command else False
+    if not command or not root or takes != (arg is not None):
         return None
     try:
-        return json.loads(subprocess.run(command, cwd=root, env={**os.environ, "WEB_RUN_ID": run_id},
+        return json.loads(subprocess.run(command[:-1] + [arg] if takes else command, cwd=root, env={**os.environ, "WEB_RUN_ID": run_id},
                                          capture_output=True, text=True, timeout=20).stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None

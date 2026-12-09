@@ -379,7 +379,22 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-41** The dashboard shall make each listed pull request and issue a link to its GitHub page, opening one tab per item.
 - **WEB-125** When a listed pull request's or issue's tab is already open, the dashboard shall bring that tab to the front instead of opening another.
 - **WEB-42** Where `git-workspace` is enabled, the web UI shall recognise its per-run branches among the pull requests.
-- **WEB-126** Where `git-workspace` is enabled, the web UI shall list the files a run changed (left of its chat on a wide screen, behind a button in its header on a narrow one).
+- **WEB-126** While git-workspace is enabled and a run has a mirror of its checkout on this machine (MIR-01), the web UI shall list the files the run changed since it left its base branch, committed or not, untracked files included.
+- **WEB-161** The changed-files list shall show for each file its path, whether it was added, modified or deleted, and its lines added and removed.
+- **WEB-162** Where a changed file is binary, the changed-files list shall show "binary" in place of its line counts.
+- **WEB-163** While the chat's tab is in view, the web UI shall refresh the changed-files list every 3 s.
+- **WEB-164** When the user clicks a file in the changed-files list, the web UI shall show that file's diff over the chat.
+- **WEB-165** The web UI shall take a file's diff against the same base the changed-files list counts from.
+- **WEB-166** When the user closes the diff, the web UI shall show the chat again.
+- **WEB-167** The diff shall show only the changed parts, each with up to 3 unchanged lines before and after it.
+- **WEB-168** While on a wide screen, the diff shall show the old and the new lines side by side.
+- **WEB-169** While on a narrow screen, the diff shall show one column, with the removed lines above the added ones.
+- **WEB-170** While the diff is open, the web UI shall keep showing the file as it was when clicked.
+- **WEB-171** When the diff opens, the web UI shall show its first 1000 rows, changed and unchanged lines alike (side by side, a row pairs an old line with a new one).
+- **WEB-172** While rows of the diff are left unshown, the web UI shall offer a **Show 1000 more lines** button that shows the next 1000.
+- **WEB-173** If the changed-files list marks the file as binary, then the web UI shall say so in place of a diff, without asking the server.
+- **WEB-174** If the changed-files list counts more than 10,000 lines added and removed for the file, then the web UI shall say the changes are too large to show, without asking the server.
+- **WEB-175** If the diff cannot be fetched (the run's container is gone, say), then the web UI shall say so in place of the diff.
 - **WEB-43** Where `vs-code` is enabled, the web UI shall say where a run's checkout is.
 - **WEB-161** Where `git-workspace` is enabled, the dashboard shall show a pull request on the row of every listed run, running or ended, that works on the pull request's head branch: the run whose per-run branch it is and every run started on that branch (WEB-30), each run's on its one row (its running session, else its latest).
 - **WEB-162** While no listed run works on an open pull request's head branch, the dashboard shall list the pull request under its project's pull requests.

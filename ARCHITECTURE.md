@@ -681,14 +681,14 @@ any field a later plugin may read.
 | `web_poll SECONDS` | nothing: has the server describe the project at least this often, page or no page (see [Watching and starting](#watching-and-starting-web_poll-web_start)) |
 | `web_start JSON` | nothing: a session the server starts by itself, once per `key`, removed when its agent has finished |
 | `web_on_status CMD [ARG]…` | nothing: a command the server runs on this machine each time one of the project's sessions changes status as its dot shows it (idle with background tasks running counts as working), with `{project, run_id, session, url, status, before}` as JSON on stdin; `url` is the session's page, a status is `starting`, `working`, `idle`, `question` or `null` once it ended (agent-status posts its webhook from it) |
-| `web_command NAME CMD [ARG]…` | a command the server runs in a run's checkout (its mirror, where a host.sh asked for one: `workspace_mirror`; none, nothing runs), with the run's id in `WEB_RUN_ID`, when the plugin's page code asks (`GET /api/sessions/<id>/plugins/<plugin>/commands/<NAME>`); the JSON it prints is the answer. The checkout is the agent's, `.git/config` included: run git there through `docker exec … sandbox-$WEB_RUN_ID`, never on this machine |
+| `web_command NAME CMD [ARG]…` | a command the server runs in a run's checkout (its mirror, where a host.sh asked for one: `workspace_mirror`; none, nothing runs), with the run's id in `WEB_RUN_ID`, when the plugin's page code asks (`GET /api/sessions/<id>/plugins/<plugin>/commands/<NAME>[?arg=<value>]`); the page's `arg` comes last, as one argument in place of a last declared `{arg}`, which only a command that takes one declares (the server refuses an `arg` to a command without it, and runs none with it but no `arg`), and is data, never a flag or shell text the command interprets; the JSON it prints is the answer. The checkout is the agent's, `.git/config` included: run git there through `docker exec … sandbox-$WEB_RUN_ID`, never on this machine |
 | `web_server CMD [ARG]…` | an HTTP server of the plugin's for a run, started on the first request under `/plugins/<plugin>/<run id>/` and handed every such request (WebSockets too), behind the web UI's own guard; one for each run (`$WEB_RUN_ID`), listening on the unix socket `$WEB_SOCKET` under the base path `$WEB_BASE`. Deleting the run's last session stops it and runs `CMD` once more with `WEB_DELETE=1`, to remove what it kept for the run |
 
 Anything else a plugin draws itself, in `plugins/<name>/web/index.tsx`: React, typechecked and
 bundled with the page, reaching the page's own modules as `@ui/…`. Its default export fills the
 places [`web/src/plugins.ts`](web/src/plugins.ts) offers (on a session's chat page: beside its
-state, with its buttons, and a side panel), and it is drawn only for projects that enable the
-plugin. git-workspace lists a run's changed files that way (`web_command changes`), and
+state, with its buttons, a side panel, and in place of the chat, for one plugin at a time), and it is drawn only for projects that enable the
+plugin. git-workspace lists a run's changed files that way (`web_command changes`) and gives one file's diff (`web_command diff … {arg}`, the path as its `arg`, refused unless it is one of the changed files), and
 vs-code opens its checkout in VS Code (`web_server`).
 
 ```bash
@@ -895,7 +895,7 @@ plugin lists that is not of the page's shape (no `url`, say) is left out, with a
 | `POST /api/sessions/<id>/calls/<call>/background` | send the task a tool call waits on to the background |
 | `POST /api/sessions/<id>/sides` | a side chat, `{text}` its first question (201, `{id}`) |
 | `POST /api/sessions/<id>/sides/<side>/messages`, `…/interrupt`; `DELETE …/sides/<side>` | ask in it; stop its turn; close it |
-| `GET /api/sessions/<id>/plugins/<plugin>/commands/<name>` | a plugin's `web_command` for the session's run |
+| `GET /api/sessions/<id>/plugins/<plugin>/commands/<name>` | a plugin's `web_command` for the session's run, with the page's optional `arg` |
 | `GET /api/roles`; `PUT`, `DELETE /api/roles/<name>` | the roles, `{name: {label, description, briefing, auth}}`, with what is declared; add or replace one; delete one |
 | `GET`, `POST /api/groups`; `DELETE /api/groups/<name>` | the project groups, each `{name, projects}` (`""`: projects in none); add one, `{name}` (201); delete one no project or role is in |
 | `GET`, `PUT /api/settings` | this machine's settings (`settings.json`, its `groups` among them) |

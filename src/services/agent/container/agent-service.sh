@@ -72,18 +72,27 @@ agent_launch_wrap() {
 
 # --- the tools it is given -------------------------------------------------------------------
 
-# agent_mcp_server NAME COMMAND [ARG...]: the agent gets the stdio MCP server COMMAND ARG... as NAME
-# (the agent's launch turns $AGENT_MCP_SERVERS into its own config). A second one of a name replaces
-# the first.
+# agent_mcp_server [--timeout SECONDS] NAME COMMAND [ARG...]: the agent gets the stdio MCP server
+# COMMAND ARG... as NAME (the agent's launch turns $AGENT_MCP_SERVERS into its own config). With
+# --timeout, the agent waits that long for one of its tool calls before it gives up on it (a long
+# poll's tool): `timeout`, in milliseconds, as the agents' configs take it. A second one of a name
+# replaces the first.
 agent_mcp_server() {
+  _agent_mcp_timeout=null
+  if [ "${1:-}" = --timeout ]; then
+    case ${2:-} in ''|*[!0-9]*) echo "❌ agent_mcp_server: --timeout takes seconds, got '${2:-}'" >&2; return 1 ;; esac
+    _agent_mcp_timeout=$(($2 * 1000))
+    shift 2
+  fi
   case ${1:-} in ''|*[!A-Za-z0-9_-]*) echo "❌ agent_mcp_server: '${1:-}' is not a server's name" >&2; return 1 ;; esac
   [ -n "${2:-}" ] || { echo "❌ agent_mcp_server: $1 has no command" >&2; return 1; }
   _agent_mcp_name=$1
   shift
-  AGENT_MCP_SERVERS=$(jq -cn --argjson servers "${AGENT_MCP_SERVERS:-"{}"}" --arg name "$_agent_mcp_name" \
-    '$servers + {($name): {command: $ARGS.positional[0], args: $ARGS.positional[1:]}}' --args -- "$@") || return 1
+  AGENT_MCP_SERVERS=$(jq -cn --argjson servers "${AGENT_MCP_SERVERS:-"{}"}" --arg name "$_agent_mcp_name" --argjson timeout "$_agent_mcp_timeout" \
+    '$servers + {($name): ({command: $ARGS.positional[0], args: $ARGS.positional[1:]} + if $timeout then {timeout: $timeout} else {} end)}' \
+    --args -- "$@") || return 1
   export AGENT_MCP_SERVERS
-  unset _agent_mcp_name
+  unset _agent_mcp_name _agent_mcp_timeout
 }
 
 # --- the managed settings --------------------------------------------------------------------

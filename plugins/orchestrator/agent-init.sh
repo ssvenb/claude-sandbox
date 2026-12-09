@@ -3,7 +3,8 @@
 # which asks the host's delegation server through the delegation service), and its briefing on them.
 
 [ -S "${DELEGATION_DIR:-/run/delegation}/sessions.sock" ] || { echo "⚠️  orchestrator: no delegation socket; no orchestrator tools" >&2; return 0; }
-agent_mcp_server orchestrator python3 "$PLUGIN_DIR/bin/orchestrator-mcp"
+# wait_sessions is a long poll of up to 600 s: the agent waits for it longer than that (ORC-102).
+agent_mcp_server --timeout 900 orchestrator python3 "$PLUGIN_DIR/bin/orchestrator-mcp"
 echo "🎼 orchestrator: the tools are the MCP server 'orchestrator'"
 
 agent_briefing_is_open || return 0
@@ -25,10 +26,16 @@ projects, as a role) and steering them, with the tools of the MCP server `orches
   are resumed: the sessions you started before are still there.
 - `read_session` {id, after}: its status (starting, working, idle, question, ended), what it said
   and did from the event index `after` on, and its open question. Pass the `next` it gave you as
-  `after` to read only what is new. Nothing tells you when a session changes: read it again
-  (`sleep` between reads; a session takes minutes).
+  `after` to read only what is new.
+- `wait_sessions` {ids?, timeout?}: waits until one of your sessions (those of `ids`, else all of
+  them) has changed since its last answer (new events, another status, a new question, another CI
+  status of the open pull request on its branch), or until `timeout` seconds (0 to 600, 600 by
+  default) have passed: the changed ones, with their status and `next`; [] when none changed.
+  Nothing tells you otherwise when a session changes: wait with it, not with `sleep`.
 - `send_message` {id, text}, `answer_question` {id, question, answers}, `interrupt_session`,
   `stop_session`, `resume_session` (an ended one, where it left off).
+- `delete_session` {id}: stops a session if it runs and removes it from the session list; its
+  branch and its pull request stay.
 
 The sessions you start are told they were started by an agent. A person may watch them on the
 dashboard, and answer their questions before you do. They run on when you stop.

@@ -115,7 +115,18 @@ def test_mcp_servers_are_collected_for_the_agents_launch(tmp_path):
         "gcp_vm": {"command": "vm", "args": ["--flag", "two words", "-n"]}}
 
 
+def test_an_mcp_server_may_have_the_agent_wait_longer_for_its_tool_calls(tmp_path):
+    """ORC-102: --timeout SECONDS, as the agents' configs take it (milliseconds); without, the agent's own."""
+    done = sh('agent_mcp_server --timeout 900 orchestrator python3 /opt/o\nagent_mcp_server plain cmd\n'
+              'sh -c \'echo "$AGENT_MCP_SERVERS"\'', tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"orchestrator": {"command": "python3", "args": ["/opt/o"], "timeout": 900000},
+                                       "plain": {"command": "cmd", "args": []}}
+
+
 @pytest.mark.parametrize("call, message", [
+    ("agent_mcp_server --timeout soon name cmd", "--timeout takes seconds"),
+    ("agent_mcp_server --timeout", "--timeout takes seconds"),
     ('agent_mcp_server "x; touch pwned" cmd', "is not a server's name"),
     ("agent_mcp_server '' cmd", "is not a server's name"),
     ("agent_mcp_server name", "name has no command"),

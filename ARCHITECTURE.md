@@ -307,11 +307,12 @@ What the plugins have for the agent on the way goes through the agent service
   Copilot: first message), which opens with the briefing of the role the run takes. Stage script
   stdout is *not* visible to the agent, so anything the agent must know has to go this way. The
   agent gets it as `$AGENT_PROMPT`.
-- **`agent_mcp_server NAME COMMAND [ARG...]`** gives the agent a stdio MCP server: what a plugin
+- **`agent_mcp_server [--timeout SECONDS] NAME COMMAND [ARG...]`** gives the agent a stdio MCP server: what a plugin
   offers the agent to *call* (dev-server's server, gcp-vm's VM) is a tool, whose description says
   what it is, rather than a paragraph of the briefing. The agent gets them as `$AGENT_MCP_SERVERS`
-  (`{NAME: {command, args}}`): Claude in `~/.claude.json`, Copilot with `--additional-mcp-config`
-  (its chat bridge: the session's `mcpServers`). A plugin writes one with
+  (`{NAME: {command, args, timeout?}}`, `timeout` in milliseconds: how long the agent waits for one of its tool calls, for a
+  long poll's tool such as the orchestrator's `wait_sessions`): Claude in `~/.claude.json`, Copilot with `--additional-mcp-config`
+  (its chat bridge: the session's `mcpServers`), each taking `timeout` as its config does. A plugin writes one with
   `src/services/agent/container/mcp_tools.py`. What the agent must *know* before it acts (its
   branch, its sudo, its tokens) stays in the briefing.
 - **`agent_launch_wrap COMMAND`** has the agent started by a wrapper: `$AGENT_LAUNCH_CMD`, which is
@@ -759,7 +760,7 @@ What it may say:
 | Helper | Effect |
 |--------|--------|
 | `agent_brief [TEXT...]` | adds to the agent's briefing (system prompt for Claude, first message for Copilot): each `TEXT` a line, or its stdin (`printf … \| agent_brief`, `agent_brief <<EOF`). `agent_briefing_is_open` says whether there is an agent to tell (not in dev-server's demo container) |
-| `agent_mcp_server NAME COMMAND [ARG...]` | gives the agent the stdio MCP server `COMMAND ARG...` as `NAME`, its tools offered to it as tools (a plugin writes one with `mcp_tools.py` of the agent service: `sys.path` gets `$SANDBOX_LIB`, then `from services.agent.container.mcp_tools import Tool, serve`) |
+| `agent_mcp_server [--timeout SECONDS] NAME COMMAND [ARG...]` | gives the agent the stdio MCP server `COMMAND ARG...` as `NAME` (with `--timeout`, the agent waits that long for one of its tool calls), its tools offered to it as tools (a plugin writes one with `mcp_tools.py` of the agent service: `sys.path` gets `$SANDBOX_LIB`, then `from services.agent.container.mcp_tools import Tool, serve`) |
 | `agent_launch_wrap COMMAND` | replaces the agent's default binary in its `launch.sh`; word-split, so it may include flags up to the point the agent's own flags begin |
 | `agent_identity FIELD` | prints `name`, `gitName`, `gitEmail` or `branchPrefix` of the agent that runs |
 | any `export` | inherited by the agent and by its hooks (this is how git-workspace's `pre-push` hook sees `$AGENT_BRANCH`) |

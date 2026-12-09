@@ -126,41 +126,89 @@ describe('NewSession', () => {
     expect(options()).toEqual([expect.stringContaining('New branch')]);
   });
 
-  it('is set to a project and a branch when asked to continue on it (WEB-153)', async () => {
-    const { actions, rerender } = onBoard(<NewSession projects={['/code/b', '/code/a']} branches={BRANCHES} />);
-    rerender(<DashboardContext value={actions}><NewSession projects={['/code/b', '/code/a']} branches={BRANCHES} pick={{ project: '/code/a', branch: 'main', n: 1 }} /></DashboardContext>);
+  it('is set to a role, a project and a branch when asked to continue on it (WEB-153)', async () => {
+    const roles = [{ name: 'coder' }, { name: 'reviewer' }];
+    const { actions, rerender } = onBoard(<NewSession projects={['/code/b', '/code/a']} roles={roles} branches={BRANCHES} />);
+    rerender(<DashboardContext value={actions}><NewSession projects={['/code/b', '/code/a']} roles={roles} branches={BRANCHES} pick={{ role: 'reviewer', project: '/code/a', branch: 'main', n: 1 }} /></DashboardContext>);
     expect(branchButton().textContent).toBe('main');
+    expect(pickButton('Role').textContent).toBe('reviewer');
     expect(document.activeElement).toBe(field());
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
-    expect(actions.start).toHaveBeenLastCalledWith(expect.objectContaining({ project: '/code/a', branch: 'main' }));
+    expect(actions.start).toHaveBeenLastCalledWith(expect.objectContaining({ project: '/code/a', branch: 'main', role: 'reviewer' }));
   });
 
-  it('picks a project group, then one of its projects or all of them: an orchestrator, with no branch to pick (WEB-154, WEB-155, ORC-74)', async () => {
-    const { actions } = onBoard(<NewSession projects={['/code/a', '/code/b', '/code/c']} groups={['work', 'home']} roles={[{ name: 'lead' }]}
-      projectGroups={{ '/code/a': 'work', '/code/b': 'work', '/code/c': 'home' }} branches={BRANCHES} />);
+  const GROUPS = { groups: ['work', 'home'], projectGroups: { '/code/a': 'work', '/code/b': 'work', '/code/c': 'home' } };
+  const LEADS = [{ name: 'coder' }, { name: 'lead', orchestrates: ['work'] }, { name: 'reviewer' }];
+
+  it("is set to the session's group and project too, with the first role that is no orchestrator of it where its own is gone or is one (WEB-153, WEB-208)", () => {
+    const roles = [{ name: 'lead', orchestrates: ['work'] }, { name: 'reviewer' }, { name: 'coder' }];
+    const { actions, rerender } = onBoard(<NewSession projects={['/code/a', '/code/b', '/code/c']} {...GROUPS} roles={roles} branches={BRANCHES} />);
+    const ask = (role: string, n: number) => rerender(<DashboardContext value={actions}><NewSession projects={['/code/a', '/code/b', '/code/c']} {...GROUPS}
+      roles={roles} branches={BRANCHES} pick={{ role, project: '/code/b', branch: 'main', n }} /></DashboardContext>);
+    choose('Group', 'home');
+    ask('coder', 1);
+    expect([pickButton('Role').textContent, pickButton('Group').textContent, pickButton('Project').textContent]).toEqual(['coder', 'work', 'b']);
+    ask('gone', 2);  // no longer in roles.json
+    expect(pickButton('Role').textContent).toBe('reviewer');
+    ask('lead', 3);  // an orchestrator of the group: no project, no branch to continue on
+    expect(pickButton('Role').textContent).toBe('reviewer');
+    expect(branchButton().textContent).toBe('main');
+  });
+
+  it('offers its picks in the order role, project group, project, branch (WEB-28, WEB-206)', () => {
+    const { container } = onBoard(<NewSession projects={['/code/a', '/code/b', '/code/c']} {...GROUPS} roles={LEADS} branches={BRANCHES} />);
+    expect([...container.querySelectorAll('.picks .pick')].map(e => e.getAttribute('aria-label'))).toEqual(['Role', 'Group', 'Project', 'Branch']);
+  });
+
+  it('picks a project group, then one of its projects, with no "All projects" (WEB-154, WEB-155)', () => {
+    onBoard(<NewSession projects={['/code/a', '/code/b', '/code/c']} {...GROUPS} branches={BRANCHES} />);
     expect(choicesOf('Group')).toEqual(['work', 'home']);
     expect(pickButton('Group').textContent).toBe('work');
-    expect(choicesOf('Project')).toEqual(['All projects', 'a', 'b']);  // only the group's
+    expect(choicesOf('Project')).toEqual(['a', 'b']);  // only the group's
     expect(pickButton('Project').textContent).toBe('a');
     choose('Group', 'home');
-    expect(choicesOf('Project')).toEqual(['All projects', 'c']);
-    expect(pickButton('Project').textContent).toBe('c');
-    choose('Project', 'All projects');
+    expect(screen.queryByRole('button', { name: 'Project' })).toBeNull();  // its one project, as it is
+    expect(screen.getByText('c')).toBeTruthy();
+  });
+
+  it("starts the group's run as a role that orchestrates the group picked, with no project or branch to pick (WEB-207, ORC-74)", async () => {
+    const { actions } = onBoard(<NewSession projects={['/code/a', '/code/b', '/code/c']} {...GROUPS} roles={LEADS} branches={BRANCHES} />);
+    choose('Role', 'lead');
+    expect(screen.queryByRole('button', { name: 'Project' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Branch' })).toBeNull();
     fireEvent.change(field(), { target: { value: 'Split it up' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
-    expect(actions.start).toHaveBeenLastCalledWith({ group: 'home', kind: 'run', task: 'Split it up', images: undefined, role: 'lead' });
+    expect(actions.start).toHaveBeenLastCalledWith({ group: 'work', kind: 'run', task: 'Split it up', images: undefined, role: 'lead' });
+    choose('Group', 'home');  // it orchestrates work alone: on home it is a session on a project
+    expect(pickButton('Branch').textContent).toBe('New branch');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
+    expect(actions.start).toHaveBeenLastCalledWith({ project: '/code/c', kind: 'run', task: undefined, images: undefined, role: 'lead' });
+    choose('Role', 'coder');
+    choose('Group', 'work');
+    expect(choicesOf('Project')).toEqual(['a', 'b']);
+  });
+
+  it('lets every project be started as every role but an orchestrator of its group (WEB-123)', async () => {
+    const { actions } = onBoard(<NewSession projects={['/code/a', '/code/b', '/code/c']} {...GROUPS} roles={LEADS} branches={BRANCHES} />);
+    for (const [role, group, project] of [['coder', 'work', 'b'], ['reviewer', 'work', 'a'], ['reviewer', 'home', 'c'], ['lead', 'home', 'c']] as const) {
+      choose('Role', role);
+      choose('Group', group);
+      if (group === 'work') choose('Project', project);
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
+      expect(actions.start).toHaveBeenLastCalledWith(expect.objectContaining({ project: '/code/' + project, role }));
+    }
   });
 
   it('offers no "No group": a project in none cannot run (WEB-154, CFG-19)', () => {
     onBoard(<NewSession projects={['/code/a', '/code/b', '/code/c']} groups={['work', 'home']} projectGroups={{ '/code/a': 'work', '/code/c': 'home' }} />);
     expect(choicesOf('Group')).toEqual(['work', 'home']);
-    expect(choicesOf('Project')).toEqual(['All projects', 'a']);
+    expect(screen.queryByRole('button', { name: 'Project' })).toBeNull();
+    expect(screen.getByText('a')).toBeTruthy();
   });
 
-  it('shows the one group as it is, with a picker for its project or all of them', () => {
-    onBoard(<NewSession projects={['/code/a']} groups={['work']} projectGroups={{ '/code/a': 'work' }} />);
-    expect(screen.queryByRole('button', { name: 'Group' })).toBeNull();
-    expect(choicesOf('Project')).toEqual(['All projects', 'a']);
+  it('shows the one group as it is, and starts nothing in a group with no project', () => {
+    onBoard(<NewSession projects={['/code/a']} groups={['work', 'empty']} projectGroups={{ '/code/a': 'work' }} />);
+    choose('Group', 'empty');
+    expect(screen.getByRole('button', { name: 'Start session' })).toHaveProperty('disabled', true);
   });
 });

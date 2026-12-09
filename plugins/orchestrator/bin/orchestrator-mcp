@@ -45,6 +45,17 @@ TOOLS = {
                           {"id": ID}, ["id"]),
     "stop_session": ("stop", "Stop a session: its sandbox ends, it stays listed, to resume.", {"id": ID}, ["id"]),
     "resume_session": ("resume", "Start a stopped session again, where it left off.", {"id": ID}, ["id"]),
+    "delete_session": ("delete", "Delete a session: stopped if it still runs, and gone from the session list. Its "
+                       "branch and its pull request stay as they are.", {"id": ID}, ["id"]),
+    "wait_sessions": ("wait", "Wait until one of your sessions changes (new events, another status, a new question, or "
+                      "another CI status of the open pull request on its branch) since the last answer to a wait, or "
+                      "until `timeout` seconds have passed. Returns each changed session's id, status and `next` (the "
+                      "`after` for read_session), and the pull request's CI where it has one; [] when none changed.",
+                      {"ids": {"type": "array", "items": ID, "minItems": 1, "maxItems": 100,
+                               "description": "The sessions to wait on. Leave it out for every session you started."},
+                       "timeout": {"type": "integer", "minimum": 0, "maximum": 600,
+                                   "description": "Seconds to wait at most (0 to 600; 600 when left out)."}},
+                      []),
 }
 
 

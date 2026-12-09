@@ -12,38 +12,45 @@ import { useDashboardActions } from './DashboardContext';
 /** A project's branches for the start box, and why they could not be listed, if they could not. */
 export interface Branches { choices: BranchChoice[]; error?: string | null }
 /** What the start box is to be set to (Continue on this branch): `n` tells one ask from the next. */
-export interface Pick { project: string; branch: string; n: number }
-/** The project pick's choice of the whole group, an orchestrator: no project's name. */
-const ALL = '@';
+export interface Pick { role: string; project: string; branch: string; n: number }
 
-/** Starting a session is writing its first message (pictures pasted into it go along), with the
- *  project it is for, the role it runs as (any, the first unless another is picked), the branch it
- *  works on (a new one of its own unless one of the project's is picked) and the button that starts
- *  it on the card's bottom line, as in a chat. The project is picked in two steps: its group, then
- *  one of the group's projects or all of them, the group's session: an orchestrator, which starts
- *  sessions on the group's projects (it has no branch to pick). */
+/** Whether `role` is an orchestrator of the project group `group` (its orchestrator plugin enabled there, ORC-03). */
+const orchestrates = (role: RoleInfo | undefined, group: string) => !!group && !!role?.orchestrates?.includes(group);
+
+/** Starting a session is writing its first message (pictures pasted into it go along), with its
+ *  picks beside the button that starts it, on the card's bottom line as in a chat, in this order:
+ *  the role it runs as (the first unless another is picked), the project group, one of the group's
+ *  projects, and the branch it works on (a new one of its own unless one of the project's is picked)
+ *  (WEB-206). A role that orchestrates the picked group has no project and no branch to pick: it
+ *  starts the group's run, an orchestrator, which starts sessions on the group's projects (WEB-207, ORC-74). */
 export function NewSession({ projects, groups = [], projectGroups = {}, roles: offered = [], branches = {}, pick }: {
   projects: string[]; groups?: string[]; projectGroups?: Record<string, string>; roles?: RoleInfo[];
   branches?: Record<string, Branches>; pick?: Pick;
 }) {
   const { start } = useDashboardActions();
   const text = useRef<HTMLTextAreaElement>(null);
+  const [role, setRole] = useState('');
+  const as = offered.find(r => r.name === role) ?? offered[0];
   // A project in no group there is cannot run (CFG-19): it is not offered.
   const groupOf = (p: string) => projectGroups[p] ?? '';
   const [wanted, setGroup] = useState(groupOf(projects[0]!));
   const inGroup = groups.includes(wanted) ? wanted : groups[0] ?? '';
   const mine = projects.filter(p => groupOf(p) === inGroup);
   const [project, setProject] = useState(projects[0]!);
-  const chosen = project === ALL && inGroup ? ALL : mine.includes(project) ? project : mine[0] ?? ALL;
-  const group = chosen === ALL ? inGroup : null;
-  const [role, setRole] = useState('');
-  const as = offered.some(r => r.name === role) ? role : offered[0]?.name;
-  const listed = group === null ? branches[chosen] : undefined;
+  const group = orchestrates(as, inGroup) ? inGroup : null;
+  const chosen = mine.includes(project) ? project : mine[0];
+  const listed = group === null && chosen ? branches[chosen] : undefined;
+  // What it starts: the group's run, or a session on the project (none: a group with no project).
+  const target = group !== null ? { group } : chosen ? { project: chosen } : null;
   const [branch, setBranch] = useState('');
-  // Continue on this branch: the project and the branch it asks for, the message to write.
+  // Continue on this branch: the session's role, project group, project and branch, the message to
+  // write. A role that is gone, or orchestrates the group, gives way to the first that does not (WEB-208).
   useEffect(() => {
     if (!pick) return;
-    setGroup(projectGroups[pick.project] ?? '');
+    const at = projectGroups[pick.project] ?? '';
+    const own = offered.find(r => r.name === pick.role);
+    setRole(own && !orchestrates(own, at) ? own.name : offered.find(r => !orchestrates(r, at))?.name ?? '');
+    setGroup(at);
     setProject(pick.project);
     setBranch(pick.branch);
     text.current?.focus();
@@ -54,14 +61,14 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (busy) return;
+    if (busy || !target) return;
     const field = text.current!;
     const task = field.value.trim(), images = pictures.take();
     field.value = '';
     grow();
     setBusy(true);
     try {
-      await start({ ...(group !== null ? { group } : { project: chosen }), kind: 'run', task: task || undefined, images: images.length ? images : undefined, ...(as ? { role: as } : {}), ...(group === null && branch ? { branch } : {}) });
+      await start({ ...target, kind: 'run', task: task || undefined, images: images.length ? images : undefined, ...(as ? { role: as.name } : {}), ...(group === null && branch ? { branch } : {}) });
     } finally {
       setBusy(false);
     }
@@ -79,21 +86,22 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
         onChange={grow} onPaste={pictures.onPaste} onKeyDown={onKeyDown} />
       <div className="bar">
         <div className="picks">
+        {offered.length > 1 ? (
+          <Picker name="Role" value={as?.name ?? ''} onChange={setRole}
+            choices={offered.map(r => ({ value: r.name, text: roleName(r),
+              title: orchestrates(r, inGroup) ? `An orchestrator of the project group ${inGroup}` + (r.description ? `: ${r.description}` : '')
+                : r.description ?? undefined }))} />
+        ) : offered.length === 1 && <span className="role" title={offered[0]!.description ?? ''}>{roleName(offered[0]!)}</span>}
         {groups.length > 1 ? (
           <Picker name="Group" value={inGroup} onChange={v => { setGroup(v); setProject(''); setBranch(''); }}
             search={groups.length > 8 ? 'Search groups' : undefined}
             choices={groups.map(g => ({ value: g, text: g }))} />
         ) : inGroup && <span className="group">{inGroup}</span>}
-        {mine.length + (inGroup ? 1 : 0) > 1 ? (
-          <Picker name="Project" value={chosen} onChange={v => { setProject(v); setBranch(''); }}
+        {group === null && (mine.length > 1 ? (
+          <Picker name="Project" value={chosen ?? ''} onChange={v => { setProject(v); setBranch(''); }}
             search={mine.length > 8 ? 'Search projects' : undefined}
-            choices={[...(inGroup ? [{ value: ALL, text: 'All projects', title: `An orchestrator for the project group ${inGroup}` }] : []),
-              ...mine.map(p => ({ value: p, text: projectName(p) }))]} />
-        ) : <span className="project">{chosen === ALL ? 'All projects' : projectName(chosen)}</span>}
-        {offered.length > 1 ? (
-          <Picker name="Role" value={as ?? ''} onChange={setRole}
-            choices={offered.map(r => ({ value: r.name, text: roleName(r), title: r.description ?? undefined }))} />
-        ) : offered.length === 1 && <span className="role" title={offered[0]!.description ?? ''}>{roleName(offered[0]!)}</span>}
+            choices={mine.map(p => ({ value: p, text: projectName(p) }))} />
+        ) : chosen && <span className="project">{projectName(chosen)}</span>)}
         {group === null && (
           <Picker name="Branch" value={branch} onChange={setBranch} mono search="Search branches"
             problem={listed?.error && `Could not list the branches: ${listed.error}`}
@@ -102,7 +110,7 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
               label: [b.pull, b.by].filter(Boolean).join(' ') || undefined }))]} />
         )}
         </div>
-        <button type="submit" className={'glyph primary' + (busy ? ' busy' : '')} disabled={busy} title="Start session" aria-label="Start session">
+        <button type="submit" className={'glyph primary' + (busy ? ' busy' : '')} disabled={busy || !target} title="Start session" aria-label="Start session">
           <Icon name="send" />
         </button>
       </div>

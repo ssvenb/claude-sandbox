@@ -256,6 +256,7 @@ def test_the_conversation_is_kept_folded_for_a_page_opened_later():
     assert (told["said"], told["tool"], told["cost"], told["context"]) == (
         "Done with it.", {"name": "Agent", "input": {"description": "Check the callers"}}, 0.1, {"used": 3, "max": 10})
     assert told["todos"] == [{"text": "Run the tests", "status": "done"}]
+    assert told["events"] == 7  # how many it keeps: what an orchestrator's wait_sessions sees grow (ORC-97)
     say(s, {"type": "todos", "items": "junk"}, {"type": "turn", "error": "The API did not answer.", "cost": "x"})
     assert s.todos == [] and s.cost == 0.1
 
@@ -614,7 +615,8 @@ def test_a_session_runs_under_its_holder_in_a_folder_of_its_own_with_its_starter
                                                              "started": s.started, "meta": {"project": "/p", "role": "coder"}}
     assert s.summary() == {"id": s.id, "ui": "chat", "run_id": "0a1b2c", "key": "/p/0a1b2c", "meta": {"project": "/p", "role": "coder"},
                            "started": s.started, "exit": None, "status": "starting", "ready": False, "title": "", "tool": None,
-                           "said": "", "cost": None, "context": None, "waiting": 0, "todos": [], "info": {}, "lost": False}
+                           "said": "", "cost": None, "context": None, "waiting": 0, "todos": [], "info": {}, "lost": False,
+                           "events": 0}
 
 
 def test_sessions_without_a_key_are_never_the_same_run():

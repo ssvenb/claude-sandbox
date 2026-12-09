@@ -37,7 +37,7 @@ export function EndedSessions({ ended }: { ended: EndedSession[] }) {
             </BusyButton>
           )}
           {!!branch && (
-            <button className="icon" onClick={() => continueOn(s.project, branch)}
+            <button className="icon" onClick={() => continueOn(s.project, branch, s.role)}
               aria-label={'Continue on this branch, ' + branch} title={`Continue on this branch (${branch})`}>
               <Icon name="branch" />
             </button>

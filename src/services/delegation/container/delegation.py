@@ -17,6 +17,7 @@ VERSION = 1
 DIR = os.environ.get("DELEGATION_DIR") or "/run/delegation"
 SOCKET = os.path.join(DIR, "sessions.sock")
 TIMEOUT = 120  # seconds an answer may take (starting a session asks the session daemon)
+WAIT = 600     # seconds a wait (the contract's long poll) may last, at most: its answer may take that and TIMEOUT more
 
 
 class Refused(Exception):
@@ -34,7 +35,7 @@ def ask(op: str, **args):
                          separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(TIMEOUT)
+            s.settimeout(WAIT + TIMEOUT if op == "wait" else TIMEOUT)
             s.connect(SOCKET)
             s.sendall(request)
             line = s.makefile("rb").readline()

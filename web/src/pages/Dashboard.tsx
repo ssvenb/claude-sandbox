@@ -46,10 +46,10 @@ export default function Dashboard() {
   const configureProjects = useCallback(() => open([{ label: 'Projects' }], async () => ({ projects: (await getGroups()).groups })), [open]);
   const editGroup = useCallback((group: string) => void open([{ label: 'Projects' }, { label: group }], async () => ({ group, declared: await getGroup(group) })), [open]);
   const configureAgents = useCallback(() => open([{ label: 'Agents' }], async () => ({ agents: await getMachine() })), [open]);
-  // Continue on this branch: the start box set to a session's project and branch, at the top of the page.
+  // Continue on this branch: the start box set to a session's role, project and branch, at the top of the page.
   const [pick, setPick] = useState<Pick>();
-  const continueOn = useCallback((project: string, branch: string) => {
-    setPick(p => ({ project, branch, n: (p?.n ?? 0) + 1 }));
+  const continueOn = useCallback((project: string, branch: string, role: string) => {
+    setPick(p => ({ role, project, branch, n: (p?.n ?? 0) + 1 }));
     window.scrollTo({ top: 0 });
   }, []);
   // An item's start (an issue's Resolve): as its role, else the one picked in a prompt where there
@@ -79,7 +79,7 @@ export default function Dashboard() {
   const askedReady = !!askedSession && !!plugins[askedSession.project];
   useEffect(() => {
     if (!askedSession || !askedReady) return;
-    continueOn(askedSession.project, branchOf(askedSession, plugins[askedSession.project]));
+    continueOn(askedSession.project, branchOf(askedSession, plugins[askedSession.project]), askedSession.role);
     history.replaceState(null, '', location.pathname + location.hash);
   }, [askedReady]);  // once, when it can be answered
 

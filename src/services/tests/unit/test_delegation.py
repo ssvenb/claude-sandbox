@@ -31,7 +31,15 @@ def test_a_request_is_checked_for_its_shape_and_comes_back_as_its_op_and_argumen
     assert contract.request(line("read", id="s1")) == ("read", {"id": "s1", "after": None})
     assert contract.request(line("read", id="s1", after=4)) == ("read", {"id": "s1", "after": 4})
     assert contract.request(line("answer", id="s1", question="q1", answers={"Which?": "A"}))[1]["answers"] == {"Which?": "A"}
-    assert set(contract.OPS) == {"group", "start", "list", "read", "send", "answer", "interrupt", "stop", "resume"}
+    assert set(contract.OPS) == {"group", "start", "list", "read", "send", "answer", "interrupt", "stop", "resume", "delete", "wait"}
+
+
+def test_a_delete_names_a_session_and_a_wait_the_sessions_and_its_timeout_or_neither():
+    """ORC-55, ORC-94, ORC-96, ORC-100: wait's ids and timeout may be left out."""
+    assert contract.request(line("delete", id="s1")) == ("delete", {"id": "s1"})
+    assert contract.request(line("wait")) == ("wait", {"ids": None, "timeout": None})
+    assert contract.request(line("wait", ids=["s1", "abc123"], timeout=0)) == ("wait", {"ids": ["s1", "abc123"], "timeout": 0})
+    assert contract.request(line("wait", timeout=600))[1]["timeout"] == contract.WAIT == 600
 
 
 @pytest.mark.parametrize("raw, message", [
@@ -49,6 +57,18 @@ def test_a_request_is_checked_for_its_shape_and_comes_back_as_its_op_and_argumen
     (line("read", id="s1", after=True), "after: a number"),
     (line("answer", id="s1", question="q1", answers={}), "answers:"),
     (line("answer", id="s1", question="q1", answers={"a": 1}), "answers:"),
+    (line("delete"), "delete needs id"),
+    (line("delete", id="../x"), "id: an id"),
+    # ORC-101: a timeout is a whole number of seconds from 0 to 600
+    (line("wait", timeout=601), "timeout: a whole number of seconds from 0 to 600"),
+    (line("wait", timeout=-1), "timeout: a whole number of seconds"),
+    (line("wait", timeout=1.5), "timeout: a whole number of seconds"),
+    (line("wait", timeout="60"), "timeout: a whole number of seconds"),
+    (line("wait", timeout=True), "timeout: a whole number of seconds"),
+    (line("wait", ids="s1"), "ids: a list of 1 to"),
+    (line("wait", ids=[]), "ids: a list of 1 to"),
+    (line("wait", ids=["s"] * (contract.IDS + 1)), "ids: a list of 1 to"),
+    (line("wait", ids=["a/b"]), "ids: an id"),
     (b"x" * (contract.LINE + 1), "too long"),
 ])
 def test_a_request_that_is_none_is_refused_saying_why(raw, message):
@@ -99,6 +119,17 @@ def test_the_client_asks_a_request_a_connection_and_hands_back_its_value(served)
     assert served.client.available()
     assert served.client.ask("read", id="s1", after=None) == "read"
     assert served.asked == [{"v": 1, "op": "read", "args": {"id": "s1"}}]  # what was left out is not sent
+
+
+def test_the_client_waits_on_a_wait_for_as_long_as_it_may_last(served, monkeypatch):
+    """ORC-102: a wait of 600 s is not cut short by the client's own timeout, which other ops keep."""
+    timeouts = []
+    real = socket.socket.settimeout
+    monkeypatch.setattr(socket.socket, "settimeout", lambda self, t: timeouts.append(t) or real(self, t))
+    served.client.ask("wait", timeout=600)
+    served.client.ask("wait")
+    served.client.ask("group")
+    assert timeouts[0] > 600 and timeouts[1] > 600 and timeouts[2] == served.client.TIMEOUT
 
 
 def test_the_client_says_a_refusal_as_the_server_did(served):

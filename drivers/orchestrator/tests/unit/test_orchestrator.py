@@ -3,6 +3,8 @@ run's socket, and the delegation contract served there, every request checked ag
 project group, its role, its limit and the sessions it started."""
 import json
 import os
+import threading
+import time
 
 import pytest
 from support.harness import load
@@ -18,9 +20,9 @@ class Held:
     def __init__(self):
         self.sessions, self.asked, self.events = {}, [], {}
 
-    def add(self, sid, run_id, parent="abc123", exit=None, status="working", project="app", role="coder", **meta):
+    def add(self, sid, run_id, parent="abc123", exit=None, status="working", project="app", role="coder", events=0, **meta):
         self.sessions[sid] = {"id": sid, "run_id": run_id, "exit": exit, "status": None if exit is not None else status,
-                              "title": "t", "said": "s", "started": len(self.sessions),
+                              "title": "t", "said": "s", "started": len(self.sessions), "events": events,
                               "meta": {"project": project, "role": role, "kind": "run", "branch": "",
                                        **({"parent": parent} if parent else {}), **meta}}
         return self.sessions[sid]
@@ -53,6 +55,10 @@ class Held:
     def stop(self, sid):
         self.asked.append(("stop", sid))
 
+    def remove(self, sid):
+        self.asked.append(("remove", sid))
+        del self.sessions[sid]
+
 
 @pytest.fixture
 def orch(tmp_path):
@@ -62,7 +68,10 @@ def orch(tmp_path):
     env = {"SANDBOX_PROJECTS_DIR": str(tmp_path), "SANDBOX_ROLES_FILE": str(tmp_path / "roles.json"), "HOME": "/h",
            "RUN_ID": "abc123", "GH_AUTH": "lead"}
     held = Held()
-    return main.Orchestrator(held, run_id="abc123", group="work", role="lead", max_sessions=2, env=env)
+    orch = main.Orchestrator(held, run_id="abc123", group="work", role="lead", max_sessions=2, env=env,
+                             describe=lambda project, env: orch.descriptions.get(project))
+    orch.descriptions = {}  # what each project's plugins say (run.sh --web), as a test has them say it
+    return orch
 
 
 
@@ -166,6 +175,7 @@ def test_it_lists_its_own_sessions_alone_running_and_ended(orch):
 
 
 @pytest.mark.parametrize("op, args", [("read", {}), ("send", {"text": "hi"}), ("interrupt", {}), ("stop", {}), ("resume", {}),
+                                      ("delete", {}),
                                       ("answer", {"question": "q1", "answers": {"a": "b"}})])
 def test_a_session_it_did_not_start_is_one_it_knows_nothing_of(orch, op, args):
     orch.held.add("x1", "333333", parent="ffffff")
@@ -251,6 +261,166 @@ def test_what_the_daemon_refuses_or_cannot_do_is_a_refusal_of_the_contracts(orch
         raise sessions.Failed("no daemon")
     monkeypatch.setattr(orch.held, "list", away)
     refused(orch, "list", "unavailable", "the session daemon: no daemon")
+
+
+# --- delete --------------------------------------------------------------------------------------------
+
+def test_a_delete_removes_its_session_stopped_first_and_tidies_up_nothing_of_its_branch(orch, monkeypatch):
+    """ORC-94, ORC-95: as the dashboard's Delete (the daemon's remove stops it first); no pull request
+    is closed, no branch deleted: nothing is asked but the remove. The run's last session takes what
+    its agent kept of the run with it."""
+    forgotten = []
+    monkeypatch.setattr(main.agents, "forget_run", lambda run_id, env=None: forgotten.append((run_id, env)) or [])
+    orch.held.add("s1", "111111")
+    orch.held.add("s2", "222222", exit=0)
+    assert ask(orch, "delete", id="111111") == {"id": "s1", "run_id": "111111", "deleted": True}
+    assert orch.held.asked == [("remove", "s1")] and [v["id"] for v in ask(orch, "list")] == ["s2"]
+    assert forgotten == [("111111", orch.env)]
+
+
+def test_a_delete_of_a_run_with_another_session_listed_keeps_what_its_agent_kept(orch, monkeypatch):
+    forgotten = []
+    monkeypatch.setattr(main.agents, "forget_run", lambda run_id, env=None: forgotten.append(run_id) or [])
+    orch.held.add("old", "111111", exit=0)
+    orch.held.add("new", "111111")
+    ask(orch, "delete", id="new")
+    assert orch.held.asked == [("remove", "new")] and forgotten == []
+
+
+# --- wait: a long poll -------------------------------------------------------------------------------
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setattr(main, "LOOK", 0.01)
+
+
+def settled(orch):
+    """Its sessions as they are now are what the next wait compares with: as when its socket opened."""
+    orch.mark(orch.mine())
+    return orch
+
+
+def later(seconds, do):
+    t = threading.Timer(seconds, do)
+    t.start()
+    return t
+
+
+def test_a_wait_answers_once_a_session_has_new_events_with_its_status_and_where_to_read_from(orch, quick):
+    """ORC-96, ORC-97, ORC-98."""
+    orch.held.add("s1", "111111", status="idle", events=4)
+    orch.held.add("s2", "222222", status="idle", events=2)
+    settled(orch)
+    later(0.1, lambda: orch.held.sessions["s1"].update(events=6))
+    began = time.monotonic()
+    assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "idle", "next": 6}]
+    assert time.monotonic() - began < 2
+
+
+def test_a_wait_with_no_change_answers_an_empty_list_once_its_timeout_has_passed(orch, quick):
+    """ORC-96, ORC-98."""
+    orch.held.add("s1", "111111")
+    settled(orch)
+    began = time.monotonic()
+    assert ask(orch, "wait", timeout=1) == []
+    assert 1 <= time.monotonic() - began < 2
+    assert ask(orch, "wait", timeout=0) == []
+
+
+def test_without_a_timeout_a_wait_lasts_600_seconds_at_most(orch, quick, monkeypatch):
+    """ORC-100."""
+    assert main.WAIT == 600
+    monkeypatch.setattr(main, "WAIT", 0.2)
+    orch.held.add("s1", "111111")
+    settled(orch)
+    assert ask(orch, "wait") == []
+
+
+def test_a_change_since_the_previous_answer_is_answered_at_once_and_only_once(orch, quick):
+    """ORC-99: what changed while it was not waiting is not missed, and is told once."""
+    orch.held.add("s1", "111111", status="working", events=3)
+    settled(orch)
+    orch.held.sessions["s1"].update(status="question", events=4)  # a new question, between two waits
+    assert ask(orch, "wait", timeout=0) == [{"id": "s1", "run_id": "111111", "status": "question", "next": 4}]
+    assert ask(orch, "wait", timeout=0) == []
+
+
+def test_a_change_since_the_socket_opened_answers_the_first_wait(orch, quick):
+    """ORC-99: before the first answer, since the run's socket opened (a session started since counts)."""
+    orch.held.add("s1", "111111")
+    orch.held.add("s0", "000000", parent="ffffff")  # not its own
+    fresh = main.Orchestrator(orch.held, run_id="abc123", group="work", role="lead", env=orch.env, describe=lambda p, e: None)
+    assert ask(fresh, "wait", timeout=0) == []
+    orch.held.add("s2", "222222", status="starting")
+    assert [c["id"] for c in ask(fresh, "wait", timeout=0)] == ["s2"]
+
+
+@pytest.mark.parametrize("change", [{"status": "idle"}, {"exit": 0}])
+def test_another_status_is_a_change(orch, quick, change):
+    """ORC-97: one that ended is a change too."""
+    orch.held.add("s1", "111111", status="working", events=2)
+    settled(orch)
+    orch.held.sessions["s1"].update(change)
+    [changed] = ask(orch, "wait", timeout=0)
+    assert changed["status"] == ("ended" if "exit" in change else "idle") and changed["next"] == 2
+
+
+def test_a_wait_on_some_sessions_answers_for_them_alone_and_the_others_changes_wait_for_their_wait(orch, quick):
+    """ORC-96: `ids` (a session's id or its run's) names those it waits on."""
+    orch.held.add("s1", "111111", events=1)
+    orch.held.add("s2", "222222", events=1)
+    settled(orch)
+    orch.held.sessions["s2"].update(events=5)
+    assert ask(orch, "wait", ids=["s1"], timeout=0) == []
+    later(0.1, lambda: orch.held.sessions["s1"].update(events=2))
+    assert [c["id"] for c in ask(orch, "wait", ids=["111111"], timeout=5)] == ["s1"]
+    assert [c["id"] for c in ask(orch, "wait", timeout=0)] == ["s2"]
+
+
+def test_a_wait_on_a_session_it_did_not_start_is_refused(orch):
+    """ORC-65: wait_sessions' ids are checked as any id is."""
+    orch.held.add("s1", "111111")
+    orch.held.add("x1", "333333", parent="ffffff")
+    refused(orch, "wait", "not-found", "no session 'x1' of this orchestrator's", ids=["s1", "x1"], timeout=0)
+
+
+def test_a_resumed_session_is_a_change(orch, quick):
+    orch.held.add("s1", "111111", exit=0, events=9)
+    settled(orch)
+    orch.held.add("s1b", "111111", status="starting", events=9)
+    assert ask(orch, "wait", timeout=0) == [{"id": "s1b", "run_id": "111111", "status": "starting", "next": 9}]
+
+
+def pulls(branch, status, run_id=None):
+    item = {"url": "https://github.com/o/app/pull/7", "title": "Fix", "ref": "#7", "branch": branch, "status": status,
+            **({"run_id": run_id} if run_id else {})}
+    return {"lists": [{"title": "Pull requests", "items": [item]}],
+            "branches": [{"branch": "claude-code/20261209-111111", "run_id": "111111"}]}
+
+
+@pytest.mark.parametrize("branch", ["", "fix/x"])
+def test_the_ci_of_the_pull_request_on_its_branch_changing_is_a_change(orch, quick, monkeypatch, branch):
+    """ORC-97: as the dashboard shows it, on the branch the session was started on or its run's own.
+    Learning it the first time is no change; its status turning is."""
+    monkeypatch.setattr(main, "DESCRIBE", 0)  # described again at every look
+    head = branch or "claude-code/20261209-111111"
+    orch.held.add("s1", "111111", exit=0, events=3, branch=branch)
+    orch.descriptions["app"] = pulls(head, "pending")
+    settled(orch)
+    assert ask(orch, "wait", timeout=1) == []  # described meanwhile: pending, as it was
+    later(0.1, lambda: orch.descriptions.update(app=pulls(head, "ok")))
+    assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "ended", "next": 3,
+                                             "pull": {"url": "https://github.com/o/app/pull/7", "ci": "ok"}}]
+
+
+def test_a_pull_request_on_another_branch_is_none_of_its(orch, quick, monkeypatch):
+    monkeypatch.setattr(main, "DESCRIBE", 0)
+    orch.held.add("s1", "111111", exit=0, branch="fix/x")
+    orch.descriptions["app"] = pulls("fix/y", "pending")
+    settled(orch)
+    assert ask(orch, "wait", timeout=1) == []
+    orch.descriptions["app"] = pulls("fix/y", "fail")
+    assert ask(orch, "wait", timeout=1) == []
 
 
 # --- the service: every orchestrator run's socket ------------------------------------------------------

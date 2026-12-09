@@ -683,7 +683,7 @@ class Session:
                 "started": self.started, "exit": self.exit, "status": self.shown(), "ready": self.ready,
                 "title": self.title, "tool": self.tool, "said": self.said, "cost": self.cost,
                 "context": self.context, "waiting": len(self.waiting), "todos": self.todos, "info": self.info,
-                "lost": self.revive}
+                "lost": self.revive, "events": len(self.events)}
 
 
 def carry_on(resuming):

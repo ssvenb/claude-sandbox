@@ -90,7 +90,7 @@ def test_an_orchestrator_starts_a_session_reads_it_answers_its_question_and_stop
     assert world.rpc("initialize", protocolVersion="2025-03-26")["result"]["protocolVersion"] == "2025-03-26"
     names = [t["name"] for t in world.rpc("tools/list")["result"]["tools"]]
     assert names == ["group", "start_session", "list_sessions", "read_session", "send_message", "answer_question",
-                     "interrupt_session", "stop_session", "resume_session"]
+                     "interrupt_session", "stop_session", "resume_session", "delete_session", "wait_sessions"]
     group, _ = world.tool("group")
     assert (group["projects"], [r["name"] for r in group["roles"]], group["max"]) == (["app"], ["coder"], 1)
 
@@ -144,3 +144,43 @@ def test_a_session_started_at_an_effort_reasons_at_it(world):
             break
         time.sleep(0.05)
     assert heard()[0] == {"type": "effort", "level": "high"}
+
+
+def test_an_orchestrator_waits_on_its_session_sees_its_pull_requests_ci_and_deletes_it(world, monkeypatch):
+    """ORC-96..ORC-99, ORC-94, ORC-95: through its MCP server, on a real session daemon; what the
+    project's plugins say (run.sh --web: the stand-in prints web.json) gives the pull request's CI."""
+    monkeypatch.setattr(main, "DESCRIBE", 0)  # described again at every look
+    monkeypatch.setattr(main, "LOOK", 0.05)
+
+    def pull(status):
+        (world.tmp / "web.json").write_text(json.dumps({"lists": [{"title": "Pull requests", "items": [
+            {"url": "https://github.com/o/app/pull/7", "title": "Fix", "branch": "fix/x", "status": status}]}]}))
+    pull("pending")
+    started, _ = world.tool("start_session", project="app", role="coder", task="ask which database", branch="fix/x")
+    sid = started["id"]
+
+    def waited(test, within=20):
+        until = time.monotonic() + within
+        while time.monotonic() < until:
+            changed, failed = world.tool("wait_sessions", timeout=5)
+            assert not failed, changed
+            mine = [c for c in changed if c["id"] == sid]
+            if mine and test(mine[0]):
+                return mine[0]
+        raise AssertionError("no such change")
+    asked = waited(lambda c: c["status"] == "question")
+    read, _ = world.tool("read_session", id=sid)
+    assert read["question"] and asked["next"] == read["next"]
+    world.tool("answer_question", id=sid, question=read["question"]["id"], answers={"Which database?": "SQLite"})
+    waited(lambda c: c["status"] == "idle")
+    assert world.tool("wait_sessions", ids=[sid], timeout=1)[0] == []  # told already: no change since
+
+    pull("ok")
+    assert waited(lambda c: c.get("pull", {}).get("ci") == "ok")["pull"]["url"] == "https://github.com/o/app/pull/7"
+
+    refusal, failed = world.tool("wait_sessions", timeout=601)
+    assert failed and "a whole number of seconds from 0 to 600" in refusal
+    deleted, _ = world.tool("delete_session", id=sid)
+    assert deleted["id"] == sid
+    assert world.tool("list_sessions")[0] == [] and world.held.list() == []
+    assert not (world.tmp / "actions").exists()  # its pull request and branch left alone

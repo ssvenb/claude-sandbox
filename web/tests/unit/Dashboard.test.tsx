@@ -78,10 +78,10 @@ describe('Dashboard', () => {
     expect([...container.querySelectorAll('h2.band')].map(h => h.textContent)).toEqual(['Orchestrators', 'Projects']);
   });
 
-  it("continues on an ended session's branch, from its row or asked by its page (WEB-153)", async () => {
-    const done = session({ id: 'd', run_id: 'abcdef', title: 'Done', exit: 0 });
+  it("continues on an ended session's branch as its role, from its row or asked by its page (WEB-153)", async () => {
+    const done = session({ id: 'd', run_id: 'abcdef', title: 'Done', exit: 0, role: 'reviewer' });
     const server = serve({
-      'GET /api/state': state([done], ['demo', 'other']),
+      'GET /api/state': { ...state([done], ['demo', 'other']), roles: [{ name: 'coder' }, { name: 'reviewer' }] },
       'GET /api/projects/demo': project({ branches: [{ branch: 'claude-code/20261201-abcdef', run_id: 'abcdef' }] }),
       'GET /api/projects/other': project(),
     });
@@ -90,10 +90,31 @@ describe('Dashboard', () => {
     render(<Dashboard />);
     await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Branch' }).textContent).toBe('claude-code/20261201-abcdef'));
     expect(screen.getByRole('button', { name: 'Project' }).textContent).toBe('demo');
+    expect(screen.getByRole('button', { name: 'Role' }).textContent).toBe('reviewer');
     expect(location.search).toBe('');
     fireEvent.click(screen.getByRole('button', { name: 'Project' }));
     fireEvent.click(screen.getByRole('option', { name: 'other' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Role' }));
+    fireEvent.click(screen.getByRole('option', { name: 'coder' }));
     fireEvent.click(screen.getByRole('button', { name: /Continue on this branch/ }));
+    expect(screen.getByRole('button', { name: 'Branch' }).textContent).toBe('claude-code/20261201-abcdef');
+    expect(screen.getByRole('button', { name: 'Role' }).textContent).toBe('reviewer');
+  });
+
+  it("continues on it as the first role that is no orchestrator of its group where its own is one (WEB-208)", async () => {
+    const done = session({ id: 'd', run_id: 'abcdef', title: 'Done', exit: 0, role: 'lead' });
+    const server = serve({
+      'GET /api/state': { ...state([done], ['demo'], ['work'], { demo: 'work' }),
+        roles: [{ name: 'lead', orchestrates: ['work'] }, { name: 'coder' }] },
+      'GET /api/projects/demo': project({ branches: [{ branch: 'claude-code/20261201-abcdef', run_id: 'abcdef' }] }),
+    });
+    vi.stubGlobal('fetch', vi.fn(server.fetch));
+    render(<Dashboard />);
+    const go = await screen.findByRole('button', { name: /Continue on this branch/ });
+    expect(screen.getByRole('button', { name: 'Role' }).textContent).toBe('lead');
+    expect(screen.queryByRole('button', { name: 'Branch' })).toBeNull();  // lead, the first role, orchestrates work
+    fireEvent.click(go);
+    expect(screen.getByRole('button', { name: 'Role' }).textContent).toBe('coder');
     expect(screen.getByRole('button', { name: 'Branch' }).textContent).toBe('claude-code/20261201-abcdef');
   });
 

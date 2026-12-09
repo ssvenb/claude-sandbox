@@ -387,8 +387,8 @@ def with_profiles(manifest: dict, sandbox: dict) -> dict:
             "description": "What a project group picks it by: 1 to 64 letters, digits, '-' or '_'."}
     profiles = {"key": "profiles", "scope": "system", "type": "list", "label": "Profiles",
                 "description": "What the agent runs with, a profile each: the token, the model, the effort, the version."
-                               " A project group picks one (its first, unless it names another). Without any: the defaults,"
-                               " and this machine's login.",
+                               " A project group picks one by name; one that names none runs without a profile, on the"
+                               " defaults and this machine's login.",
                 "items": {"type": "object", "title": "name", "fields": [name, *fields]}}
     return {**manifest, "settings": [*(manifest.get("settings") or []), profiles]}
 

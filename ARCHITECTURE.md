@@ -384,6 +384,15 @@ checkbox per name in the settings form, ticked for those in the list (and one ti
 longer there, to untick); with none of either, nothing (nor where the agent says why it lists
 none) (`GET /api/agents/<name>/suggestions`; the server gives such items `suggestFrom`, that path).
 Claude's is `host/routes.py --suggest`: your claude.ai connectors and your Claude config's MCP servers.
+An optional `takes` lists which of the sandbox's own settings marked `agentTakes` (a role's `model`
+and `effort` per project group) the agent takes: Claude's both, DeepSeek's `model`, Copilot's none.
+One it does not take is refused in a role's part for a group that runs it, by run.sh and the web
+server alike; those it takes reach its host stage as `AGENT_MODEL` and `AGENT_EFFORT`. An agent that
+takes a model names a `models` command, run in its directory with the project group's settings as
+their variables (the profile's token by name, the agent's config directory and mount) and
+`SANDBOX_AUTH_FILE`: it asks the agent's API for its models with the credential the group's runs use
+and prints `{"models": [{id, name}]}`, or `{"error": …}` saying why there are none, never the
+credential (`GET /api/groups/<name>/models`, `src/interfaces/driver/host/agents.py`'s `models`).
 
 Claude's `home.sh` mounts a copy of the host's `~/.claude` (or `$CLAUDE_HOME_DIR`) at
 `/home/node/.claude` while `CLAUDE_HOME_MOUNT` is on (the default; `0` leaves it out, and

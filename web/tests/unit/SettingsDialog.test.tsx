@@ -135,6 +135,17 @@ describe('SettingsDialog', () => {
     expect((screen.getByRole('textbox', { name: 'Label', hidden: true }) as HTMLInputElement).value).toBe('Coder');
   });
 
+  it("draws a role's group card for the agent the group runs: an effort only where it takes one (WEB-186)", () => {
+    const roles = { ...declared, file: '/c/roles.json', config: { coder: {} },
+      kernel: { sections: [{ key: 'general', title: 'General' }], settings: [
+        { key: 'effort', label: 'Reasoning effort', scope: 'role' as const, type: 'enum' as const, agentTakes: true, choices: ['low', 'high'] }] },
+      agents: [{ name: 'claude', settings: [], takes: ['effort'] }, { name: 'copilot', settings: [], takes: [] }] };
+    const { container } = render(<SettingsDialog settings={{ opening: 1, roles, role: 'coder', groups: ['work', 'home'], groupAgents: { work: 'claude', home: 'copilot' } }}
+      onClose={vi.fn()} onSaved={vi.fn()} />);
+    expect(container.querySelector("select[name='groupSettings.work.effort']")).not.toBeNull();
+    expect(container.querySelector("select[name='groupSettings.home.effort']")).toBeNull();
+  });
+
   it("heads a sheet with its path, the layers above it leading back to them", () => {
     const back = { onOpenProjects: vi.fn(), onEditGroup: vi.fn(), onOpenRoles: vi.fn() };
     const { rerender } = render(<SettingsDialog settings={project(1)} onClose={vi.fn()} onSaved={vi.fn()} {...back} />);

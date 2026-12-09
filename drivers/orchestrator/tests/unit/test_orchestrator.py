@@ -103,7 +103,7 @@ def test_a_start_on_a_branch_works_on_that_branch(orch):
 
 
 def test_a_start_at_an_effort_has_the_session_reason_at_it(orch):
-    """ORC-84: in the same start, so no session runs without it; without one, its profile's."""
+    """ORC-84: in the same start, so no session runs without it; without one, its role's (SET-59)."""
     ask(orch, "start", project="api", role="coder", task="Hard one", effort="high")
     ask(orch, "start", project="app", role="reviewer", task="Easy one")
     assert [(op, kw["effort"]) for op, *_, kw in orch.held.asked] == [("run", "high"), ("run", "")]

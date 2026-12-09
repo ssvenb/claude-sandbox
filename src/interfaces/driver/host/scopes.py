@@ -14,11 +14,10 @@ sits in one of them, as its manifest says (`"scope"` on the setting, else on the
              routes, sudo, Docker)
     role     what a role assigns for each project group:     ~/.config/claude-sandbox/roles.json,
              its authentication methods (token-auth's        a role per key, under
-             tokens), where its work lands (the              "groupSettings"
-             sandbox's targetBranch)
-    profile  an agent's profile: its token, model, effort,   the system's file, a profile each under
-             version (the group picks one: "agent",          .agents["<agent>"].profiles
-             "agentProfile")
+             tokens), where its work lands and on what (the  "groupSettings"
+             sandbox's targetBranch, model, effort)
+    profile  an agent's profile: its token, version (the     the system's file, a profile each under
+             group picks one: "agent", "agentProfile")       .agents["<agent>"].profiles
 
 The system's, a group's and the project's files have the project file's shape ("agent" at the
 top, "agents", "plugins"); a key sits only in the file of its scope, so they never overlap. A
@@ -43,7 +42,7 @@ SCOPES = ("system", "group", "role", "project", "profile")
 OWN_KEYS = {"project": ("group",), "role": ("label", "description", "briefing", "groupSettings"), "system": ("groups",), "group": (), "profile": ()}
 # What a role's part for a group never holds: what a file holds of its own (a role's briefing, a
 # project's group). The rest is settings, each in its part only if its scope is "role" (`misplaced`):
-# the sandbox's own at the top level (targetBranch), agents' and plugins' in their sections.
+# the sandbox's own at the top level (targetBranch, model, effort), agents' and plugins' in their sections.
 FILE_KEYS = frozenset(k for keys in OWN_KEYS.values() for k in keys)
 ROLE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 WHERE = {"system": "the sandbox's settings", "group": "the project group's settings", "role": "a role",

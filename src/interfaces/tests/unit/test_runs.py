@@ -144,7 +144,7 @@ def test_parse_reads_the_options(argv, opts):
     (["--branch", "a b"], "--branch needs a branch's name (got 'a b')."),
     (["--branch", "x.lock"], "--branch needs a branch's name (got 'x.lock')."),
     (["--web-action", "p", "act"], "--web-action needs a plugin, an action and its argument."),
-    (["--set", "CLAUDE_EFFORT"], "--set needs NAME=VALUE."),
+    (["--set", "AGENT_EFFORT"], "--set needs NAME=VALUE."),
     (["--set", "=1"], "--set needs NAME=VALUE."),
     (["--resume", "0a1b2c", "--task", "Fix it"], "--task starts a fresh run; it cannot resume one."),
     (["--chat", "--task", "Fix it"], "--chat takes its prompts as commands; it has no --task."),
@@ -280,23 +280,35 @@ def test_resume_run_id_task_and_chat_reach_docker_run(orchestrate):
     assert not any(a.startswith(("AGENT_TASK=", "AGENT_UI=", "RUN_BRANCH=")) for a in docker(orchestrate, "create")[0][2]["Env"])
 
 
-def test_a_resumed_run_takes_the_agent_and_profile_it_started_with_whatever_its_group_names_now(sb, orchestrate, capsys):
+def test_a_resumed_run_takes_the_agent_profile_model_and_effort_it_started_with_whatever_its_group_and_role_say_now(sb, orchestrate, capsys):
     """SET-54: a new run keeps them (config.pin); its resumption reads them back."""
-    profiles = [{"name": "first", "auth": "tok"}, {"name": "second", "model": "sonnet"}]
-    sb.config({**BASE, "agentProfile": "second"})
+    profiles = [{"name": "first", "auth": "tok"}, {"name": "second", "auth": "tok", "agentVersion": "2.0.0"}]
+    sb.config({**BASE, "agentProfile": "second", "model": "sonnet", "effort": "high"})
     system = json.loads((sb.tmp / "settings.json").read_text())
     system["agents"]["claude"]["profiles"] = profiles  # the profiles, as this machine holds them
     (sb.tmp / "settings.json").write_text(json.dumps(system))
     assert orchestrate("--run-id", "0a1b2c", config=None) == 0
-    assert orchestrate.stages[0].env["CLAUDE_MODEL"] == "sonnet" and "👤 Agent profile: claude second" in capsys.readouterr().out
+    env = orchestrate.stages[0].env
+    assert (env["AGENT_VERSION"], env["AGENT_MODEL"], env["AGENT_EFFORT"]) == ("2.0.0", "sonnet", "high")
+    assert "👤 Agent profile: claude second" in capsys.readouterr().out
     (sb.tmp / "groups/test.json").write_text(json.dumps({"agent": "copilot"}))  # the group moves on
+    (sb.tmp / "roles.json").write_text(json.dumps({"test": {"groupSettings": {"test": {"model": "haiku", "effort": "low"}}}}))  # the role too
     assert orchestrate("--resume", "0a1b2c", config=None) == 0
     env = orchestrate.stages[0].env
-    assert (env["AGENT"], env["CLAUDE_MODEL"]) == ("claude", "sonnet")
+    assert (env["AGENT"], env["AGENT_VERSION"], env["AGENT_MODEL"], env["AGENT_EFFORT"]) == ("claude", "2.0.0", "sonnet", "high")
     assert orchestrate("--resume", "0a1b2c", "--web", config=None) == 0  # what the page asks: as the run is
     assert orchestrate.stages[0].env["AGENT"] == "claude"
+    (sb.tmp / "roles.json").write_text(json.dumps({"test": {}}))
     assert orchestrate("--run-id", "0d0d0d", config=None) == 0  # a new one: the group's
     assert orchestrate.stages[0].env["AGENT"] == "copilot"
+
+
+def test_a_run_is_refused_a_role_model_its_agent_does_not_take(sb, orchestrate, capsys):
+    """SET-64, by run.sh: naming the setting."""
+    sb.config({**BASE, "model": "gpt-5"})
+    (sb.tmp / "groups/test.json").write_text(json.dumps({"agent": "copilot"}))
+    assert orchestrate(config=None) == 1
+    assert ".model is set, but the copilot agent takes no model" in capsys.readouterr().err
 
 
 def test_branch_reaches_the_container_fresh_or_resumed(orchestrate):
@@ -317,13 +329,13 @@ def test_the_target_branch_reaches_the_container_as_the_cores(orchestrate):
 
 
 def test_your_environment_carries_no_setting_and_set_does_for_this_run_alone(orchestrate):
-    """Not CLAUDE_EFFORT from your shell: --set alone overrides a setting, and only a setting."""
-    config = {**BASE, "agents": {"claude": {**BASE["agents"]["claude"], "effort": "high"}}}
-    orchestrate(config=config, CLAUDE_EFFORT="low", OTHER="kept")
+    """Not AGENT_EFFORT from your shell: --set alone overrides a setting, and only a setting."""
+    config = {**BASE, "effort": "high"}
+    orchestrate(config=config, AGENT_EFFORT="low", OTHER="kept")
     env = orchestrate.stages[0].env
-    assert (env["CLAUDE_EFFORT"], env["OTHER"]) == ("high", "kept")
-    orchestrate("--set", "CLAUDE_EFFORT=low", config=config)
-    assert orchestrate.stages[0].env["CLAUDE_EFFORT"] == "low"
+    assert (env["AGENT_EFFORT"], env["OTHER"]) == ("high", "kept")
+    orchestrate("--set", "AGENT_EFFORT=low", config=config)
+    assert orchestrate.stages[0].env["AGENT_EFFORT"] == "low"
     assert orchestrate("--set", "SANDBOX_STARTED_BY=pr-review", config=config) == 1
 
 
@@ -504,14 +516,14 @@ def test_the_stages_have_the_runs_starters_environment_in_a_file_for_the_runs_ow
         return real(script, mode, *args, env=env, stdout=stdout)
     runs.Stage = look
     try:
-        assert orchestrate("--group", "test", CLAUDE_EFFORT="max", SOMETHING_OF_YOURS="kept",
+        assert orchestrate("--group", "test", AGENT_EFFORT="max", SOMETHING_OF_YOURS="kept",
                            **{k: None for k in ("RUN_ID", "RUN_DATE", "RESUME", "AGENT")}) == 0
     finally:
         runs.Stage = real
     assert seen["SOMETHING_OF_YOURS"] == "kept" and seen["mode"] == "0o600"
-    # Nothing of the run (what runs.run adds for its stages), and no setting of yours (CLAUDE_EFFORT).
+    # Nothing of the run (what runs.run adds for its stages), and no setting of yours (AGENT_EFFORT).
     added = set(orchestrate.stages[0].env) - set(seen)
-    assert "CLAUDE_EFFORT" not in seen
+    assert "AGENT_EFFORT" not in seen
     assert {"RUN_ID", "RUN_DATE", "SANDBOX_GROUP", "SANDBOX_ROLE", "REPO_URL", "PROJECT_CONFIG_JSON",
             "ENABLED_PLUGINS", "SANDBOX_STARTER_ENV"} <= added
     assert not runs.Path(seen["path"]).exists()  # gone with the run

@@ -148,9 +148,12 @@ def test_a_group_a_project_or_a_role_is_in_is_not_removed(home):
 def test_the_groups_are_listed_with_their_projects_those_in_none_last(home):
     for name, group in (("api", "work"), ("blog", "home"), ("shop", "work"), ("stray", "gone")):
         (home / f"projects/{name}.json").write_text(json.dumps({"group": group}))
+    (home / "groups").mkdir(exist_ok=True)
+    (home / "groups/home.json").write_text(json.dumps({"agent": "copilot"}))
     assert roles.read_groups(["api", "blog", "shop", "stray"]) == [
-        {"name": "work", "projects": ["api", "shop"]}, {"name": "home", "projects": ["blog"]}, {"name": "", "projects": ["stray"]}]
-    assert roles.read_groups([]) == [{"name": "work", "projects": []}, {"name": "home", "projects": []}]
+        {"name": "work", "agent": "claude", "projects": ["api", "shop"]}, {"name": "home", "agent": "copilot", "projects": ["blog"]},
+        {"name": "", "projects": ["stray"]}]
+    assert roles.read_groups([]) == [{"name": "work", "agent": "claude", "projects": []}, {"name": "home", "agent": "copilot", "projects": []}]
 
 
 def test_a_group_is_added_last_and_deleted_once_nothing_is_in_it(home):
@@ -243,3 +246,71 @@ def test_a_profile_a_group_runs_with_is_not_deleted(profiles):
     roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": [{"name": "b"}, {"name": "c"}]}}}, [])
     roles.write_group("work", {"agent": "copilot"})  # another agent's group: claude's b is no longer named
     roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": []}}}, [])
+
+
+# ---- a role's model and reasoning effort per project group (SET-57..SET-64, WEB-186..WEB-191) ----------
+
+@pytest.fixture
+def taking(home):
+    """The sandbox's own model and effort (only for an agent that takes them), claude taking both,
+    deepseek a model, copilot neither; group work runs claude, home copilot."""
+    (home / "kernel.json").write_text(json.dumps({"settings": [
+        {"key": "targetBranch", "scope": "role", "type": "string"},
+        {"key": "model", "scope": "role", "type": "string", "agentTakes": True, "pattern": "[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}"},
+        {"key": "effort", "scope": "role", "type": "enum", "agentTakes": True, "choices": ["low", "medium", "high", "xhigh", "max"]}]}))
+    for name, takes in (("claude", ["model", "effort"]), ("deepseek", ["model"]), ("copilot", [])):
+        (home / f"agents/{name}").mkdir()
+        (home / f"agents/{name}/agent.json").write_text(json.dumps({"takes": takes}))
+    (home / "groups").mkdir()
+    (home / "groups/home.json").write_text(json.dumps({"agent": "copilot"}))
+    return home
+
+
+def test_a_role_sets_the_model_and_the_effort_where_the_groups_agent_takes_them(taking):
+    """SET-57, SET-58, WEB-74: at the top of the group's part, as written."""
+    roles.write_role("coder", {"groupSettings": {"work": {"model": "claude-fable-5-2", "effort": "high"}}})
+    assert roles.read_roles()["config"]["coder"] == {"groupSettings": {"work": {"model": "claude-fable-5-2", "effort": "high"}}}
+    roles.write_role("coder", {"groupSettings": {"work": {"effort": "low"}}})  # WEB-191: the model left out is gone
+    assert roles.read_roles()["config"]["coder"] == {"groupSettings": {"work": {"effort": "low"}}}
+
+
+@pytest.mark.parametrize("effort", ["turbo", "", 3])
+def test_an_effort_that_is_not_a_level_is_not_saved_naming_the_levels(taking, effort):
+    """SET-61."""
+    with pytest.raises(ValueError, match=r'\.groupSettings\["work"\]: \.effort is not a valid enum \(one of low, medium, high, xhigh, max\)'):
+        roles.write_role("coder", {"groupSettings": {"work": {"effort": effort}}})
+    assert not (taking / "roles.json").exists()
+
+
+@pytest.mark.parametrize("agent, part, refused", [
+    ("copilot", {"effort": "high"}, "effort"), ("copilot", {"model": "gpt-5"}, "model"),
+    ("deepseek", {"effort": "high"}, "effort"), ("deepseek", {"model": "deepseek-v4-pro"}, None),
+])
+def test_a_model_or_effort_for_an_agent_that_takes_none_is_not_saved(taking, agent, part, refused):
+    """SET-64, naming the setting."""
+    (taking / "groups/home.json").write_text(json.dumps({"agent": agent}))
+    if refused is None:
+        roles.write_role("coder", {"groupSettings": {"home": part}})
+        return
+    with pytest.raises(ValueError, match=rf'\.groupSettings\["home"\]\.{refused}: the {agent} agent, group home\'s, takes no {refused}'):
+        roles.write_role("coder", {"groupSettings": {"home": part}})
+
+
+def test_a_groups_models_are_its_agents_listed_or_why_not(taking, monkeypatch):
+    """WEB-187..WEB-189: what the driver interface lists with the group's credential; a group there
+    is not, or an agent that takes no model, is the request's fault."""
+    from interfaces.driver.host import Die, agents
+    monkeypatch.setattr(agents, "models", lambda g: {"agent": "claude", "models": [{"id": "claude-fable-5-2", "name": "Fable"}]})
+    assert roles.group_models("work") == {"agent": "claude", "models": [{"id": "claude-fable-5-2", "name": "Fable"}]}
+    with pytest.raises(errors.NotFound, match="no project group 'gone'"):
+        roles.group_models("gone")
+
+    def refuse(error):
+        def models(g):
+            raise error
+        return models
+    monkeypatch.setattr(agents, "models", refuse(agents.HookFailed("the copilot agent takes no model")))
+    with pytest.raises(ValueError, match="takes no model"):
+        roles.group_models("home")
+    monkeypatch.setattr(agents, "models", refuse(Die("the profile 'gone' of the claude agent")))
+    assert roles.group_models("work") == {"agent": "claude", "error": "the profile 'gone' of the claude agent"}

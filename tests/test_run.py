@@ -56,9 +56,9 @@ def env_of(create):
 
 
 def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
-    sb.dotenv("API_SECRET=hunter2\nCLAUDE_EFFORT=low\n")  # the repo's own: not read
-    done = run_sh(config={**BASE, "agents": {"claude": {"homeMount": False, "auth": "max", "effort": "high"}}},
-                  CLAUDE_EFFORT="low")  # your shell's: not read
+    sb.dotenv("API_SECRET=hunter2\nAGENT_EFFORT=low\n")  # the repo's own: not read
+    done = run_sh(config={**BASE, "effort": "high", "model": "claude-fable-5-2", "agents": {"claude": {"homeMount": False, "auth": "max"}}},
+                  AGENT_EFFORT="low", CLAUDE_EFFORT="low", CLAUDE_MODEL="haiku")  # your shell's: not read
     assert done.returncode == 0, done.stderr
     [build], [run] = calls(done, "build"), calls(done, "run")
     plugins = "dev-server agent-status"  # project-setup and the proxy: nothing of theirs set, so off
@@ -75,8 +75,8 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     assert calls(done, "start") == [["start", "--attach", "--interactive", f"{1:064x}"]]
     assert run["HostConfig"]["NetworkMode"] == "bridge" and run["HostConfig"]["PortBindings"] == {}  # publishes nothing
     # Claude's token stays with the host's credential proxy: the container gets its address and a placeholder.
-    assert (env["CLAUDE_CODE_OAUTH_TOKEN"], env["ANTHROPIC_BASE_URL"], env["CLAUDE_EFFORT"]) \
-        == ("proxied-on-the-host", "http://127.0.0.1:47920", "high")
+    assert (env["CLAUDE_CODE_OAUTH_TOKEN"], env["ANTHROPIC_BASE_URL"]) == ("proxied-on-the-host", "http://127.0.0.1:47920")
+    assert (env["CLAUDE_EFFORT"], env["CLAUDE_MODEL"]) == ("high", "claude-fable-5-2")  # the role's for the group (SET-57, SET-58)
     assert "oauth-tok" not in json.dumps(done.calls)
     # The repo's own secret is neither a sandbox setting nor forwarded anywhere.
     assert "hunter2" not in json.dumps(done.calls)

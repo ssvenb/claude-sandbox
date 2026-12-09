@@ -327,7 +327,7 @@ class Session:
         self.tasks = []  # what its agent runs in the background right now
         self.ready, self.state, self.waiting = False, "idle", []  # (event, command) of prompts typed before `ready`
         self.info, self.todos = {}, []
-        self.pending = {}  # model and effort picked before `ready`, sent ahead of the waiting prompts
+        self.pending = {}  # the effort it was started at (start's), sent ahead of the waiting prompts once it is `ready`
         self.title = self.said = ""
         self.tool = None  # the tool call it is in right now, in brief: what a list says it is doing
         self.revive = False  # gone without a word while no daemon listened (a reboot): `lost`, for its starter to resume
@@ -439,11 +439,11 @@ class Session:
             return self._tell({"type": "status", "state": self.status()})
         if kind == "ready":
             self.info = {**self.info, **{k: v for k, v in e.items() if k != "type" and v is not None}}
-            for command in self.pending.values():  # the pick shows until the agent says it took it
+            for command in self.pending.values():  # the effort shows until the agent says it took it
                 self.info[command["type"]] = command.get("id", command.get("level"))
             first, self.ready = not self.ready, True
             self._tell({"type": "ready", **self.info})
-            if first:  # what was picked and typed while the sandbox started, in that order
+            if first:  # the effort it was started at, then what was typed while the sandbox started
                 pending, self.pending = self.pending, {}
                 for command in pending.values():
                     self._send(command)
@@ -604,7 +604,7 @@ class Session:
             self.save()
 
     def tell(self, command):
-        """interrupt, answer, model, effort, task, background: straight to the bridge, which knows what they mean."""
+        """interrupt, answer, task, background: straight to the bridge, which knows what they mean."""
         self.chat()
         with self.lock:
             if command.get("type") == "answer":
@@ -613,10 +613,6 @@ class Session:
                         ask["answers"] = None if command.get("cancel") else command.get("answers")
             if self.ready and self.exit is None:
                 self._send(command)
-            elif self.exit is None and command.get("type") in ("model", "effort"):  # the last pick wins
-                self.pending[command["type"]] = command
-                self.info[command["type"]] = command.get("id", command.get("level"))
-                self.all.changed(self)
 
     def snapshot(self, most=TAIL, since=None):
         """Everything a page needs to draw the session from nothing; of a terminal's, the last of
@@ -653,7 +649,7 @@ class Session:
                 self.all.changed(self)
 
     def carry(self, old):
-        """Takes over from the ended session of its run: its name, the prompts and picks that never
+        """Takes over from the ended session of its run: its name, the prompts and the effort that never
         reached its agent, and the turn or question it was stopped in. Caller holds `lock`."""
         self.title = self.title or old.title
         if "terminal" in (self.ui, old.ui):  # nothing of a conversation to take over, either way
@@ -662,8 +658,7 @@ class Session:
             self.resuming = old.resuming
         elif old.stopped_in in ("working", "question"):
             self.resuming = {"state": old.stopped_in, "tasks": old.killed}
-        for command in old.pending.values():
-            self.tell(command)
+        self.pending.update(old.pending)  # the effort it was started at, which its agent never took
         for _, command in old.waiting:
             self.prompt(command.get("text", ""), command.get("images"), command.get("files"))
 
@@ -760,8 +755,8 @@ class Sessions:
         one takes over from it (carry()). `prompt` ({text, images}) is a new one's first message,
         there before anything it prints: checked first, so no session is started for one refused.
         A terminal's has a `title` instead, what a list names it by, and its terminal's `size`
-        (rows, columns) to start with. `effort` is a chat's reasoning effort, picked before its agent
-        is ready: it reaches its agent ahead of the first message, as a pick in the composer would."""
+        (rows, columns) to start with. `effort` is a chat's reasoning effort, named before its agent
+        is ready (an orchestrator's start_session): it reaches its agent ahead of the first message."""
         if ui not in UIS:
             raise ValueError(f"a session is one of: {', '.join(UIS)}")
         if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):

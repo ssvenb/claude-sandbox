@@ -20,7 +20,7 @@ from infra import paths
 from pydantic import TypeAdapter, ValidationError
 
 
-OFFERS = ("model", "models", "effort", "efforts", "commands")  # what an agent offers on `ready`; see agent_offers()
+OFFERS = ("model", "effort", "commands")  # what an agent offers on `ready`; see agent_offers()
 
 
 def describe(project, keep=False):
@@ -145,7 +145,7 @@ def poller(projects_file):
 
 
 def agent_offers(offer=None, project=None):
-    """What each project's agent last offered on `ready` (models, efforts, commands), kept in a file
+    """What each project's agent last offered on `ready` (its model, effort, commands), kept in a file
     so a new chat shows it while its sandbox still starts, after a restart too. With `offer`, this
     is now the project's. shortcut: per project, so a run whose settings pick another agent shows
     the project's usual agent's offer until its own `ready`."""

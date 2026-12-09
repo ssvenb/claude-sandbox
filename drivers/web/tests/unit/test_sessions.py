@@ -94,13 +94,13 @@ def test_a_run_another_driver_holds_is_handed_back_not_started_again(holds):
 def test_a_resumed_run_takes_the_ended_sessions_place_and_what_never_reached_its_agent(holds):
     s = start(task="first")
     s.prompt("second")
-    s.tell({"type": "model", "id": "opus"})
+    s.tell({"type": "interrupt"})  # nothing to interrupt before its agent is ready: not kept
     ended(holds, s)
     again = start("resume", s.run_id)
     assert list(state.sessions) == [again.id] and again.title == "first" and list(holds.all.sessions) == [again.id]
     real = holds.real(again)
     say(real, {"type": "ready", "agent": "claude"})
-    assert sent(real) == [{"type": "model", "id": "opus"}, {"type": "prompt", "text": "first"}, {"type": "prompt", "text": "second"}]
+    assert sent(real) == [{"type": "prompt", "text": "first"}, {"type": "prompt", "text": "second"}]
 
 
 # ---- roles and branches ----------------------------------------------------------------------------
@@ -189,11 +189,11 @@ def test_the_mirror_follows_what_the_daemon_says(holds):
 
 def test_what_its_agent_offers_is_kept_for_the_projects_next_session(holds):
     s = start(task="first")
-    say(holds.real(s), {"type": "ready", "agent": "claude", "model": "fable", "effort": "low", "efforts": ["low", "high"], "version": "9"})
+    say(holds.real(s), {"type": "ready", "agent": "claude", "model": "fable", "effort": "low", "commands": [], "version": "9"})
     sessions.sync()
-    assert plugins.agent_offers()["/p"] == {"model": "fable", "effort": "low", "efforts": ["low", "high"]}
+    assert plugins.agent_offers()["/p"] == {"model": "fable", "effort": "low", "commands": []}
     again = start("resume", "ffffff")  # shown from the start, until its own agent says so
-    assert again.info["efforts"] == ["low", "high"] and again.json()["model"] == "fable" and holds.real(again).ready is False
+    assert again.info["effort"] == "low" and again.json()["model"] == "fable" and holds.real(again).ready is False
 
 
 def test_a_session_is_drawn_from_what_it_and_its_projects_plugins_say(holds, monkeypatch, tmp_path):

@@ -89,8 +89,6 @@ def api(tmp_path, monkeypatch):
     ("POST", "interrupt", None, ("tell", {"type": "interrupt"}), 200, {}),
     ("POST", "questions/q7/answer", {"answers": {"A?": "b"}}, ("tell", {"type": "answer", "id": "q7", "answers": {"A?": "b"}}), 200, {}),
     ("POST", "questions/q7/answer", {"cancel": True}, ("tell", {"type": "answer", "id": "q7", "cancel": True}), 200, {}),
-    ("PUT", "model", {"id": "opus"}, ("tell", {"type": "model", "id": "opus"}), 200, {}),
-    ("PUT", "effort", {"level": "high"}, ("tell", {"type": "effort", "level": "high"}), 200, {}),
     ("DELETE", "tasks/t3", None, ("tell", {"type": "task", "id": "t3"}), 200, {}),
     ("POST", "calls/toolu_1/background", None, ("tell", {"type": "background", "id": "toolu_1"}), 200, {}),
     ("POST", "sides", {"text": "why?"}, ("side", None, "why?", False), 201, {"id": "1"}),
@@ -113,13 +111,16 @@ def test_each_of_a_chats_commands_is_a_resource_of_its_own(api, method, path, bo
     ("POST", "/api/sessions/c2/messages", {"text": "x"}, 404, "no such session"),
     ("GET", "/api/sessions/c2/events", None, 404, "no such session"),
     ("GET", "/api/nothing", None, 404, "Not Found"),
-    ("POST", "/api/sessions/c1/model", {"id": "opus"}, 405, "Method Not Allowed"),
+    ("POST", "/api/sessions/c1/interrupt/x", None, 404, "Not Found"),
+    ("PUT", "/api/sessions/c1/model", {"id": "opus"}, 404, "Not Found"),  # WEB-81 is gone: a role picks the model, start_session the effort
+    ("PUT", "/api/sessions/c1/effort", {"level": "high"}, 404, "Not Found"),
+    ("GET", "/api/sessions/c1/messages", None, 405, "Method Not Allowed"),
 ])
 def test_an_error_a_route_raises_is_its_answer(api, method, path, body, status, error):
     got = api.request(method, path, json=body)
     assert (got.status_code, got.json()) == (status, {"error": error})
     if status == 405:
-        assert got.headers["Allow"] == "PUT"
+        assert got.headers["Allow"] == "POST"
 
 
 def test_a_body_that_is_not_json_is_refused(api):

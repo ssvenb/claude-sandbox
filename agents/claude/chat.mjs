@@ -218,10 +218,10 @@ const q = query({
   },
 });
 
-// What it can do, for the page's pickers: its commands and skills, its models.
+// What it runs on and can do: its model, its commands and skills.
 let model = null, rows = [];
-// The list names a model by its alias (`opus`), Claude Code by its id or `default`: the alias row
-// that is the same model, so the picker shows the default as what it is.
+// Its models name one by its alias (`opus`), Claude Code by its id or `default`: the alias row
+// that is the same model, so the chat shows the default as what it is.
 const head = m => (m.description || '').split(' · ')[0];
 const alias = id => {
   const it = rows.find(m => m.value === id || m.resolvedModel === id);
@@ -233,13 +233,12 @@ async function describe(version) {
   rows = init.models || [];
   emit({
     type: 'ready', agent: 'claude', version: version || init.claude_code_version, model: alias(model ?? startModel(process.env)), sides: true,
-    effort: EFFORTS.includes(process.env.CLAUDE_EFFORT) ? process.env.CLAUDE_EFFORT : 'medium', efforts: EFFORTS,
+    effort: EFFORTS.includes(process.env.CLAUDE_EFFORT) ? process.env.CLAUDE_EFFORT : 'medium',
     account: init.account?.email || init.account?.organization || '',
-    models: rows.filter(m => m.value !== 'default').map(m => ({ id: m.value, name: m.displayName, description: m.description })),
     commands: (init.commands || []).map(c => ({ name: c.name, description: c.description, hint: c.argumentHint || '' })),
   });
 }
-// The handshake answers before the first prompt, so the page has the pickers while Claude is idle.
+// The handshake answers before the first prompt, so the page has its commands while Claude is idle.
 let described = describe().catch(e => emit({ type: 'notice', level: 'error', text: `Claude Code did not start: ${e.message}` }));
 
 // ---- side chats: questions about the run's conversation, beside it -----------------------------
@@ -379,9 +378,6 @@ const done = commands(async c => {
   } else if (c.type === 'background' && typeof c.id === 'string') {
     // The call the turn waits on returns at once; its task runs on, in the background list.
     try { await q.backgroundTasks(c.id); } catch (e) { emit({ type: 'notice', level: 'warning', text: `Could not run it in the background: ${e.message}` }); }
-  } else if (c.type === 'model' && typeof c.id === 'string') {
-    await q.setModel(c.id);
-    emit({ type: 'model', id: c.id });
   } else if (c.type === 'effort' && EFFORTS.includes(c.level)) {
     await q.applyFlagSettings({ effortLevel: c.level });
     emit({ type: 'effort', level: c.level });

@@ -2,11 +2,6 @@
 // far, then one event at a time (src/services/sandbox/container/chat-wire.mjs speaks them, the session daemon, src/services/sandbox/host/sessions.py, adds a few).
 import type { Picture, Session, SessionStatus } from './types';
 
-export interface Model {
-  id: string;
-  name: string;
-  description?: string;
-}
 export interface Command {
   name: string;
   description?: string;
@@ -17,8 +12,6 @@ export interface AgentInfo {
   agent?: string;
   model?: string;
   effort?: string;
-  models?: Model[];
-  efforts?: string[];
   commands?: Command[];
   /** It can be asked about the conversation beside it (side chats). */
   sides?: boolean;

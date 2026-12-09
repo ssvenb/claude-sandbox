@@ -27,4 +27,6 @@ DEEPSEEK_HOME_RUN="${XDG_STATE_HOME:-$HOME/.local/state}/claude-sandbox/deepseek
 mkdir -p -m 700 "$DEEPSEEK_HOME_RUN"
 pass_mount "$DEEPSEEK_HOME_RUN" /home/node/.dsh
 
-pass_env DEEPSEEK_MODEL  # unset: deepseek-v4-pro (chat.mjs)
+# The role's model for the run's project group (the sandbox's AGENT_MODEL); unset: deepseek-v4-pro (chat.mjs).
+DEEPSEEK_MODEL=${AGENT_MODEL:-}
+pass_env DEEPSEEK_MODEL

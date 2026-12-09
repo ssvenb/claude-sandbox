@@ -30,7 +30,7 @@ reach.
                                             a new session on one of the group's projects: its view; on
                                             `branch`, an existing branch of its repo it works on and
                                             pushes to, else on a branch of its own; at `effort` (one of
-                                            EFFORTS), else at its profile's
+                                            EFFORTS), else at its role's
     list                                    the sessions it started, running and ended: their views
     read       {id, after?}                 one of them: {session: view, events: [...], next, question}
                                             (events from the index `after` on; `next` is where to go on)

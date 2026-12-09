@@ -58,7 +58,7 @@ class Session:
         self.activity = messages.tool_label(tool["name"], tool.get("input")) if tool else ""
         self.cost, self.context, self.waiting, self.todos = summary["cost"], summary["context"], summary["waiting"], summary["todos"]
         self.lost = bool(summary.get("lost"))
-        # What its agent offers (its models, its commands), kept for the project's next session.
+        # What its agent offers (its model, its commands), kept for the project's next session.
         offered, self.info = self.info, summary.get("info") or {}
         if self.ready and self.project and self.info != offered:
             plugins.agent_offers({k: self.info[k] for k in plugins.OFFERS if k in self.info}, self.project)
@@ -88,7 +88,7 @@ class Session:
         self.taken(daemon.ask("prompt", self.id, text, images, files, nonce))
 
     def tell(self, command):
-        """interrupt, answer, model, effort, task, background: straight to the bridge, which knows what they mean."""
+        """interrupt, answer, task, background: straight to the bridge, which knows what they mean."""
         self.taken(daemon.ask("tell", self.id, command))
 
     def side(self, sid, text, close=False):

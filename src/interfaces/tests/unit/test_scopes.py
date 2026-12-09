@@ -21,7 +21,8 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
     assert scopes.OWN_KEYS["group"] == ()  # a group's file holds declared settings alone
     assert at("briefing") == at("label") == at("description") == at("groupSettings") == "role"
     assert at("agent") == at("agentProfile") == "group"  # which agent a group runs, with which profile (SET-48, SET-49)
-    assert at("agentVersion") == at("agents", "claude", "effort") == at("agents", "claude", "model") == "profile"
+    assert at("agentVersion") == at("agents", "claude", "env") == "profile"
+    assert at("model") == at("effort") == "role"  # the sandbox's own, a role's per group (SET-57, SET-58), no profile's any more
     assert at("agents", "claude", "auth") == at("agents", "copilot", "auth") == at("agents", "deepseek", "apiUrl") == "profile"
     assert at("agents", "claude", "homeDir") == at("agents", "claude", "homeMount") == "system"  # a setting's own scope
     assert at("agents", "claude", "profiles") == at("agents", "deepseek", "profiles") == "system"  # SET-45
@@ -39,7 +40,7 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
 
 def test_split_and_merge_are_each_others_inverse(owners):
     whole = {"group": "work", "agent": "claude", "agentVersion": "1", "groups": ["work"],
-             "agents": {"claude": {"effort": "high", "homeDir": "/h"}},
+             "agents": {"claude": {"env": {"A": "1"}, "homeDir": "/h"}},
              "plugins": {"token-auth": {"tokens": []}, "git-workspace": {"repo": "u", "baseBranch": "main", "branchGuard": False},
                          "ca-certs": {"enabled": True}}}
     parts = scopes.split(whole, owners)
@@ -48,7 +49,7 @@ def test_split_and_merge_are_each_others_inverse(owners):
         "group": {"agent": "claude", "plugins": {"git-workspace": {"branchGuard": False}}},
         "role": {"plugins": {"token-auth": {"tokens": []}}},
         "project": {"group": "work", "plugins": {"git-workspace": {"repo": "u", "baseBranch": "main"}}},
-        "profile": {"agentVersion": "1", "agents": {"claude": {"effort": "high"}}}}
+        "profile": {"agentVersion": "1", "agents": {"claude": {"env": {"A": "1"}}}}}
     assert scopes.merge(parts, owners) == whole
 
 
@@ -73,10 +74,11 @@ def test_misplaced_keys_are_named_with_the_file_they_belong_in(owners):
 def test_an_agents_and_its_profiles_settings_are_refused_outside_their_files_naming_them(owners):
     """CFG-18: a project's file sets no agent, no version, nothing of a profile; the machine's sets a
     profile's settings only in a profile."""
-    assert scopes.misplaced({"group": "g", "agent": "copilot", "agentVersion": "1", "agents": {"claude": {"model": "opus"}}},
+    assert scopes.misplaced({"group": "g", "agent": "copilot", "agentVersion": "1", "agents": {"claude": {"env": {}}}, "model": "opus"},
                             "project", owners) == [".agent belongs in the project group's settings",
                                                    '.agentVersion belongs in an agent\'s profile (.agents["<agent>"].profiles in the sandbox\'s settings)',
-                                                   '.agents["claude"].model belongs in an agent\'s profile (.agents["<agent>"].profiles in the sandbox\'s settings)']
+                                                   '.agents["claude"].env belongs in an agent\'s profile (.agents["<agent>"].profiles in the sandbox\'s settings)',
+                                                   ".model belongs in a role"]
     assert scopes.misplaced({"agents": {"claude": {"auth": "t", "homeMount": True, "profiles": [{"name": "a", "auth": "t"}]}}},
                             "system", owners) == ['.agents["claude"].auth belongs in an agent\'s profile (.agents["<agent>"].profiles in the sandbox\'s settings)']
 
@@ -252,8 +254,8 @@ def test_the_files_are_next_to_the_authentications_by_default(sb):
 # --- the agent's profiles (SET-45..52, SET-54) ------------------------------------------------
 
 PROFILES = {"groups": ["work"], "agents": {"claude": {"homeMount": True, "profiles": [
-    {"name": "login", "effort": "high"},
-    {"name": "team", "auth": "team-token", "model": "opus", "agentVersion": "2.0.1", "env": {"MY_FLAG": "1"}}]}}}
+    {"name": "login", "env": {"OTHER": "1"}},
+    {"name": "team", "auth": "team-token", "agentVersion": "2.0.1", "env": {"MY_FLAG": "1"}}]}}}
 
 
 def test_a_group_runs_its_agent_with_the_profile_it_names(sb):
@@ -264,9 +266,8 @@ def test_a_group_runs_its_agent_with_the_profile_it_names(sb):
     team = config.load_project(env)
     assert (team.agent, team.profile, team.config["agentVersion"]) == ("claude", "team", "2.0.1")
     config.apply_settings(env, team)
-    assert (env["AGENT"], env["CLAUDE_AUTH"], env["CLAUDE_MODEL"], env["AGENT_VERSION"]) == ("claude", "team-token", "opus", "2.0.1")
-    assert json.loads(env["CLAUDE_ENV"]) == {"MY_FLAG": "1"}  # SET-55: the claude agent's own, a profile's too
-    assert "CLAUDE_EFFORT" not in env  # the other profile's
+    assert (env["AGENT"], env["CLAUDE_AUTH"], env["AGENT_VERSION"]) == ("claude", "team-token", "2.0.1")
+    assert json.loads(env["CLAUDE_ENV"]) == {"MY_FLAG": "1"}  # SET-55: the claude agent's own, a profile's too; not the other profile's
 
 
 def test_a_group_naming_no_profile_runs_on_the_defaults_even_if_the_agent_has_profiles(sb):
@@ -276,7 +277,7 @@ def test_a_group_naming_no_profile_runs_on_the_defaults_even_if_the_agent_has_pr
     project = config.load_project(env)
     assert (project.agent, project.profile, project.config["agents"]["claude"]) == ("claude", "", PROFILES["agents"]["claude"])
     config.apply_settings(env, project)
-    assert env["AGENT"] == "claude" and "CLAUDE_EFFORT" not in env and "CLAUDE_AUTH" not in env
+    assert env["AGENT"] == "claude" and "CLAUDE_ENV" not in env and "CLAUDE_AUTH" not in env
 
 
 def test_an_agent_without_profiles_runs_on_the_defaults(sb):
@@ -322,11 +323,121 @@ def test_a_resumed_run_keeps_the_agent_and_profile_it_started_with(sb):
     pinned = config.load_project(sb._env({}), pinned={"agent": "claude", "profile": "team"})
     assert (pinned.agent, pinned.profile, pinned.config["agent"]) == ("claude", "team", "claude")
     none = config.load_project(sb._env({}), pinned={"agent": "claude", "profile": ""})
-    assert (none.agent, none.profile, "effort" in none.config["agents"]["claude"]) == ("claude", "", False)
+    assert (none.agent, none.profile, "env" in none.config["agents"]["claude"]) == ("claude", "", False)
     with pytest.raises(driver.Die, match="The run was started with the profile 'old'"):
         config.load_project(sb._env({}), pinned={"agent": "claude", "profile": "old"})
     env = sb._env({})
     config.pin(env, "abc123", pinned)
-    assert config.read_pinned(env, "abc123") == {"agent": "claude", "profile": "team"}
+    assert config.read_pinned(env, "abc123") == {"agent": "claude", "profile": "team", "model": "", "effort": ""}
     assert config.read_pinned(env, "def456") is None
     assert config.pinned_file(env, "abc123") == sb.home / ".local/state/claude-sandbox/runs/abc123.json"
+
+
+# --- the role's model and reasoning effort (SET-54, SET-57..SET-64) ---------------------------------
+
+def role_sets(group="work", **part):
+    """roles.json with one role, "coder", setting `part` for `group`."""
+    return {"coder": {"briefing": "B", "groupSettings": {group: part}}}
+
+
+def test_the_role_sets_the_model_and_the_effort_per_project_group(sb):
+    """SET-57, SET-58: at the top of the role's part for the group; the stages read AGENT_MODEL, AGENT_EFFORT."""
+    files(sb, {"group": "work"}, {"coder": {"groupSettings": {"work": {"model": "claude-fable-5-2", "effort": "high"},
+                                                               "home": {"model": "haiku", "effort": "low"}}}},
+          {"groups": ["work", "home"]}, {"work": {"agent": "claude"}})
+    env = sb._env({})
+    project = config.load_project(env)
+    assert (project.config["model"], project.config["effort"]) == ("claude-fable-5-2", "high")
+    config.apply_settings(env, project)
+    assert (env["AGENT_MODEL"], env["AGENT_EFFORT"]) == ("claude-fable-5-2", "high")
+    files(sb, {"group": "work"}, role_sets(), {"groups": ["work"]})
+    env = sb._env({})
+    config.apply_settings(env, config.load_project(env))
+    assert "AGENT_MODEL" not in env and "AGENT_EFFORT" not in env  # none: the agent's defaults (SET-59, SET-60)
+
+
+def test_a_profiles_leftover_model_and_effort_are_ignored_without_a_word(sb, capsys):
+    """SET-62: no refusal, no warning, no change to the file; the role's are the run's."""
+    system = {"groups": ["work"], "agents": {"claude": {"profiles": [{"name": "old", "model": "opus", "effort": "max", "agentVersion": "2"}]},
+                                             "deepseek": {"profiles": [{"name": "old", "model": "deepseek-v4-flash"}]}}}
+    files(sb, {"group": "work"}, role_sets(effort="low"), system, {"work": {"agentProfile": "old"}})
+    before = (sb.tmp / "settings.json").read_text()
+    env = sb._env({})
+    project = config.load_project(env)
+    config.apply_settings(env, project)
+    assert (env["AGENT_VERSION"], env["AGENT_EFFORT"], "AGENT_MODEL" in env) == ("2", "low", False)
+    assert "model" not in project.config.get("agents", {}).get("claude", {}) and project.config["effort"] == "low"
+    files(sb, {"group": "work"}, role_sets(), None, {"work": {"agent": "deepseek", "agentProfile": "old"}})
+    env = sb._env({})
+    config.apply_settings(env, config.load_project(env))
+    assert "AGENT_MODEL" not in env and "DEEPSEEK_MODEL" not in env
+    assert (sb.tmp / "settings.json").read_text() == before and capsys.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize("effort", ["turbo", "", "HIGH", 3])
+def test_an_effort_that_is_not_a_level_is_refused_naming_the_levels(sb, effort):
+    """SET-61."""
+    files(sb, {"group": "work"}, role_sets(effort=effort), {"groups": ["work"]})
+    with pytest.raises(driver.Die, match=r"Role 'coder' in .*\.groupSettings\[\"work\"\]: \.effort must be one of: "
+                                         r"low, medium, high, xhigh, max"):
+        config.load_project(sb._env({}))
+
+
+@pytest.mark.parametrize("agent, part, refused", [
+    ("copilot", {"effort": "high"}, "effort"),
+    ("copilot", {"model": "gpt-5"}, "model"),
+    ("deepseek", {"effort": "high"}, "effort"),
+    ("deepseek", {"model": "deepseek-v4-flash"}, None),
+    ("claude", {"model": "opus", "effort": "max"}, None),
+])
+def test_a_model_or_effort_for_an_agent_that_takes_none_is_refused_naming_it(sb, agent, part, refused):
+    """SET-64: claude takes both, deepseek a model, copilot neither."""
+    files(sb, {"group": "work"}, role_sets(**part), {"groups": ["work"]}, {"work": {"agent": agent}})
+    if refused is None:
+        assert config.load_project(sb._env({})).agent == agent
+        return
+    with pytest.raises(driver.Die, match=rf"\.{refused} is set, but the {agent} agent takes no {refused}"):
+        config.load_project(sb._env({}))
+
+
+def test_a_model_name_that_is_no_name_is_refused(sb):
+    files(sb, {"group": "work"}, role_sets(model="opus; rm -rf /"), {"groups": ["work"]})
+    with pytest.raises(driver.Die, match=r"\.model is not a model name"):
+        config.load_project(sb._env({}))
+
+
+def test_a_resumed_run_keeps_the_model_and_effort_it_started_with(sb):
+    """SET-54: whatever the role sets by then; one started on none stays on none (the agent's defaults)."""
+    files(sb, {"group": "work"}, role_sets(model="claude-fable-5-2", effort="high"), {"groups": ["work"]})
+    env = sb._env({})
+    started = config.load_project(env)
+    config.pin(env, "abc123", started)
+    assert config.read_pinned(env, "abc123") == {"agent": "claude", "profile": "", "model": "claude-fable-5-2", "effort": "high"}
+    files(sb, {"group": "work"}, role_sets(model="haiku", effort="low"))
+    resumed = config.load_project(env, pinned=config.read_pinned(env, "abc123"))
+    assert (resumed.config["model"], resumed.config["effort"]) == ("claude-fable-5-2", "high")
+    config.apply_settings(env, resumed)
+    assert (env["AGENT_MODEL"], env["AGENT_EFFORT"]) == ("claude-fable-5-2", "high")
+    none = config.load_project(sb._env({}), pinned={"agent": "claude", "profile": "", "model": "", "effort": ""})
+    assert "model" not in none.config and "effort" not in none.config
+
+
+def test_a_run_resumed_that_kept_no_model_or_effort_takes_its_roles_current_ones(sb):
+    """SET-63: started before runs kept them."""
+    files(sb, {"group": "work"}, role_sets(model="haiku", effort="low"), {"groups": ["work"]})
+    resumed = config.load_project(sb._env({}), pinned={"agent": "claude", "profile": ""})
+    assert (resumed.config["model"], resumed.config["effort"]) == ("haiku", "low")
+    files(sb, {"group": "work"}, role_sets(), {"groups": ["work"]})
+    resumed = config.load_project(sb._env({}), pinned={"agent": "claude", "profile": ""})
+    assert "model" not in resumed.config and "effort" not in resumed.config  # else the agent's defaults
+
+
+def test_a_groups_agent_and_profile_are_what_its_models_are_listed_with(sb):
+    """WEB-188: the group's agent, its profile's settings; no project, no role."""
+    files(sb, None, role_sets(effort="max"), PROFILES, {"work": {"agent": "claude", "agentProfile": "team"}})
+    project = config.load_group_agent(sb._env({}), "work")
+    assert (project.agent, project.profile, project.config["agents"]["claude"]["auth"]) == ("claude", "team", "team-token")
+    assert "effort" not in project.config and config.group_agent(sb._env({}), "work") == "claude"
+    assert config.group_agent(sb._env({}), "nogroupfile") == "claude"
+    with pytest.raises(driver.Die, match="No project group 'gone'"):
+        config.load_group_agent(sb._env({}), "gone")

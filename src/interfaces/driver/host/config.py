@@ -18,9 +18,11 @@ under the key it declares: the sandbox's own at the top, an agent's under "agent
     }
 
 Which agent runs, and with which of its profiles, is the project group's ("agent",
-"agentProfile"); a profile (its token, model, effort, version) is this machine's, in the sandbox's
-settings under .agents["<agent>"].profiles. The run's profile is laid into its configuration where
-each of its settings is declared, as if it had been set there.
+"agentProfile"); a profile (its token, version) is this machine's, in the sandbox's settings under
+.agents["<agent>"].profiles. The run's profile is laid into its configuration where each of its
+settings is declared, as if it had been set there. The model and the reasoning effort are the
+role's, per project group ("model", "effort" at the top of its part), for an agent that takes them
+(its manifest's "takes").
 
 A setting the stages read as a variable also declares that variable's name ("env"): run.sh hands
 the stages its value under that name, so the plugins' scripts read $BASE_BRANCH, while nothing
@@ -109,8 +111,10 @@ def load_project(env: dict, role: str | None = None, group: str | None = None, p
     sandbox's own settings laid beside it (scopes.py). A project's file names its group, one of the
     system's; that group's settings (which agent runs, with which profile; who works on the repo)
     and what the role assigns it (its authentication methods) are the run's, and so is the agent's
-    profile, laid in where its settings are declared. `pinned` ({"agent", "profile"}: a resumed
-    run's) is the agent and profile the run started with, whatever the group names by then.
+    profile, laid in where its settings are declared. `pinned` ({"agent", "profile", "model",
+    "effort"}: a resumed run's) is the agent, profile, model and effort the run started with,
+    whatever the group and the role name by then; a run that kept no model and effort (started
+    before runs did) takes the role's current ones.
 
     A run of a project group (`group`, which `--group` sets) has no project's file and no repo:
     its configuration is the system's, the group's and what the role assigns the group, nothing
@@ -165,29 +169,114 @@ def load_project(env: dict, role: str | None = None, group: str | None = None, p
     if own is not None or project.group or parts["role"] or parts["system"]:
         project.config = scopes.merge(parts, owners)
     lay_profile(env, project, system, owners, pinned)
+    lay_pinned(project, pinned, owners)
+    check_agent_takes(env, project, owners)
     return project
 
 
+def load_group_agent(env: dict, group: str) -> Project:
+    """A project group's agent and the profile it runs with, laid into what this machine's settings
+    and the group's set: no project, no role. What its runs authenticate with, for listing the
+    agent's models (agents.models)."""
+    owners = declared(env)
+    system = scopes.load_system(env)
+    where = f"Settings '{scopes.system_file(env)}'"
+    _check_shape(system, where)
+    if group not in scopes.groups(system, where):
+        raise Die(f"No project group '{group}' in {scopes.system_file(env)}.")
+    check_profiles(system, where)
+    part = scopes.load_group(env, group)
+    _check_shape(part, f"Group '{group}' settings '{scopes.group_file(env, group)}'")
+    project = Project("", group=group)
+    project.config = scopes.merge({"system": system, "group": part}, owners)
+    lay_profile(env, project, system, owners)
+    return project
+
+
+def group_agent(env: dict, group: str) -> str:
+    """The agent a project group's runs take: its settings' "agent", else claude (lay_profile's default)."""
+    try:
+        agent = scopes.load_group(env, group).get("agent")
+    except Die:
+        agent = None
+    return agent if isinstance(agent, str) and agent else "claude"
+
+
+def agent_takes(env: dict, agent: str) -> list[str]:
+    """What of the sandbox's own agent settings (those it declares "agentTakes": model, effort) the
+    agent takes, as its manifest's "takes" says: [] for one that says none."""
+    found = (_read(agent_root(env) / agent / "agent.json") or {}).get("takes") if re.fullmatch(r"[\w-]+", agent) else None
+    return [k for k in found if isinstance(k, str)] if isinstance(found, list) else []
+
+
+def taken_settings(owners) -> list[dict]:
+    """The sandbox's own settings only an agent that takes them has (model, effort)."""
+    sandbox = next((o for o in owners if o.where == ()), None)
+    return [s for s in (sandbox.settings if sandbox else []) if s.get("agentTakes") and isinstance(s.get("key"), str)]
+
+
+def lay_pinned(project: Project, pinned: dict | None, owners) -> None:
+    """A resumed run's model and effort, as it started with them (none: the agent's default), over
+    what the role sets by now. One that kept none (started before runs did) keeps the role's."""
+    if not pinned:
+        return
+    config = project.config = dict(project.config or {})
+    for spec in taken_settings(owners):
+        key = spec["key"]
+        if isinstance(pinned.get(key), str):
+            if pinned[key]:
+                config[key] = pinned[key]
+            else:
+                config.pop(key, None)
+
+
+def check_agent_takes(env: dict, project: Project, owners) -> None:
+    """Refuses the role's model or effort for an agent that takes none, or one that is not of the
+    setting's kind (an effort not one of the levels), naming the setting and what it may be."""
+    config = project.config or {}
+    takes = agent_takes(env, project.agent)
+    where = f"Role '{project.role}' in {scopes.roles_file(env)}, .groupSettings[\"{project.group}\"]"
+    for spec in taken_settings(owners):
+        key = spec["key"]
+        if key not in config:
+            continue
+        value = config[key]
+        if key not in takes:
+            raise Die(f"{where}: .{key} is set, but the {project.agent} agent takes no {key}"
+                      f" (it takes: {', '.join(takes) or 'neither model nor effort'}): take it out there.")
+        choices = spec.get("choices")
+        if isinstance(choices, list) and value not in choices:
+            raise Die(f"{where}: .{key} must be one of: {', '.join(map(str, choices))} (got: {tostring(value)}).")
+        if spec.get("pattern") and not (isinstance(value, str) and re.fullmatch(spec["pattern"], value)):
+            raise Die(f"{where}: .{key} is not a {key} name (got: {tostring(value)}).")
+
+
 def pinned_file(env: dict, run_id: str) -> Path:
-    """Where a run keeps the agent and the profile it started with ({"agent", "profile"}), for its
-    resumption to take them again: until the run is gone for good (agents.forget_run)."""
+    """Where a run keeps the agent, the profile, the model and the effort it started with ({"agent",
+    "profile", "model", "effort"}, "" for none), for its resumption to take them again: until the run is
+    gone for good (agents.forget_run)."""
     return Path(env.get("HOME") or Path.home()) / ".local/state/claude-sandbox/runs" / f"{run_id}.json"
 
 
 def read_pinned(env: dict, run_id: str) -> dict | None:
-    """The agent and profile a run started with; None for one that kept none (started before runs did)."""
+    """The agent, profile, model and effort a run started with; None for one that kept none (started
+    before runs did); without "model" and "effort" for one started before runs kept those."""
     found = _read(pinned_file(env, run_id))
     return found if found and isinstance(found.get("agent"), str) and isinstance(found.get("profile"), str) else None
 
 
 def pin(env: dict, run_id: str, project: Project) -> None:
-    """Keeps the agent and the profile a new run starts with (pinned_file)."""
+    """Keeps the agent, the profile, the model and the effort a new run starts with (pinned_file)."""
     path = pinned_file(env, run_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"agent": project.agent, "profile": project.profile}))
+    config = project.config or {}
+    taken = {s["key"]: tostring(config[s["key"]]) if s["key"] in config else "" for s in taken_settings(declared(env))}
+    path.write_text(json.dumps({"agent": project.agent, "profile": project.profile, **taken}))
 
 
 PROFILE_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+# What a profile once held and a role sets now: still in a profile, ignored (SET-62).
+LEFT_IN_PROFILES = ("model", "effort")
 
 
 def profiles_of(system: dict, agent: str) -> list:
@@ -220,7 +309,8 @@ def lay_profile(env: dict, project: Project, system: dict, owners, pinned: dict 
     """Picks the run's agent (the group's "agent", default claude) and its profile (the group's
     "agentProfile"; none where it names none), or the `pinned` ones, and lays the
     profile's settings into the run's configuration where each is declared: the sandbox's own
-    (agentVersion) at the top, the agent's in its section."""
+    (agentVersion) at the top, the agent's in its section. A model or an effort a profile still
+    holds (profiles once set them) is ignored, without a word."""
     config = project.config or {}
     if pinned:
         agent, wanted = pinned.get("agent") or "claude", pinned.get("profile") or ""
@@ -241,7 +331,7 @@ def lay_profile(env: dict, project: Project, system: dict, owners, pinned: dict 
     config = project.config = {**config, **({"agent": agent} if pinned else {})}
     by = {o.where: o for o in owners}
     for key, value in profile.items():
-        if key == "name":
+        if key in ("name", *LEFT_IN_PROFILES):
             continue
         for where in ((), ("agents", agent)):
             owner = by.get(where)
@@ -253,7 +343,7 @@ def lay_profile(env: dict, project: Project, system: dict, owners, pinned: dict 
                 break
         else:
             raise Die(f'{scopes.system_file(env)}: the {agent} agent\'s profile \'{profile["name"]}\' holds {key},'
-                      " which is no setting of a profile (they are: its token, model, effort, version).")
+                      " which is no setting of a profile (they are: its token, its version).")
 
 
 def projects_dir(env: dict) -> Path:
@@ -386,7 +476,7 @@ def with_profiles(manifest: dict, sandbox: dict) -> dict:
     name = {"key": "name", "type": "string", "required": True, "pattern": PROFILE_NAME.pattern, "label": "Name",
             "description": "What a project group picks it by: 1 to 64 letters, digits, '-' or '_'."}
     profiles = {"key": "profiles", "scope": "system", "type": "list", "label": "Profiles",
-                "description": "What the agent runs with, a profile each: the token, the model, the effort, the version."
+                "description": "What the agent runs with, a profile each: the token, the version."
                                " A project group picks one by name; one that names none runs without a profile, on the"
                                " defaults and this machine's login.",
                 "items": {"type": "object", "title": "name", "fields": [name, *fields]}}

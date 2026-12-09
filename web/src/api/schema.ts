@@ -5,6 +5,12 @@
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 export type JsonObject = { [key: string]: Json };
 
+/** A model an agent's API lists. */
+export interface AgentModel {
+  id: string;
+  name: string;
+}
+
 /** {answers}, the pick for each question, or {cancel: true}. */
 export interface Answer {
   answers?: Record<string, unknown> | null;
@@ -75,10 +81,6 @@ export interface Created {
   name: string;
 }
 
-export interface EffortPick {
-  level: string;
-}
-
 export interface Failed {
   /** The urls whose tidying up failed */
   failed: string[];
@@ -87,7 +89,17 @@ export interface Failed {
 /** A project group with its projects; "" holds the projects in none there is. */
 export interface Group {
   name: string;
+  /** The agent its runs take ("" holds none) */
+  agent?: string | null;
   projects: string[];
+}
+
+/** The models a project group's agent's API lists, or why there are none. */
+export interface GroupModels {
+  agent: string;
+  models?: AgentModel[] | null;
+  /** Why they could not be listed: no credential, no answer, an error */
+  error?: string | null;
 }
 
 export interface Groups {
@@ -137,10 +149,6 @@ export interface Message {
   files?: Upload[] | null;
   /** The page's name for it: sent again, it is taken once */
   nonce?: string | null;
-}
-
-export interface ModelPick {
-  id: string;
 }
 
 export interface NewGroup {
@@ -208,6 +216,8 @@ export interface PluginManifest {
   /** Where the form shows its settings and its switch: a section the sandbox defines (its key), else its own, titled so; its name by default */
   section?: string;
   settings: SettingSpec[];
+  /** An agent's: which of the sandbox's own agentTakes settings it takes (model, effort) */
+  takes?: string[];
   /** The file it is switched on or off in */
   scope?: "system" | "group" | "role" | "project";
   /** What runs it: its switch ("enabled"), or any of its settings being set (it has no switch) */
@@ -356,6 +366,8 @@ export interface SettingSpec {
   choicesBy?: Record<string, string[]>;
   /** Inside an object: the sibling field whose control draws this one too; the form draws it on its own nowhere */
   drawnBy?: string;
+  /** The sandbox's own: set only for an agent whose `takes` names it (a role's model, effort) */
+  agentTakes?: boolean;
   [key: string]: unknown;
 }
 
@@ -367,6 +379,8 @@ export interface SettingsPart {
   /** Where the form shows its settings and its switch: a section the sandbox defines (its key), else its own, titled so; its name by default */
   section?: string;
   settings: SettingSpec[];
+  /** An agent's: which of the sandbox's own agentTakes settings it takes (model, effort) */
+  takes?: string[];
 }
 
 export interface SideId {

@@ -149,18 +149,6 @@ describe('useChatSession', () => {
     expect(server.calls.filter(c => c[0].includes('/answer')).map(c => c[1])).toEqual([{ answers: { Which: 'A' } }, { cancel: true }]);
   });
 
-  it('shows a model picked at once, and takes it back if the agent could not be told', async () => {
-    server.routes['PUT /api/sessions/ab12/model'] = {};
-    server.routes['PUT /api/sessions/ab12/effort'] = new Error('no such effort');
-    const { result } = await opened();
-    act(() => result.current.choose('model', 'opus'));
-    act(() => result.current.choose('effort', 'max'));
-    expect(result.current.transcript.chosen).toEqual({ model: 'opus', effort: 'max' });
-    await flush();
-    expect(result.current.transcript.chosen).toEqual({ model: 'opus' });
-    expect(alert).toHaveBeenCalledWith('no such effort');
-  });
-
   it('is halting while an interrupt is on its way', async () => {
     let arrive!: () => void;
     server.routes['POST /api/sessions/ab12/interrupt'] = () => new Promise(r => { arrive = () => r({}); });

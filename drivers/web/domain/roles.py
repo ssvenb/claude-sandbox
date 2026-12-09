@@ -11,7 +11,7 @@ import os
 from domain import errors, projects
 from infra import storage
 
-from interfaces.driver.host import Die, scopes
+from interfaces.driver.host import Die, agents, scopes
 from interfaces.driver.host import config as project_config
 
 ABOUT = ("label", "description")  # what the page shows of a role when one is picked
@@ -52,7 +52,7 @@ def orchestrates(role):
 def check_role(role):
     """A role's file: its label, description and briefing, and what it sets for each project group
     there is (in the project file's shape: its settings of scope "role", such as its authentication
-    methods and who works on the repo)."""
+    methods and who works on the repo). A model or an effort only where the group's agent takes one."""
     if not isinstance(role, dict):
         raise ValueError("a role must be a JSON object")
     if extra := sorted(set(role) - set(scopes.OWN_KEYS["role"])):
@@ -77,6 +77,11 @@ def check_role(role):
             projects.check_config(part, "role")
         except ValueError as e:
             raise ValueError(f"{at}: {e}") from None
+        agent = project_config.group_agent(os.environ, group)
+        takes = project_config.agent_takes(os.environ, agent)
+        for spec in project_config.taken_settings(projects.manifest_owners()):
+            if spec["key"] in part and spec["key"] not in takes:
+                raise ValueError(f"{at}.{spec['key']}: the {agent} agent, group {group}'s, takes no {spec['key']}: leave it out")
 
 
 def write_role(name, role):
@@ -107,10 +112,24 @@ def read_groups(names):
     """The project groups in their order, each with its projects (of `names`); projects in none of
     them (a file naming none, or one there is not) last, under the name ""."""
     there = projects.groups()
-    found = [{"name": g, "projects": [p for p in names if projects.group_of(p) == g]} for g in there]
+    found = [{"name": g, "agent": project_config.group_agent(os.environ, g),
+              "projects": [p for p in names if projects.group_of(p) == g]} for g in there]
     if loose := [p for p in names if projects.group_of(p) not in there]:
         found.append({"name": "", "projects": loose})
     return found
+
+
+def group_models(name):
+    """The models a project group's agent's API lists, for a role's model there, asked with the
+    group's credential, which stays here: {agent, models} or {agent, error}, why there are none."""
+    if name not in projects.groups():
+        raise errors.NotFound(f"no project group {name!r}")
+    try:
+        return agents.models(name)
+    except agents.HookFailed as e:
+        raise ValueError(str(e)) from None
+    except Die as e:  # the group's settings, its profile: what keeps them from being listed
+        return {"agent": project_config.group_agent(os.environ, name), "error": str(e)}
 
 
 def add_group(name):

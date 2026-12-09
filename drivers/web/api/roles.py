@@ -47,6 +47,13 @@ def delete_group(name: str, c: Conf = Depends(conf)):
     return get_groups(c)
 
 
+@router.get("/api/groups/{name}/models", response_model=m.GroupModels)
+def get_group_models(name: str):
+    """The models the group's agent's API lists, for a role's model there (asked with the group's
+    credential, which never comes here)."""
+    return roles.group_models(name)
+
+
 @router.get("/api/groups/{name}", response_model=m.ProjectConfig)
 def get_group(name: str):
     """A project group's own settings: what every project of it shares."""

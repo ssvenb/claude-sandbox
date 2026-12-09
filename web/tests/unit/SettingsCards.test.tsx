@@ -1,9 +1,10 @@
 import { fireEvent, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { JsonObject, PluginManifest, ProjectConfig } from '@ui/api/types';
 import { Card } from '@ui/components/settings/Card';
 import { actionRow, SettingsCards } from '@ui/components/settings/SettingsCards';
 import { inForm } from './controls';
+import { serve } from './fixtures';
 
 const plugin = (over: Partial<PluginManifest>): PluginManifest => ({ name: 'p', settings: [], ...over });
 const sections = [{ key: 'general', title: 'General' }, { key: 'agent', title: 'Agent' }, { key: 'agents', title: 'Agents' }];
@@ -198,6 +199,29 @@ describe('SettingsCards', () => {
         { target: { value: 'develop' } });
       expect(draft).toEqual({ groupSettings: {  // each group's in the project file's shape, under its name
         home: { plugins: { tokens: { tokens: [''] } } }, work: { target: 'develop', plugins: { git: { prefix: 'bot' } } } } });
+    });
+
+    it("a role's group card offers the model and the effort only where the group's agent takes them (WEB-186, WEB-187, SET-64)", () => {
+      const taking: ProjectConfig = {
+        ...scoped,
+        kernel: { sections, settings: [...scoped.kernel.settings,
+          { key: 'model', label: 'Model', scope: 'role', type: 'string', agentTakes: true },
+          { key: 'effort', label: 'Reasoning effort', scope: 'role', type: 'enum', agentTakes: true, choices: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'medium' }] },
+        agents: [{ ...scoped.agents[0]!, takes: ['model', 'effort'] }, { ...scoped.agents[1]!, takes: [] }, { name: 'deepseek', settings: [], takes: ['model'] }],
+      };
+      vi.stubGlobal('fetch', vi.fn(serve({}).fetch));
+      const draft: JsonObject = { groupSettings: { work: { effort: 'high' } } };
+      inForm(() => <SettingsCards declared={taking} scope="role" groups={['work', 'home', 'ds']} groupAgents={{ home: 'copilot', ds: 'deepseek' }} draft={draft} query="" />);
+      expect(labels('group-work')).toEqual(['Target', 'Model', 'Reasoning effort', 'Tokens', 'Prefix']);  // claude, the default agent: both
+      expect(labels('group-home')).toEqual(['Target', 'Tokens', 'Prefix']);  // copilot: neither
+      expect(labels('group-ds')).toEqual(['Target', 'Model', 'Tokens', 'Prefix']);  // deepseek: a model
+      const effort = card('group-work').querySelector<HTMLSelectElement>("select[name='groupSettings.work.effort']")!;
+      expect([...effort.options].map(o => o.value)).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+      expect(effort.value).toBe('high');
+      fireEvent.change(effort, { target: { value: 'max' } });
+      expect(draft).toEqual({ groupSettings: { work: { effort: 'max' } } });
+      expect(card('group-ds').querySelector("select[name='groupSettings.ds.model']")).not.toBeNull();  // the agent's list, not a field to type in
+      vi.unstubAllGlobals();
     });
 
     it("a project's form names its group, of those there are, and has every setting but a role's", () => {

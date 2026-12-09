@@ -160,11 +160,11 @@ try {
   process.exit(1);
 }
 
-// What it can do, for the page's pickers: its commands and skills, its models.
+// What it runs on and can do: its model and effort, its commands and skills.
 async function describe() {
   const [status, models, list, current] = await Promise.all([
     client.getStatus().catch(() => ({})),
-    client.listModels().catch(e => (fail(`Copilot's models could not be listed: ${e.message}`), [])),
+    client.listModels().catch(() => []),
     session.rpc.commands.list({ includeBuiltins: true, includeSkills: true }).catch(() => ({ commands: [] })),
     session.rpc.model.getCurrent().catch(() => ({})),
   ]);
@@ -172,9 +172,7 @@ async function describe() {
   const info = models.find(m => m.id === model);
   emit({
     type: 'ready', agent: 'copilot', version: status.version, model,
-    effort: current.reasoningEffort || info?.defaultReasoningEffort || '', efforts: info?.supportedReasoningEfforts || [],
-    models: models.map(m => ({ id: m.id, name: m.name, description: m.billing?.multiplier != null ? `${m.billing.multiplier}× premium requests` : '',
-                               efforts: m.supportedReasoningEfforts || [] })),
+    effort: current.reasoningEffort || info?.defaultReasoningEffort || '',
     commands: (list.commands || []).map(c => ({ name: c.name, description: c.description, hint: c.input?.hint || '' })),
   });
 }
@@ -212,9 +210,6 @@ await commands(async c => {
     await session.abort();
   } else if (c.type === 'answer') {
     asking.answer(c);
-  } else if (c.type === 'model' && typeof c.id === 'string') {
-    await session.setModel(c.id);
-    emit({ type: 'model', id: model = c.id });
   } else if (c.type === 'effort' && typeof c.level === 'string') {
     await session.rpc.model.setReasoningEffort({ reasoningEffort: c.level });
     emit({ type: 'effort', level: c.level });

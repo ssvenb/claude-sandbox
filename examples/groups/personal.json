@@ -1,6 +1,5 @@
 {
   "agent": "claude",
-  "agentProfile": "fable-medium",
   "plugins": {
     "git-workspace": {
       "branchGuard": true

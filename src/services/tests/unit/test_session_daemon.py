@@ -44,10 +44,10 @@ def test_a_session_is_started_listed_and_told_over_the_socket(served):
     assert not again["new"] and same is s  # the live one of that run
     assert served.client.prompt(s.id, "first", nonce="n1")["waiting"] == 1
     say(s, {"type": "ready", "agent": "claude", "sides": True})
-    assert served.client.tell(s.id, {"type": "model", "id": "opus"})["status"] == "working"
+    assert served.client.tell(s.id, {"type": "task", "id": "t1"})["status"] == "working"
     assert served.client.side(s.id, None, "why?") == "1"
     sent = [json.loads(base64.b64decode(m["in"])) for m in s.ctl if "in" in m]
-    assert sent == [{"type": "prompt", "text": "first"}, {"type": "model", "id": "opus"}, {"type": "side", "id": "1", "text": "why?"}]
+    assert sent == [{"type": "prompt", "text": "first"}, {"type": "task", "id": "t1"}, {"type": "side", "id": "1", "text": "why?"}]
     snapshot = served.client.snapshot(s.id)
     assert snapshot["type"] == "snapshot" and [e["text"] for e in snapshot["events"]] == ["first"] and len(snapshot["sides"]) == 1
 

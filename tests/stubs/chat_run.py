@@ -72,9 +72,7 @@ if resumed:
     emit(type="text", id="h1", kind="text", text="An earlier answer.")
     emit(type="user", side="1", text="What was asked beside it")
     emit(type="text", side="1", id="sh1", kind="text", text="An earlier side answer.")
-emit(type="ready", agent="claude", sides=True, version="9.9.9", model="fable", effort="medium", efforts=["low", "medium", "high"],
-     models=[{"id": "fable", "name": "Fable", "description": "Fable 5.2 · Most capable"},
-             {"id": "opus", "name": "Opus", "description": "Opus 5.5 · Everyday work"}],
+emit(type="ready", agent="claude", sides=True, version="9.9.9", model="fable", effort="medium",
      commands=[{"name": "compact", "description": "Summarise the conversation so far", "hint": "[instructions]"},
                {"name": "review", "description": "Review the changes on this branch", "hint": ""},
                {"name": "context", "description": "Show what fills the context window", "hint": ""}])
@@ -201,7 +199,7 @@ for line in sys.stdin:
         stop.set()
     elif command["type"] == "answer":
         answers[command["id"]] = None if command.get("cancel") else command.get("answers")
-    elif command["type"] in ("model", "effort"):
+    elif command["type"] == "effort":  # the one a session is started at (start_session's)
         emit(**command)
     elif command["type"] == "background" and command.get("id") == held["call"]:
         held["why"] = "background"

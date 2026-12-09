@@ -5,6 +5,7 @@ import { IntegerControl } from './fields/IntegerControl';
 import { JsonControl } from './fields/JsonControl';
 import { ListControl } from './fields/ListControl';
 import { MapControl } from './fields/MapControl';
+import { ModelControl } from './fields/ModelControl';
 import { ObjectControl } from './fields/ObjectControl';
 import { RoleControl } from './fields/RoleControl';
 import { StringControl } from './fields/StringControl';
@@ -38,6 +39,7 @@ export const placeholder = (spec: SettingSpec): string =>
 export function Control({ kind, ...props }: ControlProps & { kind: SettingType }) {
   const Own = props.spec.control ? PLUGINS.find(p => p.controls?.[props.spec.control!])?.controls?.[props.spec.control] : undefined;
   if (Own) return <Own {...props} />;
+  if (typeof props.spec.modelsOf === 'string') return <ModelControl {...props} />;  // a role's model, the group's agent's to list
   switch (kind) {
     case 'boolean': return <SwitchControl {...props} />;
     case 'enum': return <EnumControl {...props} />;

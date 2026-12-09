@@ -17,6 +17,9 @@ interface Props {
   scope?: Scope;
   /** The project groups there are: one a project is part of, each one a role sets its authentication methods for. */
   groups?: string[];
+  /** The agent each project group runs (a role's form: its model and effort are offered only where
+   *  the group's agent takes them); a group not named runs the sandbox's default agent. */
+  groupAgents?: Record<string, string>;
   /** The file as it is being edited: the controls write into it. */
   draft: JsonObject;
   /** What the filter holds, in lower case. */
@@ -63,7 +66,7 @@ interface Section extends CardSpec { owner?: string }
  *  of the sandbox's (by its key), there under its readable name, or in one of its own (by its title;
  *  its readable name by default), never in another's. Only the settings made in `scope` get a control, each plugin switched in it a switch.
  *  Whatever the form has no control for stays as it is. */
-export function SettingsCards({ declared, draft, query, scope = 'project', groups = [], extras = [], shows = () => true, agentRows = {}, byOwner = false }: Props) {
+export function SettingsCards({ declared, draft, query, scope = 'project', groups = [], groupAgents = {}, extras = [], shows = () => true, agentRows = {}, byOwner = false }: Props) {
   const mine = (s: SettingSpec) => (s.scope ?? 'project') === scope;
   const field = (at: Holder, path: string, spec: SettingSpec, required?: boolean): FieldProps =>
     ({ spec, slot: slot(at, spec.key!), name: path ? `${path}.${spec.key}` : spec.key!, required });
@@ -97,6 +100,12 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
     general.fields.push(...ROLE_FIELDS.map(s => field(top, '', s)));
     // A card per project group: what the role sets there, each agent's and plugin's under its name.
     const owners = [...declared.agents.map(a => ['agents', a] as const), ...declared.plugins.map(p => ['plugins', p] as const)];
+    const fallback = String(declared.kernel.settings.find(k => k.key === 'agent')?.default ?? '');
+    // The sandbox's own that only an agent taking it has (its model, its effort): there where the
+    // group's agent takes it; the model a dropdown of what the agent's API lists for the group.
+    const taken = (g: string, s: SettingSpec) =>
+      !s.agentTakes || !!declared.agents.find(a => a.name === (groupAgents[g] ?? fallback))?.takes?.includes(s.key!);
+    const forGroup = (g: string, s: SettingSpec): SettingSpec => (s.agentTakes && s.key === 'model' ? { ...s, modelsOf: g } : s);
     for (const g of groups) {
       const at = (kind: 'agents' | 'plugins', name: string): Holder => create => {
         let o: JsonObject | undefined = draft;
@@ -112,7 +121,7 @@ export function SettingsCards({ declared, draft, query, scope = 'project', group
         return object(object(draft.groupSettings)?.[g]);
       };
       sections.push({ key: 'group-' + g, title: `Group ${g}`, description: `What a session of this role holds, and how it works, in a project of group ${g}.`,
-        fields: [...declared.kernel.settings.filter(mine).map(s => field(part, `groupSettings.${g}`, s)),
+        fields: [...declared.kernel.settings.filter(s => mine(s) && taken(g, s)).map(s => field(part, `groupSettings.${g}`, forGroup(g, s))),
           ...owners.flatMap(([kind, o]) => o.settings.filter(mine).map(s =>
             ({ ...field(at(kind, o.name), `groupSettings.${g}.${kind}.${o.name}`, s), group: o.title ?? o.name })))] });
     }

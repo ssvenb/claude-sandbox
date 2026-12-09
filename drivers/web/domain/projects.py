@@ -91,6 +91,7 @@ def agent_manifests():
         meta = _manifest(manifest)
         found.append({"name": name, "description": meta.get("description", ""),
                       **{k: meta[k] for k in ("title", "section") if isinstance(meta.get(k), str)},
+                      "takes": [k for k in meta.get("takes") or [] if isinstance(k, str)],
                       "settings": [suggesting(s, name) for s in meta.get("settings", [])]})
     return found
 

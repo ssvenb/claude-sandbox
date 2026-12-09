@@ -9,7 +9,7 @@ const commands = [{ name: 'compact', description: 'Shrinks the context' }, { nam
 function composer(over: Partial<Parameters<typeof Composer>[0]> = {}) {
   const props = {
     session: 'ab12', info: { commands } as AgentInfo, ready: true, ended: false, working: false, halting: false,
-    onSend: vi.fn(), onInterrupt: vi.fn(), onModel: vi.fn(), onEffort: vi.fn(), ...over,
+    onSend: vi.fn(), onInterrupt: vi.fn(), ...over,
   };
   const drawn = render(<Composer {...props} />);
   return { ...props, ...drawn, field: screen.getByRole('textbox', { name: 'Message to the agent' }) as HTMLTextAreaElement };
@@ -19,6 +19,12 @@ const offered = () => screen.queryAllByRole('option').map(o => o.querySelector('
 
 describe('Composer', () => {
   afterEach(() => sessionStorage.clear());
+
+  it("offers no model or effort to pick: a role sets those per project group", () => {
+    composer({ info: { commands, model: 'opus', effort: 'high' } });
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(document.querySelector('#model, #effort')).toBeNull();
+  });
 
   it('sends what is written on Enter, and empties the field', () => {
     const { field, onSend } = composer();

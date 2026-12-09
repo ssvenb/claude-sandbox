@@ -74,6 +74,10 @@
                              padding: 11px 0; border-top: 1px solid var(--rule); }
   .card > .fields > .field.wide { grid-template-columns: minmax(0, 1fr); }
   .card > .kept { margin: 12px 0 0; font-size: 12px; }
+  /* A role's model: its dropdown, and what keeps it from being listed or a saved one no longer listed. */
+  .models { display: grid; gap: 4px; }
+  .models > .note { margin: 0; font-size: 12px; color: var(--muted); }
+  .models > .note.error { color: var(--fail); }
 
   /* A row's two halves. Nested (an entry's fields, an object's), the label sits on its control. */
   .field { display: grid; gap: 4px; min-width: 0; align-content: start; }

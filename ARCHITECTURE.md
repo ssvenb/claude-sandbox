@@ -26,6 +26,14 @@ Two rules every change is held to:
   UI's own code lists or names it. The agent setting's choices are the agents shipped, worked out
   where the kernel's manifest is read (`config.kernel()`), not a list kept in `kernel.json`. The
   kernel changes only for a feature of its own: a mechanism every plugin or agent may use.
+- **The core and the installers are driver-agnostic.** Nothing in `src/`, `install.sh` or
+  `install-host.sh` names a driver: the installers find the drivers under `drivers/` and install
+  what each one's [manifest](#anatomy-of-a-driver) declares, in one place for all of them (its
+  launchers, its systemd units, user or system, its flags), and run its install hook for what a
+  manifest cannot declare. Adding a driver is a new directory under `drivers/` with its
+  `driver.json`; what belongs to one driver but lives at the repo's root (the root `run.sh`, the
+  cli driver's; `web/`, the web driver's pages) stays there, and only its driver's manifest or
+  hook names it.
 
 What several plugins share is therefore the core's: the repo (git-workspace's `repo` setting, a git URL,
 which the core hands every stage as `REPO_URL`), the branches
@@ -199,7 +207,9 @@ A driver is anything that starts runs for someone: [drivers/cli](drivers/cli) is
 with your terminal attached to it, [drivers/web](drivers/web) the web UI's server, and
 [drivers/orchestrator](drivers/orchestrator) what an [orchestrator](REQUIREMENTS.md#orchestrator)'s agent starts
 runs through: one long-running service per user, serving every orchestrator run the delegation
-contract, started by its systemd user unit or by hand, never by a run. Both use the one driver
+contract, started by its systemd unit (user or system) or by hand, never by a run. What each driver
+wants installed (its launchers, its units, its flags of `install.sh`) it declares itself in its
+`driver.json` (see [Anatomy of a driver](#anatomy-of-a-driver)). Both use the one driver
 interface: its Python (`interfaces.driver.host`: `config`, `scopes`, `auth`, `catalog`, `agents`, `runs`, `sessions`, `terminal`) in their own
 process, and, for a run that must outlive them, a session: the same run as a process of its own
 (`runs.command()`, which takes `run.sh`'s arguments), held by the session daemon (`sessions`).
@@ -818,6 +828,60 @@ usually declares a `requiredAgent` too.
 
 Everything else under the plugin directory is 444 with 555 directories.
 
+## Anatomy of a driver
+
+A driver is a directory under `drivers/<name>/`, its name the directory's (what `--skip` names).
+What `install.sh` and `install-host.sh` do for it they take from two files of its own, both
+optional: a directory without `driver.json` gets nothing installed.
+
+| Path | Runs as | When |
+|------|---------|------|
+| `driver.json` | — | read by `install.sh` and `install-host.sh` before either changes anything |
+| `setup.sh` | you | `install.sh`'s install hook: after the uv environment, before the driver's launchers and units |
+
+### `driver.json` — the manifest
+
+```json
+{
+  "name": "web",
+  "description": "The web UI's server.",
+  "skipFlag": "--no-web",
+  "flags": [
+    {"name": "--bind", "value": "HOST", "help": "the service listens on HOST, without a login, not on loopback; kept by later runs",
+     "unitArgs": {"unit": "claude-sandbox-web.service", "args": ["--bind", "{value}", "--insecure-no-login"]}}
+  ],
+  "launchers": [{"name": "claude-sandbox-web", "command": "serve.sh"}],
+  "units": [{"name": "claude-sandbox-web.service", "description": "claude-sandbox web UI",
+             "command": "serve.sh", "after": ["network-online.target"]}]
+}
+```
+
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `name`, `description` | string | — | Informational; the directory name identifies the driver. |
+| `launchers` | object[] | `[]` | Commands linked into `~/.local/bin` (none with `--no-launchers`): `name`, and `command`, a path relative to the driver's directory. |
+| `units` | object[] | `[]` | systemd units: `name` (`*.service`), `description`, `command` (a path relative to the driver's directory, which the unit's `ExecStart` runs in the checkout), `after` (units it starts after), `system` (bool, default `false`: it may run as a system unit, which `install-host.sh --checkout DIR` registers, and without which `install.sh` stops where systemd runs; the orchestrator's delegation service is one). |
+| `flags` | object[] | `[]` | Flags of `install.sh` the driver takes: `name` (`--…`), `value` (its placeholder, none for a switch), `help` (for `--help`). With `unitArgs`, the core appends `args` (`{value}` the flag's) to that unit's command in a drop-in, which later runs without the flag keep, and restarts the unit when it changes; otherwise the value goes only to `setup.sh`. |
+| `skipFlag` | string | — | A flag of `install.sh` that means `--skip <this driver>` (the web driver's `--no-web`, kept from before drivers had manifests). |
+
+The core writes every unit itself, in one place for every driver: the user unit with `install.sh`'s
+`PATH`, its `ExecStart` pointed at this checkout when it ran another's (and the unit restarted, but
+from inside itself, where its caller restarts it), a user unit beside a system one disabled and
+removed; the system unit with `User=NAME` and the user's `~/.local/bin` on its `PATH`. A manifest
+names no unit directive beyond the keys above, and none of another driver's. A launcher, unit or
+flag two drivers declare, or a flag of the installers' own, refuses the install before anything changes.
+
+### `setup.sh` — install hook (your user)
+
+Executed (not sourced) by `install.sh` as you, from the checkout, with `SANDBOX` (the checkout),
+`INSTALL_YES` and `INSTALL_DEV` (`1` or `0`), and each flag of its own driver as
+`DRIVER_FLAG_<NAME>` (`--bind` → `DRIVER_FLAG_BIND`; `1` for a switch, unset when not given). It
+does what a manifest cannot declare: the web driver's builds the pages (`npm ci && npm run build`
+in `web/`), installing Node into `~/.local/node` first where `--yes` allows it. A status other than 0
+stops `install.sh`, naming the driver. `install-host.sh` runs no driver's code: as root, it only
+registers the units the manifests of its own copy mark `system`, never reading a manifest of
+`--checkout DIR`, which NAME may write (see SECURITY.md, INST-81..83).
+
 ## The credential proxy
 
 
@@ -979,8 +1043,8 @@ sits beside it, each kind in a directory of its own.
 
 | Path | Purpose |
 |------|---------|
-| [install-host.sh](install-host.sh) | the host's machine-wide setup, as root: packages, Docker, Sysbox, Docker's build cache, the Docker broker |
-| [install.sh](install.sh) | sets a checkout up, without root: checks the host, the uv environment, the web UI's build, the `claude-sandbox` commands, the systemd user service |
+| [install-host.sh](install-host.sh) | the host's machine-wide setup, as root: packages, Docker, Sysbox, Docker's build cache, the Docker broker; with `--checkout DIR`, the system units the drivers' manifests mark `system` |
+| [install.sh](install.sh) | sets a checkout up, without root: checks the host, the uv environment, the projects of `--project`, and every driver under `drivers/` but those skipped (`--skip`): its install hook, its launchers, its systemd user units, from its `driver.json` |
 | [run.sh](run.sh) | the command line: a link to [drivers/cli/run.sh](drivers/cli/run.sh) |
 | [pyproject.toml](pyproject.toml), [uv.lock](uv.lock) | the uv project: Python version, and the test tools as its `dev` group |
 | [Dockerfile](Dockerfile) | image: base tools, agent install stage, plugin install stage, the core's `container/` sides, permissions |
@@ -990,9 +1054,9 @@ sits beside it, each kind in a directory of its own.
 | [src/interfaces/plugin/](src/interfaces/plugin), [src/interfaces/agent/](src/interfaces/agent) | **layer 4, what a plugin and an agent are written against**: which of them run (`host/plugins.py`, `host/agents.py`), what their `host.sh` / `web.sh` are sourced with (`host/plugins.sh`: `web_*`, `plugin_config`; `host/agents.sh`), what runs their stages in the image (`container/`) |
 | [src/common/](src/common) | **beside the layers**: the checkout's path, a refusal (`Die`), a line said (`say`), for layers 3, 4 and 5 |
 | [src/interfaces/driver/](src/interfaces/driver) | **layer 5, what a driver is written against, and where a run is put together**: project config and settings (`host/config.py`, `scopes.py`), named authentications (`auth.py`), the sandbox's own settings (`kernel.json`), the run (`runs.py`), the runs held on this machine (`sessions.py`), the delegation contract for the driver that serves it (`delegation.py`), its host stages in order (`stage.sh`), the boot's stages in order (`container/`) |
-| [drivers/cli/](drivers/cli) | the command line driver: `run.sh` (the launcher, in the uv environment), `main.py` (a run as a session with this terminal attached; `--list`, `--attach`, `--stop`: the sessions held on this machine) |
-| [drivers/orchestrator/](drivers/orchestrator) | the orchestrator driver: `main.py`, one long-running service per user, opening each orchestrator run's socket as its host stage asks and serving its agent the delegation contract there, checking every request; `serve.sh` starts it in the uv environment (its systemd unit's command, user or system) |
-| [drivers/web/](drivers/web) | **the web UI's server**, a driver: `main.py` (starts it), `api/` (the routes by resource, and their shapes in `api/models.py`), `front.py` and `proxy.py` (the guard, a tunnel to a plugin's server such as `code serve-web`, demo subdomains), `domain/` (sessions, projects, plugins, authentications, sign-ins: what the server is about, HTTP aside), `infra/` (paths, the plugin servers' sockets, files written in one step), `serve.sh` (starts it in the uv environment), `serve-oauth.sh` (the same behind Google sign-in) |
+| [drivers/cli/](drivers/cli) | the command line driver: `driver.json` (the `claude-sandbox` launcher), `run.sh` (the launcher, in the uv environment), `main.py` (a run as a session with this terminal attached; `--list`, `--attach`, `--stop`: the sessions held on this machine) |
+| [drivers/orchestrator/](drivers/orchestrator) | the orchestrator driver: `driver.json` (its unit, `claude-sandbox-orchestrator.service`, which may run as a system unit), `main.py`, one long-running service per user, opening each orchestrator run's socket as its host stage asks and serving its agent the delegation contract there, checking every request; `serve.sh` starts it in the uv environment (its systemd unit's command, user or system) |
+| [drivers/web/](drivers/web) | **the web UI's server**, a driver: `driver.json` (the `claude-sandbox-web` launcher and unit, `--no-web`, `--bind`), `setup.sh` (builds `web/`), `main.py` (starts it), `api/` (the routes by resource, and their shapes in `api/models.py`), `front.py` and `proxy.py` (the guard, a tunnel to a plugin's server such as `code serve-web`, demo subdomains), `domain/` (sessions, projects, plugins, authentications, sign-ins: what the server is about, HTTP aside), `infra/` (paths, the plugin servers' sockets, files written in one step), `serve.sh` (starts it in the uv environment), `serve-oauth.sh` (the same behind Google sign-in) |
 | [web/](web) | the web UI's pages — a React app (Vite, TypeScript): the dashboard and a session's chat (`src/pages`), their components by feature (`src/components`), `src/hooks`, `src/api`, `src/lib`, `src/styles` |
 | [agents/](agents) | the agents themselves |
 | [plugins/](plugins) | the plugins themselves |
@@ -1067,7 +1131,7 @@ session is started at (`start_session`'s) on its stdin, so the page knows no age
 The server needs only `python3` and [uv](https://docs.astral.sh/uv/) on the host (`serve.sh` keeps its environment in sync, [FastAPI](https://fastapi.tiangolo.com) on [uvicorn](https://www.uvicorn.org) among it); `gh` is not needed. The pages are one
 [React](https://react.dev) app in TypeScript, [web](web), built with [Vite](https://vite.dev)
 (Node 20 or later, with npm) into `web/dist`, which the server hands out: `./install.sh` builds
-it, as does `npm ci && npm run build` in `web`; until it is built the pages answer 503 and say
+it (the web driver's `setup.sh`), as does `npm ci && npm run build` in `web`; until it is built the pages answer 503 and say
 so. The app picks its page by the address — `/` the dashboard, `/chat#<id>` a session's
 conversation — and is grouped into `src/pages` (the two), `src/components`
 (by feature: `dashboard`, `chat`, `settings`, and `common` for what they share),
@@ -1182,7 +1246,7 @@ The agent controls it with its `dev-server` MCP tools (`status`, `start`, `stop`
 
 ### Orchestrator: delegation service
 
-- **What serves it** is [drivers/orchestrator](drivers/orchestrator): one long-running service per user, `claude-sandbox-orchestrator.service` (`install.sh` registers the systemd user unit; without a systemd user session, as when the web UI is a system service, `sudo ./install-host.sh --user NAME --checkout DIR` registers a system unit run as NAME, which `install.sh` then leaves be; or `drivers/orchestrator/serve.sh` by hand). It listens in `/tmp/claude-sandbox-delegation-<uid>` whatever started it, so a systemd service and a login shell find the same one (`$SANDBOX_DELEGATION_DIR` says elsewhere); as anyone may make that directory first, a client asks nothing there unless it is the user's alone (0700, not a link), and the service refuses to start in it otherwise. A run never starts it: the plugin's host stage (`delegation_serve`, the delegation service's) asks it to `open` a socket of the run's own, mounts the directory it answers with, and asks it to `close` it once the run is over (it also closes it by itself once the run's host stage is gone). [...] What it opened it keeps in `state/`, so a restart of the service opens the sockets again where the containers have them. It reaches the sessions through the driver interface's `sessions` (the session daemon), and checks every request on the host. Two ops reach further on the host, both through the driver interface and both with the run's starter's environment, as the web UI does the same for the same projects: `delete` runs `agents.forget_run` for a run whose last session it removed (each agent's `forget-run.sh`, which deletes what it kept of the run on this machine, as the dashboard's Delete does; the web server, which sees the run's last session go, ends the run's plugin servers itself: `follow()` in `drivers/web/domain/sessions.py`), and `wait` runs `run.sh --web --project P` (the project's enabled plugins' web stages, plugin code on the host) for the CI of the pull requests on its sessions' branches, in a background thread, one at a time per project, no oftener than the project's plugins ask (`web_poll`, else every 300 s). **What that means for security:** neither runs anything the container wrote or names but a project and a session (SEC-08, SEC-11): the project is one of the group's and of a session the orchestrator started (ORC-65), the run id that session's, and what runs is the user's installed plugin and agent code, never a path or an argument of the container's; what the container controls is only which of its own sessions, and when. It cannot make the host work harder than that: a run has one `wait` open at a time (a new one ends the open one, which answers `[]`), which holds one thread of the service and looks at the session daemon once a second, and a project is described no oftener than its plugins asked, however many waits there are. A shared cache of the pull requests' CI, which the web UI and the service would both read, is left for later: for now each describes the projects it needs.
+- **What serves it** is [drivers/orchestrator](drivers/orchestrator): one long-running service per user, `claude-sandbox-orchestrator.service`, a unit its `driver.json` declares and marks `system` (`install.sh` registers the systemd user unit; without a systemd user session, as when the web UI is a system service, `sudo ./install-host.sh --user NAME --checkout DIR` registers a system unit run as NAME, which `install.sh` then leaves be; or `drivers/orchestrator/serve.sh` by hand). It listens in `/tmp/claude-sandbox-delegation-<uid>` whatever started it, so a systemd service and a login shell find the same one (`$SANDBOX_DELEGATION_DIR` says elsewhere); as anyone may make that directory first, a client asks nothing there unless it is the user's alone (0700, not a link), and the service refuses to start in it otherwise. A run never starts it: the plugin's host stage (`delegation_serve`, the delegation service's) asks it to `open` a socket of the run's own, mounts the directory it answers with, and asks it to `close` it once the run is over (it also closes it by itself once the run's host stage is gone). [...] What it opened it keeps in `state/`, so a restart of the service opens the sockets again where the containers have them. It reaches the sessions through the driver interface's `sessions` (the session daemon), and checks every request on the host. Two ops reach further on the host, both through the driver interface and both with the run's starter's environment, as the web UI does the same for the same projects: `delete` runs `agents.forget_run` for a run whose last session it removed (each agent's `forget-run.sh`, which deletes what it kept of the run on this machine, as the dashboard's Delete does; the web server, which sees the run's last session go, ends the run's plugin servers itself: `follow()` in `drivers/web/domain/sessions.py`), and `wait` runs `run.sh --web --project P` (the project's enabled plugins' web stages, plugin code on the host) for the CI of the pull requests on its sessions' branches, in a background thread, one at a time per project, no oftener than the project's plugins ask (`web_poll`, else every 300 s). **What that means for security:** neither runs anything the container wrote or names but a project and a session (SEC-08, SEC-11): the project is one of the group's and of a session the orchestrator started (ORC-65), the run id that session's, and what runs is the user's installed plugin and agent code, never a path or an argument of the container's; what the container controls is only which of its own sessions, and when. It cannot make the host work harder than that: a run has one `wait` open at a time (a new one ends the open one, which answers `[]`), which holds one thread of the service and looks at the session daemon once a second, and a project is described no oftener than its plugins asked, however many waits there are. A shared cache of the pull requests' CI, which the web UI and the service would both read, is left for later: for now each describes the projects it needs.
 
 ### Orchestrator: starter environment
 

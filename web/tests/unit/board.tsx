@@ -6,7 +6,7 @@ import { DashboardContext, type DashboardActions } from '@ui/components/dashboar
 
 export function onBoard(ui: ReactNode) {
   const actions = {
-    start: vi.fn(async () => {}), stop: vi.fn(async () => {}), remove: vi.fn(async () => {}), show: vi.fn(), openItem: vi.fn(),
+    start: vi.fn(async () => {}), startItem: vi.fn(async () => {}), stop: vi.fn(async () => {}), remove: vi.fn(async () => {}), show: vi.fn(), openItem: vi.fn(),
     configure: vi.fn(async () => {}), configureSandbox: vi.fn(async () => {}),
     configureProjects: vi.fn(async () => {}), configureAgents: vi.fn(async () => {}), configureRoles: vi.fn(async () => {}), continueOn: vi.fn(),
   } satisfies DashboardActions;

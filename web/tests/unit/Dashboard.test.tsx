@@ -115,4 +115,58 @@ describe('Dashboard', () => {
     expect(container.querySelector('ul.ended a[href="https://example.com/pr/7"]')).toBeTruthy();
     expect(container.querySelectorAll('a[href="https://example.com/pr/8"]').length).toBe(1);
   });
+
+  describe("an issue's Resolve", () => {
+    const issue = (role?: string) => item({ url: 'https://example.com/issues/7', ref: '#7', title: 'Login fails',
+      start: { label: 'Resolve', task: 'Resolve GitHub issue #7.', ...(role ? { role } : {}) } });
+    const roles = [{ name: 'coder', label: 'Coder', description: 'Codes.', orchestrates: [] }, { name: 'lead', label: 'Lead', orchestrates: ['work'] }];
+    const board = (role?: string, them = roles) => {
+      const server = serve({
+        'GET /api/state': { ...state([], ['demo'], ['work'], { demo: 'work' }), roles: them },
+        'GET /api/projects/demo': project({ lists: [{ title: 'Issues', items: [issue(role)] }], repo: 'https://github.com/o/demo' }),
+        'POST /api/sessions': session({ id: 'new1' }),
+      });
+      vi.stubGlobal('fetch', vi.fn(server.fetch));
+      vi.stubGlobal('open', vi.fn(() => ({ close: vi.fn(), location: { replace: vi.fn() } })));
+      vi.stubGlobal('alert', vi.fn());
+      render(<Dashboard />);
+      return server;
+    };
+    const started = (server: ReturnType<typeof serve>) => server.calls.filter(([key]) => key === 'POST /api/sessions').map(([, body]) => body);
+    const resolveIt = async () => fireEvent.click(await screen.findByRole('button', { name: 'Resolve' }));
+
+    it('asks which role while none is set, starts nothing on Cancel, and a session on the project as a role picked (WEB-177, WEB-178, WEB-183)', async () => {
+      const server = board();
+      await resolveIt();
+      const prompt = await screen.findByRole('dialog', { name: 'Resolve: as which role?' });
+      expect([...prompt.querySelectorAll('li')].map(li => li.textContent)).toEqual(['CoderCodes.', 'Lead']);
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Resolve: as which role?' })).toBeNull());
+      expect(started(server)).toEqual([]);
+      await resolveIt();
+      fireEvent.click(await screen.findByRole('button', { name: /Coder/ }));
+      await vi.waitFor(() => expect(started(server)).toEqual([{ project: 'demo', kind: 'run', role: 'coder', task: 'Resolve GitHub issue #7.' }]));
+    });
+
+    it("starts the project group's run, told the project and its repo, as a role orchestrating it, set or picked (WEB-176, WEB-181, WEB-182)", async () => {
+      const server = board('lead');
+      await resolveIt();
+      await vi.waitFor(() => expect(started(server)).toEqual([{ group: 'work', kind: 'run', role: 'lead',
+        task: 'This is for the project demo (repo: https://github.com/o/demo): start the sessions on it there.\n\nResolve GitHub issue #7.' }]));
+      expect(screen.queryByRole('dialog', { name: 'Resolve: as which role?' })).toBeNull();  // set: not asked
+    });
+
+    it('runs as the one role there is without asking (WEB-179)', async () => {
+      const server = board(undefined, [roles[0]!]);
+      await resolveIt();
+      await vi.waitFor(() => expect(started(server)).toEqual([{ project: 'demo', kind: 'run', role: 'coder', task: 'Resolve GitHub issue #7.' }]));
+    });
+
+    it('starts nothing on a role there is not, saying so (WEB-180)', async () => {
+      const server = board('ghost');
+      await resolveIt();
+      await vi.waitFor(() => expect(alert).toHaveBeenCalledWith(expect.stringMatching(/'ghost'.*General settings/)));
+      expect(started(server)).toEqual([]);
+    });
+  });
 });

@@ -530,10 +530,17 @@ def test_web_describes_the_project_on_stdout_alone_and_builds_nothing(orchestrat
     config = {**BASE, "agents": {"claude": {"auth": "nobody"}}}  # cannot start yet: still described
     assert orchestrate("--web", config=config) == 0
     out, err = capsys.readouterr()
-    assert json.loads(out) == {"lists": [], "agent": "claude", "plugins": ["demo"]}
+    assert json.loads(out) == {"lists": [], "agent": "claude", "plugins": ["demo"], "repo": ""}
     assert "📄 Project config" in err and "⚙️  Project settings" in err
     [web] = orchestrate.stages
     assert (web.mode, web.stdout, web.finished, orchestrate.calls) == ("web", runs.sys.stderr, True, [])
+
+
+def test_web_tells_the_projects_repo(orchestrate, projects, capsys):
+    """For Resolve's first message to a project group's run (WEB-182): the core's REPO_URL."""
+    projects("https://github.com/acme/app.git")
+    assert orchestrate("--project", "app", "--web", config=None) == 0
+    assert json.loads(capsys.readouterr().out)["repo"] == "https://github.com/acme/app.git"
 
 
 def test_web_is_not_validated(sb, orchestrate, capsys):

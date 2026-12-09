@@ -194,7 +194,12 @@ def test_roles_are_made_and_every_project_may_be_started_as_each(ui):
         assert role("coder", {"groupSettings": {"work": {"plugins": {"git-workspace": git}}}}).status == 400
     json.load(role("reviewer", {}))
     state = json.load(ui("/api/state"))
-    assert state["roles"] == [{"name": "coder", "label": "Coder"}, {"name": "reviewer"}]
+    assert state["roles"] == [{"name": "coder", "label": "Coder", "orchestrates": []}, {"name": "reviewer", "orchestrates": []}]
+    # TOK-53, WEB-185: the role Resolve runs as, this machine's: one roles.json holds, else refused naming it.
+    resolve = lambda r: ui("/api/settings", json.dumps({"groups": ["work", "home"], "plugins": {"token-auth": {"resolveRole": r}}}).encode(), "PUT")  # noqa: E731
+    assert json.load(resolve("reviewer"))["config"]["plugins"] == {"token-auth": {"resolveRole": "reviewer"}}
+    refused = resolve("ghost")
+    assert refused.status == 400 and "no role 'ghost'" in refused.read().decode()
     assert role("coder", method="DELETE").status == 200 and role("coder", method="DELETE").status == 404
 
     settings = lambda body: ui("/api/settings", json.dumps(body).encode(), "PUT")  # noqa: E731
@@ -236,7 +241,7 @@ def test_token_auth_takes_one_token_per_kind_of_its_kind(ui):
     put = lambda tokens: ui("/api/roles/coder", json.dumps(
         {"groupSettings": {"work": {"plugins": {"token-auth": {"tokens": tokens}}}}}).encode(), "PUT")  # noqa: E731
     got = json.load(ui("/api/roles"))
-    [tokens] = next(p for p in got["plugins"] if p["name"] == "token-auth")["settings"]
+    [tokens] = [s for s in next(p for p in got["plugins"] if p["name"] == "token-auth")["settings"] if s["key"] == "tokens"]
     assert tokens["kinds"] == ["github-app", "gcp-service-account"] and tokens["scope"] == "role"  # their names: the variables are run.sh's
     good = [{"kind": "github-app", "auth": "coder"}, {"kind": "gcp-service-account", "auth": "data"}]
     assert put(good).status == 200 and json.loads(file.read_text())["coder"]["groupSettings"]["work"]["plugins"]["token-auth"] == {"tokens": good}

@@ -65,8 +65,9 @@ _web_items() {
   jq -c --arg plugin "${PLUGIN_NAME:-}" 'map(if .on_delete then .on_delete.plugin = $plugin else . end)' <<<"$1"
 }
 
-# web_list <title> <json-array>: a section of links on the project's band. `start` ({label, task})
-# puts a button on an item that starts a session with `task` as the agent's first message.
+# web_list <title> <json-array>: a section of links on the project's band. `start` ({label, task, role?})
+# puts a button on an item that starts a session with `task` as the agent's first message, as
+# `role` where it names one (else the page asks for one).
 web_list() {
   WEB_JSON=$(jq -c --arg title "$1" --argjson items "$(_web_items "$2")" \
     '.lists += [{title: $title, items: $items}]' <<<"$WEB_JSON")

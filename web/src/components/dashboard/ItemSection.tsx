@@ -7,7 +7,7 @@ import { useDashboardActions } from './DashboardContext';
 /** A listed item: a link to its page, and what can be started from it (its run resumed, a
  *  session on its task: an issue's Resolve). */
 function ItemRow({ project, item: i }: { project: string; item: Item }) {
-  const { start, openItem } = useDashboardActions();
+  const { start, startItem, openItem } = useDashboardActions();
   return (
     <li>
       <a href={i.url} target="_blank" rel="noopener" onClick={e => openItem(e, i)} title={tip(i)}>
@@ -17,7 +17,7 @@ function ItemRow({ project, item: i }: { project: string; item: Item }) {
         {i.title}
       </a>
       {i.run_id && <BusyButton onClick={() => start({ project, kind: 'resume', run_id: i.run_id! })}>Resume</BusyButton>}
-      {i.start && <BusyButton onClick={() => start({ project, kind: 'run', task: i.start!.task })} title={i.start.task}>{i.start.label}</BusyButton>}
+      {i.start && <BusyButton onClick={() => startItem(project, i.start!)} title={i.start.task}>{i.start.label}</BusyButton>}
     </li>
   );
 }

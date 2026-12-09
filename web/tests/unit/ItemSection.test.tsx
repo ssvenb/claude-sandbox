@@ -16,13 +16,14 @@ describe('ItemSection', () => {
     expect(actions.openItem).toHaveBeenCalled();
   });
 
-  it("resumes an item's run, and starts a session on its task", async () => {
+  it("resumes an item's run, and starts what its start button offers", async () => {
     const { actions } = onBoard(<ItemSection project="/p" list={{ title: 'x', items: [
       item({ run_id: 'r1' }), item({ start: { label: 'Resolve', task: 'Fix issue #7' } }),
     ] }} />);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume' })); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resolve' })); });
-    expect(actions.start.mock.calls).toEqual([
-      [{ project: '/p', kind: 'resume', run_id: 'r1' }], [{ project: '/p', kind: 'run', task: 'Fix issue #7' }]]);
+    expect(actions.start.mock.calls).toEqual([[{ project: '/p', kind: 'resume', run_id: 'r1' }]]);
+    // Resolve: the dashboard picks its role and what it starts (WEB-176..WEB-183).
+    expect(actions.startItem.mock.calls).toEqual([['/p', { label: 'Resolve', task: 'Fix issue #7' }]]);
   });
 });

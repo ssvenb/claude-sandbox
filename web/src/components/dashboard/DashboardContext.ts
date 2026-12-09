@@ -1,10 +1,12 @@
 import { createContext, useContext, type MouseEvent } from 'react';
-import type { Item, NewSession, Session } from '../../api/types';
+import type { Item, NewSession, Session, Start } from '../../api/types';
 
 /** What the dashboard's buttons do. Whatever opens a tab opens it inside the click. */
 export interface DashboardActions {
   /** Starts a session, in a new tab. */
   start: (what: NewSession) => Promise<void>;
+  /** Starts what a project's item offers (an issue's Resolve): as its role, else one the user picks. */
+  startItem: (project: string, start: Start) => Promise<void>;
   stop: (s: Session) => Promise<void>;
   remove: (s: Session) => Promise<void>;
   /** A session's page, in its one tab. */

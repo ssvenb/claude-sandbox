@@ -13,6 +13,14 @@
   },
   "settings": [
     {
+      "key": "resolveRole",
+      "scope": "system",
+      "type": "role",
+      "label": "Resolve issues as",
+      "description": "The role an issue's Resolve button on the dashboard runs as. Unset: it asks each time (with more than one role). A role that is an orchestrator for the project's group starts a new run of the group, told the project and its repo, instead of a session on the project.",
+      "placeholder": "Ask each time"
+    },
+    {
       "key": "tokens",
       "scope": "role",
       "type": "list",

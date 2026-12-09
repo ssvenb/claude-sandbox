@@ -147,6 +147,19 @@ def test_github_lists_pull_requests_and_issues_and_git_workspace_ties_them_to_ru
     assert "run_id" not in described("token-auth")["run_items"][0]
 
 
+def test_resolve_runs_as_the_machines_resolve_role_and_asks_while_it_is_unset(sb, described, github):
+    """TOK-53: an issue's Resolve carries .plugins["token-auth"].resolveRole as its role; unset, none (the page asks, WEB-177)."""
+    sb.env["REPO_URL"] = "https://github.com/o/r"
+    github.issues = GH_ISSUES
+    [issue] = described("token-auth")["lists"][0]["items"]
+    assert "role" not in issue["start"]
+    sb.config({"plugins": {"token-auth": {"resolveRole": "reviewer"}}})  # this machine's settings.json, by its scope
+    assert '"resolveRole"' in (sb.tmp / "settings.json").read_text()
+    [issue] = described("token-auth")["lists"][0]["items"]
+    assert issue["start"]["role"] == "reviewer" and issue["start"]["label"] == "Resolve"
+    assert issue["start"]["task"].startswith("Resolve GitHub issue #7")
+
+
 def test_a_failing_github_api_becomes_a_note_on_the_page(sb, described, github):
     sb.env["REPO_URL"] = "https://github.com/o/r"  # the project's
     github.fail = 401

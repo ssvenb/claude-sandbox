@@ -9,6 +9,8 @@ export interface FormHandle {
   /** The roles there are (roles.json), for a list of them, and the one the form is of, if any. */
   roles?: string[];
   role?: string;
+  /** Each role's label, where it has one: what a dropdown of roles shows. */
+  roleLabels?: Record<string, string>;
 }
 
 export const FormContext = createContext<FormHandle | null>(null);

@@ -66,9 +66,9 @@ if [ -n "${WEB_ACTION:-}" ]; then
 fi
 
 # github_items <open|merged|issues> <jq: one entry → one item>: the items of that list of
-# `github list`'s, in github_items.
+# `github list`'s, in github_items ($role: resolve_role, the role an issue's Resolve runs as).
 github_items() {
-  github_items=$(jq -c ".$1 | map($2)" <<<"$github_out")
+  github_items=$(jq -c --arg role "${resolve_role:-}" ".$1 | map($2)" <<<"$github_out")
 }
 
 # A pull request's CI, from its checks (CheckRun: status + conclusion) and commit statuses
@@ -105,8 +105,11 @@ web_run_items "$github_items"
 # Resolve: a session told to fix the issue, reading it in full itself (the title is all we send)
 # and asking the user whatever questions or decisions the issue leaves open;
 # seeing its pull request's CI through to green is in every session's briefing (agent-init.sh).
+# It runs as this machine's resolveRole where that names one (TOK-53); unset, the page asks.
+resolve_role=$(plugin_config .resolveRole)
 # shellcheck disable=SC2016  # jq, not shell
-github_items issues '{ref: "#\(.number)", title, url, start: {label: "Resolve",
-  task: "Resolve GitHub issue #\(.number): \(.title) (\(.url)). Read it in full first, with its comments: `gh issue view \(.number) --comments`. If it lists any open questions or decisions, ask the user about each before you change anything. Then fix it: make the change, add or update tests and run them, commit, push your branch and open a pull request whose description says \"Closes #\(.number)\"."}}'
+github_items issues '{ref: "#\(.number)", title, url, start: ({label: "Resolve",
+  task: "Resolve GitHub issue #\(.number): \(.title) (\(.url)). Read it in full first, with its comments: `gh issue view \(.number) --comments`. If it lists any open questions or decisions, ask the user about each before you change anything. Then fix it: make the change, add or update tests and run them, commit, push your branch and open a pull request whose description says \"Closes #\(.number)\"."}
+  + (if $role == "" then {} else {role: $role} end))}'
 web_list Issues "$github_items"
 return 0

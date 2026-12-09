@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getAuth, getConfig, getGroup, getGroups, getMachine, getRoles } from '../api/sessions';
 import { groupsOf } from '../components/settings/slots';
-import type { Session } from '../api/types';
+import type { Session, Start } from '../api/types';
 import { Loading } from '../components/common/Spinner';
 import { ThemeSwitch } from '../components/common/ThemeSwitch';
 import { BoardMenu, BoardMenuButton } from '../components/dashboard/BoardMenu';
@@ -14,6 +14,7 @@ import { NewSession, type Branches, type Pick } from '../components/dashboard/Ne
 import { NoProjects } from '../components/dashboard/NoProjects';
 import { ProjectPanel } from '../components/dashboard/ProjectPanel';
 import { Orchestrators } from '../components/dashboard/Orchestrators';
+import { RolePrompt } from '../components/dashboard/RolePrompt';
 import { RunningSessions } from '../components/dashboard/RunningSessions';
 import { SettingsDialog } from '../components/settings/SettingsDialog';
 import { useSettingsWindow } from '../hooks/useSettingsWindow';
@@ -21,6 +22,8 @@ import { projectName, startedBy } from '../lib/session';
 import { useDashboard } from '../hooks/useDashboard';
 import { branchesIn, endedIn, isLive, listedIn, runsFor, tiedItems } from '../lib/board';
 import { branchChoices, branchOf } from '../lib/branches';
+import { roleFor, sessionFor } from '../lib/resolve';
+import type { RoleInfo } from '../api/types';
 
 export default function Dashboard() {
   const board = useDashboard();
@@ -36,8 +39,8 @@ export default function Dashboard() {
     return { roles, role, groups: groupsOf(machine) };
   }), [open]);
   const configureSandbox = useCallback(() => open([{ label: 'General' }], async () => {
-    const [auth, machine] = await Promise.all([getAuth(), getMachine()]);
-    return { auth, machine };
+    const [auth, machine, roles] = await Promise.all([getAuth(), getMachine(), getRoles()]);
+    return { auth, machine, roles };
   }), [open]);
   const configureProjects = useCallback(() => open([{ label: 'Projects' }], async () => ({ projects: (await getGroups()).groups })), [open]);
   const editGroup = useCallback((group: string) => void open([{ label: 'Projects' }, { label: group }], async () => ({ group, declared: await getGroup(group) })), [open]);
@@ -48,8 +51,27 @@ export default function Dashboard() {
     setPick(p => ({ project, branch, n: (p?.n ?? 0) + 1 }));
     window.scrollTo({ top: 0 });
   }, []);
-  const actions = useMemo<DashboardActions>(() => ({ start, stop, remove, show, openItem, configure, configureSandbox, configureProjects, configureAgents, configureRoles, continueOn }),
-    [start, stop, remove, show, openItem, configure, configureSandbox, configureProjects, configureAgents, configureRoles, continueOn]);
+  // An item's start (an issue's Resolve): as its role, else the one picked in a prompt where there
+  // are several; then a session on the project, or the run of its group where the role orchestrates
+  // that group (WEB-176..WEB-183).
+  const [asking, setAsking] = useState<{ what: string; roles: RoleInfo[]; answer: (role: string | null) => void }>();
+  const startItem = useCallback(async (project: string, item: Start) => {
+    const choice = roleFor(item, state.roles);
+    if ('error' in choice) {
+      alert(choice.error);
+      return;
+    }
+    const role = 'ask' in choice
+      ? await new Promise<string | null>(answer => setAsking({ what: item.label, roles: choice.ask, answer }))
+      : choice.role;
+    setAsking(undefined);
+    if (role === null) return;  // cancelled: nothing starts
+    await start(sessionFor(project, item.task, role, {
+      groups: state.groups ?? [], projectGroups: state.project_groups, roles: state.roles, repo: plugins[project]?.repo,
+    }));
+  }, [state, plugins, start]);
+  const actions = useMemo<DashboardActions>(() => ({ start, startItem, stop, remove, show, openItem, configure, configureSandbox, configureProjects, configureAgents, configureRoles, continueOn }),
+    [start, startItem, stop, remove, show, openItem, configure, configureSandbox, configureProjects, configureAgents, configureRoles, continueOn]);
   // …asked by a session's page: /?continue=<session id>, once its project's branches are known.
   const asked = new URLSearchParams(location.search).get('continue');
   const askedSession = asked ? state.sessions.find(s => s.id === asked) : undefined;
@@ -115,6 +137,7 @@ export default function Dashboard() {
           </>
         )}
       </main>
+      {asking && <RolePrompt what={asking.what} roles={asking.roles} onPick={asking.answer} />}
       <SettingsDialog settings={settings} onClose={close} onEditRole={editRole} onEditGroup={editGroup} onEditProject={p => void configure(p)} onOpenProjects={() => void configureProjects()} onOpenRoles={() => void configureRoles()} onSaved={project => (project ? [project] : state.projects).forEach(p => void reload(p))} />
     </DashboardContext>
   );

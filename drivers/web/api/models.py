@@ -156,6 +156,7 @@ class PluginResult(Shape):
 class Start(Shape):
     label: str
     task: str
+    role: Optional[str] = Field(None, description="The role it runs as; none: the page asks for one")
 
 
 class Item(Shape):
@@ -197,6 +198,7 @@ class ProjectInfo(Shape):
     session_items: Optional[List[Item]] = None
     branches: Optional[List[Branch]] = Field(None, description="Its remote's branches, as a plugin listed them; none listed: null")
     branches_error: Optional[str] = Field(None, description="Why its branches could not be listed")
+    repo: Optional[str] = Field(None, description="Its repo (the core's REPO_URL): a git URL, or none")
 
 
 class Context(Shape):
@@ -240,6 +242,7 @@ class RoleInfo(Shape):
     name: str
     label: Optional[str] = None
     description: Optional[str] = None
+    orchestrates: List[str] = Field([], description="The project groups it is an orchestrator for: Resolve starts the group's run as it")
 
 
 class AppState(Shape):

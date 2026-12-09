@@ -90,6 +90,19 @@ def test_a_plugin_run_by_its_settings_runs_by_its_groups_or_its_roles(sb, fake_p
     assert resolve(sb, root) == "git"
 
 
+def test_a_plugin_run_by_its_settings_is_not_run_by_this_machines_settings(sb, fake_plugins):
+    """PLG-04: the project's file, its group's and its role's run it; a machine-wide setting
+    (token-auth's resolveRole, TOK-53) is every project's and runs it for none."""
+    fake_plugins("tokens", enabledBy="settings", settings=[{"key": "tokens", "type": "list", "scope": "role"},
+                                                            {"key": "resolveRole", "type": "role", "scope": "system"}])
+    sb.env["PLUGIN_ROOT"] = str(fake_plugins.root)
+    sb.config({"plugins": {"tokens": {"resolveRole": "coder"}}})
+    assert '"resolveRole"' in (sb.tmp / "settings.json").read_text()
+    assert resolve(sb, fake_plugins.root) == ""
+    sb.config({"plugins": {"tokens": {"resolveRole": "coder", "tokens": [{"kind": "k"}]}}})
+    assert resolve(sb, fake_plugins.root) == "tokens"
+
+
 def test_a_plugin_run_by_its_settings_has_no_switch(sb, fake_plugins):
     fake_plugins("proxy", enabledBy="settings", settings=[{"key": "routes", "type": "list"}])
     sb.config({"plugins": {"proxy": {"enabled": True}}})

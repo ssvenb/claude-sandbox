@@ -255,7 +255,7 @@ def run(opts: dict) -> int:
         # (no App key, say) still has pull requests to show.
         stage = Stage(STAGE_SH, "web", env=stage_env, stdout=sys.stderr)
         stage.finish()
-        print(json.dumps({**stage.report.json("web.json"), "agent": agent.name, "plugins": names}, separators=(",", ":"),
+        print(json.dumps({**stage.report.json("web.json"), "agent": agent.name, "plugins": names, "repo": env["REPO_URL"]}, separators=(",", ":"),
                          ensure_ascii=False), flush=True)
         return 0
 

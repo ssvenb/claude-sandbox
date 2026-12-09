@@ -657,7 +657,8 @@ container reads it under `/run/credentials`. A plugin that reads a file there re
 Sourced by `run.sh --web`, which the web UI runs in a project to learn what to draw for it. The
 agent and the plugins are resolved exactly as for a run — same project settings — but nothing is validated, built or started, so keep it quick and never `die` over
 something a run would need. The web UI itself knows nothing about any plugin: it draws what these
-calls describe.
+calls describe. Beside it, `run.sh --web` says the project's agent, its plugins and its repo (the
+core's `REPO_URL`), which Resolve names to a project group's run (WEB-182).
 
 The page has two places for what a plugin shows: **sections** of the project's panel (pull
 requests, issues, …) and a **session's window**, where an item is a small

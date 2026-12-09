@@ -46,6 +46,17 @@ describe('SettingsDialog', () => {
     expect(screen.getByRole('button', { name: 'Update and restart', hidden: true })).toBeTruthy();  // the server's update: a row of its section
   });
 
+  it("shows the role Resolve runs as on the General sheet: a dropdown of the roles by label, 'Ask each time' while unset (TOK-53, WEB-184)", () => {
+    const tokenAuth = { name: 'token-auth', title: 'Authentication methods', scope: 'project',
+      settings: [{ key: 'resolveRole', type: 'role', label: 'Resolve issues as', scope: 'system', placeholder: 'Ask each time' }] };
+    const roles = { ...declared, file: '/c/roles.json', config: { coder: { label: 'Coder' }, reviewer: {} } };
+    render(<SettingsDialog settings={{ ...sandbox, machine: { ...machine, plugins: [...machine.plugins, tokenAuth] } as ProjectConfig, roles }}
+      onClose={vi.fn()} onSaved={vi.fn()} />);
+    const select = screen.getByRole('combobox', { name: 'Resolve issues as', hidden: true }) as HTMLSelectElement;
+    expect([...select.options].map(o => o.textContent)).toEqual(['Ask each time', 'Coder', 'reviewer']);
+    expect(select.value).toBe('');
+  });
+
   it("is the agents' settings on this machine alone, saved whole", async () => {
     vi.mocked(saveMachine).mockClear();
     const { container } = render(<SettingsDialog settings={{ opening: 1, agents: machine }} onClose={vi.fn()} onSaved={vi.fn()} />);

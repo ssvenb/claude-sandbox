@@ -1197,7 +1197,7 @@ def test_a_changed_files_diff_shows_over_the_chat_side_by_side_or_in_one_column(
     tab.click("#changes .file:has-text('app.py')")
     tab.wait_for_selector("#diff table.unified")
     assert tab.is_hidden("#changes")  # the list made way for it
-    assert [c[-1] for c in cells()] == ["@@ -1,2 +1,1 @@", "a", "b", "changed again"]  # asked afresh: the file as it is now
+    assert [c[-1] for c in cells()] == ["@@ -1,2 +1 @@", "a", "b", "changed again"]  # asked afresh: the file as it is now
 
 
 def test_the_menus_sign_in_to_claude_opens_its_page_and_takes_the_code_in_a_dialog(board, tmp_path):

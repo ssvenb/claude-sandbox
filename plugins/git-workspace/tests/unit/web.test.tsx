@@ -1,8 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Changes, type ChangedFile } from '../../web/Changes';
-import { FileDiff } from '../../web/FileDiff';
-import { patchRows as diffRows } from '@ui/lib/diff';
+import { FileDiff, rows as diffRows } from '../../web/FileDiff';
 import ui from '../../web/index';
 import { serve, session } from '../../../../web/tests/unit/fixtures';
 
@@ -119,6 +118,12 @@ describe('FileDiff', () => {
   const show = (f = file('f', 1, 2)) => render(<FileDiff session="ab12" file={f} onClose={() => {}} />);
   const table = (el: Element) => [...el.querySelectorAll('tr')].map(r => [...r.children].map(c => c.textContent).join('|'));
 
+  it('reads hunks after the file header, a line starting with --- or +++ inside one being a line', () => {
+    const two = 'diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@ def f():\n--- x\n++++ y\n@@ -10,2 +10 @@\n 9\n-10\n';
+    expect(diffRows(two, false).map(r => (typeof r === 'string' ? r : `${(r as { kind: string }).kind}:${(r as { text: string }).text}:${(r as { old: number }).old ?? (r as { new: number }).new}`)))
+      .toEqual(['@@ -1 +1 @@ def f():', 'del:-- x:1', 'add:+++ y:1', '@@ -10,2 +10 @@', 'same:9:10', 'del:10:11']);
+  });
+
   it('pairs old lines with new ones side by side, numbered, each hunk under its header', () => {
     const at = (l: unknown) => l && (l as { text: string }).text;
     expect(diffRows(DIFF, true).map(r => (Array.isArray(r) ? r.map(at) : r))).toEqual(
@@ -166,9 +171,6 @@ describe('FileDiff', () => {
     server.routes[ROUTE] = new Error('gone');
     const failed = show().container;
     await vi.waitFor(() => expect(failed.textContent).toContain('could not be fetched'));
-    server.routes[ROUTE] = { result: '@@ -1,9 +1 @@\n-x\n' };  // nothing jsdiff reads
-    const odd = show().container;
-    await vi.waitFor(() => expect(odd.textContent).toContain('could not be fetched'));
   });
 
   it('asks once: the file stays as it was when clicked', async () => {

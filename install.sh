@@ -284,16 +284,23 @@ if have systemctl; then
   oservice=claude-sandbox-orchestrator.service
   ounits="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
   ostart="ExecStart=$here/drivers/orchestrator/serve.sh"
-  if [ -f "$ounits/$oservice" ] && ! grep -qxF "$ostart" "$ounits/$oservice"; then
+  if systemctl cat "$oservice" >/dev/null 2>&1; then
+    # install-host.sh --checkout's. A user unit beside it would want the one socket: the second to
+    # start would fail, and restart, forever.
+    if [ -f "$ounits/$oservice" ]; then
+      systemctl --user disable --now "$oservice" >/dev/null 2>&1 || true
+      rm -f "$ounits/$oservice"
+      systemctl --user daemon-reload >/dev/null 2>&1 || true
+      warn "$oservice: a user unit beside the system one, disabled and removed ($ounits/$oservice)"
+    fi
+    ok "$oservice (system service)"
+  elif [ -f "$ounits/$oservice" ] && ! grep -qxF "$ostart" "$ounits/$oservice"; then
     sed -i "s|^ExecStart=.*|$ostart|" "$ounits/$oservice"
     systemctl --user daemon-reload
     systemctl --user restart "$oservice" || true
     ok "$oservice (now runs $here/drivers/orchestrator/serve.sh)"
   elif systemctl --user cat "$oservice" >/dev/null 2>&1; then
     ok "$oservice (already registered)"
-  elif systemctl cat "$oservice" >/dev/null 2>&1; then
-    # install-host.sh --checkout's: a user unit beside it would want the one socket.
-    ok "$oservice (system service)"
   elif systemctl --user show-environment >/dev/null 2>&1; then
     mkdir -p "$ounits"
     # PATH as this shell has it: the sessions it starts run docker, uv, git and jq.
@@ -313,9 +320,12 @@ UNIT
     systemctl --user daemon-reload
     systemctl --user enable --now "$oservice"
     ok "$oservice (user service)"
+  elif [ -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
+    # systemd runs, but not for this user (a web UI that is a system service, say): an error, not a
+    # warning the dashboard's update would pass over, as every orchestrator run would fail.
+    die "no systemd user session to register $oservice with: run: sudo $(printf '%q ' "${host_cmd[@]}")--checkout $(printf '%q' "$here")"
   else
-    # An error, not a warning the dashboard's update would pass over: every orchestrator run would fail.
-    die "no systemd user session to register $oservice with (a web UI that is a system service, say): run: sudo ${host_cmd[*]} --checkout $here"
+    warn "no systemd running: $oservice not registered; start $here/drivers/orchestrator/serve.sh yourself for orchestrator runs."
   fi
 fi
 

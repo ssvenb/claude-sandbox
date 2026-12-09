@@ -180,12 +180,31 @@ def test_install_host_registers_the_orchestrator_as_a_system_service_of_the_chec
     done = host.install_host("--checkout", REPO)
     assert done.returncode == 0, done.stdout + done.stderr
     unit = (host.units / "claude-sandbox-orchestrator.service").read_text().splitlines()
-    assert "User=svc" in unit and f"ExecStart={REPO}/drivers/orchestrator/serve.sh" in unit and "Restart=on-failure" in unit
+    assert "User=svc" in unit and f'ExecStart="{REPO}/drivers/orchestrator/serve.sh"' in unit and "Restart=on-failure" in unit
     assert "WantedBy=multi-user.target" in unit
     assert "systemctl enable --now claude-sandbox-orchestrator.service" in done.log
     again = host.install_host("--checkout", REPO)
     assert again.returncode == 0, again.stdout + again.stderr
     assert calls(again, "systemctl daemon-reload", "systemctl enable", "systemctl try-restart") == []
+
+
+def test_install_host_s_orchestrator_unit_runs_with_the_users_own_tools_from_any_checkout_path(host, tmp_path):
+    """uv is in ~NAME/.local/bin; a path with a space stays one argument; a user unit beside it is said (ORC-88)."""
+    host.root()
+    home = tmp_path / "svc-home"
+    (home / ".config/systemd/user").mkdir(parents=True)
+    (home / ".config/systemd/user/claude-sandbox-orchestrator.service").write_text("[Service]\n")
+    host.stub("getent", f'[ "$1 $2" = "passwd svc" ] && echo "svc:x:1001:1001::{home}:/bin/sh"\n')
+    checkout = tmp_path / "my checkout"
+    (checkout / "drivers/orchestrator").mkdir(parents=True)
+    (checkout / "drivers/orchestrator/serve.sh").write_text("#!/bin/sh\n")
+    (checkout / "drivers/orchestrator/serve.sh").chmod(0o755)
+    done = host.install_host("--checkout", checkout)
+    assert done.returncode == 0, done.stdout + done.stderr
+    unit = (host.units / "claude-sandbox-orchestrator.service").read_text().splitlines()
+    assert f'ExecStart="{checkout}/drivers/orchestrator/serve.sh"' in unit
+    assert next(u for u in unit if u.startswith("Environment=")).startswith(f'Environment="PATH={home}/.local/bin:')
+    assert "svc also has a user unit claude-sandbox-orchestrator.service" in done.stderr
 
 
 def test_install_host_refuses_a_checkout_without_the_orchestrator_before_changing_anything(host, tmp_path):
@@ -266,8 +285,9 @@ def test_with_the_host_ready_it_installs_without_calling_sudo(host):
     done = host.install()
     assert done.returncode == 0, done.stdout + done.stderr
     assert "does not answer" not in done.stderr and "does not list it as a runtime" not in done.stderr
-    # Nothing machine-wide: a user's own service (the orchestrator's, systemctl --user) is not root's.
-    assert [c for c in calls(done, "sudo", "apt-get", "usermod", "systemctl") if not c.startswith("systemctl --user")] == []
+    # Nothing machine-wide: a user's own service (the orchestrator's, systemctl --user) is not root's,
+    # and `systemctl cat` only reads whether root registered it (install-host.sh --checkout).
+    assert [c for c in calls(done, "sudo", "apt-get", "usermod", "systemctl") if not c.startswith(("systemctl --user", "systemctl cat "))] == []
     assert "uv sync" in "\n".join(done.log)
 
 
@@ -303,7 +323,7 @@ def test_a_small_build_cache_is_said_with_the_install_host_command_and_left_alon
     done = host.install()
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Docker's build cache is not set up" in done.stderr and f"run: sudo {HOST_CMD}" in done.stderr
-    assert done.keep == "2GB" and [c for c in calls(done, "sudo", "systemctl") if not c.startswith("systemctl --user")] == ["sudo -n true"]
+    assert done.keep == "2GB" and [c for c in calls(done, "sudo", "systemctl") if not c.startswith(("systemctl --user", "systemctl cat "))] == ["sudo -n true"]
 
 
 def test_with_yes_and_working_sudo_it_runs_install_host_for_this_user_first(host):
@@ -351,12 +371,33 @@ def test_a_system_orchestrator_service_is_left_be_without_a_user_one_beside_it(h
     assert calls(done, "systemctl --user enable", "systemctl --user daemon-reload") == []
 
 
+def test_a_user_orchestrator_unit_beside_a_system_one_is_disabled(host):
+    """Both would want the one socket: the second to start fails, and restarts, forever (ORC-90)."""
+    user_unit = host.tmp / "home/.config/systemd/user/claude-sandbox-orchestrator.service"
+    user_unit.parent.mkdir(parents=True)
+    user_unit.write_text(f"[Service]\nExecStart={REPO}/drivers/orchestrator/serve.sh\n")
+    host.stub("systemctl", 'case "$1 $2" in "cat claude-sandbox-orchestrator.service") exit 0 ;; esac\n')
+    done = host.install()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "systemctl --user disable --now claude-sandbox-orchestrator.service" in done.log
+    assert not user_unit.exists() and "claude-sandbox-orchestrator.service (system service)" in done.stdout
+
+
+def test_where_systemd_does_not_run_a_missing_orchestrator_service_is_only_said(host):
+    """A container, WSL without systemd: install-host.sh could not register it either (ORC-89)."""
+    host.stub("systemctl", 'case "$*" in *cat*|*show-environment*) exit 1 ;; esac\n')
+    host.systemd.rmdir()
+    done = host.install()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "claude-sandbox-orchestrator.service not registered" in done.stderr
+
+
 def test_without_a_user_session_or_a_system_service_it_fails_naming_install_host_with_the_checkout(host):
     """Not a warning the dashboard's update would pass over (ORC-89): orchestrator runs would all fail."""
     host.stub("systemctl", 'case "$*" in *cat*|*show-environment*) exit 1 ;; esac\n')
     done = host.install()
     assert done.returncode == 1
-    assert f"sudo {HOST_CMD} --checkout {REPO}" in done.stderr
+    assert f"sudo {HOST_CMD} --checkout {REPO}" in done.stderr  # no space in it: %q leaves it as it is
     assert not (host.tmp / "home/.config/systemd/user/claude-sandbox-orchestrator.service").exists()
 
 

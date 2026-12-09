@@ -232,7 +232,7 @@ Description=claude-sandbox orchestrator service (the delegation contract for orc
 
 [Service]
 User=$USER_NAME
-ExecStart=$CHECKOUT/drivers/orchestrator/serve.sh
+ExecStart="$CHECKOUT/drivers/orchestrator/serve.sh"
 Environment="PATH=${home:+$home/.local/bin:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 Restart=on-failure
 RestartSec=5
@@ -248,6 +248,10 @@ UNIT
     else
       systemctl is-active --quiet "$oservice" || systemctl enable --now "$oservice"
       ok "$oservice"
+    fi
+    # Read, never touched (a home directory): NAME's install.sh disables it, next time it runs.
+    if [ -n "$home" ] && [ -f "$home/.config/systemd/user/$oservice" ]; then
+      warn "$USER_NAME also has a user unit $oservice, which wants the same socket: run ./install.sh as $USER_NAME, which disables it."
     fi
   fi
 fi

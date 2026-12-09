@@ -375,7 +375,7 @@ def own_root(root: Path):
     """The service's root, yours alone: made if missing, refused if it is not yours."""
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if root.is_symlink() or root.stat().st_uid != os.getuid():
-        raise SystemExit(f"orchestrator: {root} is not yours; remove it and start again")
+        raise SystemExit(f"orchestrator: {root} is not yours (another user may have made it first); have it removed (sudo rm -r {root}) and start again")
     os.chmod(root, 0o700)
 
 

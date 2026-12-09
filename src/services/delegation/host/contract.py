@@ -217,7 +217,7 @@ def ask_service(op, args, env=None):
     path = service_socket(env)
     # In /tmp anyone may make the directory first, and its socket would get the run's environment.
     if not env.get("SANDBOX_DELEGATION_DIR") and not _yours_alone(path.parent):
-        raise Refused(f"the delegation service's directory {path.parent} is not yours alone: remove it, then {START}",
+        raise Refused(f"the delegation service's directory {path.parent} is not yours alone (another user may have made it first): have it removed (sudo rm -r {path.parent}), then {START}",
                       "unreachable")
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:

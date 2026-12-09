@@ -48,6 +48,24 @@ describe('board', () => {
     expect(listedIn(state([]), 'demo', plugins.demo)).toEqual([{ title: 'Pull requests', items: [pr, theirs, other] }]);
   });
 
+  it("puts a run's own pull request, listed for runs only, on the row of another run started on its branch (WEB-161)", () => {
+    const pr = item({ url: 'pr', run_id: 'aaaaaa', branch: 'fix/login', section: 'Pull requests' });
+    const plugins = { demo: project({ run_items: [pr] }) };
+    const onIt = session({ id: 'b', run_id: 'bbbbbb', branch: 'fix/login' });
+    const s = state([onIt]);  // no session of run aaaaaa listed
+    expect(tiedItems(s, plugins, onIt).map(i => i.url)).toEqual(['pr']);
+    expect(listedIn(s, 'demo', plugins.demo)).toEqual([]);
+  });
+
+  it("keeps a pull request in its project's list while the only session on its branch has no run to show it on (WEB-162)", () => {
+    const pr = item({ url: 'pr', branch: 'fix/login' });
+    const plugins = { demo: project({ lists: [{ title: 'Pull requests', items: [pr] }] }) };
+    const runless = session({ run_id: null, branch: 'fix/login' });
+    const s = state([runless]);
+    expect(tiedItems(s, plugins, runless)).toEqual([]);
+    expect(listedIn(s, 'demo', plugins.demo)).toEqual([{ title: 'Pull requests', items: [pr] }]);
+  });
+
   it('puts the sessions waiting on you first, then the busiest, the latest first among equals', () => {
     const s = state([
       session({ id: 'idle', status: 'idle', started: 5 }),

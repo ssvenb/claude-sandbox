@@ -19,9 +19,10 @@ export function holder(state: AppState, project: string, runId: string): Session
 /** Whether a session of that run is running, in any project. */
 export const isLive = (state: AppState, runId: string): boolean => state.sessions.some(s => s.run_id === runId && s.exit === null);
 
-/** Whether a listed run of the project works on that branch: its own, or the one it was started on (WEB-161). */
+/** Whether a listed run of the project works on that branch (its own, or the one it was started
+ *  on), with a row that shows its items: the run's holder (WEB-161). */
 const worked = (state: AppState, project: string, said: ProjectInfo, branch: string | null | undefined): boolean =>
-  !!branch && state.sessions.some(s => s.project === project && branchOf(s, said) === branch);
+  !!branch && state.sessions.some(s => s.project === project && !!s.run_id && holder(state, project, s.run_id) === s && branchOf(s, said) === branch);
 
 /** The items on a session's row, while it is its run's holder: what plugins tied to its run, the
  *  pull requests on the branch it works on (WEB-161); then what it carries itself. */

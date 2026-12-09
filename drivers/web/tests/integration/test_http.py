@@ -157,7 +157,9 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     assert next(p for p in got["plugins"] if p["name"] == "permissions")["scope"] == "project"
     assert any(s["key"] == "agent" and s["scope"] == "group" for s in got["kernel"]["settings"])  # and the sandbox's own
     claude = next(a for a in got["agents"] if a["name"] == "claude")
-    assert any(s["key"] == "effort" and s["scope"] == "profile" for s in claude["settings"])
+    assert any(s["key"] == "env" and s["scope"] == "profile" for s in claude["settings"])
+    assert claude["takes"] == ["model", "effort"] and not any(s["key"] in ("model", "effort") for s in claude["settings"])
+    assert {s["key"]: s["scope"] for s in got["kernel"]["settings"] if s.get("agentTakes")} == {"model": "role", "effort": "role"}
 
     config = {"group": "work",
               "plugins": {"git-workspace": {"repo": "https://github.com/o/r"}, "virtualization": {"kvm": True}, "dev-server": {"command": "make"},
@@ -178,7 +180,8 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
                 {"plugins": {"token-auth": {"tokens": []}}}, {"plugins": {"git-workspace": {"userName": "Bot"}}},
                 {"plugins": {"upstream-proxy": {"enabled": True}}},  # no switch: its routes run it
                 {"agents": {"claude": {"homeDir": "/h"}}},
-                {"agent": "claude"}, {"agentVersion": "1"}, {"agents": {"claude": {"effort": "high"}}},  # CFG-18: a group's, a profile's
+                {"agent": "claude"}, {"agentVersion": "1"}, {"agents": {"claude": {"env": {"A": "1"}}}},  # CFG-18: a group's, a profile's
+                {"effort": "high"}, {"model": "opus"},  # a role's (SET-57, SET-58)
                 {"briefing": "B"}, {"group": "nobody"}, {"group": None}):
         assert put({"group": "work", **bad}).status == 400
     assert json.loads(file.read_text()) == config  # none of them touched it

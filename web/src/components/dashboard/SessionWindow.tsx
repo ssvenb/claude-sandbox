@@ -1,5 +1,6 @@
 import type { Item, RoleInfo, Session } from '../../api/types';
-import { roleName, SAYS, titled } from '../../lib/session';
+import { resumeOf, roleName, SAYS, titled } from '../../lib/session';
+import { BusyButton } from '../common/BusyButton';
 import { Chip } from '../common/Chip';
 import { Icon } from '../common/Icon';
 import { useDashboardActions } from './DashboardContext';
@@ -31,12 +32,15 @@ interface Props {
 /** A running session as a window: its pills on top (the role it runs as, its items) beside the
  *  buttons that stop and delete it, then what it was asked and what it is at right now; without
  *  pills (`bare`) its name sits beside the buttons. One an orchestrator started says so in a pill. How it is doing is its colour (its class),
- *  spelled out only for a screen reader. */
+ *  spelled out only for a screen reader. An ended one (an orchestrator's, WEB-168) is greyed out,
+ *  with a Resume button in place of the stop button. */
 export function SessionWindow({ session: s, items, role, startedBy }: Props) {
-  const { show, stop, remove } = useDashboardActions();
+  const { show, stop, remove, start } = useDashboardActions();
   const bare = !role && !items.length && !startedBy;
+  const ended = s.exit !== null;
+  const says = ended ? 'ended' : s.status ? SAYS[s.status] : '';
   return (
-    <article className={'window ' + s.status + (bare ? ' bare' : '')} aria-label={`${titled(s)}: ${s.status ? SAYS[s.status] : ''}`}>
+    <article className={'window ' + (ended ? 'ended' : s.status) + (bare ? ' bare' : '')} aria-label={`${titled(s)}: ${says}`}>
       <button className="open" onClick={() => show(s)} title={s.title || ''}>{titled(s)}</button>
       {!bare && (
         <div className="chips">
@@ -46,7 +50,9 @@ export function SessionWindow({ session: s, items, role, startedBy }: Props) {
         </div>
       )}
       <div className="acts">
-        <button className="icon stop" onClick={() => stop(s)} aria-label="Stop session" title="Stop"><Icon name="stop" /></button>
+        {!ended
+          ? <button className="icon stop" onClick={() => stop(s)} aria-label="Stop session" title="Stop"><Icon name="stop" /></button>
+          : !!s.run_id && <BusyButton className="icon play" onClick={() => start(resumeOf(s))} aria-label="Resume session" title="Resume"><Icon name="play" /></BusyButton>}
         <button className="icon" onClick={() => remove(s)} aria-label="Delete session" title="Delete"><Icon name="trash" /></button>
       </div>
       <Doing session={s} />

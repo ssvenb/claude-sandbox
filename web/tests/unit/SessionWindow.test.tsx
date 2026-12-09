@@ -14,6 +14,17 @@ describe('SessionWindow', () => {
     expect(container.querySelector('article')!.className).toBe('window question bare');
   });
 
+  it('is greyed out once ended, with a Resume button in place of the stop button (WEB-168)', () => {
+    const s = session({ title: 'Split it up', project: '', group: 'work', exit: 0, status: null });
+    const { container, actions } = onBoard(<SessionWindow session={s} items={[]} />);
+    expect(container.querySelector('article')!.className).toBe('window ended bare');
+    expect(screen.getByRole('article').getAttribute('aria-label')).toBe('Split it up: ended');
+    expect(screen.queryByRole('button', { name: 'Stop session' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Resume session' }));
+    expect(actions.start).toHaveBeenCalledWith({ group: 'work', kind: 'resume', run_id: '0a1b2c' });
+    expect(screen.getByRole('button', { name: 'Delete session' })).toBeTruthy();
+  });
+
   it('says what the session is at: messages waiting, the tool it runs, else what it last said', () => {
     expect(doing(session({ status: 'starting', waiting: 2 }))).toBe('2 messages waiting');
     expect(doing(session({ status: 'starting', waiting: 1 }))).toBe('1 message waiting');

@@ -19,18 +19,63 @@ describe('Dashboard', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("lists a project group's running orchestrators before the projects, and its ended ones in a panel after theirs", async () => {
+  it("shows the project groups' runs in a band of their own, and the projects under their project groups' headings (WEB-167, WEB-171, WEB-172, WEB-34)", async () => {
     const { container } = render(<Dashboard />);
     await screen.findByText('Running now');
-    expect([...container.querySelectorAll('.running .group > h3')].map(h => h.textContent)).toEqual(['work · project group', 'demo']);
+    expect([...container.querySelectorAll('h2.band')].map(h => h.textContent)).toEqual(['Orchestrators', 'Running now', 'Projects']);
+    // Running and ended, under their group's heading; "quiet" has none.
+    expect([...container.querySelectorAll('.orchestrators .cluster')].map(c => [c.querySelector('h3')!.textContent, [...c.querySelectorAll('.open')].map(o => o.textContent)]))
+      .toEqual([['work', ['Split it up', 'Earlier']]]);
     expect(container.querySelector('.running .parent')!.getAttribute('title')).toBe('Started by orchestrator ffffff (Split it up)');
-    // A panel for each project, then one for each project group with ended sessions ("quiet" has none).
-    expect([...container.querySelectorAll('aside .project h3')].map(h => h.textContent)).toEqual(['demo', 'workproject group']);
-    expect(screen.getByRole('button', { name: 'Earlier' })).toBeTruthy();
+    expect([...container.querySelectorAll('.running .group > h3')].map(h => h.textContent)).toEqual(['demo']);
     // The start box: a group ("demo" is in none, so not offered: WEB-154), then one of its projects.
     fireEvent.click(screen.getByRole('button', { name: 'Group' }));
     expect(screen.getAllByRole('option').map(o => o.textContent)).toEqual(['work', 'quiet']);
     expect(screen.getByRole('option', { selected: true }).textContent).toBe('work');
+  });
+
+  it("orders the project groups as settings list them, their projects by name, those of none last; no band while no group has a run (WEB-172, WEB-171)", async () => {
+    const server = serve({
+      'GET /api/state': state([session({ project: 'b', branch: 'main' }), session({ id: 'x', project: 'z', branch: 'main' })],
+        ['a', 'b', 'c', 'z'], ['work', 'play'], { a: 'play', b: 'work', c: 'play', z: '' }),
+      'GET /api/projects/a': project(), 'GET /api/projects/b': project(), 'GET /api/projects/c': project(), 'GET /api/projects/z': project(),
+    });
+    vi.stubGlobal('fetch', vi.fn(server.fetch));
+    const { container } = render(<Dashboard />);
+    await screen.findByText('Running now');
+    expect(container.querySelector('.orchestrators')).toBeNull();
+    expect([...container.querySelectorAll('aside.projects > h3.cluster, aside.projects .project h3')].map(h => h.textContent)).toEqual(['work', 'b', 'play', 'a', 'c', 'z']);
+    expect([...container.querySelectorAll('.running h3')].map(h => h.textContent)).toEqual(['work', 'b', 'z']);
+  });
+
+  it("lists a project of no defined project group after the groups' projects with an error naming its group, its running sessions after the groups' too (WEB-173, WEB-174, CFG-19)", async () => {
+    const server = serve({
+      'GET /api/state': state([session({ project: 'gone', branch: 'main' }), session({ id: 'y', project: 'b', branch: 'main' })],
+        ['a', 'b', 'gone', 'none'], ['work', 'play'], { a: 'play', b: 'work', gone: 'old', none: '' }),
+      'GET /api/projects/a': project(), 'GET /api/projects/b': project(), 'GET /api/projects/gone': project(), 'GET /api/projects/none': project(),
+    });
+    vi.stubGlobal('fetch', vi.fn(server.fetch));
+    const { container } = render(<Dashboard />);
+    await screen.findByText('Running now');
+    expect([...container.querySelectorAll('aside.projects > h3.cluster, aside.projects .project h3')].map(h => h.textContent)).toEqual(['work', 'b', 'play', 'a', 'gone', 'none']);
+    const errors = [...container.querySelectorAll('aside.projects .project')].map(p => p.querySelector('.problem')?.textContent ?? null);
+    expect(errors).toEqual([null, null,
+      "Its file's group must name one of the project groups in settings.json (there: work, play); it names 'old'.",
+      "Its file's group must name one of the project groups in settings.json (there: work, play); it names none."]);
+    expect([...container.querySelectorAll('.running h3')].map(h => h.textContent)).toEqual(['work', 'b', 'gone']);
+  });
+
+  it("leaves out the running-now side while only a project group's run is running, letting the projects take the width (WEB-33)", async () => {
+    const server = serve({
+      'GET /api/state': state([session({ id: 'o', project: '', group: 'work', run_id: 'ffffff' }), session({ id: 'e', exit: 0 })], ['demo'], ['work']),
+      'GET /api/projects/demo': project(),
+    });
+    vi.stubGlobal('fetch', vi.fn(server.fetch));
+    const { container } = render(<Dashboard />);
+    await screen.findByText('Orchestrators');
+    expect(container.querySelector('.running')).toBeNull();
+    expect(container.querySelector('.board')!.className).toBe('board quiet');
+    expect([...container.querySelectorAll('h2.band')].map(h => h.textContent)).toEqual(['Orchestrators', 'Projects']);
   });
 
   it("continues on an ended session's branch, from its row or asked by its page (WEB-153)", async () => {
@@ -52,8 +97,8 @@ describe('Dashboard', () => {
     expect(screen.getByRole('button', { name: 'Branch' }).textContent).toBe('claude-code/20261201-abcdef');
   });
 
-  it("shows a pull request on the row of each run on its head branch, running or ended, and lists it only while none is (WEB-161, WEB-162)", async () => {
-    const pr = item({ url: 'https://example.com/pr/7', ref: '#7', title: 'Fix the login', branch: 'fix/login', section: 'Pull requests' });
+  it("shows a pull request on the heading of its branch in running now, on the row of each ended run on it, and lists it only while no run is (WEB-161..WEB-163)", async () => {
+    const pr = item({ url: 'https://example.com/pr/7', ref: '#7', title: 'Fix the login', branch: 'fix/login', section: 'Pull requests', status: 'fail' });
     const lone = item({ url: 'https://example.com/pr/8', ref: '#8', title: 'Lone', branch: 'lone', section: 'Pull requests' });
     const server = serve({
       'GET /api/state': state([
@@ -65,7 +110,9 @@ describe('Dashboard', () => {
     vi.stubGlobal('fetch', vi.fn(server.fetch));
     const { container } = render(<Dashboard />);
     await vi.waitFor(() => expect(container.querySelectorAll('a[href="https://example.com/pr/7"]').length).toBe(2));
-    expect(container.querySelector('.running a[href="https://example.com/pr/7"]')).toBeTruthy();
+    expect(container.querySelector('.running .branch > h4 a.chip.fail[href="https://example.com/pr/7"]')).toBeTruthy();
+    expect(container.querySelector('.running .window a[href="https://example.com/pr/7"]')).toBeNull();
+    expect(container.querySelector('ul.ended a[href="https://example.com/pr/7"]')).toBeTruthy();
     expect(container.querySelectorAll('a[href="https://example.com/pr/8"]').length).toBe(1);
   });
 });

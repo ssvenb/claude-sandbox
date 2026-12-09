@@ -1,5 +1,6 @@
-/* The dashboard: on top, the first message of a new session; under it, on the left what is
-   running, grouped by project, and on the right each project with what its plugins list. The
+/* The dashboard: on top, the first message of a new session; under it, across the page, the project
+   groups' runs; under that, on the left what is running, by project group, project and branch, and
+   on the right each project, by project group, with what its plugins list. The
    page itself does not scroll: the bar stays where it is, and each side scrolls on its own. */
 :where([data-page=dashboard]) {
   body { height: 100dvh; overflow: hidden; }
@@ -67,7 +68,8 @@
   #board-menu .term.busy::after { inset: 0 auto 0 11px; }
   .top .menu { display: none; }
   @media (min-width: 901px) {
-    main { display: grid; grid-template: auto minmax(0, 1fr) / 232px minmax(0, 1fr); padding: 0; }
+    main { display: grid; grid-template: auto auto minmax(0, 1fr) / 232px minmax(0, 1fr); padding: 0; }
+    main > .board { grid-row: 3; }  /* under the orchestrators' band, or the row it leaves empty */
     main > :not(#board-menu) { grid-column: 2; margin-inline: 32px; }
     main > :nth-child(2) { margin-top: 24px; }
     /* Shown whether or not it is "open": the popover only matters on a phone. */
@@ -91,7 +93,7 @@
   @media (max-width: 900px) and (prefers-reduced-motion: reduce) { #board-menu:popover-open { animation: none; } }
   @supports not (anchor-name: --a) { @media (max-width: 900px) { #board-menu { position: fixed; top: 64px; right: 14px; margin: 0; } } }
 
-  .board { flex: 1; min-height: 0; display: grid; grid-row: 2; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  .board { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
            grid-template-rows: minmax(0, 1fr); gap: 12px 24px; margin-top: 20px; }
   /* A side clips what it scrolls: the room around it keeps a focus ring and a window's edge whole. */
   .board > * { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 8px 6px 48px; }
@@ -111,6 +113,26 @@
   .group > h3 { margin-bottom: 8px; }
   .group > h3 small { color: var(--muted); font-size: 12px; font-weight: 400; letter-spacing: 0; }  /* " · project group" */
   .windows { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
+  /* A project group's heading, over its projects: on either side. */
+  h3.cluster { margin: 0 0 10px; font-size: 13px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+  section.cluster + section.cluster, .project + h3.cluster { margin-top: 26px; }
+  .board.quiet .projects h3.cluster { column-span: all; }
+  /* A branch's heading: its name, and the pull request on it with its CI. */
+  .branch + .branch { margin-top: 14px; }
+  .branch > h4 { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0 0 8px; color: var(--muted); font-size: 13px; font-weight: 600; }
+  .branch > h4 .name { font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .branch > h4 .chip, .branch > h4 > svg { flex: none; }
+  .branch > h4 > svg { width: 14px; height: 14px; }
+  /* The orchestrators: one row across the page, scrolling sideways, each group's windows side by side. */
+  .orchestrators { flex: none; margin-top: 20px; min-width: 0; }
+  .orchestrators .row { display: flex; gap: 24px; overflow-x: auto; scrollbar-width: thin; padding: 2px 2px 8px; }
+  .orchestrators .cluster { flex: none; }
+  .orchestrators .cluster > h3 { margin: 0 0 8px; font-size: 13px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+  .orchestrators .windows { display: flex; }
+  .orchestrators .window { width: 270px; flex: none; min-height: 96px; }
+  /* An ended run: greyed out, with its Resume button where the stop button was. */
+  .window.ended { opacity: .6; }
+  .window.ended:hover, .window.ended:focus-within { opacity: 1; }
   /* Its pills on top beside its buttons, then its name and what it is at; without pills, its name beside the buttons. */
   .window { position: relative; display: grid; grid-template: "chips acts" auto "title title" auto "doing doing" 1fr / minmax(0, 1fr) auto; gap: 6px; min-height: 112px; padding: 12px 10px 10px 16px;
             background: var(--panel); border: 1px solid var(--rule); border-radius: 14px; text-align: left; min-width: 0; }
@@ -147,6 +169,7 @@
   .head h3 { flex: 1; }
   .head h3 small { margin-left: 8px; color: var(--muted); font-size: 12px; font-weight: 400; letter-spacing: 0; }
   .notes p { color: var(--muted); font-size: 13px; }
+  .project .problem { margin: 8px 0 0; color: var(--fail); font-size: 13px; }
   .project h4 { display: flex; align-items: center; gap: 8px; margin: 12px 0 2px; color: var(--muted); font-size: 13px; font-weight: 600; }
   .project h4 .count { font-weight: 400; font-variant-numeric: tabular-nums; }
   ul { list-style: none; margin: 0; padding: 0; }

@@ -362,10 +362,22 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 
 ### Dashboard: running sessions and projects
 
-- **WEB-31** The dashboard shall show, under the start box on the left, what is **running now**, grouped by project, as a **window** per running session, with the sessions waiting on the user's answer first.
-- **WEB-32** Each running session's window shall say what it was asked and what it is doing right now, with the pull request of the branch it works on (WEB-161), its demo server and, top right, its stop button.
-- **WEB-33** While no session is running, the dashboard shall omit the running-now side and let the projects take the width.
-- **WEB-34** The dashboard shall show on the right every listed **project** with what its plugins list (its issues), its ended sessions at the foot of its panel, and a **+** button for a new session (`run.sh --project <name> --chat`).
+- **WEB-31** The dashboard shall show, under the orchestrators band on the left, what is **running now** on the projects: a **window** per running session, under the heading of its project group, then of its project, then of the branch it works on (a project of no defined project group: WEB-174).
+- **WEB-32** Each running session's window shall say what it was asked and what it is doing right now, with its demo server and, top right, its stop button.
+- **WEB-163** Where a running session's branch has an open pull request, the dashboard shall show the pull request, with its CI status, on that branch's heading in running now.
+- **WEB-164** The dashboard shall list a project's branches in running now by the latest start of their running sessions, newest first.
+- **WEB-165** The dashboard shall list a branch's running sessions with those waiting on the user's answer first, then working, starting and idle ones, the newer first within each.
+- **WEB-166** While a running session's branch is not known, the dashboard shall show its window under its project, after the project's branches, with no branch heading.
+- **WEB-33** While no project's session is running, the dashboard shall omit the running-now side and let the projects take the width.
+- **WEB-34** The dashboard shall show on the right every listed **project**, under the heading of its project group (a project of no defined project group: WEB-173), with what its plugins list (its issues), its ended sessions at the foot of its panel, and a **+** button for a new session (`run.sh --project <name> --chat`).
+- **WEB-167** The dashboard shall show, under the start box and across the page's width, an **orchestrators** band with a window per run of a project group (ORC-51), running or ended, under the heading of its project group.
+- **WEB-168** The orchestrators band shall show an ended run's window greyed out, with a **Resume** button in place of the stop button.
+- **WEB-169** The orchestrators band shall list a project group's running runs first (in the order of WEB-165), then its ended runs, the latest first.
+- **WEB-170** The orchestrators band shall lay its windows out in one row that scrolls sideways when wider than the page.
+- **WEB-171** While no run of a project group is listed, the dashboard shall omit the orchestrators band.
+- **WEB-172** The dashboard shall order the project groups as `groups` in `settings.json` lists them, a project group's projects by name, and the projects of no defined project group (WEB-173) after all of them, by name.
+- **WEB-173** If a project's file names no project group, or one that `groups` in `settings.json` does not define (which CFG-19 forbids), then the dashboard shall still list the project, after the project groups' projects and under no project group's heading, with an error on its panel naming the group it names (or saying it names none) and the groups `settings.json` defines.
+- **WEB-174** The dashboard shall show the running sessions of a project of no defined project group (WEB-173) in running now after the project groups', under its project's heading and under no project group's.
 - **WEB-35** The web UI shall not offer a shell on the host machine, since the server runs as the user and a shell would be the user's account to anyone who reaches the page.
 - **WEB-36** Sessions shall be held by the [session daemon](ARCHITECTURE.md#the-session-daemon), not the web UI server, so a restart of the server (the dashboard's update button, say) cuts no session off.
 - **WEB-124** The dashboard shall show the sessions something else started for the user too.
@@ -396,7 +408,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-174** If the changed-files list counts more than 10,000 lines added and removed for the file, then the web UI shall say the changes are too large to show, without asking the server.
 - **WEB-175** If the diff cannot be fetched (the run's container is gone, say), then the web UI shall say so in place of the diff.
 - **WEB-43** Where `vs-code` is enabled, the web UI shall say where a run's checkout is.
-- **WEB-161** Where `git-workspace` is enabled, the dashboard shall show a pull request on the row of every listed run, running or ended, that works on the pull request's head branch: the run whose per-run branch it is and every run started on that branch (WEB-30), each run's on its one row (its running session, else its latest).
+- **WEB-161** Where `git-workspace` is enabled, the dashboard shall show a pull request on the row of every listed ended run that works on the pull request's head branch: the run whose per-run branch it is and every run started on that branch (WEB-30), each on its latest session's row, and none for a run that has a running session.
 - **WEB-162** While no listed run works on an open pull request's head branch, the dashboard shall list the pull request under its project's pull requests.
 - **WEB-44** When a pull request is on a per-run branch (`<prefix>/<date>-<RUN_ID>`), the dashboard shall give it a **Resume** button that runs `run.sh --resume <RUN_ID>`.
 - **WEB-127** The dashboard shall give each ended session in the list a **Resume** button.

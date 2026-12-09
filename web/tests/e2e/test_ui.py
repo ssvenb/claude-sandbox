@@ -277,6 +277,27 @@ def test_each_side_of_the_dashboard_scrolls_on_its_own_under_a_chat_bar_that_sta
 
 
 
+def test_the_orchestrators_band_is_one_row_across_the_page_that_scrolls_sideways(board):
+    board.set_viewport_size({"width": 1280, "height": 800})
+    board.resume()
+    board.evaluate("""() => {
+        const {state} = dashboard, s = state.sessions[0];
+        state.groups = ['work'];
+        state.sessions = [...state.sessions, ...Array.from({length: 8}, (_, i) =>
+            ({...s, id: 'o' + i, project: '', group: 'work', run_id: 'o' + i, title: 'Run ' + i, exit: i % 2 ? 0 : null}))];
+        dashboard.render();
+    }""")
+    box = lambda sel: board.locator(sel).bounding_box()
+    assert board.locator("h2.band").all_inner_texts() == ["Orchestrators", "Running now", "Projects"]
+    windows = [board.locator(".orchestrators .window").nth(k).bounding_box() for k in range(8)]
+    assert len({w["y"] for w in windows}) == 1  # one row
+    band = box(".orchestrators")
+    assert box(".starter")["y"] + box(".starter")["height"] <= band["y"] and band["y"] + band["height"] <= box(".running")["y"]
+    assert board.eval_on_selector(".orchestrators .row", "e => e.scrollWidth > e.clientWidth")  # wider than the page: it scrolls
+    assert board.evaluate("document.documentElement.scrollWidth <= innerWidth")  # not the page
+    assert board.eval_on_selector(".orchestrators .window.ended", "e => getComputedStyle(e).opacity") == "0.6"
+
+
 def test_on_a_phone_the_chat_bar_keeps_its_picks_and_button_apart_and_inside_it(board):
     board.set_viewport_size({"width": 375, "height": 700})
     board.evaluate("""() => {  // every pick there is, with names as long as real ones

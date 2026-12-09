@@ -501,7 +501,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-187** Where a project group's agent takes a model (SET-58), the role form's section for that group shall offer the role's model as a dropdown of the models the agent's API lists (WEB-188), and take no model typed in.
 - **WEB-189** If the group's agent's models cannot be listed (no credential, no answer, an error), then the role form shall say why and offer no change to the role's model for that group.
 - **WEB-190** If the role's saved model for a project group is not among the models the agent's API lists, then the role form's model dropdown shall show no model selected, with a note that the saved model is no longer offered.
-- **WEB-191** When the user saves the role form while a project group's model dropdown shows no model selected, the web UI server shall remove that group's `model` from the role in `roles.json`, so that its runs start on the agent's default model (SET-60, AGT-56).
+- **WEB-191** When the user saves the role form while a project group's model dropdown shows no model selected because the saved model is no longer listed (WEB-190), the web UI server shall remove that group's `model` from the role in `roles.json`, so that its runs start on the agent's default model (SET-60, AGT-56).
 
 ### Session chat
 

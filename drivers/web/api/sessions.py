@@ -79,8 +79,8 @@ def cleanup_offers(sid: str):
 
 
 @router.get("/api/sessions/{sid}/plugins/{plugin}/commands/{name}", response_model=m.PluginResult)
-def run_plugin_command(sid: str, plugin: str, name: str):
+def run_plugin_command(sid: str, plugin: str, name: str, arg: str | None = None):
     s = session(sid)
     if not s.project:  # a project group's: no plugins
         return {"result": None}
-    return {"result": plugins.plugin_command(s.project, s.run_id, plugin, name)}
+    return {"result": plugins.plugin_command(s.project, s.run_id, plugin, name, arg)}

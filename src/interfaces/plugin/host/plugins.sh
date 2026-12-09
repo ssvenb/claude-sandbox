@@ -143,8 +143,9 @@ web_action_done() { WEB_ACTION_DONE=1; }
 # and asks the web server for what it needs through these two.
 
 # web_command <name> <command> [args…]: what the web server runs in a run's checkout (its mirror: workspace_mirror)
-# when the plugin's page code asks (GET /api/sessions/<id>/plugins/<plugin>/commands/<name>): the JSON it
-# prints is the answer.
+# when the plugin's page code asks (GET /api/sessions/<id>/plugins/<plugin>/commands/<name>[?arg=<value>]),
+# the page's arg (if any) one argument after these: data the command must check, never take as a flag.
+# The JSON it prints is the answer.
 web_command() {
   WEB_JSON=$(jq -c --arg plugin "$PLUGIN_NAME" --arg name "$1" '.commands[$plugin][$name] = $ARGS.positional' \
     --args -- "${@:2}" <<<"$WEB_JSON")

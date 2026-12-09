@@ -62,7 +62,7 @@ function Lines({ added, removed }: { added: number; removed: number }) {
 }
 
 /** A folder's content: its folders first, each closed to begin with and opened with a click, then its files. */
-function Items({ of }: { of: Folder }) {
+function Items({ of, onOpen }: { of: Folder; onOpen: (f: ChangedFile) => void }) {
   const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
   return (
     <ul>
@@ -74,15 +74,18 @@ function Items({ of }: { of: Folder }) {
               <span className="name">{d.name}</span>
               <Lines added={d.added} removed={d.removed} />
             </summary>
-            <Items of={d} />
+            <Items of={d} onOpen={onOpen} />
           </details>
         </li>
       ))}
       {of.files.map(f => (
         <li key={f.path} className="file" title={f.path}>
-          <span className={'st ' + f.status} title={STATUS[f.status] ?? f.status}>{f.status}</span>
-          <span className="name">{f.path.slice(f.path.lastIndexOf('/') + 1)}</span>
-          {f.added === null ? <span className="n">binary</span> : <Lines added={f.added} removed={f.removed ?? 0} />}
+          {/* Its diff, over the chat; on a smaller screen the list's popover makes way for it. */}
+          <button popoverTarget="changes" popoverTargetAction="hide" onClick={() => onOpen(f)}>
+            <span className={'st ' + f.status} title={STATUS[f.status] ?? f.status}>{f.status}</span>
+            <span className="name">{f.path.slice(f.path.lastIndexOf('/') + 1)}</span>
+            {f.added === null ? <span className="n">binary</span> : <Lines added={f.added} removed={f.removed ?? 0} />}
+          </button>
         </li>
       ))}
     </ul>
@@ -90,8 +93,8 @@ function Items({ of }: { of: Folder }) {
 }
 
 /** What the session's checkout changed, as a tree of folders: beside the chat on a desk, from the
- *  header's button (a popover) on a smaller screen. */
-export function Changes({ files }: { files: ChangedFile[] }) {
+ *  header's button (a popover) on a smaller screen. A click on a file opens its diff (onOpen). */
+export function Changes({ files, onOpen = () => {} }: { files: ChangedFile[]; onOpen?: (f: ChangedFile) => void }) {
   const root = tree(files);
   return (
     <aside id="changes" className="side" popover="auto" aria-label="Changed files">
@@ -99,7 +102,7 @@ export function Changes({ files }: { files: ChangedFile[] }) {
         <b>Changed files</b>
         {files.length > 0 && <Lines added={root.added} removed={root.removed} />}
       </div>
-      {files.length ? <div className="tree"><Items of={root} /></div> : <p className="none">No files changed yet.</p>}
+      {files.length ? <div className="tree"><Items of={root} onOpen={onOpen} /></div> : <p className="none">No files changed yet.</p>}
     </aside>
   );
 }

@@ -15,6 +15,9 @@ export interface ChatParts {
    *  from its own button, back from the header's): an `<aside className="side" popover="auto">`, which a smaller screen shows
    *  as a popover under the header, from a `side-toggle` button in `bar`. */
   aside?: ReactNode;
+  /** In place of the chat while it is there (a changed file's diff), the chat kept as it was
+   *  underneath: its own close button brings the chat back. */
+  over?: ReactNode;
 }
 
 /** A plugin's page code: the default export of its web/index.tsx. */

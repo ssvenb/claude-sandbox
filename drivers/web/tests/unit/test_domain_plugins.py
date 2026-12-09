@@ -365,6 +365,8 @@ def test_a_plugins_command_runs_in_the_runs_checkout(tmp_path, monkeypatch):
     monkeypatch.setattr(plugins.subprocess, "run", run_it)
     assert plugins.plugin_command("/proj", "0a1b2c", "p", "list") == [{"path": "a.py"}]
     assert asked == [(["cat", "said"], str(run), "0a1b2c")]
+    plugins.plugin_command("/proj", "0a1b2c", "p", "list", "-rf x")  # the page's arg: one argument, last
+    assert asked[-1][0] == ["cat", "said", "-rf x"]
     assert plugins.plugin_command("/proj", "ffffff", "p", "list") is None  # no checkout of that run here
     assert plugins.plugin_command("/proj", "0a1b2c", "p", "other") is None  # no such command
     assert plugins.plugin_command("/proj", "0a1b2c", "q", "list") is None  # nor plugin

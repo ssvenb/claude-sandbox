@@ -239,6 +239,11 @@
   #gone b { display: block; color: var(--ink); font-size: 22px; font-weight: 650; margin-bottom: 6px; }
   #gone[hidden] { display: none; }
 
+  /* What a plugin shows in place of the chat (plugins.ts, ChatParts.over): on a desk over it, in
+     its place in the grid, the chat kept scrolled where it was underneath; on a smaller screen instead of it. */
+  #over { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
+  body:has(#over) :is(#scroll, #dock) { display: none; }
+
   /* The panels beside the chat (components/chat/Pane): on the left what the project's plugins show
      (plugins.ts, ChatParts.aside), on the right the side chats. What a panel holds is an
      aside.side: a popover under the header's button, and on a desk the panel itself, as wide as the
@@ -256,6 +261,10 @@
     body { display: grid; grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr) auto; }
     header, #gone { grid-column: 1 / -1; }
     #scroll, #dock { grid-column: 2; }
+    #scroll { grid-row: 2; }
+    #dock { grid-row: 3; }
+    #over { grid-column: 2; grid-row: 2 / 4; z-index: 1; }
+    body:has(#over) :is(#scroll, #dock) { display: block; visibility: hidden; }
     .pane { display: flex; position: relative; grid-row: 2 / 4; width: var(--pane); max-width: 40vw; min-width: 0; background: var(--page); }
     .pane.left { grid-column: 1; border-right: 1px solid var(--rule); }
     .pane.right { grid-column: 3; border-left: 1px solid var(--rule); }

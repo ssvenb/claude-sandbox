@@ -35,8 +35,9 @@ export const stopTask = (id: string, task: string) => del(`${session(id)}/tasks/
 /** Sends the task a tool call waits on to the background: the call returns, the task runs on. */
 export const backgroundTask = (id: string, call: string) => post(`${session(id)}/calls/${part(call)}/background`);
 /** What a plugin's command (web_command) says about the session's run: null where it has none. */
-export const askPlugin = <T>(id: string, plugin: string, name: string) =>
-  api<{ result: T | null }>(`${session(id)}/plugins/${part(plugin)}/commands/${part(name)}`).then(r => r.result);
+export const askPlugin = <T>(id: string, plugin: string, name: string, arg?: string) =>
+  api<{ result: T | null }>(`${session(id)}/plugins/${part(plugin)}/commands/${part(name)}`
+    + (arg === undefined ? '' : `?arg=${encodeURIComponent(arg)}`)).then(r => r.result);
 
 /** What a plugin's `suggest` offers its control (its own shape), for settings made for a project group. */
 export const pluginSuggestions = <T>(plugin: string, group: string, value: Json) =>

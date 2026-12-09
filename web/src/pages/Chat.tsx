@@ -68,7 +68,7 @@ export default function Chat() {
     const enabled = session && !gone && session.plugins?.includes(p.name);
     return { name: p.name, ...p.useChat?.(enabled ? session : null) };
   });
-  const slot = (part: 'bar' | 'actions' | 'aside') => parts.map(p => <Fragment key={p.name}>{p[part]}</Fragment>);
+  const slot = (part: 'bar' | 'actions' | 'aside' | 'over') => parts.map(p => <Fragment key={p.name}>{p[part]}</Fragment>);
 
   const composer = useRef<ComposerHandle>(null);
   const { answer, resume, stopTask, background, resend, unsend } = chat;
@@ -109,6 +109,7 @@ export default function Chat() {
           </div>
         </div>
       </main>
+      {!gone && parts.some(p => p.over) && <div id="over">{slot('over')}</div>}
       <footer id="dock" hidden={gone}>
         <div className="column">
           <BackgroundTasks tasks={t.tasks} />

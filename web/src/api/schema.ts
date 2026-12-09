@@ -251,6 +251,8 @@ export interface ProjectInfo {
   branches?: Branch[] | null;
   /** Why its branches could not be listed */
   branches_error?: string | null;
+  /** Its repo (the core's REPO_URL): a git URL, or none */
+  repo?: string | null;
 }
 
 export interface Projects {
@@ -262,6 +264,8 @@ export interface RoleInfo {
   name: string;
   label?: string | null;
   description?: string | null;
+  /** The project groups it is an orchestrator for: Resolve starts the group's run as it */
+  orchestrates?: string[];
 }
 
 /** A section of the settings form the sandbox defines, which agents and plugins may put settings in. */
@@ -380,6 +384,8 @@ export interface SignInStatus {
 export interface Start {
   label: string;
   task: string;
+  /** The role it runs as; none: the page asks for one */
+  role?: string | null;
 }
 
 /**

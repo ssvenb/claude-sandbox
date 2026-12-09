@@ -23,7 +23,7 @@ export type OpenSettings = {
   /** Goes up with every opening: the form starts anew from the file. */
   opening: number;
 } & ({ loading: Crumb[] } | { project: string; declared: ProjectConfig; groups: string[] } | { group: string; declared: ProjectConfig }
-  | { projects: Group[] } | { agents: ProjectConfig } | { auth: AuthConfig; machine: ProjectConfig }
+  | { projects: Group[] } | { agents: ProjectConfig } | { auth: AuthConfig; machine: ProjectConfig; roles?: ProjectConfig }
   | { roles: ProjectConfig; role?: string; groups?: string[] });
 
 interface Props {
@@ -41,6 +41,16 @@ interface Props {
   onOpenProjects?: () => void;
   /** Back to the roles, from a role's sheet. */
   onOpenRoles?: () => void;
+}
+
+/** The roles of roles.json, by name, and each one's label where it has one: what a role setting offers. */
+export function rolesOf(roles?: ProjectConfig): { roles: string[]; roleLabels: Record<string, string> } {
+  const config = roles?.config ?? {};
+  return {
+    roles: Object.keys(config),
+    roleLabels: Object.fromEntries(Object.entries(config).flatMap(([name, r]) =>
+      isObject(r) && typeof r.label === 'string' && r.label ? [[name, r.label]] : [])),
+  };
 }
 
 /** The section this machine's Agents sheet shows; its General sheet shows the others. */
@@ -99,7 +109,7 @@ function Body({ settings, onClose, onSaved, onEditRole, onEditGroup, onEditProje
     };
     return (
       <SettingsForm key={settings.opening} path={[{ label: 'General' }]}
-        config={{ auth: auth.config, machine: machine.config }} save={save}
+        config={{ auth: auth.config, machine: machine.config }} save={save} {...rolesOf(settings.roles)}
         cards={(draft, query) => {
           const names = Object.keys(part(draft, 'auth'));
           return (
@@ -123,7 +133,7 @@ function Body({ settings, onClose, onSaved, onEditRole, onEditGroup, onEditProje
   return (
     <SettingsForm key={settings.opening} path={[{ label: 'Roles', go: onOpenRoles }, { label: role }]}
       config={isObject(found as JsonObject) ? (found as JsonObject) : {}} save={c => saveRole(role, c)}
-      roles={Object.keys(roles.config)} role={role}
+      {...rolesOf(roles)} role={role}
       cards={(draft, query) => <SettingsCards declared={roles} scope="role" groups={groups} draft={draft} query={query} />}
       onClose={onClose} onSaved={() => onSaved()} />
   );

@@ -1009,7 +1009,10 @@ def test_the_menus_settings_and_agents_hold_this_machines_own(board):
     board.click("button[aria-label='General settings']")
     board.wait_for_selector("dialog[open] form h2:text-is('General')")
     assert board.eval_on_selector_all("dialog[open] .nav button .name", "bs => bs.map(b => b.textContent)") == [
-        "Authentications", "CA certificates", "Server"]
+        "Authentications", "CA certificates", "Authentication methods", "Server"]
+    # TOK-53: the role an issue's Resolve runs as, this machine's: unset, asked each time.
+    board.click("[data-nav='plugin-token-auth']")
+    assert board.eval_on_selector("[data-card='plugin-token-auth'] select", "s => s.options[s.selectedIndex].textContent") == "Ask each time"
     board.click("[data-nav='server']")  # updating the server: an action of its section
     assert board.is_visible("[data-card='server'] button[aria-label='Update and restart']")
     board.click("[data-nav='plugin-ca-certs']")

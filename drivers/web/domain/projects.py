@@ -182,6 +182,13 @@ def session_role(role, resumed=False):
         raise ValueError(str(e)) from None
 
 
+def _roles():
+    try:
+        return scopes.load_roles(os.environ)
+    except Die as e:
+        raise ValueError(str(e)) from None
+
+
 def check_config(config, scope="project"):
     """What run.sh would refuse, refused before it lands in the file (it reads the rest itself):
     `config` is a file of `scope` (scopes.py), a project's or the machine's."""
@@ -227,8 +234,9 @@ def check_config(config, scope="project"):
                 check_setting(spec, section[spec["key"]], path)
 
 
-def check_setting(spec, value, where):
-    """One value against the type its owner declared for it (see ARCHITECTURE.md, "Declaring settings")."""
+def check_setting(spec, value, where, listed=False):
+    """One value against the type its owner declared for it (see ARCHITECTURE.md, "Declaring settings");
+    `listed`: it is an item of a list."""
     kind = spec.get("type", "string")
     if value is None:
         raise ValueError(f"{where} must not be null: leave it out instead")
@@ -250,7 +258,7 @@ def check_setting(spec, value, where):
         if not isinstance(value, list):
             raise ValueError(f"{where} must be a list")
         for i, item in enumerate(value):
-            check_setting(spec.get("items", {"type": "string"}), item, f"{where}[{i}]")
+            check_setting(spec.get("items", {"type": "string"}), item, f"{where}[{i}]", listed=True)
         if spec.get("kinds"):  # {kind, auth} entries (token-auth's tokens): one per kind, of its type
             kinds = {k: {} for k in spec["kinds"]}
             project_config.kind_entries({"kinds": kinds}, value, where)
@@ -263,8 +271,11 @@ def check_setting(spec, value, where):
     elif kind == "map":
         ok = isinstance(value, dict) and all(isinstance(v, (str, int, float)) and not isinstance(v, bool)
                                              and (not spec.get("choices") or v in spec["choices"]) for v in value.values())
-    elif kind == "role":  # a role's name; whether there is one, the run that names it checks
+    elif kind == "role":  # a role's name: one roles.json holds (WEB-185); in a list, whether there is one the run that names it checks
         ok = isinstance(value, str) and bool(scopes.ROLE_NAME.fullmatch(value))
+        if ok and not listed and value not in (there := list(_roles())):
+            raise ValueError(f"{where}: no role '{value}' in {scopes.roles_file(os.environ)}"
+                             f" (there: {', '.join(there) or 'none'})")
     elif kind == "object":
         if not isinstance(value, dict):
             raise ValueError(f"{where} must be an object")

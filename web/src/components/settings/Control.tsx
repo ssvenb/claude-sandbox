@@ -6,6 +6,7 @@ import { JsonControl } from './fields/JsonControl';
 import { ListControl } from './fields/ListControl';
 import { MapControl } from './fields/MapControl';
 import { ObjectControl } from './fields/ObjectControl';
+import { RoleControl } from './fields/RoleControl';
 import { StringControl } from './fields/StringControl';
 import { SwitchControl } from './fields/SwitchControl';
 import { TextControl } from './fields/TextControl';
@@ -47,6 +48,7 @@ export function Control({ kind, ...props }: ControlProps & { kind: SettingType }
     case 'map': return <MapControl {...props} />;
     case 'object': return <ObjectControl {...props} />;
     case 'file': return <FileControl {...props} />;
+    case 'role': return <RoleControl {...props} />;
     default: return <StringControl {...props} mono={kind === 'path'} />;
   }
 }

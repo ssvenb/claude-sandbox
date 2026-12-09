@@ -86,12 +86,13 @@ def resolve(plugins: list[Plugin], env: dict, project, agent: str) -> list[Plugi
 def configured(p: Plugin, project) -> bool:
     """Whether the run's configuration (the project's file, its group's, its role's) sets any of the
     plugin's settings to anything but nothing (`empty`). A form leaves a switch at its default
-    unset, so a plugin of switches runs once one of them is switched on."""
+    unset, so a plugin of switches runs once one of them is switched on. One of this machine's
+    (scope "system", token-auth's resolveRole) is every project's, and runs it for none (PLG-04)."""
     section = ((project.config or {}).get("plugins") or {}).get(p.name)
     if not isinstance(section, dict):
         return False
     for spec in p.settings:
-        if not empty(section.get(spec.get("key"))):
+        if spec.get("scope") != "system" and not empty(section.get(spec.get("key"))):
             return True
     return False
 

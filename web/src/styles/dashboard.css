@@ -186,6 +186,12 @@
   a .draft { color: var(--muted); }
   .empty { margin-top: 30px; padding: 28px; border: 1px dashed var(--rule); border-radius: 16px; color: var(--muted); max-width: 70ch; }
   .empty b { display: block; color: var(--ink); font-size: 19px; margin-bottom: 4px; }
+  /* Which role an issue's Resolve runs as: a button per role, its label over its description. */
+  dialog.role-prompt { width: min(560px, calc(100vw - 32px)); }
+  .role-prompt .roles { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .role-prompt .roles button { box-sizing: border-box; width: 100%; display: grid; gap: 2px; text-align: left; white-space: normal;
+    padding: 10px 14px; border-radius: 12px; height: auto; }
+  .role-prompt .roles .description { color: var(--muted); font-size: 13px; }
 
   @media (max-width: 900px) {
     /* One column: the page scrolls again, under the bar that stays at its top. */

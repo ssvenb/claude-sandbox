@@ -18,11 +18,14 @@ def home(tmp_path, monkeypatch):
         path.write_text(json.dumps(data))
     put(tmp_path / "kernel.json", {"settings": [{"key": "targetBranch", "scope": "role", "type": "string"}]})
     put(tmp_path / "plugins/token-auth/plugin.json", {"settings": [
-        {"key": "tokens", "scope": "role", "type": "list", "items": {"type": "enum", "choices": ["read", "write"]}}]})
+        {"key": "tokens", "scope": "role", "type": "list", "items": {"type": "enum", "choices": ["read", "write"]}},
+        {"key": "resolveRole", "scope": "system", "type": "role"}]})
     put(tmp_path / "plugins/git-workspace/plugin.json", {"settings": [
         {"key": "branchPrefix", "scope": "group", "type": "string"}, {"key": "baseBranch", "type": "string"}]})
     put(tmp_path / "settings.json", {"groups": ["work", "home"]})
     put(tmp_path / "plugins/certs/plugin.json", {"scope": "system", "settings": [{"key": "dir", "type": "path"}]})
+    put(tmp_path / "plugins/orchestrator/plugin.json", {"scope": "role", "settings": [
+        {"key": "roles", "type": "list", "items": {"type": "role"}}, {"key": "lead", "type": "role"}]})
     (tmp_path / "agents").mkdir()
     monkeypatch.setattr(paths, "EXAMPLE", tmp_path / "example.json")
     # What the sandbox ships, as the driver interface's catalog finds it.
@@ -55,7 +58,7 @@ def test_roles_are_written_read_and_deleted(home):
     got = roles.read_roles()
     assert got["exists"] and got["file"].endswith("roles.json")
     assert got["config"] == {"coder": coder, "reader": {"groupSettings": {"work": tokens(["read"])}}}
-    assert [p["scope"] for p in got["plugins"]] == ["system", "project", "project"]  # each says which file it is switched in
+    assert [p["scope"] for p in got["plugins"]] == ["system", "project", "role", "project"]  # each says which file it is switched in
     roles.delete_role("reader")
     assert list(roles.read_roles()["config"]) == ["coder"]
     with pytest.raises(errors.NotFound):
@@ -91,7 +94,35 @@ def test_every_role_is_told_in_its_order_with_what_the_page_shows(home):
     assert roles.about() == []  # no file of roles yet
     roles.write_role("reviewer", {})
     roles.write_role("coder", {"label": "Coder", "description": "Codes.", "briefing": "secret-ish"})
-    assert roles.about() == [{"name": "reviewer"}, {"name": "coder", "label": "Coder", "description": "Codes."}]
+    assert roles.about() == [{"name": "reviewer", "orchestrates": []},
+                             {"name": "coder", "label": "Coder", "description": "Codes.", "orchestrates": []}]
+
+
+def test_each_role_says_which_project_groups_it_orchestrates(home):
+    """ORC-03, for WEB-181: the groups whose part of it switches the orchestrator plugin on."""
+    on = {"plugins": {"orchestrator": {"enabled": True}}}
+    roles.write_role("lead", {"groupSettings": {"work": on, "home": {"plugins": {"orchestrator": {"enabled": False}}}}})
+    roles.write_role("coder", {"groupSettings": {"home": on}})
+    roles.write_role("plain", {})
+    assert {r["name"]: r["orchestrates"] for r in roles.about()} == {"lead": ["work"], "coder": ["home"], "plain": []}
+
+
+def test_a_setting_of_type_role_names_a_role_there_is(home):
+    """WEB-185: one roles.json lacks is refused, named; a list of roles is the run's to check."""
+    roles.write_role("coder", {})
+    roles.write_role("lead", {"groupSettings": {"work": {"plugins": {"orchestrator": {"lead": "coder", "roles": ["gone"]}}}}})
+    with pytest.raises(ValueError, match=r"lead: no role 'ghost' in .*roles.json \(there: coder, lead\)"):
+        roles.write_role("lead", {"groupSettings": {"work": {"plugins": {"orchestrator": {"lead": "ghost"}}}}})
+
+
+def test_the_role_resolve_runs_as_is_one_there_is(home):
+    """TOK-53, WEB-185: token-auth's resolveRole, this machine's, names a role of roles.json or is refused."""
+    roles.write_role("coder", {})
+    roles.write_system({"groups": ["work", "home"], "plugins": {"token-auth": {"resolveRole": "coder"}}}, [])
+    assert roles.read_system()["config"]["plugins"] == {"token-auth": {"resolveRole": "coder"}}
+    with pytest.raises(ValueError, match=r'\.plugins\["token-auth"\]\.resolveRole: no role \'ghost\' .*\(there: coder\)'):
+        roles.write_system({"groups": ["work", "home"], "plugins": {"token-auth": {"resolveRole": "ghost"}}}, [])
+    assert roles.read_system()["config"]["plugins"]["token-auth"] == {"resolveRole": "coder"}
 
 
 def test_the_machines_settings_hold_only_its_keys(home):

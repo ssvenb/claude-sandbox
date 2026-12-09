@@ -47,6 +47,8 @@ claude-sandbox --stop a1b2c3                       # stop one, and forget it
 The host needs Docker (with [Sysbox](https://github.com/nestybox/sysbox) for the `permissions`
 plugin's `docker` option), `git`, `jq`, `curl`, [uv](https://docs.astral.sh/uv/) and Node 20.19+.
 `sudo ./install-host.sh --user NAME` sets up the machine, `./install.sh` (as NAME) the rest.
+Where NAME has no systemd user session (the web UI a system service, say), add `--checkout DIR`
+(NAME's checkout): it registers the orchestrator service as a system unit, which `install.sh` cannot.
 
 How it works, how to configure it, its plugins, agents, web UI and security model:
 [ARCHITECTURE.md](ARCHITECTURE.md).

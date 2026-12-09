@@ -107,6 +107,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 ## Plugins › orchestrator
 
 - **ORC-56** The orchestrator's tools shall reach the host only over a socket mounted read-only at `/run/delegation`, which is the run's capability and which nothing else has.
+- **ORC-87** If the delegation service's directory in `/tmp` is not the user's own, is a link, or is open to other users, then the orchestrator plugin shall refuse the run without connecting to it, as its socket would get the run's environment.
 
 ## Plugins › gcp-vm
 

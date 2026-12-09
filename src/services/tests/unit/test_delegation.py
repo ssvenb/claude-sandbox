@@ -123,10 +123,35 @@ def test_without_the_socket_the_client_says_nothing_answers(tmp_path, monkeypatc
 
 # --- the service: where it is, what an open takes, how it is asked ---------------------------------
 
-def test_the_service_lives_under_the_users_runtime_directory_or_where_it_is_told():
+def test_the_service_lives_in_one_place_per_user_however_it_is_started_or_where_it_is_told():
     assert contract.root({"SANDBOX_DELEGATION_DIR": "/x"}) == contract.Path("/x")
-    assert contract.service_socket({"XDG_RUNTIME_DIR": "/run/user/7"}) == contract.Path("/run/user/7/claude-sandbox-delegation/service.sock")
-    assert contract.root({}) == contract.Path(f"/tmp/claude-sandbox-delegation-{os.getuid()}")
+    mine = contract.Path(f"/tmp/claude-sandbox-delegation-{os.getuid()}")
+    # A systemd service has no $XDG_RUNTIME_DIR, a login shell has: both find the one service (ORC-59).
+    assert contract.root({}) == mine and contract.root({"XDG_RUNTIME_DIR": "/run/user/7"}) == mine
+    assert contract.service_socket({"XDG_RUNTIME_DIR": "/run/user/7"}) == mine / "service.sock"
+
+
+@pytest.mark.parametrize("shape", ["open to others", "a link"])
+def test_a_service_directory_in_tmp_that_is_not_yours_alone_is_never_asked(tmp_path, monkeypatch, shape):
+    """In /tmp, anyone may make the directory first: its socket would get the run's environment (ORC-87)."""
+    planted = tmp_path / "planted"
+    planted.mkdir(mode=0o755)
+    planted.chmod(0o755)
+    root = planted
+    if shape == "a link":
+        planted.chmod(0o700)
+        root = tmp_path / "link"
+        root.symlink_to(planted)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(planted / contract.SERVICE))
+    server.listen()
+    monkeypatch.setattr(contract, "root", lambda env=None: root)
+    try:
+        with pytest.raises(contract.Refused, match="not yours alone") as e:
+            contract.ask_service("hello", {}, {})
+        assert e.value.kind == "unreachable"
+    finally:
+        server.close()
 
 
 OPEN = {"run_id": "abc123", "group": "work", "role": "lead", "owner_pid": 42, "max_sessions": 2, "roles": ["coder"],
@@ -190,7 +215,7 @@ def test_the_service_is_asked_a_request_a_connection(service):
 
 
 def test_a_service_that_does_not_answer_is_said_with_how_to_start_it(tmp_path):
-    with pytest.raises(contract.Refused, match="does not answer at .*service.sock .*claude-sandbox-orchestrator") as e:
+    with pytest.raises(contract.Refused, match="does not answer at .*service.sock .*claude-sandbox-orchestrator.*install-host.sh .*--checkout") as e:
         contract.ask_service("hello", {}, {"SANDBOX_DELEGATION_DIR": str(tmp_path)})
     assert e.value.kind == "unreachable"
 

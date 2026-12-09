@@ -6,7 +6,7 @@ it, on its socket, for a socket of the run's own (the delegation service's deleg
 that read-only into the run's container, and asks it to close it once the run is over.
 
     main.py [--root DIR]          DIR: where it listens (service.sock) and keeps each run's directory
-                                  (the delegation service's root(): $XDG_RUNTIME_DIR's, by default)
+                                  (the delegation service's root(): /tmp/claude-sandbox-delegation-UID, by default)
 
 On a run's socket, its agent starts sessions on the projects of its project group, as any role but
 its own, and talks to them: reads them, sends them messages, answers their questions, interrupts

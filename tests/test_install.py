@@ -172,6 +172,39 @@ def test_a_new_broker_is_restarted_onto(host):
     assert (host.broker / "broker.py").read_bytes() == (REPO / "src/broker/broker.py").read_bytes()
 
 
+def test_install_host_registers_the_orchestrator_as_a_system_service_of_the_checkout_it_is_given(host):
+    """Where the user has no systemd user session (a web UI that is a system service), root's (ORC-88)."""
+    host.root()
+    plain = host.install_host()
+    assert plain.returncode == 0 and not (host.units / "claude-sandbox-orchestrator.service").exists()
+    done = host.install_host("--checkout", REPO)
+    assert done.returncode == 0, done.stdout + done.stderr
+    unit = (host.units / "claude-sandbox-orchestrator.service").read_text().splitlines()
+    assert "User=svc" in unit and f"ExecStart={REPO}/drivers/orchestrator/serve.sh" in unit and "Restart=on-failure" in unit
+    assert "WantedBy=multi-user.target" in unit
+    assert "systemctl enable --now claude-sandbox-orchestrator.service" in done.log
+    again = host.install_host("--checkout", REPO)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert calls(again, "systemctl daemon-reload", "systemctl enable", "systemctl try-restart") == []
+
+
+def test_install_host_refuses_a_checkout_without_the_orchestrator_before_changing_anything(host, tmp_path):
+    host.root()
+    host.cache("2GB")
+    done = host.install_host("--checkout", tmp_path / "elsewhere")
+    assert done.returncode == 1 and "--checkout" in done.stderr and "drivers/orchestrator/serve.sh" in done.stderr
+    assert calls(done, "apt-get", "curl", "dpkg", "docker", "systemctl", "usermod", "gpasswd") == [] and done.keep == "2GB"
+
+
+def test_install_host_without_systemd_says_the_orchestrator_is_not_registered(host):
+    host.root()
+    host.systemd.rmdir()
+    done = host.install_host("--checkout", REPO)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "claude-sandbox-orchestrator.service not registered" in done.stderr
+    assert not (host.units / "claude-sandbox-orchestrator.service").exists()
+
+
 def test_install_host_never_restarts_docker_under_running_containers(host):
     host.root()
     host.cache("2GB")
@@ -245,7 +278,7 @@ def test_a_second_run_succeeds_and_leaves_what_the_first_set_up(host):
                 for p in root.rglob("*")}
 
     # A systemd user session without the orchestrator's unit yet: the first run registers it.
-    host.stub("systemctl", '[ "$1 $2" != "--user cat" ] || [ -e "$HOME/.config/systemd/user/$3" ]\n')
+    host.stub("systemctl", 'case "$1 $2" in "--user cat") [ -e "$HOME/.config/systemd/user/$3" ] ;; cat*) exit 1 ;; esac\n')
     first = host.install()
     assert first.returncode == 0, first.stdout + first.stderr
     before = home()
@@ -306,6 +339,25 @@ def test_the_orchestrator_service_is_a_user_service_of_this_checkout_web_ui_or_n
     assert f"ExecStart={REPO}/drivers/orchestrator/serve.sh" in unit.splitlines() and "Restart=on-failure" in unit
     assert "systemctl --user enable --now claude-sandbox-orchestrator.service" in done.log
     assert not (host.tmp / "home/.config/systemd/user/claude-sandbox-web.service").exists()
+
+
+def test_a_system_orchestrator_service_is_left_be_without_a_user_one_beside_it(host):
+    """install-host.sh --checkout's (ORC-90): two services would want the one socket."""
+    host.stub("systemctl", 'case "$1 $2" in "--user cat") exit 1 ;; "cat claude-sandbox-orchestrator.service") exit 0 ;; esac\n')
+    done = host.install()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "claude-sandbox-orchestrator.service (system service)" in done.stdout
+    assert not (host.tmp / "home/.config/systemd/user/claude-sandbox-orchestrator.service").exists()
+    assert calls(done, "systemctl --user enable", "systemctl --user daemon-reload") == []
+
+
+def test_without_a_user_session_or_a_system_service_it_fails_naming_install_host_with_the_checkout(host):
+    """Not a warning the dashboard's update would pass over (ORC-89): orchestrator runs would all fail."""
+    host.stub("systemctl", 'case "$*" in *cat*|*show-environment*) exit 1 ;; esac\n')
+    done = host.install()
+    assert done.returncode == 1
+    assert f"sudo {HOST_CMD} --checkout {REPO}" in done.stderr
+    assert not (host.tmp / "home/.config/systemd/user/claude-sandbox-orchestrator.service").exists()
 
 
 # --- install.sh --project, --group (INST-28, INST-45, INST-50, INST-51) -------------------------

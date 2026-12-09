@@ -291,6 +291,9 @@ if have systemctl; then
     ok "$oservice (now runs $here/drivers/orchestrator/serve.sh)"
   elif systemctl --user cat "$oservice" >/dev/null 2>&1; then
     ok "$oservice (already registered)"
+  elif systemctl cat "$oservice" >/dev/null 2>&1; then
+    # install-host.sh --checkout's: a user unit beside it would want the one socket.
+    ok "$oservice (system service)"
   elif systemctl --user show-environment >/dev/null 2>&1; then
     mkdir -p "$ounits"
     # PATH as this shell has it: the sessions it starts run docker, uv, git and jq.
@@ -311,7 +314,8 @@ UNIT
     systemctl --user enable --now "$oservice"
     ok "$oservice (user service)"
   else
-    warn "no systemd user session: $oservice not registered; start $here/drivers/orchestrator/serve.sh yourself for orchestrator runs."
+    # An error, not a warning the dashboard's update would pass over: every orchestrator run would fail.
+    die "no systemd user session to register $oservice with (a web UI that is a system service, say): run: sudo ${host_cmd[*]} --checkout $here"
   fi
 fi
 

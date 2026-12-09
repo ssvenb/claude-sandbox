@@ -516,7 +516,7 @@ side (`src/interfaces/driver/host/scopes.py`); a key in another layer's file is 
 `roles/reviewer.json` (one that reviews a pull request against those documents and its tests, approves or requests
 changes and never merges, steered by nothing in it), `roles/requirements-engineer.json` (a planning agent that
 discusses requirements with the user, asking with its question tool, writes them in EARS form with stable IDs and pushes only `REQUIREMENTS.md`, `ARCHITECTURE.md` and
-`SECURITY.md`, its token's allowed files, and opens no pull request), each with a GitHub App for the `personal` group, and `projects/claude-sandbox.json` (this
+`SECURITY.md`, its token's allowed files, and opens no pull request), `roles/lead.json` (an orchestrator for the `personal` group that has those three do a task in turn, waits on them with `wait_sessions`, sees the pull request's CI through to green and deletes its sessions once done: ORC-104..ORC-106), each with a GitHub App for the `personal` group, and `projects/claude-sandbox.json` (this
 repository's own project, in that group, which runs the web UI as its dev server). `tests/test_manifests.py` keeps each one a valid file of its layer.
 
 #### Sections
@@ -893,7 +893,7 @@ plugin lists that is not of the page's shape (no `url`, say) is left out, with a
 | `GET`, `DELETE /api/projects/<name>` | what its plugins describe (lists, items, its agent); delete it (409 while it has sessions) |
 | `GET`, `PUT /api/projects/<name>/config` | its settings, with what every plugin and agent declares; save them (the body is the file's JSON) |
 | `GET`, `POST /api/sessions` | every session; a new one, `{project, kind: run\|resume, run_id?, task?, images?, role?}` (201: a run as `role`, any, the first without) |
-| `GET`, `DELETE /api/sessions/<id>` | one session; delete it, stopped first, `{tidy: [url…]}` tidying up those of its items too |
+| `GET`, `DELETE /api/sessions/<id>` | one session; delete it, stopped first, `{tidy: [url…]}` tidying up those of its items too; deleting an orchestrator's run deletes the sessions it started too (ORC-103) |
 | `POST /api/sessions/<id>/stop` | stop it: its container goes, its entry stays, to read and resume |
 | `GET /api/sessions/<id>/cleanup-offers` | what to offer to tidy up along with it |
 | `GET /api/sessions/<id>/events` | its conversation as server-sent events: a snapshot, then each event |
@@ -1173,7 +1173,7 @@ The agent controls it with its `dev-server` MCP tools (`status`, `start`, `stop`
 
 ### Orchestrator: tools and delegation contract
 
-- **Its tools** are the MCP server `orchestrator` (`plugins/orchestrator/bin/orchestrator-mcp`): `group`, `start_session` {project, role, task, branch?, effort?}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session`, `resume_session`. Each is a request of the delegation contract (`src/services/delegation`), asked over the socket its host stage mounted read-only at `/run/delegation`: the run's capability, which nothing else has.
+- **Its tools** are the MCP server `orchestrator` (`plugins/orchestrator/bin/orchestrator-mcp`): `group`, `start_session` {project, role, task, branch?, effort?}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session`, `resume_session`, `delete_session` {id}, `wait_sessions` {ids?, timeout?} (a long poll the service holds until one of its sessions changes or the timeout, at most 600 s, runs out: ORC-96..ORC-102). Each is a request of the delegation contract (`src/services/delegation`), asked over the socket its host stage mounted read-only at `/run/delegation`: the run's capability, which nothing else has.
 
 ### Orchestrator: delegation service
 

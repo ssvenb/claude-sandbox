@@ -509,7 +509,8 @@ the manifest, else `project`), and the setting is made in that layer's file and 
 | Per project | `project` | `~/.config/claude-sandbox/projects/<name>.json` (a project's gear) | everything else: its group (`"group"`, one of the system's, required), its repo, what it may do (sudo), its Node and setup, its dev server, its routes, where its notifications go |
 | Per role and group | `role` | a role in `~/.config/claude-sandbox/roles.json` (the menu's **Roles**) | for each project group, in the project file's shape: its authentication methods (token-auth's `tokens`) and where its work lands and on what (the sandbox's own `targetBranch`, `model` and `effort`, at the top of a group's part): `"groupSettings": {"<group>": {"plugins": { … }}}` |
 
-A role is otherwise a `label`, a `description` and a `briefing`, the text its agent starts with.
+A role is otherwise a `label`, a `description`, a `briefing`, the text its agent starts with, and
+`demo`, whether its runs get dev-server's demo container (DEV-74; off by default, for every group alike).
 Every project can be started as every role; a run takes its project group's settings and the
 role's for that group (their defaults without either). A run's configuration is the files laid side by
 side (`src/interfaces/driver/host/scopes.py`); a key in another layer's file is refused.
@@ -688,7 +689,7 @@ any field a later plugin may read.
 | `web_session_item RUN_ID JSON_ITEM` | an item on that run's session row, shown while the page lists a session of the run |
 | `web_tie_items JQ_FILTER` | hands items listed so far (by plugins of a lower `priority`) to the run the filter names for each (a RUN_ID; `null` or `""` leaves the item be): such an item moves onto that run's session row while one is listed, else stays in its section with a **Resume** button. An item with a `branch` (tied or not) shows on the row of every listed ended run working on that branch, its run's own or the one it was started on, and on that branch's heading in running now, and leaves its section while any listed run works on it (WEB-161, WEB-162, WEB-163) |
 | `web_map_items JQ_FILTER` | rewrites every item listed so far (by plugins of a lower `priority`) |
-| `web_live_items FILE` | items from a JSON array in FILE, each with its `run_id`, on the row of that run's running session; the server re-reads the file on every poll, so it suits what comes and goes within seconds (a run's demo server, see [Dev server](REQUIREMENTS.md#dev-server)); `{host}` in a `url` stands for the host name the page was opened by, `{hostport}` for that with its port; an item with a `port` and an `upstream` (`[address, port]` on this machine) is what the web UI's subdomain `<RUN_ID>-<port>.<host>` relays to |
+| `web_live_items FILE` | items from a JSON array in FILE, each with its `run_id`, on the row of that run's running session (on the dashboard, a demo's on its branch's heading instead: WEB-209); the server re-reads the file on every poll, so it suits what comes and goes within seconds (a run's demo server, see [Dev server](REQUIREMENTS.md#dev-server)); `{host}` in a `url` stands for the host name the page was opened by, `{hostport}` for that with its port; an item with a `port` and an `upstream` (`[address, port]` on this machine) is what the web UI's subdomain `<RUN_ID>-<port>.<host>` relays to |
 | `web_note TEXT` | one line saying why there is nothing to list |
 | `web_branches JSON_ARRAY` | the project's remote branches, each `{branch, date}` (its last commit's time), for the start box to put a session on; `web_tie_items` ties them to runs too, so a branch shows the session that pushed it |
 | `web_branches_failed TEXT` | why the branches could not be listed, which the start box says |
@@ -910,7 +911,7 @@ plugin lists that is not of the page's shape (no `url`, say) is left out, with a
 | `POST /api/sessions/<id>/sides` | a side chat, `{text}` its first question (201, `{id}`) |
 | `POST /api/sessions/<id>/sides/<side>/messages`, `…/interrupt`; `DELETE …/sides/<side>` | ask in it; stop its turn; close it |
 | `GET /api/sessions/<id>/plugins/<plugin>/commands/<name>` | a plugin's `web_command` for the session's run, with the page's optional `arg` |
-| `GET /api/roles`; `PUT`, `DELETE /api/roles/<name>` | the roles, `{name: {label, description, briefing, auth}}`, with what is declared; add or replace one; delete one |
+| `GET /api/roles`; `PUT`, `DELETE /api/roles/<name>` | the roles, `{name: {label, description, briefing, demo, auth}}`, with what is declared; add or replace one; delete one |
 | `GET /api/groups/<name>/models` | the models the group's agent's API lists, asked with the group's credential (WEB-188), for the role form's model |
 | `GET`, `POST /api/groups`; `DELETE /api/groups/<name>` | the project groups, each `{name, projects}` (`""`: projects in none); add one, `{name}` (201); delete one no project or role is in |
 | `GET`, `PUT /api/settings` | this machine's settings (`settings.json`, its `groups` among them) |
@@ -1175,6 +1176,8 @@ See the `gcs` route in [.claude-sandbox.example.json](.claude-sandbox.example.js
 ### Dev server: implementation
 
 The agent controls it with its `dev-server` MCP tools (`status`, `start`, `stop`, `restart`, `log`: `bin/mcp-server`), which run `/opt/plugins/dev-server/bin/sandbox-server start|stop|restart|status|log`, as you can in its shell. And, with a `port`, for you: once the run's container is up, its `host.sh` starts a sibling container, `sandbox-demo-<RUN_ID>`, from the same image, with the run's checkout (`vs-code`'s mirror) at `/workspace`. There `plugins/dev-server/bin/demo-server` runs the `demoSetup` commands once (what the demo needs and the sandbox must not have: credentials of its own, seed data), then the same command, restarted whenever a file the agent edits changes.
+
+Only a run whose role has `demo` on gets the demo (DEV-74), and only one running session per branch of a project (DEV-80..DEV-92). The lock is checked where every start passes, the session daemon (the web UI, run.sh and the delegation service alike), before any container of the run starts, so that a refused start leaves nothing behind and two starts at once cannot both win. It is not kept apart from the sessions: who holds a branch's lock is read from the running sessions the daemon lists (their project, branch, role and whether they have a demo), so a session that died, or whose container is gone, holds nothing, and there is no lock file to clean up. A per-run branch (GW-04) carries the RUN_ID, so no other session can contend for it before its session is listed with it. On the dashboard the demo is a tag on the branch's heading in running now (WEB-209), not an item in the session's window.
 
 ### Orchestrator: tools and delegation contract
 

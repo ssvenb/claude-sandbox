@@ -356,7 +356,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-24** The web UI server shall pass the Host header through to the demo unchanged, so a demo that checks it must accept the subdomain.
 - **WEB-25** Where `--allow-host <host>` is given, this repo's own server shall accept `<RUN_ID>-<port>.<host>`.
 - **WEB-122** Where `--allow-host .<host>` is given, the web UI server shall accept any name under `<host>`.
-- **WEB-26** When a user signs in from a demo's page (an expired cookie), the web UI shall land them on the dashboard, after which the demo's button works.
+- **WEB-26** When a user signs in from a demo's page (an expired cookie), the web UI shall land them on the dashboard, after which the demo's tag and button work.
 
 ### Dashboard: starting a session
 
@@ -380,8 +380,11 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 ### Dashboard: running sessions and projects
 
 - **WEB-31** The dashboard shall show, under the orchestrators band on the left, what is **running now** on the projects: a **window** per running session, under the heading of its project group, then of its project, then of the branch it works on (a project of no defined project group: WEB-174).
-- **WEB-32** Each running session's window shall say what it was asked and what it is doing right now, with its demo server and, top right, its stop button.
+- **WEB-32** Each running session's window shall say what it was asked and what it is doing right now and, top right, its stop button.
 - **WEB-163** Where a running session's branch has an open pull request, the dashboard shall show the pull request, with its CI status, on that branch's heading in running now.
+- **WEB-209** Where a running session has a demo (DEV-74), the dashboard shall show a **demo** tag on the heading of the session's branch in running now, beside the pull request's (WEB-163).
+- **WEB-210** When the user clicks a branch's **demo** tag, the web UI shall open the demo at the address the demo button in the session's chat opens (behind `serve-oauth.sh`, the demo's subdomain, WEB-20).
+- **WEB-211** While a running session with a demo has no branch known (WEB-166), the dashboard shall show its **demo** tag in the session's window instead.
 - **WEB-164** The dashboard shall list a project's branches in running now by the latest start of their running sessions, newest first.
 - **WEB-165** The dashboard shall list a branch's running sessions with those waiting on the user's answer first, then working, starting and idle ones, the newer first within each.
 - **WEB-166** While a running session's branch is not known, the dashboard shall show its window under its project, after the project's branches, with no branch heading.
@@ -499,7 +502,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 
 #### Roles
 
-- **WEB-74** The **Roles** sheet shall list the roles (`roles.json`), added and deleted at once, each opening as a form of its label, description and briefing and a section per project group with its authentication methods, model and reasoning effort there.
+- **WEB-74** The **Roles** sheet shall list the roles (`roles.json`), added and deleted at once, each opening as a form of its label, description and briefing, a switch for whether its sessions get a demo (`demo`, DEV-74; off by default), and a section per project group with its authentication methods, model and reasoning effort there.
 - **WEB-186** Where a project group's agent takes a reasoning effort (SET-57), the role form's section for that group shall offer the role's effort as a dropdown of `low`, `medium`, `high`, `xhigh`, `max`.
 - **WEB-187** Where a project group's agent takes a model (SET-58), the role form's section for that group shall offer the role's model as a dropdown of the models the agent's API lists (WEB-188), and take no model typed in.
 - **WEB-189** If the group's agent's models cannot be listed (no credential, no answer, an error), then the role form shall say why and offer no change to the role's model for that group.
@@ -877,8 +880,8 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **DEV-01** The dev-server plugin shall be available for any agent.
 - **DEV-02** If nothing is configured, then the dev-server plugin shall do nothing.
 - **DEV-03** When the sandbox boots, the dev-server plugin shall start the project's server (`.plugins["dev-server"].command`) in `/workspace`, after `project-setup`, unpublished, for the agent's own checks (its MCP tools control it, DEV-52).
-- **DEV-04** Where `.port` is set, the dev-server plugin shall run the same command in a sibling container on the host from the run's checkout (its mirror, MIR-01), after `.demoSetup`, restarted on every change.
-- **DEV-70** Where `.port` is set, the dev-server plugin shall publish that port as a button on the run's session.
+- **DEV-04** Where `.port` is set and the run's role has `demo` on (DEV-74), the dev-server plugin shall run the same command in a sibling container on the host from the run's checkout (its mirror, MIR-01), after `.demoSetup`, restarted on every change.
+- **DEV-70** Where the run has a demo (DEV-74), the dev-server plugin shall publish that port for the run's session (DEV-60).
 - **DEV-05** Where `.port` is set, the sibling container shall get what the [sibling plugins](ARCHITECTURE.md#sibling-plugins) hand the sandbox. See [Dev server](#dev-server).
 - **DEV-71** Where `.port` is set, the sibling container shall get the agent's home (the user's Claude login) only where `.agentHome` is true.
 
@@ -891,7 +894,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 
 #### The demo container
 
-- **DEV-54** Where the dev-server plugin's `port` is set, when the run's container is up, the dev-server plugin shall start a sibling container `sandbox-demo-<RUN_ID>` from the same image, with the run's checkout (its mirror, MIR-01) at `/workspace`.
+- **DEV-54** Where the run has a demo (DEV-74), when the run's container is up, the dev-server plugin shall start a sibling container `sandbox-demo-<RUN_ID>` from the same image, with the run's checkout (its mirror, MIR-01) at `/workspace`.
 
 ```json
 { "plugins": { "dev-server": { "command": "pnpm dev --host 0.0.0.0 --port 3000", "port": 3000,
@@ -903,7 +906,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **DEV-57** When a file the agent edits changes, the dev-server plugin shall restart the demo server, except for changes under `.git`, `node_modules`, `.venv`, `__pycache__` or `dist`.
 - **DEV-58** While the demo server is not running, the dev-server plugin shall try to start it again every 10 seconds.
 - **DEV-59** The dev-server plugin shall publish the demo container's `port` on the host at a free port, on the address the web UI listens on (`SANDBOX_WEB_BIND`; `127.0.0.1` for a run started from a terminal; `127.0.0.1` under `serve-oauth.sh`, whose links are the web UI's subdomains, see [Web UI](#web-ui)).
-- **DEV-60** The dev-server plugin shall show the published demo port as a button on the run's session, on the dashboard and in the run's chat.
+- **DEV-60** The dev-server plugin shall show the published demo port as a button in the run's chat, and on the dashboard as a **demo** tag on the heading of the run's branch (WEB-209).
 - **DEV-61** When the run ends, the dev-server plugin shall remove the demo container with it.
 - **DEV-62** The demo container's output shall be available through `docker logs sandbox-demo-<RUN_ID>`.
 - **DEV-63** The demo server command shall listen on all addresses in the demo container (e.g. `--host 0.0.0.0`) to be reachable.
@@ -911,6 +914,31 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **DEV-65** The dev-server plugin shall give the demo container what the [sibling plugins](ARCHITECTURE.md#sibling-plugins) hand the sandbox and run their container stages: `upstream-proxy`'s routes whose `containers` is `siblings` or `both`, `ca-certs`' certificates, and `permissions`' sudo, Sysbox and Docker daemon, so that what the demo starts stays inside it.
 - **DEV-66** Where `.agentHome` is true (default false), the dev-server plugin shall mount the agent's home (Claude's copy of your `~/.claude`: its settings and conversations, no login) in the demo container.
 - **DEV-72** The dev-server plugin shall never bring hooks or settings written in the demo container's agent home back to the user's own `~/.claude`.
+
+#### Which roles get a demo
+
+- **DEV-74** Where the run's role has `demo` on (a switch at the top of the role in `roles.json`, beside its `label`, for every project group alike) and the project's `.plugins["dev-server"]` sets `command` and `port`, the run shall have a demo: the dev-server plugin shall start its demo container (DEV-54).
+- **DEV-75** Where the run's role has `demo` off or unset (the default), or the run has no role, the dev-server plugin shall start no demo container for the run, and run the project's server in the sandbox alone (DEV-03).
+- **DEV-76** If a role's `demo` is set to anything but `true` or `false`, then the web UI server shall refuse to save the role and run.sh shall refuse the run, naming the role and `demo`.
+- **DEV-77** When a stopped run is resumed, the sandbox shall decide whether it has a demo by its role's `demo` and the project's `port` as they are at the resume, not at its start.
+- **DEV-78** The example coding role (`examples/roles/coder.json`) shall have `demo` on.
+- **DEV-79** The example requirements-engineer, reviewer and orchestrator roles (`examples/roles/requirements-engineer.json`, `reviewer.json`, `lead.json`) shall leave `demo` unset.
+
+#### One demo per branch
+
+- **DEV-80** The sandbox shall let at most one running session at a time have a demo on a given branch of a project: that session holds the branch's demo lock, keyed on the project's name and the branch's name.
+- **DEV-81** When a session with a demo (DEV-74) is started or resumed on an existing branch (`run.sh --branch`, the start box's branch pick, `start_session`'s `branch`, a resumed session's branch), the sandbox shall give it that branch's demo lock before it starts any container of the run.
+- **DEV-82** Where a session with a demo works on a branch of its own (GW-04, the start box's **New branch**), the sandbox shall have it hold that branch's demo lock from the moment its branch is known (WEB-166) until it ends: before that, no other session can be on its branch, so it is refused nothing.
+- **DEV-83** If a session with a demo is started or resumed on a branch of a project whose demo lock another running session holds, then the sandbox shall refuse to start it, start no container of it and add no session to the session list.
+- **DEV-84** When the sandbox refuses a start for a branch's demo lock (DEV-83), its error shall say that the branch's demo is held by another session, and name the branch and that session's RUN_ID, role and title.
+- **DEV-85** If the web UI's start of a session is refused for a branch's demo lock (the start box, an issue's **Resolve**, a session's resume), then the web UI shall show the error (DEV-84) where the start was asked (the start box, keeping its message; the issue; the ended session).
+- **DEV-86** If `run.sh`'s start or resume of a session is refused for a branch's demo lock, then run.sh shall print the error (DEV-84) and exit with status 1.
+- **DEV-87** If the orchestrator's `start_session` or `resume_session` is refused for a branch's demo lock, then the delegation service shall answer the tool call with the error (DEV-84) and start nothing.
+- **DEV-88** If two sessions with a demo are started on the same branch of a project at the same time, then the sandbox shall start one of them and refuse the other (DEV-83).
+- **DEV-89** The sandbox shall start a session without a demo (DEV-75) on any branch whoever holds that branch's demo lock, and give it no lock.
+- **DEV-90** When the session holding a branch's demo lock ends (stopped, deleted, its agent ended, it failed), the sandbox shall free the lock once the session's demo container is removed (DEV-61).
+- **DEV-91** If the session holding a branch's demo lock is no longer running (the session list shows it ended, or its container is gone: a crash, a reboot), then the sandbox shall treat the lock as free, so that no lock outlives its session.
+- **DEV-92** When a session with a demo starts, the dev-server plugin shall remove every demo container (`sandbox-demo-<RUN_ID>`) whose run has no running session left.
 
 #### Host access
 

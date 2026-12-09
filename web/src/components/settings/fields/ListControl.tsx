@@ -114,7 +114,7 @@ export function ListControl({ spec, slot, name, set, id }: ControlProps) {
     setGen(g => g + 1);
     put(a);
   };
-  // An entry's order matters where it is not grouped (an agent's profiles: its first is the default).
+  // An entry's order matters where it is not grouped (an agent's profiles, listed in order).
   const up = (i: number) => () => {
     const a = [...list()];
     [a[i - 1], a[i]] = [a[i]!, a[i - 1]!];

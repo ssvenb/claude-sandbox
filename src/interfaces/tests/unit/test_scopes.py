@@ -256,12 +256,9 @@ PROFILES = {"groups": ["work"], "agents": {"claude": {"homeMount": True, "profil
     {"name": "team", "auth": "team-token", "model": "opus", "agentVersion": "2.0.1", "env": {"MY_FLAG": "1"}}]}}}
 
 
-def test_a_group_runs_its_agent_with_its_first_profile_unless_it_names_another(sb):
+def test_a_group_runs_its_agent_with_the_profile_it_names(sb):
     """SET-45, SET-46, SET-48, SET-49: the group's agent; the profile laid in where each setting is
     declared (the sandbox's agentVersion at the top, the agent's in its section)."""
-    files(sb, {"group": "work"}, {}, PROFILES, {"work": {}})
-    first = config.load_project(sb._env({}))
-    assert (first.agent, first.profile, first.config["agents"]["claude"]) == ("claude", "login", {"homeMount": True, "effort": "high", "profiles": PROFILES["agents"]["claude"]["profiles"]})
     files(sb, {"group": "work"}, {}, PROFILES, {"work": {"agent": "claude", "agentProfile": "team"}})
     env = sb._env({})
     team = config.load_project(env)
@@ -270,6 +267,16 @@ def test_a_group_runs_its_agent_with_its_first_profile_unless_it_names_another(s
     assert (env["AGENT"], env["CLAUDE_AUTH"], env["CLAUDE_MODEL"], env["AGENT_VERSION"]) == ("claude", "team-token", "opus", "2.0.1")
     assert json.loads(env["CLAUDE_ENV"]) == {"MY_FLAG": "1"}  # SET-55: the claude agent's own, a profile's too
     assert "CLAUDE_EFFORT" not in env  # the other profile's
+
+
+def test_a_group_naming_no_profile_runs_on_the_defaults_even_if_the_agent_has_profiles(sb):
+    """SET-50, SET-52: nothing laid in, not even the agent's first profile; its login is the machine's."""
+    files(sb, {"group": "work"}, {}, PROFILES, {"work": {}})
+    env = sb._env({})
+    project = config.load_project(env)
+    assert (project.agent, project.profile, project.config["agents"]["claude"]) == ("claude", "", PROFILES["agents"]["claude"])
+    config.apply_settings(env, project)
+    assert env["AGENT"] == "claude" and "CLAUDE_EFFORT" not in env and "CLAUDE_AUTH" not in env
 
 
 def test_an_agent_without_profiles_runs_on_the_defaults(sb):
@@ -303,7 +310,7 @@ def test_a_profile_the_group_names_that_is_not_there_is_refused_naming_the_agent
 ])
 def test_a_profile_badly_named_or_named_twice_is_refused(sb, profiles, message):
     """SET-47, SET-46."""
-    files(sb, {"group": "work"}, {}, {"groups": ["work"], "agents": {"claude": {"profiles": profiles}}}, {"work": {}})
+    files(sb, {"group": "work"}, {}, {"groups": ["work"], "agents": {"claude": {"profiles": profiles}}}, {"work": {"agentProfile": "a"}})
     with pytest.raises(driver.Die, match=message):
         config.load_project(sb._env({}))
     assert config.PROFILE_NAME.fullmatch("A_b-9" + "x" * 59)

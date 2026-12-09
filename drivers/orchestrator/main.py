@@ -109,9 +109,7 @@ class Orchestrator:
             self._may(project, role)
             self._room()
             started = self.held.run(project, "run", secrets.token_hex(3), role=role, task=task, branch=branch or "",
-                                    parent=self.run_id, env=self.env)
-            if effort:  # picked while it boots: the daemon sends it ahead of the task, as the composer's pick
-                self.held.tell(started["session"]["id"], {"type": "effort", "level": effort})
+                                    parent=self.run_id, env=self.env, effort=effort or "")
         return self.view(started["session"])
 
     def list_(self):
@@ -160,7 +158,8 @@ class Orchestrator:
             self._may(meta.get("project", ""), meta.get("role", ""))
             self._room()
             started = self.held.run(meta["project"], "resume", s["run_id"], role=meta.get("role", ""),
-                                    branch=meta.get("branch", ""), parent=self.run_id, env=self.env)
+                                    branch=meta.get("branch", ""), parent=self.run_id, env=self.env,
+                                    effort=meta.get("effort", ""))  # at the effort it was started at
         return self.view(started["session"])
 
     def handle(self, op, args):

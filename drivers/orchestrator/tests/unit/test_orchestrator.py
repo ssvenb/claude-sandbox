@@ -40,7 +40,9 @@ class Held:
     def run(self, project, kind, run_id, **kw):
         self.asked.append(("run", project, kind, run_id, kw))
         sid = f"new{len(self.sessions)}"
-        return {"session": self.add(sid, run_id, parent=kw["parent"], project=project, role=kw["role"], status="starting"), "new": True}
+        meta = {"effort": kw["effort"]} if kw.get("effort") else {}
+        return {"session": self.add(sid, run_id, parent=kw["parent"], project=project, role=kw["role"], status="starting", **meta),
+                "new": True}
 
     def prompt(self, sid, text):
         self.asked.append(("prompt", sid, text))
@@ -101,11 +103,19 @@ def test_a_start_on_a_branch_works_on_that_branch(orch):
 
 
 def test_a_start_at_an_effort_has_the_session_reason_at_it(orch):
-    """ORC-84: picked for the new session, as the composer picks it; without one, its profile's."""
+    """ORC-84: in the same start, so no session runs without it; without one, its profile's."""
     ask(orch, "start", project="api", role="coder", task="Hard one", effort="high")
     ask(orch, "start", project="app", role="reviewer", task="Easy one")
-    [(_, *_), tell, (run, *_)] = orch.held.asked
-    assert tell == ("tell", "new0", {"type": "effort", "level": "high"}) and run == "run"
+    assert [(op, kw["effort"]) for op, *_, kw in orch.held.asked] == [("run", "high"), ("run", "")]
+
+
+def test_a_session_started_at_an_effort_is_resumed_at_it(orch):
+    """ORC-86: a coder sent back to work after a review runs at the effort it was started at."""
+    orch.held.add("s1", "111111", exit=0, project="api", role="coder", effort="high")
+    orch.held.add("s2", "222222", exit=0, project="api", role="coder")
+    ask(orch, "resume", id="s1")
+    ask(orch, "resume", id="s2")
+    assert [kw["effort"] for *_, kw in orch.held.asked] == ["high", ""]
 
 
 @pytest.mark.parametrize("effort", ["", "medium ", "ultra", "HIGH", 3, True])

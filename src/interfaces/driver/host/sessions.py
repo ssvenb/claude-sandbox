@@ -11,7 +11,8 @@ other driver sees it and may talk to it.
     held.side(id, …), held.stop(id), held.remove(id), held.attach(id), held.watch()
 
 A summary's `meta` is what run() was given: {project, kind, role, branch}, and of a project group's
-run its `group` (its project is ""), of one another run's agent started its `parent` (that run's id). A refusal is NotFound,
+run its `group` (its project is ""), of one another run's agent started its `parent` (that run's id),
+of one started at a reasoning effort its `effort`. A refusal is NotFound,
 Conflict or a ValueError; Failed when the daemon cannot be reached.
 """
 from __future__ import annotations
@@ -48,13 +49,15 @@ class Sessions(_client.Client):
     """The session daemon, as a driver asks it."""
     NotFound, Conflict, Failed = NotFound, Conflict, Failed
 
-    def run(self, project, kind, run_id, role="", branch="", info=None, task=None, images=None, group="", parent="", env=None):
+    def run(self, project, kind, run_id, role="", branch="", info=None, task=None, images=None, group="", parent="", env=None,
+            effort=""):
         """A chat session of `project`'s run `run_id`, new (`kind` run) or resumed (resume), with
         this process's environment (or `env`): {"session": its summary, "new": whether it was
         started now} (the live one of that run otherwise). `info` is what its agent offered the
         last time (models, commands), shown until it says so itself; `task` and `images` are a new
         one's first message. With `group` (and no project), a project group's run; with `parent`,
-        one the run of that id started."""
+        one the run of that id started; with `effort`, at that reasoning effort (kept in its meta, for
+        whoever resumes it to start it at the same again)."""
         if kind not in ("run", "resume") or not RUN_ID.fullmatch(run_id or ""):
             raise ValueError("kind must be run or resume, with a 6-hex-char run_id")
         if branch and not BRANCH.fullmatch(branch):
@@ -64,8 +67,9 @@ class Sessions(_client.Client):
         if parent and not RUN_ID.fullmatch(parent):
             raise ValueError("a parent is a run's id")
         meta = {"project": project, "kind": kind, "role": role, "branch": branch,
-                **({"group": group} if group else {}), **({"parent": parent} if parent else {})}
-        return self.start(argv=command(project, kind, run_id, role, branch, group, parent), cwd=Path.home(),
+                **({"group": group} if group else {}), **({"parent": parent} if parent else {}),
+                **({"effort": effort} if effort else {})}
+        return self.start(argv=command(project, kind, run_id, role, branch, group, parent), cwd=Path.home(), effort=effort or None,
                           env=dict(os.environ) if env is None else env, ui="chat", run_id=run_id,
                           key=key(project, run_id, group), meta=meta, info=info,
                           prompt={"text": task or "", "images": images} if task or images else None)

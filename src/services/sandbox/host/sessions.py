@@ -40,6 +40,7 @@ UIS = ("chat", "terminal")  # what a session's stdio is: a chat bridge's wire, o
 TAIL = 1 << 16  # bytes of what a terminal session printed last that someone attaching is shown
 SIZE = (24, 80)  # a terminal's rows and columns until it is told
 RUN_ID = re.compile(r"[0-9a-f]{6}")
+EFFORT = re.compile(r"[a-z]{1,20}")  # a reasoning effort's name: whichever the agent knows is its bridge's business
 STATES = {"working", "idle", "question"}  # what a chat's agent says it is doing
 RS = b"\x1e"  # leads each chat event on a chat session's stdout; any other line is boot output
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x00-\x08\x0b-\x1f]")
@@ -751,14 +752,16 @@ class Sessions:
         with self.lock:
             return [s for s in self.sessions.values() if s.exit is None]
 
-    def start(self, *, argv, cwd, env=None, ui="chat", run_id="", key="", meta=None, info=None, prompt=None, title="", size=None):
+    def start(self, *, argv, cwd, env=None, ui="chat", run_id="", key="", meta=None, info=None, prompt=None, title="", size=None,
+              effort=None):
         """A new session running `argv`, or the live one of the same `key` it would double: two
         containers of one run would push over each other. Returns it, and whether it is new. An
         ended one of that key goes: a run is one session however often it is resumed, and the new
         one takes over from it (carry()). `prompt` ({text, images}) is a new one's first message,
         there before anything it prints: checked first, so no session is started for one refused.
         A terminal's has a `title` instead, what a list names it by, and its terminal's `size`
-        (rows, columns) to start with."""
+        (rows, columns) to start with. `effort` is a chat's reasoning effort, picked before its agent
+        is ready: it reaches its agent ahead of the first message, as a pick in the composer would."""
         if ui not in UIS:
             raise ValueError(f"a session is one of: {', '.join(UIS)}")
         if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
@@ -774,6 +777,8 @@ class Sessions:
         if size is not None and not (isinstance(size, (list, tuple)) and len(size) == 2
                                      and all(isinstance(n, int) and 0 < n < 10000 for n in size)):
             raise ValueError("a terminal's size is its rows and columns")
+        if effort is not None and (ui != "chat" or not isinstance(effort, str) or not EFFORT.fullmatch(effort)):
+            raise ValueError("an effort is a chat's, a level's name")
         if prompt is not None:
             if not isinstance(prompt, dict) or not isinstance(prompt.get("text", ""), str):
                 raise ValueError("a prompt is text")
@@ -793,6 +798,9 @@ class Sessions:
                         title=" ".join(title.split())[:140], size=tuple(size) if size else None)
             if ended:
                 s.carry(ended)
+            if effort is not None:  # over one carried from the ended session: the last pick wins
+                s.pending["effort"] = {"type": "effort", "level": effort}
+                s.info["effort"] = effort
             self.sessions[s.id] = s
             if prompt is not None:
                 s.prompt(*first)

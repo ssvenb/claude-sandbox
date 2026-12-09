@@ -413,6 +413,14 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-44** When a pull request is on a per-run branch (`<prefix>/<date>-<RUN_ID>`), the dashboard shall give it a **Resume** button that runs `run.sh --resume <RUN_ID>`.
 - **WEB-127** The dashboard shall give each ended session in the list a **Resume** button.
 - **WEB-45** When the user clicks an issue's **Resolve**, the web UI shall start a new session whose first message (`run.sh --task`) names the issue and tells the agent to read it with `gh issue view`, fix it with tests, push and open a pull request that closes it, so that the agent begins on it straight away.
+- **WEB-176** Where `.plugins["token-auth"].resolveRole` (this machine's `settings.json`, TOK-53) names a role, the web UI shall run an issue's **Resolve** as that role, without asking.
+- **WEB-177** When the user clicks an issue's **Resolve** while `resolveRole` is unset and `roles.json` holds more than one role, the web UI shall ask which role to run it as, listing every role of `roles.json` by its label and description, and start nothing before one is picked.
+- **WEB-178** When the user cancels the role prompt of **Resolve**, the web UI shall start nothing.
+- **WEB-179** When the user clicks an issue's **Resolve** while `resolveRole` is unset and `roles.json` holds one role or none, the web UI shall run it as that role, or with no role, without asking (as WEB-29).
+- **WEB-180** If `resolveRole` names a role that `roles.json` does not hold, then the web UI shall start nothing on **Resolve** and show an error naming the role and the **General** sheet where it is set.
+- **WEB-181** Where the role **Resolve** runs as (set or picked) has the orchestrator plugin enabled for the project's group (ORC-03), the web UI shall start a new run of that project group as that role (ORC-51), not a session on the project.
+- **WEB-182** When **Resolve** starts a project group's run, the web UI shall give it as its first message the issue's task (WEB-45) preceded by the project's name and its repo, so that the orchestrator knows where to start its sessions.
+- **WEB-183** Where the role **Resolve** runs as does not have the orchestrator plugin enabled for the project's group, or the project is of no defined project group (WEB-173), the web UI shall start a session on the project as that role (WEB-45).
 - **WEB-46** Seeing the resolving pull request's CI through to green shall be part of every session's briefing (`token-auth`'s github-app), not of the Resolve task.
 
 ### Claude sign-in state
@@ -434,6 +442,8 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-56** When settings are saved, the web UI server shall keep whatever the file holds that the form has no control for.
 - **WEB-57** When a settings file is saved, the next session shall read the file.
 - **WEB-146** Where a list setting's items are of type `role`, the settings form shall show a checkbox per role of `roles.json`, leaving out the role being edited.
+- **WEB-184** Where a setting (not a list) is of type `role`, the settings form shall show it as a dropdown of the roles of `roles.json`, by label, leaving out the role being edited.
+- **WEB-185** If a setting of type `role` is saved naming a role that `roles.json` does not hold, then the web UI server shall refuse to save it, naming the role.
 - **WEB-156** Where a list setting of checkboxes declares `"default": "all"`, the settings form shall show every box ticked while the setting is unset, and leave it unset when every box is ticked.
 
 ### Settings menu
@@ -718,6 +728,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **TOK-24** When `gh pr create` opens a pull request on the run's repo without a `--base`, the sandbox shall target the role's target branch for the project's group (`targetBranch`, the core's `TARGET_BRANCH`).
 - **TOK-25** Where the github-app kind is configured, the token-auth plugin shall brief the agent on what its token may do, by the permissions the minter actually grants it (what to do with it, such as opening a pull request, is left to the role's briefing).
 - **TOK-26** Where the github-app kind is configured, the token-auth plugin shall list the project's pull requests and issues on the page.
+- **TOK-53** The token-auth plugin shall take the role an issue's **Resolve** runs as (WEB-176) from `.plugins["token-auth"].resolveRole`, a setting of this machine (`settings.json`, the menu's **General**): the name of a role of `roles.json`, unset by default, which shows as **Ask each time** (WEB-177).
 - **TOK-39** Where the github-app kind is configured, the token-auth plugin shall list every branch of the project's repo, page by page, each with the time of its last commit, for the start box (WEB-30).
 - **TOK-40** Where a github-app token entry's `allowedPaths` is set and its contents permission is `write`, the token-auth plugin shall hand the run those patterns as the paths a push may change (`PUSH_PATHS`, GW-12).
 - **TOK-27** Where the gcp-service-account kind is configured, the token-auth plugin shall install the Google Cloud CLI.

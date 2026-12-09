@@ -5,10 +5,13 @@
 #                                  "demoSetup": ["./scripts/seed-demo-data"] } } }
 #
 # The command runs in the sandbox at every boot, for the agent's own checks (agent-init.sh); nothing
-# there is published. With a port, it runs a second time for you: once the run's container is up, a
-# sibling one from the same image serves the agent's checkout (the run's mirror), runs
-# demoSetup first, restarts the command on every change (bin/demo-server), and its port is published
-# as a button on the run's session. The agent's code runs in there, never on this machine. It gets
+# there is published. With a port, and where the run's role has `demo` on (SANDBOX_DEMO, the core's:
+# DEV-74), it runs a second time for you: once the run's container is up, a sibling one from the same
+# image serves the agent's checkout (the run's mirror), runs demoSetup first, restarts the command on
+# every change (bin/demo-server), and its port is published for the run's session: a button in its
+# chat, a tag on its branch in the dashboard's running now. At most one running session of a branch
+# has one: the core refuses another before it starts (the branch's demo lock, DEV-80). The manifest's
+# `demo` names the settings the core needs on to give a run one. The agent's code runs in there, never on this machine. It gets
 # what the sibling plugins hand the sandbox, and with .agentHome true the agent's home (the run's
 # copy of your ~/.claude, when the sandbox has it too), never the App key or the host's Docker socket.
 # No command → the plugin does nothing, which is why it can stay on by default. A project whose .run is
@@ -23,10 +26,15 @@ fi
 pass_value DEV_SERVER_COMMAND "$DEV_SERVER_COMMAND"
 echo "🚀 dev-server: starting \`$DEV_SERVER_COMMAND\` at boot"
 
-# No port → no demo container: the server runs in the sandbox alone.
+# No port → no demo container: the server runs in the sandbox alone. Nor without a demo for the run's
+# role (DEV-75): a role whose `demo` is off or unset, or no role.
 DEMO_SERVER_PORT=$(plugin_config '.port' '')
 [ -n "$DEMO_SERVER_PORT" ] || return 0
 [[ $DEMO_SERVER_PORT =~ ^[0-9]+$ ]] || die "dev-server: .plugins[\"dev-server\"].port must be a port number (got: '$DEMO_SERVER_PORT')."
+if [ "${SANDBOX_DEMO:-0}" != 1 ]; then
+  echo "⏭️  dev-server: no demo container (the role ${SANDBOX_ROLE:-<none>} has no demo)"
+  return 0
+fi
 DEMO_SERVER_PORT=$((10#$DEMO_SERVER_PORT))
 DEMO_SERVER_SETUP=$(plugin_config_json '.demoSetup' '[]')
 printf '%s' "$DEMO_SERVER_SETUP" | jq -e 'type == "array" and all(type == "string")' >/dev/null 2>&1 \
@@ -65,7 +73,7 @@ DEMO_SERVER_VIA_WEB=${SANDBOX_WEB_SUBDOMAINS:-}
 DEMO_SERVER_STATE=$HOME/.local/state/claude-sandbox/dev-server
 mkdir -p "$DEMO_SERVER_STATE"
 
-# demo_server_items <jq filter>: the run's link on the web UI's session row (web.sh), one file for
+# demo_server_items <jq filter>: the run's link for the web UI (web.sh: its chat's button, its branch's tag), one file for
 # every run, rewritten under a lock.
 demo_server_items() {
   (
@@ -89,9 +97,25 @@ DEMO_SERVER_REQUEST=$({ [ ${#DEMO_SERVER_SPEC[@]} -eq 0 ] || printf '%s\0' "${DE
     env: ($spec.env + {DEMO_SERVER_PLUGINS: $plugins, HOST_UID: $uid, DEMO_SERVER_COMMAND: $command,
                        DEMO_SERVER_SETUP: $setup})}')
 
+# demo_server_leftovers: removes every demo container whose run has no running session left (DEV-92):
+# whose run's own container (sandbox-<RUN_ID>) is not running. A demo container starts only once its
+# run's is up, and goes with it (the exit hook below); one left behind lost its run to a crash or a
+# reboot, and this run's own, one a resumed run left, would keep its new one from starting.
+demo_server_leftovers() {
+  local listed running id
+  listed=$(sandbox_docker sandbox.list '{}') || return 0
+  running=$(jq -r '.[] | select(.running) | .name' <<<"$listed")
+  for id in $(jq -r '.[].name | select(test("^sandbox-demo-[0-9a-f]{6}$")) | ltrimstr("sandbox-demo-")' <<<"$listed"); do
+    grep -qx "sandbox-$id" <<<"$running" && continue
+    sandbox_docker sandbox.remove "{\"id\": \"sandbox-demo-$id\", \"force\": true}" >/dev/null 2>&1 \
+      && echo "🧹 dev-server: removed sandbox-demo-$id, which its run left behind"
+  done
+}
+
 # In the background: the image is built and the container started only after the host stages.
 (
   name=sandbox-demo-$RUN_ID
+  demo_server_leftovers
   until image=$(sandbox_docker sandbox.inspect "{\"id\": \"sandbox-$RUN_ID\"}" 2>/dev/null | jq -er .image); do sleep 2; done
   jq --arg image "$image" '. + {image: $image, detach: true}' <<<"$DEMO_SERVER_REQUEST" | sandbox_docker run - >/dev/null || exit 1
   published=$(sandbox_docker sandbox.inspect "{\"id\": \"$name\"}" \

@@ -245,7 +245,7 @@ def _start(d, a):
     s, new = d.sessions.start(argv=a["argv"], cwd=a["cwd"], env=a.get("env"), ui=a.get("ui", "chat"),
                               run_id=a.get("run_id", ""), key=a.get("key", ""), meta=a.get("meta"), info=a.get("info"),
                               prompt=a.get("prompt"), title=a.get("title", ""), size=a.get("size"),
-                              effort=a.get("effort"))
+                              effort=a.get("effort"), locks=a.get("locks"))
     with d.sessions.lock:
         return {"session": s.summary(), "new": new}
 

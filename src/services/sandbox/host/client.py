@@ -201,9 +201,10 @@ class Client:
     # --- what it is asked --------------------------------------------------------------------------
 
     def start(self, *, argv, cwd, env=None, ui="chat", run_id="", key="", meta=None, info=None, prompt=None, title="", size=None,
-              effort=None):
+              effort=None, locks=None):
         return self.call("start", argv=[str(a) for a in argv], cwd=str(cwd), env=env, ui=ui, run_id=run_id, key=key,
-                         meta=meta or {}, info=info or {}, prompt=prompt, title=title, size=size, effort=effort)
+                         meta=meta or {}, info=info or {}, prompt=prompt, title=title, size=size, effort=effort,
+                         locks=locks or {})
 
     def list(self):
         return self.call("list")

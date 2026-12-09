@@ -29,8 +29,10 @@ interface Props {
 }
 
 /** The left of the board: what is running now on the projects, a window per session under its
- *  project group, its project and its branch, with the branch's pull request on its heading
- *  (WEB-31, WEB-163); a session on no known branch yet under its project after the branches (WEB-166). */
+ *  project group, its project and its branch, with the branch's pull request on its heading and
+ *  beside it a **demo** tag for each of its sessions' demos, opening it (WEB-31, WEB-163, WEB-209,
+ *  WEB-210), whose tab is its session's, to close with it; a session on no known branch yet under its project after the branches, its demo shown
+ *  nowhere here (WEB-166, WEB-211). */
 export function RunningSessions({ clusters, itemsOf, startedBy, roles = [] }: Props) {
   const { openItem } = useDashboardActions();
   const windows = (sessions: Session[]) => (
@@ -50,7 +52,7 @@ export function RunningSessions({ clusters, itemsOf, startedBy, roles = [] }: Pr
               {branches.map(({ branch, items, sessions }) => branch ? (
                 <div className="branch" key={branch}>
                   <h4><Icon name="branch" /><span className="name" title={branch}>{branch}</span>
-                    {items.map((i, k) => <Chip key={k} item={i} onClick={e => openItem(e, i)} />)}</h4>
+                    {items.map((i, k) => <Chip key={k} item={i} onClick={e => openItem(e, i, sessions.find(s => !!i.run_id && s.run_id === i.run_id))} />)}</h4>
                   {windows(sessions)}
                 </div>
               ) : <div className="branch none" key="">{windows(sessions)}</div>)}

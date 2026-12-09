@@ -76,6 +76,15 @@ def test_a_refusal_is_the_sessions_own_whoever_asks(served, monkeypatch):
         served.client.start(argv=["x"], cwd="/")
 
 
+def test_a_start_refused_for_a_lock_another_session_holds_is_a_conflict_over_the_socket(served):
+    """DEV-83, DEV-84: whichever driver asks, the daemon refuses it, naming the holder."""
+    locks = {"demo app branch fix/x": "The demo of branch fix/x of app"}
+    _, holder = started(served, meta={"project": "app", "role": "coder"}, locks=locks)
+    with pytest.raises(sessions.Conflict, match="The demo of branch fix/x of app is held by another session: run 0a1b2c, role coder"):
+        served.client.start(argv=["run.sh"], cwd="/", run_id="ffffff", key="app/ffffff", locks=locks)
+    assert [s["id"] for s in served.client.list()] == [holder.id]
+
+
 def raw(served, line):
     conn = served.client._dial()
     conn.sendall(line + b"\n")

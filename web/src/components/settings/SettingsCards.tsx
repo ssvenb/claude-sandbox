@@ -54,6 +54,8 @@ const ROLE_FIELDS: SettingSpec[] = [
   { key: 'label', label: 'Label', description: 'What the page calls it where a session picks its role.' },
   { key: 'description', label: 'Description', description: 'What it is for, shown beside its label.' },
   { key: 'briefing', type: 'text', label: 'Briefing', description: "The text its agent starts with, before the sandbox's own briefing: what it is there to do, and how." },
+  { key: 'demo', type: 'boolean', label: 'Demo', default: false,
+    description: "Its sessions get a demo: the project's dev server (dev-server's command, with its port set) in a container of its own beside the sandbox, shown on the session's branch. At most one session per branch has one: a second one on that branch is refused while the first runs." },
 ];
 
 /** A section of the form being filled: a card once it has anything to set. */

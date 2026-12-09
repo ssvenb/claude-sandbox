@@ -615,6 +615,54 @@ def test_only_role_says_which_role(sb, orchestrate, capsys):
     assert orchestrate.stages[0].env["SANDBOX_ROLE"] == "test"
 
 
+# --- the role's demo (DEV-74) ---------------------------------------------------------------------
+
+def served_plugin(sb):
+    """A plugin that gives a run a demo with its `run` (on by default) and its `port` on, as dev-server does."""
+    (sb.tmp / "plugins/served").mkdir(parents=True, exist_ok=True)
+    (sb.tmp / "plugins/served/plugin.json").write_text(json.dumps({"demo": ["run", "port"], "settings": [
+        {"key": "run", "type": "boolean", "default": True}, {"key": "port", "type": "integer"}]}))
+
+
+@pytest.mark.parametrize("role, served, demo", [
+    ({"demo": True}, {"enabled": True, "port": 3000}, True),
+    ({}, {"enabled": True, "port": 3000}, False),  # unset: off (DEV-75)
+    ({"demo": False}, {"enabled": True, "port": 3000}, False),
+    ({"demo": True}, {"enabled": True}, False),  # no port: no demo
+    ({"demo": True}, {"enabled": True, "port": 3000, "run": False}, False),
+    ({"demo": True}, {"port": 3000}, False),  # the plugin is off
+])
+def test_a_run_has_a_demo_where_its_role_and_a_plugins_settings_give_it_one(sb, orchestrate, role, served, demo):
+    """The stages are told (SANDBOX_DEMO), and a driver asking before it starts the run hears the same (runs.demo)."""
+    served_plugin(sb)
+    assert orchestrate(config={**BASE, **role, "plugins": {**BASE["plugins"], "served": served}}) == 0
+    assert orchestrate.stages[0].env["SANDBOX_DEMO"] == ("1" if demo else "0")
+    assert runs.demo() == (demo, "test" if role else "")  # the role the run takes: the first, where there is one
+    assert runs.demo(role="test", env=dict(os.environ))[0] == demo
+
+
+def test_a_resumed_run_has_a_demo_by_its_roles_demo_as_it_is_now(sb, orchestrate):
+    """DEV-77: not as it was at its start."""
+    served_plugin(sb)
+    config = {**BASE, "plugins": {**BASE["plugins"], "served": {"enabled": True, "port": 3000}}}
+    assert orchestrate("--run-id", "0a1b2c", config=config) == 0
+    assert orchestrate.stages[0].env["SANDBOX_DEMO"] == "0"
+    assert orchestrate("--resume", "0a1b2c", config={**config, "demo": True}) == 0
+    assert orchestrate.stages[0].env["SANDBOX_DEMO"] == "1" and runs.demo(run_id="0a1b2c", resume=True) == (True, "test")
+
+
+@pytest.mark.parametrize("value", ["yes", 1, 0, "true"])
+def test_a_roles_demo_that_is_not_true_or_false_refuses_the_run_naming_the_role_and_demo(sb, orchestrate, capsys, value):
+    """DEV-76. A driver asking first hears of no demo: the run itself refuses, saying why."""
+    assert orchestrate(config={**BASE, "demo": value}) == 1
+    assert f"Role 'test' in {sb.tmp / 'roles.json'}: .demo must be true or false" in capsys.readouterr().err
+    assert orchestrate.stages == [] and runs.demo() == (False, "")
+
+
+def test_a_run_of_a_project_there_is_not_has_no_demo_to_ask_about(sb, orchestrate):
+    assert runs.demo("nope") == (False, "") and runs.demo(role="coder") == (False, "coder")
+
+
 # --- what a driver may ask without starting a run, and a run as a process of its own ---------------
 
 def test_a_run_as_a_process_of_its_own_takes_the_command_lines_arguments(sb):

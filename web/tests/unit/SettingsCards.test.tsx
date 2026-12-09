@@ -187,11 +187,12 @@ describe('SettingsCards', () => {
       const draft: JsonObject = {};
       at('role', draft);
       expect(titles()).toEqual(['General', 'Group work', 'Group home']);
-      expect(labels('general')).toEqual(['Label', 'Description', 'Briefing']);
+      expect(labels('general')).toEqual(['Label', 'Description', 'Briefing', 'Demo']);
       expect(labels('group-work')).toEqual(['Target', 'Tokens', 'Prefix']);  // the sandbox's own first
       expect(groups('group-home')).toEqual(['tokens', 'git']);  // each owner's under its name; the sandbox's under none
       expect(card('group-home').textContent).toContain('Minted.');
-      expect(screen.queryByRole('switch', { hidden: true })).toBeNull();
+      // No plugin switched in a role: its one switch is its own, whether its sessions get a demo.
+      expect(screen.getAllByRole('switch', { hidden: true }).map(s => s.getAttribute('name'))).toEqual(['demo']);
       fireEvent.click(card('group-home').querySelector<HTMLButtonElement>('button.add')!);
       fireEvent.change(card('group-work').querySelector<HTMLInputElement>("input[name='groupSettings.work.plugins.git.prefix']")!,
         { target: { value: 'bot' } });
@@ -199,6 +200,18 @@ describe('SettingsCards', () => {
         { target: { value: 'develop' } });
       expect(draft).toEqual({ groupSettings: {  // each group's in the project file's shape, under its name
         home: { plugins: { tokens: { tokens: [''] } } }, work: { target: 'develop', plugins: { git: { prefix: 'bot' } } } } });
+    });
+
+    it("a role's form switches its sessions' demo, off until switched on, unset again when switched off (WEB-74, DEV-74)", () => {
+      const draft: JsonObject = {};
+      at('role', draft);
+      const demo = () => card('general').querySelector<HTMLButtonElement>("button[name='demo']")!;
+      expect(demo().getAttribute('aria-checked')).toBe('false');
+      fireEvent.click(demo());
+      expect(draft).toEqual({ demo: true });
+      expect(demo().getAttribute('aria-checked')).toBe('true');
+      fireEvent.click(demo());
+      expect(draft).toEqual({});
     });
 
     it("a role's group card offers the model and the effort only where the group's agent takes them (WEB-186, WEB-187, SET-64)", () => {

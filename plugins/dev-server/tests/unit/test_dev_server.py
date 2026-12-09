@@ -10,6 +10,12 @@ import time
 import pytest
 from support.harness import REPO
 
+@pytest.fixture(autouse=True)
+def demo_role(sb):
+    """The run's role has `demo` on, as the core says (SANDBOX_DEMO, DEV-74): a coder's."""
+    sb.env["SANDBOX_DEMO"] = "1"
+
+
 # --- dev-server ------------------------------------------------------
 
 def test_dev_server_passes_its_command_only_when_configured(sb):
@@ -40,6 +46,38 @@ def test_dev_server_demo_needs_a_port_number_and_valid_setup(sb):
 
 
 PORTS = {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]}
+
+
+@pytest.mark.parametrize("demo", ["0", ""])
+def test_dev_server_starts_no_demo_for_a_run_whose_role_has_none(sb, demo):
+    """DEV-75: a role with `demo` off or unset, or no role: the server runs in the sandbox alone."""
+    docker = sb.docker(ports=PORTS)
+    docker.running("sandbox-abc123")
+    sb.config(DEMO)
+    run = sb.plugin("dev-server", SANDBOX_DEMO=demo).ok()
+    assert run.env == {"DEV_SERVER_COMMAND": DEMO["plugins"]["dev-server"]["command"]} and "no demo container" in run.out
+    assert docker.created() == [] and docker.calls("ps") == []
+    sb.config({"plugins": {"dev-server": {"command": "make serve", "port": "web"}}})
+    sb.plugin("dev-server", SANDBOX_DEMO=demo).dies("port must be a port number")  # still checked
+
+
+def test_dev_server_removes_the_demo_containers_whose_run_has_no_running_session_left(sb):
+    """DEV-92: a crash or a reboot left them; a demo whose run's container runs stays."""
+    docker = sb.docker(ports=PORTS)
+    for name in ("sandbox-abc123", "sandbox-demo-0a1b2c", "sandbox-ffffff", "sandbox-demo-ffffff", "sandbox-012345",
+                 "sandbox-demo-012345", "other-demo"):
+        docker.running(name)
+    containers = json.loads((docker.dir / "containers.json").read_text())
+    for c in containers:  # run 012345's container is there, but stopped: it ran no session any more
+        if c["Name"] == "/sandbox-012345":
+            c["State"] = {"Status": "exited", "Running": False}
+    (docker.dir / "containers.json").write_text(json.dumps(containers))
+    sb.config(DEMO)
+    items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
+    sb.staged(f'ENABLED_PLUGINS=dev-server\nplugins_host_stage\nuntil grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done').ok()
+    removed = [c[-1] for c in docker.calls("rm")]
+    assert sorted(removed[:2]) == ["sandbox-demo-012345", "sandbox-demo-0a1b2c"]  # before its own started
+    assert removed[2:] == ["sandbox-demo-abc123"]  # its own, gone with the run; run ffffff's demo, and what is no demo, stay
 
 
 def env_of(create):

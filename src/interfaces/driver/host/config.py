@@ -79,6 +79,7 @@ class Project:
     group: str = ""                        # its project group ("": none)
     role: str = ""                         # the role it runs as ("": none)
     briefing: str = ""                     # that role's briefing
+    demo: bool = False                     # whether that role's runs get a demo (its `demo`, DEV-74; off by default)
     agent: str = "claude"                  # the agent it runs (its group's)
     profile: str = ""                      # the agent's profile it runs with ("": none, the settings' defaults)
 
@@ -165,6 +166,9 @@ def load_project(env: dict, role: str | None = None, group: str | None = None, p
             _check_shape(parts["role"], at)
             _refuse_misplaced(parts["role"], "role", at, owners)
         briefing = found.get("briefing") or ""
+        if found.get("demo") is not None and not isinstance(found["demo"], bool):
+            raise Die(f"{where}: .demo must be true or false (got: {json.dumps(found['demo'])}).")
+        project.demo = found.get("demo") is True
         project.briefing = "\n".join(briefing) if isinstance(briefing, list) else str(briefing)
     if own is not None or project.group or parts["role"] or parts["system"]:
         project.config = scopes.merge(parts, owners)

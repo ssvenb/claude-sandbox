@@ -210,6 +210,23 @@ def test_a_run_in_a_terminal_is_a_session_with_the_terminal_attached_and_ends_wi
     assert terminals.listed() == []  # its end was seen here: nothing left to list
 
 
+def test_a_run_with_a_demo_on_a_branch_whose_demo_another_run_holds_is_refused_naming_it_with_status_1(terminals, sb):
+    """DEV-86: said, and nothing of it started; once the holder has ended, the branch is free (DEV-90)."""
+    sb.config({**BASE, "demo": True, "plugins": {"dev-server": {"enabled": True, "command": "true", "port": 3000}}})
+    t = terminals("--run-id", "0a1b2c", "--branch", "fix/x", "--task", "build it")
+    t.until("agent up")
+    refused = terminals("--branch", "fix/x", "--task", "me too")
+    assert refused.ended() == 1
+    assert "❌ The demo of branch fix/x of project is held by another session: run 0a1b2c, role test, “build it”" in refused.shown
+    assert [row[2] for row in terminals.listed()] == ["0a1b2c"]
+    t.type(b"bye\n")
+    assert t.ended() == 5
+    again = terminals("--branch", "fix/x")
+    again.until("agent up")
+    again.type(b"bye\n")
+    assert again.ended() == 5
+
+
 def test_closing_the_terminal_leaves_the_run_running_to_attach_to_again(terminals):
     t = terminals("--run-id", "0a1b2c")
     t.until("agent up")
@@ -304,7 +321,7 @@ def test_a_run_in_a_terminal_is_started_as_a_session_under_an_id_of_its_own_and_
     [(_, args, how)] = [a for a in at_a_terminal.held.asked if a[0] == "terminal"]
     assert args == ["--project", "app", "--role", "coder", "--task", "fix it", "--run-id", "0a1b2c"]  # the id it is found by later
     assert how == {"project": "app", "kind": "run", "run_id": "0a1b2c", "role": "coder", "branch": "", "title": "fix it", "size": [30, 100],
-                   "group": "", "parent": ""}
+                   "group": "", "parent": "", "sets": {}}
     assert at_a_terminal.attached == [("sess0000", {"redraw": False})] and at_a_terminal.ran == []
     assert at_a_terminal.held.asked[-1] == ("remove", "sess0000")  # its end was seen here
     assert capsys.readouterr().err == ""
@@ -366,6 +383,15 @@ def test_what_the_daemon_refuses_is_said_and_is_status_1(at_a_terminal, capsys):
     at_a_terminal.held.terminal = refuse
     assert cli.main(["--project", "app"]) == 1
     assert capsys.readouterr().err == "❌ the session daemon did not start: see /x/daemon.log\n"
+
+
+def test_a_start_refused_for_a_branchs_demo_is_said_and_is_status_1(at_a_terminal, capsys):
+    """DEV-86."""
+    def refuse(args, **how):
+        raise sessions.Conflict("The demo of branch fix/x of app is held by another session: run 0a1b2c, role coder, “Fix it”.")
+    at_a_terminal.held.terminal = refuse
+    assert cli.main(["--project", "app", "--branch", "fix/x"]) == 1 and at_a_terminal.attached == []
+    assert capsys.readouterr().err == "❌ The demo of branch fix/x of app is held by another session: run 0a1b2c, role coder, “Fix it”.\n"
 
 
 def test_someone_sits_at_it_when_both_what_is_typed_and_what_is_shown_are_a_terminals(monkeypatch):

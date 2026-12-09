@@ -189,6 +189,7 @@ def icon(tab):
 
 
 ROW = ".window"  # a running session, under its project on the left
+HEADING = ".running .branch h4"  # the heading of a branch sessions run on, in running now
 NOBODY = ".board:not(:has(.running)):not(:has(ul.ended))"  # no session left, running or ended
 
 
@@ -730,7 +731,7 @@ def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projec
     assert board.query_selector(".project h4:has-text('Pull requests')") is None
 
 
-def test_a_port_the_session_publishes_is_a_button_on_its_window_while_published(board):
+def test_a_port_the_session_publishes_is_a_tag_on_its_branchs_heading_while_published(board):
     board.resume()
     port = board.base.rsplit(":", 1)[1]
     # As dev-server writes it: `{host}` is whatever name the page was opened by.
@@ -738,19 +739,30 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_while_published(
                                         "url": f"http://{{host}}:{port}/published"},
                                        {"run_id": RUN, "ref": ":5173", "title": "through the web UI's subdomain", "port": 5173,
                                         "url": f"//{RUN}-5173.{{hostport}}/"}]))
-    board.wait_for_selector(f"{ROW} a.chip:has-text(':3000')")
+    # Its branch not known yet (a branch of its own, not pushed): no tag anywhere, never on its window (WEB-211, WEB-32).
+    board.wait_for_timeout(4000)  # the board's poll has had the ports
+    assert board.query_selector("a.chip:has-text(':3000')") is None and board.query_selector("a.chip.live") is None
+    # Pushed: its branch is known, a heading of its own, the tags on it (WEB-209).
+    said = json.loads(board.web_json.read_text())
+    said["branches"] = [{"branch": f"claude-code/20261112-{RUN}", "run_id": RUN}]
+    board.web_json.write_text(json.dumps(said))
+    board.reload()
+    board.wait_for_selector(f"{HEADING} a.chip:has-text(':3000')")
+    assert board.text_content(f"{HEADING} .name") == f"claude-code/20261112-{RUN}"
+    assert board.query_selector(f"{ROW} a.chip:has-text(':3000')") is None and board.query_selector(f"{ROW} a.chip.live") is None
     # A server it runs (dev-server's demo, which says its port) is a button, its lamp lit once it answers.
-    assert board.query_selector(f"{ROW} a.chip.live:has-text(':5173') .lamp:not(.up)")  # nothing answers it
+    assert board.query_selector(f"{HEADING} a.chip.live:has-text(':5173') .lamp:not(.up)")  # nothing answers it
     assert not board.query_selector("a.chip.live:has-text(':3000')")
     host = board.base.split("//", 1)[1]
-    assert board.get_attribute(f"{ROW} a.chip:has-text(':5173')", "href") == f"//{RUN}-5173.{host}/"
-    assert board.get_attribute(f"{ROW} a.chip:has-text(':3000')", "href") == f"{board.base}/published"
-    published = opens_tab(board, lambda: board.click(f"{ROW} a.chip:has-text(':3000')"))
+    # Where the chat's demo button opens (WEB-210).
+    assert board.get_attribute(f"{HEADING} a.chip:has-text(':5173')", "href") == f"//{RUN}-5173.{host}/"
+    assert board.get_attribute(f"{HEADING} a.chip:has-text(':3000')", "href") == f"{board.base}/published"
+    published = opens_tab(board, lambda: board.click(f"{HEADING} a.chip:has-text(':3000')"))
     assert published.url == f"{board.base}/published"
     board.ports.write_text("[]")  # its server stopped
     board.wait_for_selector("a.chip:has-text(':3000')", state="detached")
     board.ports.write_text(json.dumps([{"run_id": RUN, "ref": ":3000", "title": "t", "url": f"http://{{host}}:{port}/published"}]))
-    board.wait_for_selector(f"{ROW} a.chip:has-text(':3000')")
+    board.wait_for_selector(f"{HEADING} a.chip:has-text(':3000')")
     delete(board)
     closes(published, board)  # deleting the session closes its port's tab too
 

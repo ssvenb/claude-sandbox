@@ -6,6 +6,7 @@ own (groups/<name>.json). The machine's are checked
 against what the sandbox, its agents and its plugins declare, each key in its scope
 (interfaces/driver/host/scopes.py).
 """
+import json
 import os
 
 from domain import errors, projects
@@ -49,8 +50,9 @@ def orchestrates(role):
     return [group for group, part in per_group.items() if on(part)]
 
 
-def check_role(role):
-    """A role's file: its label, description and briefing, and what it sets for each project group
+def check_role(role, name="this role"):
+    """A role's file: its label, description and briefing, whether its sessions get a demo (`demo`,
+    DEV-74: true or false, unset for off), and what it sets for each project group
     there is (in the project file's shape: its settings of scope "role", such as its authentication
     methods and who works on the repo). A model or an effort only where the group's agent takes one."""
     if not isinstance(role, dict):
@@ -61,6 +63,8 @@ def check_role(role):
     for key in ABOUT + ("briefing",):
         if key in role and not isinstance(role[key], str):
             raise ValueError(f".{key} must be a string")
+    if role.get("demo") is not None and not isinstance(role["demo"], bool):
+        raise ValueError(f"role {name!r}: .demo must be true or false (got: {json.dumps(role['demo'])})")
     per_group = role.get("groupSettings", {})
     if not isinstance(per_group, dict):
         raise ValueError(".groupSettings must be an object keyed by project group")
@@ -88,7 +92,7 @@ def write_role(name, role):
     """Adds or replaces one role, its settings checked first."""
     if not isinstance(name, str) or not scopes.ROLE_NAME.fullmatch(name):
         raise ValueError("a role's name is letters, digits, '_', '-' and '.', not starting with '.' or '-'")
-    check_role(role)
+    check_role(role, name)
     roles = _roles()
     roles[name] = role
     storage.write_json(scopes.roles_file(os.environ), roles)

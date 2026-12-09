@@ -32,17 +32,21 @@ export function onBranch(said: ProjectInfo | undefined, branch: string): Item[] 
 
 /** The items on a session's row, while it is its run's holder: what plugins tied to its run, the
  *  pull requests on the branch it works on (WEB-161); then what it carries itself. While it runs,
- *  what is on its branch is on the branch's heading in running now instead (WEB-163). */
+ *  what is on its branch is on the branch's heading in running now instead (WEB-163), and so is
+ *  what it carries itself, its demo: never on its window (WEB-32, WEB-209), nowhere while its
+ *  branch is not known (WEB-211). */
 export function tiedItems(state: AppState, plugins: Plugins, s: Session): Item[] {
   const said = s.project ? plugins[s.project] : undefined;  // a project group's has no plugins
-  if (!s.run_id || !said || holder(state, s.project, s.run_id) !== s) return liveItems(s);
+  const own = s.exit === null ? [] : liveItems(s);
+  if (!s.run_id || !said || holder(state, s.project, s.run_id) !== s) return own;
   const branch = branchOf(s, said);
   const tied = runItems(said).filter(i => i.run_id === s.run_id);
-  if (s.exit === null) return tied.filter(i => !branch || i.branch !== branch).concat(liveItems(s));
-  return tied.concat(onBranch(said, branch).filter(i => i.run_id !== s.run_id), liveItems(s));
+  if (s.exit === null) return tied.filter(i => !branch || i.branch !== branch);
+  return tied.concat(onBranch(said, branch).filter(i => i.run_id !== s.run_id), own);
 }
 
-/** A branch in running now: its pull requests, and the sessions running on it ("": not known yet). */
+/** A branch in running now: its pull requests, then the demos of the sessions running on it (a
+ *  **demo** tag each: WEB-209), and those sessions ("": not known yet, with no items: WEB-211). */
 export interface RunningBranch {
   branch: string;
   items: Item[];
@@ -60,7 +64,7 @@ export function branchesIn(state: AppState, plugins: Plugins, project: string): 
   }
   const latest = (ss: Session[]) => Math.max(...ss.map(s => s.started));
   return [...found].sort(([a, x], [b, y]) => (a ? 0 : 1) - (b ? 0 : 1) || latest(y) - latest(x))
-    .map(([branch, sessions]) => ({ branch, sessions, items: onBranch(said, branch) }));
+    .map(([branch, sessions]) => ({ branch, sessions, items: branch ? onBranch(said, branch).concat(sessions.flatMap(liveItems)) : [] }));
 }
 
 /** A project's running sessions, the ones waiting on you first. */

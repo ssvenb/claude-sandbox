@@ -65,6 +65,32 @@ describe('Dashboard', () => {
     expect([...container.querySelectorAll('.running h3')].map(h => h.textContent)).toEqual(['work', 'b', 'gone']);
   });
 
+  it("shows a running session's demo as a tag on its branch's heading beside the pull request, opening the demo, never on its window, nowhere while its branch is not known (WEB-209..WEB-211, WEB-32)", async () => {
+    const demo = (run: string) => item({ url: `//${run}-5173.{hostport}/`, ref: 'demo', title: 'The demo', port: 5173, run_id: run });
+    const pr = item({ url: 'https://example.com/pr/3', ref: '#3', branch: 'fix/login', status: 'ok' });
+    const server = serve({
+      'GET /api/state': state([
+        session({ id: 'on', run_id: 'aaaaaa', branch: 'fix/login', title: 'On the branch', items: [demo('aaaaaa')] }),
+        session({ id: 'new', run_id: 'bbbbbb', title: 'New branch', items: [demo('bbbbbb')] }),
+      ], ['demo']),
+      'GET /api/projects/demo': project({ lists: [{ title: 'Pull requests', items: [pr] }] }),
+    });
+    vi.stubGlobal('fetch', vi.fn(server.fetch));
+    const opened = { location: { replace: vi.fn(), href: 'about:blank' }, focus: vi.fn(), close: vi.fn(), closed: false, name: '' };
+    vi.stubGlobal('open', vi.fn(() => opened));
+    const { container } = render(<Dashboard />);
+    await screen.findByText('#3');
+    const heading = container.querySelector('.running .branch h4')!;
+    expect([...heading.querySelectorAll('a.chip')].map(a => a.textContent)).toEqual(['✓#3', 'demo']);
+    const tag = heading.querySelectorAll<HTMLAnchorElement>('a.chip')[1]!;
+    expect(tag.getAttribute('href')).toBe(`//aaaaaa-5173.${location.host}/`);  // the chat's demo button's address (WEB-210)
+    expect(container.querySelectorAll('.running .window a.chip')).toHaveLength(0);  // never on a window (WEB-32)
+    expect(container.querySelector('.running .branch.none')!.textContent).not.toContain('demo');  // branch not known (WEB-211)
+    expect(container.querySelectorAll('.running a.chip.live')).toHaveLength(1);
+    fireEvent.click(tag, { button: 0 });
+    expect(opened.location.replace).toHaveBeenCalledWith(`//aaaaaa-5173.${location.host}/`);
+  });
+
   it("leaves out the running-now side while only a project group's run is running, letting the projects take the width (WEB-33)", async () => {
     const server = serve({
       'GET /api/state': state([session({ id: 'o', project: '', group: 'work', run_id: 'ffffff' }), session({ id: 'e', exit: 0 })], ['demo'], ['work']),

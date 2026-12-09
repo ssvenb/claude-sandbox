@@ -68,7 +68,13 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
     grow();
     setBusy(true);
     try {
-      await start({ ...target, kind: 'run', task: task || undefined, images: images.length ? images : undefined, ...(as ? { role: as.name } : {}), ...(group === null && branch ? { branch } : {}) });
+      const started = await start({ ...target, kind: 'run', task: task || undefined, images: images.length ? images : undefined, ...(as ? { role: as.name } : {}), ...(group === null && branch ? { branch } : {}) });
+      // Refused (a branch's demo another session holds, DEV-85): the message stays, to start it again.
+      if (started === false && !field.value && !pictures.count()) {
+        field.value = task;
+        pictures.put(images);
+        grow();
+      }
     } finally {
       setBusy(false);
     }

@@ -1003,6 +1003,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-104** The example orchestrator role (`examples/roles/lead.json`) shall brief the orchestrator to finish no repository's work before the pull request to the repository's default branch has green CI.
 - **ORC-105** The example orchestrator role shall brief the orchestrator to check its sessions for changes with `wait_sessions` throughout, and not with `sleep` between reads.
 - **ORC-106** The example orchestrator role shall brief the orchestrator to delete every session it started (`delete_session`) once it has given the user its summary.
+- **ORC-107** The example orchestrator role shall brief the orchestrator to check whether each pull request's branch merges into the repository's default branch without conflicts, and, where it does not, to tell the coder session to rebase the branch on the default branch.
 
 ### gcp-vm
 

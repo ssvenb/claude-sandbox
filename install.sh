@@ -284,7 +284,17 @@ if have systemctl; then
   oservice=claude-sandbox-orchestrator.service
   ounits="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
   ostart="ExecStart=$here/drivers/orchestrator/serve.sh"
-  if [ -f "$ounits/$oservice" ] && ! grep -qxF "$ostart" "$ounits/$oservice"; then
+  if systemctl cat "$oservice" >/dev/null 2>&1; then
+    # install-host.sh --checkout's. A user unit beside it would want the one socket: the second to
+    # start would fail, and restart, forever.
+    if [ -f "$ounits/$oservice" ]; then
+      systemctl --user disable --now "$oservice" >/dev/null 2>&1 || true
+      rm -f "$ounits/$oservice"
+      systemctl --user daemon-reload >/dev/null 2>&1 || true
+      warn "$oservice: a user unit beside the system one, disabled and removed ($ounits/$oservice)"
+    fi
+    ok "$oservice (system service)"
+  elif [ -f "$ounits/$oservice" ] && ! grep -qxF "$ostart" "$ounits/$oservice"; then
     sed -i "s|^ExecStart=.*|$ostart|" "$ounits/$oservice"
     systemctl --user daemon-reload
     systemctl --user restart "$oservice" || true
@@ -310,8 +320,12 @@ UNIT
     systemctl --user daemon-reload
     systemctl --user enable --now "$oservice"
     ok "$oservice (user service)"
+  elif [ -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
+    # systemd runs, but not for this user (a web UI that is a system service, say): an error, not a
+    # warning the dashboard's update would pass over, as every orchestrator run would fail.
+    die "no systemd user session to register $oservice with: run: sudo $(printf '%q ' "${host_cmd[@]}")--checkout $(printf '%q' "$here")"
   else
-    warn "no systemd user session: $oservice not registered; start $here/drivers/orchestrator/serve.sh yourself for orchestrator runs."
+    warn "no systemd running: $oservice not registered; start $here/drivers/orchestrator/serve.sh yourself for orchestrator runs."
   fi
 fi
 

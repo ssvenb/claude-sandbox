@@ -107,6 +107,12 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 ## Plugins › orchestrator
 
 - **ORC-56** The orchestrator's tools shall reach the host only over a socket mounted read-only at `/run/delegation`, which is the run's capability and which nothing else has.
+- **ORC-87** If the delegation service's directory in `/tmp` is not the user's own, is a link, or is open to other users, then the orchestrator plugin shall refuse the run without connecting to it, as its socket would get the run's environment.
+
+  Residual risk: as anyone may make `/tmp/claude-sandbox-delegation-<uid>` first, another local user can deny a user the
+  orchestrator (the service refuses to start there, ORC-87 refuses every run) until root removes the directory, which
+  both errors name. It costs availability only, never the run's environment; the alternative, `$XDG_RUNTIME_DIR`, is
+  not where a systemd system service and a login shell agree (ORC-59).
 
 ## Plugins › gcp-vm
 

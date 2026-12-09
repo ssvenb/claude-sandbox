@@ -6,7 +6,7 @@ it, on its socket, for a socket of the run's own (the delegation service's deleg
 that read-only into the run's container, and asks it to close it once the run is over.
 
     main.py [--root DIR]          DIR: where it listens (service.sock) and keeps each run's directory
-                                  (the delegation service's root(): $XDG_RUNTIME_DIR's, by default)
+                                  (the delegation service's root(): /tmp/claude-sandbox-delegation-UID, by default)
 
 On a run's socket, its agent starts sessions on the projects of its project group, as any role but
 its own, and talks to them: reads them, sends them messages, answers their questions, interrupts
@@ -375,7 +375,7 @@ def own_root(root: Path):
     """The service's root, yours alone: made if missing, refused if it is not yours."""
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if root.is_symlink() or root.stat().st_uid != os.getuid():
-        raise SystemExit(f"orchestrator: {root} is not yours; remove it and start again")
+        raise SystemExit(f"orchestrator: {root} is not yours (another user may have made it first); have it removed (sudo rm -r {root}) and start again")
     os.chmod(root, 0o700)
 
 

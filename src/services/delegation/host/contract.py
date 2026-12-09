@@ -3,7 +3,7 @@ whatever serves it on this machine, so neither knows the other. An orchestrator 
 starts sessions on the projects of its project group and talks to them.
 
 What serves it is one long-running service of this user's (whichever it is: a process listening on
-service_socket(), started by hand or by a systemd user unit, never by a run). A run's host stage asks
+service_socket(), started by hand or by a systemd unit, never by a run). A run's host stage asks
 it for a socket of the run's own (delegation.sh beside this file: `delegation_serve`, which runs this
 file's command line), and mounts the directory it answers with read-only at /run/delegation in the
 container; it asks it to close that socket once the run is over.
@@ -54,6 +54,7 @@ import json
 import os
 import re
 import socket
+import stat
 import sys
 from pathlib import Path
 
@@ -160,17 +161,29 @@ TIMEOUT = 30  # seconds the service may take to answer
 
 def root(env=None) -> Path:
     """Where the service keeps its socket and every run's directory: $SANDBOX_DELEGATION_DIR, else
-    under $XDG_RUNTIME_DIR, else under /tmp. Short, as a socket's path must be."""
+    one directory per user in /tmp, whatever started it (a systemd service has no $XDG_RUNTIME_DIR, a
+    login shell has). Short, as a socket's path must be."""
     env = os.environ if env is None else env
     if env.get("SANDBOX_DELEGATION_DIR"):
         return Path(env["SANDBOX_DELEGATION_DIR"])
-    if env.get("XDG_RUNTIME_DIR"):
-        return Path(env["XDG_RUNTIME_DIR"]) / "claude-sandbox-delegation"
     return Path(f"/tmp/claude-sandbox-delegation-{os.getuid()}")
 
 
 def service_socket(env=None) -> Path:
     return root(env) / SERVICE
+
+
+START = ("start it: install.sh registers it as the systemd user service claude-sandbox-orchestrator; "
+         "without a systemd user session, sudo ./install-host.sh --user NAME --checkout DIR as a system service")
+
+
+def _yours_alone(path: Path) -> bool:
+    """The directory is this user's, not a link and closed to others; or not there (nothing listens)."""
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return True
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
 
 
 def opening(args) -> dict:
@@ -200,7 +213,12 @@ def opening(args) -> dict:
 
 def ask_service(op, args, env=None):
     """What the service answers `op`; Refused with what it said, or that it does not answer."""
+    env = os.environ if env is None else env
     path = service_socket(env)
+    # In /tmp anyone may make the directory first, and its socket would get the run's environment.
+    if not env.get("SANDBOX_DELEGATION_DIR") and not _yours_alone(path.parent):
+        raise Refused(f"the delegation service's directory {path.parent} is not yours alone (another user may have made it first): have it removed (sudo rm -r {path.parent}), then {START}",
+                      "unreachable")
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(TIMEOUT)
@@ -208,8 +226,7 @@ def ask_service(op, args, env=None):
             s.sendall(json.dumps({"v": VERSION, "op": op, "args": args}, separators=(",", ":")).encode() + b"\n")
             line = s.makefile("rb").readline()
     except OSError as e:
-        raise Refused(f"the delegation service does not answer at {path} ({e.strerror or e}): start it "
-                      "(install.sh registers it as the systemd user service claude-sandbox-orchestrator)",
+        raise Refused(f"the delegation service does not answer at {path} ({e.strerror or e}): {START}",
                       "unreachable") from None
     try:
         answer = json.loads(line)

@@ -925,8 +925,14 @@ claude-sandbox --group work --role lead          # or pick the group and All pro
 #### Delegation service
 
 - **ORC-58** The delegation service shall run as one long-running service per user, `claude-sandbox-orchestrator.service`, or started by hand with `drivers/orchestrator/serve.sh`.
-- **ORC-76** install.sh shall register the delegation service as a systemd user unit.
-- **ORC-59** The delegation service shall listen in `$XDG_RUNTIME_DIR/claude-sandbox-delegation`, or where `$SANDBOX_DELEGATION_DIR` is set, in that directory.
+- **ORC-76** Where the user has a systemd user session, install.sh shall register the delegation service as a systemd user unit.
+- **ORC-88** When `sudo ./install-host.sh --user NAME --checkout DIR` is run, install-host.sh shall register the delegation service as a system unit that runs DIR's `drivers/orchestrator/serve.sh` as NAME.
+- **ORC-91** If `--checkout DIR` is not a claude-sandbox checkout, then install-host.sh shall stop with an error message before changing anything.
+- **ORC-92** If NAME also has the delegation service as a user unit, then install-host.sh shall say so, naming `./install.sh` (as NAME) to disable it.
+- **ORC-90** Where the delegation service is registered as a system unit, install.sh shall leave it as it is, and disable and remove a user unit of it beside it, saying so.
+- **ORC-89** If systemd runs but install.sh can register the delegation service neither as a user unit nor finds it as a system unit, then install.sh shall stop with an error naming `sudo ./install-host.sh --user NAME --checkout DIR`.
+- **ORC-93** Where systemd does not run (a container, WSL without systemd), install.sh shall only say that the delegation service is not registered.
+- **ORC-59** The delegation service shall listen in `/tmp/claude-sandbox-delegation-<uid>`, whatever environment it and the runs are started in (a systemd service, a login shell), or where `$SANDBOX_DELEGATION_DIR` is set, in that directory.
 - **ORC-60** A run shall never start the delegation service.
 - **ORC-61** When an orchestrator run starts, the orchestrator plugin shall ask the delegation service to open a socket of the run's own and mount the directory it answers with into the container.
 - **ORC-62** When an orchestrator run is over, the orchestrator plugin shall ask the delegation service to close the run's socket.

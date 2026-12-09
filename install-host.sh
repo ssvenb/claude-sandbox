@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The machine-wide setup that ./install.sh needs, for the user who will run it: root only.
 #
-#   sudo ./install-host.sh --user NAME [--remove-from-docker-group] [--sysbox-version VERSION [--sysbox-sha256 HASH]]
+#   sudo ./install-host.sh --user NAME [--checkout DIR] [--remove-from-docker-group] [--sysbox-version VERSION [--sysbox-sha256 HASH]]
 #
 #   --user NAME           who runs the sandboxes: through Docker's broker, set up for them
+#   --checkout DIR        NAME's checkout: its orchestrator service as a system unit run as NAME, for
+#                         a NAME without a systemd user session (a web UI that is a system service)
 #   --remove-from-docker-group  take NAME out of the docker group (root on this host): the broker does without it
 #   --sysbox-version V    install Sysbox V (e.g. 0.7.1), not its latest, in place of another; fails if it does not
 #   --sysbox-sha256 HASH  the .deb's sha256: refused when it differs (needs --sysbox-version)
@@ -19,13 +21,15 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-USER_NAME="" SYSBOX_VERSION="" SYSBOX_SHA256="" REMOVE_FROM_DOCKER_GROUP=0
+USER_NAME="" CHECKOUT="" SYSBOX_VERSION="" SYSBOX_SHA256="" REMOVE_FROM_DOCKER_GROUP=0
 
-usage() { sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --user) [ $# -ge 2 ] || { echo "--user needs a name." >&2; usage 1 >&2; }
       USER_NAME=$2; shift ;;
+    --checkout) [ $# -ge 2 ] || { echo "--checkout needs a directory." >&2; usage 1 >&2; }
+      CHECKOUT=$2; shift ;;
     --remove-from-docker-group) REMOVE_FROM_DOCKER_GROUP=1 ;;
     --sysbox-version) [ $# -ge 2 ] || { echo "--sysbox-version needs a version." >&2; usage 1 >&2; }
       SYSBOX_VERSION=${2#v}; shift ;;
@@ -48,6 +52,10 @@ WARNED=0
 [ -n "$USER_NAME" ] || { echo "--user is required." >&2; usage 1 >&2; }
 id "$USER_NAME" >/dev/null 2>&1 || die "--user $USER_NAME: no such user."
 [ -z "$SYSBOX_SHA256" ] || [ -n "$SYSBOX_VERSION" ] || die "--sysbox-sha256 needs --sysbox-version: the hash is of one release's .deb."
+if [ -n "$CHECKOUT" ]; then
+  [ -x "$CHECKOUT/drivers/orchestrator/serve.sh" ] || die "--checkout $CHECKOUT: no claude-sandbox checkout (no drivers/orchestrator/serve.sh)."
+  CHECKOUT=$(cd "$CHECKOUT" && pwd)
+fi
 [ "$(uname -s)" = Linux ] || die "install-host.sh sets up Linux hosts; on $(uname -s), install git, jq, curl and Docker yourself."
 
 step "Packages"
@@ -203,6 +211,48 @@ UNIT
     gpasswd -d "$USER_NAME" docker >/dev/null && ok "$USER_NAME taken out of the docker group (it applies at their next login)"
   else
     warn "$USER_NAME is in the docker group, which is root on this host, and the broker does without it: run this with --remove-from-docker-group (or: gpasswd -d $USER_NAME docker)."
+  fi
+fi
+
+# The orchestrator service as a system unit, for a NAME whose install.sh cannot register its user
+# unit (no systemd user session). It runs as NAME, the checkout's code, as the user unit would.
+if [ -n "$CHECKOUT" ]; then
+  step "Orchestrator service"
+  oservice=claude-sandbox-orchestrator.service
+  if ! have systemctl || [ ! -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
+    warn "No systemd here: $oservice not registered; start $CHECKOUT/drivers/orchestrator/serve.sh as $USER_NAME yourself."
+  else
+    # PATH with NAME's own tools (uv, in ~/.local/bin): the sessions it starts run docker, uv, git and jq.
+    home=$(getent passwd "$USER_NAME" 2>/dev/null | cut -d: -f6 || true)
+    CHANGED=0
+    write_if_changed "$unit_dir/$oservice" <<UNIT
+# install-host.sh's: claude-sandbox's orchestrator service (the delegation contract), as $USER_NAME.
+[Unit]
+Description=claude-sandbox orchestrator service (the delegation contract for orchestrator runs), as $USER_NAME
+
+[Service]
+User=$USER_NAME
+ExecStart="$CHECKOUT/drivers/orchestrator/serve.sh"
+Environment="PATH=${home:+$home/.local/bin:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    if [ "$CHANGED" = 1 ]; then
+      systemctl daemon-reload
+      systemctl enable --now "$oservice"
+      systemctl try-restart "$oservice"
+      ok "$oservice (set up: $CHECKOUT, as $USER_NAME)"
+    else
+      systemctl is-active --quiet "$oservice" || systemctl enable --now "$oservice"
+      ok "$oservice"
+    fi
+    # Read, never touched (a home directory): NAME's install.sh disables it, next time it runs.
+    if [ -n "$home" ] && [ -f "$home/.config/systemd/user/$oservice" ]; then
+      warn "$USER_NAME also has a user unit $oservice, which wants the same socket: run ./install.sh as $USER_NAME, which disables it."
+    fi
   fi
 fi
 

@@ -362,20 +362,22 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 
 ### Dashboard: running sessions and projects
 
-- **WEB-31** The dashboard shall show, under the orchestrators band on the left, what is **running now** on the projects: a **window** per running session, under the heading of its project group, then of its project, then of the branch it works on.
+- **WEB-31** The dashboard shall show, under the orchestrators band on the left, what is **running now** on the projects: a **window** per running session, under the heading of its project group, then of its project, then of the branch it works on (a project of no defined project group: WEB-174).
 - **WEB-32** Each running session's window shall say what it was asked and what it is doing right now, with its demo server and, top right, its stop button.
 - **WEB-163** Where a running session's branch has an open pull request, the dashboard shall show the pull request, with its CI status, on that branch's heading in running now.
 - **WEB-164** The dashboard shall list a project's branches in running now by the latest start of their running sessions, newest first.
 - **WEB-165** The dashboard shall list a branch's running sessions with those waiting on the user's answer first, then working, starting and idle ones, the newer first within each.
 - **WEB-166** While a running session's branch is not known, the dashboard shall show its window under its project, after the project's branches, with no branch heading.
 - **WEB-33** While no project's session is running, the dashboard shall omit the running-now side and let the projects take the width.
-- **WEB-34** The dashboard shall show on the right every listed **project**, under the heading of its project group, with what its plugins list (its issues), its ended sessions at the foot of its panel, and a **+** button for a new session (`run.sh --project <name> --chat`).
+- **WEB-34** The dashboard shall show on the right every listed **project**, under the heading of its project group (a project of no defined project group: WEB-173), with what its plugins list (its issues), its ended sessions at the foot of its panel, and a **+** button for a new session (`run.sh --project <name> --chat`).
 - **WEB-167** The dashboard shall show, under the start box and across the page's width, an **orchestrators** band with a window per run of a project group (ORC-51), running or ended, under the heading of its project group.
 - **WEB-168** The orchestrators band shall show an ended run's window greyed out, with a **Resume** button in place of the stop button.
 - **WEB-169** The orchestrators band shall list a project group's running runs first (in the order of WEB-165), then its ended runs, the latest first.
 - **WEB-170** The orchestrators band shall lay its windows out in one row that scrolls sideways when wider than the page.
 - **WEB-171** While no run of a project group is listed, the dashboard shall omit the orchestrators band.
-- **WEB-172** The dashboard shall order the project groups as `groups` in `settings.json` lists them, and a project group's projects by name.
+- **WEB-172** The dashboard shall order the project groups as `groups` in `settings.json` lists them, a project group's projects by name, and the projects of no defined project group (WEB-173) after all of them, by name.
+- **WEB-173** If a project's file names no project group, or one that `groups` in `settings.json` does not define (which CFG-19 forbids), then the dashboard shall still list the project, after the project groups' projects and under no project group's heading, with an error on its panel naming the group it names (or saying it names none) and the groups `settings.json` defines.
+- **WEB-174** The dashboard shall show the running sessions of a project of no defined project group (WEB-173) in running now after the project groups', under its project's heading and under no project group's.
 - **WEB-35** The web UI shall not offer a shell on the host machine, since the server runs as the user and a shell would be the user's account to anyone who reaches the page.
 - **WEB-36** Sessions shall be held by the [session daemon](ARCHITECTURE.md#the-session-daemon), not the web UI server, so a restart of the server (the dashboard's update button, say) cuts no session off.
 - **WEB-124** The dashboard shall show the sessions something else started for the user too.

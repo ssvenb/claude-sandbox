@@ -72,9 +72,14 @@ export default function Dashboard() {
     return [p, { choices: branchChoices(p, info, state.sessions, state.roles), error }];
   }));
   const projectGroups = state.groups ?? [];
-  // The projects by project group, in the order settings.json lists them, those in none last (WEB-172).
-  const clusters = [...projectGroups, ''].map(group => ({ group, projects: state.projects.filter(p => (state.project_groups[p] ?? '') === group) }))
+  // The projects by project group, in the order settings.json lists them; those of no group it
+  // defines last, with an error on their panels (WEB-172, WEB-173, CFG-19).
+  const groupOf = (p: string) => projectGroups.includes(state.project_groups[p] ?? '') ? state.project_groups[p]! : '';
+  const clusters = [...projectGroups, ''].map(group => ({ group, projects: state.projects.filter(p => groupOf(p) === group) }))
     .filter(c => c.projects.length);
+  const problemOf = (p: string) => groupOf(p) ? undefined
+    : `Its file's group must name one of the project groups in settings.json (there: ${projectGroups.join(', ') || 'none'}); `
+      + `it names ${state.project_groups[p] ? `'${state.project_groups[p]}'` : 'none'}.`;
   const running = clusters.map(({ group, projects }) => ({
     group, projects: projects.map(project => ({ project, branches: branchesIn(state, plugins, project) })).filter(p => p.branches.length),
   })).filter(c => c.projects.length);
@@ -101,7 +106,7 @@ export default function Dashboard() {
                     group && <h3 key={'@' + group} className="cluster" title={`Project group ${group}`}>{group}</h3>,
                     ...projects.map(project => {
                       const info = plugins[project];
-                      return <ProjectPanel key={project} project={project} info={info} lists={info ? listedIn(state, project, info) : []} ended={endedOf(endedIn(state, project))} />;
+                      return <ProjectPanel key={project} project={project} info={info} problem={problemOf(project)} lists={info ? listedIn(state, project, info) : []} ended={endedOf(endedIn(state, project))} />;
                     }),
                   ])}
                 </aside>

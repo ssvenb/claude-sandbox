@@ -18,6 +18,14 @@ describe('ProjectPanel', () => {
     expect(screen.getByText('Issues')).toBeTruthy();
   });
 
+  it('shows what is wrong with its file as an error, and nothing where nothing is (WEB-173)', () => {
+    const { container, unmount } = onBoard(<ProjectPanel project="/code/demo" lists={[]} ended={[]} problem="it names 'old'" />);
+    expect(screen.getByRole('alert').textContent).toBe("it names 'old'");
+    expect(container.querySelector('.problem')).toBeTruthy();
+    unmount();
+    expect(onBoard(<ProjectPanel project="/code/demo" lists={[]} ended={[]} />).container.querySelector('.problem')).toBeNull();
+  });
+
   it('opens its settings, and starts a session on it', async () => {
     const { actions } = onBoard(<ProjectPanel project="/code/demo" lists={[]} ended={[]} />);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Settings' })); });

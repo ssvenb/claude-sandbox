@@ -169,6 +169,7 @@
   .head h3 { flex: 1; }
   .head h3 small { margin-left: 8px; color: var(--muted); font-size: 12px; font-weight: 400; letter-spacing: 0; }
   .notes p { color: var(--muted); font-size: 13px; }
+  .project .problem { margin: 8px 0 0; color: var(--fail); font-size: 13px; }
   .project h4 { display: flex; align-items: center; gap: 8px; margin: 12px 0 2px; color: var(--muted); font-size: 13px; font-weight: 600; }
   .project h4 .count { font-weight: 400; font-variant-numeric: tabular-nums; }
   ul { list-style: none; margin: 0; padding: 0; }

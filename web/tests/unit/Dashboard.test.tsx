@@ -34,7 +34,7 @@ describe('Dashboard', () => {
     expect(screen.getByRole('option', { selected: true }).textContent).toBe('work');
   });
 
-  it("orders the project groups as settings list them, their projects by name, those in none last; no band while no group has a run (WEB-172, WEB-171)", async () => {
+  it("orders the project groups as settings list them, their projects by name, those of none last; no band while no group has a run (WEB-172, WEB-171)", async () => {
     const server = serve({
       'GET /api/state': state([session({ project: 'b', branch: 'main' }), session({ id: 'x', project: 'z', branch: 'main' })],
         ['a', 'b', 'c', 'z'], ['work', 'play'], { a: 'play', b: 'work', c: 'play', z: '' }),
@@ -46,6 +46,36 @@ describe('Dashboard', () => {
     expect(container.querySelector('.orchestrators')).toBeNull();
     expect([...container.querySelectorAll('aside.projects > h3.cluster, aside.projects .project h3')].map(h => h.textContent)).toEqual(['work', 'b', 'play', 'a', 'c', 'z']);
     expect([...container.querySelectorAll('.running h3')].map(h => h.textContent)).toEqual(['work', 'b', 'z']);
+  });
+
+  it("lists a project of no defined project group after the groups' projects with an error naming its group, its running sessions after the groups' too (WEB-173, WEB-174, CFG-19)", async () => {
+    const server = serve({
+      'GET /api/state': state([session({ project: 'gone', branch: 'main' }), session({ id: 'y', project: 'b', branch: 'main' })],
+        ['a', 'b', 'gone', 'none'], ['work', 'play'], { a: 'play', b: 'work', gone: 'old', none: '' }),
+      'GET /api/projects/a': project(), 'GET /api/projects/b': project(), 'GET /api/projects/gone': project(), 'GET /api/projects/none': project(),
+    });
+    vi.stubGlobal('fetch', vi.fn(server.fetch));
+    const { container } = render(<Dashboard />);
+    await screen.findByText('Running now');
+    expect([...container.querySelectorAll('aside.projects > h3.cluster, aside.projects .project h3')].map(h => h.textContent)).toEqual(['work', 'b', 'play', 'a', 'gone', 'none']);
+    const errors = [...container.querySelectorAll('aside.projects .project')].map(p => p.querySelector('.problem')?.textContent ?? null);
+    expect(errors).toEqual([null, null,
+      "Its file's group must name one of the project groups in settings.json (there: work, play); it names 'old'.",
+      "Its file's group must name one of the project groups in settings.json (there: work, play); it names none."]);
+    expect([...container.querySelectorAll('.running h3')].map(h => h.textContent)).toEqual(['work', 'b', 'gone']);
+  });
+
+  it("leaves out the running-now side while only a project group's run is running, letting the projects take the width (WEB-33)", async () => {
+    const server = serve({
+      'GET /api/state': state([session({ id: 'o', project: '', group: 'work', run_id: 'ffffff' }), session({ id: 'e', exit: 0 })], ['demo'], ['work']),
+      'GET /api/projects/demo': project(),
+    });
+    vi.stubGlobal('fetch', vi.fn(server.fetch));
+    const { container } = render(<Dashboard />);
+    await screen.findByText('Orchestrators');
+    expect(container.querySelector('.running')).toBeNull();
+    expect(container.querySelector('.board')!.className).toBe('board quiet');
+    expect([...container.querySelectorAll('h2.band')].map(h => h.textContent)).toEqual(['Orchestrators', 'Projects']);
   });
 
   it("continues on an ended session's branch, from its row or asked by its page (WEB-153)", async () => {

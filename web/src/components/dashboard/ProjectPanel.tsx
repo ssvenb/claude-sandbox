@@ -15,11 +15,13 @@ interface Props {
   /** What its plugins list (issues, a run's open pull request), without what is on a session's row instead. */
   lists: ItemList[];
   ended: EndedSession[];
+  /** What is wrong with its file: a project group settings.json does not define (WEB-173). */
+  problem?: string;
 }
 
 /** A project: its buttons, what its plugins list for it (the page only draws it), and its ended
  *  sessions at its foot. */
-export function ProjectPanel({ project, info, lists, ended }: Props) {
+export function ProjectPanel({ project, info, lists, ended, problem }: Props) {
   const { configure, start } = useDashboardActions();
   return (
     <section className="project">
@@ -28,6 +30,7 @@ export function ProjectPanel({ project, info, lists, ended }: Props) {
         <button type="button" className="glyph" onClick={() => void configure(project)} title="Settings" aria-label="Settings"><Icon name="gear" /></button>
         <BusyButton className="glyph primary" onClick={() => start({ project, kind: 'run' })} title="New session" aria-label="New session"><Icon name="plus" /></BusyButton>
       </div>
+      {problem && <p className="problem" role="alert">{problem}</p>}
       <div className="notes">
         {info ? info.notes.map((note, k) => <p key={k}>{note}</p>) : <Loading as="p" text="Loading" />}
       </div>

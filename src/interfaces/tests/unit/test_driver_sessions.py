@@ -55,6 +55,14 @@ def test_a_project_groups_run_is_its_groups_and_one_an_orchestrator_started_name
     assert child["meta"] == {"project": "app", "kind": "run", "role": "coder", "branch": "", "parent": "0a1b2c"}
     assert child["env"] == {"HOME": "/h"}  # its starter's, given: an orchestrator's server hands its own run's less
     assert sessions.key("", "0a1b2c", "work") == "@work/0a1b2c"
+    assert lead["effort"] is None and "effort" not in child["meta"]
+
+
+def test_a_run_at_an_effort_is_started_at_it_and_keeps_it_in_its_meta(asked, tmp_path):
+    """ORC-84, ORC-86: whoever resumes it finds the effort it was started at."""
+    sessions.connect(tmp_path).run("app", "run", "abcdef", role="coder", parent="0a1b2c", task="fix it", effort="high")
+    [(_, args)] = asked
+    assert args["effort"] == "high" and args["meta"]["effort"] == "high"
 
 
 @pytest.mark.parametrize("project, group, branch, parent, error", [

@@ -913,9 +913,12 @@ claude-sandbox --group work --role lead          # or pick the group and All pro
 
 #### Tools
 
-- **ORC-55** The orchestrator shall have an MCP server `orchestrator` with the tools `group`, `start_session` {project, role, task, branch?}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session` and `resume_session`.
+- **ORC-55** The orchestrator shall have an MCP server `orchestrator` with the tools `group`, `start_session` {project, role, task, branch?, effort?}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session` and `resume_session`.
 - **ORC-81** Where `start_session` names a `branch`, the session it starts shall work on that existing branch of the project's repo and may push to it, as `run.sh --branch` does (GW-05, GW-11), rather than cut a branch of its own.
 - **ORC-82** If `start_session`'s `branch` is not a branch name (1 to 200 letters, digits, `/`, `.`, `_`, `-`; not starting with `-`, `.` or `/`; not ending with `.`, `/` or `.lock`; no `..` or `//`), then the delegation service shall refuse the request.
+- **ORC-84** Where `start_session` names an `effort`, the session it starts shall run its agent at that reasoning effort rather than at its profile's (SET-05).
+- **ORC-86** When the orchestrator resumes a session it started with an `effort`, the resumed session shall run its agent at that effort again.
+- **ORC-85** If `start_session`'s `effort` is not one of `low`, `medium`, `high`, `xhigh`, `max`, then the delegation service shall refuse the request.
 - **ORC-57** The `read_session` tool shall return a `next` value saying where to continue reading from.
 - **ORC-75** The orchestrator's tools shall not push its sessions' changes to it: it learns of them by reading them again.
 

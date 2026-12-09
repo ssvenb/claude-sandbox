@@ -155,6 +155,26 @@ def test_once_ready_the_picks_then_the_prompts_typed_meanwhile_reach_the_agent_i
     assert len(sent(s)) == 4  # once
 
 
+def test_a_chat_started_at_an_effort_has_its_agent_take_it_ahead_of_its_first_message():
+    """ORC-84: in one start, so no session runs without the effort it was started at; over the pick a
+    resumed one carried over, as the last pick wins."""
+    s = start(task="hard one", effort="high")
+    assert (s.info["effort"], s.pending) == ("high", {"effort": {"type": "effort", "level": "high"}})
+    ready(s, effort="medium")
+    assert sent(s) == [{"type": "effort", "level": "high"}, {"type": "prompt", "text": "hard one"}]
+    s.tell({"type": "effort", "level": "low"})
+    s._end(0)
+    again = start("resume", s.run_id, effort="xhigh")
+    assert again.pending == {"effort": {"type": "effort", "level": "xhigh"}}
+
+
+@pytest.mark.parametrize("effort, ui", [("", "chat"), ("High", "chat"), ("x" * 21, "chat"), (3, "chat"), ("high", "terminal")])
+def test_an_effort_that_is_none_or_a_terminals_is_refused(effort, ui):
+    with pytest.raises(ValueError, match="effort"):
+        start(effort=effort, ui=ui)
+    assert ALL.sessions == {}
+
+
 def test_a_prompt_typed_while_a_resumed_chat_boots_comes_after_the_replayed_conversation():
     s = start("resume", "0a1b2c")
     s.prompt("go on please")

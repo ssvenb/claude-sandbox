@@ -20,6 +20,13 @@ def test_deepseek_approves_everything_and_sends_no_telemetry(sb):
     assert run.out == "danger-full-access 1\n"
 
 
+def test_deepseek_says_how_long_it_waits_for_an_mcp_tool_call(sb):
+    """ORC-102: dsh's MCP client gives a tool call 60 s, which no ACP server config raises: a plugin's
+    long poll keeps within it."""
+    run = sb.sh('agent_run_stage agent-init\necho "$(agent_mcp_tool_limit)"', AGENT="deepseek").ok()
+    assert run.out == "60\n"
+
+
 def test_deepseek_refuses_a_terminal(sb):
     run = sb.sh("agent_run_stage launch", AGENT="deepseek", AGENT_PROMPT="Context.")
     assert run.code == 1 and "has no terminal interface" in run.err

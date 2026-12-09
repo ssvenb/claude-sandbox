@@ -73,6 +73,9 @@ class Orchestrator:
         self.describer, self.described, self.describing = describe, {}, set()  # project: (when, what its plugins said), for its pull requests' CI
         self.seen = {}  # run id: how its session was when a wait last answered (before the first: when the socket opened)
         self.seen_lock = threading.Lock()
+        # Its one open wait (SEC-08: a wait holds a thread here and looks at the daemon every LOOK
+        # seconds, so a run has one at a time): a new one ends it, answered [] at once.
+        self.waiting = threading.Event()
         try:
             self.mark(self.mine())
         except (sessions.Failed, OSError):  # no daemon now: every session counts as changed at the first wait
@@ -272,9 +275,13 @@ class Orchestrator:
 
     def wait(self, ids=None, timeout=None):
         """Answers once one of those sessions (every one it started, without ids) has changed since
-        the previous answer, or once `timeout` seconds have passed: the changed ones, [] for none."""
+        the previous answer, or once `timeout` seconds have passed: the changed ones, [] for none.
+        One at a time: a wait asked while another is open replaces it (that one answers [] at once)."""
         watched = None if ids is None else {self._own(i)["run_id"] for i in ids}
         until = time.monotonic() + (WAIT if timeout is None else timeout)
+        with self.seen_lock:
+            self.waiting.set()  # the one open before this, if any, ends
+            ended = self.waiting = threading.Event()
         while True:
             listed = self.mine()
             latest = {r: s for r, s in self._latest(listed).items() if watched is None or r in watched}
@@ -286,7 +293,8 @@ class Orchestrator:
                 return [{"id": s["id"], "run_id": s["run_id"], "status": self.view(s)["status"], "next": self._next(s),
                          **({"pull": {"url": p[0], "ci": p[1]}} if isinstance(p := self._pull(s), tuple) else {})}
                         for s in sorted(changed, key=lambda s: s.get("started") or 0)]
-            time.sleep(min(LOOK, max(until - time.monotonic(), 0)))
+            if ended.wait(min(LOOK, max(until - time.monotonic(), 0))):
+                return []  # replaced by a newer wait, which answers what changed
 
     def handle(self, op, args):
         """An op of the contract, its arguments checked for their shape: its answer's value."""

@@ -124,6 +124,14 @@ def test_an_mcp_server_may_have_the_agent_wait_longer_for_its_tool_calls(tmp_pat
                                        "plain": {"command": "cmd", "args": []}}
 
 
+def test_an_agent_says_how_long_it_gives_a_tool_call_for_a_plugin_to_read(tmp_path):
+    """ORC-102: agent_mcp_tool_limit SECONDS (the agent's stage) and agent_mcp_tool_limit (a plugin's)."""
+    done = sh('printf "[%s]" "$(agent_mcp_tool_limit)"\nagent_mcp_tool_limit 60\nprintf "[%s]" "$(agent_mcp_tool_limit)"', tmp_path)
+    assert done.returncode == 0 and done.stdout == "[][60]", done.stderr
+    done = sh("agent_mcp_tool_limit soon", tmp_path)
+    assert done.returncode != 0 and "takes seconds" in done.stderr
+
+
 @pytest.mark.parametrize("call, message", [
     ("agent_mcp_server --timeout soon name cmd", "--timeout takes seconds"),
     ("agent_mcp_server --timeout", "--timeout takes seconds"),

@@ -187,6 +187,32 @@ def test_the_mirror_follows_what_the_daemon_says(holds):
     assert s.shown() is None
 
 
+def test_a_runs_last_session_deleted_elsewhere_takes_its_plugin_servers_with_it(holds, monkeypatch):
+    """ORC-94, WEB-112: an orchestrator's delete_session (the daemon's remove, not this server's Delete)
+    ends the run's servers (VS Code's container and data) as Delete would; not while another session
+    of the run is listed, and not twice for one deleted here (Delete ends them itself)."""
+    ended = []
+    monkeypatch.setattr(plugins, "end_servers", lambda project, run_id: ended.append((project, run_id)) or ["vs-code: busy"])
+    s, kept, mine = start(), start(), start()
+    other, _ = holds.all.start(argv=["run.sh"], cwd="/", run_id=kept.run_id, key=f"/p/{kept.run_id}x", meta={"project": "/p"})
+    sessions.restore()
+
+    def until(test):
+        for _ in range(500):
+            if test():
+                return
+            sessions.time.sleep(0.01)
+        raise AssertionError(ended)
+    until(lambda: other.id in state.sessions)
+    holds.all.remove(holds.real(s))   # deleted by another driver: its run's last session
+    holds.all.remove(holds.real(kept))  # its run goes on in `other`
+    sessions.remove(mine)             # deleted here: Delete ends its servers itself
+    until(lambda: s.id not in state.sessions and kept.id not in state.sessions)
+    until(lambda: ended)
+    sessions.time.sleep(0.2)
+    assert ended == [("/p", s.run_id)]
+
+
 def test_what_its_agent_offers_is_kept_for_the_projects_next_session(holds):
     s = start(task="first")
     say(holds.real(s), {"type": "ready", "agent": "claude", "model": "fable", "effort": "low", "commands": [], "version": "9"})

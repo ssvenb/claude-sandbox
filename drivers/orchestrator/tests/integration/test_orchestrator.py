@@ -67,7 +67,7 @@ def world(tmp_path, short_tmp, monkeypatch):
             time.sleep(0.05)
         raise AssertionError(f"still: {read}")
     world = type("World", (), {})()
-    world.held, world.rpc, world.tool, world.until, world.tmp = held, rpc, tool, until, tmp_path
+    world.held, world.rpc, world.tool, world.until, world.tmp, world.dir = held, rpc, tool, until, tmp_path, opened["dir"]
     yield world
     mcp.stdin.close()
     mcp.wait(10)
@@ -184,3 +184,21 @@ def test_an_orchestrator_waits_on_its_session_sees_its_pull_requests_ci_and_dele
     assert deleted["id"] == sid
     assert world.tool("list_sessions")[0] == [] and world.held.list() == []
     assert not (world.tmp / "actions").exists()  # its pull request and branch left alone
+
+
+def test_for_an_agent_that_gives_a_tool_call_little_time_a_wait_is_answered_within_it(world):
+    """ORC-102: an agent that calls a tool for at most 16 s (--agent-limit, its $AGENT_MCP_TOOL_TIMEOUT)
+    has even a wait of 600 s answered by the service well before that."""
+    mcp = subprocess.Popen([sys.executable, str(REPO / "plugins/orchestrator/bin/orchestrator-mcp"), "--agent-limit", "16"],
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                           env={**os.environ, "SANDBOX_LIB": str(REPO / "src"), "DELEGATION_DIR": world.dir})
+    began = time.monotonic()
+    mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                "params": {"name": "wait_sessions", "arguments": {"timeout": 600}}}) + "\n")
+    mcp.stdin.flush()
+    result = json.loads(mcp.stdout.readline())["result"]
+    took = time.monotonic() - began
+    mcp.stdin.close()
+    mcp.wait(10)
+    assert not result["isError"] and json.loads(result["content"][0]["text"]) == []
+    assert 1 <= took < 16 - 5

@@ -123,11 +123,15 @@ TERMINAL = ("This session runs in a terminal, started there with run.sh: attach 
             "`run.sh --attach {0}`, or stop it here.")
 
 
+dropped = set()  # the ids of the sessions this server deleted (drop()), until the daemon says they are gone
+
+
 def take(summary):
     """The mirror of a session the daemon says there is, new or known. Caller holds `lock`.
-    None for one that is no run of a project or of a project group (another kind of driver's)."""
+    None for one that is no run of a project or of a project group (another kind of driver's), and
+    for one this server deleted, which the daemon may still speak of on its way out."""
     meta = summary.get("meta") or {}
-    if not (meta.get("project") or meta.get("group")):
+    if not (meta.get("project") or meta.get("group")) or summary["id"] in dropped:
         return None
     s = state.sessions.get(summary["id"])
     if s is None:
@@ -156,20 +160,43 @@ def follow(pause=0.5):
     while not following.is_set():
         try:
             for message in daemon.ask("watch"):
+                went = []
                 with state.lock:
                     if "ok" in message:
+                        dropped.intersection_update(s["id"] for s in message["ok"])
                         for gone in state.sessions.keys() - {s["id"] for s in message["ok"]}:
-                            del state.sessions[gone]
+                            went.append(state.sessions.pop(gone))
                         for summary in message["ok"]:
                             take(summary)
                     elif "session" in message:
                         take(message["session"])
                     elif "gone" in message:
-                        state.sessions.pop(message["gone"], None)
+                        dropped.discard(message["gone"])
+                        went.append(state.sessions.pop(message["gone"], None))
+                    ended = last_of_runs(went)
+                if ended:
+                    threading.Thread(target=end_servers, args=(ended,), daemon=True).start()
         except (held.Failed, OSError) as e:
             if not following.is_set():
                 print(f"  the session daemon does not answer: {e}", file=sys.stderr, flush=True)
         following.wait(pause)
+
+
+def last_of_runs(went):
+    """Of the sessions gone from the list some other way than this server's Delete (another driver's,
+    an orchestrator's delete_session), the project runs none of whose sessions is listed any more:
+    (project, run_id) each. Caller holds `lock`."""
+    left = {o.run_id for o in state.sessions.values()}
+    return sorted({(s.project, s.run_id) for s in went
+                   if s is not None and getattr(s, "project", "") and getattr(s, "run_id", "") and s.run_id not in left})
+
+
+def end_servers(runs_):
+    """Those runs' plugin servers ended, as Delete ends them for a run's last session (VS Code's
+    container and data directory): what failed, said."""
+    for project, run_id in runs_:
+        for failed in plugins.end_servers(project, run_id):
+            print(f"  run {run_id}'s servers: {failed}", file=sys.stderr, flush=True)
 
 
 def restore():
@@ -218,6 +245,7 @@ def drop(s):
     """Forget a session: gone from the daemon (stopped first, if it still runs) and from here.
     Caller holds `lock`."""
     state.sessions.pop(s.id, None)
+    dropped.add(s.id)  # what the daemon says of it on its way out (stopped) does not bring it back
     try:
         daemon.ask("remove", s.id)
     except errors.NotFound:  # forgotten by another driver meanwhile

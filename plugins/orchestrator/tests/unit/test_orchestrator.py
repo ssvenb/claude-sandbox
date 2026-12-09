@@ -80,6 +80,17 @@ def test_the_agent_gets_the_mcp_server_and_the_briefing_when_the_socket_is_there
     s.close()
 
 
+def test_an_agent_that_gives_a_tool_call_less_time_has_the_server_wait_within_it(sb, short_tmp):
+    """ORC-102: the agent's agent_mcp_tool_limit (deepseek's 60 s, which no server config raises) goes to the server."""
+    import socket
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(str(short_tmp / "sessions.sock"))
+    run = sb.sh('agent_mcp_tool_limit 60; ENABLED_PLUGINS=orchestrator plugin_run_stage agent-init; printf %s "$AGENT_MCP_SERVERS"',
+                DELEGATION_DIR=str(short_tmp)).ok()
+    assert json.loads(run.out.splitlines()[-1])["orchestrator"]["args"][1:] == ["--agent-limit", "60"]
+    s.close()
+
+
 def test_without_the_socket_the_agent_gets_nothing_of_it(sb, tmp_path):
     run = sb.sh('ENABLED_PLUGINS=orchestrator plugin_run_stage agent-init; printf "[%s]" "${AGENT_MCP_SERVERS:-}"',
                 DELEGATION_DIR=str(tmp_path)).ok()
@@ -140,6 +151,32 @@ def test_a_wait_and_a_delete_are_requests_of_the_contract(mcp, monkeypatch):
     ask(mcp, "tools/call", name="wait_sessions", arguments={"ids": ["s1"], "timeout": 30})
     ask(mcp, "tools/call", name="delete_session", arguments={"id": "s1"})
     assert asked == [("wait", {}), ("wait", {"ids": ["s1"], "timeout": 30}), ("delete", {"id": "s1"})]
+
+
+def test_for_an_agent_that_gives_a_tool_call_60_s_a_wait_is_answered_within_them(mcp, monkeypatch):
+    """ORC-102: every wait it asks for is at most 45 s (the agent's 60, less the time an answer may
+    take beyond its timeout), and says so; the contract's 600 s for an agent that waits as long as told."""
+    asked = []
+    monkeypatch.setattr(mcp.delegation, "ask", lambda op, **args: asked.append(args) or [])
+    capped = mcp.tools(agent_limit=60)
+    wait = next(t for t in capped if t.name == "wait_sessions")
+    assert wait.properties["timeout"]["maximum"] == 45 and "45 s at most" in wait.description
+    for given in ({}, {"timeout": 600}, {"timeout": 46}, {"timeout": 30}, {"timeout": 0}, {"timeout": "x"}):
+        wait.handler(given)
+    assert [a["timeout"] for a in asked] == [45, 45, 45, 30, 0, 45]
+    assert mcp.most(None) == 600 and mcp.most(10) == 0 and mcp.most(10_000) == 600
+    plain = next(t for t in mcp.tools() if t.name == "wait_sessions")
+    assert plain.properties["timeout"]["maximum"] == 600
+    asked.clear()
+    plain.handler({})
+    assert asked == [{}]  # the service's own default, 600 s (ORC-100)
+
+
+@pytest.mark.parametrize("argv, limit", [([], None), (["--agent-limit", "60"], 60)])
+def test_the_agents_limit_is_its_argument(mcp, argv, limit):
+    assert mcp.parse(argv) == limit
+    with pytest.raises(SystemExit):
+        mcp.parse(["--agent-limit", "soon"])
 
 
 def test_without_its_server_a_tool_says_so(mcp):

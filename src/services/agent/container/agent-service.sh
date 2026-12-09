@@ -95,6 +95,19 @@ agent_mcp_server() {
   unset _agent_mcp_name _agent_mcp_timeout
 }
 
+# agent_mcp_tool_limit [SECONDS]: with SECONDS (an agent's own stage), the agent gives an MCP tool call
+# at most that long, and no server's config (--timeout) raises it; without, prints that limit ("" for
+# none), for a plugin whose tool is a long poll to keep within it. $AGENT_MCP_TOOL_TIMEOUT holds it.
+agent_mcp_tool_limit() {
+  if [ $# -eq 0 ]; then
+    printf '%s' "${AGENT_MCP_TOOL_TIMEOUT:-}"
+    return 0
+  fi
+  case $1 in ''|*[!0-9]*) echo "❌ agent_mcp_tool_limit: takes seconds, got '$1'" >&2; return 1 ;; esac
+  AGENT_MCP_TOOL_TIMEOUT=$1
+  export AGENT_MCP_TOOL_TIMEOUT
+}
+
 # --- the managed settings --------------------------------------------------------------------
 
 # agent_settings_add FILE...: fragments of the agent's managed policy (JSON objects), in order.

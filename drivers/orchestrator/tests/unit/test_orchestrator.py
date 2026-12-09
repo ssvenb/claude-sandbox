@@ -377,6 +377,25 @@ def test_a_wait_on_some_sessions_answers_for_them_alone_and_the_others_changes_w
     assert [c["id"] for c in ask(orch, "wait", timeout=0)] == ["s2"]
 
 
+def test_a_run_has_one_wait_open_at_a_time_a_new_one_replacing_it(orch, quick):
+    """SEC-08: each open wait holds a thread of the service and looks at the daemon every second;
+    another wait of the run's ends the one open (answered [] at once), whose changes the new one answers."""
+    orch.held.add("s1", "111111", events=1)
+    settled(orch)
+    answers = []
+    first = threading.Thread(target=lambda: answers.append(("first", ask(orch, "wait", timeout=30), time.monotonic())))
+    first.start()
+    time.sleep(0.2)
+    began = time.monotonic()
+    second = threading.Thread(target=lambda: answers.append(("second", ask(orch, "wait", timeout=30), time.monotonic())))
+    second.start()
+    first.join(5)
+    assert answers and answers[0][0] == "first" and answers[0][1] == [] and answers[0][2] - began < 1
+    orch.held.sessions["s1"].update(events=2)
+    second.join(5)
+    assert [(who, [c["id"] for c in said]) for who, said, _ in answers] == [("first", []), ("second", ["s1"])]
+
+
 def test_a_wait_on_a_session_it_did_not_start_is_refused(orch):
     """ORC-65: wait_sessions' ids are checked as any id is."""
     orch.held.add("s1", "111111")

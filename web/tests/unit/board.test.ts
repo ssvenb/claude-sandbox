@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { endedFor, endedIn, holder, isLive, listedIn, runningFor, runningIn, tiedItems } from '@ui/lib/board';
+import { branchesIn, endedFor, endedIn, holder, isLive, listedIn, onBranch, runningFor, runningIn, runsFor, tiedItems } from '@ui/lib/board';
 import { item, project, session, state } from './fixtures';
 
 describe('board', () => {
@@ -27,7 +27,7 @@ describe('board', () => {
     expect(tiedItems(s, {}, live).map(i => i.url)).toEqual(['port']);
   });
 
-  it("puts a pull request on the row of every run on its head branch, its own and those started on it, once per run (WEB-161)", () => {
+  it("puts a pull request on the row of every ended run on its head branch, its own and those started on it, once per run (WEB-161)", () => {
     const pr = item({ url: 'pr', run_id: '0a1b2c', branch: 'claude-code/20261201-0a1b2c' });
     const theirs = item({ url: 'theirs', branch: 'fix/login' }), other = item({ url: 'other', branch: 'elsewhere' });
     const plugins = { demo: project({
@@ -35,7 +35,7 @@ describe('board', () => {
       branches: [{ branch: 'claude-code/20261201-0a1b2c', run_id: '0a1b2c' }],
     }) };
     const own = session({ id: 'own', exit: 0 });
-    const onIt = session({ id: 'on', run_id: 'beef01', branch: 'claude-code/20261201-0a1b2c' });
+    const onIt = session({ id: 'on', run_id: 'beef01', branch: 'claude-code/20261201-0a1b2c', exit: 0 });
     const older = session({ id: 'older', run_id: 'beef02', branch: 'fix/login', exit: 0, started: 1 });
     const latest = session({ id: 'latest', run_id: 'beef02', branch: 'fix/login', exit: 0, started: 2 });
     const s = state([own, onIt, older, latest]);
@@ -51,10 +51,56 @@ describe('board', () => {
   it("puts a run's own pull request, listed for runs only, on the row of another run started on its branch (WEB-161)", () => {
     const pr = item({ url: 'pr', run_id: 'aaaaaa', branch: 'fix/login', section: 'Pull requests' });
     const plugins = { demo: project({ run_items: [pr] }) };
-    const onIt = session({ id: 'b', run_id: 'bbbbbb', branch: 'fix/login' });
+    const onIt = session({ id: 'b', run_id: 'bbbbbb', branch: 'fix/login', exit: 0 });
     const s = state([onIt]);  // no session of run aaaaaa listed
     expect(tiedItems(s, plugins, onIt).map(i => i.url)).toEqual(['pr']);
     expect(listedIn(s, 'demo', plugins.demo)).toEqual([]);
+  });
+
+  it("leaves a running run's pull requests on its branch off its row, for the branch's heading, and off the project's list (WEB-161, WEB-163)", () => {
+    const pr = item({ url: 'pr', run_id: '0a1b2c', branch: 'fix/login' }), theirs = item({ url: 'theirs', branch: 'fix/login' });
+    const issue = item({ url: 'issue', run_id: '0a1b2c' }), port = item({ url: 'port' });
+    const plugins = { demo: project({ lists: [{ title: 'Pull requests', items: [pr, theirs, issue] }] }) };
+    const live = session({ branch: 'fix/login', items: [port] });
+    const s = state([live]);
+    expect(tiedItems(s, plugins, live).map(i => i.url)).toEqual(['issue', 'port']);
+    expect(onBranch(plugins.demo, 'fix/login').map(i => i.url)).toEqual(['pr', 'theirs']);
+    expect(listedIn(s, 'demo', plugins.demo)).toEqual([]);
+    // Its branch not known yet: no heading to put them on, so on its row (WEB-166).
+    const unknown = session({ items: [port] });
+    expect(tiedItems(state([unknown]), plugins, unknown).map(i => i.url)).toEqual(['pr', 'issue', 'port']);
+  });
+
+  it("lists a project's running sessions by branch, the latest started on first, waiting on you first within, no known branch last (WEB-164..WEB-166)", () => {
+    const pr = item({ url: 'pr', branch: 'b', status: 'ok' });
+    const plugins = { demo: project({ lists: [{ title: 'Pull requests', items: [pr, pr] }] }) };
+    const s = state([
+      session({ id: 'nowhere', run_id: null, started: 9 }),
+      session({ id: 'a-old', run_id: '1', branch: 'a', started: 1 }),
+      session({ id: 'b-idle', run_id: '2', branch: 'b', started: 3, status: 'idle' }),
+      session({ id: 'b-ask', run_id: '3', branch: 'b', started: 2, status: 'question' }),
+      session({ id: 'a-new', run_id: '4', branch: 'a', started: 4 }),
+      session({ id: 'ended', run_id: '5', branch: 'c', started: 8, exit: 0 }),
+    ]);
+    expect(branchesIn(s, plugins, 'demo').map(b => [b.branch, b.sessions.map(x => x.id), b.items.map(i => i.url)])).toEqual([
+      ['a', ['a-new', 'a-old'], []],
+      ['b', ['b-ask', 'b-idle'], ['pr']],
+      ['', ['nowhere'], []],
+    ]);
+  });
+
+  it("lists a project group's runs once each, the running ones first, then the ended ones the latest first (WEB-169)", () => {
+    const g = { project: '', group: 'work' };
+    const s = state([
+      session({ ...g, id: 'old', run_id: 'r1', exit: 0, started: 1 }),
+      session({ ...g, id: 'r1-latest', run_id: 'r1', exit: 0, started: 2 }),
+      session({ ...g, id: 'r2-ended', run_id: 'r2', exit: 0, started: 3 }),
+      session({ ...g, id: 'r2-live', run_id: 'r2', started: 4, status: 'idle' }),
+      session({ ...g, id: 'r3-ask', run_id: 'r3', started: 5, status: 'question' }),
+      session({ ...g, id: 'r4', run_id: 'r4', exit: 1, started: 6 }),
+      session({ id: 'project', run_id: 'r5', exit: 0 }),
+    ]);
+    expect(runsFor(s, 'work').map(x => x.id)).toEqual(['r3-ask', 'r2-live', 'r4', 'r1-latest']);
   });
 
   it("keeps a pull request in its project's list while the only session on its branch has no run to show it on (WEB-162)", () => {

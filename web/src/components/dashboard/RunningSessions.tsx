@@ -1,16 +1,25 @@
 import type { Item, RoleInfo, Session } from '../../api/types';
+import type { RunningBranch } from '../../lib/board';
 import { projectName, roleOf } from '../../lib/session';
+import { Chip } from '../common/Chip';
+import { Icon } from '../common/Icon';
+import { useDashboardActions } from './DashboardContext';
 import { SessionWindow } from './SessionWindow';
 
-/** A project's running sessions, or a project group's (its orchestrators: `group`, project ""). */
-export interface RunningGroup {
+/** A project's running sessions, by branch. */
+export interface RunningProject {
   project: string;
-  group?: string;
-  sessions: Session[];
+  branches: RunningBranch[];
+}
+
+/** A project group's projects with running sessions ("": the projects in none). */
+export interface RunningCluster {
+  group: string;
+  projects: RunningProject[];
 }
 
 interface Props {
-  groups: RunningGroup[];
+  clusters: RunningCluster[];
   /** The items on a session's row. */
   itemsOf: (s: Session) => Item[];
   /** Which orchestrator started a session, in words; "" for none. */
@@ -19,21 +28,35 @@ interface Props {
   roles?: RoleInfo[];
 }
 
-/** The left of the board: what is running now, a window per session under its project's name (or
- *  its project group's, marked as one). */
-export function RunningSessions({ groups, itemsOf, startedBy, roles = [] }: Props) {
+/** The left of the board: what is running now on the projects, a window per session under its
+ *  project group, its project and its branch, with the branch's pull request on its heading
+ *  (WEB-31, WEB-163); a session on no known branch yet under its project after the branches (WEB-166). */
+export function RunningSessions({ clusters, itemsOf, startedBy, roles = [] }: Props) {
+  const { openItem } = useDashboardActions();
+  const windows = (sessions: Session[]) => (
+    <div className="windows">
+      {sessions.map(s => <SessionWindow key={s.id} session={s} items={itemsOf(s)} role={roleOf(s, roles)} startedBy={startedBy?.(s)} />)}
+    </div>
+  );
   return (
     <div className="running">
       <h2 className="band">Running now</h2>
-      {groups.map(({ project, group, sessions }) => (
-        <div className="group" key={group ? '@' + group : project}>
-          {group
-            ? <h3 title={`Project group ${group}`}>{group}<small> · project group</small></h3>
-            : <h3 title={project}>{projectName(project)}</h3>}
-          <div className="windows">
-            {sessions.map(s => <SessionWindow key={s.id} session={s} items={itemsOf(s)} role={roleOf(s, roles)} startedBy={startedBy?.(s)} />)}
-          </div>
-        </div>
+      {clusters.map(({ group, projects }) => (
+        <section className="cluster" key={'@' + group}>
+          {group && <h3 className="cluster" title={`Project group ${group}`}>{group}</h3>}
+          {projects.map(({ project, branches }) => (
+            <div className="group" key={project}>
+              <h3 title={project}>{projectName(project)}</h3>
+              {branches.map(({ branch, items, sessions }) => branch ? (
+                <div className="branch" key={branch}>
+                  <h4><Icon name="branch" /><span className="name" title={branch}>{branch}</span>
+                    {items.map((i, k) => <Chip key={k} item={i} onClick={e => openItem(e, i)} />)}</h4>
+                  {windows(sessions)}
+                </div>
+              ) : <div className="branch none" key="">{windows(sessions)}</div>)}
+            </div>
+          ))}
+        </section>
       ))}
     </div>
   );

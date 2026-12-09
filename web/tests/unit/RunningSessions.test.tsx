@@ -1,34 +1,36 @@
+import { fireEvent } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { RunningSessions } from '@ui/components/dashboard/RunningSessions';
 import { onBoard } from './board';
 import { item, session } from './fixtures';
 
 describe('RunningSessions', () => {
-  it("draws a window per session under its project's name, with the items on its row", () => {
+  it("draws a window per session under its project group, its project and its branch, the branch's pull request on its heading (WEB-31, WEB-163, WEB-166)", () => {
     const a = session({ id: 'a', title: 'First' }), b = session({ id: 'b', title: 'Second' }), c = session({ id: 'c', project: '/p/other', title: 'Third' });
-    const { container } = onBoard(<RunningSessions groups={[{ project: '/p/demo', sessions: [a, b] }, { project: '/p/other', sessions: [c] }]}
-      itemsOf={s => (s.id === 'b' ? [item({ ref: '#3', title: 'The fix' })] : [])} />);
-    const groups = [...container.querySelectorAll('.group')];
-    expect(groups.map(g => [g.querySelector('h3')!.textContent, g.querySelector('h3')!.getAttribute('title'), g.querySelectorAll('.windows > *').length]))
-      .toEqual([['demo', '/p/demo', 2], ['other', '/p/other', 1]]);
-    expect(groups[0]!.textContent).toContain('#3');
+    const pr = item({ url: 'https://example.com/pr/3', ref: '#3', status: 'ok', status_text: 'CI passed' });
+    const { container, actions } = onBoard(<RunningSessions itemsOf={s => (s.id === 'b' ? [item({ ref: 'demo' })] : [])} clusters={[
+      { group: 'work', projects: [{ project: '/p/demo', branches: [{ branch: 'fix/login', items: [pr], sessions: [a] }, { branch: '', items: [], sessions: [b] }] }] },
+      { group: '', projects: [{ project: '/p/other', branches: [{ branch: 'main', items: [], sessions: [c] }] }] },
+    ]} />);
     expect(container.querySelector('h2')!.textContent).toBe('Running now');
+    expect([...container.querySelectorAll('section.cluster')].map(c => c.querySelector('h3.cluster')?.textContent ?? null)).toEqual(['work', null]);
+    const groups = [...container.querySelectorAll('.group')];
+    expect(groups.map(g => [g.querySelector('h3')!.textContent, g.querySelector('h3')!.getAttribute('title')])).toEqual([['demo', '/p/demo'], ['other', '/p/other']]);
+    const branches = [...groups[0]!.querySelectorAll('.branch')];
+    expect(branches.map(b => [b.querySelector('h4')?.textContent ?? null, [...b.querySelectorAll('.window .open')].map(w => w.textContent)]))
+      .toEqual([['fix/login✓#3', ['First']], [null, ['Second']]]);
+    expect(branches[0]!.querySelector('h4 .status')!.getAttribute('aria-label')).toBe('CI passed');
+    expect(branches[1]!.textContent).toContain('demo');  // a session's own items on its window
+    fireEvent.click(branches[0]!.querySelector('h4 a')!);
+    expect(actions.openItem).toHaveBeenCalled();
   });
 
-  it('names the role each session runs as, by its label where the roles give one', () => {
-    const a = session({ id: 'a', role: 'coder' }), b = session({ id: 'b', role: 'reviewer' }), c = session({ id: 'c', role: '' });
-    const { container } = onBoard(<RunningSessions groups={[{ project: '/p/demo', sessions: [a, b, c] }]} itemsOf={() => []}
-      roles={[{ name: 'coder', label: 'Coder' }, { name: 'reviewer' }]} />);
-    expect([...container.querySelectorAll('.window')].map(w => w.querySelector('.role')?.textContent ?? null)).toEqual(['Coder', 'reviewer', null]);
-  });
-
-  it("heads a project group's sessions with its name, marked as a project group, and says which orchestrator started a session", () => {
-    const o = session({ id: 'o', project: '', group: 'work', run_id: 'ffffff', title: 'Split it up' });
-    const child = session({ id: 'c', parent: 'ffffff' });
-    const { container } = onBoard(<RunningSessions groups={[{ project: '', group: 'work', sessions: [o] }, { project: '/p/demo', sessions: [child] }]}
-      itemsOf={() => []} startedBy={s => (s.parent ? 'Started by orchestrator ' + s.parent : '')} />);
-    expect([...container.querySelectorAll('.group > h3')].map(h => h.textContent)).toEqual(['work · project group', 'demo']);
-    const [first, second] = [...container.querySelectorAll('.window')];
-    expect([first!.querySelector('.parent'), second!.querySelector('.parent')!.getAttribute('title')]).toEqual([null, 'Started by orchestrator ffffff']);
+  it('names the role each session runs as, by its label where the roles give one, and which orchestrator started it', () => {
+    const a = session({ id: 'a', role: 'coder' }), b = session({ id: 'b', role: 'reviewer', parent: 'ffffff' }), c = session({ id: 'c', role: '' });
+    const { container } = onBoard(<RunningSessions clusters={[{ group: '', projects: [{ project: '/p/demo', branches: [{ branch: '', items: [], sessions: [a, b, c] }] }] }]}
+      itemsOf={() => []} roles={[{ name: 'coder', label: 'Coder' }, { name: 'reviewer' }]} startedBy={s => (s.parent ? 'Started by orchestrator ' + s.parent : '')} />);
+    const windows = [...container.querySelectorAll('.window')];
+    expect(windows.map(w => w.querySelector('.role')?.textContent ?? null)).toEqual(['Coder', 'reviewer', null]);
+    expect(windows.map(w => w.querySelector('.parent')?.getAttribute('title') ?? null)).toEqual([null, 'Started by orchestrator ffffff', null]);
   });
 });

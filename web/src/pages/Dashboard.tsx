@@ -1,6 +1,7 @@
-// The dashboard: on top, the first message of a new session; under it, on the left what is
-// running, grouped by project (a project group's orchestrators first), and on the right each project
-// with what its plugins list, then each project group with its ended orchestrators.
+// The dashboard: on top, the first message of a new session; under it, across the page, the project
+// groups' runs (the orchestrators); under that, on the left what is running on the projects, by
+// project group, project and branch, and on the right each project, by project group, with what its
+// plugins list.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getAuth, getConfig, getGroup, getGroups, getMachine, getRoles } from '../api/sessions';
 import { groupsOf } from '../components/settings/slots';
@@ -9,16 +10,16 @@ import { Loading } from '../components/common/Spinner';
 import { ThemeSwitch } from '../components/common/ThemeSwitch';
 import { BoardMenu, BoardMenuButton } from '../components/dashboard/BoardMenu';
 import { DashboardContext, type DashboardActions } from '../components/dashboard/DashboardContext';
-import { GroupPanel } from '../components/dashboard/GroupPanel';
 import { NewSession, type Branches, type Pick } from '../components/dashboard/NewSession';
 import { NoProjects } from '../components/dashboard/NoProjects';
 import { ProjectPanel } from '../components/dashboard/ProjectPanel';
+import { Orchestrators } from '../components/dashboard/Orchestrators';
 import { RunningSessions } from '../components/dashboard/RunningSessions';
 import { SettingsDialog } from '../components/settings/SettingsDialog';
 import { useSettingsWindow } from '../hooks/useSettingsWindow';
 import { projectName, startedBy } from '../lib/session';
 import { useDashboard } from '../hooks/useDashboard';
-import { endedFor, endedIn, isLive, listedIn, runningFor, runningIn, tiedItems } from '../lib/board';
+import { branchesIn, endedIn, isLive, listedIn, runsFor, tiedItems } from '../lib/board';
 import { branchChoices, branchOf } from '../lib/branches';
 
 export default function Dashboard() {
@@ -71,10 +72,13 @@ export default function Dashboard() {
     return [p, { choices: branchChoices(p, info, state.sessions, state.roles), error }];
   }));
   const projectGroups = state.groups ?? [];
-  const groups = [
-    ...projectGroups.map(group => ({ project: '', group, sessions: runningFor(state, group) })),
-    ...state.projects.map(project => ({ project, sessions: runningIn(state, project) })),
-  ].filter(g => g.sessions.length);
+  // The projects by project group, in the order settings.json lists them, those in none last (WEB-172).
+  const clusters = [...projectGroups, ''].map(group => ({ group, projects: state.projects.filter(p => (state.project_groups[p] ?? '') === group) }))
+    .filter(c => c.projects.length);
+  const running = clusters.map(({ group, projects }) => ({
+    group, projects: projects.map(project => ({ project, branches: branchesIn(state, plugins, project) })).filter(p => p.branches.length),
+  })).filter(c => c.projects.length);
+  const orchestrators = projectGroups.map(group => ({ group, runs: runsFor(state, group) })).filter(g => g.runs.length);
 
   return (
     <DashboardContext value={actions}>
@@ -87,19 +91,19 @@ export default function Dashboard() {
               <BoardMenuButton />
               <ThemeSwitch />
             </div>
+            {!!orchestrators.length && <Orchestrators groups={orchestrators} itemsOf={itemsOf} roles={state.roles} />}
             {state.projects.length ? (
-              <div className={'board' + (groups.length ? '' : ' quiet')}>
-                {!!groups.length && <RunningSessions groups={groups} itemsOf={itemsOf} startedBy={byOf} roles={state.roles} />}
+              <div className={'board' + (running.length ? '' : ' quiet')}>
+                {!!running.length && <RunningSessions clusters={running} itemsOf={itemsOf} startedBy={byOf} roles={state.roles} />}
                 <aside className="projects">
                   <h2 className="band">Projects</h2>
-                  {state.projects.map(project => {
-                    const info = plugins[project];
-                    return <ProjectPanel key={project} project={project} info={info} lists={info ? listedIn(state, project, info) : []} ended={endedOf(endedIn(state, project))} />;
-                  })}
-                  {projectGroups.map(group => {
-                    const ended = endedFor(state, group);
-                    return !!ended.length && <GroupPanel key={'@' + group} group={group} ended={endedOf(ended)} />;
-                  })}
+                  {clusters.map(({ group, projects }) => [
+                    group && <h3 key={'@' + group} className="cluster" title={`Project group ${group}`}>{group}</h3>,
+                    ...projects.map(project => {
+                      const info = plugins[project];
+                      return <ProjectPanel key={project} project={project} info={info} lists={info ? listedIn(state, project, info) : []} ended={endedOf(endedIn(state, project))} />;
+                    }),
+                  ])}
                 </aside>
               </div>
             ) : <NoProjects file={state.projects_file} />}

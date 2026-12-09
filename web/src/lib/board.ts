@@ -24,14 +24,43 @@ export const isLive = (state: AppState, runId: string): boolean => state.session
 const worked = (state: AppState, project: string, said: ProjectInfo, branch: string | null | undefined): boolean =>
   !!branch && state.sessions.some(s => s.project === project && !!s.run_id && holder(state, project, s.run_id) === s && branchOf(s, said) === branch);
 
+/** What a project's plugins list with that head branch (its pull requests), once each. */
+export function onBranch(said: ProjectInfo | undefined, branch: string): Item[] {
+  const all = said && branch ? [...said.lists.flatMap(l => l.items), ...(said.run_items ?? [])].filter(i => i.branch === branch) : [];
+  return all.filter((i, at) => all.findIndex(o => o.url === i.url) === at);
+}
+
 /** The items on a session's row, while it is its run's holder: what plugins tied to its run, the
- *  pull requests on the branch it works on (WEB-161); then what it carries itself. */
+ *  pull requests on the branch it works on (WEB-161); then what it carries itself. While it runs,
+ *  what is on its branch is on the branch's heading in running now instead (WEB-163). */
 export function tiedItems(state: AppState, plugins: Plugins, s: Session): Item[] {
   const said = s.project ? plugins[s.project] : undefined;  // a project group's has no plugins
   if (!s.run_id || !said || holder(state, s.project, s.run_id) !== s) return liveItems(s);
   const branch = branchOf(s, said);
-  const onBranch = [...said.lists.flatMap(l => l.items), ...(said.run_items ?? [])].filter(i => branch && i.branch === branch && i.run_id !== s.run_id);
-  return runItems(said).filter(i => i.run_id === s.run_id).concat(onBranch, liveItems(s));
+  const tied = runItems(said).filter(i => i.run_id === s.run_id);
+  if (s.exit === null) return tied.filter(i => !branch || i.branch !== branch).concat(liveItems(s));
+  return tied.concat(onBranch(said, branch).filter(i => i.run_id !== s.run_id), liveItems(s));
+}
+
+/** A branch in running now: its pull requests, and the sessions running on it ("": not known yet). */
+export interface RunningBranch {
+  branch: string;
+  items: Item[];
+  sessions: Session[];
+}
+
+/** A project's running sessions by the branch they work on: the branch most lately started on first
+ *  (WEB-164), each one's waiting on you first (WEB-165), those on no known branch last (WEB-166). */
+export function branchesIn(state: AppState, plugins: Plugins, project: string): RunningBranch[] {
+  const said = plugins[project];
+  const found = new Map<string, Session[]>();
+  for (const s of runningIn(state, project)) {
+    const b = branchOf(s, said);
+    found.set(b, [...(found.get(b) ?? []), s]);
+  }
+  const latest = (ss: Session[]) => Math.max(...ss.map(s => s.started));
+  return [...found].sort(([a, x], [b, y]) => (a ? 0 : 1) - (b ? 0 : 1) || latest(y) - latest(x))
+    .map(([branch, sessions]) => ({ branch, sessions, items: onBranch(said, branch) }));
 }
 
 /** A project's running sessions, the ones waiting on you first. */
@@ -53,6 +82,14 @@ export const runningFor = (state: AppState, group: string): Session[] =>
 /** A project group's ended sessions, the latest first. */
 export const endedFor = (state: AppState, group: string): Session[] =>
   state.sessions.filter(s => ofGroup(s, group) && s.exit !== null).reverse();
+
+/** A project group's runs, a session each: the running ones in the order of running now, then the
+ *  ended ones by their latest session, the latest first (WEB-169). */
+export function runsFor(state: AppState, group: string): Session[] {
+  const ended = endedFor(state, group).filter((s, at, all) =>
+    !s.run_id || (!isLive(state, s.run_id) && all.findIndex(o => o.run_id === s.run_id) === at));
+  return [...runningFor(state, group), ...ended];
+}
 
 /** What a project's panel lists: its plugins' sections, without the items that are on a session's
  *  row instead (of their run, or of a run on their branch: WEB-162), and without the sections that

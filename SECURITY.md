@@ -63,6 +63,10 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **WEB-13** If `--bind` is given an address off loopback without `--insecure-no-login`, then the web UI server shall refuse to start.
 - **WEB-14** Where `--insecure-no-login` is given, the web UI server shall accept a `--bind` address off loopback, letting anyone who can reach it start sandboxes as the user (intended for a network only the user reaches, such as a VPN).
 
+## Web UI › Settings menu › Roles
+
+- **WEB-188** The web UI server shall list a project group's agent's models (WEB-187) with the credential the group's runs use, its `agentProfile`'s `auth`, else this machine's login (SET-52), sending it only to the agent's API's model list (Anthropic's `/v1/models`; `/models` under the profile's `apiUrl` for deepseek) and never to the page.
+
 ## Web UI › Demo servers behind sign-in
 
 - **WEB-22** When a request arrives for a demo's subdomain, the web UI server shall relay it to that demo after removing the sign-in's cookies, so the demo cannot sign in as the user with them.

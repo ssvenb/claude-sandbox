@@ -236,9 +236,9 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 - **SET-47** If a profile's `name` is not 1 to 64 letters, digits, `-` or `_`, or repeats another profile's name of the same agent, then the web UI server shall refuse to save it and run.sh shall refuse the run.
 - **SET-48** The sandbox shall run every session of a project group, the group's own run (ORC-51) among them, with the agent named by the group's `agent` (`groups/<name>.json`): one of the agents shipped, default `claude`.
 - **SET-49** Where the group sets `agentProfile`, the sandbox shall run the agent with the profile it names.
-- **SET-50** Where the group sets no `agentProfile`, the sandbox shall run the agent with no profile, with the profile settings' defaults, whatever profiles the agent has: the claude and copilot agents with this machine's login (SET-52).
+- **SET-50** Where the group sets no `agentProfile`, the sandbox shall run the agent with the profile settings' defaults, even if the agent has profiles.
 - **SET-51** If the group's `agentProfile` names no profile of the group's agent, then run.sh shall refuse the run, naming the agent's profiles.
-- **SET-52** Where the run's profile sets no `auth`, the claude and copilot agents shall run with this machine's login (`.agents["<agent>"].homeMount` and `.homeDir`, set once per agent, not per profile).
+- **SET-52** Where the run has no profile, or its profile sets no `auth`, the claude and copilot agents shall run with this machine's login (`.agents["<agent>"].homeMount` and `.homeDir`, set once per agent, not per profile).
 - **SET-54** When a run is resumed, the sandbox shall run it with the agent and the profile it was started with, whatever its group names by then.
 
 ```json

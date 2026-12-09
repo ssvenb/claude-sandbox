@@ -292,6 +292,8 @@ def test_the_example_roles_are_the_coder_the_reviewer_the_requirements_engineer_
     assert sorted(p.stem for p in EXAMPLES.glob("roles/*.json")) == ["coder", "lead", "requirements-engineer", "reviewer"]
     lead = json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]["groupSettings"]["personal"]["plugins"]["orchestrator"]
     assert lead["enabled"] and lead["roles"] == ["coder", "reviewer"]
+    engineer = json.loads((EXAMPLES / "roles/requirements-engineer.json").read_text())["requirements-engineer"]["briefing"]
+    assert "question tool" in engineer and "EARS" in engineer  # asks with its tool, writes EARS with stable IDs
 
 
 def test_this_projects_demo_setup_writes_a_demo_of_its_own_layers(checked, tmp_path, monkeypatch):

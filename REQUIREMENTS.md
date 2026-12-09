@@ -268,16 +268,12 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 - **SET-60** The claude agent shall start Claude Code on the role's model (SET-58), else on `opus`.
 - **SET-61** If the role's `effort` for a project group is not one of `low`, `medium`, `high`, `xhigh`, `max`, then the web UI server shall refuse to save it and run.sh shall refuse the run, naming the allowed levels.
 - **SET-62** If a profile in `settings.json` still sets `model` or `effort`, then the sandbox shall ignore both, with no warning, no refusal and no change to the file.
+- **SET-64** If the role's settings for a project group set `effort` while the group's agent takes no reasoning effort (copilot, deepseek), or `model` while it takes no model (copilot), then the web UI server shall refuse to save them and run.sh shall refuse the run, naming the setting.
 
 ```json
 // roles.json
 {"coder": {"groupSettings": {"work": {"targetBranch": "main", "model": "opus", "effort": "high"}}}}
 ```
-
-Open questions:
-
-- What the sandbox does with a role's `effort` set by hand for a project group whose agent takes none (copilot, deepseek), or a `model` for one whose agent takes none (copilot): ignore it, or refuse the run.
-- How the role form shows a role's model that the agent's API no longer lists.
 
 ### Plugin settings
 
@@ -504,6 +500,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-186** Where a project group's agent takes a reasoning effort (SET-57), the role form's section for that group shall offer the role's effort as a dropdown of `low`, `medium`, `high`, `xhigh`, `max`.
 - **WEB-187** Where a project group's agent takes a model (SET-58), the role form's section for that group shall offer the role's model as a dropdown of the models the agent's API lists (WEB-188), and take no model typed in.
 - **WEB-189** If the group's agent's models cannot be listed (no credential, no answer, an error), then the role form shall say why and offer no change to the role's model for that group.
+- **WEB-190** If the role's saved model for a project group is not among the models the agent's API lists, then the role form's model dropdown shall show no model selected, with a note that the saved model is no longer offered.
 
 ### Session chat
 

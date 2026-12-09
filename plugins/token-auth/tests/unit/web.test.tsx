@@ -11,7 +11,7 @@ import manifest from '../../plugin.json';
 import { groupOf, missing, tick } from '../../web/Permissions';
 
 const ROUTE = 'POST /api/plugins/token-auth/suggestions';
-const entrySpec = (manifest.settings[0]!.items as SettingSpec);
+const entrySpec = (manifest.settings.find(s => s.key === 'tokens')!.items as SettingSpec);
 
 function token(entry: JsonObject, offered: unknown) {
   const server = serve({ [ROUTE]: offered as never });

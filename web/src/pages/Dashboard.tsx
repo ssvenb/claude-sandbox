@@ -35,8 +35,9 @@ export default function Dashboard() {
   }), [open]);
   const configureRoles = useCallback(() => open([{ label: 'Roles' }], async () => ({ roles: await getRoles() })), [open]);
   const editRole = useCallback((role: string) => void open([{ label: 'Roles' }, { label: role }], async () => {
-    const [roles, machine] = await Promise.all([getRoles(), getMachine()]);
-    return { roles, role, groups: groupsOf(machine) };
+    const [roles, machine, { groups: listed }] = await Promise.all([getRoles(), getMachine(), getGroups()]);
+    const groupAgents = Object.fromEntries(listed.flatMap(g => (g.name && g.agent ? [[g.name, g.agent]] : [])));
+    return { roles, role, groups: groupsOf(machine), groupAgents };
   }), [open]);
   const configureSandbox = useCallback(() => open([{ label: 'General' }], async () => {
     const [auth, machine, roles] = await Promise.all([getAuth(), getMachine(), getRoles()]);

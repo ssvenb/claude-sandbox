@@ -24,7 +24,7 @@ export type OpenSettings = {
   opening: number;
 } & ({ loading: Crumb[] } | { project: string; declared: ProjectConfig; groups: string[] } | { group: string; declared: ProjectConfig }
   | { projects: Group[] } | { agents: ProjectConfig } | { auth: AuthConfig; machine: ProjectConfig; roles?: ProjectConfig }
-  | { roles: ProjectConfig; role?: string; groups?: string[] });
+  | { roles: ProjectConfig; role?: string; groups?: string[]; groupAgents?: Record<string, string> });
 
 interface Props {
   settings: OpenSettings | null;
@@ -126,7 +126,7 @@ function Body({ settings, onClose, onSaved, onEditRole, onEditGroup, onEditProje
         onClose={onClose} onSaved={() => onSaved()} />
     );
   }
-  const { roles, role, groups = [] } = settings;
+  const { roles, role, groups = [], groupAgents = {} } = settings;
   if (role === undefined)
     return <RolesList key={settings.opening} roles={roles} onEdit={name => onEditRole?.(name)} onClose={onClose} />;
   const found = roles.config[role];
@@ -134,7 +134,7 @@ function Body({ settings, onClose, onSaved, onEditRole, onEditGroup, onEditProje
     <SettingsForm key={settings.opening} path={[{ label: 'Roles', go: onOpenRoles }, { label: role }]}
       config={isObject(found as JsonObject) ? (found as JsonObject) : {}} save={c => saveRole(role, c)}
       {...rolesOf(roles)} role={role}
-      cards={(draft, query) => <SettingsCards declared={roles} scope="role" groups={groups} draft={draft} query={query} />}
+      cards={(draft, query) => <SettingsCards declared={roles} scope="role" groups={groups} groupAgents={groupAgents} draft={draft} query={query} />}
       onClose={onClose} onSaved={() => onSaved()} />
   );
 }

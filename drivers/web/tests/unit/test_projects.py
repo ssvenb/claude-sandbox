@@ -28,7 +28,7 @@ def shipped(tmp_path, monkeypatch):
         path.write_text(data if isinstance(data, str) else json.dumps(data))
     put(tmp_path / "kernel.json", {"description": "The sandbox.", "sections": [{"key": "agent", "title": "Agent"}],
                                    "settings": [{"key": "agent", "type": "enum", "choices": ["claude"], "section": "agent"}]})
-    put(tmp_path / "agents/claude/agent.json", {"description": "Claude.", "title": "Claude Code", "section": "agents",
+    put(tmp_path / "agents/claude/agent.json", {"description": "Claude.", "title": "Claude Code", "section": "agents", "takes": ["effort", 1],
                                                 "settings": [{"key": "effort", "type": "enum", "choices": ["low", "high"], "section": "agent"}]})
     put(tmp_path / "agents/broken/agent.json", "{")
     put(tmp_path / "plugins/kvm/plugin.json", {"description": "VMs.", "title": "Virtual machines", "scope": "project",
@@ -56,7 +56,7 @@ def test_every_shipped_manifest_is_offered_with_its_settings_and_example(shipped
                                           "settings": [{"key": "agent", "type": "enum", "choices": ["claude"], "section": "agent", "scope": "project"}]}
     [claude] = projects.agent_manifests()
     *settings, profiles = claude.pop("settings")
-    assert claude == {"name": "claude", "description": "Claude.", "title": "Claude Code", "section": "agents"}
+    assert claude == {"name": "claude", "description": "Claude.", "title": "Claude Code", "section": "agents", "takes": ["effort"]}
     assert settings == [{"key": "effort", "type": "enum", "choices": ["low", "high"], "section": "agent", "scope": "project"}]
     assert (profiles["key"], profiles["scope"]) == ("profiles", "system")  # its profiles, this machine's (SET-45)
     gh, kvm = projects.plugin_manifests()

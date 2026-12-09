@@ -12,16 +12,9 @@
   "authTypes": {
     "api-key": {"required": ["key"], "optional": [], "secrets": ["key"]}
   },
+  "takes": ["model"],
+  "models": ["python3", "host/models.py"],
   "settings": [
-    {
-      "key": "model",
-      "scope": "profile",
-      "env": "DEEPSEEK_MODEL",
-      "type": "string",
-      "label": "Model",
-      "description": "Model DeepSeek Harness starts a conversation on, by its id; the chat's picker can still change it. Default: deepseek-v4-pro.",
-      "placeholder": "deepseek-v4-pro"
-    },
     {
       "key": "apiUrl",
       "scope": "profile",

@@ -120,7 +120,7 @@ class Sandbox:
         that group's settings, the sandbox's own settings (which define that group) and the role `role` (the only one,
         when there is anything of it: its briefing, label and description, and its settings of
         scope "role" (token-auth's tokens) for the project's group). What belongs in an agent's
-        profile (its token, model, effort, the agent's version) is its one profile, "test", the group's."""
+        profile (its token, the agent's version) is its one profile, "test", the group's."""
         parts = scopes.split(data, host_config.declared(self.env))
         if profile := parts.pop("profile"):
             run = data.get("agent") or self.env.get("AGENT") or "claude"

@@ -9,8 +9,7 @@
 // The events are the same for every agent, so the page that draws them knows none of them:
 //
 //   hello      {agent}                           the bridge runs; its SDK is starting the agent
-//   ready      {agent, version, model, models: [{id, name, description}],
-//               commands: [{name, description, hint}], effort, efforts: [..]}
+//   ready      {agent, version, model, effort, commands: [{name, description, hint}]}
 //   user       {text, images: [{type, data}]}    a message of the user's, replayed from a resumed run
 //   text       {id, text, kind, parent}          a whole block; kind is "text" or "thinking"
 //   delta      {id, text, kind, parent}          more of that block, as it streams
@@ -23,7 +22,8 @@
 //   todos      {items: [{text, status}]}         the agent's plan; status is pending, active or done
 //   tasks      {items: [{id, kind, text, note}]} what runs in the background right now, all of it
 //                                                each time (a bridge whose agent has none sends none)
-//   model      {id}, effort {level}              what the next turn runs on
+//   model      {id}, effort {level}              what the next turn runs on (a role picks the model a
+//                                                run starts on, SET-58; start_session the effort, ORC-84)
 //   notice     {level, text}                     info, warning or error
 //
 // A bridge whose agent can be asked about the run's conversation beside it says so (`sides: true` in
@@ -33,7 +33,8 @@
 // forgets it, interrupt {side: <id>} stops its turn.
 //
 // and the commands: prompt {text, images: [{type, data}], files: [{name, data}]}, interrupt {}, answer {id, answers |
-// cancel}, model {id}, effort {level}, task {id} (stop that background task). An image is its
+// cancel}, effort {level} (the one a session is started at: start_session's), task {id} (stop that
+// background task). An image is its
 // media type and its bytes in base64; a file, its name and its bytes in base64.
 import { createInterface } from 'node:readline';
 

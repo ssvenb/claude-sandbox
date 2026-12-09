@@ -384,6 +384,15 @@ checkbox per name in the settings form, ticked for those in the list (and one ti
 longer there, to untick); with none of either, nothing (nor where the agent says why it lists
 none) (`GET /api/agents/<name>/suggestions`; the server gives such items `suggestFrom`, that path).
 Claude's is `host/routes.py --suggest`: your claude.ai connectors and your Claude config's MCP servers.
+An optional `takes` lists which of the sandbox's own settings marked `agentTakes` (a role's `model`
+and `effort` per project group) the agent takes: Claude's both, DeepSeek's `model`, Copilot's none.
+One it does not take is refused in a role's part for a group that runs it, by run.sh and the web
+server alike; those it takes reach its host stage as `AGENT_MODEL` and `AGENT_EFFORT`. An agent that
+takes a model names a `models` command, run in its directory with the project group's settings as
+their variables (the profile's token by name, the agent's config directory and mount) and
+`SANDBOX_AUTH_FILE`: it asks the agent's API for its models with the credential the group's runs use
+and prints `{"models": [{id, name}]}`, or `{"error": …}` saying why there are none, never the
+credential (`GET /api/groups/<name>/models`, `src/interfaces/driver/host/agents.py`'s `models`).
 
 Claude's `home.sh` mounts a copy of the host's `~/.claude` (or `$CLAUDE_HOME_DIR`) at
 `/home/node/.claude` while `CLAUDE_HOME_MOUNT` is on (the default; `0` leaves it out, and
@@ -491,10 +500,10 @@ the manifest, else `project`), and the setting is made in that layer's file and 
 
 | Layer | `scope` | File | For |
 |-------|---------|------|-----|
-| Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **General**, **Agents** and **Projects**) | what concerns every sandbox on this machine: the project groups (`"groups"`), an agent's config directory and whether it is mounted, its profiles (`.agents["<agent>"].profiles`: each a `name` and the agent's token, model, effort and version; Claude's environment variables too); the CA certificates; the role an issue's Resolve runs as (token-auth's `resolveRole`) |
+| Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **General**, **Agents** and **Projects**) | what concerns every sandbox on this machine: the project groups (`"groups"`), an agent's config directory and whether it is mounted, its profiles (`.agents["<agent>"].profiles`: each a `name` and the agent's token and version; Claude's environment variables, DeepSeek's API URL too); the CA certificates; the role an issue's Resolve runs as (token-auth's `resolveRole`) |
 | Per project group | `group` | `~/.config/claude-sandbox/groups/<name>.json` (a group's row in the menu's **Projects**; optional) | what every project of the group, and the group's own run, shares: which agent runs and with which of its profiles (the sandbox's own `agent`, `agentProfile`), who works on the repo (git-workspace's `branchPrefix`, `userName`, `userEmail`, `branchGuard`) |
 | Per project | `project` | `~/.config/claude-sandbox/projects/<name>.json` (a project's gear) | everything else: its group (`"group"`, one of the system's, required), its repo, what it may do (sudo), its Node and setup, its dev server, its routes, where its notifications go |
-| Per role and group | `role` | a role in `~/.config/claude-sandbox/roles.json` (the menu's **Roles**) | for each project group, in the project file's shape: its authentication methods (token-auth's `tokens`) and where its work lands (the sandbox's own `targetBranch`, at the top of a group's part): `"groupSettings": {"<group>": {"plugins": { … }}}` |
+| Per role and group | `role` | a role in `~/.config/claude-sandbox/roles.json` (the menu's **Roles**) | for each project group, in the project file's shape: its authentication methods (token-auth's `tokens`) and where its work lands and on what (the sandbox's own `targetBranch`, `model` and `effort`, at the top of a group's part): `"groupSettings": {"<group>": {"plugins": { … }}}` |
 
 A role is otherwise a `label`, a `description` and a `briefing`, the text its agent starts with.
 Every project can be started as every role; a run takes its project group's settings and the
@@ -524,7 +533,7 @@ settings are never tied to a plugin.
 ```json
 { "name": "claude", "title": "Claude Code", "scope": "project", "section": "agents",
   "settings": [
-    { "key": "effort", "section": "agent", "type": "enum", "choices": ["low", "high"] },
+    { "key": "mcp", "scope": "role", "section": "agent", "type": "object" },
     { "key": "homeDir", "scope": "system", "type": "path" }
   ] }
 ```
@@ -891,13 +900,13 @@ plugin lists that is not of the page's shape (no `url`, say) is left out, with a
 | `POST /api/sessions/<id>/messages` | a message, `{text, images?, files?, nonce?}` |
 | `POST /api/sessions/<id>/interrupt` | stop the agent's turn |
 | `POST /api/sessions/<id>/questions/<ask>/answer` | `{answers}`, or `{cancel: true}` |
-| `PUT /api/sessions/<id>/model`, `…/effort` | `{id}`; `{level}` |
 | `DELETE /api/sessions/<id>/tasks/<task>` | stop a task the agent runs in the background |
 | `POST /api/sessions/<id>/calls/<call>/background` | send the task a tool call waits on to the background |
 | `POST /api/sessions/<id>/sides` | a side chat, `{text}` its first question (201, `{id}`) |
 | `POST /api/sessions/<id>/sides/<side>/messages`, `…/interrupt`; `DELETE …/sides/<side>` | ask in it; stop its turn; close it |
 | `GET /api/sessions/<id>/plugins/<plugin>/commands/<name>` | a plugin's `web_command` for the session's run, with the page's optional `arg` |
 | `GET /api/roles`; `PUT`, `DELETE /api/roles/<name>` | the roles, `{name: {label, description, briefing, auth}}`, with what is declared; add or replace one; delete one |
+| `GET /api/groups/<name>/models` | the models the group's agent's API lists, asked with the group's credential (WEB-188), for the role form's model |
 | `GET`, `POST /api/groups`; `DELETE /api/groups/<name>` | the project groups, each `{name, projects}` (`""`: projects in none); add one, `{name}` (201); delete one no project or role is in |
 | `GET`, `PUT /api/settings` | this machine's settings (`settings.json`, its `groups` among them) |
 | `GET`, `PUT /api/auth` | your authentications, secrets masked; save them |
@@ -1045,8 +1054,8 @@ interface, so its bridge is its only one: it starts `dsh --profile acp` and driv
 [Agent Client Protocol SDK](https://www.npmjs.com/package/@agentclientprotocol/sdk), and its
 `launch.sh` refuses a terminal. What differs per agent ends at the bridge: each
 translates its SDK's messages into one set of chat events ([src/services/sandbox/container/chat-wire.mjs](src/services/sandbox/container/chat-wire.mjs)
-lists them) on the container's stdout, and takes prompts, answers, interrupts and model changes on
-its stdin, so the page knows no agent.
+lists them) on the container's stdout, and takes prompts, answers, interrupts and the reasoning effort a
+session is started at (`start_session`'s) on its stdin, so the page knows no agent.
 
 ### Web app structure
 

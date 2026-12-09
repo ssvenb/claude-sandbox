@@ -101,17 +101,16 @@ def test_a_run_has_one_live_session(held):
 
 
 def test_a_resumed_run_takes_the_ended_sessions_place_and_what_never_reached_its_agent(held):
-    """Its name, the prompts and picks that never reached its agent: one session however often it is resumed."""
-    s = start(task="first")
+    """Its name, the prompts and the effort that never reached its agent: one session however often it is resumed."""
+    s = start(task="first", effort="high")
     s.prompt("second")
-    s.tell({"type": "model", "id": "opus"})
     s.title = "Fix the board"
     s._end(0)
     again = start("resume", s.run_id)
     assert list(ALL.sessions) == [again.id] and again.title == "Fix the board" and not s.dir.exists()
-    assert [e["text"] for e in again.events if e["type"] == "user"] == ["first", "second"] and again.pending == {"model": {"type": "model", "id": "opus"}}
+    assert [e["text"] for e in again.events if e["type"] == "user"] == ["first", "second"] and again.pending == {"effort": {"type": "effort", "level": "high"}}
     ready(again)
-    assert sent(again) == [{"type": "model", "id": "opus"}, {"type": "prompt", "text": "first"}, {"type": "prompt", "text": "second"}]
+    assert sent(again) == [{"type": "effort", "level": "high"}, {"type": "prompt", "text": "first"}, {"type": "prompt", "text": "second"}]
 
 
 # ---- what its bridge says --------------------------------------------------------------------------
@@ -134,25 +133,26 @@ def test_a_line_that_is_not_an_event_of_the_bridge_is_dropped():
     assert s.events == [] and s.offset == 3 + len(b"not json[1]") + len(b'{"type": 1}') + 3
 
 
-def test_once_ready_the_picks_then_the_prompts_typed_meanwhile_reach_the_agent_in_order():
-    s = start(task="first, please")
+def test_once_ready_the_effort_it_was_started_at_then_the_prompts_typed_meanwhile_reach_the_agent_in_order():
+    """A model or an effort told before its agent is ready is no pick any more (WEB-81 is gone): only
+    start's effort is kept for it."""
+    s = start(task="first, please", effort="high")
     s.prompt("then ask me")
-    s.tell({"type": "model", "id": "haiku"})
-    s.tell({"type": "model", "id": "opus"})  # the last pick wins
-    s.tell({"type": "effort", "level": "high"})
+    s.tell({"type": "model", "id": "opus"})
+    s.tell({"type": "effort", "level": "low"})
     s.tell({"type": "interrupt"})  # nothing to interrupt yet
-    assert (s.info["model"], s.info["effort"], sent(s)) == ("opus", "high", [])  # a page opened now shows the picks
+    assert (s.info, sent(s)) == ({"effort": "high"}, [])  # a page opened now shows the effort it was started at
     told = heard(s)
-    ready(s, effort="low", efforts=["low", "high"], version="9")
-    assert sent(s) == [{"type": "model", "id": "opus"}, {"type": "effort", "level": "high"},
+    ready(s, effort="low", version="9")
+    assert sent(s) == [{"type": "effort", "level": "high"},
                        {"type": "prompt", "text": "first, please"}, {"type": "prompt", "text": "then ask me"}]
     assert not any(e.get("queued") for e in s.events) and s.summary()["waiting"] == 0 and s.status() == "working"
-    assert s.info == {"agent": "claude", "sides": True, "model": "opus", "effort": "high", "efforts": ["low", "high"], "version": "9"}
+    assert s.info == {"agent": "claude", "sides": True, "model": "fable", "effort": "high", "version": "9"}
     assert [e["type"] for e in told()] == ["ready", "sent", "sent", "status"]
     # What its agent offered the last time is its starter's to hand a new one, shown until it says so itself.
-    assert start("resume", "ffffff", info={"efforts": ["low", "high"]}).info == {"efforts": ["low", "high"]}
+    assert start("resume", "ffffff", info={"commands": []}).info == {"commands": []}
     ready(s)
-    assert len(sent(s)) == 4  # once
+    assert len(sent(s)) == 3  # once
 
 
 def test_a_chat_started_at_an_effort_has_its_agent_take_it_ahead_of_its_first_message():
@@ -330,7 +330,7 @@ def test_an_ended_session_takes_no_more_prompts_nor_commands():
     assert (s.exit, s.events[-1], told()[-2:]) == (3, {"type": "exit", "code": 3}, [{"type": "exit", "code": 3}, None])
     with pytest.raises(sessions.Conflict, match="has ended"):
         s.prompt("anyone there?")
-    s.tell({"type": "model", "id": "opus"})
+    s.tell({"type": "interrupt"})
     assert sent(s) == [] and s.pending == {}
 
 
@@ -654,13 +654,11 @@ def test_a_listener_gets_the_conversation_so_far_then_each_event_and_the_end():
 def test_a_watcher_is_told_which_sessions_changed_and_which_went():
     first, q = ALL.watch()
     assert first == []
-    s = start()
+    s = start(effort="high")
 
     def told():
         return {q.get_nowait() for _ in range(q.qsize())}
-    assert told() == {s.id}  # started
-    s.tell({"type": "model", "id": "opus"})  # a pick shown before the agent is ready
-    assert told() == {s.id} and ALL.summary(s.id)["info"] == {"model": "opus"}
+    assert told() == {s.id} and ALL.summary(s.id)["info"] == {"effort": "high"}  # started, at the effort it was started at
     ready(s)
     s.prompt("hi")
     say(s, {"type": "delta", "id": "a", "text": "Done."})

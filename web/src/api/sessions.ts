@@ -1,7 +1,7 @@
 // The server's API, call by call: its resources, as drivers/web/api's routes name them.
 import { api, del, post, put } from './client';
 import type { Answers } from './events';
-import type { AppState, AuthConfig, AuthFileInfo, Group, Json, JsonObject, NewSession, Offer, Picture, ProjectConfig, Upload, ProjectInfo, Session, Suggestions } from './types';
+import type { AppState, AuthConfig, AuthFileInfo, Group, GroupModels, Json, JsonObject, NewSession, Offer, Picture, ProjectConfig, Upload, ProjectInfo, Session, Suggestions } from './types';
 
 const session = (id: string) => `/api/sessions/${encodeURIComponent(id)}`;
 const project = (name: string) => `/api/projects/${encodeURIComponent(name)}`;
@@ -29,8 +29,6 @@ export const interruptSession = (id: string, side?: string) =>
 export const askSide = (id: string, side: string | null, text: string) =>
   post<{ id: string }>(side ? `${session(id)}/sides/${part(side)}/messages` : session(id) + '/sides', { text }).then(r => r.id);
 export const closeSide = (id: string, side: string) => del(`${session(id)}/sides/${part(side)}`);
-export const chooseModel = (id: string, model: string) => put(session(id) + '/model', { id: model });
-export const chooseEffort = (id: string, level: string) => put(session(id) + '/effort', { level });
 export const stopTask = (id: string, task: string) => del(`${session(id)}/tasks/${part(task)}`);
 /** Sends the task a tool call waits on to the background: the call returns, the task runs on. */
 export const backgroundTask = (id: string, call: string) => post(`${session(id)}/calls/${part(call)}/background`);
@@ -72,6 +70,8 @@ export const addGroup = (name: string) => post<{ groups: Group[] }>('/api/groups
 export const deleteGroup = (name: string) => del<{ groups: Group[] }>(`/api/groups/${part(name)}`);
 // A project group's own settings (~/.config/claude-sandbox/groups/<name>.json): what every project of it shares.
 export const getGroup = (name: string) => api<ProjectConfig>(`/api/groups/${part(name)}`);
+/** The models a project group's agent's API lists, asked by the server with the group's credential; or why not. */
+export const getGroupModels = (name: string) => api<GroupModels>(`/api/groups/${part(name)}/models`);
 export const saveGroup = (name: string, config: JsonObject) => put<ProjectConfig>(`/api/groups/${part(name)}`, config);
 
 // The server itself, and the agents' sign-ins on it.

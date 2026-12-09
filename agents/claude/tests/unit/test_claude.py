@@ -161,14 +161,20 @@ def test_claude_token_is_optional_when_a_plugin_brings_credentials(sb):
 
 
 @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
-def test_claude_effort_is_forwarded(sb, effort):
-    assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, CLAUDE_EFFORT=effort).ok().env == {"CLAUDE_EFFORT": effort}
+def test_claude_runs_at_the_roles_effort(sb, effort):
+    """SET-57, SET-59: the role's (the sandbox's AGENT_EFFORT), as launch.sh and chat.mjs read it."""
+    assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, AGENT_EFFORT=effort).ok().env == {"CLAUDE_EFFORT": effort}
 
 
-def test_claude_runs_on_the_model_named_else_opus(sb):
-    """Not Claude Code's own default: behind the credential proxy it cannot see your plan, and
-    starts on Sonnet."""
-    assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, CLAUDE_MODEL="sonnet").ok().env == {"CLAUDE_MODEL": "sonnet"}
+def test_claude_takes_neither_effort_nor_model_from_anywhere_but_the_role(sb):
+    """SET-05, SET-06 are gone: a CLAUDE_EFFORT or CLAUDE_MODEL around the host stage is not the run's."""
+    assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, CLAUDE_EFFORT="max", CLAUDE_MODEL="haiku").ok().env == {}
+
+
+def test_claude_runs_on_the_roles_model_else_opus(sb):
+    """SET-58, SET-60. Not Claude Code's own default: behind the credential proxy it cannot see your
+    plan, and starts on Sonnet."""
+    assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, AGENT_MODEL="sonnet").ok().env == {"CLAUDE_MODEL": "sonnet"}
     argv = stub_agent(sb)
     sb.sh("agent_run_stage launch", AGENT_LAUNCH_CMD="fake-agent", CLAUDE_MODEL="sonnet", RUN_ID="0a1b2c").ok()
     assert argv()[-4:] == ["--effort", "medium", "--model", "sonnet"]
@@ -206,7 +212,9 @@ def test_claude_refuses_an_environment_variable_it_cannot_take(sb, env, message)
 
 
 def test_claude_effort_is_validated(sb):
-    sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, CLAUDE_EFFORT="turbo").dies("reasoning effort must be one of")
+    """SET-61: one that reached the host stage anyway (run.sh --set AGENT_EFFORT=…)."""
+    sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, AGENT_EFFORT="turbo").dies(
+        "reasoning effort must be one of: low, medium, high, xhigh, max")
 
 
 CLAUDE_STAGE = "agent_home_stage\nagent_host_stage"

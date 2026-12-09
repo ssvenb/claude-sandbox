@@ -55,18 +55,18 @@ def test_project_config_file_location_can_be_overridden(sb):
 def test_the_file_sets_each_setting_under_its_owners_key(sb):
     """The sandbox's own at the top, an agent's under .agents, a plugin's in its section; the
     stages read them as the variables they declare, a switch as 1 or 0. The agent's profile (its
-    effort, the version) is laid in where each of its settings is declared."""
-    sb.config({"agent": "claude", "agentVersion": 1.5, "agents": {"claude": {"effort": "max", "homeMount": False}},
+    version) is laid in where each of its settings is declared; the role's effort for the group too."""
+    sb.config({"agent": "claude", "agentVersion": 1.5, "effort": "max", "agents": {"claude": {"homeMount": False}},
                "plugins": {"git-workspace": {"baseBranch": "trunk"}, "permissions": {"sudo": True}}})
-    run = sb.staged('echo "$AGENT $AGENT_VERSION $CLAUDE_EFFORT $CLAUDE_HOME_MOUNT $BASE_BRANCH $PERMISSIONS_SUDO"', AGENT=None).ok()
+    run = sb.staged('echo "$AGENT $AGENT_VERSION $AGENT_EFFORT $CLAUDE_HOME_MOUNT $BASE_BRANCH $PERMISSIONS_SUDO"', AGENT=None).ok()
     assert run.out.endswith("claude 1.5 max 0 trunk 1\n")
     env = sb._env({})
-    assert config.apply_settings(env, config.load_project(env), {"CLAUDE_EFFORT": "high"}) == [
-        "CLAUDE_EFFORT", "agent", "agentVersion", "agents.claude.effort", "agents.claude.homeMount",
+    assert config.apply_settings(env, config.load_project(env), {"AGENT_EFFORT": "high"}) == [
+        "AGENT_EFFORT", "agent", "agentVersion", "agents.claude.homeMount", "effort",
         "plugins.git-workspace.baseBranch", "plugins.permissions.sudo"]
-    assert env["CLAUDE_EFFORT"] == "high"  # --set: this run alone
-    sb.config({"agent": "copilot", "agents": {"claude": {"effort": "max"}}})  # another agent's profile: not this run's
-    assert sb.staged('echo "$AGENT ${CLAUDE_EFFORT-unset}"', AGENT=None).ok().out.endswith("copilot unset\n")
+    assert env["AGENT_EFFORT"] == "high"  # --set: this run alone
+    sb.config({"agent": "copilot", "agents": {"claude": {"env": {"A": "1"}}}})  # another agent's profile: not this run's
+    assert sb.staged('echo "$AGENT ${CLAUDE_ENV-unset}"', AGENT=None).ok().out.endswith("copilot unset\n")
 
 
 def test_set_takes_only_the_names_settings_are_read_from(sb):
@@ -79,10 +79,10 @@ def test_your_environment_sets_nothing(sb):
     """Neither an export nor a .env: a setting's variable, or one an authentication fills, is
     dropped from what run.sh starts with; the rest of your environment stays."""
     owners = config.declared({})
-    environ = {"CLAUDE_EFFORT": "high", "GH_APP_ID": "99", "GH_AUTH": "coder", "HOME": "/h", "PATH": "/bin"}
+    environ = {"AGENT_EFFORT": "high", "GH_APP_ID": "99", "GH_AUTH": "coder", "HOME": "/h", "PATH": "/bin"}
     assert config.without_settings(environ, owners) == {"HOME": "/h", "PATH": "/bin"}
-    sb.dotenv("SECRET_API_KEY=hunter2\nCLAUDE_EFFORT=high\n")
-    run = sb.staged('echo "effort=${CLAUDE_EFFORT-unset}"; env | grep -c hunter2 || true').ok()
+    sb.dotenv("SECRET_API_KEY=hunter2\nAGENT_EFFORT=high\n")
+    run = sb.staged('echo "effort=${AGENT_EFFORT-unset}"; env | grep -c hunter2 || true').ok()
     assert "effort=unset" in run.out and run.out.endswith("0\n")
 
 

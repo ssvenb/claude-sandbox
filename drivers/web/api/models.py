@@ -38,7 +38,21 @@ class NewGroup(Shape):
 class Group(Shape):
     """A project group with its projects; "" holds the projects in none there is."""
     name: str
+    agent: Optional[str] = Field(None, description='The agent its runs take ("" holds none)')
     projects: List[str]
+
+
+class AgentModel(Shape):
+    """A model an agent's API lists."""
+    id: str
+    name: str
+
+
+class GroupModels(Shape):
+    """The models a project group's agent's API lists, or why there are none."""
+    agent: str
+    models: Optional[List[AgentModel]] = None
+    error: Optional[str] = Field(None, description="Why they could not be listed: no credential, no answer, an error")
 
 
 class Groups(Shape):
@@ -86,14 +100,6 @@ class Answer(Shape):
 
 class Text(Shape):
     text: str
-
-
-class ModelPick(Shape):
-    id: str
-
-
-class EffortPick(Shape):
-    level: str
 
 
 class Code(Shape):
@@ -308,6 +314,7 @@ class SettingSpec(BaseModel):
     choicesOf: str = Field(None, description="The setting beside it whose value picks its choices from choicesBy (a group's agent, its profile's)")
     choicesBy: Dict[str, List[str]] = Field(None, description="Its choices for each value of choicesOf (the server sets it)")
     drawnBy: str = Field(None, description="Inside an object: the sibling field whose control draws this one too; the form draws it on its own nowhere")
+    agentTakes: bool = Field(None, description="The sandbox's own: set only for an agent whose `takes` names it (a role's model, effort)")
 
 
 class SettingsPart(Shape):
@@ -316,6 +323,7 @@ class SettingsPart(Shape):
     description: str = None
     section: str = Field(None, description="Where the form shows its settings and its switch: a section the sandbox defines (its key), else its own, titled so; its name by default")
     settings: List[SettingSpec]
+    takes: List[str] = Field(None, description="An agent's: which of the sandbox's own agentTakes settings it takes (model, effort)")
 
 
 class PluginManifest(SettingsPart):

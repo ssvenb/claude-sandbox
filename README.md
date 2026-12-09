@@ -4,7 +4,7 @@ A Docker sandbox for running CLI coding agents autonomously.
 
 The core is repo- and agent-agnostic: it builds an image, starts a container, and launches the
 selected agent with every permission prompt disabled. Which agent that is, and with which of its
-profiles (its token, model, effort, version), is each project group's (see [agents/](agents)); everything opinionated — GitHub authentication, cloning a repo, pinning
+profiles (its token, version), is each project group's (see [agents/](agents)), and on which model and at which reasoning effort, each role's per group; everything opinionated — GitHub authentication, cloning a repo, pinning
 the agent to a branch, mounting your `~/.claude` — lives in **plugins** that can be switched off
 individually. With the defaults, the GitHub App private key never leaves your machine — tokens are
 minted and refreshed on the host, and the container only sees the current short-lived installation
@@ -17,8 +17,8 @@ token — and each run works on its own
 ./install.sh              # once: checks the host, creates the uv environment, builds the web UI,
                           # links `claude-sandbox` and `claude-sandbox-web` into ~/.local/bin
 # every project is part of a project group, defined in this machine's settings, beside each agent's
-# profiles (what it runs with: its token, model, effort, version)
-echo '{"groups": ["work"], "agents": {"claude": {"profiles": [{"name": "team", "auth": "team-token", "model": "opus"}]}}}' \
+# profiles (what it runs with: its token, version)
+echo '{"groups": ["work"], "agents": {"claude": {"profiles": [{"name": "team", "auth": "team-token"}]}}}' \
   > ~/.config/claude-sandbox/settings.json
 # a group may have settings of its own, which every project of it shares: which agent runs, with
 # which profile (none, on the defaults, unless it names one), who works on the repo (its branch prefix,
@@ -26,8 +26,9 @@ echo '{"groups": ["work"], "agents": {"claude": {"profiles": [{"name": "team", "
 mkdir -p ~/.config/claude-sandbox/groups
 echo '{"agent": "claude", "agentProfile": "team", "plugins": {"git-workspace": {"branchPrefix": "work"}}}' \
   > ~/.config/claude-sandbox/groups/work.json
-# a role is a briefing and, per project group, its authentication methods there (see "Authentications")
-echo '{"coder": {"briefing": "Open a pull request.", "groupSettings": {"work": {"plugins": {
+# a role is a briefing and, per project group, the agent's model and reasoning effort there and its
+# authentication methods (see "Authentications")
+echo '{"coder": {"briefing": "Open a pull request.", "groupSettings": {"work": {"model": "opus", "effort": "high", "plugins": {
   "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}}}}}' \
   > ~/.config/claude-sandbox/roles.json
 # a project is a file: ~/.config/claude-sandbox/projects/<name>.json, its group, its repo (git-workspace's

@@ -585,13 +585,11 @@ def test_a_chat_draws_what_the_agent_says_and_does(board):
     assert tab.locator("#log > .tools > .tool").count() == 6 and tab.locator(".turn").count() == 2
 
 
-def test_a_chat_offers_the_agents_commands_and_models_and_can_interrupt_it(board):
+def test_a_chat_offers_the_agents_commands_and_can_interrupt_it(board):
+    """Not its models and efforts (WEB-81 is gone): a role picks those per project group."""
     tab = opens_tab(board, lambda: board.click("button[aria-label='New session']"))
-    tab.wait_for_selector("#model:not([hidden])")
-    assert tab.locator("#model option").all_inner_texts() == ["Fable (Fable 5.2)", "Opus (Opus 5.5)"]
-    tab.select_option("#model", "opus")
-    tab.select_option("#effort", "high")
-    tab.wait_for_function("document.title && document.querySelector('header .who span').innerText.endsWith('claude, opus')")
+    tab.wait_for_selector("header .who span:has-text('claude, fable')")
+    assert tab.query_selector("#model") is None and tab.query_selector("#effort") is None
 
     tab.type("#input", "/")  # its commands and skills, as in the terminal
     assert tab.locator("#menu button b").all_inner_texts() == ["/compact", "/review", "/context"]
@@ -610,8 +608,7 @@ def test_a_chat_offers_the_agents_commands_and_models_and_can_interrupt_it(board
     tab.wait_for_selector("#halt", state="hidden")
     tab.wait_for_selector(".spin", state="detached")  # nothing works: nothing turns
     sent = [json.loads(line) for line in board.commands.read_text().splitlines()]
-    assert sent == [{"type": "model", "id": "opus"}, {"type": "effort", "level": "high"},
-                    {"type": "prompt", "text": "a long task\nover two lines"}, {"type": "interrupt"}]
+    assert sent == [{"type": "prompt", "text": "a long task\nover two lines"}, {"type": "interrupt"}]
 
 
 def test_a_call_the_agent_waits_on_can_be_sent_to_the_background_or_stopped_where_it_runs(board):
@@ -914,6 +911,31 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     assert json.loads(file.read_text())["plugins"]["git-workspace"] == {"repo": "https://github.com/o/proj.git", "baseBranch": "main", "extra": 1}
 
 
+def test_a_roles_form_offers_the_effort_and_the_listed_models_where_the_groups_agent_takes_them(board):
+    """WEB-186..WEB-189, SET-64: work runs claude (both), home copilot (neither); this HOME has no
+    Claude login, so its models cannot be listed: the form says why and keeps the saved one."""
+    home = board.project.parent / ".config/claude-sandbox"
+    (home / "groups").mkdir(exist_ok=True)
+    (home / "groups/home.json").write_text(json.dumps({"agent": "copilot"}))
+    roles = home / "roles.json"
+    roles.write_text(json.dumps({"coder": {"groupSettings": {"work": {"model": "claude-fable-5-2"}}}}))
+    board.click("button[aria-label='Roles']")
+    board.click("button[aria-label='Edit role coder']")
+    board.wait_for_selector("dialog[open] form h2:text-is('coder')")
+    board.click("[data-nav='group-work']")
+    effort = "select[name='groupSettings.work.effort']"
+    assert board.eval_on_selector_all(effort + " option", "os => os.map(o => o.value)") == ["low", "medium", "high", "xhigh", "max"]
+    board.wait_for_selector("[data-card='group-work'] .models .note.error")
+    assert "The models cannot be listed" in board.inner_text("[data-card='group-work'] .models .note")
+    assert board.is_disabled("select[name='groupSettings.work.model']")
+    assert board.input_value("select[name='groupSettings.work.model']") == "claude-fable-5-2"
+    assert not board.query_selector("[name='groupSettings.home.effort']") and not board.query_selector("[name='groupSettings.home.model']")
+    board.select_option(effort, "high")
+    board.click("dialog button[type=submit]")
+    board.wait_for_selector("dialog[open]", state="detached")
+    assert json.loads(roles.read_text())["coder"] == {"groupSettings": {"work": {"model": "claude-fable-5-2", "effort": "high"}}}
+
+
 def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     """A role is a briefing and, for each project group, its settings there: its authentication
     methods, picked from those of their type by name; every project can be started as every role."""
@@ -1035,15 +1057,16 @@ def test_the_menus_settings_and_agents_hold_this_machines_own(board):
         for name in ("homeDir", "homeMount"):
             assert board.query_selector(f"[name='agents.{agent}.{name}']"), (agent, name)
         assert not board.query_selector(f"[name='agents.{agent}.auth']")  # a profile's (SET-46)
-    # Its profiles: added, named, given a model (WEB-159).
+    # Its profiles: added, named, given a version (WEB-159); no model or effort, a role's now (SET-46).
     board.click("[data-card='agents-claude-code'] .field:has(label:text-is('Profiles')) button.add")
     board.fill("input[name='agents.claude.profiles.0.name']", "team")
-    board.fill("input[name='agents.claude.profiles.0.model']", "opus")
+    assert not board.query_selector("[name='agents.claude.profiles.0.model']") and not board.query_selector("[name='agents.claude.profiles.0.effort']")
+    board.fill("input[name='agents.claude.profiles.0.agentVersion']", "2.1.0")
     board.fill("input[name='agents.claude.homeDir']", "/h")
     board.click("dialog button[type=submit]")
     board.wait_for_selector("dialog[open]", state="detached")
     assert json.loads(file.read_text()) == {"groups": ["work", "home"], "plugins": {"ca-certs": {"enabled": True}},
-                                            "agents": {"claude": {"homeDir": "/h", "profiles": [{"name": "team", "model": "opus"}]}}}
+                                            "agents": {"claude": {"homeDir": "/h", "profiles": [{"name": "team", "agentVersion": "2.1.0"}]}}}
 
 
 def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_groups_settings(board):

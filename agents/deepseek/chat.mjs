@@ -121,8 +121,8 @@ function current(id) {
 
 function describe(configOptions) {
   options = configOptions || options;
-  emit({ type: 'ready', agent: 'deepseek', version, model: current('model'), models: choices('model'),
-         effort: current('reasoning_effort') || '', efforts: choices('reasoning_effort').map(c => c.id), commands: [] });
+  emit({ type: 'ready', agent: 'deepseek', version, model: current('model'),
+         effort: current('reasoning_effort') || '', commands: [] });
 }
 emit({ type: 'status', state: 'idle' });
 
@@ -148,9 +148,6 @@ await commands(async c => {
     });
   } else if (c.type === 'interrupt') {
     await conn.cancel({ sessionId });
-  } else if (c.type === 'model' && typeof c.id === 'string') {
-    await set('model', c.id);
-    emit({ type: 'model', id: c.id });
   } else if (c.type === 'effort' && typeof c.level === 'string') {
     await set('reasoning_effort', c.level);
     emit({ type: 'effort', level: c.level });

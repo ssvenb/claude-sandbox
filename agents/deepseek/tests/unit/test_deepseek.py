@@ -65,7 +65,7 @@ def test_deepseek_needs_an_api_key(proxied):
 def test_deepseeks_key_stays_on_the_host_behind_the_proxy(proxied):
     sb = proxied
     file = auth_file(sb, {"ds": {"type": "api-key", "key": "sk-secret"}})
-    run = sb.bash(STAGE + SHOW_ROUTES, AGENT="deepseek", DEEPSEEK_AUTH="ds", DEEPSEEK_MODEL="deepseek-flash",
+    run = sb.bash(STAGE + SHOW_ROUTES, AGENT="deepseek", DEEPSEEK_AUTH="ds", AGENT_MODEL="deepseek-flash",
                   SANDBOX_AUTH_FILE=file).ok()
     assert run.env == {"DEEPSEEK_BASE_URL": "http://127.0.0.1:47940/anthropic", "DEEPSEEK_API_KEY": "proxied-on-the-host",
                        "DEEPSEEK_MODEL": "deepseek-flash"}
@@ -114,12 +114,11 @@ def started(bridge, tmp_path, script, **env):
 
 
 @needs_node
-def test_deepseek_starts_on_v4_pro_and_offers_its_models_and_efforts(tmp_path, bridge):
+def test_deepseek_starts_on_v4_pro(tmp_path, bridge):
+    """AGT-56 without a role's model. Its models are the role form's (WEB-187), not the chat's (WEB-81 is gone)."""
     b = started(bridge, tmp_path, [])
     ready = b.events[-1]
-    assert (ready["model"], ready["effort"], ready["efforts"]) == (V4_PRO, "high", ["off", "high", "max"])
-    assert ready["models"] == [{"id": FLASH, "name": "deepseek-v4-flash", "description": ""},
-                               {"id": V4_PRO, "name": "DeepSeek-V4-Pro", "description": "Stronger."}]
+    assert (ready["model"], ready["effort"]) == (V4_PRO, "high") and "models" not in ready and "efforts" not in ready
     b.close()
     calls = b.calls()
     assert calls[1] == {"newSession": {"cwd": str(tmp_path / "work"), "mcpServers": []}}
@@ -129,6 +128,7 @@ def test_deepseek_starts_on_v4_pro_and_offers_its_models_and_efforts(tmp_path, b
 
 @needs_node
 def test_deepseek_model_named_or_unknown(tmp_path, bridge):
+    """AGT-56, AGT-57: the role's model (as host.sh hands it on), or a warning on dsh's default."""
     b = started(bridge, tmp_path, [], DEEPSEEK_MODEL="deepseek-v4-flash")
     assert b.events[-1]["model"] == FLASH and not any("set" in c for c in b.calls())
     b.close()
@@ -189,11 +189,11 @@ def test_deepseeks_permission_is_granted_and_an_odd_stop_told(tmp_path, bridge):
 
 
 @needs_node
-def test_deepseek_is_interrupted_and_switched(tmp_path, bridge):
+def test_deepseek_is_interrupted_and_set_to_the_effort_its_session_is_started_at(tmp_path, bridge):
+    """ORC-84; a model command is no longer taken: the role picks the model a run starts on."""
     b = started(bridge, tmp_path, [])
     b.say(type="interrupt")
     b.say(type="model", id=FLASH)
-    b.until(lambda e: e == {"type": "model", "id": FLASH})
     b.say(type="effort", level="max")
     b.until(lambda e: e == {"type": "effort", "level": "max"})
     assert b.events[-2]["type"] == "ready" and b.events[-2]["effort"] == "max"
@@ -201,6 +201,7 @@ def test_deepseek_is_interrupted_and_switched(tmp_path, bridge):
     calls = b.calls()
     assert {"cancel": {"sessionId": "session-1"}} in calls
     assert {"set": {"sessionId": "session-1", "configId": "reasoning_effort", "value": "max"}} in calls
+    assert not any(c.get("set", {}).get("value") == FLASH for c in calls) and {"type": "model", "id": FLASH} not in b.events
 
 
 @needs_node

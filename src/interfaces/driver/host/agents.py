@@ -1,8 +1,9 @@
 """An agent's hooks on this machine, run for a driver: its sign-in (the link it prints, the code that
-page ends on, its own follow-up), whether it is signed in, what it suggests for its settings, and
-what it drops of a run that is gone.
+page ends on, its own follow-up), whether it is signed in, what it suggests for its settings, the
+models its API lists for a project group, and what it drops of a run that is gone.
 
-Each is something the agent declares (a command in its manifest: `signIn`, `signedIn`, `suggest`;
+Each is something the agent declares (a command in its manifest: `signIn`, `signedIn`, `suggest`,
+`models`;
 a script beside it: after-sign-in.sh, forget-run.sh). A driver names the agent and gets the result; where the
 agent is and how its hooks are laid out stay here, so a second driver (a bot, a scheduler) uses
 the same code rather than a copy of it.
@@ -23,7 +24,7 @@ from pathlib import Path
 
 from interfaces.agent.host.agents import agent_root
 
-from . import Die, config, scopes
+from . import Die, auth, config, scopes
 
 TIMEOUT = 60  # seconds a hook may take (a sign-in's link aside: it waits for its user)
 _signing_in = {}  # agent → its sign-in command under way, waiting for its code
@@ -160,6 +161,37 @@ def suggest(name: str, env=None) -> dict:
             isinstance(v, str) or (isinstance(v, list) and all(isinstance(n, str) for n in v)) for v in found.values()):
         raise HookFailed(f"{' '.join(command)} gave no suggestions:\n{(done.stdout + done.stderr)[-2000:]}")
     return found
+
+
+def models(group: str, env=None) -> dict:
+    """The models the API of a project group's agent lists, for a role's model there: its `models`
+    command, run in its directory with the group's settings as their variables (the profile's token,
+    the agent's config directory and mount), so it asks with the credential the group's runs use.
+    Neither that nor anything of it comes back: {"agent", "models": [{id, name}]}, or {"agent",
+    "error"} saying why there are none (no credential, no answer). An agent that takes no model, or a
+    group there is not, is a HookFailed."""
+    env = dict(os.environ if env is None else env)
+    owners = config.declared(env)
+    project = config.load_group_agent(env, group)
+    if "model" not in config.agent_takes(env, project.agent):
+        raise HookFailed(f"the {project.agent} agent takes no model")
+    where, command = _command(project.agent, "models", "model list", env)
+    run_env = config.without_settings(env, owners)
+    config.apply_settings(run_env, project)
+    run_env["SANDBOX_AUTH_FILE"] = str(auth.auth_file(env))
+    try:
+        done = subprocess.run(command, cwd=where, env=run_env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=TIMEOUT)
+        found = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+        return {"agent": project.agent, "error": f"cannot list the models: {e}"}
+    rows = found.get("models") if isinstance(found, dict) else None
+    if isinstance(rows, list):
+        return {"agent": project.agent, "models": [{"id": r["id"], "name": str(r.get("name") or r["id"])} for r in rows
+                                                   if isinstance(r, dict) and isinstance(r.get("id"), str)]}
+    error = found.get("error") if isinstance(found, dict) else None
+    return {"agent": project.agent, "error": error if isinstance(error, str) and error
+            else f"{' '.join(command)} listed no models (exit status {done.returncode})"}
 
 
 def forget_run(run_id: str, env=None) -> list[str]:

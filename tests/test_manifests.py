@@ -184,6 +184,21 @@ def test_the_kernel_offers_every_agent():
     assert sorted(agent["choices"]) == AGENTS
 
 
+def test_an_agent_takes_only_the_kernels_agent_settings_and_lists_the_models_it_takes():
+    """SET-57, SET-58, SET-64: claude takes a model and an effort, deepseek a model, copilot neither;
+    one that takes a model has a command to list them with (WEB-187)."""
+    kernel = json.loads((REPO / "src/interfaces/driver/host/kernel.json").read_text())
+    taken = {s["key"] for s in kernel["settings"] if s.get("agentTakes")}
+    assert taken == {"model", "effort"}
+    takes = {name: json.loads((REPO / "agents" / name / "agent.json").read_text()).get("takes", []) for name in AGENTS}
+    assert takes == {"claude": ["model", "effort"], "copilot": [], "deepseek": ["model"]}
+    for name in AGENTS:
+        manifest = json.loads((REPO / "agents" / name / "agent.json").read_text())
+        assert set(manifest.get("takes", [])) <= taken and not {"model", "effort"} & {s["key"] for s in manifest["settings"]}
+        if "model" in manifest.get("takes", []):
+            assert manifest["models"][0] == "python3" and (REPO / "agents" / name / manifest["models"][1]).is_file()
+
+
 def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     """Cut into the files of its scopes, each passes as that file: the project's in the group the
     system's settings define, that group's settings (who works on the repo), the role's settings
@@ -301,12 +316,14 @@ def test_the_example_roles_are_the_coder_the_reviewer_the_requirements_engineer_
     assert "question tool" in engineer and "EARS" in engineer  # asks with its tool, writes EARS with stable IDs
 
 
-def test_the_example_group_runs_fable_at_medium_effort_by_default():
-    """The group's profile: every session of it, its orchestrator among them, on Fable at medium (SET-49)."""
+def test_the_example_roles_run_fable_at_medium_effort_in_the_example_group():
+    """Every role's sessions of the group, its orchestrator's among them, on Fable at medium (SET-57, SET-58)."""
     group = json.loads((EXAMPLES / "groups/personal.json").read_text())
-    [profile] = [p for p in json.loads((EXAMPLES / "settings.json").read_text())["agents"]["claude"]["profiles"]
-                 if p["name"] == group["agentProfile"]]
-    assert group["agent"] == "claude" and (profile["model"], profile["effort"]) == ("claude-fable-5-2", "medium")
+    assert group["agent"] == "claude" and "agentProfile" not in group
+    for path in EXAMPLES.glob("roles/*.json"):
+        [role] = json.loads(path.read_text()).values()
+        part = role["groupSettings"]["personal"]
+        assert (part["model"], part["effort"]) == ("claude-fable-5-2", "medium"), path
 
 
 def test_this_projects_demo_setup_writes_a_demo_of_its_own_layers(checked, tmp_path, monkeypatch):

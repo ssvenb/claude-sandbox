@@ -76,7 +76,7 @@ def test_claude_is_started_as_the_terminal_would_and_its_messages_become_chat_ev
     ready = b.until(lambda e: e["type"] == "ready")
     assert b.events[0] == {"type": "hello", "agent": "claude"}
     assert (ready["version"], ready["effort"], ready["account"]) == ("1.2.3", "high", "someone@example.com")
-    assert ready["models"] == [{"id": "test", "name": "Test", "description": "Test 1 · Everyday"}]  # no `default` row
+    assert "models" not in ready and "efforts" not in ready  # a role picks them, not the chat (WEB-81 is gone)
     assert ready["model"] == "opus"  # none set: Opus, not Claude Code's own default (it cannot see the plan)
     assert ready["commands"] == [{"name": "compact", "description": "Summarise", "hint": "[instructions]"}]
     options = b.calls()[0]["options"]
@@ -112,11 +112,11 @@ def test_claude_is_started_as_the_terminal_would_and_its_messages_become_chat_ev
     assert of(events, "suggestion") == []  # the next prompt the SDK would offer is not asked for, nor passed on
 
     b.say(type="interrupt")
-    b.say(type="model", id="opus")
-    b.say(type="effort", level="max")
+    b.say(type="model", id="haiku")  # no command any more: a role picks the model a run starts on (SET-58)
+    b.say(type="effort", level="max")  # the effort a session is started at (ORC-84)
     b.say(type="effort", level="bogus")  # not a level: ignored
     b.until(lambda e: e["type"] == "effort")
-    assert b.calls()[-3:] == [{"interrupt": True}, {"model": "opus"}, {"settings": {"effortLevel": "max"}}]
+    assert b.calls()[-2:] == [{"interrupt": True}, {"settings": {"effortLevel": "max"}}]
     b.close()
 
 
@@ -356,8 +356,8 @@ def test_copilot_is_started_as_the_terminal_would_and_its_events_become_chat_eve
     b = bridge("copilot", tmp_path, COPILOT_TURN, AGENT_PROMPT="Brief.")
     ready = b.until(lambda e: e["type"] == "ready")
     assert b.events[0] == {"type": "hello", "agent": "copilot"}
-    assert (ready["version"], ready["model"], ready["effort"], ready["efforts"]) == ("4.5.6", "gpt-test", "low", ["low", "high"])
-    assert ready["models"] == [{"id": "gpt-test", "name": "GPT Test", "description": "1× premium requests", "efforts": ["low", "high"]}]
+    assert (ready["version"], ready["model"], ready["effort"]) == ("4.5.6", "gpt-test", "low")
+    assert "models" not in ready and "efforts" not in ready  # a role picks them, not the chat (WEB-81 is gone)
     assert ready["commands"] == [{"name": "compact", "description": "Summarise", "hint": "focus"}]
     client, create = b.calls()[0]["client"], b.calls()[1]["create"]
     assert client == {"connection": {"kind": "stdio", "path": "/opt/copilot"}}
@@ -390,11 +390,11 @@ def test_copilot_is_started_as_the_terminal_would_and_its_events_become_chat_eve
     b.say(type="prompt", text="/usage")
     assert b.until(lambda e: e["type"] == "text" and "usage" in e["text"])["text"] == "```\nusage\n```"
     b.say(type="interrupt")
-    b.say(type="model", id="gpt-other")
+    b.say(type="model", id="gpt-5")  # no command any more
     b.say(type="effort", level="high")
     b.until(lambda e: e["type"] == "effort")
-    assert b.calls()[-5:] == [{"invoke": {"name": "compact", "input": "now"}}, {"invoke": {"name": "usage"}},
-                              {"abort": True}, {"model": "gpt-other"}, {"effort": {"reasoningEffort": "high"}}]
+    assert b.calls()[-4:] == [{"invoke": {"name": "compact", "input": "now"}}, {"invoke": {"name": "usage"}},
+                              {"abort": True}, {"effort": {"reasoningEffort": "high"}}]
     b.close()
 
 

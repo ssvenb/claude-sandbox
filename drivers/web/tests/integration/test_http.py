@@ -157,7 +157,9 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     assert next(p for p in got["plugins"] if p["name"] == "permissions")["scope"] == "project"
     assert any(s["key"] == "agent" and s["scope"] == "group" for s in got["kernel"]["settings"])  # and the sandbox's own
     claude = next(a for a in got["agents"] if a["name"] == "claude")
-    assert any(s["key"] == "effort" and s["scope"] == "profile" for s in claude["settings"])
+    assert any(s["key"] == "env" and s["scope"] == "profile" for s in claude["settings"])
+    assert claude["takes"] == ["model", "effort"] and not any(s["key"] in ("model", "effort") for s in claude["settings"])
+    assert {s["key"]: s["scope"] for s in got["kernel"]["settings"] if s.get("agentTakes")} == {"model": "role", "effort": "role"}
 
     config = {"group": "work",
               "plugins": {"git-workspace": {"repo": "https://github.com/o/r"}, "virtualization": {"kvm": True}, "dev-server": {"command": "make"},
@@ -178,7 +180,8 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
                 {"plugins": {"token-auth": {"tokens": []}}}, {"plugins": {"git-workspace": {"userName": "Bot"}}},
                 {"plugins": {"upstream-proxy": {"enabled": True}}},  # no switch: its routes run it
                 {"agents": {"claude": {"homeDir": "/h"}}},
-                {"agent": "claude"}, {"agentVersion": "1"}, {"agents": {"claude": {"effort": "high"}}},  # CFG-18: a group's, a profile's
+                {"agent": "claude"}, {"agentVersion": "1"}, {"agents": {"claude": {"env": {"A": "1"}}}},  # CFG-18: a group's, a profile's
+                {"effort": "high"}, {"model": "opus"},  # a role's (SET-57, SET-58)
                 {"briefing": "B"}, {"group": "nobody"}, {"group": None}):
         assert put({"group": "work", **bad}).status == 400
     assert json.loads(file.read_text()) == config  # none of them touched it
@@ -211,8 +214,9 @@ def test_roles_are_made_and_every_project_may_be_started_as_each(ui):
     # The groups, each with its projects: one is added and deleted at once.
     group = lambda name, method="POST": ui("/api/groups" + ("" if method == "POST" else "/" + name),  # noqa: E731
                                            json.dumps({"name": name}).encode() if method == "POST" else None, method)
-    assert json.load(group("play"))["groups"] == [{"name": "work", "projects": [ui.project]}, {"name": "home", "projects": []},
-                                                   {"name": "play", "projects": []}]
+    assert json.load(group("play"))["groups"] == [{"name": "work", "agent": "claude", "projects": [ui.project]},
+                                                   {"name": "home", "agent": "claude", "projects": []},
+                                                   {"name": "play", "agent": "claude", "projects": []}]
     assert group("play").status == 409
     assert group("work", "DELETE").status == 409  # the project is in it
     assert [g["name"] for g in json.load(group("play", "DELETE"))["groups"]] == ["work", "home"]
@@ -229,6 +233,43 @@ def test_roles_are_made_and_every_project_may_be_started_as_each(ui):
     assert settings_of("work", {"plugins": {"token-auth": {"tokens": []}}}).status == 400  # a role's
     assert settings_of("play").status == settings_of("play", {}).status == 404
     assert json.loads((ui.tmp / ".config/claude-sandbox/groups/work.json").read_text())["plugins"]["git-workspace"] == git
+
+
+def test_a_groups_models_are_listed_with_its_credential_which_never_reaches_the_page(ui):
+    """WEB-187..WEB-189: the group's agent's own hook (agents/deepseek), its profile's key sent to
+    /models under its API URL alone; a claude group without a login says why."""
+    import http.server
+    asked = []
+
+    class Api(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            asked.append((self.path, self.headers.get("x-api-key"), self.headers.get("Authorization")))
+            body = json.dumps({"object": "list", "data": [{"id": "deepseek-v4-pro"}, {"id": "deepseek-v4-flash"}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+    server = http.server.HTTPServer(("127.0.0.1", 0), Api)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    config = ui.tmp / ".config/claude-sandbox"
+    (config / "auth.json").write_text(json.dumps({"ds": {"type": "api-key", "key": "sk-ds-secret"}}))
+    (config / "auth.json").chmod(0o600)
+    (config / "settings.json").write_text(json.dumps({"groups": ["work", "ds"], "agents": {"deepseek": {"profiles": [
+        {"name": "p", "auth": "ds", "apiUrl": f"http://127.0.0.1:{server.server_port}/gw"}]}}}))
+    (config / "groups/ds.json").write_text(json.dumps({"agent": "deepseek", "agentProfile": "p"}))
+    try:
+        got = ui("/api/groups/ds/models").read().decode()
+    finally:
+        server.shutdown()
+    assert json.loads(got) == {"agent": "deepseek", "models": [{"id": "deepseek-v4-pro", "name": "deepseek-v4-pro"},
+                                                               {"id": "deepseek-v4-flash", "name": "deepseek-v4-flash"}]}
+    assert asked == [("/gw/models", "sk-ds-secret", "Bearer sk-ds-secret")] and "sk-ds-secret" not in got
+    claude = json.load(ui("/api/groups/work/models"))  # this HOME has no Claude login
+    assert claude["agent"] == "claude" and "there is no Claude login" in claude["error"] and "models" not in claude
+    assert ui("/api/groups/gone/models").status == 404
 
 
 def test_token_auth_takes_one_token_per_kind_of_its_kind(ui):
@@ -362,7 +403,7 @@ def test_a_chat_streams_its_events_and_takes_answers_and_interrupts(chat, tmp_pa
                     if until(event):
                         return event
         assert read(lambda e: True)["type"] == "snapshot"  # the page starts from the whole session
-        assert read(lambda e: e["type"] == "ready")["efforts"] == ["low", "medium", "high"]
+        assert read(lambda e: e["type"] == "ready")["effort"] == "medium"
         assert post(f"/api/sessions/{s['id']}/messages", {"text": "ask me"}) == 200
         asked = read(lambda e: e["type"] == "ask")
         assert read(lambda e: e["type"] == "status")["state"] == "question"
@@ -379,8 +420,7 @@ def test_a_chat_streams_its_events_and_takes_answers_and_interrupts(chat, tmp_pa
         assert live.json()["activity"] == "Bash: Wait a long time"
         assert post(f"/api/sessions/{s['id']}/interrupt") == 200
         assert read(lambda e: e["type"] == "result" and e["id"] == "b2")["error"] is True
-        assert post(f"/api/sessions/{s['id']}/model", {"id": "opus"}, method="PUT") == 200
-        assert read(lambda e: e["type"] == "model")["id"] == "opus"
+        assert post(f"/api/sessions/{s['id']}/model", {"id": "opus"}, method="PUT") == 404  # a role picks the model (WEB-81 is gone)
 
         assert post(f"/api/sessions/{s['id']}/messages", {"text": "  "}) == 400  # not a message
         assert post(f"/api/sessions/{s['id']}/messages", {"text": "x"}, "http://evil.example") == 403  # nor another site's page

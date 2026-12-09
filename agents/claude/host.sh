@@ -28,12 +28,15 @@ CLAUDE_PROXY_ROUTES=$(jq -c '.routes' <<<"$CLAUDE_PROXY_JSON")
 CLAUDE_MCP_SERVERS=$(jq -c '.mcpServers' <<<"$CLAUDE_PROXY_JSON")
 [ "$CLAUDE_MCP_SERVERS" = '{}' ] || pass_value CLAUDE_MCP_SERVERS "$CLAUDE_MCP_SERVERS"
 
-# Effort level for the run; launch.sh defaults to "medium" when this is unset.
-case "${CLAUDE_EFFORT:-}" in
-  ""|low|medium|high|xhigh|max) pass_env CLAUDE_EFFORT ;;
-  *) die "The claude agent's reasoning effort must be one of: low, medium, high, xhigh, max (got: $CLAUDE_EFFORT)" ;;
+# The role's reasoning effort and model for the run's project group (the sandbox's AGENT_EFFORT and
+# AGENT_MODEL), as launch.sh and chat.mjs read them: unset, medium and opus. An orchestrator's
+# start_session effort reaches the chat bridge over its stdin instead, and wins.
+case "${AGENT_EFFORT:-}" in
+  ""|low|medium|high|xhigh|max) ;;
+  *) die "The claude agent's reasoning effort must be one of: low, medium, high, xhigh, max (got: $AGENT_EFFORT)" ;;
 esac
-pass_env CLAUDE_MODEL  # unset: opus (launch.sh, chat.mjs)
+CLAUDE_EFFORT=${AGENT_EFFORT:-} CLAUDE_MODEL=${AGENT_MODEL:-}
+pass_env CLAUDE_EFFORT CLAUDE_MODEL
 
 # Environment variables of the profile's (SET-55), for agent-init.sh to put in Claude Code's
 # settings: never one that carries its credentials, or their way (the proxy's), nor one the sandbox

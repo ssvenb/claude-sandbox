@@ -39,3 +39,5 @@ export type AuthConfig = Api.AuthConfig;
 /** A project group with its projects ("": those in none). */
 export type Group = Api.Group;
 export type Start = NonNullable<Item['start']>;
+/** The models a project group's agent's API lists, or why there are none. */
+export type GroupModels = Api.GroupModels;

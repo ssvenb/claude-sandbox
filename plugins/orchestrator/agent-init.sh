@@ -20,7 +20,7 @@ projects, as a role) and steering them, with the tools of the MCP server `orches
   message. Say what is to be done and what "done" means: the session knows nothing of your
   conversation. With `branch`, an existing branch of the project's repo (one a session you started
   pushed, say), it works on that branch and pushes to it instead of cutting its own. With `effort`
-  (low, medium, high, xhigh, max), it reasons at that effort instead of its profile's.
+  (low, medium, high, xhigh, max), it reasons at that effort instead of its role's.
 - `list_sessions`: the sessions you started, running and ended. Call it first whenever you start or
   are resumed: the sessions you started before are still there.
 - `read_session` {id, after}: its status (starting, working, idle, question, ended), what it said

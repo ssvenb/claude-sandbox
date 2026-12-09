@@ -1,16 +1,5 @@
 {
   "groups": [
     "personal"
-  ],
-  "agents": {
-    "claude": {
-      "profiles": [
-        {
-          "name": "fable-medium",
-          "model": "claude-fable-5-2",
-          "effort": "medium"
-        }
-      ]
-    }
-  }
+  ]
 }

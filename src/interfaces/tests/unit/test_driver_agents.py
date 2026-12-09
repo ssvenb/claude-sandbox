@@ -208,3 +208,46 @@ def test_only_a_run_id_is_forgotten(agent, tmp_path, run_id):
     with pytest.raises(signin.HookFailed, match="not a run id"):
         signin.forget_run(run_id)
     assert not (tmp_path / "agents/a/forgot").exists()
+
+
+@pytest.fixture
+def listing(agent, tmp_path, monkeypatch):
+    """Agent a takes a model and lists them with `cli models`, run in its directory with the group's
+    settings: its profile's token (A_AUTH, an authentication's name), its system setting (A_DIR)."""
+    (tmp_path / "agents/a/agent.json").write_text(json.dumps({
+        "takes": ["model"], "models": ["cli", "models"],
+        "settings": [{"key": "auth", "scope": "profile", "env": "A_AUTH", "type": "auth", "auth": "a-token"},
+                     {"key": "dir", "scope": "system", "env": "A_DIR"}]}))
+    (tmp_path / "settings.json").write_text(json.dumps({"groups": ["work", "other"], "agents": {"a": {
+        "dir": "/x", "profiles": [{"name": "p", "auth": "tok"}]}}}))
+    (tmp_path / "groups").mkdir()
+    (tmp_path / "groups/work.json").write_text(json.dumps({"agent": "a", "agentProfile": "p"}))
+    (tmp_path / "groups/other.json").write_text(json.dumps({"agent": "b"}))
+    for name, value in (("SANDBOX_SETTINGS_FILE", tmp_path / "settings.json"), ("SANDBOX_GROUPS_DIR", tmp_path / "groups"),
+                        ("SANDBOX_AUTH_FILE", tmp_path / "auth.json"), ("A_AUTH", "yours")):
+        monkeypatch.setenv(name, str(value))
+    agent.write_text("#!/bin/sh\nprintf '{\"models\": [{\"id\": \"%s\", \"name\": \"%s\"}, {\"id\": \"%s\"}, {\"no\": 1}]}' "
+                     "\"$A_AUTH\" \"$A_DIR\" \"$(basename \"$PWD\")-$(basename \"$SANDBOX_AUTH_FILE\")\"\n")
+    return agent
+
+
+def test_a_groups_models_are_what_its_agents_command_lists_with_the_groups_settings(listing):
+    """WEB-188: the group's profile's token (by name: the hook reads it), not one of your environment's."""
+    assert signin.models("work") == {"agent": "a", "models": [{"id": "tok", "name": "/x"}, {"id": "a-auth.json", "name": "a-auth.json"}]}
+
+
+def test_a_groups_models_that_cannot_be_listed_say_why(listing):
+    """WEB-189: what the hook said, else that it said nothing usable."""
+    listing.write_text("#!/bin/sh\necho '{\"error\": \"no credential\"}'\n")
+    assert signin.models("work") == {"agent": "a", "error": "no credential"}
+    listing.write_text("#!/bin/sh\necho 'sk-secret' >&2; exit 2\n")
+    assert signin.models("work") == {"agent": "a", "error": f"{listing} models listed no models (exit status 2)"}
+    listing.write_text("#!/bin/sh\necho not json\n")
+    assert "cannot list the models" in signin.models("work")["error"]
+
+
+def test_an_agent_that_takes_no_model_or_a_group_there_is_not_lists_none(listing):
+    with pytest.raises(signin.HookFailed, match="the b agent takes no model"):
+        signin.models("other")
+    with pytest.raises(signin.Die, match="No project group 'gone'"):
+        signin.models("gone")

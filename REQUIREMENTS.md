@@ -220,8 +220,6 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 - **SET-02** Where the run's profile sets `agentVersion`, the sandbox shall pin the agent CLI to that version; otherwise it shall use the latest release, checked on every run.
 - **SET-03** Where the run's profile sets `auth`, the claude agent shall run Claude Code with the `claude-token` authentication it names.
 - **SET-04** If the claude agent's profile sets no `auth`, `homeMount` is off, and no plugin provides the agent's credentials, then the sandbox shall refuse the run.
-- **SET-05** The claude agent shall run Claude Code at the reasoning effort the run's profile sets in `effort`: `low`, `medium` (default), `high`, `xhigh`, `max`.
-- **SET-06** Where the run's profile sets `model`, the claude agent shall start Claude Code on that model, an alias (`opus`) or a full id; otherwise on Claude Code's own default.
 - **SET-55** Where the run's profile sets `env` (variable names and their values), the claude agent shall run Claude Code with those environment variables, as `~/.claude/settings.json`'s `env` would, over the ones the copied `~/.claude/settings.json` sets.
 - **SET-56** If the claude agent's profile's `env` names a variable that is not letters, digits and `_` (not starting with a digit), or one that carries Claude Code's credentials or their way (`ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`), or one the sandbox sets for Claude Code itself (`DISABLE_AUTOUPDATER`, `ENABLE_CLAUDEAI_MCP_SERVERS`), then the sandbox shall refuse the run, naming the variable.
 - **SET-08** The claude agent shall copy `.agents["claude"].homeDir` (default `$HOME/.claude`) as the agent's `~/.claude`.
@@ -232,21 +230,22 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 ### Agent profiles
 
 - **SET-45** The sandbox shall read each agent's profiles from `.agents["<agent>"].profiles` in this machine's `settings.json`: an ordered list, each profile with a `name`.
-- **SET-46** A profile shall hold the agent's `auth`, `model`, `effort` and `agentVersion` (and the deepseek agent's `apiUrl`, the claude agent's `env`), each optional, with the defaults stated where each is required.
+- **SET-46** A profile shall hold the agent's `auth` and `agentVersion` (and the deepseek agent's `apiUrl`, the claude agent's `env`), each optional, with the defaults stated where each is required.
 - **SET-47** If a profile's `name` is not 1 to 64 letters, digits, `-` or `_`, or repeats another profile's name of the same agent, then the web UI server shall refuse to save it and run.sh shall refuse the run.
 - **SET-48** The sandbox shall run every session of a project group, the group's own run (ORC-51) among them, with the agent named by the group's `agent` (`groups/<name>.json`): one of the agents shipped, default `claude`.
 - **SET-49** Where the group sets `agentProfile`, the sandbox shall run the agent with the profile it names.
 - **SET-50** Where the group sets no `agentProfile`, the sandbox shall run the agent with the profile settings' defaults, even if the agent has profiles.
 - **SET-51** If the group's `agentProfile` names no profile of the group's agent, then run.sh shall refuse the run, naming the agent's profiles.
 - **SET-52** Where the run has no profile, or its profile sets no `auth`, the claude and copilot agents shall run with this machine's login (`.agents["<agent>"].homeMount` and `.homeDir`, set once per agent, not per profile).
-- **SET-54** When a run is resumed, the sandbox shall run it with the agent and the profile it was started with, whatever its group names by then.
+- **SET-54** When a run is resumed, the sandbox shall run it with the agent, the profile, the model and the reasoning effort it was started with, whatever its group and its role set by then.
+- **SET-63** If a resumed run kept no model or reasoning effort from its start (it was started before runs kept them), then the sandbox shall run it with its role's current ones (SET-57, SET-58), else with the agent's defaults.
 
 ```json
 // settings.json
 {"groups": ["work"],
  "agents": {"claude": {"homeMount": true, "profiles": [
-   {"name": "login", "effort": "high"},
-   {"name": "team", "auth": "team-token", "model": "opus"}]}}}
+   {"name": "login"},
+   {"name": "team", "auth": "team-token", "agentVersion": "2.1.0"}]}}}
 // groups/work.json
 {"agent": "claude", "agentProfile": "team"}
 ```
@@ -260,6 +259,21 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 - **SET-16** Where `targetBranch` contains `{branch}` (e.g. `integration/{branch}`), the git-workspace plugin shall expand it to the run's own branch in the container, where `TARGET_BRANCH` shall then be the expanded name.
 - **SET-38** Where `targetBranch` contains `{branch}`, the git-workspace plugin shall neither cut runs from it nor require origin to have it at start.
 - **SET-17** Where `roleTargetBranch` is `false`, the sandbox shall not apply the role's `targetBranch` for the project's group to this project, keeping its work on the repo's default branch (default: `true`).
+
+### Model and reasoning effort
+
+- **SET-57** The sandbox shall take a claude run's reasoning effort from the role's settings per project group (`groupSettings.<group>.effort`): one of `low`, `medium`, `high`, `xhigh`, `max`.
+- **SET-58** The sandbox shall take a claude or deepseek run's model from the role's settings per project group (`groupSettings.<group>.model`): an alias (`opus`) or a full id of a model of the group's agent.
+- **SET-59** The claude agent shall run Claude Code at the reasoning effort `start_session` names (ORC-84), else at the role's (SET-57), else at `medium`.
+- **SET-60** The claude agent shall start Claude Code on the role's model (SET-58), else on `opus`.
+- **SET-61** If the role's `effort` for a project group is not one of `low`, `medium`, `high`, `xhigh`, `max`, then the web UI server shall refuse to save it and run.sh shall refuse the run, naming the allowed levels.
+- **SET-62** If a profile in `settings.json` still sets `model` or `effort`, then the sandbox shall ignore both, with no warning, no refusal and no change to the file.
+- **SET-64** If the role's settings for a project group set `effort` while the group's agent takes no reasoning effort (copilot, deepseek), or `model` while it takes no model (copilot), then the web UI server shall refuse to save them and run.sh shall refuse the run, naming the setting.
+
+```json
+// roles.json
+{"coder": {"groupSettings": {"work": {"targetBranch": "main", "model": "opus", "effort": "high"}}}}
+```
 
 ### Plugin settings
 
@@ -482,7 +496,12 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 
 #### Roles
 
-- **WEB-74** The **Roles** sheet shall list the roles (`roles.json`), added and deleted at once, each opening as a form of its label, description and briefing and a section per project group with its authentication methods there.
+- **WEB-74** The **Roles** sheet shall list the roles (`roles.json`), added and deleted at once, each opening as a form of its label, description and briefing and a section per project group with its authentication methods, model and reasoning effort there.
+- **WEB-186** Where a project group's agent takes a reasoning effort (SET-57), the role form's section for that group shall offer the role's effort as a dropdown of `low`, `medium`, `high`, `xhigh`, `max`.
+- **WEB-187** Where a project group's agent takes a model (SET-58), the role form's section for that group shall offer the role's model as a dropdown of the models the agent's API lists (WEB-188), and take no model typed in.
+- **WEB-189** If the group's agent's models cannot be listed (no credential, no answer, an error), then the role form shall say why and offer no change to the role's model for that group.
+- **WEB-190** If the role's saved model for a project group is not among the models the agent's API lists, then the role form's model dropdown shall show no model selected, with a note that the saved model is no longer offered.
+- **WEB-191** When the user saves the role form while a project group's model dropdown shows no model selected because the saved model is no longer listed (WEB-190), the web UI server shall remove that group's `model` from the role in `roles.json`, so that its runs start on the agent's default model (SET-60, AGT-56).
 
 ### Session chat
 
@@ -492,7 +511,6 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-78** The chat shall show the agent's plan above the composer.
 - **WEB-79** When the agent asks the user a question, the chat shall show it as a card with its choices.
 - **WEB-80** When the user types `/` in the composer, the chat shall offer the agent's own slash commands and skills.
-- **WEB-81** The composer shall offer the agent's models and effort levels.
 - **WEB-82** When the user clicks the stop button or presses **Esc**, the web UI shall interrupt the agent.
 - **WEB-83** When the user clicks a session whose tab is already open, the web UI shall bring that tab to the front instead of opening a second one.
 - **WEB-84** Every session in the web UI shall be a chat.
@@ -632,8 +650,8 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **AGT-53** If `DEEPSEEK_AUTH` is unset and no plugin supplies the agent's credentials, then the deepseek agent shall stop the start with an error message.
 - **AGT-54** The deepseek agent shall run only as a web chat: it shall start `dsh --profile acp` and drive it over the Agent Client Protocol.
 - **AGT-55** If the deepseek agent is started in a terminal (run.sh without `--chat`), then it shall stop with an error message and exit status 1.
-- **AGT-56** The deepseek agent shall start a new conversation on the model `DEEPSEEK_MODEL` names (default `deepseek-v4-pro`).
-- **AGT-57** If DeepSeek Harness offers no model `DEEPSEEK_MODEL` names, then the chat shall show a warning and keep dsh's default model.
+- **AGT-56** The deepseek agent shall start a new conversation on the role's model (SET-58), else on `deepseek-v4-pro`.
+- **AGT-57** If DeepSeek Harness offers no model the role's model names, then the chat shall show a warning and keep dsh's default model.
 - **AGT-58** The deepseek agent shall run DeepSeek Harness with every tool call approved (`DSH_PERMISSION_MODE=danger-full-access`) and its telemetry off.
 - **AGT-59** The deepseek agent shall give DeepSeek Harness the briefing as its user-global instructions (`~/.agents/AGENTS.md`).
 - **AGT-60** The deepseek agent shall declare a `deepseek` route for the credential proxy to the DeepSeek API at `DEEPSEEK_API_URL` (the profile's `apiUrl`, default `https://api.deepseek.com`, a path prefix included), allowing only the paths `/anthropic/`, `/models` and `/v1/tools/` with the methods `GET`, `POST` and `DELETE`, which adds the key as `x-api-key`.
@@ -927,7 +945,7 @@ claude-sandbox --group work --role lead          # or pick the group and All pro
 - **ORC-55** The orchestrator shall have an MCP server `orchestrator` with the tools `group`, `start_session` {project, role, task, branch?, effort?}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session` and `resume_session`.
 - **ORC-81** Where `start_session` names a `branch`, the session it starts shall work on that existing branch of the project's repo and may push to it, as `run.sh --branch` does (GW-05, GW-11), rather than cut a branch of its own.
 - **ORC-82** If `start_session`'s `branch` is not a branch name (1 to 200 letters, digits, `/`, `.`, `_`, `-`; not starting with `-`, `.` or `/`; not ending with `.`, `/` or `.lock`; no `..` or `//`), then the delegation service shall refuse the request.
-- **ORC-84** Where `start_session` names an `effort`, the session it starts shall run its agent at that reasoning effort rather than at its profile's (SET-05).
+- **ORC-84** Where `start_session` names an `effort`, the session it starts shall run its agent at that reasoning effort rather than at its role's (SET-57).
 - **ORC-86** When the orchestrator resumes a session it started with an `effort`, the resumed session shall run its agent at that effort again.
 - **ORC-85** If `start_session`'s `effort` is not one of `low`, `medium`, `high`, `xhigh`, `max`, then the delegation service shall refuse the request.
 - **ORC-57** The `read_session` tool shall return a `next` value saying where to continue reading from.

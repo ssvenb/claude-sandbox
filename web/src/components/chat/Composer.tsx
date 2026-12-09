@@ -6,16 +6,12 @@ import { PICTURE, usePastedImages } from '../../hooks/usePastedImages';
 import { Icon } from '../common/Icon';
 import { ImageTray } from '../common/Pictures';
 import { CommandMenu } from './CommandMenu';
-import { EffortPicker, ModelPicker } from './Pickers';
 
 interface Props {
   /** The session the message is for: a message not yet sent is kept under it. */
   session: string;
-  /** What the agent said it has: its commands, its models. */
+  /** What the agent said it has: its commands. */
   info: AgentInfo;
-  /** The model and effort to show: what was picked here, else what the agent uses. */
-  model?: string;
-  effort?: string;
   /** The agent is up: with no command to offer before that, the menu waits. */
   ready: boolean;
   /** The session is over: nothing more to send. */
@@ -29,8 +25,6 @@ interface Props {
   /** Puts a message back into the field (one taken back to be changed). */
   handle?: Ref<ComposerHandle>;
   onInterrupt: () => void;
-  onModel: (id: string) => void;
-  onEffort: (level: string) => void;
 }
 
 export interface ComposerHandle {
@@ -58,8 +52,9 @@ function matching(commands: Command[], typed: string): Command[] {
 }
 
 /** Where the next message is written: the field, pasted pictures over it, the agent's commands
- *  as a slash is typed, its model and effort, and the buttons that send and interrupt. */
-export function Composer({ session, info, model, effort, ready, ended, working, halting, onSend, handle, onInterrupt, onModel, onEffort }: Props) {
+ *  as a slash is typed, and the buttons that send and interrupt. Not the agent's model and effort:
+ *  a role picks those per project group (SET-57, SET-58). */
+export function Composer({ session, info, ready, ended, working, halting, onSend, handle, onInterrupt }: Props) {
   const input = useRef<HTMLTextAreaElement>(null), form = useRef<HTMLFormElement>(null), picker = useRef<HTMLInputElement>(null);
   const pictures = usePastedImages();
   const [typed, setTyped] = useState<string | null>(null);  // the name after a lone slash, while that is all there is
@@ -153,8 +148,6 @@ export function Composer({ session, info, model, effort, ready, ended, working, 
           onClick={() => picker.current!.click()}>
           <Icon name="clip" />
         </button>
-        <ModelPicker models={info.models ?? []} model={model} onChoose={onModel} />
-        <EffortPicker efforts={info.efforts ?? []} effort={effort} onChoose={onEffort} />
         <span className="hint" />
         <button className={'round halt' + (halting ? ' busy' : '')} id="halt" type="button" title="Interrupt (Esc)" aria-label="Interrupt"
           hidden={!working} disabled={halting} onClick={onInterrupt}>

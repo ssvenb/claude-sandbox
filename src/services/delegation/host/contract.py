@@ -39,6 +39,16 @@ reach.
     interrupt  {id}                         stops what it is doing, not the session
     stop       {id}                         ends the session; it stays listed, to resume
     resume     {id}                         starts an ended one again, where it left off
+    delete     {id}                         stops it if it runs and removes it from the session list,
+                                            its branch and pull request left as they are: {id, run_id}
+    wait       {ids?, timeout?}             a long poll: answered once one of those sessions (else every
+                                            one it started) has changed since the previous answer to a
+                                            wait (before the first: since the socket opened), or once
+                                            `timeout` seconds (0 to WAIT, WAIT when left out) have passed:
+                                            [{id, run_id, status, next, pull?}] of the changed ones, []
+                                            when none did. Changed: new events, another status (a new
+                                            question is a new event), or another CI status of the open
+                                            pull request on its branch (as the dashboard shows it)
 
 A session's view: {id, run_id, project, role, status, title, said, started, exit}, its status one of
 starting, working, idle, question, ended.
@@ -68,6 +78,8 @@ SID = re.compile(r"[A-Za-z0-9_-]{1,64}")                  # a session's id, a qu
 BRANCH = re.compile(r"(?![-./])(?!.*\.\.)(?!.*//)(?!.*\.lock$)[A-Za-z0-9._/-]{1,200}(?<![./])")  # a branch's name
 EFFORTS = ("low", "medium", "high", "xhigh", "max")      # a session's reasoning effort
 ANSWERS = 20                                              # questions one answer settles
+WAIT = 600                                                # seconds a wait may last, at most
+IDS = 100                                                 # sessions one wait names
 
 # Each op's arguments: name → its kind (and whether it may be left out).
 OPS = {
@@ -80,6 +92,8 @@ OPS = {
     "interrupt": {"id": "sid"},
     "stop": {"id": "sid"},
     "resume": {"id": "sid"},
+    "delete": {"id": "sid"},
+    "wait": {"ids": "sids?", "timeout": "seconds?"},
 }
 
 
@@ -104,6 +118,14 @@ def _check(kind: str, name: str, value):
     elif kind == "sid":
         if not isinstance(value, str) or not SID.fullmatch(value):
             raise Refused(f"{name}: an id of letters, digits, '_' and '-'", "invalid")
+    elif kind == "sids":
+        if not isinstance(value, list) or not value or len(value) > IDS:
+            raise Refused(f"{name}: a list of 1 to {IDS} session ids", "invalid")
+        for v in value:
+            _check("sid", name, v)
+    elif kind == "seconds":
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= WAIT:
+            raise Refused(f"{name}: a whole number of seconds from 0 to {WAIT}", "invalid")
     elif kind == "text":
         if not isinstance(value, str) or not value.strip() or len(value) > TEXT:
             raise Refused(f"{name}: text, up to {TEXT} characters", "invalid")

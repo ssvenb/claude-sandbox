@@ -316,6 +316,18 @@ def test_the_example_roles_are_the_coder_the_reviewer_the_requirements_engineer_
     assert "question tool" in engineer and "EARS" in engineer  # asks with its tool, writes EARS with stable IDs
 
 
+def test_the_example_orchestrator_waits_on_its_sessions_sees_ci_through_and_deletes_them_once_done():
+    """ORC-104..ORC-107."""
+    briefing = json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]["briefing"]
+    steer = briefing[briefing.index("## Steer your sessions"):briefing.index("## Finishing")]
+    assert "`wait_sessions`" in steer and "very regular intervals" in steer  # ORC-105
+    assert "Do not wait with\n`sleep` between reads" in steer and "; `sleep` between" not in briefing
+    assert "not done until the pull request into its default branch has green CI" in briefing  # ORC-104
+    assert "mergeable,mergeStateStatus" in briefing and "rebase the branch on\nthe default branch" in briefing  # ORC-107
+    finishing = briefing[briefing.index("## Finishing"):]
+    assert "Right after giving that summary, delete every session you started (`delete_session`" in finishing  # ORC-106
+
+
 def test_the_example_roles_run_fable_at_medium_effort_in_the_example_group():
     """Every role's sessions of the group, its orchestrator's among them, on Fable at medium (SET-57, SET-58)."""
     group = json.loads((EXAMPLES / "groups/personal.json").read_text())

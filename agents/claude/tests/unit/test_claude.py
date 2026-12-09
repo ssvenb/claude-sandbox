@@ -66,13 +66,15 @@ def test_claude_is_given_the_plugins_mcp_servers_beside_its_own(sb, ui):
     (sb.home / ".claude.json").write_text(json.dumps({"theme": "light", "mcpServers": {"playwright": {"command": "p"}}}))
     stub_agent(sb)
     sb.stub("sandbox-node", "exit 0\n")
-    plugins = {"dev-server": {"command": "python3", "args": ["-I", "/opt/plugins/dev-server/bin/mcp-server"]}}
+    plugins = {"dev-server": {"command": "python3", "args": ["-I", "/opt/plugins/dev-server/bin/mcp-server"]},
+               "orchestrator": {"command": "o", "args": [], "timeout": 900000}}  # ORC-102: its tool-call timeout, kept
     sb.sh("agent_run_stage launch", AGENT_LAUNCH_CMD="fake-agent", RUN_ID="0a1b2c", AGENT_UI=ui,
           SANDBOX_NODE=sb.tmp / "bin/sandbox-node", AGENT_MCP_SERVERS=json.dumps(plugins)).ok()
     cfg = json.loads((sb.home / ".claude.json").read_text())
     assert cfg["theme"] == "light" and cfg["mcpServers"] == {
         "playwright": {"command": "p"},
-        "dev-server": {"type": "stdio", "command": "python3", "args": ["-I", "/opt/plugins/dev-server/bin/mcp-server"]}}
+        "dev-server": {"type": "stdio", "command": "python3", "args": ["-I", "/opt/plugins/dev-server/bin/mcp-server"]},
+        "orchestrator": {"type": "stdio", "command": "o", "args": [], "timeout": 900000}}
 
 
 def test_claude_without_plugin_mcp_servers_leaves_its_config_alone(sb):

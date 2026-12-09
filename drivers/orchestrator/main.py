@@ -10,7 +10,7 @@ that read-only into the run's container, and asks it to close it once the run is
 
 On a run's socket, its agent starts sessions on the projects of its project group, as any role but
 its own, and talks to them: reads them, sends them messages, answers their questions, interrupts
-them, stops and resumes them. They are sessions of the session daemon like any other: the dashboard
+them, stops, resumes and deletes them, and waits for them to change (a long poll, `wait`). They are sessions of the session daemon like any other: the dashboard
 and `run.sh --list` show them, marked with their parent, and a person may answer a question there
 first. They run with the environment the run's open handed over: its starter's.
 
@@ -32,26 +32,54 @@ import secrets
 import shutil
 import signal
 import socketserver
+import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from interfaces.driver.host import RUN_ID, delegation, sessions  # noqa: E402
+from interfaces.driver.host import RUN_ID, agents, delegation, runs, sessions  # noqa: E402
 
 MAX_SESSIONS = 3
 STATUS = ("starting", "working", "idle", "question")
+WAIT = 600         # seconds a wait lasts when it names no timeout, and at most (the contract's)
+LOOK = 1.0         # seconds between a wait's looks at the sessions
+DESCRIBE = 300     # seconds between descriptions of a project whose plugins asked for none (web_poll), as the web UI's
+UNKNOWN = object()  # a pull request's CI while its project was not described yet
+
+
+def describe(project, env):
+    """What a project's plugins have for the page (`run.sh --web`, as the web UI asks it): its pull
+    requests with their CI, its branches. None if it cannot be had."""
+    try:
+        done = subprocess.run([*runs.command(), "--web", "--project", project], cwd=env.get("HOME") or None, env=env,
+                              capture_output=True, text=True, timeout=120)
+        found = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return found if isinstance(found, dict) else None
 
 
 class Orchestrator:
     """One orchestrator run's view of the sessions: what it may start, and the ones it started."""
 
-    def __init__(self, held, *, run_id, group, role, env, max_sessions=MAX_SESSIONS, allowed=()):
+    def __init__(self, held, *, run_id, group, role, env, max_sessions=MAX_SESSIONS, allowed=(), describe=describe):
         self.held, self.run_id, self.group, self.role = held, run_id, group, role
         self.max, self.allowed = max_sessions, tuple(allowed)
         self.env = env  # its run's starter's: what the sessions it starts run with, and whose configuration it checks
         self.lock = threading.Lock()  # one start at a time: the limit holds
+        self.describer, self.described, self.describing = describe, {}, set()  # project: (when, what its plugins said), for its pull requests' CI
+        self.seen = {}  # run id: how its session was when a wait last answered (before the first: when the socket opened)
+        self.seen_lock = threading.Lock()
+        # Its one open wait (SEC-08: a wait holds a thread here and looks at the daemon every LOOK
+        # seconds, so a run has one at a time): a new one ends it, answered [] at once.
+        self.waiting = threading.Event()
+        try:
+            self.mark(self.mine())
+        except (sessions.Failed, OSError):  # no daemon now: every session counts as changed at the first wait
+            pass
 
     # --- what it may start ---------------------------------------------------------------------
 
@@ -161,6 +189,112 @@ class Orchestrator:
                                     branch=meta.get("branch", ""), parent=self.run_id, env=self.env,
                                     effort=meta.get("effort", ""))  # at the effort it was started at
         return self.view(started["session"])
+
+    def delete(self, id):
+        """Stopped if it runs and gone from the session list, as the dashboard's Delete does; its
+        branch and its pull request stay as they are (nothing of its run is tidied up). The last
+        session of its run takes what its agent kept of the run on this machine with it."""
+        s = self._own(id)
+        self.held.remove(s["id"])
+        with self.seen_lock:
+            self.seen.pop(s["run_id"], None)
+        if not any(o["run_id"] == s["run_id"] for o in self.held.list()):
+            for failed in agents.forget_run(s["run_id"], env=self.env):
+                print(f"orchestrator: deleting run {s['run_id']}: {failed}", file=sys.stderr, flush=True)
+        return {"id": s["id"], "run_id": s["run_id"], "deleted": True}
+
+    # --- wait: a long poll on its sessions ----------------------------------------------------------
+
+    def _latest(self, listed):
+        """Its sessions by run: the live one of each, else the latest."""
+        found = {}
+        for s in sorted(listed, key=lambda s: (s["exit"] is None, s.get("started") or 0)):
+            found[s["run_id"]] = s
+        return found
+
+    def _pull(self, s):
+        """The open pull request on the branch a session works on, as the dashboard shows it: (url,
+        its CI status); None without one, UNKNOWN while its project was not described yet."""
+        project = (s.get("meta") or {}).get("project", "")
+        said = (self.described.get(project) or (0, None))[1]
+        if said is None:
+            return UNKNOWN
+        branch = (s.get("meta") or {}).get("branch") or next(
+            (b.get("branch") for b in said.get("branches") or [] if isinstance(b, dict) and b.get("run_id") == s["run_id"]), "")
+        items = [i for lst in said.get("lists") or [] for i in lst.get("items") or []] + list(said.get("run_items") or [])
+        for i in items:
+            if isinstance(i, dict) and i.get("branch") and (i["branch"] == branch or i.get("run_id") == s["run_id"]):
+                return (str(i.get("url") or ""), i.get("status"))
+        return None
+
+    def _describe(self, projects):
+        """Has each of those projects described again, in the background, whose last description is
+        older than its plugins asked for (web_poll; DESCRIBE without): a wait looks on meanwhile."""
+        for project in projects:
+            when, said = self.described.get(project, (None, None))
+            poll = (said or {}).get("poll")
+            every = max(10, poll) if isinstance(poll, (int, float)) and not isinstance(poll, bool) else DESCRIBE
+            with self.seen_lock:
+                if project in self.describing or (when is not None and time.monotonic() - when < every):
+                    continue
+                self.describing.add(project)
+            threading.Thread(target=self._described, args=(project, said), daemon=True).start()
+
+    def _described(self, project, said):
+        found = None
+        try:
+            found = self.describer(project, self.env)
+        finally:
+            with self.seen_lock:
+                self.described[project] = (time.monotonic(), found if found is not None else said)
+                self.describing.discard(project)
+
+    def _state(self, s):
+        """What of a session counts for a wait (ORC-97): which one it is, its events, its status, its
+        pull request's CI."""
+        return (s["id"], s.get("events"), self.view(s)["status"], self._pull(s))
+
+    def mark(self, listed):
+        """How these sessions are now: what the next wait compares with."""
+        with self.seen_lock:
+            for run_id, s in self._latest(listed).items():
+                self.seen[run_id] = self._state(s)
+
+    def _changed(self, s):
+        before, now = self.seen.get(s["run_id"]), self._state(s)
+        if before is None:
+            return True  # started since
+        if before[3] is UNKNOWN and now[3] is not UNKNOWN:  # its CI known now: seen as it is, not as a change
+            before = self.seen[s["run_id"]] = (*before[:3], now[3])
+        return before[:3] != now[:3] or (now[3] is not UNKNOWN and before[3] != now[3])
+
+    def _next(self, s):
+        """Where read goes on from (read's `next`), by the session's summary."""
+        n = s.get("events") or 0
+        return max(n - 1, 0) if s["exit"] is None and s.get("status") == "working" else n
+
+    def wait(self, ids=None, timeout=None):
+        """Answers once one of those sessions (every one it started, without ids) has changed since
+        the previous answer, or once `timeout` seconds have passed: the changed ones, [] for none.
+        One at a time: a wait asked while another is open replaces it (that one answers [] at once)."""
+        watched = None if ids is None else {self._own(i)["run_id"] for i in ids}
+        until = time.monotonic() + (WAIT if timeout is None else timeout)
+        with self.seen_lock:
+            self.waiting.set()  # the one open before this, if any, ends
+            ended = self.waiting = threading.Event()
+        while True:
+            listed = self.mine()
+            latest = {r: s for r, s in self._latest(listed).items() if watched is None or r in watched}
+            self._describe(sorted({(s.get("meta") or {}).get("project", "") for s in latest.values()} - {""}))
+            with self.seen_lock:
+                changed = [s for s in latest.values() if self._changed(s)]
+            if changed or time.monotonic() >= until:
+                self.mark(changed)
+                return [{"id": s["id"], "run_id": s["run_id"], "status": self.view(s)["status"], "next": self._next(s),
+                         **({"pull": {"url": p[0], "ci": p[1]}} if isinstance(p := self._pull(s), tuple) else {})}
+                        for s in sorted(changed, key=lambda s: s.get("started") or 0)]
+            if ended.wait(min(LOOK, max(until - time.monotonic(), 0))):
+                return []  # replaced by a newer wait, which answers what changed
 
     def handle(self, op, args):
         """An op of the contract, its arguments checked for their shape: its answer's value."""

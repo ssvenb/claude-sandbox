@@ -30,7 +30,7 @@ from infra import paths
 
 class Chat:
     """A session as the routes see it: what it is told, and what it says of itself."""
-    exit, project, run_id = None, "proj", "0a1b2c"
+    exit, project, group, parent, run_id = None, "proj", "", "", "0a1b2c"
 
     def __init__(self, sid="c1"):
         self.id, self.told, self.following, self.closed = sid, [], [], 0
@@ -222,6 +222,36 @@ def test_a_project_groups_session_is_deleted_with_no_plugins_to_ask(api, monkeyp
     assert api.get("/api/sessions/g1/plugins/p/commands/list").json() == {"result": None}
     state.sessions.pop("c1")
     assert api.delete("/api/sessions/g1").json() == {"failed": []} and forgotten == ["0a1b2c"] and state.sessions == {}
+
+
+def test_deleting_an_orchestrators_run_deletes_the_sessions_it_started_tidying_up_nothing_of_theirs(api, monkeypatch):
+    """ORC-103: each as WEB-104 does (stopped, forgotten, its run's servers and agent's copy gone),
+    their branches and pull requests left as they are; another orchestrator's and a person's stay."""
+    forgotten, tidied, ended = [], [], []
+    monkeypatch.setattr(sessions, "forget_run", lambda run_id: forgotten.append(run_id) or [])
+    monkeypatch.setattr(plugins, "offers", lambda s: ["close the pull request"])
+    monkeypatch.setattr(plugins, "tidy", lambda s, urls, offered: tidied.append((s.id, urls)) or [])
+    monkeypatch.setattr(plugins, "end_servers", lambda project, run_id: ended.append(run_id) or [])
+    lead = state.sessions["g1"] = group_chat()
+    lead.run_id = "abc123"
+    for sid, run_id, parent in (("k1", "111111", "abc123"), ("k2", "222222", "abc123"), ("k3", "333333", "ffffff")):
+        state.sessions[sid] = Chat(sid)
+        state.sessions[sid].run_id, state.sessions[sid].parent = run_id, parent
+    kids = [state.sessions["k1"], state.sessions["k2"]]
+    assert api.delete("/api/sessions/g1").json() == {"failed": []}
+    assert set(state.sessions) == {"c1", "k3"}
+    assert all(k.told == [("stop",)] for k in kids)
+    assert tidied == [("g1", []), ("k1", []), ("k2", [])]  # nothing of theirs tidied up
+    assert forgotten == ["abc123", "111111", "222222"] and ended == ["111111", "222222"]
+
+
+def test_an_orchestrators_session_whose_run_goes_on_leaves_its_sessions(api, monkeypatch):
+    monkeypatch.setattr(sessions, "forget_run", lambda run_id: [])
+    state.sessions["g1"], state.sessions["g2"] = group_chat("g1"), group_chat("g2")  # the same run, 0a1b2c
+    state.sessions["k1"] = Chat("k1")
+    state.sessions["k1"].run_id, state.sessions["k1"].parent = "111111", "0a1b2c"
+    api.delete("/api/sessions/g1")
+    assert "k1" in state.sessions
 
 
 def test_a_deleted_session_is_stopped_forgotten_and_its_run_tidied_as_asked(api, monkeypatch):

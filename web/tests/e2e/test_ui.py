@@ -411,11 +411,12 @@ def test_what_runs_in_the_background_has_a_panel_of_its_own_where_each_task_can_
 def test_the_first_message_is_a_card_with_its_project_and_start_button_under_the_text(board):
     card, field = (board.locator(sel).bounding_box() for sel in (".starter", ".starter textarea"))
     button = lambda: board.locator(".starter .bar button[type=submit]").bounding_box()  # noqa: E731
-    # The project's group, then its project, or all of them: an orchestrator.
+    # The project's group, then its project (the group's one, as it is: no "All projects"), then its branch (WEB-155, WEB-206).
     assert board.text_content(".starter .bar .pick[aria-label=Group]") == "work"
     assert choices(board, "Group") == ["work", "home"]
-    assert board.text_content(".starter .bar .pick[aria-label=Project]") == "proj"
-    assert choices(board, "Project") == ["All projects", "proj"]
+    assert board.text_content(".starter .bar .project") == "proj"
+    assert board.eval_on_selector_all(".starter .picks .pick, .starter .picks > span",
+                                      "es => es.map(e => e.getAttribute('aria-label') || e.className)") == ["Group", "project", "Branch"]
     before = button()
     assert before["y"] >= field["y"] + field["height"] and before["y"] + before["height"] <= card["y"] + card["height"]
     board.fill(".starter textarea", "one\ntwo\nthree\nfour")

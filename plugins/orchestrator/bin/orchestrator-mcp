@@ -11,6 +11,8 @@ from services.agent.container.mcp_tools import Tool, serve  # noqa: E402
 from services.delegation.container import delegation  # noqa: E402
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")  # the delegation contract's
+WAIT = 600    # seconds a wait may last, the delegation contract's most and its default
+MARGIN = 15   # seconds a wait's answer may take beyond its timeout, and over to the agent
 
 ID = {"type": "string", "description": "The session's id (or its run's), as list_sessions gives it."}
 
@@ -45,23 +47,66 @@ TOOLS = {
                           {"id": ID}, ["id"]),
     "stop_session": ("stop", "Stop a session: its sandbox ends, it stays listed, to resume.", {"id": ID}, ["id"]),
     "resume_session": ("resume", "Start a stopped session again, where it left off.", {"id": ID}, ["id"]),
+    "delete_session": ("delete", "Delete a session: stopped if it still runs, and gone from the session list. Its "
+                       "branch and its pull request stay as they are.", {"id": ID}, ["id"]),
+    "wait_sessions": ("wait", "Wait until one of your sessions changes (new events, another status, a new question, or "
+                      "another CI status of the open pull request on its branch) since the last answer to a wait, or "
+                      "until `timeout` seconds have passed. Returns each changed session's id, status and `next` (the "
+                      "`after` for read_session), and the pull request's CI where it has one; [] when none changed.",
+                      {"ids": {"type": "array", "items": ID, "minItems": 1, "maxItems": 100,
+                               "description": "The sessions to wait on. Leave it out for every session you started."},
+                       "timeout": {"type": "integer", "minimum": 0, "maximum": 600,
+                                   "description": "Seconds to wait at most (0 to 600; 600 when left out)."}},
+                      []),
 }
 
 
-def call(op, props):
-    """A tool's handler: the request, with the arguments it declares alone; a refusal is an error result."""
+def most(agent_limit=None):
+    """The longest wait it asks for: the contract's, or (an agent that gives a tool call at most
+    `agent_limit` seconds, whatever it is told: agent_mcp_tool_limit) short enough that the
+    answer is back before the agent gives up on the call (ORC-102)."""
+    if agent_limit is None:
+        return WAIT
+    return max(0, min(WAIT, agent_limit - MARGIN))
+
+
+def call(op, props, longest=WAIT):
+    """A tool's handler: the request, with the arguments it declares alone; a refusal is an error result.
+    A wait's timeout is at most `longest`, and that when it names none and `longest` is less than the
+    contract's default."""
     def handler(arguments):
+        args = {k: v for k, v in (arguments or {}).items() if k in props}
+        if op == "wait" and longest < WAIT:
+            timeout = args.get("timeout")
+            args["timeout"] = longest if not isinstance(timeout, int) or isinstance(timeout, bool) or timeout > longest else timeout
         try:
-            result = delegation.ask(op, **{k: v for k, v in (arguments or {}).items() if k in props})
+            result = delegation.ask(op, **args)
         except delegation.Refused as e:
             return f"Refused ({e.kind}): {e}", True
         return json.dumps(result, indent=1, ensure_ascii=False), False
     return handler
 
 
-def tools():
-    return [Tool(name, text, props, call(op, props), needed) for name, (op, text, props, needed) in TOOLS.items()]
+def tools(agent_limit=None):
+    longest = most(agent_limit)
+    found = []
+    for name, (op, text, props, needed) in TOOLS.items():
+        if op == "wait" and longest < WAIT:
+            props = {**props, "timeout": {**props["timeout"], "maximum": longest,
+                                          "description": f"Seconds to wait at most (0 to {longest}; {longest} when left out)."}}
+            text = text + f" This agent waits {longest} s at most."
+        found.append(Tool(name, text, props, call(op, props, longest), needed))
+    return found
+
+
+def parse(argv):
+    """--agent-limit SECONDS: how long the agent gives a tool call at most, where it cannot be told longer."""
+    if argv[:1] == ["--agent-limit"] and len(argv) == 2 and argv[1].isdigit():
+        return int(argv[1])
+    if argv:
+        raise SystemExit("usage: orchestrator-mcp [--agent-limit SECONDS]")
+    return None
 
 
 if __name__ == "__main__":
-    serve("orchestrator", tools())
+    serve("orchestrator", tools(parse(sys.argv[1:])))

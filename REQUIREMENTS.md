@@ -361,18 +361,21 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 ### Dashboard: starting a session
 
 - **WEB-27** The web UI home page shall be a dashboard of all the user's sandboxes.
-- **WEB-28** The dashboard shall show on top a box to start a session by writing its first message, with the project it is for beside it.
+- **WEB-28** The dashboard shall show on top a box to start a session by writing its first message, with the picks of what it starts beside it.
+- **WEB-206** The start box shall offer its picks in the order role, project group, project, branch.
 - **WEB-154** Where more than one project group exists, the start box shall offer a pick of the project group.
-- **WEB-155** The start box's project pick shall offer only the picked group's projects, and **All projects** (the group's run, ORC-74) where the pick is a project group.
+- **WEB-155** The start box's project pick shall offer only the picked group's projects.
+- **WEB-207** Where the picked role has the orchestrator plugin enabled for the picked project group (ORC-03), the start box shall offer no project pick and no branch pick: starting starts the group's run (ORC-74).
 - **WEB-29** Where more than one role exists, the start box shall offer the role the session runs as, defaulting to the first role.
-- **WEB-123** The start box shall let every project be started as every role.
-- **WEB-30** The start box shall offer a pick of the branch the session works on: **New branch** (the default: a branch of its own), or any branch of the chosen project's remote, with or without a pull request, on which the session works and pushes (`run.sh --branch`, given again on resume; GW-05, GW-11).
+- **WEB-123** The start box shall let every project be started as every role but one that has the orchestrator plugin enabled for the project's group (WEB-207).
+- **WEB-30** While the start box offers a project pick, it shall offer a pick of the branch the session works on: **New branch** (the default: a branch of its own), or any branch of the chosen project's remote, with or without a pull request, on which the session works and pushes (`run.sh --branch`, given again on resume; GW-05, GW-11).
 - **WEB-148** The start box's branch pick shall be searchable by the branch's name and its label.
 - **WEB-149** The start box shall list the branches by their last commit, newest first.
 - **WEB-150** Where a session pushed a branch, the start box shall label it with that session's role and title.
 - **WEB-151** Where a branch has an open pull request, the start box shall label it with the pull request's number.
 - **WEB-152** If the project's branches cannot be listed, then the start box shall say why and still offer **New branch**.
-- **WEB-153** Where an ended session has a branch, its view shall have a **Continue on this branch** button that opens the start box with the session's project and branch chosen.
+- **WEB-153** Where an ended session has a branch, its view shall have a **Continue on this branch** button that opens the start box with the session's role, project group, project and branch chosen.
+- **WEB-208** If an ended session's role is no longer in `roles.json`, or has the orchestrator plugin enabled for the session's project group, then its **Continue on this branch** shall open the start box with the first role of `roles.json` that has not, and with the session's project group, project and branch chosen.
 
 ### Dashboard: running sessions and projects
 
@@ -406,20 +409,20 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-125** When a listed pull request's or issue's tab is already open, the dashboard shall bring that tab to the front instead of opening another.
 - **WEB-42** Where `git-workspace` is enabled, the web UI shall recognise its per-run branches among the pull requests.
 - **WEB-126** While git-workspace is enabled and a run has a mirror of its checkout on this machine (MIR-01), the web UI shall list the files the run changed since it left its base branch, committed or not, untracked files included.
-- **WEB-161** The changed-files list shall show for each file its path, whether it was added, modified or deleted, and its lines added and removed.
-- **WEB-162** Where a changed file is binary, the changed-files list shall show "binary" in place of its line counts.
-- **WEB-163** While the chat's tab is in view, the web UI shall refresh the changed-files list every 3 s.
-- **WEB-164** When the user clicks a file in the changed-files list, the web UI shall show that file's diff over the chat.
-- **WEB-165** The web UI shall take a file's diff against the same base the changed-files list counts from.
-- **WEB-166** When the user closes the diff, the web UI shall show the chat again.
-- **WEB-167** The diff shall show only the changed parts, each with up to 3 unchanged lines before and after it.
-- **WEB-168** While on a wide screen, the diff shall show the old and the new lines side by side.
-- **WEB-169** While on a narrow screen, the diff shall show one column, with the removed lines above the added ones.
-- **WEB-170** While the diff is open, the web UI shall keep showing the file as it was when clicked.
-- **WEB-171** When the diff opens, the web UI shall show its first 1000 rows, changed and unchanged lines alike (side by side, a row pairs an old line with a new one).
-- **WEB-172** While rows of the diff are left unshown, the web UI shall offer a **Show 1000 more lines** button that shows the next 1000.
-- **WEB-173** If the changed-files list marks the file as binary, then the web UI shall say so in place of a diff, without asking the server.
-- **WEB-174** If the changed-files list counts more than 10,000 lines added and removed for the file, then the web UI shall say the changes are too large to show, without asking the server.
+- **WEB-192** The changed-files list shall show for each file its path, whether it was added, modified or deleted, and its lines added and removed.
+- **WEB-193** Where a changed file is binary, the changed-files list shall show "binary" in place of its line counts.
+- **WEB-194** While the chat's tab is in view, the web UI shall refresh the changed-files list every 3 s.
+- **WEB-195** When the user clicks a file in the changed-files list, the web UI shall show that file's diff over the chat.
+- **WEB-196** The web UI shall take a file's diff against the same base the changed-files list counts from.
+- **WEB-197** When the user closes the diff, the web UI shall show the chat again.
+- **WEB-198** The diff shall show only the changed parts, each with up to 3 unchanged lines before and after it.
+- **WEB-199** While on a wide screen, the diff shall show the old and the new lines side by side.
+- **WEB-200** While on a narrow screen, the diff shall show one column, with the removed lines above the added ones.
+- **WEB-201** While the diff is open, the web UI shall keep showing the file as it was when clicked.
+- **WEB-202** When the diff opens, the web UI shall show its first 1000 rows, changed and unchanged lines alike (side by side, a row pairs an old line with a new one).
+- **WEB-203** While rows of the diff are left unshown, the web UI shall offer a **Show 1000 more lines** button that shows the next 1000.
+- **WEB-204** If the changed-files list marks the file as binary, then the web UI shall say so in place of a diff, without asking the server.
+- **WEB-205** If the changed-files list counts more than 10,000 lines added and removed for the file, then the web UI shall say the changes are too large to show, without asking the server.
 - **WEB-175** If the diff cannot be fetched (the run's container is gone, say), then the web UI shall say so in place of the diff.
 - **WEB-43** Where `vs-code` is enabled, the web UI shall say where a run's checkout is.
 - **WEB-161** Where `git-workspace` is enabled, the dashboard shall show a pull request on the row of every listed ended run that works on the pull request's head branch: the run whose per-run branch it is and every run started on that branch (WEB-30), each on its latest session's row, and none for a run that has a running session.
@@ -931,25 +934,34 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
           "groupSettings": {"work": {"plugins": {
             "orchestrator": {"enabled": true, "maxSessions": 3, "roles": ["coder", "reviewer"]},
             "token-auth": {"tokens": [{"kind": "github-app", "auth": "lead", "access": "read"}]}}}}}}
-claude-sandbox --group work --role lead          # or pick the group and All projects in the dashboard's start box
+claude-sandbox --group work --role lead          # or pick the role lead and the group work in the dashboard's start box
 ```
 
 - **ORC-51** When `claude-sandbox --group <group> --role <role>` is run, run.sh shall start the project group's run.
-- **ORC-74** When the user starts a session on **All projects** of a project group in the dashboard's start box (WEB-155), the web UI shall start the group's run.
+- **ORC-74** When the user starts a session in the dashboard's start box with a role picked that has the orchestrator plugin enabled for the picked project group (WEB-207), the web UI shall start the group's run as that role, which the orchestrators band shows (WEB-167).
 - **ORC-52** A project group's run shall be configured by the system's settings, the group's settings and what its role assigns the group, and by no project's settings.
 - **ORC-53** A project group's run shall get the tokens its role assigns for the group (`token-auth`'s `tokens`, a role setting per group), as for any run of that role.
 - **ORC-54** Where a project group's run has a GitHub App token, the orchestrator shall mint the `github-token` for every repository of the App, read-only plus issues.
 
 #### Tools
 
-- **ORC-55** The orchestrator shall have an MCP server `orchestrator` with the tools `group`, `start_session` {project, role, task, branch?, effort?}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session` and `resume_session`.
+- **ORC-55** The orchestrator shall have an MCP server `orchestrator` with the tools `group`, `start_session` {project, role, task, branch?, effort?}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session`, `resume_session`, `delete_session` {id} and `wait_sessions` {ids?, timeout?}.
 - **ORC-81** Where `start_session` names a `branch`, the session it starts shall work on that existing branch of the project's repo and may push to it, as `run.sh --branch` does (GW-05, GW-11), rather than cut a branch of its own.
 - **ORC-82** If `start_session`'s `branch` is not a branch name (1 to 200 letters, digits, `/`, `.`, `_`, `-`; not starting with `-`, `.` or `/`; not ending with `.`, `/` or `.lock`; no `..` or `//`), then the delegation service shall refuse the request.
 - **ORC-84** Where `start_session` names an `effort`, the session it starts shall run its agent at that reasoning effort rather than at its role's (SET-57).
 - **ORC-86** When the orchestrator resumes a session it started with an `effort`, the resumed session shall run its agent at that effort again.
 - **ORC-85** If `start_session`'s `effort` is not one of `low`, `medium`, `high`, `xhigh`, `max`, then the delegation service shall refuse the request.
 - **ORC-57** The `read_session` tool shall return a `next` value saying where to continue reading from.
-- **ORC-75** The orchestrator's tools shall not push its sessions' changes to it: it learns of them by reading them again.
+- **ORC-94** When the orchestrator calls `delete_session` with the id of a session it started, the delegation service shall delete that session as the dashboard's **Delete** does (WEB-104): stop it if it still runs and remove it from the session list.
+- **ORC-95** The `delete_session` tool shall leave the deleted session's branch and its pull request as they are.
+- **ORC-96** When the orchestrator calls `wait_sessions`, the delegation service shall answer once one of the sessions it waits on (those `ids` names, else every session the orchestrator started) has changed, or once `timeout` seconds have passed, whichever comes first.
+- **ORC-97** A session shall count as changed for `wait_sessions` when it has new events, its status changes, it asks a new question, or the CI status of the open pull request on its branch (as the dashboard shows it, WEB-163) changes.
+- **ORC-98** The `wait_sessions` tool shall return each changed session's id, its status and its `next` (ORC-57), and an empty list when the timeout ran out with no change.
+- **ORC-99** When `wait_sessions` is called while a session it waits on has changed since the delegation service's previous answer to `wait_sessions` for that orchestrator (since the run's socket opened, before the first), the delegation service shall answer at once.
+- **ORC-100** Where `wait_sessions` names no `timeout`, the delegation service shall wait at most 600 s.
+- **ORC-101** If `wait_sessions`' `timeout` is not a whole number of seconds from 0 to 600, then the delegation service shall refuse the request.
+- **ORC-102** The orchestrator's agent shall not time out a `wait_sessions` call before the delegation service answers it.
+- **ORC-75** The orchestrator's tools shall not push its sessions' changes to it: it learns of them by asking (`list_sessions`, `read_session`, `wait_sessions`).
 
 #### Delegation service
 
@@ -968,7 +980,7 @@ claude-sandbox --group work --role lead          # or pick the group and All pro
 - **ORC-77** If an orchestrator run's host stage is gone, then the delegation service shall close the run's socket by itself.
 - **ORC-63** If the delegation service is not running when an orchestrator run starts, then the orchestrator plugin shall refuse the run, with a message saying how to start the service.
 - **ORC-64** When the delegation service restarts, it shall open again the sockets it had opened, where the containers have them.
-- **ORC-65** The delegation service shall check every request on the host and refuse it unless: the project is one of the group's; the role is not the orchestrator's own role, and is one of `roles` when `roles` is set; a session asked about is one this orchestrator started (its `parent`); and no more than `maxSessions` of its sessions run at once.
+- **ORC-65** The delegation service shall check every request on the host and refuse it unless: the project is one of the group's; the role is not the orchestrator's own role, and is one of `roles` when `roles` is set; a session asked about (`delete_session`'s `id` and `wait_sessions`' `ids` included) is one this orchestrator started (its `parent`); and no more than `maxSessions` of its sessions run at once.
 - **ORC-66** The delegation service shall trust nothing the socket carries: names and text shall be treated as data.
 
 #### Sessions it starts
@@ -979,11 +991,19 @@ claude-sandbox --group work --role lead          # or pick the group and All pro
 - **ORC-69** The web UI shall let a person watch, write to and answer the questions of an orchestrator's session.
 - **ORC-79** When both a person and the orchestrator answer a question, the sandbox shall settle it by whoever answers first.
 - **ORC-70** The briefing of a session started by the orchestrator shall open by saying an agent started it, not a person.
-- **ORC-71** When the orchestrator stops or is deleted, the sessions it started shall keep running.
+- **ORC-71** When the orchestrator stops, the sessions it started shall keep running.
+- **ORC-103** When the user deletes an orchestrator run (WEB-104), the web UI shall delete every session that run started as WEB-104 does, and leave their branches and pull requests as they are.
 - **ORC-72** When an orchestrator run is resumed (the same run), the orchestrator shall list again the sessions it started.
 - **ORC-80** When an orchestrator run is resumed, the orchestrator shall be able to resume the sessions it started that were stopped.
 - **ORC-73** Where `roles` is not set, the orchestrator shall be able to start sessions with any role but its own (e.g. a reviewer that may merge what its coder sessions opened); where it is set, ORC-05 applies.
 - **ORC-83** The settings form shall show the orchestrator's `roles` as a checkbox per role of `roles.json` but the one being edited, every box ticked while `roles` is unset (ORC-73, WEB-156).
+
+#### Example role
+
+- **ORC-104** The example orchestrator role (`examples/roles/lead.json`) shall brief the orchestrator to finish no repository's work before the pull request to the repository's default branch has green CI.
+- **ORC-105** The example orchestrator role shall brief the orchestrator to check its sessions for changes with `wait_sessions` throughout, and not with `sleep` between reads.
+- **ORC-106** The example orchestrator role shall brief the orchestrator to delete every session it started (`delete_session`) once it has given the user its summary.
+- **ORC-107** The example orchestrator role shall brief the orchestrator to check whether each pull request's branch merges into the repository's default branch without conflicts, and, where it does not, to tell the coder session to rebase the branch on the default branch.
 
 ### gcp-vm
 

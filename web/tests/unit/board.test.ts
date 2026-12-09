@@ -27,6 +27,27 @@ describe('board', () => {
     expect(tiedItems(s, {}, live).map(i => i.url)).toEqual(['port']);
   });
 
+  it("puts a pull request on the row of every run on its head branch, its own and those started on it, once per run (WEB-161)", () => {
+    const pr = item({ url: 'pr', run_id: '0a1b2c', branch: 'claude-code/20261201-0a1b2c' });
+    const theirs = item({ url: 'theirs', branch: 'fix/login' }), other = item({ url: 'other', branch: 'elsewhere' });
+    const plugins = { demo: project({
+      lists: [{ title: 'Pull requests', items: [pr, theirs, other] }],
+      branches: [{ branch: 'claude-code/20261201-0a1b2c', run_id: '0a1b2c' }],
+    }) };
+    const own = session({ id: 'own', exit: 0 });
+    const onIt = session({ id: 'on', run_id: 'beef01', branch: 'claude-code/20261201-0a1b2c' });
+    const older = session({ id: 'older', run_id: 'beef02', branch: 'fix/login', exit: 0, started: 1 });
+    const latest = session({ id: 'latest', run_id: 'beef02', branch: 'fix/login', exit: 0, started: 2 });
+    const s = state([own, onIt, older, latest]);
+    expect(tiedItems(s, plugins, own).map(i => i.url)).toEqual(['pr']);
+    expect(tiedItems(s, plugins, onIt).map(i => i.url)).toEqual(['pr']);
+    expect(tiedItems(s, plugins, latest).map(i => i.url)).toEqual(['theirs']);
+    expect(tiedItems(s, plugins, older)).toEqual([]);
+    // No run on its branch: in the project's list (WEB-162).
+    expect(listedIn(s, 'demo', plugins.demo)).toEqual([{ title: 'Pull requests', items: [other] }]);
+    expect(listedIn(state([]), 'demo', plugins.demo)).toEqual([{ title: 'Pull requests', items: [pr, theirs, other] }]);
+  });
+
   it('puts the sessions waiting on you first, then the busiest, the latest first among equals', () => {
     const s = state([
       session({ id: 'idle', status: 'idle', started: 5 }),

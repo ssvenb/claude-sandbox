@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dashboard from '@ui/pages/Dashboard';
 import { fireEvent } from '@testing-library/react';
-import { project, serve, session, state } from './fixtures';
+import { item, project, serve, session, state } from './fixtures';
 
 describe('Dashboard', () => {
   beforeEach(() => {
@@ -50,5 +50,22 @@ describe('Dashboard', () => {
     fireEvent.click(screen.getByRole('option', { name: 'other' }));
     fireEvent.click(screen.getByRole('button', { name: /Continue on this branch/ }));
     expect(screen.getByRole('button', { name: 'Branch' }).textContent).toBe('claude-code/20261201-abcdef');
+  });
+
+  it("shows a pull request on the row of each run on its head branch, running or ended, and lists it only while none is (WEB-161, WEB-162)", async () => {
+    const pr = item({ url: 'https://example.com/pr/7', ref: '#7', title: 'Fix the login', branch: 'fix/login', section: 'Pull requests' });
+    const lone = item({ url: 'https://example.com/pr/8', ref: '#8', title: 'Lone', branch: 'lone', section: 'Pull requests' });
+    const server = serve({
+      'GET /api/state': state([
+        session({ id: 'r', run_id: 'aaaaaa', branch: 'fix/login', title: 'Running on it' }),
+        session({ id: 'd', run_id: 'bbbbbb', branch: 'fix/login', title: 'Ended on it', exit: 0 }),
+      ]),
+      'GET /api/projects/demo': project({ lists: [{ title: 'Pull requests', items: [pr, lone] }] }),
+    });
+    vi.stubGlobal('fetch', vi.fn(server.fetch));
+    const { container } = render(<Dashboard />);
+    await vi.waitFor(() => expect(container.querySelectorAll('a[href="https://example.com/pr/7"]').length).toBe(2));
+    expect(container.querySelector('.running a[href="https://example.com/pr/7"]')).toBeTruthy();
+    expect(container.querySelectorAll('a[href="https://example.com/pr/8"]').length).toBe(1);
   });
 });

@@ -363,7 +363,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 ### Dashboard: running sessions and projects
 
 - **WEB-31** The dashboard shall show, under the start box on the left, what is **running now**, grouped by project, as a **window** per running session, with the sessions waiting on the user's answer first.
-- **WEB-32** Each running session's window shall say what it was asked and what it is doing right now, with its pull request, its demo server and, top right, its stop button.
+- **WEB-32** Each running session's window shall say what it was asked and what it is doing right now, with the pull request of the branch it works on (WEB-161), its demo server and, top right, its stop button.
 - **WEB-33** While no session is running, the dashboard shall omit the running-now side and let the projects take the width.
 - **WEB-34** The dashboard shall show on the right every listed **project** with what its plugins list (its issues), its ended sessions at the foot of its panel, and a **+** button for a new session (`run.sh --project <name> --chat`).
 - **WEB-35** The web UI shall not offer a shell on the host machine, since the server runs as the user and a shell would be the user's account to anyone who reaches the page.
@@ -381,6 +381,8 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-42** Where `git-workspace` is enabled, the web UI shall recognise its per-run branches among the pull requests.
 - **WEB-126** Where `git-workspace` is enabled, the web UI shall list the files a run changed (left of its chat on a wide screen, behind a button in its header on a narrow one).
 - **WEB-43** Where `vs-code` is enabled, the web UI shall say where a run's checkout is.
+- **WEB-161** Where `git-workspace` is enabled, the dashboard shall show a pull request on the row of every listed run, running or ended, that works on the pull request's head branch: the run whose per-run branch it is and every run started on that branch (WEB-30), each run's on its one row (its running session, else its latest).
+- **WEB-162** While no listed run works on an open pull request's head branch, the dashboard shall list the pull request under its project's pull requests.
 - **WEB-44** When a pull request is on a per-run branch (`<prefix>/<date>-<RUN_ID>`), the dashboard shall give it a **Resume** button that runs `run.sh --resume <RUN_ID>`.
 - **WEB-127** The dashboard shall give each ended session in the list a **Resume** button.
 - **WEB-45** When the user clicks an issue's **Resolve**, the web UI shall start a new session whose first message (`run.sh --task`) names the issue and tells the agent to read it with `gh issue view`, fix it with tests, push and open a pull request that closes it, so that the agent begins on it straight away.

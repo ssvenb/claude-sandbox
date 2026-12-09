@@ -1163,7 +1163,7 @@ The agent controls it with its `dev-server` MCP tools (`status`, `start`, `stop`
 
 ### Orchestrator: tools and delegation contract
 
-- **Its tools** are the MCP server `orchestrator` (`plugins/orchestrator/bin/orchestrator-mcp`): `group`, `start_session` {project, role, task, branch?}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session`, `resume_session`. Each is a request of the delegation contract (`src/services/delegation`), asked over the socket its host stage mounted read-only at `/run/delegation`: the run's capability, which nothing else has.
+- **Its tools** are the MCP server `orchestrator` (`plugins/orchestrator/bin/orchestrator-mcp`): `group`, `start_session` {project, role, task, branch?, effort?}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session`, `resume_session`. Each is a request of the delegation contract (`src/services/delegation`), asked over the socket its host stage mounted read-only at `/run/delegation`: the run's capability, which nothing else has.
 
 ### Orchestrator: delegation service
 

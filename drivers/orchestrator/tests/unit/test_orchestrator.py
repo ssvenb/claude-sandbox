@@ -100,6 +100,21 @@ def test_a_start_on_a_branch_works_on_that_branch(orch):
     assert [kw["branch"] for *_, kw in orch.held.asked] == ["claude-code/20261207-abcdef", ""]
 
 
+def test_a_start_at_an_effort_has_the_session_reason_at_it(orch):
+    """ORC-84: picked for the new session, as the composer picks it; without one, its profile's."""
+    ask(orch, "start", project="api", role="coder", task="Hard one", effort="high")
+    ask(orch, "start", project="app", role="reviewer", task="Easy one")
+    [(_, *_), tell, (run, *_)] = orch.held.asked
+    assert tell == ("tell", "new0", {"type": "effort", "level": "high"}) and run == "run"
+
+
+@pytest.mark.parametrize("effort", ["", "medium ", "ultra", "HIGH", 3, True])
+def test_a_start_at_an_effort_that_is_none_is_refused(orch, effort):
+    """ORC-85, ORC-66: checked as data before anything starts."""
+    refused(orch, "start", "invalid", "effort", project="api", role="coder", task="x", effort=effort)
+    assert orch.held.asked == []
+
+
 @pytest.mark.parametrize("branch", ["-x", "a..b", "../main", "/abs", "a b", "x.lock", "a//b", "a.", "a/", "x" * 201, "", 7])
 def test_a_start_on_a_branch_that_is_no_branch_is_refused(orch, branch):
     """ORC-82, ORC-66: the name is checked as data before anything starts."""

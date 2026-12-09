@@ -104,12 +104,14 @@ class Orchestrator:
                 "roles": [{"name": n, **r} for n, r in self.roles().items()], "max": self.max,
                 "running": sum(1 for s in self.mine() if s["exit"] is None)}
 
-    def start(self, project, role, task, branch=None):
+    def start(self, project, role, task, branch=None, effort=None):
         with self.lock:
             self._may(project, role)
             self._room()
             started = self.held.run(project, "run", secrets.token_hex(3), role=role, task=task, branch=branch or "",
                                     parent=self.run_id, env=self.env)
+            if effort:  # picked while it boots: the daemon sends it ahead of the task, as the composer's pick
+                self.held.tell(started["session"]["id"], {"type": "effort", "level": effort})
         return self.view(started["session"])
 
     def list_(self):

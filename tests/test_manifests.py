@@ -285,15 +285,28 @@ def test_every_example_is_a_file_of_its_layer(checked):
 
 
 def test_the_example_roles_are_the_coder_the_reviewer_the_requirements_engineer_and_their_orchestrator():
-    """Each a roles.json of one role, named after its file, briefed; the lead orchestrates the coder and the reviewer."""
+    """Each a roles.json of one role, named after its file, briefed; the lead orchestrates the requirements
+    engineer, the coder and the reviewer, in that order, reading only."""
     for path in EXAMPLES.glob("roles/*.json"):
         [(name, role)] = json.loads(path.read_text()).items()
         assert name == path.stem and role["briefing"].strip(), path
     assert sorted(p.stem for p in EXAMPLES.glob("roles/*.json")) == ["coder", "lead", "requirements-engineer", "reviewer"]
-    lead = json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]["groupSettings"]["personal"]["plugins"]["orchestrator"]
-    assert lead["enabled"] and lead["roles"] == ["coder", "reviewer"]
+    lead = json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]
+    plugins = lead["groupSettings"]["personal"]["plugins"]
+    assert plugins["orchestrator"]["enabled"] and plugins["orchestrator"]["roles"] == ["requirements-engineer", "coder", "reviewer"]
+    assert [t["access"] for t in plugins["token-auth"]["tokens"]] == ["read"]  # it writes nothing but issues (ORC-54)
+    steps = [lead["briefing"].index(f"**{step}.**") for step in ("Requirements", "Code", "Review")]
+    assert steps == sorted(steps) and "question tool" in lead["briefing"] and "`effort`" in lead["briefing"]
     engineer = json.loads((EXAMPLES / "roles/requirements-engineer.json").read_text())["requirements-engineer"]["briefing"]
     assert "question tool" in engineer and "EARS" in engineer  # asks with its tool, writes EARS with stable IDs
+
+
+def test_the_example_group_runs_fable_at_medium_effort_by_default():
+    """The group's profile: every session of it, its orchestrator among them, on Fable at medium (SET-49)."""
+    group = json.loads((EXAMPLES / "groups/personal.json").read_text())
+    [profile] = [p for p in json.loads((EXAMPLES / "settings.json").read_text())["agents"]["claude"]["profiles"]
+                 if p["name"] == group["agentProfile"]]
+    assert group["agent"] == "claude" and (profile["model"], profile["effort"]) == ("claude-fable-5-2", "medium")
 
 
 def test_this_projects_demo_setup_writes_a_demo_of_its_own_layers(checked, tmp_path, monkeypatch):

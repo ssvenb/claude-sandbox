@@ -105,6 +105,8 @@ def test_it_says_its_tools_with_their_parameters(mcp):
     assert list(tools) == ["group", "start_session", "list_sessions", "read_session", "send_message", "answer_question",
                            "interrupt_session", "stop_session", "resume_session"]
     assert tools["start_session"]["inputSchema"]["required"] == ["project", "role", "task"]
+    # ORC-84: the effort it may pick for a session, the delegation contract's levels
+    assert tools["start_session"]["inputSchema"]["properties"]["effort"]["enum"] == ["low", "medium", "high", "xhigh", "max"]
     assert set(tools["read_session"]["inputSchema"]["properties"]) == {"id", "after"}
 
 

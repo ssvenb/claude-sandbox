@@ -10,6 +10,8 @@ sys.path.insert(0, os.environ.get("SANDBOX_LIB") or "/usr/local/lib/sandbox")
 from services.agent.container.mcp_tools import Tool, serve  # noqa: E402
 from services.delegation.container import delegation  # noqa: E402
 
+EFFORTS = ("low", "medium", "high", "xhigh", "max")  # the delegation contract's
+
 ID = {"type": "string", "description": "The session's id (or its run's), as list_sessions gives it."}
 
 # name: (the contract's op, what it does, its parameters, which of them it needs)
@@ -22,7 +24,9 @@ TOOLS = {
                        "role": {"type": "string", "description": "One of the roles you may start."},
                        "task": {"type": "string", "description": "Its first message: what to do, and what done means."},
                        "branch": {"type": "string", "description": "An existing branch of the project's repo to work on and "
-                                  "push to (a pull request's, or one another session pushed). Leave it out for a branch of its own."}},
+                                  "push to (a pull request's, or one another session pushed). Leave it out for a branch of its own."},
+                       "effort": {"type": "string", "enum": list(EFFORTS), "description": "Its reasoning effort. Leave it "
+                                  "out for its profile's (the group's agent profile; medium by default)."}},
                       ["project", "role", "task"]),
     "list_sessions": ("list", "The sessions you started, running and ended, with their status.", {}, []),
     "read_session": ("read", "A session's status, its conversation from the event index `after` on (what it said, the "

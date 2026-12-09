@@ -124,3 +124,10 @@ def test_an_orchestrator_starts_a_session_reads_it_answers_its_question_and_stop
     assert resumed["run_id"] == listed["run_id"] and resumed["status"] in ("starting", "working", "idle")
     [again] = world.held.list()
     assert again["meta"]["parent"] == "abc123" and again["meta"]["kind"] == "resume"
+
+
+def test_a_session_started_at_an_effort_reasons_at_it(world):
+    """ORC-84: the pick reaches its agent, which says it took it."""
+    started, _ = world.tool("start_session", project="app", role="coder", task="hard", effort="high")
+    world.until(started["id"], lambda r: r["session"]["status"] == "idle")
+    assert world.held.snapshot(started["id"])["info"]["effort"] == "high"

@@ -21,7 +21,7 @@ token — and each run works on its own
 echo '{"groups": ["work"], "agents": {"claude": {"profiles": [{"name": "team", "auth": "team-token", "model": "opus"}]}}}' \
   > ~/.config/claude-sandbox/settings.json
 # a group may have settings of its own, which every project of it shares: which agent runs, with
-# which profile (its first unless it names another), who works on the repo (its branch prefix,
+# which profile (none, on the defaults, unless it names one), who works on the repo (its branch prefix,
 # commit author, branch guard)
 mkdir -p ~/.config/claude-sandbox/groups
 echo '{"agent": "claude", "agentProfile": "team", "plugins": {"git-workspace": {"branchPrefix": "work"}}}' \

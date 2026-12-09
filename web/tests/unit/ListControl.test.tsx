@@ -78,7 +78,7 @@ describe('ListControl', () => {
     expect(container.querySelectorAll('.item .toggle')[1]!.getAttribute('aria-expanded')).toBe('true');
   });
 
-  it('moves an object entry up, its order kept (an agent\'s profiles, its first the default: WEB-159)', () => {
+  it('moves an object entry up, its order kept (an agent\'s profiles in order: WEB-159)', () => {
     const items = { type: 'object' as const, title: 'name', fields: [{ key: 'name', type: 'string' as const }] };
     const { draft } = control({ type: 'list', items }, [{ name: 'a' }, { name: 'b' }, { name: 'c' }]);
     expect(screen.queryByRole('button', { name: 'Move a up' })).toBeNull();  // the first has nowhere to go

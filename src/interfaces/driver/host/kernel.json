@@ -34,7 +34,7 @@
       "section": "agent",
       "type": "enum",
       "label": "Agent profile",
-      "description": "Which of the agent's profiles (the menu's Agents) its sessions run with. Unset: its first.",
+      "description": "Which of the agent's profiles (the menu's Agents) its sessions run with. Unset: none, on the defaults and this machine's login.",
       "choicesOf": "agent"
     },
     {

@@ -218,7 +218,7 @@ def check_profiles(system: dict, where: str) -> None:
 
 def lay_profile(env: dict, project: Project, system: dict, owners, pinned: dict | None = None) -> None:
     """Picks the run's agent (the group's "agent", default claude) and its profile (the group's
-    "agentProfile", else the agent's first; none, without any), or the `pinned` ones, and lays the
+    "agentProfile"; none where it names none), or the `pinned` ones, and lays the
     profile's settings into the run's configuration where each is declared: the sandbox's own
     (agentVersion) at the top, the agent's in its section."""
     config = project.config or {}
@@ -234,7 +234,7 @@ def lay_profile(env: dict, project: Project, system: dict, owners, pinned: dict 
         whose = "The run was started with" if pinned else f"Group '{project.group}' names"
         raise Die(f"{whose} the profile '{wanted}' of the {agent} agent, which has none of that name"
                   f" in {scopes.system_file(env)} (its profiles: {', '.join(names) or 'none'}).")
-    profile = next((p for p in profiles if p["name"] == wanted), profiles[0] if profiles and not pinned else {})
+    profile = next((p for p in profiles if p["name"] == wanted), {})
     project.agent, project.profile = agent, profile.get("name", "")
     if not profile and not pinned:
         return

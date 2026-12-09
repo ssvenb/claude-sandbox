@@ -384,7 +384,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-163** Where a running session's branch has an open pull request, the dashboard shall show the pull request, with its CI status, on that branch's heading in running now.
 - **WEB-209** Where a running session has a demo (DEV-74), the dashboard shall show a **demo** tag on the heading of the session's branch in running now, beside the pull request's (WEB-163).
 - **WEB-210** When the user clicks a branch's **demo** tag, the web UI shall open the demo at the address the demo button in the session's chat opens (behind `serve-oauth.sh`, the demo's subdomain, WEB-20).
-- **WEB-211** While a running session with a demo has no branch known (WEB-166), the dashboard shall show its **demo** tag in the session's window instead.
+- **WEB-211** While a running session with a demo has no branch known (WEB-166), the dashboard shall show no **demo** tag for it, neither on a heading nor in the session's window, until its branch is known: the demo button in the session's chat (DEV-60) reaches the demo meanwhile.
 - **WEB-164** The dashboard shall list a project's branches in running now by the latest start of their running sessions, newest first.
 - **WEB-165** The dashboard shall list a branch's running sessions with those waiting on the user's answer first, then working, starting and idle ones, the newer first within each.
 - **WEB-166** While a running session's branch is not known, the dashboard shall show its window under its project, after the project's branches, with no branch heading.

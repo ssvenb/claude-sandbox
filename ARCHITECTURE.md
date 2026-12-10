@@ -326,7 +326,8 @@ What the plugins have for the agent on the way goes through the agent service
   no server's config raises says so from its agent stage with **`agent_mcp_tool_limit SECONDS`** (deepseek: dsh's MCP
   client gives an ACP session's servers 60 s), and a plugin whose tool is a long poll reads it (`agent_mcp_tool_limit`,
   no argument) to keep within it (the orchestrator's `orchestrator-mcp --agent-limit`, whose waits then last 15 s less). A plugin writes one with
-  `src/services/agent/container/mcp_tools.py`. What the agent must *know* before it acts (its
+  `src/services/agent/container/mcp_tools.py`, which runs its tool calls one at a time, in order, and leaves one the agent
+  cancels (`notifications/cancelled`) to end on its own, unanswered, so that a long poll cancelled holds up no call after it (ORC-109). What the agent must *know* before it acts (its
   branch, its sudo, its tokens) stays in the briefing.
 - **`agent_launch_wrap COMMAND`** has the agent started by a wrapper: `$AGENT_LAUNCH_CMD`, which is
   empty for the agent's own default (`claude`, `copilot`).
@@ -1285,7 +1286,7 @@ Only a run whose role has `demo` on gets the demo (DEV-74), and only one running
 
 ### Orchestrator: tools and delegation contract
 
-- **Its tools** are the MCP server `orchestrator` (`plugins/orchestrator/bin/orchestrator-mcp`): `group`, `start_session` {project, role, task, branch?, effort?}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session`, `resume_session`, `delete_session` {id}, `wait_sessions` {ids?, timeout?} (a long poll the service holds until one of its sessions changes or the timeout, at most 600 s, runs out: ORC-96..ORC-102; the agent waits 900 s for it, and an agent that cannot be told to wait that long (`agent_mcp_tool_limit`) is asked waits short enough for it). Each is a request of the delegation contract (`src/services/delegation`), asked over the socket its host stage mounted read-only at `/run/delegation`: the run's capability, which nothing else has.
+- **Its tools** are the MCP server `orchestrator` (`plugins/orchestrator/bin/orchestrator-mcp`): `group`, `start_session` {project, role, task, branch?, effort?}, `list_sessions`, `read_session` {id, after}, `send_message`, `answer_question`, `interrupt_session`, `stop_session`, `resume_session`, `delete_session` {id}, `wait_sessions` {ids?, timeout?} (a long poll the service holds until one of its sessions changes or the timeout, at most 600 s, runs out: ORC-96..ORC-102; one whose asker hung up, which the service sees on its socket, ends unanswered and leaves what changed for the next: ORC-108; the agent waits 900 s for it, and an agent that cannot be told to wait that long (`agent_mcp_tool_limit`) is asked waits short enough for it). Each is a request of the delegation contract (`src/services/delegation`), asked over the socket its host stage mounted read-only at `/run/delegation`: the run's capability, which nothing else has.
 
 ### Orchestrator: delegation service
 

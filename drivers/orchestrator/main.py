@@ -29,8 +29,10 @@ import argparse
 import json
 import os
 import secrets
+import select
 import shutil
 import signal
+import socket
 import socketserver
 import subprocess
 import sys
@@ -273,10 +275,12 @@ class Orchestrator:
         n = s.get("events") or 0
         return max(n - 1, 0) if s["exit"] is None and s.get("status") == "working" else n
 
-    def wait(self, ids=None, timeout=None):
+    def wait(self, ids=None, timeout=None, gone=lambda: False):
         """Answers once one of those sessions (every one it started, without ids) has changed since
         the previous answer, or once `timeout` seconds have passed: the changed ones, [] for none.
-        One at a time: a wait asked while another is open replaces it (that one answers [] at once)."""
+        One at a time: a wait asked while another is open replaces it (that one answers [] at once).
+        One whose asker is `gone` (hung up: the agent gave up on the call) ends, its changes kept for
+        the next wait (ORC-108)."""
         watched = None if ids is None else {self._own(i)["run_id"] for i in ids}
         until = time.monotonic() + (WAIT if timeout is None else timeout)
         with self.seen_lock:
@@ -288,6 +292,8 @@ class Orchestrator:
             self._describe(sorted({(s.get("meta") or {}).get("project", "") for s in latest.values()} - {""}))
             with self.seen_lock:
                 changed = [s for s in latest.values() if self._changed(s)]
+            if gone():
+                return []  # nobody reads this answer: what changed stays for the next wait
             if changed or time.monotonic() >= until:
                 self.mark(changed)
                 return [{"id": s["id"], "run_id": s["run_id"], "status": self.view(s)["status"], "next": self._next(s),
@@ -296,9 +302,12 @@ class Orchestrator:
             if ended.wait(min(LOOK, max(until - time.monotonic(), 0))):
                 return []  # replaced by a newer wait, which answers what changed
 
-    def handle(self, op, args):
-        """An op of the contract, its arguments checked for their shape: its answer's value."""
+    def handle(self, op, args, gone=None):
+        """An op of the contract, its arguments checked for their shape: its answer's value. A wait
+        ends early once `gone` says its asker hung up."""
         do = {"group": self.group_, "list": self.list_}.get(op) or getattr(self, op)
+        if op == "wait" and gone is not None:
+            args = {**args, "gone": gone}
         try:
             return do(**args)
         except (sessions.NotFound, sessions.Conflict, ValueError) as e:
@@ -347,6 +356,17 @@ def open_question(events):
     return None
 
 
+def hung_up(conn):
+    """Whether the other end of a request's connection closed it: it sends its one line, then
+    reads the answer, so anything to read now is its end."""
+    try:
+        if not select.select([conn], [], [], 0)[0]:
+            return False
+        return conn.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):
+        return True
+
+
 class Server(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
 
@@ -360,7 +380,7 @@ class Handler(socketserver.StreamRequestHandler):
         line = self.rfile.readline(delegation.TEXT * 4 + 1)
         try:
             op, args = delegation.request(line)
-            answer = delegation.ok(self.server.orchestrator.handle(op, args))
+            answer = delegation.ok(self.server.orchestrator.handle(op, args, gone=lambda: hung_up(self.connection)))
         except delegation.Refused as e:
             answer = delegation.refusal(e)
         except Exception as e:  # noqa: BLE001  the server stays up for the next request

@@ -3,6 +3,7 @@ over it, the daemon in this process and its sessions held by no holder."""
 import base64
 import json
 import socket
+import sys
 import threading
 import time
 
@@ -298,3 +299,14 @@ def test_a_daemon_that_closes_hangs_up_on_whoever_is_attached(served):
     served.close()
     assert list(messages) == []  # it ends, without a word: what the session prints from here on is its holder's to keep
     until(lambda: not s.listeners)
+
+
+def test_a_daemon_that_gives_up_at_its_start_is_a_failure_saying_what_it_said_at_once(tmp_path):
+    class GivesUp(client.Client):
+        def _command(self, script):
+            return [sys.executable, "-c", "import sys; print('earlier', flush=True); sys.exit('❌ session daemon: it will not')"]
+    began = time.monotonic()
+    with pytest.raises(client.Failed) as failed:
+        GivesUp(tmp_path / "sessions").list()
+    assert str(failed.value) == f"the session daemon did not start: ❌ session daemon: it will not (see {tmp_path / 'sessions/daemon.log'})"
+    assert time.monotonic() - began < client.STARTING  # not the whole wait

@@ -179,6 +179,23 @@ if [ -n "$GROUP" ]; then
   ok "group $GROUP; $listing ($(find "$listing" -maxdepth 1 -name '[!.]*.json' | wc -l) configured)"
 fi
 
+# The host services' environment (INST-88, INST-89, INST-93): written anew from this one on every
+# run, readable by you alone, before any driver's service starts and reads it. Renamed into place:
+# whatever was there (a link among them) is replaced, never written through.
+step "The host services' environment"
+envdir="$HOME/.config/claude-sandbox"
+mkdir -p "$envdir"
+envtmp=$(mktemp "$envdir/.environment.XXXXXX")
+chmod 600 "$envtmp"
+{
+  printf 'PATH=%s\n' "$PATH"
+  for name in SANDBOX_PROJECTS_DIR SANDBOX_AUTH_FILE SANDBOX_DELEGATION_DIR; do
+    if [ -n "${!name+x}" ]; then printf '%s=%s\n' "$name" "${!name}"; fi
+  done
+} >"$envtmp"
+mv -f "$envtmp" "$envdir/environment"
+ok "$envdir/environment"
+
 # Every driver but those skipped, as its manifest declares: its install hook, its commands, its
 # systemd units, in one place for all of them.
 python3 -I "$installer" install "$here" "$@" || exit 1

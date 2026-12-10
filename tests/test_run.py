@@ -12,7 +12,7 @@ import subprocess
 import time
 
 import pytest
-from support.harness import REPO, FakeDocker
+from support.harness import REPO, FakeDocker, host_environment
 
 from interfaces.driver.host import runs
 
@@ -253,8 +253,9 @@ def test_an_orchestrator_is_a_project_groups_run_with_a_socket_the_users_service
     orchestrator service (drivers/orchestrator, started on its own, as its systemd unit starts it)
     opens the run's socket, which the container gets read-only, and closes it with the run."""
     root = short_tmp / "d"
+    host_environment(sb.home, os.environ)  # install.sh's, which the service reads at its start (INST-90)
     service = subprocess.Popen([REPO / "drivers/orchestrator/serve.sh", "--root", root], stdout=subprocess.PIPE, text=True,
-                               env={**os.environ, "XDG_STATE_HOME": str(sb.tmp / "state")})
+                               env={**os.environ, "HOME": str(sb.home), "XDG_STATE_HOME": str(sb.tmp / "state")})
     try:
         assert "serving the delegation contract" in service.stdout.readline()
         done = run_sh("--group", "test", config={**BASE, "plugins": {**BASE["plugins"], "orchestrator": {"enabled": True, "maxSessions": 2}}},

@@ -11,7 +11,7 @@ import threading
 import time
 
 import pytest
-from support.harness import REPO, load
+from support.harness import REPO, host_environment, load
 
 from interfaces.driver.host import delegation, sessions
 
@@ -35,6 +35,8 @@ def world(tmp_path, short_tmp, monkeypatch):
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
     monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
     monkeypatch.setenv("SANDBOX_SESSIONS_IDLE", "30")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # the session daemon's, with its environment file
+    host_environment(tmp_path / "home", os.environ)
     monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])  # a run: the stand-in
     held = sessions.connect(tmp_path / "sessions")
     env = {**os.environ, "SANDBOX_PROJECTS_DIR": str(tmp_path), "SANDBOX_ROLES_FILE": str(tmp_path / "roles.json"),
@@ -262,3 +264,42 @@ def test_a_wait_the_agent_cancelled_leaves_the_question_asked_meanwhile_to_its_n
     changed, failed = world.tool("wait_sessions", timeout=20)
     assert not failed and [(c["id"], c["status"]) for c in changed] == [(sid, "question")]
     assert time.monotonic() - began < 5
+
+
+# --- the service's start: the host services' environment file (INST-90, INST-91, INST-94) -------
+
+def serve(home, **env):
+    return subprocess.Popen([sys.executable, str(REPO / "drivers/orchestrator/main.py")], stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL,
+                            env={**os.environ, "HOME": str(home), "XDG_STATE_HOME": str(home / "state"), **env})
+
+
+def test_the_service_serves_where_the_environment_file_says_over_its_own(tmp_path, short_tmp):
+    host_environment(tmp_path, {"PATH": os.environ["PATH"], "SANDBOX_DELEGATION_DIR": str(short_tmp / "theirs")})
+    proc = serve(tmp_path, SANDBOX_DELEGATION_DIR=str(short_tmp / "inherited"))
+    try:
+        assert proc.stdout.readline() == f"orchestrator: serving the delegation contract at {short_tmp / 'theirs' / delegation.SERVICE}\n"
+        assert not (short_tmp / "inherited").exists()
+    finally:
+        proc.terminate()
+        proc.wait(10)
+        if (tmp_path / "state/claude-sandbox/sessions/daemon.sock").exists():  # one it started outlives it
+            sessions.connect(tmp_path / "state/claude-sandbox/sessions").shutdown()
+
+
+@pytest.mark.parametrize("unsafe", ["missing", "link", "writable"])
+def test_the_service_refuses_to_start_without_a_safe_environment_file_naming_it(tmp_path, short_tmp, unsafe):
+    file = tmp_path / ".config/claude-sandbox/environment"
+    if unsafe != "missing":
+        real = host_environment(tmp_path / "elsewhere", {"PATH": os.environ["PATH"], "SANDBOX_DELEGATION_DIR": str(short_tmp)})
+        file.parent.mkdir(parents=True)
+        if unsafe == "link":
+            file.symlink_to(real)
+        else:
+            file.write_text(real.read_text())
+            file.chmod(0o660)
+    proc = serve(tmp_path, SANDBOX_DELEGATION_DIR=str(short_tmp))
+    out, err = proc.communicate(timeout=30)
+    assert proc.returncode == 1 and out == ""
+    assert err.startswith(f"❌ orchestrator: {file}") and "./install.sh" in err
+    assert not (short_tmp / delegation.SERVICE).exists()

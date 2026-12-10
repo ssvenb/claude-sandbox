@@ -86,6 +86,18 @@ class Run:
         return self
 
 
+def host_environment(home, env) -> Path:
+    """The host services' environment file in `home`, as install.sh would write it run with `env`
+    (INST-88): what a session daemon, the web UI server or the delegation service started there
+    reads before anything else, and refuses to start without."""
+    file = Path(home) / ".config/claude-sandbox/environment"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    names = ("PATH", "SANDBOX_PROJECTS_DIR", "SANDBOX_AUTH_FILE", "SANDBOX_DELEGATION_DIR")
+    file.write_text("".join(f"{n}={env[n]}\n" for n in names if n in env))
+    file.chmod(0o600)
+    return file
+
+
 def _nul_list(path: Path) -> list[str]:
     if not path.exists():
         return []

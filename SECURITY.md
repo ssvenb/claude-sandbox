@@ -67,6 +67,10 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **WEB-13** If `--bind` is given an address off loopback without `--insecure-no-login`, then the web UI server shall refuse to start.
 - **WEB-14** Where `--insecure-no-login` is given, the web UI server shall accept a `--bind` address off loopback, letting anyone who can reach it start sandboxes as the user (intended for a network only the user reaches, such as a VPN).
 
+## Web UI › Dashboard: plugin-provided project content
+
+- **WEB-228** The web UI and the delegation service shall keep the shared cache of project descriptions (WEB-220) in the user's state directory on the host, in no directory a sandbox mounts, each file readable and writable by the user alone (mode 0600).
+
 ## Web UI › Settings menu › Roles
 
 - **WEB-188** The web UI server shall list a project group's agent's models (WEB-187) with the credential the group's runs use, its `agentProfile`'s `auth`, else this machine's login (SET-52), sending it only to the agent's API's model list (Anthropic's `/v1/models`; `/models` under the profile's `apiUrl` for deepseek) and never to the page.

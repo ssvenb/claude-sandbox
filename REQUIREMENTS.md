@@ -448,6 +448,14 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 ### Dashboard: plugin-provided project content
 
 - **WEB-38** The web UI shall draw what a project shows beyond its sessions from what `run.sh --web` prints for the project, which is what each enabled plugin's `web.sh` described, not from the web UI itself.
+- **WEB-220** The web UI and the delegation service shall share one cache of project descriptions on the host, holding for each project what `run.sh --web` last printed for it and when it ran, which each of them reads and writes whether or not the other is running.
+- **WEB-221** While a project's cached description is younger than the interval its plugins ask for (the shortest `web_poll`, at least 10 s; 300 s where none asks), the web UI's poll and the delegation service's `wait_sessions` shall use the cached description and not run `run.sh --web` for the project.
+- **WEB-222** When a project's cached description is older than its interval (WEB-221), or there is none, the web UI's poll shall run `run.sh --web` for the project, page or no page, and write the result to the cache.
+- **WEB-223** When the page asks for a project's description (opening the project, a session's tidy-up offers before Delete), the web UI shall run `run.sh --web` for the project whatever the cached description's age, and write the result to the cache.
+- **WEB-224** If a project's description is due or asked for while the web UI or the delegation service is already running `run.sh --web` for that project, then the other shall start no second run for it: the web UI's poll and `wait_sessions` use the cached description meanwhile, and a page's request (WEB-223) waits for the running one's result.
+- **WEB-225** If `run.sh --web` fails for a project (exits non-zero, prints no JSON object, or runs longer than 120 s), then the web UI or the delegation service, whichever ran it, shall keep the project's previous cached description and count the attempt as the project's latest description for its interval (WEB-221).
+- **WEB-226** If the web UI or the delegation service ends while running `run.sh --web` for a project, then the other shall run it for the project when it is next due, without waiting on the ended one.
+- **WEB-227** If a project's cached description cannot be read or is not a JSON object, then the web UI and the delegation service shall treat the project as never described.
 - **WEB-39** When a plugin is switched off for a project, the web UI shall no longer show that plugin's part of the page.
 - **WEB-40** Where `token-auth` has a github-app token and the project's `origin` is on GitHub, the dashboard shall list the project's open pull requests with their CI status, and its issues, using a token of the project's GitHub App (which needs read access to issues, checks and commit statuses, and write to pull requests to close one).
 - **WEB-41** The dashboard shall make each listed pull request and issue a link to its GitHub page, opening one tab per item.
@@ -1045,6 +1053,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-97** A session shall count as changed for `wait_sessions` when it has new events, its status changes, it asks a new question, or the CI status of the open pull request on its branch (as the dashboard shows it, WEB-163) changes.
 - **ORC-98** The `wait_sessions` tool shall return each changed session's id, its status and its `next` (ORC-57), and an empty list when the timeout ran out with no change.
 - **ORC-99** When `wait_sessions` is called while a session it waits on has changed since the delegation service's previous answer to `wait_sessions` for that orchestrator (since the run's socket opened, before the first), the delegation service shall answer at once.
+- **ORC-108** When `wait_sessions` waits on a session of a project whose cached description is older than its interval (WEB-221), or has none, the delegation service shall run `run.sh --web` for the project in the background, the wait looking on meanwhile, and write the result to the shared cache (WEB-220).
 - **ORC-100** Where `wait_sessions` names no `timeout`, the delegation service shall wait at most 600 s.
 - **ORC-101** If `wait_sessions`' `timeout` is not a whole number of seconds from 0 to 600, then the delegation service shall refuse the request.
 - **ORC-102** The orchestrator's agent shall not time out a `wait_sessions` call before the delegation service answers it.

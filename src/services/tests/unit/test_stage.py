@@ -252,3 +252,28 @@ def test_a_value_larger_than_a_pipe_holds_is_handed_whole(script):
         s.call("pass_value", "BIG", big)
     script('stage_callback host\nstage_report_spec\nstage_reported\n')
     assert script.run("host", callbacks={"host": host}).report.spec == [f"env:BIG={big}"]
+
+
+@pytest.mark.parametrize("function", ['refuses() { echo partial; die "no siblings here"; }',
+                                      'refuses() { false; echo "after a failure"; }'])
+def test_a_refusal_in_what_out_runs_stops_the_stage_as_calls_does(script, tmp_path, function):
+    """`out` runs the function in a subshell: what it refuses, or a command of it that fails, is not
+    answered as though it had printed its lines."""
+    reached, said = tmp_path / "reached", []
+
+    def host(s):
+        said.append(s.out("refuses"))
+    script(f'{function}\nstage_callback host\necho yes >{reached}\nstage_reported\n')
+    with pytest.raises(stage.StageFailed) as e:
+        script.run("host", callbacks={"host": host})
+    assert e.value.code == 1 and said == [] and not reached.exists()
+
+
+def test_a_failed_answer_while_the_exit_hooks_run_is_said_and_the_others_run(script, tmp_path, capfd):
+    log = tmp_path / "log"
+
+    def broken(_s):
+        raise RuntimeError("cannot tidy")
+    script(f'on_exit "stage_callback broken"\non_exit "echo sh-exit >>{log}"\nstage_reported\nstage_serve\n')
+    assert script.run("host", callbacks={"broken": broken}).finish() == 0
+    assert log.read_text() == "sh-exit\n" and "⚠️  cannot tidy" in capfd.readouterr().err

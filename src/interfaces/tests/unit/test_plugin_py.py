@@ -340,3 +340,62 @@ def test_a_credential_that_cannot_be_registered_or_minted_stops_the_run(host, ca
     with pytest.raises(stage.StageFailed):
         host({"p": {"py": f"def register(api):\n    api.on_start(lambda run: {call})\n"}})
     assert message in capfd.readouterr().err
+
+
+# The interrupted hook: both processes have the signal (a Ctrl-C, the web UI's SIGHUP to the
+# session's process group). The stage is sent it here, and given time to be in its exit hooks
+# (asking for the plugin.py's) before this side's KeyboardInterrupt answers the hook it interrupts.
+INTERRUPTED = '''
+import os, signal, time
+def interrupted(run):
+    os.kill(int(open(run.env["STAGE_PID_FILE"]).read()), signal.{sig})
+    time.sleep(0.5)
+    raise KeyboardInterrupt
+def register(api):
+    api.{hook}(interrupted)
+'''
+
+
+@pytest.mark.parametrize("sig", ["SIGHUP", "SIGINT"])
+@pytest.mark.parametrize("hook", ["on_start", "after_host_stages"])
+def test_a_signal_during_a_plugin_pys_hook_still_runs_every_exit_hook(host, sb, sig, hook):
+    """Regression (PLG-20): the interrupted hook's answer, "failed", was read by the stage as the
+    answer to the exit hook it asked for next, and it stopped in its exit hooks: those registered
+    after (the mirror's removal, credentials_stop) never ran."""
+    pid = sb.tmp / "stage.pid"
+    exit_py = 'def register(api):\n    api.on_exit(lambda run: open(run.env["LOG"], "a").write("py-exit\\n"))\n'
+    with pytest.raises(KeyboardInterrupt):
+        host({"a": {"json": {"priority": 10}, "sh": f'echo $$ >"{pid}"\non_exit "echo sh-exit-a >>\\"\\$LOG\\""\n'},
+              "b": {"json": {"priority": 20}, "py": exit_py},
+              "c": {"json": {"priority": 30}, "sh": 'on_exit "echo sh-exit-c >>\\"\\$LOG\\""\n'},
+              "d": {"json": {"priority": 40}, "py": INTERRUPTED.replace("{sig}", sig).replace("{hook}", hook)}},
+             STAGE_PID_FILE=pid)
+    assert lines(host.log) == ["sh-exit-a", "py-exit", "sh-exit-c"]
+
+
+def test_a_credential_that_cannot_be_minted_names_the_plugin_that_registered_it(host, capfd):
+    """Regression: the run's credentials are minted together, and a failure named whichever
+    plugin.py registered the run's first one."""
+    good = 'def register(api):\n    api.on_start(lambda run: run.register_credential("first", 60, lambda: "ok"))\n'
+    bad = 'def register(api):\n    api.on_start(lambda run: run.register_credential("second", 60, lambda: 1 / 0))\n'
+    with pytest.raises(stage.StageFailed):
+        host({"a-good": {"json": {"priority": 10}, "py": good}, "b-bad": {"json": {"priority": 20}, "py": bad}})
+    err = capfd.readouterr().err
+    assert "❌ Plugin 'b-bad': Could not mint credential 'second':\ndivision by zero" in err and "a-good" not in err
+
+
+def test_a_plugin_pys_later_hooks_see_the_workspace_mirror_as_it_is_then(host, sb):
+    """Regression: run.env was the plugin's turn's, so a mirror a later plugin asked for was ""
+    in its after_host_stages and on_exit hooks (registered by register(api), or by a hook)."""
+    py = '''
+        def register(api):
+            api.after_host_stages(lambda run: note(run, "after"))
+            api.on_exit(lambda run: note(run, "exit"))
+            api.on_start(lambda run: (note(run, "start"), run.on_exit(lambda: note(run, "exit-2"))))
+        def note(run, when):
+            open(run.env["LOG"], "a").write(f"{when}={run.env['WORKSPACE_MIRROR']}\\n")
+        '''
+    s = host({"a": {"json": {"priority": 10}, "py": py}, "b": {"json": {"priority": 20}, "sh": "workspace_mirror\n"}})
+    s.finish()
+    mirror = sb.home / ".agent-workspaces/repo-20260102-abc123"
+    assert lines(host.log) == ["start=", f"after={mirror}", f"exit={mirror}", f"exit-2={mirror}"]

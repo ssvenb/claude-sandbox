@@ -23,7 +23,7 @@ import weakref
 from datetime import datetime
 from pathlib import Path
 
-from common.host import Die
+from services.sandbox.host.spec import Refused
 
 NAME = re.compile(r"[a-z0-9][a-z0-9.-]*")
 TICK = 60  # seconds between two looks at the deadlines
@@ -46,7 +46,7 @@ def register_credential(helpers, name: str, interval: int, mint) -> None:
         # Minted once every host stage has run, however many registered one.
         run = _runs[helpers.stage] = Credentials(helpers)
         helpers.after_host_stages(run.start)
-    run.entries.append((name, interval, mint))
+    run.entries.append((name, interval, mint, helpers.who))  # a failed mint names who registered it
 
 
 def mint_into(directory: Path, name: str, mint) -> None:
@@ -71,7 +71,7 @@ class Credentials:
 
     def __init__(self, helpers):
         self.helpers = helpers
-        self.entries: list[tuple[str, int, object]] = []
+        self.entries: list[tuple[str, int, object, str]] = []  # name, interval, mint, who registered it
         self.stopped = threading.Event()
         self.directory: Path | None = None
         self.log: Path | None = None
@@ -83,17 +83,17 @@ class Credentials:
         self.directory = Path(stage.get("CREDENTIALS_DIR")[0])
         self.log = Path(stage.get("CREDENTIALS_LOG")[0])
         self.helpers.on_exit(self.stopped.set)
-        for name, _, mint in self.entries:
+        for name, _, mint, who in self.entries:
             try:
                 mint_into(self.directory, name, mint)
-            except Exception as e:
-                raise Die(f"Could not mint credential '{name}':\n{e or type(e).__name__}") from e
+            except Exception as e:  # the plugin that registered it named, not the one that started the minting
+                raise Refused(f"{who}: Could not mint credential '{name}':\n{e or type(e).__name__}") from e
         threading.Thread(target=self.refresh, daemon=True, name="credentials").start()
-        print(f"🔑 Credentials: {' '.join(name for name, _, _ in self.entries)} (refresh log: {self.log})", flush=True)
+        print(f"🔑 Credentials: {' '.join(entry[0] for entry in self.entries)} (refresh log: {self.log})", flush=True)
 
     def refresh(self, clock=time.time) -> None:
         """Every credential again once its interval is up, until the run is over."""
-        due = {name: clock() + interval for name, interval, _ in self.entries}
+        due = {name: clock() + interval for name, interval, *_ in self.entries}
         while not self.stopped.wait(TICK):
             if not self.directory.is_dir():
                 return
@@ -102,7 +102,7 @@ class Credentials:
     def refresh_due(self, due: dict, now: float) -> None:
         """Mints those whose time (`due`, by name) has come; a failed one is tried again at the
         next look, a minute later."""
-        for name, interval, mint in self.entries:
+        for name, interval, mint, _ in self.entries:
             if now < due[name]:
                 continue
             try:

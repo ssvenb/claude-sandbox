@@ -18,7 +18,7 @@ def run(tmp_path):
 
 def test_a_credential_is_minted_again_once_its_interval_is_up(run):
     minted = iter(["one", "two"])
-    run.entries = [("tok", 120, lambda: next(minted)), ("other", 600, lambda: "never yet")]
+    run.entries = [("tok", 120, lambda: next(minted), "P"), ("other", 600, lambda: "never yet", "P")]
     due = {"tok": 1120, "other": 1600}
     run.refresh_due(due, 1060)
     assert not (run.directory / "tok").exists()
@@ -33,7 +33,7 @@ def test_a_credential_is_minted_again_once_its_interval_is_up(run):
 @pytest.mark.parametrize("mint, why", [(lambda: 1 / 0, "division by zero"), (lambda: "", "it minted nothing"),
                                        (lambda: None, "it minted nothing")])
 def test_a_failed_refresh_keeps_the_last_one_and_is_tried_again_at_the_next_look(run, mint, why):
-    run.entries = [("tok", 60, mint)]
+    run.entries = [("tok", 60, mint, "P")]
     (run.directory / "tok").write_text("old")
     due = {"tok": 1000}
     run.refresh_due(due, 1000)
@@ -48,7 +48,7 @@ def test_bytes_are_a_credential_too(run):
 
 def test_the_refresher_stops_with_the_run_or_its_directory(run, monkeypatch):
     monkeypatch.setattr(credentials, "TICK", 0.01)
-    run.entries = [("tok", 60, lambda: "x")]
+    run.entries = [("tok", 60, lambda: "x", "P")]
     thread = threading.Thread(target=run.refresh, daemon=True)
     thread.start()
     run.stopped.set()

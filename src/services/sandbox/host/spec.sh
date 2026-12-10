@@ -216,35 +216,48 @@ _stage_receive() {
 # stage_reported: says the stage is done (and, a run's host stage, its report complete).
 stage_reported() { _stage_send ok; }
 
-# stage_serve: does what stage.py asks, a record at a time, in this shell (so what a plugin.py's
-# hook hands the sandbox is in the one spec, as its owner's), until stage.py answers the callback
-# this serves for (`return`) or is gone (STAGE_GONE=1). What it asks:
-#   call <function> [arg...]   runs a helper (pass_value, workspace_mirror, …); answers `ok`
-#   get <variable>             answers `ok` and the variable's value (an array's elements)
-#   out <function> [arg...]    answers `ok` and the lines the function prints (plugin_siblings)
-#   finish                     runs the exit hooks; answers `ok`
-#   return ok|fail [text...]   the answer to stage_callback, into STAGE_RETURNED
+# stage_serve [<request>]: does what stage.py asks, a record at a time, in this shell (so what a
+# plugin.py's hook hands the sandbox is in the one spec, as its owner's), until stage.py answers
+# stage_callback's <request> (`return`) or is gone (STAGE_GONE=1). What it asks:
+#   call <function> [arg...]       runs a helper (pass_value, workspace_mirror, …); answers `ok`
+#   get <variable>                 answers `ok` and the variable's value (an array's elements)
+#   out <function> [arg...]        answers `ok` and the lines the function prints (plugin_siblings);
+#                                  where it refuses, the stage stops, as for `call`
+#   finish                         runs the exit hooks; answers `ok`
+#   return <request> ok|fail [text...]   the answer to stage_callback's <request>, into STAGE_RETURNED.
+#                                  One to another request (stale: what a signal cut short) is dropped.
 # It never fails itself, and nothing calls it where a failure is tested (`|| …`, `if`): that would
 # switch `set -e` off for the helpers it runs. The local names are odd on purpose: a plugin's
 # stage runs in here, and may set any other.
 STAGE_GONE=""
 stage_serve() {
-  local _stage_serve_cmd _stage_serve_out
+  local _stage_serve_await=${1:-} _stage_serve_cmd _stage_serve_text _stage_serve_out
   while _stage_receive; do
     set -- "${STAGE_RECEIVED[@]}"
     _stage_serve_cmd=${1:-}
     [ $# -eq 0 ] || shift
     case $_stage_serve_cmd in
-      return) STAGE_RETURNED=("$@"); return 0 ;;
-      call|out)
-        declare -F "${1:-}" >/dev/null || die "stage.py asked for '${1:-}', which is not a shell function."
-        if [ "$_stage_serve_cmd" = call ]; then
-          "$@"
-          _stage_send ok
-        else
-          mapfile -t _stage_serve_out < <("$@")
-          _stage_send ok ${_stage_serve_out[@]+"${_stage_serve_out[@]}"}
+      return)
+        if [ -n "$_stage_serve_await" ] && [ "${1:-}" = "$_stage_serve_await" ]; then
+          shift
+          STAGE_RETURNED=("$@")
+          return 0
         fi
+        ;;
+      call)
+        declare -F "${1:-}" >/dev/null || die "stage.py asked for '${1:-}', which is not a shell function."
+        "$@"
+        _stage_send ok
+        ;;
+      out)
+        declare -F "${1:-}" >/dev/null || die "stage.py asked for '${1:-}', which is not a shell function."
+        # In a subshell, with `set -e` (which a command substitution drops): a refusal there, or
+        # any failure, fails the assignment, which stops the stage as it would for `call`. No
+        # `|| …` here: that would switch `set -e` off in the subshell too.
+        _stage_serve_text=$(set -e; "$@")
+        _stage_serve_out=()
+        [ -z "$_stage_serve_text" ] || mapfile -t _stage_serve_out <<<"$_stage_serve_text"
+        _stage_send ok ${_stage_serve_out[@]+"${_stage_serve_out[@]}"}
         ;;
       get)
         [[ ${1:-} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "stage.py asked for the variable '${1:-}'."
@@ -266,18 +279,29 @@ stage_serve() {
 
 # stage_callback <id> [arg...]: has stage.py run the Python it registered as <id> (a plugin.py's
 # host stage, a hook it registered), serving what that asks of this shell meanwhile, its answer
-# in STAGE_RETURNED. Where it failed, the stage stops with what it said. Where stage.py is gone,
+# in STAGE_RETURNED. Each request has a number of its own, which its answer carries. Where it
+# failed, the stage stops with what it said, unless its exit hooks are running already (a signal,
+# a refusal): those the others still need, so it is said and they go on. Where stage.py is gone,
 # or let the stage go (finish) before it answered, the run is over: an exit hook has nothing to
 # run, and the stage goes, its exit hooks run on the way.
+STAGE_REQUESTS=0
 stage_callback() {
+  local _stage_request
   STAGE_RETURNED=()
-  [ -n "$STAGE_GONE" ] || _stage_send callback "$@" || STAGE_GONE=1
-  [ -n "$STAGE_GONE" ] || stage_serve
+  STAGE_REQUESTS=$((STAGE_REQUESTS + 1))
+  _stage_request=$STAGE_REQUESTS
+  [ -n "$STAGE_GONE" ] || _stage_send callback "$_stage_request" "$@" || STAGE_GONE=1
+  [ -n "$STAGE_GONE" ] || stage_serve "$_stage_request"
   if [ -n "$STAGE_GONE" ]; then
     [ -n "${_STAGE_EXITING:-}" ] && [ -z "${_STAGE_EXITED:-}" ] && return 0
     exit 1
   fi
-  [ "${STAGE_RETURNED[0]:-}" = ok ] || die "${STAGE_RETURNED[1]:-"$1 failed"}"
+  [ "${STAGE_RETURNED[0]:-}" != ok ] || return 0
+  if [ -n "${_STAGE_EXITING:-}" ] && [ -z "${_STAGE_EXITED:-}" ]; then
+    echo "⚠️  ${STAGE_RETURNED[1]:-"$1 failed"}" >&2
+    return 0
+  fi
+  die "${STAGE_RETURNED[1]:-"$1 failed"}"
 }
 
 # stage_callback_hook <after|exit> <id>: the Python stage.py registered as <id>, run later in the

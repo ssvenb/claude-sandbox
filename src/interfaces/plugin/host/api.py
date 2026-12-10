@@ -115,7 +115,8 @@ class Run(Helpers):
     every helper a host.sh has, with the same effect (PLG-21). `env` is the stage's environment
     (what the core hands every stage, the plugin's own settings, this machine's), `name` and `dir`
     the plugin's. The pass_ helpers, sibling_pass, sandbox_docker, after_host_stages (`fn()`),
-    on_exit (`fn()`) and die are the sandbox service's (spec.py)."""
+    on_exit (`fn()`) and die are the sandbox service's (spec.py); a later hook sees `env` as it is
+    then."""
 
     def __init__(self, stage, name: str, directory: Path, env: dict):
         super().__init__(stage, f"Plugin '{name}'", env)
@@ -138,6 +139,25 @@ class Run(Helpers):
         return default if value is None else value
 
     plugin_config = config
+
+    # --- later in the run: what changed since the plugin's turn --------------------------------
+
+    def after_host_stages(self, fn) -> None:
+        super().after_host_stages(self._current(fn))
+
+    def on_exit(self, fn) -> None:
+        super().on_exit(self._current(fn))
+
+    def _current(self, fn):
+        """`fn`, with what of `env` a later stage may have changed (WORKSPACE_MIRROR: the mirror a
+        later plugin asked for) as it is when `fn` runs, not as it was in the plugin's turn."""
+        def current():
+            try:
+                self.env["WORKSPACE_MIRROR"] = "".join(self.stage.get("WORKSPACE_MIRROR"))
+            except Die:  # the stage is gone (killed): what this side last knew
+                pass
+            fn()
+        return current
 
     def plugin_siblings(self) -> list[str]:
         """The enabled plugins that declare "sibling": true and whose host stage ran already."""

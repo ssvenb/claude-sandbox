@@ -158,13 +158,14 @@ class Stage:
             record = self._receive()
             if record[:1] == ["ok"]:
                 return record[1:]
-            if record[:1] != ["callback"] or len(record) < 2:
+            if record[:1] != ["callback"] or len(record) < 3:
                 raise Die(f"The stage said {record!r}, which stage.py does not know.")
-            self._answer(record[1], record[2:])
+            self._answer(record[1], record[2], record[3:])
 
-    def _answer(self, key: str, args: list[str]) -> None:
+    def _answer(self, request: str, key: str, args: list[str]) -> None:
         """Runs the callback the stage asked for and answers it, always: the stage waits for the
-        answer, and a stage left waiting (in its exit hooks, say) would never end."""
+        answer, and a stage left waiting (in its exit hooks, say) would never end. The answer
+        carries the request's number: one a signal cut short is not taken for a later one's."""
         fn = self.callbacks.get(key)
         exit_hook = self._exits.pop(key, None) is not None
         try:
@@ -177,18 +178,18 @@ class Stage:
             if isinstance(e, Exception):
                 if exit_hook:  # the run is over: the other exit hooks run all the same
                     print(f"⚠️  {e or type(e).__name__}", file=sys.stderr, flush=True)
-                    self._send("return", "ok")
+                    self._send("return", request, "ok")
                 else:
-                    self._send("return", "fail", str(e) or type(e).__name__)
+                    self._send("return", request, "fail", str(e) or type(e).__name__)
                 return
             # A signal (the stage has it too, or finish() tells it): the stage stops, but an exit
             # hook's answer lets it run the others.
             try:
-                self._send("return", *(["ok"] if exit_hook else ["fail", "interrupted"]))
+                self._send("return", request, *(["ok"] if exit_hook else ["fail", "interrupted"]))
             except StageFailed:
                 pass
             raise
-        self._send("return", "ok", *answer)
+        self._send("return", request, "ok", *answer)
 
     def _receive(self) -> list[str]:
         """One record of the stage's; StageFailed once it is gone without one. Not read to EOF:

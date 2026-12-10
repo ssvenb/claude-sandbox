@@ -48,6 +48,7 @@ MAX_SESSIONS = 3
 STATUS = ("starting", "working", "idle", "question")
 WAIT = 600         # seconds a wait lasts when it names no timeout, and at most (the contract's)
 LOOK = 1.0         # seconds between a wait's looks at the sessions
+AGAIN = 2.0        # seconds after a wait's answer in which the next wait, nothing else asked between, answers it again (ORC-112)
 DESCRIBE = 300     # seconds between descriptions of a project whose plugins asked for none (web_poll), as the web UI's
 UNKNOWN = object()  # a pull request's CI while its project was not described yet
 
@@ -78,6 +79,9 @@ class Orchestrator:
         # Its one open wait (SEC-08: a wait holds a thread here and looks at the daemon every LOOK
         # seconds, so a run has one at a time): a new one ends it, answered [] at once.
         self.waiting = threading.Event()
+        # Its last answer to a wait that told a change or the timeout's end: (when, its entries by run
+        # id); None once another of its tools is asked (ORC-112, ORC-113).
+        self.answered = None
         try:
             self.mark(self.mine())
         except (sessions.Failed, OSError):  # no daemon now: every session counts as changed at the first wait
@@ -280,12 +284,16 @@ class Orchestrator:
         the previous answer, or once `timeout` seconds have passed: the changed ones, [] for none.
         One at a time: a wait asked while another is open replaces it (that one answers [] at once).
         One whose asker is `gone` (hung up: the agent gave up on the call) ends, its changes kept for
-        the next wait (ORC-108)."""
+        the next wait (ORC-108). One asked within AGAIN seconds of the last answer, nothing else asked
+        between and none of its sessions changed since, answers at once with that answer's entries for
+        its sessions: it was sent in the same message, before that answer was read (ORC-112, ORC-113)."""
         watched = None if ids is None else {self._own(i)["run_id"] for i in ids}
-        until = time.monotonic() + (WAIT if timeout is None else timeout)
+        asked = time.monotonic()
+        until = asked + (WAIT if timeout is None else timeout)
         with self.seen_lock:
             self.waiting.set()  # the one open before this, if any, ends
             ended = self.waiting = threading.Event()
+            again = self.answered if self.answered and asked - self.answered[0] <= AGAIN else None
         while True:
             listed = self.mine()
             latest = {r: s for r, s in self._latest(listed).items() if watched is None or r in watched}
@@ -294,11 +302,17 @@ class Orchestrator:
                 changed = [s for s in latest.values() if self._changed(s)]
             if gone():
                 return []  # nobody reads this answer: what changed stays for the next wait
+            if again is not None and not changed:  # the same message's second wait: the answer it could not read
+                return [e for e in again[1] if watched is None or e["run_id"] in watched]
             if changed or time.monotonic() >= until:
                 self.mark(changed)
-                return [{"id": s["id"], "run_id": s["run_id"], "status": self.view(s)["status"], "next": self._next(s),
-                         **({"pull": {"url": p[0], "ci": p[1]}} if isinstance(p := self._pull(s), tuple) else {})}
-                        for s in sorted(changed, key=lambda s: s.get("started") or 0)]
+                entries = [{"id": s["id"], "run_id": s["run_id"], "status": self.view(s)["status"], "next": self._next(s),
+                            **({"pull": {"url": p[0], "ci": p[1]}} if isinstance(p := self._pull(s), tuple) else {})}
+                           for s in sorted(changed, key=lambda s: s.get("started") or 0)]
+                with self.seen_lock:
+                    if self.waiting is ended:  # not replaced meanwhile: the newer wait's answer is the last
+                        self.answered = (time.monotonic(), entries)
+                return entries
             if ended.wait(min(LOOK, max(until - time.monotonic(), 0))):
                 return []  # replaced by a newer wait, which answers what changed
 
@@ -306,6 +320,9 @@ class Orchestrator:
         """An op of the contract, its arguments checked for their shape: its answer's value. A wait
         ends early once `gone` says its asker hung up."""
         do = {"group": self.group_, "list": self.list_}.get(op) or getattr(self, op)
+        if op != "wait":
+            with self.seen_lock:
+                self.answered = None  # a tool asked between two waits: the next wait read the last answer (ORC-112)
         if op == "wait" and gone is not None:
             args = {**args, "gone": gone}
         try:

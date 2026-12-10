@@ -52,7 +52,9 @@ TOOLS = {
     "wait_sessions": ("wait", "Wait until one of your sessions changes (new events, another status, a new question, or "
                       "another CI status of the open pull request on its branch) since the last answer to a wait, or "
                       "until `timeout` seconds have passed. Returns each changed session's id, status and `next` (the "
-                      "`after` for read_session), and the pull request's CI where it has one; [] when none changed.",
+                      "`after` for read_session), and the pull request's CI where it has one; [] when none changed. "
+                      "Send at most one wait_sessions call per message, never several in parallel: wait on several "
+                      "sessions in one call (their `ids`, or none for every session).",
                       {"ids": {"type": "array", "items": ID, "minItems": 1, "maxItems": 100,
                                "description": "The sessions to wait on. Leave it out for every session you started."},
                        "timeout": {"type": "integer", "minimum": 0, "maximum": 600,

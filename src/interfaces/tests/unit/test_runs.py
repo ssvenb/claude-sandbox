@@ -32,11 +32,12 @@ def orchestrate(sb, monkeypatch):
     handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGHUP, signal.SIGTERM)}
 
     class Stage:
-        def __init__(self, script, mode, *args, env, stdout=None):
+        def __init__(self, script, mode, *args, env, stdout=None, callbacks=None):
             assert script == runs.STAGE_SH  # the driver interface's own stages
             if run.refuse:
                 raise stage.StageFailed(run.refuse)
-            self.record = types.SimpleNamespace(mode=mode, env=env, args=args, stdout=stdout, finished=False)
+            self.record = types.SimpleNamespace(mode=mode, env=env, args=args, stdout=stdout, finished=False,
+                                                callbacks=callbacks)
             run.stages.append(self.record)
             nul = lambda items: "".join(f"{i}\0" for i in items).encode()  # noqa: E731
             self.report = stage.Report({"spec": nul(["env:FROM_STAGE=1"]), "build": nul(["--build-arg", "B=1"]),
@@ -518,10 +519,10 @@ def test_the_stages_have_the_runs_starters_environment_in_a_file_for_the_runs_ow
     seen = {}
     real = runs.Stage
 
-    def look(script, mode, *args, env, stdout=None):
+    def look(script, mode, *args, env, stdout=None, callbacks=None):
         path = runs.Path(env["SANDBOX_STARTER_ENV"])
         seen.update(json.loads(path.read_text()), mode=oct(path.stat().st_mode & 0o777), path=str(path))
-        return real(script, mode, *args, env=env, stdout=stdout)
+        return real(script, mode, *args, env=env, stdout=stdout, callbacks=callbacks)
     runs.Stage = look
     try:
         assert orchestrate("--group", "test", AGENT_EFFORT="max", SOMETHING_OF_YOURS="kept",

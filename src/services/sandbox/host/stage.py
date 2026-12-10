@@ -1,20 +1,26 @@
 """A host stage as a process: one bash running a stage script, which lives as long as the run does.
 
-Whoever composes a run (the driver interface, layer 5) names the script; this service only holds the
-process and reads what it reports. The script is sourced with spec.sh's helpers, which write the
-report: files in a directory (NUL-separated lists `spec`, `build`, `env`; anything else by its
-name, such as a JSON document), then one line, "done", on a pipe.
+Whoever composes a run (the driver interface, layer 5) names the script; this service holds the
+process, reads what it reports and does what it asks. The script is sourced with spec.sh's
+helpers, which write the report (files in a directory: NUL-separated lists `spec`, `build`, `env`;
+anything else by its name, such as a JSON document) and talk with this side in records (spec.sh
+says how): the stage's `ok` once it is done, and on the way its `callback`s, each the Python this
+side was handed or registered under that id. A callback runs here, in this process, and may ask the
+stage's shell for what its helpers do meanwhile (call, get, out), so that whatever it hands the
+sandbox is in the stage's one spec: a run's plugin.py hooks run so, all of the run's together, in
+the run's own process (SEC-29).
 
 For a run, that bash outlives the stage: what was registered with `on_exit` (and whatever a stage
-left running: a credentials refresher, a proxy) must last as long as the container does. It waits
-on its stdin; closing that (finish(), or this process dying for any reason) lets it run the exit
-hooks and go.
+left running: a credentials refresher, a proxy) must last as long as the container does. It does
+what this side asks until finish(), which has it run the exit hooks (their Python ones here) and
+go; this process dying, for any reason, lets it run them too, all but the Python ones.
 """
 from __future__ import annotations
 
 import json
 import os
 import select
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -63,53 +69,196 @@ def with_python(env: dict) -> dict:
     return {**env, "PATH": path}
 
 
-def _read_report(proc: subprocess.Popen, fd: int) -> bytes:
-    """The stage's one line ("done"), or what there is once it exits without one. Not read to EOF:
-    what the stage left running (a proxy, the credentials refresher) holds the pipe open too."""
-    data = b""
-    while not data.endswith(b"\n"):
-        ready, _, _ = select.select([fd], [], [], 0.2)
-        if ready:
-            chunk = os.read(fd, 1 << 16)
-            if not chunk:
-                break
-            data += chunk
-        elif proc.poll() is not None:
-            ready, _, _ = select.select([fd], [], [], 0)
-            if not ready:
-                break
-    return data
-
-
 class Stage:
-    """One bash running `script` with `args` (its mode first: `host`, `web`…)."""
+    """One bash running `script` with `args` (its mode first: `host`, `web`…), until it says it is
+    done. `callbacks`: the Python it may ask for by id, each called with this Stage and the
+    callback's arguments; what one returns (a list of strings, or None) is its answer, what it
+    raises the stage's refusal, with the exception's message."""
 
-    def __init__(self, script, *args: str, env: dict, stdout=None):
-        with tempfile.TemporaryDirectory(prefix="sandbox-stage-") as report:
-            r, w = os.pipe()
+    def __init__(self, script, *args: str, env: dict, stdout=None, callbacks: dict | None = None):
+        self.callbacks = dict(callbacks or {})
+        self._exits: dict[str, object] = {}  # the exit hooks registered here and not yet run
+        self._ids = 0
+        self._buffer = b""
+        self._finished = False
+        self._closed = False  # finish() closed the pipes: their fd numbers may be another file's now
+        self._dir = tempfile.mkdtemp(prefix="sandbox-stage-")
+        command_r, command_w = os.pipe()
+        report_r, report_w = os.pipe()
+        try:
+            self.proc = subprocess.Popen(["bash", str(script), *args], cwd=SANDBOX,
+                                         env={**env, "SANDBOX_STAGE_REPORT_FD": str(report_w),
+                                              "SANDBOX_STAGE_COMMAND_FD": str(command_r),
+                                              "SANDBOX_STAGE_REPORT": self._dir},
+                                         pass_fds=(report_w, command_r), stdin=subprocess.DEVNULL, stdout=stdout)
+        except BaseException:
+            for fd in (command_r, command_w, report_r):
+                os.close(fd)
+            shutil.rmtree(self._dir, ignore_errors=True)
+            raise
+        finally:
+            os.close(report_w)
+        os.close(command_r)
+        self._in, self._out = report_r, command_w
+        try:
+            self._serve()
+            self.report = self._read()
+        except BaseException:
+            self.finish()
+            raise
+
+    # --- what the stage is asked ---------------------------------------------------------------
+
+    def call(self, function: str, *args) -> None:
+        """Runs one of the stage's shell functions (a helper: pass_value, workspace_mirror…) in its
+        shell. Where it refuses, the stage is gone, having said why (StageFailed)."""
+        self._ask("call", function, *args)
+
+    def get(self, name: str) -> list[str]:
+        """A variable of the stage's shell: an array's elements, a scalar alone, nothing if unset."""
+        return self._ask("get", name)
+
+    def out(self, function: str, *args) -> list[str]:
+        """The lines one of the stage's shell functions prints."""
+        return self._ask("out", function, *args)
+
+    def callback(self, fn, *, exit: bool = False) -> str:
+        """Registers `fn` (called with no arguments) for the stage to ask for by the id this
+        returns (spec.sh's stage_callback_hook). An exit hook (`exit`) the stage never got to run
+        is run by finish(), as the run's container is gone all the same."""
+        self._ids += 1
+        key = str(self._ids)
+        if exit:
+            self._exits[key] = fn
+
+        def hook(_stage):
+            fn()
+        self.callbacks[key] = hook
+        return key
+
+    def _ask(self, *fields) -> list[str]:
+        self._send(*fields)
+        return self._serve()
+
+    # --- the conversation ----------------------------------------------------------------------
+
+    def _gone(self) -> None:
+        """Refuses I/O once finish() closed the pipes: the stage is gone, and what reuses their fd
+        numbers (a file an exit hook opened) is no one's to write to or read from."""
+        if self._closed:
+            raise StageFailed(self.proc.returncode or 1)
+
+    def _send(self, *fields) -> None:
+        self._gone()
+        data = [str(f) for f in fields]
+        if any("\0" in f for f in data):
+            raise Die("A stage takes no NUL in what it is handed.")
+        record = memoryview("".join(f + "\0" for f in [str(len(data)), *data]).encode("utf-8", "surrogateescape"))
+        try:
+            while record:
+                record = record[os.write(self._out, record):]
+        except OSError:  # the stage is gone
+            raise StageFailed(self.proc.wait() or 1) from None
+
+    def _serve(self) -> list[str]:
+        """Answers the stage's callbacks until it says `ok`: what follows it."""
+        while True:
+            record = self._receive()
+            if record[:1] == ["ok"]:
+                return record[1:]
+            if record[:1] != ["callback"] or len(record) < 3:
+                raise Die(f"The stage said {record!r}, which stage.py does not know.")
+            self._answer(record[1], record[2], record[3:])
+
+    def _answer(self, request: str, key: str, args: list[str]) -> None:
+        """Runs the callback the stage asked for and answers it, always: the stage waits for the
+        answer, and a stage left waiting (in its exit hooks, say) would never end. The answer
+        carries the request's number: one a signal cut short is not taken for a later one's."""
+        fn = self.callbacks.get(key)
+        exit_hook = self._exits.pop(key, None) is not None
+        try:
+            if fn is None:
+                raise Die(f"The stage asked for the callback '{key}', which there is none of.")
+            answer = [str(a) for a in fn(self, *args) or []]
+        except BaseException as e:
+            if self.proc.poll() is not None:  # it refused in a helper: it said why, and is gone
+                raise StageFailed(self.proc.returncode or 1) from None
+            if isinstance(e, Exception):
+                if exit_hook:  # the run is over: the other exit hooks run all the same
+                    print(f"⚠️  {e or type(e).__name__}", file=sys.stderr, flush=True)
+                    self._send("return", request, "ok")
+                else:
+                    self._send("return", request, "fail", str(e) or type(e).__name__)
+                return
+            # A signal (the stage has it too, or finish() tells it): the stage stops, but an exit
+            # hook's answer lets it run the others.
             try:
-                self.proc = subprocess.Popen(["bash", str(script), *args], cwd=SANDBOX,
-                                             env={**env, "SANDBOX_STAGE_REPORT_FD": str(w),
-                                                  "SANDBOX_STAGE_REPORT": report},
-                                             pass_fds=(w,), stdin=subprocess.PIPE, stdout=stdout)
-            finally:
-                os.close(w)
-            try:
-                done = _read_report(self.proc, r)
-            finally:
-                os.close(r)
-            if done != b"done\n":
-                self.proc.stdin.close()
-                raise StageFailed(self.proc.wait() or 1)
-            self.report = Report({f.name: f.read_bytes() for f in Path(report).iterdir() if f.is_file()})
+                self._send("return", request, *(["ok"] if exit_hook else ["fail", "interrupted"]))
+            except StageFailed:
+                pass
+            raise
+        self._send("return", request, "ok", *answer)
+
+    def _receive(self) -> list[str]:
+        """One record of the stage's; StageFailed once it is gone without one. Not read to EOF:
+        what the stage left running (a proxy, the credentials refresher) holds the pipe open too."""
+        self._gone()
+        while True:
+            record = self._record()
+            if record is not None:
+                return record
+            ready, _, _ = select.select([self._in], [], [], 0.2)
+            if not ready and self.proc.poll() is not None:
+                ready, _, _ = select.select([self._in], [], [], 0)
+                if not ready:
+                    raise StageFailed(self.proc.returncode or 1)
+            if ready:
+                chunk = os.read(self._in, 1 << 16)
+                if not chunk and self.proc.poll() is not None:
+                    raise StageFailed(self.proc.returncode or 1)
+                self._buffer += chunk
+
+    def _record(self):
+        """The first whole record in the buffer, taken out of it; None while there is none."""
+        fields = self._buffer.split(b"\0")
+        if len(fields) < 2:
+            return None
+        try:
+            n = int(fields[0])
+        except ValueError:
+            raise Die(f"The stage said {self._buffer[:80]!r}, which is not a record.") from None
+        if len(fields) < n + 2:
+            return None
+        self._buffer = b"\0".join(fields[n + 1:])
+        return [f.decode("utf-8", "surrogateescape") for f in fields[1:n + 1]]
+
+    def _read(self) -> Report:
+        return Report({f.name: f.read_bytes() for f in Path(self._dir).iterdir() if f.is_file()})
 
     def finish(self) -> int:
-        """Lets the stage go: its exit hooks run, its refresher stops. Its exit status."""
-        if self.proc.stdin and not self.proc.stdin.closed:
+        """Lets the stage go: its exit hooks run (the Python ones answered here), its refresher
+        stops. Exit hooks of this side the stage never got to run (it was killed) run here. Its exit
+        status."""
+        if not self._finished:
+            self._finished = True
             try:
-                self.proc.stdin.close()
-            except BrokenPipeError:
-                pass
+                if self.proc.poll() is None:
+                    try:
+                        self._ask("finish")
+                    except StageFailed:
+                        pass  # it was ending already (a signal): its exit hooks ran on the way
+            finally:
+                self._closed = True
+                os.close(self._out)
+                code = self.proc.wait()
+                os.close(self._in)
+                shutil.rmtree(self._dir, ignore_errors=True)
+                for key in list(self._exits):
+                    try:
+                        self._exits.pop(key)()
+                    except Exception as e:  # the run is over: what is left is still tidied up
+                        print(f"⚠️  {e}", file=sys.stderr, flush=True)
+            return code
         return self.proc.wait()
 
 

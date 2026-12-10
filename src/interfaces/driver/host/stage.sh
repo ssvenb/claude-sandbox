@@ -5,9 +5,11 @@
 # interfaces (layer 4, which bring the services with them, the sandbox service's stage helpers among them), and says which
 # stages run, in which order. What they produced is reported to stage.py (spec.sh's stage_report).
 #
-#   stage.sh host                           the agent's home.sh, plugins' host.sh, the agent's host.sh, what
-#                                                they left for after (after_host_stages); then waits, and runs
-#                                                the exit hooks once the run is over
+#   stage.sh host                           the agent's home.sh, the plugins' host stages in priority order
+#                                                (a host.sh, or a plugin.py's on_start hooks, which stage.py runs),
+#                                                the agent's host.sh, what they left for after (after_host_stages);
+#                                                then does what stage.py asks, and runs the exit hooks once the
+#                                                run is over
 #   stage.sh web                            plugins' web.sh: the page's WEB_JSON
 #   stage.sh web-action <plugin> <action> <arg>
 #
@@ -16,7 +18,8 @@
 # project's settings already applied.
 set -euo pipefail
 cd "$(dirname "$0")/../../../.."
-: "${SANDBOX_STAGE_REPORT_FD:?stage.sh is started by run.sh}" "${SANDBOX_STAGE_REPORT:?stage.sh is started by run.sh}"
+: "${SANDBOX_STAGE_REPORT_FD:?stage.sh is started by run.sh}" "${SANDBOX_STAGE_COMMAND_FD:?stage.sh is started by run.sh}"
+: "${SANDBOX_STAGE_REPORT:?stage.sh is started by run.sh}"
 
 # shellcheck source=src/services/sandbox/host/spec.sh
 . src/services/sandbox/host/spec.sh
@@ -26,7 +29,7 @@ cd "$(dirname "$0")/../../../.."
 . src/interfaces/agent/host/agents.sh
 
 # Context for the stages, not for what they start.
-export -n SANDBOX_STAGE_REPORT_FD SANDBOX_STAGE_REPORT PROJECT_CONFIG_JSON AGENT_DIR ENABLED_PLUGINS RESUME
+export -n SANDBOX_STAGE_REPORT_FD SANDBOX_STAGE_COMMAND_FD SANDBOX_STAGE_REPORT PROJECT_CONFIG_JSON AGENT_DIR ENABLED_PLUGINS RESUME
 
 case "${1:-}" in
   host)
@@ -37,7 +40,8 @@ case "${1:-}" in
     stage_run_after_host
     stage_report_spec
     stage_reported
-    stage_hold
+    # Until the run is over: what stage.py asks (its `finish` runs the exit hooks).
+    stage_serve
     ;;
   web)
     plugins_web_stage

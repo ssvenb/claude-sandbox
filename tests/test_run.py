@@ -279,3 +279,114 @@ def test_without_the_orchestrator_service_an_orchestrator_does_not_start_and_say
                   SANDBOX_DELEGATION_DIR=str(short_tmp / "none"))
     assert done.returncode == 1 and "the delegation service does not answer" in done.stderr
     assert calls(done, "run") == []
+
+
+def python_plugins(sb, **files):
+    """The repo's plugins, and plugins of the test's own: {name: {file: text}}."""
+    root = sb.tmp / "plugins"
+    root.mkdir()
+    for p in (REPO / "plugins").iterdir():
+        (root / p.name).symlink_to(p)
+    for name, texts in files.items():
+        (root / name).mkdir()
+        for file, text in {"plugin.json": json.dumps({"title": name}), **texts}.items():
+            (root / name / file).write_text(text)
+    return root
+
+
+PY_PLUGIN = '''
+def register(api):
+    api.on_start(start)
+    api.after_host_stages(lambda run: run.pass_value("SETTLED", run.config(".greeting", "none")))
+    api.on_exit(lambda run: open(run.env["LOG"], "a").write("py-exit\\n"))
+
+def start(run):
+    open(run.env["LOG"], "a").write("py-start\\n")
+    run.pass_value("FROM_PY", "a b")
+    run.pass_build_arg("PY_ARG", "1")
+    run.register_credential("py-token", 60, lambda: "minted-on-the-host")
+'''
+
+
+def test_a_plugin_py_runs_in_the_host_stage_beside_the_bash_ones(sb, run_sh):
+    """The host stage end to end: a plugin.py's hooks (in priority order among the host.sh files),
+    what they hand the sandbox in its create, its credential mounted, its exit hook once the
+    container is gone."""
+    log = sb.tmp / "log"
+    sb.docker(on_start=f'echo container >>"{log}"\n')
+    root = python_plugins(sb, **{"py-demo": {"plugin.py": PY_PLUGIN},
+                                 "sh-demo": {"host.sh": f'echo sh-start >>"{log}"\npass_value FROM_SH 1\n',
+                                             "plugin.json": json.dumps({"title": "sh", "priority": 60})}})
+    config = json.loads(json.dumps(BASE))
+    config["plugins"].update({"py-demo": {"enabled": True, "greeting": "hi"}, "sh-demo": {"enabled": True}})
+    done = run_sh(config=config, PLUGIN_ROOT=root, LOG=log)
+    assert done.returncode == 0, done.stderr
+    assert log.read_text().splitlines() == ["py-start", "sh-start", "container", "py-exit"]
+    [build], [create] = calls(done, "build"), calls(done, "run")
+    assert "PY_ARG=1" in build and "ENABLED_PLUGINS=dev-server agent-status py-demo sh-demo" in build
+    env = env_of(create)
+    assert (env["FROM_PY"], env["FROM_SH"], env["SETTLED"]) == ("a b", "1", "hi")
+    [credentials] = [b for b in create["HostConfig"]["Binds"] if b.endswith(":/run/credentials:ro")]
+    assert "🔑 Credentials: py-token" in done.stdout
+    assert not os.path.exists(credentials.split(":")[0])  # gone with the run
+
+
+@pytest.mark.parametrize("source, message", [
+    ("def register(api):\n    raise RuntimeError('no App key')\n", "❌ Plugin 'py-demo': register(api) failed: no App key"),
+    ("def register(api):\n    api.on_start(lambda run: run.die('bad routes'))\n", "❌ Plugin 'py-demo': bad routes"),
+    ("def register(api):\n    api.on_start(lambda run: [][1])\n", "❌ Plugin 'py-demo': list index out of range"),
+])
+def test_a_plugin_py_failing_stops_the_run_naming_it(sb, run_sh, source, message):
+    root = python_plugins(sb, **{"py-demo": {"plugin.py": source}})
+    config = json.loads(json.dumps(BASE))
+    config["plugins"]["py-demo"] = {"enabled": True}
+    done = run_sh(config=config, PLUGIN_ROOT=root)
+    assert done.returncode == 1 and message in done.stderr, done.stderr
+    assert not calls(done, "build") and not calls(done, "run")
+
+
+def test_a_plugin_py_beside_a_host_sh_is_refused(sb, run_sh):
+    root = python_plugins(sb, **{"py-demo": {"plugin.py": "def register(api): pass\n", "host.sh": ""}})
+    config = json.loads(json.dumps(BASE))
+    config["plugins"]["py-demo"] = {"enabled": True}
+    done = run_sh(config=config, PLUGIN_ROOT=root)
+    assert done.returncode == 1
+    assert "❌ Plugin 'py-demo' has a plugin.py and a host.sh (plugins/py-demo/host.sh)" in done.stderr
+
+
+def test_a_hangup_runs_a_plugin_pys_exit_hooks(sb, short_tmp):
+    """The web UI stops a session with a SIGHUP to its process group: a plugin.py's exit hooks run
+    as a host.sh's do."""
+    started, log = sb.tmp / "started", sb.tmp / "log"
+    sb.docker(on_start=f'trap "" HUP; echo $$ >"{started}"; sleep 30\n')
+    root = python_plugins(sb, **{"py-demo": {"plugin.py": PY_PLUGIN}})
+    config = json.loads(json.dumps(BASE))
+    config["plugins"]["py-demo"] = {"enabled": True}
+    sb.config(config)
+    auth = sb.tmp / "auth.json"
+    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    auth.chmod(0o600)
+    env = sb._env({"TMPDIR": str(short_tmp), "PLUGIN_ROOT": str(root), "LOG": str(log), "SANDBOX_AUTH_FILE": str(auth)})
+    out, err = open(sb.tmp / "out", "w"), open(sb.tmp / "err", "w")
+    proc = subprocess.Popen([*runs.command(), "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
+                            stdin=subprocess.PIPE, stdout=out, stderr=err, start_new_session=True)
+    try:
+        for _ in range(300):
+            if started.exists() and started.read_text().strip():
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError((sb.tmp / "err").read_text())
+        os.killpg(proc.pid, signal.SIGHUP)
+        assert proc.wait(timeout=30) == 128 + signal.SIGHUP, (sb.tmp / "err").read_text()
+        assert log.read_text().splitlines() == ["py-start", "py-exit"]
+    finally:
+        if started.exists() and started.read_text().strip():
+            try:
+                os.kill(int(started.read_text()), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+        out.close()
+        err.close()

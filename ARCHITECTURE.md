@@ -887,8 +887,8 @@ optional: a directory without `driver.json` gets nothing installed.
 The core writes every unit itself, in one place for every driver: the user unit with `install.sh`'s
 `PATH`, its `ExecStart` pointed at this checkout when it ran another's (and the unit restarted, but
 from inside itself, where its caller restarts it), a user unit beside a system one disabled and
-removed; the system unit with `User=NAME` and the user's `~/.local/bin` on its `PATH`. A manifest
-names no unit directive beyond the keys above, and none of another driver's. A launcher, unit or
+removed; the system unit with `User=NAME` and the user's `~/.local/bin` on its `PATH` when NAME has a
+home directory, else the system directories alone, with a warning (INST-86, INST-87). A manifest names no unit directive beyond the keys above, and none of another driver's. A launcher, unit or
 flag two drivers declare, or a flag of the installers' own, refuses the install before anything changes.
 
 ### `setup.sh` — install hook (your user)

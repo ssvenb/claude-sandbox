@@ -6,7 +6,7 @@
 #
 #   the agent says (the agent interface, for it)       a plugin reads
 #   agent_home_handed <spec entry>...                  AGENT_HOME_SPEC: the agent's home (its config,
-#                                                      its login), for a container beside the sandbox
+#                                                      never its login), for a container beside the sandbox
 #   a plugin says                                      the agent reads
 #   agent_auth_provide                                 agent_auth_provided: the plugin brings the
 #                                                      agent's credentials, it needs none of its own

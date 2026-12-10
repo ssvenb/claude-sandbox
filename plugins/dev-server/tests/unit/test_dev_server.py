@@ -26,10 +26,21 @@ def test_dev_server_passes_its_command_only_when_configured(sb):
 
 
 def test_dev_server_is_not_run_by_a_project_that_says_so(sb):
-    """A project whose code is only read, never run: neither in the sandbox nor as the demo."""
+    """DEV-93: a project whose code is only read, never run: neither in the sandbox (DEV-51) nor as
+    the demo (DEV-54), even for a run whose role has one."""
+    docker = sb.docker(ports=PORTS)
+    docker.running("sandbox-abc123")
     sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "run": False}}})
     run = sb.plugin("dev-server").ok()
-    assert run.spec == [] and "the project's server is not run" in run.out
+    assert run.spec == [] and run.env == {} and "the project's server is not run" in run.out
+    assert docker.created() == [] and docker.calls("ps") == []
+
+
+@pytest.mark.parametrize("value", ["yes", "false", "true", 0, 1, [], {}])
+def test_dev_server_refuses_a_run_setting_that_is_not_true_or_false(sb, value):
+    """DEV-94: not taken for off (nor, a string, for on): the run is refused, naming the setting."""
+    sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "run": value}}})
+    sb.plugin("dev-server").dies('.plugins["dev-server"].run must be true or false')
 
 
 # --- dev-server's demo container ----------------------------------------------------------

@@ -13,13 +13,21 @@
 # has one: the core refuses another before it starts (the branch's demo lock, DEV-80). The manifest's
 # `demo` names the settings the core needs on to give a run one. The agent's code runs in there, never on this machine. It gets
 # what the sibling plugins hand the sandbox, and with .agentHome true the agent's home (the run's
-# copy of your ~/.claude, when the sandbox has it too), never the App key or the host's Docker socket.
+# copy of your ~/.claude, when the sandbox has it too: settings and conversations, never your login),
+# never the App key or the host's Docker socket.
 # No command → the plugin does nothing, which is why it can stay on by default. A project whose .run is
-# false (one an agent must only read the code of, never run) starts neither.
+# false (one an agent must only read the code of, never run) starts neither (DEV-93); one that sets it
+# to anything else is refused (DEV-94).
 
+# As JSON, so that a string "false" (or "true") is refused, not taken for the switch (DEV-94).
+DEV_SERVER_RUN=$(plugin_config_json '.run' true)
+case $DEV_SERVER_RUN in
+  true|false) ;;
+  *) die "dev-server: .plugins[\"dev-server\"].run must be true or false." ;;
+esac
 DEV_SERVER_COMMAND=$(plugin_config '.command' '')
 [ -n "$DEV_SERVER_COMMAND" ] || return 0
-if [ "$(plugin_config '.run' true)" != true ]; then
+if [ "$DEV_SERVER_RUN" = false ]; then
   echo "⏭️  dev-server: the project's server is not run (its .run is false)"
   return 0
 fi
@@ -43,7 +51,7 @@ printf '%s' "$DEMO_SERVER_SETUP" | jq -e 'type == "array" and all(type == "strin
 # What the sibling plugins hand the sandbox (plugin_siblings: a proxy's sockets, certificates,
 # Sysbox and its Docker daemon): the demo container takes their SANDBOX_SPEC entries and runs their
 # container stages (bin/demo-server). And, with .agentHome true, the agent's home (AGENT_HOME_SPEC:
-# Claude's copy of your ~/.claude).
+# Claude's copy of your ~/.claude, without your login: DEV-66).
 DEMO_SERVER_PLUGINS=$(plugin_siblings | xargs)
 # shellcheck disable=SC2086  # one argument per plugin name
 plugin_spec $DEMO_SERVER_PLUGINS

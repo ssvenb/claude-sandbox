@@ -89,7 +89,7 @@ def resolve(plugins: list[Plugin], env: dict, project, agent: str) -> list[Plugi
 
 def gives_demo(enabled: list[Plugin], project) -> bool:
     """Whether one of the run's plugins gives it a demo, its role willing (DEV-74): a plugin whose
-    manifest names the settings a demo needs (`demo`, dev-server's command and port), each of
+    manifest names the settings a demo needs (`demo`, dev-server's run, command and port), each of
     them on in the run's configuration (set, its default where it is not, and not false)."""
     for p in enabled:
         if not p.demo:

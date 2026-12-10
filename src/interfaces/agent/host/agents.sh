@@ -39,7 +39,7 @@ AGENT_DIR="${AGENT_DIR:-$AGENT_ROOT/$AGENT}"
 
 agent_meta() { jq -r "$1" "$AGENT_DIR/agent.json"; }
 
-# The agent's home (its config, its login): what home.sh adds to SANDBOX_SPEC is handed the agent
+# The agent's home (its config, never its login): what home.sh adds to SANDBOX_SPEC is handed the agent
 # service too, for a sibling container of the run's (dev-server's demo) to take.
 agent_home_stage() {
   local from=${#SANDBOX_SPEC[@]}

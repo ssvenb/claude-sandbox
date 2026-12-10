@@ -347,8 +347,9 @@ def user_unit(unit: dict, command: str, path: str) -> str:
 def system_unit(unit: dict, command: str, user: str, path: str) -> str:
     """A system unit run as USER (INST-83): of the manifest, only the unit's name (its file's),
     description, command and the units it starts after."""
-    if CONTROL.search(user) or CONTROL.search(path):
-        raise Refused("a user's name and a PATH are lines of text")
+    for what, value in (("the user's name", user), ("the PATH", path), ("the command", command)):
+        if CONTROL.search(value):  # a line break would add a directive to root's unit
+            raise Refused(f"{what} has a control character: no system unit is written with it")
     after = f"After={' '.join(unit['after'])}\n" if unit["after"] else ""
     description = unit["description"].replace("%", "%%")
     return (f"# install-host.sh's: {unit['description']}, as {user}.\n"
@@ -547,6 +548,9 @@ class Install:
 
 def system_units(drivers: list[Driver], checkout: Path) -> list[tuple[Driver, dict, str]]:
     """The units the manifests mark `system`, with their command in CHECKOUT, which must have it (INST-78)."""
+    if CONTROL.search(str(checkout)):  # NAME's, and the units' commands are in it (INST-83)
+        raise Refused("--checkout: the directory's path has a control character (a line break, say): refused, "
+                      "as it would add lines to a system unit")
     found = []
     for d in drivers:
         for u in d.get("units"):

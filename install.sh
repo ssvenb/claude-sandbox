@@ -92,7 +92,7 @@ why() {
   case "$1" in
     git) echo "git-workspace reads the repo you launch from" ;;
     jq) echo "the plugins' host stages read their settings with it" ;;
-    curl) echo "downloading uv and Node when they are missing" ;;
+    curl) echo "downloading uv (and what a driver's install hook downloads) when missing" ;;
     docker) echo "sandboxes are containers" ;;
     sysbox-runc) echo "the permissions plugin's docker option runs sandboxes under it" ;;
     *) echo "below 40GB (in $daemon_json), nearly every session start rebuilds the image from scratch" ;;
@@ -148,7 +148,7 @@ fi
 ok "$(uv --version)"
 if [ "$DEV" = 1 ]; then
   uv sync --project "$here" --frozen
-  # Only the tests need it, so a failure (e.g. a missing system library) must not stop the web UI's build.
+  # Only the tests need it, so a failure (e.g. a missing system library) must not stop the install.
   uv run --project "$here" --no-sync playwright install chromium \
     || warn "Playwright's Chromium did not install: the browser tests will not run (see the error above)."
 else

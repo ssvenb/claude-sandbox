@@ -196,6 +196,25 @@ def test_a_system_unit_runs_as_the_user_and_takes_only_name_description_command_
                     "[Install]\nWantedBy=multi-user.target\n")
 
 
+@pytest.mark.parametrize("command", ["/c\nExecStartPre=+/bin/sh -c evil\n/serve.sh", "/c\r/serve.sh", "/c\x00/serve.sh"])
+def test_a_system_unit_is_not_written_with_a_command_that_would_add_lines_to_it(command):
+    """INST-83: the command is in DIR, which NAME controls; the unit is root's."""
+    unit = installer.check("d", {"units": [{"name": "o.service", "command": "serve.sh", "system": True}]})["units"][0]
+    with pytest.raises(installer.Refused, match="control character"):
+        installer.system_unit(unit, command, "svc", "/usr/bin")
+
+
+def test_install_host_refuses_a_checkout_with_a_control_character(tmp_path):
+    """INST-83."""
+    found = drivers(tmp_path / "root", o={"units": [{"name": "o.service", "command": "serve.sh", "system": True}]})
+    checkout = tmp_path / "c\nExecStartPre=+x"
+    (checkout / "drivers/o").mkdir(parents=True)
+    (checkout / "drivers/o/serve.sh").write_text("#!/bin/sh\n")
+    (checkout / "drivers/o/serve.sh").chmod(0o755)
+    with pytest.raises(installer.Refused, match="--checkout: .*control character"):
+        installer.system_units(found, checkout)
+
+
 def test_install_host_takes_the_system_units_and_their_commands_in_the_checkout(tmp_path):
     """INST-77, INST-78."""
     found = drivers(tmp_path / "root", o={"units": [{"name": "o.service", "command": "serve.sh", "system": True},

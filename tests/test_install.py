@@ -262,6 +262,23 @@ def test_install_host_refuses_a_checkout_without_a_system_units_command_before_c
     assert calls(done, "apt-get", "curl", "dpkg", "docker", "systemctl", "usermod", "gpasswd") == [] and done.keep == "2GB"
 
 
+def test_install_host_refuses_a_checkout_whose_path_would_add_lines_to_a_root_written_unit(host, tmp_path):
+    """INST-83: DIR is the one value NAME controls; a newline in it would add a directive of NAME's
+    choosing (ExecStartPre=+…, run as root despite User=NAME). Refused before anything changes."""
+    host.root()
+    host.cache("2GB")
+    owned = tmp_path / "pwned"
+    checkout = tmp_path / f"c\nExecStartPre=+/bin/touch {owned}\n#"
+    (checkout / "drivers/orchestrator").mkdir(parents=True)
+    (checkout / "install.sh").write_text("#!/bin/sh\n")
+    (checkout / "drivers/orchestrator/serve.sh").write_text("#!/bin/sh\n")
+    (checkout / "drivers/orchestrator/serve.sh").chmod(0o755)
+    done = host.install_host("--checkout", checkout)
+    assert done.returncode == 1 and "--checkout" in done.stderr and "control character" in done.stderr
+    assert not (host.units / "claude-sandbox-orchestrator.service").exists()
+    assert calls(done, "apt-get", "curl", "dpkg", "docker", "systemctl", "usermod", "gpasswd") == [] and done.keep == "2GB"
+
+
 def test_install_host_without_systemd_registers_no_unit_and_names_its_command(host):
     """INST-80."""
     host.root()
@@ -763,3 +780,40 @@ def test_install_host_refuses_a_manifest_that_is_none_before_changing_anything(h
     done = host.install_host(root=copy)
     assert done.returncode == 1 and "drivers/b/driver.json: not valid JSON" in done.stderr
     assert calls(done, "apt-get", "curl", "dpkg", "docker", "systemctl", "usermod", "gpasswd") == [] and done.keep == "2GB"
+
+
+
+# --- a host without python3 ----------------------------------------------------------------------
+
+def without_python3(host):
+    """The system's python3 taken away; what it was, for a package manager to bring back."""
+    real = os.readlink(host.system / "python3")
+    (host.system / "python3").unlink()
+    return real
+
+
+def test_install_sh_without_python3_stops_naming_install_host_before_anything_changes(host):
+    """INST-21: it reads the drivers' manifests and its arguments with the system's python3 first."""
+    without_python3(host)
+    done = host.install()
+    assert done.returncode == 1
+    assert "python3 is missing" in done.stderr and f"run: sudo {HOST_CMD}" in done.stderr
+    assert done.log == [] and not (host.tmp / "home").exists()
+
+
+def test_install_host_without_python3_reads_the_manifests_once_its_packages_brought_it(host):
+    """INST-17, INST-59: before anything but the packages, among them python3; a manifest that is none
+    stops it there."""
+    host.root()
+    real = without_python3(host)
+    host.stub("apt-get", f'[ "$1" = install ] && ln -sf "{real}" "{host.stubs}/python3"\nexit 0\n')
+    copy = drivers(host, b="[", name="root-copy")
+    done = host.install_host(root=copy)
+    assert done.returncode == 1 and "drivers/b/driver.json: not valid JSON" in done.stderr
+    assert calls(done, "apt-get install") == ["apt-get install -y python3"]
+    assert calls(done, "curl", "dpkg", "docker", "systemctl", "usermod", "gpasswd") == []
+    (host.stubs / "python3").unlink()
+    done = host.install_host("--checkout", REPO)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert calls(done, "apt-get install") == ["apt-get install -y python3"]
+    assert f'ExecStart="{REPO}/drivers/orchestrator/serve.sh"' in (host.units / "claude-sandbox-orchestrator.service").read_text()

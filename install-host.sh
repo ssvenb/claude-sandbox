@@ -54,6 +54,11 @@ WARNED=0
 id "$USER_NAME" >/dev/null 2>&1 || die "--user $USER_NAME: no such user."
 [ -z "$SYSBOX_SHA256" ] || [ -n "$SYSBOX_VERSION" ] || die "--sysbox-sha256 needs --sysbox-version: the hash is of one release's .deb."
 if [ -n "$CHECKOUT" ]; then
+  # A system unit's command is in DIR, which NAME controls: a line break in it would add a directive of
+  # NAME's choosing to root's unit (ExecStartPre=+…, run as root whatever User= says). INST-83.
+  case $CHECKOUT in
+    *[[:cntrl:]]*) die "--checkout: the directory's path has a control character (a line break, say): refused, as it would add lines to a system unit." ;;
+  esac
   { [ -f "$CHECKOUT/install.sh" ] && [ -d "$CHECKOUT/drivers" ]; } ||
     die "--checkout $CHECKOUT: no claude-sandbox checkout (no install.sh and drivers/ there)."
   CHECKOUT=$(cd "$CHECKOUT" && pwd)

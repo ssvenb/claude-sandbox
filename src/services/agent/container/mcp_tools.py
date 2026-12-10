@@ -79,12 +79,15 @@ def serve(name: str, tools: list[Tool], stdin: TextIO = sys.stdin, stdout: TextI
             stdout.write(json.dumps(reply) + "\n")
             stdout.flush()
 
+    def run(message, got, over):  # its own call's, bound when it starts: one cancelled ends after the next starts
+        got.append(answer(name, tools, message))
+        over.set()
+
     def work():
         while (message := calls.get()) is not None:
             over, got = open_[message["id"]][0], []
             if not over.is_set():  # not cancelled while it queued
-                threading.Thread(target=lambda: (got.append(answer(name, tools, message)), over.set()),
-                                 daemon=True).start()
+                threading.Thread(target=run, args=(message, got, over), daemon=True).start()
                 over.wait()
             with write:
                 cancelled = open_.pop(message["id"])[1]

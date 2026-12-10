@@ -209,7 +209,7 @@ with your terminal attached to it, [drivers/web](drivers/web) the web UI's serve
 runs through: one long-running service per user, serving every orchestrator run the delegation
 contract, started by its systemd unit (user or system) or by hand, never by a run. What each driver
 wants installed (its launchers, its units, its flags of `install.sh`) it declares itself in its
-`driver.json` (see [Anatomy of a driver](#anatomy-of-a-driver)). Both use the one driver
+`driver.json` (see [Anatomy of a driver](#anatomy-of-a-driver)). All three use the one driver
 interface: its Python (`interfaces.driver.host`: `config`, `scopes`, `auth`, `catalog`, `agents`, `runs`, `sessions`, `terminal`) in their own
 process, and, for a run that must outlive them, a session: the same run as a process of its own
 (`runs.command()`, which takes `run.sh`'s arguments), held by the session daemon (`sessions`).

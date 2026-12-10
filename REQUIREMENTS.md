@@ -303,7 +303,7 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 
 - **SET-57** The sandbox shall take a claude run's reasoning effort from the role's settings per project group (`groupSettings.<group>.effort`): one of `low`, `medium`, `high`, `xhigh`, `max`.
 - **SET-58** The sandbox shall take a claude or deepseek run's model from the role's settings per project group (`groupSettings.<group>.model`): an alias (`opus`) or a full id of a model of the group's agent.
-- **SET-59** The claude agent shall run Claude Code at the reasoning effort `start_session` names (ORC-84), else at the role's (SET-57), else at `medium`.
+- **SET-59** Where `start_session` names no reasoning effort (ORC-84), the claude agent shall run Claude Code at the role's reasoning effort (SET-57), else at `medium`.
 - **SET-60** The claude agent shall start Claude Code on the role's model (SET-58), else on `opus`.
 - **SET-61** If the role's `effort` for a project group is not one of `low`, `medium`, `high`, `xhigh`, `max`, then the web UI server shall refuse to save it and run.sh shall refuse the run, naming the allowed levels.
 - **SET-62** If a profile in `settings.json` still sets `model` or `effort`, then the sandbox shall ignore both, with no warning, no refusal and no change to the file.
@@ -350,8 +350,6 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 
 ### Installation and launch
 
-- **WEB-01** When `./install.sh` is given one or more `--project <dir>` options, the installer shall build the web UI and configure each given directory's repo (its `origin`) as a project of the `--group` given (INST-28).
-
 ```bash
 ./install.sh --group work --project ~/code/my-repo --project ~/code/other-repo   # builds the UI, configures the projects
 claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR, --allow-host NAME)
@@ -371,8 +369,6 @@ claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR, --
 - **WEB-09** If the web pages have not been built, then the web UI server shall answer page requests with 503 and say that the pages are not built.
 - **WEB-10** When `./install.sh` is run, or `npm ci && npm run build` is run in `web`, the build shall produce the web pages (Node 20 or later, with npm) that the server hands out.
 - **WEB-11** The web UI shall pick its page by the address: `/` shall show the dashboard and `/chat#<id>` the conversation of session `<id>`.
-
-### Network exposure
 
 ### Google sign-in
 
@@ -930,22 +926,20 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 
 - **DEV-01** The dev-server plugin shall be available for any agent.
 - **DEV-02** If nothing is configured, then the dev-server plugin shall do nothing.
-- **DEV-03** When the sandbox boots, the dev-server plugin shall start the project's server (`.plugins["dev-server"].command`) in `/workspace`, after `project-setup`, unpublished, for the agent's own checks (its MCP tools control it, DEV-52).
-- **DEV-04** Where `.port` is set and the run's role has `demo` on (DEV-74), the dev-server plugin shall run the same command in a sibling container on the host from the run's checkout (its mirror, MIR-01), after `.demoSetup`, restarted on every change.
-- **DEV-70** Where the run has a demo (DEV-74), the dev-server plugin shall publish that port for the run's session (DEV-60).
-- **DEV-05** Where `.port` is set, the sibling container shall get what the [sibling plugins](ARCHITECTURE.md#sibling-plugins) hand the sandbox. See [Dev server](#dev-server).
-- **DEV-71** Where `.port` is set, the sibling container shall get the agent's home (the user's Claude login) only where `.agentHome` is true.
+- **DEV-93** If the project's `.plugins["dev-server"].run` is `false` (default `true`), then the dev-server plugin shall start neither the project's server in the sandbox (DEV-51) nor a demo container (DEV-54): for a project whose code an agent must only read, never run.
+
+The plugin runs the project's server (`.plugins["dev-server"].command`) in the sandbox, unpublished, for the agent's own checks, and, for a run with a demo (DEV-74), a second time in a demo container beside the sandbox, published for the user. See [Dev server: implementation](ARCHITECTURE.md#dev-server-implementation).
 
 #### In the sandbox
 
 - **DEV-50** The sandbox shall publish no ports: nothing the sandbox listens on shall be reachable from the host.
-- **DEV-51** Where the dev-server plugin is enabled, the dev-server plugin shall run the project's server (`command`) in the sandbox at every boot, in `/workspace`, after `project-setup` has run, for the agent's own checks.
+- **DEV-51** Where the dev-server plugin is enabled, the dev-server plugin shall run the project's server (`.plugins["dev-server"].command`) in the sandbox at every boot, in `/workspace`, after `project-setup` has run, unpublished (DEV-50), for the agent's own checks.
 - **DEV-52** The dev-server plugin shall give the agent `dev-server` MCP tools `status`, `start`, `stop`, `restart` and `log` to control the in-sandbox server.
 - **DEV-53** The dev-server plugin shall provide the command `/opt/plugins/dev-server/bin/sandbox-server start|stop|restart|status|log` in the sandbox, with the same effect as the MCP tools, usable from the sandbox's shell.
 
 #### The demo container
 
-- **DEV-54** Where the run has a demo (DEV-74), when the run's container is up, the dev-server plugin shall start a sibling container `sandbox-demo-<RUN_ID>` from the same image, with the run's checkout (its mirror, MIR-01) at `/workspace`.
+- **DEV-54** Where the run has a demo (DEV-74), when the run's container is up, the dev-server plugin shall start a sibling container `sandbox-demo-<RUN_ID>` on the host from the same image, with the run's checkout (its mirror, MIR-01) at `/workspace`.
 
 ```json
 { "plugins": { "dev-server": { "command": "pnpm dev --host 0.0.0.0 --port 3000", "port": 3000,
@@ -968,10 +962,10 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 
 #### Which roles get a demo
 
-- **DEV-74** Where the run's role has `demo` on (a switch at the top of the role in `roles.json`, beside its `label`, for every project group alike) and the project's `.plugins["dev-server"]` sets `command` and `port`, the run shall have a demo: the dev-server plugin shall start its demo container (DEV-54).
-- **DEV-75** Where the run's role has `demo` off or unset (the default), or the run has no role, the dev-server plugin shall start no demo container for the run, and run the project's server in the sandbox alone (DEV-03).
+- **DEV-74** Where the run's role has `demo` on (a switch at the top of the role in `roles.json`, beside its `label`, for every project group alike) and the project's `.plugins["dev-server"]` sets `command` and `port` and does not set `run` to `false` (DEV-93), the run shall have a demo: the dev-server plugin shall start its demo container (DEV-54).
+- **DEV-75** Where the run's role has `demo` off or unset (the default), or the run has no role, the dev-server plugin shall start no demo container for the run, and run the project's server in the sandbox alone (DEV-51).
 - **DEV-76** If a role's `demo` is set to anything but `true` or `false`, then the web UI server shall refuse to save the role and run.sh shall refuse the run, naming the role and `demo`.
-- **DEV-77** When a stopped run is resumed, the sandbox shall decide whether it has a demo by its role's `demo` and the project's `port` as they are at the resume, not at its start.
+- **DEV-77** When a stopped run is resumed, the sandbox shall decide whether it has a demo by its role's `demo` and the project's dev-server `run`, `command` and `port` (DEV-74) as they are at the resume, not at its start.
 - **DEV-78** The example coding role (`examples/roles/coder.json`) shall have `demo` on.
 - **DEV-79** The example requirements-engineer, reviewer and orchestrator roles (`examples/roles/requirements-engineer.json`, `reviewer.json`, `lead.json`) shall leave `demo` unset.
 

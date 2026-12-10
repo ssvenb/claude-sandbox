@@ -6,6 +6,7 @@
 #
 # A plugin is a directory under plugins/ with a plugin.json manifest and optional lifecycle
 # scripts, one per privilege stage:
+#   plugin.py      its host side in Python (plugins.py and api.py beside this file), or else:
 #   host.sh        sourced here, on the host — validates config, adds to SANDBOX_SPEC
 #   web.sh         sourced here, on the host, for a driver that shows the project (the web UI)
 #   root-init.sh   sourced in the container as root: setup that needs root, not a boundary
@@ -164,8 +165,11 @@ web_server() {
 
 # --- framework -----------------------------------------------------------------------------
 
-# Source each enabled plugin's host.sh so it can validate its config and add to SANDBOX_SPEC. Which
-# entries each one added is the sandbox service's to keep (spec_owner), for plugin_spec.
+# Each enabled plugin's host stage, in priority order (ENABLED_PLUGINS', ties by name), whichever
+# the language: a plugin.py's on_start hooks, which stage.py runs in its process (api.py beside
+# this file has them registered as "host:<plugin>"), or its host.sh, sourced here. Either may validate its
+# config and add to SANDBOX_SPEC; which entries each one added is the sandbox service's to keep
+# (spec_owner), for plugin_spec. A plugin never has both (plugins.py refuses it).
 plugins_host_stage() {
   # A name no host.sh uses: they are sourced into this function, and may set any other.
   local _plugins_host_name
@@ -173,7 +177,9 @@ plugins_host_stage() {
     PLUGIN_NAME="$_plugins_host_name"
     PLUGIN_DIR="$PLUGIN_ROOT/$_plugins_host_name"
     spec_owner "$PLUGIN_NAME" "Plugin '$PLUGIN_NAME'"
-    if [ -f "$PLUGIN_DIR/host.sh" ]; then
+    if [ -f "$PLUGIN_DIR/plugin.py" ]; then
+      stage_callback "host:$PLUGIN_NAME"
+    elif [ -f "$PLUGIN_DIR/host.sh" ]; then
       # shellcheck disable=SC1091  # path resolved at runtime
       . "$PLUGIN_DIR/host.sh"
     fi

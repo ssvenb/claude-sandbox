@@ -34,6 +34,7 @@ import tempfile
 from pathlib import Path
 
 from interfaces.agent.host.agents import resolve_agent, resolve_version
+from interfaces.plugin.host.api import host_callbacks, load
 from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate
 from common.host import SANDBOX, Die, say
 from services.sandbox.host import sandbox
@@ -287,6 +288,8 @@ def run(opts: dict) -> int:
     if opts["chat"] and not (agent.dir / "chat.mjs").is_file():
         raise Die(f"The {agent.name} agent has no chat bridge (agents/{agent.name}/chat.mjs): start it without --chat.")
     validate(enabled, env)
+    # Each plugin.py's register(api), before anything of the run is done: one that fails stops it.
+    loaded = {p.name: load(p, plugin_root(env)) for p in enabled if p.python}
 
     # The agent's host stage comes last, so a plugin bringing credentials of its own
     # (the agent service's agent_auth_provide) is already accounted for.
@@ -294,7 +297,8 @@ def run(opts: dict) -> int:
         pin(env, env["RUN_ID"], project)
     stage_env["SANDBOX_STARTER_ENV"] = starter_file(starter)
     try:
-        stage = Stage(STAGE_SH, "host", env=stage_env)
+        # The host stages, in one bash; a plugin.py's hooks in this process, which the stage asks.
+        stage = Stage(STAGE_SH, "host", env=stage_env, callbacks=host_callbacks(loaded, plugin_root(env), stage_env))
     except BaseException:  # a refusing stage: nothing of the run is left behind
         Path(stage_env["SANDBOX_STARTER_ENV"]).unlink(missing_ok=True)
         raise

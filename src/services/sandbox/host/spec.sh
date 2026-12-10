@@ -11,7 +11,8 @@
 #   spec_owner, spec_of                                         whose entries are whose
 #   sandbox_docker                                              the host's Docker (through the broker)
 #   after_host_stages, on_exit                                  later in the run, and once it is over
-#   stage_report, stage_reported, stage_hold                    what the stage tells stage.py
+#   stage_report, stage_reported, stage_serve                   what the stage tells stage.py, and
+#   stage_callback                                              what it asks of it: a plugin.py's hooks
 
 # Sourced once: every library that needs these helpers sources this file itself, and a second
 # sourcing would empty what was handed so far.
@@ -159,15 +160,24 @@ stage_run_after_host() {
 
 # Cleanup a stage wants run once the container is gone (normal exit, failure or Ctrl-C). A plain
 # `trap ... EXIT` would replace whatever an earlier stage registered, so collect them instead.
+# Each runs once: whatever stops the run (stage.py's `finish`, a refusal, a signal) runs those left.
 STAGE_EXIT_HOOKS=()
 on_exit() { STAGE_EXIT_HOOKS+=("$1"); }
 stage_run_exit_hooks() {
-  local hook
-  for hook in ${STAGE_EXIT_HOOKS[@]+"${STAGE_EXIT_HOOKS[@]}"}; do eval "$hook"; done
+  # Once: a `finish` asked for while they run (a signal started them) waits for them instead.
+  [ -z "${_STAGE_EXITING:-}" ] || return 0
+  _STAGE_EXITING=1
+  local _stage_exit_hook
+  while [ ${#STAGE_EXIT_HOOKS[@]} -gt 0 ]; do
+    _stage_exit_hook=${STAGE_EXIT_HOOKS[0]}
+    STAGE_EXIT_HOOKS=("${STAGE_EXIT_HOOKS[@]:1}")
+    eval "$_stage_exit_hook"
+  done
+  _STAGE_EXITED=1
 }
 trap stage_run_exit_hooks EXIT
 
-# --- what the stage tells stage.py -----------------------------------------------------------
+# --- what the stage tells stage.py, and what it asks of it --------------------------------------
 
 # stage_report_spec: the sandbox's spec, the build args and the stage's exported environment.
 stage_report_spec() {
@@ -180,14 +190,107 @@ stage_report_spec() {
 # stage_report <name> <text>: a document of the stage's own, by its file name (web.json).
 stage_report() { printf '%s' "$2" >"${SANDBOX_STAGE_REPORT:?a stage is started by stage.py}/$1"; }
 
-# stage_reported: the report is complete. The pipe is not left to close by itself: what the stage
-# started (a proxy, a credentials refresher) holds it open too.
-stage_reported() {
-  local fd=${SANDBOX_STAGE_REPORT_FD:?a stage is started by stage.py}
-  echo 'done' >&"$fd"
-  exec {fd}>&-
+# The stage and stage.py talk in records: a count, then that many fields, each NUL-terminated
+# (a value may hold anything but a NUL). stage.py writes on SANDBOX_STAGE_COMMAND_FD, the stage
+# on SANDBOX_STAGE_REPORT_FD. What the stage started (a proxy, the credentials refresher) holds
+# those too, so neither side waits for the other's end of file: stage.py watches the process.
+
+# _stage_send <field>...: one record to stage.py. In a subshell: where stage.py is gone, it is that
+# which dies of the broken pipe, not the stage, whose exit hooks still have to run.
+_stage_send() {
+  ( printf '%s\0' "$#" "$@" >&"${SANDBOX_STAGE_REPORT_FD:?a stage is started by stage.py}" ) 2>/dev/null
 }
 
-# stage_hold: wait until the run is over. The exit hooks (on_exit) fire then: stage.py closes our
-# stdin once the container is gone, and so does its death, however it comes.
-stage_hold() { read -r _ || true; }
+# _stage_receive: one record from stage.py, into STAGE_RECEIVED. Fails once stage.py is gone.
+_stage_receive() {
+  local _stage_fd=${SANDBOX_STAGE_COMMAND_FD:?a stage is started by stage.py} _stage_n _stage_i _stage_field
+  IFS= read -r -d '' -u "$_stage_fd" _stage_n || return 1
+  [[ $_stage_n =~ ^[0-9]+$ ]] || die "stage.py sent a record of '$_stage_n' fields."
+  STAGE_RECEIVED=()
+  for ((_stage_i = 0; _stage_i < _stage_n; _stage_i++)); do
+    IFS= read -r -d '' -u "$_stage_fd" _stage_field || return 1
+    STAGE_RECEIVED+=("$_stage_field")
+  done
+}
+
+# stage_reported: says the stage is done (and, a run's host stage, its report complete).
+stage_reported() { _stage_send ok; }
+
+# stage_serve: does what stage.py asks, a record at a time, in this shell (so what a plugin.py's
+# hook hands the sandbox is in the one spec, as its owner's), until stage.py answers the callback
+# this serves for (`return`) or is gone (STAGE_GONE=1). What it asks:
+#   call <function> [arg...]   runs a helper (pass_value, workspace_mirror, …); answers `ok`
+#   get <variable>             answers `ok` and the variable's value (an array's elements)
+#   out <function> [arg...]    answers `ok` and the lines the function prints (plugin_siblings)
+#   finish                     runs the exit hooks; answers `ok`
+#   return ok|fail [text...]   the answer to stage_callback, into STAGE_RETURNED
+# It never fails itself, and nothing calls it where a failure is tested (`|| …`, `if`): that would
+# switch `set -e` off for the helpers it runs. The local names are odd on purpose: a plugin's
+# stage runs in here, and may set any other.
+STAGE_GONE=""
+stage_serve() {
+  local _stage_serve_cmd _stage_serve_out
+  while _stage_receive; do
+    set -- "${STAGE_RECEIVED[@]}"
+    _stage_serve_cmd=${1:-}
+    [ $# -eq 0 ] || shift
+    case $_stage_serve_cmd in
+      return) STAGE_RETURNED=("$@"); return 0 ;;
+      call|out)
+        declare -F "${1:-}" >/dev/null || die "stage.py asked for '${1:-}', which is not a shell function."
+        if [ "$_stage_serve_cmd" = call ]; then
+          "$@"
+          _stage_send ok
+        else
+          mapfile -t _stage_serve_out < <("$@")
+          _stage_send ok ${_stage_serve_out[@]+"${_stage_serve_out[@]}"}
+        fi
+        ;;
+      get)
+        [[ ${1:-} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "stage.py asked for the variable '${1:-}'."
+        local -n _stage_serve_var=$1
+        _stage_send ok ${_stage_serve_var[@]+"${_stage_serve_var[@]}"}
+        unset -n _stage_serve_var
+        ;;
+      finish)
+        # Already running them (a signal started them): stage.py waits for the stage to end instead.
+        [ -z "${_STAGE_EXITING:-}" ] || continue
+        stage_run_exit_hooks
+        _stage_send ok
+        ;;
+      *) die "stage.py asked for '$_stage_serve_cmd', which a stage does not do." ;;
+    esac
+  done
+  STAGE_GONE=1
+}
+
+# stage_callback <id> [arg...]: has stage.py run the Python it registered as <id> (a plugin.py's
+# host stage, a hook it registered), serving what that asks of this shell meanwhile, its answer
+# in STAGE_RETURNED. Where it failed, the stage stops with what it said. Where stage.py is gone,
+# or let the stage go (finish) before it answered, the run is over: an exit hook has nothing to
+# run, and the stage goes, its exit hooks run on the way.
+stage_callback() {
+  STAGE_RETURNED=()
+  [ -n "$STAGE_GONE" ] || _stage_send callback "$@" || STAGE_GONE=1
+  [ -n "$STAGE_GONE" ] || stage_serve
+  if [ -n "$STAGE_GONE" ]; then
+    [ -n "${_STAGE_EXITING:-}" ] && [ -z "${_STAGE_EXITED:-}" ] && return 0
+    exit 1
+  fi
+  [ "${STAGE_RETURNED[0]:-}" = ok ] || die "${STAGE_RETURNED[1]:-"$1 failed"}"
+}
+
+# stage_callback_hook <after|exit> <id>: the Python stage.py registered as <id>, run later in the
+# run (after_host_stages) or once it is over (on_exit), in the order every hook was registered in,
+# whichever the language.
+stage_callback_hook() {
+  [[ ${2:-} =~ ^[0-9]+$ ]] || die "stage_callback_hook takes a callback's number, not '${2:-}'."
+  case $1 in
+    after)
+      eval "_stage_callback_$2() { stage_callback $2; }"
+      after_host_stages "_stage_callback_$2"
+      ;;
+    exit) on_exit "stage_callback $2" ;;
+    *) die "stage_callback_hook: after or exit, not '$1'." ;;
+  esac
+}

@@ -55,7 +55,7 @@ COMMON = "common"
 # The sandbox service's stage helpers, by file; the rest of it is the sandbox itself (SANDBOX_API).
 SANDBOX_SERVICE = "services/sandbox"
 SANDBOX_API = "services/sandbox:sandbox"
-HELPERS = {"src/services/sandbox/host/spec.sh", "src/services/sandbox/host/docker.py",
+HELPERS = {"src/services/sandbox/host/spec.sh", "src/services/sandbox/host/spec.py", "src/services/sandbox/host/docker.py",
            "src/services/sandbox/container/chat-wire.mjs"}  # the last: what every agent's chat bridge speaks
 CODE = {".py", ".sh", ".mjs", ""}  # "" : a script without an extension (bin/)
 # Components that only ever run on the host: no host/ and container/ in them, and none in the image.
@@ -342,7 +342,8 @@ _SH_SET = re.compile(r"(?:^|[\s;&|(`]|export\s+|local\s+|declare\s+(?:-\w+\s+)*)
 _SH_LOOP = re.compile(r"\b(?:for|read(?:\s+-\w+)*)\s+((?:[A-Z][A-Z0-9_]*\s*)+)")
 _SH_READ = re.compile(r"\$\{?[#!]?([A-Z][A-Z0-9_]*)")
 _PY_SET = re.compile(r"""environ\[\s*["']([A-Z][A-Z0-9_]*)["']\s*\]\s*=(?!=)|environ\.setdefault\(\s*["']([A-Z][A-Z0-9_]*)["']""")
-_PY_READ = re.compile(r"""(?:environ\.get\(|environ\[|getenv\()\s*["']([A-Z][A-Z0-9_]*)["']""")
+# A plugin.py's run.env (and view.env) is the stage's environment: read as os.environ is.
+_PY_READ = re.compile(r"""(?:environ\.get\(|environ\[|getenv\(|\benv\.get\(|\benv\[)\s*["']([A-Z][A-Z0-9_]*)["']""")
 _JS_SET = re.compile(r"process\.env\.([A-Z][A-Z0-9_]*)\s*=(?!=)")
 _JS_READ = re.compile(r"process\.env\.([A-Z][A-Z0-9_]*)")
 
@@ -425,6 +426,7 @@ def test_no_plugin_or_agent_reads_another_ones_variables():
     ("plugins/a/host.sh", '# $COMMENTED=1 is no use\nlower=1; echo "$lower"\n', set(), set()),
     ("plugins/a/host/x.py", 'import os\nos.environ["SET"] = "1"\nos.environ.get("GOT"), os.environ["ALSO"], os.getenv("THIRD")\n',
      {"SET"}, {"SET", "GOT", "ALSO", "THIRD"}),
+    ("plugins/a/plugin.py", 'def start(run):\n    run.env["GOT"], run.env.get("ALSO"), environment["NOT"]\n', set(), {"GOT", "ALSO"}),
     ("agents/a/chat.mjs", "// process.env.NOT\nprocess.env.SET = 1;\nconst x = process.env.GOT;\n", {"SET"}, {"SET", "GOT"}),
 ])
 def test_what_a_file_sets_and_reads(path, text, sets, reads):

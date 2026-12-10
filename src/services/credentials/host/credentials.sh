@@ -62,12 +62,11 @@ credentials_stop() {
   rm -rf "$CREDENTIALS_ROOT"
 }
 
-# Mint everything registered, start the refresher and mount the result. Called once, after every
-# host stage (register_credential hands it to after_host_stages).
-credentials_start() {
-  local entry name interval func
-  [ ${#CREDENTIALS[@]} -gt 0 ] || return 0
-
+# credentials_dir: the run's one directory of credentials, CREDENTIALS_DIR (its refresh log,
+# CREDENTIALS_LOG), mounted at /run/credentials and removed once the run is over. Made by the first
+# that asks: credentials_start, or a plugin.py's credentials (credentials.py beside this file).
+credentials_dir() {
+  [ -z "${CREDENTIALS_DIR:-}" ] || return 0
   # mktemp -d is 0700, so other users on this machine cannot reach the files inside.
   CREDENTIALS_ROOT=$(mktemp -d -t sandbox-credentials-XXXXXX)
   CREDENTIALS_DIR="$CREDENTIALS_ROOT/credentials"
@@ -75,7 +74,17 @@ credentials_start() {
   # Not run.sh's terminal: the agent's TUI shares it, and a line written there would scribble
   # over the screen.
   CREDENTIALS_LOG="$CREDENTIALS_ROOT/refresh.log"
+  : >"$CREDENTIALS_LOG"
   on_exit credentials_stop
+  pass_mount "$CREDENTIALS_DIR" /run/credentials ro
+}
+
+# Mint everything registered, start the refresher and mount the result. Called once, after every
+# host stage (register_credential hands it to after_host_stages).
+credentials_start() {
+  local entry name interval func
+  [ ${#CREDENTIALS[@]} -gt 0 ] || return 0
+  credentials_dir
 
   for entry in "${CREDENTIALS[@]}"; do
     read -r name interval func <<<"$entry"
@@ -111,6 +120,5 @@ credentials_start() {
   ) </dev/null >>"$CREDENTIALS_LOG" 2>&1 &
   CREDENTIALS_PID=$!
 
-  pass_mount "$CREDENTIALS_DIR" /run/credentials ro
   echo "🔑 Credentials: $(printf '%s\n' "${CREDENTIALS[@]}" | cut -d' ' -f1 | paste -sd' ' -) (refresh log: $CREDENTIALS_LOG)"
 }

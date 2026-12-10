@@ -147,8 +147,8 @@ The rules, which [tests/test_architecture.py](tests/test_architecture.py) holds 
   service's stage helpers (below), since a service hands the sandbox a mount or a value as a
   plugin does.
 - **The sandbox service is two things, told apart by the file.** Its *stage helpers* are what a
-  host stage is sourced with (`spec.sh`: `pass_*`, `sibling_pass`, `on_exit`, `after_host_stages`,
-  `die`, `sandbox_docker`), the host's Docker for a plugin's own script (`docker.py`) and the
+  host stage is sourced with (`spec.sh`, and `spec.py` for its Python: `pass_*`, `sibling_pass`, `on_exit`,
+  `after_host_stages`, `die`, `sandbox_docker`), the host's Docker for a plugin's own script (`docker.py`) and the
   chat events an agent's bridge speaks (`container/chat-wire.mjs`): layers 4
   and 5 and the other services may use them, and so every plugin and agent. *The sandbox itself*
   is everything else of it (`stage.py`, a host stage as a process; `sandbox.py`, a run's image and
@@ -205,7 +205,7 @@ the code to it.
 |-------|-----------|-----------|----------------|
 | 1 | [src/broker](src/broker) | `broker.py` (the root service), `sandbox_api.py` (the typed operations it shares with its client): see [The Docker broker](#the-docker-broker) | — |
 | 2 | [src/orchestration](src/orchestration) | `sandbox_docker.py` (the host's Docker: the broker's only client, or your own docker), `image.py` (tag, inputs, one build at a time) | `entrypoint.sh` (the agent's user, `/workspace`, the root stage, the drop to `node`), `agent-setup.sh` (the agent stage), `sandbox-node-bins.sh` |
-| 3 | [src/services/sandbox](src/services/sandbox) | its stage helpers: `spec.sh` (what a host stage is sourced with: `pass_*`, `sibling_pass`, `sandbox_docker`, `after_host_stages`, `on_exit`, `die`), `docker.py` (the host's Docker for a plugin's own script); the sandbox itself, for the driver interface alone: `stage.py` (a host stage as a process), `sandbox.py` (a run's image and container: built, started, removed), and the [session daemon](#the-session-daemon): `sessions.py` (every held run and its conversation), `daemon.py` (serves them on a socket), `client.py` (asks it), `holder.py` (holds one session's process) | `chat-wire.mjs`, the wire the agents' chat bridges speak (a stage helper: an agent may use it) |
+| 3 | [src/services/sandbox](src/services/sandbox) | its stage helpers: `spec.sh` (what a host stage is sourced with: `pass_*`, `sibling_pass`, `sandbox_docker`, `after_host_stages`, `on_exit`, `die`), `spec.py` (the same helpers for a host stage's Python, run in its shell), `docker.py` (the host's Docker for a plugin's own script); the sandbox itself, for the driver interface alone: `stage.py` (a host stage as a process, and the Python it asks for), `sandbox.py` (a run's image and container: built, started, removed), and the [session daemon](#the-session-daemon): `sessions.py` (every held run and its conversation), `daemon.py` (serves them on a socket), `client.py` (asks it), `holder.py` (holds one session's process) | `chat-wire.mjs`, the wire the agents' chat bridges speak (a stage helper: an agent may use it) |
 | 3 | [src/services/agent](src/services/agent) | `agent-service.sh`: the agent's home for a sibling container (`AGENT_HOME_SPEC`), credentials a plugin brings (`agent_auth_provide`) | `agent-service.sh`: the briefing (`agent_brief`), the tools (`agent_mcp_server`, `agent_mcp_tool_limit`, `mcp_tools.py`), the managed policy (`agent_settings_add`, `merge-settings.py` over `settings-base.json`), the launch command (`agent_launch_wrap`), who the agent is (`agent_identity`); `chat-bridge.mjs`, how a chat bridge finds its agent's SDK and CLI |
 | 3 | [src/services/credentials](src/services/credentials) | `credentials.sh`, `credentials.py`: `register_credential`, minted once every host stage is done, refreshed for the life of the run; `tokens.py`, the [token interface](#the-token-interface) (`provide_token`, `token`) | the files at `/run/credentials` (a read-only mount) |
 | 3 | [src/services/poll](src/services/poll) | the [polling service](#the-polling-service): `daemon.py` (one process per user: the jobs it was handed, on their intervals, with their timeouts; the cache; `get`, `subscribe`, `want`, `refresh`, `action`), `compose.py` (a project's view from its sources' results: priority, then tie and map), `client.py` (asks it, starting it where none runs) | — |
@@ -699,16 +699,22 @@ every helper a `host.sh` has, with the same effect (PLG-21): `pass_env`, `pass_v
 `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`,
 `plugin_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`,
 `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `config` (`plugin_config`), `die`;
-`run.env` holds what the core hands every stage and the plugin's own declared variables, and
+`run.env` is the stage's environment as a `host.sh` has it, of which a plugin reads what the core
+hands every stage, its own declared variables and the machine's (`tests/test_architecture.py`), and
 `run.token(type, which)` asks the token interface. They are thin over the sandbox service's
 stage helpers (`spec.py`, beside `spec.sh`): one spec, whichever language added an entry.
 
-**The host stage** is one process per run (the sandbox service's `stage.py`), alive until the
-container is gone. It imports every enabled `plugin.py` and runs the host stages in priority order
-(ties by name), whichever the language (PLG-18): a `plugin.py`'s `on_start` hooks in-process, a
-`host.sh` sourced next into the run's one bash (`stage.sh`, driven step by step, reporting the spec
-entries it added). `after_host_stages` and `on_exit` hooks of both kinds run in the order they were
-registered (PLG-19, PLG-20). An exception or `die` in a hook stops the run, naming the plugin
+**The host stage** is one process per run (the run's own, which holds the sandbox service's
+`stage.py`), alive until the container is gone. It imports every enabled `plugin.py` (its
+`register(api)`, before the stage starts) and runs the host stages in priority order (ties by name),
+whichever the language (PLG-18): `stage.sh`'s one bash goes through the plugins as it always did
+(`plugins_host_stage`), sourcing a `host.sh`, and for a `plugin.py` asking `stage.py` to run its
+`on_start` hooks in-process (a callback, `host:<plugin>`), the plugin the spec's owner meanwhile. A
+hook's helpers run `spec.sh`'s in that bash (`stage.py` and `spec.sh` talk in NUL-separated
+records): the one spec stays the bash's, its checks and refusals the same. `after_host_stages` and
+`on_exit` hooks of both kinds are kept in the bash's lists, a Python one as a callback, so they run
+in the order they were registered (PLG-19, PLG-20); a Python exit hook the bash never got to run (it
+was killed) `stage.py` runs itself. An exception or `die` in a hook stops the run, naming the plugin
 (PLG-22). A run's plugins share that process as `host.sh` files share one shell (SEC-29): no
 boundary between them, and none between runs, which never share it.
 

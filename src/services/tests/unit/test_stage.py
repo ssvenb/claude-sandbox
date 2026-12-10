@@ -1,24 +1,27 @@
-"""src/services/sandbox/host/stage.py: a host stage's bash process and its report, around a stand-in
-for the script the driver interface names."""
+"""src/services/sandbox/host/stage.py: a host stage's bash process, its report and the Python it asks
+for (callbacks), around a stand-in for the script the driver interface names, sourced with spec.sh."""
 import os
+import signal
 import sys
 import time
 from pathlib import Path
 
 import pytest
+from support.harness import REPO
 
 from services.sandbox.host import stage
 
+
 @pytest.fixture
 def script(tmp_path):
-    """A stage script made of a bash snippet, which reports with `report_list <file> <item>…` and
-    `reported`; `script.run(*args)` starts it as a Stage."""
+    """A stage script made of a bash snippet, sourced with spec.sh's helpers; it reports with
+    `report_list <file> <item>…` and `stage_reported`. `script.run(*args, callbacks=…)` starts it as a Stage."""
     path = tmp_path / "stage.sh"
 
     def use(body):
-        path.write_text('report_list() { f=$1; shift; printf "%s\\0" "$@" >"$SANDBOX_STAGE_REPORT/$f"; }\n'
-                        'reported() { echo done >&"$SANDBOX_STAGE_REPORT_FD"; }\n' + body)
-    use.run = lambda *args: stage.Stage(path, *args, env={"PATH": os.environ["PATH"]})
+        path.write_text(f'set -euo pipefail\n. "{REPO}/src/services/sandbox/host/spec.sh"\n'
+                        'report_list() { f=$1; shift; printf "%s\\0" "$@" >"$SANDBOX_STAGE_REPORT/$f"; }\n' + body)
+    use.run = lambda *args, callbacks=None: stage.Stage(path, *args, env={"PATH": os.environ["PATH"]}, callbacks=callbacks)
     return use
 
 
@@ -29,7 +32,8 @@ def test_the_stages_python_is_this_one(tmp_path):
 
 def test_a_host_stage_reports_its_spec_and_build_args_and_its_environment(script):
     script('report_list spec "env:A=a b" mount:rw:/y:/x\n: >"$SANDBOX_STAGE_REPORT/build"\n'
-           'printf "K=v=w\\0_=bash\\0SHLVL=1\\0PWD=/\\0OLDPWD=/\\0noequals\\0" >"$SANDBOX_STAGE_REPORT/env"\nreported\nread -r _ || true\n')
+           'printf "K=v=w\\0_=bash\\0SHLVL=1\\0PWD=/\\0OLDPWD=/\\0noequals\\0" >"$SANDBOX_STAGE_REPORT/env"\n'
+           'stage_reported\nstage_serve\n')
     s = script.run("host")
     assert (s.report.spec, s.report.build, s.report.env) == (["env:A=a b", "mount:rw:/y:/x"], [], {"K": "v=w"})
     assert s.report.json("web.json") is None
@@ -37,7 +41,7 @@ def test_a_host_stage_reports_its_spec_and_build_args_and_its_environment(script
 
 
 def test_a_stage_reports_a_document_of_its_own_by_its_name(script):
-    script('echo \'{"lists": [], "poll": 30}\' >"$SANDBOX_STAGE_REPORT/web.json"\nreported\n')
+    script('stage_report web.json \'{"lists": [], "poll": 30}\'\nstage_reported\n')
     s = script.run("web")
     assert s.report.json("web.json") == {"lists": [], "poll": 30} and (s.report.spec, s.report.build, s.report.env) == ([], [], {})
     assert s.finish() == 0
@@ -45,16 +49,17 @@ def test_a_stage_reports_a_document_of_its_own_by_its_name(script):
 
 def test_the_stage_gets_its_mode_and_arguments_and_lasts_until_finish(script, tmp_path):
     seen, gone = tmp_path / "seen", tmp_path / "gone"
-    script(f'echo "$*" >"{seen}"\nreported\nread -r _ || true\necho bye >"{gone}"\nexit 4\n')
+    script(f'echo "$*" >"{seen}"\non_exit "echo bye >{gone}"\nstage_reported\nstage_serve\nexit 4\n')
     s = script.run("web-action", "p", "act", "x y")
     assert seen.read_text() == "web-action p act x y\n"
     time.sleep(0.2)
     assert not gone.exists()
     assert s.finish() == 4 and gone.exists()
-    assert s.finish() == 4  # its stdin already closed
+    assert s.finish() == 4  # let go already
 
 
-@pytest.mark.parametrize("body, code", [("echo nope >&2\nexit 3\n", 3), ("exit 0\n", 1), ('echo half >&"$SANDBOX_STAGE_REPORT_FD"\n', 1)])
+@pytest.mark.parametrize("body, code", [("echo nope >&2\nexit 3\n", 3), ("exit 0\n", 1),
+                                        ('printf "2\\0ok" >&"$SANDBOX_STAGE_REPORT_FD"\n', 1)])
 def test_a_stage_that_ends_without_reporting_fails_with_its_status(script, body, code):
     script(body)
     with pytest.raises(stage.StageFailed) as e:
@@ -63,12 +68,187 @@ def test_a_stage_that_ends_without_reporting_fails_with_its_status(script, body,
 
 
 def test_what_the_stage_leaves_running_does_not_hold_it_up(script):
-    """A proxy or the refresher keeps the report pipe open: the report is its one line, and a stage
-    that dies without it is noticed all the same."""
-    script('sleep 5 &\nreported\n')
+    """A proxy or the refresher keeps the pipes open: the report is a record, and a stage that dies
+    without it is noticed all the same."""
+    script('sleep 5 &\nstage_reported\n')
     started = time.monotonic()
     script.run("web-action").finish()
     script('sleep 5 &\nexit 2\n')
     with pytest.raises(stage.StageFailed) as e:
         script.run("host")
     assert e.value.code == 2 and time.monotonic() - started < 4
+
+
+# --- what the stage asks of this side, and this side of it ----------------------------------------
+
+def test_a_callback_runs_here_and_what_it_asks_runs_in_the_stages_shell(script, tmp_path):
+    """The Python a stage asks for runs in this process, its arguments the stage's; what it asks of
+    the stage (call, get, out) runs in the stage's one shell, values of any kind kept whole."""
+    seen = []
+
+    def host(s, *args):
+        seen.append((os.getpid(), args))
+        s.call("pass_value", "V", "a b\nc")
+        s.call("pass_build_arg", "B", 1)
+        seen.append((s.get("SANDBOX_SPEC"), s.get("ONE"), s.get("UNSET"), s.out("lines")))
+        return ["answer", ""]
+    script('ONE="x y"\nlines() { printf "a\\n\\nb\\n"; }\nstage_callback host one "two three"\n'
+           'echo "${STAGE_RETURNED[*]}" >"$SANDBOX_STAGE_REPORT/answer"\nstage_report_spec\nstage_reported\n')
+    s = script.run("host", callbacks={"host": host})
+    assert seen == [(os.getpid(), ("one", "two three")), (["env:V=a b\nc"], ["x y"], [], ["a", "", "b"])]
+    assert s.report.spec == ["env:V=a b\nc"] and s.report.build == ["--build-arg", "B=1"]
+    assert s.report.files["answer"] == b"ok answer \n"
+    s.finish()
+
+
+def test_what_a_callback_raises_stops_the_stage_with_its_message(script, tmp_path, capfd):
+    after = tmp_path / "after"
+
+    def host(_s):
+        raise ValueError("no key for x")
+    script(f'stage_callback host\necho reached >{after}\nstage_reported\n')
+    with pytest.raises(stage.StageFailed) as e:
+        script.run("host", callbacks={"host": host})
+    assert e.value.code == 1 and "❌ no key for x" in capfd.readouterr().err and not after.exists()
+
+
+def test_a_helper_refusing_in_a_callback_stops_the_stage_which_said_why(script, capfd):
+    """A refusal in the stage's shell (die) ends it there: the callback that asked is told so."""
+    caught = []
+
+    def host(s):
+        try:
+            s.call("pass_feature", "privileged")
+        except stage.StageFailed as e:
+            caught.append(e.code)
+            raise
+    script('stage_callback host\nstage_reported\n')
+    with pytest.raises(stage.StageFailed) as e:
+        script.run("host", callbacks={"host": host})
+    assert caught == [1] and e.value.code == 1
+    assert "wants the feature 'privileged'" in capfd.readouterr().err
+
+
+def test_the_stage_asks_only_for_its_shells_functions_and_variables(script, capfd):
+    script('stage_callback host\nstage_reported\n')
+    for ask, message in ((lambda s: s.call("printf", "x"), "stage.py asked for 'printf', which is not a shell function."),
+                         (lambda s: s.get("A-B"), "stage.py asked for the variable 'A-B'.")):
+        with pytest.raises(stage.StageFailed):
+            script.run("host", callbacks={"host": ask})
+        assert message in capfd.readouterr().err
+    with pytest.raises(stage.StageFailed):
+        script.run("host", callbacks={})
+    assert "callback 'host', which there is none of" in capfd.readouterr().err
+
+
+def test_hooks_registered_here_run_in_order_with_the_shells_own(script, tmp_path):
+    """after_host_stages and on_exit, whichever side registered what: one order, the registrations'."""
+    log = tmp_path / "log"
+
+    def note(text):
+        return lambda: log.open("a").write(text + "\n")
+
+    def host(s):
+        s.call("stage_callback_hook", "after", s.callback(note("py-after")))
+        s.call("stage_callback_hook", "exit", s.callback(note("py-exit"), exit=True))
+    script(f'sh_after() {{ echo sh-after >>{log}; }}\nafter_host_stages sh_after\non_exit "echo sh-exit-1 >>{log}"\n'
+           f'stage_callback host\nafter_host_stages sh_after\non_exit "echo sh-exit-2 >>{log}"\n'
+           'stage_run_after_host\nstage_reported\nstage_serve\n')
+    s = script.run("host", callbacks={"host": host})
+    assert log.read_text() == "sh-after\npy-after\nsh-after\n"
+    assert s.finish() == 0
+    assert log.read_text().splitlines()[3:] == ["sh-exit-1", "py-exit", "sh-exit-2"]
+
+
+def test_a_failing_after_hook_stops_the_stage_and_the_exit_hooks_still_run(script, tmp_path, capfd):
+    log = tmp_path / "log"
+
+    def boom():
+        raise RuntimeError("could not settle")
+
+    def host(s):
+        s.call("stage_callback_hook", "exit", s.callback(lambda: log.write_text("py-exit\n"), exit=True))
+        s.call("stage_callback_hook", "after", s.callback(boom))
+    script('stage_callback host\nstage_run_after_host\nstage_reported\nstage_serve\n')
+    with pytest.raises(stage.StageFailed):
+        script.run("host", callbacks={"host": host})
+    assert "❌ could not settle" in capfd.readouterr().err and log.read_text() == "py-exit\n"
+
+
+def test_an_exit_hook_of_this_side_runs_even_where_the_stage_was_killed(script, tmp_path):
+    log = tmp_path / "log"
+
+    def host(s):
+        s.call("stage_callback_hook", "exit", s.callback(lambda: log.write_text("tidied\n"), exit=True))
+    script('stage_callback host\nstage_reported\nstage_serve\n')
+    s = script.run("host", callbacks={"host": host})
+    os.kill(s.proc.pid, signal.SIGKILL)
+    s.proc.wait()
+    assert s.finish() == -9 and log.read_text() == "tidied\n"
+
+
+def test_a_stage_ending_on_a_signal_runs_this_sides_exit_hooks_on_its_way(script, tmp_path):
+    """A hang-up reaches the stage too (the web UI's to a session's process group): its exit hooks
+    start by themselves, this side's among them, and finish() waits for them."""
+    log = tmp_path / "log"
+
+    def host(s):
+        s.call("stage_callback_hook", "exit", s.callback(lambda: log.write_text("py-exit\n"), exit=True))
+        s.call("on_exit", f"echo sh-exit >>{log}")
+    script('stage_callback host\nstage_reported\nstage_serve\n')
+    s = script.run("host", callbacks={"host": host})
+    os.kill(s.proc.pid, signal.SIGHUP)
+    s.finish()
+    assert log.read_text() == "py-exit\nsh-exit\n"
+
+
+@pytest.fixture
+def watchdog():
+    """Fails a test that would hang, rather than hanging the suite."""
+    def expire(*_):
+        raise TimeoutError("the stage never ended")
+    old = signal.signal(signal.SIGALRM, expire)
+    signal.alarm(10)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, old)
+
+
+def test_a_callback_interrupted_while_the_stage_runs_its_exit_hooks_is_answered_and_the_stage_ends(script, tmp_path, watchdog):
+    """Regression: an exit hook of this side interrupted (Ctrl-C) went unanswered, and finish() then
+    waited for a stage that was waiting for the answer."""
+    log = tmp_path / "log"
+
+    def interrupted():
+        raise KeyboardInterrupt
+
+    def host(s):
+        s.call("stage_callback_hook", "exit", s.callback(interrupted, exit=True))
+        s.call("on_exit", f"echo sh-exit >>{log}")
+    script('stage_callback host\ndie stop\n')
+    with pytest.raises(KeyboardInterrupt):
+        script.run("host", callbacks={"host": host})
+    assert log.read_text() == "sh-exit\n"  # the others ran
+
+
+def test_an_exit_hook_failing_here_is_said_and_the_others_run(script, tmp_path, capfd):
+    log = tmp_path / "log"
+
+    def broken():
+        raise RuntimeError("cannot tidy")
+
+    def host(s):
+        s.call("stage_callback_hook", "exit", s.callback(broken, exit=True))
+        s.call("on_exit", f"echo sh-exit >>{log}")
+    script('stage_callback host\nstage_reported\nstage_serve\n')
+    assert script.run("host", callbacks={"host": host}).finish() == 0
+    assert log.read_text() == "sh-exit\n" and "⚠️  cannot tidy" in capfd.readouterr().err
+
+
+def test_a_value_larger_than_a_pipe_holds_is_handed_whole(script):
+    big = "x" * 300_000
+
+    def host(s):
+        s.call("pass_value", "BIG", big)
+    script('stage_callback host\nstage_report_spec\nstage_reported\n')
+    assert script.run("host", callbacks={"host": host}).report.spec == [f"env:BIG={big}"]

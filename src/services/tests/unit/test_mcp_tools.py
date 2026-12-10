@@ -164,3 +164,36 @@ def test_a_call_on_an_id_still_open_is_an_error_and_the_open_one_goes_on():
     assert served.read()["error"]["code"] == -32600
     release.set()
     assert served.read()["result"]["content"][0]["text"] == "late"
+
+
+def ending_waits(started):
+    """A wait tool as the orchestrator's wait_sessions: a new wait ends the one still open."""
+    lock, open_ = threading.Lock(), []
+
+    def wait(args):
+        ended = threading.Event()
+        with lock:
+            for earlier in open_:
+                earlier.set()
+            open_[:] = [ended]
+        started.set()
+        ended.wait(args["for"])
+        return f"wait {args['n']}", False
+    return Tool("wait", "Waits.", {"n": {"type": "integer"}, "for": {"type": "number"}}, wait)
+
+
+def test_the_calls_after_a_cancelled_one_each_get_their_own_answer():
+    """A cancelled call's handler, ended later by the next call, must not answer for it or stop the
+    server: every call after it gets one answer, its own (ORC-109, #263)."""
+    def wait(id, seconds):
+        return {"jsonrpc": "2.0", "id": id, "method": "tools/call",
+                "params": {"name": "wait", "arguments": {"n": id, "for": seconds}}}
+    started = threading.Event()
+    served = Served([ending_waits(started), Tool("read", "Reads.", {}, lambda a: ("read", False))])
+    served.send(wait(1, 10))
+    assert started.wait(2)  # cancelled while it runs, not before its turn
+    served.send(cancel(1), tool_call(2, "read"), wait(3, 0.3), wait(4, 0.3))
+    got = [served.read() for _ in range(3)]
+    assert [(m and m["id"], m and m["result"]["content"][0]["text"]) for m in got] == \
+        [(2, "read"), (3, "wait 3"), (4, "wait 4")]
+    assert served.read(0.5) is None  # the cancelled call goes unanswered

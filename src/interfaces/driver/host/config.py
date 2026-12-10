@@ -224,11 +224,13 @@ def taken_settings(owners) -> list[dict]:
 def lay_pinned(env: dict, project: Project, pinned: dict | None, owners, chat: bool = True) -> None:
     """A resumed run's model and effort as it last ran with them (SET-54): those it started with
     (none: the agent's default), over what the role sets by now; one that kept none (started before
-    runs did) keeps the role's (SET-63). What was picked in its composer since wins: behind the chat
-    bridge it reaches the agent as a command (sessions.py), which warns of a model no longer offered
-    and leaves the agent on the one it started on — so a picked model leaves the role's current one
-    here (WEB-219). On a terminal (not `chat`) there is no such command: a pick the agent `takes` is laid
-    here, one that is no value of the setting left out."""
+    runs did) keeps the role's (SET-63). What was picked in its composer since wins.
+
+    Behind the chat bridge the model it last ran with (picked, else started on: last_model) reaches
+    the agent as a command (sessions.py), which warns of a model no longer offered and leaves the
+    agent on the one it started on — so a chat starts on the role's current model here, else the
+    agent's default (WEB-219). On a terminal (not `chat`) there is no such command: a pick the agent
+    `takes` is laid here, one that is no value of the setting left out."""
     if not pinned:
         return
     config = project.config = dict(project.config or {})
@@ -236,17 +238,26 @@ def lay_pinned(env: dict, project: Project, pinned: dict | None, owners, chat: b
     for spec in taken_settings(owners):
         key = spec["key"]
         last = picked.get(key) if isinstance(picked.get(key), str) and picked[key] else None
-        if last and not chat:
-            if key in agent_takes(env, project.agent) and fits(spec, last):
-                config[key] = last
-                continue
-        elif last and key == "model":
+        if chat and key == "model" and last_model(pinned):
+            continue
+        if last and not chat and key in agent_takes(env, project.agent) and fits(spec, last):
+            config[key] = last
             continue
         if isinstance(pinned.get(key), str):
             if pinned[key]:
                 config[key] = pinned[key]
             else:
                 config.pop(key, None)
+
+
+def last_model(pinned: dict | None) -> str | None:
+    """The model a resumed run last ran with, to tell its chat bridge (SET-54, WEB-219): the one last
+    picked in its composer, else the one it started on; None for the agent's default (or none kept)."""
+    picked = (pinned or {}).get("picked")
+    for model in ((picked or {}).get("model") if isinstance(picked, dict) else None, (pinned or {}).get("model")):
+        if isinstance(model, str) and model and _fair("model", model):
+            return model
+    return None
 
 
 def fits(spec: dict, value) -> bool:

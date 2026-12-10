@@ -53,6 +53,8 @@ class Chat:
         self.told.append(("stop",))
 
     def pick(self, kind, value):
+        if value == "late":
+            raise errors.Conflict("this session has ended: resume it to pick its model or effort")
         if value == "unlisted":
             raise ValueError(f"the agent offers no {kind} 'unlisted'")
         self.told.append(("pick", kind, value))
@@ -122,6 +124,7 @@ def test_each_of_a_chats_commands_is_a_resource_of_its_own(api, method, path, bo
     ("PUT", "/api/sessions/c1/model", {"id": "unlisted"}, 400, "the agent offers no model 'unlisted'"),  # WEB-218
     ("PUT", "/api/sessions/c1/effort", {"level": "unlisted"}, 400, "the agent offers no effort 'unlisted'"),
     ("PUT", "/api/sessions/c1/effort", {}, 400, "level: Field required"),
+    ("PUT", "/api/sessions/c1/model", {"id": "late"}, 409, "this session has ended: resume it to pick its model or effort"),
     ("GET", "/api/sessions/c1/messages", None, 405, "Method Not Allowed"),
 ])
 def test_an_error_a_route_raises_is_its_answer(api, method, path, body, status, error):

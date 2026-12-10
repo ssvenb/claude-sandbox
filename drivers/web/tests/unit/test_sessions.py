@@ -507,3 +507,14 @@ def test_a_pick_the_agent_did_not_list_is_refused_and_changes_nothing(holds, mon
         s.pick(kind, value)
     assert sent(holds.real(s)) == [] and held.config.read_picked({"HOME": str(tmp_path)}, s.run_id) == {}
     assert (s.info["model"], holds.real(s).info.get("effort")) == ("gpt-a", None)
+
+
+def test_a_pick_on_an_ended_session_is_refused_and_kept_nowhere(holds, monkeypatch, tmp_path):
+    """SET-54: its agent never ran on it, so neither does its resumption: 409, nothing kept."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    s = start()
+    say(holds.real(s), {"type": "ready", **COPILOT})
+    ended(holds, s)
+    with pytest.raises(errors.Conflict, match="ended"):
+        s.pick("model", "gpt-b")
+    assert sent(holds.real(s)) == [] and held.config.read_picked({"HOME": str(tmp_path)}, s.run_id) == {}

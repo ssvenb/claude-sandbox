@@ -96,14 +96,21 @@ class Session:
     def pick(self, kind, value):
         """A model or an effort picked in the composer (WEB-216): its agent runs on it from its next
         turn, and a resumed run again (SET-54), kept with the run alone, never in roles.json, nor
-        any other session's (WEB-217). One its agent did not list is refused, a ValueError (WEB-218)."""
+        any other session's (WEB-217). One its agent did not list is refused, a ValueError (WEB-218);
+        any on an ended session, a Conflict."""
         with state.lock:
-            offered = offers(self.info, kind)
+            ended, offered = self.exit is not None, offers(self.info, kind)
+        if ended:  # its agent would never run on it, nor would a resumed run have run on it (SET-54)
+            raise errors.Conflict("this session has ended: resume it to pick its model or effort")
         if value not in offered:
             what = "model" if kind == "model" else "reasoning effort"
             raise ValueError(f"the agent offers no {what} {value!r}" + (f" (it offers: {', '.join(offered)})" if offered else ""))
         config.check_pick(kind, value)  # one the agent lists, but no name a resumed run could take
         self.tell({"type": "model", "id": value} if kind == "model" else {"type": "effort", "level": value})
+        with state.lock:
+            ended = self.exit is not None
+        if ended:  # it ended meanwhile: the daemon told its agent nothing
+            raise errors.Conflict("this session has ended: resume it to pick its model or effort")
         config.pick(dict(os.environ), self.run_id, kind, value)
 
     def side(self, sid, text, close=False):

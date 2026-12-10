@@ -265,3 +265,13 @@ def test_deepseek_tells_the_page_when_its_sdk_cannot_connect(tmp_path, bridge):
     notice = b.until(lambda e: e["type"] == "notice")
     assert notice["level"] == "error" and notice["text"].startswith("DeepSeek Harness did not start:")
     assert b.proc.wait(10) == 1
+
+
+@needs_node
+def test_deepseek_takes_the_model_a_resumed_run_started_on_by_its_roles_name_for_it(tmp_path, bridge):
+    """SET-54, WEB-219: a role names a model as dsh lists its name (deepseek-v4-flash), not its id."""
+    b = started(bridge, tmp_path, [])
+    b.say(type="model", id="deepseek-v4-flash")
+    assert b.until(lambda e: e["type"] == "model") == {"type": "model", "id": FLASH}
+    b.close()
+    assert {"set": {"sessionId": "session-1", "configId": "model", "value": FLASH}} in b.calls()

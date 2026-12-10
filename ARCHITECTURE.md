@@ -534,12 +534,13 @@ that session alone, from its next turn: the server refuses with 400 what the age
 tells the bridge (`model {id}`, `effort {level}`), and keeps the pick with the run, beside what it
 started with (`~/.local/state/claude-sandbox/runs/<RUN_ID>.json`, `"picked"`,
 `src/interfaces/driver/host/config.py`'s `pick`); `roles.json` is never written. A resumed run runs
-on what it last ran with: the driver interface's `Sessions.run` hands the daemon the last picks,
-which reach the bridge ahead of the first prompt, for every agent alike (Copilot takes no model
-or effort from a role, DeepSeek no effort, so run.sh's settings could not carry them), the picked
-effort over `start_session`'s. Where a model was picked, run.sh starts a chat on the role's
-current model rather than the one the run started on: a bridge told a model it no longer offers
-posts a warning naming it and stays on what it started on. On a terminal, which takes no
+on what it last ran with: the driver interface's `Sessions.run` hands the daemon the last picks
+and the model the run last ran with (picked, else started on: `config.last_model`), which reach
+the bridge ahead of the first prompt, for every agent alike (Copilot takes no model or effort from
+a role, DeepSeek no effort, so run.sh's settings could not carry them), the picked effort over
+`start_session`'s. run.sh starts such a chat on the role's current model (else the agent's
+default) rather than that one: a bridge told a model it no longer offers posts a warning naming it
+and stays on what it started on, so a model gone since is no error, picked or not (WEB-219). On a terminal, which takes no
 commands, run.sh lays in the picks the agent takes as settings instead. A run's configuration is the files laid side by
 side (`src/interfaces/driver/host/scopes.py`); a key in another layer's file is refused.
 
@@ -987,7 +988,7 @@ plugin lists that is not of the page's shape (no `url`, say) is left out, with a
 | `GET /api/sessions/<id>/events` | its conversation as server-sent events: a snapshot, then each event |
 | `POST /api/sessions/<id>/messages` | a message, `{text, images?, files?, nonce?}` |
 | `POST /api/sessions/<id>/interrupt` | stop the agent's turn |
-| `PUT /api/sessions/<id>/model`, `…/effort` | `{id}`, `{level}`: what its agent runs on from its next turn, this session's alone and kept for its resumption; 400 for one the agent did not list |
+| `PUT /api/sessions/<id>/model`, `…/effort` | `{id}`, `{level}`: what its agent runs on from its next turn, this session's alone and kept for its resumption; 400 for one the agent did not list, 409 on an ended session |
 | `POST /api/sessions/<id>/questions/<ask>/answer` | `{answers}`, or `{cancel: true}` |
 | `DELETE /api/sessions/<id>/tasks/<task>` | stop a task the agent runs in the background |
 | `POST /api/sessions/<id>/calls/<call>/background` | send the task a tool call waits on to the background |

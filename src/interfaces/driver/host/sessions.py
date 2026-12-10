@@ -84,8 +84,9 @@ class Sessions(_client.Client):
         one the run of that id started; with `effort`, at that reasoning effort (kept in its meta, for
         whoever resumes it to start it at the same again). A resumed one runs on the model and at the
         effort last picked in its composer, where one was (SET-54, ORC-86: the later pick wins over
-        `effort`): its agent is told them ahead of its first message, and warns of a model it no
-        longer offers (WEB-219)."""
+        `effort`), and on the model it last ran with (picked, else started on: config.last_model):
+        its agent is told them ahead of its first message, and warns of a model it no longer offers,
+        staying on its role's current one (WEB-219)."""
         if kind not in ("run", "resume") or not RUN_ID.fullmatch(run_id or ""):
             raise ValueError("kind must be run or resume, with a 6-hex-char run_id")
         if branch and not BRANCH.fullmatch(branch):
@@ -96,12 +97,13 @@ class Sessions(_client.Client):
             raise ValueError("a parent is a run's id")
         env = dict(os.environ) if env is None else env
         picked = config.read_picked(env, run_id) if kind == "resume" else {}
+        model = config.last_model({**(config.read_pinned(env, run_id) or {}), "picked": picked}) if kind == "resume" else None
         demo, _ = runs.demo(project, role, group, run_id, kind == "resume", env=env)
         meta = {"project": project, "kind": kind, "role": role, "branch": branch,
                 **({"group": group} if group else {}), **({"parent": parent} if parent else {}),
                 **({"effort": effort} if effort else {}), **({"demo": True} if demo else {})}
         return self.start(argv=command(project, kind, run_id, role, branch, group, parent), cwd=Path.home(),
-                          effort=picked.get("effort") or effort or None, model=picked.get("model"), env=env, ui="chat", run_id=run_id,
+                          effort=picked.get("effort") or effort or None, model=model, env=env, ui="chat", run_id=run_id,
                           key=key(project, run_id, group), meta=meta, info=info,
                           prompt={"text": task or "", "images": images} if task or images else None,
                           locks=demo_locks(project, run_id, branch) if demo and project else None)

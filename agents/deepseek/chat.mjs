@@ -136,14 +136,16 @@ const set = (configId, value) => conn.setSessionConfigOption({ sessionId, config
 let picks = Promise.resolve();
 async function pick(c) {
   if (c.type === 'model' && typeof c.id === 'string') {
-    const listed = choices('model');
-    if (listed.length && !listed.some(m => m.id === c.id)) {
+    // By its id, or by its name as a role names it (what a resumed run started on).
+    const listed = choices('model'), found = listed.find(m => m.id === c.id || modelId(m.id) === c.id || m.name === c.id);
+    if (listed.length && !found) {
       emit({ type: 'notice', level: 'warning', text: `The model ${modelId(c.id)} is no longer offered: this session runs on ${modelId(current('model'))}.` });
       emit({ type: 'model', id: current('model') });
       return;
     }
-    await set('model', c.id);
-    emit({ type: 'model', id: c.id });
+    const id = found?.id ?? c.id;
+    if (id !== current('model')) await set('model', id);
+    emit({ type: 'model', id });
   } else if (c.type === 'effort' && typeof c.level === 'string') {
     const efforts = choices('reasoning_effort').map(e => e.id);
     if (efforts.length && !efforts.includes(c.level)) {

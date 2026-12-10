@@ -1,0 +1,7 @@
+{
+  "name": "orchestrator",
+  "description": "The delegation service: one per user, serving every orchestrator run the delegation contract.",
+  "units": [{"name": "claude-sandbox-orchestrator.service",
+             "description": "claude-sandbox orchestrator service (the delegation contract for orchestrator runs)",
+             "command": "serve.sh", "system": true}]
+}

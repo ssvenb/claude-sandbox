@@ -8,6 +8,8 @@ drivers/cli, the web UI's server in drivers/web) uses, and where a run is put to
     runs.py     a run: its arguments, the run itself, and what a driver may ask without starting one
     delegation.py the contract an orchestrator's driver serves its run's agent: the group's projects
                 and roles, and the sessions it starts on them
+    installer.py the drivers' manifests (drivers/*/driver.json) as install.sh and install-host.sh take
+                them, and what they install of each (run on its own, with the system's python3 -I)
     sessions.py the runs held on this machine, whoever started them: a run as a session of the session daemon
     terminal.py a terminal attached to a session that runs in one
     stage.sh    the host stages of a run, in order (bash: the plugins' and agents' scripts stay shell)

@@ -45,21 +45,60 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md); the security requirements a
 
 ### install.sh
 
-- **INST-19** When `./install.sh` is run as NAME without root, install.sh shall install the tools the sandbox needs, the web UI, and the commands and background service that start it.
+- **INST-19** When `./install.sh` is run as NAME without root, install.sh shall install the tools the sandbox needs and every [driver](#drivers) under `drivers/` but those skipped (INST-26).
 - **INST-20** install.sh shall never install anything machine-wide.
 - **INST-21** If the host lacks something install-host.sh provides, then install.sh shall name it, with `run: sudo ./install-host.sh --user NAME`.
 - **INST-22** If the host lacks a tool install.sh cannot install itself, then install.sh shall stop with an error.
 - **INST-23** Where sudo works without a password, install.sh shall offer to run `sudo ./install-host.sh --user NAME` first.
 - **INST-24** Where sudo works without a password and `--yes` is given, install.sh shall run `sudo ./install-host.sh --user NAME` without asking, so that a single `./install.sh --yes` sets everything up.
 - **INST-25** When install.sh is run again, install.sh shall exit with status 0 and leave what the first run set up as it was.
-- **INST-26** Where `--no-web` is given, install.sh shall set up `run.sh` alone.
+- **INST-26** Where `--skip DRIVER` is given (repeatable; DRIVER a directory name under `drivers/`), install.sh shall install nothing of that driver.
+- **INST-52** Where a driver declares a flag that skips it (the web driver's `--no-web`, WEB-211), install.sh shall treat that flag as `--skip` with that driver.
+- **INST-53** If `--skip` names no driver under `drivers/`, then install.sh shall stop with an error message naming the drivers there, before changing anything.
+- **INST-54** Where a driver is skipped, install.sh shall leave what an earlier run installed of it (its launchers, its units) as it was.
+- **INST-55** If a flag that a skipped driver declares is given, then install.sh shall ignore the flag and say so.
 - **INST-27** Where `--dev` is given, install.sh shall also install the test tools.
 - **INST-28** Where `--project DIR --group NAME` is given, install.sh shall configure DIR's repo (its `origin`) as a project of the project group NAME, writing `<its name>.json`.
 - **INST-50** Where `--group NAME` names a group not among the system's `groups`, install.sh shall add it to them.
 - **INST-51** If `--project DIR` is given without `--group NAME`, then install.sh shall stop with an error message before changing anything.
 - **INST-45** Where `--project DIR` is given and `<its name>.json` already exists, install.sh shall leave that file unchanged.
-- **INST-29** Where `--bind HOST` is given, install.sh shall have the systemd service listen on HOST (a VPN name, say) rather than loopback.
-- **INST-30** Where `--insecure-no-login` is given with `--bind HOST`, install.sh shall have the service listen on HOST without a login.
+- **INST-29** Where `--bind HOST` is given to install.sh, the web driver shall have its service (WEB-210) listen on HOST (a VPN name, say) rather than loopback.
+- **INST-30** Where `--bind HOST` is given to install.sh, the web driver shall run its service without a login (the server's `--insecure-no-login`, WEB-14).
+- **INST-56** When install.sh is run without `--bind` after a run with it, the web driver shall keep its service listening on the HOST the last `--bind` gave.
+
+### Drivers
+
+A driver (`drivers/<name>`, see [ARCHITECTURE.md](ARCHITECTURE.md#anatomy-of-a-driver)) declares in its manifest,
+`driver.json`, what it wants installed: its launchers, its systemd units and its flags of install.sh; an
+install hook of its own does what cannot be declared.
+
+- **INST-57** install.sh and install-host.sh shall install of a driver only what its manifest (`drivers/<name>/driver.json`) declares and, for install.sh, what its install hook does.
+- **INST-58** Where a directory under `drivers/` has no manifest, install.sh and install-host.sh shall install nothing of it.
+- **INST-59** If a driver's manifest is not valid JSON or does not match the manifest's schema, then install.sh and install-host.sh shall stop with an error message naming the file, before changing anything; where the host has no python3, install-host.sh shall install its packages first and check the manifests right after, before changing anything else.
+- **INST-60** If two drivers declare the same launcher, unit or flag, or a driver declares a flag that is one of install.sh's own, then install.sh shall stop with an error message naming both, before changing anything.
+- **INST-61** If an argument is neither one of install.sh's own nor a flag a driver declares, then install.sh shall stop with an error message and exit status 1, before changing anything.
+- **INST-62** When `./install.sh --help` is run, install.sh shall list every flag the drivers declare, each with its driver's name and the help its manifest gives.
+- **INST-63** When install.sh installs a driver, install.sh shall link each launcher the driver declares into `~/.local/bin` under the launcher's name, pointing at the launcher's command in this checkout.
+- **INST-64** Where `--no-launchers` is given, install.sh shall link no launcher.
+- **INST-65** Where a driver has an install hook, install.sh shall run the hook as NAME after the Python environment is set up and before it links the driver's launchers and registers its units.
+- **INST-66** install.sh shall hand a driver's install hook the checkout's path, whether `--yes` and `--dev` were given, and the values of the flags that driver declares, and no other driver's flags.
+- **INST-67** If a driver's install hook exits with a status other than 0, then install.sh shall stop with an error message naming the driver, and exit status 1.
+- **INST-76** The cli driver shall declare the launcher `claude-sandbox`, which runs the checkout's `run.sh`.
+
+#### Systemd units
+
+- **INST-68** Where NAME has a systemd user session, install.sh shall register each unit a driver declares as a systemd user unit, enabled and started, that runs the unit's command in this checkout.
+- **INST-69** When install.sh writes a user unit, install.sh shall give it the `PATH` install.sh runs with.
+- **INST-70** Where a driver's user unit runs its command in another checkout, install.sh shall point it at this checkout's.
+- **INST-71** When install.sh changes the command of a unit, install.sh shall restart the unit, unless install.sh itself runs in that unit (the web UI's **Update and restart**, WEB-64, restarts it itself).
+- **INST-72** Where a driver's unit is registered as a system unit, install.sh shall leave the system unit as it is, and disable and remove a user unit of it beside it, saying so.
+- **INST-73** If systemd runs and install.sh can neither register as a user unit a unit that its driver declares may run as a system unit, nor finds it registered as a system unit, then install.sh shall stop with an error message naming `sudo ./install-host.sh --user NAME --checkout DIR`.
+- **INST-74** If systemd runs and install.sh cannot register as a user unit a unit that its driver does not declare may run as a system unit, then install.sh shall say that the unit is not registered and go on.
+- **INST-75** Where systemd does not run (a container, WSL without systemd), install.sh shall only say which units are not registered, each with the command to start by hand.
+- **INST-77** When `sudo ./install-host.sh --user NAME --checkout DIR` is run, install-host.sh shall register each unit a driver declares may run as a system unit as a system unit that runs the unit's command in DIR as NAME.
+- **INST-78** If `--checkout DIR` is not a claude-sandbox checkout, or lacks the command of a unit install-host.sh would register, then install-host.sh shall stop with an error message before changing anything; where the host has no python3, install-host.sh shall install its packages first and check `--checkout DIR` right after, before changing anything else.
+- **INST-79** If NAME also has a user unit of a unit install-host.sh registers as a system unit, then install-host.sh shall say so, naming `./install.sh` (as NAME) to disable it.
+- **INST-80** Where `--checkout DIR` is given and systemd does not run, install-host.sh shall register no unit and name each command for NAME to start by hand.
 
 ### Image build
 
@@ -318,6 +357,10 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR, --allow-host NAME)
 ```
 
+- **WEB-209** The web driver shall declare the launcher `claude-sandbox-web`, which runs `drivers/web/serve.sh`.
+- **WEB-210** The web driver shall declare the unit `claude-sandbox-web.service`, which runs `drivers/web/serve.sh` and may not run as a system unit.
+- **WEB-211** The web driver shall declare `--no-web` as the flag of install.sh that skips it (INST-52).
+- **WEB-212** The web driver's install hook shall build the web pages (WEB-10).
 - **WEB-02** When `claude-sandbox-web` is run, the web UI server shall serve the web UI on `http://127.0.0.1:8787` by default.
 - **WEB-03** Where `--port N` is given, the web UI server shall listen on port `N`.
 - **WEB-04** Where `--projects DIR` is given, the web UI server shall read the projects from `DIR`.
@@ -1002,13 +1045,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 #### Delegation service
 
 - **ORC-58** The delegation service shall run as one long-running service per user, `claude-sandbox-orchestrator.service`, or started by hand with `drivers/orchestrator/serve.sh`.
-- **ORC-76** Where the user has a systemd user session, install.sh shall register the delegation service as a systemd user unit.
-- **ORC-88** When `sudo ./install-host.sh --user NAME --checkout DIR` is run, install-host.sh shall register the delegation service as a system unit that runs DIR's `drivers/orchestrator/serve.sh` as NAME.
-- **ORC-91** If `--checkout DIR` is not a claude-sandbox checkout, then install-host.sh shall stop with an error message before changing anything.
-- **ORC-92** If NAME also has the delegation service as a user unit, then install-host.sh shall say so, naming `./install.sh` (as NAME) to disable it.
-- **ORC-90** Where the delegation service is registered as a system unit, install.sh shall leave it as it is, and disable and remove a user unit of it beside it, saying so.
-- **ORC-89** If systemd runs but install.sh can register the delegation service neither as a user unit nor finds it as a system unit, then install.sh shall stop with an error naming `sudo ./install-host.sh --user NAME --checkout DIR`.
-- **ORC-93** Where systemd does not run (a container, WSL without systemd), install.sh shall only say that the delegation service is not registered.
+- **ORC-76** The orchestrator driver shall declare the delegation service as its unit `claude-sandbox-orchestrator.service`, which runs `drivers/orchestrator/serve.sh` and may run as a system unit (INST-73, INST-77).
 - **ORC-59** The delegation service shall listen in `/tmp/claude-sandbox-delegation-<uid>`, whatever environment it and the runs are started in (a systemd service, a login shell), or where `$SANDBOX_DELEGATION_DIR` is set, in that directory.
 - **ORC-60** A run shall never start the delegation service.
 - **ORC-61** When an orchestrator run starts, the orchestrator plugin shall ask the delegation service to open a socket of the run's own and mount the directory it answers with into the container.

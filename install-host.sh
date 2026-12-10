@@ -4,8 +4,9 @@
 #   sudo ./install-host.sh --user NAME [--checkout DIR] [--remove-from-docker-group] [--sysbox-version VERSION [--sysbox-sha256 HASH]]
 #
 #   --user NAME           who runs the sandboxes: through Docker's broker, set up for them
-#   --checkout DIR        NAME's checkout: its orchestrator service as a system unit run as NAME, for
-#                         a NAME without a systemd user session (a web UI that is a system service)
+#   --checkout DIR        NAME's checkout: the units the drivers' manifests (this copy's drivers/*/driver.json)
+#                         mark `system`, as system units of DIR run as NAME, for a NAME without a
+#                         systemd user session (a web UI that is a system service)
 #   --remove-from-docker-group  take NAME out of the docker group (root on this host): the broker does without it
 #   --sysbox-version V    install Sysbox V (e.g. 0.7.1), not its latest, in place of another; fails if it does not
 #   --sysbox-sha256 HASH  the .deb's sha256: refused when it differs (needs --sysbox-version)
@@ -53,10 +54,25 @@ WARNED=0
 id "$USER_NAME" >/dev/null 2>&1 || die "--user $USER_NAME: no such user."
 [ -z "$SYSBOX_SHA256" ] || [ -n "$SYSBOX_VERSION" ] || die "--sysbox-sha256 needs --sysbox-version: the hash is of one release's .deb."
 if [ -n "$CHECKOUT" ]; then
-  [ -x "$CHECKOUT/drivers/orchestrator/serve.sh" ] || die "--checkout $CHECKOUT: no claude-sandbox checkout (no drivers/orchestrator/serve.sh)."
+  # A system unit's command is in DIR, which NAME controls: a line break in it would add a directive of
+  # NAME's choosing to root's unit (ExecStartPre=+…, run as root whatever User= says). INST-83.
+  case $CHECKOUT in
+    *[[:cntrl:]]*) die "--checkout: the directory's path has a control character (a line break, say): refused, as it would add lines to a system unit." ;;
+  esac
+  { [ -f "$CHECKOUT/install.sh" ] && [ -d "$CHECKOUT/drivers" ]; } ||
+    die "--checkout $CHECKOUT: no claude-sandbox checkout (no install.sh and drivers/ there)."
   CHECKOUT=$(cd "$CHECKOUT" && pwd)
 fi
 [ "$(uname -s)" = Linux ] || die "install-host.sh sets up Linux hosts; on $(uname -s), install git, jq, curl and Docker yourself."
+
+# The drivers' manifests, this copy's and never --checkout's, which NAME may write (INST-82): checked
+# before anything changes, and with --checkout, the units they mark `system` and their commands in
+# it, one a line (NAME<TAB>COMMAND). No driver's code runs here (INST-81). Read with the system's
+# python3, which a host without it gets in the packages below first.
+installer="$here/src/interfaces/driver/host/installer.py"
+read_manifests() { SYSTEM_UNITS=$(python3 -I "$installer" system-units "$here" ${CHECKOUT:+"$CHECKOUT"}) || exit 1; }
+SYSTEM_UNITS=""
+if have python3; then read_manifests; manifests_read=1; else manifests_read=0; fi
 
 step "Packages"
 if have apt-get; then pkg_install() { DEBIAN_FRONTEND=noninteractive apt-get install -y "$@"; }
@@ -77,6 +93,7 @@ if [ ${#packages[@]} -gt 0 ]; then
   for cmd in "${wanted[@]}"; do have "$cmd" || die "$cmd is still missing after installing ${packages[*]}."; done
   ok "${wanted[*]} (installed)"
 fi
+[ "$manifests_read" = 1 ] || read_manifests
 
 step "Docker"
 if have docker; then ok docker
@@ -214,45 +231,42 @@ UNIT
   fi
 fi
 
-# The orchestrator service as a system unit, for a NAME whose install.sh cannot register its user
-# unit (no systemd user session). It runs as NAME, the checkout's code, as the user unit would.
+# The drivers' units their manifests mark `system`, as system units, for a NAME whose install.sh
+# cannot register them as user units (no systemd user session). Each runs as NAME, the checkout's
+# command, as the user unit would; of the manifest, only its name, description, command and the
+# units it starts after (INST-83).
 if [ -n "$CHECKOUT" ]; then
-  step "Orchestrator service"
-  oservice=claude-sandbox-orchestrator.service
-  if ! have systemctl || [ ! -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
-    warn "No systemd here: $oservice not registered; start $CHECKOUT/drivers/orchestrator/serve.sh as $USER_NAME yourself."
+  step "The drivers' system units"
+  mapfile -t units < <(printf '%s' "$SYSTEM_UNITS")
+  if [ ${#units[@]} = 0 ]; then
+    ok "no driver declares a unit that may run as a system unit"
+  elif ! have systemctl || [ ! -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
+    for row in "${units[@]}"; do
+      warn "No systemd here: ${row%%$'\t'*} not registered; start ${row#*$'\t'} as $USER_NAME yourself."
+    done
   else
-    # PATH with NAME's own tools (uv, in ~/.local/bin): the sessions it starts run docker, uv, git and jq.
+    # PATH with NAME's own tools (uv, in ~/.local/bin): what the units start runs docker, uv, git and jq.
     home=$(getent passwd "$USER_NAME" 2>/dev/null | cut -d: -f6 || true)
-    CHANGED=0
-    write_if_changed "$unit_dir/$oservice" <<UNIT
-# install-host.sh's: claude-sandbox's orchestrator service (the delegation contract), as $USER_NAME.
-[Unit]
-Description=claude-sandbox orchestrator service (the delegation contract for orchestrator runs), as $USER_NAME
-
-[Service]
-User=$USER_NAME
-ExecStart="$CHECKOUT/drivers/orchestrator/serve.sh"
-Environment="PATH=${home:+$home/.local/bin:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-    if [ "$CHANGED" = 1 ]; then
-      systemctl daemon-reload
-      systemctl enable --now "$oservice"
-      systemctl try-restart "$oservice"
-      ok "$oservice (set up: $CHECKOUT, as $USER_NAME)"
-    else
-      systemctl is-active --quiet "$oservice" || systemctl enable --now "$oservice"
-      ok "$oservice"
-    fi
-    # Read, never touched (a home directory): NAME's install.sh disables it, next time it runs.
-    if [ -n "$home" ] && [ -f "$home/.config/systemd/user/$oservice" ]; then
-      warn "$USER_NAME also has a user unit $oservice, which wants the same socket: run ./install.sh as $USER_NAME, which disables it."
-    fi
+    path="${home:+$home/.local/bin:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    for row in "${units[@]}"; do
+      unit=${row%%$'\t'*}
+      text=$(python3 -I "$installer" system-unit "$here" "$unit" "$CHECKOUT" "$USER_NAME" "$path") || exit 1
+      CHANGED=0
+      write_if_changed "$unit_dir/$unit" <<<"$text"
+      if [ "$CHANGED" = 1 ]; then
+        systemctl daemon-reload
+        systemctl enable --now "$unit"
+        systemctl try-restart "$unit"
+        ok "$unit (set up: $CHECKOUT, as $USER_NAME)"
+      else
+        systemctl is-active --quiet "$unit" || systemctl enable --now "$unit"
+        ok "$unit"
+      fi
+      # Read, never touched (a home directory): NAME's install.sh disables it, next time it runs.
+      if [ -n "$home" ] && [ -f "$home/.config/systemd/user/$unit" ]; then
+        warn "$USER_NAME also has a user unit $unit beside the system one: run ./install.sh as $USER_NAME, which disables it."
+      fi
+    done
   fi
 fi
 

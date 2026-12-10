@@ -65,6 +65,17 @@ def test_limits_that_are_none_are_refused(served, setting, message):
     served.plugin("orchestrator").dies(message)
 
 
+def test_without_the_service_the_run_is_refused_saying_how_to_start_it(sb, short_tmp):
+    """ORC-63: the orchestrator driver's unit, which install.sh registers, or install-host.sh --checkout's."""
+    starter = sb.tmp / "starter.json"
+    starter.write_text(json.dumps({"HOME": "/h"}))
+    sb.env.update(SANDBOX_DELEGATION_DIR=str(short_tmp), SANDBOX_STARTER_ENV=str(starter), SANDBOX_GROUP="test", SANDBOX_ROLE="test")
+    sb.config({"plugins": {"orchestrator": {"enabled": True}}})
+    run = sb.plugin("orchestrator").dies("the delegation service does not answer")
+    run.dies("install.sh registers it as the systemd user service claude-sandbox-orchestrator")
+    run.dies("sudo ./install-host.sh --user NAME --checkout DIR")
+
+
 def test_the_agent_gets_the_mcp_server_and_the_briefing_when_the_socket_is_there(sb, short_tmp):
     import socket
     s = socket.socket(socket.AF_UNIX)

@@ -195,8 +195,9 @@ def service_socket(env=None) -> Path:
     return root(env) / SERVICE
 
 
-START = ("start it: install.sh registers it as the systemd user service claude-sandbox-orchestrator; "
-         "without a systemd user session, sudo ./install-host.sh --user NAME --checkout DIR as a system service")
+# How to start the service, unless its caller says (a plugin that asks it, which knows what serves
+# it: the orchestrator plugin names the orchestrator driver's unit, ORC-63).
+START = "start the delegation service"
 
 
 def _yours_alone(path: Path) -> bool:
@@ -233,13 +234,15 @@ def opening(args) -> dict:
             "roles": list(roles), "env": env}
 
 
-def ask_service(op, args, env=None):
-    """What the service answers `op`; Refused with what it said, or that it does not answer."""
+def ask_service(op, args, env=None, start=None):
+    """What the service answers `op`; Refused with what it said, or that it does not answer, then
+    `start`: how to start it."""
     env = os.environ if env is None else env
+    start = start or START
     path = service_socket(env)
     # In /tmp anyone may make the directory first, and its socket would get the run's environment.
     if not env.get("SANDBOX_DELEGATION_DIR") and not _yours_alone(path.parent):
-        raise Refused(f"the delegation service's directory {path.parent} is not yours alone (another user may have made it first): have it removed (sudo rm -r {path.parent}), then {START}",
+        raise Refused(f"the delegation service's directory {path.parent} is not yours alone (another user may have made it first): have it removed (sudo rm -r {path.parent}), then {start}",
                       "unreachable")
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
@@ -248,7 +251,7 @@ def ask_service(op, args, env=None):
             s.sendall(json.dumps({"v": VERSION, "op": op, "args": args}, separators=(",", ":")).encode() + b"\n")
             line = s.makefile("rb").readline()
     except OSError as e:
-        raise Refused(f"the delegation service does not answer at {path} ({e.strerror or e}): {START}",
+        raise Refused(f"the delegation service does not answer at {path} ({e.strerror or e}): {start}",
                       "unreachable") from None
     try:
         answer = json.loads(line)
@@ -270,6 +273,7 @@ def main(argv=None) -> int:
     o.add_argument("--max-sessions", type=int, default=3)
     o.add_argument("--roles", default="")
     o.add_argument("--env-file", required=True, help="the starter's environment, a JSON object")
+    o.add_argument("--how-to-start", default="", help="what to say to start the service, where it does not answer")
     c = ops.add_parser("close")
     c.add_argument("--run-id", required=True)
     opts = p.parse_args(argv)
@@ -283,7 +287,7 @@ def main(argv=None) -> int:
             raise Refused(f"the starter's environment ({opts.env_file}) cannot be read: {e}", "invalid") from None
         args = opening({"run_id": opts.run_id, "group": opts.group, "role": opts.role, "owner_pid": opts.owner_pid,
                         "max_sessions": opts.max_sessions, "roles": [r for r in opts.roles.split(",") if r], "env": env})
-        print(ask_service("open", args)["dir"])
+        print(ask_service("open", args, start=opts.how_to_start)["dir"])
         return 0
     except Refused as e:
         print(str(e), file=sys.stderr)

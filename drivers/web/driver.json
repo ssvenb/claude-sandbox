@@ -1,0 +1,13 @@
+{
+  "name": "web",
+  "description": "The web UI's server.",
+  "skipFlag": "--no-web",
+  "flags": [
+    {"name": "--bind", "value": "HOST",
+     "help": "the service listens on HOST (a name or address, e.g. a VPN's) instead of loopback, without a login (bind only a private network, or use drivers/web/serve-oauth.sh); later runs without it keep it",
+     "unitArgs": {"unit": "claude-sandbox-web.service", "args": ["--bind", "{value}", "--insecure-no-login"]}}
+  ],
+  "launchers": [{"name": "claude-sandbox-web", "command": "serve.sh"}],
+  "units": [{"name": "claude-sandbox-web.service", "description": "claude-sandbox web UI",
+             "command": "serve.sh", "after": ["network-online.target"]}]
+}

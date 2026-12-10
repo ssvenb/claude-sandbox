@@ -246,9 +246,12 @@ def test_the_service_is_asked_a_request_a_connection(service):
 
 
 def test_a_service_that_does_not_answer_is_said_with_how_to_start_it(tmp_path):
-    with pytest.raises(contract.Refused, match="does not answer at .*service.sock .*claude-sandbox-orchestrator.*install-host.sh .*--checkout") as e:
+    """What starts it is its caller's to say (ORC-63: the orchestrator plugin's); the core names no driver."""
+    with pytest.raises(contract.Refused, match="does not answer at .*service.sock .*: start the delegation service$") as e:
         contract.ask_service("hello", {}, {"SANDBOX_DELEGATION_DIR": str(tmp_path)})
     assert e.value.kind == "unreachable"
+    with pytest.raises(contract.Refused, match="does not answer at .*service.sock .*: start it: run serve.sh$"):
+        contract.ask_service("hello", {}, {"SANDBOX_DELEGATION_DIR": str(tmp_path)}, start="start it: run serve.sh")
 
 
 # --- the stage helper ------------------------------------------------------------------------------
@@ -287,6 +290,10 @@ def test_delegation_serve_refuses_without_a_group_or_the_starters_environment(sb
 def test_without_the_service_the_run_is_refused_saying_how_to_start_it(sb, starter, tmp_path):
     sb.bash(DELEGATION + "delegation_serve", SANDBOX_DELEGATION_DIR=str(tmp_path), SANDBOX_GROUP="work",
             SANDBOX_STARTER_ENV=str(starter)).dies("delegation: the delegation service does not answer")
+    run = sb.bash(DELEGATION + 'delegation_serve --how-to-start "start it: run serve.sh"', SANDBOX_DELEGATION_DIR=str(tmp_path),
+                  SANDBOX_GROUP="work", SANDBOX_STARTER_ENV=str(starter))
+    run.dies("delegation: the delegation service does not answer")
+    run.dies("start it: run serve.sh")
 
 
 def test_what_the_service_refuses_refuses_the_run(sb, service, starter):

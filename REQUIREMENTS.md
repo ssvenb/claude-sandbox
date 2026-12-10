@@ -927,6 +927,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **DEV-01** The dev-server plugin shall be available for any agent.
 - **DEV-02** If nothing is configured, then the dev-server plugin shall do nothing.
 - **DEV-93** If the project's `.plugins["dev-server"].run` is `false` (default `true`), then the dev-server plugin shall start neither the project's server in the sandbox (DEV-51) nor a demo container (DEV-54): for a project whose code an agent must only read, never run.
+- **DEV-94** If the project's `.plugins["dev-server"].run` is set to anything but `true` or `false`, then the dev-server plugin's host stage shall refuse the run and the web UI server shall refuse to save the project, naming `.plugins["dev-server"].run`.
 
 The plugin runs the project's server (`.plugins["dev-server"].command`) in the sandbox, unpublished, for the agent's own checks, and, for a run with a demo (DEV-74), a second time in a demo container beside the sandbox, published for the user. See [Dev server: implementation](ARCHITECTURE.md#dev-server-implementation).
 

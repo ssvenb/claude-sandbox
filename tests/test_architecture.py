@@ -489,6 +489,57 @@ def test_a_manifest_read_is_seen_and_a_docstring_is_not(text, found):
     assert manifest_reads("drivers/web/domain/x.py", text) == found
 
 
+# --- the core and the installers are driver-agnostic ----------------------------------------------
+
+# What names a driver: its directory, and what its manifest declares (its launchers, units with or
+# without their .service, and flags),
+# but for the project's own name, which the cli driver's launcher has too.
+PROJECT = "claude-sandbox"
+
+
+def driver_names(drivers) -> dict[str, re.Pattern]:
+    names = {}
+    for d in drivers:
+        names[f"drivers/{d.name}"] = re.compile(rf"(?<![\w-])drivers/{re.escape(d.name)}(?![\w-])")
+        declared = [l["name"] for l in d.get("launchers")] + [u["name"] for u in d.get("units")]
+        declared += [u["name"].removesuffix(".service") for u in d.get("units")]  # as systemctl takes it too
+        declared += [f["name"] for f in d.get("flags")] + ([d.manifest["skipFlag"]] if d.manifest and d.manifest["skipFlag"] else [])
+        for name in declared:
+            if name != PROJECT:
+                names[name] = re.compile(rf"(?<![\w./-]){re.escape(name)}(?![\w-])")
+    return names
+
+
+def names_a_driver(path: str, text: str, names) -> list[str]:
+    code = code_of(path, text)
+    return sorted(name for name, pattern in names.items() if pattern.search(code))
+
+
+def test_the_core_and_the_installers_name_no_driver():
+    """ARCHITECTURE.md: nothing in src/, install.sh or install-host.sh names a driver; what they do
+    for one they take from its manifest. Comments and docstrings may name anything; the tests may too."""
+    from interfaces.driver.host import installer
+    names = driver_names(installer.load(REPO))
+    files = [p for p in tracked() if (p.startswith("src/") or p in ("install.sh", "install-host.sh"))
+             and "tests" not in p.split("/") and Path(p).suffix in CODE]
+    wrong = {p: found for p in files if (found := names_a_driver(p, (REPO / p).read_text(), names))}
+    assert not wrong, wrong
+
+
+@pytest.mark.parametrize("path, text, found", [
+    ("install.sh", 'ln -sfn "$here/drivers/web/serve.sh" "$bin/x"\n', ["drivers/web"]),
+    ("install.sh", "service=claude-sandbox-web.service\n", ["claude-sandbox-web", "claude-sandbox-web.service"]),
+    ("install.sh", "    --no-web) WEB=0 ;;\n", ["--no-web"]),
+    ("src/services/x/host/x.py", 'START = "install.sh registers it as the user service claude-sandbox-orchestrator"\n',
+     ["claude-sandbox-orchestrator"]),
+    ("install.sh", "# the web driver's --bind, claude-sandbox-web.service\nx=1\n", []),
+    ("install.sh", 'cfg="$HOME/.config/claude-sandbox/x"\n', []),
+])
+def test_a_driver_named_in_code_is_seen_and_in_a_comment_is_not(path, text, found):
+    from interfaces.driver.host import installer
+    assert names_a_driver(path, text, driver_names(installer.load(REPO))) == found
+
+
 # --- the rules themselves, and that what breaks them is seen --------------------------------------
 
 @pytest.mark.parametrize("user, used, ok", [

@@ -5,7 +5,9 @@
 # mounts the directory holding it read-only into the container at /run/delegation. The socket is
 # the run's capability: only its container has it, and the service checks everything it is asked.
 #
-#   delegation_serve [--max-sessions N] [--roles a,b]   opens the run's socket, with the caller's limits
+#   delegation_serve [--max-sessions N] [--roles a,b] [--how-to-start TEXT]
+#                     opens the run's socket, with the caller's limits; TEXT: what the run's refusal
+#                     says to start the service, where it does not answer
 #
 # The sessions its agent starts run with the run's starter's environment: the snapshot the driver
 # interface took before it added anything of the run ($SANDBOX_STARTER_ENV, a file). The socket is
@@ -21,16 +23,17 @@ delegation_serve() {
   [ -n "${SANDBOX_GROUP:-}" ] || die "$(_spec_who): the run has no project group to delegate in."
   [ -z "$DELEGATION_OPEN" ] || die "$(_spec_who): the run's delegation socket is open already."
   [ -r "${SANDBOX_STARTER_ENV:-}" ] || die "$(_spec_who): the run's starter environment is not there (SANDBOX_STARTER_ENV)."
-  local max=3 roles="" dir
+  local max=3 roles="" start="" dir
   while [ $# -gt 0 ]; do
     case $1 in
       --max-sessions) max=${2:-}; shift 2 ;;
       --roles) roles=${2:-}; shift 2 ;;
-      *) die "$(_spec_who): delegation_serve takes --max-sessions and --roles, not '$1'." ;;
+      --how-to-start) start=${2:-}; shift 2 ;;
+      *) die "$(_spec_who): delegation_serve takes --max-sessions, --roles and --how-to-start, not '$1'." ;;
     esac
   done
   dir=$(python3 "$_DELEGATION_CONTRACT" open --run-id "$RUN_ID" --group "$SANDBOX_GROUP" --role "${SANDBOX_ROLE:-}" \
-          --owner-pid "$$" --max-sessions "$max" --roles "$roles" --env-file "$SANDBOX_STARTER_ENV" 2>&1) \
+          --owner-pid "$$" --max-sessions "$max" --roles "$roles" --env-file "$SANDBOX_STARTER_ENV" --how-to-start "$start" 2>&1) \
     || die "delegation: $dir"
   DELEGATION_OPEN=$RUN_ID
   on_exit delegation_close

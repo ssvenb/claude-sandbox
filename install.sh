@@ -1,49 +1,48 @@
 #!/usr/bin/env bash
-# Sets this checkout up to run sandboxes and their web UI, for you and without root: checks what the
-# host needs, creates the Python environment (uv), builds the web UI (npm) and puts two commands on
-# your PATH. What the host needs machine-wide (packages, Docker, Sysbox, Docker's build cache) is
+# Sets this checkout up to run sandboxes, for you and without root: checks what the host needs,
+# creates the Python environment (uv), and installs every driver under drivers/ (but those skipped)
+# as its driver.json declares: its install hook (setup.sh), its commands in ~/.local/bin, its systemd
+# units. What the host needs machine-wide (packages, Docker, Sysbox, Docker's build cache) is
 # install-host.sh's, run as root: this names what is missing and the command, and never calls sudo
 # but to offer that command where sudo works without a password.
 #
-#   ./install.sh [--yes] [--dev] [--no-web] [--no-launchers] [--group NAME [--project DIR]...] [--bind HOST]
+#   ./install.sh [--yes] [--dev] [--skip DRIVER]... [--no-launchers] [--group NAME [--project DIR]...] [DRIVER FLAGS]
 #
-#   --yes           install what is missing without asking: uv and Node into your home; where sudo
-#                   works without a password, the host's part first (sudo ./install-host.sh --user you)
+#   --yes           install what is missing without asking: uv (and what a driver's hook installs,
+#                   such as Node) into your home; where sudo works without a password, the host's
+#                   part first (sudo ./install-host.sh --user you)
 #   --dev           also what the tests need: pytest, Playwright and its Chromium
-#   --no-web        skip the web UI (no Node needed): run.sh alone
-#   --no-launchers  do not link `claude-sandbox` and `claude-sandbox-web` into ~/.local/bin
+#   --skip DRIVER   install nothing of the driver drivers/DRIVER (repeatable); what an earlier run
+#                   installed of it stays as it is
+#   --no-launchers  link no command into ~/.local/bin
 #   --group NAME    the project group the --project ones are of, added to this machine's groups if new
 #   --project DIR   configure DIR's git repo (its origin) as a project of that group
 #                   (~/.config/claude-sandbox/projects/<its name>.json); repeatable, needs --group
-#   --bind HOST     the systemd service listens on HOST (a name or address, e.g. a VPN's) instead of
-#                   loopback; later runs without it keep it. There is no login (it passes --insecure-no-login):
-#                   bind only a private network, or use drivers/web/serve-oauth.sh instead
 #
-# Safe to run again: it only adds what is missing, and rebuilds the web UI.
+# Safe to run again: it only adds what is missing, and runs the drivers' hooks again.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-YES=0 DEV=0 WEB=1 LAUNCHERS=1 PROJECTS=() GROUP="" BIND=""
-NODE_MIN=20.19  # what the web UI's build (Vite) needs: web/package.json's engines
+# The drivers' manifests, and install.sh's arguments against the flags they declare: read before
+# anything changes, with the system's python3 (no environment of the checkout's yet).
+installer="$here/src/interfaces/driver/host/installer.py"
 
-usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -y|--yes) YES=1 ;;
-    --dev) DEV=1 ;;
-    --no-web) WEB=0 ;;
-    --no-launchers) LAUNCHERS=0 ;;
-    --project) [ $# -ge 2 ] || { echo "--project needs a directory." >&2; usage 1 >&2; }
-      PROJECTS+=("$2"); shift ;;
-    --group) [ $# -ge 2 ] || { echo "--group needs a project group's name." >&2; usage 1 >&2; }
-      GROUP=$2; shift ;;
-    --bind) [ $# -ge 2 ] || { echo "--bind needs a host." >&2; usage 1 >&2; }
-      BIND=$2; shift ;;
-    -h|--help) usage ;;
-    *) echo "Unknown argument: $1" >&2; usage 1 >&2 ;;
-  esac
-  shift
-done
+usage() {
+  sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  local flags
+  flags=$(python3 -I "$installer" help "$here" 2>/dev/null) && [ -n "$flags" ] && printf '\n%s\n' "$flags"
+  exit "${1:-0}"
+}
+command -v python3 >/dev/null 2>&1 ||
+  { printf '❌ python3 is missing: have it installed as root, then run ./install.sh again:\n   run: sudo %s/install-host.sh --user %s\n' "$here" "$(id -un)" >&2; exit 1; }
+status=0
+plan=$(python3 -I "$installer" args "$here" "$@") || status=$?
+case $status in
+  0) eval "$plan" ;;
+  2) usage 1 >&2 ;;
+  *) exit 1 ;;
+esac
+[ "$HELP" = 0 ] || usage
 # A project is of a group (CFG-19): said before anything changes.
 if [ ${#PROJECTS[@]} -gt 0 ] && [ -z "$GROUP" ]; then
   echo "❌ --project needs --group NAME: the project group the projects are of." >&2; exit 1
@@ -158,40 +157,6 @@ else
 fi
 ok "environment: $here/.venv"
 
-if [ "$WEB" = 1 ]; then
-  step "Web UI (React, built with npm)"
-  if ! have node && [ -n "${SHELL:-}" ]; then
-    # Run from a service or cron, PATH lacks what the user's shell rc adds (nvm, fnm, volta): take that PATH.
-    rc_path=$("$SHELL" -ic 'printf "\n%s" "$PATH"' </dev/null 2>/dev/null | tail -n1) && [ -n "$rc_path" ] && export PATH="$rc_path"
-  fi
-  node_ok=0
-  have node && node_ok=$(node -p "const [a, b] = process.versions.node.split('.').map(Number), [x, y] = '$NODE_MIN'.split('.').map(Number); a > x || (a === x && b >= y) ? 1 : 0" 2>/dev/null || echo 0)
-  if { ! have npm || [ "$node_ok" != 1 ]; } \
-    && confirm "Node $NODE_MIN+ with npm is missing. Install the current Node 22 from nodejs.org into ~/.local/node?"; then
-    os=$(uname -s | tr '[:upper:]' '[:lower:]') arch=$(uname -m)
-    case "$arch" in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; esac
-    dist=https://nodejs.org/dist/latest-v22.x
-    tarball=$(curl -fsSL "$dist/SHASUMS256.txt" | awk -v end="-$os-$arch.tar.gz" '$2 ~ end"$" {print $2}')
-    [ -n "$tarball" ] || die "nodejs.org has no Node 22 for $os-$arch: install Node $NODE_MIN+ yourself."
-    rm -rf "$HOME/.local/node" && mkdir -p "$HOME/.local/node" "$HOME/.local/bin"
-    curl -fsSL "$dist/$tarball" | tar -xz --strip-components=1 -C "$HOME/.local/node"
-    ln -sfn "$HOME/.local/node/bin/node" "$HOME/.local/node/bin/npm" "$HOME/.local/node/bin/npx" "$HOME/.local/bin/"
-    export PATH="$HOME/.local/bin:$PATH"
-    have node && node_ok=1
-  fi
-  if ! have npm || [ "$node_ok" != 1 ]; then
-    if have node; then found="node $(node --version) is too old"; else found="node is missing"; fi
-    # Distribution packages are often older than that, so say where a current one comes from.
-    die "$found: building the web UI needs Node $NODE_MIN or later, with npm.
-   Install it (https://nodejs.org/en/download, or your package manager's nodejs + npm if recent enough)
-   and run ./install.sh again — or pass --no-web to set up run.sh alone."
-  fi
-  ok "node $(node --version), npm $(npm --version)"
-  (cd "$here/web" && npm ci --no-audit --no-fund && npm run build)
-  ok "built: $here/web/dist"
-
-fi
-
 if [ -n "$GROUP" ]; then
   step "Projects"
   config="$HOME/.config/claude-sandbox"
@@ -214,128 +179,11 @@ if [ -n "$GROUP" ]; then
   ok "group $GROUP; $listing ($(find "$listing" -maxdepth 1 -name '[!.]*.json' | wc -l) configured)"
 fi
 
-if [ "$LAUNCHERS" = 1 ]; then
-  step "Commands"
-  bin="$HOME/.local/bin"
-  mkdir -p "$bin"
-  ln -sfn "$here/run.sh" "$bin/claude-sandbox"
-  ok "claude-sandbox      → $here/run.sh"
-  if [ "$WEB" = 1 ]; then
-    ln -sfn "$here/drivers/web/serve.sh" "$bin/claude-sandbox-web"
-    ok "claude-sandbox-web  → $here/drivers/web/serve.sh"
-  fi
-  case ":$PATH:" in *":$bin:"*) ;; *) warn "$bin is not on your PATH: add it (export PATH=\"\$HOME/.local/bin:\$PATH\") to use them." ;; esac
-fi
-
-if [ "$WEB" = 1 ] && have systemctl; then
-  step "Service (systemd)"
-  service=claude-sandbox-web.service
-  units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-  start="ExecStart=$here/drivers/web/serve.sh"
-  if [ -f "$units/$service" ] && ! grep -qxF "$start" "$units/$service"; then
-    # One running another checkout's server: pointed at this one.
-    sed -i "s|^ExecStart=.*|$start|" "$units/$service"
-    systemctl --user daemon-reload
-    ok "$service (now runs $here/drivers/web/serve.sh)"
-  elif systemctl cat "$service" >/dev/null 2>&1 || systemctl --user cat "$service" >/dev/null 2>&1; then
-    ok "$service (already registered)"
-  elif systemctl --user show-environment >/dev/null 2>&1; then
-    mkdir -p "$units"
-    # PATH as this shell has it: the server runs docker, uv, git and jq.
-    cat >"$units/$service" <<UNIT
-[Unit]
-Description=claude-sandbox web UI
-After=network-online.target
-
-[Service]
-$start
-Environment="PATH=$PATH"
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-UNIT
-    systemctl --user daemon-reload
-    systemctl --user enable --now "$service"
-    ok "$service (user service; loginctl enable-linger keeps it running while you are logged out)"
-  else
-    warn "no systemd user session: $service not registered."
-  fi
-  if [ -n "$BIND" ] && [ -f "$units/$service" ]; then
-    # A drop-in, not the unit's ExecStart: the check above rewrites an ExecStart that has arguments.
-    # --bind is the choice to go without a login here: main.py refuses it alone off loopback.
-    dropin=$(printf '[Service]\nExecStart=\n%s --bind %s --insecure-no-login' "$start" "$BIND")
-    # Restart only on a change: the dashboard's sync runs this inside the service, and restarts it itself.
-    if [ "$(cat "$units/$service.d/bind.conf" 2>/dev/null)" != "$dropin" ]; then
-      mkdir -p "$units/$service.d"
-      printf '%s\n' "$dropin" >"$units/$service.d/bind.conf"
-      systemctl --user daemon-reload
-      systemctl --user restart "$service"
-    fi
-    ok "$service listens on $BIND ($units/$service.d/bind.conf)"
-  fi
-fi
-
-# The orchestrator service: one per user, serving the delegation contract to every orchestrator run
-# (the orchestrator plugin's host stage asks it for the run's socket). Registered like the web UI's.
-if have systemctl; then
-  step "Orchestrator service (systemd)"
-  oservice=claude-sandbox-orchestrator.service
-  ounits="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-  ostart="ExecStart=$here/drivers/orchestrator/serve.sh"
-  if systemctl cat "$oservice" >/dev/null 2>&1; then
-    # install-host.sh --checkout's. A user unit beside it would want the one socket: the second to
-    # start would fail, and restart, forever.
-    if [ -f "$ounits/$oservice" ]; then
-      systemctl --user disable --now "$oservice" >/dev/null 2>&1 || true
-      rm -f "$ounits/$oservice"
-      systemctl --user daemon-reload >/dev/null 2>&1 || true
-      warn "$oservice: a user unit beside the system one, disabled and removed ($ounits/$oservice)"
-    fi
-    ok "$oservice (system service)"
-  elif [ -f "$ounits/$oservice" ] && ! grep -qxF "$ostart" "$ounits/$oservice"; then
-    sed -i "s|^ExecStart=.*|$ostart|" "$ounits/$oservice"
-    systemctl --user daemon-reload
-    systemctl --user restart "$oservice" || true
-    ok "$oservice (now runs $here/drivers/orchestrator/serve.sh)"
-  elif systemctl --user cat "$oservice" >/dev/null 2>&1; then
-    ok "$oservice (already registered)"
-  elif systemctl --user show-environment >/dev/null 2>&1; then
-    mkdir -p "$ounits"
-    # PATH as this shell has it: the sessions it starts run docker, uv, git and jq.
-    cat >"$ounits/$oservice" <<UNIT
-[Unit]
-Description=claude-sandbox orchestrator service (the delegation contract for orchestrator runs)
-
-[Service]
-$ostart
-Environment="PATH=$PATH"
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-UNIT
-    systemctl --user daemon-reload
-    systemctl --user enable --now "$oservice"
-    ok "$oservice (user service)"
-  elif [ -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
-    # systemd runs, but not for this user (a web UI that is a system service, say): an error, not a
-    # warning the dashboard's update would pass over, as every orchestrator run would fail.
-    die "no systemd user session to register $oservice with: run: sudo $(printf '%q ' "${host_cmd[@]}")--checkout $(printf '%q' "$here")"
-  else
-    warn "no systemd running: $oservice not registered; start $here/drivers/orchestrator/serve.sh yourself for orchestrator runs."
-  fi
-fi
+# Every driver but those skipped, as its manifest declares: its install hook, its commands, its
+# systemd units, in one place for all of them.
+python3 -I "$installer" install "$here" "$@" || exit 1
 
 step "Done"
 say "  A project is a file in ~/.config/claude-sandbox/projects, its name the file's, of a project group of ~/.config/claude-sandbox/settings.json:"
 say "    echo '{\"group\": \"work\", \"plugins\": {\"git-workspace\": {\"repo\": \"https://github.com/owner/repo\"}}}' > ~/.config/claude-sandbox/projects/my-app.json"
-say "    # git-workspace's \"repo\": a git URL; the web UI's gear edits its settings"
-say "    claude-sandbox --project my-app # or $here/run.sh --project my-app"
-if [ "$WEB" = 1 ]; then
-  say "  The web UI, for every project in ~/.config/claude-sandbox/projects:"
-  say "    claude-sandbox-web              # http://127.0.0.1:8787"
-  [ -z "$BIND" ] || say "  The service: http://$BIND:8787"
-fi
+say "    # git-workspace's \"repo\": a git URL; then start a run of it with --project my-app (the commands above)"

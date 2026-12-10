@@ -162,7 +162,7 @@ def test_a_manifest_must_be_an_object_of_the_right_types(sb, fake_plugins, manif
     ({"port": 3000}, False),
 ])
 def test_a_plugin_gives_a_run_a_demo_once_every_setting_its_manifest_names_for_one_is_on(sb, fake_plugins, section, gives):
-    """DEV-74: dev-server's `run`, `command` and `port`, each set (its default where unset) and not false."""
+    """DEV-74, DEV-93: dev-server's `run`, `command` and `port`, each set (its default where unset) and not false."""
     fake_plugins("served", demo=["run", "command", "port"], settings=[
         {"key": "run", "type": "boolean", "default": True}, {"key": "command", "type": "string"}, {"key": "port", "type": "integer"}])
     fake_plugins("plain", settings=[{"key": "port", "type": "integer"}])

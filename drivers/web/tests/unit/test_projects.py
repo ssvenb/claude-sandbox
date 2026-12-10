@@ -186,6 +186,17 @@ def test_a_configuration_run_sh_would_refuse_is_refused_before_it_is_saved(shipp
     assert not (shipped / "projects/p.json").exists()
 
 
+@pytest.mark.parametrize("value", ["yes", "false", 0, 1])
+def test_a_dev_server_run_that_is_not_true_or_false_is_refused_before_it_is_saved(shipped, value):
+    """DEV-94: by the manifest dev-server ships (its `run` a boolean), naming the setting."""
+    (shipped / "plugins/dev-server").mkdir()
+    (shipped / "plugins/dev-server/plugin.json").write_text((paths.ROOT / "plugins/dev-server/plugin.json").read_text())
+    with pytest.raises(ValueError, match=r'^\.plugins\["dev-server"\]\.run is not a valid boolean'):
+        projects.write_config("p", {"group": "work", "plugins": {"dev-server": {"run": value}}})
+    assert not (shipped / "projects/p.json").exists()
+    projects.write_config("p", {"group": "work", "plugins": {"dev-server": {"run": False}}})  # DEV-93's switch
+
+
 def test_a_configuration_is_saved_with_whatever_else_it_holds(shipped):
     config = {"group": "home", "agent": "claude", "agents": {"claude": {"effort": "high"}, "other": {"x": 1}},
               "plugins": {"kvm": {"enabled": True, "briefing": ["a"]}, "unknown": {"enabled": 0}}, "mine": [1]}

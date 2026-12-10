@@ -1,7 +1,7 @@
 {
   "name": "dev-server",
   "title": "Dev server",
-  "description": "Starts the project's server in /workspace at every boot of the sandbox, for the agent's own checks (a helper restarts it), and, with a port, a second time in a container of its own next to the sandbox: from the agent's checkout, restarted whenever a file changes, published as a button in the run's chat and a demo tag on its branch in the dashboard's running now; only for a role with demo on, and for one running session per branch. The sandbox itself publishes nothing; the agent's code never runs on the host, and the demo container gets what the sibling plugins hand it (as a rule what they hand the sandbox; upstream-proxy's routes for siblings alone), and the agent's home (Claude's login) only when asked to, and nothing else of yours. Nothing configured → does nothing.",
+  "description": "Starts the project's server in /workspace at every boot of the sandbox, for the agent's own checks (a helper restarts it), and, with a port, a second time in a container of its own next to the sandbox: from the agent's checkout, restarted whenever a file changes, published as a button in the run's chat and a demo tag on its branch in the dashboard's running now; only for a role with demo on, and for one running session per branch. The sandbox itself publishes nothing; the agent's code never runs on the host, and the demo container gets what the sibling plugins hand it (as a rule what they hand the sandbox; upstream-proxy's routes for siblings alone), and the agent's home (for Claude the run's copy of your ~/.claude, never your login) only when asked to, and nothing else of yours. Nothing configured → does nothing.",
   "scope": "project",
   "priority": 28,
   "requiredEnv": [],
@@ -45,7 +45,7 @@
       "scope": "project",
       "type": "boolean",
       "label": "Agent home in the demo",
-      "description": "The demo container mounts the agent's home too, as the sandbox has it (Claude: the run's copy of your ~/.claude, its login included). Off: the demo gets no login of yours.",
+      "description": "The demo container mounts the agent's home too, as the sandbox has it (Claude: the run's copy of your ~/.claude, its settings and conversations, never your login). Off: the demo gets none of it.",
       "default": false
     }
   ]

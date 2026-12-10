@@ -56,7 +56,8 @@ DEMO_SERVER_PLUGINS=$(plugin_siblings | xargs)
 # shellcheck disable=SC2086  # one argument per plugin name
 plugin_spec $DEMO_SERVER_PLUGINS
 DEMO_SERVER_SPEC=(${PLUGIN_SPEC[@]+"${PLUGIN_SPEC[@]}"})
-case $(plugin_config '.agentHome' 'false') in
+# As JSON, so that a string "true" (or "false") is refused, not taken for the switch (DEV-95).
+case $(plugin_config_json '.agentHome' false) in
   true) DEMO_SERVER_SPEC+=(${AGENT_HOME_SPEC[@]+"${AGENT_HOME_SPEC[@]}"}) ;;
   false) ;;
   *) die "dev-server: .plugins[\"dev-server\"].agentHome must be true or false." ;;

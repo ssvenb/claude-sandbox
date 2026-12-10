@@ -43,6 +43,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **INST-81** install-host.sh shall run no driver's code as root: drivers have no hook of their own in it.
 - **INST-82** install-host.sh shall take the units it registers from the driver manifests of the copy it runs from, never from `--checkout DIR`, which NAME can write.
 - **INST-83** install-host.sh shall write each system unit of a driver to run as NAME (`User=NAME`), taking nothing from the driver's manifest but the unit's name, description, command (a path inside the driver's directory) and the units it starts after.
+- **INST-85** If the checkout directory install-host.sh builds a system unit's command from is not an absolute path, then install-host.sh shall stop with an error message before writing any unit, checked where the unit's command is built and not only where `--checkout DIR` is read: an absolute command keeps systemd's prefixes (`+`, `!`, …) out of `ExecStart=`.
 
 ## Authentications › The authentication file
 

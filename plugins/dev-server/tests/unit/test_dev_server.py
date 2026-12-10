@@ -283,9 +283,11 @@ def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_chang
         sock.close()
 
 
-def test_dev_server_demo_takes_the_agents_home_only_when_told_plainly(sb):
-    sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "agentHome": "yes"}}})
-    sb.plugin("dev-server").dies("agentHome must be true or false")
+@pytest.mark.parametrize("value", ["yes", "true", "false", 0, 1, [], {}])
+def test_dev_server_demo_takes_the_agents_home_only_when_told_plainly(sb, value):
+    """DEV-66, DEV-95: a string "true" is not taken for on (nor "false" for off), naming the setting."""
+    sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "agentHome": value}}})
+    sb.plugin("dev-server").dies('.plugins["dev-server"].agentHome must be true or false')
 
 
 

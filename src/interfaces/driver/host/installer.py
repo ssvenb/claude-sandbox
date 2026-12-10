@@ -317,11 +317,19 @@ def warn(line: str):
     print(f"  ⚠️  {line}", file=sys.stderr, flush=True)
 
 
-def systemd_string(word: str) -> str:
-    """One word of a unit's line, quoted, as systemd reads it: its specifiers (%) and variables ($)
+def systemd_string(word: str, variables: bool = True) -> str:
+    """One word of a unit's line, quoted, as systemd reads it: its specifiers (%) and, in a line
+    where systemd expands them (ExecStart=, not Environment=: INST-69, INST-84), its variables ($)
     taken literally."""
-    word = word.replace("%", "%%").replace("$", "$$")
+    word = word.replace("%", "%%")
+    if variables:
+        word = word.replace("$", "$$")
     return '"' + word.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def environment(name: str, value: str) -> str:
+    """An Environment= line, its value character for character: systemd expands no $ in it."""
+    return f"Environment={systemd_string(f'{name}={value}', variables=False)}"
 
 
 def systemd_quote(word: str) -> str:
@@ -340,7 +348,7 @@ def user_unit(unit: dict, command: str, path: str) -> str:
     """A user unit: the unit's command in this checkout, with install.sh's PATH (INST-69)."""
     after = f"After={' '.join(unit['after'])}\n" if unit["after"] else ""
     return (f"[Unit]\nDescription={unit['description'].replace('%', '%%')}\n{after}\n"
-            f"[Service]\n{exec_start(command)}\nEnvironment={systemd_string('PATH=' + path)}\n"
+            f"[Service]\n{exec_start(command)}\n{environment('PATH', path)}\n"
             "Restart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n")
 
 
@@ -354,7 +362,7 @@ def system_unit(unit: dict, command: str, user: str, path: str) -> str:
     description = unit["description"].replace("%", "%%")
     return (f"# install-host.sh's: {unit['description']}, as {user}.\n"
             f"[Unit]\nDescription={description}, as {user}\n{after}\n"
-            f"[Service]\nUser={user}\nExecStart={systemd_string(command)}\nEnvironment={systemd_string('PATH=' + path)}\n"
+            f"[Service]\nUser={user}\nExecStart={systemd_string(command)}\n{environment('PATH', path)}\n"
             "Restart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\n")
 
 
@@ -547,10 +555,14 @@ class Install:
 # --- install-host.sh ----------------------------------------------------------------------------------
 
 def system_units(drivers: list[Driver], checkout: Path) -> list[tuple[Driver, dict, str]]:
-    """The units the manifests mark `system`, with their command in CHECKOUT, which must have it (INST-78)."""
+    """The units the manifests mark `system`, with their command in CHECKOUT, which must be absolute
+    (INST-85) and have it (INST-78)."""
     if CONTROL.search(str(checkout)):  # NAME's, and the units' commands are in it (INST-83)
         raise Refused("--checkout: the directory's path has a control character (a line break, say): refused, "
                       "as it would add lines to a system unit")
+    if not checkout.is_absolute():  # here, where the commands are built: one starting + or ! would be a prefix (INST-85)
+        raise Refused(f"--checkout {checkout}: not an absolute path: refused, as the system units' commands "
+                      "are built from it")
     found = []
     for d in drivers:
         for u in d.get("units"):

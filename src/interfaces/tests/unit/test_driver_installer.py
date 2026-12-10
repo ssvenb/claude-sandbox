@@ -3,6 +3,7 @@ install-host.sh take them, install.sh's arguments against the flags they declare
 core writes for them (ARCHITECTURE.md, "Anatomy of a driver"). install.sh and install-host.sh running
 it over a host of stand-ins are tests/test_install.py's."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -173,6 +174,15 @@ def test_a_user_unit_runs_the_command_with_install_sh_s_path():
                     "Restart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n")
 
 
+def test_a_user_unit_gets_install_sh_s_path_character_for_character():
+    """INST-69: systemd expands no `$` in Environment=, so a `$` in the PATH is written as it is (only
+    its specifiers, %, are doubled); in ExecStart=, which systemd does expand, `$` is still doubled."""
+    unit = installer.check("d", WEB_LIKE)["units"][0]
+    text = installer.user_unit(unit, "/c$x/drivers/w/serve.sh", "/opt/$tools/bin:/opt/100%:/usr/bin")
+    assert 'Environment="PATH=/opt/$tools/bin:/opt/100%%:/usr/bin"\n' in text
+    assert 'ExecStart="/c$$x/drivers/w/serve.sh"\n' in text
+
+
 @pytest.mark.parametrize("word, quoted", [
     ("/c/serve.sh", "/c/serve.sh"),
     ("/my checkout/serve.sh", '"/my checkout/serve.sh"'),
@@ -196,6 +206,15 @@ def test_a_system_unit_runs_as_the_user_and_takes_only_name_description_command_
                     "[Install]\nWantedBy=multi-user.target\n")
 
 
+def test_a_system_unit_gets_its_path_character_for_character():
+    """INST-84: NAME's ~/.local/bin with a `$` in it reaches the unit as it is; ExecStart= keeps `$$`."""
+    unit = installer.check("d", {"units": [{"name": "o.service", "command": "serve.sh", "system": True}]})["units"][0]
+    path = "/home/a$b/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    text = installer.system_unit(unit, "/home/a$b/c/drivers/o/serve.sh", "svc", path)
+    assert f'Environment="PATH={path}"\n' in text
+    assert 'ExecStart="/home/a$$b/c/drivers/o/serve.sh"\n' in text
+
+
 @pytest.mark.parametrize("command", ["/c\nExecStartPre=+/bin/sh -c evil\n/serve.sh", "/c\r/serve.sh", "/c\x00/serve.sh"])
 def test_a_system_unit_is_not_written_with_a_command_that_would_add_lines_to_it(command):
     """INST-83: the command is in DIR, which NAME controls; the unit is root's."""
@@ -213,6 +232,32 @@ def test_install_host_refuses_a_checkout_with_a_control_character(tmp_path):
     (checkout / "drivers/o/serve.sh").chmod(0o755)
     with pytest.raises(installer.Refused, match="--checkout: .*control character"):
         installer.system_units(found, checkout)
+
+
+@pytest.mark.parametrize("checkout", ["checkout", "+checkout", "!checkout", "./checkout", ""])
+def test_install_host_refuses_a_checkout_that_is_not_absolute(tmp_path, monkeypatch, checkout):
+    """INST-85: checked where the units' commands are built, before any unit is written, even with a
+    checkout that has the command (relative to the current directory)."""
+    found = drivers(tmp_path / "root", o={"units": [{"name": "o.service", "command": "serve.sh", "system": True}]})
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / checkout / "drivers/o").mkdir(parents=True, exist_ok=True)
+    (tmp_path / checkout / "drivers/o/serve.sh").write_text("#!/bin/sh\n")
+    (tmp_path / checkout / "drivers/o/serve.sh").chmod(0o755)
+    with pytest.raises(installer.Refused, match="--checkout .*: not an absolute path"):
+        installer.system_units(found, Path(checkout))
+
+
+def test_install_host_writes_no_system_unit_for_a_checkout_that_is_not_absolute(tmp_path, monkeypatch, capsys):
+    """INST-85: installer.py's system-unit operation, as install-host.sh calls it, refuses and prints no unit."""
+    root = tmp_path / "root"
+    drivers(root, o={"units": [{"name": "o.service", "command": "serve.sh", "system": True}]})
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "+c/drivers/o").mkdir(parents=True)
+    (tmp_path / "+c/drivers/o/serve.sh").write_text("#!/bin/sh\n")
+    (tmp_path / "+c/drivers/o/serve.sh").chmod(0o755)
+    assert installer.main(["system-unit", str(root), "o.service", "+c", "svc", "/usr/bin"]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and "not an absolute path" in err
 
 
 def test_install_host_takes_the_system_units_and_their_commands_in_the_checkout(tmp_path):

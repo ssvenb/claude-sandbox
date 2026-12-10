@@ -88,7 +88,7 @@ install hook of its own does what cannot be declared.
 #### Systemd units
 
 - **INST-68** Where NAME has a systemd user session, install.sh shall register each unit a driver declares as a systemd user unit, enabled and started, that runs the unit's command in this checkout.
-- **INST-69** When install.sh writes a user unit, install.sh shall give it the `PATH` install.sh runs with.
+- **INST-69** When install.sh writes a user unit, install.sh shall give it the `PATH` install.sh runs with, each character as it is (a `$` included): systemd expands no `$` in `Environment=`.
 - **INST-70** Where a driver's user unit runs its command in another checkout, install.sh shall point it at this checkout's.
 - **INST-71** When install.sh changes the command of a unit, install.sh shall restart the unit, unless install.sh itself runs in that unit (the web UI's **Update and restart**, WEB-64, restarts it itself).
 - **INST-72** Where a driver's unit is registered as a system unit, install.sh shall leave the system unit as it is, and disable and remove a user unit of it beside it, saying so.
@@ -96,6 +96,7 @@ install hook of its own does what cannot be declared.
 - **INST-74** If systemd runs and install.sh cannot register as a user unit a unit that its driver does not declare may run as a system unit, then install.sh shall say that the unit is not registered and go on.
 - **INST-75** Where systemd does not run (a container, WSL without systemd), install.sh shall only say which units are not registered, each with the command to start by hand.
 - **INST-77** When `sudo ./install-host.sh --user NAME --checkout DIR` is run, install-host.sh shall register each unit a driver declares may run as a system unit as a system unit that runs the unit's command in DIR as NAME.
+- **INST-84** When install-host.sh writes a system unit, install-host.sh shall give it as its `PATH` NAME's `~/.local/bin` followed by `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, each character as it is (a `$` included).
 - **INST-78** If `--checkout DIR` is not a claude-sandbox checkout, or lacks the command of a unit install-host.sh would register, then install-host.sh shall stop with an error message before changing anything; where the host has no python3, install-host.sh shall install its packages first and check `--checkout DIR` right after, before changing anything else.
 - **INST-79** If NAME also has a user unit of a unit install-host.sh registers as a system unit, then install-host.sh shall say so, naming `./install.sh` (as NAME) to disable it.
 - **INST-80** Where `--checkout DIR` is given and systemd does not run, install-host.sh shall register no unit and name each command for NAME to start by hand.
@@ -966,6 +967,7 @@ The plugin runs the project's server (`.plugins["dev-server"].command`) in the s
 - **DEV-64** The dev-server plugin shall run the agent's code only in the demo container, never on the host.
 - **DEV-65** The dev-server plugin shall give the demo container what the [sibling plugins](ARCHITECTURE.md#sibling-plugins) hand the sandbox and run their container stages: `upstream-proxy`'s routes whose `containers` is `siblings` or `both`, `ca-certs`' certificates, and `permissions`' sudo, Sysbox and Docker daemon, so that what the demo starts stays inside it.
 - **DEV-66** Where `.agentHome` is true (default false), the dev-server plugin shall mount the agent's home (Claude's copy of your `~/.claude`: its settings and conversations, no login) in the demo container.
+- **DEV-95** If the project's `.plugins["dev-server"].agentHome` is set to anything but `true` or `false`, then the dev-server plugin's host stage shall refuse the run and the web UI server shall refuse to save the project, naming `.plugins["dev-server"].agentHome`.
 - **DEV-72** The dev-server plugin shall never bring hooks or settings written in the demo container's agent home back to the user's own `~/.claude`.
 
 #### Which roles get a demo

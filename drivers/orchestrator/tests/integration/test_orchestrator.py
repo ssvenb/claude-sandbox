@@ -273,6 +273,7 @@ def test_a_wait_the_agent_cancelled_leaves_the_question_asked_meanwhile_to_its_n
     question then; the agent's next wait is answered at once with it, neither held up by the
     cancelled wait nor robbed of the change by it."""
     monkeypatch.setattr(main, "LOOK", 0.05)
+    monkeypatch.setattr(main, "AGAIN", -1)  # the cancelled wait stays open, not answered again at once (ORC-112)
     started, _ = world.tool("start_session", project="app", role="coder", task="ask which database")
     sid = started["id"]
     world.tool("wait_sessions", timeout=0)  # its start, told

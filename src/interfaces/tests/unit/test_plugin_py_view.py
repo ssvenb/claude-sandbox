@@ -324,3 +324,75 @@ def test_a_supervisor_that_fails_says_why(loaded, monkeypatch):
     monkeypatch.setattr(os, "fork", fork)
     [note] = api.SourceCall(a, "s", env()).part()["notes"]
     assert note == "Plugin 'p': source 's': its supervisor failed: [Errno 11] Resource temporarily unavailable"
+
+
+def test_an_answer_in_time_is_drained_however_late_past_the_grace_it_is_collected(loaded, monkeypatch):
+    """#271 review 3: the cap on the wait for the verdict counts from when collection starts where
+    that is later, so a verdict there already is read in full, past a pipe's buffer too."""
+    monkeypatch.setattr(api, "GRACE", 0)
+    a = loaded("""
+        def s(view):
+            return {"notes": ["x" * 200_000, "end"]}
+        def register(api):
+            api.source("s", 60, s, timeout=1)
+    """)
+    call = api.SourceCall(a, "s", env())
+    time.sleep(1.5)  # past its deadline and the grace
+    assert [len(n) for n in call.part()["notes"]] == [200_000, 3]
+
+
+def test_a_supervisor_that_never_answers_is_killed_once_and_the_call_with_it(loaded, sb, monkeypatch):
+    """#271 review 3: GRACE past the deadline the supervisor is killed (once, before it is reaped),
+    and its call goes with it (PR_SET_PDEATHSIG)."""
+    pidfile = sb.tmp / "worker"
+    a = loaded(f"""
+        import os, time
+        def s(view):
+            open("{pidfile}", "w").write(str(os.getpid()))
+            time.sleep(60)
+        def register(api):
+            api.source("s", 60, s, timeout=1)
+    """)
+    here, real_select = os.getpid(), api.select.select
+
+    def select(*args):
+        if os.getpid() != here:  # the supervisor: stuck for good
+            time.sleep(120)
+        return real_select(*args)
+    monkeypatch.setattr(api.select, "select", select)
+    monkeypatch.setattr(api, "GRACE", 1)
+    killed, real_kill = [], api._kill
+    monkeypatch.setattr(api, "_kill", lambda pid: killed.append(pid) or real_kill(pid))
+    began = time.monotonic()
+    call = api.SourceCall(a, "s", env())
+    assert call.part()["notes"] == ["Plugin 'p': source 's': timed out after 1 s, and its supervisor did not say so"]
+    assert time.monotonic() - began < 5 and killed == [call._started[0]]
+    worker = int(pidfile.read_text())
+    for _ in range(30):
+        if _gone(worker):
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(worker, 9)
+        pytest.fail("the call outlived its supervisor")
+
+
+@pytest.mark.parametrize("error, note", [
+    (KeyboardInterrupt(), "its supervisor failed: KeyboardInterrupt"),
+    (OSError(), "its supervisor failed: OSError"),
+])
+def test_a_supervisor_failure_without_a_message_names_its_kind(loaded, monkeypatch, error, note):
+    """#271 review 3: as the worker's are."""
+    a = loaded("def s(view):\n    return {}\ndef register(api):\n    api.source('s', 60, s)\n")
+    here, real = os.getpid(), os.fork
+
+    def fork():
+        if os.getpid() != here:
+            raise error
+        return real()
+    monkeypatch.setattr(os, "fork", fork)
+    assert api.SourceCall(a, "s", env()).part()["notes"] == [f"Plugin 'p': source 's': {note}"]
+
+
+def test_a_failure_without_a_message_names_its_kind():
+    assert (api._why(KeyError()), api._why(KeyboardInterrupt()), api._why(ValueError("v"))) == ("KeyError", "KeyboardInterrupt", "v")

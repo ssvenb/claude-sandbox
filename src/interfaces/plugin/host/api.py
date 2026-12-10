@@ -398,7 +398,7 @@ class SourceCall:
         try:
             said = _wait(self._started) or {}
         except Exception as e:
-            return {**part(self.name, None, self.who), "notes": [f"{self.who}: {e or type(e).__name__}"]}
+            return {**part(self.name, None, self.who), "notes": [f"{self.who}: {_why(e)}"]}
         out = part(self.name, said.get("result"), self.who)
         out["notes"] = [*map(str, said.get("notes") or []), *out["notes"]]
         return out
@@ -480,6 +480,7 @@ def in_process(fn, timeout: float):
 
 
 GRACE = 5  # seconds past a call's deadline its supervisor has to say how it went, before it is killed too
+PROGRESS = 5  # seconds each further part of a verdict it began to say may take (it writes as it is read)
 
 
 def _start(fn, timeout: float) -> tuple[int, int, float, float]:
@@ -499,7 +500,7 @@ def _start(fn, timeout: float) -> tuple[int, int, float, float]:
             try:
                 said = _supervise(fn, timeout, w)
             except BaseException as e:  # noqa: BLE001 - said, whatever it was
-                said = json.dumps({"error": f"its supervisor failed: {e or type(e).__name__}"}).encode()
+                said = json.dumps({"error": f"its supervisor failed: {_why(e)}"}).encode()
             while said:
                 said = said[os.write(w, said):]
         finally:
@@ -530,7 +531,7 @@ def _supervise(fn, timeout: float, verdict: int) -> bytes:  # pragma: no cover -
             except BaseException as e:  # noqa: BLE001 - whatever it was, its caller says it
                 if isinstance(e, TypeError) and "JSON serializable" in str(e):
                     e = TypeError(f"returned what is not JSON ({e})")
-                said = json.dumps({"error": str(e) or type(e).__name__})
+                said = json.dumps({"error": _why(e)})
             data = said.encode() + b"\n"  # the end of its answer: JSON as dumped holds no newline
             while data:
                 data = data[os.write(w, data):]
@@ -567,15 +568,18 @@ def _supervise(fn, timeout: float, verdict: int) -> bytes:  # pragma: no cover -
 
 def _wait(started: tuple[int, int, float, float]):
     """What a call _start() started came to, its supervisor's verdict, however long after the
-    call's deadline it is asked for; a supervisor that has not said it GRACE seconds after the
-    deadline is killed, and the call with it."""
+    call's deadline it is asked for: a verdict begun (decided) is read in full, each part within
+    PROGRESS seconds. A supervisor that has not begun to say it GRACE seconds after the deadline, or
+    after this began to wait where that is later, is killed, and the call with it."""
     pid, r, began, timeout = started
+    cap = max(began + timeout, time.monotonic()) + GRACE
     chunks = []
     try:
         while True:
-            ready, _, _ = select.select([r], [], [], max(began + timeout + GRACE - time.monotonic(), 0))
+            if chunks:  # begun: the rest is on its way, however late this asked
+                cap = time.monotonic() + PROGRESS
+            ready, _, _ = select.select([r], [], [], max(cap - time.monotonic(), 0))
             if not ready:
-                _kill(pid)
                 raise TimeoutError(f"timed out after {timeout:g} s, and its supervisor did not say so")
             chunk = os.read(r, 1 << 16)
             if not chunk:
@@ -583,7 +587,7 @@ def _wait(started: tuple[int, int, float, float]):
             chunks.append(chunk)
     finally:
         os.close(r)
-        _kill(pid)
+        _kill(pid)  # once, before it is reaped: gone already, or killed now
     try:
         said = json.loads(b"".join(chunks))
     except ValueError:
@@ -591,6 +595,11 @@ def _wait(started: tuple[int, int, float, float]):
     if "error" in said:
         raise RuntimeError(said["error"])
     return said.get("ok")
+
+
+def _why(e: BaseException) -> str:
+    """What an exception says, or its kind where it says nothing (KeyboardInterrupt())."""
+    return str(e) or type(e).__name__
 
 
 PR_SET_PDEATHSIG, PR_SET_CHILD_SUBREAPER = 1, 36  # Linux's prctl(2)

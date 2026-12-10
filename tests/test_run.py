@@ -390,3 +390,88 @@ def test_a_hangup_runs_a_plugin_pys_exit_hooks(sb, short_tmp):
             os.killpg(proc.pid, signal.SIGKILL)
         out.close()
         err.close()
+
+
+@pytest.fixture
+def mixed(sb):
+    """Plugins of both kinds, in priority order: lister (plugin.py: a source and an action), tier
+    (web.sh: ties by branch, lists a section), mapper (plugin.py: a map, a command), broken (plugin.py:
+    register raises), after (web.sh: lists after every filter's plugin)."""
+    root = sb.tmp / "plugins"
+    files = {
+        "lister": (10, "plugin.py", """
+import json
+def pulls(view):
+    close = {"action": "close", "arg": "7", "ask": "Close #7?"}
+    return {"run_items": [{"title": "pr", "url": "u7", "branch": "claude-code/20261112-09fc4c", "on_delete": close}],
+            "live": [{"title": "demo", "url": "ud", "run_id": "09fc4c"}], "notes": [view.config(".greeting", "hi")]}
+def close(view, arg):
+    if arg != "7":
+        raise RuntimeError(f"no pull request {arg}")
+    open(view.env["LOG"], "a").write(f"closed {arg}\\n")
+def register(api):
+    api.source("pulls", 60, pulls)
+    api.action("close", close)
+"""),
+        "tier": (20, "web.sh", """web_tie_items 'if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end'
+web_list Bash '[{"title": "b", "url": "ub", "branch": "x/20261112-0a1b2c"}]'
+web_poll 120
+"""),
+        "mapper": (30, "plugin.py", """
+def register(api):
+    api.map('. + {mapped: true}')
+    api.command("changes", ["host/changes.py", "{arg}"])
+"""),
+        "broken": (40, "plugin.py", "def register(api):\n    raise RuntimeError('no App key')\n"),
+        "after": (50, "web.sh", "web_list After '[{\"title\": \"a\", \"url\": \"ua\"}]'\n"),
+    }
+    for name, (priority, file, text) in files.items():
+        (root / name).mkdir(parents=True)
+        (root / name / "plugin.json").write_text(json.dumps({"priority": priority}))
+        (root / name / file).write_text(text)
+    config = {**BASE, "plugins": {name: {"enabled": True} for name in files} | {"lister": {"enabled": True, "greeting": "hello"}}}
+    return {"PLUGIN_ROOT": str(root), "LOG": str(sb.tmp / "log"), "config": config}
+
+
+def test_web_composes_python_and_bash_plugins_with_their_ties_and_maps(sb, run_sh, mixed):
+    """PLG-23, PLG-29..PLG-32, PLG-17: each plugin's part in priority order, whichever its
+    language; a tie and a map apply to the plugins before their own alone, across languages; a
+    register that raises is a note, the others' parts shown."""
+    done = run_sh("--web", **mixed)
+    assert done.returncode == 0, done.stderr
+    said = json.loads(done.stdout)
+    assert said["plugins"] == ["lister", "tier", "mapper", "broken", "after"]
+    # lister's pull request: tied to its run by tier's (bash) filter, mapped by mapper's (Python).
+    assert said["run_items"] == [{"title": "pr", "url": "u7", "branch": "claude-code/20261112-09fc4c", "run_id": "09fc4c",
+                                  "mapped": True, "on_delete": {"action": "close", "arg": "7", "ask": "Close #7?",
+                                                                "plugin": "lister"}}]
+    # tier's own section: mapped (mapper comes after it), not tied (its own filter); after's: neither.
+    assert said["lists"] == [{"title": "Bash", "items": [{"title": "b", "url": "ub", "branch": "x/20261112-0a1b2c", "mapped": True}]},
+                             {"title": "After", "items": [{"title": "a", "url": "ua"}]}]
+    assert said["live"] == [{"title": "demo", "url": "ud", "run_id": "09fc4c"}]
+    assert said["notes"] == ["hello", "Plugin 'broken': register(api) failed: no App key"]
+    assert said["commands"] == {"mapper": {"changes": [f"{mixed['PLUGIN_ROOT']}/mapper/host/changes.py", "{arg}"]}}
+    assert said["poll"] == 60 and said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
+    assert done.calls == []
+
+
+def test_web_action_runs_a_plugin_pys_action_and_says_what_failed(sb, run_sh, mixed):
+    """PLG-27, PLG-28: the item's argument, as data; what the action raises is its message."""
+    done = run_sh("--web-action", "lister", "close", "7", **mixed)
+    assert done.returncode == 0, done.stderr
+    assert (sb.tmp / "log").read_text() == "closed 7\n" and done.stdout == "{}\n"
+    done = run_sh("--web-action", "lister", "close", "8", **mixed)
+    assert done.returncode == 1 and done.stderr.strip().splitlines()[-1] == "❌ no pull request 8"
+    done = run_sh("--web-action", "lister", "merge", "7", **mixed)
+    assert done.stderr.strip().splitlines()[-1] == "❌ Plugin 'lister' has no action 'merge'."
+    done = run_sh("--web-action", "tier", "close", "7", **mixed)  # a bash one's: its web.sh, which did not do it
+    assert done.returncode == 1 and done.stderr.strip().splitlines()[-1] == "❌ tier did not do 'close'"
+
+
+def test_web_says_a_failing_web_sh_and_shows_the_others(sb, run_sh, mixed):
+    (sb.tmp / "plugins/after/web.sh").write_text("die 'no token'\n")
+    done = run_sh("--web", **mixed)
+    assert done.returncode == 0, done.stderr
+    said = json.loads(done.stdout)
+    assert said["notes"][-1] == "Plugin 'after': its web.sh failed (exit status 1)." and "❌ no token" in done.stderr
+    assert [s["title"] for s in said["lists"]] == ["Bash"] and len(said["run_items"]) == 1

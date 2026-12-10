@@ -15,7 +15,7 @@ from support.harness import REPO, load
 
 def test_agent_status_hands_its_webhook_to_the_web_server(sb, described):
     notify = str(REPO / "plugins/agent-status/host/notify.py")
-    assert described("agent-status").get("on_status") is None  # none configured: the dot alone
+    assert not described("agent-status").get("on_status")  # none configured: the dot alone
     sb.config({"plugins": {"agent-status": {"webhook": "https://chat.example/hook?key=k"}}})
     assert described("agent-status")["on_status"] == {"agent-status": [notify, "https://chat.example/hook?key=k", "generic"]}
     sb.config({"plugins": {"agent-status": {"webhook": "https://chat.example/h", "webhookType": "google-chat"}}})

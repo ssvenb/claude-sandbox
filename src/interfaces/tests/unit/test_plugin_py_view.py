@@ -1,0 +1,233 @@
+"""A plugin.py's part of the project's view (src/interfaces/plugin/host/api.py): its sources, actions,
+tie and map filters and declarations, as register(api) registers them, and a source's or action's
+call in a process of its own with the view's context (PLG-23..PLG-28, PLG-32, CFG-14)."""
+import json
+import os
+import textwrap
+import time
+
+import pytest
+
+from common.host import Die
+from interfaces.plugin.host import api, plugins
+
+
+@pytest.fixture
+def loaded(sb):
+    """`loaded(plugin_py)`: plugin "p" with that plugin.py, loaded (its Api)."""
+    root = sb.tmp / "plugins"
+
+    def run(source, name="p"):
+        (root / name).mkdir(parents=True, exist_ok=True)
+        (root / name / "plugin.json").write_text("{}")
+        (root / name / "plugin.py").write_text(textwrap.dedent(source))
+        [p] = [p for p in plugins.discover(root) if p.name == name]
+        return api.load(p, root)
+    run.root = root
+    return run
+
+
+def env(**more):
+    return {"PATH": os.environ["PATH"], "HOME": "/h", "RUN_ID": "0a1b2c", "RUN_DATE": "20261210", "RESUME": "0",
+            "REPO_URL": "https://github.com/o/r", "PROJECT_CONFIG_JSON": json.dumps({"plugins": {"p": {"host": "ghe", "n": [1]}}}),
+            **more}
+
+
+# --- registering -----------------------------------------------------------------------------------
+
+def test_register_keeps_the_sources_actions_filters_and_declarations(loaded):
+    a = loaded("""
+        def s(view): pass
+        def act(view, arg): pass
+        def register(api):
+            api.source("pulls", 60, s)
+            api.source("live", 2.0, s, timeout=120)
+            api.action("close-pr", act)
+            api.tie(".branch")
+            api.map(". + {x: 1}")
+            api.tie(".other")
+            api.command("changes", ["host/changes.py", "--since", "{arg}"])
+            api.command("plain", ["git", "status"])
+            api.server(["/abs/vscode.py"])
+            api.on_status(["host/notify.py"])
+    """)
+    assert [(s.name, s.seconds, s.timeout) for s in a.sources.values()] == [("pulls", 60, 30), ("live", 2, 120)]
+    assert list(a.actions) == ["close-pr"]
+    assert a.filters == [["tie", ".branch"], ["map", ". + {x: 1}"], ["tie", ".other"]]
+    d = str(loaded.root / "p")
+    assert a.declarations() == {"commands": {"p": {"changes": [f"{d}/host/changes.py", "--since", "{arg}"],
+                                                   "plain": ["git", "status"]}},
+                                "servers": {"p": ["/abs/vscode.py"]}, "on_status": {"p": [f"{d}/host/notify.py"]}, "poll": 2}
+
+
+def test_a_plugin_without_sources_or_declarations_declares_nothing(loaded):
+    assert loaded("def register(api): pass\n").declarations() == {"commands": {}, "servers": {}, "on_status": {}}
+
+
+@pytest.mark.parametrize("call, message", [
+    ("api.source('pulls', 1, f)", "Plugin 'p': source 'pulls': its interval is 1, not a whole number of seconds from 2 to 3600."),
+    ("api.source('pulls', 3601, f)", "source 'pulls': its interval is 3601"),
+    ("api.source('pulls', 60.5, f)", "source 'pulls': its interval is 60.5"),
+    ("api.source('pulls', True, f)", "source 'pulls': its interval is True"),
+    ("api.source('pulls', '60', f)", "source 'pulls': its interval is '60'"),
+    ("api.source('pulls', 60, f, timeout=0)", "Plugin 'p': source 'pulls': its timeout is 0, not a whole number of seconds from 1 to 120."),
+    ("api.source('pulls', 60, f, timeout=121)", "source 'pulls': its timeout is 121"),
+    ("api.source('pulls', 60, f, timeout=1.5)", "source 'pulls': its timeout is 1.5"),
+    ("api.source('pulls', 60, 'f')", "Plugin 'p': source 'pulls' takes a function, not 'f'."),
+    ("api.source('a b', 60, f)", "Plugin 'p': a source's name is letters, digits, '.', '_' and '-', not 'a b'."),
+    ("api.source('x', 60, f); api.source('x', 90, f)", "Plugin 'p': registers the source 'x' twice."),
+    ("api.action('close', 3)", "Plugin 'p': action 'close' takes a function, not 3."),
+    ("api.action('', f)", "a action's name is"),
+    ("api.action('x', f); api.action('x', f)", "Plugin 'p': registers the action 'x' twice."),
+    ("api.tie('')", "Plugin 'p': tie takes a jq filter, not ''."),
+    ("api.map(None)", "Plugin 'p': map takes a jq filter, not None."),
+    ("api.command('c', 'ls -l')", "Plugin 'p': command 'c' takes a command as a list of strings, not 'ls -l'."),
+    ("api.command('c', [])", "command 'c' takes a command as a list of strings"),
+    ("api.command('c', ['x']); api.command('c', ['y'])", "Plugin 'p': registers the command 'c' twice."),
+    ("api.server(['a', 1])", "Plugin 'p': server takes a command as a list of strings"),
+    ("api.server(['a']); api.server(['b'])", "Plugin 'p': declares a server twice."),
+    ("api.on_status(['a']); api.on_status(['b'])", "Plugin 'p': declares a status command twice."),
+])
+def test_what_is_registered_wrong_refuses_the_plugin_naming_it(loaded, call, message):
+    """PLG-24, PLG-26: an interval or a timeout out of bounds refuses the plugin, naming the source."""
+    with pytest.raises(Die) as e:
+        loaded(f"def f(*a): pass\ndef register(api):\n    {call}\n")
+    assert message in str(e.value)
+
+
+# --- a source's call ---------------------------------------------------------------------------------
+
+def test_a_source_gives_its_plugins_part_in_web_shs_shape(loaded):
+    """PLG-23: sections, run items, session items, live items, branches or why not, notes; each
+    on_delete stamped with the plugin, as web.sh's; view.note adds a note."""
+    a = loaded("""
+        def pulls(view):
+            view.note("first")
+            close = {"action": "close-pr", "arg": "3", "ask": "Close?"}
+            return {"lists": [{"title": "Issues", "items": [{"title": "i", "url": "ui", "on_delete": close}]}],
+                    "run_items": [{"title": "pr", "url": "u3", "branch": "b", "on_delete": close}],
+                    "session_items": [{"title": "s", "url": "us", "run_id": "0a1b2c"}],
+                    "live": [{"title": "demo", "url": "ud", "run_id": "0a1b2c"}],
+                    "branches": [{"branch": "main", "date": "2026-12-01"}], "branches_error": "partly",
+                    "notes": ["second"]}
+        def register(api):
+            api.source("pulls", 60, pulls)
+    """)
+    part = api.SourceCall(a, "pulls", env()).part()
+    stamped = {"action": "close-pr", "arg": "3", "ask": "Close?", "plugin": "p"}
+    assert part == {"lists": [{"title": "Issues", "items": [{"title": "i", "url": "ui", "on_delete": stamped}]}],
+                    "run_items": [{"title": "pr", "url": "u3", "branch": "b", "on_delete": stamped}],
+                    "session_items": [{"title": "s", "url": "us", "run_id": "0a1b2c"}],
+                    "live": [{"title": "demo", "url": "ud", "run_id": "0a1b2c"}],
+                    "branches": [{"branch": "main", "date": "2026-12-01"}], "branches_error": "partly",
+                    "notes": ["first", "second"]}
+
+
+def test_a_sources_view_is_the_projects_without_a_run(loaded, sb):
+    """CFG-14: view.config is the plugin's own section, any JSON value; view.env has no RUN_ID."""
+    a = loaded("""
+        def s(view):
+            return {"notes": [json.dumps([view.config(".host"), view.config(".n"), view.config(".none", "dflt"),
+                                          view.repo, view.name, str(view.dir), "RUN_ID" in view.env,
+                                          "RUN_DATE" in view.env, view.env["PLUGIN_NAME"]])]}
+        def register(api):
+            api.source("s", 60, s)
+    """.replace("def s", "import json\n        def s", 1))
+    [said] = api.SourceCall(a, "s", env()).part()["notes"]
+    assert json.loads(said) == ["ghe", [1], "dflt", "https://github.com/o/r", "p", str(loaded.root / "p"), False, False, "p"]
+
+
+@pytest.mark.parametrize("body, note", [
+    ("raise RuntimeError('API down')", "Plugin 'p': source 's': API down"),
+    ("raise KeyError('k')", "Plugin 'p': source 's': 'k'"),
+    ("return object()", "Plugin 'p': source 's': returned what is not JSON"),
+    ("return [1]", "Plugin 'p': source 's': returned list, not its part of the view."),
+    ("return {'lists': [{'items': []}], 'run_items': 'x', 'junk': 1, 'notes': ['kept']}",
+     "Plugin 'p': source 's': left out what is not its part of the view: junk, lists, run_items."),
+    ("view.config('((('); return {}", "Plugin 'p': source 's': plugin_config '(((': jq: "),
+    ("import os; os._exit(3)", "Plugin 'p': source 's': ended without an answer"),
+])
+def test_a_source_that_fails_is_a_note_naming_the_plugin_and_the_source(loaded, body, note):
+    a = loaded(f"def s(view):\n    {body}\ndef register(api):\n    api.source('s', 60, s)\n")
+    part = api.SourceCall(a, "s", env()).part()
+    assert any(n.startswith(note) for n in part["notes"]), part["notes"]
+    assert part["lists"] == [] and part["run_items"] == []
+
+
+def test_a_source_past_its_timeout_is_killed_with_what_it_started(loaded, sb):
+    """PLG-25: its own timeout; what it started (its process group) goes too."""
+    pidfile = sb.tmp / "pid"
+    a = loaded(f"""
+        import subprocess, time
+        def s(view):
+            p = subprocess.Popen(["sleep", "60"])
+            open("{pidfile}", "w").write(str(p.pid))
+            time.sleep(60)
+        def register(api):
+            api.source("s", 60, s, timeout=1)
+    """)
+    began = time.monotonic()
+    assert api.SourceCall(a, "s", env()).part()["notes"] == ["Plugin 'p': source 's': timed out after 1 s"]
+    assert time.monotonic() - began < 10
+    pid = int(pidfile.read_text())
+    for _ in range(50):
+        try:  # gone, or a zombie no one reaped (a container's init may not)
+            if open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[0] == "Z":
+                break
+        except FileNotFoundError:
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("what the source started outlived it")
+
+
+def test_sources_run_at_once_each_in_a_process_of_its_own(loaded):
+    a = loaded("""
+        import os, time
+        def s(view):
+            time.sleep(1)
+            return {"notes": [str(os.getpid())]}
+        def register(api):
+            for n in ("a", "b", "c"):
+                api.source(n, 60, s)
+    """)
+    began = time.monotonic()
+    calls = [api.SourceCall(a, n, env()) for n in a.sources]
+    pids = [c.part()["notes"][0] for c in calls]
+    assert time.monotonic() - began < 2.5 and len(set(pids)) == 3 and str(os.getpid()) not in pids
+
+
+def test_what_a_source_prints_is_not_its_answer(loaded, capfd):
+    a = loaded("def s(view):\n    print('chatter')\n    return {'notes': ['n']}\ndef register(api):\n    api.source('s', 60, s)\n")
+    assert api.SourceCall(a, "s", env()).part()["notes"] == ["n"]
+    out = capfd.readouterr()
+    assert "chatter" in out.err and "chatter" not in out.out
+
+
+# --- an action ---------------------------------------------------------------------------------------
+
+def test_an_action_runs_with_the_items_argument_as_data(loaded, sb):
+    """PLG-27."""
+    done = sb.tmp / "done"
+    a = loaded(f"""
+        def close(view, arg):
+            open("{done}", "w").write(view.name + " " + arg)
+        def register(api):
+            api.action("close-pr", close)
+    """)
+    api.call_action(a, "close-pr", env(), "3; rm -rf /")
+    assert done.read_text() == "p 3; rm -rf /"
+
+
+def test_an_action_that_raises_says_its_message_and_one_not_registered_is_refused(loaded):
+    """PLG-28."""
+    a = loaded("""
+        def close(view, arg):
+            raise RuntimeError(f"not a pull request number: {arg}")
+        def register(api):
+            api.action("close-pr", close)
+    """)
+    with pytest.raises(Die, match=r"^not a pull request number: x$"):
+        api.call_action(a, "close-pr", env(), "x")
+    with pytest.raises(Die, match=r"^Plugin 'p' has no action 'merge'\.$"):
+        api.call_action(a, "merge", env(), "x")

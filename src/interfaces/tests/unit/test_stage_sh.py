@@ -58,11 +58,15 @@ def test_a_host_stage_refusing_fails_with_its_message(sb, staged, capfd):
     assert e.value.code == 1 and "❌ no key" in capfd.readouterr().err
 
 
-def test_a_web_stage_sources_the_plugins_web_sh(sb, staged):
-    s = staged("web", enabled="one two", scripts=[("plugins/one/web.sh", 'web_note "from $PLUGIN_NAME"\n'),
-                                                  ("plugins/two/host.sh", "die never\n")])
-    assert s.report.json("web.json")["notes"] == ["from one"]
+def test_a_web_stage_sources_that_plugins_web_sh_alone(sb, staged, capfd):
+    scripts = [("plugins/one/web.sh", 'web_note "from $PLUGIN_NAME"\nweb_tie_items .x\n'),
+               ("plugins/two/web.sh", 'web_note "from $PLUGIN_NAME"\n'), ("plugins/two/host.sh", "die never\n")]
+    s = staged("web", "two", enabled="one two", scripts=scripts)
+    assert s.report.json("web.json")["notes"] == ["from two"] and s.report.json("web.json")["filters"] == []
     s.finish()
+    with pytest.raises(stage.StageFailed):
+        staged("web", enabled="one")
+    assert "web needs a plugin." in capfd.readouterr().err
 
 
 def test_a_web_action_runs_in_its_plugin(sb, staged, capfd):

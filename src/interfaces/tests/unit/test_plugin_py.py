@@ -66,7 +66,7 @@ def test_register_is_handed_the_api_and_what_it_registers_is_kept_in_order(sb):
 
 @pytest.mark.parametrize("source, message", [
     ("def register(api):\n    raise RuntimeError('no App key')\n", "Plugin 'p': register(api) failed: no App key"),
-    ("def register(api):\n    api.source('pulls', 60, print)\n", "Plugin 'p': register(api) failed: 'Api' object has no attribute 'source'"),
+    ("def register(api):\n    api.provide_token('x', print)\n", "Plugin 'p': register(api) failed: 'Api' object has no attribute 'provide_token'"),
     ("def register(api):\n    api.on_start('start')\n", "Plugin 'p': on_start takes a function, not 'start'."),
     ("def register(api) oops\n", "Plugin 'p': register(api) failed: "),
     ("raise KeyError('x')\n", "Plugin 'p': register(api) failed: 'x'"),

@@ -34,9 +34,10 @@ import tempfile
 from pathlib import Path
 
 from interfaces.agent.host.agents import resolve_agent, resolve_version
-from interfaces.plugin.host.api import host_callbacks, load
+from interfaces.plugin.host.api import SourceCall, call_action, host_callbacks, load
 from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate
 from common.host import SANDBOX, Die, say
+from services.poll.host import compose
 from services.sandbox.host import sandbox
 from services.sandbox.host.stage import Stage, StageFailed, with_python
 
@@ -201,6 +202,51 @@ def demo(project: str = "", role: str = "", group: str = "", run_id: str = "", r
     return configured.demo and gives_demo(enabled, configured), configured.role
 
 
+def describe(enabled: list, root: Path, env: dict) -> dict:
+    """What the enabled plugins have for the page (`--web`): every source of theirs called once (a
+    plugin.py's each in a process of its own, at once; a bash one's web.sh in a shell of its own),
+    then composed in priority order with their tie and map filters (the polling service's
+    compose.py), whichever the language. A register(api) that raises is a note naming the plugin,
+    and the others' parts still show (PLG-17); so is a web.sh that fails."""
+    parts, calls = [], {}
+    for p in enabled:
+        if not p.python:
+            continue
+        try:
+            api = load(p, root)
+        except Die as e:
+            calls[p.name] = (None, {"notes": [str(e)]}, [])
+            continue
+        calls[p.name] = ([SourceCall(api, name, env) for name in api.sources], api.declarations(), api.filters)
+    for p in enabled:
+        if p.python:
+            started, declared, filters = calls[p.name]
+            views = [c.part() for c in started or []]
+            parts.append({"owner": p.name, "view": compose.merge([declared, *views]), "filters": filters})
+        elif (root / p.name / "web.sh").is_file():
+            try:
+                stage = Stage(STAGE_SH, "web", p.name, env=env, stdout=sys.stderr)
+                stage.finish()
+                view = stage.report.json("web.json") or {}
+            except StageFailed as e:
+                view = {"notes": [f"Plugin '{p.name}': its web.sh failed (exit status {e.code})."]}
+            parts.append({"owner": p.name, "view": view, "filters": view.pop("filters", None) or []})
+    # Where a run's /workspace is on this machine (its mirror, if it has one: plugins.sh's
+    # WORKSPACE_MIRRORS), `{run_id}` standing for the run: a session's checkout, where web_command runs.
+    checkout = f"{env.get('HOME') or Path.home()}/.agent-workspaces/*-{{run_id}}"
+    return compose.compose(parts, base={"checkout": checkout})
+
+
+def web_action(enabled: list, root: Path, env: dict, plugin: str, name: str, arg: str) -> None:
+    """What an item's `on_delete` names, once the page's user said yes (`--web-action`): the listing
+    plugin's action with the item's argument, as data (PLG-27). Die with what failed (PLG-28)."""
+    p = next((p for p in enabled if p.name == plugin), None)
+    if p is not None and p.python:
+        call_action(load(p, root), name, env, arg)
+        return
+    Stage(STAGE_SH, "web-action", plugin, name, arg, env=env, stdout=sys.stderr).finish()
+
+
 def run(opts: dict) -> int:
     # Your environment, but none of the sandbox's settings: those come from the project's file alone.
     env = without_settings(dict(os.environ), declared(os.environ))
@@ -273,16 +319,14 @@ def run(opts: dict) -> int:
                         resume="1" if opts["resume"] else "0")
 
     if web == "action":
-        Stage(STAGE_SH, "web-action", *opts["action"], env=stage_env, stdout=sys.stderr).finish()
+        web_action(enabled, plugin_root(env), stage_env, *opts["action"])
         print("{}", flush=True)
         return 0
     if web:
         # Resolved exactly as a run would be, but not validated: a project that cannot start yet
         # (no App key, say) still has pull requests to show.
-        stage = Stage(STAGE_SH, "web", env=stage_env, stdout=sys.stderr)
-        stage.finish()
-        print(json.dumps({**stage.report.json("web.json"), "agent": agent.name, "plugins": names, "repo": env["REPO_URL"]}, separators=(",", ":"),
-                         ensure_ascii=False), flush=True)
+        print(json.dumps({**describe(enabled, plugin_root(env), stage_env), "agent": agent.name, "plugins": names,
+                          "repo": env["REPO_URL"]}, separators=(",", ":"), ensure_ascii=False), flush=True)
         return 0
 
     if opts["chat"] and not (agent.dir / "chat.mjs").is_file():

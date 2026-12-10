@@ -277,6 +277,15 @@ def test_a_running_sessions_live_items_are_read_afresh_on_every_poll(tmp_path):
     assert plugins.live_items("/p", "0a1b2c") == []
 
 
+def test_a_plugin_pys_live_items_come_in_the_view(tmp_path):
+    """A plugin.py's source returns its live items (PLG-23): the run's, beside a web.sh's file's."""
+    demo = {"run_id": "0a1b2c", "url": "http://{host}:3000/", "title": "Demo"}
+    live = tmp_path / "items.json"
+    live.write_text(json.dumps([{"run_id": "0a1b2c", "url": "f", "title": "F"}]))
+    state.described["/p"] = {"lists": [], "live": [demo, {"run_id": "ffffff", "url": "x", "title": "X"}, str(live), 3]}
+    assert plugins.live_items("/p", "0a1b2c") == [demo, {"run_id": "0a1b2c", "url": "f", "title": "F"}]
+
+
 def test_an_item_may_name_an_icon_the_page_draws(tmp_path):
     """gcp-vm's VM: {"icon": "vm"}; a name the page lacks still fits, drawn without one."""
     assert plugins.fits({"url": "https://console", "title": "VM", "icon": "vm"})

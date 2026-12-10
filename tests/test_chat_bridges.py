@@ -4,6 +4,7 @@ The bridges run for real, under `node`, against stand-ins for the SDKs (tests/st
 replay a script of what the SDK would say and log how they were called. Skipped without node.
 """
 import json
+import re
 import shutil
 import time
 
@@ -443,4 +444,71 @@ def test_a_turn_the_api_failed_is_tried_again_until_the_user_steps_in(tmp_path, 
     b.close()
     prompts = [c["prompt"] for c in b.calls() if "prompt" in c]
     assert prompts == ["do it", prompts[1]] and prompts[1].startswith("<api-retry>")
-    assert any(e["type"] == "notice" and "trying again" in e["text"] for e in b.events)
+    assert any(e["type"] == "notice" and re.fullmatch(r"The API failed; trying again in [12] min, at \d\d:\d\d UTC\.", e["text"])
+               for e in b.events)
+
+
+def limited(text, info=None):
+    """A turn a usage limit ended: Claude Code's rate_limit_event (when given), then the failed message."""
+    event = [{"type": "rate_limit_event", "rate_limit_info": info}] if info else []
+    return event + [{"type": "assistant", "parent_tool_use_id": None, "error": "rate_limit",
+                     "message": {"id": "m1", "content": [{"type": "text", "text": text}]}},
+                    {"type": "result", "subtype": "success", "is_error": True, "total_cost_usd": 0, "duration_ms": 1, "result": text}]
+
+
+def retried(b, prompt="do it"):
+    """Sends a prompt and waits for the bridge's own retry; when the turn ended and when the retry came, in time.time()."""
+    b.until(lambda e: e["type"] == "ready")
+    b.say(type="prompt", text=prompt)
+    b.until(lambda e: e["type"] == "turn")
+    ended = time.time()
+    b.until(lambda e: e["type"] == "turn")
+    return ended, time.time()
+
+
+def test_a_usage_limit_with_a_reset_time_is_tried_again_a_minute_after_it_resets(tmp_path, bridge):
+    resets = int(time.time()) + 3  # seconds since the epoch, as Claude Code reports it
+    info = {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": resets}
+    b = bridge("claude", tmp_path, limited("You've hit your limit · resets 3pm", info),
+               API_RETRY_SECONDS="1", USAGE_LIMIT_RETRY_SECONDS="1", USAGE_LIMIT_MARGIN_SECONDS="1")
+    _, came = retried(b)
+    b.close()
+    assert came >= resets + 1  # not the 2 or 30 minutes, which the test set to a second
+    prompts = [c["prompt"] for c in b.calls() if "prompt" in c]
+    assert prompts[:2] == ["do it", "<api-retry>The five-hour usage limit was reached, so your last turn ended early;"
+                                    " carry on where you left off.</api-retry>"]
+    notice = next(e["text"] for e in b.events if e["type"] == "notice" and e["level"] == "warning")
+    assert re.fullmatch(r"The five-hour usage limit was reached; trying again in [12] min, at \d\d:\d\d UTC\.", notice)
+
+
+@pytest.mark.parametrize("info", [None, {"status": "rejected", "rateLimitType": "seven_day", "resetsAt": 1000}],
+                         ids=["no reset time", "a reset time gone by"])
+def test_a_usage_limit_with_no_reset_time_ahead_is_tried_again_after_the_usage_limit_wait(tmp_path, bridge, info):
+    b = bridge("claude", tmp_path, limited("You've hit your limit", info), API_RETRY_SECONDS="5", USAGE_LIMIT_RETRY_SECONDS="1")
+    ended, came = retried(b)
+    b.close()
+    assert came - ended < 4  # the usage-limit wait, not the API's
+    notice = next(e["text"] for e in b.events if e["type"] == "notice" and e["level"] == "warning")
+    assert re.search(r"usage limit was reached; trying again in [12] min, at \d\d:\d\d UTC\.$", notice)
+
+
+def test_a_passing_rate_limit_is_tried_again_after_the_api_wait(tmp_path, bridge):
+    info = {"status": "allowed_warning", "rateLimitType": "five_hour", "resetsAt": int(time.time()) + 3600}
+    b = bridge("claude", tmp_path, limited("API Error: 429 rate limited", info), API_RETRY_SECONDS="1", USAGE_LIMIT_RETRY_SECONDS="5")
+    ended, came = retried(b)
+    b.close()
+    assert came - ended < 4  # the API's wait, not the usage limit's
+    assert any(e["type"] == "notice" and e["text"].startswith("The API failed; trying again") for e in b.events)
+
+
+def test_a_prompt_or_a_stop_cancels_a_pending_usage_limit_retry(tmp_path, bridge):
+    b = bridge("claude", tmp_path, limited("You've hit your limit"), USAGE_LIMIT_RETRY_SECONDS="2")
+    b.until(lambda e: e["type"] == "ready")
+    b.say(type="prompt", text="do it")
+    b.until(lambda e: len(of(b.events, "turn")) == 1)
+    b.say(type="prompt", text="later")  # its turn fails too, and sets a retry of its own
+    b.until(lambda e: len(of(b.events, "turn")) == 2)
+    b.say(type="interrupt")
+    time.sleep(3)
+    b.close()
+    assert [c["prompt"] for c in b.calls() if "prompt" in c] == ["do it", "later"]

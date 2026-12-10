@@ -631,6 +631,14 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
   "connectors": ["Linear"], "servers": ["sentry"]}}}}}}}
 ```
 
+#### Chat bridge
+
+- **AGT-67** If a turn of the claude agent ends early because the API failed after Claude Code's own retries (overloaded, down, rate-limited, or an unknown API error), then the chat bridge shall prompt the agent to carry on where it left off 2 minutes after the turn ended.
+- **AGT-68** If a turn of the claude agent ends early because the user's Claude plan reached a usage limit (the five-hour, a weekly or any other) and Claude Code reports a reset time in the future, then the chat bridge shall prompt the agent to carry on one minute after that reset time, instead of 2 minutes after the turn ended.
+- **AGT-69** If a turn of the claude agent ends early because the user's Claude plan reached a usage limit and Claude Code reports no reset time, or one that is not in the future, then the chat bridge shall prompt the agent to carry on 30 minutes after the turn ended, instead of 2 minutes after.
+- **AGT-70** When the chat bridge sets a retry (AGT-67, AGT-68, AGT-69), the chat shall show a warning that names the reason (the API failed, or a usage limit was reached) and when the next try is, both as the time left and as the time of day in UTC.
+- **AGT-71** When the user sends a prompt or stops the agent while a retry is pending, the chat bridge shall cancel that retry.
+
 ### copilot
 
 - **AGT-33** The copilot agent shall take its credentials either from a `copilot-token` authentication named by `COPILOT_AUTH`, or from the user's `copilot login` with `COPILOT_HOME_MOUNT`.

@@ -74,7 +74,7 @@ install hook of its own does what cannot be declared.
 
 - **INST-57** install.sh and install-host.sh shall install of a driver only what its manifest (`drivers/<name>/driver.json`) declares and, for install.sh, what its install hook does.
 - **INST-58** Where a directory under `drivers/` has no manifest, install.sh and install-host.sh shall install nothing of it.
-- **INST-59** If a driver's manifest is not valid JSON or does not match the manifest's schema, then install.sh and install-host.sh shall stop with an error message naming the file, before changing anything.
+- **INST-59** If a driver's manifest is not valid JSON or does not match the manifest's schema, then install.sh and install-host.sh shall stop with an error message naming the file, before changing anything; where the host has no python3, install-host.sh shall install its packages first and check the manifests right after, before changing anything else.
 - **INST-60** If two drivers declare the same launcher, unit or flag, or a driver declares a flag that is one of install.sh's own, then install.sh shall stop with an error message naming both, before changing anything.
 - **INST-61** If an argument is neither one of install.sh's own nor a flag a driver declares, then install.sh shall stop with an error message and exit status 1, before changing anything.
 - **INST-62** When `./install.sh --help` is run, install.sh shall list every flag the drivers declare, each with its driver's name and the help its manifest gives.
@@ -96,7 +96,7 @@ install hook of its own does what cannot be declared.
 - **INST-74** If systemd runs and install.sh cannot register as a user unit a unit that its driver does not declare may run as a system unit, then install.sh shall say that the unit is not registered and go on.
 - **INST-75** Where systemd does not run (a container, WSL without systemd), install.sh shall only say which units are not registered, each with the command to start by hand.
 - **INST-77** When `sudo ./install-host.sh --user NAME --checkout DIR` is run, install-host.sh shall register each unit a driver declares may run as a system unit as a system unit that runs the unit's command in DIR as NAME.
-- **INST-78** If `--checkout DIR` is not a claude-sandbox checkout, or lacks the command of a unit install-host.sh would register, then install-host.sh shall stop with an error message before changing anything.
+- **INST-78** If `--checkout DIR` is not a claude-sandbox checkout, or lacks the command of a unit install-host.sh would register, then install-host.sh shall stop with an error message before changing anything; where the host has no python3, install-host.sh shall install its packages first and check `--checkout DIR` right after, before changing anything else.
 - **INST-79** If NAME also has a user unit of a unit install-host.sh registers as a system unit, then install-host.sh shall say so, naming `./install.sh` (as NAME) to disable it.
 - **INST-80** Where `--checkout DIR` is given and systemd does not run, install-host.sh shall register no unit and name each command for NAME to start by hand.
 

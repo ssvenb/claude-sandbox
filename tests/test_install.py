@@ -801,19 +801,41 @@ def test_install_sh_without_python3_stops_naming_install_host_before_anything_ch
     assert done.log == [] and not (host.tmp / "home").exists()
 
 
-def test_install_host_without_python3_reads_the_manifests_once_its_packages_brought_it(host):
-    """INST-17, INST-59: before anything but the packages, among them python3; a manifest that is none
-    stops it there."""
+def before_validation(done):
+    """What ran but `id` (a read): on a host without python3, only the package step."""
+    return [c for c in done.log if not c.startswith("id ")]
+
+
+def test_install_host_without_python3_checks_the_manifests_right_after_its_packages(host):
+    """INST-59, INST-17: where the host has no python3, the packages first (python3 among them),
+    then the manifests, before changing anything else; one that is none stops it there."""
     host.root()
+    host.cache("2GB")
     real = without_python3(host)
     host.stub("apt-get", f'[ "$1" = install ] && ln -sf "{real}" "{host.stubs}/python3"\nexit 0\n')
     copy = drivers(host, b="[", name="root-copy")
     done = host.install_host(root=copy)
     assert done.returncode == 1 and "drivers/b/driver.json: not valid JSON" in done.stderr
-    assert calls(done, "apt-get install") == ["apt-get install -y python3"]
-    assert calls(done, "curl", "dpkg", "docker", "systemctl", "usermod", "gpasswd") == []
+    assert before_validation(done) == ["apt-get update -q", "apt-get install -y python3"]
+    assert done.keep == "2GB" and not host.broker.exists() and list(host.units.iterdir()) == []
     (host.stubs / "python3").unlink()
-    done = host.install_host("--checkout", REPO)
+    done = host.install_host("--checkout", REPO)  # with valid manifests it goes on
     assert done.returncode == 0, done.stdout + done.stderr
     assert calls(done, "apt-get install") == ["apt-get install -y python3"]
     assert f'ExecStart="{REPO}/drivers/orchestrator/serve.sh"' in (host.units / "claude-sandbox-orchestrator.service").read_text()
+
+
+def test_install_host_without_python3_checks_the_checkout_right_after_its_packages(host, tmp_path):
+    """INST-78: a checkout without a system unit's command, found once the packages brought python3,
+    before changing anything else."""
+    host.root()
+    host.cache("2GB")
+    real = without_python3(host)
+    host.stub("apt-get", f'[ "$1" = install ] && ln -sf "{real}" "{host.stubs}/python3"\nexit 0\n')
+    checkout = tmp_path / "old"
+    (checkout / "drivers").mkdir(parents=True)
+    (checkout / "install.sh").write_text("#!/bin/sh\n")
+    done = host.install_host("--checkout", checkout)
+    assert done.returncode == 1 and "drivers/orchestrator/serve.sh" in done.stderr
+    assert before_validation(done) == ["apt-get update -q", "apt-get install -y python3"]
+    assert done.keep == "2GB" and not host.broker.exists() and list(host.units.iterdir()) == []

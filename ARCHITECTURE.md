@@ -836,7 +836,7 @@ optional: a directory without `driver.json` gets nothing installed.
 
 | Path | Runs as | When |
 |------|---------|------|
-| `driver.json` | — | read by `install.sh` and `install-host.sh` before either changes anything |
+| `driver.json` | — | read by `install.sh` and `install-host.sh` before either changes anything (where the host has no python3, `install-host.sh` installs its packages first and checks the manifests and `--checkout DIR` right after, before changing anything else) |
 | `setup.sh` | you | `install.sh`'s install hook: after the uv environment, before the driver's launchers and units |
 
 ### `driver.json` — the manifest

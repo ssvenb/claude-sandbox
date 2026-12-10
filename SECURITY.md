@@ -144,7 +144,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
   orchestrator (the service refuses to start there, ORC-87 refuses every run) until root removes the directory, which
   both errors name. It costs availability only, never the run's environment; the alternative, `$XDG_RUNTIME_DIR`, is
   not where a systemd system service and a login shell agree (ORC-59).
-- **ORC-109** While a `wait_sessions` call is open, the delegation service shall want from the polling service only the projects of the sessions it waits on (each one the orchestrator started, ORC-65), naming no interval, so that nothing the container does makes the host poll a project outside the group or more often than its plugins declare.
+- **ORC-111** While a `wait_sessions` call is open, the delegation service shall want from the polling service only the projects of the sessions it waits on (each one the orchestrator started, ORC-65), naming no interval, so that nothing the container does makes the host poll a project outside the group or more often than its plugins declare.
 
 ## Plugins › gcp-vm
 

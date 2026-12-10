@@ -52,6 +52,13 @@ class Chat:
     def stop(self):
         self.told.append(("stop",))
 
+    def pick(self, kind, value):
+        if value == "late":
+            raise errors.Conflict("this session has ended: resume it to pick its model or effort")
+        if value == "unlisted":
+            raise ValueError(f"the agent offers no {kind} 'unlisted'")
+        self.told.append(("pick", kind, value))
+
     def json(self):
         return {"id": self.id, "project": self.project, "kind": "run", "run_id": self.run_id, "role": "", "started": 1.0, "exit": self.exit,
                 "status": "idle", "workspace": None, "plugins": [], "items": [], "title": "", "activity": "", "said": "",
@@ -96,6 +103,8 @@ def api(tmp_path, monkeypatch):
     ("POST", "sides/2/interrupt", None, ("tell", {"type": "interrupt", "side": "2"}), 200, {}),
     ("DELETE", "sides/2", None, ("side", "2", None, True), 200, {}),
     ("POST", "stop", None, ("stop",), 200, {}),
+    ("PUT", "model", {"id": "opus"}, ("pick", "model", "opus"), 200, {}),
+    ("PUT", "effort", {"level": "high"}, ("pick", "effort", "high"), 200, {}),
 ])
 def test_each_of_a_chats_commands_is_a_resource_of_its_own(api, method, path, body, want, status, answer):
     """What the page asks of a chat, by method and path, reaches the session as the command it means."""
@@ -112,8 +121,10 @@ def test_each_of_a_chats_commands_is_a_resource_of_its_own(api, method, path, bo
     ("GET", "/api/sessions/c2/events", None, 404, "no such session"),
     ("GET", "/api/nothing", None, 404, "Not Found"),
     ("POST", "/api/sessions/c1/interrupt/x", None, 404, "Not Found"),
-    ("PUT", "/api/sessions/c1/model", {"id": "opus"}, 404, "Not Found"),  # WEB-81 is gone: a role picks the model, start_session the effort
-    ("PUT", "/api/sessions/c1/effort", {"level": "high"}, 404, "Not Found"),
+    ("PUT", "/api/sessions/c1/model", {"id": "unlisted"}, 400, "the agent offers no model 'unlisted'"),  # WEB-218
+    ("PUT", "/api/sessions/c1/effort", {"level": "unlisted"}, 400, "the agent offers no effort 'unlisted'"),
+    ("PUT", "/api/sessions/c1/effort", {}, 400, "level: Field required"),
+    ("PUT", "/api/sessions/c1/model", {"id": "late"}, 409, "this session has ended: resume it to pick its model or effort"),
     ("GET", "/api/sessions/c1/messages", None, 405, "Method Not Allowed"),
 ])
 def test_an_error_a_route_raises_is_its_answer(api, method, path, body, status, error):

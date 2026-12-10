@@ -29,6 +29,9 @@ export const interruptSession = (id: string, side?: string) =>
 export const askSide = (id: string, side: string | null, text: string) =>
   post<{ id: string }>(side ? `${session(id)}/sides/${part(side)}/messages` : session(id) + '/sides', { text }).then(r => r.id);
 export const closeSide = (id: string, side: string) => del(`${session(id)}/sides/${part(side)}`);
+/** The model or the effort the session's agent runs on from its next turn: that session's alone (WEB-216, WEB-217). */
+export const chooseModel = (id: string, model: string) => put(session(id) + '/model', { id: model });
+export const chooseEffort = (id: string, level: string) => put(session(id) + '/effort', { level });
 export const stopTask = (id: string, task: string) => del(`${session(id)}/tasks/${part(task)}`);
 /** Sends the task a tool call waits on to the background: the call returns, the task runs on. */
 export const backgroundTask = (id: string, call: string) => post(`${session(id)}/calls/${part(call)}/background`);

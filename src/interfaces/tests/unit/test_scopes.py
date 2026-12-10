@@ -414,12 +414,79 @@ def test_a_resumed_run_keeps_the_model_and_effort_it_started_with(sb):
     config.pin(env, "abc123", started)
     assert config.read_pinned(env, "abc123") == {"agent": "claude", "profile": "", "model": "claude-fable-5-2", "effort": "high"}
     files(sb, {"group": "work"}, role_sets(model="haiku", effort="low"))
-    resumed = config.load_project(env, pinned=config.read_pinned(env, "abc123"))
+    resumed = config.load_project(env, pinned=config.read_pinned(env, "abc123"), chat=False)  # on a terminal
     assert (resumed.config["model"], resumed.config["effort"]) == ("claude-fable-5-2", "high")
     config.apply_settings(env, resumed)
     assert (env["AGENT_MODEL"], env["AGENT_EFFORT"]) == ("claude-fable-5-2", "high")
-    none = config.load_project(sb._env({}), pinned={"agent": "claude", "profile": "", "model": "", "effort": ""})
-    assert "model" not in none.config and "effort" not in none.config
+    for chat in (False, True):
+        none = config.load_project(sb._env({}), pinned={"agent": "claude", "profile": "", "model": "", "effort": ""}, chat=chat)
+        assert "model" not in none.config and "effort" not in none.config
+
+
+def test_a_resumed_chat_starts_on_its_roles_current_model_and_is_told_the_one_it_started_on(sb):
+    """SET-54, WEB-219: behind the chat bridge the model it started on is a command (last_model), so a
+    model no longer offered is a warning and the agent stays on the role's current one, else its
+    default; the effort it started with is laid in as before."""
+    files(sb, {"group": "work"}, role_sets(model="haiku", effort="low"), {"groups": ["work"]})
+    pinned = {"agent": "claude", "profile": "", "model": "claude-fable-5-2", "effort": "high"}
+    resumed = config.load_project(sb._env({}), pinned=pinned)
+    assert (resumed.config["model"], resumed.config["effort"]) == ("haiku", "high")
+    assert config.last_model(pinned) == "claude-fable-5-2"
+    assert config.last_model({**pinned, "picked": {"model": "sonnet"}}) == "sonnet"  # the later pick wins
+    assert config.last_model({**pinned, "model": ""}) is None and config.last_model(None) is None  # the agent's default
+    files(sb, {"group": "work"}, role_sets(), {"groups": ["work"]})
+    assert "model" not in config.load_project(sb._env({}), pinned=pinned).config  # no role model: the agent's default
+
+
+def test_a_pick_in_the_composer_is_kept_with_the_run_and_its_start_pin_keeps_it(sb):
+    """WEB-216, WEB-217, SET-54: beside what the run started with, the last pick of each winning;
+    never in roles.json."""
+    files(sb, {"group": "work"}, role_sets(model="claude-fable-5-2"), {"groups": ["work"]})
+    env = sb._env({})
+    roles = (sb.tmp / "roles.json").read_text()
+    config.pick(env, "abc123", "effort", "low")  # before run.sh pinned what it starts with: kept
+    config.pin(env, "abc123", config.load_project(env))
+    config.pick(env, "abc123", "model", "sonnet")
+    config.pick(env, "abc123", "model", "haiku")
+    assert config.read_pinned(env, "abc123") == {"agent": "claude", "profile": "", "model": "claude-fable-5-2", "effort": "",
+                                                "picked": {"effort": "low", "model": "haiku"}}
+    assert config.read_picked(env, "abc123") == {"effort": "low", "model": "haiku"}
+    assert (sb.tmp / "roles.json").read_text() == roles  # WEB-217: no pick reaches roles.json
+    assert config.read_picked(env, "def456") == {}
+    config.pinned_file(env, "def456").write_text(json.dumps({"picked": {"model": "a\nb", "effort": "max", "agent": "x"}}))
+    assert config.read_picked(env, "def456") == {"effort": "max"}  # edited by hand: what is no name left out
+    for key, value in (("agent", "copilot"), ("model", ""), ("model", "a\nb"), ("model", "x" * 201), ("effort", "High")):
+        with pytest.raises(ValueError):
+            config.pick(env, "abc123", key, value)
+    assert config.read_picked(env, "abc123") == {"effort": "low", "model": "haiku"}
+    assert (sb.tmp / "roles.json").read_text() == roles  # WEB-217: no pick reaches roles.json
+
+
+def test_a_resumed_chat_whose_model_was_picked_starts_on_its_roles_current_one(sb):
+    """WEB-219: the pick reaches the chat bridge as a command, which warns of a model no longer offered
+    and leaves the agent on the one it started on: the role's current model, else its default. The
+    effort it started with stays, the picked one following as a command too."""
+    files(sb, {"group": "work"}, role_sets(model="haiku", effort="low"), {"groups": ["work"]})
+    pinned = {"agent": "claude", "profile": "", "model": "claude-fable-5-2", "effort": "high", "picked": {"model": "sonnet", "effort": "max"}}
+    resumed = config.load_project(sb._env({}), pinned=pinned)
+    assert (resumed.config["model"], resumed.config["effort"]) == ("haiku", "high")
+    files(sb, {"group": "work"}, role_sets(), {"groups": ["work"]})
+    assert "model" not in config.load_project(sb._env({}), pinned=pinned).config  # the agent's default
+    # On a terminal no command reaches the agent: the picks it takes are laid in.
+    terminal = config.load_project(sb._env({}), pinned=pinned, chat=False)
+    assert (terminal.config["model"], terminal.config["effort"]) == ("sonnet", "max")
+    # One that is no setting's value (a DeepSeek model's id is JSON) is left out rather than refused.
+    odd = {**pinned, "picked": {"model": '["deepseek-official","v4"]'}}
+    assert config.load_project(sb._env({}), pinned=odd, chat=False).config["model"] == "claude-fable-5-2"
+
+
+def test_a_pick_of_what_the_agent_takes_no_setting_for_is_left_to_its_chat_bridge(sb):
+    """SET-64: DeepSeek takes no effort from the role, so a picked one is never laid in its settings
+    (which would be refused): it reaches the agent as a command only."""
+    files(sb, {"group": "work"}, role_sets(), {"groups": ["work"]}, {"work": {"agent": "deepseek"}})
+    pinned = {"agent": "deepseek", "profile": "", "model": "", "effort": "", "picked": {"effort": "high", "model": "deepseek-v4-flash"}}
+    terminal = config.load_project(sb._env({}), pinned=pinned, chat=False)
+    assert "effort" not in terminal.config and terminal.config["model"] == "deepseek-v4-flash"
 
 
 def test_a_run_resumed_that_kept_no_model_or_effort_takes_its_roles_current_ones(sb):

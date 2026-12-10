@@ -160,7 +160,10 @@ try {
   process.exit(1);
 }
 
-// What it runs on and can do: its model and effort, its commands and skills.
+// What it runs on and can do: its model and effort, the models it offers and each one's efforts (the
+// composer's dropdowns, WEB-213, WEB-214: the efforts follow the model), its commands and skills.
+let listed = [];
+const effortsOf = id => listed.find(m => m.id === id)?.supportedReasoningEfforts || [];
 async function describe() {
   const [status, models, list, current] = await Promise.all([
     client.getStatus().catch(() => ({})),
@@ -168,11 +171,14 @@ async function describe() {
     session.rpc.commands.list({ includeBuiltins: true, includeSkills: true }).catch(() => ({ commands: [] })),
     session.rpc.model.getCurrent().catch(() => ({})),
   ]);
+  listed = models;
   model = current.modelId || model;
   const info = models.find(m => m.id === model);
   emit({
     type: 'ready', agent: 'copilot', version: status.version, model,
-    effort: current.reasoningEffort || info?.defaultReasoningEffort || '',
+    effort: current.reasoningEffort || info?.defaultReasoningEffort || '', efforts: effortsOf(model),
+    models: models.map(m => ({ id: m.id, name: m.name, description: m.billing?.multiplier != null ? `${m.billing.multiplier}× premium requests` : '',
+                               efforts: m.supportedReasoningEfforts || [] })),
     commands: (list.commands || []).map(c => ({ name: c.name, description: c.description, hint: c.input?.hint || '' })),
   });
 }
@@ -189,6 +195,33 @@ async function slash(text) {
   else if (done.kind === 'set-model' && done.model) await session.setModel(done.model);
   else emit({ type: 'notice', level: 'warning', text: `/${command} needs Copilot's terminal interface.` });
   if (done.kind !== 'agent-prompt') emit({ type: 'status', state: 'idle' });
+}
+
+// A model or an effort: a pick in the composer, start_session's effort, or what a resumed run last
+// ran with (WEB-216, SET-54). One it no longer offers leaves it on the model it started on (WEB-219).
+let picks = Promise.resolve();
+async function pick(c) {
+  if (c.type === 'model' && typeof c.id === 'string') {
+    if (listed.length && !listed.some(m => m.id === c.id)) {
+      emit({ type: 'notice', level: 'warning', text: `The model ${c.id} is no longer offered: this session runs on ${model}.` });
+      emit({ type: 'model', id: model });
+      return;
+    }
+    await session.setModel(c.id);
+    emit({ type: 'model', id: model = c.id });
+    // Its efforts are the model's: the one it runs at now, for the dropdown that follows the model.
+    const current = await session.rpc.model.getCurrent().catch(() => ({}));
+    const info = listed.find(m => m.id === model);
+    emit({ type: 'effort', level: current.reasoningEffort || info?.defaultReasoningEffort || '' });
+  } else if (c.type === 'effort' && typeof c.level === 'string') {
+    const efforts = effortsOf(model);
+    if (listed.some(m => m.id === model) && !efforts.includes(c.level)) {
+      emit({ type: 'notice', level: 'warning', text: `The model ${model} offers no reasoning effort ${c.level}${efforts.length ? ` (it offers: ${efforts.join(', ')})` : ''}.` });
+      return;
+    }
+    await session.rpc.model.setReasoningEffort({ reasoningEffort: c.level });
+    emit({ type: 'effort', level: c.level });
+  }
 }
 
 await commands(async c => {
@@ -210,9 +243,8 @@ await commands(async c => {
     await session.abort();
   } else if (c.type === 'answer') {
     asking.answer(c);
-  } else if (c.type === 'effort' && typeof c.level === 'string') {
-    await session.rpc.model.setReasoningEffort({ reasoningEffort: c.level });
-    emit({ type: 'effort', level: c.level });
+  } else if (c.type === 'model' || c.type === 'effort') {
+    await (picks = picks.catch(() => {}).then(() => pick(c)));  // in the order they came: an effort after its model
   }
 });
 

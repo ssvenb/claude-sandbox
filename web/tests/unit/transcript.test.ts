@@ -150,13 +150,14 @@ describe('transcript', () => {
 
   it('follows the status, the model, the effort, the plan and the tasks', () => {
     const t = new Transcript();
+    t.chosen = { model: 'sonnet', effort: 'low' };
     t.handle({ type: 'status', state: 'question' });
     t.handle({ type: 'model', id: 'opus' });
     t.handle({ type: 'effort', level: 'high' });
     t.handle({ type: 'todos', items: [{ text: 'a', status: 'done' }] });
     t.handle({ type: 'tasks', items: [{ id: 't' }] });
-    expect([t.status, t.info.model, t.info.effort, t.todos, t.tasks])
-      .toEqual(['question', 'opus', 'high', [{ text: 'a', status: 'done' }], [{ id: 't' }]]);
+    expect([t.status, t.info.model, t.info.effort, t.chosen, t.todos, t.tasks])
+      .toEqual(['question', 'opus', 'high', {}, [{ text: 'a', status: 'done' }], [{ id: 't' }]]);
     t.handle({ type: 'tasks' });
     expect(t.tasks).toEqual([]);
   });

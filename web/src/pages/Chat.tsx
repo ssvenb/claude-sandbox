@@ -114,8 +114,9 @@ export default function Chat() {
         <div className="column">
           <BackgroundTasks tasks={t.tasks} />
           <Plan items={t.todos} />
-          <Composer session={id} info={info} ready={ready} ended={over !== null} working={working} halting={halting}
-            onSend={chat.send} handle={composer} onInterrupt={interrupt} />
+          <Composer session={id} info={info} model={t.chosen.model ?? info.model} effort={t.chosen.effort ?? info.effort}
+            ready={ready} ended={over !== null} working={working} halting={halting} onSend={chat.send} handle={composer}
+            onInterrupt={interrupt} onModel={m => chat.choose('model', m)} onEffort={l => chat.choose('effort', l)} />
         </div>
       </footer>
       <Pane side="left" what="changed files" pane={left}>{slot('aside')}</Pane>

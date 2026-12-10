@@ -12,7 +12,8 @@ other driver sees it and may talk to it.
 
 A summary's `meta` is what run() was given: {project, kind, role, branch}, and of a project group's
 run its `group` (its project is ""), of one another run's agent started its `parent` (that run's id),
-of one started at a reasoning effort its `effort`, of one with a demo (DEV-74) `demo`. A refusal is NotFound,
+of one started at a reasoning effort its `effort` (start_session's; a pick in its composer is kept
+with the run instead, config.pick()), of one with a demo (DEV-74) `demo`. A refusal is NotFound,
 Conflict or a ValueError; Failed when the daemon cannot be reached.
 
 A session with a demo holds its branch's demo lock while it runs (DEV-80): the daemon refuses to
@@ -28,7 +29,7 @@ from pathlib import Path
 from services.sandbox.host import client as _client
 from services.sandbox.host.sessions import RUN_ID, Conflict, NotFound, pictures  # noqa: F401  what a driver hears a refusal as, and checks a first message with
 
-from . import BRANCH, runs
+from . import BRANCH, config, runs
 from .scopes import ROLE_NAME
 
 Failed = _client.Failed
@@ -81,7 +82,11 @@ class Sessions(_client.Client):
         last time (models, commands), shown until it says so itself; `task` and `images` are a new
         one's first message. With `group` (and no project), a project group's run; with `parent`,
         one the run of that id started; with `effort`, at that reasoning effort (kept in its meta, for
-        whoever resumes it to start it at the same again)."""
+        whoever resumes it to start it at the same again). A resumed one runs on the model and at the
+        effort last picked in its composer, where one was (SET-54, ORC-86: the later pick wins over
+        `effort`), and on the model it last ran with (picked, else started on: config.last_model):
+        its agent is told them ahead of its first message, and warns of a model it no longer offers,
+        staying on its role's current one (WEB-219)."""
         if kind not in ("run", "resume") or not RUN_ID.fullmatch(run_id or ""):
             raise ValueError("kind must be run or resume, with a 6-hex-char run_id")
         if branch and not BRANCH.fullmatch(branch):
@@ -91,12 +96,14 @@ class Sessions(_client.Client):
         if parent and not RUN_ID.fullmatch(parent):
             raise ValueError("a parent is a run's id")
         env = dict(os.environ) if env is None else env
+        picked = config.read_picked(env, run_id) if kind == "resume" else {}
+        model = config.last_model({**(config.read_pinned(env, run_id) or {}), "picked": picked}) if kind == "resume" else None
         demo, _ = runs.demo(project, role, group, run_id, kind == "resume", env=env)
         meta = {"project": project, "kind": kind, "role": role, "branch": branch,
                 **({"group": group} if group else {}), **({"parent": parent} if parent else {}),
                 **({"effort": effort} if effort else {}), **({"demo": True} if demo else {})}
-        return self.start(argv=command(project, kind, run_id, role, branch, group, parent), cwd=Path.home(), effort=effort or None,
-                          env=env, ui="chat", run_id=run_id,
+        return self.start(argv=command(project, kind, run_id, role, branch, group, parent), cwd=Path.home(),
+                          effort=picked.get("effort") or effort or None, model=model, env=env, ui="chat", run_id=run_id,
                           key=key(project, run_id, group), meta=meta, info=info,
                           prompt={"text": task or "", "images": images} if task or images else None,
                           locks=demo_locks(project, run_id, branch) if demo and project else None)

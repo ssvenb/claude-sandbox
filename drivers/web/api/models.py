@@ -98,6 +98,16 @@ class Answer(Shape):
     cancel: Optional[bool] = None
 
 
+class ModelPick(Shape):
+    """A model picked in the composer: one the session's agent lists."""
+    id: str
+
+
+class EffortPick(Shape):
+    """A reasoning effort picked in the composer: one the session's agent lists for its model."""
+    level: str
+
+
 class Text(Shape):
     text: str
 

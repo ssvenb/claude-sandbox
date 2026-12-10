@@ -68,6 +68,8 @@ function touch(r: AnyRecord | null): void {
 export class Transcript {
   session: Session | null = null;
   info: AgentInfo = {};
+  /** A model or effort picked here, until the agent says it took it. */
+  chosen: { model?: string; effort?: string } = {};
   status: SessionStatus = 'starting';
   ready = false;
   /** Its exit status, once it is over. */
@@ -159,8 +161,8 @@ export class Transcript {
       case 'turn': this.settleBlocks(); this.turn(e); break;
       case 'notice': this.place(this.record<NoteRecord>('note', { level: e.level || 'info', text: e.text })); break;
       case 'status': this.status = e.state; if (e.state !== 'working') this.settleBlocks(); break;
-      case 'model': this.info.model = e.id; break;
-      case 'effort': this.info.effort = e.level; break;
+      case 'model': this.info.model = e.id; delete this.chosen.model; break;
+      case 'effort': this.info.effort = e.level; delete this.chosen.effort; break;
       case 'todos': this.todos = e.items; break;
       case 'tasks': this.tasks = e.items ?? []; break;
       case 'side-closed': break;

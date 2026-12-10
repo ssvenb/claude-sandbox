@@ -187,7 +187,7 @@ class Orchestrator:
             self._room()
             started = self.held.run(meta["project"], "resume", s["run_id"], role=meta.get("role", ""),
                                     branch=meta.get("branch", ""), parent=self.run_id, env=self.env,
-                                    effort=meta.get("effort", ""))  # at the effort it was started at
+                                    effort=meta.get("effort", ""))  # at the effort it was started at, unless its composer picked one since (held.run)
         return self.view(started["session"])
 
     def delete(self, id):

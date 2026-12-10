@@ -55,6 +55,53 @@ def test_a_chat_stopped_mid_turn_carries_on_when_resumed(chat):
     assert real.resuming is None and any(e["type"] == "notice" and "carries on" in e["text"] for e in real.events)
 
 
+def test_a_resumed_chat_runs_on_the_model_and_effort_last_picked_in_its_composer(chat, monkeypatch):
+    """SET-54, WEB-216: kept with the run, told its agent ahead of anything else when it is resumed;
+    one it no longer offers is a warning naming it, and it stays on its own (WEB-219)."""
+    monkeypatch.setenv("HOME", str(chat.tmp))
+    s = chat()
+    chat.until(s, lambda r: r.ready)
+    s.pick("effort", "high")
+    s.pick("model", "opus")
+    commands = chat.tmp / "commands"
+    chat.until(s, lambda r: r.info.get("model") == "opus" and commands.exists() and len(commands.read_text().splitlines()) == 2)
+    s.stop()
+    chat.until(s, lambda r: r.exit is not None)
+    commands.unlink()
+    again = chat("resume", s.run_id)
+    real = chat.until(again, lambda r: r.ready and commands.exists() and len(commands.read_text().splitlines()) == 2)
+    assert [json.loads(line) for line in commands.read_text().splitlines()] == [
+        {"type": "model", "id": "opus"}, {"type": "effort", "level": "high"}]
+    assert (real.info["model"], real.info["effort"]) == ("opus", "high")
+    # The model it last ran with, no longer offered by the time it is resumed.
+    held.config.pick({"HOME": str(chat.tmp)}, s.run_id, "model", "fable-old")
+    again.stop()
+    chat.until(again, lambda r: r.exit is not None)
+    third = chat("resume", s.run_id)
+    real = chat.until(third, lambda r: any(e["type"] == "notice" and "fable-old" in e["text"] for e in r.events))
+    chat.until(third, lambda r: r.info.get("model") == "fable")
+    assert [e["text"] for e in real.events if e["type"] == "notice" and "fable-old" in e["text"]] == [
+        "The model fable-old is no longer offered: this session runs on fable."]
+
+
+def test_a_resumed_chat_whose_start_model_is_no_longer_offered_warns_and_runs_on_its_own(chat, monkeypatch):
+    """WEB-219 with no pick: the model it started on (its pin, as run.sh kept it) is told its agent,
+    which no longer offers it: a warning naming it, and it stays on the model it runs on."""
+    monkeypatch.setenv("HOME", str(chat.tmp))
+    s = chat()
+    chat.until(s, lambda r: r.ready)
+    s.stop()
+    chat.until(s, lambda r: r.exit is not None)
+    pin = held.config.pinned_file({"HOME": str(chat.tmp)}, s.run_id)
+    pin.parent.mkdir(parents=True, exist_ok=True)
+    pin.write_text(json.dumps({"agent": "claude", "profile": "", "model": "claude-old-1", "effort": ""}))
+    again = chat("resume", s.run_id)
+    real = chat.until(again, lambda r: any(e["type"] == "notice" and "claude-old-1" in e["text"] for e in r.events))
+    chat.until(again, lambda r: r.info.get("model") == "fable")
+    assert [e["text"] for e in real.events if e["type"] == "notice" and "claude-old-1" in e["text"]] == [
+        "The model claude-old-1 is no longer offered: this session runs on fable."]
+
+
 def test_a_chat_killed_with_the_machine_is_resumed_by_the_next_server_and_carries_on(chat):
     s = chat(task="long")
     real = chat.until(s, lambda r: r.status() == "working")

@@ -461,3 +461,60 @@ def test_a_terminal_run_lost_with_the_machine_is_its_users_to_start_again(holds)
             lost.revive = True
             lost._end(-1)
     assert [x.id for x in sessions.sync()] == [chat.id]
+
+
+# ---- picked in the composer -----------------------------------------------------------------------
+
+COPILOT = {"agent": "copilot", "model": "gpt-a", "efforts": ["low", "high"],
+           "models": [{"id": "gpt-a", "name": "A", "efforts": ["low", "high"]}, {"id": "gpt-b", "name": "B", "efforts": ["medium"]}]}
+
+
+def test_what_an_agent_offers_to_pick_is_its_models_and_the_efforts_of_the_model_it_runs_on():
+    """WEB-213, WEB-214: a model's own efforts where it lists them (Copilot's), else the agent's."""
+    assert sessions.offers(COPILOT, "model") == ["gpt-a", "gpt-b"]
+    assert sessions.offers(COPILOT, "effort") == ["low", "high"]
+    assert sessions.offers({**COPILOT, "model": "gpt-b"}, "effort") == ["medium"]
+    claude = {"model": "opus", "efforts": ["low", "max"], "models": [{"id": "opus", "name": "Opus"}]}
+    assert sessions.offers(claude, "effort") == ["low", "max"]
+    assert sessions.offers({}, "model") == [] and sessions.offers({}, "effort") == []  # not ready: nothing
+
+
+def test_a_pick_reaches_the_agent_and_is_kept_with_the_run_alone(holds, monkeypatch, tmp_path):
+    """WEB-216, WEB-217: its agent is told; the run keeps it for its resumption (SET-54), no other run."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    s, other = start(), start()
+    for x in (s, other):
+        say(holds.real(x), {"type": "ready", **COPILOT})
+    sessions.sync()
+    s.pick("model", "gpt-b")
+    sessions.sync()
+    s.pick("effort", "medium")  # gpt-b's, once the session shows it runs on it
+    assert sent(holds.real(s)) == [{"type": "model", "id": "gpt-b"}, {"type": "effort", "level": "medium"}]
+    assert sent(holds.real(other)) == []
+    env = {"HOME": str(tmp_path)}
+    assert held.config.read_picked(env, s.run_id) == {"model": "gpt-b", "effort": "medium"}
+    assert held.config.read_picked(env, other.run_id) == {}
+
+
+@pytest.mark.parametrize("kind, value", [("model", "gpt-c"), ("effort", "max"), ("effort", "medium")])
+def test_a_pick_the_agent_did_not_list_is_refused_and_changes_nothing(holds, monkeypatch, tmp_path, kind, value):
+    """WEB-218: 400, as the route answers a ValueError; the agent is told nothing, the run keeps nothing."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    s = start()
+    say(holds.real(s), {"type": "ready", **COPILOT})
+    sessions.sync()
+    with pytest.raises(ValueError, match="offers no"):
+        s.pick(kind, value)
+    assert sent(holds.real(s)) == [] and held.config.read_picked({"HOME": str(tmp_path)}, s.run_id) == {}
+    assert (s.info["model"], holds.real(s).info.get("effort")) == ("gpt-a", None)
+
+
+def test_a_pick_on_an_ended_session_is_refused_and_kept_nowhere(holds, monkeypatch, tmp_path):
+    """SET-54: its agent never ran on it, so neither does its resumption: 409, nothing kept."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    s = start()
+    say(holds.real(s), {"type": "ready", **COPILOT})
+    ended(holds, s)
+    with pytest.raises(errors.Conflict, match="ended"):
+        s.pick("model", "gpt-b")
+    assert sent(holds.real(s)) == [] and held.config.read_picked({"HOME": str(tmp_path)}, s.run_id) == {}

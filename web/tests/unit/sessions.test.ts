@@ -42,6 +42,8 @@ describe('sessions', () => {
     await server.sendAnswer('ab12', 'q2', { cancel: true });
     await server.interruptSession('ab12');
     await server.interruptSession('ab12', 's1');
+    await server.chooseModel('ab12', 'opus');
+    await server.chooseEffort('ab12', 'high');
     await server.stopTask('ab12', 't 1');
     await server.backgroundTask('ab12', 'call1');
     expect(calls).toEqual([
@@ -50,6 +52,8 @@ describe('sessions', () => {
       ['POST', '/api/sessions/ab12/questions/q2/answer', { cancel: true }],
       ['POST', '/api/sessions/ab12/interrupt', undefined],
       ['POST', '/api/sessions/ab12/sides/s1/interrupt', undefined],
+      ['PUT', '/api/sessions/ab12/model', { id: 'opus' }],
+      ['PUT', '/api/sessions/ab12/effort', { level: 'high' }],
       ['DELETE', '/api/sessions/ab12/tasks/t%201', undefined],
       ['POST', '/api/sessions/ab12/calls/call1/background', undefined],
     ]);

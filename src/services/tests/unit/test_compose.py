@@ -35,11 +35,13 @@ def test_branches_show_only_where_a_part_lists_them_and_the_last_error_counts():
 
 
 def test_a_tie_hands_the_items_and_branches_of_the_parts_before_it_to_their_runs():
-    view = compose.compose([part("github", lists=[{"title": "Issues", "items": [{"title": "i", "url": "ui"}]}],
+    build = {"title": "b", "url": "ub", "branch": "x/20261112-0a1b2c"}
+    view = compose.compose([part("github", lists=[{"title": "Builds", "items": [build, {"title": "i", "url": "ui"}]}],
                                  run_items=[PR], branches=[{"branch": PR["branch"]}, {"branch": "main"}]),
                             part("git-workspace", [("tie", TIE)])])
     assert view["run_items"] == [{**PR, "run_id": "09fc4c"}]
-    assert view["lists"][0]["items"] == [{"title": "i", "url": "ui"}]  # null: left be
+    # A section's item: tied to its run, in its section still (the page moves it); null: left be.
+    assert view["lists"] == [{"title": "Builds", "items": [{**build, "run_id": "0a1b2c"}, {"title": "i", "url": "ui"}]}]
     assert view["branches"] == [{"branch": PR["branch"], "run_id": "09fc4c"}, {"branch": "main"}]
 
 

@@ -473,5 +473,25 @@ def test_web_says_a_failing_web_sh_and_shows_the_others(sb, run_sh, mixed):
     done = run_sh("--web", **mixed)
     assert done.returncode == 0, done.stderr
     said = json.loads(done.stdout)
-    assert said["notes"][-1] == "Plugin 'after': its web.sh failed (exit status 1)." and "❌ no token" in done.stderr
+    # POLL-12 (#271 review): why, as its die said it, not on stderr alone (which the web server drops).
+    assert said["notes"][-1] == "Plugin 'after': its web.sh failed: no token" and "❌ no token" in done.stderr
     assert [s["title"] for s in said["lists"]] == ["Bash"] and len(said["run_items"]) == 1
+
+
+def test_web_holds_a_source_to_its_timeout_while_a_slow_web_sh_runs(sb, run_sh, mixed):
+    """PLG-25 (#271 review): a plugin.py's source is killed at its deadline though its result is
+    collected only after every web.sh ran."""
+    finished = sb.tmp / "finished"
+    (sb.tmp / "plugins/lister/plugin.py").write_text(f"""
+import time
+def slow(view):
+    time.sleep(2)
+    open("{finished}", "w").write("ran on")
+def register(api):
+    api.source("slow", 60, slow, timeout=1)
+""")
+    (sb.tmp / "plugins/after/web.sh").write_text("sleep 3\n")
+    done = run_sh("--web", **mixed)
+    assert done.returncode == 0, done.stderr
+    assert "Plugin 'lister': source 'slow': timed out after 1 s" in json.loads(done.stdout)["notes"]
+    assert not finished.exists()

@@ -386,17 +386,17 @@ class SourceCall:
 
     def __init__(self, api: Api, name: str, env: dict):
         source = api.sources[name]
-        self.name, self.timeout = api.name, source.timeout
+        self.name = api.name
         self.who = f"Plugin '{api.name}': source '{name}'"
 
         def call():
             view = view_env(api, env)
             return {"result": source.fn(view), "notes": view.notes}
-        self._started = _start(call)
+        self._started = _start(call, source.timeout)
 
     def part(self) -> dict:
         try:
-            said = _wait(self._started, self.timeout) or {}
+            said = _wait(self._started) or {}
         except Exception as e:
             return {**part(self.name, None, self.who), "notes": [f"{self.who}: {e or type(e).__name__}"]}
         out = part(self.name, said.get("result"), self.who)
@@ -476,17 +476,37 @@ def in_process(fn, timeout: float):
     """`fn()` in a process of its own (forked, in a process group of its own), killed with whatever
     it started once `timeout` seconds are up: what it returned, which must be JSON. What it raised,
     or its being killed, is raised here (an Exception with why). What it prints goes to stderr."""
-    return _wait(_start(fn), timeout)
+    return _wait(_start(fn, timeout))
 
 
-def _start(fn) -> tuple[int, int, float]:
-    """`fn()` started in a process of its own: (its pid, the pipe its answer comes on, when it
-    started). _wait() collects it."""
+def _start(fn, timeout: float) -> tuple[int, int]:
+    """`fn()` started at once under a supervisor of its own, which holds it to `timeout` however
+    late its answer is collected: it reads what the call says as it comes (a large answer never
+    blocks it), kills it and what it started at its deadline, and keeps the verdict (what it
+    returned, what it raised, or that it timed out) for _wait(). (The supervisor's pid, the pipe
+    the verdict comes on.)"""
     for stream in (sys.stdout, sys.stderr):
         stream.flush()
     r, w = os.pipe()
     pid = os.fork()
-    if pid == 0:  # pragma: no cover - the child, which coverage does not follow
+    if pid == 0:  # pragma: no cover - the supervisor, which coverage does not follow
+        try:
+            os.close(r)
+            said = _supervise(fn, timeout)
+            while said:
+                said = said[os.write(w, said):]
+        finally:
+            os._exit(0)
+    os.close(w)
+    return pid, r
+
+
+def _supervise(fn, timeout: float) -> bytes:  # pragma: no cover - runs in the supervisor
+    """In the supervisor: `fn()` in a worker of its own process group; its verdict, as JSON."""
+    r, w = os.pipe()
+    began = time.monotonic()
+    pid = os.fork()
+    if pid == 0:  # the worker
         try:
             os.close(r)
             os.setpgid(0, 0)
@@ -510,30 +530,39 @@ def _start(fn) -> tuple[int, int, float]:
             os._exit(0)
     os.close(w)
     try:
-        os.setpgid(pid, pid)  # here too: a kill before the child got to it still reaches its group
+        os.setpgid(pid, pid)  # here too: a kill before the worker got to it still reaches its group
     except OSError:
         pass
-    return pid, r, time.monotonic()
-
-
-def _wait(started: tuple[int, int, float], timeout: float):
-    """What a process start() started answered, waiting up to `timeout` seconds from its start."""
-    pid, r, began = started
     chunks = []
     try:
         while True:
-            left = began + timeout - time.monotonic()
-            ready, _, _ = select.select([r], [], [], max(left, 0))
+            ready, _, _ = select.select([r], [], [], max(began + timeout - time.monotonic(), 0))
             if not ready:
-                _kill(pid)
-                raise TimeoutError(f"timed out after {timeout:g} s")
+                return json.dumps({"error": f"timed out after {timeout:g} s"}).encode()
             chunk = os.read(r, 1 << 16)
-            if not chunk:
+            if not chunk:  # it ended: in time, whenever this is read
                 break
             chunks.append(chunk)
     finally:
         os.close(r)
         _kill(pid)
+    return b"".join(chunks) or json.dumps({"error": "ended without an answer"}).encode()
+
+
+def _wait(started: tuple[int, int]):
+    """What a call _start() started came to, its supervisor's verdict: waits for it, however long
+    after the call's deadline (the supervisor kept that)."""
+    pid, r = started
+    chunks = []
+    try:
+        while chunk := os.read(r, 1 << 16):
+            chunks.append(chunk)
+    finally:
+        os.close(r)
+        try:
+            os.waitpid(pid, 0)
+        except ChildProcessError:
+            pass
     try:
         said = json.loads(b"".join(chunks))
     except ValueError:

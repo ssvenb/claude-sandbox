@@ -231,3 +231,36 @@ def test_an_action_that_raises_says_its_message_and_one_not_registered_is_refuse
         api.call_action(a, "close-pr", env(), "x")
     with pytest.raises(Die, match=r"^Plugin 'p' has no action 'merge'\.$"):
         api.call_action(a, "merge", env(), "x")
+
+
+def test_a_call_past_its_timeout_is_killed_then_even_when_collected_later(loaded, sb):
+    """PLG-25 (#271 review): the timeout holds whenever its result is collected: a call that ran
+    past it is killed at its deadline, and noted, though it would have ended before collection."""
+    finished = sb.tmp / "finished"
+    a = loaded(f"""
+        import time
+        def s(view):
+            time.sleep(2)
+            open("{finished}", "w").write("ran on")
+            return {{"notes": ["accepted"]}}
+        def register(api):
+            api.source("s", 60, s, timeout=1)
+    """)
+    call = api.SourceCall(a, "s", env())
+    time.sleep(3.5)  # the bash web.sh run meanwhile
+    assert call.part()["notes"] == ["Plugin 'p': source 's': timed out after 1 s"]
+    assert not finished.exists()
+
+
+def test_a_call_that_ended_in_time_counts_however_late_and_large_its_result(loaded):
+    """#271 review: judged by when the call ended, its output drained meanwhile, so a result past a
+    pipe's buffer is neither blocked nor taken for a timeout."""
+    a = loaded("""
+        def s(view):
+            return {"notes": ["x" * 200_000, "end"]}
+        def register(api):
+            api.source("s", 60, s, timeout=1)
+    """)
+    call = api.SourceCall(a, "s", env())
+    time.sleep(2)
+    assert [len(n) for n in call.part()["notes"]] == [200_000, 3]

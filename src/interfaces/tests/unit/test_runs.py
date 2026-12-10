@@ -33,7 +33,7 @@ def orchestrate(sb, monkeypatch):
     handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGHUP, signal.SIGTERM)}
 
     class Stage:
-        def __init__(self, script, mode, *args, env, stdout=None, callbacks=None):
+        def __init__(self, script, mode, *args, env, stdout=None, stderr=None, callbacks=None):
             assert script == runs.STAGE_SH  # the driver interface's own stages
             if run.refuse:
                 raise stage.StageFailed(run.refuse)

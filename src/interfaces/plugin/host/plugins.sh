@@ -43,8 +43,9 @@ ENABLED_PLUGINS="${ENABLED_PLUGINS:-}"
 # plugins_web_source), which the driver interface composes with the others' (the polling service's
 # compose.py) for `run.sh --web`.
 
-# Where every run's mirror of /workspace is on this machine (see workspace_mirror): no setting.
-WORKSPACE_MIRRORS="$HOME/.agent-workspaces"
+# Where every run's mirror of /workspace is on this machine (see workspace_mirror): no setting, the
+# driver interface's (plugins.py's workspace_mirrors, which the view's checkout is made from too).
+WORKSPACE_MIRRORS="${WORKSPACE_MIRRORS:?the driver interface hands the stages WORKSPACE_MIRRORS}"
 # The plugin's part; `filters` its tie and map filters, recorded for the composer (web_tie_items).
 WEB_JSON='{"lists":[],"notes":[],"session_items":[],"run_items":[],"live":[],"commands":{},"servers":{},"filters":[]}'
 

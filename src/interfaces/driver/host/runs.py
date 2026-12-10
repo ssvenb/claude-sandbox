@@ -35,7 +35,7 @@ from pathlib import Path
 
 from interfaces.agent.host.agents import resolve_agent, resolve_version
 from interfaces.plugin.host.api import SourceCall, call_action, host_callbacks, load
-from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate
+from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate, workspace_mirrors
 from common.host import SANDBOX, Die, say
 from services.poll.host import compose
 from services.sandbox.host import sandbox
@@ -155,7 +155,8 @@ def environ(env: dict, *, config, agent_dir, enabled, resume) -> dict:
     """The stages' environment: everything resolved so far, for the host.sh scripts to read. The
     ones run.sh never exported are unexported again by the stage (stage.sh)."""
     return {**with_python(env), "PROJECT_CONFIG_JSON": json.dumps(config, separators=(",", ":")) if config is not None else "",
-            "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume}
+            "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume,
+            "WORKSPACE_MIRRORS": workspace_mirrors(env)}
 
 
 def command() -> list[str]:
@@ -224,17 +225,32 @@ def describe(enabled: list, root: Path, env: dict) -> dict:
             views = [c.part() for c in started or []]
             parts.append({"owner": p.name, "view": compose.merge([declared, *views]), "filters": filters})
         elif (root / p.name / "web.sh").is_file():
-            try:
-                stage = Stage(STAGE_SH, "web", p.name, env=env, stdout=sys.stderr)
-                stage.finish()
-                view = stage.report.json("web.json") or {}
-            except StageFailed as e:
-                view = {"notes": [f"Plugin '{p.name}': its web.sh failed (exit status {e.code})."]}
+            view = web_source(p.name, env)
             parts.append({"owner": p.name, "view": view, "filters": view.pop("filters", None) or []})
-    # Where a run's /workspace is on this machine (its mirror, if it has one: plugins.sh's
-    # WORKSPACE_MIRRORS), `{run_id}` standing for the run: a session's checkout, where web_command runs.
-    checkout = f"{env.get('HOME') or Path.home()}/.agent-workspaces/*-{{run_id}}"
+    # Where a run's /workspace is on this machine (its mirror, if it has one), `{run_id}` standing
+    # for the run: a session's checkout, where web_command runs.
+    checkout = f"{env['WORKSPACE_MIRRORS']}/*-{{run_id}}"
     return compose.compose(parts, base={"checkout": checkout})
+
+
+def web_source(plugin: str, env: dict) -> dict:
+    """A bash plugin's web.sh, alone in a stage of its own: its part of the view. One that fails is
+    a note saying why, as its `die` said it (POLL-12): what it says is said on stderr too, but the
+    page has only the note."""
+    with tempfile.TemporaryFile() as said:
+        try:
+            stage = Stage(STAGE_SH, "web", plugin, env=env, stdout=sys.stderr, stderr=said)
+            stage.finish()
+            return stage.report.json("web.json") or {}
+        except StageFailed as e:
+            said.seek(0)
+            lines = [line.strip() for line in said.read().decode("utf-8", "replace").splitlines() if line.strip()]
+            why = lines[-1].removeprefix("❌").strip() if lines else f"exit status {e.code}"
+            return {"notes": [f"Plugin '{plugin}': its web.sh failed: {why}"]}
+        finally:
+            said.seek(0)
+            sys.stderr.write(said.read().decode("utf-8", "replace"))
+            sys.stderr.flush()
 
 
 def web_action(enabled: list, root: Path, env: dict, plugin: str, name: str, arg: str) -> None:

@@ -1062,6 +1062,22 @@ translates its SDK's messages into one set of chat events ([src/services/sandbox
 lists them) on the container's stdout, and takes prompts, answers, interrupts and the reasoning effort a
 session is started at (`start_session`'s) on its stdin, so the page knows no agent.
 
+**Claude's retry of a failed turn** (AGT-67 to AGT-71). A main-thread assistant message whose `error` is
+`server_error`, `rate_limit` or `unknown` marks the turn as failed. When the turn's `result`
+arrives, the bridge sets a timer, posts a `notice` (level `warning`) that says when the timer fires,
+and on firing pushes an `<api-retry>…</api-retry>` prompt. The tag keeps a resumed run's replay from
+showing that prompt as the user's. A `prompt` or an `interrupt` on stdin clears the timer, as does
+the end of the bridge. The bridge tells a usage limit from other failures by Claude Code's
+`rate_limit_event` (`SDKRateLimitInfo`). It keeps the latest event of the turn. A failure with
+`error: 'rate_limit'` is a usage limit when that event has `status: 'rejected'`, or when the
+message's text starts with one of the SDK's `USAGE_LIMIT_ERROR_PREFIXES`. The reset time is that
+event's `resetsAt`, in seconds since the epoch. Where `overageStatus` is `rejected` too and
+`overageResetsAt` is earlier, the reset time is `overageResetsAt`: the earlier of the two is when a
+request can go through again. Its `rateLimitType` (`five_hour`, `seven_day`, …) names the limit in
+the notice. The timer waits 2 minutes (`API_RETRY_SECONDS`) for any other failure. For a usage
+limit, it waits until one minute after the reset time, or 30 minutes where there is no reset time
+in the future. Tests set these waits from the environment, as they do `API_RETRY_SECONDS`.
+
 ### Web app structure
 
 The server needs only `python3` and [uv](https://docs.astral.sh/uv/) on the host (`serve.sh` keeps its environment in sync, [FastAPI](https://fastapi.tiangolo.com) on [uvicorn](https://www.uvicorn.org) among it); `gh` is not needed. The pages are one

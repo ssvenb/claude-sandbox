@@ -276,8 +276,8 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 - **SET-50** Where the group sets no `agentProfile`, the sandbox shall run the agent with the profile settings' defaults, even if the agent has profiles.
 - **SET-51** If the group's `agentProfile` names no profile of the group's agent, then run.sh shall refuse the run, naming the agent's profiles.
 - **SET-52** Where the run has no profile, or its profile sets no `auth`, the claude and copilot agents shall run with this machine's login (`.agents["<agent>"].homeMount` and `.homeDir`, set once per agent, not per profile).
-- **SET-54** When a run is resumed, the sandbox shall run it with the agent, the profile, the model and the reasoning effort it was started with, whatever its group and its role set by then.
-- **SET-63** If a resumed run kept no model or reasoning effort from its start (it was started before runs kept them), then the sandbox shall run it with its role's current ones (SET-57, SET-58), else with the agent's defaults.
+- **SET-54** When a run is resumed, the sandbox shall run it with the agent and the profile it was started with, and with the model and the reasoning effort it last ran with (the last picked in its composer, WEB-216, else those it was started with), whatever its group and its role set by then.
+- **SET-63** If a resumed run kept no model or no reasoning effort (it was started before runs kept them, and none was picked in its composer since), then the sandbox shall run it with its role's current one (SET-57, SET-58), else with the agent's default.
 
 ```json
 // settings.json
@@ -560,6 +560,13 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-78** The chat shall show the agent's plan above the composer.
 - **WEB-79** When the agent asks the user a question, the chat shall show it as a card with its choices.
 - **WEB-80** When the user types `/` in the composer, the chat shall offer the agent's own slash commands and skills.
+- **WEB-213** Where the session's agent lists models (claude, copilot, deepseek), the composer shall offer them as a dropdown showing the model the session runs on: at start, the role's (SET-60, AGT-56) or the agent's default.
+- **WEB-214** Where the session's agent lists reasoning effort levels for the model it runs on, the composer shall offer them as a dropdown showing the effort the session runs on: at start, `start_session`'s (ORC-84), else the role's (SET-59), else the agent's default.
+- **WEB-215** If the session's agent lists no models, or no effort levels for the model it runs on, then the composer shall leave out that dropdown.
+- **WEB-216** When the user picks a model or an effort in the composer, the session's agent shall run on it from its next turn on.
+- **WEB-217** A model or effort picked in the composer shall change only that session: the web UI shall write nothing of it to `roles.json` and change no other session's model or effort.
+- **WEB-218** If a model or effort pick names one the session's agent does not list, then the web UI server shall refuse it with answer 400 and leave the session's model and effort unchanged.
+- **WEB-219** If a resumed session's agent no longer offers the model the session last ran with (SET-54), then the chat shall show a warning naming that model, and the agent shall run on its role's current model (SET-58), else on its default.
 - **WEB-82** When the user clicks the stop button or presses **Esc**, the web UI shall interrupt the agent.
 - **WEB-83** When the user clicks a session whose tab is already open, the web UI shall bring that tab to the front instead of opening a second one.
 - **WEB-84** Every session in the web UI shall be a chat.
@@ -1028,7 +1035,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-81** Where `start_session` names a `branch`, the session it starts shall work on that existing branch of the project's repo and may push to it, as `run.sh --branch` does (GW-05, GW-11), rather than cut a branch of its own.
 - **ORC-82** If `start_session`'s `branch` is not a branch name (1 to 200 letters, digits, `/`, `.`, `_`, `-`; not starting with `-`, `.` or `/`; not ending with `.`, `/` or `.lock`; no `..` or `//`), then the delegation service shall refuse the request.
 - **ORC-84** Where `start_session` names an `effort`, the session it starts shall run its agent at that reasoning effort rather than at its role's (SET-57).
-- **ORC-86** When the orchestrator resumes a session it started with an `effort`, the resumed session shall run its agent at that effort again.
+- **ORC-86** When the orchestrator resumes a session it started with an `effort`, the resumed session shall run its agent at that effort again, unless an effort was picked in the session's composer since (WEB-216): the later pick wins (SET-54).
 - **ORC-85** If `start_session`'s `effort` is not one of `low`, `medium`, `high`, `xhigh`, `max`, then the delegation service shall refuse the request.
 - **ORC-57** The `read_session` tool shall return a `next` value saying where to continue reading from.
 - **ORC-94** When the orchestrator calls `delete_session` with the id of a session it started, the delegation service shall delete that session as the dashboard's **Delete** does (WEB-104): stop it if it still runs and remove it from the session list.

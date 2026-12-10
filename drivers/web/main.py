@@ -40,6 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))  # the driv
 from api.app import app
 from api.common import Conf
 from domain import plugins, sessions
+from interfaces.driver.host import environment
 from front import Front
 
 
@@ -119,8 +120,8 @@ def parse_args(argv=None):
     parser.add_argument("--allow-host", action="append", default=[], metavar="NAME",
                         help="another name the page may be opened by, e.g. a VPN's DNS name; .DOMAIN for any under it (repeatable)")
     parser.add_argument("--projects", type=Path,
-                        default=Path.home() / ".config/claude-sandbox/projects",
-                        help="directory with a <name>.json per project (default: %(default)s)")
+                        default=Path(os.environ.get("SANDBOX_PROJECTS_DIR") or Path.home() / ".config/claude-sandbox/projects"),
+                        help="directory with a <name>.json per project (default: SANDBOX_PROJECTS_DIR, else %(default)s)")
     args = parser.parse_args(argv)
     if not args.insecure_no_login and not loopback(args.bind):
         parser.error(f"--bind {args.bind!r} is off loopback, and there is no login: anyone who can reach it could "
@@ -130,6 +131,7 @@ def parse_args(argv=None):
 
 
 if __name__ == "__main__":
+    environment.start("web UI server")  # PATH and the sandbox's settings, from install.sh's file (INST-90)
     args = parse_args()
     # For every run.sh this starts, sessions and --web alike.
     os.environ["SANDBOX_WEB_BIND"] = web_bind(args.bind)

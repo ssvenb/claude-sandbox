@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 
 import pytest
-from support.harness import REPO
+from support.harness import REPO, host_environment
 
 sys.path.insert(0, str(REPO / "drivers/web"))
 from domain import sessions, state
@@ -41,11 +41,12 @@ def ui(tmp_path, ui_dist):
     (tmp_path / ".config/claude-sandbox/groups/work.json").write_text(json.dumps({"plugins": {"git-workspace": {"branchGuard": True}}}))
     (tmp_path / ".config/claude-sandbox/roles.json").write_text(json.dumps({"coder": {}}))
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work"]}))
+    env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
+           "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
+           "DOCKER_HOST": vscode_engine(tmp_path / "bin/docker")}
+    host_environment(tmp_path, env)
     proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", listing,
-                             ], stdout=subprocess.PIPE, text=True,
-                            env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
-                                 "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
-                                 "DOCKER_HOST": vscode_engine(tmp_path / "bin/docker")})
+                             ], stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
 
     def call(path, body=None, method=None, **headers):

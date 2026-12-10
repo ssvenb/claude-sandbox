@@ -103,6 +103,19 @@ install hook of its own does what cannot be declared.
 - **INST-79** If NAME also has a user unit of a unit install-host.sh registers as a system unit, then install-host.sh shall say so, naming `./install.sh` (as NAME) to disable it.
 - **INST-80** Where `--checkout DIR` is given and systemd does not run, install-host.sh shall register no unit and name each command for NAME to start by hand.
 
+### The host services' environment
+
+The host services (the web UI server, the delegation service, the session daemon and the polling
+service) all run with one environment, which install.sh writes.
+
+- **INST-88** When install.sh runs, install.sh shall write `~/.config/claude-sandbox/environment` with `PATH` and, where its own environment sets them, `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` and `SANDBOX_DELEGATION_DIR`, one `NAME=VALUE` line each, each character as it is.
+- **INST-89** When install.sh runs again, install.sh shall write the environment file anew from its own environment.
+- **INST-90** When the web UI server, the delegation service, the session daemon or the polling service starts, it shall take `PATH`, `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` and `SANDBOX_DELEGATION_DIR` from the environment file over those it inherited, and leave unset each of the last three the file lacks.
+- **INST-91** If the environment file is missing, then the web UI server, the delegation service, the session daemon and the polling service shall each refuse to start, naming the file and `./install.sh`.
+- **INST-92** run.sh shall not read the environment file: a run started in a terminal takes its shell's environment.
+
+See [SECURITY.md](SECURITY.md) for how the file is written and read (INST-93..INST-95).
+
 ### Image build
 
 - **INST-31** run.sh shall build the agent image itself.
@@ -143,7 +156,7 @@ install hook of its own does what cannot be declared.
 - **CFG-06** The sandbox shall run the git-workspace plugin only when its repo or another of its settings is set.
 - **CFG-08** If a project's repo is not a git URL (a path on this machine, say), then the sandbox shall refuse it.
 - **CFG-09** Where a project names a repo, the sandbox shall not clone it on the host: `$REPO_URL` shall be the URL.
-- **CFG-16** Where a project names a repo, the git-workspace plugin shall clone it in the container with the project's credentials (token-auth's github-app, or none for a public repo).
+- **CFG-16** Where a project names a repo, the git-workspace plugin shall clone it in the container with the project's credentials (the github plugin's git credentials from token-auth's github-app tokens, GH-06, or none for a public repo).
 - **CFG-20** If `run.sh` is asked to start a session with neither `--project` nor `--group` (nor `PROJECT_CONFIG_FILE`), then run.sh shall stop with an error message and exit status 1, whatever directory it was started in.
 - **CFG-11** Where `PROJECT_CONFIG_FILE` is set, run.sh shall use the file it names as the project file.
 - **CFG-12** The sandbox shall treat every key of the project file but `group` as optional.
@@ -176,7 +189,7 @@ Example:
 
 ### Plugin access to configuration
 
-- **CFG-14** The sandbox shall give a plugin's `host.sh` its own section of the run's configuration (`.plugins["<this plugin>"]`, the files of every layer laid side by side) through `plugin_config` (scalars) and `plugin_config_json` (objects and arrays), each taking a jq filter relative to that section and a fallback.
+- **CFG-14** The sandbox shall give a plugin's host stage and its sources and actions its own section of the configuration they run in (`.plugins["<this plugin>"]`, the files of every layer laid side by side) through `plugin_config`, taking a jq filter relative to that section and a fallback: in `plugin.py` any JSON value; in a `host.sh` or `web.sh`, `plugin_config` for scalars and `plugin_config_json` for objects and arrays.
 - **CFG-15** If the file, the section or the key is missing, then `plugin_config` / `plugin_config_json` shall return the given fallback.
 
 ```sh
@@ -227,7 +240,7 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 
 | Type | Named by | Fields |
 |------|----------|--------|
-| `github-app` | a `github-app` entry of a role's `.auth["<group>"]` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server), `username` (what git and `gh` in the container authenticate as; default: the App's bot) |
+| `github-app` | a `github-app` entry of a role's `.auth["<group>"]`, or of a project group's `pollTokens` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server), `username` (what git and `gh` in the container authenticate as; default: the App's bot) |
 | `gcp-service-account` | a `gcp-service-account` entry of a role's `.auth["<group>"]`, a route's `auth.credential` (`upstream-proxy`), `.plugins["gcp-vm"].auth` | `serviceAccount`; optional `project`, `credentialFile` (a workload identity federation config, used instead of your application default credentials) |
 | `api-key` | a route's `auth.credential` (`upstream-proxy`), a deepseek profile's `auth` | `key` |
 | `oauth2-client` | a route's `auth.credential` (`upstream-proxy`) | `tokenUrl`, `clientId`, `clientSecret`; optional `audience` |
@@ -246,7 +259,7 @@ PREFIX=$(plugin_config '.branchPrefix' "")
  "fills": {"serviceAccount": "GCP_VM_SERVICE_ACCOUNT", "project": "GCP_VM_AUTH_PROJECT"}}
 ```
 
-- **AUTH-18** Where a setting is a list of `{kind, auth}` entries declaring `kinds` (token-auth's `tokens`), the sandbox shall send each entry's authentication to its kind's variable and fill that kind's `fills` variables, as an `auth` setting of its own would.
+- **AUTH-18** Where a setting is a list of `{kind, auth}` entries declaring `kinds` (token-auth's `tokens`, and its `pollTokens` where the configuration has no role, TOK-54), the sandbox shall send each entry's authentication to its kind's variable and fill that kind's `fills` variables, as an `auth` setting of its own would.
 
 ```json
 "kinds": {"github-app": {"env": "GH_AUTH", "fills": {"appId": "GH_APP_ID", "privateKeyFile": "GH_PRIVATE_KEY_FILE"}}}
@@ -297,7 +310,7 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 - **SET-13** The sandbox shall take `targetBranch` from the role's settings per project group (`groupSettings.<group>.targetBranch`), default the repo's default branch.
 - **SET-37** The sandbox shall hand every stage the run's target branch as `TARGET_BRANCH`.
 - **SET-14** Where the project sets no `baseBranch`, the git-workspace plugin shall cut runs from `targetBranch`.
-- **SET-15** Forge plugins shall open pull requests against `targetBranch` (token-auth's `gh` adds `--base`).
+- **SET-15** Forge plugins shall open pull requests against `targetBranch` (the github plugin's `gh` adds `--base`, GH-08).
 - **SET-16** Where `targetBranch` contains `{branch}` (e.g. `integration/{branch}`), the git-workspace plugin shall expand it to the run's own branch in the container, where `TARGET_BRANCH` shall then be the expanded name.
 - **SET-38** Where `targetBranch` contains `{branch}`, the git-workspace plugin shall neither cut runs from it nor require origin to have it at start.
 - **SET-17** Where `roleTargetBranch` is `false`, the sandbox shall not apply the role's `targetBranch` for the project's group to this project, keeping its work on the repo's default branch (default: `true`).
@@ -423,10 +436,10 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 
 - **WEB-31** The dashboard shall show, under the orchestrators band on the left, what is **running now** on the projects: a **window** per running session, under the heading of its project group, then of its project, then of the branch it works on (a project of no defined project group: WEB-174).
 - **WEB-32** Each running session's window shall say what it was asked and what it is doing right now and, top right, its stop button.
-- **WEB-163** Where a running session's branch has an open pull request, the dashboard shall show the pull request, with its CI status, on that branch's heading in running now.
-- **WEB-209** Where a running session has a demo (DEV-74), the dashboard shall show a **demo** tag on the heading of the session's branch in running now, beside the pull request's (WEB-163).
-- **WEB-210** When the user clicks a branch's **demo** tag, the web UI shall open the demo at the address the demo button in the session's chat opens (behind `serve-oauth.sh`, the demo's subdomain, WEB-20).
-- **WEB-211** While a running session with a demo has no branch known (WEB-166), the dashboard shall show no **demo** tag for it, neither on a heading nor in the session's window, until its branch is known: the demo button in the session's chat (DEV-60) reaches the demo meanwhile.
+- **WEB-163** Where a running session's branch has an open pull request, the dashboard shall show the pull request, with its CI status as the project's view last had it (POLL-13), on that branch's heading in running now.
+- **WEB-229** Where a running session has a demo (DEV-74), the dashboard shall show a **demo** tag on the heading of the session's branch in running now, beside the pull request's (WEB-163).
+- **WEB-230** When the user clicks a branch's **demo** tag, the web UI shall open the demo at the address the demo button in the session's chat opens (behind `serve-oauth.sh`, the demo's subdomain, WEB-20).
+- **WEB-231** While a running session with a demo has no branch known (WEB-166), the dashboard shall show no **demo** tag for it, neither on a heading nor in the session's window, until its branch is known: the demo button in the session's chat (DEV-60) reaches the demo meanwhile.
 - **WEB-164** The dashboard shall list a project's branches in running now by the latest start of their running sessions, newest first.
 - **WEB-165** The dashboard shall list a branch's running sessions with those waiting on the user's answer first, then working, starting and idle ones, the newer first within each.
 - **WEB-166** While a running session's branch is not known, the dashboard shall show its window under its project, after the project's branches, with no branch heading.
@@ -447,9 +460,11 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 
 ### Dashboard: plugin-provided project content
 
-- **WEB-38** The web UI shall draw what a project shows beyond its sessions from what `run.sh --web` prints for the project, which is what each enabled plugin's `web.sh` described, not from the web UI itself.
+- **WEB-38** The web UI shall draw what a project shows beyond its sessions from the project's view, which the polling service composes from the sources of the project's enabled plugins (POLL-13), not from the web UI itself.
+- **WEB-232** While the web UI server runs, it shall want every project of its projects directory from the polling service (POLL-06), naming no interval.
+- **WEB-233** When the page asks for a project's view, the web UI server shall answer the polling service's view of the project, running no plugin code itself.
+- **WEB-234** When the user asks to delete a session, the web UI server shall have the polling service refresh the session's project (POLL-17) before it lists what to offer to tidy up, so that a pull request opened a moment before is offered too.
 - **WEB-39** When a plugin is switched off for a project, the web UI shall no longer show that plugin's part of the page.
-- **WEB-40** Where `token-auth` has a github-app token and the project's `origin` is on GitHub, the dashboard shall list the project's open pull requests with their CI status, and its issues, using a token of the project's GitHub App (which needs read access to issues, checks and commit statuses, and write to pull requests to close one).
 - **WEB-41** The dashboard shall make each listed pull request and issue a link to its GitHub page, opening one tab per item.
 - **WEB-125** When a listed pull request's or issue's tab is already open, the dashboard shall bring that tab to the front instead of opening another.
 - **WEB-42** Where `git-workspace` is enabled, the web UI shall recognise its per-run branches among the pull requests.
@@ -475,7 +490,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-44** When a pull request is on a per-run branch (`<prefix>/<date>-<RUN_ID>`), the dashboard shall give it a **Resume** button that runs `run.sh --resume <RUN_ID>`.
 - **WEB-127** The dashboard shall give each ended session in the list a **Resume** button.
 - **WEB-45** When the user clicks an issue's **Resolve**, the web UI shall start a new session whose first message (`run.sh --task`) names the issue and tells the agent to read it with `gh issue view`, fix it with tests, push and open a pull request that closes it, so that the agent begins on it straight away.
-- **WEB-176** Where `.plugins["token-auth"].resolveRole` (this machine's `settings.json`, TOK-53) names a role, the web UI shall run an issue's **Resolve** as that role, without asking.
+- **WEB-176** Where `.plugins["github"].resolveRole` (this machine's `settings.json`, GH-19) names a role, the web UI shall run an issue's **Resolve** as that role, without asking.
 - **WEB-177** When the user clicks an issue's **Resolve** while `resolveRole` is unset and `roles.json` holds more than one role, the web UI shall ask which role to run it as, listing every role of `roles.json` by its label and description, and start nothing before one is picked.
 - **WEB-178** When the user cancels the role prompt of **Resolve**, the web UI shall start nothing.
 - **WEB-179** When the user clicks an issue's **Resolve** while `resolveRole` is unset and `roles.json` holds one role or none, the web UI shall run it as that role, or with no role, without asking (as WEB-29).
@@ -483,7 +498,6 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-181** Where the role **Resolve** runs as (set or picked) has the orchestrator plugin enabled for the project's group (ORC-03), the web UI shall start a new run of that project group as that role (ORC-51), not a session on the project.
 - **WEB-182** When **Resolve** starts a project group's run, the web UI shall give it as its first message the issue's task (WEB-45) preceded by the project's name and its repo, so that the orchestrator knows where to start its sessions.
 - **WEB-183** Where the role **Resolve** runs as does not have the orchestrator plugin enabled for the project's group, or the project is of no defined project group (WEB-173), the web UI shall start a session on the project as that role (WEB-45).
-- **WEB-46** Seeing the resolving pull request's CI through to green shall be part of every session's briefing (`token-auth`'s github-app), not of the Resolve task.
 
 ### Claude sign-in state
 
@@ -735,8 +749,37 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **MIR-04** When the container exits, the sandbox shall always remove the mirror, including what the agent's own containers wrote there as another user (removed by root in a throwaway container of the sandbox's image, with no network).
 - **MIR-05** If the sandbox cannot remove everything in a mirror, then it shall say how to: `sudo rm -rf '<dir>'`.
 - **MIR-06** The mirror's place shall be no setting: `~/.agent-workspaces`, whatever the environment exports.
-- **MIR-07** The web UI shall run a plugin's page commands (`web_command`) in a run's mirror.
+- **MIR-07** The web UI shall run a plugin's page commands (`api.command`, `web_command`) in a run's mirror.
 - **MIR-09** If a run has no mirror, then the web UI shall run none of its plugins' page commands.
+
+## Polling service
+
+One service per user runs the sources of the enabled plugins of every project its clients ask
+about, and keeps each project's **view**: what the dashboard draws beyond the sessions, and where
+`wait_sessions` reads a pull request's CI from. See [ARCHITECTURE.md](ARCHITECTURE.md#the-polling-service).
+
+- **POLL-01** The polling service shall run as one process per user, started through the driver interface by the first client (the web UI server, the delegation service) that asks for it while none runs.
+- **POLL-02** When no client has been connected to it for 60 s, the polling service shall exit.
+- **POLL-03** When a client first asks about a project (`get`, `subscribe`, `want`), the polling service shall run each source of the project's enabled plugins at the source's interval from then on, until the project's file is gone or the service exits.
+- **POLL-04** The polling service shall take a project's enabled plugins and their configuration from the project's configuration without a role: this machine's settings, its project group's and its own.
+- **POLL-05** When the project's file, its group's settings or this machine's settings change, the polling service shall take the project's enabled plugins and sources from the changed files before it next calls any of them.
+- **POLL-06** While clients want a project's source (`want`: a project, optionally a source, optionally an interval), the polling service shall run it at the shortest of the source's interval and the intervals of the wants still open; a want naming no source wants every source of the project, one naming no interval the source's own.
+- **POLL-07** A want shall last while the connection of the client that made it is open.
+- **POLL-08** If a want names an interval below 2 s or above 3600 s, then the polling service shall take 2 s or 3600 s instead.
+- **POLL-09** The polling service shall run at most one call of a project's source at a time.
+- **POLL-10** The polling service shall run each call of a source or an action in a process of its own.
+- **POLL-11** If a call runs longer than its timeout (PLG-25; 30 s for an action), then the polling service shall kill its process.
+- **POLL-12** If a call fails or is killed, then the polling service shall keep the source's last result in the view and add a note naming the plugin, the source and why.
+- **POLL-13** The polling service shall compose each project's view from its sources' last results, in plugin priority order (ties by name), then with its plugins' tie and map filters (PLG-29..PLG-31), together with the project's agent, its enabled plugins, its repo and its plugins' declarations (PLG-32).
+- **POLL-14** When a client asks for a project's view (`get`), the polling service shall answer the view as last composed, without waiting for any source.
+- **POLL-15** If no source of a project has answered yet, then the polling service's view of the project shall say that it is not described yet.
+- **POLL-16** When a project's view changes, the polling service shall send it to every client that subscribed to the project (`subscribe`).
+- **POLL-17** When a client asks for a refresh (`refresh`: a project, optionally a source), the polling service shall call those sources at once and answer once each has answered or been killed.
+- **POLL-18** When a client asks for an action (`action`: a project, a plugin, the action's name and its argument), the polling service shall run it (PLG-27), answer whether it succeeded with its message, and then refresh that plugin's sources of the project.
+- **POLL-19** If an action names a plugin not enabled for the project, or an action that plugin did not register, then the polling service shall refuse it, naming which.
+- **POLL-20** The polling service shall keep the views in its memory alone: a service started anew has none.
+- **POLL-21** The polling service shall run every source and action with its own environment (INST-90), less every setting of the sandbox's, never with a client's.
+- **POLL-22** If a client's `SANDBOX_PROJECTS_DIR` or `SANDBOX_AUTH_FILE` resolves to another path than the polling service's, then the polling service shall refuse the client, naming both paths.
 
 ## Plugins
 
@@ -746,7 +789,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **PLG-02** Where a plugin has a switch, the sandbox shall run that plugin when the project's file switches it on via `.plugins["<name>"].enabled`, accepting `true`/`false` or `1|yes|on` / `0|no|off`.
 - **PLG-03** If a plugin's `.plugins["<name>"].enabled` holds a value other than `true`, `false`, `1`, `yes`, `on`, `0`, `no` or `off`, then the sandbox shall abort the run.
 - **PLG-04** Where a plugin is enabled by its settings (`"enabledBy": "settings"`), the sandbox shall run it, without a switch, once the run's configuration (the project's file, its group's, its role's) gives any of its settings a value other than an empty one (`null`, `""`, `[]`, `{}`).
-- **PLG-05** The sandbox shall enable by settings: git-workspace (its repo, or another of its settings), token-auth (set up by its role), permissions, virtualization and project-setup (a switch or a list of theirs set), and upstream-proxy (a route).
+- **PLG-05** The sandbox shall enable by settings: git-workspace (its repo, or another of its settings), token-auth (set up by its role's `tokens`, or its project group's `pollTokens`, TOK-54), permissions, virtualization and project-setup (a switch or a list of theirs set), and upstream-proxy (a route).
 - **PLG-06** When a form leaves a switch of a settings-enabled plugin at its default, the sandbox shall leave it unset, so that with none of its switches on the plugin stays off.
 - **PLG-07** The project's form shall show a settings-enabled plugin only where it has settings to make there.
 - **PLG-08** If a plugin's `requiredAgent` is not the running agent, then the sandbox shall skip that plugin however it is set.
@@ -755,6 +798,51 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **PLG-10** When the set of enabled plugins changes, the next `./run.sh` shall rebuild the affected image layers.
 - **PLG-11** While all plugins are disabled, or none is shipped, the sandbox shall start the agent plain, in an empty `/workspace` with no GitHub access.
 - **PLG-12** Each plugin shall work whether or not any other plugin is enabled.
+
+### The plugin interface
+
+A plugin's host side is Python: its `plugin.py`, whose `register(api)` declares what the plugin does
+on the host (its host hooks, its sources and actions for the project's view). Its container side
+stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
+[ARCHITECTURE.md](ARCHITECTURE.md#pluginpy--the-host-side-in-python).
+
+- **PLG-14** Where a plugin has a `plugin.py`, the sandbox shall call its `register(api)` and take the plugin's host hooks, sources, actions, tie and map filters and declarations from what `register` registered alone.
+- **PLG-15** If a plugin has a `plugin.py` and also a `host.sh` or a `web.sh`, then the sandbox shall refuse to load the plugin, naming the plugin and the file.
+- **PLG-16** If a plugin's `register(api)` raises an exception while a run starts, then run.sh shall stop the run with an error message naming the plugin and the exception's message.
+- **PLG-17** If a plugin's `register(api)` raises an exception while the polling service describes a project, then the project's view shall carry a note naming the plugin and the exception's message, and the other plugins' parts shall be shown.
+- **PLG-18** The sandbox shall run every enabled plugin's host stage (a `plugin.py`'s `on_start` hooks, or a `host.sh`) in priority order (lower first, ties by name), whichever of the two each plugin has.
+- **PLG-19** When every host stage is done, the sandbox shall run the functions registered with `after_host_stages` (by a `plugin.py` or a `host.sh`) in the order they were registered, before the image is built.
+- **PLG-20** When the run's container is gone, the sandbox shall run the functions registered with `on_exit`, whether the run ended, failed or was interrupted.
+- **PLG-21** The sandbox shall give a `plugin.py`'s host hooks the helpers a `host.sh` has (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `plugin_config`, `die`), each with the effect its `host.sh` counterpart has.
+- **PLG-22** If a `plugin.py`'s host hook raises an exception or calls `die`, then run.sh shall stop the run with an error message naming the plugin, as a `host.sh`'s `die` does.
+- **PLG-23** A plugin's source (`api.source(name, seconds, fn)`) shall give its part of the project's view: sections of items, run items, session items, live items, the repo's branches or why they could not be listed, and notes, each with the meaning `web.sh`'s `web_list`, `web_run_items`, `web_session_item`, `web_live_items`, `web_branches`, `web_branches_failed` and `web_note` give it.
+- **PLG-24** If a source's interval is not a whole number of seconds from 2 to 3600, then the sandbox shall refuse to load the plugin, naming the source.
+- **PLG-25** Where a source declares a timeout, the sandbox shall give each of its calls that long; otherwise 30 s.
+- **PLG-26** If a source's timeout is not a whole number of seconds from 1 to 120, then the sandbox shall refuse to load the plugin, naming the source.
+- **PLG-27** When the web UI's user agrees to tidy up an item with its `on_delete` (WEB-104), the sandbox shall run the action the listing plugin registered under that name (`api.action(name, fn)`) with the item's argument, as data.
+- **PLG-28** If an action raises an exception or says it failed, then the web UI shall show its message with the item it was for.
+- **PLG-29** The sandbox shall apply a plugin's tie filter (`api.tie(jq filter)`, `web_tie_items`) to the items and branches of every plugin of a lower priority, handing each to the run the filter names, as WEB-161..WEB-163 show them.
+- **PLG-30** The sandbox shall apply a plugin's map filter (`api.map(jq filter)`, `web_map_items`) to every item of the plugins of a lower priority.
+- **PLG-31** The sandbox shall apply the tie and map filters in plugin priority order once every source's last result is in, whether a filter and the items it applies to come from a `plugin.py` or a `web.sh`.
+- **PLG-32** The sandbox shall run a `plugin.py`'s declared page commands (`api.command(name, argv)`), servers (`api.server(argv)`) and status commands (`api.on_status(argv)`) as it runs `web_command`, `web_server` and `web_on_status`.
+
+#### The token interface
+
+- **PLG-33** The sandbox shall let a plugin provide tokens of an authentication type (`api.provide_token`) and another plugin ask for one (`token`), for a run or for a configuration without a role, without either naming the other.
+- **PLG-34** The sandbox shall answer a request for a token only from a provider enabled in the configuration the request is made in: the run's, or the project's without a role (POLL-04).
+- **PLG-35** If no enabled plugin provides tokens of the type asked for, then the token interface shall answer that there is none, failing neither the run nor the project's view.
+- **PLG-36** If a provider cannot mint a token, then the token interface shall answer the provider's first line of complaint as the reason.
+
+### Planned: the end of the bash host side
+
+The migration's last two phases (see [ARCHITECTURE.md](ARCHITECTURE.md#migration-to-python-host-sides))
+add these. PLG-37 holds once every shipped plugin is migrated; PLG-38 and PLG-39 hold once the bash
+host side is removed, replacing PLG-15 and the bash parts of CFG-14, PLG-18..PLG-21, PLG-23 and
+PLG-29..PLG-32.
+
+- **PLG-37** Every plugin under `plugins/` shall have its host side in its `plugin.py` alone: none shall have a `host.sh` or a `web.sh`.
+- **PLG-38** The sandbox shall run no plugin's `host.sh` or `web.sh`.
+- **PLG-39** If a plugin has a `host.sh` or a `web.sh`, then the sandbox shall refuse to load it, naming the file and saying that a plugin's host side is its `plugin.py`.
 
 ### ca-certs
 
@@ -776,7 +864,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **TOK-01** The token-auth plugin shall be available for any agent and run when its role sets up tokens.
 - **TOK-02** The token-auth plugin shall own every short-lived token the sandbox holds, minted on the host from what never enters the container and refreshed for the life of the run.
 - **TOK-03** The token-auth plugin shall accept one entry of `tokens` per kind at most, each naming one of the user's [authentications](#authentications) of that kind.
-- **TOK-04** The token-auth plugin shall take its tokens from the role, per project group: a run is handed its role's tokens for its project's group.
+- **TOK-04** The token-auth plugin shall take a run's tokens from the role, per project group: a run is handed its role's tokens for its project's group.
 
 ```json
 { "coder": { "briefing": "…", "groupSettings": { "work": { "plugins": { "token-auth": { "tokens": [
@@ -802,18 +890,13 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **TOK-16** If a refresh fails, then the token-auth plugin shall keep the previous token and retry a minute later.
 - **TOK-17** The token-auth plugin shall write each refresh attempt to the refresh log `run.sh` names at startup, not to the agent's terminal.
 - **TOK-19** When a token is refreshed, the token-auth plugin shall replace its file atomically.
-- **TOK-20** Where the github-app kind is configured, the token-auth plugin shall install the `gh` CLI.
-- **TOK-21** Where the github-app kind is configured, the token-auth plugin shall mint `github-token`, an App installation token scoped to the run's repo with the permissions its role chooses (TOK-35, TOK-36), re-minted every 40 minutes.
-- **TOK-33** Where the github-app kind is configured, the token-auth plugin shall mint `github-token-all`, an App installation token covering every repo of the App read-only plus issues, re-minted every 40 minutes.
-- **TOK-22** Where the github-app kind is configured, the token-auth plugin shall log `gh` in (`gh auth login`) with `github-token`.
-- **TOK-34** Where the github-app kind is configured, `gh` and git shall use `github-token-all` for any repo but the run's.
-- **TOK-23** When the github-app token changes, the token-auth plugin shall re-run `gh auth login`.
-- **TOK-24** When `gh pr create` opens a pull request on the run's repo without a `--base`, the sandbox shall target the role's target branch for the project's group (`targetBranch`, the core's `TARGET_BRANCH`).
-- **TOK-25** Where the github-app kind is configured, the token-auth plugin shall brief the agent on what its token may do, by the permissions the minter actually grants it (what to do with it, such as opening a pull request, is left to the role's briefing).
-- **TOK-26** Where the github-app kind is configured, the token-auth plugin shall list the project's pull requests and issues on the page.
-- **TOK-53** The token-auth plugin shall take the role an issue's **Resolve** runs as (WEB-176) from `.plugins["token-auth"].resolveRole`, a setting of this machine (`settings.json`, the menu's **General**): the name of a role of `roles.json`, unset by default, which shows as **Ask each time** (WEB-177).
-- **TOK-39** Where the github-app kind is configured, the token-auth plugin shall list every branch of the project's repo, page by page, each with the time of its last commit, for the start box (WEB-30).
+- **TOK-21** Where the github-app kind is configured, the token-auth plugin shall provide through the token interface (PLG-33) the run's `github-token`, an App installation token scoped to the run's repo with the permissions its role chooses (TOK-35, TOK-36), re-minted every 40 minutes.
+- **TOK-33** Where the github-app kind is configured, the token-auth plugin shall provide through the token interface the run's `github-token-all`, an App installation token covering every repo of the App read-only plus issues, re-minted every 40 minutes.
+- **TOK-60** Where the github-app kind is configured, the token-auth plugin shall provide through the token interface the permissions the run's `github-token` is actually granted (capped at what the App's installation accepted), for the agent's briefing.
 - **TOK-40** Where a github-app token entry's `allowedPaths` is set and its contents permission is `write`, the token-auth plugin shall hand the run those patterns as the paths a push may change (`PUSH_PATHS`, GW-12).
+- **TOK-54** The token-auth plugin shall take the tokens of a configuration without a role (the polling service's, POLL-04) from `.plugins["token-auth"].pollTokens`, a setting of the project group (`groups/<name>.json`): a list of entries shaped as a role's `tokens` (SET-19), one per kind, default none.
+- **TOK-56** The token-auth plugin shall mint a `pollTokens` github-app entry's token for the project's repo with the permissions its `permissions` or `access` name, as TOK-35 and TOK-36 say for a role's entry (default `write`).
+- **TOK-57** If a `pollTokens` entry is not of a role's `tokens` entry's shape (TOK-03, TOK-38), then the web UI server shall refuse to save the group's settings, naming the entry.
 - **TOK-27** Where the gcp-service-account kind is configured, the token-auth plugin shall install the Google Cloud CLI.
 - **TOK-28** Where the gcp-service-account kind is configured, the sandbox shall mint, with the user's application default credentials, a 1-hour token for the configured service account as `gcp-token` (the user needs `roles/iam.serviceAccountTokenCreator` on it).
 - **TOK-29** Where the gcp-service-account kind is configured, the token-auth plugin shall make the service account the container's ambient Google identity, so `gcloud` and every Google client library work unmodified against real endpoints with real TLS and no emulator variables.
@@ -832,8 +915,37 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **TOK-52** While a token's `permissions` is unset, the settings form shall tick the boxes its `access` names (TOK-36), and a box ticked shall set `permissions` to them with that change.
 - **TOK-48** The settings form shall show `metadata` as **Read**, ticked and not to be unticked.
 - **TOK-49** If the accepted permissions cannot be fetched (the key is unreadable, the App is not installed, the group has no repo, GitHub does not answer), then the settings form shall say why and still list the token's saved `permissions` to edit, keeping them as saved.
-- **TOK-50** While the chosen permissions leave `contents`, `pull_requests`, `checks` or `statuses` below read, the settings form shall show a warning naming them that does not block saving: `gh` and the dashboard's pull requests with their CI (WEB-40) need them.
+- **TOK-50** While the chosen permissions leave `contents`, `pull_requests`, `checks` or `statuses` below read, the settings form shall show a warning naming them that does not block saving: `gh` and the dashboard's pull requests with their CI (GH-12) need them.
 - **TOK-51** While the token's contents permission is **Write**, the settings form shall show its allowed files (`allowedPaths`) under the contents permission; otherwise it shall hide them.
+
+### github
+
+The project's GitHub side: the container's `gh` and git credentials, and the project's pull
+requests, issues and branches in its view. Moved here, under new IDs: GH-02 (was TOK-20), GH-04
+(TOK-22), GH-05 (TOK-23), GH-07 (TOK-34), GH-08 (TOK-24), GH-09 (TOK-25), GH-10 (WEB-46), GH-12
+(WEB-40, TOK-26), GH-13 (TOK-39), GH-19 (TOK-53).
+
+- **GH-01** The github plugin shall be available for any agent, off by default, and switched on per project group (`.plugins["github"].enabled` in `groups/<name>.json`), for every project of the group and the group's own run.
+- **GH-02** Where the github plugin is enabled, it shall install the `gh` CLI in the image.
+- **GH-03** Where the github plugin is enabled and the token interface gives the run github-app tokens (TOK-21, TOK-33, TOK-60), the github plugin shall have them mounted read-only at `/run/credentials/github-token`, `/run/credentials/github-token-all` and `/run/credentials/github-permissions`, each refreshed every 40 minutes.
+- **GH-04** Where the run has `github-token`, the github plugin shall log `gh` in with it (`gh auth login`).
+- **GH-05** When `github-token` changes, the github plugin shall log `gh` in again with the new token.
+- **GH-06** Where the run has `github-token`, the github plugin shall have git authenticate to the run's repo with it.
+- **GH-07** Where the run has `github-token-all`, `gh` and git shall use it for any repo but the run's.
+- **GH-08** When `gh pr create` opens a pull request on the run's repo without a `--base`, the github plugin's `gh` shall target the role's target branch for the project's group (`targetBranch`, the core's `TARGET_BRANCH`).
+- **GH-09** Where the run has `github-token`, the github plugin shall brief the agent on what its tokens may do, by the permissions `github-token` is actually granted (what to do with them, such as opening a pull request, is left to the role's briefing).
+- **GH-10** Where the run has `github-token`, the github plugin shall make seeing the resolving pull request's CI through to green part of every session's briefing, not of the Resolve task.
+- **GH-11** If the github plugin is enabled and the token interface gives the run no github-app token, then the github plugin shall log `gh` in to nothing, set no git credentials and brief the agent on nothing of GitHub.
+- **GH-12** Where the github plugin is enabled for the project's group, the project's `origin` is on GitHub and the token interface gives the project's configuration without a role a github-app token (token-auth's `pollTokens`, TOK-54), the project's view shall list the project's open pull requests with their CI status, and its issues (the token needs read on issues, checks and commit statuses, and write on pull requests to close one).
+- **GH-13** Where GH-12's conditions hold, the github plugin shall list every branch of the project's repo, page by page, each with the time of its last commit, for the start box (WEB-30).
+- **GH-14** The github plugin shall give a pull request's CI status as failing when any of its checks or commit statuses failed (failure, error, cancelled, timed out, action required, startup failure), else as running when any has not finished, else as passing, and give none when it has neither checks nor statuses.
+- **GH-15** Where GH-12's conditions hold, the github plugin shall list the project's merged pull requests too, marked as merged, so that a run's session shows its work went in.
+- **GH-16** Where a run's open pull request is listed, the github plugin shall offer, when the run's last session is deleted, to close the pull request, asking first (WEB-104).
+- **GH-17** When the user agrees to close a run's pull request (GH-16), the github plugin shall comment on it that it was closed from the sandbox's web UI with the session that worked on it, and close it, as the App's bot.
+- **GH-18** The github plugin's sources of pull requests, issues and branches shall be polled every 60 s.
+- **GH-19** The github plugin shall take the role an issue's **Resolve** runs as (WEB-176) from `.plugins["github"].resolveRole`, a setting of this machine (`settings.json`, the menu's **General**): the name of a role of `roles.json`, unset by default, which shows as **Ask each time** (WEB-177).
+- **GH-20** If `settings.json` still sets `.plugins["token-auth"].resolveRole`, then the sandbox shall ignore it.
+- **GH-21** If the github plugin is enabled and the token interface gives the project's configuration without a role no github-app token, then the project's view shall carry a note saying so and why, and the start box shall say that the branches could not be listed.
 
 ### upstream-proxy
 
@@ -964,7 +1076,7 @@ The plugin runs the project's server (`.plugins["dev-server"].command`) in the s
 - **DEV-57** When a file the agent edits changes, the dev-server plugin shall restart the demo server, except for changes under `.git`, `node_modules`, `.venv`, `__pycache__` or `dist`.
 - **DEV-58** While the demo server is not running, the dev-server plugin shall try to start it again every 10 seconds.
 - **DEV-59** The dev-server plugin shall publish the demo container's `port` on the host at a free port, on the address the web UI listens on (`SANDBOX_WEB_BIND`; `127.0.0.1` for a run started from a terminal; `127.0.0.1` under `serve-oauth.sh`, whose links are the web UI's subdomains, see [Web UI](#web-ui)).
-- **DEV-60** The dev-server plugin shall show the published demo port as a button in the run's chat, and on the dashboard as a **demo** tag on the heading of the run's branch (WEB-209).
+- **DEV-60** The dev-server plugin shall show the published demo port as a button in the run's chat, and on the dashboard as a **demo** tag on the heading of the run's branch (WEB-229).
 - **DEV-61** When the run ends, the dev-server plugin shall remove the demo container with it.
 - **DEV-62** The demo container's output shall be available through `docker logs sandbox-demo-<RUN_ID>`.
 - **DEV-63** The demo server command shall listen on all addresses in the demo container (e.g. `--host 0.0.0.0`) to be reachable.
@@ -1042,7 +1154,8 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-94** When the orchestrator calls `delete_session` with the id of a session it started, the delegation service shall delete that session as the dashboard's **Delete** does (WEB-104): stop it if it still runs and remove it from the session list.
 - **ORC-95** The `delete_session` tool shall leave the deleted session's branch and its pull request as they are.
 - **ORC-96** When the orchestrator calls `wait_sessions`, the delegation service shall answer once one of the sessions it waits on (those `ids` names, else every session the orchestrator started) has changed, or once `timeout` seconds have passed, whichever comes first.
-- **ORC-97** A session shall count as changed for `wait_sessions` when it has new events, its status changes, it asks a new question, or the CI status of the open pull request on its branch (as the dashboard shows it, WEB-163) changes.
+- **ORC-97** A session shall count as changed for `wait_sessions` when it has new events, its status changes, it asks a new question, or the CI status of the open pull request on its branch changes in its project's view (POLL-13), the one the dashboard shows (WEB-163).
+- **ORC-110** The delegation service shall run no plugin code for `wait_sessions`: it shall take a pull request's CI from the polling service's view of the session's project alone.
 - **ORC-98** The `wait_sessions` tool shall return each changed session's id, its status and its `next` (ORC-57), and an empty list when the timeout ran out with no change.
 - **ORC-99** When `wait_sessions` is called while a session it waits on has changed since the delegation service's previous answer to `wait_sessions` for that orchestrator (since the run's socket opened, before the first), the delegation service shall answer at once.
 - **ORC-100** Where `wait_sessions` names no `timeout`, the delegation service shall wait at most 600 s.

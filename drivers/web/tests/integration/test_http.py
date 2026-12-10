@@ -24,7 +24,8 @@ from domain import (
 
 from interfaces.driver.host import config
 from interfaces.driver.host import sessions as held
-from support.harness import REPO
+from services.sandbox.host import client as session_client
+from support.harness import REPO, host_environment
 from support.web import FAKE_DOCKER, UI, api_server, configured
 
 
@@ -453,7 +454,9 @@ def test_serve_oauth_runs_the_server_behind_the_proxy_and_ends_with_it(tmp_path)
     upstream = port.getsockname()[1]
     port.close()
     env = {**os.environ, "PATH": f"{stub.parent}:{os.environ['PATH']}", "SANDBOX_WEB_UPSTREAM_PORT": str(upstream),
-           "OAUTH2_PROXY_CLIENT_ID": "x", "OAUTH2_PROXY_CLIENT_SECRET": "s", "OAUTH2_PROXY_COOKIE_SECRET": "c" * 32}
+           "OAUTH2_PROXY_CLIENT_ID": "x", "OAUTH2_PROXY_CLIENT_SECRET": "s", "OAUTH2_PROXY_COOKIE_SECRET": "c" * 32,
+           "HOME": str(tmp_path)}
+    host_environment(tmp_path, env)
     script = [str(REPO / "drivers/web/serve-oauth.sh"), "--host", "box.example.com"]
     missing = {k: v for k, v in env.items() if k != "OAUTH2_PROXY_COOKIE_SECRET"}
     assert subprocess.run(script, env=missing, capture_output=True).returncode == 2
@@ -524,12 +527,53 @@ def test_claudes_suggestions_over_http_are_your_configs_servers_and_why_no_conne
 
 def test_the_server_refuses_to_listen_off_loopback_without_a_login(tmp_path):
     cmd = [sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", tmp_path, "--bind", "0.0.0.0"]
-    done = subprocess.run(cmd, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    env = {**os.environ, "HOME": str(tmp_path)}
+    host_environment(tmp_path, env)
+    done = subprocess.run(cmd, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL, env=env)
     assert done.returncode == 2 and "serve-oauth.sh" in done.stderr and "--insecure-no-login" in done.stderr
-    proc = subprocess.Popen([*cmd, "--insecure-no-login"], stdout=subprocess.PIPE, text=True, env={**os.environ, "HOME": str(tmp_path)})
+    proc = subprocess.Popen([*cmd, "--insecure-no-login"], stdout=subprocess.PIPE, text=True, env=env)
     try:
         assert proc.stdout.readline().startswith("Sandboxes: http://127.0.0.1:")  # it starts
         assert "no login" in proc.stdout.readline()
     finally:
         proc.terminate()
         proc.wait(10)
+
+
+# --- the server's start: the host services' environment file (INST-90, INST-91, INST-94) --------
+
+@pytest.mark.parametrize("unsafe", ["missing", "link", "writable"])
+def test_the_server_refuses_to_start_without_a_safe_environment_file_naming_it(tmp_path, unsafe):
+    file = tmp_path / ".config/claude-sandbox/environment"
+    if unsafe != "missing":
+        real = host_environment(tmp_path / "elsewhere", os.environ)
+        file.parent.mkdir(parents=True)
+        if unsafe == "link":
+            file.symlink_to(real)
+        else:
+            file.write_text(real.read_text())
+            file.chmod(0o646)
+    done = subprocess.run([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", tmp_path],
+                          capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                          env={**os.environ, "HOME": str(tmp_path)})
+    assert done.returncode == 1 and done.stdout == ""
+    assert done.stderr.startswith(f"❌ web UI server: {file}") and "./install.sh" in done.stderr
+
+
+def test_the_server_takes_its_projects_from_the_environment_file_over_its_own(tmp_path):
+    for name in ("theirs", "inherited"):
+        (tmp_path / name).mkdir()
+        (tmp_path / f"{name}/{name}.json").write_text(json.dumps({"group": "work"}))
+    (tmp_path / ".config/claude-sandbox").mkdir(parents=True)
+    (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work"]}))
+    env = {**os.environ, "HOME": str(tmp_path), "SANDBOX_PROJECTS_DIR": str(tmp_path / "inherited")}
+    host_environment(tmp_path, {"PATH": os.environ["PATH"], "SANDBOX_PROJECTS_DIR": str(tmp_path / "theirs")})
+    proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0"], stdout=subprocess.PIPE, text=True, env=env)
+    try:
+        base = proc.stdout.readline().split()[1]
+        projects = json.load(urllib.request.urlopen(base.rstrip("/") + "/api/state", timeout=10))["projects"]
+        assert projects == ["theirs"]
+    finally:
+        proc.terminate()
+        proc.wait(10)
+        session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()

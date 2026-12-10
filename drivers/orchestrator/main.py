@@ -42,7 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from interfaces.driver.host import RUN_ID, agents, delegation, runs, sessions  # noqa: E402
+from interfaces.driver.host import RUN_ID, agents, delegation, environment, runs, sessions  # noqa: E402
 
 MAX_SESSIONS = 3
 STATUS = ("starting", "working", "idle", "question")
@@ -576,4 +576,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    environment.start("orchestrator")  # PATH and the sandbox's settings, from install.sh's file (INST-90)
     sys.exit(main())

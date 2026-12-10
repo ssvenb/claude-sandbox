@@ -143,7 +143,8 @@ class Client:
         """A daemon of its own process, which outlives this one: in a session of its own (under
         systemd, a scope of its own), and what it says in its folder's log."""
         with open(self.dir / "daemon.log", "ab") as log:
-            started = subprocess.Popen(scope() + [sys.executable, str(Path(daemon.__file__).resolve()), str(self.dir)], cwd=Path.home(),
+            at = log.tell()
+            started = subprocess.Popen(scope() + self._command([str(Path(daemon.__file__).resolve()), str(self.dir)]), cwd=Path.home(),
                              start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
         threading.Thread(target=started.wait, daemon=True).start()  # one that leaves while we run is not left a zombie
         for _ in range(STARTING * 20):
@@ -151,8 +152,18 @@ class Client:
                 self._dial().close()
                 return
             except OSError:
+                if started.poll() is not None:  # it gave up: what it said, rather than a wait
+                    break
                 time.sleep(0.05)
-        raise Failed(f"the session daemon did not start: see {self.dir / 'daemon.log'}")
+        with open(self.dir / "daemon.log", "rb") as log:
+            log.seek(at)
+            said = log.read().decode(errors="replace").strip().splitlines()
+        where = f"see {self.dir / 'daemon.log'}"
+        raise Failed(f"the session daemon did not start: {f'{said[-1]} ({where})' if said else where}")
+
+    def _command(self, script):
+        """What runs the daemon's `script` (its path and arguments): this Python."""
+        return [sys.executable, *script]
 
     @staticmethod
     def _send(conn, op, args):

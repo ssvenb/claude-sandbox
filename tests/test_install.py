@@ -388,6 +388,45 @@ def test_a_second_run_succeeds_and_leaves_what_the_first_set_up(host):
     assert home() == before
 
 
+# --- the host services' environment file (INST-88, INST-89, INST-93) ----------------------------
+
+def environment_file(host):
+    return host.tmp / "home/.config/claude-sandbox/environment"
+
+
+def test_it_writes_the_environment_file_for_the_user_alone_with_path_and_the_sandboxs_settings_as_they_are(host):
+    done = host.run(REPO / "install.sh", "--yes", "--no-web", "--no-launchers",
+                    env={"SANDBOX_PROJECTS_DIR": "/p a/b=c $HOME 'q'", "SANDBOX_AUTH_FILE": "/auth.json",
+                         "SANDBOX_DELEGATION_DIR": "", "SANDBOX_ROLES_FILE": "/not/this"})
+    assert done.returncode == 0, done.stdout + done.stderr
+    file = environment_file(host)
+    assert file.read_text().splitlines() == [f"PATH={host.stubs}:{host.system}", "SANDBOX_PROJECTS_DIR=/p a/b=c $HOME 'q'",
+                                             "SANDBOX_AUTH_FILE=/auth.json", "SANDBOX_DELEGATION_DIR="]
+    assert oct(file.stat().st_mode & 0o777) == "0o600"
+    assert not list(file.parent.glob(".environment.*"))  # nothing left of its writing
+
+
+def test_a_second_run_writes_the_environment_file_anew_from_its_own_environment(host):
+    first = host.run(REPO / "install.sh", "--yes", "--no-web", "--no-launchers", env={"SANDBOX_AUTH_FILE": "/auth.json"})
+    assert first.returncode == 0, first.stdout + first.stderr
+    environment_file(host).chmod(0o666)
+    again = host.install()
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert environment_file(host).read_text() == f"PATH={host.stubs}:{host.system}\n"
+    assert oct(environment_file(host).stat().st_mode & 0o777) == "0o600"
+
+
+def test_a_link_at_the_environment_file_is_replaced_never_written_through(host):
+    elsewhere = host.tmp / "elsewhere"
+    elsewhere.write_text("theirs\n")
+    environment_file(host).parent.mkdir(parents=True)
+    environment_file(host).symlink_to(elsewhere)
+    done = host.install()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert elsewhere.read_text() == "theirs\n"
+    assert not environment_file(host).is_symlink() and environment_file(host).read_text().startswith("PATH=")
+
+
 def test_what_is_missing_is_named_with_the_install_host_command(host):
     done = host.install(missing=("jq", "docker"))
     assert done.returncode == 1
@@ -450,6 +489,19 @@ def test_the_orchestrator_service_is_a_user_service_of_this_checkout_web_ui_or_n
     assert f"ExecStart={REPO}/drivers/orchestrator/serve.sh" in unit.splitlines() and "Restart=on-failure" in unit
     assert "systemctl --user enable --now claude-sandbox-orchestrator.service" in done.log
     assert not (host.tmp / "home/.config/systemd/user/claude-sandbox-web.service").exists()
+
+
+def test_no_unit_has_systemd_read_the_environment_file(host):
+    """INST-95: each service reads it itself, as the user; systemd would read it as root."""
+    node(host)
+    done = host.run(REPO / "install.sh", "--yes", "--no-launchers")
+    assert done.returncode == 0, done.stdout + done.stderr
+    host.root()
+    system = host.install_host("--checkout", REPO)
+    assert system.returncode == 0, system.stdout + system.stderr
+    units = [*host.user_units().rglob("*.service"), *host.user_units().rglob("*.conf"), *host.units.rglob("claude-sandbox-*")]
+    assert {u.name for u in units} >= {"claude-sandbox-web.service", "claude-sandbox-orchestrator.service"}
+    assert [u for u in units if u.is_file() and "EnvironmentFile" in u.read_text()] == []
 
 
 def test_a_system_orchestrator_service_is_left_be_without_a_user_one_beside_it(host):

@@ -24,12 +24,13 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from pathlib import Path
 
 from services.sandbox.host import client as _client
 from services.sandbox.host.sessions import RUN_ID, Conflict, NotFound, pictures  # noqa: F401  what a driver hears a refusal as, and checks a first message with
 
-from . import BRANCH, config, runs
+from . import BRANCH, config, environment, runs
 from .scopes import ROLE_NAME
 
 Failed = _client.Failed
@@ -73,6 +74,11 @@ def key(project, run_id, group=""):
 class Sessions(_client.Client):
     """The session daemon, as a driver asks it."""
     NotFound, Conflict, Failed = NotFound, Conflict, Failed
+
+    def _command(self, script):
+        """A daemon started here reads the host services' environment file itself before it is one
+        (INST-90, INST-91, INST-94), and refuses to start without a safe one."""
+        return [sys.executable, "-I", str(Path(environment.__file__).resolve()), "session daemon", *script]
 
     def run(self, project, kind, run_id, role="", branch="", info=None, task=None, images=None, group="", parent="", env=None,
             effort=""):

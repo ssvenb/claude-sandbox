@@ -14,12 +14,15 @@ Two rules every change is held to:
   plugin's by name. Every value the core hands the stages (`REPO_URL`, `TARGET_BRANCH`, …) it
   declares itself (`kernel.json`) and works out itself.
 - **Plugins are independent of each other.** Plugins may read and set the same variables and
-  use the same core mechanisms (`pass_*`, `web_*`, the agent service). A plugin never uses
+  use the same core mechanisms (`pass_*`, sources and actions, `web_*`, the agent service, the
+  [token interface](#the-token-interface)). A plugin never uses
   another plugin's scripts, binaries, files or host paths, and never depends on a value that only
   another plugin sets. Where it reads one the core may leave unset, it works without it. It depends
   on no other plugin's stage running before its own: `priority` orders stages, it is not a
   dependency. The manifest therefore has no `requires`, and no `conflicts` or `provides`, which
-  exist only to relate plugins to each other.
+  exist only to relate plugins to each other. Where one plugin needs what another holds (the
+  github plugin a token token-auth mints), it asks a core mechanism (the token interface) that
+  names neither, and goes on without where no enabled plugin answers (PLG-35).
 - **Adding a plugin or an agent changes nothing in the kernel.** A new directory under
   `plugins/` or `agents/`, with its manifest and its stage scripts, is all there is to it: the core
   finds it there, nothing in `src/`, `drivers/`, `run.sh`, the `Dockerfile`, `kernel.json` or the web
@@ -50,74 +53,83 @@ The core is five layers under [src/](src), and what is written against them besi
 [plugins/](plugins), [agents/](agents) and [drivers/](drivers).
 
 ```
-                     ┌──────────────────────────┐        ┌─────────────────────────────────┐
-  implementations    │ drivers/cli              │        │ drivers/web  (own architecture) │
-  (outside layers)   │  run.sh: the launcher    │        │  api/ → domain/ → infra/        │
-                     └────────────┬─────────────┘        └───────────────┬─────────────────┘
-                                  └─────────────────┬────────────────────┘
-                                                    ▼
- ╔═════════════════════════════════════════════════════════════════════════════════════════╗
- ║ L5  DRIVER INTERFACE        src/interfaces/driver/{host,container}    composition root  ║
- ║     config: system · groups · roles · projects · scopes → resolved settings             ║
- ║     (auth.json only as a path: its secrets are read by the credential proxy alone)      ║
- ║     which plugins and which agent run  →  their stages, in order  →  a run's sandbox    ║
- ║     runs: start · resume · describe (--web) · remove · the same as a process of its own ║
- ╚══════════════╤═══════════════════════════════════╤═════════════════════════════╤════════╝
-                │ loads                             │ loads                       │ relaxed:
-                ▼                                   ▼                             │ uses L3
- ╔════════════════════════════════════╗  ╔═══════════════════════════════════╗    │ directly
- ║ L4  PLUGIN INTERFACE               ║  ║ L4  AGENT INTERFACE               ║    │
- ║     src/interfaces/plugin/         ║  ║     src/interfaces/agent/         ║    │
- ║     plugin.json · host/ container/ ║  ║     agent.json · host/ container/ ║    │
- ║  ┌──────────────────────────────┐  ║  ║  ┌─────────────────────────────┐  ║    │
- ║  │ plugins/*                    │  ║  ║  │ agents/claude agents/copilot│  ║    │
- ║  │  upstream-proxy → routes     │  ║  ║  │  host/routes.py             │  ║    │
- ║  │  token-auth → credentials    │  ║  ║  │  host/credentials.py        │  ║    │
- ║  └──────────────────────────────┘  ║  ║  └─────────────────────────────┘  ║    │
- ╚════════╤═══════════════════════════╝  ╚════════╤══════════════════════════╝    │
-          │ the services; of sandbox,             │ the same                      │ of sandbox,
-          ▼ its stage helpers alone               ▼                               ▼ the sandbox too
- ╔═════════════════════════════════════════════════════════════════════════════════════════╗
- ║ L3  SERVICES                 src/services/<name>/{host,container}/                      ║
- ║ ┌─────────────────────────────────────────────────────────────────────────────────────┐ ║
- ║ │ sandbox                                                                             │ ║
- ║ │  stage helpers (for layers 4 and 5 and the services below)                          │ ║
- ║ │    spec.sh: pass_* · sibling_pass · on_exit · after_host_stages · die               │ ║
- ║ │    sandbox_docker, docker.py: the host's Docker for a plugin's own script           │ ║
- ║ │    container/chat-wire.mjs: the chat events every agent's bridge speaks             │ ║
- ║ │  the sandbox itself (for layer 5 alone)                                             │ ║
- ║ │    stage.py: a host stage as a process, alive while the run is                      │ ║
- ║ │    sandbox.py: the run's image and container, built · started · removed             │ ║
- ║ │    sessions.py · daemon.py · client.py · holder.py: the session daemon, one per     │ ║
- ║ │      user: every held run and its conversation, for whichever driver asks           │ ║
- ║ └─────────────────────────────────────────────────────────────────────────────────────┘ ║
- ║ ┌──────────────────┐ ┌──────────────────┐ ┌─────────────────────────────┐               ║
- ║ │ agent            │ │ credentials      │ │ credproxy                   │               ║
- ║ │ plugins say,     │ │ host/            │ │ host/      proxy.py         │               ║
- ║ │ the agent gets:  │ │  register, mint, │ │   credential_proxy_serve    │               ║
- ║ │ briefing, policy,│ │  refresh, mount  │ │   routes · auth providers   │               ║
- ║ │ launch wrapper,  │ │  at              │ │   keys never leave the host │               ║
- ║ │ its home, who it │ │  /run/credentials│ │ container/ forward.py       │               ║
- ║ │ is; its SDK, CLI │ │                  │ │   socket → loopback port    │               ║
- ║ └──────────────────┘ └──────────────────┘ └─────────────────────────────┘               ║
- ║       (no service talks to another, but for the sandbox service's stage helpers)        ║
- ╚══════════════════════════════════════════╤══════════════════════════════════════════════╝
-                                            │ ONLY L3 uses L2 (strict)
-                                            ▼
- ╔═════════════════════════════════════════════════════════════════════════════════════════╗
- ║ L2  DOCKER ORCHESTRATION    src/orchestration/{host,container}/                         ║
- ║  host/       the host's Docker (the broker's client, or your own docker) · the image:   ║
- ║              its tag per variant, whether it needs building, one build at a time        ║
- ║  container/  entrypoint (as root) → setpriv → agent-setup (as node): two places to run  ║
- ║              a script during the boot, which the image fills                            ║
- ╚══════════════════════════════════════════╤══════════════════════════════════════════════╝
-                                            │ ONLY L2 talks to L1 (strict)
-                                            ▼
- ╔═════════════════════════════════════════════════════════════════════════════════════════╗
- ║ L1  BROKER   src/broker/        root · socket-activated · typed {"v":1,"op":…} API      ║
- ╚══════════════════════════════════════════╤══════════════════════════════════════════════╝
-                                            ▼
-                                       Docker daemon
+                  ┌────────────────────────┐ ┌───────────────────────────────┐ ┌──────────────────────────────┐
+  implementations │ drivers/cli            │ │ drivers/web  (own architecture│ │ drivers/orchestrator         │
+  (outside layers)│  run.sh: the launcher  │ │  api/ → domain/ → infra/)     │ │  the delegation service      │
+                  └───────────┬────────────┘ └───────────────┬───────────────┘ └──────────────┬───────────────┘
+                              └──────────────────────────────┼────────────────────────────────┘
+                                                             ▼
+ ╔═════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+ ║ L5  DRIVER INTERFACE        src/interfaces/driver/{host,container}                    composition root  ║
+ ║     config: system · groups · roles · projects · scopes → resolved settings                             ║
+ ║     (auth.json only as a path: its secrets are read by the token providers and the credential proxy)    ║
+ ║     which plugins and which agent run  →  their stages, in order  →  a run's sandbox                    ║
+ ║     runs: start · resume · remove · the same as a process of its own                                    ║
+ ║     sessions: the session daemon's client      views: the polling service's client, and its jobs        ║
+ ║                                                (a project's catalog, one source or action call each)    ║
+ ╚══════════════╤══════════════════════════════════════╤══════════════════════════════════╤════════════════╝
+                │ loads                                │ loads                            │ relaxed:
+                ▼                                      ▼                                  │ uses L3
+ ╔═══════════════════════════════════════════╗  ╔═══════════════════════════════════╗     │ directly
+ ║ L4  PLUGIN INTERFACE  interfaces/plugin/  ║  ║ L4  AGENT INTERFACE               ║     │
+ ║  plugin.json · plugin.py: register(api)   ║  ║     src/interfaces/agent/         ║     │
+ ║  (host hooks · sources · actions · tie/map║  ║     agent.json · host/ container/ ║     │
+ ║   · declarations) · host.sh/web.sh (bash, ║  ║  ┌─────────────────────────────┐  ║     │
+ ║   until removed) · container/: shell      ║  ║  │ agents/claude agents/copilot│  ║     │
+ ║  ┌─────────────────────────────────────┐  ║  ║  │  agents/deepseek            │  ║     │
+ ║  │ plugins/*                           │  ║  ║  │  host/routes.py             │  ║     │
+ ║  │  token-auth → provides tokens       │  ║  ║  │  host/credentials.py        │  ║     │
+ ║  │  github → gh, git; PRs, issues, CI  │  ║  ║  └─────────────────────────────┘  ║     │
+ ║  │  upstream-proxy → routes   …        │  ║  ║                                   ║     │
+ ║  └─────────────────────────────────────┘  ║  ║                                   ║     │
+ ╚════════╤══════════════════════════════════╝  ╚════════╤══════════════════════════╝     │
+          │ the services; of sandbox,                    │ the same                       │ of sandbox,
+          ▼ its stage helpers alone                      ▼                                ▼ the sandbox too
+ ╔═════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+ ║ L3  SERVICES                 src/services/<name>/{host,container}/                                      ║
+ ║ ┌─────────────────────────────────────────────────────────────────────────────────────────────────────┐ ║
+ ║ │ sandbox                                                                                             │ ║
+ ║ │  stage helpers (for layers 4 and 5 and the services below)                                          │ ║
+ ║ │    spec.sh, spec.py: pass_* · sibling_pass · on_exit · after_host_stages · die                      │ ║
+ ║ │    sandbox_docker, docker.py: the host's Docker for a plugin's own script                           │ ║
+ ║ │    container/chat-wire.mjs: the chat events every agent's bridge speaks                             │ ║
+ ║ │  the sandbox itself (for layer 5 alone)                                                             │ ║
+ ║ │    stage.py: a run's host stage as a process, alive while the run is (Python hooks in it,           │ ║
+ ║ │      bash ones in its one shell)                                                                    │ ║
+ ║ │    sandbox.py: the run's image and container, built · started · removed                             │ ║
+ ║ │    the session daemon (daemon.py · sessions.py · client.py · holder.py): one process per user,      │ ║
+ ║ │      every held run and its conversation, for whichever driver asks                                 │ ║
+ ║ └─────────────────────────────────────────────────────────────────────────────────────────────────────┘ ║
+ ║ ┌────────────────┐ ┌──────────────────┐ ┌─────────────────────┐ ┌────────────────┐ ┌──────────────────┐ ║
+ ║ │ agent          │ │ credentials      │ │ credproxy           │ │ delegation     │ │ poll             │ ║
+ ║ │ plugins say,   │ │ register, mint,  │ │ host/ proxy.py      │ │ the contract:  │ │ the polling      │ ║
+ ║ │ the agent gets:│ │ refresh, mount at│ │  routes · auth      │ │ an orchestrator│ │ service: one     │ ║
+ ║ │ briefing,      │ │ /run/credentials;│ │  providers; keys    │ │ asks, the host │ │ process per user;│ ║
+ ║ │ policy, launch │ │ the token        │ │  never leave the    │ │ serves;        │ │ jobs on intervals│ ║
+ ║ │ wrapper, home, │ │ interface:       │ │  host               │ │ delegation_    │ │ with timeouts ·  │ ║
+ ║ │ who it is; its │ │ provide_token ·  │ │ container/          │ │ serve; its     │ │ cache · compose  │ ║
+ ║ │ SDK, CLI       │ │ token            │ │  forward.py         │ │ client         │ │ get · subscribe ·│ ║
+ ║ │                │ │                  │ │                     │ │                │ │ want · refresh · │ ║
+ ║ │                │ │                  │ │                     │ │                │ │ action           │ ║
+ ║ └────────────────┘ └──────────────────┘ └─────────────────────┘ └────────────────┘ └──────────────────┘ ║
+ ║       (no service talks to another, but for the sandbox service's stage helpers)                        ║
+ ╚════════════════════════════════════════════════════╤════════════════════════════════════════════════════╝
+                                                      │ ONLY L3 uses L2 (strict)
+                                                      ▼
+ ╔═════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+ ║ L2  DOCKER ORCHESTRATION    src/orchestration/{host,container}/                                         ║
+ ║  host/       the host's Docker (the broker's client, or your own docker) · the image:                   ║
+ ║              its tag per variant, whether it needs building, one build at a time                        ║
+ ║  container/  entrypoint (as root) → setpriv → agent-setup (as node): two places to run                  ║
+ ║              a script during the boot, which the image fills                                            ║
+ ╚════════════════════════════════════════════════════╤════════════════════════════════════════════════════╝
+                                                      │ ONLY L2 talks to L1 (strict)
+                                                      ▼
+ ╔═════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+ ║ L1  BROKER   src/broker/        root · socket-activated · typed {"v":1,"op":…} API                      ║
+ ╚════════════════════════════════════════════════════╤════════════════════════════════════════════════════╝
+                                                      ▼
+                                                 Docker daemon
 
   beside the layers:  src/common   where the checkout is · a refusal (Die) · a line said (say)
                                    layers 3, 4 and 5 may use it; it uses nothing
@@ -154,8 +166,8 @@ The rules, which [tests/test_architecture.py](tests/test_architecture.py) holds 
   has no such split: its files are in `src/broker` itself. Neither names the other's files, and the image copies only
   `container/` directories, each under the path it has in the checkout
   (`/usr/local/lib/sandbox/<component>/container`).
-- **Plugins and agents do not talk through variables.** They share one shell on the host and the
-  container's environment, so they could. A plugin or an agent reads only its own variables (it
+- **Plugins and agents do not talk through variables.** A run's bash stages share one shell on the
+  host, its `plugin.py` hooks one process, and all of them the container's environment, so they could. A plugin or an agent reads only its own variables (it
   sets them, or its manifest declares them), what the core hands every stage (below), and the
   machine's own environment. A variable another plugin or agent sets or declares is theirs: what
   several need belongs to the core.
@@ -195,12 +207,13 @@ the code to it.
 | 2 | [src/orchestration](src/orchestration) | `sandbox_docker.py` (the host's Docker: the broker's only client, or your own docker), `image.py` (tag, inputs, one build at a time) | `entrypoint.sh` (the agent's user, `/workspace`, the root stage, the drop to `node`), `agent-setup.sh` (the agent stage), `sandbox-node-bins.sh` |
 | 3 | [src/services/sandbox](src/services/sandbox) | its stage helpers: `spec.sh` (what a host stage is sourced with: `pass_*`, `sibling_pass`, `sandbox_docker`, `after_host_stages`, `on_exit`, `die`), `docker.py` (the host's Docker for a plugin's own script); the sandbox itself, for the driver interface alone: `stage.py` (a host stage as a process), `sandbox.py` (a run's image and container: built, started, removed), and the [session daemon](#the-session-daemon): `sessions.py` (every held run and its conversation), `daemon.py` (serves them on a socket), `client.py` (asks it), `holder.py` (holds one session's process) | `chat-wire.mjs`, the wire the agents' chat bridges speak (a stage helper: an agent may use it) |
 | 3 | [src/services/agent](src/services/agent) | `agent-service.sh`: the agent's home for a sibling container (`AGENT_HOME_SPEC`), credentials a plugin brings (`agent_auth_provide`) | `agent-service.sh`: the briefing (`agent_brief`), the tools (`agent_mcp_server`, `agent_mcp_tool_limit`, `mcp_tools.py`), the managed policy (`agent_settings_add`, `merge-settings.py` over `settings-base.json`), the launch command (`agent_launch_wrap`), who the agent is (`agent_identity`); `chat-bridge.mjs`, how a chat bridge finds its agent's SDK and CLI |
-| 3 | [src/services/credentials](src/services/credentials) | `credentials.sh`: `register_credential`, minted once every host stage is done, refreshed for the life of the run | the files at `/run/credentials` (a read-only mount) |
+| 3 | [src/services/credentials](src/services/credentials) | `credentials.sh`, `credentials.py`: `register_credential`, minted once every host stage is done, refreshed for the life of the run; `tokens.py`, the [token interface](#the-token-interface) (`provide_token`, `token`) | the files at `/run/credentials` (a read-only mount) |
+| 3 | [src/services/poll](src/services/poll) | the [polling service](#the-polling-service): `daemon.py` (one process per user: the jobs it was handed, on their intervals, with their timeouts; the cache; `get`, `subscribe`, `want`, `refresh`, `action`), `compose.py` (a project's view from its sources' results: priority, then tie and map), `client.py` (asks it, starting it where none runs) | — |
 | 3 | [src/services/delegation](src/services/delegation) | `contract.py`: the delegation contract (the requests an orchestrator's agent may make of the sessions of its project group, and their answers); the service's side of it (where it listens, `open` and `close`); `delegation.sh` (`delegation_serve`, a stage helper: asks the user's service for the run's socket, mounts it read-only at `/run/delegation`, closes it with the run; where the service does not answer, the run is refused with its caller's `--how-to-start`, as the core names no driver that serves it) | `delegation.py`, the contract's client: what a plugin's tool asks through |
 | 3 | [src/services/credproxy](src/services/credproxy) | `credential-proxy.sh` (`credential_proxy_serve`), `proxy.py`: see [The credential proxy](#the-credential-proxy) | `credential-proxy.sh` (`credential_proxy_forward`), `forward.py` |
-| 4 | [src/interfaces/plugin](src/interfaces/plugin) | `plugins.py` (which plugins run), `plugins.sh` (sources their `host.sh` and `web.sh`; `web_*`, `plugin_siblings`, `plugin_spec`), `config.sh` (`plugin_config`) | `plugins.sh` (runs their `root-init.sh` and `agent-init.sh`, hands their `settings.json` to the agent service) |
+| 4 | [src/interfaces/plugin](src/interfaces/plugin) | `plugins.py` (which plugins run, and whether each is a `plugin.py` or a bash one), `api.py` (what `register(api)` is handed, and the run and view contexts its hooks, sources and actions get), `plugins.sh` (sources their `host.sh` and `web.sh` until those are removed; `web_*`, `plugin_siblings`, `plugin_spec`), `config.sh` (`plugin_config`) | `plugins.sh` (runs their `root-init.sh` and `agent-init.sh`, hands their `settings.json` to the agent service) |
 | 4 | [src/interfaces/agent](src/interfaces/agent) | `agents.py` (which agent runs, and its version), `agents.sh` (sources its `home.sh` and `host.sh`) | `agents.sh` (runs its `agent-init.sh` and `launch.sh`, says who it is, opens and closes its briefing) |
-| 5 | [src/interfaces/driver](src/interfaces/driver) | `config.py`, `scopes.py`, `auth.py`, `kernel.json` (the configuration, `REPO_URL` among it), `catalog.py` (what the sandbox ships, for a driver), `delegation.py` (the delegation contract, for the driver that serves it), `agents.py` (an agent's hooks, run for a driver), `runs.py` (a run, and what a driver may ask without starting one), `sessions.py` (the runs held on this machine, for a driver: a run as a session of the session daemon), `terminal.py` (a terminal attached to one), `stage.sh` (the host stages, in order) | `root-stage.sh`, `agent-stage.sh` (the boot's stages, in order) |
+| 5 | [src/interfaces/driver](src/interfaces/driver) | `config.py`, `scopes.py`, `auth.py`, `kernel.json` (the configuration, `REPO_URL` among it), `catalog.py` (what the sandbox ships, for a driver), `delegation.py` (the delegation contract, for the driver that serves it), `agents.py` (an agent's hooks, run for a driver), `runs.py` (a run, and what a driver may ask without starting one), `sessions.py` (the runs held on this machine, for a driver: a run as a session of the session daemon), `views.py` (the projects' views, for a driver: the polling service's client, and the jobs it runs: a project's catalog, one source or action call), `environment.py` (the host services' environment file), `terminal.py` (a terminal attached to one), `stage.sh` (the host stages, in order) | `root-stage.sh`, `agent-stage.sh` (the boot's stages, in order) |
 | — | [src/common](src/common) | `SANDBOX` (the checkout), `Die` (a refusal), `say` (a line said at once): for layers 3, 4 and 5 | — |
 
 A driver is anything that starts runs for someone: [drivers/cli](drivers/cli) is `run.sh`, a run
@@ -210,9 +223,42 @@ runs through: one long-running service per user, serving every orchestrator run 
 contract, started by its systemd unit (user or system) or by hand, never by a run. What each driver
 wants installed (its launchers, its units, its flags of `install.sh`) it declares itself in its
 `driver.json` (see [Anatomy of a driver](#anatomy-of-a-driver)). All three use the one driver
-interface: its Python (`interfaces.driver.host`: `config`, `scopes`, `auth`, `catalog`, `agents`, `runs`, `sessions`, `terminal`) in their own
+interface: its Python (`interfaces.driver.host`: `config`, `scopes`, `auth`, `catalog`, `agents`, `runs`, `sessions`, `views`, `terminal`) in their own
 process, and, for a run that must outlive them, a session: the same run as a process of its own
 (`runs.command()`, which takes `run.sh`'s arguments), held by the session daemon (`sessions`).
+What a project's plugins show (its pull requests and their CI, its issues, its branches) the web UI
+and the delegation service both read from the [polling service](#the-polling-service) (`views`),
+which runs each plugin's sources once for both.
+
+#### The host processes and their environment
+
+```
+ web UI server (drivers/web)     delegation service (drivers/orchestrator)    run.sh (drivers/cli)
+   │ sessions · views              │ sessions · views (wait_sessions)            │ sessions
+   │                               │      ▲ /run/delegation/<run>: a run's own   │ (in a terminal:
+   │                               │      │ socket, mounted into its container   │  its shell's env)
+   ▼                               ▼      │                                      ▼
+ session daemon   ~/.local/state/claude-sandbox/sessions/daemon.sock ─── holder.py, one per session
+   └─ a run as a process of its own: its host stage (stage.py), its image, its container
+ polling service  ~/.local/state/claude-sandbox/poll/daemon.sock
+   └─ one process per call: the driver interface's job (a project's catalog; one source; one action)
+      on the project's configuration without a role, under its plugin's timeout
+```
+
+Four host services run per user: the web UI server and the delegation service (each a driver's
+systemd unit, or started by hand), and the session daemon and the polling service (each started
+on demand by the first driver that asks, through the driver interface's `sessions` and `views`,
+and gone a minute after nobody asks). All four take their environment from one file,
+`~/.config/claude-sandbox/environment`, which `install.sh` writes on every run from its own
+(INST-88, INST-89): `PATH`, and `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` and
+`SANDBOX_DELEGATION_DIR` where it sets them. Each loads it itself, as the user, at start
+(`interfaces.driver.host.environment`, INST-90), over what it inherited; one of those the file lacks
+is unset. A missing file, or one that is a link, not the user's own or writable by others, stops
+the service with the file named (INST-91, INST-94): whoever writes it picks `PATH` for all four. No
+unit has systemd read it (`EnvironmentFile=`): systemd reads as root, and a link planted there would
+hand NAME the `NAME=VALUE` lines of a root-only file (INST-95). The units' own `PATH` (INST-69,
+INST-84, INST-86) stays, as what starts a service before it reads the file. `run.sh` in a terminal
+reads no file (INST-92): its runs take the shell's environment, as a session takes its starter's.
 
 #### The session daemon
 
@@ -291,9 +337,13 @@ a directory under `drivers/`.
 ```
 run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/runs.py, Python)
   ├─ loads the project's file, resolves the agent and the enabled plugins, validates config + capabilities
-  ├─ src/interfaces/driver/host/stage.sh (one bash, alive until the container is gone; its exit hooks run then)
-  │    ├─ the agent's home.sh, each enabled plugin's host.sh, then the agent's host.sh, add to the sandbox's spec (env, mounts, features)
-  │    └─ mints the credentials they registered, mounts them at /run/credentials (ro), refreshes them in the background
+  ├─ the host stage (the sandbox service's stage.py: one process, with stage.sh as its one bash, alive until the
+  │  container is gone; the on_exit hooks, Python and bash, run then)
+  │    ├─ the agent's home.sh, each enabled plugin's host stage in priority order (its plugin.py's on_start hooks, in
+  │    │  this process; or its host.sh, in the run's one bash), then the agent's host.sh, add to the sandbox's spec
+  │    ├─ runs what they left for after (after_host_stages), in the order registered
+  │    └─ mints the credentials they registered (asking the token interface's providers where a
+  │       plugin registered a token another provides), mounts them at /run/credentials (ro), refreshes them
   ├─ the sandbox service (src/services/sandbox/host/sandbox.py), handed the build args and the spec:
   │    docker build --build-arg AGENT=... --build-arg ENABLED_PLUGINS=... (skipped when nothing it reads changed)
   └─ sandbox.create + sandbox.start (the Docker broker, or your docker) → entrypoint.sh (root; layer 2)
@@ -427,15 +477,19 @@ executed), so their `export`s survive into the rest of the boot sequence.
 | Path | Runs as | When |
 |------|---------|------|
 | `plugin.json` | — | read on the host before anything else |
+| `plugin.py` | you | on the host: its `register(api)` declares its host hooks (run in the run's host stage, before `docker run`, and at its end), its sources and actions (run by the [polling service](#the-polling-service), each call a process of its own) and its token providers. See [`plugin.py`](#pluginpy--the-host-side-in-python) |
 | `install.sh` | root | image build, only if the plugin is enabled |
-| `host.sh` | you | on the host, before `docker run` |
-| `web.sh` | you | on the host, by `run.sh --web`, whenever the web UI draws the project |
+| `host.sh` | you | bash, until removed (see [Migration](#migration-to-python-host-sides)): on the host, before `docker run`. Not beside a `plugin.py` |
+| `web.sh` | you | bash, until removed: on the host, a source of its own for the polling service. Not beside a `plugin.py` |
 | `web/index.tsx` | your browser | the plugin's own part of the web UI, bundled with it when it is built (see [`web.sh`](#websh--web-stage-your-user)) |
 | `root-init.sh` | root | in the container, for setup that needs root |
 | `agent-init.sh` | `node` | in the container, just before Claude starts |
 | `settings.json` | — | merged into the managed policy at boot |
 | `bin/` | `node` | world-executable helpers (hook scripts, the agent stage's daemons), chmod 555 |
 | `tests/` | — | the plugin's tests (`unit/`, `integration/`), run by pytest (and vitest for `web/`); kept out of the image |
+
+A plugin's host side is either a `plugin.py` or the bash `host.sh` and `web.sh`, never both (PLG-15):
+a plugin is migrated in one step. Its container side is shell either way.
 
 Everything lands root-owned and read-only under `/opt/plugins`, so the agent does not edit its
 guardrails by accident. Guardrails only: the agent can be root in its container (the `docker`
@@ -516,8 +570,8 @@ the manifest, else `project`), and the setting is made in that layer's file and 
 
 | Layer | `scope` | File | For |
 |-------|---------|------|-----|
-| Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **General**, **Agents** and **Projects**) | what concerns every sandbox on this machine: the project groups (`"groups"`), an agent's config directory and whether it is mounted, its profiles (`.agents["<agent>"].profiles`: each a `name` and the agent's token and version; Claude's environment variables, DeepSeek's API URL too); the CA certificates; the role an issue's Resolve runs as (token-auth's `resolveRole`) |
-| Per project group | `group` | `~/.config/claude-sandbox/groups/<name>.json` (a group's row in the menu's **Projects**; optional) | what every project of the group, and the group's own run, shares: which agent runs and with which of its profiles (the sandbox's own `agent`, `agentProfile`), who works on the repo (git-workspace's `branchPrefix`, `userName`, `userEmail`, `branchGuard`) |
+| Machine-wide | `system` | `~/.config/claude-sandbox/settings.json` (the menu's **General**, **Agents** and **Projects**) | what concerns every sandbox on this machine: the project groups (`"groups"`), an agent's config directory and whether it is mounted, its profiles (`.agents["<agent>"].profiles`: each a `name` and the agent's token and version; Claude's environment variables, DeepSeek's API URL too); the CA certificates; the role an issue's Resolve runs as (github's `resolveRole`) |
+| Per project group | `group` | `~/.config/claude-sandbox/groups/<name>.json` (a group's row in the menu's **Projects**; optional) | what every project of the group, and the group's own run, shares: which agent runs and with which of its profiles (the sandbox's own `agent`, `agentProfile`), who works on the repo (git-workspace's `branchPrefix`, `userName`, `userEmail`, `branchGuard`), whether the github plugin runs (its switch), and the tokens of what runs without a role, the polling service's sources (token-auth's `pollTokens`) |
 | Per project | `project` | `~/.config/claude-sandbox/projects/<name>.json` (a project's gear) | everything else: its group (`"group"`, one of the system's, required), its repo, what it may do (sudo), its Node and setup, its dev server, its routes, where its notifications go |
 | Per role and group | `role` | a role in `~/.config/claude-sandbox/roles.json` (the menu's **Roles**) | for each project group, in the project file's shape: its authentication methods (token-auth's `tokens`) and where its work lands and on what (the sandbox's own `targetBranch`, `model` and `effort`, at the top of a group's part): `"groupSettings": {"<group>": {"plugins": { … }}}` |
 
@@ -585,6 +639,7 @@ settings and most plugins read theirs. The rest:
 | `default` | What applies while it is unset; shown as the placeholder or the switch's resting state; on a list of checkboxes, `"all"`: every box shown ticked. Informational: the owner still applies its own default. |
 | `placeholder` | An example value, for settings without a fixed default. |
 | `control` | A plugin's: the control its page code draws for the setting (its `web/index.tsx`'s `controls`, by this name) instead of its type's; the server still checks the value against its type. token-auth draws a github-app token's `permissions` so. |
+| `withoutRole` | On a list setting declaring `kinds` (AUTH-18): `true`, its entries fill their kinds' variables only where the configuration has no role (the polling service's), and a list without it only where it has one, so a run never takes them and a view never takes a role's. token-auth's `pollTokens` is one (TOK-54, TOK-55). |
 | `drawnBy` | Inside an object: the sibling field whose `control` draws this one too (token-auth's `allowedPaths`, under contents); the form draws it nowhere else. |
 | `required` | The value must be set (inside an `object`; a plugin's `requiredEnv` is marked as well). |
 | `pattern` | A regular expression a string must match whole. |
@@ -604,6 +659,77 @@ installations on the group's repos accepted, with the App's key, which never lea
 
 `tests/test_manifests.py` keeps the declarations sound: every setting has a key, unique to its
 owner, no two owners read the same variable, and no owner shows a setting in another's section.
+
+### `plugin.py` — the host side in Python
+
+A plugin's host side is Python: `plugin.py`, whose `register(api)` says what the plugin does on
+the host and does nothing itself (it may run in a run's host stage, in a job of the polling
+service, or both). What it registers is all the core takes of the plugin (PLG-14):
+
+```python
+# plugins/<name>/plugin.py: run on the host, as you
+def register(api):
+    api.on_start(start)                    # the run's host stage, in priority order (host.sh's place)
+    api.after_host_stages(settle)          # once every host stage is done, before the build
+    api.on_exit(tidy)                      # once the run's container is gone
+    api.source("pulls", 60, pulls, timeout=30)   # polled for the project's view: every 2..3600 s
+    api.action("close-pr", close_pr)       # an item's on_delete, once the page's user said yes
+    api.tie('if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end')
+    api.map(".")                           # a jq filter over lower-priority plugins' items
+    api.command("changes", ["host/changes.py"])   # web_command, web_server, web_on_status alike:
+    api.server(["host/vscode.py"])                # declarations the view carries to the web UI
+    api.on_status(["host/notify.py"])
+    api.provide_token("github-app", mint)  # the token interface: token-auth alone does this
+
+def start(run):
+    host = run.config(".host", "github.com")     # plugin_config: this plugin's section
+    run.pass_value("GH_HOST", host)              # every pass_* of host.sh, the same entries
+    run.register_credential("github-token", 2400, lambda: run.token("github-app", "repo"))
+
+def pulls(view):                           # view: the project's configuration without a role
+    token = view.token("github-app")       # None: no enabled provider (PLG-35); view.note says why
+    return {"run_items": [...], "notes": [...]}   # lists, run_items, session_items, live, branches, branches_error, notes
+
+def close_pr(view, arg):                   # arg is data: a pull request's number, checked here
+    ...                                    # returns nothing, or raises with what failed
+```
+
+**The run's context** (`run`, handed to `on_start`, `after_host_stages` and `on_exit` hooks) has
+every helper a `host.sh` has, with the same effect (PLG-21): `pass_env`, `pass_value`,
+`pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`,
+`plugin_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`,
+`credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `config` (`plugin_config`), `die`;
+`run.env` holds what the core hands every stage and the plugin's own declared variables, and
+`run.token(type, which)` asks the token interface. They are thin over the sandbox service's
+stage helpers (`spec.py`, beside `spec.sh`): one spec, whichever language added an entry.
+
+**The host stage** is one process per run (the sandbox service's `stage.py`), alive until the
+container is gone. It imports every enabled `plugin.py` and runs the host stages in priority order
+(ties by name), whichever the language (PLG-18): a `plugin.py`'s `on_start` hooks in-process, a
+`host.sh` sourced next into the run's one bash (`stage.sh`, driven step by step, reporting the spec
+entries it added). `after_host_stages` and `on_exit` hooks of both kinds run in the order they were
+registered (PLG-19, PLG-20). An exception or `die` in a hook stops the run, naming the plugin
+(PLG-22). A run's plugins share that process as `host.sh` files share one shell (SEC-29): no
+boundary between them, and none between runs, which never share it.
+
+**The view's context** (`view`, handed to sources and actions) is the project's configuration
+without a role (the system's, the group's, the project's: POLL-04): `view.config`, `view.env` (as
+`run.env`, without a run: no `RUN_ID`), `view.repo` (the core's `REPO_URL`), `view.token(type)`
+and `view.note(text)`. A source returns its part of the view, in the shape `web.sh`'s calls build
+(PLG-23); its interval (2 to 3600 s, PLG-24) is `web_poll`'s successor, its timeout 1 to 120 s,
+default 30 s (PLG-25). A source of what comes and goes within seconds (dev-server's demo, gcp-vm's
+VM) returns `live` items, each with its `run_id`, and asks for a short interval (2 s). An action
+succeeds by returning; what it raises is the message the page shows (PLG-28).
+
+**Tie and map** are jq filters, as `web_tie_items` and `web_map_items` take, but applied by the
+composer of the view, not in the plugin's process: once every source's last result is in, in
+plugin priority order, each to the items (and, a tie, the branches) of the plugins of a lower
+priority alone (PLG-29..PLG-31). A bash `web.sh`'s `web_tie_items` and `web_map_items` are recorded
+the same way rather than applied in its shell, so bash and Python plugins tie each other's items.
+
+A `plugin.py` imports no other plugin's code and reads no other plugin's settings or files
+(`tests/test_architecture.py`, as for the bash files); it may use the services' Python as a
+`host.sh` uses their shell (`services.sandbox.host.docker`, the agent service).
 
 ### `install.sh` — build stage (root)
 
@@ -628,7 +754,8 @@ can't perturb each other.
 
 ### `host.sh` — host stage (your user)
 
-Sourced in bash (`src/interfaces/driver/host/stage.sh`, which `run.sh` starts once it has resolved the run) with
+Bash, until removed ([Migration](#migration-to-python-host-sides)); a `plugin.py`'s `on_start` is
+its successor, with the same helpers. Sourced in bash (`src/interfaces/driver/host/stage.sh`, which `run.sh` starts once it has resolved the run) with
 your environment and the project's settings as their variables (your environment never sets
 one of those). Every enabled plugin's `host.sh`
 and then the agent's are sourced into that one shell: a variable one sets would be seen by the next,
@@ -692,17 +819,52 @@ Validation that can be done here should be done here: it runs before the build.
 #### Short-lived credentials
 
 A token derived from something long-lived — an App private key, your own cloud login — is
-token-auth's, never another plugin's: it is minted on the host, never in the container, and the
-container reads it under `/run/credentials`. A plugin that reads a file there requires the
-`token-auth` capability. See [Tokens](REQUIREMENTS.md#token-auth).
+token-auth's to mint, never another plugin's: it is minted on the host, never in the container, and
+the container reads it under `/run/credentials`. A plugin that needs one asks the
+[token interface](#the-token-interface) for it, naming no plugin, and goes on without one where no
+enabled plugin provides it. See [Tokens](REQUIREMENTS.md#token-auth).
+
+#### The token interface
+
+The credentials service's `tokens.py` (layer 3) relates a plugin that mints tokens to one that
+needs them, without either naming the other (PLG-33):
+
+- a **provider** registers itself for an authentication type in its `register(api)`:
+  `api.provide_token("github-app", mint)`. token-auth is the provider of `github-app` and
+  `gcp-service-account`. `mint(request)` gets the configuration the request is made in, the
+  core's `REPO_URL` and `which` (`"repo"`: the repo's token; `"all"`: every repo of the App,
+  read-only plus issues; `"granted"`: what the repo's token is granted, for a briefing) and returns
+  the token alone, never the authentication it is minted from (TOK-59);
+- a **consumer** asks `run.token(type, which)` in a run's hooks (usually inside a
+  `register_credential` function, so the first mint and every refresh ask again) or
+  `view.token(type)` in a source or action.
+
+Only a provider enabled in the configuration the request is made in answers (PLG-34): a run's
+(token-auth, enabled by its role's `tokens`) or the project's without a role (token-auth, enabled by
+its group's `pollTokens`, TOK-54). token-auth answers a run from its role's entry (its `access`,
+`permissions`, `allowedPaths`: TOK-35..TOK-40) and a configuration without a role from `pollTokens`,
+never the one from the other (TOK-55); a `pollTokens` github-app entry's permissions are its own
+`access`/`permissions`, default `write`, as a role's (TOK-56). It keeps a role-less token 40 minutes
+in `~/.cache/claude-sandbox/token-auth` (0700, files 0600; TOK-58), as the dashboard's has been kept.
+No enabled provider: the answer is none, with why (PLG-35, PLG-36), and the consumer goes on without
+(github: a note on the project, GH-21; no `gh` login in a run, GH-11). The run's token reaches the
+container only as the consumer registers it (`register_credential`, mounted at `/run/credentials`):
+github registers `github-token`, `github-token-all` and `github-permissions` (GH-03); a role-less
+token never enters a container (GH-22).
 
 ### `web.sh` — web stage (your user)
 
-Sourced by `run.sh --web`, which the web UI runs in a project to learn what to draw for it. The
-agent and the plugins are resolved exactly as for a run — same project settings — but nothing is validated, built or started, so keep it quick and never `die` over
-something a run would need. The web UI itself knows nothing about any plugin: it draws what these
-calls describe. Beside it, `run.sh --web` says the project's agent, its plugins and its repo (the
-core's `REPO_URL`), which Resolve names to a project group's run (WEB-182).
+Bash, until removed ([Migration](#migration-to-python-host-sides)); a `plugin.py`'s sources,
+actions, `tie`/`map` and declarations are its successor, and the calls below say what their results
+mean. A bash plugin's `web.sh` is a source of its own for the [polling service](#the-polling-service),
+named `web.sh`: sourced alone in a shell of its own, its interval its `web_poll` (else 300 s), with
+the project's configuration without a role, and nothing validated, built or started, so keep it
+quick and never `die` over something a run would need. Its `web_tie_items` and `web_map_items` are
+recorded as filters, which the view's composer applies (PLG-31); its on_delete actions run as the
+polling service's `action`, with `WEB_ACTION` and `WEB_ACTION_ARG` set (`web_action_done` says it
+succeeded). The web UI itself knows nothing about any plugin: it draws what these describe. Beside
+them, the view says the project's agent, its plugins and its repo (the core's `REPO_URL`), which
+Resolve names to a project group's run (WEB-182).
 
 The page has two places for what a plugin shows: **sections** of the project's panel (pull
 requests, issues, …) and a **session's window**, where an item is a small
@@ -714,17 +876,16 @@ any field a later plugin may read.
 
 | Call | Puts on the page |
 |------|------------------|
-| `web_list TITLE JSON_ARRAY` | a section of items; an item's `start` (`{label, task, role?}`) is a button starting a session on `task`, e.g. an issue's Resolve: as `role` where it names one (token-auth's issues carry its `resolveRole`), else as the role the user picks in a prompt (none with one role or none, WEB-177..WEB-179); a `role` that `roles.json` lacks starts nothing (WEB-180); a role that is an orchestrator for the project's group starts a new run of the group instead, its first message the project's name and repo before `task` (WEB-181, WEB-182) |
+| `web_list TITLE JSON_ARRAY` | a section of items; an item's `start` (`{label, task, role?}`) is a button starting a session on `task`, e.g. an issue's Resolve: as `role` where it names one (github's issues carry its `resolveRole`), else as the role the user picks in a prompt (none with one role or none, WEB-177..WEB-179); a `role` that `roles.json` lacks starts nothing (WEB-180); a role that is an orchestrator for the project's group starts a new run of the group instead, its first message the project's name and repo before `task` (WEB-181, WEB-182) |
 | `web_run_items JSON_ARRAY` | items shown only for the run a later plugin ties them to (`web_tie_items`): on that run's session row while one is listed (an item with a `branch`, a pull request's head, on that branch's heading in running now instead while the run runs, WEB-163), and an item with a `branch` also on the row of every other listed ended run working on that branch (WEB-161); with no run on it listed, an item naming a `section` (`Pull requests`, for a run's open one) shows under that title on the project's panel with a **Resume** button, any other nowhere. An item's `on_delete` (`{ask, action, arg}`) offers to tidy it up when its run's session is deleted (close the pull request) |
 | `web_session_item RUN_ID JSON_ITEM` | an item on that run's session row, shown while the page lists a session of the run |
 | `web_tie_items JQ_FILTER` | hands items listed so far (by plugins of a lower `priority`) to the run the filter names for each (a RUN_ID; `null` or `""` leaves the item be): such an item moves onto that run's session row while one is listed, else stays in its section with a **Resume** button. An item with a `branch` (tied or not) shows on the row of every listed ended run working on that branch, its run's own or the one it was started on, and on that branch's heading in running now, and leaves its section while any listed run works on it (WEB-161, WEB-162, WEB-163) |
 | `web_map_items JQ_FILTER` | rewrites every item listed so far (by plugins of a lower `priority`) |
-| `web_live_items FILE` | items from a JSON array in FILE, each with its `run_id`, on the row of that run's running session (on the dashboard, a demo's, an item with `demo` true, on its branch's heading instead: WEB-209); the server re-reads the file on every poll, so it suits what comes and goes within seconds (a run's demo server, see [Dev server](REQUIREMENTS.md#dev-server)); `{host}` in a `url` stands for the host name the page was opened by, `{hostport}` for that with its port; an item with a `port` and an `upstream` (`[address, port]` on this machine) is what the web UI's subdomain `<RUN_ID>-<port>.<host>` relays to |
+| `web_live_items FILE` | (bash only; a `plugin.py` returns `live` items from a source with a short interval instead) items from a JSON array in FILE, each with its `run_id`, on the row of that run's running session (on the dashboard, a demo's, an item with `demo` true, on its branch's heading instead: WEB-229); the server re-reads the file on every poll, so it suits what comes and goes within seconds (a run's demo server, see [Dev server](REQUIREMENTS.md#dev-server)); `{host}` in a `url` stands for the host name the page was opened by, `{hostport}` for that with its port; an item with a `port` and an `upstream` (`[address, port]` on this machine) is what the web UI's subdomain `<RUN_ID>-<port>.<host>` relays to |
 | `web_note TEXT` | one line saying why there is nothing to list |
 | `web_branches JSON_ARRAY` | the project's remote branches, each `{branch, date}` (its last commit's time), for the start box to put a session on; `web_tie_items` ties them to runs too, so a branch shows the session that pushed it |
 | `web_branches_failed TEXT` | why the branches could not be listed, which the start box says |
-| `web_poll SECONDS` | nothing: has the server describe the project at least this often, page or no page (see [Watching and starting](#watching-and-starting-web_poll-web_start)) |
-| `web_start JSON` | nothing: a session the server starts by itself, once per `key`, removed when its agent has finished |
+| `web_poll SECONDS` | nothing: the interval of this `web.sh` as a source of the polling service (2 to 3600 s; else 300 s); a `plugin.py`'s source names its own |
 | `web_on_status CMD [ARG]…` | nothing: a command the server runs on this machine each time one of the project's sessions changes status as its dot shows it (idle with background tasks running counts as working), with `{project, run_id, session, url, status, before}` as JSON on stdin; `url` is the session's page, a status is `starting`, `working`, `idle`, `question` or `null` once it ended (agent-status posts its webhook from it) |
 | `web_command NAME CMD [ARG]…` | a command the server runs in a run's checkout (its mirror, where a host.sh asked for one: `workspace_mirror`; none, nothing runs), with the run's id in `WEB_RUN_ID`, when the plugin's page code asks (`GET /api/sessions/<id>/plugins/<plugin>/commands/<NAME>[?arg=<value>]`); the page's `arg` comes last, as one argument in place of a last declared `{arg}`, which only a command that takes one declares (the server refuses an `arg` to a command without it, and runs none with it but no `arg`), and is data, never a flag or shell text the command interprets; the JSON it prints is the answer. The checkout is the agent's, `.git/config` included: run git there through `docker exec … sandbox-$WEB_RUN_ID`, never on this machine |
 | `web_server CMD [ARG]…` | an HTTP server of the plugin's for a run, started on the first request under `/plugins/<plugin>/<run id>/` and handed every such request (WebSockets too), behind the web UI's own guard; one for each run (`$WEB_RUN_ID`), listening on the unix socket `$WEB_SOCKET` under the base path `$WEB_BASE`. Deleting the run's last session stops it and runs `CMD` once more with `WEB_DELETE=1`, to remove what it kept for the run |
@@ -737,28 +898,13 @@ plugin. git-workspace lists a run's changed files that way (`web_command changes
 vs-code opens its checkout in VS Code (`web_server`).
 
 ```bash
-# plugins/token-auth/github-app/web.sh lists the pull requests, with their CI and `branch`, as a section;
-# plugins/git-workspace/web.sh, which owns the branch naming, then ties its own to their runs:
+# plugins/github/plugin.py's "pulls" source lists the pull requests, with their CI and `branch`;
+# plugins/git-workspace/web.sh (plugin.py, once migrated), which owns the branch naming, ties its own to their runs:
 web_tie_items 'if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end'
 ```
 
-### Watching and starting: `web_poll`, `web_start`
-
-Two calls of the web stage make a plugin more than something to look at. `web_poll 60` has the
-web server describe the project again at least every 60 seconds whether or not a page is open
-(`token-auth` does, for its pull requests' CI), so no webhook has to reach a server that sits
-behind a VPN. `web_start` asks for a session:
-
-```bash
-web_start '{"key": "#12@3f9c…", "task": "Review pull request #12 …", "env": {"GH_AUTH": "reviewer"}, "after_run": "0a1b2c"}'
-```
-
-The server starts it once per `key` of the plugin in the project (kept in
-`~/.local/state/claude-sandbox/started.json`, so a restart starts nothing twice), not while a
-session of the run `after_run` names is still listed, with `env` as settings of that run alone
-(`run.sh --set`) and `SANDBOX_STARTED_BY=<plugin>` for the plugin's own stages to tell. It is
-unattended: when its agent has finished its turn it is stopped and removed from the list; one
-that asks a question, or whose turn failed, stays for you.
+A project is polled whether or not a page is open (POLL-03), so a pull request's CI turning green
+is noticed without a webhook having to reach a server behind a VPN.
 
 ### `root-init.sh` — root stage (in the container)
 
@@ -940,6 +1086,86 @@ A route holds what [upstream-proxy's](REQUIREMENTS.md#upstream-proxy) do, and:
 Only a plugin's routes reach the run's other containers (`containers`: `siblings`, `both`), through
 `sibling_pass`; an agent's must say `"containers": "sandbox"`.
 
+## The polling service
+
+What a project's plugins show beyond its sessions (its pull requests with their CI, its issues,
+its branches, a run's demo) is the project's **view**. The [polling service](REQUIREMENTS.md#polling-service)
+([src/services/poll](src/services/poll)) keeps it, once for every driver: the web UI draws it, and
+the delegation service's `wait_sessions` reads a pull request's CI from it (ORC-97, ORC-110), so a
+project's sources run once however many pages, waits and drivers look (#229).
+
+**Where it runs.** One process per user (POLL-01), on `~/.local/state/claude-sandbox/poll/daemon.sock`
+in a directory only the user can reach (0700, refused where it is a link, not the user's or open
+to others: POLL-23), never mounted into a container (POLL-24). The driver interface's `views`
+client starts it where none answers, as `sessions` starts the session daemon, and it exits 60 s
+after its last client went (POLL-02). A run never starts it. A client of newer code has an older
+service make way, as with the session daemon. It loads the host services' environment file
+(INST-90) and runs every call with that environment less every setting (POLL-21); a client whose
+`SANDBOX_PROJECTS_DIR` or `SANDBOX_AUTH_FILE` resolves elsewhere is refused, both paths named
+(POLL-22), so one view per project is shared only by clients that mean the same project.
+
+**It knows no plugin** (layer 3). Whoever starts it hands it the driver interface's job command
+(`python -m interfaces.driver.host.views job …`, in the uv environment), and it runs, as a process
+of its own each (POLL-10), with stdout one JSON document:
+
+| Job | What the driver interface does in it |
+|-----|--------------------------------------|
+| `catalog P` | resolves project P's configuration without a role (POLL-04), loads its enabled plugins (their `register(api)`; a bash one's `web.sh` is one source, `web.sh`) and prints its agent, its plugins and repo, each source (plugin, name, priority, interval, timeout), the tie and map filters and the declarations (commands, servers, status commands). An exception in a `register` is a note, the other plugins described (PLG-17) |
+| `source P PLUGIN NAME` | the same configuration, then that one source (a `plugin.py`'s function, or the bash `web.sh` in a shell of its own): its result |
+| `action P PLUGIN NAME ARG` | that plugin's action with ARG as data (a `plugin.py`'s function; a bash `web.sh` with `WEB_ACTION`, `WEB_ACTION_ARG`): done, or what failed |
+
+It runs a project's catalog when the project is first asked about and again before the next call
+once the project's file, its group's settings or `settings.json` changed (POLL-05), and drops a
+project whose file is gone (POLL-03).
+
+**Scheduling.** Once asked about (`get`, `subscribe`, `want`), a project's sources run at their
+own intervals, page or no page, until its file is gone or the service exits (POLL-03). A `want`
+(a project, optionally a source, optionally an interval, clamped to 2..3600 s: POLL-08) lasts while
+its client's connection is open (POLL-07) and can only make a source run more often: the shortest of
+its own interval and the open wants' applies (POLL-06). One call of a project's source runs at a
+time (POLL-09); a call past its timeout (the source's, 1..120 s, default 30 s; 30 s for an action)
+is killed (POLL-11), and a failed or killed call leaves the source's last result standing, with a
+note naming the plugin, the source and why (POLL-12).
+
+**Cache and composition.** For each project, each source's last result and when, in memory alone
+(POLL-20). The view (`compose.py`) is those results laid together in plugin priority order (ties by
+name), then each plugin's tie and map filters in priority order, each applied to the items of the
+plugins of a lower priority alone (PLG-29..PLG-31), with the catalog's agent, plugins, repo and
+declarations and the notes: the shape the page has always drawn (`lists`, `run_items`,
+`session_items`, `live`, `branches`, `branches_error`, `notes`, `commands`, `servers`,
+`on_status`, `checkout`, `agent`, `plugins`, `repo`). Until a source of the project answers, the
+view says it is not described yet (POLL-15).
+
+**Its API**: one JSON line a request, as the session daemon's.
+
+| Request | Answer |
+|---------|--------|
+| `hello {projects_dir, auth_file}` | refused where they differ from the service's (POLL-22) |
+| `get {project}` | the view as last composed, without waiting (POLL-14) |
+| `subscribe {project}` | the view now, then again on the connection each time it changes (POLL-16) |
+| `want {project, source?, seconds?}` | nothing; lasts while the connection is open (POLL-06..POLL-08) |
+| `refresh {project, source?}` | once each source called has answered or been killed (POLL-17) |
+| `action {project, plugin, name, arg}` | done, or its message; then that plugin's sources are refreshed (POLL-18). An action of a plugin not enabled, or not registered, is refused (POLL-19) |
+
+It takes nothing else from a client: a project of its projects directory, names of what the
+catalog lists, an interval and an action's argument, which reaches the action as data (POLL-25).
+
+**Who reaches it**, through the driver interface's `views` alone (drivers use nothing else):
+
+- **The web UI server** wants every project of its projects directory, naming no interval, for as
+  long as it runs, and subscribes to each (WEB-232): `state.described` is what the pushes said.
+  `GET /api/projects/<name>` answers it and runs nothing (WEB-233); the cleanup offers refresh the
+  session's project first (WEB-234), and a yes to an `on_delete` is `views.action`. Live items come
+  in the view like any; the web UI keeps re-reading a bash plugin's `web_live_items` file until that
+  plugin is migrated.
+- **The delegation service**, while a `wait_sessions` call is open, wants the projects of the
+  sessions it waits on, naming no interval (ORC-111), and reads each session's pull request and its
+  CI from their views (ORC-110): it runs no plugin code, so an orchestrator's agent can make the host
+  poll neither another project nor more often than the plugins declare.
+
+`run.sh --web` and `--web-action`, which ran every `web.sh` of a project at each ask, are gone: the
+polling service is the one place a project's sources run.
+
 ## The web server
 
 ### How the server is built
@@ -981,7 +1207,7 @@ plugin lists that is not of the page's shape (no `url`, say) is left out, with a
 |---|---|
 | `GET /api/state` | the projects, the roles, and every session: what the dashboard draws, in one call |
 | `GET`, `POST /api/projects` | the projects' names; a new one, `{name, group, repo}` (201) |
-| `GET`, `DELETE /api/projects/<name>` | what its plugins describe (lists, items, its agent); delete it (409 while it has sessions) |
+| `GET`, `DELETE /api/projects/<name>` | its view, as the polling service last composed it (lists, items, its agent; nothing run for it); delete it (409 while it has sessions) |
 | `GET`, `PUT /api/projects/<name>/config` | its settings, with what every plugin and agent declares; save them (the body is the file's JSON) |
 | `GET`, `POST /api/sessions` | every session; a new one, `{project, kind: run\|resume, run_id?, task?, images?, role?}` (201: a run as `role`, any, the first without) |
 | `GET`, `DELETE /api/sessions/<id>` | one session; delete it, stopped first, `{tidy: [url…]}` tidying up those of its items too; deleting an orchestrator's run deletes the sessions it started too (ORC-103) |
@@ -1007,6 +1233,23 @@ plugin lists that is not of the page's shape (no `url`, say) is left out, with a
 | `GET /api/agents/<name>/sign-in-status` | `{signedIn}` |
 | `GET /api/agents/<name>/suggestions` | what the agent's `suggest` prints: `{key: [name, ...] or why there are none}` |
 | `POST /api/server/sync` | pull main, run `install.sh` (no root: what the host then lacks, it says, with the `install-host.sh` command), restart under systemd |
+
+## Migration to Python host sides
+
+The redesign runs in phases; a phase leaves everything working. A plugin's host side is either a
+`plugin.py` or the bash `host.sh` and `web.sh`, never both (PLG-15), so each plugin moves in one
+step; while any bash plugin is left, the host stage and the polling service run both kinds,
+interleaved by priority. The container side stays shell throughout, and the agents keep their
+bash `home.sh` and `host.sh` (not part of this redesign).
+
+| Phase | What | Requirements |
+|-------|------|--------------|
+| 0 | The host services' environment file: written by `install.sh`, loaded by the web UI server, the delegation service and the session daemon | INST-88..INST-95 |
+| 1 | The Python plugin interface: `plugin.py`, `register(api)`, the host hooks and every helper, sources, actions, tie and map, declarations; Python and bash host stages interleaved in one host-stage process; bash ties and maps recorded, applied by `compose.py`; `run.sh --web` runs both kinds once each and composes | CFG-14, PLG-14..PLG-32, SEC-28, SEC-29 |
+| 2 | The token interface; token-auth to `plugin.py` (provider, `pollTokens`), its GitHub side out; the `github` plugin (`plugin.py`: host hooks, sources, close-pr; container: `gh`, git credentials, briefing) | PLG-33..PLG-36, TOK-21, TOK-33, TOK-50, TOK-54..TOK-60, GH-01..GH-22, CFG-16, SET-15, PLG-05, WEB-176 |
+| 3 | The polling service; the web UI and the delegation service read from it; `run.sh --web`/`--web-action` removed; the polling service loads the environment file | POLL-01..POLL-25, WEB-38, WEB-163, WEB-232..WEB-234, ORC-97, ORC-110, ORC-111, SEC-30 |
+| 4 | Every other plugin to `plugin.py` (dev-server's and gcp-vm's live items as 2 s sources) | PLG-37, MIR-07 |
+| 5 | The bash host side removed: `plugins.sh`'s `web_*` and plugin sourcing, `stage.sh`'s plugin part (the agents' stay) | PLG-38, PLG-39 |
 
 ## The Docker broker
 
@@ -1073,10 +1316,10 @@ sits beside it, each kind in a directory of its own.
 | [Dockerfile](Dockerfile) | image: base tools, agent install stage, plugin install stage, the core's `container/` sides, permissions |
 | [src/broker/](src/broker) | **layer 1, the Docker broker**: `sandbox_api.py` (the typed operations, their checks and the `docker` argv, shared with the client), `broker.py` (the root service that runs them for the sandboxes' user; see [The Docker broker](#the-docker-broker)) |
 | [src/orchestration/](src/orchestration) | **layer 2, Docker orchestration**, which only the services use: `host/` (the host's Docker: `sandbox_docker.py`, the broker's client or your own docker; `image.py`), `container/` (**from started container to running agent**: `entrypoint.sh`, `agent-setup.sh`) |
-| [src/services/](src/services) | **layer 3, what plugins, agents and the driver interface share**: `sandbox/` (a run's sandbox: its stage helpers, what a host stage is sourced with, `pass_*`, `on_exit`, `sandbox_docker`; `chat-wire.mjs`, the chat events the agents' `chat.mjs` speak and the web UI draws; and, for the driver interface alone, the host stage as a process, the run's image and container, and the session daemon, which holds every run that outlives its starter and keeps its conversation), `agent/` (what plugins say to the agent: briefing, managed policy, launch wrapper, MCP servers; `chat-bridge.mjs`, how a chat bridge finds its agent's SDK and CLI), `credentials/` (short-lived tokens minted on the host), `credproxy/` (the credential proxy), `delegation/` (the contract between an orchestrator's agent and what serves it on the host) |
-| [src/interfaces/plugin/](src/interfaces/plugin), [src/interfaces/agent/](src/interfaces/agent) | **layer 4, what a plugin and an agent are written against**: which of them run (`host/plugins.py`, `host/agents.py`), what their `host.sh` / `web.sh` are sourced with (`host/plugins.sh`: `web_*`, `plugin_config`; `host/agents.sh`), what runs their stages in the image (`container/`) |
+| [src/services/](src/services) | **layer 3, what plugins, agents and the driver interface share**: `sandbox/` (a run's sandbox: its stage helpers, what a host stage is sourced with, `pass_*`, `on_exit`, `sandbox_docker`; `chat-wire.mjs`, the chat events the agents' `chat.mjs` speak and the web UI draws; and, for the driver interface alone, the host stage as a process, the run's image and container, and the session daemon, which holds every run that outlives its starter and keeps its conversation), `agent/` (what plugins say to the agent: briefing, managed policy, launch wrapper, MCP servers; `chat-bridge.mjs`, how a chat bridge finds its agent's SDK and CLI), `credentials/` (short-lived tokens minted on the host, and the token interface between a plugin that mints them and one that needs them), `credproxy/` (the credential proxy), `delegation/` (the contract between an orchestrator's agent and what serves it on the host), `poll/` (the polling service: every project's view, its plugins' sources run once for every driver) |
+| [src/interfaces/plugin/](src/interfaces/plugin), [src/interfaces/agent/](src/interfaces/agent) | **layer 4, what a plugin and an agent are written against**: which of them run (`host/plugins.py`, `host/agents.py`), what their `plugin.py` is handed (`host/api.py`) and their `host.sh` / `web.sh` are sourced with until removed (`host/plugins.sh`: `web_*`, `plugin_config`; `host/agents.sh`), what runs their stages in the image (`container/`) |
 | [src/common/](src/common) | **beside the layers**: the checkout's path, a refusal (`Die`), a line said (`say`), for layers 3, 4 and 5 |
-| [src/interfaces/driver/](src/interfaces/driver) | **layer 5, what a driver is written against, and where a run is put together**: project config and settings (`host/config.py`, `scopes.py`), named authentications (`auth.py`), the sandbox's own settings (`kernel.json`), the run (`runs.py`), the runs held on this machine (`sessions.py`), the delegation contract for the driver that serves it (`delegation.py`), the drivers' manifests as the installers take them and what they install of each (`installer.py`, the standard library alone, run with the system's `python3 -I`), its host stages in order (`stage.sh`), the boot's stages in order (`container/`) |
+| [src/interfaces/driver/](src/interfaces/driver) | **layer 5, what a driver is written against, and where a run is put together**: project config and settings (`host/config.py`, `scopes.py`), named authentications (`auth.py`), the sandbox's own settings (`kernel.json`), the run (`runs.py`), the runs held on this machine (`sessions.py`), the projects' views (`views.py`: the polling service's client and its jobs), the host services' environment file (`environment.py`), the delegation contract for the driver that serves it (`delegation.py`), the drivers' manifests as the installers take them and what they install of each (`installer.py`, the standard library alone, run with the system's `python3 -I`), its host stages in order (`stage.sh`), the boot's stages in order (`container/`) |
 | [drivers/cli/](drivers/cli) | the command line driver: `driver.json` (the `claude-sandbox` launcher), `run.sh` (the launcher, in the uv environment), `main.py` (a run as a session with this terminal attached; `--list`, `--attach`, `--stop`: the sessions held on this machine) |
 | [drivers/orchestrator/](drivers/orchestrator) | the orchestrator driver: `driver.json` (its unit, `claude-sandbox-orchestrator.service`, which may run as a system unit), `main.py`, one long-running service per user, opening each orchestrator run's socket as its host stage asks and serving its agent the delegation contract there, checking every request; `serve.sh` starts it in the uv environment (its systemd unit's command, user or system) |
 | [drivers/web/](drivers/web) | **the web UI's server**, a driver: `driver.json` (the `claude-sandbox-web` launcher and unit, `--no-web`, `--bind`), `setup.sh` (builds `web/`), `main.py` (starts it), `api/` (the routes by resource, and their shapes in `api/models.py`), `front.py` and `proxy.py` (the guard, a tunnel to a plugin's server such as `code serve-web`, demo subdomains), `domain/` (sessions, projects, plugins, authentications, sign-ins: what the server is about, HTTP aside), `infra/` (paths, the plugin servers' sockets, files written in one step), `serve.sh` (starts it in the uv environment), `serve-oauth.sh` (the same behind Google sign-in) |
@@ -1230,13 +1473,14 @@ enabled plugins' `install.sh` execute and a disabled plugin's dependencies stay 
 
 ### Plugin priorities and flags
 
-From `plugins/*/plugin.json` (priority orders the plugins; sibling: also handed to dev-server's sibling container; enabledBy: `settings` = no switch, runs once a setting is given).
+From `plugins/*/plugin.json` (priority orders the plugins; github's 12 puts its pull requests before git-workspace's tie (20) and its git credentials before git-workspace's clone; sibling: also handed to dev-server's sibling container; enabledBy: `settings` = no switch, runs once a setting is given).
 
 | Plugin | Priority | Sibling | enabledBy |
 |--------|---------:|---------|-----------|
 | ca-certs | 1 | true | switch |
 | netbird | 5 | — | switch |
 | token-auth | 10 | — | settings |
+| github | 12 | — | switch (group) |
 | upstream-proxy | 15 | true | settings |
 | vs-code | 15 | — | switch |
 | data-mounts | 15 | — | switch |
@@ -1251,7 +1495,8 @@ From `plugins/*/plugin.json` (priority orders the plugins; sibling: also handed 
 
 ### Plugin implementation files
 
-- token-auth: tokens minted and refreshed by `src/services/credentials/host/credentials.sh`; `gh` wrapper `github-app/bin/gh`.
+- token-auth: `plugin.py` (its host hooks: the kinds' checks, `PUSH_PATHS`, the gcp-service-account credentials; its token providers for `github-app` and `gcp-service-account`), each kind's minter; tokens registered with the credentials service are minted and refreshed by it.
+- github: `plugin.py` (registers the run's `github-token`, `github-token-all` and `github-permissions`, asked of the token interface; its sources `pulls`, `issues`, `branches` every 60 s; its action `close-pr`), `github.py` (GitHub's API through `requests`, with the token the view was given), `install.sh` (`gh`), `agent-init.sh` (`gh` logged in, git's credentials through `gh`, the briefing), the `gh` wrapper `bin/gh` (`--base`, the token by repo).
 - dev-server: its MCP tools, `bin/mcp-server`, over `bin/sandbox-server`.
 - orchestrator: its MCP server `bin/orchestrator-mcp`; the user's orchestrator service on the HOST (`drivers/orchestrator`) opens the run's socket for it (`delegation_serve`).
 - gcp-vm: a broker on the HOST (`host/broker.py`, one per run); its `start` tool is `bin/mcp-server`, over `vm up`.
@@ -1260,9 +1505,20 @@ From `plugins/*/plugin.json` (priority orders the plugins; sibling: also handed 
 ### token-auth kinds layout
 
 Each kind keeps what it needs in a folder of its own under `plugins/token-auth/`: its minter
-(`mint.py`), run on the host, and what the container needs (`install.sh`, `agent-init.sh`, `bin/`).
+(`mint.py`), run on the host, and what the container needs of it (gcp-service-account's
+`install.sh`, `agent-init.sh`, `bin/`: the Google identity). The github-app kind has no container
+side: what the container does with GitHub tokens (`gh`, git, the briefing) is the github plugin's.
 Only the configured kinds' tools are built into the image (`TOKEN_AUTH_KINDS`); with no tokens the
 plugin builds in and mints nothing.
+
+### github: the token-auth split
+
+token-auth keeps the credentials: minting, caching, permissions (a role's `tokens`, a group's
+`pollTokens`, the permissions form). The github plugin, a group-scope switch (GH-01), keeps what is
+GitHub's: the run's `gh` and git, logged in with the tokens it asks the token interface for, the
+briefing, and the project's pull requests (with their CI rollup, GH-14), issues (with Resolve, as
+its system-scope `resolveRole`, GH-19), branches and close-pr. A `.plugins["token-auth"].resolveRole`
+left in `settings.json` is ignored (GH-20): no migration.
 
 ### token-auth resolution and first mint
 
@@ -1282,7 +1538,7 @@ See the `gcs` route in [.claude-sandbox.example.json](.claude-sandbox.example.js
 
 The agent controls it with its `dev-server` MCP tools (`status`, `start`, `stop`, `restart`, `log`: `bin/mcp-server`), which run `/opt/plugins/dev-server/bin/sandbox-server start|stop|restart|status|log`, as you can in its shell. With the project's `run` false (DEV-93), `host.sh` starts neither that server nor the demo. And, with a `port` and `run` not false, for you: once the run's container is up, its `host.sh` starts a sibling container, `sandbox-demo-<RUN_ID>`, from the same image, with the run's checkout (`vs-code`'s mirror) at `/workspace`. There `plugins/dev-server/bin/demo-server` runs the `demoSetup` commands once (what the demo needs and the sandbox must not have: credentials of its own, seed data), then the same command, restarted whenever a file the agent edits changes.
 
-Only a run whose role has `demo` on gets the demo (DEV-74), and only one running session per branch of a project (DEV-80..DEV-92). The lock is checked where every start passes, the session daemon (the web UI, run.sh and the delegation service alike), before any container of the run starts, so that a refused start leaves nothing behind and two starts at once cannot both win. It is not kept apart from the sessions: who holds a branch's lock is read from the running sessions the daemon lists (their project, branch, role and whether they have a demo), so a session that died, or whose container is gone, holds nothing, and there is no lock file to clean up. The driver interface works out whether a run has a demo before it asks the daemon to start it (`runs.demo`: the run's configuration, as the run itself reads it, and the plugins' manifest `demo`), and with it the locks its session holds (`sessions.demo_locks`): its project's branch, and for a per-run branch the run whose id it carries; a session on a branch of its own, not known yet, holds its run's. The daemon keeps a session's locks with it (`meta.json`) and refuses a start that would take one a running session holds (Conflict), under its one lock, before the session is made. A per-run branch (GW-04) carries the RUN_ID, so no other session can contend for it before its session is listed with it. On the dashboard the demo is a tag on the branch's heading in running now (WEB-209), never an item in the session's window: while the session's branch is not known, the dashboard shows no demo tag at all, and the chat's demo button reaches it (WEB-211).
+Only a run whose role has `demo` on gets the demo (DEV-74), and only one running session per branch of a project (DEV-80..DEV-92). The lock is checked where every start passes, the session daemon (the web UI, run.sh and the delegation service alike), before any container of the run starts, so that a refused start leaves nothing behind and two starts at once cannot both win. It is not kept apart from the sessions: who holds a branch's lock is read from the running sessions the daemon lists (their project, branch, role and whether they have a demo), so a session that died, or whose container is gone, holds nothing, and there is no lock file to clean up. The driver interface works out whether a run has a demo before it asks the daemon to start it (`runs.demo`: the run's configuration, as the run itself reads it, and the plugins' manifest `demo`), and with it the locks its session holds (`sessions.demo_locks`): its project's branch, and for a per-run branch the run whose id it carries; a session on a branch of its own, not known yet, holds its run's. The daemon keeps a session's locks with it (`meta.json`) and refuses a start that would take one a running session holds (Conflict), under its one lock, before the session is made. A per-run branch (GW-04) carries the RUN_ID, so no other session can contend for it before its session is listed with it. On the dashboard the demo is a tag on the branch's heading in running now (WEB-229), never an item in the session's window: while the session's branch is not known, the dashboard shows no demo tag at all, and the chat's demo button reaches it (WEB-231).
 
 ### Orchestrator: tools and delegation contract
 
@@ -1290,7 +1546,7 @@ Only a run whose role has `demo` on gets the demo (DEV-74), and only one running
 
 ### Orchestrator: delegation service
 
-- **What serves it** is [drivers/orchestrator](drivers/orchestrator): one long-running service per user, `claude-sandbox-orchestrator.service`, a unit its `driver.json` declares and marks `system` (`install.sh` registers the systemd user unit; without a systemd user session, as when the web UI is a system service, `sudo ./install-host.sh --user NAME --checkout DIR` registers a system unit run as NAME, which `install.sh` then leaves be; or `drivers/orchestrator/serve.sh` by hand). It listens in `/tmp/claude-sandbox-delegation-<uid>` whatever started it, so a systemd service and a login shell find the same one (`$SANDBOX_DELEGATION_DIR` says elsewhere); as anyone may make that directory first, a client asks nothing there unless it is the user's alone (0700, not a link), and the service refuses to start in it otherwise. A run never starts it: the plugin's host stage (`delegation_serve`, the delegation service's) asks it to `open` a socket of the run's own, mounts the directory it answers with, and asks it to `close` it once the run is over (it also closes it by itself once the run's host stage is gone). [...] What it opened it keeps in `state/`, so a restart of the service opens the sockets again where the containers have them. It reaches the sessions through the driver interface's `sessions` (the session daemon), and checks every request on the host. Two ops reach further on the host, both through the driver interface and both with the run's starter's environment, as the web UI does the same for the same projects: `delete` runs `agents.forget_run` for a run whose last session it removed (each agent's `forget-run.sh`, which deletes what it kept of the run on this machine, as the dashboard's Delete does; the web server, which sees the run's last session go, ends the run's plugin servers itself: `follow()` in `drivers/web/domain/sessions.py`), and `wait` runs `run.sh --web --project P` (the project's enabled plugins' web stages, plugin code on the host) for the CI of the pull requests on its sessions' branches, in a background thread, one at a time per project, no oftener than the project's plugins ask (`web_poll`, else every 300 s). **What that means for security:** neither runs anything the container wrote or names but a project and a session (SEC-08, SEC-11): the project is one of the group's and of a session the orchestrator started (ORC-65), the run id that session's, and what runs is the user's installed plugin and agent code, never a path or an argument of the container's; what the container controls is only which of its own sessions, and when. It cannot make the host work harder than that: a run has one `wait` open at a time (a new one ends the open one, which answers `[]`), which holds one thread of the service and looks at the session daemon once a second, and a project is described no oftener than its plugins asked, however many waits there are. A shared cache of the pull requests' CI, which the web UI and the service would both read, is left for later: for now each describes the projects it needs.
+- **What serves it** is [drivers/orchestrator](drivers/orchestrator): one long-running service per user, `claude-sandbox-orchestrator.service`, a unit its `driver.json` declares and marks `system` (`install.sh` registers the systemd user unit; without a systemd user session, as when the web UI is a system service, `sudo ./install-host.sh --user NAME --checkout DIR` registers a system unit run as NAME, which `install.sh` then leaves be; or `drivers/orchestrator/serve.sh` by hand). It listens in `/tmp/claude-sandbox-delegation-<uid>` whatever started it, so a systemd service and a login shell find the same one (`$SANDBOX_DELEGATION_DIR` says elsewhere); as anyone may make that directory first, a client asks nothing there unless it is the user's alone (0700, not a link), and the service refuses to start in it otherwise. A run never starts it: the plugin's host stage (`delegation_serve`, the delegation service's) asks it to `open` a socket of the run's own, mounts the directory it answers with, and asks it to `close` it once the run is over (it also closes it by itself once the run's host stage is gone). [...] What it opened it keeps in `state/`, so a restart of the service opens the sockets again where the containers have them. It reaches the sessions through the driver interface's `sessions` (the session daemon), and checks every request on the host. Two ops reach further on the host, both through the driver interface: `delete`, with the run's starter's environment as the web UI does the same, runs `agents.forget_run` for a run whose last session it removed (each agent's `forget-run.sh`, which deletes what it kept of the run on this machine, as the dashboard's Delete does; the web server, which sees the run's last session go, ends the run's plugin servers itself: `follow()` in `drivers/web/domain/sessions.py`), and `wait` wants its sessions' projects from the [polling service](#the-polling-service), naming no interval, while it is open (ORC-111), and reads the CI of the pull requests on its sessions' branches from their views (ORC-110): the views the dashboard draws, polled once for both. **What that means for security:** neither runs anything the container wrote or names but a project and a session (SEC-08, SEC-11): the project is one of the group's and of a session the orchestrator started (ORC-65), the run id that session's, and what runs is the user's installed plugin and agent code, never a path or an argument of the container's; what the container controls is only which of its own sessions, and when. It cannot make the host work harder than that: a run has one `wait` open at a time (a new one ends the open one, which answers `[]`), which holds one thread of the service and looks at the session daemon once a second, and its want can make no source run more often than its plugin declared, however many waits there are.
 
 ### Orchestrator: starter environment
 

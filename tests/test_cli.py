@@ -6,7 +6,7 @@ import sys
 import time
 
 import pytest
-from support.harness import REPO, load
+from support.harness import REPO, host_environment, load
 
 from interfaces.driver.host import sessions
 
@@ -68,8 +68,11 @@ def test_a_daemon_that_cannot_be_reached_is_a_refusal(monkeypatch, capsys):
 
 
 @pytest.fixture
-def state(tmp_path):
-    """A state directory of this test's own, and its session daemon gone again afterwards."""
+def state(tmp_path, monkeypatch):
+    """A state directory of this test's own, and its session daemon gone again afterwards: in a
+    home of the test's own, with the host services' environment file the daemon reads."""
+    monkeypatch.setenv("HOME", str(tmp_path / "daemon-home"))
+    host_environment(tmp_path / "daemon-home", os.environ)
     yield tmp_path / "state"
     quiet = sessions.connect(tmp_path / "state/claude-sandbox/sessions")
     quiet.spawn = False
@@ -175,6 +178,7 @@ def terminals(sb, state):
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
     sb.env.update(SANDBOX_AUTH_FILE=str(auth), XDG_STATE_HOME=str(state), SANDBOX_SESSIONS_IDLE="30", TERM="xterm")
+    host_environment(sb.home, sb.env)
     sb.config(BASE)
     opened = []
 

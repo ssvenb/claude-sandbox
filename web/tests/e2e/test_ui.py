@@ -20,7 +20,7 @@ import urllib.request
 
 import pytest
 
-from support.harness import REPO
+from support.harness import REPO, host_environment
 from support.web import FAKE_DOCKER, STUB, vscode_engine
 
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -80,12 +80,13 @@ def board(tmp_path, browser, ui_dist):
     (tmp_path / "projects/proj.json").write_text(json.dumps({"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git"}}}))
     (tmp_path / ".config/claude-sandbox").mkdir(parents=True)
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
+    env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
+           "SHELL": "/bin/sh", "XDG_DATA_HOME": str(tmp_path / "data"), "STUB_BOOT": "0.02", "STUB_DIR": str(sandbox),
+           "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
+           "DOCKER_HOST": vscode_engine(tmp_path / "bin/fake-docker")}
+    host_environment(tmp_path, env)
     proc = subprocess.Popen([sys.executable, sandbox / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / "projects"],
-                            stdout=subprocess.PIPE, text=True,
-                            env={"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
-                                 "SHELL": "/bin/sh", "XDG_DATA_HOME": str(tmp_path / "data"), "STUB_BOOT": "0.02", "STUB_DIR": str(sandbox),
-                                 "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
-                                 "DOCKER_HOST": vscode_engine(tmp_path / "bin/fake-docker")})
+                            stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
     # Items on another origin, as GitHub's are: localhost is the same server, another origin.
     elsewhere = base.replace("127.0.0.1", "localhost")

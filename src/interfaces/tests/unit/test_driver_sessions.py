@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import pytest
+from support.harness import host_environment
 
 from interfaces.driver.host import runs, sessions
 from services.sandbox.host import client, sessions as service
@@ -123,6 +124,19 @@ def test_a_run_in_a_terminal_starts_where_this_process_is_with_its_arguments_and
         held.terminal([], run_id="nope")
 
 
+def test_a_run_in_a_terminal_takes_its_shells_environment_never_the_host_services_file(asked, monkeypatch, tmp_path):
+    """INST-92: run.sh in a terminal reads no environment file; its run has the shell's."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    host_environment(tmp_path, {"PATH": "/from/the/file", "SANDBOX_PROJECTS_DIR": "/file/projects"})
+    monkeypatch.setenv("SANDBOX_PROJECTS_DIR", "/shell/projects")
+    monkeypatch.delenv("SANDBOX_AUTH_FILE", raising=False)
+    sessions.connect(tmp_path).terminal(["--run-id", "0a1b2c"], run_id="0a1b2c")
+    [(_, started)] = asked
+    assert started["env"] == dict(os.environ) and started["env"]["SANDBOX_PROJECTS_DIR"] == "/shell/projects"
+    assert os.environ["PATH"] != "/from/the/file"  # nor did asking the daemon take the file into this process
+
+
 # --- a branch's demo lock (DEV-80) ------------------------------------------------------------------
 
 def test_a_branchs_demo_lock_is_keyed_on_the_project_and_the_branch():
@@ -222,3 +236,45 @@ def test_a_resumed_run_is_told_the_model_it_started_on_where_none_was_picked(ask
     path.write_text(json.dumps({"agent": "claude", "profile": "", "model": "", "effort": ""}))
     held.run("app", "resume", "0a1b2c", env=env)
     assert [a.get("model") for _, a in asked] == ["claude-fable-5-2", None]
+
+
+# --- the session daemon's start: the host services' environment file (INST-90, INST-91, INST-94) ---
+
+def daemon_environment(pid):
+    return dict(e.split("=", 1) for e in Path(f"/proc/{pid}/environ").read_text().split("\0") if "=" in e)
+
+
+def test_a_daemon_started_for_a_driver_takes_the_environment_file_over_its_starters(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SANDBOX_PROJECTS_DIR", "/inherited/projects")
+    path = f"{tmp_path}/env-bin:{os.environ['PATH']}"
+    host_environment(home, {"PATH": path, "SANDBOX_AUTH_FILE": "/from/the/file.json"})
+    held = sessions.connect(tmp_path / "sessions")
+    try:
+        theirs = daemon_environment(held.call("hello")["pid"])
+    finally:
+        held.shutdown()
+    assert theirs["PATH"] == path and theirs["SANDBOX_AUTH_FILE"] == "/from/the/file.json"
+    assert "SANDBOX_PROJECTS_DIR" not in theirs  # the file lacks it: unset, not the starter's
+
+
+@pytest.mark.parametrize("unsafe", ["missing", "link", "writable"])
+def test_a_daemon_refuses_to_start_without_a_safe_environment_file_and_the_driver_hears_why(tmp_path, monkeypatch, unsafe):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    file = home / ".config/claude-sandbox/environment"
+    home.mkdir()
+    if unsafe != "missing":
+        real = host_environment(tmp_path / "elsewhere", os.environ)
+        file.parent.mkdir(parents=True)
+        if unsafe == "link":
+            file.symlink_to(real)
+        else:
+            file.write_text(real.read_text())
+            file.chmod(0o666)
+    with pytest.raises(sessions.Failed, match="the session daemon did not start: ") as refused:
+        sessions.connect(tmp_path / "sessions").list()
+    said = str(refused.value)
+    assert f"session daemon: {file}" in said and "./install.sh" in said
+    assert not (tmp_path / "sessions/daemon.sock").exists()

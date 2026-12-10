@@ -81,6 +81,11 @@ export interface Created {
   name: string;
 }
 
+/** A reasoning effort picked in the composer: one the session's agent lists for its model. */
+export interface EffortPick {
+  level: string;
+}
+
 export interface Failed {
   /** The urls whose tidying up failed */
   failed: string[];
@@ -151,6 +156,11 @@ export interface Message {
   files?: Upload[] | null;
   /** The page's name for it: sent again, it is taken once */
   nonce?: string | null;
+}
+
+/** A model picked in the composer: one the session's agent lists. */
+export interface ModelPick {
+  id: string;
 }
 
 export interface NewGroup {

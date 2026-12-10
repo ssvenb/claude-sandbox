@@ -587,11 +587,16 @@ def test_a_chat_draws_what_the_agent_says_and_does(board):
     assert tab.locator("#log > .tools > .tool").count() == 6 and tab.locator(".turn").count() == 2
 
 
-def test_a_chat_offers_the_agents_commands_and_can_interrupt_it(board):
-    """Not its models and efforts (WEB-81 is gone): a role picks those per project group."""
+def test_a_chat_offers_the_agents_commands_models_and_efforts_and_can_interrupt_it(board):
+    """WEB-213, WEB-214, WEB-216: the model and the effort it runs on, each a dropdown, a pick told its agent."""
     tab = opens_tab(board, lambda: board.click("button[aria-label='New session']"))
     tab.wait_for_selector("header .who span:has-text('claude, fable')")
-    assert tab.query_selector("#model") is None and tab.query_selector("#effort") is None
+    assert (tab.input_value("#model"), tab.input_value("#effort")) == ("fable", "medium")
+    assert tab.locator("#model option").all_inner_texts() == ["Fable (Fable 5.2)", "Opus (Opus 5.5)"]
+    assert tab.locator("#effort option").all_inner_texts() == ["low", "medium", "high"]
+    tab.select_option("#model", "opus")
+    tab.wait_for_selector("header .who span:has-text('claude, opus')")  # the agent took it
+    tab.select_option("#effort", "high")
 
     tab.type("#input", "/")  # its commands and skills, as in the terminal
     assert tab.locator("#menu button b").all_inner_texts() == ["/compact", "/review", "/context"]
@@ -610,7 +615,8 @@ def test_a_chat_offers_the_agents_commands_and_can_interrupt_it(board):
     tab.wait_for_selector("#halt", state="hidden")
     tab.wait_for_selector(".spin", state="detached")  # nothing works: nothing turns
     sent = [json.loads(line) for line in board.commands.read_text().splitlines()]
-    assert sent == [{"type": "prompt", "text": "a long task\nover two lines"}, {"type": "interrupt"}]
+    assert sent == [{"type": "model", "id": "opus"}, {"type": "effort", "level": "high"},
+                    {"type": "prompt", "text": "a long task\nover two lines"}, {"type": "interrupt"}]
 
 
 def test_a_call_the_agent_waits_on_can_be_sent_to_the_background_or_stopped_where_it_runs(board):

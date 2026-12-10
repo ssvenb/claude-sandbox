@@ -41,6 +41,7 @@ TAIL = 1 << 16  # bytes of what a terminal session printed last that someone att
 SIZE = (24, 80)  # a terminal's rows and columns until it is told
 RUN_ID = re.compile(r"[0-9a-f]{6}")
 EFFORT = re.compile(r"[a-z]{1,20}")  # a reasoning effort's name: whichever the agent knows is its bridge's business
+MODEL = re.compile(r"[^\x00-\x1f\x7f]{1,200}")  # a model's id, as its agent names it (DeepSeek's are JSON): the bridge's business too
 STATES = {"working", "idle", "question"}  # what a chat's agent says it is doing
 RS = b"\x1e"  # leads each chat event on a chat session's stdout; any other line is boot output
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x00-\x08\x0b-\x1f]")
@@ -329,7 +330,7 @@ class Session:
         self.tasks = []  # what its agent runs in the background right now
         self.ready, self.state, self.waiting = False, "idle", []  # (event, command) of prompts typed before `ready`
         self.info, self.todos = {}, []
-        self.pending = {}  # the effort it was started at (start's), sent ahead of the waiting prompts once it is `ready`
+        self.pending = {}  # the model and effort it was started at (start's) or picked at before `ready`, sent ahead of the waiting prompts then
         self.title = self.said = ""
         self.tool = None  # the tool call it is in right now, in brief: what a list says it is doing
         self.revive = False  # gone without a word while no daemon listened (a reboot): `lost`, for its starter to resume
@@ -441,13 +442,13 @@ class Session:
             return self._tell({"type": "status", "state": self.status()})
         if kind == "ready":
             self.info = {**self.info, **{k: v for k, v in e.items() if k != "type" and v is not None}}
-            for command in self.pending.values():  # the effort shows until the agent says it took it
+            for command in self.pending.values():  # the pick shows until the agent says it took it
                 self.info[command["type"]] = command.get("id", command.get("level"))
             first, self.ready = not self.ready, True
             self._tell({"type": "ready", **self.info})
-            if first:  # the effort it was started at, then what was typed while the sandbox started
+            if first:  # the model and effort it was started at, then what was typed while the sandbox started
                 pending, self.pending = self.pending, {}
-                for command in pending.values():
+                for command in sorted(pending.values(), key=lambda c: c["type"] != "model"):  # an effort is the model's
                     self._send(command)
                 if self.resuming:  # stopped mid-turn or mid-question: it goes on from there
                     self._send({"type": "prompt", "text": carry_on(self.resuming)})
@@ -606,15 +607,23 @@ class Session:
             self.save()
 
     def tell(self, command):
-        """interrupt, answer, task, background: straight to the bridge, which knows what they mean."""
+        """interrupt, answer, model, effort, task, background: straight to the bridge, which knows what
+        they mean. A model or an effort picked shows at once; before its agent is ready it waits
+        for it, the last pick of each winning."""
         self.chat()
         with self.lock:
             if command.get("type") == "answer":
                 for ask in self.events:
                     if ask.get("type") == "ask" and ask.get("id") == command.get("id"):
                         ask["answers"] = None if command.get("cancel") else command.get("answers")
+            picked = self.exit is None and command.get("type") in ("model", "effort")
             if self.ready and self.exit is None:
                 self._send(command)
+            elif picked:
+                self.pending[command["type"]] = command
+            if picked:  # what its next turn runs on, as its agent takes commands in order (the efforts are the model's)
+                self.info[command["type"]] = command.get("id", command.get("level"))
+                self.all.changed(self)
 
     def snapshot(self, most=TAIL, since=None):
         """Everything a page needs to draw the session from nothing; of a terminal's, the last of
@@ -651,8 +660,8 @@ class Session:
                 self.all.changed(self)
 
     def carry(self, old):
-        """Takes over from the ended session of its run: its name, the prompts and the effort that never
-        reached its agent, and the turn or question it was stopped in. Caller holds `lock`."""
+        """Takes over from the ended session of its run: its name, the prompts, the model and the effort
+        that never reached its agent, and the turn or question it was stopped in. Caller holds `lock`."""
         self.title = self.title or old.title
         if "terminal" in (self.ui, old.ui):  # nothing of a conversation to take over, either way
             return
@@ -660,7 +669,7 @@ class Session:
             self.resuming = old.resuming
         elif old.stopped_in in ("working", "question"):
             self.resuming = {"state": old.stopped_in, "tasks": old.killed}
-        self.pending.update(old.pending)  # the effort it was started at, which its agent never took
+        self.pending.update(old.pending)  # the model and effort it was started at, which its agent never took
         for _, command in old.waiting:
             self.prompt(command.get("text", ""), command.get("images"), command.get("files"))
 
@@ -750,15 +759,16 @@ class Sessions:
             return [s for s in self.sessions.values() if s.exit is None]
 
     def start(self, *, argv, cwd, env=None, ui="chat", run_id="", key="", meta=None, info=None, prompt=None, title="", size=None,
-              effort=None, locks=None):
+              effort=None, model=None, locks=None):
         """A new session running `argv`, or the live one of the same `key` it would double: two
         containers of one run would push over each other. Returns it, and whether it is new. An
         ended one of that key goes: a run is one session however often it is resumed, and the new
         one takes over from it (carry()). `prompt` ({text, images}) is a new one's first message,
         there before anything it prints: checked first, so no session is started for one refused.
         A terminal's has a `title` instead, what a list names it by, and its terminal's `size`
-        (rows, columns) to start with. `effort` is a chat's reasoning effort, named before its agent
-        is ready (an orchestrator's start_session): it reaches its agent ahead of the first message.
+        (rows, columns) to start with. `effort` and `model` are a chat's reasoning effort and model,
+        named before its agent is ready (an orchestrator's start_session, what a resumed run last ran
+        with): they reach its agent ahead of the first message, the model first.
 
         `locks` ({name: what it is, or "" where the starter cannot say}, a branch's demo: DEV-80) are what the session holds for as long
         as it runs: a start that would hold one a running session of another key holds is refused
@@ -781,6 +791,8 @@ class Sessions:
             raise ValueError("a terminal's size is its rows and columns")
         if effort is not None and (ui != "chat" or not isinstance(effort, str) or not EFFORT.fullmatch(effort)):
             raise ValueError("an effort is a chat's, a level's name")
+        if model is not None and (ui != "chat" or not isinstance(model, str) or not MODEL.fullmatch(model)):
+            raise ValueError("a model is a chat's, a model's id")
         if locks is not None and not (isinstance(locks, dict) and all(isinstance(v, str) for v in locks.values())):
             raise ValueError("a session's locks are names and what each is")
         if prompt is not None:
@@ -803,7 +815,10 @@ class Sessions:
                         title=" ".join(title.split())[:140], size=tuple(size) if size else None, locks=locks)
             if ended:
                 s.carry(ended)
-            if effort is not None:  # over one carried from the ended session: the last pick wins
+            if model is not None:  # over one carried from the ended session: the last pick wins
+                s.pending["model"] = {"type": "model", "id": model}
+                s.info["model"] = model
+            if effort is not None:
                 s.pending["effort"] = {"type": "effort", "level": effort}
                 s.info["effort"] = effort
             self.sessions[s.id] = s

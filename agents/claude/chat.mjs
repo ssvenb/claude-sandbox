@@ -221,7 +221,8 @@ const q = query({
   },
 });
 
-// What it runs on and can do: its model, its commands and skills.
+// What it runs on and can do: its model and effort, the models and efforts it offers (the composer's
+// dropdowns, WEB-213, WEB-214), its commands and skills.
 let model = null, rows = [];
 // Its models name one by its alias (`opus`), Claude Code by its id or `default`: the alias row
 // that is the same model, so the chat shows the default as what it is.
@@ -236,12 +237,15 @@ async function describe(version) {
   rows = init.models || [];
   emit({
     type: 'ready', agent: 'claude', version: version || init.claude_code_version, model: alias(model ?? startModel(process.env)), sides: true,
-    effort: EFFORTS.includes(process.env.CLAUDE_EFFORT) ? process.env.CLAUDE_EFFORT : 'medium',
+    effort: EFFORTS.includes(process.env.CLAUDE_EFFORT) ? process.env.CLAUDE_EFFORT : 'medium', efforts: EFFORTS,
     account: init.account?.email || init.account?.organization || '',
+    models: rows.filter(m => m.value !== 'default').map(m => ({ id: m.value, name: m.displayName, description: m.description })),
     commands: (init.commands || []).map(c => ({ name: c.name, description: c.description, hint: c.argumentHint || '' })),
   });
 }
-// The handshake answers before the first prompt, so the page has its commands while Claude is idle.
+// A model it offers: by its alias or its id (every one, while it lists none).
+const offered = id => !rows.length || rows.some(m => m.value !== 'default' && (m.value === id || m.resolvedModel === id));
+// The handshake answers before the first prompt, so the page has its commands and models while Claude is idle.
 let described = describe().catch(e => emit({ type: 'notice', level: 'error', text: `Claude Code did not start: ${e.message}` }));
 
 // ---- side chats: questions about the run's conversation, beside it -----------------------------
@@ -356,6 +360,27 @@ if (resumed) {
   }
 }
 
+// A model or an effort: a pick in the composer, start_session's effort, or what a resumed run last
+// ran with (WEB-216, SET-54). One it no longer offers leaves it on the model it started on, the
+// role's or its default (WEB-219).
+let picks = Promise.resolve();
+async function pick(c) {
+  if (c.type === 'model' && typeof c.id === 'string') {
+    await described;
+    if (offered(c.id)) {
+      await q.setModel(model = c.id);
+      emit({ type: 'model', id: alias(c.id) });
+    } else {
+      const on = alias(model ?? startModel(process.env));
+      emit({ type: 'notice', level: 'warning', text: `The model ${c.id} is no longer offered: this session runs on ${on}.` });
+      emit({ type: 'model', id: on });
+    }
+  } else if (c.type === 'effort' && EFFORTS.includes(c.level)) {
+    await q.applyFlagSettings({ effortLevel: c.level });
+    emit({ type: 'effort', level: c.level });
+  }
+}
+
 const done = commands(async c => {
   if (c.type === 'side' && /^\d{1,6}$/.test(c.id)) {
     if (c.close) {
@@ -381,9 +406,8 @@ const done = commands(async c => {
   } else if (c.type === 'background' && typeof c.id === 'string') {
     // The call the turn waits on returns at once; its task runs on, in the background list.
     try { await q.backgroundTasks(c.id); } catch (e) { emit({ type: 'notice', level: 'warning', text: `Could not run it in the background: ${e.message}` }); }
-  } else if (c.type === 'effort' && EFFORTS.includes(c.level)) {
-    await q.applyFlagSettings({ effortLevel: c.level });
-    emit({ type: 'effort', level: c.level });
+  } else if (c.type === 'model' || c.type === 'effort') {
+    await (picks = picks.catch(() => {}).then(() => pick(c)));  // in the order they came: an effort after its model
   }
 }).then(() => { giveUp(); closed = true; wake?.(); for (const side of sides.values()) side.close(); });
 

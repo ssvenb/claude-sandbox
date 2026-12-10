@@ -43,6 +43,9 @@ export interface ChatSession {
   /** Takes back a message that could not be sent: what it said and carried, to write again. */
   unsend: (nonce: string) => Outgoing | null;
   background: (call: string) => Promise<unknown>;
+  /** Picks the model or the effort the agent runs on from its next turn: shown at once, taken back
+   *  (and said why) when the server refuses it. */
+  choose: (what: 'model' | 'effort', value: string) => void;
   stopTask: (task: string) => Promise<unknown>;
   /** Asks in a side chat (a new one for null) and says which it was; throws when it could not be sent. */
   askSide: (side: string | null, text: string) => Promise<string>;
@@ -194,6 +197,15 @@ export function useChatSession(id: string): ChatSession {
       return out;
     },
     background: (call: string) => server.backgroundTask(id, call),
+    choose: (what: 'model' | 'effort', value: string) => {
+      transcript.chosen[what] = value;
+      update();
+      (what === 'model' ? server.chooseModel : server.chooseEffort)(id, value).catch(e => {
+        delete transcript.chosen[what];
+        update();
+        alert(message(e));
+      });
+    },
     stopTask: (task: string) => server.stopTask(id, task),
     askSide: (side: string | null, text: string) => server.askSide(id, side, text),
     closeSide: (side: string) => void server.closeSide(id, side).catch(e => alert(message(e))),

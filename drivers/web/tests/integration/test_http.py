@@ -22,6 +22,7 @@ from domain import (
     state,
 )
 
+from interfaces.driver.host import config
 from interfaces.driver.host import sessions as held
 from support.harness import REPO
 from support.web import FAKE_DOCKER, UI, api_server, configured
@@ -375,7 +376,8 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
         state.sessions.clear()
 
 
-def test_a_chat_streams_its_events_and_takes_answers_and_interrupts(chat, tmp_path, monkeypatch):
+def test_a_chat_streams_its_events_and_takes_answers_interrupts_and_picks(chat, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))  # where a run keeps what its composer picked
     server = main.serve(0, configured(tmp_path, monkeypatch))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -420,7 +422,17 @@ def test_a_chat_streams_its_events_and_takes_answers_and_interrupts(chat, tmp_pa
         assert live.json()["activity"] == "Bash: Wait a long time"
         assert post(f"/api/sessions/{s['id']}/interrupt") == 200
         assert read(lambda e: e["type"] == "result" and e["id"] == "b2")["error"] is True
-        assert post(f"/api/sessions/{s['id']}/model", {"id": "opus"}, method="PUT") == 404  # a role picks the model (WEB-81 is gone)
+        # A pick in the composer (WEB-216): the agent takes it, the run keeps it for its resumption
+        # (SET-54), roles.json is left alone (WEB-217); one the agent did not list is refused (WEB-218).
+        assert post(f"/api/sessions/{s['id']}/model", {"id": "opus"}, method="PUT") == 200
+        assert read(lambda e: e["type"] == "model")["id"] == "opus"
+        assert post(f"/api/sessions/{s['id']}/effort", {"level": "high"}, method="PUT") == 200
+        assert read(lambda e: e["type"] == "effort")["level"] == "high"
+        assert post(f"/api/sessions/{s['id']}/model", {"id": "gpt-5"}, method="PUT") == 400
+        assert post(f"/api/sessions/{s['id']}/effort", {"level": "ultra"}, method="PUT") == 400
+        assert config.read_picked(dict(os.environ), live.run_id) == {"model": "opus", "effort": "high"}
+        with chat.daemon.all.lock:
+            assert (chat.real(live).info["model"], chat.real(live).info["effort"]) == ("opus", "high")
 
         assert post(f"/api/sessions/{s['id']}/messages", {"text": "  "}) == 400  # not a message
         assert post(f"/api/sessions/{s['id']}/messages", {"text": "x"}, "http://evil.example") == 403  # nor another site's page

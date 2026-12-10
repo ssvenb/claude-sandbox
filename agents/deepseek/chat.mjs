@@ -119,16 +119,41 @@ function current(id) {
   return options.find(o => o.id === id)?.currentValue;
 }
 
+// What it runs on, and the models and efforts it offers (the composer's dropdowns, WEB-213, WEB-214).
 function describe(configOptions) {
   options = configOptions || options;
-  emit({ type: 'ready', agent: 'deepseek', version, model: current('model'),
-         effort: current('reasoning_effort') || '', commands: [] });
+  emit({ type: 'ready', agent: 'deepseek', version, model: current('model'), models: choices('model'),
+         effort: current('reasoning_effort') || '', efforts: choices('reasoning_effort').map(c => c.id), commands: [] });
 }
 emit({ type: 'status', state: 'idle' });
 
 // One prompt at a time, as dsh takes them; each a turn.
 let queue = Promise.resolve();
 const set = (configId, value) => conn.setSessionConfigOption({ sessionId, configId, value }).then(r => describe(r.configOptions));
+
+// A model or an effort: a pick in the composer, start_session's effort, or what a resumed run last
+// ran with (WEB-216, SET-54). One it no longer offers leaves it on the model it started on (WEB-219).
+let picks = Promise.resolve();
+async function pick(c) {
+  if (c.type === 'model' && typeof c.id === 'string') {
+    const listed = choices('model');
+    if (listed.length && !listed.some(m => m.id === c.id)) {
+      emit({ type: 'notice', level: 'warning', text: `The model ${modelId(c.id)} is no longer offered: this session runs on ${modelId(current('model'))}.` });
+      emit({ type: 'model', id: current('model') });
+      return;
+    }
+    await set('model', c.id);
+    emit({ type: 'model', id: c.id });
+  } else if (c.type === 'effort' && typeof c.level === 'string') {
+    const efforts = choices('reasoning_effort').map(e => e.id);
+    if (efforts.length && !efforts.includes(c.level)) {
+      emit({ type: 'notice', level: 'warning', text: `DeepSeek Harness offers no reasoning effort ${c.level}.` });
+      return;
+    }
+    await set('reasoning_effort', c.level);
+    emit({ type: 'effort', level: c.level });
+  }
+}
 
 await commands(async c => {
   if (c.type === 'prompt' && typeof c.text === 'string') {
@@ -148,9 +173,8 @@ await commands(async c => {
     });
   } else if (c.type === 'interrupt') {
     await conn.cancel({ sessionId });
-  } else if (c.type === 'effort' && typeof c.level === 'string') {
-    await set('reasoning_effort', c.level);
-    emit({ type: 'effort', level: c.level });
+  } else if (c.type === 'model' || c.type === 'effort') {
+    await (picks = picks.catch(() => {}).then(() => pick(c)));  // in the order they came: an effort after its model
   }
 });
 

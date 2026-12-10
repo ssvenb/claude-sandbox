@@ -9,7 +9,10 @@
 // The events are the same for every agent, so the page that draws them knows none of them:
 //
 //   hello      {agent}                           the bridge runs; its SDK is starting the agent
-//   ready      {agent, version, model, effort, commands: [{name, description, hint}]}
+//   ready      {agent, version, model, effort, commands: [{name, description, hint}],
+//               models: [{id, name, description, efforts?}], efforts: [..]}   what it offers to pick
+//                                                (the composer's dropdowns); a model's own `efforts`,
+//                                                where it has them, are the ones it runs at
 //   user       {text, images: [{type, data}]}    a message of the user's, replayed from a resumed run
 //   text       {id, text, kind, parent}          a whole block; kind is "text" or "thinking"
 //   delta      {id, text, kind, parent}          more of that block, as it streams
@@ -23,7 +26,8 @@
 //   tasks      {items: [{id, kind, text, note}]} what runs in the background right now, all of it
 //                                                each time (a bridge whose agent has none sends none)
 //   model      {id}, effort {level}              what the next turn runs on (a role picks the model a
-//                                                run starts on, SET-58; start_session the effort, ORC-84)
+//                                                run starts on, SET-58; start_session the effort, ORC-84;
+//                                                the composer either, for its session alone, WEB-216)
 //   notice     {level, text}                     info, warning or error
 //
 // A bridge whose agent can be asked about the run's conversation beside it says so (`sides: true` in
@@ -33,8 +37,9 @@
 // forgets it, interrupt {side: <id>} stops its turn.
 //
 // and the commands: prompt {text, images: [{type, data}], files: [{name, data}]}, interrupt {}, answer {id, answers |
-// cancel}, effort {level} (the one a session is started at: start_session's), task {id} (stop that
-// background task). An image is its
+// cancel}, model {id} and effort {level} (a pick in the composer, start_session's effort, or what a
+// resumed run last ran with: one the agent does not offer is a warning `notice`, and a `model` or
+// nothing saying what it stays on), task {id} (stop that background task). An image is its
 // media type and its bytes in base64; a file, its name and its bytes in base64.
 import { createInterface } from 'node:readline';
 

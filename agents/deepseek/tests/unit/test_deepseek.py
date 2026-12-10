@@ -122,10 +122,13 @@ def started(bridge, tmp_path, script, **env):
 
 @needs_node
 def test_deepseek_starts_on_v4_pro(tmp_path, bridge):
-    """AGT-56 without a role's model. Its models are the role form's (WEB-187), not the chat's (WEB-81 is gone)."""
+    """AGT-56 without a role's model. Its models and efforts are the composer's dropdowns too (WEB-213, WEB-214)."""
     b = started(bridge, tmp_path, [])
     ready = b.events[-1]
-    assert (ready["model"], ready["effort"]) == (V4_PRO, "high") and "models" not in ready and "efforts" not in ready
+    assert (ready["model"], ready["effort"]) == (V4_PRO, "high")
+    assert ready["models"] == [{"id": FLASH, "name": "deepseek-v4-flash", "description": ""},
+                               {"id": V4_PRO, "name": "DeepSeek-V4-Pro", "description": "Stronger."}]
+    assert ready["efforts"] == ["off", "high", "max"]
     b.close()
     calls = b.calls()
     assert calls[1] == {"newSession": {"cwd": str(tmp_path / "work"), "mcpServers": []}}
@@ -196,19 +199,27 @@ def test_deepseeks_permission_is_granted_and_an_odd_stop_told(tmp_path, bridge):
 
 
 @needs_node
-def test_deepseek_is_interrupted_and_set_to_the_effort_its_session_is_started_at(tmp_path, bridge):
-    """ORC-84; a model command is no longer taken: the role picks the model a run starts on."""
+def test_deepseek_is_interrupted_and_set_to_the_model_and_effort_picked(tmp_path, bridge):
+    """WEB-216, ORC-84: a pick in the composer, or the effort its session is started at; in the order
+    they came. One it does not offer is a warning, and nothing set (WEB-219)."""
     b = started(bridge, tmp_path, [])
     b.say(type="interrupt")
     b.say(type="model", id=FLASH)
     b.say(type="effort", level="max")
     b.until(lambda e: e == {"type": "effort", "level": "max"})
     assert b.events[-2]["type"] == "ready" and b.events[-2]["effort"] == "max"
+    assert {"type": "model", "id": FLASH} in b.events
+    b.say(type="model", id='["deepseek-official","deepseek-v3"]')
+    assert b.until(lambda e: e["type"] == "notice")["text"] == \
+        "The model deepseek-v3 is no longer offered: this session runs on deepseek-v4-flash."
+    assert b.until(lambda e: e["type"] == "model") == {"type": "model", "id": FLASH}
+    b.say(type="effort", level="ultra")
+    assert b.until(lambda e: e["type"] == "notice")["text"] == "DeepSeek Harness offers no reasoning effort ultra."
     b.close()
     calls = b.calls()
     assert {"cancel": {"sessionId": "session-1"}} in calls
-    assert {"set": {"sessionId": "session-1", "configId": "reasoning_effort", "value": "max"}} in calls
-    assert not any(c.get("set", {}).get("value") == FLASH for c in calls) and {"type": "model", "id": FLASH} not in b.events
+    sets = [c["set"]["value"] for c in calls if "set" in c]
+    assert sets[-2:] == [FLASH, "max"]  # the model first, as said
 
 
 @needs_node

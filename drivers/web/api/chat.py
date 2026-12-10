@@ -80,6 +80,20 @@ def answer_question(sid: str, ask: str, req: m.Answer):
     return tell(sid, {"type": "answer", "id": ask, **req.model_dump(exclude_unset=True)})
 
 
+@router.put("/api/sessions/{sid}/model", response_model=m.Ok)
+def put_model(sid: str, req: m.ModelPick):
+    """The model its agent runs on from its next turn: one the agent lists (else 400)."""
+    session(sid).pick("model", req.id)
+    return {}
+
+
+@router.put("/api/sessions/{sid}/effort", response_model=m.Ok)
+def put_effort(sid: str, req: m.EffortPick):
+    """The reasoning effort its agent runs at from its next turn: one it lists for its model (else 400)."""
+    session(sid).pick("effort", req.level)
+    return {}
+
+
 @router.delete("/api/sessions/{sid}/tasks/{task}", response_model=m.Ok)
 def stop_task(sid: str, task: str):
     """Stops a task its agent runs in the background."""

@@ -523,7 +523,24 @@ the manifest, else `project`), and the setting is made in that layer's file and 
 A role is otherwise a `label`, a `description`, a `briefing`, the text its agent starts with, and
 `demo`, whether its runs get dev-server's demo container (DEV-74; off by default, for every group alike).
 Every project can be started as every role; a run takes its project group's settings and the
-role's for that group (their defaults without either). A run's configuration is the files laid side by
+role's for that group (their defaults without either).
+
+**A session's model and effort.** A run starts on its role's `model` and `effort` for its group
+(an orchestrator's `start_session` may name the effort), else the agent's defaults. The chat's
+composer then offers the models and efforts the agent lists in its `ready` event, as two dropdowns
+(the efforts those of the model shown, where the agent lists them per model, as Copilot does; a
+dropdown with nothing to list is left out). A pick (`PUT /api/sessions/<id>/model|effort`) changes
+that session alone, from its next turn: the server refuses with 400 what the agent did not list,
+tells the bridge (`model {id}`, `effort {level}`), and keeps the pick with the run, beside what it
+started with (`~/.local/state/claude-sandbox/runs/<RUN_ID>.json`, `"picked"`,
+`src/interfaces/driver/host/config.py`'s `pick`); `roles.json` is never written. A resumed run runs
+on what it last ran with: the driver interface's `Sessions.run` hands the daemon the last picks,
+which reach the bridge ahead of the first prompt, for every agent alike (Copilot takes no model
+or effort from a role, DeepSeek no effort, so run.sh's settings could not carry them), the picked
+effort over `start_session`'s. Where a model was picked, run.sh starts a chat on the role's
+current model rather than the one the run started on: a bridge told a model it no longer offers
+posts a warning naming it and stays on what it started on. On a terminal, which takes no
+commands, run.sh lays in the picks the agent takes as settings instead. A run's configuration is the files laid side by
 side (`src/interfaces/driver/host/scopes.py`); a key in another layer's file is refused.
 
 [examples/](examples) holds files to start from: `settings.json` (the `personal` group),
@@ -970,6 +987,7 @@ plugin lists that is not of the page's shape (no `url`, say) is left out, with a
 | `GET /api/sessions/<id>/events` | its conversation as server-sent events: a snapshot, then each event |
 | `POST /api/sessions/<id>/messages` | a message, `{text, images?, files?, nonce?}` |
 | `POST /api/sessions/<id>/interrupt` | stop the agent's turn |
+| `PUT /api/sessions/<id>/model`, `…/effort` | `{id}`, `{level}`: what its agent runs on from its next turn, this session's alone and kept for its resumption; 400 for one the agent did not list |
 | `POST /api/sessions/<id>/questions/<ask>/answer` | `{answers}`, or `{cancel: true}` |
 | `DELETE /api/sessions/<id>/tasks/<task>` | stop a task the agent runs in the background |
 | `POST /api/sessions/<id>/calls/<call>/background` | send the task a tool call waits on to the background |
@@ -1125,8 +1143,10 @@ interface, so its bridge is its only one: it starts `dsh --profile acp` and driv
 [Agent Client Protocol SDK](https://www.npmjs.com/package/@agentclientprotocol/sdk), and its
 `launch.sh` refuses a terminal. What differs per agent ends at the bridge: each
 translates its SDK's messages into one set of chat events ([src/services/sandbox/container/chat-wire.mjs](src/services/sandbox/container/chat-wire.mjs)
-lists them) on the container's stdout, and takes prompts, answers, interrupts and the reasoning effort a
-session is started at (`start_session`'s) on its stdin, so the page knows no agent.
+lists them) on the container's stdout, and takes prompts, answers, interrupts and the model and
+reasoning effort to run on (a pick in the composer, `start_session`'s effort, what a resumed run last
+ran with) on its stdin, so the page knows no agent. Its `ready` lists the models and efforts it
+offers; a model or effort it does not offer is a warning, never an error, and it stays on its own.
 
 **Claude's retry of a failed turn** (AGT-67 to AGT-71). A main-thread assistant message whose `error` is
 `server_error`, `rate_limit` or `unknown` marks the turn as failed. When the turn's `result`

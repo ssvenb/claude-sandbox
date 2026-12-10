@@ -5,6 +5,7 @@ the daemon lists (state.sessions, kept current by follow()), what the dashboard 
 tool call in a few words, the run's checkout and items, the role a new run takes), and the calls
 the pages make, passed on.
 """
+import os
 import secrets
 import sys
 import threading
@@ -12,7 +13,7 @@ import time
 
 from domain import errors, messages, plugins, projects, state
 
-from interfaces.driver.host import BRANCH, Die, agents, runs
+from interfaces.driver.host import BRANCH, Die, agents, config, runs
 from interfaces.driver.host import sessions as held
 
 RUN_ID = held.RUN_ID
@@ -58,7 +59,8 @@ class Session:
         self.activity = messages.tool_label(tool["name"], tool.get("input")) if tool else ""
         self.cost, self.context, self.waiting, self.todos = summary["cost"], summary["context"], summary["waiting"], summary["todos"]
         self.lost = bool(summary.get("lost"))
-        # What its agent offers (its model, its commands), kept for the project's next session.
+        # What its agent offers (its model, its commands; its models and efforts, for the composer to
+        # pick from), its model and its effort kept for the project's next session.
         offered, self.info = self.info, summary.get("info") or {}
         if self.ready and self.project and self.info != offered:
             plugins.agent_offers({k: self.info[k] for k in plugins.OFFERS if k in self.info}, self.project)
@@ -91,6 +93,19 @@ class Session:
         """interrupt, answer, task, background: straight to the bridge, which knows what they mean."""
         self.taken(daemon.ask("tell", self.id, command))
 
+    def pick(self, kind, value):
+        """A model or an effort picked in the composer (WEB-216): its agent runs on it from its next
+        turn, and a resumed run again (SET-54), kept with the run alone, never in roles.json, nor
+        any other session's (WEB-217). One its agent did not list is refused, a ValueError (WEB-218)."""
+        with state.lock:
+            offered = offers(self.info, kind)
+        if value not in offered:
+            what = "model" if kind == "model" else "reasoning effort"
+            raise ValueError(f"the agent offers no {what} {value!r}" + (f" (it offers: {', '.join(offered)})" if offered else ""))
+        config.check_pick(kind, value)  # one the agent lists, but no name a resumed run could take
+        self.tell({"type": "model", "id": value} if kind == "model" else {"type": "effort", "level": value})
+        config.pick(dict(os.environ), self.run_id, kind, value)
+
     def side(self, sid, text, close=False):
         """A question for a side chat (a new one without `sid`), or the end of one. Says which."""
         return daemon.ask("side", self.id, sid, text, close)
@@ -117,6 +132,17 @@ class Session:
         with state.lock:
             first["session"] = self.json()
         return first, messages_, stream
+
+
+def offers(info, kind):
+    """What a session's agent lists to pick (its `ready`): its models' ids, or the efforts of the
+    model it runs on (where its models carry their own, Copilot's), else its efforts."""
+    models = [m for m in info.get("models") or [] if isinstance(m, dict) and isinstance(m.get("id"), str)]
+    if kind == "model":
+        return [m["id"] for m in models]
+    on = next((m for m in models if m["id"] == info.get("model")), None)
+    efforts = on["efforts"] if on and isinstance(on.get("efforts"), list) else info.get("efforts")
+    return [e for e in efforts or [] if isinstance(e, str)]
 
 
 TERMINAL = ("This session runs in a terminal, started there with run.sh: attach a terminal to it with "

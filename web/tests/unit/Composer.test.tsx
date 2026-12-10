@@ -9,7 +9,7 @@ const commands = [{ name: 'compact', description: 'Shrinks the context' }, { nam
 function composer(over: Partial<Parameters<typeof Composer>[0]> = {}) {
   const props = {
     session: 'ab12', info: { commands } as AgentInfo, ready: true, ended: false, working: false, halting: false,
-    onSend: vi.fn(), onInterrupt: vi.fn(), ...over,
+    onSend: vi.fn(), onInterrupt: vi.fn(), onModel: vi.fn(), onEffort: vi.fn(), ...over,
   };
   const drawn = render(<Composer {...props} />);
   return { ...props, ...drawn, field: screen.getByRole('textbox', { name: 'Message to the agent' }) as HTMLTextAreaElement };
@@ -20,10 +20,29 @@ const offered = () => screen.queryAllByRole('option').map(o => o.querySelector('
 describe('Composer', () => {
   afterEach(() => sessionStorage.clear());
 
-  it("offers no model or effort to pick: a role sets those per project group", () => {
-    composer({ info: { commands, model: 'opus', effort: 'high' } });
-    expect(screen.queryByRole('combobox')).toBeNull();
-    expect(document.querySelector('#model, #effort')).toBeNull();
+  it("offers the agent's models and efforts, showing what the session runs on, and picks one", () => {
+    const { onModel, onEffort } = composer({ info: { commands, models: [{ id: 'opus', name: 'Opus' }, { id: 'haiku', name: 'Haiku' }],
+      efforts: ['low', 'high'] }, model: 'opus', effort: 'high' });
+    const model = screen.getByRole('combobox', { name: 'Model' }) as HTMLSelectElement;
+    const effort = screen.getByRole('combobox', { name: 'Reasoning effort' }) as HTMLSelectElement;
+    expect([model.value, effort.value]).toEqual(['opus', 'high']);
+    fireEvent.change(model, { target: { value: 'haiku' } });
+    fireEvent.change(effort, { target: { value: 'low' } });
+    expect(onModel).toHaveBeenCalledWith('haiku');
+    expect(onEffort).toHaveBeenCalledWith('low');
+  });
+
+  it("offers the efforts of the model shown, and leaves out what the agent lists none of", () => {
+    const models = [{ id: 'gpt-a', name: 'A', efforts: ['low', 'high'] }, { id: 'gpt-b', name: 'B', efforts: [] }];
+    const { rerender, session, ready, ended, working, halting, onSend, onInterrupt, onModel, onEffort } =
+      composer({ info: { commands, models }, model: 'gpt-a', effort: 'low' });
+    const same = { session, ready, ended, working, halting, onSend, onInterrupt, onModel, onEffort };
+    const effort = () => document.querySelector<HTMLSelectElement>('#effort')!;
+    expect([...effort().options].map(o => o.value)).toEqual(['low', 'high']);
+    rerender(<Composer {...same} info={{ commands, models }} model="gpt-b" />);
+    expect(effort().hidden).toBe(true);
+    rerender(<Composer {...same} info={{ commands }} />);
+    expect(document.querySelector<HTMLSelectElement>('#model')!.hidden).toBe(true);
   });
 
   it('sends what is written on Enter, and empties the field', () => {

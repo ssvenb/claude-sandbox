@@ -4,7 +4,7 @@ A Docker sandbox for running CLI coding agents autonomously.
 
 The core is repo- and agent-agnostic: it builds an image, starts a container, and launches the
 selected agent with every permission prompt disabled. Which agent that is, and with which of its
-profiles (its token, version), is each project group's (see [agents/](agents)), and on which model and at which reasoning effort, each role's per group; everything opinionated — GitHub authentication, cloning a repo, pinning
+profiles (its token, version), is each project group's (see [agents/](agents)), and on which model and at which reasoning effort, each role's per group (a chat's composer may switch them for its session); everything opinionated — GitHub authentication, cloning a repo, pinning
 the agent to a branch, mounting your `~/.claude` — lives in **plugins** that can be switched off
 individually. With the defaults, the GitHub App private key never leaves your machine — tokens are
 minted and refreshed on the host, and the container only sees the current short-lived installation

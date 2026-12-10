@@ -249,26 +249,40 @@ def test_a_line_that_is_not_an_event_of_the_bridge_is_dropped():
     assert s.events == [] and s.offset == 3 + len(b"not json[1]") + len(b'{"type": 1}') + 3
 
 
-def test_once_ready_the_effort_it_was_started_at_then_the_prompts_typed_meanwhile_reach_the_agent_in_order():
-    """A model or an effort told before its agent is ready is no pick any more (WEB-81 is gone): only
-    start's effort is kept for it."""
+def test_once_ready_the_picks_and_effort_it_was_started_at_then_the_prompts_typed_meanwhile_reach_the_agent_in_order():
+    """A model or an effort picked before its agent is ready waits for it (WEB-216), the last pick
+    winning over start's effort; the model goes first, as an effort is the model's."""
     s = start(task="first, please", effort="high")
     s.prompt("then ask me")
-    s.tell({"type": "model", "id": "opus"})
     s.tell({"type": "effort", "level": "low"})
+    s.tell({"type": "model", "id": "opus"})
     s.tell({"type": "interrupt"})  # nothing to interrupt yet
-    assert (s.info, sent(s)) == ({"effort": "high"}, [])  # a page opened now shows the effort it was started at
+    assert (s.info, sent(s)) == ({"effort": "low", "model": "opus"}, [])  # a page opened now shows the picks
     told = heard(s)
-    ready(s, effort="low", version="9")
-    assert sent(s) == [{"type": "effort", "level": "high"},
+    ready(s, effort="medium", version="9")
+    assert sent(s) == [{"type": "model", "id": "opus"}, {"type": "effort", "level": "low"},
                        {"type": "prompt", "text": "first, please"}, {"type": "prompt", "text": "then ask me"}]
     assert not any(e.get("queued") for e in s.events) and s.summary()["waiting"] == 0 and s.status() == "working"
-    assert s.info == {"agent": "claude", "sides": True, "model": "fable", "effort": "high", "version": "9"}
+    assert s.info == {"agent": "claude", "sides": True, "model": "opus", "effort": "low", "version": "9"}
     assert [e["type"] for e in told()] == ["ready", "sent", "sent", "status"]
     # What its agent offered the last time is its starter's to hand a new one, shown until it says so itself.
     assert start("resume", "ffffff", info={"commands": []}).info == {"commands": []}
     ready(s)
-    assert len(sent(s)) == 3  # once
+    assert len(sent(s)) == 4  # once
+
+
+def test_a_resumed_chat_is_told_the_model_and_effort_it_last_ran_with_model_first():
+    """SET-54: what its starter says it last ran with reaches its agent ahead of its first message."""
+    s = start("resume", "abc123", effort="high", model="sonnet")
+    assert (s.info["model"], s.info["effort"]) == ("sonnet", "high")
+    ready(s, model="opus", effort="medium")
+    assert sent(s)[:2] == [{"type": "model", "id": "sonnet"}, {"type": "effort", "level": "high"}]
+
+
+@pytest.mark.parametrize("model, ui", [("", "chat"), ("a\nb", "chat"), ("x" * 201, "chat"), (3, "chat"), ("opus", "terminal")])
+def test_a_model_that_is_none_or_a_terminals_is_refused(model, ui):
+    with pytest.raises(ValueError, match="model"):
+        start(model=model, ui=ui)
 
 
 def test_a_chat_started_at_an_effort_has_its_agent_take_it_ahead_of_its_first_message():
@@ -1034,3 +1048,16 @@ def test_a_holder_that_went_without_telling_left_how_it_ended_written_down(monke
         threading.Event().wait(0.02)
     assert s.exit == 6
     holder.close()
+
+
+def test_a_pick_once_ready_reaches_the_agent_and_shows_at_once():
+    """WEB-216: its next turn runs on it, as the agent takes commands in order; the effort a page
+    checks next is then the picked model's."""
+    s = ready(start())
+    s.tell({"type": "model", "id": "opus"})
+    s.tell({"type": "effort", "level": "max"})
+    assert sent(s) == [{"type": "model", "id": "opus"}, {"type": "effort", "level": "max"}]
+    assert (s.info["model"], s.info["effort"], s.pending) == ("opus", "max", {})
+    s._end(0)
+    s.tell({"type": "model", "id": "haiku"})  # an ended one takes none
+    assert s.info["model"] == "opus"

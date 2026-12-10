@@ -10,7 +10,7 @@ import types
 import pytest
 from support.harness import REPO, git
 
-from interfaces.driver.host import runs
+from interfaces.driver.host import config, runs
 from services.sandbox.host import sandbox, stage
 import sandbox_docker  # noqa: E402  (the sandbox service put layer 2's flat module on the path)
 
@@ -298,6 +298,14 @@ def test_a_resumed_run_takes_the_agent_profile_model_and_effort_it_started_with_
     assert (env["AGENT"], env["AGENT_VERSION"], env["AGENT_MODEL"], env["AGENT_EFFORT"]) == ("claude", "2.0.0", "sonnet", "high")
     assert orchestrate("--resume", "0a1b2c", "--web", config=None) == 0  # what the page asks: as the run is
     assert orchestrate.stages[0].env["AGENT"] == "claude"
+    # A pick in its composer since (WEB-216): on a terminal laid in; behind the chat bridge its agent is
+    # told it, so it starts on the role's current model, which an unlisted pick leaves it on (WEB-219).
+    config.pick(sb._env({}), "0a1b2c", "model", "opus")
+    config.pick(sb._env({}), "0a1b2c", "effort", "max")
+    assert orchestrate("--resume", "0a1b2c", config=None) == 0
+    assert (orchestrate.stages[0].env["AGENT_MODEL"], orchestrate.stages[0].env["AGENT_EFFORT"]) == ("opus", "max")
+    assert orchestrate("--resume", "0a1b2c", "--chat", config=None) == 0
+    assert (orchestrate.stages[0].env["AGENT_MODEL"], orchestrate.stages[0].env["AGENT_EFFORT"]) == ("haiku", "high")
     (sb.tmp / "roles.json").write_text(json.dumps({"test": {}}))
     assert orchestrate("--run-id", "0d0d0d", config=None) == 0  # a new one: the group's
     assert orchestrate.stages[0].env["AGENT"] == "copilot"

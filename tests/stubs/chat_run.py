@@ -72,7 +72,11 @@ if resumed:
     emit(type="text", id="h1", kind="text", text="An earlier answer.")
     emit(type="user", side="1", text="What was asked beside it")
     emit(type="text", side="1", id="sh1", kind="text", text="An earlier side answer.")
-emit(type="ready", agent="claude", sides=True, version="9.9.9", model="fable", effort="medium",
+MODELS = [{"id": "fable", "name": "Fable", "description": "Fable 5.2 · Most capable"},
+          {"id": "opus", "name": "Opus", "description": "Opus 5.5 · Everyday work"}]
+EFFORTS = ["low", "medium", "high"]
+on = {"model": "fable"}
+emit(type="ready", agent="claude", sides=True, version="9.9.9", model="fable", effort="medium", efforts=EFFORTS, models=MODELS,
      commands=[{"name": "compact", "description": "Summarise the conversation so far", "hint": "[instructions]"},
                {"name": "review", "description": "Review the changes on this branch", "hint": ""},
                {"name": "context", "description": "Show what fills the context window", "hint": ""}])
@@ -199,7 +203,13 @@ for line in sys.stdin:
         stop.set()
     elif command["type"] == "answer":
         answers[command["id"]] = None if command.get("cancel") else command.get("answers")
-    elif command["type"] == "effort":  # the one a session is started at (start_session's)
+    elif command["type"] == "model" and any(m["id"] == command.get("id") for m in MODELS):
+        on["model"] = command["id"]
+        emit(**command)
+    elif command["type"] == "model":  # one it no longer offers (WEB-219): it stays on its own
+        emit(type="notice", level="warning", text=f"The model {command.get('id')} is no longer offered: this session runs on {on['model']}.")
+        emit(type="model", id=on["model"])
+    elif command["type"] == "effort" and command.get("level") in EFFORTS:  # picked, or start_session's
         emit(**command)
     elif command["type"] == "background" and command.get("id") == held["call"]:
         held["why"] = "background"

@@ -229,7 +229,7 @@ def run(opts: dict) -> int:
     env.pop("SANDBOX_ROLE", None)  # only --role says which
     # A resumed run takes the agent and the profile it started with, whatever its group names now.
     pinned = read_pinned(env, env["RUN_ID"]) if opts["resume"] else None
-    project = load_project(env, opts["role"], opts["group"], pinned)
+    project = load_project(env, opts["role"], opts["group"], pinned, chat=bool(opts["chat"]))
     env["SANDBOX_ROLE"] = project.role
     # The run's project group, for every stage: the project's, or the one --group names.
     env["SANDBOX_GROUP"] = project.group

@@ -1,8 +1,12 @@
 """src/services/agent/container/mcp_tools.py: a plugin's tools for the agent, as a stdio MCP server."""
 import io
 import json
+import os
+import queue
 import subprocess
 import sys
+import threading
+import time
 
 from support.harness import REPO
 
@@ -66,3 +70,97 @@ def test_a_plugins_server_finds_it_through_sandbox_lib(tmp_path):
                           input='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t"}}\n',
                           env={"SANDBOX_LIB": str(REPO / "src")})
     assert json.loads(done.stdout)["result"]["content"][0]["text"] == "ok", done.stderr
+
+
+
+class Served:
+    """serve() over pipes in a thread: what the agent sends it, and reads back."""
+
+    def __init__(self, tools):
+        r_in, w_in = os.pipe()
+        r_out, w_out = os.pipe()
+        self.to, self.back = os.fdopen(w_in, "w"), os.fdopen(r_out, "r")
+        self.thread = threading.Thread(target=serve, args=("t", tools, os.fdopen(r_in, "r"), os.fdopen(w_out, "w")),
+                                       daemon=True)
+        self.thread.start()
+        self.lines = queue.Queue()
+        threading.Thread(target=lambda: [self.lines.put(json.loads(line)) for line in self.back], daemon=True).start()
+
+    def send(self, *messages):
+        for m in messages:
+            self.to.write(json.dumps(m) + "\n")
+        self.to.flush()
+
+    def read(self, within=2):
+        try:
+            return self.lines.get(timeout=within)
+        except queue.Empty:
+            return None
+
+
+def tool_call(id, name):
+    return {"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name}}
+
+
+def cancel(id):
+    return {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id}}
+
+
+def blocking(release, ran=None):
+    def handler(args):
+        if ran is not None:
+            ran.append(True)
+        release.wait(10)
+        return "late", False
+    return Tool("block", "Blocks.", {}, handler)
+
+
+NOW = Tool("now", "Answers at once.", {}, lambda args: ("now", False))
+
+
+def test_a_call_the_agent_cancelled_does_not_hold_up_its_next_call():
+    """A tool call that blocks (the orchestrator's wait_sessions, a long poll) and is then cancelled
+    (notifications/cancelled: the user interrupted, or the agent's tool timeout ran out) must not
+    keep the server from answering the agent's next call (ORC-109)."""
+    release = threading.Event()
+    served = Served([blocking(release), NOW])
+    served.send(tool_call(1, "block"), cancel(1), tool_call(2, "now"))
+    try:
+        got = served.read()
+        assert got and got["id"] == 2, f"the next call waited for the cancelled one: {got}"
+    finally:
+        release.set()
+    assert served.read(0.5) is None  # the cancelled call, ended since, goes unanswered
+    served.to.close()
+    served.thread.join(2)
+    assert not served.thread.is_alive()
+
+
+def test_calls_not_cancelled_still_run_one_at_a_time_in_order():
+    """A plugin's tools (dev-server's start and stop) are not run side by side."""
+    release = threading.Event()
+    served = Served([blocking(release), NOW])
+    served.send(tool_call(1, "block"), tool_call(2, "now"))
+    assert served.read(0.3) is None
+    release.set()
+    assert [served.read()["id"], served.read()["id"]] == [1, 2]
+
+
+def test_a_call_cancelled_before_its_turn_never_runs():
+    release, ran = threading.Event(), []
+    served = Served([blocking(release), Tool("later", "Records.", {}, lambda a: (ran.append(True), ("x", False))[1]), NOW])
+    served.send(tool_call(1, "block"), tool_call(2, "later"), cancel(2))
+    time.sleep(0.1)
+    release.set()
+    served.send(tool_call(3, "now"))
+    assert [served.read()["id"], served.read()["id"]] == [1, 3]
+    assert ran == []
+
+
+def test_a_call_on_an_id_still_open_is_an_error_and_the_open_one_goes_on():
+    release = threading.Event()
+    served = Served([blocking(release)])
+    served.send(tool_call(1, "block"), tool_call(1, "block"))
+    assert served.read()["error"]["code"] == -32600
+    release.set()
+    assert served.read()["result"]["content"][0]["text"] == "late"

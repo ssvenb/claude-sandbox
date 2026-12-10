@@ -574,3 +574,50 @@ def test_it_is_started_in_the_checkouts_environment_by_its_launcher():
     manifest = json.loads((main.Path(main.__file__).parent / "driver.json").read_text())
     assert [(u["name"], u["command"], u["system"]) for u in manifest["units"]] == [
         ("claude-sandbox-orchestrator.service", "serve.sh", True)]
+
+
+def test_a_wait_whose_caller_hung_up_does_not_take_the_change_from_the_next_wait(orch, quick, short_tmp):
+    """ORC-108: a wait_sessions call the agent gave up on (interrupted, timed out) leaves its
+    request open on the socket. A change that request then sees must still answer the agent's next
+    wait, not be marked seen for an answer no one reads."""
+    import socket
+    orch.held.add("s1", "111111", status="working", events=3)
+    settled(orch)
+    path = short_tmp / "sessions.sock"
+    server = main.Server(str(path), orch)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        gone = socket.socket(socket.AF_UNIX)
+        gone.connect(str(path))
+        gone.sendall(json.dumps({"v": 1, "op": "wait", "args": {"timeout": 30}}).encode() + b"\n")
+        time.sleep(0.2)
+        gone.close()  # the agent gave up on that call
+        orch.held.sessions["s1"].update(status="question", events=4)  # the session asks, nobody waiting
+        time.sleep(0.3)
+        began = time.monotonic()
+        answer = asked(path, "wait", timeout=2)
+        assert [c["id"] for c in answer["ok"]] == ["s1"], "the change went to the wait nobody reads"
+        assert time.monotonic() - began < 1
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_wait_whose_asker_is_gone_ends_unanswered_and_keeps_its_changes_for_the_next(orch, quick):
+    """ORC-108."""
+    orch.held.add("s1", "111111", status="working", events=3)
+    settled(orch)
+    orch.held.sessions["s1"].update(status="idle", events=4)
+    began = time.monotonic()
+    assert orch.handle("wait", {"timeout": 30}, gone=lambda: True) == []
+    assert time.monotonic() - began < 1
+    assert [c["id"] for c in ask(orch, "wait", timeout=0)] == ["s1"]
+
+
+def test_a_connection_is_hung_up_once_its_other_end_closed_it():
+    import socket
+    a, b = socket.socketpair(socket.AF_UNIX)
+    assert not main.hung_up(a)
+    b.close()
+    assert main.hung_up(a)
+    a.close()

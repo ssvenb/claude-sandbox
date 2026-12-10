@@ -1048,6 +1048,8 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-100** Where `wait_sessions` names no `timeout`, the delegation service shall wait at most 600 s.
 - **ORC-101** If `wait_sessions`' `timeout` is not a whole number of seconds from 0 to 600, then the delegation service shall refuse the request.
 - **ORC-102** The orchestrator's agent shall not time out a `wait_sessions` call before the delegation service answers it.
+- **ORC-108** If the orchestrator's agent gives up on a `wait_sessions` call before it is answered (the call is cancelled or interrupted), then the delegation service shall end that wait without counting its sessions' changes as answered, so that the agent's next `wait_sessions` call answers them.
+- **ORC-109** When the orchestrator's agent cancels a call of the `orchestrator` MCP server's tools, the server shall answer the agent's next calls without waiting for the cancelled one to end.
 - **ORC-75** The orchestrator's tools shall not push its sessions' changes to it: it learns of them by asking (`list_sessions`, `read_session`, `wait_sessions`).
 
 #### Delegation service

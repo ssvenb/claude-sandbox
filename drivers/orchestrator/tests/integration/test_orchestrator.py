@@ -52,9 +52,13 @@ def world(tmp_path, short_tmp, monkeypatch):
     calls = iter(range(1, 10**6))
 
     def rpc(method, **params):
-        mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": next(calls), "method": method, "params": params}) + "\n")
+        """Its answer, as the agent takes it: by its id (one to a call it cancelled is dropped)."""
+        mine = next(calls)
+        mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": mine, "method": method, "params": params}) + "\n")
         mcp.stdin.flush()
-        return json.loads(mcp.stdout.readline())
+        while (reply := json.loads(mcp.stdout.readline()))["id"] != mine:
+            pass
+        return reply
 
     def tool(name, **arguments):
         result = rpc("tools/call", name=name, arguments=arguments)["result"]
@@ -70,7 +74,7 @@ def world(tmp_path, short_tmp, monkeypatch):
         raise AssertionError(f"still: {read}")
     world = type("World", (), {})()
     world.held, world.rpc, world.tool, world.until, world.tmp, world.dir = held, rpc, tool, until, tmp_path, opened["dir"]
-    world.env = env
+    world.env, world.mcp = env, mcp
     yield world
     mcp.stdin.close()
     mcp.wait(10)
@@ -232,3 +236,29 @@ def test_for_an_agent_that_gives_a_tool_call_little_time_a_wait_is_answered_with
     mcp.wait(10)
     assert not result["isError"] and json.loads(result["content"][0]["text"]) == []
     assert 1 <= took < 16 - 5
+
+
+def test_a_wait_the_agent_cancelled_leaves_the_question_asked_meanwhile_to_its_next_wait(world, monkeypatch):
+    """ORC-108, ORC-109: the agent gives up on a wait (the user interrupts it); its session asks a
+    question then; the agent's next wait is answered at once with it, neither held up by the
+    cancelled wait nor robbed of the change by it."""
+    monkeypatch.setattr(main, "LOOK", 0.05)
+    started, _ = world.tool("start_session", project="app", role="coder", task="ask which database")
+    sid = started["id"]
+    world.tool("wait_sessions", timeout=0)  # its start, told
+    world.mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": "gone", "method": "tools/call",
+                                      "params": {"name": "wait_sessions", "arguments": {"timeout": 600}}}) + "\n")
+    world.mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                                      "params": {"requestId": "gone"}}) + "\n")
+    world.mcp.stdin.flush()
+    for _ in range(300):
+        if world.held.get(sid)["status"] == "question":
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError("the session never asked")
+    time.sleep(0.3)  # the cancelled wait, still open on the host, has looked again since
+    began = time.monotonic()
+    changed, failed = world.tool("wait_sessions", timeout=20)
+    assert not failed and [(c["id"], c["status"]) for c in changed] == [(sid, "question")]
+    assert time.monotonic() - began < 5

@@ -6,12 +6,15 @@ sys.path) and hands it its tools; agent_mcp_server (agent-service.sh) gives the 
     serve("dev-server", [Tool("status", "What the server is doing.", {}, lambda args: ("Running.", False))])
 
 A tool's handler takes the call's arguments and answers (text, is_error). Only what MCP's tools
-need is spoken: initialize, ping, tools/list and tools/call, one JSON-RPC message per line.
+need is spoken: initialize, ping, tools/list and tools/call, one JSON-RPC message per line, and
+notifications/cancelled: a tool call cancelled goes unanswered and holds up none after it.
 """
 from __future__ import annotations
 
 import json
+import queue
 import sys
+import threading
 from dataclasses import dataclass, field
 from typing import Callable, TextIO
 
@@ -63,16 +66,60 @@ def answer(name: str, tools: list[Tool], message: dict) -> dict | None:
 
 
 def serve(name: str, tools: list[Tool], stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> None:
-    """Answer the agent's messages on stdin until it closes it."""
+    """Answer the agent's messages on stdin until it closes it. Tool calls run one at a time, in
+    order; one the agent cancels (notifications/cancelled: it was interrupted, or gave up on it) is
+    left to end on its own, unanswered, and the next one runs at once: a long poll cancelled does
+    not hold up the agent's next call."""
+    write = threading.Lock()
+    calls = queue.Queue()  # each tool call's message, in order; None once stdin closed
+    open_ = {}  # request id: [an event set once it answered or was cancelled, whether it was cancelled]
+
+    def send(reply):
+        with write:
+            stdout.write(json.dumps(reply) + "\n")
+            stdout.flush()
+
+    def work():
+        while (message := calls.get()) is not None:
+            over, got = open_[message["id"]][0], []
+            if not over.is_set():  # not cancelled while it queued
+                threading.Thread(target=lambda: (got.append(answer(name, tools, message)), over.set()),
+                                 daemon=True).start()
+                over.wait()
+            with write:
+                cancelled = open_.pop(message["id"])[1]
+            if not cancelled:
+                send(got[0])
+
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
     for line in stdin:
         if not line.strip():
             continue
         try:
             message = json.loads(line)
         except ValueError:
-            reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "not JSON"}}
+            send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "not JSON"}})
+            continue
+        if not isinstance(message, dict):
+            continue
+        method = message.get("method")
+        if method == "notifications/cancelled":
+            with write:
+                call = open_.get((message.get("params") or {}).get("requestId"))
+                if call is not None:
+                    call[1] = True
+                    call[0].set()
+        elif method == "tools/call" and "id" in message:
+            if message["id"] in open_:
+                send({"jsonrpc": "2.0", "id": message["id"],
+                      "error": {"code": -32600, "message": "that id is a call still open"}})
+                continue
+            open_[message["id"]] = [threading.Event(), False]
+            calls.put(message)
         else:
-            reply = answer(name, tools, message) if isinstance(message, dict) else None
-        if reply is not None:
-            stdout.write(json.dumps(reply) + "\n")
-            stdout.flush()
+            reply = answer(name, tools, message)
+            if reply is not None:
+                send(reply)
+    calls.put(None)
+    worker.join()

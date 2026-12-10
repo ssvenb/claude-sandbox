@@ -153,10 +153,13 @@ def parse(argv: list[str]) -> dict:
 
 def environ(env: dict, *, config, agent_dir, enabled, resume) -> dict:
     """The stages' environment: everything resolved so far, for the host.sh scripts to read. The
-    ones run.sh never exported are unexported again by the stage (stage.sh)."""
-    return {**with_python(env), "PROJECT_CONFIG_JSON": json.dumps(config, separators=(",", ":")) if config is not None else "",
-            "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume,
-            "WORKSPACE_MIRRORS": workspace_mirrors(env)}
+    ones run.sh never exported are unexported again by the stage (stage.sh). What it says itself is
+    its own alone: whatever `env` held under those names (a shell's WORKSPACE_MIRRORS) is dropped
+    first, never merged (MIR-06)."""
+    context = {"PROJECT_CONFIG_JSON": json.dumps(config, separators=(",", ":")) if config is not None else "",
+               "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume,
+               "WORKSPACE_MIRRORS": workspace_mirrors(env)}
+    return {**{k: v for k, v in with_python(env).items() if k not in context}, **context}
 
 
 def command() -> list[str]:
@@ -268,6 +271,7 @@ def run(opts: dict) -> int:
     env = without_settings(dict(os.environ), declared(os.environ))
     env.pop("REPO_URL", None)  # the core's: a project's settings, never your shell's
     env.pop("PUSH_PATHS", None)  # the core's: what the run's push credentials allow, never your shell's
+    env.pop("WORKSPACE_MIRRORS", None)  # the core's: no setting (MIR-06), never your shell's
     # That, before anything of this run is added, is its starter's environment: what a session this
     # run's agent starts runs with (the delegation service's delegation_serve hands it over).
     starter = dict(env)

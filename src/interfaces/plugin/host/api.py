@@ -479,36 +479,49 @@ def in_process(fn, timeout: float):
     return _wait(_start(fn, timeout))
 
 
-def _start(fn, timeout: float) -> tuple[int, int]:
+GRACE = 5  # seconds past a call's deadline its supervisor has to say how it went, before it is killed too
+
+
+def _start(fn, timeout: float) -> tuple[int, int, float, float]:
     """`fn()` started at once under a supervisor of its own, which holds it to `timeout` however
     late its answer is collected: it reads what the call says as it comes (a large answer never
-    blocks it), kills it and what it started at its deadline, and keeps the verdict (what it
-    returned, what it raised, or that it timed out) for _wait(). (The supervisor's pid, the pipe
-    the verdict comes on.)"""
+    blocks it), kills it and every process it started at its deadline, and keeps the verdict (what
+    it returned, what it raised, or that it timed out) for _wait(). (The supervisor's pid, the pipe
+    the verdict comes on, when it started, the timeout.)"""
     for stream in (sys.stdout, sys.stderr):
         stream.flush()
+    began = time.monotonic()
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:  # pragma: no cover - the supervisor, which coverage does not follow
         try:
             os.close(r)
-            said = _supervise(fn, timeout)
+            try:
+                said = _supervise(fn, timeout, w)
+            except BaseException as e:  # noqa: BLE001 - said, whatever it was
+                said = json.dumps({"error": f"its supervisor failed: {e or type(e).__name__}"}).encode()
             while said:
                 said = said[os.write(w, said):]
         finally:
             os._exit(0)
     os.close(w)
-    return pid, r
+    return pid, r, began, timeout
 
 
-def _supervise(fn, timeout: float) -> bytes:  # pragma: no cover - runs in the supervisor
-    """In the supervisor: `fn()` in a worker of its own process group; its verdict, as JSON."""
+def _supervise(fn, timeout: float, verdict: int) -> bytes:  # pragma: no cover - runs in the supervisor
+    """In the supervisor: `fn()` in a worker of its own process group; its verdict, as JSON. What
+    the call started is the supervisor's to kill, even where it left the call's process group or
+    session (a child subreaper: an orphan of the call's becomes the supervisor's child), and none of
+    it ever holds `verdict`, the pipe the supervisor answers on."""
+    _prctl(PR_SET_CHILD_SUBREAPER, 1)
     r, w = os.pipe()
     began = time.monotonic()
     pid = os.fork()
     if pid == 0:  # the worker
         try:
+            os.close(verdict)  # first, so that nothing it starts holds the supervisor's answer open
             os.close(r)
+            _prctl(PR_SET_PDEATHSIG, signal.SIGKILL)  # its supervisor killed (GRACE): it goes too
             os.setpgid(0, 0)
             os.dup2(2, 1)  # stdout is its caller's answer
             sys.stdout = sys.stderr
@@ -518,7 +531,7 @@ def _supervise(fn, timeout: float) -> bytes:  # pragma: no cover - runs in the s
                 if isinstance(e, TypeError) and "JSON serializable" in str(e):
                     e = TypeError(f"returned what is not JSON ({e})")
                 said = json.dumps({"error": str(e) or type(e).__name__})
-            data = said.encode()
+            data = said.encode() + b"\n"  # the end of its answer: JSON as dumped holds no newline
             while data:
                 data = data[os.write(w, data):]
         finally:
@@ -533,36 +546,44 @@ def _supervise(fn, timeout: float) -> bytes:  # pragma: no cover - runs in the s
         os.setpgid(pid, pid)  # here too: a kill before the worker got to it still reaches its group
     except OSError:
         pass
-    chunks = []
+    data = b""
     try:
-        while True:
+        # Its answer ends with a newline, not with the pipe's end: what it started may hold the pipe.
+        while b"\n" not in data:
             ready, _, _ = select.select([r], [], [], max(began + timeout - time.monotonic(), 0))
             if not ready:
                 return json.dumps({"error": f"timed out after {timeout:g} s"}).encode()
             chunk = os.read(r, 1 << 16)
-            if not chunk:  # it ended: in time, whenever this is read
+            if not chunk:
+                break
+            data += chunk
+    finally:
+        os.close(r)
+        _kill(pid)
+        _kill_children()
+    answer = data.split(b"\n", 1)[0]
+    return answer if b"\n" in data else json.dumps({"error": "ended without an answer"}).encode()
+
+
+def _wait(started: tuple[int, int, float, float]):
+    """What a call _start() started came to, its supervisor's verdict, however long after the
+    call's deadline it is asked for; a supervisor that has not said it GRACE seconds after the
+    deadline is killed, and the call with it."""
+    pid, r, began, timeout = started
+    chunks = []
+    try:
+        while True:
+            ready, _, _ = select.select([r], [], [], max(began + timeout + GRACE - time.monotonic(), 0))
+            if not ready:
+                _kill(pid)
+                raise TimeoutError(f"timed out after {timeout:g} s, and its supervisor did not say so")
+            chunk = os.read(r, 1 << 16)
+            if not chunk:
                 break
             chunks.append(chunk)
     finally:
         os.close(r)
         _kill(pid)
-    return b"".join(chunks) or json.dumps({"error": "ended without an answer"}).encode()
-
-
-def _wait(started: tuple[int, int]):
-    """What a call _start() started came to, its supervisor's verdict: waits for it, however long
-    after the call's deadline (the supervisor kept that)."""
-    pid, r = started
-    chunks = []
-    try:
-        while chunk := os.read(r, 1 << 16):
-            chunks.append(chunk)
-    finally:
-        os.close(r)
-        try:
-            os.waitpid(pid, 0)
-        except ChildProcessError:
-            pass
     try:
         said = json.loads(b"".join(chunks))
     except ValueError:
@@ -570,6 +591,47 @@ def _wait(started: tuple[int, int]):
     if "error" in said:
         raise RuntimeError(said["error"])
     return said.get("ok")
+
+
+PR_SET_PDEATHSIG, PR_SET_CHILD_SUBREAPER = 1, 36  # Linux's prctl(2)
+
+
+def _prctl(option: int, value: int) -> None:  # pragma: no cover - runs in the supervisor and the worker
+    """Linux's prctl(2), where there is one; elsewhere nothing."""
+    try:
+        import ctypes
+        ctypes.CDLL(None, use_errno=True).prctl(option, value, 0, 0, 0)
+    except (OSError, AttributeError):
+        pass
+
+
+def _kill_children() -> None:  # pragma: no cover - runs in the supervisor
+    """Kills every child of this process, and theirs as each becomes this one's (a subreaper's),
+    until none is left; reaps them."""
+    for _ in range(100):
+        alive = []
+        for stat in Path("/proc").glob("[0-9]*/stat"):
+            try:
+                fields = stat.read_text().rsplit(")", 1)[1].split()
+            except (OSError, IndexError):
+                continue
+            if fields[1] == str(os.getpid()) and fields[0] != "Z":
+                alive.append(int(stat.parent.name))
+        for child in alive:
+            for kill in (os.killpg, os.kill):
+                try:
+                    kill(child, signal.SIGKILL)
+                except OSError:
+                    pass
+        while True:
+            try:
+                if os.waitpid(-1, os.WNOHANG)[0] == 0:
+                    break
+            except ChildProcessError:
+                break
+        if not alive:
+            return
+        time.sleep(0.01)
 
 
 def _kill(pid: int) -> None:

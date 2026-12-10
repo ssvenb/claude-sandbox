@@ -19,6 +19,14 @@ def test_the_environ_is_everything_resolved_with_this_python_first_on_path(tmp_p
     assert runs.environ({}, config=None, agent_dir=tmp_path, enabled=[], resume="0")["PROJECT_CONFIG_JSON"] == ""
 
 
+def test_the_environ_says_where_the_mirrors_are_whatever_the_shell_exports(tmp_path):
+    """MIR-06 (#271 review 2): no setting; a shell's WORKSPACE_MIRRORS is dropped, not merged."""
+    env = runs.environ({"HOME": "/h", "WORKSPACE_MIRRORS": "/elsewhere", "RESUME": "1"}, config=None, agent_dir=tmp_path,
+                       enabled=[], resume="0")
+    assert (env["WORKSPACE_MIRRORS"], env["RESUME"]) == ("/h/.agent-workspaces", "0")
+    assert env["WORKSPACE_MIRRORS"] == runs.workspace_mirrors({"HOME": "/h"})
+
+
 @pytest.fixture
 def staged(sb):
     """Runs src/interfaces/driver/host/stage.sh in a mode over plugins and an agent made of the given scripts."""

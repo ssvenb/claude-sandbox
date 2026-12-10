@@ -495,3 +495,23 @@ def register(api):
     assert done.returncode == 0, done.stderr
     assert "Plugin 'lister': source 'slow': timed out after 1 s" in json.loads(done.stdout)["notes"]
     assert not finished.exists()
+
+
+def test_the_mirrors_place_is_no_setting_whatever_run_sh_is_exported(sb, run_sh, mixed):
+    """MIR-06 (#271 review 2): a WORKSPACE_MIRRORS exported to run.sh reaches no stage, no source
+    and no view: plugins.workspace_mirrors()'s place does."""
+    mirrors = runs.workspace_mirrors({"HOME": str(sb.home)})
+    assert mirrors == f"{sb.home}/.agent-workspaces"
+    (sb.tmp / "plugins/after/web.sh").write_text('web_note "web.sh: $WORKSPACE_MIRRORS"\n')
+    (sb.tmp / "plugins/after/host.sh").write_text('echo "host.sh: $WORKSPACE_MIRRORS" >>"$LOG"\n')
+    (sb.tmp / "plugins/broken/plugin.py").write_text(
+        "def register(api):\n    api.source('s', 60, lambda view: {'notes': ['plugin.py: ' + view.env['WORKSPACE_MIRRORS']]})\n"
+        "    api.on_start(lambda run: open(run.env['LOG'], 'a').write('on_start: ' + run.env['WORKSPACE_MIRRORS'] + '\\n'))\n")
+    done = run_sh("--web", WORKSPACE_MIRRORS="/elsewhere", **mixed)
+    assert done.returncode == 0, done.stderr
+    said = json.loads(done.stdout)
+    assert said["checkout"] == f"{mirrors}/*-{{run_id}}"
+    assert {f"plugin.py: {mirrors}", f"web.sh: {mirrors}"} <= set(said["notes"])
+    done = run_sh(WORKSPACE_MIRRORS="/elsewhere", **mixed)  # a run: its host stages
+    assert done.returncode == 0, done.stderr
+    assert (sb.tmp / "log").read_text().splitlines() == [f"on_start: {mirrors}", f"host.sh: {mirrors}"]

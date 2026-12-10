@@ -264,3 +264,63 @@ def test_a_call_that_ended_in_time_counts_however_late_and_large_its_result(load
     call = api.SourceCall(a, "s", env())
     time.sleep(2)
     assert [len(n) for n in call.part()["notes"]] == [200_000, 3]
+
+
+def _gone(pid):
+    """Whether a process is gone, or a zombie no one reaped (a container's init may not)."""
+    try:
+        return open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[0] == "Z"
+    except FileNotFoundError:
+        return True
+
+
+@pytest.mark.parametrize("then, notes", [
+    ("return {'notes': ['fast']}", ["fast"]),
+    ("time.sleep(30)", ["Plugin 'p': source 's': timed out after 1 s"]),
+])
+def test_a_child_that_leaves_the_calls_session_neither_holds_the_call_nor_outlives_it(loaded, sb, then, notes):
+    """SEC-30 (#271 review 2): a source's child that calls setsid() and never execs (out of the
+    call's process group, holding whatever pipes the call had) is killed with the call, and
+    neither delays its verdict nor turns an answer in time into a timeout."""
+    pidfile = sb.tmp / "escaped"
+    a = loaded(f"""
+        import os, time
+        def s(view):
+            if os.fork() == 0:
+                os.setsid()
+                open("{pidfile}", "w").write(str(os.getpid()))
+                time.sleep(20)
+                os._exit(0)
+            while not os.path.exists("{pidfile}"):
+                time.sleep(0.01)
+            {then}
+        def register(api):
+            api.source("s", 60, s, timeout=1)
+    """)
+    began = time.monotonic()
+    assert api.SourceCall(a, "s", env()).part()["notes"] == notes
+    assert time.monotonic() - began < 5
+    pid = int(pidfile.read_text())
+    for _ in range(30):
+        if _gone(pid):
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(pid, 9)
+        pytest.fail("the call's escaped child outlived it")
+
+
+def test_a_supervisor_that_fails_says_why(loaded, monkeypatch):
+    """#271 review 2: the note carries why, not only that there was no answer."""
+    a = loaded("def s(view):\n    return {}\ndef register(api):\n    api.source('s', 60, s)\n")
+    forks = []
+    real = os.fork
+
+    def fork():
+        forks.append(1)
+        if len(forks) == 1:
+            return real()  # the supervisor, which then fails to fork the call
+        raise OSError(11, "Resource temporarily unavailable")
+    monkeypatch.setattr(os, "fork", fork)
+    [note] = api.SourceCall(a, "s", env()).part()["notes"]
+    assert note == "Plugin 'p': source 's': its supervisor failed: [Errno 11] Resource temporarily unavailable"

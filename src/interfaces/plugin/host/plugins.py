@@ -36,6 +36,12 @@ class Plugin:
     python: bool = False                          # its host side is a plugin.py, not a host.sh and web.sh
 
 
+def workspace_mirrors(env: dict) -> str:
+    """Where every run's mirror of /workspace is on this machine (no setting): the stages have it as
+    WORKSPACE_MIRRORS (plugins.sh's workspace_mirror makes a run's there), the view as its checkout."""
+    return str(Path(env.get("HOME") or Path.home()) / ".agent-workspaces")
+
+
 def plugin_root(env: dict) -> Path:
     return Path(env.get("PLUGIN_ROOT") or SANDBOX / "plugins")
 

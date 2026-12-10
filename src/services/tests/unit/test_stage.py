@@ -47,6 +47,14 @@ def test_a_stage_reports_a_document_of_its_own_by_its_name(script):
     assert s.finish() == 0
 
 
+def test_what_a_stage_says_goes_where_its_caller_wants_it(script, tmp_path):
+    out, err = open(tmp_path / "out", "w+b"), open(tmp_path / "err", "w+b")
+    script("echo said\necho '❌ no token' >&2\nexit 1\n")
+    with pytest.raises(stage.StageFailed):
+        stage.Stage(tmp_path / "stage.sh", "web", env={"PATH": os.environ["PATH"]}, stdout=out, stderr=err)
+    assert (tmp_path / "out").read_text() == "said\n" and (tmp_path / "err").read_text() == "❌ no token\n"
+
+
 def test_the_stage_gets_its_mode_and_arguments_and_lasts_until_finish(script, tmp_path):
     seen, gone = tmp_path / "seen", tmp_path / "gone"
     script(f'echo "$*" >"{seen}"\non_exit "echo bye >{gone}"\nstage_reported\nstage_serve\nexit 4\n')

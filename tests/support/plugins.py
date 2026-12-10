@@ -4,8 +4,10 @@ import json
 import shutil
 import threading
 import types
+from pathlib import Path
 
 import pytest
+from services.poll.host import compose
 from support.harness import REPO
 
 
@@ -58,12 +60,19 @@ def github(sb):
 
 @pytest.fixture
 def described(sb):
-    """Run the web stage of the given plugins; the JSON they describe the project with."""
+    """Run the web stage of the given plugins (each web.sh alone, as `run.sh --web` does), composed
+    in their order with their tie and map filters; the JSON they describe the project with."""
     def run(plugins, **env):
-        out = sb.tmp / "web.json"
-        sb.staged(f"ENABLED_PLUGINS='{plugins}'\nplugins_web_stage\nprintf '%s' \"$WEB_JSON\" >'{out}'",
-                  **env).ok()
-        return json.loads(out.read_text())
+        out, parts = sb.tmp / "web.json", []
+        root = Path(sb._env(env).get("PLUGIN_ROOT") or REPO / "plugins")
+        for name in plugins.split():
+            if not (root / name / "web.sh").is_file():
+                continue
+            sb.staged(f"ENABLED_PLUGINS='{plugins}'\nplugins_web_source {name}\nprintf '%s' \"$WEB_JSON\" >'{out}'",
+                      **env).ok()
+            view = json.loads(out.read_text())
+            parts.append({"owner": name, "view": view, "filters": view.pop("filters")})
+        return compose.compose(parts)
     return run
 
 

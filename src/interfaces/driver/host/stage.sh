@@ -10,7 +10,7 @@
 #                                                the agent's host.sh, what they left for after (after_host_stages);
 #                                                then does what stage.py asks, and runs the exit hooks once the
 #                                                run is over
-#   stage.sh web                            plugins' web.sh: the page's WEB_JSON
+#   stage.sh web <plugin>                   that plugin's web.sh, alone: its part of the page (WEB_JSON)
 #   stage.sh web-action <plugin> <action> <arg>
 #
 # Its environment carries what runs.py resolved: RUN_ID, RUN_DATE, RESUME, AGENT,
@@ -29,7 +29,8 @@ cd "$(dirname "$0")/../../../.."
 . src/interfaces/agent/host/agents.sh
 
 # Context for the stages, not for what they start.
-export -n SANDBOX_STAGE_REPORT_FD SANDBOX_STAGE_COMMAND_FD SANDBOX_STAGE_REPORT PROJECT_CONFIG_JSON AGENT_DIR ENABLED_PLUGINS RESUME
+export -n SANDBOX_STAGE_REPORT_FD SANDBOX_STAGE_COMMAND_FD SANDBOX_STAGE_REPORT PROJECT_CONFIG_JSON AGENT_DIR ENABLED_PLUGINS RESUME \
+  WORKSPACE_MIRRORS
 
 case "${1:-}" in
   host)
@@ -44,7 +45,8 @@ case "${1:-}" in
     stage_serve
     ;;
   web)
-    plugins_web_stage
+    [ $# -eq 2 ] || die "web needs a plugin."
+    plugins_web_source "$2"
     stage_report web.json "$WEB_JSON"
     stage_reported
     ;;

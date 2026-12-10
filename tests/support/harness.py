@@ -25,6 +25,7 @@ from interfaces.driver import host as driver  # noqa: E402  the driver interface
 sys.path.insert(0, str(REPO / "tests/stubs"))
 import fake_engine  # noqa: E402
 from interfaces.driver.host import config as host_config, scopes  # noqa: E402
+from interfaces.plugin.host import plugins  # noqa: E402
 
 # What stage.sh sources: the sandbox service's stage helpers, then the plugin and agent interfaces,
 # which bring the services with them.
@@ -124,6 +125,7 @@ class Sandbox:
             "RUN_DATE": "20260102",
             "RESUME": "0",
             "AGENT": "claude",
+            "WORKSPACE_MIRRORS": plugins.workspace_mirrors({"HOME": str(self.home)}),  # the driver interface's
         }
 
     def config(self, data: dict, role: str = "test") -> Path:

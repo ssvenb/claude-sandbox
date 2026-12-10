@@ -205,14 +205,18 @@ def tidy(s, urls, offered):
 
 
 def live_items(project, run_id):
-    """What the project's plugins publish for a run while it runs (web_live_items: its demo
-    server), read afresh: it changes faster than the project is described."""
+    """What the project's plugins publish for a run while it runs (its demo server): a plugin.py
+    source's `live` items as last described, a web.sh's web_live_items file read afresh (it changes
+    faster than the project is described)."""
     found = []
-    for file in state.described.get(project, {}).get("live", []) if run_id else []:
-        try:
-            items = json.loads(Path(file).read_text())
-        except (OSError, ValueError):  # nothing published yet, or caught mid-write
-            continue
+    for entry in state.described.get(project, {}).get("live", []) if run_id else []:
+        if isinstance(entry, dict):
+            items = [entry]
+        else:
+            try:
+                items = json.loads(Path(entry).read_text())
+            except (OSError, TypeError, ValueError):  # nothing published yet, or caught mid-write
+                continue
         if isinstance(items, list):
             found += [i for i in items if isinstance(i, dict) and i.get("run_id") == run_id]
     return found

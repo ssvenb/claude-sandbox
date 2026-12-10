@@ -11,11 +11,20 @@ from services.sandbox.host import stage
 
 
 def test_the_environ_is_everything_resolved_with_this_python_first_on_path(tmp_path):
-    env = runs.environ({"PATH": "/bin", "X": "1"}, config={"plugins": {"a": {}}}, agent_dir=tmp_path,
+    env = runs.environ({"PATH": "/bin", "X": "1", "HOME": "/h"}, config={"plugins": {"a": {}}}, agent_dir=tmp_path,
                        enabled=["a", "b"], resume="1")
-    assert env == {"PATH": f"{Path(sys.executable).parent}:/bin", "X": "1", "PROJECT_CONFIG_JSON": '{"plugins":{"a":{}}}',
-                   "AGENT_DIR": str(tmp_path), "ENABLED_PLUGINS": "a b", "RESUME": "1"}
+    assert env == {"PATH": f"{Path(sys.executable).parent}:/bin", "X": "1", "HOME": "/h", "PROJECT_CONFIG_JSON": '{"plugins":{"a":{}}}',
+                   "AGENT_DIR": str(tmp_path), "ENABLED_PLUGINS": "a b", "RESUME": "1",
+                   "WORKSPACE_MIRRORS": "/h/.agent-workspaces"}  # the one place it is said (plugins.py)
     assert runs.environ({}, config=None, agent_dir=tmp_path, enabled=[], resume="0")["PROJECT_CONFIG_JSON"] == ""
+
+
+def test_the_environ_says_where_the_mirrors_are_whatever_the_shell_exports(tmp_path):
+    """MIR-06 (#271 review 2): no setting; a shell's WORKSPACE_MIRRORS is dropped, not merged."""
+    env = runs.environ({"HOME": "/h", "WORKSPACE_MIRRORS": "/elsewhere", "RESUME": "1"}, config=None, agent_dir=tmp_path,
+                       enabled=[], resume="0")
+    assert (env["WORKSPACE_MIRRORS"], env["RESUME"]) == ("/h/.agent-workspaces", "0")
+    assert env["WORKSPACE_MIRRORS"] == runs.workspace_mirrors({"HOME": "/h"})
 
 
 @pytest.fixture
@@ -47,7 +56,7 @@ def test_a_host_stage_sources_the_agents_home_the_plugins_then_the_agents_host_s
     assert (s.report.spec, s.report.build) == (["feature:tun", "env:V=x y"], ["--build-arg", "B=1"])
     env = s.report.env
     assert env["FROM_ONE"] == "1" and env["RUN_ID"] == "abc123"
-    for context in ("PROJECT_CONFIG_JSON", "AGENT_DIR", "ENABLED_PLUGINS", "RESUME", "SANDBOX_STAGE_REPORT", "PLUGIN_NAME"):
+    for context in ("PROJECT_CONFIG_JSON", "AGENT_DIR", "ENABLED_PLUGINS", "RESUME", "SANDBOX_STAGE_REPORT", "PLUGIN_NAME", "WORKSPACE_MIRRORS"):
         assert context not in env  # never exported by run.sh: not for docker
     assert s.finish() == 0 and log.read_text().endswith("agent\nhook\n")  # exit hooks once it is let go
 
@@ -58,11 +67,15 @@ def test_a_host_stage_refusing_fails_with_its_message(sb, staged, capfd):
     assert e.value.code == 1 and "❌ no key" in capfd.readouterr().err
 
 
-def test_a_web_stage_sources_the_plugins_web_sh(sb, staged):
-    s = staged("web", enabled="one two", scripts=[("plugins/one/web.sh", 'web_note "from $PLUGIN_NAME"\n'),
-                                                  ("plugins/two/host.sh", "die never\n")])
-    assert s.report.json("web.json")["notes"] == ["from one"]
+def test_a_web_stage_sources_that_plugins_web_sh_alone(sb, staged, capfd):
+    scripts = [("plugins/one/web.sh", 'web_note "from $PLUGIN_NAME"\nweb_tie_items .x\n'),
+               ("plugins/two/web.sh", 'web_note "from $PLUGIN_NAME"\n'), ("plugins/two/host.sh", "die never\n")]
+    s = staged("web", "two", enabled="one two", scripts=scripts)
+    assert s.report.json("web.json")["notes"] == ["from two"] and s.report.json("web.json")["filters"] == []
     s.finish()
+    with pytest.raises(stage.StageFailed):
+        staged("web", enabled="one")
+    assert "web needs a plugin." in capfd.readouterr().err
 
 
 def test_a_web_action_runs_in_its_plugin(sb, staged, capfd):
@@ -80,3 +93,27 @@ def test_a_web_action_runs_in_its_plugin(sb, staged, capfd):
 def test_stage_sh_is_only_started_by_run_sh(sb):
     done = subprocess.run(["bash", runs.STAGE_SH, "host"], env=sb._env({}), capture_output=True, text=True, check=False)
     assert done.returncode and "stage.sh is started by run.sh" in done.stderr
+
+
+@pytest.mark.parametrize("web, note", [
+    ("die 'no token'\n", "Plugin 'one': its web.sh failed: no token"),
+    ("echo 'Nope.' >&2\nexit 4\n", "Plugin 'one': its web.sh failed: Nope."),
+    ("exit 3\n", "Plugin 'one': its web.sh failed: exit status 3"),
+])
+def test_a_failing_web_sh_is_a_note_saying_why_and_on_stderr_too(sb, capfd, web, note):
+    """POLL-12 (#271 review): why, as its die said it, in the note the page shows."""
+    root = sb.tmp / "plugins"
+    (root / "one").mkdir(parents=True)
+    (root / "one/web.sh").write_text(web)
+    env = runs.environ(sb._env({"PLUGIN_ROOT": root}), config={"plugins": {}}, agent_dir=sb.tmp, enabled=["one"], resume="0")
+    assert runs.web_source("one", env) == {"notes": [note]}
+    assert note.rsplit(": ", 1)[1] in capfd.readouterr().err or web.startswith("exit 3")
+
+
+def test_a_web_sh_s_part_is_what_it_reported(sb):
+    root = sb.tmp / "plugins"
+    (root / "one").mkdir(parents=True)
+    (root / "one/web.sh").write_text('web_note hi\nweb_map_items .\n')
+    env = runs.environ(sb._env({"PLUGIN_ROOT": root}), config={"plugins": {}}, agent_dir=sb.tmp, enabled=["one"], resume="0")
+    part = runs.web_source("one", env)
+    assert (part["notes"], part["filters"]) == (["hi"], [["map", "."]])

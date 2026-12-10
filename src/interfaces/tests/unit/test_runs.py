@@ -28,11 +28,12 @@ def orchestrate(sb, monkeypatch):
     sb.env.update(SANDBOX_AUTH_FILE=str(auth), PLUGIN_ROOT=str(sb.tmp / "plugins"))
     (sb.tmp / "plugins/demo").mkdir(parents=True)
     (sb.tmp / "plugins/demo/plugin.json").write_text(json.dumps({}))
+    (sb.tmp / "plugins/demo/web.sh").write_text("")  # a source of its own: --web runs it in a stage
     monkeypatch.chdir(sb.cwd)
     handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGHUP, signal.SIGTERM)}
 
     class Stage:
-        def __init__(self, script, mode, *args, env, stdout=None, callbacks=None):
+        def __init__(self, script, mode, *args, env, stdout=None, stderr=None, callbacks=None):
             assert script == runs.STAGE_SH  # the driver interface's own stages
             if run.refuse:
                 raise stage.StageFailed(run.refuse)
@@ -551,10 +552,12 @@ def test_web_describes_the_project_on_stdout_alone_and_builds_nothing(orchestrat
     config = {**BASE, "agents": {"claude": {"auth": "nobody"}}}  # cannot start yet: still described
     assert orchestrate("--web", config=config) == 0
     out, err = capsys.readouterr()
-    assert json.loads(out) == {"lists": [], "agent": "claude", "plugins": ["demo"], "repo": ""}
+    assert json.loads(out) == {"lists": [], "run_items": [], "session_items": [], "live": [], "notes": [], "commands": {},
+                               "servers": {}, "on_status": {}, "checkout": f"{runs.Path.home()}/.agent-workspaces/*-{{run_id}}",
+                               "agent": "claude", "plugins": ["demo"], "repo": ""}
     assert "📄 Project config" in err and "⚙️  Project settings" in err
-    [web] = orchestrate.stages
-    assert (web.mode, web.stdout, web.finished, orchestrate.calls) == ("web", runs.sys.stderr, True, [])
+    [web] = orchestrate.stages  # the one plugin's web.sh, in a stage of its own
+    assert (web.mode, web.args, web.stdout, web.finished, orchestrate.calls) == ("web", ("demo",), runs.sys.stderr, True, [])
 
 
 def test_web_tells_the_projects_repo(orchestrate, projects, capsys):

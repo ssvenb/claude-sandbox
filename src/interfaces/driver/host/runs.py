@@ -34,9 +34,10 @@ import tempfile
 from pathlib import Path
 
 from interfaces.agent.host.agents import resolve_agent, resolve_version
-from interfaces.plugin.host.api import host_callbacks, load
-from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate
+from interfaces.plugin.host.api import SourceCall, call_action, host_callbacks, load
+from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate, workspace_mirrors
 from common.host import SANDBOX, Die, say
+from services.poll.host import compose
 from services.sandbox.host import sandbox
 from services.sandbox.host.stage import Stage, StageFailed, with_python
 
@@ -152,9 +153,13 @@ def parse(argv: list[str]) -> dict:
 
 def environ(env: dict, *, config, agent_dir, enabled, resume) -> dict:
     """The stages' environment: everything resolved so far, for the host.sh scripts to read. The
-    ones run.sh never exported are unexported again by the stage (stage.sh)."""
-    return {**with_python(env), "PROJECT_CONFIG_JSON": json.dumps(config, separators=(",", ":")) if config is not None else "",
-            "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume}
+    ones run.sh never exported are unexported again by the stage (stage.sh). What it says itself is
+    its own alone: whatever `env` held under those names (a shell's WORKSPACE_MIRRORS) is dropped
+    first, never merged (MIR-06)."""
+    context = {"PROJECT_CONFIG_JSON": json.dumps(config, separators=(",", ":")) if config is not None else "",
+               "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume,
+               "WORKSPACE_MIRRORS": workspace_mirrors(env)}
+    return {**{k: v for k, v in with_python(env).items() if k not in context}, **context}
 
 
 def command() -> list[str]:
@@ -201,11 +206,72 @@ def demo(project: str = "", role: str = "", group: str = "", run_id: str = "", r
     return configured.demo and gives_demo(enabled, configured), configured.role
 
 
+def describe(enabled: list, root: Path, env: dict) -> dict:
+    """What the enabled plugins have for the page (`--web`): every source of theirs called once (a
+    plugin.py's each in a process of its own, at once; a bash one's web.sh in a shell of its own),
+    then composed in priority order with their tie and map filters (the polling service's
+    compose.py), whichever the language. A register(api) that raises is a note naming the plugin,
+    and the others' parts still show (PLG-17); so is a web.sh that fails."""
+    parts, calls = [], {}
+    for p in enabled:
+        if not p.python:
+            continue
+        try:
+            api = load(p, root)
+        except Die as e:
+            calls[p.name] = (None, {"notes": [str(e)]}, [])
+            continue
+        calls[p.name] = ([SourceCall(api, name, env) for name in api.sources], api.declarations(), api.filters)
+    for p in enabled:
+        if p.python:
+            started, declared, filters = calls[p.name]
+            views = [c.part() for c in started or []]
+            parts.append({"owner": p.name, "view": compose.merge([declared, *views]), "filters": filters})
+        elif (root / p.name / "web.sh").is_file():
+            view = web_source(p.name, env)
+            parts.append({"owner": p.name, "view": view, "filters": view.pop("filters", None) or []})
+    # Where a run's /workspace is on this machine (its mirror, if it has one), `{run_id}` standing
+    # for the run: a session's checkout, where web_command runs.
+    checkout = f"{env['WORKSPACE_MIRRORS']}/*-{{run_id}}"
+    return compose.compose(parts, base={"checkout": checkout})
+
+
+def web_source(plugin: str, env: dict) -> dict:
+    """A bash plugin's web.sh, alone in a stage of its own: its part of the view. One that fails is
+    a note saying why, as its `die` said it (POLL-12): what it says is said on stderr too, but the
+    page has only the note."""
+    with tempfile.TemporaryFile() as said:
+        try:
+            stage = Stage(STAGE_SH, "web", plugin, env=env, stdout=sys.stderr, stderr=said)
+            stage.finish()
+            return stage.report.json("web.json") or {}
+        except StageFailed as e:
+            said.seek(0)
+            lines = [line.strip() for line in said.read().decode("utf-8", "replace").splitlines() if line.strip()]
+            why = lines[-1].removeprefix("❌").strip() if lines else f"exit status {e.code}"
+            return {"notes": [f"Plugin '{plugin}': its web.sh failed: {why}"]}
+        finally:
+            said.seek(0)
+            sys.stderr.write(said.read().decode("utf-8", "replace"))
+            sys.stderr.flush()
+
+
+def web_action(enabled: list, root: Path, env: dict, plugin: str, name: str, arg: str) -> None:
+    """What an item's `on_delete` names, once the page's user said yes (`--web-action`): the listing
+    plugin's action with the item's argument, as data (PLG-27). Die with what failed (PLG-28)."""
+    p = next((p for p in enabled if p.name == plugin), None)
+    if p is not None and p.python:
+        call_action(load(p, root), name, env, arg)
+        return
+    Stage(STAGE_SH, "web-action", plugin, name, arg, env=env, stdout=sys.stderr).finish()
+
+
 def run(opts: dict) -> int:
     # Your environment, but none of the sandbox's settings: those come from the project's file alone.
     env = without_settings(dict(os.environ), declared(os.environ))
     env.pop("REPO_URL", None)  # the core's: a project's settings, never your shell's
     env.pop("PUSH_PATHS", None)  # the core's: what the run's push credentials allow, never your shell's
+    env.pop("WORKSPACE_MIRRORS", None)  # the core's: no setting (MIR-06), never your shell's
     # That, before anything of this run is added, is its starter's environment: what a session this
     # run's agent starts runs with (the delegation service's delegation_serve hands it over).
     starter = dict(env)
@@ -273,16 +339,14 @@ def run(opts: dict) -> int:
                         resume="1" if opts["resume"] else "0")
 
     if web == "action":
-        Stage(STAGE_SH, "web-action", *opts["action"], env=stage_env, stdout=sys.stderr).finish()
+        web_action(enabled, plugin_root(env), stage_env, *opts["action"])
         print("{}", flush=True)
         return 0
     if web:
         # Resolved exactly as a run would be, but not validated: a project that cannot start yet
         # (no App key, say) still has pull requests to show.
-        stage = Stage(STAGE_SH, "web", env=stage_env, stdout=sys.stderr)
-        stage.finish()
-        print(json.dumps({**stage.report.json("web.json"), "agent": agent.name, "plugins": names, "repo": env["REPO_URL"]}, separators=(",", ":"),
-                         ensure_ascii=False), flush=True)
+        print(json.dumps({**describe(enabled, plugin_root(env), stage_env), "agent": agent.name, "plugins": names,
+                          "repo": env["REPO_URL"]}, separators=(",", ":"), ensure_ascii=False), flush=True)
         return 0
 
     if opts["chat"] and not (agent.dir / "chat.mjs").is_file():

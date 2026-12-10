@@ -73,9 +73,10 @@ class Stage:
     """One bash running `script` with `args` (its mode first: `host`, `web`…), until it says it is
     done. `callbacks`: the Python it may ask for by id, each called with this Stage and the
     callback's arguments; what one returns (a list of strings, or None) is its answer, what it
-    raises the stage's refusal, with the exception's message."""
+    raises the stage's refusal, with the exception's message. `stdout` and `stderr`: where what it
+    says goes (this process's own by default)."""
 
-    def __init__(self, script, *args: str, env: dict, stdout=None, callbacks: dict | None = None):
+    def __init__(self, script, *args: str, env: dict, stdout=None, stderr=None, callbacks: dict | None = None):
         self.callbacks = dict(callbacks or {})
         self._exits: dict[str, object] = {}  # the exit hooks registered here and not yet run
         self._ids = 0
@@ -90,7 +91,8 @@ class Stage:
                                          env={**env, "SANDBOX_STAGE_REPORT_FD": str(report_w),
                                               "SANDBOX_STAGE_COMMAND_FD": str(command_r),
                                               "SANDBOX_STAGE_REPORT": self._dir},
-                                         pass_fds=(report_w, command_r), stdin=subprocess.DEVNULL, stdout=stdout)
+                                         pass_fds=(report_w, command_r), stdin=subprocess.DEVNULL, stdout=stdout,
+                                         stderr=stderr)
         except BaseException:
             for fd in (command_r, command_w, report_r):
                 os.close(fd)

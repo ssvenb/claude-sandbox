@@ -38,14 +38,16 @@ ENABLED_PLUGINS="${ENABLED_PLUGINS:-}"
 # --- helpers available to plugin web.sh scripts --------------------------------------------
 #
 # The web UI knows nothing about any plugin: it draws what the enabled plugins of a project
-# describe here, and the page code they bring themselves (web_command, web_server). WEB_JSON is that description, printed by `run.sh --web`.
+# describe here, and the page code they bring themselves (web_command, web_server). WEB_JSON is one
+# plugin's part of that description (its web.sh is sourced alone, in a shell of its own:
+# plugins_web_source), which the driver interface composes with the others' (the polling service's
+# compose.py) for `run.sh --web`.
 
-# Where every run's mirror of /workspace is on this machine (see workspace_mirror): no setting.
-WORKSPACE_MIRRORS="$HOME/.agent-workspaces"
-# What the page is told: `checkout` is where a run's /workspace is (its mirror, if it has one), `{run_id}`
-# standing for the run: a session's `workspace`, where web_command runs.
-WEB_JSON=$(jq -cn --arg checkout "$WORKSPACE_MIRRORS/*-{run_id}" \
-  '{lists: [], notes: [], session_items: [], run_items: [], live: [], commands: {}, servers: {}, checkout: $checkout}')
+# Where every run's mirror of /workspace is on this machine (see workspace_mirror): no setting, the
+# driver interface's (plugins.py's workspace_mirrors, which the view's checkout is made from too).
+WORKSPACE_MIRRORS="${WORKSPACE_MIRRORS:?the driver interface hands the stages WORKSPACE_MIRRORS}"
+# The plugin's part; `filters` its tie and map filters, recorded for the composer (web_tie_items).
+WEB_JSON='{"lists":[],"notes":[],"session_items":[],"run_items":[],"live":[],"commands":{},"servers":{},"filters":[]}'
 
 # The page has two places for what a plugin shows: a section of the project's band (web_list),
 # and a session's own row (web_session_item, web_run_items,
@@ -124,18 +126,16 @@ web_branches_failed() { WEB_JSON=$(jq -c --arg why "$1" '.branches_error = $why'
 # web_note <text>: one line shown with the project, for what kept a plugin from listing anything.
 web_note() { WEB_JSON=$(jq -c --arg note "$1" '.notes += [$note]' <<<"$WEB_JSON"); }
 
-# web_map_items <jq-filter>: rewrite every item listed so far, by plugins of a lower priority.
-web_map_items() { WEB_JSON=$(jq -c "(.lists[].items[], .run_items[]) |= ($1)" <<<"$WEB_JSON"); }
+# web_map_items <jq-filter>: rewrite every item of the plugins of a lower priority. Recorded: the
+# composer applies it once every plugin's part is in (PLG-30, PLG-31).
+web_map_items() { WEB_JSON=$(jq -c --arg filter "$1" '.filters += [["map", $filter]]' <<<"$WEB_JSON"); }
 
-# web_tie_items <jq-filter>: hand items listed so far to the run the filter names for each (a
-# RUN_ID; null or "" leaves the item where it is). A tied item of a section moves from it to its
-# run's session row while the page lists a session of that run; with none, it stays in its
-# section with a Resume button. A tied run item (web_run_items) shows on that row, or with no
-# session listed under the `section` it names, if any.
-web_tie_items() {
-  WEB_JSON=$(jq -c "(.lists[].items[], .run_items[], .branches[]?) |= (. as \$i | (\$i | $1) as \$r
-    | if (\$r // \"\") == \"\" then \$i else \$i + {run_id: \$r} end)" <<<"$WEB_JSON")
-}
+# web_tie_items <jq-filter>: hand each item and branch of the plugins of a lower priority to the run
+# the filter names for it (a RUN_ID; null or "" leaves the item where it is). A tied item of a
+# section moves from it to its run's session row while the page lists a session of that run; with
+# none, it stays in its section with a Resume button. A tied run item (web_run_items) shows on that
+# row, or with no session listed under the `section` it names, if any. Recorded, as web_map_items.
+web_tie_items() { WEB_JSON=$(jq -c --arg filter "$1" '.filters += [["tie", $filter]]' <<<"$WEB_JSON"); }
 
 # web_action_done: in a web action (WEB_ACTION set), says the plugin did it. Without it the action
 # failed, the first web_note saying why.
@@ -275,17 +275,19 @@ plugin_spec() {
   PLUGIN_SPEC=(${SPEC_OF[@]+"${SPEC_OF[@]}"})
 }
 
-# Source each enabled plugin's web.sh, in priority order, so it can describe its part of the page.
-plugins_web_stage() {
-  local name
-  for name in $ENABLED_PLUGINS; do
-    PLUGIN_NAME="$name"
-    PLUGIN_DIR="$PLUGIN_ROOT/$name"
-    if [ -f "$PLUGIN_DIR/web.sh" ]; then
-      # shellcheck disable=SC1091  # path resolved at runtime
-      . "$PLUGIN_DIR/web.sh"
-    fi
-  done
+# plugins_web_source <plugin>: sources that enabled plugin's web.sh, alone, so it describes its part
+# of the page in WEB_JSON: a source of its own, whose part the driver interface composes with the
+# other plugins' (their order, ties and maps are the composer's).
+plugins_web_source() {
+  case " $ENABLED_PLUGINS " in
+    *" $1 "*) ;;
+    *) die "Plugin '$1' is not enabled for this project." ;;
+  esac
+  PLUGIN_NAME="$1"
+  PLUGIN_DIR="$PLUGIN_ROOT/$1"
+  [ -f "$PLUGIN_DIR/web.sh" ] || die "Plugin '$1' has no web.sh."
+  # shellcheck disable=SC1091  # path resolved at runtime
+  . "$PLUGIN_DIR/web.sh"
   unset PLUGIN_NAME PLUGIN_DIR
 }
 

@@ -5,6 +5,7 @@
 // same settings, hooks, MCP servers, skills and slash commands; only the screen is ours.
 import { existsSync, readdirSync } from 'node:fs';
 import { startModel } from './model.mjs';
+import { RETRYABLE, retryOf } from './retry.mjs';
 
 const lib = process.env.SANDBOX_LIB || '/usr/local/lib/sandbox';
 const { emit, clip, commands, questions, images, attach } = await import(`${lib}/services/sandbox/container/chat-wire.mjs`);
@@ -18,7 +19,7 @@ const cli = (name, given) => executable(name, given).catch(e => {
 
 process.removeAllListeners('warning');  // the SDK's note that bypass mode skips canUseTool for all but the two tools consult() handles
 emit({ type: 'hello', agent: 'claude' });
-const { query, getSessionMessages, deleteSession } = await sdk('@anthropic-ai/claude-agent-sdk');
+const { query, getSessionMessages, deleteSession, USAGE_LIMIT_ERROR_PREFIXES } = await sdk('@anthropic-ai/claude-agent-sdk');
 
 const cwd = process.cwd();
 // The same conversation id launch.sh gives the TUI, so a run resumes in either.
@@ -157,19 +158,21 @@ const push = (text, pictures) => {
 };
 
 // A turn the API failed (overloaded, down, rate-limited) after Claude Code's own retries is tried
-// again every couple of minutes until it answers; the user's next prompt or a stop ends that.
-const RETRYABLE = ['server_error', 'rate_limit', 'unknown'];
-const retryIn = (Number(process.env.API_RETRY_SECONDS) || 120) * 1000;
-let failed = false, retry = null;
-const giveUp = () => { clearTimeout(retry); retry = null; failed = false; };
-function retryLater() {
-  emit({ type: 'notice', level: 'warning', text: `The API is unreachable; trying again in ${Math.round(retryIn / 60000) || 1} minute(s).` });
+// again once its wait is over (retry.mjs); the user's next prompt or a stop ends that.
+const seconds = (name, fallback) => (process.env[name] && Number.isFinite(Number(process.env[name])) ? Number(process.env[name]) : fallback) * 1000;
+const waits = { api: seconds('API_RETRY_SECONDS', 120), margin: seconds('USAGE_LIMIT_MARGIN_SECONDS', 60),
+                limit: seconds('USAGE_LIMIT_RETRY_SECONDS', 1800) };
+let failed = null, limit = null, retry = null;  // failed: the turn's failure; limit: its latest rate_limit_event's info
+const giveUp = () => { clearTimeout(retry); retry = null; failed = null; };
+function retryLater(failure) {
+  const { wait, text } = retryOf(failure, Date.now(), waits, USAGE_LIMIT_ERROR_PREFIXES || []);
+  emit({ type: 'notice', level: 'warning', text });
   retry = setTimeout(() => {
     retry = null;
     emit({ type: 'status', state: 'working' });
     // In a tag, so a resumed run's replay does not show it as the user's.
     push('<api-retry>The API was unreachable and your last turn ended early; carry on where you left off.</api-retry>', []);
-  }, retryIn);
+  }, wait);
 }
 
 const asking = questions();
@@ -393,8 +396,9 @@ async function turnEnded(m) {
     turn.context = { used: usage.totalTokens, max: usage.maxTokens };
   } catch {}
   emit(turn);
-  if (failed && !closed) retryLater();
-  failed = false;
+  if (failed && !closed) retryLater({ ...failed, info: limit });
+  failed = null;
+  limit = null;
   if (!stateful) emit({ type: 'status', state: 'idle' });  // a Claude Code that does not say so itself
 }
 
@@ -418,9 +422,11 @@ try {
     else if (m.type === 'assistant') {
       fromAssistant(m.message, parent, idsOf(m.message));
       if (m.error) emit({ type: 'notice', level: 'error', text: `Claude could not answer (${String(m.error).replace(/_/g, ' ')}).` });
-      if (m.error && !parent && RETRYABLE.includes(m.error)) failed = true;
+      if (m.error && !parent && RETRYABLE.includes(m.error))
+        failed = { error: m.error, text: (m.message?.content || []).filter(b => b.type === 'text').map(b => b.text).join('') };
     } else if (m.type === 'user') fromUser(m.message, parent, false);
     else if (m.type === 'result') await turnEnded(m);
+    else if (m.type === 'rate_limit_event') limit = m.rate_limit_info;
     else if (m.type === 'tool_progress' && m.elapsed_time_seconds >= 5)
       emit({ type: 'progress', id: m.tool_use_id, seconds: Math.round(m.elapsed_time_seconds) });
     else if (m.type === 'system') {

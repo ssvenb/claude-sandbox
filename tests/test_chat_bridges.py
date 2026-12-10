@@ -4,6 +4,7 @@ The bridges run for real, under `node`, against stand-ins for the SDKs (tests/st
 replay a script of what the SDK would say and log how they were called. Skipped without node.
 """
 import json
+import re
 import shutil
 import time
 
@@ -443,8 +444,8 @@ def test_a_turn_the_api_failed_is_tried_again_until_the_user_steps_in(tmp_path, 
     b.close()
     prompts = [c["prompt"] for c in b.calls() if "prompt" in c]
     assert prompts == ["do it", prompts[1]] and prompts[1].startswith("<api-retry>")
-    assert any(e["type"] == "notice" and e["text"].startswith("The API failed; trying again in 1 min, at ")
-               and e["text"].endswith(" UTC.") for e in b.events)
+    assert any(e["type"] == "notice" and re.fullmatch(r"The API failed; trying again in [12] min, at \d\d:\d\d UTC\.", e["text"])
+               for e in b.events)
 
 
 def limited(text, info=None):
@@ -474,9 +475,10 @@ def test_a_usage_limit_with_a_reset_time_is_tried_again_a_minute_after_it_resets
     b.close()
     assert came >= resets + 1  # not the 2 or 30 minutes, which the test set to a second
     prompts = [c["prompt"] for c in b.calls() if "prompt" in c]
-    assert prompts[0] == "do it" and prompts[1].startswith("<api-retry>")
+    assert prompts[:2] == ["do it", "<api-retry>The five-hour usage limit was reached, so your last turn ended early;"
+                                    " carry on where you left off.</api-retry>"]
     notice = next(e["text"] for e in b.events if e["type"] == "notice" and e["level"] == "warning")
-    assert notice.startswith("The five-hour usage limit was reached; trying again in 1 min, at ") and notice.endswith(" UTC.")
+    assert re.fullmatch(r"The five-hour usage limit was reached; trying again in [12] min, at \d\d:\d\d UTC\.", notice)
 
 
 @pytest.mark.parametrize("info", [None, {"status": "rejected", "rateLimitType": "seven_day", "resetsAt": 1000}],
@@ -487,7 +489,7 @@ def test_a_usage_limit_with_no_reset_time_ahead_is_tried_again_after_the_usage_l
     b.close()
     assert came - ended < 4  # the usage-limit wait, not the API's
     notice = next(e["text"] for e in b.events if e["type"] == "notice" and e["level"] == "warning")
-    assert "usage limit was reached; trying again in 1 min, at " in notice
+    assert re.search(r"usage limit was reached; trying again in [12] min, at \d\d:\d\d UTC\.$", notice)
 
 
 def test_a_passing_rate_limit_is_tried_again_after_the_api_wait(tmp_path, bridge):

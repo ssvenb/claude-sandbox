@@ -23,18 +23,35 @@ export function resetOf(info) {
 }
 
 const pad = n => String(n).padStart(2, '0');
-export function left(ms) {
-  const minutes = Math.max(1, Math.ceil(ms / 60000));
+const MINUTE = 60000;
+// Both read off the clock: the next try's minute, rounded up, and the minutes from now's to it.
+function left(at, now) {
+  const minutes = Math.max(1, Math.ceil(at / MINUTE) - Math.floor(now / MINUTE));
   const [d, h, m] = [Math.floor(minutes / 1440), Math.floor(minutes / 60) % 24, minutes % 60];
   return [d && `${d} d`, h && `${h} h`, m && `${m} min`].filter(Boolean).join(' ');
 }
-export function clock(at, now) {
-  const [t, n] = [new Date(at), new Date(now)];
+function clock(at, now) {
+  const [t, n] = [new Date(Math.ceil(at / MINUTE) * MINUTE), new Date(now)];
   const time = `${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())} UTC`;
   return t.toISOString().slice(0, 10) === n.toISOString().slice(0, 10) ? time : `${t.toISOString().slice(0, 10)} ${time}`;
 }
 
-// The retry for a failed turn that ended at `now`: { wait, text }, wait in ms.
+// Calls fire once `wait` ms have passed. A timer cuts a delay over 2^31-1 ms (about 24.8 days) to 1 ms,
+// and a usage limit can reset a month away, so it waits in steps. { cancel } stops it at any step.
+const LONGEST = 2 ** 31 - 1;
+export function after(wait, fire) {
+  const at = Date.now() + wait;
+  let timer;
+  const arm = () => {
+    const rest = at - Date.now();
+    timer = rest > LONGEST ? setTimeout(arm, LONGEST) : setTimeout(fire, Math.max(0, rest));
+  };
+  arm();
+  return { cancel: () => clearTimeout(timer) };
+}
+
+// The retry for a failed turn that ended at `now`: { wait, text, prompt }, wait in ms; text for the
+// notice, prompt for the agent when it fires.
 export function retryOf(failure, now, waits, prefixes) {
   let wait = waits.api, reason = 'The API failed';
   if (usageLimited(failure, prefixes)) {
@@ -43,5 +60,6 @@ export function retryOf(failure, now, waits, prefixes) {
     const name = LIMITS[failure.info?.rateLimitType];
     reason = name ? `The ${name} usage limit was reached` : 'A usage limit was reached';
   }
-  return { wait, text: `${reason}; trying again in ${left(wait)}, at ${clock(now + wait, now)}.` };
+  return { wait, text: `${reason}; trying again in ${left(now + wait, now)}, at ${clock(now + wait, now)}.`,
+           prompt: `${reason}, so your last turn ended early; carry on where you left off.` };
 }

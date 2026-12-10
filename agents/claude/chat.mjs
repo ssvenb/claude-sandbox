@@ -5,7 +5,7 @@
 // same settings, hooks, MCP servers, skills and slash commands; only the screen is ours.
 import { existsSync, readdirSync } from 'node:fs';
 import { startModel } from './model.mjs';
-import { RETRYABLE, retryOf } from './retry.mjs';
+import { RETRYABLE, after, retryOf } from './retry.mjs';
 
 const lib = process.env.SANDBOX_LIB || '/usr/local/lib/sandbox';
 const { emit, clip, commands, questions, images, attach } = await import(`${lib}/services/sandbox/container/chat-wire.mjs`);
@@ -163,16 +163,16 @@ const seconds = (name, fallback) => (process.env[name] && Number.isFinite(Number
 const waits = { api: seconds('API_RETRY_SECONDS', 120), margin: seconds('USAGE_LIMIT_MARGIN_SECONDS', 60),
                 limit: seconds('USAGE_LIMIT_RETRY_SECONDS', 1800) };
 let failed = null, limit = null, retry = null;  // failed: the turn's failure; limit: its latest rate_limit_event's info
-const giveUp = () => { clearTimeout(retry); retry = null; failed = null; };
+const giveUp = () => { retry?.cancel(); retry = null; failed = null; };
 function retryLater(failure) {
-  const { wait, text } = retryOf(failure, Date.now(), waits, USAGE_LIMIT_ERROR_PREFIXES || []);
+  const { wait, text, prompt } = retryOf(failure, Date.now(), waits, USAGE_LIMIT_ERROR_PREFIXES || []);
   emit({ type: 'notice', level: 'warning', text });
-  retry = setTimeout(() => {
+  retry = after(wait, () => {
     retry = null;
     emit({ type: 'status', state: 'working' });
     // In a tag, so a resumed run's replay does not show it as the user's.
-    push('<api-retry>The API was unreachable and your last turn ended early; carry on where you left off.</api-retry>', []);
-  }, wait);
+    push(`<api-retry>${prompt}</api-retry>`, []);
+  });
 }
 
 const asking = questions();

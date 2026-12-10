@@ -34,6 +34,15 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **SEC-18** Where `data-mounts` is switched on, the sandbox shall hand the container the project's own directory under `~/.local/share/claude-sandbox/data` and nothing else, read-only if the user says so.
 - **SEC-19** While `data-mounts` is not switched on, the sandbox shall mount no data directory.
 - **SEC-20** The sandbox shall document that `data-mounts` gives the agent exactly that part of the host by design, and that it should be switched on only for what the user would let the agent run on their machine.
+- **SEC-28** The sandbox shall run plugin code on the host (a `plugin.py`, a `host.sh`, a `web.sh`) only from the plugins of the checkout it runs from, as the user: a plugin is trusted as the sandbox itself is, and never anything the container wrote or names (SEC-11).
+- **SEC-29** The sandbox shall run a run's `plugin.py` host hooks in that run's host-stage process, all the run's plugins together, so that a run's plugins are no more apart from each other than `host.sh` files sourced into one shell, and no plugin of one run shares a process with another run's.
+- **SEC-30** The polling service shall import no plugin code itself: each source and action call shall run in a process of its own (POLL-10), killed at its timeout, so that a plugin's call can neither hold the service nor read another project's view or tokens from its memory.
+
+## Installation and running › The host services' environment
+
+- **INST-93** install.sh shall write the environment file (`~/.config/claude-sandbox/environment`) readable and writable by the user alone (mode 0600).
+- **INST-94** If the environment file is a symbolic link, is not owned by the user, or is writable by its group or others, then the web UI server, the delegation service, the session daemon and the polling service shall each refuse to start, naming the file: whoever can write it chooses `PATH` for every one of them.
+- **INST-95** Each service that loads the environment file shall read it itself, as the user; no unit shall have systemd read it (`EnvironmentFile=`), which reads it as root and would hand the user the `NAME=VALUE` lines of any root-only file the path is made to point at.
 
 ## Installation and running › install-host.sh
 
@@ -97,6 +106,20 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 - **TOK-18** The token-auth plugin shall deliver one file per token in a host directory only the user can reach, mounted read-only at `/run/credentials` in the container.
 
+- **TOK-55** The token-auth plugin shall never answer a run with a role from `pollTokens`, nor a configuration without a role from a role's `tokens`.
+- **TOK-58** The token-auth plugin shall keep a configuration-without-a-role's github-app token (TOK-56) at most 40 minutes, reusing it in that time, in a directory only the user can reach (0700, the token's file 0600).
+- **TOK-59** The token interface shall hand a plugin a token alone, never the authentication it is minted from (an App's private key, a service account's credentials, the authentication file).
+
+## Plugins › github
+
+- **GH-22** The github plugin shall hand the container only the run's tokens (GH-03), never a token of a configuration without a role (`pollTokens`).
+
+## Polling service
+
+- **POLL-23** The polling service shall listen on a unix socket in a directory only the user can reach (`~/.local/state/claude-sandbox/poll`, mode 0700), and refuse to start where that directory is a link, not the user's own, or open to other users.
+- **POLL-24** The sandbox shall never mount the polling service's socket or its directory into a container.
+- **POLL-25** The polling service shall take from a client nothing but a project's name, a plugin's, a source's or an action's name, an interval and an action's argument; it shall refuse a project that is not one of its projects directory, a plugin not enabled for the project and a source or action the plugin did not register, and hand an action's argument to the action as data, never as a flag or shell text.
+
 ## Plugins › upstream-proxy
 
 - **UPX-07** The host proxy shall keep the credential, reading it from the authentications file on every request.
@@ -121,6 +144,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
   orchestrator (the service refuses to start there, ORC-87 refuses every run) until root removes the directory, which
   both errors name. It costs availability only, never the run's environment; the alternative, `$XDG_RUNTIME_DIR`, is
   not where a systemd system service and a login shell agree (ORC-59).
+- **ORC-109** While a `wait_sessions` call is open, the delegation service shall want from the polling service only the projects of the sessions it waits on (each one the orchestrator started, ORC-65), naming no interval, so that nothing the container does makes the host poll a project outside the group or more often than its plugins declare.
 
 ## Plugins › gcp-vm
 

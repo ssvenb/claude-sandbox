@@ -1149,12 +1149,13 @@ reasoning effort to run on (a pick in the composer, `start_session`'s effort, wh
 ran with) on its stdin, so the page knows no agent. Its `ready` lists the models and efforts it
 offers; a model or effort it does not offer is a warning, never an error, and it stays on its own.
 
-**Claude's retry of a failed turn** (AGT-67 to AGT-71). A main-thread assistant message whose `error` is
+**Claude's retry of a failed turn** (AGT-67 to AGT-73). A main-thread assistant message whose `error` is
 `server_error`, `rate_limit` or `unknown` marks the turn as failed. When the turn's `result`
 arrives, the bridge sets a timer, posts a `notice` (level `warning`) that says when the timer fires,
 and on firing pushes an `<api-retry>…</api-retry>` prompt. The tag keeps a resumed run's replay from
 showing that prompt as the user's. A `prompt` or an `interrupt` on stdin clears the timer, as does
-the end of the bridge. The bridge tells a usage limit from other failures by Claude Code's
+the end of the bridge. While the timer runs, the bridge reports the status `working`, not the
+`idle` Claude Code reports at the turn's end; an `interrupt` that clears it reports `idle`. The bridge tells a usage limit from other failures by Claude Code's
 `rate_limit_event` (`SDKRateLimitInfo`). It keeps the latest event of the turn. A failure with
 `error: 'rate_limit'` is a usage limit when that event has `status: 'rejected'`, or when the
 message's text starts with one of the SDK's `USAGE_LIMIT_ERROR_PREFIXES`. The reset time is that

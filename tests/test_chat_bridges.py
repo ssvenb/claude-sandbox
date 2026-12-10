@@ -461,6 +461,33 @@ def test_a_turn_the_api_failed_is_tried_again_until_the_user_steps_in(tmp_path, 
                for e in b.events)
 
 
+@pytest.mark.parametrize("stateless", ["", "1"], ids=["Claude Code reports its state", "it does not"])
+def test_a_pending_retry_shows_as_working_and_a_stop_ending_it_as_idle(tmp_path, bridge, stateless):
+    # AGT-72, AGT-73: not the idle of the failed turn's end, so nothing takes the session for finished.
+    failed = [{"type": "assistant", "parent_tool_use_id": None, "error": "server_error",
+               "message": {"id": "m1", "content": [{"type": "text", "text": "API Error: 529 Overloaded."}]}},
+              {"type": "result", "subtype": "success", "is_error": True, "total_cost_usd": 0, "duration_ms": 1, "result": "API Error"}]
+    b = bridge("claude", tmp_path, failed, API_RETRY_SECONDS="60", FAKE_STATELESS=stateless)
+    b.until(lambda e: e["type"] == "ready")
+    b.say(type="prompt", text="do it")
+    b.until(lambda e: e["type"] == "turn")
+    b.say(type="model", id="haiku")  # its notice marks the end of what the turn's end said
+    b.until(lambda e: e["type"] == "notice" and "haiku" in e["text"])
+    states = [e["state"] for e in of(b.events, "status")]
+    assert states and set(states) == {"working"}
+    b.say(type="interrupt")
+    for _ in range(250):
+        if {"interrupt": True} in b.calls():
+            break
+        time.sleep(0.02)
+    time.sleep(0.2)
+    b.say(type="model", id="haiku")
+    b.until(lambda e: e["type"] == "notice" and len([n for n in of(b.events, "notice") if "haiku" in n["text"]]) == 2)
+    assert [e["state"] for e in of(b.events, "status")] == states + ["idle"]
+    b.close()
+    assert [c["prompt"] for c in b.calls() if "prompt" in c] == ["do it"]  # the stop cancelled the retry
+
+
 def limited(text, info=None):
     """A turn a usage limit ended: Claude Code's rate_limit_event (when given), then the failed message."""
     event = [{"type": "rate_limit_event", "rate_limit_info": info}] if info else []

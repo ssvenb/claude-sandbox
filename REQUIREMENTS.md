@@ -96,7 +96,9 @@ install hook of its own does what cannot be declared.
 - **INST-74** If systemd runs and install.sh cannot register as a user unit a unit that its driver does not declare may run as a system unit, then install.sh shall say that the unit is not registered and go on.
 - **INST-75** Where systemd does not run (a container, WSL without systemd), install.sh shall only say which units are not registered, each with the command to start by hand.
 - **INST-77** When `sudo ./install-host.sh --user NAME --checkout DIR` is run, install-host.sh shall register each unit a driver declares may run as a system unit as a system unit that runs the unit's command in DIR as NAME.
-- **INST-84** When install-host.sh writes a system unit, install-host.sh shall give it as its `PATH` NAME's `~/.local/bin` followed by `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, each character as it is (a `$` included).
+- **INST-84** When install-host.sh writes a system unit and `getent passwd NAME` gives NAME a home directory, install-host.sh shall give it as its `PATH` NAME's `~/.local/bin` followed by `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, each character as it is (a `$` included).
+- **INST-86** If `getent passwd NAME` gives NAME no home directory, then install-host.sh shall give each system unit it writes `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` alone as its `PATH`, and go on.
+- **INST-87** If `getent passwd NAME` gives NAME no home directory, then install-host.sh shall warn that NAME has no home directory, so the system units will not find commands in `~/.local/bin` (uv among them).
 - **INST-78** If `--checkout DIR` is not a claude-sandbox checkout, or lacks the command of a unit install-host.sh would register, then install-host.sh shall stop with an error message before changing anything; where the host has no python3, install-host.sh shall install its packages first and check `--checkout DIR` right after, before changing anything else.
 - **INST-79** If NAME also has a user unit of a unit install-host.sh registers as a system unit, then install-host.sh shall say so, naming `./install.sh` (as NAME) to disable it.
 - **INST-80** Where `--checkout DIR` is given and systemd does not run, install-host.sh shall register no unit and name each command for NAME to start by hand.
@@ -685,6 +687,8 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **AGT-69** If a turn of the claude agent ends early because the user's Claude plan reached a usage limit and Claude Code reports no reset time, or one that is not in the future, then the chat bridge shall prompt the agent to carry on 30 minutes after the turn ended, instead of 2 minutes after.
 - **AGT-70** When the chat bridge sets a retry (AGT-67, AGT-68, AGT-69), the chat shall show a warning that names the reason (the API failed, or a usage limit was reached) and when the next try is, both as the time left and as the time of day in UTC.
 - **AGT-71** When the user sends a prompt or stops the agent while a retry is pending, the chat bridge shall cancel that retry.
+- **AGT-72** While a retry is pending (AGT-67, AGT-68, AGT-69), the chat bridge shall report the session's status as `working`, as it does while the agent works: the dashboard, the orchestrator and the agent-status plugin do not take the session for finished.
+- **AGT-73** When the user stops the agent while a retry is pending, the chat bridge shall report the session's status as `idle`.
 
 ### copilot
 

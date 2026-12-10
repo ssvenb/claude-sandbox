@@ -81,6 +81,7 @@ class Stage:
         self._ids = 0
         self._buffer = b""
         self._finished = False
+        self._closed = False  # finish() closed the pipes: their fd numbers may be another file's now
         self._dir = tempfile.mkdtemp(prefix="sandbox-stage-")
         command_r, command_w = os.pipe()
         report_r, report_w = os.pipe()
@@ -141,7 +142,14 @@ class Stage:
 
     # --- the conversation ----------------------------------------------------------------------
 
+    def _gone(self) -> None:
+        """Refuses I/O once finish() closed the pipes: the stage is gone, and what reuses their fd
+        numbers (a file an exit hook opened) is no one's to write to or read from."""
+        if self._closed:
+            raise StageFailed(self.proc.returncode or 1)
+
     def _send(self, *fields) -> None:
+        self._gone()
         data = [str(f) for f in fields]
         if any("\0" in f for f in data):
             raise Die("A stage takes no NUL in what it is handed.")
@@ -194,6 +202,7 @@ class Stage:
     def _receive(self) -> list[str]:
         """One record of the stage's; StageFailed once it is gone without one. Not read to EOF:
         what the stage left running (a proxy, the credentials refresher) holds the pipe open too."""
+        self._gone()
         while True:
             record = self._record()
             if record is not None:
@@ -239,6 +248,7 @@ class Stage:
                     except StageFailed:
                         pass  # it was ending already (a signal): its exit hooks ran on the way
             finally:
+                self._closed = True
                 os.close(self._out)
                 code = self.proc.wait()
                 os.close(self._in)

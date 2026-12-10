@@ -277,3 +277,22 @@ def test_a_failed_answer_while_the_exit_hooks_run_is_said_and_the_others_run(scr
     script(f'on_exit "stage_callback broken"\non_exit "echo sh-exit >>{log}"\nstage_reported\nstage_serve\n')
     assert script.run("host", callbacks={"broken": broken}).finish() == 0
     assert log.read_text() == "sh-exit\n" and "⚠️  cannot tidy" in capfd.readouterr().err
+
+
+def test_a_finished_stage_is_asked_nothing_on_the_pipes_it_closed(script, tmp_path):
+    """Their fd numbers may be a file's by then (an exit hook's): what is asked of a stage let go
+    fails as a stage gone, and nothing is written there or read from it."""
+    script('stage_reported\nstage_serve\n')
+    s = script.run("host")
+    s.finish()
+    files = [open(tmp_path / f"f{i}", "w+b") for i in range(4)]  # noqa: SIM115  the lowest fds free
+    try:
+        for ask in (lambda: s.call("pass_value", "A", "1"), lambda: s.get("A"), lambda: s.out("spec_owner")):
+            with pytest.raises(stage.StageFailed):
+                ask()
+        for f in files:
+            f.seek(0)
+            assert f.read() == b""
+    finally:
+        for f in files:
+            f.close()

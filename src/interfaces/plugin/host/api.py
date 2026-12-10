@@ -154,7 +154,7 @@ class Run(Helpers):
         def current():
             try:
                 self.env["WORKSPACE_MIRROR"] = "".join(self.stage.get("WORKSPACE_MIRROR"))
-            except Die:  # the stage is gone (killed): what this side last knew
+            except Die:  # the stage is gone (killed, or let go): the last value this side knew
                 pass
             fn()
         return current

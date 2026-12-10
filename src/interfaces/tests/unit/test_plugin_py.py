@@ -399,3 +399,35 @@ def test_a_plugin_pys_later_hooks_see_the_workspace_mirror_as_it_is_then(host, s
     s.finish()
     mirror = sb.home / ".agent-workspaces/repo-20260102-abc123"
     assert lines(host.log) == ["start=", f"after={mirror}", f"exit={mirror}", f"exit-2={mirror}"]
+
+
+def test_a_killed_stages_plugin_py_exit_hooks_run_and_write_to_no_fd_it_had(host, sb):
+    """Regression (PLG-20): with the stage killed, finish() runs the plugin.py exit hooks it never
+    got to; each asked the gone stage for the mirror on the pipes finish() had closed, whose fd
+    numbers a file opened meanwhile (an earlier exit hook's) may have taken: the request went into
+    that file, and the read after it failed, skipping the hook."""
+    py = '''
+        import os, tempfile
+        held = []
+        def take_fds(run):
+            # Files opened as a credentials refresher's would be: the lowest fd numbers free.
+            for _ in range(4):
+                held.append(tempfile.TemporaryFile(dir=run.env["FILES"]))
+        def record(run):
+            open(run.env["LOG"], "a").write(f"exit mirror={run.env['WORKSPACE_MIRROR']}\\n")
+            for f in held:
+                f.seek(0)
+                open(run.env["LOG"], "a").write(f"file={f.read()!r}\\n")
+        def register(api):
+            api.on_start(lambda run: run.workspace_mirror())
+            api.on_exit(take_fds)
+            api.on_exit(record)
+        '''
+    files = sb.tmp / "files"
+    files.mkdir()
+    s = host({"p": {"py": py}}, FILES=files)
+    s.proc.kill()
+    s.proc.wait()
+    s.finish()
+    mirror = sb.home / ".agent-workspaces/repo-20260102-abc123"
+    assert lines(host.log) == [f"exit mirror={mirror}"] + ["file=b''"] * 4

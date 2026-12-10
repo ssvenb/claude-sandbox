@@ -491,6 +491,39 @@ def test_the_2_seconds_do_not_count_from_the_answer_to_a_replaced_wait(orch, sam
     assert answers == [[]] and orch.answered is not None
 
 
+def test_a_wait_replaced_while_it_answers_a_change_leaves_the_newer_waits_answer_the_last(orch, same_message, monkeypatch):
+    """ORC-113: a wait that a newer one replaced in the middle of a look, and that answers the change
+    it saw there, does not become the answer the 2 s count from: the newer wait's answer does."""
+    orch.held.add("s1", "111111", events=1)
+    orch.held.add("s2", "222222", events=1)
+    settled(orch)
+    looking, go, calls = threading.Event(), threading.Event(), []
+    listed = orch.mine
+
+    def mine():  # the first wait's look (after its ids were looked up) is held until the newer wait replaced it
+        if threading.current_thread().name == "first":
+            calls.append(1)
+            if len(calls) == 2:
+                looking.set()
+                go.wait(5)
+        return listed()
+    monkeypatch.setattr(orch, "mine", mine)
+    answers = {}
+    first = threading.Thread(name="first", target=lambda: answers.update(first=ask(orch, "wait", ids=["s1"], timeout=30)))
+    first.start()
+    assert looking.wait(5)
+    orch.held.sessions["s1"].update(events=2)
+    second = threading.Thread(target=lambda: answers.update(second=ask(orch, "wait", ids=["s2"], timeout=1)))
+    second.start()
+    time.sleep(0.2)  # the newer wait is open, replacing the first
+    go.set()
+    first.join(5)
+    assert [c["id"] for c in answers["first"]] == ["s1"]  # it saw the change in the look it was in
+    assert orch.answered is None, "the replaced wait's answer counts as the last"
+    second.join(5)
+    assert answers["second"] == [] and orch.answered is not None
+
+
 def test_a_wait_on_a_session_it_did_not_start_is_refused(orch):
     """ORC-65: wait_sessions' ids are checked as any id is."""
     orch.held.add("s1", "111111")

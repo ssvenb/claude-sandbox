@@ -69,18 +69,23 @@ describe('useDashboard', () => {
   it("starts a session in a tab opened at once, and goes to its page once the server named it", async () => {
     server.routes['POST /api/sessions'] = session({ id: 'new1' });
     const result = await loaded();
-    await act(() => result.current.start({ project: 'demo', kind: 'run', task: 'Fix it' }));
+    let started: boolean | undefined;
+    await act(async () => { started = await result.current.start({ project: 'demo', kind: 'run', task: 'Fix it' }); });
+    expect(started).toBe(true);
     const w = tabs.get('')!;
     expect(w.name).toBe('session-new1');
     expect(w.location.replace).toHaveBeenCalledWith('/chat#new1');
   });
 
   it('closes the tab it opened, and says why, when the session could not start', async () => {
-    server.routes['POST /api/sessions'] = new Error('no such project');
+    const refused = 'The demo of branch fix/login is held by another session: run aaaaaa, role coder, “Fix the login”.';
+    server.routes['POST /api/sessions'] = new Error(refused);
     const result = await loaded();
-    await act(() => result.current.start({ project: 'demo', kind: 'run' }));
+    let started: boolean | undefined;
+    await act(async () => { started = await result.current.start({ project: 'demo', kind: 'run', branch: 'fix/login' }); });
+    expect(started).toBe(false);  // so the start box keeps its message (DEV-85)
     expect(tabs.get('')!.close).toHaveBeenCalled();
-    expect(alert).toHaveBeenCalledWith('no such project');
+    expect(alert).toHaveBeenCalledWith(refused);
   });
 
   it('stops a session once you say yes', async () => {

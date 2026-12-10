@@ -54,7 +54,12 @@ export function serve(routes: Record<string, Route>) {
     if (!(key in routes)) return json({ error: 'not found: ' + key }, 404);
     const route = routes[key];
     const answer = typeof route === 'function' ? await route(body) : route;
+    if (answer instanceof Response) return answer.clone();  // an answer of its own status: a refusal (409)
     return answer instanceof Error ? json({ error: answer.message }, 500) : json(answer);
   };
   return { fetch, calls, routes };
 }
+
+/** The server's refusal of a start, as it answers one for a branch's demo another session holds (DEV-84). */
+export const REFUSED = 'The demo of branch fix/x of demo is held by another session: run aaaaaa, role coder, “Fix it”. Stop that session first, or start this one on another branch.';
+export const refusal = (message = REFUSED) => new Response(JSON.stringify({ error: message }), { status: 409 });

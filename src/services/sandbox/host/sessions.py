@@ -32,7 +32,7 @@ from . import sandbox
 
 HOLDER = Path(__file__).resolve().parent / "holder.py"
 # Of a session, what never changes (meta.json) and what the daemon before this one knew of it (state.json).
-META = ("id", "ui", "run_id", "key", "started", "meta")
+META = ("id", "ui", "run_id", "key", "started", "meta", "locks")
 SAVED = ("exit", "events", "info", "todos", "tasks", "ready", "state", "waiting", "pending", "title", "tool",
          "said", "cost", "context", "sent", "offset", "sides", "sided", "stopped_in", "killed", "resuming")  # of a chat
 
@@ -68,10 +68,10 @@ def current(meta: dict) -> dict:
     sessions were this service's, named its project, role and branch itself: they are its
     starter's (`meta`), and its project and run are what made it one run (`key`)."""
     if "meta" in meta:
-        return {**{k: "" for k in META}, **meta}
+        return {**{k: "" for k in META}, "locks": {}, **meta}
     theirs = {k: meta.get(k, "") for k in ("project", "kind", "role", "branch")}
     return {"id": meta.get("id", ""), "ui": "chat", "run_id": meta.get("run_id", ""), "started": meta.get("started", 0),
-            "key": f"{theirs['project']}/{meta.get('run_id', '')}", "meta": theirs}
+            "key": f"{theirs['project']}/{meta.get('run_id', '')}", "meta": theirs, "locks": {}}
 
 
 def brief(given):
@@ -198,15 +198,17 @@ class Session:
 
     What it runs is its starter's business: `argv`, in `cwd`, with `env`. So is `meta` (which
     project, as which role), kept and handed back as it came. `run_id` names its sandbox's
-    container, which stop() removes; `key` is what makes two sessions the same run.
+    container, which stop() removes; `key` is what makes two sessions the same run; `locks` are
+    what it holds while it runs, which no other running session may hold at once (Sessions.start).
 
     A terminal's (`ui` "terminal") is a run someone attaches their terminal to: bytes both ways,
     nothing of them understood, and what it printed kept by its holder alone."""
 
-    def __init__(self, sessions, *, ui, run_id, key, argv, cwd, env, meta=None, info=None, title="", size=None):
+    def __init__(self, sessions, *, ui, run_id, key, argv, cwd, env, meta=None, info=None, title="", size=None, locks=None):
         self.all, self.lock = sessions, sessions.lock
         self.id = secrets.token_hex(4)
         self.ui, self.run_id, self.key = ui, run_id, key
+        self.locks = dict(locks or {})  # {name: what it is}: held while it runs
         self.meta = dict(meta or {})  # the starter's own: which project, as which role, on which branch
         self.started, self.exit = time.time(), None
         self._fresh()
@@ -748,7 +750,7 @@ class Sessions:
             return [s for s in self.sessions.values() if s.exit is None]
 
     def start(self, *, argv, cwd, env=None, ui="chat", run_id="", key="", meta=None, info=None, prompt=None, title="", size=None,
-              effort=None):
+              effort=None, locks=None):
         """A new session running `argv`, or the live one of the same `key` it would double: two
         containers of one run would push over each other. Returns it, and whether it is new. An
         ended one of that key goes: a run is one session however often it is resumed, and the new
@@ -756,7 +758,12 @@ class Sessions:
         there before anything it prints: checked first, so no session is started for one refused.
         A terminal's has a `title` instead, what a list names it by, and its terminal's `size`
         (rows, columns) to start with. `effort` is a chat's reasoning effort, named before its agent
-        is ready (an orchestrator's start_session): it reaches its agent ahead of the first message."""
+        is ready (an orchestrator's start_session): it reaches its agent ahead of the first message.
+
+        `locks` ({name: what it is, or "" where the starter cannot say}, a branch's demo: DEV-80) are what the session holds for as long
+        as it runs: a start that would hold one a running session of another key holds is refused
+        (Conflict, naming that session), before anything of it starts. Checked and taken under
+        `lock`, so of two starts at once one wins (DEV-88); one that ended holds nothing (DEV-90, DEV-91)."""
         if ui not in UIS:
             raise ValueError(f"a session is one of: {', '.join(UIS)}")
         if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
@@ -774,6 +781,8 @@ class Sessions:
             raise ValueError("a terminal's size is its rows and columns")
         if effort is not None and (ui != "chat" or not isinstance(effort, str) or not EFFORT.fullmatch(effort)):
             raise ValueError("an effort is a chat's, a level's name")
+        if locks is not None and not (isinstance(locks, dict) and all(isinstance(v, str) for v in locks.values())):
+            raise ValueError("a session's locks are names and what each is")
         if prompt is not None:
             if not isinstance(prompt, dict) or not isinstance(prompt.get("text", ""), str):
                 raise ValueError("a prompt is text")
@@ -781,16 +790,17 @@ class Sessions:
             if not (first[0].strip() or first[1]):
                 raise ValueError("a prompt is text")
         with self.lock:
-            ended = None
-            for s in list(self.sessions.values()):
-                if not key or s.key != key:
-                    continue
+            same = [s for s in self.sessions.values() if key and s.key == key]
+            for s in same:
                 if s.exit is None:
                     return s, False
+            self.refuse_held(locks or {})
+            ended = None
+            for s in same:
                 ended = ended or s
                 self.drop(s)
             s = Session(self, ui=ui, run_id=run_id, key=key, argv=argv, cwd=cwd, env=env, meta=meta, info=info,
-                        title=" ".join(title.split())[:140], size=tuple(size) if size else None)
+                        title=" ".join(title.split())[:140], size=tuple(size) if size else None, locks=locks)
             if ended:
                 s.carry(ended)
             if effort is not None:  # over one carried from the ended session: the last pick wins
@@ -801,6 +811,18 @@ class Sessions:
                 s.prompt(*first)
             self.changed(s)
             return s, True
+
+    def refuse_held(self, locks):
+        """Conflict if a running session holds one of `locks` ({name: what it is}), naming the
+        first that does: what is held, as whichever of the two can say it does ("": cannot), and
+        the holder's run, role and title. Caller holds `lock`."""
+        for name, what in locks.items():
+            for s in self.sessions.values():
+                if s.exit is None and name in s.locks:
+                    role = (s.meta or {}).get("role") or "none"
+                    what = what or s.locks[name] or f"The lock {name!r}"
+                    raise Conflict(f"{what} is held by another session: run {s.run_id or s.id}, role {role},"
+                                   f" “{s.title or 'untitled'}”. Stop that session first, or start this one on another branch.")
 
     def drop(self, s):
         """Forget a session. Caller holds `lock`. A live one is stopped first, and what it holds let

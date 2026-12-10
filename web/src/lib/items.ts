@@ -17,6 +17,11 @@ export const here = (i: Item): Item => ({
 /** The items a session carries itself, while it runs. */
 export const liveItems = (s: Session): Item[] => (s.items ?? []).map(here);
 
+/** Its demo (dev-server's, marked `demo`: DEV-74), which the dashboard shows on its branch's heading
+ *  (WEB-209); and the rest of what it carries, which stays on its window. */
+export const demoItems = (s: Session): Item[] => liveItems(s).filter(i => i.demo);
+export const otherLiveItems = (s: Session): Item[] => liveItems(s).filter(i => !i.demo);
+
 /** The items plugins tied to a run (a pull request on the run's branch), from their sections or
  *  listed for runs only (which show nowhere else), and those they put on a run's session. */
 export const runItems = (said: ProjectInfo): Item[] =>

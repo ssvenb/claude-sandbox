@@ -81,7 +81,7 @@ def held_run(held, argv, opts, prog):
     run_id = opts["run_id"] or secrets.token_hex(3)
     args = argv if opts["run_id"] else [*argv, "--run-id", run_id]
     started = held.terminal(args, project=opts["project"] or "", kind="resume" if opts["resume"] else "run", run_id=run_id,
-                            role=opts["role"], branch=opts["branch"], title=opts["task"], size=terminal.size_of(1),
+                            role=opts["role"], branch=opts["branch"], title=opts["task"], size=terminal.size_of(1), sets=opts["set"],
                             group=opts["group"] or "", parent=opts["parent"])
     if not started["new"]:
         say(f"▶  Run {run_id} is running already: attached to its session {started['session']['id']}.")

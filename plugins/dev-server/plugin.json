@@ -1,10 +1,11 @@
 {
   "name": "dev-server",
   "title": "Dev server",
-  "description": "Starts the project's server in /workspace at every boot of the sandbox, for the agent's own checks (a helper restarts it), and, with a port, a second time in a container of its own next to the sandbox: from the agent's checkout, restarted whenever a file changes, published as a button on the run's session. The sandbox itself publishes nothing; the agent's code never runs on the host, and the demo container gets what the sibling plugins hand it (as a rule what they hand the sandbox; upstream-proxy's routes for siblings alone), and the agent's home (Claude's login) only when asked to, and nothing else of yours. Nothing configured → does nothing.",
+  "description": "Starts the project's server in /workspace at every boot of the sandbox, for the agent's own checks (a helper restarts it), and, with a port, a second time in a container of its own next to the sandbox: from the agent's checkout, restarted whenever a file changes, published as a button in the run's chat and a demo tag on its branch in the dashboard's running now; only for a role with demo on, and for one running session per branch. The sandbox itself publishes nothing; the agent's code never runs on the host, and the demo container gets what the sibling plugins hand it (as a rule what they hand the sandbox; upstream-proxy's routes for siblings alone), and the agent's home (Claude's login) only when asked to, and nothing else of yours. Nothing configured → does nothing.",
   "scope": "project",
   "priority": 28,
   "requiredEnv": [],
+  "demo": ["run", "command", "port"],
   "settings": [
     {
       "key": "run",
@@ -26,7 +27,7 @@
       "key": "port",
       "type": "integer",
       "label": "Demo port",
-      "description": "The port the command listens on: set, the command also runs in a demo container next to the sandbox, restarted on every change, published on this machine where the web UI listens (behind serve-oauth.sh's sign-in: a subdomain of the web UI) and shown on the run's session. Empty: no demo container."
+      "description": "The port the command listens on: set, the command also runs in a demo container next to the sandbox, restarted on every change, published on this machine where the web UI listens (behind serve-oauth.sh's sign-in: a subdomain of the web UI) and shown as a button in the run's chat and a demo tag on its branch in the dashboard's running now. Only for a session whose role has demo on, one running session per branch. Empty: no demo container."
     },
     {
       "key": "demoSetup",

@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
+from support.locks import Watched
 from support.web import PNG
 
 from common.host import Die
@@ -58,12 +59,12 @@ def ready(s, **offer):
     return s
 
 
-def start(kind="run", run_id=None, task=None, images=None, **kw):
+def start(kind="run", run_id=None, task=None, images=None, meta=None, **kw):
     """A session of the run `run_id` of /p (a new one without), as a driver starts it: its task,
     if it has one, as its first prompt."""
     run_id = run_id or secrets.token_hex(3)
     s, _ = ALL.start(argv=["run.sh", kind, run_id], cwd="/", run_id=run_id, key=f"/p/{run_id}",
-                     meta={"project": "/p", "kind": kind}, prompt={"text": task or "", "images": images} if task or images else None, **kw)
+                     meta={"project": "/p", "kind": kind, **(meta or {})}, prompt={"text": task or "", "images": images} if task or images else None, **kw)
     return s
 
 
@@ -111,6 +112,121 @@ def test_a_resumed_run_takes_the_ended_sessions_place_and_what_never_reached_its
     assert [e["text"] for e in again.events if e["type"] == "user"] == ["first", "second"] and again.pending == {"effort": {"type": "effort", "level": "high"}}
     ready(again)
     assert sent(again) == [{"type": "effort", "level": "high"}, {"type": "prompt", "text": "first"}, {"type": "prompt", "text": "second"}]
+
+
+# ---- the locks a session holds while it runs: a branch's demo (DEV-80) -------------------------------
+
+DEMO = {"demo app branch fix/x": "The demo of branch fix/x of app"}
+
+
+def test_a_start_that_would_take_a_lock_a_running_session_holds_is_refused_naming_it_and_starts_nothing(held):
+    """DEV-83, DEV-84: the error names what is held, and the holder's run, role and title."""
+    holder = start(locks=DEMO, meta={"project": "app", "role": "coder"})
+    holder.title = "Fix the board"
+    with pytest.raises(sessions.Conflict) as refused:
+        start(locks=DEMO)
+    assert str(refused.value).startswith(f"The demo of branch fix/x of app is held by another session: run {holder.run_id}, role coder, “Fix the board”")
+    assert list(ALL.sessions) == [holder.id] and len(held) == 1 and len(list(ALL.dir.iterdir())) == 1
+
+
+@pytest.mark.parametrize("holds, asks", [
+    ({"demo app run 0a1b2c": "The demo of branch c/20261209-0a1b2c of app"}, {"demo app run 0a1b2c": ""}),
+    ({"demo app run 0a1b2c": ""}, {"demo app run 0a1b2c": "The demo of branch c/20261209-0a1b2c of app"}),
+])
+def test_a_refusal_says_what_is_held_as_whichever_of_the_two_can(held, holds, asks):
+    """DEV-84 either way round: a run on a branch of its own, not known when it is started, and a
+    session started on that branch once it is pushed."""
+    holder = start(locks=holds, meta={"role": "coder"})
+    holder.title = "Fix the board"
+    with pytest.raises(sessions.Conflict) as refused:
+        start(locks=asks)
+    assert str(refused.value).startswith(
+        f"The demo of branch c/20261209-0a1b2c of app is held by another session: run {holder.run_id}, role coder, “Fix the board”")
+
+
+def test_a_lock_is_held_only_while_its_session_runs(held):
+    """DEV-90, DEV-91: an ended session (stopped, failed, its holder gone with the machine) holds nothing."""
+    first = start(locks=DEMO)
+    first._end(0)
+    second = start(locks=DEMO)
+    assert second.exit is None and len(held) == 2
+    second._end(-1)
+    assert start(locks=DEMO).exit is None
+
+
+def test_sessions_without_a_lock_or_with_others_are_never_refused_for_one(held):
+    """DEV-89: a session without a demo starts on any branch, and holds nothing."""
+    start(locks=DEMO)
+    plain = start()
+    other = start(locks={"demo app branch main": "The demo of branch main of app"})
+    assert plain.locks == {} and other.exit is None and len(held) == 3
+
+
+def test_the_live_session_of_the_same_run_is_handed_back_rather_than_refused(held):
+    s = start("resume", "0a1b2c", locks=DEMO)
+    assert start("resume", "0a1b2c", locks=DEMO) is s
+
+
+def test_a_refused_resume_leaves_the_ended_session_of_its_run_as_it_was(held):
+    ended = start("resume", "0a1b2c")
+    ended._end(0)
+    start(locks=DEMO)
+    with pytest.raises(sessions.Conflict):
+        start("resume", "0a1b2c", locks=DEMO)
+    assert ALL.sessions[ended.id] is ended and ended.dir.exists()
+
+
+def test_of_two_starts_at_once_that_would_take_one_lock_one_wins(held, monkeypatch):
+    """DEV-88: the check and the start are one step, under the sessions' lock. The first start is held
+    in the making of its session until the second has either found the sessions' lock held (as it
+    must) or got past the check to make a session of its own (as it would if the two were apart):
+    only then does the first go on. So the test does not depend on how the threads are scheduled."""
+    entered, arrived, go = threading.Event(), threading.Event(), threading.Event()
+    monkeypatch.setattr(ALL, "lock", Watched(ALL.lock, arrived))
+    real = sessions.Session.__init__
+
+    def making(self, *a, **kw):
+        if entered.is_set():  # the second start, past the check
+            arrived.set()
+        else:
+            entered.set()
+            assert go.wait(5)
+        real(self, *a, **kw)
+    monkeypatch.setattr(sessions.Session, "__init__", making)
+    results = []
+
+    def one():
+        try:
+            results.append(start(locks=DEMO))
+        except sessions.Conflict as e:
+            results.append(e)
+        arrived.set()  # refused at once, or started: either way it has been
+    first, second = threading.Thread(target=one), threading.Thread(target=one)
+    first.start()
+    assert entered.wait(5)
+    second.start()
+    assert arrived.wait(5)
+    go.set()
+    for t in (first, second):
+        t.join(5)
+    assert [type(r).__name__ for r in results] == ["Session", "Conflict"] and len(held) == 1
+    assert str(results[1]).startswith(f"The demo of branch fix/x of app is held by another session: run {results[0].run_id}")
+
+
+def test_a_sessions_locks_are_taken_back_with_it(held):
+    s = start(locks=DEMO)
+    back = restored(s)
+    assert back.locks == DEMO
+    ALL.sessions = {back.id: back}
+    with pytest.raises(sessions.Conflict):
+        start(locks=DEMO)
+
+
+@pytest.mark.parametrize("locks", ["demo", {"demo": 1}, ["demo"]])
+def test_locks_that_are_not_names_and_what_each_is_are_refused(held, locks):
+    with pytest.raises(ValueError, match="locks"):
+        start(locks=locks)
+    assert held == []
 
 
 # ---- what its bridge says --------------------------------------------------------------------------
@@ -612,7 +728,7 @@ def test_a_session_runs_under_its_holder_in_a_folder_of_its_own_with_its_starter
     # Its environment is its starter's, not the daemon's: whoever asked first started the daemon.
     assert started == [(s.dir, ["run.sh", "--chat"], "/home/me", {"SANDBOX_WEB_BIND": "127.0.0.1"})]
     assert json.loads((s.dir / "meta.json").read_text()) == {"id": s.id, "ui": "chat", "run_id": "0a1b2c", "key": "/p/0a1b2c",
-                                                             "started": s.started, "meta": {"project": "/p", "role": "coder"}}
+                                                             "started": s.started, "meta": {"project": "/p", "role": "coder"}, "locks": {}}
     assert s.summary() == {"id": s.id, "ui": "chat", "run_id": "0a1b2c", "key": "/p/0a1b2c", "meta": {"project": "/p", "role": "coder"},
                            "started": s.started, "exit": None, "status": "starting", "ready": False, "title": "", "tool": None,
                            "said": "", "cost": None, "context": None, "waiting": 0, "todos": [], "info": {}, "lost": False,

@@ -39,7 +39,7 @@ from common.host import Die
 
 SCOPES = ("system", "group", "role", "project", "profile")
 # What a file of that scope holds besides the declared settings.
-OWN_KEYS = {"project": ("group",), "role": ("label", "description", "briefing", "groupSettings"), "system": ("groups",), "group": (), "profile": ()}
+OWN_KEYS = {"project": ("group",), "role": ("label", "description", "briefing", "demo", "groupSettings"), "system": ("groups",), "group": (), "profile": ()}
 # What a role's part for a group never holds: what a file holds of its own (a role's briefing, a
 # project's group). The rest is settings, each in its part only if its scope is "role" (`misplaced`):
 # the sandbox's own at the top level (targetBranch, model, effort), agents' and plugins' in their sections.

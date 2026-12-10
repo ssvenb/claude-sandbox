@@ -145,9 +145,30 @@ def test_host_stage_sources_each_enabled_plugin_with_its_name_and_dir(sb, fake_p
     assert "after=[unset]" in run.out
 
 
-@pytest.mark.parametrize("manifest", ["[]", '{"priority": "high"}', '{"requiredEnv": 5}'])
+@pytest.mark.parametrize("manifest", ["[]", '{"priority": "high"}', '{"requiredEnv": 5}', '{"demo": "port"}', '{"demo": [3]}'])
 def test_a_manifest_must_be_an_object_of_the_right_types(sb, fake_plugins, manifest):
     fake_plugins.root.mkdir(parents=True)
     (fake_plugins.root / "odd").mkdir()
     (fake_plugins.root / "odd/plugin.json").write_text(manifest)
     assert resolve(sb, fake_plugins.root) == f"❌ Malformed manifest: {fake_plugins.root}/odd/plugin.json"
+
+
+@pytest.mark.parametrize("section, gives", [
+    ({"command": "serve", "port": 3000}, True),
+    ({"command": "serve", "port": 3000, "run": True}, True),
+    ({"command": "serve", "port": 3000, "run": False}, False),  # its default on, switched off
+    ({"command": "serve"}, False),
+    ({"command": "  ", "port": 3000}, False),
+    ({"port": 3000}, False),
+])
+def test_a_plugin_gives_a_run_a_demo_once_every_setting_its_manifest_names_for_one_is_on(sb, fake_plugins, section, gives):
+    """DEV-74: dev-server's `run`, `command` and `port`, each set (its default where unset) and not false."""
+    fake_plugins("served", demo=["run", "command", "port"], settings=[
+        {"key": "run", "type": "boolean", "default": True}, {"key": "command", "type": "string"}, {"key": "port", "type": "integer"}])
+    fake_plugins("plain", settings=[{"key": "port", "type": "integer"}])
+    switch(sb, on=("served", "plain"), served=section, plain={"port": 1})
+    env = sb._env({})
+    project = config.load_project(env)
+    enabled = plugins.resolve(plugins.discover(fake_plugins.root), env, project, "claude")
+    assert plugins.gives_demo(enabled, project) is gives
+    assert plugins.gives_demo([p for p in enabled if p.name == "plain"], project) is False  # names none: gives none

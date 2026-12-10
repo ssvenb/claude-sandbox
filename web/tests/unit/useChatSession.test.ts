@@ -5,7 +5,7 @@ import type { Session } from '@ui/api/types';
 import { useChatSession } from '@ui/hooks/useChatSession';
 import type { YouRecord } from '@ui/lib/transcript';
 import { LEAVE } from '@ui/plugins';
-import { FakeEventSource, item, project, serve, session, state } from './fixtures';
+import { FakeEventSource, item, project, REFUSED, refusal, serve, session, state } from './fixtures';
 
 const mine = session({ id: 'ab12', run_id: 'r1' });
 let server: ReturnType<typeof serve>;
@@ -197,6 +197,15 @@ describe('useChatSession', () => {
     const { result } = await opened();
     await act(() => result.current.resume());
     expect(alert).toHaveBeenCalledWith('no such run');
+  });
+
+  it("says why the server refused to resume the run, a branch's demo another session holds, and stays on it (DEV-85)", async () => {
+    server.routes['POST /api/sessions'] = refusal();
+    const { result } = await opened();
+    const before = location.hash;
+    await act(() => result.current.resume());
+    expect(alert).toHaveBeenCalledWith(REFUSED);
+    expect(location.hash).toBe(before);  // this ended session's page, as it was
   });
 
   it('sends a task to the background, stops one, and asks in, interrupts and closes side chats', async () => {

@@ -12,12 +12,17 @@ other driver sees it and may talk to it.
 
 A summary's `meta` is what run() was given: {project, kind, role, branch}, and of a project group's
 run its `group` (its project is ""), of one another run's agent started its `parent` (that run's id),
-of one started at a reasoning effort its `effort`. A refusal is NotFound,
+of one started at a reasoning effort its `effort`, of one with a demo (DEV-74) `demo`. A refusal is NotFound,
 Conflict or a ValueError; Failed when the daemon cannot be reached.
+
+A session with a demo holds its branch's demo lock while it runs (DEV-80): the daemon refuses to
+start another that would hold it (Conflict, naming the holder: DEV-83, DEV-84), whichever driver
+asks, before anything of it starts.
 """
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from services.sandbox.host import client as _client
@@ -27,6 +32,25 @@ from . import BRANCH, runs
 from .scopes import ROLE_NAME
 
 Failed = _client.Failed
+
+# A per-run branch (git-workspace's, GW-04: <prefix>/<yyyymmdd>-<RUN_ID>) carries its run's id.
+PER_RUN = re.compile(r".+/[0-9]{8}-([0-9a-f]{6})")
+
+
+def demo_locks(project, run_id, branch=""):
+    """The demo lock of a project's branch, which a session with a demo holds ({name: what it is}),
+    keyed on the project's name and the branch's (DEV-80). A session on a branch of its own (none
+    given) holds its run's: the branch carries the run's id (PER_RUN), so whoever names that branch
+    later contends with it (DEV-82), and nobody can before it is pushed. Its lock says nothing of
+    what it is ("": its branch is not known here), so a refusal names the branch as the holder,
+    started on it, does (DEV-84)."""
+    if not branch:
+        return {f"demo {project} run {run_id}": ""}
+    what = f"The demo of branch {branch} of {project}"
+    locks = {f"demo {project} branch {branch}": what}
+    if own := PER_RUN.fullmatch(branch):
+        locks[f"demo {project} run {own[1]}"] = what
+    return locks
 
 
 def command(project, kind, run_id, role="", branch="", group="", parent=""):
@@ -66,27 +90,36 @@ class Sessions(_client.Client):
             raise ValueError("a run is a project's, or a project group's (with no branch)")
         if parent and not RUN_ID.fullmatch(parent):
             raise ValueError("a parent is a run's id")
+        env = dict(os.environ) if env is None else env
+        demo, _ = runs.demo(project, role, group, run_id, kind == "resume", env=env)
         meta = {"project": project, "kind": kind, "role": role, "branch": branch,
                 **({"group": group} if group else {}), **({"parent": parent} if parent else {}),
-                **({"effort": effort} if effort else {})}
+                **({"effort": effort} if effort else {}), **({"demo": True} if demo else {})}
         return self.start(argv=command(project, kind, run_id, role, branch, group, parent), cwd=Path.home(), effort=effort or None,
-                          env=dict(os.environ) if env is None else env, ui="chat", run_id=run_id,
+                          env=env, ui="chat", run_id=run_id,
                           key=key(project, run_id, group), meta=meta, info=info,
-                          prompt={"text": task or "", "images": images} if task or images else None)
+                          prompt={"text": task or "", "images": images} if task or images else None,
+                          locks=demo_locks(project, run_id, branch) if demo and project else None)
 
 
-    def terminal(self, args, *, project="", kind="run", run_id, role="", branch="", title="", size=None, group="", parent=""):
+    def terminal(self, args, *, project="", kind="run", run_id, role="", branch="", title="", size=None, group="", parent="",
+                 sets=None):
         """A run on a terminal of its own, to attach to (terminal.attach): `args` are run.sh's, the
-        run's id among them, and it starts in this process's directory with its environment.
-        {"session": its summary, "new": whether it was started now}. Without a project the
-        directory is what makes it one run."""
+        run's id among them (`sets` its --set ones), and it starts in this process's directory with
+        its environment. {"session": its summary, "new": whether it was started now}. Without a
+        project the directory is what makes it one run."""
         if not RUN_ID.fullmatch(run_id or ""):
             raise ValueError("a run id is 6 hex chars")
         where = os.getcwd()
+        demo, taken = runs.demo(project, role, group, run_id, kind == "resume", sets)
+        # Without --project, the project's file (PROJECT_CONFIG_FILE) names it.
+        name = project or Path(os.environ.get("PROJECT_CONFIG_FILE") or "").stem
         return self.start(argv=[*runs.command(), *args], cwd=where, env=dict(os.environ), ui="terminal", run_id=run_id,
                           key=key(project or where, run_id, group), title=title, size=size,
-                          meta={"project": project, "kind": kind, "role": role, "branch": branch, "cwd": where,
-                                **({"group": group} if group else {}), **({"parent": parent} if parent else {})})
+                          meta={"project": project, "kind": kind, "role": role or taken, "branch": branch, "cwd": where,
+                                **({"group": group} if group else {}), **({"parent": parent} if parent else {}),
+                                **({"demo": True} if demo else {})},
+                          locks=demo_locks(name, run_id, branch) if demo and name and not group else None)
 
     def find(self, name):
         """The session `name` names: by its id, or by its run's (the live one first). NotFound without one."""

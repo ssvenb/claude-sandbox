@@ -13,7 +13,9 @@ from pathlib import Path
 import pytest
 from support.harness import REPO
 
-from services.sandbox.host import client, daemon
+from support.locks import Watched
+
+from services.sandbox.host import client, daemon, sessions
 
 STUB = REPO / "tests/stubs/chat_run.py"  # a sandbox that boots, then an agent speaking chat events
 
@@ -205,3 +207,81 @@ def test_a_session_that_ended_by_itself_while_no_daemon_listened_stays_ended(hel
     held.spawn, held.checked = True, False
     back = held.get(s["id"])
     assert (back["exit"], back["lost"]) == (3, False)
+
+
+DEMO = {"demo app branch fix/x": "The demo of branch fix/x of app"}
+
+
+@pytest.fixture
+def served(tmp_path, monkeypatch):
+    """The daemon in this process (to hold its first start in the making), its sessions real processes
+    under their holders, asked over its socket by clients of their own, as different drivers ask it."""
+    monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin/docker").write_text("#!/bin/sh\n")
+    (tmp_path / "bin/docker").chmod(0o755)
+    monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
+    held = daemon.Daemon(sessions.Sessions(tmp_path / "sessions"))
+    threading.Thread(target=held.serve, daemon=True).start()
+    env = {**os.environ, "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
+
+    def start(c, run_id):
+        return c.start(argv=[sys.executable, str(STUB), "--run-id", run_id, "--chat"], cwd=tmp_path, env=env, run_id=run_id,
+                       key=f"app/{run_id}", meta={"project": "app", "role": "coder"}, locks=DEMO,
+                       prompt={"text": f"build it, {run_id}"})
+    held.start, held.client = start, lambda: client.Client(tmp_path / "sessions", spawn=False)
+    yield held
+    for s in held.sessions.live():
+        s.stop()
+    for s in list(held.sessions.sessions.values()):
+        for _ in range(500):
+            if s.exit is not None:
+                break
+            time.sleep(0.02)
+    held.close()
+
+
+def test_of_starts_at_once_from_several_clients_on_one_branch_one_wins_and_the_branch_is_free_once_it_ended(served, monkeypatch):
+    """DEV-88 across drivers: each start a client of its own, on the daemon's socket. The first is held
+    as it starts its holder, until the second has found the sessions' lock held (or got past the check
+    to start a holder of its own, as it would if the check and the start were apart). Then DEV-90."""
+    entered, arrived, go = threading.Event(), threading.Event(), threading.Event()
+    served.sessions.lock = Watched(served.sessions.lock, arrived)
+    hold = sessions.hold
+
+    def holding(*a, **kw):
+        if entered.is_set():
+            arrived.set()
+        else:
+            entered.set()
+            assert go.wait(10)
+        return hold(*a, **kw)
+    monkeypatch.setattr(sessions, "hold", holding)
+    results = {}
+
+    def one(run_id):
+        try:
+            results[run_id] = served.start(served.client(), run_id)["session"]
+        except sessions.Conflict as e:
+            results[run_id] = e
+        arrived.set()
+    first, second = threading.Thread(target=one, args=("aaaaaa",)), threading.Thread(target=one, args=("bbbbbb",))
+    first.start()
+    assert entered.wait(10)
+    second.start()
+    assert arrived.wait(10)
+    go.set()
+    for t in (first, second):
+        t.join(20)
+    assert results["aaaaaa"]["run_id"] == "aaaaaa" and isinstance(results["bbbbbb"], sessions.Conflict)
+    assert str(results["bbbbbb"]).startswith("The demo of branch fix/x of app is held by another session: run aaaaaa, role coder")
+    asking = served.client()
+    assert [s["run_id"] for s in asking.list()] == ["aaaaaa"]  # nothing of the refused one
+    with pytest.raises(sessions.Conflict, match="run aaaaaa"):  # nor of a third, later
+        served.start(served.client(), "cccccc")
+    asking.stop(results["aaaaaa"]["id"])
+    for _ in range(500):
+        if asking.get(results["aaaaaa"]["id"])["exit"] is not None:
+            break
+        time.sleep(0.02)
+    assert served.start(served.client(), "cccccc")["new"]  # the holder ended: the branch is free

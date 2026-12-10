@@ -27,6 +27,7 @@ def world(tmp_path, short_tmp, monkeypatch):
     for name, group in (("app", "work"), ("blog", "home")):
         (tmp_path / f"{name}.json").write_text(json.dumps({"group": group}))
     (tmp_path / "roles.json").write_text(json.dumps({"lead": {}, "coder": {}}))
+    (tmp_path / "settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
     docker = tmp_path / "bin/docker"
     docker.parent.mkdir()
     docker.write_text("#!/bin/sh\n")
@@ -37,6 +38,7 @@ def world(tmp_path, short_tmp, monkeypatch):
     monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])  # a run: the stand-in
     held = sessions.connect(tmp_path / "sessions")
     env = {**os.environ, "SANDBOX_PROJECTS_DIR": str(tmp_path), "SANDBOX_ROLES_FILE": str(tmp_path / "roles.json"),
+           "SANDBOX_SETTINGS_FILE": str(tmp_path / "settings.json"), "SANDBOX_GROUPS_DIR": str(tmp_path / "groups"),
            "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
     service = main.Service(held, short_tmp)
     control = main.Control(str(short_tmp / delegation.SERVICE), service)
@@ -68,6 +70,7 @@ def world(tmp_path, short_tmp, monkeypatch):
         raise AssertionError(f"still: {read}")
     world = type("World", (), {})()
     world.held, world.rpc, world.tool, world.until, world.tmp, world.dir = held, rpc, tool, until, tmp_path, opened["dir"]
+    world.env = env
     yield world
     mcp.stdin.close()
     mcp.wait(10)
@@ -124,6 +127,33 @@ def test_an_orchestrator_starts_a_session_reads_it_answers_its_question_and_stop
     assert resumed["run_id"] == listed["run_id"] and resumed["status"] in ("starting", "working", "idle")
     [again] = world.held.list()
     assert again["meta"]["parent"] == "abc123" and again["meta"]["kind"] == "resume"
+
+
+def test_a_start_or_resume_on_a_branch_whose_demo_another_session_holds_is_refused_naming_it(world):
+    """DEV-87: the tool call is answered with the error (DEV-84), and nothing is started."""
+    (world.tmp / "app.json").write_text(json.dumps({"group": "work", "plugins": {
+        "dev-server": {"enabled": True, "command": "npm run dev", "port": 3000}}}))
+    (world.tmp / "roles.json").write_text(json.dumps({"lead": {}, "coder": {"demo": True}}))
+    started, failed = world.tool("start_session", project="app", role="coder", task="build it", branch="fix/x")
+    assert not failed
+    world.until(started["id"], lambda r: r["session"]["status"] == "idle")
+    world.tool("stop_session", id=started["id"])
+    world.until(started["id"], lambda r: r["session"]["status"] == "ended")
+    # Someone on the dashboard starts a coder on the branch meanwhile: its demo is theirs.
+    person = world.held.run("app", "run", "fedcba", role="coder", branch="fix/x", task="mine", env=world.env)["session"]
+    refusal, failed = world.tool("resume_session", id=started["id"])
+    assert failed and refusal.startswith(
+        "Refused (conflict): The demo of branch fix/x of app is held by another session: run fedcba, role coder, “mine”")
+    refusal, failed = world.tool("start_session", project="app", role="coder", task="again", branch="fix/x")
+    assert failed and "run fedcba, role coder" in refusal
+    assert sorted((s["run_id"], s["exit"] is None) for s in world.held.list()) == [(started["run_id"], False), ("fedcba", True)]
+    world.held.stop(person["id"])
+    for _ in range(750):
+        if world.held.get(person["id"])["exit"] is not None:
+            break
+        time.sleep(0.02)
+    resumed, failed = world.tool("resume_session", id=started["id"])
+    assert not failed and resumed["run_id"] == started["run_id"]
 
 
 def test_a_session_started_at_an_effort_reasons_at_it(world):

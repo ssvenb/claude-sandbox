@@ -316,6 +316,14 @@ def test_the_example_roles_are_the_coder_the_reviewer_the_requirements_engineer_
     assert "question tool" in engineer and "EARS" in engineer  # asks with its tool, writes EARS with stable IDs
 
 
+def test_the_example_coder_has_a_demo_and_the_other_example_roles_leave_it_unset():
+    """DEV-78, DEV-79: `demo` at the top of the role, beside its label."""
+    roles = {path.stem: json.loads(path.read_text())[path.stem] for path in EXAMPLES.glob("roles/*.json")}
+    assert roles["coder"]["demo"] is True
+    assert list(roles["coder"])[:2] == ["label", "demo"]
+    assert [name for name, role in roles.items() if "demo" in role] == ["coder"]
+
+
 def test_the_example_orchestrator_waits_on_its_sessions_sees_ci_through_and_deletes_them_once_done():
     """ORC-104..ORC-107."""
     briefing = json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]["briefing"]

@@ -20,9 +20,25 @@ describe('RunningSessions', () => {
     expect(branches.map(b => [b.querySelector('h4')?.textContent ?? null, [...b.querySelectorAll('.window .open')].map(w => w.textContent)]))
       .toEqual([['fix/login✓#3', ['First']], [null, ['Second']]]);
     expect(branches[0]!.querySelector('h4 .status')!.getAttribute('aria-label')).toBe('CI passed');
-    expect(branches[1]!.textContent).toContain('demo');  // a session's own items on its window
+    expect(branches[1]!.textContent).toContain('demo');  // what its row is given, on its window
     fireEvent.click(branches[0]!.querySelector('h4 a')!);
     expect(actions.openItem).toHaveBeenCalled();
+  });
+
+  it("puts a session's demo on its branch's heading beside the pull request, its tab the session's (WEB-209, WEB-210)", () => {
+    const a = session({ id: 'a', run_id: 'aaaaaa' }), b = session({ id: 'b', run_id: 'bbbbbb' });
+    const pr = item({ url: 'https://example.com/pr/3', ref: '#3', status: 'ok' });
+    const demo = item({ url: '//bbbbbb-5173.example.com/', ref: 'demo', port: 5173, run_id: 'bbbbbb', demo: true });
+    const { container, actions } = onBoard(<RunningSessions itemsOf={() => []} clusters={[
+      { group: '', projects: [{ project: '/p/demo', branches: [{ branch: 'fix/login', items: [pr, demo], sessions: [a, b] }] }] },
+    ]} />);
+    const chips = [...container.querySelectorAll<HTMLAnchorElement>('h4 a.chip')];
+    expect(chips.map(c => [c.textContent, c.getAttribute('href')])).toEqual([['✓#3', 'https://example.com/pr/3'], ['demo', '//bbbbbb-5173.example.com/']]);
+    expect(container.querySelector('.window a.chip')).toBeNull();
+    fireEvent.click(chips[1]!);
+    expect(actions.openItem).toHaveBeenLastCalledWith(expect.anything(), demo, b);
+    fireEvent.click(chips[0]!);
+    expect(actions.openItem).toHaveBeenLastCalledWith(expect.anything(), pr, undefined);
   });
 
   it('names the role each session runs as, by its label where the roles give one, and which orchestrator started it', () => {

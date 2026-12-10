@@ -19,7 +19,7 @@ A driver uses it in one of two ways:
 
 and, without starting anything: describe what a project's plugins have to show (`--web`), do what
 one of them offered (`--web-action`), remove a run's container (remove), ask whether Docker
-answers (docker_ready).
+answers (docker_ready), ask whether a run would have a demo (demo).
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ import tempfile
 from pathlib import Path
 
 from interfaces.agent.host.agents import resolve_agent, resolve_version
-from interfaces.plugin.host.plugins import discover, plugin_root, resolve, validate
+from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate
 from common.host import SANDBOX, Die, say
 from services.sandbox.host import sandbox
 from services.sandbox.host.stage import Stage, StageFailed, with_python
@@ -178,6 +178,28 @@ def docker_ready() -> bool:
     return sandbox.ready()
 
 
+def demo(project: str = "", role: str = "", group: str = "", run_id: str = "", resume: bool = False,
+         sets: dict | None = None, env: dict | None = None) -> tuple[bool, str]:
+    """Whether the run would have a demo (DEV-74), and the role it would take, worked out from its
+    configuration as run() does, starting nothing: what a driver asks before it starts the run as
+    a session, which then holds its branch's demo lock (sessions.py, DEV-80). A configuration that
+    cannot be read gives no demo: the run itself refuses it then, saying why."""
+    env = without_settings(dict(os.environ if env is None else env), declared(os.environ if env is None else env))
+    for name in ("REPO_URL", "PUSH_PATHS", "SANDBOX_ROLE"):
+        env.pop(name, None)
+    try:
+        if project:
+            env["PROJECT_CONFIG_FILE"] = str(project_file(env, project))
+        elif not group and not Path(env.get("PROJECT_CONFIG_FILE") or "/nonexistent").is_file():
+            return False, role
+        configured = load_project(env, role, group or None, read_pinned(env, run_id) if resume and run_id else None)
+        apply_settings(env, configured, sets or {})
+        enabled = resolve(discover(plugin_root(env)), env, configured, resolve_agent(env).name)
+    except Die:
+        return False, role
+    return configured.demo and gives_demo(enabled, configured), configured.role
+
+
 def run(opts: dict) -> int:
     # Your environment, but none of the sandbox's settings: those come from the project's file alone.
     env = without_settings(dict(os.environ), declared(os.environ))
@@ -231,6 +253,9 @@ def run(opts: dict) -> int:
     everything = discover(plugin_root(env))
     enabled = resolve(everything, env, project, agent.name)
     names = [p.name for p in enabled]
+    # Whether the run has a demo (DEV-74): its role's `demo`, and a plugin's settings for one, as
+    # they are now, resumed or not (DEV-77). Every stage may read it; dev-server starts the demo by it.
+    env["SANDBOX_DEMO"] = "1" if project.demo and gives_demo(enabled, project) else "0"
     env["SANDBOX_AUTH_FILE"] = str(auth_file(env))  # for a plugin that reads entries itself (upstream-proxy)
     try:
         used = apply_auth(env, [(p.name, p.settings) for p in enabled]

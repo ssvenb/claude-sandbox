@@ -1,5 +1,5 @@
 import { act, fireEvent, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { NewSession } from '@ui/components/dashboard/NewSession';
 import { onBoard } from './board';
 import { DashboardContext } from '@ui/components/dashboard/DashboardContext';
@@ -41,13 +41,29 @@ describe('NewSession', () => {
     expect(actions.start).not.toHaveBeenCalled();
   });
 
+  it('keeps its message when the start is refused, to start it again (DEV-85)', async () => {
+    const { actions } = onBoard(<NewSession projects={['/code/a']} />);
+    actions.start.mockResolvedValueOnce(false);  // refused: a branch's demo another session holds; the action said why
+    const container = document.body;
+    fireEvent.paste(field(), { clipboardData: { files: [new File(['png'], 'a.png', { type: 'image/png' })] } });
+    await vi.waitFor(() => expect(container.querySelectorAll('.shot')).toHaveLength(1));
+    fireEvent.change(field(), { target: { value: 'Fix it' } });
+    await act(async () => { fireEvent.keyDown(field(), { key: 'Enter' }); });
+    expect(actions.start).toHaveBeenCalledWith(expect.objectContaining({ task: 'Fix it', images: [{ type: 'image/png', name: 'a.png', data: btoa('png') }] }));
+    expect(field().value).toBe('Fix it');
+    expect(container.querySelectorAll('.shot')).toHaveLength(1);
+    await act(async () => { fireEvent.keyDown(field(), { key: 'Enter' }); });  // started this time: gone
+    expect(field().value).toBe('');
+    expect(container.querySelectorAll('.shot')).toHaveLength(0);
+  });
+
   it('starts one at a time', async () => {
     const { actions } = onBoard(<NewSession projects={['/code/a']} />);
-    let done!: () => void;
-    actions.start.mockImplementationOnce(() => new Promise<void>(r => { done = r; }));
+    let done!: (started: boolean) => void;
+    actions.start.mockImplementationOnce(() => new Promise<boolean>(r => { done = r; }));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
     expect(screen.getByRole('button', { name: 'Start session' })).toHaveProperty('disabled', true);
-    await act(async () => done());
+    await act(async () => done(true));
     expect(screen.getByRole('button', { name: 'Start session' })).toHaveProperty('disabled', false);
   });
 

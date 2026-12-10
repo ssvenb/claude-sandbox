@@ -30,6 +30,7 @@ class Plugin:
     enabled_by: str = "switch"            # "switch": its `enabled`; "settings": any of its settings set
     required_env: list = field(default_factory=list)
     settings: list = field(default_factory=list)  # as declared: its "auth" ones name authentications (auth.py)
+    demo: list = field(default_factory=list)      # the settings that, all on, give a run whose role has `demo` on its demo (DEV-74)
 
 
 def plugin_root(env: dict) -> Path:
@@ -51,10 +52,13 @@ def discover(root: Path) -> list[Plugin]:
             enabled_by = m.get("enabledBy", "switch")
             if enabled_by not in ENABLED_BY:
                 raise ValueError
+            demo = m.get("demo") or []
+            if not isinstance(demo, list) or not all(isinstance(k, str) for k in demo):
+                raise ValueError
             found.append(Plugin(path.parent.name, float(50 if priority is None else priority),
                                 m.get("requiredAgent") or "", enabled_by,
                                 list(m.get("requiredEnv") or []),
-                                [s for s in m.get("settings") or [] if isinstance(s, dict)]))
+                                [s for s in m.get("settings") or [] if isinstance(s, dict)], demo))
         except (TypeError, ValueError):
             raise Die(f"Malformed manifest: {path}") from None
     return sorted(found, key=lambda p: (p.priority, p.name))
@@ -81,6 +85,25 @@ def resolve(plugins: list[Plugin], env: dict, project, agent: str) -> list[Plugi
             continue
         enabled.append(p)
     return enabled
+
+
+def gives_demo(enabled: list[Plugin], project) -> bool:
+    """Whether one of the run's plugins gives it a demo, its role willing (DEV-74): a plugin whose
+    manifest names the settings a demo needs (`demo`, dev-server's command and port), each of
+    them on in the run's configuration (set, its default where it is not, and not false)."""
+    for p in enabled:
+        if not p.demo:
+            continue
+        defaults = {s.get("key"): s.get("default") for s in p.settings}
+        on = True
+        for key in p.demo:
+            value = project.plugin_setting(p.name, key)
+            if value == "" and defaults.get(key) is not None:
+                value = "true" if defaults[key] is True else "false" if defaults[key] is False else str(defaults[key])
+            on = on and bool(value.strip()) and value not in OFF
+        if on:
+            return True
+    return False
 
 
 def configured(p: Plugin, project) -> bool:

@@ -6,12 +6,16 @@ sandbox service's to test (src/services/tests/integration/test_sessions.py).
 import json
 import os
 import signal
+import threading
 import time
 from pathlib import Path
 
-from domain import sessions, state
+import pytest
+from domain import errors, sessions, state
+from support.locks import Watched
 from support.web import restart, sent_prompts
 
+from interfaces.driver.host import sessions as held
 from services.sandbox.host import sessions as service
 
 
@@ -119,3 +123,123 @@ def test_a_project_groups_session_runs_as_a_projects_does(chat):
     assert (s.json()["project"], s.json()["group"], s.json()["workspace"], s.json()["plugins"]) == ("", "work", None, [])
     s.stop()
     chat.until(s, lambda r: r.exit is not None)
+
+
+# --- one demo per branch (DEV-80..DEV-92) -----------------------------------------------------------
+
+@pytest.fixture
+def demos(chat, monkeypatch):
+    """Project app (group work), whose dev-server has a demo port; roles coder (`demo` on) and reviewer."""
+    tmp = chat.tmp
+    (tmp / "projects").mkdir()
+    (tmp / "projects/app.json").write_text(json.dumps({"group": "work", "plugins": {
+        "dev-server": {"enabled": True, "command": "npm run dev -- --host 0.0.0.0", "port": 5173}}}))
+    (tmp / "settings.json").write_text(json.dumps({"groups": ["work"]}))
+    (tmp / "roles.json").write_text(json.dumps({"coder": {"label": "Coder", "demo": True}, "reviewer": {"label": "Reviewer"}}))
+    for name, value in (("SANDBOX_PROJECTS_DIR", tmp / "projects"), ("SANDBOX_SETTINGS_FILE", tmp / "settings.json"),
+                        ("SANDBOX_ROLES_FILE", tmp / "roles.json"), ("SANDBOX_GROUPS_DIR", tmp / "groups")):
+        monkeypatch.setenv(name, str(value))
+    return chat
+
+
+def test_a_branch_has_one_running_session_with_a_demo_until_it_ends(demos):
+    """DEV-80, DEV-81, DEV-83, DEV-84, DEV-89, DEV-90: started on the branch, a second coder there is refused
+    (nothing of it started, nothing listed), a reviewer (no demo) is not, and once the first has ended the
+    branch is free again."""
+    first = sessions.start("app", "run", None, "build it", role="coder", branch="fix/x")
+    real = demos.until(first, lambda r: r.ready)
+    assert real.meta["demo"] is True
+    first.taken(real.summary())
+    with pytest.raises(errors.Conflict) as refused:
+        sessions.start("app", "run", None, "build it again", role="coder", branch="fix/x")
+    assert str(refused.value).startswith(
+        f"The demo of branch fix/x of app is held by another session: run {first.run_id}, role coder, “build it”")
+    assert [s.id for s in state.sessions.values()] == [first.id] and len(demos.daemon.all.sessions) == 1
+    review = sessions.start("app", "run", None, "review it", role="reviewer", branch="fix/x")  # DEV-89
+    other = sessions.start("app", "run", None, "build that", role="coder", branch="fix/y")  # another branch
+    assert "demo" not in demos.real(review).meta and demos.real(other).meta["demo"] is True
+    first.stop()
+    demos.until(first, lambda r: r.exit is not None)
+    again = sessions.start("app", "run", None, "build it again", role="coder", branch="fix/x")
+    assert demos.until(again, lambda r: r.exit is None).meta["branch"] == "fix/x"
+
+
+def test_a_resumed_session_takes_its_branchs_demo_lock_and_is_refused_where_another_holds_it(demos):
+    """DEV-81, DEV-83: an ended session on a branch is not resumed while another session holds its demo."""
+    first = sessions.start("app", "run", None, "build it", role="coder", branch="fix/x")
+    demos.until(first, lambda r: r.ready)
+    first.stop()
+    demos.until(first, lambda r: r.exit is not None)
+    holder = sessions.start("app", "run", None, "take over", role="coder", branch="fix/x")
+    with pytest.raises(errors.Conflict, match=f"branch fix/x of app is held by another session: run {holder.run_id}"):
+        sessions.start("app", "resume", first.run_id)
+    assert state.sessions[first.id].exit is not None  # the ended one stays, to resume later
+    holder.stop()
+    demos.until(holder, lambda r: r.exit is not None)
+    assert demos.until(sessions.start("app", "resume", first.run_id), lambda r: r.exit is None).meta["kind"] == "resume"
+
+
+def test_a_session_on_a_branch_of_its_own_holds_it_once_it_carries_its_runs_id(demos):
+    """DEV-82: a session started on another's per-run branch contends with that session."""
+    own = sessions.start("app", "run", None, "build it", role="coder")
+    demos.until(own, lambda r: r.ready)
+    pushed = f"claude-code/20261209-{own.run_id}"
+    with pytest.raises(errors.Conflict) as refused:
+        sessions.start("app", "run", None, "help", role="coder", branch=pushed)
+    assert str(refused.value).startswith(f"The demo of branch {pushed} of app is held by another session: run {own.run_id}, role coder")
+    sessions.start("app", "run", None, "a branch of mine", role="coder")  # its own branch: refused nothing
+
+
+def test_a_run_of_its_own_branch_resumed_while_another_session_holds_that_branch_is_refused_naming_it(demos):
+    """DEV-84 the other way round: the resumed run does not know its branch; the holder, started on it, does."""
+    own = sessions.start("app", "run", None, "build it", role="coder")
+    demos.until(own, lambda r: r.ready)
+    own.stop()
+    demos.until(own, lambda r: r.exit is not None)
+    pushed = f"claude-code/20261209-{own.run_id}"
+    helper = sessions.start("app", "run", None, "help", role="coder", branch=pushed)
+    with pytest.raises(errors.Conflict) as refused:
+        sessions.start("app", "resume", own.run_id)
+    assert str(refused.value).startswith(
+        f"The demo of branch {pushed} of app is held by another session: run {helper.run_id}, role coder, “help”")
+
+
+def test_of_a_web_start_and_another_drivers_at_once_on_one_branch_one_starts(demos, monkeypatch):
+    """DEV-88 across drivers: the web UI's start and one of another driver (an orchestrator's, run.sh's:
+    the driver interface's own client of the daemon), which the web server's lock does not order. The
+    web's is held as it starts its holder until the other has found the daemon's lock held (or got
+    past the check, as it would if the check and the start were apart); then it goes on."""
+    entered, arrived, go = threading.Event(), threading.Event(), threading.Event()
+    demos.daemon.all.lock = Watched(demos.daemon.all.lock, arrived)
+    hold = service.hold
+
+    def holding(*a, **kw):
+        if entered.is_set():
+            arrived.set()
+        else:
+            entered.set()
+            assert go.wait(10)
+        return hold(*a, **kw)
+    monkeypatch.setattr(service, "hold", holding)
+    results = {}
+
+    def web():
+        results["web"] = sessions.start("app", "run", None, "build it", role="coder", branch="fix/x")
+
+    def other():
+        try:
+            results["other"] = held.connect(demos.daemon.dir).run("app", "run", "fedcba", role="coder", branch="fix/x", task="me too")
+        except held.Conflict as e:
+            results["other"] = e
+        arrived.set()
+    first, second = threading.Thread(target=web), threading.Thread(target=other)
+    first.start()
+    assert entered.wait(10)
+    second.start()
+    assert arrived.wait(10)
+    go.set()
+    for t in (first, second):
+        t.join(20)
+    assert isinstance(results["web"], sessions.Session) and isinstance(results["other"], held.Conflict)
+    assert str(results["other"]).startswith(f"The demo of branch fix/x of app is held by another session: run {results['web'].run_id}")
+    assert [s.run_id for s in demos.daemon.all.live()] == [results["web"].run_id]

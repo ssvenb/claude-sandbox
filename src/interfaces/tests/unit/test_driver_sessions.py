@@ -122,6 +122,65 @@ def test_a_run_in_a_terminal_starts_where_this_process_is_with_its_arguments_and
         held.terminal([], run_id="nope")
 
 
+# --- a branch's demo lock (DEV-80) ------------------------------------------------------------------
+
+def test_a_branchs_demo_lock_is_keyed_on_the_project_and_the_branch():
+    assert sessions.demo_locks("app", "0a1b2c", "fix/x") == {"demo app branch fix/x": "The demo of branch fix/x of app"}
+    assert sessions.demo_locks("web", "0a1b2c", "fix/x").keys() != sessions.demo_locks("app", "0a1b2c", "fix/x").keys()
+
+
+def test_a_per_run_branch_is_its_runs_and_one_of_its_own_not_known_yet_is_held_by_its_run():
+    """DEV-82: a session on a branch of its own holds its run's lock; a session started on that branch,
+    once it is pushed, contends for it (the branch carries the run's id)."""
+    own = sessions.demo_locks("app", "0a1b2c")
+    assert own == {"demo app run 0a1b2c": ""}  # its branch is not known here: whoever holds it names it (DEV-84)
+    later = sessions.demo_locks("app", "ffffff", "claude/20261209-0a1b2c")
+    assert set(own) < set(later) and later["demo app run 0a1b2c"] == "The demo of branch claude/20261209-0a1b2c of app"
+    assert set(sessions.demo_locks("app", "ffffff", "fix/x-0a1b2c")) == {"demo app branch fix/x-0a1b2c"}  # no per-run branch
+
+
+@pytest.fixture
+def demo(monkeypatch):
+    """runs.demo stood in for: whether the run would have a demo, and what it was asked."""
+    class Asked(list):
+        has = True
+    demo = Asked()
+
+    def answer(project="", role="", group="", run_id="", resume=False, sets=None, env=None):
+        demo.append((project, role, group, run_id, resume, sets))
+        return demo.has, role or "coder"
+    monkeypatch.setattr(runs, "demo", answer)
+    return demo
+
+
+def test_a_session_with_a_demo_says_so_and_holds_its_branchs_demo_lock(asked, demo, tmp_path):
+    """DEV-81: a new run's branch, a resumed one's; whichever driver starts it, the daemon is asked with its locks."""
+    held = sessions.connect(tmp_path)
+    held.run("app", "run", "0a1b2c", role="coder", branch="fix/x")
+    held.run("app", "resume", "ffffff", role="coder", env={"HOME": "/h"})
+    demo.has = False
+    held.run("app", "run", "abcdef", role="reviewer", branch="fix/x")
+    held.run("", "run", "012345", role="lead", group="work")
+    [(_, first), (_, resumed), (_, plain), (_, lead)] = asked
+    assert first["meta"]["demo"] is True and first["locks"] == sessions.demo_locks("app", "0a1b2c", "fix/x")
+    assert resumed["locks"] == sessions.demo_locks("app", "ffffff") and demo[1] == ("app", "coder", "", "ffffff", True, None)
+    assert "demo" not in plain["meta"] and plain["locks"] == {}  # DEV-89: none held, none asked for
+    assert lead["locks"] == {}
+
+
+def test_a_run_in_a_terminal_with_a_demo_holds_its_branchs_lock_under_its_projects_name(asked, demo, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    held = sessions.connect(tmp_path)
+    held.terminal(["--project", "app", "--branch", "fix/x", "--run-id", "0a1b2c"], project="app", run_id="0a1b2c", branch="fix/x",
+                  sets={"A": "1"})
+    monkeypatch.setenv("PROJECT_CONFIG_FILE", str(tmp_path / "web.json"))
+    held.terminal(["--run-id", "ffffff"], run_id="ffffff", branch="fix/x")  # the project's file names it
+    [(_, first), (_, second)] = asked
+    assert first["locks"] == sessions.demo_locks("app", "0a1b2c", "fix/x") and first["meta"]["role"] == "coder"  # the role it takes
+    assert demo[0] == ("app", "", "", "0a1b2c", False, {"A": "1"})
+    assert second["locks"] == sessions.demo_locks("web", "ffffff", "fix/x")
+
+
 def test_a_session_is_found_by_its_id_or_its_runs_the_live_one_first(monkeypatch, tmp_path):
     listed = [{"id": "ended000", "run_id": "0a1b2c", "exit": 0}, {"id": "live0000", "run_id": "0a1b2c", "exit": None},
               {"id": "other000", "run_id": "ffffff", "exit": None}]

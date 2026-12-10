@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
+from support.locks import Watched
 from support.web import PNG
 
 from common.host import Die
@@ -128,6 +129,21 @@ def test_a_start_that_would_take_a_lock_a_running_session_holds_is_refused_namin
     assert list(ALL.sessions) == [holder.id] and len(held) == 1 and len(list(ALL.dir.iterdir())) == 1
 
 
+@pytest.mark.parametrize("holds, asks", [
+    ({"demo app run 0a1b2c": "The demo of branch c/20261209-0a1b2c of app"}, {"demo app run 0a1b2c": ""}),
+    ({"demo app run 0a1b2c": ""}, {"demo app run 0a1b2c": "The demo of branch c/20261209-0a1b2c of app"}),
+])
+def test_a_refusal_says_what_is_held_as_whichever_of_the_two_can(held, holds, asks):
+    """DEV-84 either way round: a run on a branch of its own, not known when it is started, and a
+    session started on that branch once it is pushed."""
+    holder = start(locks=holds, meta={"role": "coder"})
+    holder.title = "Fix the board"
+    with pytest.raises(sessions.Conflict) as refused:
+        start(locks=asks)
+    assert str(refused.value).startswith(
+        f"The demo of branch c/20261209-0a1b2c of app is held by another session: run {holder.run_id}, role coder, “Fix the board”")
+
+
 def test_a_lock_is_held_only_while_its_session_runs(held):
     """DEV-90, DEV-91: an ended session (stopped, failed, its holder gone with the machine) holds nothing."""
     first = start(locks=DEMO)
@@ -160,34 +176,41 @@ def test_a_refused_resume_leaves_the_ended_session_of_its_run_as_it_was(held):
     assert ALL.sessions[ended.id] is ended and ended.dir.exists()
 
 
-def test_of_two_starts_at_once_that_would_take_one_lock_one_wins(held):
-    """DEV-88: the check and the start are one step, under the sessions' lock."""
-    entered, go = threading.Event(), threading.Event()
+def test_of_two_starts_at_once_that_would_take_one_lock_one_wins(held, monkeypatch):
+    """DEV-88: the check and the start are one step, under the sessions' lock. The first start is held
+    in the making of its session until the second has either found the sessions' lock held (as it
+    must) or got past the check to make a session of its own (as it would if the two were apart):
+    only then does the first go on. So the test does not depend on how the threads are scheduled."""
+    entered, arrived, go = threading.Event(), threading.Event(), threading.Event()
+    monkeypatch.setattr(ALL, "lock", Watched(ALL.lock, arrived))
     real = sessions.Session.__init__
 
-    def slow(self, *a, **kw):  # the first start stays in its making until the second has asked
-        entered.set()
-        go.wait(5)
+    def making(self, *a, **kw):
+        if entered.is_set():  # the second start, past the check
+            arrived.set()
+        else:
+            entered.set()
+            assert go.wait(5)
         real(self, *a, **kw)
-    sessions.Session.__init__ = slow
-    try:
-        results = []
+    monkeypatch.setattr(sessions.Session, "__init__", making)
+    results = []
 
-        def one():
-            try:
-                results.append(start(locks=DEMO))
-            except sessions.Conflict as e:
-                results.append(e)
-        threads = [threading.Thread(target=one) for _ in range(2)]
-        threads[0].start()
-        entered.wait(5)
-        threads[1].start()
-        go.set()
-        for t in threads:
-            t.join(5)
-    finally:
-        sessions.Session.__init__ = real
-    assert sorted(type(r).__name__ for r in results) == ["Conflict", "Session"] and len(held) == 1
+    def one():
+        try:
+            results.append(start(locks=DEMO))
+        except sessions.Conflict as e:
+            results.append(e)
+        arrived.set()  # refused at once, or started: either way it has been
+    first, second = threading.Thread(target=one), threading.Thread(target=one)
+    first.start()
+    assert entered.wait(5)
+    second.start()
+    assert arrived.wait(5)
+    go.set()
+    for t in (first, second):
+        t.join(5)
+    assert [type(r).__name__ for r in results] == ["Session", "Conflict"] and len(held) == 1
+    assert str(results[1]).startswith(f"The demo of branch fix/x of app is held by another session: run {results[0].run_id}")
 
 
 def test_a_sessions_locks_are_taken_back_with_it(held):

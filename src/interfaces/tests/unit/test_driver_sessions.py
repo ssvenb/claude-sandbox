@@ -133,7 +133,7 @@ def test_a_per_run_branch_is_its_runs_and_one_of_its_own_not_known_yet_is_held_b
     """DEV-82: a session on a branch of its own holds its run's lock; a session started on that branch,
     once it is pushed, contends for it (the branch carries the run's id)."""
     own = sessions.demo_locks("app", "0a1b2c")
-    assert own == {"demo app run 0a1b2c": "The demo of run 0a1b2c's own branch of app"}
+    assert own == {"demo app run 0a1b2c": ""}  # its branch is not known here: whoever holds it names it (DEV-84)
     later = sessions.demo_locks("app", "ffffff", "claude/20261209-0a1b2c")
     assert set(own) < set(later) and later["demo app run 0a1b2c"] == "The demo of branch claude/20261209-0a1b2c of app"
     assert set(sessions.demo_locks("app", "ffffff", "fix/x-0a1b2c")) == {"demo app branch fix/x-0a1b2c"}  # no per-run branch

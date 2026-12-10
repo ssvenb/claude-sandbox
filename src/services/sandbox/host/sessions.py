@@ -760,7 +760,7 @@ class Sessions:
         (rows, columns) to start with. `effort` is a chat's reasoning effort, named before its agent
         is ready (an orchestrator's start_session): it reaches its agent ahead of the first message.
 
-        `locks` ({name: what it is}, a branch's demo: DEV-80) are what the session holds for as long
+        `locks` ({name: what it is, or "" where the starter cannot say}, a branch's demo: DEV-80) are what the session holds for as long
         as it runs: a start that would hold one a running session of another key holds is refused
         (Conflict, naming that session), before anything of it starts. Checked and taken under
         `lock`, so of two starts at once one wins (DEV-88); one that ended holds nothing (DEV-90, DEV-91)."""
@@ -814,11 +814,13 @@ class Sessions:
 
     def refuse_held(self, locks):
         """Conflict if a running session holds one of `locks` ({name: what it is}), naming the
-        first that does: its run, role and title. Caller holds `lock`."""
+        first that does: what is held, as whichever of the two can say it does ("": cannot), and
+        the holder's run, role and title. Caller holds `lock`."""
         for name, what in locks.items():
             for s in self.sessions.values():
                 if s.exit is None and name in s.locks:
                     role = (s.meta or {}).get("role") or "none"
+                    what = what or s.locks[name] or f"The lock {name!r}"
                     raise Conflict(f"{what} is held by another session: run {s.run_id or s.id}, role {role},"
                                    f" “{s.title or 'untitled'}”. Stop that session first, or start this one on another branch.")
 

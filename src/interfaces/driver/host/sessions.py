@@ -41,9 +41,11 @@ def demo_locks(project, run_id, branch=""):
     """The demo lock of a project's branch, which a session with a demo holds ({name: what it is}),
     keyed on the project's name and the branch's (DEV-80). A session on a branch of its own (none
     given) holds its run's: the branch carries the run's id (PER_RUN), so whoever names that branch
-    later contends with it (DEV-82), and nobody can before it is pushed."""
+    later contends with it (DEV-82), and nobody can before it is pushed. Its lock says nothing of
+    what it is ("": its branch is not known here), so a refusal names the branch as the holder,
+    started on it, does (DEV-84)."""
     if not branch:
-        return {f"demo {project} run {run_id}": f"The demo of run {run_id}'s own branch of {project}"}
+        return {f"demo {project} run {run_id}": ""}
     what = f"The demo of branch {branch} of {project}"
     locks = {f"demo {project} branch {branch}": what}
     if own := PER_RUN.fullmatch(branch):

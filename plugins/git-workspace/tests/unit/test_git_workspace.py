@@ -7,6 +7,8 @@ import subprocess
 
 from support.harness import REPO, checkout_with_origin, git
 
+from interfaces.driver.host import sessions
+
 
 def test_git_workspace_hands_over_the_core_repo_url_and_clones_nothing_here(sb):
     """GW-02, CFG-09: the repo is the core's REPO_URL, the project's; the directory run.sh was
@@ -272,6 +274,17 @@ def test_git_workspace_clones_and_branches_off_the_default_branch(sb, relocated)
     assert "created for this sandbox run (RUN_ID=abc123) off trunk." in run.prompt
     _, said = provision(sb, relocated, REPO_URL=origin, BASE_BRANCH="main")  # into a fresh /workspace
     assert git("log", "-1", "--format=%s", cwd=sb.tmp / "ws") == "main\n"
+
+
+def test_the_branch_a_run_works_on_of_its_own_carries_its_run_id_as_the_core_finds_it(sb, relocated):
+    """DEV-82: the core takes a per-run branch for its run's (sessions.PER_RUN), and so for its demo
+    lock: the branch git-workspace makes, under the agent's prefix or an explicit one, is one."""
+    origin = origin_with(sb, "main")
+    for prefix in ({}, {"BRANCH_PREFIX": "feature"}, {"BRANCH_PREFIX": "team/bots"}):
+        branch = provision(sb, relocated, REPO_URL=origin, **prefix)[1][2]
+        found = sessions.PER_RUN.fullmatch(branch)
+        assert found and found[1] == "abc123", branch
+        assert set(sessions.demo_locks("app", "ffffff", branch)) == {f"demo app branch {branch}", "demo app run abc123"}
 
 
 def test_git_workspace_guards_the_branch_after_hooks_already_configured(sb, relocated):

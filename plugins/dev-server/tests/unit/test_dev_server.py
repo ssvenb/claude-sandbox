@@ -61,6 +61,32 @@ def test_dev_server_starts_no_demo_for_a_run_whose_role_has_none(sb, demo):
     sb.plugin("dev-server", SANDBOX_DEMO=demo).dies("port must be a port number")  # still checked
 
 
+def test_dev_server_starts_the_demo_once_the_runs_container_runs_not_once_it_is_created(sb):
+    """Regression (DEV-92): another run's sweep, between the run's container being created and started,
+    would take a demo started in between for a leftover. Until it runs, the demo waits."""
+    docker = sb.docker(ports=PORTS)
+    docker.running("sandbox-abc123")
+    containers = docker.dir / "containers.json"
+    created = json.loads(containers.read_text())
+    created[0]["State"] = {"Status": "created", "Running": False}
+    containers.write_text(json.dumps(created))
+    sb.config(DEMO)
+    items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
+    calls = docker.dir / "calls.jsonl"
+    flip = ("import json, sys; p = sys.argv[1]; c = json.load(open(p)); "
+            "c[0]['State'] = {'Status': 'running', 'Running': True}; json.dump(c, open(p, 'w'))")
+    # Asked twice whether it is up, and told it is there but not running: no demo yet (one made meanwhile
+    # ends the wait at once). Then it runs.
+    run = sb.staged(f'ENABLED_PLUGINS=dev-server\nplugins_host_stage\n'
+                    f'until [ "$(grep -c \'"inspect", "--type", "container", "sandbox-abc123"\' "{calls}")" -ge 2 ] '
+                    f'|| grep -q \'^\\["create"\' "{calls}"; do sleep 0.1; done\n'
+                    f'if grep -q \'^\\["create"\' "{calls}"; then echo EARLY; fi\n'
+                    f'python3 -c "{flip}" "{containers}"\n'
+                    f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done').ok()
+    assert "EARLY" not in run.out
+    assert [c["name"] for c in docker.created()] == ["sandbox-demo-abc123"]
+
+
 def test_dev_server_removes_the_demo_containers_whose_run_has_no_running_session_left(sb):
     """DEV-92: a crash or a reboot left them; a demo whose run's container runs stays."""
     docker = sb.docker(ports=PORTS)
@@ -185,7 +211,7 @@ def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(s
                     SANDBOX_WEB_BIND=bind, SANDBOX_WEB_NAME=name, SANDBOX_WEB_SUBDOMAINS=via_web).ok()
     assert run.env == {"DEV_SERVER_COMMAND": DEMO["plugins"]["dev-server"]["command"]}  # the sandbox's own
     [item] = json.loads(next(line for line in reversed(run.out.splitlines()) if line.startswith("[")))
-    assert item["run_id"] == "abc123" and item["url"] == url
+    assert item["run_id"] == "abc123" and item["url"] == url and item["demo"] is True  # marked: the dashboard puts it on the branch (WEB-209)
     assert (item["port"], item["upstream"]) == (5173, ["127.0.0.1", 49153])  # what the web UI relays to
     [create] = docker.created()
     assert f"{mirror}:/workspace:rw" in binds(create)

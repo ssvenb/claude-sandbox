@@ -21,7 +21,7 @@ function Doing({ session: s }: { session: Session }) {
 
 interface Props {
   session: Session;
-  /** Its pull requests (never its demo: that is on its branch's heading, WEB-209). */
+  /** Its pull requests and the servers it publishes but its demo (that is on its branch's heading, WEB-209). */
   items: Item[];
   /** The role it runs as, if any. */
   role?: RoleInfo | null;

@@ -99,8 +99,10 @@ DEMO_SERVER_REQUEST=$({ [ ${#DEMO_SERVER_SPEC[@]} -eq 0 ] || printf '%s\0' "${DE
 
 # demo_server_leftovers: removes every demo container whose run has no running session left (DEV-92):
 # whose run's own container (sandbox-<RUN_ID>) is not running. A demo container starts only once its
-# run's is up, and goes with it (the exit hook below); one left behind lost its run to a crash or a
-# reboot, and this run's own, one a resumed run left, would keep its new one from starting.
+# run's runs (not once it is created: a sweep between the two would take a fresh demo), and goes with
+# it (the exit hook below); one left behind lost its run to a crash or a reboot, and this run's own,
+# one a resumed run left, would keep its new one from starting. "Its run's container is not running"
+# stands for "its run has no running session", which only the session daemon knows and no plugin asks.
 demo_server_leftovers() {
   local listed running id
   listed=$(sandbox_docker sandbox.list '{}') || return 0
@@ -116,13 +118,15 @@ demo_server_leftovers() {
 (
   name=sandbox-demo-$RUN_ID
   demo_server_leftovers
-  until image=$(sandbox_docker sandbox.inspect "{\"id\": \"sandbox-$RUN_ID\"}" 2>/dev/null | jq -er .image); do sleep 2; done
+  until image=$(sandbox_docker sandbox.inspect "{\"id\": \"sandbox-$RUN_ID\"}" 2>/dev/null | jq -er 'select(.running) | .image'); do
+    sleep 2
+  done
   jq --arg image "$image" '. + {image: $image, detach: true}' <<<"$DEMO_SERVER_REQUEST" | sandbox_docker run - >/dev/null || exit 1
   published=$(sandbox_docker sandbox.inspect "{\"id\": \"$name\"}" \
     | jq -r --argjson port "$DEMO_SERVER_PORT" '[.ports[] | select(.container == $port and .host_port)][0].host_port')
   url="http://$DEMO_SERVER_HOST:$published/"
   [ -z "$DEMO_SERVER_VIA_WEB" ] || url="//$RUN_ID-$DEMO_SERVER_PORT.{hostport}/"
-  demo_server_items ". + [{run_id: \"$RUN_ID\", ref: \"demo\", url: \"$url\", port: $DEMO_SERVER_PORT,
+  demo_server_items ". + [{run_id: \"$RUN_ID\", ref: \"demo\", demo: true, url: \"$url\", port: $DEMO_SERVER_PORT,
     upstream: [\"127.0.0.1\", $published], title: \"The run's checkout, served by $name\"}]"
   echo "🧪 dev-server: $url"
 ) >>"$DEMO_SERVER_STATE/$RUN_ID.log" 2>&1 &

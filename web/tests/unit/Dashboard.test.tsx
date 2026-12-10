@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dashboard from '@ui/pages/Dashboard';
 import { fireEvent } from '@testing-library/react';
-import { item, project, serve, session, state } from './fixtures';
+import { item, project, REFUSED, refusal, serve, session, state } from './fixtures';
 
 describe('Dashboard', () => {
   beforeEach(() => {
@@ -65,13 +65,14 @@ describe('Dashboard', () => {
     expect([...container.querySelectorAll('.running h3')].map(h => h.textContent)).toEqual(['work', 'b', 'gone']);
   });
 
-  it("shows a running session's demo as a tag on its branch's heading beside the pull request, opening the demo, never on its window, nowhere while its branch is not known (WEB-209..WEB-211, WEB-32)", async () => {
-    const demo = (run: string) => item({ url: `//${run}-5173.{hostport}/`, ref: 'demo', title: 'The demo', port: 5173, run_id: run });
+  it("shows a running session's demo as a tag on its branch's heading beside the pull request, opening the demo, never on its window, nowhere while its branch is not known, and what else it publishes on its window (WEB-209..WEB-211, WEB-32)", async () => {
+    const demo = (run: string) => item({ url: `//${run}-5173.{hostport}/`, ref: 'demo', title: 'The demo', port: 5173, run_id: run, demo: true });
+    const port = (run: string) => item({ url: `http://{host}:3000/${run}`, ref: ':3000', title: 'Another server', port: 3000, run_id: run });
     const pr = item({ url: 'https://example.com/pr/3', ref: '#3', branch: 'fix/login', status: 'ok' });
     const server = serve({
       'GET /api/state': state([
-        session({ id: 'on', run_id: 'aaaaaa', branch: 'fix/login', title: 'On the branch', items: [demo('aaaaaa')] }),
-        session({ id: 'new', run_id: 'bbbbbb', title: 'New branch', items: [demo('bbbbbb')] }),
+        session({ id: 'on', run_id: 'aaaaaa', branch: 'fix/login', title: 'On the branch', items: [demo('aaaaaa'), port('aaaaaa')] }),
+        session({ id: 'new', run_id: 'bbbbbb', title: 'New branch', items: [demo('bbbbbb'), port('bbbbbb')] }),
       ], ['demo']),
       'GET /api/projects/demo': project({ lists: [{ title: 'Pull requests', items: [pr] }] }),
     });
@@ -84,9 +85,10 @@ describe('Dashboard', () => {
     expect([...heading.querySelectorAll('a.chip')].map(a => a.textContent)).toEqual(['✓#3', 'demo']);
     const tag = heading.querySelectorAll<HTMLAnchorElement>('a.chip')[1]!;
     expect(tag.getAttribute('href')).toBe(`//aaaaaa-5173.${location.host}/`);  // the chat's demo button's address (WEB-210)
-    expect(container.querySelectorAll('.running .window a.chip')).toHaveLength(0);  // never on a window (WEB-32)
+    // Never on a window (WEB-32); what else a session publishes stays on its own, its branch known or not.
+    expect([...container.querySelectorAll('.running .window a.chip')].map(a => a.textContent)).toEqual([':3000', ':3000']);
     expect(container.querySelector('.running .branch.none')!.textContent).not.toContain('demo');  // branch not known (WEB-211)
-    expect(container.querySelectorAll('.running a.chip.live')).toHaveLength(1);
+    expect([...container.querySelectorAll('.running a.chip.live')].filter(a => a.textContent === 'demo')).toHaveLength(1);
     fireEvent.click(tag, { button: 0 });
     expect(opened.location.replace).toHaveBeenCalledWith(`//aaaaaa-5173.${location.host}/`);
   });
@@ -215,5 +217,36 @@ describe('Dashboard', () => {
       await vi.waitFor(() => expect(alert).toHaveBeenCalledWith(expect.stringMatching(/'ghost'.*General settings/)));
       expect(started(server)).toEqual([]);
     });
+
+    it("says why the server refused the start, at the issue, and opens no session (DEV-85)", async () => {
+      const server = board('coder');
+      server.routes['POST /api/sessions'] = refusal();
+      await resolveIt();
+      await vi.waitFor(() => expect(alert).toHaveBeenCalledWith(REFUSED));
+      expect(started(server)).toHaveLength(1);
+      const tab = vi.mocked(open).mock.results[0]!.value as { close: () => void };
+      expect(tab.close).toHaveBeenCalled();  // the tab it opened for the session goes again
+      expect(screen.getByRole('button', { name: 'Resolve' })).toBeTruthy();  // still there, to start again
+    });
+  });
+
+  it("says why the server refused to resume an ended session, at that session, which stays to resume later (DEV-85)", async () => {
+    const ended = session({ id: 'gone', run_id: 'r1', title: 'Fix the board', exit: 0 });
+    const server = serve({
+      'GET /api/state': state([ended], ['demo']),
+      'GET /api/projects/demo': project(),
+      'POST /api/sessions': refusal(),
+    });
+    vi.stubGlobal('fetch', vi.fn(server.fetch));
+    const tab = { close: vi.fn(), location: { replace: vi.fn() } };
+    vi.stubGlobal('open', vi.fn(() => tab));
+    vi.stubGlobal('alert', vi.fn());
+    render(<Dashboard />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume session' }));
+    await vi.waitFor(() => expect(alert).toHaveBeenCalledWith(REFUSED));
+    expect(server.calls.filter(([key]) => key === 'POST /api/sessions').map(([, body]) => body)).toEqual([
+      { project: 'demo', kind: 'resume', run_id: 'r1' }]);
+    expect(tab.close).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Resume session' })).toBeTruthy();
   });
 });

@@ -12,8 +12,10 @@ from pathlib import Path
 
 import pytest
 from domain import errors, sessions, state
+from support.locks import Watched
 from support.web import restart, sent_prompts
 
+from interfaces.driver.host import sessions as held
 from services.sandbox.host import sessions as service
 
 
@@ -181,24 +183,63 @@ def test_a_session_on_a_branch_of_its_own_holds_it_once_it_carries_its_runs_id(d
     """DEV-82: a session started on another's per-run branch contends with that session."""
     own = sessions.start("app", "run", None, "build it", role="coder")
     demos.until(own, lambda r: r.ready)
-    with pytest.raises(errors.Conflict, match=f"run {own.run_id}, role coder"):
-        sessions.start("app", "run", None, "help", role="coder", branch=f"claude-code/20261209-{own.run_id}")
+    pushed = f"claude-code/20261209-{own.run_id}"
+    with pytest.raises(errors.Conflict) as refused:
+        sessions.start("app", "run", None, "help", role="coder", branch=pushed)
+    assert str(refused.value).startswith(f"The demo of branch {pushed} of app is held by another session: run {own.run_id}, role coder")
     sessions.start("app", "run", None, "a branch of mine", role="coder")  # its own branch: refused nothing
 
 
-def test_of_two_sessions_with_a_demo_started_on_one_branch_at_once_one_starts(demos):
-    """DEV-88."""
-    results = []
+def test_a_run_of_its_own_branch_resumed_while_another_session_holds_that_branch_is_refused_naming_it(demos):
+    """DEV-84 the other way round: the resumed run does not know its branch; the holder, started on it, does."""
+    own = sessions.start("app", "run", None, "build it", role="coder")
+    demos.until(own, lambda r: r.ready)
+    own.stop()
+    demos.until(own, lambda r: r.exit is not None)
+    pushed = f"claude-code/20261209-{own.run_id}"
+    helper = sessions.start("app", "run", None, "help", role="coder", branch=pushed)
+    with pytest.raises(errors.Conflict) as refused:
+        sessions.start("app", "resume", own.run_id)
+    assert str(refused.value).startswith(
+        f"The demo of branch {pushed} of app is held by another session: run {helper.run_id}, role coder, “help”")
 
-    def one(task):
+
+def test_of_a_web_start_and_another_drivers_at_once_on_one_branch_one_starts(demos, monkeypatch):
+    """DEV-88 across drivers: the web UI's start and one of another driver (an orchestrator's, run.sh's:
+    the driver interface's own client of the daemon), which the web server's lock does not order. The
+    web's is held as it starts its holder until the other has found the daemon's lock held (or got
+    past the check, as it would if the check and the start were apart); then it goes on."""
+    entered, arrived, go = threading.Event(), threading.Event(), threading.Event()
+    demos.daemon.all.lock = Watched(demos.daemon.all.lock, arrived)
+    hold = service.hold
+
+    def holding(*a, **kw):
+        if entered.is_set():
+            arrived.set()
+        else:
+            entered.set()
+            assert go.wait(10)
+        return hold(*a, **kw)
+    monkeypatch.setattr(service, "hold", holding)
+    results = {}
+
+    def web():
+        results["web"] = sessions.start("app", "run", None, "build it", role="coder", branch="fix/x")
+
+    def other():
         try:
-            results.append(sessions.start("app", "run", None, task, role="coder", branch="fix/x"))
-        except errors.Conflict as e:
-            results.append(e)
-    threads = [threading.Thread(target=one, args=(f"build {n}",)) for n in range(4)]
-    for t in threads:
-        t.start()
-    for t in threads:
+            results["other"] = held.connect(demos.daemon.dir).run("app", "run", "fedcba", role="coder", branch="fix/x", task="me too")
+        except held.Conflict as e:
+            results["other"] = e
+        arrived.set()
+    first, second = threading.Thread(target=web), threading.Thread(target=other)
+    first.start()
+    assert entered.wait(10)
+    second.start()
+    assert arrived.wait(10)
+    go.set()
+    for t in (first, second):
         t.join(20)
-    started = [r for r in results if isinstance(r, sessions.Session)]
-    assert len(results) == 4 and len(started) == 1 and len(demos.daemon.all.sessions) == 1
+    assert isinstance(results["web"], sessions.Session) and isinstance(results["other"], held.Conflict)
+    assert str(results["other"]).startswith(f"The demo of branch fix/x of app is held by another session: run {results['web'].run_id}")
+    assert [s.run_id for s in demos.daemon.all.live()] == [results["web"].run_id]

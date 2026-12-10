@@ -570,4 +570,7 @@ def test_its_root_is_its_users_alone(tmp_path):
 def test_it_is_started_in_the_checkouts_environment_by_its_launcher():
     launcher = main.Path(main.__file__).parent / "serve.sh"
     assert os.access(launcher, os.X_OK) and "drivers/orchestrator/main.py" in launcher.read_text()
-    assert not (main.Path(main.__file__).parent / "driver.json").exists()  # nothing in the core looks it up
+    # Its manifest declares the unit that runs it, which may run as a system unit (ORC-76).
+    manifest = json.loads((main.Path(main.__file__).parent / "driver.json").read_text())
+    assert [(u["name"], u["command"], u["system"]) for u in manifest["units"]] == [
+        ("claude-sandbox-orchestrator.service", "serve.sh", True)]

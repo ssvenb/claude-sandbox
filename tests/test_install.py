@@ -219,13 +219,13 @@ def test_install_host_registers_the_orchestrator_as_a_system_service_of_the_chec
 
 
 def test_install_host_s_orchestrator_unit_runs_with_the_users_own_tools_from_any_checkout_path(host, tmp_path):
-    """uv is in ~NAME/.local/bin; a path with a space stays one argument (INST-77); a user unit beside
-    it is said (INST-79)."""
+    """uv is in ~NAME/.local/bin, which reaches the unit's PATH as it is, a `$` included (INST-84); a path
+    with a space stays one argument (INST-77); a user unit beside it is said (INST-79)."""
     host.root()
-    home = tmp_path / "svc-home"
+    home = tmp_path / "svc$home"
     (home / ".config/systemd/user").mkdir(parents=True)
     (home / ".config/systemd/user/claude-sandbox-orchestrator.service").write_text("[Service]\n")
-    host.stub("getent", f'[ "$1 $2" = "passwd svc" ] && echo "svc:x:1001:1001::{home}:/bin/sh"\n')
+    host.stub("getent", f'[ "$1 $2" = "passwd svc" ] && echo \'svc:x:1001:1001::{home}:/bin/sh\'\n')
     checkout = tmp_path / "my checkout"
     (checkout / "drivers/orchestrator").mkdir(parents=True)
     (checkout / "install.sh").write_text("#!/bin/sh\n")
@@ -235,7 +235,7 @@ def test_install_host_s_orchestrator_unit_runs_with_the_users_own_tools_from_any
     assert done.returncode == 0, done.stdout + done.stderr
     unit = (host.units / "claude-sandbox-orchestrator.service").read_text().splitlines()
     assert f'ExecStart="{checkout}/drivers/orchestrator/serve.sh"' in unit
-    assert next(u for u in unit if u.startswith("Environment=")).startswith(f'Environment="PATH={home}/.local/bin:')
+    assert f'Environment="PATH={home}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"' in unit
     assert "svc also has a user unit claude-sandbox-orchestrator.service" in done.stderr and "run ./install.sh as svc" in done.stderr
 
 

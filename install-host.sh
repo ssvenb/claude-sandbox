@@ -248,6 +248,8 @@ if [ -n "$CHECKOUT" ]; then
     # PATH with NAME's own tools (uv, in ~/.local/bin): what the units start runs docker, uv, git and jq.
     home=$(getent passwd "$USER_NAME" 2>/dev/null | cut -d: -f6 || true)
     path="${home:+$home/.local/bin:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    # No home (INST-86, INST-87): the system directories alone, and said, since uv is not on them.
+    [ -n "$home" ] || warn "$USER_NAME has no home directory, so the system units will not find commands in ~/.local/bin (uv among them)."
     for row in "${units[@]}"; do
       unit=${row%%$'\t'*}
       text=$(python3 -I "$installer" system-unit "$here" "$unit" "$CHECKOUT" "$USER_NAME" "$path") || exit 1

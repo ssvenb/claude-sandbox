@@ -158,7 +158,8 @@ const push = (text, pictures) => {
 };
 
 // A turn the API failed (overloaded, down, rate-limited) after Claude Code's own retries is tried
-// again once its wait is over (retry.mjs); the user's next prompt or a stop ends that.
+// again once its wait is over (retry.mjs); the user's next prompt or a stop ends that. While it
+// waits, the session is `working` (AGT-72), not the `idle` Claude Code says at the turn's end.
 const seconds = (name, fallback) => (process.env[name] && Number.isFinite(Number(process.env[name])) ? Number(process.env[name]) : fallback) * 1000;
 const waits = { api: seconds('API_RETRY_SECONDS', 120), margin: seconds('USAGE_LIMIT_MARGIN_SECONDS', 60),
                 limit: seconds('USAGE_LIMIT_RETRY_SECONDS', 1800) };
@@ -167,6 +168,7 @@ const giveUp = () => { retry?.cancel(); retry = null; failed = null; };
 function retryLater(failure) {
   const { wait, text, prompt } = retryOf(failure, Date.now(), waits, USAGE_LIMIT_ERROR_PREFIXES || []);
   emit({ type: 'notice', level: 'warning', text });
+  emit({ type: 'status', state: 'working' });
   retry = after(wait, () => {
     retry = null;
     emit({ type: 'status', state: 'working' });
@@ -396,9 +398,11 @@ const done = commands(async c => {
     emit({ type: 'status', state: 'working' });
     push(await attach(c), images(c));
   } else if (c.type === 'interrupt') {
+    const pending = retry;
     giveUp();
     asking.drop();
     await q.interrupt();
+    if (pending) emit({ type: 'status', state: 'idle' });  // AGT-73: no turn runs to say so
   } else if (c.type === 'answer') {
     asking.answer(c);
   } else if (c.type === 'task' && typeof c.id === 'string') {
@@ -423,7 +427,7 @@ async function turnEnded(m) {
   if (failed && !closed) retryLater({ ...failed, info: limit });
   failed = null;
   limit = null;
-  if (!stateful) emit({ type: 'status', state: 'idle' });  // a Claude Code that does not say so itself
+  if (!stateful && !retry) emit({ type: 'status', state: 'idle' });  // a Claude Code that does not say so itself
 }
 
 // What runs in the background (a shell command sent there, a subagent, a monitor), as Claude Code's
@@ -459,7 +463,8 @@ try {
         if (m.model !== model) emit({ type: 'model', id: alias(model = m.model) });
       } else if (m.subtype === 'session_state_changed') {
         stateful = true;
-        emit({ type: 'status', state: { idle: 'idle', running: 'working', requires_action: 'question' }[m.state] });
+        const state = { idle: 'idle', running: 'working', requires_action: 'question' }[m.state];
+        emit({ type: 'status', state: state === 'idle' && retry ? 'working' : state });  // AGT-72
       }
       else if (m.subtype === 'status' && m.status === 'compacting')
         emit({ type: 'notice', level: 'info', text: 'Compacting the conversation…' });

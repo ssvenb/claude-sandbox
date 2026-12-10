@@ -239,6 +239,20 @@ def test_install_host_s_orchestrator_unit_runs_with_the_users_own_tools_from_any
     assert "svc also has a user unit claude-sandbox-orchestrator.service" in done.stderr and "run ./install.sh as svc" in done.stderr
 
 
+@pytest.mark.parametrize("entry", ["svc:x:1001:1001::", ""], ids=["an empty home field", "no passwd entry"])
+def test_install_host_gives_a_user_without_a_home_the_system_path_alone_and_says_so(host, entry):
+    """INST-86, INST-87: no ~/.local/bin to put first, so the system directories alone; and a warning."""
+    host.root()
+    host.stub("getent", f'[ "$1 $2" = "passwd svc" ] && [ -n "{entry}" ] && echo \'{entry}:/bin/sh\'\n'
+                        f'[ -n "{entry}" ]\n')
+    done = host.install_host("--checkout", REPO)
+    assert done.returncode == 0, done.stdout + done.stderr
+    unit = (host.units / "claude-sandbox-orchestrator.service").read_text().splitlines()
+    assert 'Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"' in unit
+    assert ("svc has no home directory, so the system units will not find commands in ~/.local/bin (uv among them)."
+            in done.stderr)
+
+
 def test_install_host_refuses_what_is_no_checkout_before_changing_anything(host, tmp_path):
     """INST-78."""
     host.root()

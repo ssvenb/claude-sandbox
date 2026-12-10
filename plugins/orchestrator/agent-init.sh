@@ -35,6 +35,8 @@ projects, as a role) and steering them, with the tools of the MCP server `orches
   status of the open pull request on its branch), or until `timeout` seconds (up to the most its
   description says, and that by default) have passed: the changed ones, with their status and `next`; [] when none changed.
   Nothing tells you otherwise when a session changes: wait with it, not with `sleep`.
+  Send at most one `wait_sessions` call per message, never several in parallel: to wait on several
+  sessions, name them all in one call's `ids` (or leave `ids` out for every session).
 - `send_message` {id, text}, `answer_question` {id, question, answers}, `interrupt_session`,
   `stop_session`, `resume_session` (an ended one, where it left off).
 - `delete_session` {id}: stops a session if it runs and removes it from the session list; its

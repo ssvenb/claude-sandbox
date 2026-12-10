@@ -88,6 +88,10 @@ def test_the_agent_gets_the_mcp_server_and_the_briefing_when_the_socket_is_there
                                         "timeout": 900_000}}
     assert "## You are an orchestrator" in run.prompt and "list_sessions" in run.prompt
     assert "`wait_sessions`" in run.prompt and "`delete_session`" in run.prompt
+    # ORC-114: one wait per message, on several sessions at once
+    briefed = " ".join(run.prompt.split())
+    assert "at most one `wait_sessions` call per message, never several in parallel" in briefed
+    assert "name them all in one call's `ids` (or leave `ids` out for every session)" in briefed
     s.close()
 
 
@@ -135,6 +139,10 @@ def test_it_says_its_tools_with_their_parameters(mcp):
     wait = tools["wait_sessions"]["inputSchema"]
     assert wait["required"] == [] and set(wait["properties"]) == {"ids", "timeout"}
     assert (wait["properties"]["timeout"]["minimum"], wait["properties"]["timeout"]["maximum"]) == (0, 600)
+    # ORC-115: one wait per message, on several sessions at once
+    said = tools["wait_sessions"]["description"]
+    assert "at most one wait_sessions call per message, never several in parallel" in said
+    assert "wait on several sessions in one call (their `ids`, or none for every session)" in said
     # ORC-84: the effort it may pick for a session, the delegation contract's levels
     assert tools["start_session"]["inputSchema"]["properties"]["effort"]["enum"] == ["low", "medium", "high", "xhigh", "max"]
     assert set(tools["read_session"]["inputSchema"]["properties"]) == {"id", "after"}

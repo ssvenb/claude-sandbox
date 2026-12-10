@@ -187,6 +187,7 @@ def test_an_orchestrator_waits_on_its_session_sees_its_pull_requests_ci_and_dele
     project's plugins say (run.sh --web: the stand-in prints web.json) gives the pull request's CI."""
     monkeypatch.setattr(main, "DESCRIBE", 0)  # described again at every look
     monkeypatch.setattr(main, "LOOK", 0.05)
+    monkeypatch.setattr(main, "AGAIN", -1)  # each wait here read the previous answer (ORC-112: its own test)
 
     def pull(status):
         (world.tmp / "web.json").write_text(json.dumps({"lists": [{"title": "Pull requests", "items": [
@@ -220,6 +221,33 @@ def test_an_orchestrator_waits_on_its_session_sees_its_pull_requests_ci_and_dele
     assert deleted["id"] == sid
     assert world.tool("list_sessions")[0] == [] and world.held.list() == []
     assert not (world.tmp / "actions").exists()  # its pull request and branch left alone
+
+
+def test_waits_sent_in_one_message_answer_together_and_the_next_message_s_wait_blocks(world, monkeypatch):
+    """ORC-112, ORC-113: the agent sends three wait_sessions calls in one message (its MCP server
+    runs them one after another); the first answers the change, the others the same at once instead
+    of each blocking for its timeout. A wait after another tool call (the next message) blocks."""
+    monkeypatch.setattr(main, "LOOK", 0.05)
+    started, _ = world.tool("start_session", project="app", role="coder", task="ask which database")
+    sid = started["id"]
+    world.until(sid, lambda r: r["question"])
+    world.tool("list_sessions")
+    began = time.monotonic()
+    for n in (1, 2, 3):
+        world.mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": f"w{n}", "method": "tools/call",
+                                          "params": {"name": "wait_sessions", "arguments": {"timeout": 30}}}) + "\n")
+    world.mcp.stdin.flush()
+    answers = {}
+    while len(answers) < 3:
+        reply = json.loads(world.mcp.stdout.readline())
+        answers[reply["id"]] = json.loads(reply["result"]["content"][0]["text"])
+    assert time.monotonic() - began < 10
+    assert [(c["id"], c["status"]) for c in answers["w1"]] == [(sid, "question")]
+    assert answers["w2"] == answers["w3"] == answers["w1"]
+    world.tool("read_session", id=sid)
+    began = time.monotonic()
+    assert world.tool("wait_sessions", timeout=1)[0] == []
+    assert time.monotonic() - began >= 1
 
 
 def test_for_an_agent_that_gives_a_tool_call_little_time_a_wait_is_answered_within_it(world):

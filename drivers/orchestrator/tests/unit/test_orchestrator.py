@@ -291,7 +291,16 @@ def test_a_delete_of_a_run_with_another_session_listed_keeps_what_its_agent_kept
 
 @pytest.fixture
 def quick(monkeypatch):
+    """Waits look often; and one wait after another is a wait sent after the previous answer was read,
+    not one of the same message (ORC-112 is tested on its own, with `same_message`)."""
     monkeypatch.setattr(main, "LOOK", 0.01)
+    monkeypatch.setattr(main, "AGAIN", -1)
+
+
+@pytest.fixture
+def same_message(quick, monkeypatch):
+    """A wait within AGAIN seconds of the last answer is one the agent sent in the same message."""
+    monkeypatch.setattr(main, "AGAIN", 2.0)
 
 
 def settled(orch):
@@ -394,6 +403,92 @@ def test_a_run_has_one_wait_open_at_a_time_a_new_one_replacing_it(orch, quick):
     orch.held.sessions["s1"].update(events=2)
     second.join(5)
     assert [(who, [c["id"] for c in said]) for who, said, _ in answers] == [("first", []), ("second", ["s1"])]
+
+
+def test_the_window_of_a_wait_of_the_same_message_is_2_seconds():
+    """ORC-112."""
+    assert main.AGAIN == 2.0
+
+
+def test_a_second_wait_right_after_an_answer_answers_at_once_with_that_answers_entries(orch, same_message):
+    """ORC-112: the agent sent both waits in one message; the second cannot react to the first's
+    answer, so it does not block for its timeout but answers what the first did."""
+    orch.held.add("s1", "111111", status="idle", events=4)
+    orch.held.add("s2", "222222", status="idle", events=2)
+    settled(orch)
+    later(0.1, lambda: orch.held.sessions["s1"].update(events=6))
+    first = ask(orch, "wait", timeout=5)
+    assert first == [{"id": "s1", "run_id": "111111", "status": "idle", "next": 6}]
+    began = time.monotonic()
+    assert ask(orch, "wait", timeout=30) == first
+    assert ask(orch, "wait", ids=["s1"], timeout=30) == first
+    assert ask(orch, "wait", ids=["s2"], timeout=30) == []  # it had no entry for s2
+    assert time.monotonic() - began < 1
+
+
+def test_a_second_wait_right_after_a_timeout_answers_an_empty_list_at_once(orch, same_message):
+    """ORC-112, ORC-98."""
+    orch.held.add("s1", "111111")
+    settled(orch)
+    assert ask(orch, "wait", timeout=1) == []
+    began = time.monotonic()
+    assert ask(orch, "wait", timeout=30) == []
+    assert time.monotonic() - began < 1
+
+
+def test_a_change_since_the_answer_is_answered_rather_than_the_answer_again(orch, same_message):
+    """ORC-112: only while none of its sessions changed since."""
+    orch.held.add("s1", "111111", events=1)
+    orch.held.add("s2", "222222", events=1)
+    settled(orch)
+    orch.held.sessions["s1"].update(events=2)
+    assert [c["id"] for c in ask(orch, "wait", timeout=0)] == ["s1"]
+    orch.held.sessions["s2"].update(events=3)
+    assert [c["id"] for c in ask(orch, "wait", timeout=30)] == ["s2"]
+
+
+def test_another_tool_asked_between_two_waits_has_the_second_wait_block(orch, same_message):
+    """ORC-112: a wait after another tool call is one that could read the answer: it waits."""
+    orch.held.add("s1", "111111", events=1)
+    settled(orch)
+    orch.held.sessions["s1"].update(events=2)
+    assert [c["id"] for c in ask(orch, "wait", timeout=0)] == ["s1"]
+    ask(orch, "list")
+    began = time.monotonic()
+    assert ask(orch, "wait", timeout=1) == []
+    assert time.monotonic() - began >= 1
+
+
+def test_the_2_seconds_count_from_the_last_real_answer_not_from_one_given_again(orch, same_message, monkeypatch):
+    """ORC-113: however many waits answered again since, one sent more than 2 s after the last
+    answer that told a change or the timeout's end blocks."""
+    monkeypatch.setattr(main, "AGAIN", 0.5)
+    orch.held.add("s1", "111111", events=1)
+    settled(orch)
+    orch.held.sessions["s1"].update(events=2)
+    assert [c["id"] for c in ask(orch, "wait", timeout=0)] == ["s1"]
+    time.sleep(0.3)
+    assert [c["id"] for c in ask(orch, "wait", timeout=30)] == ["s1"]  # answered again: the window stays
+    time.sleep(0.3)  # 0.6 s after the real answer, 0.3 s after the one given again
+    began = time.monotonic()
+    assert ask(orch, "wait", timeout=1) == []
+    assert time.monotonic() - began >= 1
+
+
+def test_the_2_seconds_do_not_count_from_the_answer_to_a_replaced_wait(orch, same_message):
+    """ORC-113: a wait a newer one replaced answers [], which is not an answer to answer again."""
+    orch.held.add("s1", "111111", events=1)
+    settled(orch)
+    first = threading.Thread(target=lambda: ask(orch, "wait", timeout=30))
+    first.start()
+    time.sleep(0.2)
+    answers = []
+    second = threading.Thread(target=lambda: answers.append(ask(orch, "wait", timeout=1)))
+    second.start()
+    first.join(5)
+    assert orch.answered is None  # the replaced one's [] is not an answer to give again
+    second.join(5)
+    assert answers == [[]] and orch.answered is not None
 
 
 def test_a_wait_on_a_session_it_did_not_start_is_refused(orch):

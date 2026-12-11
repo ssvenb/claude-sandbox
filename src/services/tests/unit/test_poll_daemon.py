@@ -251,9 +251,10 @@ def test_a_want_runs_a_source_more_often_while_its_connection_is_open(service, w
     c.refresh("p")
     held = d.client().hold()
     assert held.want("p", seconds=0.1) == {}
+    until(lambda: len(world.calls()) >= 2, timeout=8)
     began = time.monotonic()
-    until(lambda: len(world.calls()) >= 3, timeout=8)  # two more, 2 s apart at the least
-    assert time.monotonic() - began >= 3.5
+    until(lambda: len(world.calls()) >= 3, timeout=8)
+    assert time.monotonic() - began >= 1.7  # 2 s apart, not 0.1 s (give or take a job's start)
     held.close()
     time.sleep(0.3)
     n = len(world.calls())

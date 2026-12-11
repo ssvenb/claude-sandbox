@@ -243,16 +243,25 @@ def web_source(plugin: str, env: dict) -> dict:
     """A bash plugin's web.sh, alone in a stage of its own: its part of the view. One that fails is
     a note saying why, as its `die` said it (POLL-12): what it says is said on stderr too, but the
     page has only the note."""
+    try:
+        return web_stage(env, "web", plugin).report.json("web.json") or {}
+    except Die as e:
+        return {"notes": [f"Plugin '{plugin}': its web.sh failed: {e}"]}
+
+
+def web_stage(env: dict, *args: str) -> Stage:
+    """stage.sh's `args` (`web PLUGIN`, `web-action PLUGIN NAME ARG`), alone in a stage of its own:
+    the finished stage. Die with why where it failed, as its `die` said it (its last line), which is
+    said on stderr too."""
     with tempfile.TemporaryFile() as said:
         try:
-            stage = Stage(STAGE_SH, "web", plugin, env=env, stdout=sys.stderr, stderr=said)
+            stage = Stage(STAGE_SH, *args, env=env, stdout=sys.stderr, stderr=said)
             stage.finish()
-            return stage.report.json("web.json") or {}
+            return stage
         except StageFailed as e:
             said.seek(0)
             lines = [line.strip() for line in said.read().decode("utf-8", "replace").splitlines() if line.strip()]
-            why = lines[-1].removeprefix("❌").strip() if lines else f"exit status {e.code}"
-            return {"notes": [f"Plugin '{plugin}': its web.sh failed: {why}"]}
+            raise Die(lines[-1].removeprefix("❌").strip() if lines else f"exit status {e.code}") from None
         finally:
             said.seek(0)
             sys.stderr.write(said.read().decode("utf-8", "replace"))

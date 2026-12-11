@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""The projects' views, for a driver: what a project's plugins show beyond its sessions (its pull
+requests with their CI, its branches, a run's demo), as the polling service (services/poll) keeps
+it, one view per project however many drivers look; and the jobs that service runs, the only place
+it meets a plugin (SEC-30).
+
+    v = connect()                       the polling service of this user (started when none answers)
+    v.get(P), v.refresh(P, …), v.action(P, plugin, name, arg)
+    h = v.hold(); h.want(P, …); h.subscribe(P); for push in h: …   (services/poll/host/client.py)
+
+    python -I views.py job paths                       this process's projects directory and
+                                                       authentications file, resolved (POLL-22)
+    python -I views.py job catalog P                   project P's plugins, sources, filters,
+                                                       declarations; the files they were read from
+    python -I views.py job source P PLUGIN NAME SECONDS   one source's part of the view
+    python -I views.py job action P PLUGIN NAME ARG    one action, ARG as data (POLL-25)
+
+A job prints one JSON line, {"ok": …} or {"error": why}. It works on project P's configuration
+without a role (POLL-04), from the service's own environment less every setting of the sandbox's
+(POLL-21), in a supervised process of its own which is killed, with whatever it started, at the
+call's timeout (the plugin interface's in_process: POLL-10, POLL-11).
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+if __name__ == "__main__":  # a job, as a process of its own: the core's packages, from this checkout
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+from common.host import SANDBOX, Die  # noqa: E402
+from interfaces.agent.host.agents import resolve_agent  # noqa: E402
+from interfaces.driver.host import environment  # noqa: E402
+from interfaces.driver.host.auth import apply_auth, auth_file  # noqa: E402
+from interfaces.driver.host.config import (apply_settings, check_repo, declared, load_project, project_file,  # noqa: E402
+                                           project_group, projects_dir, without_settings)
+from interfaces.driver.host.runs import environ, web_stage  # noqa: E402
+from interfaces.driver.host.scopes import group_file, system_file  # noqa: E402
+from interfaces.plugin.host.api import TIMEOUT, in_process, load, part, view_env  # noqa: E402
+from interfaces.plugin.host.plugins import discover, plugin_root, resolve, workspace_mirrors  # noqa: E402
+from services.poll.host import client as _client  # noqa: E402
+from services.poll.host.daemon import signature  # noqa: E402
+from services.sandbox.host.sessions import scope  # noqa: E402
+
+Failed, Refused = _client.Failed, _client.Refused
+WEB_SH = "web.sh"     # a bash plugin's one source
+WEB_SH_SECONDS = 300  # its interval, until its web_poll asks for a shorter one
+JOB = [sys.executable, "-I", str(Path(__file__).resolve()), "job"]
+# The core's, which a view has none of or takes from the project alone: never the service's environment's.
+CORE = ("REPO_URL", "PUSH_PATHS", "WORKSPACE_MIRRORS", "SANDBOX_ROLE", "SANDBOX_GROUP", "PROJECT_CONFIG_FILE",
+        "PROJECT_CONFIG_JSON", "RUN_ID", "RUN_DATE", "RESUME", "SANDBOX_STARTER_ENV", "SANDBOX_DEMO")
+
+
+def identity(env=None) -> dict:
+    """Which projects and authentications a process means: its SANDBOX_PROJECTS_DIR and
+    SANDBOX_AUTH_FILE, resolved (POLL-22)."""
+    env = os.environ if env is None else env
+    return {"projects_dir": str(projects_dir(env).resolve()), "auth_file": str(auth_file(env).resolve())}
+
+
+class Views(_client.Client):
+    """The polling service, as a driver asks it."""
+    Failed, Refused = Failed, Refused
+
+    def _prefix(self):
+        return scope()
+
+    def _command(self, script):
+        """A service started here reads the host services' environment file itself before it is one
+        (INST-90, INST-91, INST-94), and refuses to start without a safe one."""
+        return [sys.executable, "-I", str(Path(environment.__file__).resolve()), "polling service", *script]
+
+
+def connect(folder=None, env=None) -> Views:
+    """The polling service of this user, its socket in ~/.local/state/claude-sandbox/poll (or
+    `folder`), greeted with this process's projects directory and authentications file (or `env`'s)."""
+    return Views(folder, job=JOB, hello=identity(env))
+
+
+# --- the jobs ------------------------------------------------------------------------------------
+
+class Context:
+    """Project `name`'s configuration without a role (POLL-04), as its sources and actions see it,
+    from `environ_` (this process's) less every setting of the sandbox's (POLL-21)."""
+
+    def __init__(self, name: str, environ_: dict | None = None):
+        base = dict(os.environ if environ_ is None else environ_)
+        env = without_settings(base, declared(base))
+        for core in CORE:
+            env.pop(core, None)
+        self.file = project_file(env, name)
+        env["PROJECT_CONFIG_FILE"] = str(self.file)
+        # What the configuration is read from, as it is before it is read: a change after is seen (POLL-05).
+        group = project_group(env, name)
+        self.files = {str(f): signature(str(f)) for f in (self.file, system_file(env), *([group_file(env, group)] if group else []))}
+        project = load_project(env, roleless=True)
+        env["SANDBOX_ROLE"], env["SANDBOX_GROUP"] = "", project.group
+        apply_settings(env, project, {})
+        check_repo(name, env.get("REPO_URL", ""))
+        self.repo = env["REPO_URL"] = env.get("REPO_URL", "").strip()
+        self.agent = resolve_agent(env)
+        env["AGENT"] = self.agent.name
+        self.root = plugin_root(env)
+        self.enabled = resolve(discover(self.root), env, project, self.agent.name)
+        env["SANDBOX_DEMO"] = "0"
+        env["SANDBOX_AUTH_FILE"] = str(auth_file(env))
+        try:
+            apply_auth(env, [(p.name, p.settings) for p in self.enabled]
+                       + [(f"agents/{self.agent.name}", self.agent.manifest.get("settings") or [])])
+        except Die:  # a project that cannot start a run yet (no App key, say) still has pull requests to show
+            pass
+        self.env = environ(env, config=project.config, agent_dir=self.agent.dir,
+                           enabled=[p.name for p in self.enabled], resume="0")
+
+    def plugin(self, name: str):
+        found = next((p for p in self.enabled if p.name == name), None)
+        if found is None:
+            raise Die(f"Plugin '{name}' is not enabled for this project.")
+        return found
+
+
+def catalog(name: str, environ_: dict | None = None) -> dict:
+    """Project `name`'s enabled plugins in priority order: a plugin.py's registrations (a register
+    that raises is a note naming the plugin: PLG-17), a bash one's web.sh as its one source."""
+    ctx = Context(name, environ_)
+    plugins, sources = [], []
+    for p in ctx.enabled:
+        entry = {"name": p.name, "declarations": {}, "filters": [], "notes": [], "actions": []}
+        if p.python:
+            try:
+                api = load(p, ctx.root)
+            except Die as e:
+                entry["notes"].append(str(e))
+            else:
+                declarations = api.declarations()
+                declarations.pop("poll", None)  # the service runs each source at its own interval
+                entry.update(declarations=declarations, filters=api.filters, actions=sorted(api.actions))
+                sources += [{"plugin": p.name, "name": n, "seconds": s.seconds, "timeout": s.timeout}
+                            for n, s in api.sources.items()]
+        elif (ctx.root / p.name / WEB_SH).is_file():
+            entry["actions"] = None  # its web.sh says whether it did one (web_action_done)
+            sources.append({"plugin": p.name, "name": WEB_SH, "seconds": WEB_SH_SECONDS, "timeout": TIMEOUT})
+        plugins.append(entry)
+    return {"agent": ctx.agent.name, "repo": ctx.repo, "plugins": plugins, "sources": sources, "files": ctx.files,
+            # Where a run's /workspace is on this machine (its mirror), `{run_id}` standing for the run.
+            "checkout": f"{workspace_mirrors(ctx.env)}/*-{{run_id}}"}
+
+
+def source(name: str, plugin: str, source_: str, environ_: dict | None = None) -> dict:
+    """One source of project `name`'s plugin: its part of the view (PLG-23). What fails raises."""
+    ctx = Context(name, environ_)
+    p = ctx.plugin(plugin)
+    if not p.python:
+        if source_ != WEB_SH or not (ctx.root / p.name / WEB_SH).is_file():
+            raise Die(f"Plugin '{plugin}' has no source '{source_}'.")
+        return web_stage(ctx.env, "web", plugin).report.json("web.json") or {}
+    api = load(p, ctx.root)
+    if source_ not in api.sources:
+        raise Die(f"Plugin '{plugin}' has no source '{source_}'.")
+    view = view_env(api, ctx.env)
+    out = part(plugin, api.sources[source_].fn(view), f"Plugin '{plugin}': source '{source_}'")
+    out["notes"] = [*map(str, view.notes), *out["notes"]]
+    return out
+
+
+def action(name: str, plugin: str, action_: str, arg: str, environ_: dict | None = None) -> None:
+    """One action of project `name`'s plugin with `arg`, as data (PLG-27): returns where it did
+    it, raises with what failed (PLG-28)."""
+    ctx = Context(name, environ_)
+    p = ctx.plugin(plugin)
+    if not p.python:
+        if not (ctx.root / p.name / WEB_SH).is_file():
+            raise Die(f"Plugin '{plugin}' registered no action '{action_}'.")
+        web_stage(ctx.env, "web-action", plugin, action_, arg)
+        return
+    api = load(p, ctx.root)
+    fn = api.actions.get(action_)
+    if fn is None:
+        raise Die(f"Plugin '{plugin}' registered no action '{action_}'.")
+    fn(view_env(api, ctx.env), arg)
+
+
+def job(argv: list[str]) -> dict:
+    """What a job answers: {"ok": …} or {"error": why}. Whatever reads a project's configuration
+    or runs a plugin's code runs supervised, under the call's timeout."""
+    kind, args = (argv[0], argv[1:]) if argv else ("", [])
+    try:
+        if kind == "paths" and not args:
+            return {"ok": identity()}
+        if kind == "catalog" and len(args) == 1:
+            return {"ok": in_process(lambda: catalog(args[0]), TIMEOUT)}
+        if kind == "source" and len(args) == 4:
+            return {"ok": in_process(lambda: source(*args[:3]), float(args[3]))}
+        if kind == "action" and len(args) == 4:
+            in_process(lambda: action(*args), TIMEOUT)
+            return {"ok": {}}
+        return {"error": f"no such job: {kind!r} with {len(args)} arguments"}
+    except Exception as e:  # noqa: BLE001 - whatever it was, the service says it
+        return {"error": str(e) or type(e).__name__}
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] != "job":
+        print("usage: views.py job paths | catalog P | source P PLUGIN NAME SECONDS | action P PLUGIN NAME ARG", file=sys.stderr)
+        return 2
+    os.chdir(SANDBOX)
+    sys.stdout.write(json.dumps(job(argv[1:]), separators=(",", ":"), ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

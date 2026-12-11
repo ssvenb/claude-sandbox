@@ -660,6 +660,23 @@ def test_a_session_whose_holder_went_with_the_server_is_ended_from_what_it_left(
     assert ended.exit == 0 and ended.revive is False
 
 
+@pytest.mark.parametrize("left", [b"", b"\xff\xfe"], ids=["empty", "unreadable"])
+def test_a_session_whose_holder_was_killed_writing_its_exit_file_is_kept_ended_at_minus_one(monkeypatch, left):
+    """WEB-240: an exit file left empty (or not a number) still says the process ended: the session
+    is taken back ended, with exit status -1, not dropped and not resumed (WEB-37)."""
+    def gone(self, start, tries=100):
+        raise ConnectionRefusedError
+    s = start("resume", "0a1b2d")
+    s.save()
+    (s.dir / "exit").write_bytes(left)
+    monkeypatch.setattr(sessions.Session, "_attach", gone)
+    after = sessions.Sessions(ALL.dir)
+    after.restore()
+    back = after.sessions[s.id]
+    assert (back.exit, back.revive) == (-1, False)
+    assert {r["run_id"]: (r["exit"], r["lost"]) for r in after.list()}["0a1b2d"] == (-1, False)
+
+
 def test_the_next_daemon_takes_back_every_session_the_last_one_left(monkeypatch, capsys):
     running, ended, broken = (start("resume", r) for r in ("000001", "000002", "000003"))
     ended._end(0)

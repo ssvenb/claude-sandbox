@@ -46,6 +46,8 @@ class Host:
         self.units = tmp_path / "units"
         self.units.mkdir()
         self.broker = tmp_path / "broker"
+        self.polkit = tmp_path / "polkit-rules"  # polkit's rules.d, as polkit 0.106 and later have it
+        self.polkit.mkdir()
         self.stub("usermod", f'echo "svc docker" >"{self.groups}"\n')
         self.stub("dpkg", 'echo amd64\n')
         self.sysbox = tmp_path / "sysbox-version"  # sysbox-ce's version, as dpkg-query says it
@@ -84,7 +86,7 @@ class Host:
         env = {**(env or {}), "HOME": str(self.tmp / "home"), "PATH": f"{self.stubs}:{self.system}",
                "DOCKER_DAEMON_JSON": str(self.daemon), "LANG": "C.UTF-8", "CLAUDE_SANDBOX_BROKER": "",
                "SYSTEMD_RUNTIME_DIR": str(self.systemd), "SYSTEMD_UNIT_DIR": str(self.units),
-               "SANDBOX_BROKER_DIR": str(self.broker)}
+               "SANDBOX_BROKER_DIR": str(self.broker), "POLKIT_RULES_DIR": str(self.polkit)}
         done = subprocess.run(["bash", *map(str, args)], env=env, capture_output=True, text=True, timeout=120,
                               check=False, stdin=subprocess.DEVNULL)
         done.log = self.logfile.read_text().splitlines()
@@ -216,6 +218,31 @@ def test_install_host_registers_the_orchestrator_as_a_system_service_of_the_chec
     again = host.install_host("--checkout", REPO)
     assert again.returncode == 0, again.stdout + again.stderr
     assert calls(again, "systemctl daemon-reload", "systemctl enable", "systemctl try-restart") == []
+
+
+def test_install_host_lets_the_user_restart_the_system_units_it_registers_and_no_other(host):
+    """INST-96, INST-97, WEB-236 regression: the web UI's Update and restart, as NAME, was refused
+    restarting the orchestrator's system unit ("Interactive authentication required")."""
+    host.root()
+    plain = host.install_host()
+    assert plain.returncode == 0 and list(host.polkit.iterdir()) == []
+    done = host.install_host("--checkout", REPO)
+    assert done.returncode == 0, done.stdout + done.stderr
+    rule = (host.polkit / "50-claude-sandbox.rules").read_text()
+    assert 'subject.user == "svc"' in rule and '["claude-sandbox-orchestrator.service"]' in rule
+    assert 'action.lookup("verb") == "restart"' in rule
+    assert "svc may restart claude-sandbox-orchestrator.service" in done.stdout
+
+
+def test_install_host_without_polkit_rules_says_update_and_restart_cannot_restart_the_system_units(host):
+    """INST-98: no rules.d (no polkit, or one older than 0.106): nothing written, and said."""
+    host.root()
+    host.polkit.rmdir()
+    done = host.install_host("--checkout", REPO)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not host.polkit.exists()
+    assert ("svc cannot restart claude-sandbox-orchestrator.service" in done.stderr
+            and "sudo systemctl restart" in done.stderr)
 
 
 def test_install_host_s_orchestrator_unit_runs_with_the_users_own_tools_from_any_checkout_path(host, tmp_path):

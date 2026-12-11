@@ -1054,7 +1054,9 @@ does what a manifest cannot declare: the web driver's builds the pages (`npm ci 
 in `web/`), installing Node into `~/.local/node` first where `--yes` allows it. A status other than 0
 stops `install.sh`, naming the driver. `install-host.sh` runs no driver's code: as root, it only
 registers the units the manifests of its own copy mark `system`, never reading a manifest of
-`--checkout DIR`, which NAME may write (see SECURITY.md, INST-81..83).
+`--checkout DIR`, which NAME may write (see SECURITY.md, INST-81..83), and writes a polkit rule
+(`/etc/polkit-1/rules.d/50-claude-sandbox.rules`) letting NAME restart those units and nothing else,
+so that the web UI's **Update and restart**, which runs as NAME, restarts them (INST-96, INST-97).
 
 ## The credential proxy
 

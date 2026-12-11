@@ -102,6 +102,8 @@ install hook of its own does what cannot be declared.
 - **INST-78** If `--checkout DIR` is not a claude-sandbox checkout, or lacks the command of a unit install-host.sh would register, then install-host.sh shall stop with an error message before changing anything; where the host has no python3, install-host.sh shall install its packages first and check `--checkout DIR` right after, before changing anything else.
 - **INST-79** If NAME also has a user unit of a unit install-host.sh registers as a system unit, then install-host.sh shall say so, naming `./install.sh` (as NAME) to disable it.
 - **INST-80** Where `--checkout DIR` is given and systemd does not run, install-host.sh shall register no unit and name each command for NAME to start by hand.
+- **INST-96** When `sudo ./install-host.sh --user NAME --checkout DIR` registers system units and polkit reads rules from `/etc/polkit-1/rules.d`, install-host.sh shall write there a polkit rule letting NAME restart those units without a password, so that **Update and restart** (WEB-236) restarts them.
+- **INST-98** If install-host.sh registers system units and finds no `/etc/polkit-1/rules.d` (no polkit, or one older than 0.106), then install-host.sh shall warn that NAME cannot restart them, naming the `sudo systemctl restart` command to run after an update.
 
 ### The host services' environment
 

@@ -87,13 +87,12 @@ def test_a_project_is_not_described_until_a_source_answers_and_get_never_waits(s
 
 def test_the_view_is_composed_in_the_catalogs_order_with_its_filters_and_pushed_to_subscribers(service, world):
     """POLL-13, POLL-16: each plugin's part in the catalog's order, a later plugin's map applied to
-    the earlier's items alone (compose.py); a bash part's recorded filters too; every change pushed."""
+    the earlier's items alone (compose.py); every change pushed."""
     d = service()
-    catalog = world.project(sources=(("a", "s", 3600), ("b", "web.sh", 3600)))
-    catalog["plugins"][1]["declarations"] = {"commands": {"b": {"c": ["x"]}}}
+    catalog = world.project(sources=(("a", "s", 3600), ("b", "t", 3600)))
+    catalog["plugins"][1].update(declarations={"commands": {"b": {"c": ["x"]}}}, filters=[["map", ". + {mapped: true}"]])
     world.data["catalog"]["p"] = {"ok": catalog}
-    world.answer("p", "b", "web.sh", {"lists": [{"title": "B", "items": [{"title": "t", "url": "u"}]}],
-                                      "filters": [["map", ". + {mapped: true}"]]})
+    world.answer("p", "b", "t", {"lists": [{"title": "B", "items": [{"title": "t", "url": "u"}]}]})
     held = d.client().hold()
     first = held.subscribe("p")
     assert first["described"] is False
@@ -252,7 +251,7 @@ def test_an_action_is_run_answered_and_its_plugins_sources_refreshed(service, wo
     """POLL-18, POLL-19, POLL-25: the argument goes to the job as it is."""
     d = service()
     world.project(sources=(("lister", "pulls", 3600), ("other", "s", 3600)))
-    world.data["catalog"]["p"]["ok"]["plugins"][1]["actions"] = None  # a bash web.sh: whatever it says
+    world.data["catalog"]["p"]["ok"]["plugins"][1]["actions"] = ["sweep"]
     world.data["action"] = {"p/lister/close": {"ok": {}}, "p/other/sweep": {"error": "it did not"}}
     world.save()
     c = d.client()
@@ -349,23 +348,25 @@ def test_a_filter_that_never_ends_is_killed_and_said_and_holds_nothing_else(serv
 
 
 @pytest.mark.parametrize("part, why", [
-    ({"filters": "oops"}, "its part's filters not of their shape"),
-    ({"filters": [["drop", "."]]}, "its part's filters not of their shape"),
+    ({"filters": [["map", "."]]}, "its part has what no part has: filters"),  # a plugin's are its catalog's
+    ({"poll": 2}, "its part has what no part has: poll"),  # a source's interval is its catalog's
+    ({"live": ["/tmp/live.json"]}, "its part's live not of their shape"),
     ({"lists": [{"title": 1, "items": []}]}, "its part's lists not of their shape"),
-    ({"commands": {"other": {"c": ["x"]}}}, "its part declares for another plugin: other"),
+    ({"on_status": {"other": ["x"]}}, "its part declares for another plugin: other"),
+    ({"commands": {"p": {"c": ["x"]}}}, "its part has what no part has: commands"),  # declared at register
     ({"run_items": [{}], "eval": "x"}, "its part has what no part has: eval"),
     (["not", "a", "part"], "its part is list, not an object"),
 ])
 def test_a_part_not_of_a_parts_shape_is_a_note_and_the_last_result_stands(service, world, part, why):
     """POLL-12 (#273 review): what a source answered is checked before it is composed."""
     d = service()
-    world.project(sources=(("tier", "web.sh", 3600),))
+    world.project(sources=(("tier", "s", 3600),))
     c = d.client()
     c.refresh("p")
-    world.answer("p", "tier", "web.sh", part)
+    world.answer("p", "tier", "s", part)
     c.refresh("p")
     view = c.get("p")
-    assert view["lists"][0]["title"] == "web.sh" and view["notes"] == [f"Plugin 'tier': source 'web.sh': {why}"]
+    assert view["lists"][0]["title"] == "s" and view["notes"] == [f"Plugin 'tier': source 's': {why}"]
 
 
 def test_a_view_that_cannot_be_composed_keeps_its_last_and_says_why(service, world, monkeypatch):
@@ -420,25 +421,13 @@ def test_a_project_whose_plugins_have_no_source_is_described_once_its_catalog_is
     assert view["plugins"] == ["quiet"] and view["notes"] == []
 
 
-def test_a_bash_sources_interval_is_its_web_poll_else_the_catalogs():
-    """POLL-06, ARCHITECTURE (web_poll): what its last answer asked, longer or shorter than the
-    catalog's 300 s, within 2..3600 s; a want still shortens it."""
-    s = daemon.Source("tier", "web.sh", 300, 30)
+def test_a_sources_interval_is_the_catalogs_unless_a_want_asks_for_less():
+    """POLL-06: whatever its last answer said."""
+    s = daemon.Source("tier", "s", 300, 30)
+    s.result = {"poll": 2}
     assert s.interval([]) == 300
-    for poll, interval in ((600, 600), (120, 120), (1, 2), (10 ** 5, 3600)):
-        s.result = {"poll": poll}
-        assert s.interval([]) == interval
-    s.result = {"poll": 600}
     assert s.interval([daemon.Want(None, "tier", None, 5.0)]) == 5
-    assert s.interval([daemon.Want(None, "other", None, 5.0), daemon.Want(None, None, None, None)]) == 600
-
-
-def test_a_web_poll_runs_its_source_at_that_interval(service, world):
-    d = service()
-    world.project(sources=(("tier", "web.sh", 300),))
-    world.answer("p", "tier", "web.sh", {"poll": 2})
-    d.client().refresh("p")
-    until(lambda: len(world.calls()) >= 2, timeout=6)
+    assert s.interval([daemon.Want(None, "other", None, 5.0), daemon.Want(None, None, None, None)]) == 300
 
 
 # --- its connections ------------------------------------------------------------------------------

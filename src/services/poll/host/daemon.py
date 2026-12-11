@@ -14,9 +14,8 @@ that command run as a process of its own (POLL-10), killed at its timeout (POLL-
     catalog    {agent, repo, checkout, notes, plugins: [{name, declarations, filters, notes, actions}],
                sources: [{plugin, name, seconds, timeout}], files: {path: signature}}: the
                project's enabled plugins in priority order, each one's declarations, tie and map
-               filters, the notes of a register that failed (PLG-17) and the actions it registered
-               (null: any, a bash web.sh says itself); the sources; the files the configuration
-               was read from, as they were then (POLL-05)
+               filters, the notes of a register that failed (PLG-17) and the actions it registered;
+               the sources; the files the configuration was read from, as they were then (POLL-05)
     source     the source's part of the view
     action     anything; an error is what failed
 
@@ -284,13 +283,8 @@ class Source:
         self.ended: float | None = None  # when the last call that ended started
 
     def interval(self, wants) -> float:
-        """The shortest of its own interval and the open wants' for it (POLL-06). Its own: what
-        its last answer asked for where it did (a bash web.sh's web_poll), within SECONDS; else
-        the catalog's."""
+        """The shortest of its own interval (the catalog's) and the open wants' for it (POLL-06)."""
         shortest = self.seconds
-        poll = (self.result or {}).get("poll")
-        if isinstance(poll, (int, float)) and not isinstance(poll, bool) and poll == poll:
-            shortest = clamp(poll)
         for w in wants:
             if w.seconds is not None and w.matches(self):
                 shortest = min(shortest, w.seconds)
@@ -565,7 +559,7 @@ class Daemon:
         entry = next((e for e in catalog["plugins"] if e["name"] == plugin), None)
         if entry is None:
             raise ValueError(f"Plugin '{plugin}' is not enabled for project '{p.name}'.")
-        if entry.get("actions") is not None and name not in entry["actions"]:
+        if name not in (entry.get("actions") or []):
             raise ValueError(f"Plugin '{plugin}' registered no action '{name}'.")
         ok, said = self.jobs.run(["action", p.name, plugin, name, arg], TIMEOUT)
         with self.lock:  # then that plugin's sources, at once (POLL-18)
@@ -803,14 +797,9 @@ class Daemon:
         parts = []
         for entry in catalog["plugins"]:
             mine = [(result, note) for plugin, result, note in sources if plugin == entry["name"]]
-            views, filters = [entry.get("declarations") or {}], list(entry.get("filters") or [])
-            for result, _ in mine:
-                if result is not None:
-                    result = dict(result)
-                    filters += result.pop("filters", None) or []  # a bash web.sh's, recorded in its part
-                    views.append(result)
-            views.append({"notes": [*(entry.get("notes") or []), *(note for _, note in mine if note)]})
-            parts.append({"owner": entry["name"], "view": compose.merge(views), "filters": filters})
+            views = [entry.get("declarations") or {}, *(result for result, _ in mine if result is not None),
+                     {"notes": [*(entry.get("notes") or []), *(note for _, note in mine if note)]}]
+            parts.append({"owner": entry["name"], "view": compose.merge(views), "filters": list(entry.get("filters") or [])})
         view = compose.compose(parts, base={"checkout": catalog.get("checkout", "")}, runner=runner, failed=failed)
         view["notes"] = [*(catalog.get("notes") or []), *view["notes"]]
         described = not sources or any(result is not None for _, result, _ in sources)

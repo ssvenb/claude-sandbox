@@ -59,12 +59,12 @@ export interface AuthType {
   optional: string[];
 }
 
-/** A branch of a project's remote (web_branches), for the start box. */
+/** A branch of a project's remote, for the start box. */
 export interface Branch {
   branch: string;
   /** When its last commit was made (ISO 8601) */
   date?: string | null;
-  /** The run whose branch it is, as a plugin tied it (web_tie_items) */
+  /** The run whose branch it is, as a plugin tied it (api.tie) */
   run_id?: string | null;
 }
 

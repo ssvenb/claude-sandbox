@@ -3,15 +3,13 @@
 # runs.py (through the sandbox service's stage.py) once it has resolved the project's settings, the agent and
 # the plugins. It is what puts the layers together on YOUR machine: it sources the plugin and agent
 # interfaces (layer 4, which bring the services with them, the sandbox service's stage helpers among them), and says which
-# stages run, in which order. What they produced is reported to stage.py (spec.sh's stage_report).
+# stages run, in which order. What they produced is reported to stage.py (spec.sh's stage_report_spec).
 #
 #   stage.sh host                           the agent's home.sh, the plugins' host stages in priority order
-#                                                (a host.sh, or a plugin.py's on_start hooks, which stage.py runs),
+#                                                (a plugin.py's on_start hooks, which stage.py runs),
 #                                                the agent's host.sh, what they left for after (after_host_stages);
 #                                                then does what stage.py asks, and runs the exit hooks once the
 #                                                run is over
-#   stage.sh web <plugin>                   that plugin's web.sh, alone: its part of the page (WEB_JSON)
-#   stage.sh web-action <plugin> <action> <arg>
 #
 # Its environment carries what runs.py resolved: RUN_ID, RUN_DATE, RESUME, AGENT,
 # AGENT_DIR, ENABLED_PLUGINS, PLUGIN_ROOT, PROJECT_CONFIG_FILE, PROJECT_CONFIG_JSON, and the
@@ -43,17 +41,6 @@ case "${1:-}" in
     stage_reported
     # Until the run is over: what stage.py asks (its `finish` runs the exit hooks).
     stage_serve
-    ;;
-  web)
-    [ $# -eq 2 ] || die "web needs a plugin."
-    plugins_web_source "$2"
-    stage_report web.json "$WEB_JSON"
-    stage_reported
-    ;;
-  web-action)
-    [ $# -eq 4 ] || die "web-action needs a plugin, an action and its argument."
-    plugins_web_action "$2" "$3" "$4"
-    stage_reported
     ;;
   *) die "stage.sh: unknown stage '${1:-}'" ;;
 esac

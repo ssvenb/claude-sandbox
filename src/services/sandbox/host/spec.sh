@@ -11,7 +11,7 @@
 #   spec_owner, spec_of                                         whose entries are whose
 #   sandbox_docker                                              the host's Docker (through the broker)
 #   after_host_stages, on_exit                                  later in the run, and once it is over
-#   stage_report, stage_reported, stage_serve                   what the stage tells stage.py, and
+#   stage_report_spec, stage_reported, stage_serve              what the stage tells stage.py, and
 #   stage_callback                                              what it asks of it: a plugin.py's hooks
 
 # Sourced once: every library that needs these helpers sources this file itself, and a second
@@ -118,7 +118,7 @@ pass_mount() {
 # should get, it passes twice. With no arguments: a sibling gets nothing from this owner but what
 # it passes this way, possibly nothing at all.
 sibling_pass() {
-  [ -n "$SPEC_OWNER" ] && [ "$SPEC_OWNER_SIBLINGS" = yes ] || die "sibling_pass is for a plugin's host.sh."
+  [ -n "$SPEC_OWNER" ] && [ "$SPEC_OWNER_SIBLINGS" = yes ] || die "sibling_pass is for a plugin's host stage."
   SPEC_SIBLING_OWN[$SPEC_OWNER]=1
   [ $# -gt 0 ] || return 0
   case $1 in
@@ -186,9 +186,6 @@ stage_report_spec() {
   { [ ${#BUILD_ARGS[@]} -eq 0 ] || printf '%s\0' "${BUILD_ARGS[@]}"; } >"$report/build"
   env -0 >"$report/env"
 }
-
-# stage_report <name> <text>: a document of the stage's own, by its file name (web.json).
-stage_report() { printf '%s' "$2" >"${SANDBOX_STAGE_REPORT:?a stage is started by stage.py}/$1"; }
 
 # The stage and stage.py talk in records: a count, then that many fields, each NUL-terminated
 # (a value may hold anything but a NUL). stage.py writes on SANDBOX_STAGE_COMMAND_FD, the stage

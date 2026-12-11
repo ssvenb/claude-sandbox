@@ -1,9 +1,7 @@
-"""Which plugins run, and whether each is a plugin.py or a bash one. A plugin is a directory under
-plugins/ with a plugin.json manifest and optional lifecycle scripts, one per privilege stage:
+"""Which plugins run. A plugin is a directory under plugins/ with a plugin.json manifest and
+optional lifecycle scripts, one per privilege stage:
 
-    plugin.py      its host side in Python: register(api) says what it does (api.py beside this file)
-    host.sh        or in bash: sourced on the host by plugins.sh, beside this file — validates config, adds to SANDBOX_SPEC
-    web.sh         sourced on the host by the polling service's jobs — what the web UI shows for a project
+    plugin.py      its host side, in Python: register(api) says what it does (api.py beside this file)
     root-init.sh   sourced in the container as root: setup that needs root, not a boundary
     agent-init.sh  sourced in the container as the unprivileged 'node' user
 
@@ -20,7 +18,7 @@ from pathlib import Path
 from common.host import SANDBOX, Die
 
 ON, OFF = {"1", "true", "yes", "on"}, {"0", "false", "no", "off"}
-PLUGIN_PY, BASH_HOST_SIDE = "plugin.py", ("host.sh", "web.sh")  # a plugin's host side: one or the other
+PLUGIN_PY, BASH_HOST_SIDE = "plugin.py", ("host.sh", "web.sh")  # its host side; what is refused in its place (PLG-39)
 ENABLED_BY = ("switch", "settings")  # what switches a plugin on: its `enabled`, or its settings
 
 
@@ -33,7 +31,7 @@ class Plugin:
     required_env: list = field(default_factory=list)
     settings: list = field(default_factory=list)  # as declared: its "auth" ones name authentications (auth.py)
     demo: list = field(default_factory=list)      # the settings that, all on, give a run whose role has `demo` on its demo (DEV-74)
-    python: bool = False                          # its host side is a plugin.py, not a host.sh and web.sh
+    python: bool = False                          # it has a host side: a plugin.py
 
 
 def workspace_mirrors(env: dict) -> str:
@@ -93,21 +91,18 @@ def resolve(plugins: list[Plugin], env: dict, project, agent: str) -> list[Plugi
         # A plugin tied to one agent is silently dropped when another agent runs, rather than failing.
         if p.required_agent and p.required_agent != agent:
             continue
-        host_side(p, plugin_root(env))
+        refuse_bash(p, plugin_root(env))
         enabled.append(p)
     return enabled
 
 
-def host_side(p: Plugin, root: Path) -> str:
-    """Which a plugin's host side is: "python" (its plugin.py) or "bash" (its host.sh and web.sh,
-    or none at all). Both is refused (PLG-15): a plugin moves to plugin.py in one step."""
-    if not p.python:
-        return "bash"
-    both = [name for name in BASH_HOST_SIDE if (root / p.name / name).exists()]
-    if both:
-        raise Die(f"Plugin '{p.name}' has a {PLUGIN_PY} and a {both[0]} (plugins/{p.name}/{both[0]}): "
-                  f"its host side is one or the other.")
-    return "python"
+def refuse_bash(p: Plugin, root: Path) -> None:
+    """Refuses a plugin with a bash host side, a host.sh or a web.sh, which the sandbox never runs
+    (PLG-38, PLG-39)."""
+    for name in BASH_HOST_SIDE:
+        if (root / p.name / name).exists():
+            raise Die(f"Plugin '{p.name}' has a {name} (plugins/{p.name}/{name}), which the sandbox does not run: "
+                      f"a plugin's host side is its {PLUGIN_PY}.")
 
 
 def gives_demo(enabled: list[Plugin], project) -> bool:

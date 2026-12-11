@@ -18,7 +18,7 @@ def shipped(tmp_path, monkeypatch):
     put("plugins/a/plugin.json", {"settings": [{"key": "x", "env": "A_X"}]})
     put("plugins/broken/plugin.json", "{")
     put("plugins/list/plugin.json", [])
-    put("plugins/none/host.sh", "")
+    put("plugins/none/root-init.sh", "")
     put("agents/claude/agent.json", {"signIn": ["claude", "login"]})
     put("agents/odd/agent.json", "nope")
     put("kernel.json", {"settings": [{"key": "agent", "env": "AGENT", "type": "enum"}]})

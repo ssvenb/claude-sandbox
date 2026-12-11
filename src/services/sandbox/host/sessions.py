@@ -683,7 +683,7 @@ class Session:
         return self.state if self.ready else "starting"
 
     def shown(self):
-        """Its status as the page shows it, and web_on_status is told it (on_status)."""
+        """Its status as the page shows it, and the plugins' status commands are told it (on_status)."""
         status = self.status()
         return "working" if status == "idle" and self.tasks else status  # what it started in the background runs on
 

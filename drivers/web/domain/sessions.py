@@ -71,7 +71,7 @@ class Session:
             self.apply(summary)
 
     def shown(self):
-        """Its status as the page shows it, and web_on_status is told it (on_status)."""
+        """Its status as the page shows it, and the plugins' status commands are told it (on_status)."""
         return self.shows
 
     def json(self):

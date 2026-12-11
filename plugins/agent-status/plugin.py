@@ -13,7 +13,7 @@ runs in whether the agent is working, idle or waiting on a question.
 """
 import json
 
-EVERY = 300  # seconds between two looks at the configuration: as often as its web.sh was polled (the polling service's default for one)
+EVERY = 300  # seconds between two looks at the configuration: 5 minutes
 
 
 def register(api):

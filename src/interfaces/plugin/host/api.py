@@ -3,7 +3,7 @@ the plugin does on the host and does nothing itself; what it registers is all th
 plugin (PLG-14):
 
     def register(api):
-        api.on_start(start)              # the run's host stage, in priority order (host.sh's place)
+        api.on_start(start)              # the run's host stage, in priority order
         api.after_host_stages(settle)    # once every host stage is done, before the build
         api.on_exit(tidy)                # once the run's container is gone
 
@@ -11,12 +11,12 @@ plugin (PLG-14):
         api.action("close-pr", close_pr) # an item's on_delete, once the page's user said yes
         api.tie(jq)                      # jq filters over the items of the plugins of a lower priority
         api.map(jq)
-        api.command("changes", ["host/changes.py"])   # web_command, web_server, web_on_status alike
+        api.command("changes", ["host/changes.py"])   # what the web UI runs for the plugin's page
         api.server(["host/vscode.py"])
         api.on_status(["host/notify.py"])
         api.provide_token("github-app", mint, gives)   # the token interface: tokens of a type, for others
 
-    def start(run):                      # the run's context (Run): every helper a host.sh has
+    def start(run):                      # the run's context (Run): the host stage's helpers (PLG-21)
         run.pass_value("GH_HOST", run.config(".host", "github.com"))
         if run.has_token("github-app"):  # an enabled plugin provides them (PLG-35: else none, no failure)
             run.register_credential("github-token", 2400, lambda: run.token("github-app", "repo"))
@@ -39,8 +39,8 @@ plugins.sh's plugins_host_stage asks for each in its plugin's turn. What a hook 
 
 A source or an action is called only in the polling service's jobs (the driver interface's
 views.py: SEC-30), each in a process of its own (in_process), killed past its timeout, with the
-view's context (view_env); what a source returns is made its plugin's part of the view (part), in
-the shape web.sh's calls build, for the polling service's composer (PLG-23).
+view's context (view_env); what a source returns is made its plugin's part of the view (part), for
+the polling service's composer (PLG-23).
 
 A plugin's token providers (provide_token) answer `run.token` and `view.token` through the
 credentials service's token interface (tokens.py), in the configuration they are asked in: the
@@ -88,8 +88,8 @@ class Api:
         self.actions: dict = {}   # name: fn(view, arg)
         self.filters: list = []   # ["tie" | "map", jq filter], in their order
         self.commands: dict = {}  # name: argv
-        self.server_argv: list | None = None     # its server's argv (web_server)
-        self.on_status_argv: list | None = None  # its status command's argv (web_on_status)
+        self.server_argv: list | None = None     # its server's argv
+        self.on_status_argv: list | None = None  # its status command's argv
         self.providers: list = []  # [(type, mint, gives)]: the token types it provides
 
     def on_start(self, fn):
@@ -99,7 +99,7 @@ class Api:
 
     def after_host_stages(self, fn):
         """`fn(run)` once every host stage is done, before the image is built, in the order every
-        such function was registered in, a host.sh's too (PLG-19)."""
+        such function was registered in, the agent's host.sh's too (PLG-19)."""
         self.afters.append(_function(self.name, "after_host_stages", fn))
         return fn
 
@@ -132,29 +132,36 @@ class Api:
 
     def tie(self, filter: str):
         """A jq filter naming, for each item and branch of the plugins of a lower priority, the run
-        it is that run's (a RUN_ID; null or "" leaves it be): web_tie_items (PLG-29)."""
+        it is that run's (a RUN_ID; null or "" leaves it be) (PLG-29)."""
         self.filters.append(["tie", _filter(self.name, "tie", filter)])
 
     def map(self, filter: str):
-        """A jq filter rewriting each item of the plugins of a lower priority: web_map_items (PLG-30)."""
+        """A jq filter rewriting each item of the plugins of a lower priority (PLG-30)."""
         self.filters.append(["map", _filter(self.name, "map", filter)])
 
     def command(self, name: str, argv):
-        """A command the web server runs in a run's checkout when the plugin's page code asks, as
-        web_command declares one (PLG-32): `argv`'s first, a path relative to the plugin's directory
-        where it has a slash in it; a last `{arg}` stands for the page's argument."""
+        """A command the web server runs in a run's checkout (its mirror) when the plugin's page
+        code asks (PLG-32), the run's id in WEB_RUN_ID; the JSON it prints is the answer. `argv`'s
+        first, a path relative to the plugin's directory where it has a slash in it; a last `{arg}`
+        stands for the page's argument, which a command without one is refused."""
         self._name("command", name, self.commands)
         self.commands[name] = self._argv(f"command '{name}'", argv)
 
     def server(self, argv):
-        """The plugin's HTTP server for a run, as web_server declares it (PLG-32)."""
+        """The plugin's HTTP server for a run (PLG-32), which the web server starts on the first
+        request under /plugins/<plugin>/<run id>/ and passes every such request to, behind its own
+        guard: run with the run's id in WEB_RUN_ID, it listens on the unix socket WEB_SOCKET names,
+        its paths under WEB_BASE. Once the run's last session is deleted it is stopped, and run once
+        more with WEB_DELETE=1, to remove whatever it kept for the run."""
         if self.server_argv is not None:
             raise Die(f"Plugin '{self.name}': declares a server twice.")
         self.server_argv = self._argv("server", argv)
 
     def on_status(self, argv):
-        """What the web server runs each time a session of the project changes status, as
-        web_on_status declares it (PLG-32)."""
+        """What the web server runs, on this machine, each time a session of the project changes
+        status as the page shows it (PLG-32), with {project, run_id, session, url, status, before}
+        as JSON on stdin: `status` and `before` are starting, working, idle, question, or null once
+        it ended."""
         if self.on_status_argv is not None:
             raise Die(f"Plugin '{self.name}': declares a status command twice.")
         self.on_status_argv = self._argv("on_status", argv)
@@ -193,21 +200,14 @@ class Api:
         if isinstance(argv, (str, bytes)) or not isinstance(argv, (list, tuple)) or not argv \
                 or not all(isinstance(a, str) for a in argv):
             raise Die(f"Plugin '{self.name}': {what} takes a command as a list of strings, not {argv!r}.")
-        argv = list(argv)
-        if "/" in argv[0] and not os.path.isabs(argv[0]) and self.dir is not None:
-            argv[0] = str(self.dir / argv[0])
-        return argv
+        return _command(argv, self.dir)
 
     def declarations(self) -> dict:
-        """What the view carries of the plugin's to the web UI, as web.sh's calls declare it: its
-        commands, its server and its status command, by the plugin's name, and how often its
-        project wants describing (the shortest of its sources' intervals)."""
-        out = {"commands": {self.name: dict(self.commands)} if self.commands else {},
-               "servers": {self.name: self.server_argv} if self.server_argv else {},
-               "on_status": {self.name: self.on_status_argv} if self.on_status_argv else {}}
-        if self.sources:
-            out["poll"] = min(s.seconds for s in self.sources.values())
-        return out
+        """What the view carries of the plugin's to the web UI: its commands, its server and its
+        status command, by the plugin's name."""
+        return {"commands": {self.name: dict(self.commands)} if self.commands else {},
+                "servers": {self.name: self.server_argv} if self.server_argv else {},
+                "on_status": {self.name: self.on_status_argv} if self.on_status_argv else {}}
 
 
 class Source:
@@ -306,7 +306,7 @@ def _host_stage(api: Api, directory: Path, env: dict, tokens: Tokens, stage) -> 
 
 class Run(Helpers):
     """The run's context, handed to a plugin.py's on_start, after_host_stages and on_exit hooks:
-    every helper a host.sh has, with the same effect (PLG-21). `env` is the stage's environment
+    the host stage's helpers (PLG-21). `env` is the stage's environment
     (what the core hands every stage, the plugin's own settings, this machine's), `name` and `dir`
     the plugin's. The pass_ helpers, sibling_pass, sandbox_docker, after_host_stages (`fn()`),
     on_exit (`fn()`) and die are the sandbox service's (spec.py); a later hook sees `env` as it is
@@ -468,7 +468,7 @@ class View:
     plugin_config = config
 
     def note(self, text) -> None:
-        """One line shown with the project: why there is nothing to list (web_note)."""
+        """One line shown with the project: why there is nothing to list."""
         self.notes.append(str(text))
 
 
@@ -488,15 +488,13 @@ def view_env(api: Api, env: dict, tokens: Tokens) -> View:
 
 def part(name: str, result, who: str, directory: Path | None = None, declares_on_status: bool = False) -> dict:
     """What a source of plugin `name` returned, made its part of the project's view, in the shape
-    web.sh's calls build (PLG-23): `lists` (sections, each {title, items}: web_list), `run_items`
-    (web_run_items), `session_items` (each with its `run_id`: web_session_item), `live` (items each
-    with its `run_id`, on that run's running session), `branches` (web_branches), `branches_error`
-    (web_branches_failed), `notes` (web_note), `on_status` (a command, as api.on_status takes it,
-    relative to the plugin's `directory`: a status command that depends on the project's
-    configuration, which register(api) never sees, as a web.sh's web_on_status did; left out, with
-    a note, where the plugin `declares_on_status` with api.on_status: PLG-40). An item's
-    `on_delete` is stamped with the plugin's name, as web.sh's are. What is not of that shape is
-    left out, with a note naming `who`."""
+    PLG-23 gives it: `lists` (sections, each {title, items}), `run_items`, `session_items` (each
+    with its `run_id`), `live` (items each with its `run_id`, on that run's running session),
+    `branches`, `branches_error`, `notes`, `on_status` (a command, as api.on_status takes it, relative to the
+    plugin's `directory`: a status command that depends on the project's configuration, which
+    register(api) never sees; left out, with a note, where the plugin `declares_on_status` with
+    api.on_status: PLG-40). An item's `on_delete` is stamped with the plugin's name. What is not of
+    that shape is left out, with a note naming `who`."""
     out = {"lists": [], "run_items": [], "session_items": [], "live": [], "notes": []}
     if result is None:
         return out
@@ -518,10 +516,7 @@ def part(name: str, result, who: str, directory: Path | None = None, declares_on
                                 "api.on_status: the declared one stands, the source's is left out.")
         elif key == "on_status":
             if isinstance(value, list) and value and all(isinstance(a, str) for a in value):
-                argv = list(value)
-                if "/" in argv[0] and not os.path.isabs(argv[0]) and directory is not None:
-                    argv[0] = str(Path(directory) / argv[0])
-                out[key] = {name: argv}
+                out[key] = {name: _command(value, directory)}
             else:
                 wrong.append(key)
         elif key == "notes":
@@ -544,12 +539,20 @@ def part(name: str, result, who: str, directory: Path | None = None, declares_on
     return out
 
 
+def _command(argv, directory: Path | None) -> list[str]:
+    """A plugin's command, a relative path as its first word taken in the plugin's `directory`."""
+    argv = list(argv)
+    if "/" in argv[0] and not os.path.isabs(argv[0]) and directory is not None:
+        argv[0] = str(Path(directory) / argv[0])
+    return argv
+
+
 def _dicts(value) -> bool:
     return isinstance(value, list) and all(isinstance(i, dict) for i in value)
 
 
 def _stamped(name: str, items: list) -> list:
-    """The items, each `on_delete` stamped with the plugin that listed them (as web.sh's _web_items)."""
+    """The items, each `on_delete` stamped with the plugin that listed them."""
     return [{**i, "on_delete": {**i["on_delete"], "plugin": name}} if isinstance(i.get("on_delete"), dict) else i
             for i in items]
 

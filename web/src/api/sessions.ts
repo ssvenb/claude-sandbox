@@ -35,7 +35,7 @@ export const chooseEffort = (id: string, level: string) => put(session(id) + '/e
 export const stopTask = (id: string, task: string) => del(`${session(id)}/tasks/${part(task)}`);
 /** Sends the task a tool call waits on to the background: the call returns, the task runs on. */
 export const backgroundTask = (id: string, call: string) => post(`${session(id)}/calls/${part(call)}/background`);
-/** What a plugin's command (web_command) says about the session's run: null where it has none. */
+/** What a plugin's command (api.command) says about the session's run: null where it has none. */
 export const askPlugin = <T>(id: string, plugin: string, name: string, arg?: string) =>
   api<{ result: T | null }>(`${session(id)}/plugins/${part(plugin)}/commands/${part(name)}`
     + (arg === undefined ? '' : `?arg=${encodeURIComponent(arg)}`)).then(r => r.result);

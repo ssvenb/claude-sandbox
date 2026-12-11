@@ -324,24 +324,21 @@ def start(run):
 '''
 
 
-def test_a_plugin_py_runs_in_the_host_stage_beside_the_bash_ones(sb, run_sh):
-    """The host stage end to end: a plugin.py's hooks (in priority order among the host.sh files),
-    what they hand the sandbox in its create, its credential mounted, its exit hook once the
-    container is gone."""
+def test_a_plugin_py_runs_in_the_host_stage(sb, run_sh):
+    """The host stage end to end: a plugin.py's hooks, what they hand the sandbox in its create, its
+    credential mounted, its exit hook once the container is gone."""
     log = sb.tmp / "log"
     sb.docker(on_start=f'echo container >>"{log}"\n')
-    root = python_plugins(sb, **{"py-demo": {"plugin.py": PY_PLUGIN},
-                                 "sh-demo": {"host.sh": f'echo sh-start >>"{log}"\npass_value FROM_SH 1\n',
-                                             "plugin.json": json.dumps({"title": "sh", "priority": 60})}})
+    root = python_plugins(sb, **{"py-demo": {"plugin.py": PY_PLUGIN}})
     config = json.loads(json.dumps(BASE))
-    config["plugins"].update({"py-demo": {"enabled": True, "greeting": "hi"}, "sh-demo": {"enabled": True}})
+    config["plugins"]["py-demo"] = {"enabled": True, "greeting": "hi"}
     done = run_sh(config=config, PLUGIN_ROOT=root, LOG=log)
     assert done.returncode == 0, done.stderr
-    assert log.read_text().splitlines() == ["py-start", "sh-start", "container", "py-exit"]
+    assert log.read_text().splitlines() == ["py-start", "container", "py-exit"]
     [build], [create] = calls(done, "build"), calls(done, "run")
-    assert "PY_ARG=1" in build and "ENABLED_PLUGINS=dev-server agent-status py-demo sh-demo" in build
+    assert "PY_ARG=1" in build and "ENABLED_PLUGINS=dev-server agent-status py-demo" in build
     env = env_of(create)
-    assert (env["FROM_PY"], env["FROM_SH"], env["SETTLED"]) == ("a b", "1", "hi")
+    assert (env["FROM_PY"], env["SETTLED"]) == ("a b", "hi")
     [credentials] = [b for b in create["HostConfig"]["Binds"] if b.endswith(":/run/credentials:ro")]
     assert "🔑 Credentials: py-token" in done.stdout
     assert not os.path.exists(credentials.split(":")[0])  # gone with the run
@@ -361,18 +358,25 @@ def test_a_plugin_py_failing_stops_the_run_naming_it(sb, run_sh, source, message
     assert not calls(done, "build") and not calls(done, "run")
 
 
-def test_a_plugin_py_beside_a_host_sh_is_refused(sb, run_sh):
-    root = python_plugins(sb, **{"py-demo": {"plugin.py": "def register(api): pass\n", "host.sh": ""}})
+@pytest.mark.parametrize("bash", ["host.sh", "web.sh"])
+@pytest.mark.parametrize("plugin_py", [True, False])
+def test_a_plugin_with_a_host_sh_or_a_web_sh_is_refused_and_never_run(sb, run_sh, bash, plugin_py):
+    """PLG-38, PLG-39: the run stops before anything of it is done, naming the file; the file never runs."""
+    ran = sb.tmp / "ran"
+    files = {bash: f'touch "{ran}"\n', **({"plugin.py": "def register(api): pass\n"} if plugin_py else {})}
+    root = python_plugins(sb, **{"old": files})
     config = json.loads(json.dumps(BASE))
-    config["plugins"]["py-demo"] = {"enabled": True}
+    config["plugins"]["old"] = {"enabled": True}
     done = run_sh(config=config, PLUGIN_ROOT=root)
-    assert done.returncode == 1
-    assert "❌ Plugin 'py-demo' has a plugin.py and a host.sh (plugins/py-demo/host.sh)" in done.stderr
+    assert done.returncode == 1 and not ran.exists()
+    assert (f"❌ Plugin 'old' has a {bash} (plugins/old/{bash}), which the sandbox does not run: "
+            "a plugin's host side is its plugin.py.") in done.stderr
+    assert not calls(done, "build") and not calls(done, "run")
 
 
 def test_a_hangup_runs_a_plugin_pys_exit_hooks(sb, short_tmp):
     """The web UI stops a session with a SIGHUP to its process group: a plugin.py's exit hooks run
-    as a host.sh's do."""
+    as the agent's do."""
     started, log = sb.tmp / "started", sb.tmp / "log"
     sb.docker(on_start=f'trap "" HUP; echo $$ >"{started}"; sleep 30\n')
     root = python_plugins(sb, **{"py-demo": {"plugin.py": PY_PLUGIN}})
@@ -408,11 +412,19 @@ def test_a_hangup_runs_a_plugin_pys_exit_hooks(sb, short_tmp):
         err.close()
 
 
+AFTER = """
+def listed(view):
+    return {"lists": [{"title": "After", "items": [{"title": "a", "url": "ua"}]}]}
+def register(api):
+    api.source("listed", 60, listed)
+"""
+
+
 @pytest.fixture
 def mixed(sb):
-    """Plugins of both kinds, in priority order: lister (plugin.py: a source and an action), tier
-    (web.sh: ties by branch, lists a section), mapper (plugin.py: a map, a command), broken (plugin.py:
-    register raises), after (web.sh: lists after every filter's plugin)."""
+    """Plugins in priority order: lister (a source and an action), tier (ties by branch, lists a
+    section every 120 s), mapper (a map, a command), broken (register raises), after (lists after
+    every filter's plugin)."""
     root = sb.tmp / "plugins"
     files = {
         "lister": (10, "plugin.py", """
@@ -429,9 +441,11 @@ def register(api):
     api.source("pulls", 60, pulls)
     api.action("close", close)
 """),
-        "tier": (20, "web.sh", """web_tie_items 'if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end'
-web_list Bash '[{"title": "b", "url": "ub", "branch": "x/20261112-0a1b2c"}]'
-web_poll 120
+        "tier": (20, "plugin.py", """
+def register(api):
+    api.tie('if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end')
+    api.source("listed", 120, lambda view: {"lists": [{"title": "Tier", "items": [
+        {"title": "b", "url": "ub", "branch": "x/20261112-0a1b2c"}]}]})
 """),
         "mapper": (30, "plugin.py", """
 def register(api):
@@ -439,7 +453,7 @@ def register(api):
     api.command("changes", ["host/changes.py", "{arg}"])
 """),
         "broken": (40, "plugin.py", "def register(api):\n    raise RuntimeError('no App key')\n"),
-        "after": (50, "web.sh", "web_list After '[{\"title\": \"a\", \"url\": \"ua\"}]'\n"),
+        "after": (50, "plugin.py", AFTER),
     }
     for name, (priority, file, text) in files.items():
         (root / name).mkdir(parents=True)
@@ -449,25 +463,25 @@ def register(api):
     return {"PLUGIN_ROOT": str(root), "LOG": str(sb.tmp / "log"), "config": config}
 
 
-def test_the_view_composes_python_and_bash_plugins_with_their_ties_and_maps(sb, run_sh, mixed):
-    """PLG-23, PLG-29..PLG-32, PLG-17: each plugin's part in priority order, whichever its
-    language; a tie and a map apply to the plugins before their own alone, across languages; a
-    register that raises is a note, the others' parts shown."""
+def test_the_view_composes_the_plugins_with_their_ties_and_maps(sb, run_sh, mixed):
+    """PLG-23, PLG-29..PLG-32, PLG-17: each plugin's part in priority order; a tie and a map apply
+    to the plugins before their own alone; a register that raises is a note, the others' parts
+    shown."""
     said = viewed(sb, **mixed)
     assert said["plugins"] == ["lister", "tier", "mapper", "broken", "after"]
-    # lister's pull request: tied to its run by tier's (bash) filter, mapped by mapper's (Python).
+    # lister's pull request: tied to its run by tier's filter, mapped by mapper's.
     assert said["run_items"] == [{"title": "pr", "url": "u7", "branch": "claude-code/20261112-09fc4c", "run_id": "09fc4c",
                                   "mapped": True, "on_delete": {"action": "close", "arg": "7", "ask": "Close #7?",
                                                                 "plugin": "lister"}}]
     # tier's own section: mapped (mapper comes after it), not tied (its own filter); after's: neither.
-    assert said["lists"] == [{"title": "Bash", "items": [{"title": "b", "url": "ub", "branch": "x/20261112-0a1b2c", "mapped": True}]},
+    assert said["lists"] == [{"title": "Tier", "items": [{"title": "b", "url": "ub", "branch": "x/20261112-0a1b2c", "mapped": True}]},
                              {"title": "After", "items": [{"title": "a", "url": "ua"}]}]
     assert said["live"] == [{"title": "demo", "url": "ud", "run_id": "09fc4c"}]
     assert said["notes"] == ["hello", "Plugin 'broken': register(api) failed: no App key"]
     assert said["commands"] == {"mapper": {"changes": [f"{mixed['PLUGIN_ROOT']}/mapper/host/changes.py", "{arg}"]}}
     assert said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
     seconds = {(s["plugin"], s["name"]): s["seconds"] for s in said["catalog"]["sources"]}
-    assert seconds == {("lister", "pulls"): 60, ("tier", "web.sh"): 300, ("after", "web.sh"): 300}
+    assert seconds == {("lister", "pulls"): 60, ("tier", "listed"): 120, ("after", "listed"): 60}
     assert FakeDocker(sb.tmp / "fake-docker").calls() == []
 
 
@@ -480,16 +494,15 @@ def test_an_action_runs_a_plugin_pys_action_and_says_what_failed(sb, run_sh, mix
     assert (sb.tmp / "log").read_text() == "closed 7\n"
     assert job(env, "action", "project", "lister", "close", "8") == {"error": "no pull request 8"}
     assert job(env, "action", "project", "lister", "merge", "7") == {"error": "Plugin 'lister' registered no action 'merge'."}
-    # a bash one's: its web.sh, which did not do it
-    assert job(env, "action", "project", "tier", "close", "7") == {"error": "tier did not do 'close'"}
+    assert job(env, "action", "project", "tier", "close", "7") == {"error": "Plugin 'tier' registered no action 'close'."}
 
 
-def test_the_view_says_a_failing_web_sh_and_shows_the_others(sb, run_sh, mixed):
-    (sb.tmp / "plugins/after/web.sh").write_text("die 'no token'\n")
+def test_the_view_says_a_failing_source_and_shows_the_others(sb, run_sh, mixed):
+    (sb.tmp / "plugins/after/plugin.py").write_text(AFTER.replace('return {"lists"', 'raise RuntimeError("no token")\n    return {"lists"'))
     said = viewed(sb, **mixed)
-    # POLL-12 (#271 review): why, as its die said it, not on stderr alone (which the web server drops).
-    assert said["notes"][-1] == "Plugin 'after': source 'web.sh': no token"
-    assert [s["title"] for s in said["lists"]] == ["Bash"] and len(said["run_items"]) == 1
+    # POLL-12 (#271 review): why, as it raised it, not on stderr alone (which the web server drops).
+    assert said["notes"][-1] == "Plugin 'after': source 'listed': no token"
+    assert [s["title"] for s in said["lists"]] == ["Tier"] and len(said["run_items"]) == 1
 
 
 def test_the_view_holds_a_source_to_its_timeout(sb, run_sh, mixed):
@@ -504,10 +517,12 @@ def slow(view):
 def register(api):
     api.source("slow", 60, slow, timeout=1)
 """)
-    (sb.tmp / "plugins/after/web.sh").write_text("sleep 3\n")
+    # after's source is slow too, but within its timeout (30 s): its part still comes.
+    (sb.tmp / "plugins/after/plugin.py").write_text("import time\n" + AFTER.replace('    return {"lists"', '    time.sleep(3)\n    return {"lists"'))
     said = viewed(sb, **mixed)
     assert any(n.startswith("Plugin 'lister': source 'slow': ") and "1 s" in n for n in said["notes"]), said["notes"]
     assert not finished.exists()
+    assert {"title": "After", "items": [{"title": "a", "url": "ua"}]} in said["lists"]
 
 
 def test_the_mirrors_place_is_no_setting_whatever_run_sh_is_exported(sb, run_sh, mixed):
@@ -515,17 +530,15 @@ def test_the_mirrors_place_is_no_setting_whatever_run_sh_is_exported(sb, run_sh,
     and no view: plugins.workspace_mirrors()'s place does."""
     mirrors = runs.workspace_mirrors({"HOME": str(sb.home)})
     assert mirrors == f"{sb.home}/.agent-workspaces"
-    (sb.tmp / "plugins/after/web.sh").write_text('web_note "web.sh: $WORKSPACE_MIRRORS"\n')
-    (sb.tmp / "plugins/after/host.sh").write_text('echo "host.sh: $WORKSPACE_MIRRORS" >>"$LOG"\n')
     (sb.tmp / "plugins/broken/plugin.py").write_text(
         "def register(api):\n    api.source('s', 60, lambda view: {'notes': ['plugin.py: ' + view.env['WORKSPACE_MIRRORS']]})\n"
         "    api.on_start(lambda run: open(run.env['LOG'], 'a').write('on_start: ' + run.env['WORKSPACE_MIRRORS'] + '\\n'))\n")
     said = viewed(sb, WORKSPACE_MIRRORS="/elsewhere", **mixed)
     assert said["checkout"] == f"{mirrors}/*-{{run_id}}"
-    assert {f"plugin.py: {mirrors}", f"web.sh: {mirrors}"} <= set(said["notes"])
+    assert f"plugin.py: {mirrors}" in said["notes"]
     done = run_sh(WORKSPACE_MIRRORS="/elsewhere", **mixed)  # a run: its host stages
     assert done.returncode == 0, done.stderr
-    assert (sb.tmp / "log").read_text().splitlines() == [f"on_start: {mirrors}", f"host.sh: {mirrors}"]
+    assert (sb.tmp / "log").read_text().splitlines() == [f"on_start: {mirrors}"]
 
 
 def test_a_run_mounts_nothing_of_the_polling_service(sb, run_sh):

@@ -1,6 +1,6 @@
 """A host stage's snippet run as a run's host stage is: one bash held by the sandbox service's
 stage.py (Stage), so that a plugin.py's hooks run when plugins_host_stage comes to its plugin, in
-this process, beside the bash plugins' host.sh (SEC-29). What Sandbox.staged (and so Sandbox.plugin)
+this process (SEC-29). What Sandbox.staged (and so Sandbox.plugin)
 runs a snippet with: the same Run back as Sandbox.bash gives, its spec and build args as the
 snippet left them, its exit hooks run once it is done (stdout and stderr theirs too)."""
 from __future__ import annotations

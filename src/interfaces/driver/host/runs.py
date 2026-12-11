@@ -19,8 +19,7 @@ A driver uses it in one of two ways:
 
 and, without starting anything: remove a run's container (remove), ask whether Docker answers
 (docker_ready), ask whether a run would have a demo (demo). What a project's plugins show (its
-view) is the polling service's, through views.py, which runs a plugin's web stage with web_stage
-and loads a plugin.py with view_plugin.
+view) is the polling service's, through views.py, which loads a plugin.py with view_plugin.
 """
 from __future__ import annotations
 
@@ -141,7 +140,7 @@ def parse(argv: list[str]) -> dict:
 
 
 def environ(env: dict, *, config, agent_dir, enabled, resume) -> dict:
-    """The stages' environment: everything resolved so far, for the host.sh scripts to read. The
+    """The stages' environment: everything resolved so far, for the host stages to read. The
     ones run.sh never exported are unexported again by the stage (stage.sh). What it says itself is
     its own alone: whatever `env` held under those names (a shell's WORKSPACE_MIRRORS) is dropped
     first, never merged (MIR-06)."""
@@ -193,25 +192,6 @@ def demo(project: str = "", role: str = "", group: str = "", run_id: str = "", r
     except Die:
         return False, role
     return configured.demo and gives_demo(enabled, configured), configured.role
-
-
-def web_stage(env: dict, *args: str) -> Stage:
-    """stage.sh's `args` (`web PLUGIN`, `web-action PLUGIN NAME ARG`), alone in a stage of its own:
-    the finished stage. Die with why where it failed, as its `die` said it (its last line), which is
-    said on stderr too."""
-    with tempfile.TemporaryFile() as said:
-        try:
-            stage = Stage(STAGE_SH, *args, env=env, stdout=sys.stderr, stderr=said)
-            stage.finish()
-            return stage
-        except StageFailed as e:
-            said.seek(0)
-            lines = [line.strip() for line in said.read().decode("utf-8", "replace").splitlines() if line.strip()]
-            raise Die(lines[-1].removeprefix("❌").strip() if lines else f"exit status {e.code}") from None
-        finally:
-            said.seek(0)
-            sys.stderr.write(said.read().decode("utf-8", "replace"))
-            sys.stderr.flush()
 
 
 def view_plugin(enabled: list, root: Path, env: dict, plugin):

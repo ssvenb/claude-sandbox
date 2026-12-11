@@ -40,7 +40,7 @@ from interfaces.driver.host import environment  # noqa: E402
 from interfaces.driver.host.auth import apply_auth, auth_file  # noqa: E402
 from interfaces.driver.host.config import (apply_settings, check_repo, declared, load_project, project_file,  # noqa: E402
                                            project_group, projects_dir, without_settings)
-from interfaces.driver.host.runs import environ, view_plugin, web_stage  # noqa: E402
+from interfaces.driver.host.runs import environ, view_plugin  # noqa: E402
 from interfaces.driver.host.scopes import group_file, system_file  # noqa: E402
 from interfaces.plugin.host.api import TIMEOUT, in_process, load, part, view_env  # noqa: E402
 from interfaces.plugin.host.plugins import discover, plugin_root, resolve, workspace_mirrors  # noqa: E402
@@ -49,8 +49,6 @@ from services.poll.host.daemon import signature  # noqa: E402
 from services.sandbox.host.sessions import scope  # noqa: E402
 
 Failed, Refused = _client.Failed, _client.Refused
-WEB_SH = "web.sh"     # a bash plugin's one source
-WEB_SH_SECONDS = 300  # its interval, until its web_poll asks for a shorter one
 JOB = [sys.executable, "-I", str(Path(__file__).resolve()), "job"]
 # The core's, which a view has none of or takes from the project alone: never the service's environment's.
 CORE = ("REPO_URL", "PUSH_PATHS", "WORKSPACE_MIRRORS", "SANDBOX_ROLE", "SANDBOX_GROUP", "PROJECT_CONFIG_FILE",
@@ -260,13 +258,15 @@ class Context:
         return found
 
     def loaded(self, name: str):
-        """Plugin `name`'s plugin.py loaded and the view's token interface (runs.view_plugin)."""
-        return view_plugin(self.enabled, self.root, self.env, self.plugin(name))
+        """Plugin `name`'s plugin.py loaded and the view's token interface (runs.view_plugin); (None,
+        None) for a plugin without one."""
+        p = self.plugin(name)
+        return view_plugin(self.enabled, self.root, self.env, p) if p.python else (None, None)
 
 
 def catalog(name: str, environ_: dict | None = None) -> dict:
     """Project `name`'s enabled plugins in priority order: a plugin.py's registrations (a register
-    that raises is a note naming the plugin: PLG-17), a bash one's web.sh as its one source."""
+    that raises is a note naming the plugin: PLG-17)."""
     ctx = Context(name, environ_)
     plugins, sources = [], []
     for p in ctx.enabled:
@@ -277,14 +277,9 @@ def catalog(name: str, environ_: dict | None = None) -> dict:
             except Die as e:
                 entry["notes"].append(str(e))
             else:
-                declarations = api.declarations()
-                declarations.pop("poll", None)  # the service runs each source at its own interval
-                entry.update(declarations=declarations, filters=api.filters, actions=sorted(api.actions))
+                entry.update(declarations=api.declarations(), filters=api.filters, actions=sorted(api.actions))
                 sources += [{"plugin": p.name, "name": n, "seconds": s.seconds, "timeout": s.timeout}
                             for n, s in api.sources.items()]
-        elif (ctx.root / p.name / WEB_SH).is_file():
-            entry["actions"] = None  # its web.sh says whether it did one (web_action_done)
-            sources.append({"plugin": p.name, "name": WEB_SH, "seconds": WEB_SH_SECONDS, "timeout": TIMEOUT})
         plugins.append(entry)
     return {"agent": ctx.agent.name, "repo": ctx.repo, "plugins": plugins, "sources": sources, "files": ctx.files, "notes": ctx.notes,
             # Where a run's /workspace is on this machine (its mirror), `{run_id}` standing for the run.
@@ -294,13 +289,8 @@ def catalog(name: str, environ_: dict | None = None) -> dict:
 def source(name: str, plugin: str, source_: str, environ_: dict | None = None) -> dict:
     """One source of project `name`'s plugin: its part of the view (PLG-23). What fails raises."""
     ctx = Context(name, environ_)
-    p = ctx.plugin(plugin)
-    if not p.python:
-        if source_ != WEB_SH or not (ctx.root / p.name / WEB_SH).is_file():
-            raise Die(f"Plugin '{plugin}' has no source '{source_}'.")
-        return web_stage(ctx.env, "web", plugin).report.json("web.json") or {}
     api, tokens = ctx.loaded(plugin)
-    if source_ not in api.sources:
+    if api is None or source_ not in api.sources:
         raise Die(f"Plugin '{plugin}' has no source '{source_}'.")
     view = view_env(api, ctx.env, tokens)
     out = part(plugin, api.sources[source_].fn(view), f"Plugin '{plugin}': source '{source_}'", api.dir,
@@ -313,14 +303,8 @@ def action(name: str, plugin: str, action_: str, arg: str, environ_: dict | None
     """One action of project `name`'s plugin with `arg`, as data (PLG-27): returns where it did
     it, raises with what failed (PLG-28)."""
     ctx = Context(name, environ_)
-    p = ctx.plugin(plugin)
-    if not p.python:
-        if not (ctx.root / p.name / WEB_SH).is_file():
-            raise Die(f"Plugin '{plugin}' registered no action '{action_}'.")
-        web_stage(ctx.env, "web-action", plugin, action_, arg)
-        return
     api, tokens = ctx.loaded(plugin)
-    fn = api.actions.get(action_)
+    fn = api and api.actions.get(action_)
     if fn is None:
         raise Die(f"Plugin '{plugin}' registered no action '{action_}'.")
     fn(view_env(api, ctx.env, tokens), arg)

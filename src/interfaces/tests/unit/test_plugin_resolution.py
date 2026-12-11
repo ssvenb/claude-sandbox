@@ -169,16 +169,6 @@ def test_required_settings_must_be_set(sb, fake_plugins):
     assert resolve(sb, fake_plugins.root, True, PLUGIN_ROOT=fake_plugins.root) == "needy"
 
 
-def test_host_stage_sources_each_enabled_plugin_with_its_name_and_dir(sb, fake_plugins):
-    fake_plugins("one", 'pass_value SEEN_ONE "$PLUGIN_NAME:$PLUGIN_DIR"\n')
-    fake_plugins("two")  # no host.sh at all
-    fake_plugins("three", 'pass_value SEEN_THREE "$PLUGIN_NAME"\n')  # not enabled
-    run = sb.bash('plugins_host_stage\necho "after=[${PLUGIN_NAME-unset}]"', PLUGIN_ROOT=fake_plugins.root,
-                  ENABLED_PLUGINS="one two").ok()
-    assert run.env == {"SEEN_ONE": f"one:{fake_plugins.root}/one"}
-    assert "after=[unset]" in run.out
-
-
 @pytest.mark.parametrize("manifest", ["[]", '{"priority": "high"}', '{"requiredEnv": 5}', '{"demo": "port"}', '{"demo": [3]}'])
 def test_a_manifest_must_be_an_object_of_the_right_types(sb, fake_plugins, manifest):
     fake_plugins.root.mkdir(parents=True)

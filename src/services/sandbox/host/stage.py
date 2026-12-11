@@ -2,10 +2,9 @@
 
 Whoever composes a run (the driver interface, layer 5) names the script; this service holds the
 process, reads what it reports and does what it asks. The script is sourced with spec.sh's
-helpers, which write the report (files in a directory: NUL-separated lists `spec`, `build`, `env`;
-anything else by its name, such as a JSON document) and talk with this side in records (spec.sh
-says how): the stage's `ok` once it is done, and on the way its `callback`s, each the Python this
-side was handed or registered under that id. A callback runs here, in this process, and may ask the
+helpers, which write the report (files in a directory: NUL-separated lists `spec`, `build`, `env`)
+and talk with this side in records (spec.sh says how): the stage's `ok` once it is done, and on
+the way its `callback`s, each the Python this side was handed or registered under that id. A callback runs here, in this process, and may ask the
 stage's shell for what its helpers do meanwhile (call, get, out), so that whatever it hands the
 sandbox is in the stage's one spec: a run's plugin.py hooks run so, all of the run's together, in
 the run's own process (SEC-29).
@@ -17,7 +16,6 @@ go; this process dying, for any reason, lets it run them too, all but the Python
 """
 from __future__ import annotations
 
-import json
 import os
 import select
 import shutil
@@ -57,10 +55,6 @@ class Report:
         pairs = (item.split("=", 1) for item in self._list("env") if "=" in item)
         return {k: v for k, v in pairs if k not in SHELL_NOISE}
 
-    def json(self, name: str):
-        """A JSON document it wrote, None without one."""
-        return json.loads(self.files[name]) if name in self.files else None
-
 
 def with_python(env: dict) -> dict:
     """`env` with this Python first on PATH: the stages' python3 is this one, in the checkout's uv
@@ -70,7 +64,7 @@ def with_python(env: dict) -> dict:
 
 
 class Stage:
-    """One bash running `script` with `args` (its mode first: `host`, `web`…), until it says it is
+    """One bash running `script` with `args` (its mode first: `host`), until it says it is
     done. `callbacks`: the Python it may ask for by id, each called with this Stage and the
     callback's arguments; what one returns (a list of strings, or None) is its answer, what it
     raises the stage's refusal, with the exception's message. `stdout` and `stderr`: where what it

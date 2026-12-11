@@ -72,7 +72,7 @@ def test_the_agent_status_hook_writes_its_state_to_the_agents_terminal(event, sa
 
 @pytest.mark.parametrize("kind", ["generic", "google-chat"])
 def test_agent_status_posts_idle_and_question_to_its_webhook_but_not_the_boot(tmp_path, kind):
-    """plugins/agent-status/host/notify.py, the web_on_status command: idle and question are
+    """plugins/agent-status/host/notify.py, its status command (api.on_status): idle and question are
     posted with a link to the session's page, the boot that ends in idle and working are not;
     to Google Chat as its text alone."""
     import http.server

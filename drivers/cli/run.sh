@@ -6,7 +6,7 @@
 #          [--project NAME | --group NAME] [--role ROLE] [--branch BRANCH] [--task TEXT] [--chat] [--parent RUN_ID] [--set NAME=VALUE]…
 #
 # This is the command line driver: the launcher of the driver interface (src/interfaces/driver/host,
-# Python; the plugins' and the agent's host.sh and web.sh are bash, sourced by its stage.sh), which
+# Python; the agent's home.sh and host.sh are bash, sourced by its stage.sh), which
 # the web UI's server (drivers/web) uses too. It runs in this checkout's uv environment (.venv, which
 # ./install.sh creates, and the first run does if it is missing) — exec'd directly rather than
 # through `uv run`, so the run is this one process: its pid, its signals, its exit status.

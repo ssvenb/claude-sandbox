@@ -46,7 +46,7 @@ def start(run):
 
 
 def routes_text(env) -> str:
-    """The routes as host.sh handed them (plugin_config_json: jq -c over the configuration): the
+    """The routes as jq -c writes them from the configuration: the
     proxy is keyed on their text, which a project's runs share it by, so jq writes it, not Python."""
     done = subprocess.run(["jq", "-c", "--arg", "p", NAME, "(.plugins[$p] // {}) | (.routes)"],
                           input=env.get("PROJECT_CONFIG_JSON") or "", capture_output=True, text=True,

@@ -8,7 +8,7 @@ it applies in (plugin priority, ties by name), and says what the page draws.
 
 A part's `view` has any of `lists` (sections: `{title, items}`), `run_items`, `session_items`,
 `live`, `branches`, `branches_error`, `notes`, and the declarations `commands`, `servers`,
-`on_status`, `poll`. Its `filters` are jq filters in the order its owner gave them, each `["tie", F]`
+`on_status`. Its `filters` are jq filters in the order its owner gave them, each `["tie", F]`
 or `["map", F]`: once every part is in, each part's filters are applied, in the parts' order, to the
 items of the parts before it alone, never its own (PLG-29..PLG-31):
 
@@ -121,8 +121,7 @@ def apply(kind: str, text: str, views: list[dict], runner: Runner | None = None)
 
 def merge(views: list[dict], base: dict | None = None) -> dict:
     """`views` laid together in their order, over `base`: their lists one after the other, the
-    branches too where any lists them, the last `branches_error`, each owner's declarations, the
-    shortest `poll`."""
+    branches too where any lists them, the last `branches_error`, each owner's declarations."""
     out = {**(base or {}), **{k: [] for k in LISTS}, **{k: {} for k in DECLARED}}
     for view in views:
         for key in LISTS:
@@ -135,13 +134,9 @@ def merge(views: list[dict], base: dict | None = None) -> dict:
         for key in DECLARED:
             if isinstance(view.get(key), dict):
                 out[key].update(view[key])
-        poll = view.get("poll")
-        if isinstance(poll, (int, float)) and not isinstance(poll, bool):
-            out["poll"] = min(out.get("poll", poll), poll)
     return out
 
 
-DECLARATIONS = ("commands", "servers", "on_status")
 STRINGS = lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)  # noqa: E731
 DICTS = lambda v: isinstance(v, list) and all(isinstance(x, dict) for x in v)  # noqa: E731
 
@@ -149,23 +144,17 @@ DICTS = lambda v: isinstance(v, list) and all(isinstance(x, dict) for x in v)  #
 def check(part, owner: str) -> dict:
     """`part`, a source of plugin `owner`'s answer, as the composer takes it; ValueError naming
     what is wrong with it: a key that is none of a part's, a value not of its key's shape, a
-    declaration of another plugin's, a filter that is none."""
+    declaration of another plugin's."""
     if not isinstance(part, dict):
         raise ValueError(f"its part is {type(part).__name__}, not an object")
     shapes = {
         "lists": lambda v: isinstance(v, list) and all(isinstance(s, dict) and isinstance(s.get("title"), str)
                                                        and DICTS(s.get("items")) for s in v),
         "run_items": DICTS, "session_items": DICTS, "branches": DICTS,
-        "live": lambda v: isinstance(v, list) and all(isinstance(x, (str, dict)) for x in v),
+        "live": DICTS,
         "notes": STRINGS,
         "branches_error": lambda v: isinstance(v, str),
-        "commands": lambda v: isinstance(v, dict) and all(isinstance(c, dict) and all(STRINGS(a) and a for a in c.values())
-                                                          for c in v.values()),
-        "servers": lambda v: isinstance(v, dict) and all(STRINGS(a) and a for a in v.values()),
         "on_status": lambda v: isinstance(v, dict) and all(STRINGS(a) and a for a in v.values()),
-        "filters": lambda v: isinstance(v, list) and all(isinstance(f, list) and len(f) == 2 and f[0] in PROGRAMS
-                                                         and isinstance(f[1], str) and f[1].strip() for f in v),
-        "poll": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v == v,
     }
     wrong = sorted(k for k in part if k not in shapes)
     if wrong:
@@ -173,7 +162,7 @@ def check(part, owner: str) -> dict:
     bad = sorted(k for k, v in part.items() if v is not None and not shapes[k](v))
     if bad:
         raise ValueError(f"its part's {', '.join(bad)} not of their shape")
-    theirs = sorted({k for key in DECLARATIONS for k in (part.get(key) or {}) if k != owner})
+    theirs = sorted(k for k in (part.get("on_status") or {}) if k != owner)
     if theirs:
         raise ValueError(f"its part declares for another plugin: {', '.join(theirs)}")
     return part

@@ -99,7 +99,7 @@ class Helpers:
 
     def after_host_stages(self, fn) -> None:
         """Runs `fn()` once every host stage is done, still before the container starts, in the
-        order every such function was registered in (a host.sh's too). What it raises stops the run."""
+        order every such function was registered in (the agent's host.sh's too). What it raises stops the run."""
         def after():
             try:
                 fn()

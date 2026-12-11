@@ -1,5 +1,5 @@
 """Layer 3, the credentials service, host side, for a plugin.py: register_credential, as
-credentials.sh beside this file has it for a host.sh. A credential is minted on the HOST once every
+credentials.sh beside this file has it for the shell. A credential is minted on the HOST once every
 host stage is done (and fails the run if it fails), then again every INTERVAL seconds for the life
 of the run, into the run's one directory of credentials (credentials.sh's credentials_dir, mounted
 at /run/credentials whichever language registered what): the container only ever sees the result.

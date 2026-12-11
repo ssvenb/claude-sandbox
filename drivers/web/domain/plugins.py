@@ -128,14 +128,14 @@ def drawable(found):
 
 
 def status_commands(project):
-    """The web_on_status commands for a session of `project`: its view's. A role assigns
+    """The status commands (api.on_status) for a session of `project`: its view's. A role assigns
     only authentication methods, so every role's are the project's."""
     commands = state.described.get(project, {}).get("on_status")
     return commands if isinstance(commands, dict) else {}
 
 
 def on_status(last):
-    """Runs the web_on_status commands of each session's plugins, as its project has them, for every session whose status, as the page shows it, changed since `last` (id → status,
+    """Runs the status commands of each session's plugins, as its project has them, for every session whose status, as the page shows it, changed since `last` (id → status,
     updated here); not for one first seen."""
     changes = []
     with state.lock:
@@ -161,10 +161,10 @@ def run_on_status(plugin, command, event):
     try:
         done = subprocess.run(command, input=event, capture_output=True, text=True, timeout=60, cwd=Path.home())
         if done.returncode:
-            print(f"  {plugin}'s web_on_status exited with {done.returncode}: {done.stderr.strip()[-300:]}",
+            print(f"  {plugin}'s status command exited with {done.returncode}: {done.stderr.strip()[-300:]}",
                   file=sys.stderr, flush=True)
     except (OSError, subprocess.TimeoutExpired) as e:
-        print(f"  {plugin}'s web_on_status failed: {e}", file=sys.stderr, flush=True)
+        print(f"  {plugin}'s status command failed: {e}", file=sys.stderr, flush=True)
 
 
 def status_watcher():
@@ -233,21 +233,10 @@ def tidy(s, urls, offered):
 
 
 def live_items(project, run_id):
-    """What the project's plugins publish for a run while it runs (its demo server): a plugin.py
-    source's `live` items as the view last had them, a web.sh's web_live_items file read afresh (it
-    changes faster than its web.sh is run)."""
-    found = []
-    for entry in state.described.get(project, {}).get("live", []) if run_id else []:
-        if isinstance(entry, dict):
-            items = [entry]
-        else:
-            try:
-                items = json.loads(Path(entry).read_text())
-            except (OSError, TypeError, ValueError):  # nothing published yet, or caught mid-write
-                continue
-        if isinstance(items, list):
-            found += [i for i in items if isinstance(i, dict) and i.get("run_id") == run_id]
-    return found
+    """What the project's plugins publish for a run while it runs (its demo server): their sources'
+    `live` items as the view last had them."""
+    return [i for i in state.described.get(project, {}).get("live", []) if run_id
+            and isinstance(i, dict) and i.get("run_id") == run_id]
 
 
 UP_EVERY = 3  # seconds a server's answer (or its silence) is taken for: the page asks as often
@@ -301,7 +290,7 @@ def checkout(project, run_id):
 
 
 def plugin_command(project, run_id, plugin, name, arg=None):
-    """What a plugin's page code asks of a run (web_command): the plugin's command run in the run's
+    """What a plugin's page code asks of a run (api.command): the plugin's command run in the run's
     checkout, the run named in WEB_RUN_ID, the page's `arg` in place of its last argument where that
     is `{arg}`, and the JSON it prints. None when the project's plugin has no such command, the run
     has no checkout here, the command failed, or it takes an arg it was not given or was given one
@@ -320,11 +309,11 @@ def plugin_command(project, run_id, plugin, name, arg=None):
 
 
 servers_lock = threading.Lock()
-servers = {}  # (plugin, run_id) → (process, path of the unix socket it listens on): its web_server, running
+servers = {}  # (plugin, run_id) → (process, path of the unix socket it listens on): its server (api.server), running
 
 
 def server_command(project, plugin):
-    """How the project's plugin says to start its server (web_server), or None."""
+    """How the project's plugin says to start its server (api.server), or None."""
     said = state.described.get(project, {}).get("servers")
     return said.get(plugin) if isinstance(said, dict) else None
 
@@ -337,7 +326,7 @@ class NotReady(Exception):
 
 
 def declared_server(project, plugin, wait=None):
-    """How the project's plugin says to start its server (web_server). While the plugin is one of
+    """How the project's plugin says to start its server (api.server). While the plugin is one of
     the project's but its part of the view has not come yet (its source has not answered since the
     server or the polling service started), waited for, `wait` seconds at most (SERVER_WAIT), then
     NotReady; ValueError for a plugin of the project with no server, or not of it."""
@@ -358,7 +347,7 @@ def declared_server(project, plugin, wait=None):
 
 
 def plugin_server(plugin, run_id):
-    """The socket of a plugin's own HTTP server for a run (web_server), started on first use: one
+    """The socket of a plugin's own HTTP server for a run (api.server), started on first use: one
     for each run, as the project of the run's session says to start it, with the run in WEB_RUN_ID
     and its paths under /plugins/<plugin>/<run_id>. One running is the run's, whatever the view
     says meanwhile; one to start waits for the view to declare it (declared_server)."""

@@ -39,7 +39,7 @@ def test_ca_certs_skips_files_that_are_not_certificates(sb, ca_dir):
 
 
 def test_ca_certs_takes_what_the_directorys_glob_does(sb, ca_dir):
-    """As host.sh's `*` did: no hidden file, no subdirectory, every certificate in name order."""
+    """As a shell's `*` does: no hidden file, no subdirectory, every certificate in name order."""
     (ca_dir / ".hidden").write_text("not a certificate")
     (ca_dir / "sub").mkdir()
     run = sb.plugin("ca-certs", CA_CERTS_DIR=ca_dir).ok()

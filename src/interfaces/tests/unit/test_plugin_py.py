@@ -70,6 +70,9 @@ def test_register_is_handed_the_api_and_what_it_registers_is_kept_in_order(sb):
     ("def register(api):\n    api.provide_token('a b', print)\n", "Plugin 'p': a token's type is letters, digits"),
     ("def register(api):\n    api.provide_token('x', print)\n    api.provide_token('x', print)\n", "Plugin 'p': provides x tokens twice."),
     ("def register(api):\n    api.provide_token('x', print, gives=1)\n", "Plugin 'p': provide_token 'x' gives takes a function, not 1."),
+    ("def register(api):\n    api.provide_token('x', print, answers='host')\n",
+     "Plugin 'p': provide_token 'x' answers some of repo, all, granted, host, not 'host'."),
+    ("def register(api):\n    api.provide_token('x', print, answers=['repo', 'key'])\n", "Plugin 'p': provide_token 'x' answers some of"),
     ("def register(api):\n    api.on_start('start')\n", "Plugin 'p': on_start takes a function, not 'start'."),
     ("def register(api) oops\n", "Plugin 'p': register(api) failed: "),
     ("raise KeyError('x')\n", "Plugin 'p': register(api) failed: 'x'"),
@@ -445,7 +448,7 @@ def mint(request):
     return "-".join([request.type, request.which, str(request.without_role), request.config(".k", "none"),
                      request.env["PLUGIN_NAME"], request.repo or "norepo"])
 def register(api):
-    api.provide_token("x", mint, gives=lambda request: not request.config(".off"))
+    api.provide_token("x", mint, gives=lambda request: not request.config(".off"), answers=["repo", "all", "granted"])
 '''
 CONSUMER = '''
 import json, os

@@ -168,7 +168,8 @@ def project(sb, repo="https://github.com/o/r", github_=True, token_auth=POLL, **
 
 
 def test_the_view_lists_pull_requests_issues_and_branches_and_git_workspace_ties_them_to_runs(sb, github, viewed):
-    """GH-12, GH-13, GH-15, GH-16, GH-18: with the group's token without a role, as the App."""
+    """GH-12, GH-13 (newest first, each with its last commit's time), GH-15, GH-16, GH-18: with the
+    group's token without a role, as the App."""
     project(sb)
     assert '"enabled": true' in (sb.tmp / "groups/test.json").read_text()  # the group's switch
     github.open, github.merged, github.issues = GH_OPEN, GH_MERGED, GH_ISSUES
@@ -236,7 +237,8 @@ def test_a_pull_requests_ci_status(rollup, status):
 
 
 def test_more_branches_than_it_lists_is_a_note(sb, github, viewed):
-    """GH-13 (#274 review): the start box's branches are bounded; that it stopped short is said."""
+    """GH-13: up to 5,000 branches, newest first, and a note where the repo has more (here the cap
+    is 50 pages of one: the fake API's)."""
     project(sb)
     github.branch_pages = [[{"name": f"b{k}", "target": {"committedDate": None}}] for k in range(51)]
     said = viewed()

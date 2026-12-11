@@ -277,7 +277,13 @@ def test_a_wrong_poll_tokens_entry_is_a_failed_mint_naming_it(sb, root, key):
         tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP).token("github-app")
 
 
-def test_gcp_service_account_provides_its_token(sb, root):
+def test_gcp_service_account_provides_its_token_and_never_one_for_another_request(sb, root):
+    """Its one token, "repo": asked for a host (or another token), it is never asked, so it never
+    hands its access token where a host name goes (#274 review)."""
+    minted = sb.tmp / "minted"
+    (root / "token-auth/gcp-service-account/mint.py").write_text(f'#!/bin/sh\necho x >>"{minted}"\necho "ya29 $GCP_SERVICE_ACCOUNT"\n')
     sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "gcp-service-account", "auth": "data"}]}}})
     t = tokens(sb, root, False, GCP_SERVICE_ACCOUNT=SA)
-    assert t.gives("gcp-service-account") and t.token("gcp-service-account") == f"ya29 {SA} none"
+    assert [t.token("gcp-service-account", w) for w in ("host", "all", "granted")] == [None, None, None]
+    assert not minted.exists()
+    assert t.gives("gcp-service-account") and t.token("gcp-service-account") == f"ya29 {SA}"

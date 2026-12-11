@@ -842,7 +842,11 @@ needs them, without either naming the other (PLG-33):
   core's `REPO_URL` and `which` (`"repo"`: the repo's token; `"all"`: every repo of the App,
   read-only plus issues; `"granted"`: what the repo's token is granted, for a briefing; `"host"`:
   the host its tokens are for, github.com or a GitHub Enterprise Server's, minting nothing) and returns
-  the token alone, never the authentication it is minted from (TOK-59);
+  the token alone, never the authentication it is minted from (TOK-59). A provider declares which of
+  these it answers, `api.provide_token(type, mint, answers=…)` (`"repo"` alone unless it says more:
+  token-auth's `github-app` all four, its `gcp-service-account` `"repo"`); the core asks it nothing
+  else (another is none of its), and refuses an answer to `"host"` that is not a host name, so no
+  token ever takes a host's place (github hands the container its host as a plain variable);
 - a **consumer** asks `run.token(type, which)` in a run's hooks (usually inside a
   `register_credential` function, so the first mint and every refresh ask again) or
   `view.token(type)` in a source or action. Before it registers a credential, a run's consumer

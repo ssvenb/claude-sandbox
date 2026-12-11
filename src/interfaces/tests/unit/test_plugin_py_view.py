@@ -410,7 +410,7 @@ def test_a_sources_view_token_is_the_projects_without_a_role_from_an_enabled_pro
         def mint(request):
             return f"{request.type}-{request.which}-{request.without_role}-{request.config('.host')}-{'RUN_ID' in request.env}"
         def register(api):
-            api.provide_token("x", mint)
+            api.provide_token("x", mint, answers=("repo", "granted"))
     """, name="token")
     p = loaded("""
         def s(view):

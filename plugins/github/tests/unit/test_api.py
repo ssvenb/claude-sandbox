@@ -95,7 +95,8 @@ def test_branches_pages_through_every_branch(api, github):
 
 
 def test_branches_says_when_it_stopped_short(api, github, monkeypatch):
-    """A bound on a source's time, never a silent one (GH-13; #274 review)."""
+    """GH-13: bounded (5,000: MAX_PAGES of a hundred), and it says so where the repo has more."""
+    assert github.MAX_PAGES * 100 == 5000 and "first: 100" in github.BRANCHES  # up to 5,000, a hundred a page
     monkeypatch.setattr(github, "MAX_PAGES", 2)
     page = lambda n, more: (200, {"data": {"repository": {"branches": {  # noqa: E731
         "nodes": [{"name": n, "target": {}}], "pageInfo": {"hasNextPage": more, "endCursor": n}}}}})

@@ -20,7 +20,8 @@ def requests_of(env=None, without_role=False, config=None):
 def test_the_first_provider_that_answers_is_the_answer_and_one_that_gives_none_is_skipped():
     tokens = Tokens(without_role=False)
     tokens.provide("Plugin 'a'", "x", lambda r: None, requests_of())
-    tokens.provide("Plugin 'b'", "x", lambda r: f" {r.type}-{r.which}-{r.repo}-{r.without_role}-{r.config('.k', 'd')}\n", requests_of())
+    tokens.provide("Plugin 'b'", "x", lambda r: f" {r.type}-{r.which}-{r.repo}-{r.without_role}-{r.config('.k', 'd')}\n", requests_of(),
+                   answers=("repo", "all", "granted"))
     tokens.provide("Plugin 'c'", "x", lambda r: "never", requests_of())
     assert tokens.token("x") == "x-repo-https://github.com/o/r-False-d"
     assert tokens.token("x", "all").startswith("x-all-") and tokens.token("x", "granted").startswith("x-granted-")
@@ -70,9 +71,38 @@ def test_what_is_not_a_token_alone_is_refused(answer):
         tokens.token("x")
 
 
-def test_which_is_one_of_the_three():
+def test_which_is_one_of_the_four():
     with pytest.raises(ValueError):
         Tokens(without_role=False).token("x", "every")
+
+
+def test_a_provider_is_asked_only_what_it_answers():
+    """A provider declares which it answers, "repo" alone unless it says more; anything else is
+    none of its, never minted (#274 review: a token never where a host name goes)."""
+    tokens, asked = Tokens(without_role=False), []
+    tokens.provide("Plugin 'a'", "x", lambda r: asked.append(r.which) or "ya29.token", requests_of())
+    assert [tokens.token("x", w) for w in ("all", "granted", "host")] == [None, None, None] and asked == []
+    assert tokens.token("x") == "ya29.token" and asked == ["repo"]
+    with pytest.raises(ValueError, match="a provider answers some of repo, all, granted, host"):
+        tokens.provide("Plugin 'b'", "x", lambda r: "t", requests_of(), answers=("repo", "keys"))
+    with pytest.raises(ValueError):
+        tokens.provide("Plugin 'b'", "x", lambda r: "t", requests_of(), answers=())
+
+
+@pytest.mark.parametrize("answer, ok", [
+    ("github.com", True), ("ghe.example.com", True), ("GHE.Corp.example:8443", True), ("localhost", True),
+    ("ghs_16C7e42F292c6912E7710c838347Ae178B4a", False), ("ya29.a0AfH6SMBx", False), ("ya29.c.b0Aaek", False),
+    ("token", False), ("1.2.3.4", False), ("https://github.com", False)])
+def test_a_host_answer_is_a_host_name_never_a_token(answer, ok):
+    """What a provider answers to "host" goes where no token goes (the container's environment)."""
+    tokens = Tokens(without_role=False)
+    tokens.provide("Plugin 'a'", "x", lambda r: answer, requests_of(), answers=("repo", "host"))
+    if ok:
+        assert tokens.token("x", "host") == answer
+    else:
+        with pytest.raises(TokenError, match="answered a x host request with what is not a host name"):
+            tokens.token("x", "host")
+    assert tokens.token("x") == answer  # a token's answer is the provider's
 
 
 def test_a_request_without_a_config_says_the_default():

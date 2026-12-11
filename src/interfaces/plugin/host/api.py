@@ -62,7 +62,7 @@ from pathlib import Path
 
 from common.host import Die
 from services.credentials.host import credentials
-from services.credentials.host.tokens import Request, TokenError, Tokens
+from services.credentials.host.tokens import WHICH, Request, TokenError, Tokens
 from services.sandbox.host.spec import Helpers, Refused
 
 from .plugins import PLUGIN_PY, Plugin
@@ -160,14 +160,15 @@ class Api:
 
     # --- the token interface ----------------------------------------------------------------------
 
-    def provide_token(self, kind: str, mint, gives=None):
+    def provide_token(self, kind: str, mint, gives=None, answers=("repo",)):
         """Tokens of the authentication type `kind` for other plugins (PLG-33): `mint(request)`
         returns the token alone (a str), never what it is minted from (TOK-59), or None where it
         gives none of that type in the request's configuration; what it raises is a failed mint
         (PLG-36). `gives(request)`, optional, says without minting whether it would answer. The
         request (services.credentials.host.tokens.Request): `type`, `which` ("repo", "all",
-        "granted"), `repo`, `env`, `config(filter, default)` (the plugin's own section) and
-        `without_role` (the project's view, not a run)."""
+        "granted", "host"), `repo`, `env`, `config(filter, default)` (the plugin's own section) and
+        `without_role` (the project's view, not a run). `answers`: which of those it answers, "repo"
+        alone unless it says more; it is asked nothing else, and its "host" must be a host name."""
         if not isinstance(kind, str) or not NAME.fullmatch(kind):
             raise Die(f"Plugin '{self.name}': a token's type is letters, digits, '.', '_' and '-', not {kind!r}.")
         if any(k == kind for k, *_ in self.providers):
@@ -175,7 +176,10 @@ class Api:
         _function(self.name, f"provide_token '{kind}'", mint)
         if gives is not None:
             _function(self.name, f"provide_token '{kind}' gives", gives)
-        self.providers.append((kind, mint, gives))
+        if isinstance(answers, str) or not isinstance(answers, (list, tuple)) or not answers \
+                or not set(answers) <= set(WHICH):
+            raise Die(f"Plugin '{self.name}': provide_token '{kind}' answers some of {', '.join(WHICH)}, not {answers!r}.")
+        self.providers.append((kind, mint, gives, tuple(answers)))
         return mint
 
     def _name(self, what: str, name, taken: dict) -> None:
@@ -274,8 +278,8 @@ def tokens_of(loaded: dict, root: Path, env: dict, without_role: bool) -> Tokens
                 except ValueError as e:
                     raise Die(str(e)) from None
             return Request(kind, which, dict(own), without_role, config)
-        for kind, mint, gives in api.providers:
-            tokens.provide(f"Plugin '{name}'", kind, mint, request_of, gives)
+        for kind, mint, gives, answers in api.providers:
+            tokens.provide(f"Plugin '{name}'", kind, mint, request_of, gives, answers)
     return tokens
 
 

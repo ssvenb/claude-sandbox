@@ -38,7 +38,9 @@ FLAGS = {"repo": [], "all": ["--all"], "granted": ["--granted"]}
 
 def register(api):
     api.on_start(start)
-    api.provide_token("github-app", github_app, gives=lambda request: bool(request.env.get("GH_AUTH")))
+    api.provide_token("github-app", github_app, gives=lambda request: bool(request.env.get("GH_AUTH")),
+                      answers=("repo", "all", "granted", "host"))
+    # A service account's token is one alone: "repo" (it is never asked for another).
     api.provide_token("gcp-service-account", gcp_service_account, gives=lambda request: bool(request.env.get("GCP_AUTH")))
 
 

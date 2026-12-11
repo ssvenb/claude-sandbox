@@ -459,6 +459,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-36** Sessions shall be held by the [session daemon](ARCHITECTURE.md#the-session-daemon), not the web UI server, so a restart of the server (the dashboard's update button, say) cuts no session off.
 - **WEB-124** The dashboard shall show the sessions something else started for the user too.
 - **WEB-37** If a session's holder went without saying how it ended (the machine rebooted), then the web UI server shall resume it once Docker answers, and the session shall carry on as it was.
+- **WEB-240** If a session's holder recorded that the session's process ended but not its exit status (the exit file it left is empty or unreadable: the holder was killed while writing it), then the session daemon shall take the session back as ended, with exit status -1, rather than drop it or resume it (WEB-37).
 
 ### Dashboard: plugin-provided project content
 

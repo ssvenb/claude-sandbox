@@ -13,14 +13,26 @@ import pytest
 from support.harness import REPO, load
 
 
-def test_agent_status_hands_its_webhook_to_the_web_server(sb, described):
+def test_agent_status_hands_its_webhook_to_the_web_server(sb, viewed, hosted):
+    """Its status command where the project's configuration without a role names a webhook (a
+    source's part: register(api) sees no configuration); none without one."""
     notify = str(REPO / "plugins/agent-status/host/notify.py")
-    assert described("agent-status")["on_status"] == {}  # none configured: the dot alone
-    sb.config({"plugins": {"agent-status": {"webhook": "https://chat.example/hook?key=k"}}})
-    assert described("agent-status")["on_status"] == {"agent-status": [notify, "https://chat.example/hook?key=k", "generic"]}
-    sb.config({"plugins": {"agent-status": {"webhook": "https://chat.example/h", "webhookType": "google-chat"}}})
-    assert described("agent-status")["on_status"] == {"agent-status": [notify, "https://chat.example/h", "google-chat"]}
-    assert "AGENT_STATUS" not in str(sb.plugin("agent-status").ok().env)  # the sandbox is told nothing of it
+    sb.config({"plugins": {"agent-status": {"enabled": True}}})
+    assert viewed()["on_status"] == {}  # none configured: the dot alone
+    sb.config({"plugins": {"agent-status": {"enabled": True, "webhook": "https://chat.example/hook?key=k"}}})
+    assert viewed()["on_status"] == {"agent-status": [notify, "https://chat.example/hook?key=k", "generic"]}
+    sb.config({"plugins": {"agent-status": {"enabled": True, "webhook": "https://chat.example/h", "webhookType": "google-chat"}}})
+    assert viewed()["on_status"] == {"agent-status": [notify, "https://chat.example/h", "google-chat"]}
+    assert "chat.example" not in str(hosted("agent-status").report.spec)  # the sandbox is told nothing of it
+
+
+def test_agent_status_declares_its_status_command_only_with_a_webhook():
+    """The source alone: its part names notify.py, the webhook and its type, or nothing."""
+    plugin = load("plugins/agent-status/plugin.py")
+    view = lambda **config: type("View", (), {"config": lambda self, f, d=None: config.get(f[1:], d)})()  # noqa: E731
+    assert plugin.webhook(view()) == {}
+    assert plugin.webhook(view(webhook="https://h")) == {"on_status": ["host/notify.py", "https://h", "generic"]}
+    assert plugin.webhook(view(webhook="https://h", webhookType="google-chat"))["on_status"][2] == "google-chat"
 
 
 @pytest.mark.parametrize("event, said", [

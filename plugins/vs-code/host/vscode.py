@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """VS Code in the browser (`code serve-web`), for opening a run's mirrored checkout: the server the
-web server starts on first use for each run and tunnels /plugins/vs-code/<run id>/ to (web_server
-in ../web.sh), on the unix socket WEB_SOCKET names, under the base path WEB_BASE.
+web server starts on first use for each run and tunnels /plugins/vs-code/<run id>/ to (its server,
+api.server in ../plugin.py), on the unix socket WEB_SOCKET names, under the base path WEB_BASE.
 
 VS Code in a browser is a shell, and the folder it opens is the agent's: its .vscode/ and
 .git/config run code once trusted or used. So it runs in a container of its own (../vscode.Dockerfile),

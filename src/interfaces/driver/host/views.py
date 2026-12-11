@@ -303,7 +303,7 @@ def source(name: str, plugin: str, source_: str, environ_: dict | None = None) -
     if source_ not in api.sources:
         raise Die(f"Plugin '{plugin}' has no source '{source_}'.")
     view = view_env(api, ctx.env, tokens)
-    out = part(plugin, api.sources[source_].fn(view), f"Plugin '{plugin}': source '{source_}'")
+    out = part(plugin, api.sources[source_].fn(view), f"Plugin '{plugin}': source '{source_}'", api.dir)
     out["notes"] = [*map(str, view.notes), *out["notes"]]
     return out
 

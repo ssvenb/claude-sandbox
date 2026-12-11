@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The files a run's checkout changed since it branched off its base, committed or not, as a JSON
 array on stdout: each {path, status (A, M or D), added, removed}, the lines added and removed being
-null for a binary file. Asked for by the web server (web_command in ../web.sh), which names the
+null for a binary file. Asked for by the web server (its command, api.command in ../plugin.py), which names the
 run in WEB_RUN_ID: then this script runs itself inside that run's container, never on this machine.
 The checkout is the agent's, .git/config included, and git runs what that config says (core.fsmonitor,
 a diff or filter driver): run here, as you, that would be anything the agent wrote there.
@@ -10,7 +10,7 @@ With --diff, one of those files' diff since the same base instead, as a JSON str
 diff, 3 lines of context): refused for a path that is not among them, before git sees it.
 
     changes.py [BASE_BRANCH]    (default: the run's own, its container's $BASE_BRANCH, the branch
-                                 host.sh said it left when it started; else origin's default
+                                 its host stage said it left when it started; else origin's default
                                  branch, else main or master)
     changes.py --diff BASE_BRANCH PATH    (BASE_BRANCH "": the default)
 

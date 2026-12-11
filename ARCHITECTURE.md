@@ -689,7 +689,7 @@ def start(run):
 
 def pulls(view):                           # view: the project's configuration without a role
     token = view.token("github-app")       # None: no enabled provider (PLG-35); view.note says why
-    return {"run_items": [...], "notes": [...]}   # lists, run_items, session_items, live, branches, branches_error, notes
+    return {"run_items": [...], "notes": [...]}   # lists, run_items, session_items, live, branches, branches_error, notes, on_status
 
 def close_pr(view, arg):                   # arg is data: a pull request's number, checked here
     ...                                    # returns nothing, or raises with what failed
@@ -725,7 +725,10 @@ without a role (the system's, the group's, the project's: POLL-04): `view.config
 and `view.note(text)`. A source returns its part of the view, in the shape `web.sh`'s calls build
 (PLG-23); its interval (2 to 3600 s, PLG-24) is `web_poll`'s successor, its timeout 1 to 120 s,
 default 30 s (PLG-25). A source of what comes and goes within seconds (dev-server's demo, gcp-vm's
-VM) returns `live` items, each with its `run_id`, and asks for a short interval (2 s). An action
+VM) returns `live` items, each with its `run_id`, and asks for a short interval (2 s). A status
+command that depends on the project's configuration, which `register(api)` never sees (agent-status's
+webhook), is a source's too: its part's `on_status` (an argv, as `api.on_status` takes it), the
+plugin's own, as a `web.sh`'s `web_on_status` was. An action
 succeeds by returning; what it raises is the message the page shows (PLG-28).
 
 **Tie and map** are jq filters, as `web_tie_items` and `web_map_items` take, but applied by the
@@ -924,13 +927,13 @@ Anything else a plugin draws itself, in `plugins/<name>/web/index.tsx`: React, t
 bundled with the page, reaching the page's own modules as `@ui/…`. Its default export fills the
 places [`web/src/plugins.ts`](web/src/plugins.ts) offers (on a session's chat page: beside its
 state, with its buttons, a side panel, and in place of the chat, for one plugin at a time), and it is drawn only for projects that enable the
-plugin. git-workspace lists a run's changed files that way (`web_command changes`) and gives one file's diff (`web_command diff … {arg}`, the path as its `arg`, refused unless it is one of the changed files), and
-vs-code opens its checkout in VS Code (`web_server`).
+plugin. git-workspace lists a run's changed files that way (`api.command("changes", …)`) and gives one file's diff (`api.command("diff", [… "{arg}"])`, the path as its `arg`, refused unless it is one of the changed files), and
+vs-code opens its checkout in VS Code (`api.server`).
 
-```bash
+```python
 # plugins/github/plugin.py's "pulls" source lists the pull requests, with their CI and `branch`;
-# plugins/git-workspace/web.sh (plugin.py, once migrated), which owns the branch naming, ties its own to their runs:
-web_tie_items 'if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end'
+# plugins/git-workspace/plugin.py, which owns the branch naming, ties its own to their runs:
+api.tie('if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end')
 ```
 
 A project is polled whether or not a page is open (POLL-03), so a pull request's CI turning green
@@ -1564,9 +1567,12 @@ From `plugins/*/plugin.json` (priority orders the plugins; github's 12 puts its 
 
 - token-auth: `plugin.py` (its host hooks: the kinds' checks, `PUSH_PATHS`, the gcp-service-account credentials; its token providers for `github-app` and `gcp-service-account`), each kind's minter; tokens registered with the credentials service are minted and refreshed by it.
 - github: `plugin.py` (registers the run's `github-token`, `github-token-all` and `github-permissions`, asked of the token interface; its sources `pulls`, `issues`, `branches` every 60 s; its action `close-pr`), `github.py` (GitHub's API through `requests`, with the token the view was given), `install.sh` (`gh`), `agent-init.sh` (`gh` logged in, git's credentials through `gh`, the briefing), the `gh` wrapper `bin/gh` (`--base`, the token by repo).
-- dev-server: its MCP tools, `bin/mcp-server`, over `bin/sandbox-server`.
+- dev-server: `plugin.py` (`DEV_SERVER_COMMAND`; the demo container, started from its host stage in the background once the run's container runs, removed by its exit hook; its source `demos` every 2 s, the runs' demos as `live` items), its MCP tools, `bin/mcp-server`, over `bin/sandbox-server`.
+- vs-code: `plugin.py` (the run's mirror, `workspace_mirror`; its server `host/vscode.py`, VS Code in the browser).
+- git-workspace: `plugin.py` (the repo coordinates for `agent-init.sh`; its tie of a run's branch to its run; its commands `changes` and `diff`, `host/changes.py`).
+- agent-status: `plugin.py` (its source `webhook`, which declares `host/notify.py` its status command where the project names a webhook).
 - orchestrator: its MCP server `bin/orchestrator-mcp`; the user's orchestrator service on the HOST (`drivers/orchestrator`) opens the run's socket for it (`delegation_serve`).
-- gcp-vm: a broker on the HOST (`host/broker.py`, one per run); its `start` tool is `bin/mcp-server`, over `vm up`.
+- gcp-vm: `plugin.py` (starts the broker; its source `vms` every 2 s, the runs' VMs as `live` items), a broker on the HOST (`host/broker.py`, one per run); its `start` tool is `bin/mcp-server`, over `vm up`.
 - project-setup: the sandbox's own Node.js is copied from the official `node` image into `/opt/sandbox-node`.
 
 ### token-auth kinds layout
@@ -1603,7 +1609,7 @@ See the `gcs` route in [.claude-sandbox.example.json](.claude-sandbox.example.js
 
 ### Dev server: implementation
 
-The agent controls it with its `dev-server` MCP tools (`status`, `start`, `stop`, `restart`, `log`: `bin/mcp-server`), which run `/opt/plugins/dev-server/bin/sandbox-server start|stop|restart|status|log`, as you can in its shell. With the project's `run` false (DEV-93), `host.sh` starts neither that server nor the demo. And, with a `port` and `run` not false, for you: once the run's container is up, its `host.sh` starts a sibling container, `sandbox-demo-<RUN_ID>`, from the same image, with the run's checkout (`vs-code`'s mirror) at `/workspace`. There `plugins/dev-server/bin/demo-server` runs the `demoSetup` commands once (what the demo needs and the sandbox must not have: credentials of its own, seed data), then the same command, restarted whenever a file the agent edits changes.
+The agent controls it with its `dev-server` MCP tools (`status`, `start`, `stop`, `restart`, `log`: `bin/mcp-server`), which run `/opt/plugins/dev-server/bin/sandbox-server start|stop|restart|status|log`, as you can in its shell. With the project's `run` false (DEV-93), its host stage starts neither that server nor the demo. And, with a `port` and `run` not false, for you: once the run's container is up, its host stage (a thread of the run's process, `plugin.py`) starts a sibling container, `sandbox-demo-<RUN_ID>`, from the same image, with the run's checkout (`vs-code`'s mirror) at `/workspace`. There `plugins/dev-server/bin/demo-server` runs the `demoSetup` commands once (what the demo needs and the sandbox must not have: credentials of its own, seed data), then the same command, restarted whenever a file the agent edits changes.
 
 Only a run whose role has `demo` on gets the demo (DEV-74), and only one running session per branch of a project (DEV-80..DEV-92). The lock is checked where every start passes, the session daemon (the web UI, run.sh and the delegation service alike), before any container of the run starts, so that a refused start leaves nothing behind and two starts at once cannot both win. It is not kept apart from the sessions: who holds a branch's lock is read from the running sessions the daemon lists (their project, branch, role and whether they have a demo), so a session that died, or whose container is gone, holds nothing, and there is no lock file to clean up. The driver interface works out whether a run has a demo before it asks the daemon to start it (`runs.demo`: the run's configuration, as the run itself reads it, and the plugins' manifest `demo`), and with it the locks its session holds (`sessions.demo_locks`): its project's branch, and for a per-run branch the run whose id it carries; a session on a branch of its own, not known yet, holds its run's. The daemon keeps a session's locks with it (`meta.json`) and refuses a start that would take one a running session holds (Conflict), under its one lock, before the session is made. A per-run branch (GW-04) carries the RUN_ID, so no other session can contend for it before its session is listed with it. On the dashboard the demo is a tag on the branch's heading in running now (WEB-229), never an item in the session's window: while the session's branch is not known, the dashboard shows no demo tag at all, and the chat's demo button reaches it (WEB-231).
 
@@ -1621,11 +1627,11 @@ Only a run whose role has `demo` on gets the demo (DEV-74), and only one running
 
 ### gcp-vm: broker and MCP server
 
-The agent starts it with its `gcp-vm` MCP tools (`bin/mcp-server`). **The broker.** `host.sh` starts `host/broker.py` on this machine, one per run, and hands the container nothing but its socket (`/run/gcp-vm/vm.sock`).
+The agent starts it with its `gcp-vm` MCP tools (`bin/mcp-server`). **The broker.** Its host stage (`plugin.py`) starts `host/broker.py` on this machine, one per run, and hands the container nothing but its socket (`/run/gcp-vm/vm.sock`).
 
 ### gcp-vm: web UI chip
 
-The broker writes it to `~/.local/state/claude-sandbox/gcp-vm/items.json` (every run's, under a lock), which `web.sh` hands the web server as `web_live_items`; it goes when the VM does.
+The broker writes it to `~/.local/state/claude-sandbox/gcp-vm/items.json` (every run's, under a lock), which its source `vms` reads every 2 s and hands the view as `live` items; it goes when the VM does.
 
 ### gcp-vm: SSH key fetch
 

@@ -11,74 +11,81 @@ from support.harness import GIT_ENV, REPO, checkout_with_origin, git
 from interfaces.driver.host import sessions
 
 
-def test_git_workspace_hands_over_the_core_repo_url_and_clones_nothing_here(sb):
+@pytest.fixture
+def passed(hosted):
+    """`passed(**env)`: git-workspace's host stage (plugin.py) in a run's: what it hands the container's
+    environment."""
+    def run(**env):
+        return dict(e[len("env:"):].split("=", 1) for e in hosted("git-workspace", **env).report.spec if e.startswith("env:"))
+    return run
+
+
+def test_git_workspace_hands_over_the_core_repo_url_and_clones_nothing_here(sb, passed):
     """GW-02, CFG-09: the repo is the core's REPO_URL, the project's; the directory run.sh was
     started in is nothing to it, a checkout with an origin even."""
     checkout_with_origin(sb)
     url = "https://example.com/core.git"
-    assert sb.plugin("git-workspace", REPO_URL=url).ok().env == {"REPO_URL": url, "BRANCH_GUARD": "1"}
-    assert sb.plugin("git-workspace").ok().env == {"BRANCH_GUARD": "1"}
+    assert passed(REPO_URL=url) == {"REPO_URL": url, "BRANCH_GUARD": "1"}
+    assert passed() == {"BRANCH_GUARD": "1"}
 
 
-def test_git_workspace_takes_a_url_repo_without_a_checkout(sb):
+def test_git_workspace_takes_a_url_repo_without_a_checkout(sb, passed):
     """A project whose repo is a git URL: the container finds the default branch."""
     url = "git@github.com:acme/w.git"
-    assert sb.plugin("git-workspace", REPO_URL=url).ok().env == {"REPO_URL": url, "BRANCH_GUARD": "1"}
-    assert sb.plugin("git-workspace", REPO_URL=url, BASE_BRANCH="dev").ok().env == {
+    assert passed(REPO_URL=url) == {"REPO_URL": url, "BRANCH_GUARD": "1"}
+    assert passed(REPO_URL=url, BASE_BRANCH="dev") == {
         "REPO_URL": url, "BASE_BRANCH": "dev", "BRANCH_GUARD": "1"}
 
 
-def test_git_workspace_without_a_repo_hands_over_none(sb):
+def test_git_workspace_without_a_repo_hands_over_none(sb, passed):
     """A project with no repo: the container starts an empty one."""
-    assert sb.plugin("git-workspace").ok().env == {"BRANCH_GUARD": "1"}
+    assert passed() == {"BRANCH_GUARD": "1"}
 
 
-def test_git_workspace_branch_guard_can_be_switched_off_and_the_identity_set(sb):
+def test_git_workspace_branch_guard_can_be_switched_off_and_the_identity_set(sb, passed):
     sb.config({"plugins": {"git-workspace": {"branchGuard": False, "userName": "Bot", "userEmail": "bot@x"}}})
-    assert sb.plugin("git-workspace").ok().env == {"GIT_USER_NAME": "Bot", "GIT_USER_EMAIL": "bot@x"}
+    assert passed() == {"GIT_USER_NAME": "Bot", "GIT_USER_EMAIL": "bot@x"}
 
 
-def test_git_workspace_cuts_from_the_target_branch_unless_the_project_names_a_base(sb):
+def test_git_workspace_cuts_from_the_target_branch_unless_the_project_names_a_base(sb, passed):
     """TARGET_BRANCH, the core's (the role's targetBranch for the project's group): where the work
     lands. A run's branch is cut from it unless the project names its own base branch; whether origin
     has it, the clone in the container finds out."""
     url = "git@github.com:acme/w.git"
-    assert sb.plugin("git-workspace", REPO_URL=url, TARGET_BRANCH="develop").ok().env == {
+    assert passed(REPO_URL=url, TARGET_BRANCH="develop") == {
         "REPO_URL": url, "BASE_BRANCH": "develop", "BRANCH_GUARD": "1"}
-    assert sb.plugin("git-workspace", REPO_URL=url, TARGET_BRANCH="develop", BASE_BRANCH="main").ok().env["BASE_BRANCH"] == "main"
+    assert passed(REPO_URL=url, TARGET_BRANCH="develop", BASE_BRANCH="main")["BASE_BRANCH"] == "main"
 
 
-def test_git_workspace_neither_cuts_from_nor_requires_a_target_of_the_runs_own_branch(sb):
+def test_git_workspace_neither_cuts_from_nor_requires_a_target_of_the_runs_own_branch(sb, passed):
     """A target naming {branch} (integration/{branch}) is made later, from the run's branch: the run
     is cut from the project's base branch, else the default one, and origin need not have it yet (#199)."""
     target = "integration/{branch}"
     url = "git@github.com:acme/w.git"
-    assert sb.plugin("git-workspace", REPO_URL=url, TARGET_BRANCH=target).ok().env == {
+    assert passed(REPO_URL=url, TARGET_BRANCH=target) == {
         "REPO_URL": url, "BRANCH_GUARD": "1"}
-    assert sb.plugin("git-workspace", REPO_URL=url, TARGET_BRANCH=target, BASE_BRANCH="main").ok().env["BASE_BRANCH"] == "main"
+    assert passed(REPO_URL=url, TARGET_BRANCH=target, BASE_BRANCH="main")["BASE_BRANCH"] == "main"
 
 
-def test_git_workspace_asks_the_page_for_a_runs_changes_since_the_runs_own_base(sb):
-    """web.sh: the view names no base (it has no role, so no targetBranch): each run's is its own,
+def test_git_workspace_asks_the_page_for_a_runs_changes_since_the_runs_own_base(sb, viewed):
+    """The view names no base (it has no role, so no targetBranch): each run's is its own,
     BASE_BRANCH in its container (WEB-126, WEB-196)."""
-    out = sb.tmp / "web.json"
-    web = (f"PLUGIN_NAME=git-workspace PLUGIN_DIR={REPO}/plugins/git-workspace\n"
-           f". {REPO}/plugins/git-workspace/web.sh\nprintf '%s' \"$WEB_JSON\" >{out}")
-    commands = lambda **env: json.loads((sb.bash(web, **env).ok(), out.read_text())[1])["commands"]["git-workspace"]  # noqa: E731
-    for env in ({}, {"TARGET_BRANCH": "develop"}, {"BASE_BRANCH": "trunk"}):
-        assert commands(**env)["changes"][1:] == [] and commands(**env)["diff"][1:] == ["--diff", "", "{arg}"]
+    for config in ({}, {"targetBranch": "develop"}, {"plugins": {"git-workspace": {"baseBranch": "trunk"}}}):
+        sb.config({**config, "plugins": {"git-workspace": {"repo": "https://example.com/w.git"}, **config.get("plugins", {})}})
+        commands = viewed()["commands"]["git-workspace"]
+        assert commands["changes"][1:] == [] and commands["diff"][1:] == ["--diff", "", "{arg}"]
 
 
-def test_a_runs_base_is_the_target_its_role_cut_it_from_else_its_projects_base(sb):
-    """What host.sh hands the run's container as BASE_BRANCH, which changes.py reads there."""
+def test_a_runs_base_is_the_target_its_role_cut_it_from_else_its_projects_base(sb, passed):
+    """What its host stage hands the run's container as BASE_BRANCH, which changes.py reads there."""
     url = "https://github.com/acme/w.git"
-    base = lambda **env: sb.plugin("git-workspace", REPO_URL=url, **env).ok().env.get("BASE_BRANCH")  # noqa: E731
+    base = lambda **env: passed(REPO_URL=url, **env).get("BASE_BRANCH")  # noqa: E731
     assert base(TARGET_BRANCH="develop") == "develop"
     assert base(TARGET_BRANCH="develop", BASE_BRANCH="trunk") == "trunk"
     assert base(TARGET_BRANCH="integration/{branch}") is None and base() is None
 
 
-def test_a_run_cut_from_its_roles_target_branch_shows_only_its_own_changes(tmp_path, sb):
+def test_a_run_cut_from_its_roles_target_branch_shows_only_its_own_changes(tmp_path, sb, passed):
     """Regression (WEB-126, WEB-196; #274 review): the view has no role, so it named origin's
     default branch as the base, and a run cut from develop listed develop's own commits too."""
     origin, work = tmp_path / "origin.git", tmp_path / "work"
@@ -96,8 +103,8 @@ def test_a_run_cut_from_its_roles_target_branch_shows_only_its_own_changes(tmp_p
     (work / "run.txt").write_text("r\n")
     git("add", ".", cwd=work)
     git("commit", "-qm", "the run's", cwd=work)
-    # The run's container's BASE_BRANCH, as host.sh handed it for a role whose targetBranch is develop.
-    base = sb.plugin("git-workspace", REPO_URL=str(origin), TARGET_BRANCH="develop").ok().env["BASE_BRANCH"]
+    # The run's container's BASE_BRANCH, as its host stage handed it for a role whose targetBranch is develop.
+    base = passed(REPO_URL=str(origin), TARGET_BRANCH="develop")["BASE_BRANCH"]
     env = {k: v for k, v in GIT_ENV.items()}
     run = lambda *a, **more: subprocess.run([REPO / "plugins/git-workspace/host/changes.py", *a], cwd=work,  # noqa: E731
                                             env={**env, **more}, check=True, capture_output=True, text=True).stdout
@@ -109,9 +116,9 @@ def test_a_run_cut_from_its_roles_target_branch_shows_only_its_own_changes(tmp_p
     assert [f["path"] for f in json.loads(run())] == ["develop.txt", "run.txt"]  # the bug: origin's default branch
 
 
-def test_git_workspace_branch_prefix_comes_from_the_projects_file_alone(sb):
+def test_git_workspace_branch_prefix_comes_from_the_projects_file_alone(sb, passed):
     checkout_with_origin(sb)
-    prefix = lambda **env: sb.plugin("git-workspace", **env).ok().env.get("BRANCH_PREFIX")  # noqa: E731
+    prefix = lambda **env: passed(**env).get("BRANCH_PREFIX")  # noqa: E731
     assert prefix(BRANCH_PREFIX="from-shell") is None
     sb.config({"plugins": {"git-workspace": {"branchPrefix": "from-config"}}})
     assert prefix(BRANCH_PREFIX="from-shell") == "from-config"
@@ -248,11 +255,24 @@ def test_git_workspace_leaves_out_a_nested_repository(tmp_path):
                           capture_output=True, text=True)
     assert json.loads(done.stdout) == [{"path": "new.txt", "status": "A", "added": 1, "removed": 0}]
 
-def test_git_workspace_tells_the_page_how_to_list_a_runs_changes(sb, described):
-    changes = lambda: described("git-workspace")["commands"]["git-workspace"]["changes"]  # noqa: E731
-    assert [c.endswith("/plugins/git-workspace/host/changes.py") for c in changes()] == [True]
+def test_git_workspace_tells_the_page_how_to_list_a_runs_changes(sb, viewed):
+    """MIR-07: commands the web UI runs in a run's mirror, the view's `checkout`."""
+    sb.config({"plugins": {"git-workspace": {"repo": "https://example.com/w.git"}}})
+    said = viewed()
+    assert said["commands"]["git-workspace"] == {"changes": [str(REPO / "plugins/git-workspace/host/changes.py")],
+                                                 "diff": [str(REPO / "plugins/git-workspace/host/changes.py"), "--diff", "", "{arg}"]}
+    assert said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
     sb.config({"targetBranch": "develop", "plugins": {"git-workspace": {"baseBranch": "trunk"}}})
-    assert changes()[1:] == []  # the run's own base, in its container
+    assert viewed()["commands"]["git-workspace"]["changes"][1:] == []  # the run's own base, in its container
+
+
+def test_git_workspace_ties_a_pull_request_on_a_runs_branch_to_that_run(sb, viewed, polled):
+    """Its tie filter, over a lower-priority plugin's items: a branch <prefix>/<yyyymmdd>-<RUN_ID> is
+    that run's; any other branch none's."""
+    (polled.root / "git-workspace").symlink_to(REPO / "plugins/git-workspace")
+    sb.config({"plugins": {"lister": {"enabled": True}, "git-workspace": {"repo": "https://example.com/w.git"}}})
+    [item] = viewed()["run_items"]
+    assert item["branch"] == "claude-code/20261112-09fc4c" and item["run_id"] == "09fc4c"
 
 
 # --- agent-init.sh: the run's clone and branch, in /workspace (here a directory of the test's) ---

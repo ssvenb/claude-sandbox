@@ -11,15 +11,18 @@ from support.harness import REPO
 
 # --- vs-code -----------------------------------------------------------------------
 
-def test_vs_code_has_the_core_mirror_the_runs_workspace(sb):
-    run = sb.plugin("vs-code").ok()
-    assert run.mounts == [f"{sb.home}/.agent-workspaces/repo-20260102-abc123:/workspace"]
+def test_vs_code_has_the_core_mirror_the_runs_workspace(sb, hosted):
+    sb.config({"plugins": {"vs-code": {"enabled": True}}})
+    s = hosted("vs-code")
+    assert [e for e in s.report.spec if e.startswith("mount:")] == [
+        f"mount:rw:/workspace:{sb.home}/.agent-workspaces/repo-20260102-abc123"]
     assert "settings" not in json.loads((REPO / "plugins/vs-code/plugin.json").read_text())
 
 
-def test_vs_code_opens_the_runs_mirror_in_vs_code(sb, described):
-    server, mirrors = described("vs-code")["servers"]["vs-code"]  # VS Code, on its first use
-    assert server.endswith("/plugins/vs-code/host/vscode.py") and mirrors == f"{sb.home}/.agent-workspaces"
+def test_vs_code_opens_the_runs_mirror_in_vs_code(sb, viewed):
+    sb.config({"plugins": {"vs-code": {"enabled": True}}})
+    server, mirrors = viewed()["servers"]["vs-code"]  # VS Code, on its first use
+    assert server == str(REPO / "plugins/vs-code/host/vscode.py") and mirrors == f"{sb.home}/.agent-workspaces"
 
 
 @pytest.fixture

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One Google Compute Engine VM for one sandbox, and the only way into it.
 
-Runs on the HOST, one per run: host.sh starts it, and it ends with the run. It acts as a
+Runs on the HOST, one per run: its host stage (plugin.py) starts it, and it ends with the run. It acts as a
 gcp-service-account authentication, which never enters the container, so the agent cannot make
 a second VM or get past the quota check.
 
@@ -33,8 +33,8 @@ The VM is deleted
     DELETE), whatever happens to this host;
   - by a later broker on this host, which deletes this host's VMs whose run has no broker left.
 
-With --items-file, the VM is also a chip on the run's session in the web UI while it exists (web.sh's
-web_live_items): the file holds every run's, rewritten under a lock (items-file.lock).
+With --items-file, the VM is also a chip on the run's session in the web UI while it exists (its source
+`vms` reads it every 2 s): the file holds every run's, rewritten under a lock (items-file.lock).
 """
 from __future__ import annotations
 
@@ -191,7 +191,7 @@ def ed25519_pair(path: str, comment: str) -> tuple[str, bool]:
 
 
 def publish(path: str, run_id: str, item: dict | None) -> None:
-    """The run's item in the web UI's live items file at path (web_live_items), or none with None;
+    """The run's item in the web UI's live items file at path (plugin.py's source `vms` reads it), or none with None;
     the other runs' left as they are."""
     with open(path + ".lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -710,7 +710,7 @@ def main(argv=None) -> int:
     p.add_argument("--credential-file", default="")
     p.add_argument("--vm-service-account", default="", help="attached to the VM (default: none)")
     p.add_argument("--owner-pid", type=int, default=0, help="the run's shell: the run ends with it")
-    p.add_argument("--items-file", default="", help="the web UI's live items file (web_live_items) the VM is shown in")
+    p.add_argument("--items-file", default="", help="the web UI's live items file (plugin.py's source reads it) the VM is shown in")
     p.add_argument("--api", default=os.environ.get("GCP_VM_API", API), help=argparse.SUPPRESS)
     p.add_argument("--ssh-port", type=int, default=int(os.environ.get("GCP_VM_SSH_PORT", 22)), help=argparse.SUPPRESS)
     args = p.parse_args(argv)

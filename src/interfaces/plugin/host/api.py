@@ -71,7 +71,7 @@ from .plugins import PLUGIN_PY, Plugin
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a source's, an action's, a command's
 SOURCE_SECONDS, SOURCE_TIMEOUT = (2, 3600), (1, 120)  # a source's interval and timeout: whole seconds (PLG-24, PLG-26)
 TIMEOUT = 30  # seconds a source's call has unless it says otherwise (PLG-25), and an action's
-PART = ("lists", "run_items", "session_items", "live", "branches", "branches_error", "notes")  # what a source returns
+PART = ("lists", "run_items", "session_items", "live", "branches", "branches_error", "notes", "on_status")  # what a source returns
 
 
 class Api:
@@ -489,6 +489,7 @@ class SourceCall:
         tokens = _tokens(tokens, without_role=True)
         source = api.sources[name]
         self.name = api.name
+        self.dir = api.dir
         self.who = f"Plugin '{api.name}': source '{name}'"
 
         def call():
@@ -501,7 +502,7 @@ class SourceCall:
             said = _wait(self._started) or {}
         except Exception as e:
             return {**part(self.name, None, self.who), "notes": [f"{self.who}: {_why(e)}"]}
-        out = part(self.name, said.get("result"), self.who)
+        out = part(self.name, said.get("result"), self.who, self.dir)
         out["notes"] = [*map(str, said.get("notes") or []), *out["notes"]]
         return out
 
@@ -522,13 +523,16 @@ def call_action(api: Api, name: str, env: dict, arg: str, tokens: Tokens) -> Non
         raise Die(str(e) or type(e).__name__) from None
 
 
-def part(name: str, result, who: str) -> dict:
+def part(name: str, result, who: str, directory: Path | None = None) -> dict:
     """What a source of plugin `name` returned, made its part of the project's view, in the shape
     web.sh's calls build (PLG-23): `lists` (sections, each {title, items}: web_list), `run_items`
     (web_run_items), `session_items` (each with its `run_id`: web_session_item), `live` (items each
     with its `run_id`, on that run's running session), `branches` (web_branches), `branches_error`
-    (web_branches_failed), `notes` (web_note). An item's `on_delete` is stamped with the plugin's
-    name, as web.sh's are. What is not of that shape is left out, with a note naming `who`."""
+    (web_branches_failed), `notes` (web_note), `on_status` (a command, as api.on_status takes it,
+    relative to the plugin's `directory`: a status command that depends on the project's
+    configuration, which register(api) never sees, as a web.sh's web_on_status did). An item's
+    `on_delete` is stamped with the plugin's name, as web.sh's are. What is not of that shape is
+    left out, with a note naming `who`."""
     out = {"lists": [], "run_items": [], "session_items": [], "live": [], "notes": []}
     if result is None:
         return out
@@ -543,6 +547,14 @@ def part(name: str, result, who: str) -> dict:
         if key == "branches_error":
             if isinstance(value, str):
                 out[key] = value
+            else:
+                wrong.append(key)
+        elif key == "on_status":
+            if isinstance(value, list) and value and all(isinstance(a, str) for a in value):
+                argv = list(value)
+                if "/" in argv[0] and not os.path.isabs(argv[0]) and directory is not None:
+                    argv[0] = str(Path(directory) / argv[0])
+                out[key] = {name: argv}
             else:
                 wrong.append(key)
         elif key == "notes":

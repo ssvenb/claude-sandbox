@@ -32,6 +32,16 @@ print(json.dumps(said if kind != "paths" else {"ok": said}))
 '''
 
 
+def write_whole(path, text):
+    """`text` into the file `path` in one step: written beside it, then put in its place. A job that
+    reads it meanwhile (as the polling service runs one whenever it polls) reads it as it was or
+    as it is, never part of it."""
+    path = Path(path)
+    new = path.with_name(f".{path.name}.new")
+    new.write_text(text)
+    new.replace(path)
+
+
 class World:
     """What the fake job answers, and what it was asked."""
 
@@ -57,7 +67,7 @@ class World:
         return w
 
     def save(self):
-        self.file.write_text(json.dumps(self.data))
+        write_whole(self.file, json.dumps(self.data))
 
     def project(self, name="p", sources=(("lister", "pulls", 3600),), plugins=None, **more):
         """Project `name`: its file, a catalog with `sources` ((plugin, name, seconds), each answering

@@ -7,7 +7,7 @@ import os
 import sys
 
 sys.path.insert(0, os.environ.get("SANDBOX_LIB") or "/usr/local/lib/sandbox")
-from services.agent.container.mcp_tools import Tool, serve  # noqa: E402
+from services.agent.container.mcp_tools import Tool, call_over, serve  # noqa: E402
 from services.delegation.container import delegation  # noqa: E402
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")  # the delegation contract's
@@ -81,8 +81,9 @@ def call(op, props, longest=WAIT):
         if op == "wait" and longest < WAIT:
             timeout = args.get("timeout")
             args["timeout"] = longest if not isinstance(timeout, int) or isinstance(timeout, bool) or timeout > longest else timeout
+        over = call_over()  # cancelled, the call hangs up: the service ends a wait unanswered (ORC-108)
         try:
-            result = delegation.ask(op, **args)
+            result = delegation.ask(op, **args, **({"over": over} if over is not None else {}))
         except delegation.Refused as e:
             return f"Refused ({e.kind}): {e}", True
         return json.dumps(result, indent=1, ensure_ascii=False), False

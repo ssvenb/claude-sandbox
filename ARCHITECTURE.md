@@ -377,7 +377,9 @@ What the plugins have for the agent on the way goes through the agent service
   client gives an ACP session's servers 60 s), and a plugin whose tool is a long poll reads it (`agent_mcp_tool_limit`,
   no argument) to keep within it (the orchestrator's `orchestrator-mcp --agent-limit`, whose waits then last 15 s less). A plugin writes one with
   `src/services/agent/container/mcp_tools.py`, which runs its tool calls one at a time, in order, and leaves one the agent
-  cancels (`notifications/cancelled`) to end on its own, unanswered, so that a long poll cancelled holds up no call after it (ORC-109). What the agent must *know* before it acts (its
+  cancels (`notifications/cancelled`) to end on its own, unanswered, so that a long poll cancelled holds up no call after it (ORC-109);
+  its handler learns of it from `call_over()`, so one that holds the host's long poll open lets go of it (the orchestrator's hangs up
+  its connection to the delegation service, which ends the wait unanswered: ORC-108). What the agent must *know* before it acts (its
   branch, its sudo, its tokens) stays in the briefing.
 - **`agent_launch_wrap COMMAND`** has the agent started by a wrapper: `$AGENT_LAUNCH_CMD`, which is
   empty for the agent's own default (`claude`, `copilot`).

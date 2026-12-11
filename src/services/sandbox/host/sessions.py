@@ -284,9 +284,13 @@ class Session:
                 self.save()
 
     def save(self):
-        """What a server started later takes it back from. Caller holds `lock`."""
+        """What a server started later takes it back from. Caller holds `lock`. Replaced whole: a
+        daemon that goes as it writes (one that leaves exits under its pumps) leaves the state
+        saved before, never one cut short that the next could not read."""
+        tmp = self.dir / f".state.json.{os.getpid()}"  # its own: the daemon leaving and the next may both save
         try:
-            (self.dir / "state.json").write_text(json.dumps(self.saved()))
+            tmp.write_text(json.dumps(self.saved()))
+            os.replace(tmp, self.dir / "state.json")
         except OSError:  # deleted
             pass
 

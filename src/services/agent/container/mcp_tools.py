@@ -7,7 +7,9 @@ sys.path) and hands it its tools; agent_mcp_server (agent-service.sh) gives the 
 
 A tool's handler takes the call's arguments and answers (text, is_error). Only what MCP's tools
 need is spoken: initialize, ping, tools/list and tools/call, one JSON-RPC message per line, and
-notifications/cancelled: a tool call cancelled goes unanswered and holds up none after it.
+notifications/cancelled: a tool call cancelled goes unanswered and holds up none after it. A
+handler that holds something open for its call (a long poll's connection) lets go of it once
+call_over() is set: the call was cancelled (or has answered).
 """
 from __future__ import annotations
 
@@ -19,6 +21,13 @@ from dataclasses import dataclass, field
 from typing import Callable, TextIO
 
 PROTOCOL = "2025-06-18"
+_running = threading.local()  # the tool call this thread runs: its `over`
+
+
+def call_over() -> threading.Event | None:
+    """Of the tool call this thread's handler runs, an event set once it is over: cancelled by
+    the agent, or answered. None outside a call serve() runs."""
+    return getattr(_running, "over", None)
 
 
 @dataclass
@@ -80,6 +89,7 @@ def serve(name: str, tools: list[Tool], stdin: TextIO = sys.stdin, stdout: TextI
             stdout.flush()
 
     def run(message, got, over):  # its own call's, bound when it starts: one cancelled ends after the next starts
+        _running.over = over
         got.append(answer(name, tools, message))
         over.set()
 

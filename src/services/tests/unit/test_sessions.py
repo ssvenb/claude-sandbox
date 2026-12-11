@@ -680,6 +680,29 @@ def test_the_next_daemon_takes_back_every_session_the_last_one_left(monkeypatch,
     assert [s.run_id for s in after.live()] == []
 
 
+def test_a_daemon_that_goes_as_it_saves_a_session_leaves_what_it_saved_before(monkeypatch):
+    """Regression (#276): a daemon that leaves exits while its pump still saves the end of a session,
+    which stops the save where it is. state.json was rewritten in place: emptied, then never
+    written, and the next daemon could not read it and forgot the session."""
+    s = start("resume", "0a1b2c")
+    s.title = "Keep me"
+    s.save()
+
+    class Gone(BaseException):
+        """The process ends here."""
+
+    def dies_as_it_writes(path, text, *a, **kw):
+        open(path, "w").close()  # opened (emptied) for writing, and nothing more
+        raise Gone
+    s._end(3)
+    with monkeypatch.context() as m, pytest.raises(Gone):
+        m.setattr(Path, "write_text", dies_as_it_writes)
+        s.save()
+    after = sessions.Sessions(ALL.dir)
+    after.restore()
+    assert [(x["title"], x["exit"]) for x in after.list()] == [("Keep me", None)]  # as saved before: its holder says the rest
+
+
 def test_a_prompt_kept_as_it_was_typed_is_not_sent_to_a_holder_that_is_gone(monkeypatch):
     """Regression: a prompt is saved as it is typed; taken back after the machine went down, the
     replay of what the session printed reached `ready` and sent it to a holder that was no more,

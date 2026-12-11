@@ -181,7 +181,7 @@ class Client:
         try:
             conn = self._dial()
             self._ask(conn, self._greet(conn)[0], "shutdown", {})
-        except (OSError, Failed, Refused, ValueError):  # gone already, or as it answered
+        except (OSError, Failed, ValueError):  # gone already, or as it answered (a refusal: not ours to stop)
             pass
         for _ in range(STARTING * 20):
             try:

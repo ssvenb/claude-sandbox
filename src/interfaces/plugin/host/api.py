@@ -369,6 +369,12 @@ class Run(Helpers):
         self.stage.call("plugin_spec", *names)
         return self.stage.get("PLUGIN_SPEC")
 
+    def agent_home_spec(self) -> list[str]:
+        """What the agent's home stage handed the sandbox (the agent service's AGENT_HOME_SPEC: its
+        home, never its login), for a container of the run's beside it to take too, as plugin_spec
+        gives a sibling plugin's (dev-server's demo with agentHome, DEV-66)."""
+        return self.stage.get("AGENT_HOME_SPEC")
+
     def workspace_mirror(self) -> str:
         """The run's mirror of /workspace on this machine, made (and mounted) by the first that asks:
         its path, in env["WORKSPACE_MIRROR"] too."""
@@ -490,6 +496,7 @@ class SourceCall:
         source = api.sources[name]
         self.name = api.name
         self.dir = api.dir
+        self.declares_on_status = api.on_status_argv is not None
         self.who = f"Plugin '{api.name}': source '{name}'"
 
         def call():
@@ -502,7 +509,7 @@ class SourceCall:
             said = _wait(self._started) or {}
         except Exception as e:
             return {**part(self.name, None, self.who), "notes": [f"{self.who}: {_why(e)}"]}
-        out = part(self.name, said.get("result"), self.who, self.dir)
+        out = part(self.name, said.get("result"), self.who, self.dir, self.declares_on_status)
         out["notes"] = [*map(str, said.get("notes") or []), *out["notes"]]
         return out
 
@@ -523,14 +530,15 @@ def call_action(api: Api, name: str, env: dict, arg: str, tokens: Tokens) -> Non
         raise Die(str(e) or type(e).__name__) from None
 
 
-def part(name: str, result, who: str, directory: Path | None = None) -> dict:
+def part(name: str, result, who: str, directory: Path | None = None, declares_on_status: bool = False) -> dict:
     """What a source of plugin `name` returned, made its part of the project's view, in the shape
     web.sh's calls build (PLG-23): `lists` (sections, each {title, items}: web_list), `run_items`
     (web_run_items), `session_items` (each with its `run_id`: web_session_item), `live` (items each
     with its `run_id`, on that run's running session), `branches` (web_branches), `branches_error`
     (web_branches_failed), `notes` (web_note), `on_status` (a command, as api.on_status takes it,
     relative to the plugin's `directory`: a status command that depends on the project's
-    configuration, which register(api) never sees, as a web.sh's web_on_status did). An item's
+    configuration, which register(api) never sees, as a web.sh's web_on_status did; left out, with
+    a note, where the plugin `declares_on_status` with api.on_status: PLG-40). An item's
     `on_delete` is stamped with the plugin's name, as web.sh's are. What is not of that shape is
     left out, with a note naming `who`."""
     out = {"lists": [], "run_items": [], "session_items": [], "live": [], "notes": []}
@@ -549,6 +557,9 @@ def part(name: str, result, who: str, directory: Path | None = None) -> dict:
                 out[key] = value
             else:
                 wrong.append(key)
+        elif key == "on_status" and declares_on_status:
+            out["notes"].append(f"{who}: returned a status command (on_status), but its plugin declares one with "
+                                "api.on_status: the declared one stands, the source's is left out.")
         elif key == "on_status":
             if isinstance(value, list) and value and all(isinstance(a, str) for a in value):
                 argv = list(value)

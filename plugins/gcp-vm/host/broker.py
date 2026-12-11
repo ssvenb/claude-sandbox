@@ -28,7 +28,7 @@ The VM is deleted
   - when idle: no relayed connection open and no process of the agent's left in the VM (a
     detached test, tmux) for IDLE seconds. The broker checks for processes over its own SSH
     login, once a minute while nothing is connected;
-  - when the run ends (SIGTERM, or the run's shell, --owner-pid, gone);
+  - when the run ends (SIGTERM, or the run's process, --owner-pid, gone);
   - by Google itself after MAX_RUN (scheduling.maxRunDuration with instanceTerminationAction
     DELETE), whatever happens to this host;
   - by a later broker on this host, which deletes this host's VMs whose run has no broker left.
@@ -709,7 +709,7 @@ def main(argv=None) -> int:
     p.add_argument("--service-account", default="")
     p.add_argument("--credential-file", default="")
     p.add_argument("--vm-service-account", default="", help="attached to the VM (default: none)")
-    p.add_argument("--owner-pid", type=int, default=0, help="the run's shell: the run ends with it")
+    p.add_argument("--owner-pid", type=int, default=0, help="the run's process (its host stage's): the run ends with it")
     p.add_argument("--items-file", default="", help="the web UI's live items file (plugin.py's source reads it) the VM is shown in")
     p.add_argument("--api", default=os.environ.get("GCP_VM_API", API), help=argparse.SUPPRESS)
     p.add_argument("--ssh-port", type=int, default=int(os.environ.get("GCP_VM_SSH_PORT", 22)), help=argparse.SUPPRESS)
@@ -755,7 +755,7 @@ def main(argv=None) -> int:
                          daemon=True).start()
         while not stop.wait(TICK):
             if args.owner_pid and not _alive(args.owner_pid):
-                end("the run's shell is gone")
+                end("the run's process is gone")
                 return
             _quietly(broker.tick)
 

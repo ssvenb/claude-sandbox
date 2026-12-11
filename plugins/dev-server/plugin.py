@@ -110,7 +110,7 @@ def start(run):
     if not isinstance(home, bool):
         run.die(f"{SETTING}.agentHome must be true or false.")
     if home:
-        spec += run.stage.get("AGENT_HOME_SPEC")
+        spec += run.agent_home_spec()
 
     # The run's mirror of /workspace, which the demo container serves (the core's).
     mirror = run.workspace_mirror()

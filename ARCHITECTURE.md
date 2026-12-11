@@ -698,7 +698,7 @@ def close_pr(view, arg):                   # arg is data: a pull request's numbe
 **The run's context** (`run`, handed to `on_start`, `after_host_stages` and `on_exit` hooks) has
 every helper a `host.sh` has, with the same effect (PLG-21): `pass_env`, `pass_value`,
 `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`,
-`plugin_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`,
+`plugin_spec`, `agent_home_spec` (the agent service's `AGENT_HOME_SPEC`), `workspace_mirror`, `sandbox_docker`, `register_credential`,
 `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `config` (`plugin_config`), `die`;
 `run.env` is the stage's environment as a `host.sh` has it, of which a plugin reads what the core
 hands every stage, its own declared variables and the machine's (`tests/test_architecture.py`), and
@@ -728,7 +728,9 @@ default 30 s (PLG-25). A source of what comes and goes within seconds (dev-serve
 VM) returns `live` items, each with its `run_id`, and asks for a short interval (2 s). A status
 command that depends on the project's configuration, which `register(api)` never sees (agent-status's
 webhook), is a source's too: its part's `on_status` (an argv, as `api.on_status` takes it), the
-plugin's own, as a `web.sh`'s `web_on_status` was. An action
+plugin's own, as a `web.sh`'s `web_on_status` was (PLG-23). A plugin that declares one with
+`api.on_status` keeps that one: a source's is left out, with a note naming the plugin and the
+source (PLG-40). An action
 succeeds by returning; what it raises is the message the page shows (PLG-28).
 
 **Tie and map** are jq filters, as `web_tie_items` and `web_map_items` take, but applied by the

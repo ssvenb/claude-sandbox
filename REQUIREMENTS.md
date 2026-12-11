@@ -816,7 +816,7 @@ stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
 - **PLG-20** When the run's container is gone, the sandbox shall run the functions registered with `on_exit`, whether the run ended, failed or was interrupted.
 - **PLG-21** The sandbox shall give a `plugin.py`'s host hooks the helpers a `host.sh` has (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `plugin_config`, `die`), each with the effect its `host.sh` counterpart has.
 - **PLG-22** If a `plugin.py`'s host hook raises an exception or calls `die`, then run.sh shall stop the run with an error message naming the plugin, as a `host.sh`'s `die` does.
-- **PLG-23** A plugin's source (`api.source(name, seconds, fn)`) shall give its part of the project's view: sections of items, run items, session items, live items, the repo's branches or why they could not be listed, and notes, each with the meaning `web.sh`'s `web_list`, `web_run_items`, `web_session_item`, `web_live_items`, `web_branches`, `web_branches_failed` and `web_note` give it.
+- **PLG-23** A plugin's source (`api.source(name, seconds, fn)`) shall give its part of the project's view: sections of items, run items, session items, live items, the repo's branches or why they could not be listed, and notes, each with the meaning `web.sh`'s `web_list`, `web_run_items`, `web_session_item`, `web_live_items`, `web_branches`, `web_branches_failed` and `web_note` give it, and its own plugin's status command (`on_status`), with the meaning `web_on_status` gives it, by that plugin's name alone.
 - **PLG-24** If a source's interval is not a whole number of seconds from 2 to 3600, then the sandbox shall refuse to load the plugin, naming the source.
 - **PLG-25** Where a source declares a timeout, the sandbox shall give each of its calls that long; otherwise 30 s.
 - **PLG-26** If a source's timeout is not a whole number of seconds from 1 to 120, then the sandbox shall refuse to load the plugin, naming the source.
@@ -826,6 +826,7 @@ stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
 - **PLG-30** The sandbox shall apply a plugin's map filter (`api.map(jq filter)`, `web_map_items`) to every item of the plugins of a lower priority.
 - **PLG-31** The sandbox shall apply the tie and map filters in plugin priority order once every source's last result is in, whether a filter and the items it applies to come from a `plugin.py` or a `web.sh`.
 - **PLG-32** The sandbox shall run a `plugin.py`'s declared page commands (`api.command(name, argv)`), servers (`api.server(argv)`) and status commands (`api.on_status(argv)`) as it runs `web_command`, `web_server` and `web_on_status`.
+- **PLG-40** If a plugin declares a status command with `api.on_status` and a source of it returns one too, then the sandbox shall keep the declared one and leave the source's out of the view, with a note naming the plugin and the source.
 
 #### The token interface
 

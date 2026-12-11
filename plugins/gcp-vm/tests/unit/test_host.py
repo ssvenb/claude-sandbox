@@ -4,6 +4,7 @@ import glob
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 
@@ -65,6 +66,7 @@ def gone(pid: int) -> bool:
 
 def test_starts_the_runs_broker_and_hands_over_its_socket_alone(vm_sb, hosted, capfd):
     s = hosted("gcp-vm", **settings())
+    assert f"--owner-pid {os.getpid()} " in broker_argv(vm_sb) + " "  # the run's process: here, the hosted stage's
     assert [e for e in s.report.spec if e.startswith("mount:")] == [f"mount:ro:/run/gcp-vm:{run_dir(vm_sb)}/sandbox"]
     assert passed(s) == {"GCP_VM_MACHINE_TYPE": "n2-standard-4"}
     assert not any(SA in entry or "ed25519" in entry for entry in s.report.spec)
@@ -174,6 +176,55 @@ def test_a_broker_the_run_left_running_is_stopped_before_its_new_one_starts(vm_s
             break
         time.sleep(0.1)
     assert gone(before) and int(open(f"{run_dir(vm_sb)}/broker.pid").read()) != before
+
+
+# A run's host stage over gcp-vm, in a process of its own (the run's), which then waits: what the
+# run's process is to the broker. It prints its stage shell's pid ("stage shell <pid>").
+RUN = """
+import os, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from interfaces.driver.host import config, runs
+from interfaces.plugin.host import api, plugins
+from services.sandbox.host.stage import Stage
+env = dict(os.environ)
+project = config.load_project(env)
+config.apply_settings(env, project)
+root = Path(env["PLUGIN_ROOT"])
+enabled = [p for p in plugins.discover(root) if p.name == "gcp-vm"]
+stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=sys.argv[2], enabled=["gcp-vm"], resume="0")
+loaded = {p.name: api.load(p, root) for p in enabled}
+stage = Stage(runs.STAGE_SH, "host", env=stage_env, callbacks=api.host_callbacks(loaded, root, stage_env))
+print("stage shell", stage.proc.pid, flush=True)
+time.sleep(600)
+"""
+
+
+def test_the_broker_ends_with_the_runs_process_not_with_its_stage_shell(vm_sb):
+    """Its --owner-pid is the run's process, whose death skips the Python exit hooks (stage.py): the
+    broker outlives the stage's shell, and goes (its VM with it) once the run's process is gone."""
+    script, agent = vm_sb.tmp / "run.py", vm_sb.tmp / "agent"
+    script.write_text(RUN)
+    agent.mkdir()
+    run = subprocess.Popen([sys.executable, str(script), str(REPO / "src"), str(agent)], stdout=subprocess.PIPE, text=True,
+                           env=vm_sb._env({"PLUGIN_ROOT": REPO / "plugins", **settings()}))
+    try:
+        shell = int(next(line for line in run.stdout if line.startswith("stage shell ")).split()[-1])
+        assert f"--owner-pid {run.pid} " in broker_argv(vm_sb) + " "
+        broker = int(open(f"{run_dir(vm_sb)}/broker.pid").read())
+        os.kill(shell, signal.SIGKILL)
+        time.sleep(12)  # past the broker's beat (its TICK, 10 s)
+        assert not gone(broker)
+        run.kill()
+        run.wait()
+        for _ in range(250):
+            if gone(broker):
+                break
+            time.sleep(0.1)
+        assert gone(broker)
+    finally:
+        run.kill()
+        run.wait()
 
 
 def test_where_the_vms_run_is_the_groups_and_what_vm_the_projects(vm_sb, hosted):

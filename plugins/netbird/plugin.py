@@ -158,9 +158,10 @@ class Api:
             if isinstance(e, http.client.HTTPException) and type(e).__name__ not in why:
                 why = f"{type(e).__name__}: {why}"  # BadStatusLine's is the line alone
             raise ApiError(f"{method} {path}: {why}") from None
+        # RecursionError: an answer nested deeper than the parser goes, a failed call like any (NB-05).
         try:
             return json.loads(answer) if answer.strip() else None
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ApiError(f"{method} {path}: its answer is not JSON") from None
 
 
@@ -182,6 +183,9 @@ def mint_setup_key(api: Api, groups, expiry: str, name: str) -> tuple:
     missing = [g for g in groups if g not in have]
     if missing:
         raise ValueError(f"no group {', '.join(missing)} at {api.base}.")
+    no_id = [g["name"] for g in found if g.get("name") in groups and "id" not in g]
+    if no_id:
+        raise ValueError(f"the group {', '.join(no_id)} at {api.base} has no id.")
     ids = sorted({g["id"] for g in found if g.get("id") in groups or g.get("name") in groups}, key=str)
     body = {"name": name, "type": "one-off", "expires_in": int(expiry), "auto_groups": ids, "usage_limit": 1,
             "ephemeral": True}
@@ -206,6 +210,8 @@ def teardown(api: Api, key_id: str, peer: str) -> None:
         warn(f"could not delete setup key {key_id} at {api.base} ({e}); it expires on its own.")
     try:
         peers = api("GET", f"/peers?name={urllib.parse.quote(peer, safe='')}")
+        if isinstance(peers, dict):  # out of spec, but the bash took its values as the peers
+            peers = list(peers.values())
         if peers is not None and not isinstance(peers, list):
             raise ApiError("GET /peers: its answer is not a list of peers")
     except ApiError as e:

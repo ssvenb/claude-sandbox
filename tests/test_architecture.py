@@ -718,20 +718,39 @@ def run_accesses(text: str, api: set[str]) -> list[str]:
     def params(f):
         return [a.arg for a in f.args.posonlyargs + f.args.args + f.args.kwonlyargs]
 
-    apis = {params(defs["register"])[0]} if "register" in defs and params(defs["register"]) else set()
+    def passed(f, param):  # the plugin's own functions `param` is passed to, and their parameter it lands in
+        for node in ast.walk(f):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in defs:
+                callee = params(defs[node.func.id])
+                for i, arg in enumerate(node.args):
+                    if isinstance(arg, ast.Name) and arg.id == param and i < len(callee):
+                        yield defs[node.func.id], callee[i]
+                for kw in node.keywords:
+                    if isinstance(kw.value, ast.Name) and kw.value.id == param and kw.arg in callee:
+                        yield defs[node.func.id], kw.arg
 
-    def hook(node):  # api.on_start, api.after_host_stages, api.on_exit
+    def hook(node, name):  # api.on_start, api.after_host_stages, api.on_exit
         return isinstance(node, ast.Attribute) and node.attr in HOOKS \
-            and isinstance(node.value, ast.Name) and node.value.id in apis
+            and isinstance(node.value, ast.Name) and node.value.id == name
 
-    hooked = [f for f in defs.values() if any(hook(d) for d in f.decorator_list)]
-    for c in ast.walk(tree):
-        if isinstance(c, ast.Call) and hook(c.func):
-            for fn in c.args[:1] + [kw.value for kw in c.keywords if kw.arg == "fn"]:
-                if isinstance(fn, ast.Lambda):
-                    hooked.append(fn)
-                elif isinstance(fn, ast.Name) and fn.id in defs:
-                    hooked.append(defs[fn.id])
+    # what register(api) is handed, and every function of the plugin's own it hands it on to
+    todo = [(defs["register"], params(defs["register"])[0])] if "register" in defs and params(defs["register"]) else []
+    seen, hooked = set(), []
+    while todo:
+        f, name = todo.pop()
+        if (id(f), name) in seen:
+            continue
+        seen.add((id(f), name))
+        todo += passed(f, name)
+        for node in ast.walk(f):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(hook(d, name) for d in node.decorator_list):
+                hooked.append(node)
+            if isinstance(node, ast.Call) and hook(node.func, name):
+                for fn in node.args[:1] + [kw.value for kw in node.keywords if kw.arg == "fn"]:
+                    if isinstance(fn, ast.Lambda):
+                        hooked.append(fn)
+                    elif isinstance(fn, ast.Name) and fn.id in defs:
+                        hooked.append(defs[fn.id])
     todo = [(f, "run") for f in defs.values() if "run" in params(f)]
     todo += [(f, params(f)[0]) for f in hooked if params(f)]
     seen, found = set(), set()
@@ -740,19 +759,11 @@ def run_accesses(text: str, api: set[str]) -> list[str]:
         if (id(f), param) in seen:
             continue
         seen.add((id(f), param))
-        name = getattr(f, "name", "lambda")
+        todo += passed(f, param)
         for node in ast.walk(f):
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == param \
                     and node.attr not in api:
-                found.add(f"{name}: {param}.{node.attr}")
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in defs:
-                callee = params(defs[node.func.id])
-                for i, arg in enumerate(node.args):
-                    if isinstance(arg, ast.Name) and arg.id == param and i < len(callee):
-                        todo.append((defs[node.func.id], callee[i]))
-                for kw in node.keywords:
-                    if isinstance(kw.value, ast.Name) and kw.value.id == param and kw.arg in callee:
-                        todo.append((defs[node.func.id], kw.arg))
+                found.add(f"{getattr(f, 'name', 'lambda')}: {param}.{node.attr}")
     return sorted(found)
 
 
@@ -786,6 +797,9 @@ HOOKED = "def register(api):\n    api.on_start(start)\n\n"
     ("def register(api):\n    api.on_start(lambda ctx: ctx.stage.get('X'))\n", ["lambda: ctx.stage"]),
     ("def register(api):\n    api.after_host_stages(fn=settle)\n\ndef settle(ctx):\n    return ctx.who\n",
      ["settle: ctx.who"]),
+    ("def register(api):\n    hooks(a=api)\n\ndef hooks(a):\n    a.on_start(start)\n\ndef start(ctx):\n    ctx.stage.out('x')\n",
+     ["start: ctx.stage"]),
+    ("def register(plugin):\n    @plugin.on_start\n    def start(ctx):\n        return ctx.tokens\n", ["start: ctx.tokens"]),
     (HOOKED + "def start(run):\n    run.pass_value('X', run.config('.x', 1))\n    run.env['Y'] = run.name + str(run.dir)\n"
               "    if run.has_token('t'):\n        run.register_credential('c', 60, lambda: run.token('t'))\n", []),
     (HOOKED + 'def start(run):\n    """Never run.stage."""\n    # nor run._current\n    run.die("run.stage")\n', []),

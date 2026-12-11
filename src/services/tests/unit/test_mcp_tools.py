@@ -225,4 +225,3 @@ def test_a_call_the_agent_cancelled_is_told_so_while_it_runs():
     served.send(tool_call(1, "keep"))
     assert served.read()["id"] == 1 and kept[0].wait(2)
     assert call_over() is None
-

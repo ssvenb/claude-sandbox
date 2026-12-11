@@ -81,9 +81,8 @@ def call(op, props, longest=WAIT):
         if op == "wait" and longest < WAIT:
             timeout = args.get("timeout")
             args["timeout"] = longest if not isinstance(timeout, int) or isinstance(timeout, bool) or timeout > longest else timeout
-        over = call_over()  # cancelled, the call hangs up: the service ends a wait unanswered (ORC-108)
-        try:
-            result = delegation.ask(op, **args, **({"over": over} if over is not None else {}))
+        try:  # cancelled, the call hangs up: the service ends a wait unanswered (ORC-108)
+            result = delegation.ask(op, over=call_over(), **args)
         except delegation.Refused as e:
             return f"Refused ({e.kind}): {e}", True
         return json.dumps(result, indent=1, ensure_ascii=False), False

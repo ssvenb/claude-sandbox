@@ -164,9 +164,11 @@ def test_a_stopped_session_has_its_container_removed_and_a_removed_one_leaves_no
     held.stop(s["id"])
     ended = held.until(s["id"], lambda snap: snap["session"]["exit"] is not None)
     (held.tmp / "docker-hold").unlink()
-    # The removal is stop()'s own thread, done whenever Docker answers: waited for, not assumed done.
-    held.until(s["id"], lambda snap: (held.tmp / "docker-calls").exists())
-    assert ended["status"] is None and (held.tmp / "docker-calls").read_text().splitlines() == ["rm --force sandbox-0a1b2c"]
+    # The removal is stop()'s own thread, done whenever Docker answers: waited for, not assumed done
+    # (its file is there, empty, before the line is in it).
+    calls = held.tmp / "docker-calls"
+    held.until(s["id"], lambda snap: calls.exists() and calls.read_text().splitlines() == ["rm --force sandbox-0a1b2c"])
+    assert ended["status"] is None
     again = held.start_run(kind="--resume")  # resumed: it takes the ended one's place, and carries on
     assert again["new"] and [x["id"] for x in held.list()] == [again["session"]["id"]]
     held.until(again["session"]["id"], lambda snap: len(prompts(held)) == 2)

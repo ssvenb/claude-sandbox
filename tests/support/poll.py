@@ -38,8 +38,12 @@ def write_whole(path, text):
     as it is, never part of it."""
     path = Path(path)
     new = path.with_name(f".{path.name}.new")
-    new.write_text(text)
-    new.replace(path)
+    try:
+        new.write_text(text)
+        new.replace(path)
+    except BaseException:  # the file as it was, and nothing of the attempt beside it
+        new.unlink(missing_ok=True)
+        raise
 
 
 class World:

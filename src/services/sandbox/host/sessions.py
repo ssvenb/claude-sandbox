@@ -291,8 +291,8 @@ class Session:
         try:
             tmp.write_text(json.dumps(self.saved()))
             os.replace(tmp, self.dir / "state.json")
-        except OSError:  # deleted
-            pass
+        except OSError:  # deleted, or it could not be written: the state saved before stays, and nothing beside it
+            tmp.unlink(missing_ok=True)
 
     @classmethod
     def restore(cls, sessions, folder, meta, saved):

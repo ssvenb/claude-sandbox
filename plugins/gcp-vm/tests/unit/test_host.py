@@ -1,11 +1,15 @@
-"""plugins/gcp-vm/host.sh: the broker it starts, what it hands the sandbox, and what it refuses."""
+"""plugins/gcp-vm/plugin.py: the broker it starts, what it hands the sandbox, what it refuses, and the
+VMs it shows the web UI."""
 import glob
 import json
 import os
 import signal
+import subprocess
 import sys
+import time
 
 import pytest
+from services.sandbox.host.stage import StageFailed
 from interfaces.driver.host import auth as host_auth
 from support.harness import REPO, load
 
@@ -41,39 +45,69 @@ def run_dir(sb):
     return f"{sb.env['TMPDIR']}/gcp-vm-{os.getuid()}/abc123"
 
 
-def stage_then(sb, snippet, **env):
-    """The host stage, then snippet in its shell, before its exit hooks (run when the shell ends)."""
-    return sb.staged(f"ENABLED_PLUGINS=gcp-vm\nplugins_host_stage\n{snippet}", **env).ok()
+def passed(stage) -> dict:
+    """What a host stage (the hosted fixture's) hands the container's environment."""
+    return dict(e[len("env:"):].split("=", 1) for e in stage.report.spec if e.startswith("env:"))
 
 
-def test_starts_the_runs_broker_and_hands_over_its_socket_alone(vm_sb):
-    run = stage_then(vm_sb, 'ls "$GCP_VM_DIR/sandbox"; stat -c %a "$GCP_VM_ROOT"', **settings())
-    assert run.mounts == [f"{run_dir(vm_sb)}/sandbox:/run/gcp-vm:ro"]
-    assert run.env == {"GCP_VM_MACHINE_TYPE": "n2-standard-4"}
-    assert not any(SA in entry or "ed25519" in entry for entry in run.spec)
-    assert run.out.split()[-2:] == ["vm.sock", "700"]
-    assert "one n2-standard-4 VM on demand in p/europe-west4" in run.out
+def broker_argv(sb) -> str:
+    """The run's broker's command line, as /proc has it."""
+    pid = int(open(f"{run_dir(sb)}/broker.pid").read())
+    return open(f"/proc/{pid}/cmdline").read().replace("\0", " ")
 
 
-def test_the_broker_shows_the_vm_to_the_web_ui_in_the_file_web_sh_names(vm_sb, described):
-    items = f"{vm_sb.home}/.local/state/claude-sandbox/gcp-vm/items.json"
-    run = stage_then(vm_sb, "tr '\\0' ' ' </proc/$GCP_VM_PID/cmdline", **settings())
-    assert f"--items-file {items}" in run.out
-    assert described("gcp-vm", **settings())["live"] == [items]
+def gone(pid: int) -> bool:
+    """Whether the process has ended (a zombie not reaped yet has)."""
+    try:
+        return open(f"/proc/{pid}/stat").read().rsplit(") ", 1)[1][0] == "Z"
+    except OSError:
+        return True
 
 
-def test_the_project_and_machine_type_come_from_the_settings(vm_sb):
-    run = stage_then(vm_sb, 'sleep 0.5; cat "$GCP_VM_LOG"', **settings(GCP_VM_MACHINE_TYPE="n2-standard-8"))
-    assert run.env == {"GCP_VM_MACHINE_TYPE": "n2-standard-8"}
-    assert "n2-standard-8 in europe-west4, project p" in run.out
+def test_starts_the_runs_broker_and_hands_over_its_socket_alone(vm_sb, hosted, capfd):
+    s = hosted("gcp-vm", **settings())
+    assert f"--owner-pid {os.getpid()} " in broker_argv(vm_sb) + " "  # the run's process: here, the hosted stage's
+    assert [e for e in s.report.spec if e.startswith("mount:")] == [f"mount:ro:/run/gcp-vm:{run_dir(vm_sb)}/sandbox"]
+    assert passed(s) == {"GCP_VM_MACHINE_TYPE": "n2-standard-4"}
+    assert not any(SA in entry or "ed25519" in entry for entry in s.report.spec)
+    assert os.listdir(f"{run_dir(vm_sb)}/sandbox") == ["vm.sock"]
+    assert oct(os.stat(os.path.dirname(run_dir(vm_sb))).st_mode)[-3:] == "700"
+    assert "one n2-standard-4 VM on demand in p/europe-west4" in capfd.readouterr().out
 
 
-def test_the_vms_own_service_account_goes_to_the_broker(vm_sb):
-    run = stage_then(vm_sb, "tr '\\0' ' ' </proc/$GCP_VM_PID/cmdline",
-                     **settings(GCP_VM_VM_AUTH="reader", GCP_VM_SERVICE_ACCOUNT_VM="reader@p.iam.gserviceaccount.com"))
-    assert "--vm-service-account reader@p.iam.gserviceaccount.com" in run.out
-    assert run.env == {"GCP_VM_MACHINE_TYPE": "n2-standard-4"}  # the container is not told the account
-    assert "--vm-service-account" not in stage_then(vm_sb, "tr '\\0' ' ' </proc/$GCP_VM_PID/cmdline", **settings()).out
+def test_the_broker_shows_the_vm_to_the_web_ui_in_the_file_its_source_reads(vm_sb, hosted, viewed):
+    """The runs' VMs, as `live` items of a source every 2 s (what web_live_items read afresh)."""
+    items = vm_sb.home / ".local/state/claude-sandbox/gcp-vm/items.json"
+    hosted("gcp-vm", **settings())
+    assert f"--items-file {items}" in broker_argv(vm_sb)
+    vm_sb.config({"plugins": {"gcp-vm": {"enabled": True}}})
+    vm = {"run_id": "abc123", "ref": "vm", "icon": "vm", "title": "n2-standard-4 in europe-west4-a", "url": ""}
+    items.write_text(json.dumps([vm, "not an item"]))
+    said = viewed(**settings())
+    assert said["live"] == [vm]
+    assert {"plugin": "gcp-vm", "name": "vms", "seconds": 2, "timeout": 30} in said["catalog"]["sources"]
+    items.unlink()
+    assert viewed(**settings())["live"] == []  # no VM yet
+
+
+def test_the_project_and_machine_type_come_from_the_settings(vm_sb, hosted):
+    s = hosted("gcp-vm", **settings(GCP_VM_MACHINE_TYPE="n2-standard-8"))
+    assert passed(s) == {"GCP_VM_MACHINE_TYPE": "n2-standard-8"}
+    for _ in range(50):
+        log = open(f"{run_dir(vm_sb)}/broker.log").read()
+        if "n2-standard-8 in europe-west4, project p" in log:
+            break
+        time.sleep(0.1)
+    assert "n2-standard-8 in europe-west4, project p" in log
+
+
+def test_the_vms_own_service_account_goes_to_the_broker(vm_sb, hosted):
+    s = hosted("gcp-vm", **settings(GCP_VM_VM_AUTH="reader", GCP_VM_SERVICE_ACCOUNT_VM="reader@p.iam.gserviceaccount.com"))
+    assert "--vm-service-account reader@p.iam.gserviceaccount.com" in broker_argv(vm_sb)
+    assert passed(s) == {"GCP_VM_MACHINE_TYPE": "n2-standard-4"}  # the container is not told the account
+    s.finish()
+    hosted("gcp-vm", **settings())
+    assert "--vm-service-account" not in broker_argv(vm_sb)
 
 
 @pytest.mark.parametrize("env,message", [
@@ -86,23 +120,114 @@ def test_the_vms_own_service_account_goes_to_the_broker(vm_sb):
     ({"GCP_VM_SERVICE_ACCOUNT": "x@developer.gserviceaccount.com"}, "cannot tell the project"),
     ({"GCP_VM_CREDENTIAL_FILE": "/nonexistent"}, "credentialFile of authentication 'vms' is not readable"),
 ])
-def test_refuses_what_it_cannot_run_with(vm_sb, env, message):
-    vm_sb.plugin("gcp-vm", **{**settings(), **env}).dies(message)
+def test_refuses_what_it_cannot_run_with(vm_sb, hosted, capfd, env, message):
+    with pytest.raises(StageFailed):
+        hosted("gcp-vm", **{**settings(), **env})
+    err = capfd.readouterr().err
+    assert "Plugin 'gcp-vm': " in err and message in err
 
 
-def test_a_broker_that_cannot_reach_compute_engine_fails_the_start_with_its_log(vm_sb):
+def test_refuses_a_directory_for_the_runs_that_is_not_its_own(vm_sb, hosted, capfd, tmp_path):
+    """The runs' keys go in a directory no one else can enter: a link planted in its place is refused."""
+    (tmp_path / "elsewhere").mkdir()
+    os.symlink(tmp_path / "elsewhere", os.path.dirname(run_dir(vm_sb)))
+    with pytest.raises(StageFailed):
+        hosted("gcp-vm", **settings())
+    assert "is not yours; remove it and run again" in capfd.readouterr().err
+    assert os.listdir(tmp_path / "elsewhere") == []
+
+
+def test_needs_ssh_on_this_machine(vm_sb, hosted, capfd, tmp_path):
+    bare = tmp_path / "no-ssh"  # every command of the stage's PATH but ssh
+    bare.mkdir()
+    for d in vm_sb.env["PATH"].split(os.pathsep):  # the first of a name on PATH, as a lookup finds it
+        for tool in os.scandir(d) if os.path.isdir(d) else []:
+            if tool.name != "ssh" and not os.path.lexists(bare / tool.name):
+                os.symlink(tool.path, bare / tool.name)
+    with pytest.raises(StageFailed):
+        hosted("gcp-vm", **settings(PATH=f"{os.path.dirname(sys.executable)}:{bare}"))
+    assert "the broker needs ssh (openssh-client) on this machine" in capfd.readouterr().err
+
+
+def test_a_broker_that_cannot_reach_compute_engine_fails_the_start_with_its_log(vm_sb, hosted, capfd):
     vm_sb.env["GCP_VM_API"] = "http://127.0.0.1:9/compute/v1"
-    died = vm_sb.plugin("gcp-vm", **settings()).dies("the broker exited during startup")
-    assert "Compute Engine is not reachable" in died.err and "Traceback" not in died.err
+    with pytest.raises(StageFailed):
+        hosted("gcp-vm", **settings())
+    err = capfd.readouterr().err
+    assert "the broker exited during startup" in err
+    assert "Compute Engine is not reachable" in err and "Traceback" not in err
+    assert not os.path.exists(run_dir(vm_sb))  # its exit hook ran all the same
 
 
-def test_the_exit_hook_stops_the_broker_and_removes_the_runs_keys(vm_sb):
-    run = stage_then(vm_sb, 'gcp_vm_stop; kill -0 "$GCP_VM_PID" 2>/dev/null && echo still-running || echo stopped',
-                     **settings())
-    assert run.out.strip().endswith("stopped") and not os.path.exists(run_dir(vm_sb))
+def test_the_exit_hook_stops_the_broker_and_removes_the_runs_keys(vm_sb, hosted):
+    s = hosted("gcp-vm", **settings())
+    pid = int(open(f"{run_dir(vm_sb)}/broker.pid").read())
+    s.finish()
+    assert gone(pid) and not os.path.exists(run_dir(vm_sb))
 
 
-def test_where_the_vms_run_is_the_groups_and_what_vm_the_projects(vm_sb):
+def test_a_broker_the_run_left_running_is_stopped_before_its_new_one_starts(vm_sb, hosted):
+    """A run resumed after its run.sh was killed: the broker of before ends, and its VM with it."""
+    hosted("gcp-vm", **settings())
+    before = int(open(f"{run_dir(vm_sb)}/broker.pid").read())
+    hosted("gcp-vm", **settings())
+    for _ in range(50):
+        if gone(before):
+            break
+        time.sleep(0.1)
+    assert gone(before) and int(open(f"{run_dir(vm_sb)}/broker.pid").read()) != before
+
+
+# A run's host stage over gcp-vm, in a process of its own (the run's), which then waits: what the
+# run's process is to the broker. It prints its stage shell's pid ("stage shell <pid>").
+RUN = """
+import os, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from interfaces.driver.host import config, runs
+from interfaces.plugin.host import api, plugins
+from services.sandbox.host.stage import Stage
+env = dict(os.environ)
+project = config.load_project(env)
+config.apply_settings(env, project)
+root = Path(env["PLUGIN_ROOT"])
+enabled = [p for p in plugins.discover(root) if p.name == "gcp-vm"]
+stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=sys.argv[2], enabled=["gcp-vm"], resume="0")
+loaded = {p.name: api.load(p, root) for p in enabled}
+stage = Stage(runs.STAGE_SH, "host", env=stage_env, callbacks=api.host_callbacks(loaded, root, stage_env))
+print("stage shell", stage.proc.pid, flush=True)
+time.sleep(600)
+"""
+
+
+def test_the_broker_ends_with_the_runs_process_not_with_its_stage_shell(vm_sb):
+    """Its --owner-pid is the run's process, whose death skips the Python exit hooks (stage.py): the
+    broker outlives the stage's shell, and goes (its VM with it) once the run's process is gone."""
+    script, agent = vm_sb.tmp / "run.py", vm_sb.tmp / "agent"
+    script.write_text(RUN)
+    agent.mkdir()
+    run = subprocess.Popen([sys.executable, str(script), str(REPO / "src"), str(agent)], stdout=subprocess.PIPE, text=True,
+                           env=vm_sb._env({"PLUGIN_ROOT": REPO / "plugins", **settings()}))
+    try:
+        shell = int(next(line for line in run.stdout if line.startswith("stage shell ")).split()[-1])
+        assert f"--owner-pid {run.pid} " in broker_argv(vm_sb) + " "
+        broker = int(open(f"{run_dir(vm_sb)}/broker.pid").read())
+        os.kill(shell, signal.SIGKILL)
+        time.sleep(12)  # past the broker's beat (its TICK, 10 s)
+        assert not gone(broker)
+        run.kill()
+        run.wait()
+        for _ in range(250):
+            if gone(broker):
+                break
+            time.sleep(0.1)
+        assert gone(broker)
+    finally:
+        run.kill()
+        run.wait()
+
+
+def test_where_the_vms_run_is_the_groups_and_what_vm_the_projects(vm_sb, hosted):
     """auth, vmAuth, region, project and network are set once for a project group; the switch and the
     VM's size per project. Each authentication's service account fills the stage's variable."""
     reader = "reader@p.iam.gserviceaccount.com"
@@ -119,5 +244,6 @@ def test_where_the_vms_run_is_the_groups_and_what_vm_the_projects(vm_sb):
     env = {"SANDBOX_AUTH_FILE": str(auth), "GCP_VM_AUTH": "vms", "GCP_VM_VM_AUTH": "reader"}
     host_auth.apply_auth(env, [("gcp-vm", json.loads((REPO / "plugins/gcp-vm/plugin.json").read_text())["settings"])])
     assert env["GCP_VM_SERVICE_ACCOUNT"] == SA and env["GCP_VM_SERVICE_ACCOUNT_VM"] == reader
-    run = stage_then(vm_sb, 'echo "region=$GCP_VM_REGION"; tr \'\\0\' \' \' </proc/$GCP_VM_PID/cmdline', **env)
-    assert f"region={fake.REGION}" in run.out and f"--vm-service-account {reader}" in run.out and run.env == {"GCP_VM_MACHINE_TYPE": "n2-standard-8"}
+    s = hosted("gcp-vm", **env)
+    assert f"--region {fake.REGION}" in broker_argv(vm_sb) and f"--vm-service-account {reader}" in broker_argv(vm_sb)
+    assert passed(s) == {"GCP_VM_MACHINE_TYPE": "n2-standard-8"}

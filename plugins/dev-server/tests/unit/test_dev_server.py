@@ -8,7 +8,8 @@ import subprocess
 import time
 
 import pytest
-from support.harness import REPO
+from services.sandbox.host.stage import StageFailed
+from support.harness import REPO, load
 
 @pytest.fixture(autouse=True)
 def demo_role(sb):
@@ -16,31 +17,63 @@ def demo_role(sb):
     sb.env["SANDBOX_DEMO"] = "1"
 
 
+def passed(stage) -> dict:
+    """What a host stage (the hosted fixture's) hands the container's environment."""
+    return dict(e[len("env:"):].split("=", 1) for e in stage.report.spec if e.startswith("env:"))
+
+
+def mounts(stage) -> list:
+    return [e for e in stage.report.spec if e.startswith("mount:")]
+
+
+def until(done, what: str, seconds: float = 20):
+    for _ in range(int(seconds * 10)):
+        if done():
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"{what} never happened")
+
+
+def items_of(sb):
+    return sb.home / ".local/state/claude-sandbox/dev-server/items.json"
+
+
+def published(sb) -> bool:
+    """Whether the run's demo is in the file its source reads: it came up."""
+    return items_of(sb).exists() and "abc123" in items_of(sb).read_text()
+
+
 # --- dev-server ------------------------------------------------------
 
-def test_dev_server_passes_its_command_only_when_configured(sb):
-    assert sb.plugin("dev-server").ok().spec == []
+def test_dev_server_passes_its_command_only_when_configured(sb, hosted):
+    assert hosted("dev-server").report.spec == []
     sb.config({"plugins": {"dev-server": {"command": "pnpm dev --port 3000"}}})
-    run = sb.plugin("dev-server").ok()
-    assert run.env == {"DEV_SERVER_COMMAND": "pnpm dev --port 3000"}
+    assert passed(hosted("dev-server")) == {"DEV_SERVER_COMMAND": "pnpm dev --port 3000"}
 
 
-def test_dev_server_is_not_run_by_a_project_that_says_so(sb):
+def test_dev_server_is_not_run_by_a_project_that_says_so(sb, hosted, capfd):
     """DEV-93: a project whose code is only read, never run: neither in the sandbox (DEV-51) nor as
     the demo (DEV-54), even for a run whose role has one."""
     docker = sb.docker(ports=PORTS)
     docker.running("sandbox-abc123")
     sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "run": False}}})
-    run = sb.plugin("dev-server").ok()
-    assert run.spec == [] and run.env == {} and "the project's server is not run" in run.out
+    s = hosted("dev-server")
+    assert s.report.spec == [] and "the project's server is not run" in capfd.readouterr().out
     assert docker.created() == [] and docker.calls("ps") == []
 
 
 @pytest.mark.parametrize("value", ["yes", "false", "true", 0, 1, [], {}])
-def test_dev_server_refuses_a_run_setting_that_is_not_true_or_false(sb, value):
+def test_dev_server_refuses_a_run_setting_that_is_not_true_or_false(sb, hosted, capfd, value):
     """DEV-94: not taken for off (nor, a string, for on): the run is refused, naming the setting."""
     sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "run": value}}})
-    sb.plugin("dev-server").dies('.plugins["dev-server"].run must be true or false')
+    dies(hosted, capfd, '.plugins["dev-server"].run must be true or false')
+
+
+def dies(hosted, capfd, message, **env):
+    with pytest.raises(StageFailed):
+        hosted("dev-server", **env)
+    err = capfd.readouterr().err
+    assert "Plugin 'dev-server': " in err and message in err, err
 
 
 # --- dev-server's demo container ----------------------------------------------------------
@@ -49,30 +82,31 @@ DEMO = {"plugins": {"dev-server": {"command": "npm run dev -- --host 0.0.0.0 --p
                                    "demoSetup": ["echo $DEMO_TOKEN >.token"]}}}
 
 
-def test_dev_server_demo_needs_a_port_number_and_valid_setup(sb):
+def test_dev_server_demo_needs_a_port_number_and_valid_setup(sb, hosted, capfd):
     sb.config({"plugins": {"dev-server": {"command": "make serve", "port": "web"}}})
-    sb.plugin("dev-server").dies("port must be a port number")
+    dies(hosted, capfd, "port must be a port number (got: 'web')")
     sb.config({"plugins": {"dev-server": {"command": "make serve", "port": 80, "demoSetup": "make creds"}}})
-    sb.plugin("dev-server").dies("demoSetup must be an array of strings")
+    dies(hosted, capfd, "demoSetup must be an array of strings")
 
 
 PORTS = {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]}
 
 
 @pytest.mark.parametrize("demo", ["0", ""])
-def test_dev_server_starts_no_demo_for_a_run_whose_role_has_none(sb, demo):
+def test_dev_server_starts_no_demo_for_a_run_whose_role_has_none(sb, hosted, capfd, demo):
     """DEV-75: a role with `demo` off or unset, or no role: the server runs in the sandbox alone."""
     docker = sb.docker(ports=PORTS)
     docker.running("sandbox-abc123")
     sb.config(DEMO)
-    run = sb.plugin("dev-server", SANDBOX_DEMO=demo).ok()
-    assert run.env == {"DEV_SERVER_COMMAND": DEMO["plugins"]["dev-server"]["command"]} and "no demo container" in run.out
+    s = hosted("dev-server", SANDBOX_DEMO=demo)
+    assert passed(s) == {"DEV_SERVER_COMMAND": DEMO["plugins"]["dev-server"]["command"]}
+    assert "no demo container (the role <none> has no demo)" in capfd.readouterr().out
     assert docker.created() == [] and docker.calls("ps") == []
     sb.config({"plugins": {"dev-server": {"command": "make serve", "port": "web"}}})
-    sb.plugin("dev-server", SANDBOX_DEMO=demo).dies("port must be a port number")  # still checked
+    dies(hosted, capfd, "port must be a port number", SANDBOX_DEMO=demo)  # still checked
 
 
-def test_dev_server_starts_the_demo_once_the_runs_container_runs_not_once_it_is_created(sb):
+def test_dev_server_starts_the_demo_once_the_runs_container_runs_not_once_it_is_created(sb, hosted):
     """Regression (DEV-92): another run's sweep, between the run's container being created and started,
     would take a demo started in between for a leftover. Until it runs, the demo waits."""
     docker = sb.docker(ports=PORTS)
@@ -82,23 +116,19 @@ def test_dev_server_starts_the_demo_once_the_runs_container_runs_not_once_it_is_
     created[0]["State"] = {"Status": "created", "Running": False}
     containers.write_text(json.dumps(created))
     sb.config(DEMO)
-    items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
-    calls = docker.dir / "calls.jsonl"
-    flip = ("import json, sys; p = sys.argv[1]; c = json.load(open(p)); "
-            "c[0]['State'] = {'Status': 'running', 'Running': True}; json.dump(c, open(p, 'w'))")
-    # Asked twice whether it is up, and told it is there but not running: no demo yet (one made meanwhile
-    # ends the wait at once). Then it runs.
-    run = sb.staged(f'ENABLED_PLUGINS=dev-server\nplugins_host_stage\n'
-                    f'until [ "$(grep -c \'"inspect", "--type", "container", "sandbox-abc123"\' "{calls}")" -ge 2 ] '
-                    f'|| grep -q \'^\\["create"\' "{calls}"; do sleep 0.1; done\n'
-                    f'if grep -q \'^\\["create"\' "{calls}"; then echo EARLY; fi\n'
-                    f'python3 -c "{flip}" "{containers}"\n'
-                    f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done').ok()
-    assert "EARLY" not in run.out
+    hosted("dev-server")
+    # Asked twice whether it is up, and told it is there but not running: no demo yet (one made
+    # meanwhile ends the wait at once). Then it runs.
+    asked = lambda: [c for c in docker.calls("inspect") if c[-1] == "sandbox-abc123"]  # noqa: E731
+    until(lambda: len(asked()) >= 2 or docker.created(), "two looks at the run's container")
+    assert docker.created() == []
+    created[0]["State"] = {"Status": "running", "Running": True}
+    containers.write_text(json.dumps(created))
+    until(lambda: published(sb), "the demo")
     assert [c["name"] for c in docker.created()] == ["sandbox-demo-abc123"]
 
 
-def test_dev_server_removes_the_demo_containers_whose_run_has_no_running_session_left(sb):
+def test_dev_server_removes_the_demo_containers_whose_run_has_no_running_session_left(sb, hosted):
     """DEV-92: a crash or a reboot left them; a demo whose run's container runs stays."""
     docker = sb.docker(ports=PORTS)
     for name in ("sandbox-abc123", "sandbox-demo-0a1b2c", "sandbox-ffffff", "sandbox-demo-ffffff", "sandbox-012345",
@@ -110,8 +140,9 @@ def test_dev_server_removes_the_demo_containers_whose_run_has_no_running_session
             c["State"] = {"Status": "exited", "Running": False}
     (docker.dir / "containers.json").write_text(json.dumps(containers))
     sb.config(DEMO)
-    items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
-    sb.staged(f'ENABLED_PLUGINS=dev-server\nplugins_host_stage\nuntil grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done').ok()
+    s = hosted("dev-server")
+    until(lambda: published(sb), "the demo")
+    s.finish()
     removed = [c[-1] for c in docker.calls("rm")]
     assert sorted(removed[:2]) == ["sandbox-demo-012345", "sandbox-demo-0a1b2c"]  # before its own started
     assert removed[2:] == ["sandbox-demo-abc123"]  # its own, gone with the run; run ffffff's demo, and what is no demo, stay
@@ -125,16 +156,17 @@ def binds(create):
     return create["HostConfig"]["Binds"]
 
 
-def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb):
+def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb, hosted):
     (sb.home / ".claude").mkdir()
-    items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
     sb.config(DEMO)
 
-    def demo_run(plugins, home=False):
+    def demo_run(plugins):
         docker = sb.docker(runtimes="runc sysbox-runc", ports=PORTS)
         docker.running("sandbox-abc123")
-        sb.staged(f"ENABLED_PLUGINS='{plugins}'\n" + ("agent_home_stage\n" if home else "") + "plugins_host_stage\n"
-                  f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done', VIRTUALIZATION_DOCKER="1").ok()
+        items_of(sb).unlink(missing_ok=True)
+        s = hosted(plugins, VIRTUALIZATION_DOCKER="1")
+        until(lambda: published(sb), "the demo")
+        s.finish()
         [create] = docker.created()
         return create
 
@@ -144,17 +176,20 @@ def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb):
     assert not any(".claude" in a for a in binds(both))  # the agent's home only with .agentHome
     sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "agentHome": True}}})
     copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
-    assert f"{copy}:/home/node/.claude:rw" in binds(demo_run("dev-server", home=True))  # the run's copy, never ~/.claude
+    home = sb.tmp / "agent/home.sh"  # the agent's home stage (the hosted fixture's agent has none)
+    home.parent.mkdir(exist_ok=True)
+    home.symlink_to(REPO / "agents/claude/home.sh")
+    assert f"{copy}:/home/node/.claude:rw" in binds(demo_run("dev-server"))  # the run's copy, never ~/.claude
+    home.unlink()
     sb.config(DEMO)
     alone = demo_run("dev-server")  # what the sandbox has not, the demo has not either
     assert "Runtime" not in alone["HostConfig"] and not any(".claude" in a for a in binds(alone))
     assert env_of(alone)["DEMO_SERVER_PLUGINS"] == ""
 
 
-def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_not(sb, short_tmp):
+def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_not(sb, hosted, short_tmp):
     """upstream-proxy's routes for siblings reach the demo container, those for the sandbox the
     sandbox, and neither plugin knows the other: the contract's sibling_pass and plugin_spec."""
-    items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
     route = {"port": 18080, "upstream": "http://127.0.0.1:9"}
     sb.config({"plugins": {**DEMO["plugins"], "upstream-proxy": {"routes": [
         {**route, "name": "agent", "containers": "sandbox", "containerEnv": {"API_URL": "agent"}},
@@ -162,29 +197,29 @@ def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_
     docker = sb.docker(ports=PORTS)
     docker.running("sandbox-abc123")
     try:
-        run = sb.staged("ENABLED_PLUGINS='upstream-proxy dev-server'\nplugins_host_stage\n"
-                        f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done\n'
-                        'cat "$CREDENTIAL_PROXY_DIR"/sockets/{sandbox,siblings}/routes', TMPDIR=str(short_tmp)).ok()
+        s = hosted("upstream-proxy dev-server", TMPDIR=str(short_tmp))
+        until(lambda: published(sb), "the demo")
+        [proxy_dir] = short_tmp.glob("credential-proxy-*")
+        routes = [(proxy_dir / f"sockets/{side}/routes").read_text() for side in ("sandbox", "siblings")]
+        s.finish()
     finally:
         for pid_file in short_tmp.glob("credential-proxy-*/proxy.pid"):
             os.kill(int(pid_file.read_text()), signal.SIGKILL)
     [create] = docker.created()
-    [proxy_dir] = short_tmp.glob("credential-proxy-*")
-    assert (run.env["API_URL"], env_of(create)["API_URL"]) == ("agent", "demo")
+    assert (passed(s)["API_URL"], env_of(create)["API_URL"]) == ("agent", "demo")
     # The sandbox's /workspace mirrored on this machine, which the demo serves: the core's, no other plugin's.
     mirror = sb.home / ".agent-workspaces/repo-20260102-abc123"
-    assert run.mounts == [f"{proxy_dir}/sockets/sandbox:/run/credential-proxy/upstream-proxy:ro", f"{mirror}:/workspace"]
+    assert mounts(s) == [f"mount:ro:/run/credential-proxy/upstream-proxy:{proxy_dir}/sockets/sandbox", f"mount:rw:/workspace:{mirror}"]
     assert f"{proxy_dir}/sockets/siblings:/run/credential-proxy/upstream-proxy:ro" in binds(create)
     # Which port is which socket: the routes file beside them, each side its own.
-    assert "18080 agent 1\n18080 demo 1\n🧹 Removing" in run.out
+    assert routes == ["18080 agent 1\n", "18080 demo 1\n"]
     assert not any("sockets/sandbox" in a for a in binds(create))
     assert env_of(create)["DEMO_SERVER_PLUGINS"] == "upstream-proxy"
 
 
-def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, short_tmp):
+def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, hosted, short_tmp):
     """#84: a value the plugins pass the demo container (upstream-proxy's containerEnv, a token) was
     in the argv of jq and of `sandbox_docker spec`/`run`, which every user on the host may read."""
-    items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
     sb.config({"plugins": {**DEMO["plugins"], "upstream-proxy": {"routes": [
         {"port": 18080, "upstream": "http://127.0.0.1:9", "name": "demo", "containers": "siblings",
          "containerEnv": {"API_KEY": "s3cret-value"}}]}}})
@@ -193,16 +228,25 @@ def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, short_tm
     argv_log = sb.tmp / "argv.log"
     for tool in ("jq", "python3"):  # every jq and python3 the stage starts, its argv logged
         sb.stub(tool, f'printf "%s\\n" "$*" >>"{argv_log}"\nexec "{shutil.which(tool)}" "$@"\n')
+    seen = []
+    real_popen = subprocess.Popen.__init__
+
+    def popen(self, args, *a, **kw):  # and every process this one starts (the plugin's sandbox_docker)
+        seen.append(" ".join(map(str, args)) if isinstance(args, (list, tuple)) else str(args))
+        real_popen(self, args, *a, **kw)
+    subprocess.Popen.__init__ = popen
     try:
-        sb.staged("ENABLED_PLUGINS='upstream-proxy dev-server'\nplugins_host_stage\n"
-                  f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done', TMPDIR=str(short_tmp)).ok()
+        s = hosted("upstream-proxy dev-server", TMPDIR=str(short_tmp))
+        until(lambda: published(sb), "the demo")
+        s.finish()
     finally:
+        subprocess.Popen.__init__ = real_popen
         for pid_file in short_tmp.glob("credential-proxy-*/proxy.pid"):
             os.kill(int(pid_file.read_text()), signal.SIGKILL)
     [create] = docker.created()
     assert env_of(create)["API_KEY"] == "s3cret-value"  # it got there
-    assert "sandbox_docker.py" in argv_log.read_text()  # the log saw the calls
-    assert "s3cret-value" not in argv_log.read_text()
+    assert any("sandbox_docker.py run" in a for a in seen)  # the log saw the calls
+    assert "s3cret-value" not in argv_log.read_text() + "\n".join(seen)
 
 
 @pytest.mark.parametrize("bind, name, via_web, url", [
@@ -210,40 +254,70 @@ def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, short_tm
     ("100.64.0.1", "box.vpn", None, "http://box.vpn:49153/"),
     # Behind serve-oauth.sh's sign-in: on loopback alone, linked as the web UI's subdomain it relays.
     ("0.0.0.0", None, "1", "//abc123-5173.{hostport}/")])
-def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(sb, bind, name, via_web, url):
+def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(sb, hosted, bind, name, via_web, url):
     mirror = sb.home / ".agent-workspaces/repo-20260102-abc123"  # made by the core, for this plugin alone
     docker = sb.docker(ports=PORTS)
     docker.running("sandbox-abc123", image="sha256:" + "a" * 64)
     sb.config(DEMO)
-    items = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
     # The container comes up in the background: wait for its link, then the run ends (exit hooks).
-    run = sb.staged(f'ENABLED_PLUGINS=dev-server\nplugins_host_stage\n'
-                    f'until grep -q abc123 "{items}" 2>/dev/null; do sleep 0.1; done; cat "{items}"',
-                    SANDBOX_WEB_BIND=bind, SANDBOX_WEB_NAME=name, SANDBOX_WEB_SUBDOMAINS=via_web).ok()
-    assert run.env == {"DEV_SERVER_COMMAND": DEMO["plugins"]["dev-server"]["command"]}  # the sandbox's own
-    [item] = json.loads(next(line for line in reversed(run.out.splitlines()) if line.startswith("[")))
-    assert item["run_id"] == "abc123" and item["url"] == url and item["demo"] is True  # marked: the dashboard puts it on the branch (WEB-209)
-    assert (item["port"], item["upstream"]) == (5173, ["127.0.0.1", 49153])  # what the web UI relays to
+    s = hosted("dev-server", SANDBOX_WEB_BIND=bind, SANDBOX_WEB_NAME=name, SANDBOX_WEB_SUBDOMAINS=via_web)
+    until(lambda: published(sb), "the demo")
+    [item] = json.loads(items_of(sb).read_text())
+    log = sb.home / ".local/state/claude-sandbox/dev-server/abc123.log"
+    assert f"🧪 dev-server: {url}" in log.read_text()
+    s.finish()
+    assert passed(s) == {"DEV_SERVER_COMMAND": DEMO["plugins"]["dev-server"]["command"]}  # the sandbox's own
+    assert item == {"run_id": "abc123", "ref": "demo", "demo": True, "url": url, "port": 5173,  # marked: the dashboard puts it on the branch (WEB-229)
+                    "upstream": ["127.0.0.1", 49153], "title": "The run's checkout, served by sandbox-demo-abc123"}  # what the web UI relays to
     [create] = docker.created()
     assert f"{mirror}:/workspace:rw" in binds(create)
     assert create["HostConfig"]["PortBindings"] == {
         "5173/tcp": [{"HostIp": "127.0.0.1" if via_web else bind or "127.0.0.1", "HostPort": ""}]}
     assert env_of(create)["DEMO_SERVER_SETUP"] == '["echo $DEMO_TOKEN >.token"]'
+    assert env_of(create)["DEMO_SERVER_COMMAND"] == DEMO["plugins"]["dev-server"]["command"]
+    assert env_of(create)["HOST_UID"] == str(os.getuid())
     assert create["name"] == "sandbox-demo-abc123"
     assert create["Image"] == "sha256:" + "a" * 64  # the run's own image
     assert "Runtime" not in create["HostConfig"] and not any("docker.sock" in a or ".claude" in a for a in binds(create))
     assert [c[-1] for c in docker.calls("rm")] == ["sandbox-demo-abc123"]  # gone with the run
-    assert json.loads(items.read_text()) == []
+    assert json.loads(items_of(sb).read_text()) == [] and not log.exists()
+
+
+def test_dev_server_run_that_ends_before_its_container_runs_starts_no_demo(sb, hosted):
+    """The exit hook stops the wait: no demo is started for a run that is over."""
+    docker = sb.docker(ports=PORTS)
+    sb.config(DEMO)
+    s = hosted("dev-server")
+    until(lambda: docker.calls("inspect"), "a look at the run's container")
+    s.finish()
+    time.sleep(2.5)
+    assert docker.created() == [] and json.loads(items_of(sb).read_text()) == []
+
+
+def test_dev_server_keeps_the_other_runs_demos(sb):
+    """One file for every run: a run's own item replaced or removed, the others' left as they are."""
+    plugin = load("plugins/dev-server/plugin.py")
+    state = items_of(sb).parent
+    state.mkdir(parents=True)
+    plugin.publish(state, "0a1b2c", {"run_id": "0a1b2c", "url": "u1"})
+    plugin.publish(state, "abc123", {"run_id": "abc123", "url": "u2"})
+    plugin.publish(state, "0a1b2c", {"run_id": "0a1b2c", "url": "u3"})
+    assert json.loads(items_of(sb).read_text()) == [{"run_id": "abc123", "url": "u2"}, {"run_id": "0a1b2c", "url": "u3"}]
+    plugin.publish(state, "abc123")
+    assert json.loads(items_of(sb).read_text()) == [{"run_id": "0a1b2c", "url": "u3"}]
+    items_of(sb).write_text("[{\"run_id\": \"0a1b")  # not JSON: started afresh
+    plugin.publish(state, "abc123", {"run_id": "abc123"})
+    assert json.loads(items_of(sb).read_text()) == [{"run_id": "abc123"}]
 
 
 def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_changes(sb, short_tmp):
     work, starts = sb.tmp / "checkout", sb.tmp / "starts"
     (work / ".git").mkdir(parents=True)
     (work / "node_modules").mkdir()
-    shared = sb.tmp / "plugins/a-proxy"  # a plugin host.sh shared with the demo container
+    shared = sb.tmp / "plugins/a-proxy"  # a plugin whose host stage shared with the demo container
     shared.mkdir(parents=True)
     (shared / "agent-init.sh").write_text(f'echo "$ENABLED_PLUGINS" >{sb.tmp}/stage; [ ! -e {work}/.token ]\n')
-    # The routes host.sh shared with it: the credential proxy's sockets, bridged by its forwarder.
+    # The routes its host stage shared with it: the credential proxy's sockets, bridged by its forwarder.
     mounted = short_tmp / "upstream-proxy"
     mounted.mkdir()
     (mounted / "routes").write_text("18080 demo 1\n")
@@ -284,15 +358,25 @@ def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_chang
 
 
 @pytest.mark.parametrize("value", ["yes", "true", "false", 0, 1, [], {}])
-def test_dev_server_demo_takes_the_agents_home_only_when_told_plainly(sb, value):
+def test_dev_server_demo_takes_the_agents_home_only_when_told_plainly(sb, hosted, capfd, value):
     """DEV-66, DEV-95: a string "true" is not taken for on (nor "false" for off), naming the setting."""
     sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "agentHome": value}}})
-    sb.plugin("dev-server").dies('.plugins["dev-server"].agentHome must be true or false')
+    dies(hosted, capfd, '.plugins["dev-server"].agentHome must be true or false')
 
 
+def test_dev_server_shows_each_runs_demo_from_the_file_its_host_stage_writes(sb, viewed):
+    """The runs' demos, as `live` items of a source every 2 s (what web_live_items read afresh): a
+    button in the run's chat, a demo tag on its branch's heading in the dashboard (WEB-229)."""
+    sb.config({"plugins": {"dev-server": {"enabled": True}}})
+    assert viewed()["live"] == []  # no demo yet
+    demo = {"run_id": "abc123", "ref": "demo", "demo": True, "url": "http://{host}:49153/", "port": 5173,
+            "upstream": ["127.0.0.1", 49153], "title": "The run's checkout, served by sandbox-demo-abc123"}
+    items_of(sb).parent.mkdir(parents=True)
+    items_of(sb).write_text(json.dumps([demo, 3]))
+    said = viewed()
+    assert said["live"] == [demo]
+    assert {"plugin": "dev-server", "name": "demos", "seconds": 2, "timeout": 30} in said["catalog"]["sources"]
 
-def test_dev_server_shows_each_runs_demo_from_the_file_its_host_stage_writes(sb, described):
-    assert described("dev-server")["live"] == [str(sb.home / ".local/state/claude-sandbox/dev-server/items.json")]
 
 # --- the server in the sandbox: agent-init.sh and bin/sandbox-server -----------------------
 

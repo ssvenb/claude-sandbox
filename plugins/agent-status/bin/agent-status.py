@@ -7,7 +7,7 @@ iTerm2/WezTerm convention): terminals that do not know it ignore it, xterm.js am
 run with pipes for stdio, so it is written to the terminal of the nearest ancestor that has one —
 the agent's own, which root-init.sh handed to this user.
 
-The webhook is not posted from here: the web server posts it (web.sh), as it alone knows whether
+The webhook is not posted from here: the web server posts it (its status command, plugin.py), as it alone knows whether
 anything still runs in the background.
 
 Never in the way: whatever goes wrong, it prints nothing and exits 0.

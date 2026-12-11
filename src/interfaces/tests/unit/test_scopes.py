@@ -162,7 +162,12 @@ def git(**settings):
     return {"plugins": {"git-workspace": settings}}
 
 
-def test_the_run_takes_the_first_role_its_auth_for_the_projects_group_the_groups_and_the_systems_settings(sb):
+def passed(stage) -> dict:
+    """What a host stage (the hosted fixture's) hands the container's environment."""
+    return dict(e[len("env:"):].split("=", 1) for e in stage.report.spec if e.startswith("env:"))
+
+
+def test_the_run_takes_the_first_role_its_auth_for_the_projects_group_the_groups_and_the_systems_settings(sb, hosted):
     files(sb, {"group": "work", "plugins": {"git-workspace": {"baseBranch": "trunk"}}},
           {"coder": {"briefing": ["Write tests.", "Open a PR."], "groupSettings": per_group()},
            "reviewer": {"groupSettings": per_group({"home": TOKENS["home"]})}}, WORK,
@@ -179,7 +184,7 @@ def test_the_run_takes_the_first_role_its_auth_for_the_projects_group_the_groups
     run = sb.staged('echo "$GH_AUTH $BASE_BRANCH $CA_CERTS_DIR"', SANDBOX_ROLE="coder").ok()
     assert run.out.endswith("w trunk /certs\n")
     for role in ("coder", "reviewer"):
-        assert sb.plugin("git-workspace", SANDBOX_ROLE=role).ok().env["BRANCH_PREFIX"] == "coder"
+        assert passed(hosted("git-workspace", SANDBOX_ROLE=role))["BRANCH_PREFIX"] == "coder"
 
 
 def test_a_roles_target_branch_for_the_projects_group_reaches_the_stages(sb):
@@ -213,11 +218,11 @@ def test_a_target_branch_is_refused_in_a_groups_file(sb):
     sb.staged("true").dies("targetBranch belongs in a role")
 
 
-def test_another_group_takes_the_roles_settings_and_its_own(sb):
+def test_another_group_takes_the_roles_settings_and_its_own(sb, hosted):
     files(sb, {"group": "home"}, {"coder": {"groupSettings": per_group()}}, WORK, {"work": git(userName="W"), "home": git(userName="H")})
     plugins = config.load_project(sb._env({})).config["plugins"]
     assert plugins["token-auth"] == {"tokens": TOKENS["home"]} and plugins["git-workspace"] == {"userName": "H"}
-    assert sb.plugin("git-workspace").ok().env["GIT_USER_NAME"] == "H"
+    assert passed(hosted("git-workspace"))["GIT_USER_NAME"] == "H"
 
 
 def test_without_roles_a_project_runs_as_none(sb):

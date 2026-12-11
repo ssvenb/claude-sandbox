@@ -1,5 +1,5 @@
 // The files a run's checkout changed, beside its chat on a desk and behind a header button on a
-// smaller screen: what host/changes.py says (web_command in ../web.sh), asked again every few
+// smaller screen: what host/changes.py says (its command, api.command in ../plugin.py), asked again every few
 // seconds while the tab is in view. A click on one shows its diff over the chat (FileDiff).
 import { useEffect, useState } from 'react';
 import { askPlugin } from '@ui/api/sessions';

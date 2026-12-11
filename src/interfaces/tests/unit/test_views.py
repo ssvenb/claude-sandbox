@@ -65,6 +65,20 @@ def test_a_source_gives_its_part_of_the_view_from_the_services_environment_less_
     assert said["filters"][0][0] == "tie"
 
 
+def test_a_sources_status_command_is_its_plugins_unless_it_declares_one(sb, polled):
+    """PLG-23, PLG-40: the job's part names the source's status command by its plugin, relative to
+    its directory; a plugin that declared one with api.on_status keeps that one, with a note."""
+    source = "def s(view):\n    return {'on_status': ['host/notify.py', view.config('.webhook', '')]}\n"
+    polled.write("lister", "plugin.py", source + "def register(api):\n    api.source('s', 60, s)\n")
+    said = job(sb, "source", "project", "lister", "s", "30")["ok"]
+    assert said["on_status"] == {"lister": [f"{polled.root}/lister/host/notify.py", ""]}
+    polled.write("lister", "plugin.py", source + "def register(api):\n    api.on_status(['host/declared.py'])\n    api.source('s', 60, s)\n")
+    said = job(sb, "source", "project", "lister", "s", "30")["ok"]
+    assert "on_status" not in said and said["notes"] == [
+        "Plugin 'lister': source 's': returned a status command (on_status), but its plugin declares one with api.on_status: "
+        "the declared one stands, the source's is left out."]
+
+
 def test_a_failing_source_is_an_error_not_a_part(sb, polled):
     """POLL-12: the service keeps the last result, so what failed is the job's error, a web.sh's
     as its die said it."""

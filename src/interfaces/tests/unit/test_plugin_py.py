@@ -190,6 +190,21 @@ def test_a_plugin_pys_helpers_hand_the_sandbox_what_a_host_shs_do(host, sb, take
     s.finish()
 
 
+@pytest.mark.parametrize("home_sh, spec", [
+    ('pass_mount "$HOME_DIR" /home/node/.claude\npass_value AGENT_HOME_SET 1\n', ["mount:rw:/home/node/.claude:{home}", "env:AGENT_HOME_SET=1"]),
+    (None, []),  # an agent without a home stage hands a sibling nothing of it
+])
+def test_a_plugin_pys_agent_home_spec_is_what_the_agents_home_stage_handed_the_sandbox(host, sb, home_sh, spec):
+    """PLG-21: the agent service's AGENT_HOME_SPEC, as a host.sh read it, for a container of the run's
+    beside the sandbox (dev-server's demo, DEV-66): through the run's context, never the stage."""
+    home = sb.tmp / "agent-home"
+    home.mkdir()
+    py = 'import json, os\ndef register(api):\n    api.on_start(lambda run: open(os.environ["LOG"], "a").write(json.dumps(run.agent_home_spec())))\n'
+    s = host({"p": {"py": py}}, agent_files={"home.sh": home_sh} if home_sh else None, HOME_DIR=home)
+    assert json.loads(host.log.read_text()) == [e.replace("{home}", str(home)) for e in spec]
+    s.finish()
+
+
 def test_a_plugin_pys_config_is_its_own_section_any_json_value_or_the_default(host):
     """CFG-14: plugin_config, a jq filter relative to .plugins["<plugin>"]."""
     py = '''

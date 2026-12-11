@@ -125,7 +125,8 @@ def test_run_sh_describes_no_project_any_more(sb, run_sh):
 def test_the_view_describes_the_project_and_starts_nothing(sb, run_sh):
     said = viewed(sb)
     assert said["agent"] == "claude" and "dev-server" in said["plugins"] and said["described"]
-    assert said["live"] == [f"{sb.home}/.local/state/claude-sandbox/dev-server/items.json"]
+    # No demo running: dev-server's source of them (every 2 s) has none.
+    assert said["live"] == [] and {"plugin": "dev-server", "name": "demos", "seconds": 2, "timeout": 30} in said["catalog"]["sources"]
     # Where a run's mirror would be, the core's: a run of this project has none (no plugin asks for it).
     assert said["lists"] == [] and said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
     assert FakeDocker(sb.tmp / "fake-docker").calls() == []

@@ -1,5 +1,5 @@
 // A button with the session's buttons that opens its run's mirrored checkout in VS Code, served by
-// host/vscode.py under /plugins/vs-code/<run id>/ (web_server in ../web.sh), one for each run,
+// host/vscode.py under /plugins/vs-code/<run id>/ (its server, api.server in ../plugin.py), one for each run,
 // in a tab that closes with the session.
 import { useEffect, useRef } from 'react';
 import { message } from '@ui/api/client';

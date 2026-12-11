@@ -1,5 +1,5 @@
-// One changed file's diff, over the chat: what host/changes.py --diff says (web_command diff in
-// ../web.sh), asked once when it opens, so it stays the file as it was when clicked. Side by side on
+// One changed file's diff, over the chat: what host/changes.py --diff says (its command diff,
+// api.command in ../plugin.py), asked once when it opens, so it stays the file as it was when clicked. Side by side on
 // a desk, one column (removed lines above added ones) on a smaller screen; a page of rows at a time.
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { askPlugin } from '@ui/api/sessions';

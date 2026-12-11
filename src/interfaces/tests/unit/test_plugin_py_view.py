@@ -126,6 +126,47 @@ def test_a_source_gives_its_plugins_part_in_web_shs_shape(loaded):
                     "notes": ["first", "second"]}
 
 
+@pytest.mark.parametrize("said, part", [
+    # A command of the plugin's own, as api.on_status takes it: relative to its directory.
+    (["host/notify.py", "https://h", "generic"], {"on_status": {"p": ["{dir}/host/notify.py", "https://h", "generic"]}}),
+    (["/usr/bin/logger", "x"], {"on_status": {"p": ["/usr/bin/logger", "x"]}}),
+    (None, {}),
+    ([], {"notes": ["Plugin 'p': source 's': left out what is not its part of the view: on_status."]}),
+    ("notify.py", {"notes": ["Plugin 'p': source 's': left out what is not its part of the view: on_status."]}),
+    (["notify.py", 1], {"notes": ["Plugin 'p': source 's': left out what is not its part of the view: on_status."]}),
+])
+def test_a_source_may_declare_its_plugins_status_command(loaded, said, part):
+    """PLG-23: what depends on the project's configuration, which register(api) never sees
+    (agent-status's webhook), as a web.sh's web_on_status did: by the plugin's name, its own alone."""
+    a = loaded(f"""
+        def s(view):
+            return {{"on_status": {said!r}}}
+        def register(api):
+            api.source("s", 60, s)
+    """)
+    expected = {"lists": [], "run_items": [], "session_items": [], "live": [], "notes": [], **part}
+    if "on_status" in part:
+        expected["on_status"] = {"p": [a.replace("{dir}", str(loaded.root / "p")) for a in part["on_status"]["p"]]}
+    assert api.SourceCall(a, "s", env(), NONE).part() == expected
+
+
+def test_a_source_of_a_plugin_that_declares_its_status_command_returns_none(loaded):
+    """PLG-40: neither silently wins: the declared one stands, the source's is left out, and a note
+    names the plugin and the source."""
+    a = loaded("""
+        def s(view):
+            return {"on_status": ["host/notify.py", "https://h"], "notes": ["kept"]}
+        def register(api):
+            api.on_status(["host/declared.py"])
+            api.source("s", 60, s)
+    """)
+    part = api.SourceCall(a, "s", env(), NONE).part()
+    assert "on_status" not in part
+    assert part["notes"] == ["kept", "Plugin 'p': source 's': returned a status command (on_status), but its plugin declares "
+                                     "one with api.on_status: the declared one stands, the source's is left out."]
+    assert a.declarations()["on_status"] == {"p": [str(loaded.root / "p/host/declared.py")]}
+
+
 def test_a_sources_view_is_the_projects_without_a_run(loaded, sb):
     """CFG-14: view.config is the plugin's own section, any JSON value; view.env has no RUN_ID."""
     a = loaded("""

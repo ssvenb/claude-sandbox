@@ -456,7 +456,7 @@ def test_the_coupling_this_replaced_would_be_reported():
     """token-auth minted for git-workspace's REPO_URL: had REPO_URL not been the core's, that is what
     the rule says of it."""
     texts = implementation_texts()
-    texts["plugins/git-workspace/host.sh"] += '\nWORKSPACE_REPO=$(git ls-remote --get-url origin)\n'
+    texts["plugins/git-workspace/plugin.py"] += '\nos.environ["WORKSPACE_REPO"] = "origin"\n'
     texts["plugins/token-auth/plugin.py"] += '\ndef mint(request):\n    return request.env.get("WORKSPACE_REPO")\n'
     assert variable_couplings(texts, declared_variables(manifests())) == [
         "plugins/token-auth/plugin.py (plugins/token-auth) reads $WORKSPACE_REPO, which is plugins/git-workspace's"]

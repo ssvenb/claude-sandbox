@@ -1,14 +1,13 @@
 # shellcheck shell=bash
-# Layer 4, the plugin interface, host side: what a plugin's host.sh and web.sh are sourced with,
-# and what sources them. Sourced by the driver interface's stage.sh (bash, on YOUR machine) after
-# the sandbox service's spec.sh, whose helpers (die, pass_env, pass_mount, on_exit, …) a host.sh uses as they
-# are, and after the services (layer 3) a plugin may call.
+# Layer 4, the plugin interface, host side: the shell a plugin.py's host hooks are run from, and the
+# helpers of it they call (api.py beside this file hands them on). Sourced by the driver interface's
+# stage.sh (bash, on YOUR machine) after the sandbox service's spec.sh, whose helpers (die,
+# pass_env, pass_mount, on_exit, …) a plugin.py's run calls as they are, and after the services
+# (layer 3) a plugin may call.
 #
 # A plugin is a directory under plugins/ with a plugin.json manifest and optional lifecycle
 # scripts, one per privilege stage:
-#   plugin.py      its host side in Python (plugins.py and api.py beside this file), or else:
-#   host.sh        sourced here, on the host — validates config, adds to SANDBOX_SPEC
-#   web.sh         sourced here, on the host, for a driver that shows the project (the web UI)
+#   plugin.py      its host side, in Python (plugins.py and api.py beside this file)
 #   root-init.sh   sourced in the container as root: setup that needs root, not a boundary
 #   agent-init.sh  sourced in the container as the unprivileged 'node' user
 #
@@ -28,171 +27,39 @@
 . "$(dirname "${BASH_SOURCE[0]}")/../../../services/credproxy/host/credential-proxy.sh"
 # shellcheck source=src/services/delegation/host/delegation.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../../../services/delegation/host/delegation.sh"
-# shellcheck source=src/interfaces/plugin/host/config.sh
-. "$(dirname "${BASH_SOURCE[0]}")/config.sh"
 
 PLUGIN_ROOT="${PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)/plugins}"
 # Space-separated, priority-ordered names of the plugins that run, as plugins.py resolved them.
 ENABLED_PLUGINS="${ENABLED_PLUGINS:-}"
 
-# --- helpers available to plugin web.sh scripts --------------------------------------------
-#
-# The web UI knows nothing about any plugin: it draws what the enabled plugins of a project
-# describe here, and the page code they bring themselves (web_command, web_server). WEB_JSON is one
-# plugin's part of that description (its web.sh is sourced alone, in a shell of its own:
-# plugins_web_source), which the polling service composes with the others' (its compose.py) into
-# the project's view.
-
 # Where every run's mirror of /workspace is on this machine (see workspace_mirror): no setting, the
 # driver interface's (plugins.py's workspace_mirrors, which the view's checkout is made from too).
 WORKSPACE_MIRRORS="${WORKSPACE_MIRRORS:?the driver interface hands the stages WORKSPACE_MIRRORS}"
-# The plugin's part; `filters` its tie and map filters, recorded for the composer (web_tie_items).
-WEB_JSON='{"lists":[],"notes":[],"session_items":[],"run_items":[],"live":[],"commands":{},"servers":{},"filters":[]}'
-
-# The page has two places for what a plugin shows: a section of the project's band (web_list),
-# and a session's own row (web_session_item, web_run_items,
-# web_tie_items). An item is {title, url} plus optional `ref` (a short id shown first, "#12"),
-# `note` ("Draft"), `status` ("ok", "fail" or "pending", e.g. a pull request's CI; "done",
-# e.g. a merged one) with its `status_text`, `icon` (one the page draws before the ref: "vm"), and anything a later plugin may want to read, such as the `branch` of a pull
-# request. On a session's row it is a button opening `url` in a tab of its own, showing its status
-# mark and `ref`.
-#
-# `on_delete` ({ask, action, arg}) offers to tidy an item up when its run's session is deleted:
-# the page asks `ask` (a yes/no question, "Close pull request #12?"), and only on a yes runs
-# the polling service's action (the driver interface's `views.py job action`), which sources the listing plugin's web.sh with
-# WEB_ACTION and WEB_ACTION_ARG set (see plugins_web_action). The listing helpers stamp the
-# plugin's name into it.
-
-# _web_items <json-array>: the items, each `on_delete` stamped with the plugin that listed it.
-_web_items() {
-  jq -c --arg plugin "${PLUGIN_NAME:-}" 'map(if .on_delete then .on_delete.plugin = $plugin else . end)' <<<"$1"
-}
-
-# web_list <title> <json-array>: a section of links on the project's band. `start` ({label, task, role?})
-# puts a button on an item that starts a session with `task` as the agent's first message, as
-# `role` where it names one (else the page asks for one).
-web_list() {
-  WEB_JSON=$(jq -c --arg title "$1" --argjson items "$(_web_items "$2")" \
-    '.lists += [{title: $title, items: $items}]' <<<"$WEB_JSON")
-}
-
-# web_run_items <json-array>: items that show only for a run: once a later plugin ties one to a
-# run (web_tie_items), on the row of that run's session while the page lists one. With no session
-# of the run listed, an item naming a `section` ("Pull requests": a run's open one) shows under
-# that title on the project's panel, with a Resume button; any other, nowhere. Never untied.
-web_run_items() {
-  WEB_JSON=$(jq -c --argjson items "$(_web_items "$1")" '.run_items += $items' <<<"$WEB_JSON")
-}
-
-# web_session_item <run_id> <json-item>: an element on that run's session row, shown while the
-# page lists a session of the run.
-web_session_item() {
-  WEB_JSON=$(jq -c --arg run_id "$1" --argjson item "$(_web_items "[$2]")" \
-    '.session_items += [$item[0] + {run_id: $run_id}]' <<<"$WEB_JSON")
-}
-
-# web_live_items <file>: a JSON array of items, each with its `run_id`, that the web server re-reads
-# on every poll of the page and puts on the row of that run's running session — for what comes and
-# goes within seconds (a port a session's server publishes), where waiting for the project to be
-# described again would not do. A `url` may say `{host}` for the name the page was opened by (`{hostport}`: with its port). The
-# file need not exist yet.
-web_live_items() { WEB_JSON=$(jq -c --arg file "$1" '.live += [$file]' <<<"$WEB_JSON"); }
-
-# web_poll <seconds>: has the web server describe the project again at least this often, with or
-# without a page open — for what a plugin watches (a pull request's CI) rather than merely shows.
-# The shortest interval any plugin of the project asked for counts; the server allows no less
-# than 10 seconds.
-web_poll() {
-  [[ $1 =~ ^[0-9]+$ ]] || die "Plugin '${PLUGIN_NAME:-?}': web_poll takes seconds, got '$1'."
-  WEB_JSON=$(jq -c --argjson s "$1" '.poll = ([.poll // $s, $s] | min)' <<<"$WEB_JSON")
-}
-
-# web_on_status <command> [args…]: what the web server runs, on this machine, each time the status
-# of one of the project's sessions changes as the page shows it (idle with background tasks running
-# is working), with {project, run_id, session, url, status, before} as JSON on stdin: `url` is the
-# session's page, `status` and `before` are starting, working, idle, question, or null once it ended.
-web_on_status() {
-  WEB_JSON=$(jq -c --arg plugin "$PLUGIN_NAME" '.on_status[$plugin] = $ARGS.positional' --args -- "$@" <<<"$WEB_JSON")
-}
-
-# web_branches <json-array>: branches of the project's remote, for the start box to put a session
-# on: each {branch, date} (the name; its last commit's time, ISO 8601). A later plugin may tie each
-# to a run (web_tie_items, which reads `.branch`).
-web_branches() { WEB_JSON=$(jq -c --argjson b "$1" '.branches += $b' <<<"$WEB_JSON"); }
-
-# web_branches_failed <text>: why the project's branches could not be listed (the start box says so).
-web_branches_failed() { WEB_JSON=$(jq -c --arg why "$1" '.branches_error = $why' <<<"$WEB_JSON"); }
-
-# web_note <text>: one line shown with the project, for what kept a plugin from listing anything.
-web_note() { WEB_JSON=$(jq -c --arg note "$1" '.notes += [$note]' <<<"$WEB_JSON"); }
-
-# web_map_items <jq-filter>: rewrite every item of the plugins of a lower priority. Recorded: the
-# composer applies it once every plugin's part is in (PLG-30, PLG-31).
-web_map_items() { WEB_JSON=$(jq -c --arg filter "$1" '.filters += [["map", $filter]]' <<<"$WEB_JSON"); }
-
-# web_tie_items <jq-filter>: hand each item and branch of the plugins of a lower priority to the run
-# the filter names for it (a RUN_ID; null or "" leaves the item where it is). A tied item of a
-# section moves from it to its run's session row while the page lists a session of that run; with
-# none, it stays in its section with a Resume button. A tied run item (web_run_items) shows on that
-# row, or with no session listed under the `section` it names, if any. Recorded, as web_map_items.
-web_tie_items() { WEB_JSON=$(jq -c --arg filter "$1" '.filters += [["tie", $filter]]' <<<"$WEB_JSON"); }
-
-# web_action_done: in a web action (WEB_ACTION set), says the plugin did it. Without it the action
-# failed, the first web_note saying why.
-web_action_done() { WEB_ACTION_DONE=1; }
-
-# A plugin draws its own part of the page in plugins/<name>/web/index.tsx (see web/src/plugins.ts),
-# and asks the web server for what it needs through these two.
-
-# web_command <name> <command> [args…]: what the web server runs in a run's checkout (its mirror: workspace_mirror)
-# when the plugin's page code asks (GET /api/sessions/<id>/plugins/<plugin>/commands/<name>[?arg=<value>]),
-# the page's arg in place of a last argument `{arg}`, which a command that takes one declares (one
-# that does not is refused it): data the command must check, never take as a flag.
-# The JSON it prints is the answer.
-web_command() {
-  WEB_JSON=$(jq -c --arg plugin "$PLUGIN_NAME" --arg name "$1" '.commands[$plugin][$name] = $ARGS.positional' \
-    --args -- "${@:2}" <<<"$WEB_JSON")
-}
-
-# web_server <command> [args…]: an HTTP server of the plugin's for a run, which the web server starts
-# on the first request under /plugins/<plugin>/<run id>/ and passes every such request to, behind its
-# own guard. One for each run, named in WEB_RUN_ID. It listens on the unix socket WEB_SOCKET names,
-# its paths under WEB_BASE. Once the run's last session is deleted it is stopped, and the command is
-# run once more with WEB_DELETE=1 (and WEB_RUN_ID), to remove whatever it kept for the run.
-web_server() {
-  WEB_JSON=$(jq -c --arg plugin "$PLUGIN_NAME" '.servers[$plugin] = $ARGS.positional' --args -- "$@" <<<"$WEB_JSON")
-}
 
 # --- framework -----------------------------------------------------------------------------
 
-# Each enabled plugin's host stage, in priority order (ENABLED_PLUGINS', ties by name), whichever
-# the language: a plugin.py's on_start hooks, which stage.py runs in its process (api.py beside
-# this file has them registered as "host:<plugin>"), or its host.sh, sourced here. Either may validate its
-# config and add to SANDBOX_SPEC; which entries each one added is the sandbox service's to keep
-# (spec_owner), for plugin_spec. A plugin never has both (plugins.py refuses it).
+# Each enabled plugin's host stage, in priority order (ENABLED_PLUGINS', ties by name): its
+# plugin.py's on_start hooks, which stage.py runs in its process (api.py beside this file has them
+# registered as "host:<plugin>"). They may validate its config and add to SANDBOX_SPEC; which
+# entries each one added is the sandbox service's to keep (spec_owner), for plugin_spec. A plugin
+# without a plugin.py hands nothing, but has its turn all the same: a sibling still takes its
+# container stages (plugin_siblings).
 plugins_host_stage() {
-  # A name no host.sh uses: they are sourced into this function, and may set any other.
-  local _plugins_host_name
-  for _plugins_host_name in $ENABLED_PLUGINS; do
-    PLUGIN_NAME="$_plugins_host_name"
-    PLUGIN_DIR="$PLUGIN_ROOT/$_plugins_host_name"
-    spec_owner "$PLUGIN_NAME" "Plugin '$PLUGIN_NAME'"
-    if [ -f "$PLUGIN_DIR/plugin.py" ]; then
-      stage_callback "host:$PLUGIN_NAME"
-    elif [ -f "$PLUGIN_DIR/host.sh" ]; then
-      # shellcheck disable=SC1091  # path resolved at runtime
-      . "$PLUGIN_DIR/host.sh"
+  local name
+  for name in $ENABLED_PLUGINS; do
+    spec_owner "$name" "Plugin '$name'"
+    if [ -f "$PLUGIN_ROOT/$name/plugin.py" ]; then
+      stage_callback "host:$name"
     fi
     spec_owner
   done
-  unset PLUGIN_NAME PLUGIN_DIR
 }
 
 # --- the workspace mirror ------------------------------------------------------------------------
 
 # workspace_mirror: mirror the container's /workspace into a directory on this machine, one per run
-# under WORKSPACE_MIRRORS, for a host.sh that needs it (to open it in an editor, to serve it from a
-# container beside the sandbox), and say where in WORKSPACE_MIRROR. Made by the first host.sh that
+# under WORKSPACE_MIRRORS, for a plugin that needs it (to open it in an editor, to serve it from a
+# container beside the sandbox), and say where in WORKSPACE_MIRROR. Made by the first plugin that
 # calls it, the same mirror for every later one: the core's, so that no plugin needs another for it.
 # It only supplies the storage: what fills /workspace is up to the plugins.
 WORKSPACE_MIRROR=""
@@ -269,44 +136,8 @@ plugin_spec() {
   local name
   for name in "$@"; do
     spec_staged "$name" \
-      || die "Plugin '${PLUGIN_NAME:-?}' wants what '$name' hands the sandbox, but '$name' is not enabled or comes after it."
+      || die "$(_spec_who) wants what '$name' hands the sandbox, but '$name' is not enabled or comes after it."
   done
   spec_of "$@"
   PLUGIN_SPEC=(${SPEC_OF[@]+"${SPEC_OF[@]}"})
-}
-
-# plugins_web_source <plugin>: sources that enabled plugin's web.sh, alone, so it describes its part
-# of the page in WEB_JSON: a source of its own, whose part the driver interface composes with the
-# other plugins' (their order, ties and maps are the composer's).
-plugins_web_source() {
-  case " $ENABLED_PLUGINS " in
-    *" $1 "*) ;;
-    *) die "Plugin '$1' is not enabled for this project." ;;
-  esac
-  PLUGIN_NAME="$1"
-  PLUGIN_DIR="$PLUGIN_ROOT/$1"
-  [ -f "$PLUGIN_DIR/web.sh" ] || die "Plugin '$1' has no web.sh."
-  # shellcheck disable=SC1091  # path resolved at runtime
-  . "$PLUGIN_DIR/web.sh"
-  unset PLUGIN_NAME PLUGIN_DIR
-}
-
-# plugins_web_action <plugin> <action> <arg>: what the page asked for when a session was deleted
-# (an item's `on_delete`, after a yes): sources that plugin's web.sh alone, with WEB_ACTION and
-# WEB_ACTION_ARG set, and fails unless it called web_action_done.
-plugins_web_action() {
-  case " $ENABLED_PLUGINS " in
-    *" $1 "*) ;;
-    *) die "Plugin '$1' is not enabled for this project." ;;
-  esac
-  PLUGIN_NAME="$1"
-  PLUGIN_DIR="$PLUGIN_ROOT/$1"
-  [ -f "$PLUGIN_DIR/web.sh" ] || die "Plugin '$1' has no web.sh."
-  # shellcheck disable=SC2034  # read by the plugin's web.sh
-  WEB_ACTION="$2" WEB_ACTION_ARG="$3" WEB_ACTION_DONE=0
-  # shellcheck disable=SC1091  # path resolved at runtime
-  . "$PLUGIN_DIR/web.sh" || true
-  unset PLUGIN_NAME PLUGIN_DIR WEB_ACTION WEB_ACTION_ARG
-  [ "$WEB_ACTION_DONE" = 1 ] ||
-    die "$(jq -r '.notes[0] // empty' <<<"$WEB_JSON" | grep . || echo "$1 did not do '$2'")"
 }

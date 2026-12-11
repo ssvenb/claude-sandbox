@@ -1,6 +1,5 @@
 """What the plugins' tests share: a fake GitHub API with a GitHub App, a run's host stage over real
-plugins, the project's view (the polling service's jobs, composed as it composes them), and a bash
-web stage's JSON."""
+plugins, and the project's view (the polling service's jobs, composed as it composes them)."""
 import http.server
 import json
 import shutil
@@ -171,24 +170,6 @@ def credentials_of(stage) -> dict:
 
 
 @pytest.fixture
-def described(sb):
-    """Run the web stage of the given plugins (each web.sh alone, as the polling service's jobs do), composed
-    in their order with their tie and map filters; the JSON they describe the project with."""
-    def run(plugins, **env):
-        out, parts = sb.tmp / "web.json", []
-        root = Path(sb._env(env).get("PLUGIN_ROOT") or REPO / "plugins")
-        for name in plugins.split():
-            if not (root / name / "web.sh").is_file():
-                continue
-            sb.staged(f"ENABLED_PLUGINS='{plugins}'\nplugins_web_source {name}\nprintf '%s' \"$WEB_JSON\" >'{out}'",
-                      **env).ok()
-            view = json.loads(out.read_text())
-            parts.append({"owner": name, "view": view, "filters": view.pop("filters")})
-        return compose.compose(parts)
-    return run
-
-
-@pytest.fixture
 def relocated(sb):
     """A plugin's container stage (its agent-init.sh, or a part's: "token-auth/gcp-service-account") as stage() sources it, but with the container's
     own paths in it (/workspace, /run/credentials, …) swapped for the ones given: {path: instead}."""
@@ -218,10 +199,15 @@ def register(api):
     api.action("close", close)
     api.command("changes", ["host/changes.py", "{arg}"])
 """),
-    "tier": (20, "web.sh", """web_tie_items 'if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end'
-web_list Bash '[{"title": "b", "url": "ub"}]'
-web_poll 120
-if [ "${WEB_ACTION:-}" = sweep ]; then echo "swept $WEB_ACTION_ARG" >>"$LOG"; web_action_done; fi
+    "tier": (20, "plugin.py", """
+def listed(view):
+    return {"lists": [{"title": "Tier", "items": [{"title": "b", "url": "ub"}]}]}
+def sweep(view, arg):
+    open(view.env["LOG"], "a").write(f"swept {arg}\\n")
+def register(api):
+    api.tie('if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end')
+    api.source("listed", 120, listed)
+    api.action("sweep", sweep)
 """),
     "broken": (40, "plugin.py", "def register(api):\n    raise RuntimeError('no App key')\n"),
 }
@@ -229,10 +215,9 @@ if [ "${WEB_ACTION:-}" = sweep ]; then echo "swept $WEB_ACTION_ARG" >>"$LOG"; we
 
 @pytest.fixture
 def polled(sb):
-    """A project, "project" of the projects directory sb.tmp, with plugins of both kinds in priority
-    order: lister (plugin.py: a source "pulls", an action "close", a command), tier (web.sh: ties by
-    branch, lists a section, asks for 120 s, does the action "sweep"), broken (plugin.py: register
-    raises). What the polling service's jobs and service are run with: sb.env, as updated here.
+    """A project, "project" of the projects directory sb.tmp, with plugins in priority order: lister
+    (a source "pulls", an action "close", a command), tier (ties by branch, a source "listed" every
+    120 s listing a section, an action "sweep"), broken (register raises). What the polling service's jobs and service are run with: sb.env, as updated here.
     `.write(name, file, text)` rewrites a plugin's file."""
     root = sb.tmp / "plugins"
     for name, (priority, file, text) in POLLED.items():

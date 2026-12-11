@@ -34,8 +34,8 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **SEC-18** Where `data-mounts` is switched on, the sandbox shall hand the container the project's own directory under `~/.local/share/claude-sandbox/data` and nothing else, read-only if the user says so.
 - **SEC-19** While `data-mounts` is not switched on, the sandbox shall mount no data directory.
 - **SEC-20** The sandbox shall document that `data-mounts` gives the agent exactly that part of the host by design, and that it should be switched on only for what the user would let the agent run on their machine.
-- **SEC-28** The sandbox shall run plugin code on the host (a `plugin.py`, a `host.sh`, a `web.sh`) only from the plugins of the checkout it runs from, as the user: a plugin is trusted as the sandbox itself is, and never anything the container wrote or names (SEC-11).
-- **SEC-29** The sandbox shall run a run's `plugin.py` host hooks in that run's host-stage process, all the run's plugins together, so that a run's plugins are no more apart from each other than `host.sh` files sourced into one shell, and no plugin of one run shares a process with another run's.
+- **SEC-28** The sandbox shall run plugin code on the host (a `plugin.py`) only from the plugins of the checkout it runs from, as the user: a plugin is trusted as the sandbox itself is, and never anything the container wrote or names (SEC-11).
+- **SEC-29** The sandbox shall run a run's `plugin.py` host hooks in that run's host-stage process, all the run's plugins together, so that a run's plugins share one process with no boundary between them, and no plugin of one run shares a process with another run's.
 - **SEC-30** The polling service shall import no plugin code itself: each source and action call shall run in a process of its own (POLL-10), killed at its timeout, so that a plugin's call can neither hold the service nor read another project's view or tokens from its memory.
 
 ## Installation and running › The host services' environment

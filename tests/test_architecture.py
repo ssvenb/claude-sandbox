@@ -331,7 +331,7 @@ STAGE_ENV = frozenset("""
     HOME PATH TMPDIR PWD
     REPO_URL WORKSPACE_MIRROR WORKSPACE_MIRRORS RUN_ID RUN_DATE RESUME AGENT ENABLED_PLUGINS PROJECT_CONFIG_FILE PROJECT_CONFIG_JSON
     SANDBOX_AUTH_FILE SANDBOX_ROLE SANDBOX_DEMO PLUGIN_ROOT PLUGIN_NAME PLUGIN_DIR AGENT_ROOT AGENT_DIR
-    SANDBOX_SPEC BUILD_ARGS PLUGIN_SPEC WEB_JSON WEB_ACTION WEB_ACTION_ARG CREDENTIAL_PROXY_DIR AGENT_HOME_SPEC
+    SANDBOX_SPEC BUILD_ARGS PLUGIN_SPEC CREDENTIAL_PROXY_DIR AGENT_HOME_SPEC
     SANDBOX_WEB_BIND SANDBOX_WEB_NAME SANDBOX_WEB_SUBDOMAINS
     HOST_UID RUN_BRANCH TARGET_BRANCH AGENT_UI AGENT_TASK AGENT_PROMPT AGENT_LAUNCH_CMD AGENT_MCP_SERVERS SANDBOX_LIB SANDBOX_NODE
     SANDBOX_GROUP PUSH_PATHS AGENT_MODEL AGENT_EFFORT
@@ -420,10 +420,10 @@ def test_no_plugin_or_agent_reads_another_ones_variables():
 
 
 @pytest.mark.parametrize("path, text, sets, reads", [
-    ("plugins/a/host.sh", 'FOO=1\nexport BAR="$FOO"\nlocal BAZ\ndeclare -A QUX=()\nX+=(y)\n', {"FOO", "BAR", "X", "QUX"}, {"FOO"}),
-    ("plugins/a/host.sh", 'for NAME in a b; do echo "${NAME} ${#LIST[@]} ${!REF}"; done\nread -r ONE TWO <f\n',
+    ("plugins/a/agent-init.sh", 'FOO=1\nexport BAR="$FOO"\nlocal BAZ\ndeclare -A QUX=()\nX+=(y)\n', {"FOO", "BAR", "X", "QUX"}, {"FOO"}),
+    ("plugins/a/agent-init.sh", 'for NAME in a b; do echo "${NAME} ${#LIST[@]} ${!REF}"; done\nread -r ONE TWO <f\n',
      {"NAME", "ONE", "TWO"}, {"NAME", "LIST", "REF"}),
-    ("plugins/a/host.sh", '# $COMMENTED=1 is no use\nlower=1; echo "$lower"\n', set(), set()),
+    ("plugins/a/agent-init.sh", '# $COMMENTED=1 is no use\nlower=1; echo "$lower"\n', set(), set()),
     ("plugins/a/host/x.py", 'import os\nos.environ["SET"] = "1"\nos.environ.get("GOT"), os.environ["ALSO"], os.getenv("THIRD")\n',
      {"SET"}, {"SET", "GOT", "ALSO", "THIRD"}),
     ("plugins/a/plugin.py", 'def start(run):\n    run.env["GOT"], run.env.get("ALSO"), environment["NOT"]\n', set(), {"GOT", "ALSO"}),
@@ -441,15 +441,15 @@ def test_a_variable_is_its_setters_or_its_declarers():
 
 
 def test_reading_another_ones_variable_is_reported_and_the_cores_or_ones_own_is_not():
-    texts = {"plugins/setter/host.sh": "SHARED_URL=https://x\nexport MINE=1\n",
-             "plugins/reader/host.sh": 'echo "$SHARED_URL $MINE $REPO_URL $HOME $UNKNOWN $THEIR_SETTING"\nMINE=2\n',
+    texts = {"plugins/setter/agent-init.sh": "SHARED_URL=https://x\nexport MINE=1\n",
+             "plugins/reader/agent-init.sh": 'echo "$SHARED_URL $MINE $REPO_URL $HOME $UNKNOWN $THEIR_SETTING"\nMINE=2\n',
              "agents/a/host.sh": 'echo "${SHARED_URL:-}"\n',
              "src/services/x/host/x.sh": 'NOT_AN_IMPLEMENTATIONS=1\n'}
     declared = {"THEIR_SETTING": {"plugins/setter"}, "REPO_URL": {"plugins/setter"}}
     assert variable_couplings(texts, declared) == [
         "agents/a/host.sh (agents/a) reads $SHARED_URL, which is plugins/setter's",
-        "plugins/reader/host.sh (plugins/reader) reads $SHARED_URL, which is plugins/setter's",
-        "plugins/reader/host.sh (plugins/reader) reads $THEIR_SETTING, which is plugins/setter's"]
+        "plugins/reader/agent-init.sh (plugins/reader) reads $SHARED_URL, which is plugins/setter's",
+        "plugins/reader/agent-init.sh (plugins/reader) reads $THEIR_SETTING, which is plugins/setter's"]
 
 
 def test_the_coupling_this_replaced_would_be_reported():
@@ -624,17 +624,17 @@ def test_what_may_use_what(user, used, ok):
     ("plugins/git-workspace/host/x.py", '"""Reads src/broker/broker.py."""\n# src/broker too\n', {}),
     ("plugins/git-workspace/agent-init.sh", "x=$(agent_meta .git)\n", {"interfaces/agent": "calls agent_meta"}),
     ("plugins/git-workspace/agent-init.sh", "# agent_meta is the agent's\nagent_brief hi\n", {"services/agent": "calls agent_brief"}),
-    ("plugins/git-workspace/host.sh", '. "$PLUGIN_ROOT/token-auth/host.sh"\n', {"plugins/token-auth": "names the path $PLUGIN_ROOT/token-auth"}),
+    ("plugins/git-workspace/agent-init.sh", '. "$PLUGIN_ROOT/token-auth/agent-init.sh"\n', {"plugins/token-auth": "names the path $PLUGIN_ROOT/token-auth"}),
     ("plugins/git-workspace/agent-init.sh", 'jq .git /opt/agents/claude/agent.json\n', {"agents/claude": "names the path agents/claude"}),
-    ("plugins/git-workspace/host.sh", '. "$PLUGIN_ROOT/$name/host.sh"; ls "$PLUGIN_DIR/host"\n', {}),
-    ("agents/claude/host.sh", 'plugin_config .x\n', {"interfaces/plugin": "calls plugin_config"}),
+    ("plugins/git-workspace/agent-init.sh", '. "$PLUGIN_ROOT/$name/agent-init.sh"; ls "$PLUGIN_DIR/host"\n', {}),
+    ("agents/claude/host.sh", 'workspace_mirror\n', {"interfaces/plugin": "calls workspace_mirror"}),
     ("src/orchestration/container/entrypoint.sh", '. "$SANDBOX_LIB/interfaces/driver/container/root-stage.sh"\n',
      {"interfaces/driver": "names the path interfaces/driver/container"}),
     ("src/interfaces/driver/container/agent-stage.sh", "credential_proxy_forward\n", {"services/credproxy": "calls credential_proxy_forward"}),
     ("agents/claude/chat.mjs", "// plugins/token-auth\nimport(`${lib}/services/agent/container/chat-bridge.mjs`)\n",
      {"services/agent": "names the path services/agent/container"}),
     # The sandbox service, by the file used: a stage helper, or the sandbox itself.
-    ("plugins/git-workspace/host.sh", 'pass_mount "$dir" /workspace\n', {SANDBOX_SERVICE: "calls pass_mount"}),
+    ("agents/claude/host.sh", 'pass_mount "$dir" /workspace\n', {SANDBOX_SERVICE: "calls pass_mount"}),
     ("plugins/git-workspace/host/x.py", "from services.sandbox.host import docker\n", {SANDBOX_SERVICE: "imports services.sandbox.host.docker"}),
     ("plugins/git-workspace/host/x.py", "from services.sandbox.host.docker import connect\n", {SANDBOX_SERVICE: "imports services.sandbox.host.docker"}),
     ("plugins/git-workspace/host/x.py", "from services.sandbox.host import sandbox\n", {SANDBOX_API: "imports services.sandbox.host.sandbox"}),
@@ -646,7 +646,7 @@ def test_what_may_use_what(user, used, ok):
      {SANDBOX_SERVICE: "names the path services/sandbox/host/spec.sh"}),
     ("src/services/credentials/host/credentials.sh", 'python3 "$here/../../../services/sandbox/host/sandbox.py"\n',
      {SANDBOX_API: "names the path services/sandbox/host/sandbox.py"}),
-    ("plugins/git-workspace/host.sh", 'ls "$SANDBOX/src/services/sandbox"\n', {SANDBOX_API: "names the path src/services/sandbox"}),
+    ("agents/claude/host.sh", 'ls "$SANDBOX/src/services/sandbox"\n', {SANDBOX_API: "names the path src/services/sandbox"}),
     ("src/services/sandbox/host/sandbox.py", "from services.sandbox.host.stage import Stage\nimport sandbox_docker\n",
      {"orchestration": "imports sandbox_docker"}),
     ("src/interfaces/driver/host/x.py", "from common.host import Die\n", {COMMON: "imports common.host"}),
@@ -681,3 +681,9 @@ def test_a_break_of_the_layering_would_be_reported():
                        ("drivers/web/domain/x.py", "from common.host import Die\n")):
         used = uses(path, text, patterns, functions)
         assert used and not all(allowed(component_of(path), c) for c in used), path
+
+
+def test_every_plugins_host_side_is_its_plugin_py_alone():
+    """PLG-37: no plugin under plugins/ has a host.sh or a web.sh."""
+    bash = sorted(str(p.relative_to(REPO)) for name in ("host.sh", "web.sh") for p in (REPO / "plugins").glob(f"*/{name}"))
+    assert bash == []

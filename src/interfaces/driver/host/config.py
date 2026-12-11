@@ -91,7 +91,7 @@ class Project:
         return bool(spec.get("withoutRole")) == self.without_role
 
     def plugin_setting(self, plugin: str, key: str) -> str:
-        """One scalar of a plugin's section, "" when unset — as project_plugin_setting reads it."""
+        """One scalar of a plugin's section, "" when unset, as jq's tostring spells it."""
         section = _or(_or((self.config or {}).get("plugins"), {}).get(plugin), {})
         if not isinstance(section, dict):
             raise Die(f"Project config '{self.config_file}': .plugins[\"{plugin}\"] must be an object.")

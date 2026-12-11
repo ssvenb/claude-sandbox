@@ -25,7 +25,7 @@ API = "https://api.github.com" if GH_HOST == "github.com" else f"https://{GH_HOS
 
 
 # What the run's own repo's token may do: the permissions its role chooses ($GH_PERMISSIONS, a JSON
-# map: permission → read or write, which host.sh has checked), else those its access names
+# map: permission → read or write, which plugin.py has checked), else those its access names
 # ($GH_ACCESS: write, merge, review or read; permissions.json). metadata: read always. Every repo the
 # App reaches may be read, and filed issues on unless the run's own token writes nothing.
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "permissions.json")) as f:

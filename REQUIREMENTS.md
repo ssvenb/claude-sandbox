@@ -189,13 +189,12 @@ Example:
 
 ### Plugin access to configuration
 
-- **CFG-14** The sandbox shall give a plugin's host stage and its sources and actions its own section of the configuration they run in (`.plugins["<this plugin>"]`, the files of every layer laid side by side) through `plugin_config`, taking a jq filter relative to that section and a fallback: in `plugin.py` any JSON value; in a `host.sh` or `web.sh`, `plugin_config` for scalars and `plugin_config_json` for objects and arrays.
-- **CFG-15** If the file, the section or the key is missing, then `plugin_config` / `plugin_config_json` shall return the given fallback.
+- **CFG-14** The sandbox shall give a plugin's host stage and its sources and actions its own section of the configuration they run in (`.plugins["<this plugin>"]`, the files of every layer laid side by side) through `plugin_config` (`run.config`, `view.config`), taking a jq filter relative to that section and a fallback, and giving any JSON value.
+- **CFG-15** If the file, the section or the key is missing, then `plugin_config` shall return the given fallback.
 
-```sh
-# shellcheck shell=bash
-ROUTES=$(plugin_config_json '.routes' '[]')
-PREFIX=$(plugin_config '.branchPrefix' "")
+```python
+routes = run.config(".routes", [])
+prefix = run.config(".branchPrefix", "")
 ```
 
 ## Authentications
@@ -726,7 +725,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **AGT-46** Where `COPILOT_AUTH` names a `copilot-token`, both Copilot routes shall add that token; otherwise they shall add the token of the account `copilot login` last signed in, as stored by Copilot CLI in `config.json` when it stores tokens as plain text (no system keychain, or `"storeTokenPlaintext": true`).
 - **AGT-47** If the user's Copilot login is stored in a system keychain, then the copilot agent shall not be able to use it, and the user shall pick a `copilot-token` instead.
 - **AGT-48** The copilot agent's container shall get `COPILOT_DEBUG_GITHUB_API_URL=http://127.0.0.1:47930`, `COPILOT_API_URL=http://127.0.0.1:47931` and `COPILOT_GITHUB_TOKEN=proxied-on-the-host`, so that Copilot CLI (1.0.120) sends every request of both APIs through the proxy.
-- **AGT-50** Where a plugin supplies the agent's credentials itself (`agent_auth_provide` in that plugin's `host.sh`), the agent's host stage shall skip its own token check.
+- **AGT-50** Where a plugin supplies the agent's credentials itself (`run.agent_auth_provide()` in that plugin's `plugin.py`), the agent's host stage shall skip its own token check.
 
 ### deepseek
 
@@ -754,7 +753,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **MIR-04** When the container exits, the sandbox shall always remove the mirror, including what the agent's own containers wrote there as another user (removed by root in a throwaway container of the sandbox's image, with no network).
 - **MIR-05** If the sandbox cannot remove everything in a mirror, then it shall say how to: `sudo rm -rf '<dir>'`.
 - **MIR-06** The mirror's place shall be no setting: `~/.agent-workspaces`, whatever the environment exports.
-- **MIR-07** The web UI shall run a plugin's page commands (`api.command`, `web_command`) in a run's mirror.
+- **MIR-07** The web UI shall run a plugin's page commands (`api.command`) in a run's mirror.
 - **MIR-09** If a run has no mirror, then the web UI shall run none of its plugins' page commands.
 
 ## Polling service
@@ -812,24 +811,23 @@ stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
 [ARCHITECTURE.md](ARCHITECTURE.md#pluginpy--the-host-side-in-python).
 
 - **PLG-14** Where a plugin has a `plugin.py`, the sandbox shall call its `register(api)` and take the plugin's host hooks, sources, actions, tie and map filters and declarations from what `register` registered alone.
-- **PLG-15** If a plugin has a `plugin.py` and also a `host.sh` or a `web.sh`, then the sandbox shall refuse to load the plugin, naming the plugin and the file.
 - **PLG-16** If a plugin's `register(api)` raises an exception while a run starts, then run.sh shall stop the run with an error message naming the plugin and the exception's message.
 - **PLG-17** If a plugin's `register(api)` raises an exception while the polling service describes a project, then the project's view shall carry a note naming the plugin and the exception's message, and the other plugins' parts shall be shown.
-- **PLG-18** The sandbox shall run every enabled plugin's host stage (a `plugin.py`'s `on_start` hooks, or a `host.sh`) in priority order (lower first, ties by name), whichever of the two each plugin has.
-- **PLG-19** When every host stage is done, the sandbox shall run the functions registered with `after_host_stages` (by a `plugin.py` or a `host.sh`) in the order they were registered, before the image is built.
+- **PLG-18** The sandbox shall run every enabled plugin's host stage (its `plugin.py`'s `on_start` hooks) in priority order (lower first, ties by name).
+- **PLG-19** When every host stage is done, the sandbox shall run the functions registered with `after_host_stages` (by a `plugin.py` or an agent's `host.sh`) in the order they were registered, before the image is built.
 - **PLG-20** When the run's container is gone, the sandbox shall run the functions registered with `on_exit`, whether the run ended, failed or was interrupted.
-- **PLG-21** The sandbox shall give a `plugin.py`'s host hooks the helpers a `host.sh` has (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `plugin_config`, `die`), each with the effect its `host.sh` counterpart has.
-- **PLG-22** If a `plugin.py`'s host hook raises an exception or calls `die`, then run.sh shall stop the run with an error message naming the plugin, as a `host.sh`'s `die` does.
-- **PLG-23** A plugin's source (`api.source(name, seconds, fn)`) shall give its part of the project's view: sections of items, run items, session items, live items, the repo's branches or why they could not be listed, and notes, each with the meaning `web.sh`'s `web_list`, `web_run_items`, `web_session_item`, `web_live_items`, `web_branches`, `web_branches_failed` and `web_note` give it, and its own plugin's status command (`on_status`), with the meaning `web_on_status` gives it, by that plugin's name alone.
+- **PLG-21** The sandbox shall give a `plugin.py`'s host hooks the host stage's helpers (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `plugin_config`, `die`), each with the effect [ARCHITECTURE.md](ARCHITECTURE.md#the-host-stage-your-user) gives it.
+- **PLG-22** If a `plugin.py`'s host hook raises an exception or calls `die`, then run.sh shall stop the run with an error message naming the plugin.
+- **PLG-23** A plugin's source (`api.source(name, seconds, fn)`) shall give its part of the project's view: sections of items, run items, session items, live items, the repo's branches or why they could not be listed, and notes, and its own plugin's status command (`on_status`), by that plugin's name alone, each with the meaning [ARCHITECTURE.md](ARCHITECTURE.md#the-projects-view-your-user) gives it.
 - **PLG-24** If a source's interval is not a whole number of seconds from 2 to 3600, then the sandbox shall refuse to load the plugin, naming the source.
 - **PLG-25** Where a source declares a timeout, the sandbox shall give each of its calls that long; otherwise 30 s.
 - **PLG-26** If a source's timeout is not a whole number of seconds from 1 to 120, then the sandbox shall refuse to load the plugin, naming the source.
 - **PLG-27** When the web UI's user agrees to tidy up an item with its `on_delete` (WEB-104), the sandbox shall run the action the listing plugin registered under that name (`api.action(name, fn)`) with the item's argument, as data.
 - **PLG-28** If an action raises an exception or says it failed, then the web UI shall show its message with the item it was for.
-- **PLG-29** The sandbox shall apply a plugin's tie filter (`api.tie(jq filter)`, `web_tie_items`) to the items and branches of every plugin of a lower priority, handing each to the run the filter names, as WEB-161..WEB-163 show them.
-- **PLG-30** The sandbox shall apply a plugin's map filter (`api.map(jq filter)`, `web_map_items`) to every item of the plugins of a lower priority.
-- **PLG-31** The sandbox shall apply the tie and map filters in plugin priority order once every source's last result is in, whether a filter and the items it applies to come from a `plugin.py` or a `web.sh`.
-- **PLG-32** The sandbox shall run a `plugin.py`'s declared page commands (`api.command(name, argv)`), servers (`api.server(argv)`) and status commands (`api.on_status(argv)`) as it runs `web_command`, `web_server` and `web_on_status`.
+- **PLG-29** The sandbox shall apply a plugin's tie filter (`api.tie(jq filter)`) to the items and branches of every plugin of a lower priority, handing each to the run the filter names, as WEB-161..WEB-163 show them.
+- **PLG-30** The sandbox shall apply a plugin's map filter (`api.map(jq filter)`) to every item of the plugins of a lower priority.
+- **PLG-31** The sandbox shall apply the tie and map filters in plugin priority order once every source's last result is in.
+- **PLG-32** The sandbox shall run a `plugin.py`'s declared page commands (`api.command(name, argv)`), servers (`api.server(argv)`) and status commands (`api.on_status(argv)`) as [ARCHITECTURE.md](ARCHITECTURE.md#the-projects-view-your-user) says.
 - **PLG-40** If a plugin declares a status command with `api.on_status` and a source of it returns one too, then the sandbox shall keep the declared one and leave the source's out of the view, with a note naming the plugin and the source.
 
 #### The token interface
@@ -839,12 +837,9 @@ stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
 - **PLG-35** If no enabled plugin provides tokens of the type asked for, then the token interface shall answer that there is none, failing neither the run nor the project's view.
 - **PLG-36** If a provider cannot mint a token, then the token interface shall answer the provider's first line of complaint as the reason.
 
-### Planned: the end of the bash host side
+#### No bash host side
 
-The migration's last two phases (see [ARCHITECTURE.md](ARCHITECTURE.md#migration-to-python-host-sides))
-add these. PLG-37 holds once every shipped plugin is migrated; PLG-38 and PLG-39 hold once the bash
-host side is removed, replacing PLG-15 and the bash parts of CFG-14, PLG-18..PLG-21, PLG-23 and
-PLG-29..PLG-32.
+A plugin's host side is its `plugin.py` alone: the sandbox runs no plugin's `host.sh` or `web.sh`.
 
 - **PLG-37** Every plugin under `plugins/` shall have its host side in its `plugin.py` alone: none shall have a `host.sh` or a `web.sh`.
 - **PLG-38** The sandbox shall run no plugin's `host.sh` or `web.sh`.

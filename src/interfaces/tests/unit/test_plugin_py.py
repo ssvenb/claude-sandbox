@@ -1,6 +1,6 @@
 """A plugin's host side in Python (src/interfaces/plugin/host/api.py, plugins.py): its plugin.py's
-register(api), its hooks in the run's real host stage (stage.sh, held by stage.py) beside bash
-plugins, and the helpers it is handed, each with its host.sh counterpart's effect."""
+register(api), its hooks in the run's real host stage (stage.sh, held by stage.py) beside the
+agent's, and the helpers it is handed (PLG-21)."""
 import json
 import os
 import textwrap
@@ -16,22 +16,21 @@ from services.sandbox.host import stage
 
 @pytest.fixture
 def host(sb, monkeypatch):
-    """`host(plugins={name: {"json": manifest, "py": plugin.py, "sh": host.sh}}, agent={file: text},
+    """`host(plugins={name: {"json": manifest, "py": plugin.py}}, agent={file: text},
     config=…, **env)`: the run's host stage over those plugins (all enabled, in priority order), as
     run.sh has it: its Stage, the plugin.py ones loaded and handed it. `host.log` is a file the
     scripts may write to (LOG in their environment)."""
     root, agent = sb.tmp / "plugins", sb.tmp / "agent"
     agent.mkdir()
     log = sb.tmp / "log"
-    monkeypatch.setenv("LOG", str(log))  # where a plugin.py's hooks write, as its host.sh's (the stage's environment)
+    monkeypatch.setenv("LOG", str(log))  # where a plugin.py's hooks write, as the agent's host.sh (the stage's environment)
 
     def run(plugins_=None, agent_files=None, config=None, **env):
         for name, files in (plugins_ or {}).items():
             (root / name).mkdir(parents=True, exist_ok=True)
             (root / name / "plugin.json").write_text(json.dumps(files.get("json", {})))
-            for key, file in (("py", "plugin.py"), ("sh", "host.sh"), ("web", "web.sh")):
-                if key in files:
-                    (root / name / file).write_text(textwrap.dedent(files[key]))
+            if "py" in files:
+                (root / name / "plugin.py").write_text(textwrap.dedent(files["py"]))
         for file, text in (agent_files or {}).items():
             (agent / file).write_text(text)
         enabled = plugins.discover(root)
@@ -89,44 +88,36 @@ def test_a_register_that_fails_stops_the_run_naming_the_plugin_and_why(sb, sourc
     assert str(e.value).startswith(message)
 
 
-@pytest.mark.parametrize("bash", ["host.sh", "web.sh"])
-def test_a_plugin_with_a_plugin_py_and_a_bash_host_side_is_refused_naming_the_file(sb, bash):
-    """PLG-15: refused once it would run; one switched off is nobody's concern."""
+@pytest.mark.parametrize("files", [["plugin.py", "host.sh"], ["plugin.py", "web.sh"], ["host.sh"], ["web.sh"]])
+def test_a_plugin_with_a_bash_host_side_is_refused_naming_the_file(sb, files):
+    """PLG-38, PLG-39: refused once it would run, with or without a plugin.py; one switched off is
+    nobody's concern."""
     root = sb.tmp / "plugins"
-    (root / "both").mkdir(parents=True)
-    (root / "both/plugin.json").write_text("{}")
-    (root / "both/plugin.py").write_text("def register(api): pass\n")
-    (root / "both" / bash).write_text("")
+    (root / "old").mkdir(parents=True)
+    (root / "old/plugin.json").write_text("{}")
+    for f in files:
+        (root / "old" / f).write_text("def register(api): pass\n" if f == "plugin.py" else "")
     project = type("P", (), {"config_file": "p.json", "config": {}, "plugin_setting": lambda self, p, k: "1" if k == "enabled" else ""})()
     with pytest.raises(Die) as e:
         plugins.resolve(plugins.discover(root), {"PLUGIN_ROOT": str(root)}, project, "claude")
-    assert str(e.value) == (f"Plugin 'both' has a plugin.py and a {bash} (plugins/both/{bash}): "
-                            "its host side is one or the other.")
+    bash = files[-1]
+    assert str(e.value) == (f"Plugin 'old' has a {bash} (plugins/old/{bash}), which the sandbox does not run: "
+                            "a plugin's host side is its plugin.py.")
     project.plugin_setting = lambda p, k: ""
     assert plugins.resolve(plugins.discover(root), {"PLUGIN_ROOT": str(root)}, project, "claude") == []
 
 
-def test_which_host_side_a_plugin_has(sb):
-    root = sb.tmp / "plugins"
-    for name, files in (("py", ["plugin.py"]), ("sh", ["host.sh", "web.sh"]), ("none", [])):
-        (root / name).mkdir(parents=True)
-        (root / name / "plugin.json").write_text("{}")
-        for f in files:
-            (root / name / f).write_text("")
-    assert {p.name: plugins.host_side(p, root) for p in plugins.discover(root)} == {"none": "bash", "py": "python", "sh": "bash"}
-
-
 # --- the host stage --------------------------------------------------------------------------------
 
-def test_python_and_bash_host_stages_run_interleaved_by_priority_then_name(host):
-    """PLG-18: lower priority first, ties by name, whichever the language; the agent's around them."""
+def test_host_stages_run_by_priority_then_name(host):
+    """PLG-18: lower priority first, ties by name; the agent's around them; a plugin without a
+    plugin.py has none."""
     py = 'import os\ndef register(api):\n    api.on_start(lambda run: open(os.environ["LOG"], "a").write(run.name + "\\n"))\n'
-    sh = 'echo "$PLUGIN_NAME" >>"$LOG"\n'
-    s = host({"d-py": {"json": {"priority": 30}, "py": py}, "c-sh": {"json": {"priority": 20}, "sh": sh},
-              "b-py": {"json": {"priority": 20}, "py": py}, "a-sh": {"json": {"priority": 40}, "sh": sh},
-              "e-py": {"json": {"priority": 10}, "py": py}},
+    s = host({"d": {"json": {"priority": 30}, "py": py}, "c": {"json": {"priority": 20}, "py": py},
+              "b": {"json": {"priority": 20}, "py": py}, "a": {"json": {"priority": 40}, "py": py},
+              "e": {"json": {"priority": 10}, "py": py}, "bare": {"json": {"priority": 10}}},
              agent_files={"home.sh": 'echo home >>"$LOG"\n', "host.sh": 'echo agent >>"$LOG"\n'})
-    assert lines(host.log) == ["home", "e-py", "b-py", "c-sh", "d-py", "a-sh", "agent"]
+    assert lines(host.log) == ["home", "e", "b", "c", "d", "a", "agent"]
     s.finish()
 
 
@@ -152,41 +143,21 @@ def start(run):
     run.sibling_pass(run.pass_value, "ONLY_SIBLINGS", "1")
     run.sibling_pass("pass_env", "SET")
 '''
-SH_HELPERS = '''
-pass_env SET EMPTY UNSET
-pass_value COMPUTED "a b
-c"
-pass_feature tun
-pass_mount "$MOUNTED" /data ro
-pass_mount "$MOUNTED" /rw
-pass_port 3000
-pass_port 8080 18080 0.0.0.0
-pass_build_arg EXTRA "x y"
-sibling_pass pass_value ONLY_SIBLINGS 1
-sibling_pass pass_env SET
-'''
-
-
-@pytest.mark.parametrize("taker", ["py", "sh"])
-def test_a_plugin_pys_helpers_hand_the_sandbox_what_a_host_shs_do(host, sb, taker):
-    """PLG-21: one spec, the same entries, whose owner they are as a sibling takes them (plugin_spec,
-    plugin_siblings), whichever language asked and whichever takes them."""
-    take = {"py": 'import os\ndef register(api):\n    api.on_start(lambda run: open(os.environ["LOG"], "a").write(\n'
-                  '        " ".join(run.plugin_siblings()) + "\\n" + "|".join(run.plugin_spec("a-py", "b-sh")) + "\\n"))\n',
-            "sh": 'plugin_spec $(plugin_siblings | xargs)\n{ echo "$(plugin_siblings | xargs)"; (IFS="|"; echo "${PLUGIN_SPEC[*]}"); } >>"$LOG"\n'}
+def test_a_plugin_pys_helpers_hand_the_sandbox_and_a_sibling_what_they_say(host, sb):
+    """PLG-21: one spec, whose entries are their owner's as a sibling takes them (plugin_spec,
+    plugin_siblings)."""
+    take = ('import os\ndef register(api):\n    api.on_start(lambda run: open(os.environ["LOG"], "a").write(\n'
+            '        " ".join(run.plugin_siblings()) + "\\n" + "|".join(run.plugin_spec("a")) + "\\n"))\n')
     mounted = sb.tmp / "data"
     mounted.mkdir()
-    s = host({"a-py": {"json": {"priority": 10, "sibling": True}, "py": PY_HELPERS},
-              "b-sh": {"json": {"priority": 20, "sibling": True}, "sh": SH_HELPERS},
-              "c-take": {"json": {"priority": 30}, **({"py": take["py"]} if taker == "py" else {"sh": take["sh"]})}},
+    s = host({"a": {"json": {"priority": 10, "sibling": True}, "py": PY_HELPERS},
+              "b-take": {"json": {"priority": 30}, "py": take}},
              SET="value", EMPTY="", MOUNTED=mounted)
-    half = len(s.report.spec) // 2
-    assert s.report.spec[:half] == s.report.spec[half:] == [
+    assert s.report.spec == [
         "env:SET=value", "env:COMPUTED=a b\nc", "feature:tun", f"mount:ro:/data:{mounted}", f"mount:rw:/rw:{mounted}",
         "port:3000::127.0.0.1", "port:8080:18080:0.0.0.0"]
-    assert s.report.build == ["--build-arg", "EXTRA=x y"] * 2
-    siblings = ["env:ONLY_SIBLINGS=1", "env:SET=value"]
-    assert lines(host.log) == ["a-py b-sh", "|".join(siblings * 2)]
+    assert s.report.build == ["--build-arg", "EXTRA=x y"]
+    assert lines(host.log) == ["a", "env:ONLY_SIBLINGS=1|env:SET=value"]
     s.finish()
 
 
@@ -195,7 +166,7 @@ def test_a_plugin_pys_helpers_hand_the_sandbox_what_a_host_shs_do(host, sb, take
     (None, []),  # an agent without a home stage hands a sibling nothing of it
 ])
 def test_a_plugin_pys_agent_home_spec_is_what_the_agents_home_stage_handed_the_sandbox(host, sb, home_sh, spec):
-    """PLG-21: the agent service's AGENT_HOME_SPEC, as a host.sh read it, for a container of the run's
+    """PLG-21: the agent service's AGENT_HOME_SPEC, for a container of the run's
     beside the sandbox (dev-server's demo, DEV-66): through the run's context, never the stage."""
     home = sb.tmp / "agent-home"
     home.mkdir()
@@ -237,8 +208,7 @@ def test_a_plugin_pys_run_has_the_stages_environment_and_its_own_name(host, sb):
 
 def test_a_plugin_pys_workspace_mirror_is_the_runs_one_whoever_asked_first(host, sb):
     py = 'import os\ndef register(api):\n    api.on_start(lambda run: open(os.environ["LOG"], "a").write(run.workspace_mirror() + "\\n"))\n'
-    s = host({"a-sh": {"json": {"priority": 10}, "sh": 'workspace_mirror\necho "$WORKSPACE_MIRROR" >>"$LOG"\n'},
-              "b-py": {"json": {"priority": 20}, "py": py}})
+    s = host({"a": {"json": {"priority": 10}, "py": py}, "b": {"json": {"priority": 20}, "py": py}})
     first, second = lines(host.log)
     assert first == second == str(sb.home / ".agent-workspaces/repo-20260102-abc123")
     assert [e for e in s.report.spec if e.startswith("mount:")] == [f"mount:rw:/workspace:{first}"]
@@ -248,7 +218,7 @@ def test_a_plugin_pys_workspace_mirror_is_the_runs_one_whoever_asked_first(host,
 
 def test_a_plugin_pys_services_are_the_stages_own(host):
     """credential_proxy_serve, delegation_serve and agent_auth_provide are the services' shell
-    functions, run in the stage as a host.sh's call would run them (here: stand-ins the agent's
+    functions, run in the stage as a shell's call would run them (here: stand-ins the agent's
     home.sh defines, which the stage sources first)."""
     stand_ins = ('credential_proxy_serve() { printf "%s|" proxy "$SPEC_OWNER" "$@" >>"$LOG"; CREDENTIAL_PROXY_DIR=/tmp/p; }\n'
                  'delegation_serve() { printf "%s|" delegation "$SPEC_OWNER" "$@" >>"$LOG"; }\n')
@@ -281,7 +251,7 @@ def test_a_plugin_pys_sandbox_docker_is_the_shells(host, sb):
 
 def test_the_later_hooks_run_in_the_order_they_were_registered_whichever_the_language(host):
     """PLG-19, PLG-20: after_host_stages before the stage is done, on_exit once it is let go; a
-    plugin.py's (registered by register(api) in its turn, or by its hooks) among a host.sh's."""
+    plugin.py's (registered by register(api) in its turn, or by its hooks) among the agent's."""
     py = '''
         import os
         def note(text):
@@ -291,12 +261,11 @@ def test_the_later_hooks_run_in_the_order_they_were_registered_whichever_the_lan
             api.on_exit(note("py-exit"))
             api.on_start(lambda run: (run.after_host_stages(note("py-after-2")), run.on_exit(note("py-exit-2"))))
         '''
-    sh = 'sh_after() { echo sh-after >>"$LOG"; }\nafter_host_stages sh_after\non_exit "echo sh-exit-$PLUGIN_NAME >>\\"\\$LOG\\""\n'
-    s = host({"a": {"json": {"priority": 10}, "sh": sh}, "b": {"json": {"priority": 20}, "py": py},
-              "c": {"json": {"priority": 30}, "sh": sh}})
-    assert lines(host.log) == ["sh-after", "py-after", "py-after-2", "sh-after"]
+    sh = '{0}_after() {{ echo {0}-after >>"$LOG"; }}\nafter_host_stages {0}_after\non_exit "echo {0}-exit >>\\"\\$LOG\\""\n'
+    s = host({"b": {"json": {"priority": 20}, "py": py}}, agent_files={"home.sh": sh.format("home"), "host.sh": sh.format("host")})
+    assert lines(host.log) == ["home-after", "py-after", "py-after-2", "host-after"]
     assert s.finish() == 0
-    assert lines(host.log)[4:] == ["sh-exit-a", "py-exit", "py-exit-2", "sh-exit-c"]
+    assert lines(host.log)[4:] == ["home-exit", "py-exit", "py-exit-2", "host-exit"]
 
 
 @pytest.mark.parametrize("hook, message, ran", [
@@ -311,8 +280,9 @@ def test_a_hook_that_raises_or_dies_stops_the_run_naming_the_plugin_and_the_exit
     after_host_stages hook's once every stage ran."""
     py = f'import os\ndef register(api):\n    api.on_exit(lambda run: open(os.environ["LOG"], "a").write("py-exit\\n"))\n    {hook}\n'
     with pytest.raises(stage.StageFailed) as e:
-        host({"a": {"json": {"priority": 10}, "sh": 'on_exit "echo sh-exit >>\\"\\$LOG\\""\n'},
-              "p": {"json": {"priority": 20}, "py": py}, "z": {"json": {"priority": 30}, "sh": 'echo z >>"$LOG"\n'}})
+        host({"p": {"json": {"priority": 20}, "py": py},
+              "z": {"json": {"priority": 30}, "py": 'def register(api):\n    api.on_start(lambda run: open(run.env["LOG"], "a").write("z\\n"))\n'}},
+             agent_files={"home.sh": 'on_exit "echo sh-exit >>\\"\\$LOG\\""\n'})
     assert e.value.code == 1 and message in capfd.readouterr().err
     assert lines(host.log) == [*ran, "sh-exit", "py-exit"]
 
@@ -330,7 +300,7 @@ def test_an_exit_hook_that_raises_is_said_and_the_others_run(host, capfd):
 
 # --- credentials ----------------------------------------------------------------------------------
 
-def test_a_plugin_pys_credentials_are_minted_after_the_host_stages_beside_a_host_shs(host):
+def test_a_plugin_pys_credentials_are_minted_after_the_host_stages_beside_the_agents(host):
     """register_credential: minted once every host stage ran (a later one's value counts), into the
     run's one directory of credentials, mounted once, removed with the run."""
     py = '''
@@ -340,7 +310,7 @@ def test_a_plugin_pys_credentials_are_minted_after_the_host_stages_beside_a_host
             api.after_host_stages(lambda run: state.update(value="late"))
         '''
     sh = 'sh_mint() { echo sh-token; }\nregister_credential sh-token 60 sh_mint\n'
-    s = host({"a": {"json": {"priority": 10}, "py": py}, "b": {"json": {"priority": 20}, "sh": sh}})
+    s = host({"a": {"json": {"priority": 10}, "py": py}}, agent_files={"host.sh": sh})
     [mount] = [e for e in s.report.spec if e.startswith("mount:")]
     directory = mount.rsplit(":", 1)[1]
     assert mount == f"mount:ro:/run/credentials:{directory}"
@@ -384,14 +354,13 @@ def test_a_signal_during_a_plugin_pys_hook_still_runs_every_exit_hook(host, sb, 
     answer to the exit hook it asked for next, and it stopped in its exit hooks: those registered
     after (the mirror's removal, credentials_stop) never ran."""
     pid = sb.tmp / "stage.pid"
-    exit_py = 'def register(api):\n    api.on_exit(lambda run: open(run.env["LOG"], "a").write("py-exit\\n"))\n'
+    exit_py = 'def register(api):\n    api.on_exit(lambda run: open(run.env["LOG"], "a").write("py-exit-" + run.name + "\\n"))\n'
     with pytest.raises(KeyboardInterrupt):
-        host({"a": {"json": {"priority": 10}, "sh": f'echo $$ >"{pid}"\non_exit "echo sh-exit-a >>\\"\\$LOG\\""\n'},
-              "b": {"json": {"priority": 20}, "py": exit_py},
-              "c": {"json": {"priority": 30}, "sh": 'on_exit "echo sh-exit-c >>\\"\\$LOG\\""\n'},
+        host({"b": {"json": {"priority": 20}, "py": exit_py}, "c": {"json": {"priority": 30}, "py": exit_py},
               "d": {"json": {"priority": 40}, "py": INTERRUPTED.replace("{sig}", sig).replace("{hook}", hook)}},
+             agent_files={"home.sh": f'echo $$ >"{pid}"\non_exit "echo sh-exit >>\\"\\$LOG\\""\n'},
              STAGE_PID_FILE=pid)
-    assert lines(host.log) == ["sh-exit-a", "py-exit", "sh-exit-c"]
+    assert lines(host.log) == ["sh-exit", "py-exit-b", "py-exit-c"]
 
 
 def test_a_credential_that_cannot_be_minted_names_the_plugin_that_registered_it(host, capfd):
@@ -416,7 +385,8 @@ def test_a_plugin_pys_later_hooks_see_the_workspace_mirror_as_it_is_then(host, s
         def note(run, when):
             open(run.env["LOG"], "a").write(f"{when}={run.env['WORKSPACE_MIRROR']}\\n")
         '''
-    s = host({"a": {"json": {"priority": 10}, "py": py}, "b": {"json": {"priority": 20}, "sh": "workspace_mirror\n"}})
+    mirror = 'def register(api):\n    api.on_start(lambda run: run.workspace_mirror())\n'
+    s = host({"a": {"json": {"priority": 10}, "py": py}, "b": {"json": {"priority": 20}, "py": mirror}})
     s.finish()
     mirror = sb.home / ".agent-workspaces/repo-20260102-abc123"
     assert lines(host.log) == ["start=", f"after={mirror}", f"exit={mirror}", f"exit-2={mirror}"]

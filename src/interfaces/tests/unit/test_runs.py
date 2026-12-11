@@ -28,7 +28,6 @@ def orchestrate(sb, monkeypatch):
     sb.env.update(SANDBOX_AUTH_FILE=str(auth), PLUGIN_ROOT=str(sb.tmp / "plugins"))
     (sb.tmp / "plugins/demo").mkdir(parents=True)
     (sb.tmp / "plugins/demo/plugin.json").write_text(json.dumps({}))
-    (sb.tmp / "plugins/demo/web.sh").write_text("")  # a source of its own: --web runs it in a stage
     monkeypatch.chdir(sb.cwd)
     handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGHUP, signal.SIGTERM)}
 

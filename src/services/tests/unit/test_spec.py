@@ -90,8 +90,8 @@ def test_entries_are_their_owners_and_a_sibling_takes_them_by_owner(sb):
 
 def test_an_owner_may_be_kept_from_handing_siblings_anything(sb):
     """An agent's stages: the sandbox service does not know what an agent is, only that this owner has no say there."""
-    sb.bash("spec_owner claude \"Agent 'claude'\" no\nsibling_pass pass_value X 1").dies("sibling_pass is for a plugin's host.sh")
-    sb.bash("sibling_pass pass_value X 1").dies("sibling_pass is for a plugin's host.sh")  # nor nobody
+    sb.bash("spec_owner claude \"Agent 'claude'\" no\nsibling_pass pass_value X 1").dies("sibling_pass is for a plugin's host stage")
+    sb.bash("sibling_pass pass_value X 1").dies("sibling_pass is for a plugin's host stage")  # nor nobody
     sb.bash("spec_owner claude \"Agent 'claude'\" no\npass_mount /no/such /x").dies("Agent 'claude' wants to mount '/no/such'")
     sb.bash("pass_mount /no/such /x").dies("A host stage wants to mount '/no/such'")
 

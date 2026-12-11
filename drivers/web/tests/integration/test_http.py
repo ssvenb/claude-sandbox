@@ -77,7 +77,7 @@ def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_
     docker.parent.mkdir()
     docker.write_text("#!/bin/sh\necho 'cannot build' >&2; exit 1\n")
     docker.chmod(0o755)
-    # Asked as soon as the view lists vs-code: the server waits for its part (its web.sh's) to declare it.
+    # Asked as soon as the view lists vs-code: the server waits for its part to declare it.
     failed = ui(vscode + "?folder=/x")
     assert failed.status == 502 and "docker" in json.load(failed)["error"]  # what the plugin said
     docker.write_text(FAKE_DOCKER)

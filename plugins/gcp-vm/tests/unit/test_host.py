@@ -76,7 +76,7 @@ def test_starts_the_runs_broker_and_hands_over_its_socket_alone(vm_sb, hosted, c
 
 
 def test_the_broker_shows_the_vm_to_the_web_ui_in_the_file_its_source_reads(vm_sb, hosted, viewed):
-    """The runs' VMs, as `live` items of a source every 2 s (what web_live_items read afresh)."""
+    """The runs' VMs, as `live` items of a source every 2 s."""
     items = vm_sb.home / ".local/state/claude-sandbox/gcp-vm/items.json"
     hosted("gcp-vm", **settings())
     assert f"--items-file {items}" in broker_argv(vm_sb)

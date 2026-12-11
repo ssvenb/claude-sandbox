@@ -1,5 +1,5 @@
 """src/interfaces/driver/host/config.py and auth.py: the project's file, its settings and their precedence,
-named authentications, and plugin_config (src/interfaces/plugin/host/config.sh)."""
+and named authentications."""
 import json
 
 import pytest
@@ -24,30 +24,12 @@ def test_malformed_project_config_fails(sb, content, message):
     sb.staged("").dies(message)
 
 
-def test_plugin_settings_are_read_from_the_plugins_own_section(sb):
-    sb.config({"plugins": {"demo": {"name": "x", "off": False, "list": [1, 2], "obj": {"a": 1}}}})
-    run = sb.staged("PLUGIN_NAME=demo\n"
-                    "for f in .name .off .missing; do echo \"[$(plugin_config $f dflt)]\"; done\n"
-                    "plugin_config_json .list; echo; plugin_config_json .obj; echo; plugin_config_json .missing '[]'").ok()
-    assert run.out.splitlines() == ["[x]", "[false]", "[dflt]", "[1,2]", '{"a":1}', "[]"]
-
-
-def test_plugin_settings_without_a_config_file_are_the_defaults(sb):
-    run = sb.staged('PLUGIN_NAME=demo\necho "[$(plugin_config .x d)] $(plugin_config_json .y)"')
-    assert run.ok().out == "[d] null\n"
-
-
-def test_plugin_config_outside_a_plugin_stage_is_an_error(sb):
-    sb.config({})
-    sb.staged("plugin_config .x").dies("outside a plugin stage")
-
-
 def test_project_config_file_location_can_be_overridden(sb):
     other = sb.tmp / "elsewhere.json"
     other.write_text(json.dumps({"group": "g", "plugins": {"demo": {"v": "here"}}}))
     (system := sb.tmp / "settings.json").write_text(json.dumps({"groups": ["g"]}))
-    run = sb.staged("project_plugin_setting demo .v", PROJECT_CONFIG_FILE=other, SANDBOX_SETTINGS_FILE=system)
-    assert run.ok().out.endswith("here")
+    project = config.load_project(sb._env({"PROJECT_CONFIG_FILE": other, "SANDBOX_SETTINGS_FILE": system}))
+    assert project.plugin_setting("demo", "v") == "here"
 
 
 # --- settings: precedence -----------------------------------------------------------------

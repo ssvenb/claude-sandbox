@@ -36,14 +36,6 @@ def test_a_host_stage_reports_its_spec_and_build_args_and_its_environment(script
            'stage_reported\nstage_serve\n')
     s = script.run("host")
     assert (s.report.spec, s.report.build, s.report.env) == (["env:A=a b", "mount:rw:/y:/x"], [], {"K": "v=w"})
-    assert s.report.json("web.json") is None
-    assert s.finish() == 0
-
-
-def test_a_stage_reports_a_document_of_its_own_by_its_name(script):
-    script('stage_report web.json \'{"lists": [], "poll": 30}\'\nstage_reported\n')
-    s = script.run("web")
-    assert s.report.json("web.json") == {"lists": [], "poll": 30} and (s.report.spec, s.report.build, s.report.env) == ([], [], {})
     assert s.finish() == 0
 
 
@@ -51,7 +43,7 @@ def test_what_a_stage_says_goes_where_its_caller_wants_it(script, tmp_path):
     out, err = open(tmp_path / "out", "w+b"), open(tmp_path / "err", "w+b")
     script("echo said\necho '❌ no token' >&2\nexit 1\n")
     with pytest.raises(stage.StageFailed):
-        stage.Stage(tmp_path / "stage.sh", "web", env={"PATH": os.environ["PATH"]}, stdout=out, stderr=err)
+        stage.Stage(tmp_path / "stage.sh", "host", env={"PATH": os.environ["PATH"]}, stdout=out, stderr=err)
     assert (tmp_path / "out").read_text() == "said\n" and (tmp_path / "err").read_text() == "❌ no token\n"
 
 

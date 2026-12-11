@@ -22,7 +22,7 @@ _SANDBOX_AGENT_SERVICE_SH=1
 AGENT_HOME_SPEC=()
 agent_home_handed() { AGENT_HOME_SPEC=("$@"); }
 
-# agent_auth_provide: a plugin's host.sh says it brings the agent's credentials (a proxy that
+# agent_auth_provide: a plugin's host stage says it brings the agent's credentials (a proxy that
 # authenticates the agent's requests): the agent's own host.sh then asks for none.
 # AGENT_AUTH_PROVIDED=1 in the stage's environment says the same.
 agent_auth_provide() { AGENT_AUTH_PROVIDED=1; }

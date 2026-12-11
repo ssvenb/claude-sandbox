@@ -14,19 +14,19 @@ def part(owner, filters=(), **view):
 
 def test_the_parts_are_laid_together_in_their_order_over_the_base():
     view = compose.compose([part("a", lists=[{"title": "A", "items": [{"title": "a", "url": "ua"}]}], notes=["n1"],
-                                 live=["/tmp/live.json"], commands={"a": {"c": ["x"]}}, poll=60),
+                                 commands={"a": {"c": ["x"]}}),
                             part("b", lists=[{"title": "B", "items": []}], run_items=[{"title": "r", "url": "ur"}],
                                  session_items=[{"title": "s", "url": "us", "run_id": "0a1b2c"}], notes=["n2"],
                                  live=[{"title": "demo", "url": "ud", "run_id": "0a1b2c"}], servers={"b": ["srv"]},
-                                 on_status={"b": ["notify"]}, poll=30)],
+                                 on_status={"b": ["notify"]})],
                            base={"checkout": "/m/*-{run_id}"})
     assert view == {"checkout": "/m/*-{run_id}",
                     "lists": [{"title": "A", "items": [{"title": "a", "url": "ua"}]}, {"title": "B", "items": []}],
                     "run_items": [{"title": "r", "url": "ur"}],
                     "session_items": [{"title": "s", "url": "us", "run_id": "0a1b2c"}],
-                    "live": ["/tmp/live.json", {"title": "demo", "url": "ud", "run_id": "0a1b2c"}],
+                    "live": [{"title": "demo", "url": "ud", "run_id": "0a1b2c"}],
                     "notes": ["n1", "n2"], "commands": {"a": {"c": ["x"]}}, "servers": {"b": ["srv"]},
-                    "on_status": {"b": ["notify"]}, "poll": 30}
+                    "on_status": {"b": ["notify"]}}
 
 
 def test_branches_show_only_where_a_part_lists_them_and_the_last_error_counts():
@@ -94,12 +94,11 @@ def test_a_filter_that_is_none_is_said_not_raised():
 
 def test_a_part_is_checked_against_its_shape():
     good = {"lists": [{"title": "t", "items": [{"title": "a", "url": "u"}]}], "run_items": [], "session_items": [],
-            "live": ["/f", {"title": "d", "url": "u", "run_id": "0a1b2c"}], "notes": ["n"], "branches": [],
-            "branches_error": "e", "commands": {"p": {"c": ["x"]}}, "servers": {"p": ["s"]}, "on_status": {"p": ["n"]},
-            "filters": [["tie", "."], ["map", "."]], "poll": 60}
+            "live": [{"title": "d", "url": "u", "run_id": "0a1b2c"}], "notes": ["n"], "branches": [],
+            "branches_error": "e", "on_status": {"p": ["n"]}}
     assert compose.check(good, "p") is good
-    for bad, why in (({"notes": [1]}, "notes not of their shape"), ({"poll": True}, "poll not of their shape"),
-                     ({"servers": {"q": ["s"]}}, "declares for another plugin: q"), ({"x": 1}, "has what no part has: x"),
-                     ({"commands": {"p": {"c": []}}}, "commands not of their shape"), ("x", "is str, not an object")):
+    for bad, why in (({"notes": [1]}, "notes not of their shape"), ({"live": ["/f"]}, "live not of their shape"),
+                     ({"on_status": {"q": ["s"]}}, "declares for another plugin: q"), ({"x": 1}, "has what no part has: x"),
+                     ({"on_status": {"p": []}}, "on_status not of their shape"), ("x", "is str, not an object")):
         with pytest.raises(ValueError, match=why):
             compose.check(bad, "p")

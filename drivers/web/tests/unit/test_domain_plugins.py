@@ -181,7 +181,7 @@ def test_the_watch_wants_every_project_of_the_directory_and_one_added_too(tmp_pa
 
 
 def test_on_status_tells_each_change_of_the_status_the_page_shows(monkeypatch):
-    """Each change of a session's status, as its dot shows it, runs the project's web_on_status
+    """Each change of a session's status, as its dot shows it, runs the project's status
     commands with the change on stdin; a session first seen is not a change, nor one that went."""
     told = []
     monkeypatch.setattr(plugins, "threading", NS(Thread=Now))
@@ -224,7 +224,7 @@ def test_a_session_of_any_role_is_told_by_its_projects_plugins(monkeypatch):
     assert told == [("agent-status", ["hook"])] * 2 and calls == []
 
 
-def test_a_web_on_status_command_is_given_the_change_on_stdin(monkeypatch):
+def test_a_status_command_is_given_the_change_on_stdin(monkeypatch):
     given = []
     monkeypatch.setattr(plugins.subprocess, "run", lambda command, **kw: (
         given.append((command, kw["input"])), subprocess.CompletedProcess(command, 0, "", ""))[1])
@@ -232,13 +232,13 @@ def test_a_web_on_status_command_is_given_the_change_on_stdin(monkeypatch):
     assert given == [(["record"], '{"status": "idle"}')]
 
 
-def test_a_web_on_status_command_that_fails_says_so_in_the_log(monkeypatch, capsys):
+def test_a_status_command_that_fails_says_so_in_the_log(monkeypatch, capsys):
     ran(monkeypatch, returncode=3, stderr="oops")
     plugins.run_on_status("agent-status", ["record"], "{}")
-    assert "agent-status's web_on_status exited with 3: oops" in capsys.readouterr().err
+    assert "agent-status's status command exited with 3: oops" in capsys.readouterr().err
     ran(monkeypatch, raises=OSError("no record"))
     plugins.run_on_status("agent-status", ["record"], "{}")
-    assert "agent-status's web_on_status failed: no record" in capsys.readouterr().err
+    assert "agent-status's status command failed: no record" in capsys.readouterr().err
     ran(monkeypatch)
     plugins.run_on_status("agent-status", ["record"], "{}")
     assert capsys.readouterr().err == ""
@@ -312,27 +312,13 @@ def test_deleting_tidies_up_only_what_a_plugin_offered_for_that_run(polling):
         assert plugins.tidy(s, ["u3"], offered) == [f"#3: {error}"]
 
 
-def test_a_running_sessions_live_items_are_read_afresh_on_every_poll(tmp_path):
-    """web_live_items: a file a plugin keeps current (dev-server's demo)."""
-    live, other = tmp_path / "items.json", tmp_path / "other.json"
-    state.described["/p"] = {"lists": [], "live": [str(live), str(tmp_path / "none"), str(other)]}
-    assert plugins.live_items("/p", "0a1b2c") == []  # nothing published yet
-    port = {"run_id": "0a1b2c", "ref": ":3000", "url": "http://{host}:3000/", "title": "Port 3000"}
-    live.write_text(json.dumps([port, {"run_id": "ffffff", "url": "x"}, "junk"]))
-    other.write_text('{"run_id": "0a1b2c"}')  # not a list
-    assert plugins.live_items("/p", "0a1b2c") == [port]
-    assert plugins.live_items("/p", None) == [] and plugins.live_items("/q", "0a1b2c") == []
-    live.write_text("[{")  # caught mid-write
-    assert plugins.live_items("/p", "0a1b2c") == []
-
-
-def test_a_plugin_pys_live_items_come_in_the_view(tmp_path):
-    """A plugin.py's source returns its live items (PLG-23): the run's, beside a web.sh's file's."""
+def test_a_plugin_pys_live_items_come_in_the_view():
+    """A plugin.py's source returns its live items (PLG-23): the run's alone; a file's path (what a
+    bash web.sh's web_live_items named) is read no more."""
     demo = {"run_id": "0a1b2c", "url": "http://{host}:3000/", "title": "Demo"}
-    live = tmp_path / "items.json"
-    live.write_text(json.dumps([{"run_id": "0a1b2c", "url": "f", "title": "F"}]))
-    state.described["/p"] = {"lists": [], "live": [demo, {"run_id": "ffffff", "url": "x", "title": "X"}, str(live), 3]}
-    assert plugins.live_items("/p", "0a1b2c") == [demo, {"run_id": "0a1b2c", "url": "f", "title": "F"}]
+    state.described["/p"] = {"lists": [], "live": [demo, {"run_id": "ffffff", "url": "x", "title": "X"}, "/etc/passwd", 3]}
+    assert plugins.live_items("/p", "0a1b2c") == [demo]
+    assert plugins.live_items("/p", None) == [] and plugins.live_items("/q", "0a1b2c") == []
 
 
 def test_an_item_may_name_an_icon_the_page_draws(tmp_path):
@@ -342,11 +328,9 @@ def test_an_item_may_name_an_icon_the_page_draws(tmp_path):
     assert not plugins.fits({"url": "u", "title": "t", "icon": 3})
 
 
-def test_a_runs_port_is_published_where_its_live_item_says(tmp_path):
-    live = tmp_path / "items.json"
-    live.write_text(json.dumps([{"run_id": "0a1b2c", "port": 5173, "upstream": ["127.0.0.1", 40001]},
-                                {"run_id": "0a1b2c", "port": 8000}]))
-    state.described["/p"] = {"live": [str(live)]}
+def test_a_runs_port_is_published_where_its_live_item_says():
+    state.described["/p"] = {"live": [{"run_id": "0a1b2c", "port": 5173, "upstream": ["127.0.0.1", 40001]},
+                                      {"run_id": "0a1b2c", "port": 8000}]}
     assert plugins.published("0a1b2c", 5173) == ("127.0.0.1", 40001)
     for run_id, port in (("0a1b2c", 8000), ("0a1b2c", 1), ("ffffff", 5173)):
         with pytest.raises(ValueError, match=f"port {port} of {run_id} is not published"):
@@ -497,7 +481,7 @@ def test_a_plugins_server_starts_on_first_use_on_a_socket_of_its_own_for_each_ru
 
 
 def test_a_click_before_the_plugins_part_of_the_view_came_waits_for_it(spawn):
-    """#277 review: the page's VS Code button is there before vs-code's web.sh answered (its server
+    """#277 review: the page's VS Code button is there before vs-code's source answered (its server
     is declared by it); the request waits for the declaration, then starts the server."""
     state.described["/p"] = {"plugins": ["git-workspace", "p"], "described": True}
     runs(a0a0a0="/p")

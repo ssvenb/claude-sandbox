@@ -63,7 +63,7 @@ def test_register_keeps_the_sources_actions_filters_and_declarations(loaded):
     d = str(loaded.root / "p")
     assert a.declarations() == {"commands": {"p": {"changes": [f"{d}/host/changes.py", "--since", "{arg}"],
                                                    "plain": ["git", "status"]}},
-                                "servers": {"p": ["/abs/vscode.py"]}, "on_status": {"p": [f"{d}/host/notify.py"]}, "poll": 2}
+                                "servers": {"p": ["/abs/vscode.py"]}, "on_status": {"p": [f"{d}/host/notify.py"]}}
 
 
 def test_a_plugin_without_sources_or_declarations_declares_nothing(loaded):
@@ -107,9 +107,9 @@ WHO = "Plugin 'p': source 's'"
 EMPTY = {"lists": [], "run_items": [], "session_items": [], "live": [], "notes": []}
 
 
-def test_a_sources_part_is_in_web_shs_shape():
+def test_a_sources_part_is_of_its_shape():
     """PLG-23: sections, run items, session items, live items, branches or why not, notes; each
-    on_delete stamped with the plugin, as web.sh's."""
+    on_delete stamped with the plugin."""
     close = {"action": "close-pr", "arg": "3", "ask": "Close?"}
     said = {"lists": [{"title": "Issues", "items": [{"title": "i", "url": "ui", "on_delete": close}]}],
             "run_items": [{"title": "pr", "url": "u3", "branch": "b", "on_delete": close}],
@@ -139,7 +139,7 @@ def test_a_sources_part_is_in_web_shs_shape():
 ])
 def test_a_source_may_declare_its_plugins_status_command(said, part):
     """PLG-23: what depends on the project's configuration, which register(api) never sees
-    (agent-status's webhook), as a web.sh's web_on_status did: by the plugin's name, its own alone."""
+    (agent-status's webhook): by the plugin's name, its own alone."""
     assert api.part("p", {"on_status": said}, WHO, Path("/plugins/p")) == {**EMPTY, **part}
 
 

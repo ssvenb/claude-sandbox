@@ -64,7 +64,7 @@ export interface Branch {
   branch: string;
   /** When its last commit was made (ISO 8601) */
   date?: string | null;
-  /** The run whose branch it is, as a plugin tied it (web_tie_items) */
+  /** The run whose branch it is, as a plugin tied it (api.tie) */
   run_id?: string | null;
 }
 

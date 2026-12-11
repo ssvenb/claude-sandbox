@@ -209,7 +209,7 @@ class Branch(Shape):
     """A branch of a project's remote (web_branches), for the start box."""
     branch: str
     date: Optional[str] = Field(None, description="When its last commit was made (ISO 8601)")
-    run_id: Optional[str] = Field(None, description="The run whose branch it is, as a plugin tied it (web_tie_items)")
+    run_id: Optional[str] = Field(None, description="The run whose branch it is, as a plugin tied it (api.tie)")
 
 
 class ProjectInfo(Shape):

@@ -188,7 +188,7 @@ def test_upstream_proxy_refuses_a_route_that_is_not_an_object_or_whose_auth_is_n
     '{"name": "api", "port": 18080, "upstream": "http://127.0.0.1:9", "maxBodyBytes": 1.000, "z": 1E+3, "e": 1e-2}'])
 def test_upstream_proxy_hands_the_proxy_the_routes_as_jq_writes_them(route):
     """The proxy is keyed on the routes' text, which a project's runs share it by: the very text
-    host.sh handed it (plugin_config_json, jq -c over PROJECT_CONFIG_JSON), U+007F escaped and
+    jq -c writes over PROJECT_CONFIG_JSON, U+007F escaped and
     number literals kept as jq 1.7 keeps them, not Python's rewriting of them."""
     upstream = importlib.util.spec_from_file_location("upstream_proxy_plugin", REPO / "plugins/upstream-proxy/plugin.py")
     module = importlib.util.module_from_spec(upstream)

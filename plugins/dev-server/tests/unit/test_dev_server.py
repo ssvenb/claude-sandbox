@@ -365,7 +365,7 @@ def test_dev_server_demo_takes_the_agents_home_only_when_told_plainly(sb, hosted
 
 
 def test_dev_server_shows_each_runs_demo_from_the_file_its_host_stage_writes(sb, viewed):
-    """The runs' demos, as `live` items of a source every 2 s (what web_live_items read afresh): a
+    """The runs' demos, as `live` items of a source every 2 s: a
     button in the run's chat, a demo tag on its branch's heading in the dashboard (WEB-229)."""
     sb.config({"plugins": {"dev-server": {"enabled": True}}})
     assert viewed()["live"] == []  # no demo yet

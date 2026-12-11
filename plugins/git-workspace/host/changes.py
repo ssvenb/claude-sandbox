@@ -9,8 +9,14 @@ a diff or filter driver): run here, as you, that would be anything the agent wro
 With --diff, one of those files' diff since the same base instead, as a JSON string (git's unified
 diff, 3 lines of context): refused for a path that is not among them, before git sees it.
 
-    changes.py [BASE_BRANCH]    (default: origin's default branch, else main or master)
+    changes.py [BASE_BRANCH]    (default: the run's own, its container's $BASE_BRANCH, the branch
+                                 host.sh said it left when it started; else origin's default
+                                 branch, else main or master)
     changes.py --diff BASE_BRANCH PATH    (BASE_BRANCH "": the default)
+
+The base is the run's, recorded with it when it started (its container's environment), not the
+view's configuration's, which has no role and so not the targetBranch a run was cut from
+(WEB-126, WEB-196).
 """
 import json
 import os
@@ -29,7 +35,8 @@ def git(*args, check=True):
 
 
 def since(base_branch=""):
-    """The commit the checkout left its base branch at."""
+    """The commit the checkout left its base branch at: `base_branch`'s, else the run's own."""
+    base_branch = base_branch or os.environ.get("BASE_BRANCH", "")
     tips = [f"origin/{base_branch}", base_branch] if base_branch else ["origin/HEAD", "origin/main", "main", "origin/master", "master"]
     main = next((b for b in tips if git("rev-parse", "-q", "--verify", b + "^{commit}", check=False)), None)
     # No branch to have left (a repo of the run's own, git-workspace's for a project with no repo,

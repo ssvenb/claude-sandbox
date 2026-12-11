@@ -5,7 +5,8 @@ import os
 import shutil
 import subprocess
 
-from support.harness import REPO, checkout_with_origin, git
+import pytest
+from support.harness import GIT_ENV, REPO, checkout_with_origin, git
 
 from interfaces.driver.host import sessions
 
@@ -57,20 +58,55 @@ def test_git_workspace_neither_cuts_from_nor_requires_a_target_of_the_runs_own_b
     assert sb.plugin("git-workspace", REPO_URL=url, TARGET_BRANCH=target, BASE_BRANCH="main").ok().env["BASE_BRANCH"] == "main"
 
 
-def test_git_workspace_shows_a_runs_changes_since_its_base_not_a_target_of_its_own(sb):
-    """web.sh: since the base branch, else the target the run was cut from; never one naming {branch}."""
+def test_git_workspace_asks_the_page_for_a_runs_changes_since_the_runs_own_base(sb):
+    """web.sh: the view names no base (it has no role, so no targetBranch): each run's is its own,
+    BASE_BRANCH in its container (WEB-126, WEB-196)."""
     out = sb.tmp / "web.json"
     web = (f"PLUGIN_NAME=git-workspace PLUGIN_DIR={REPO}/plugins/git-workspace\n"
            f". {REPO}/plugins/git-workspace/web.sh\nprintf '%s' \"$WEB_JSON\" >{out}")
-    since = lambda **env: json.loads((sb.bash(web, **env).ok(), out.read_text())[1])[  # noqa: E731
-        "commands"]["git-workspace"]["changes"][1:]
-    assert since(TARGET_BRANCH="develop") == ["develop"]
-    assert since(TARGET_BRANCH="integration/{branch}") == []
-    assert since(TARGET_BRANCH="integration/{branch}", BASE_BRANCH="trunk") == ["trunk"]
-    diff = lambda **env: json.loads((sb.bash(web, **env).ok(), out.read_text())[1])[  # noqa: E731
-        "commands"]["git-workspace"]["diff"][1:]
-    assert diff(TARGET_BRANCH="develop") == ["--diff", "develop", "{arg}"]  # the path: the page's arg
-    assert diff(TARGET_BRANCH="integration/{branch}") == ["--diff", "", "{arg}"]
+    commands = lambda **env: json.loads((sb.bash(web, **env).ok(), out.read_text())[1])["commands"]["git-workspace"]  # noqa: E731
+    for env in ({}, {"TARGET_BRANCH": "develop"}, {"BASE_BRANCH": "trunk"}):
+        assert commands(**env)["changes"][1:] == [] and commands(**env)["diff"][1:] == ["--diff", "", "{arg}"]
+
+
+def test_a_runs_base_is_the_target_its_role_cut_it_from_else_its_projects_base(sb):
+    """What host.sh hands the run's container as BASE_BRANCH, which changes.py reads there."""
+    url = "https://github.com/acme/w.git"
+    base = lambda **env: sb.plugin("git-workspace", REPO_URL=url, **env).ok().env.get("BASE_BRANCH")  # noqa: E731
+    assert base(TARGET_BRANCH="develop") == "develop"
+    assert base(TARGET_BRANCH="develop", BASE_BRANCH="trunk") == "trunk"
+    assert base(TARGET_BRANCH="integration/{branch}") is None and base() is None
+
+
+def test_a_run_cut_from_its_roles_target_branch_shows_only_its_own_changes(tmp_path, sb):
+    """Regression (WEB-126, WEB-196; #274 review): the view has no role, so it named origin's
+    default branch as the base, and a run cut from develop listed develop's own commits too."""
+    origin, work = tmp_path / "origin.git", tmp_path / "work"
+    git("init", "-q", "--bare", "-b", "main", origin, cwd=tmp_path)
+    git("clone", "-q", origin, work, cwd=tmp_path)
+    for branch, file in (("main", "main.txt"), ("develop", "develop.txt")):
+        if branch != "main":
+            git("switch", "-qc", branch, cwd=work)
+        (work / file).write_text("x\n")
+        git("add", ".", cwd=work)
+        git("commit", "-qm", file, cwd=work)
+        git("push", "-q", "origin", f"HEAD:{branch}", cwd=work)
+    git("remote", "set-head", "origin", "main", cwd=work)
+    git("switch", "-qc", "claude-code/20261211-abc123", cwd=work)  # the run's branch, cut from its role's target
+    (work / "run.txt").write_text("r\n")
+    git("add", ".", cwd=work)
+    git("commit", "-qm", "the run's", cwd=work)
+    # The run's container's BASE_BRANCH, as host.sh handed it for a role whose targetBranch is develop.
+    base = sb.plugin("git-workspace", REPO_URL=str(origin), TARGET_BRANCH="develop").ok().env["BASE_BRANCH"]
+    env = {k: v for k, v in GIT_ENV.items()}
+    run = lambda *a, **more: subprocess.run([REPO / "plugins/git-workspace/host/changes.py", *a], cwd=work,  # noqa: E731
+                                            env={**env, **more}, check=True, capture_output=True, text=True).stdout
+    # What the page's command (no base of its own) gives in that container: the run's own changes.
+    assert [f["path"] for f in json.loads(run(BASE_BRANCH=base))] == ["run.txt"]
+    assert json.loads(run("--diff", "", "run.txt", BASE_BRANCH=base)).endswith("+r\n")
+    with pytest.raises(subprocess.CalledProcessError):
+        run("--diff", "", "develop.txt", BASE_BRANCH=base)  # not the run's
+    assert [f["path"] for f in json.loads(run())] == ["develop.txt", "run.txt"]  # the bug: origin's default branch
 
 
 def test_git_workspace_branch_prefix_comes_from_the_projects_file_alone(sb):
@@ -215,16 +251,8 @@ def test_git_workspace_leaves_out_a_nested_repository(tmp_path):
 def test_git_workspace_tells_the_page_how_to_list_a_runs_changes(sb, described):
     changes = lambda: described("git-workspace")["commands"]["git-workspace"]["changes"]  # noqa: E731
     assert [c.endswith("/plugins/git-workspace/host/changes.py") for c in changes()] == [True]
-    sb.config({"plugins": {"git-workspace": {"baseBranch": "trunk"}}})
-    assert changes()[1:] == ["trunk"]
-
-
-def test_git_workspace_lists_a_runs_changes_since_its_target_branch(sb, described):
-    changes = lambda: described("git-workspace")["commands"]["git-workspace"]["changes"][1:]  # noqa: E731
-    sb.config({"targetBranch": "develop"})
-    assert changes() == ["develop"]
     sb.config({"targetBranch": "develop", "plugins": {"git-workspace": {"baseBranch": "trunk"}}})
-    assert changes() == ["trunk"]
+    assert changes()[1:] == []  # the run's own base, in its container
 
 
 # --- agent-init.sh: the run's clone and branch, in /workspace (here a directory of the test's) ---

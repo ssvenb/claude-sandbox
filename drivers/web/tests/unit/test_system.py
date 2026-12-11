@@ -30,7 +30,6 @@ class Systemd:
         self.calls, self.spawned = [], []
         if own:
             self.active.setdefault(own[0], own[1])
-        self.timeout = False  # whether `systemctl show` hangs
         cgroup = {None: "0::/user.slice/user-1000.slice/session-1.scope",
                   "user": f"0::/user.slice/user-1000.slice/user@1000.service/app.slice/{own and own[0]}",
                   "system": f"0::/system.slice/{own and own[0]}"}[own and own[1]]
@@ -55,8 +54,6 @@ class Systemd:
         self.calls.append(cmd[1:])
         where = "user" if cmd[1] == "--user" else "system"
         unit = cmd[-1]
-        if "show" in cmd and self.timeout:  # what found the server's own unit before
-            raise subprocess.TimeoutExpired(cmd, 30)
         if "is-active" in cmd:
             return subprocess.CompletedProcess(cmd, 0 if self.active.get(unit) == where else 3, "", "")
         if (where, unit) in self.refused:
@@ -122,7 +119,7 @@ def test_web_236_a_user_unit_declared_without_system_is_restarted(monkeypatch, t
 
 
 def test_web_236_237_the_servers_own_unit_is_skipped_and_restarted_last_detached(monkeypatch, tmp_path):
-    """WEB-236, WEB-237: the server's own unit, found by its invocation id whatever its name, is
+    """WEB-236, WEB-237: the server's own unit, found from its cgroup whatever its name, is
     neither checked nor restarted with the others, only by the detached restart after them."""
     sd = Systemd(monkeypatch, tmp_path, active={"a.service": "user"}, own=("c.service", "user"))
     order = []
@@ -134,13 +131,15 @@ def test_web_236_237_the_servers_own_unit_is_skipped_and_restarted_last_detached
     assert not any("is-active" in c and "c.service" in c for c in sd.calls)
 
 
-def test_web_236_a_hanging_systemctl_never_has_the_server_restart_itself_before_it_answers(monkeypatch, tmp_path):
+def test_web_236_the_servers_own_unit_is_found_without_asking_systemctl(monkeypatch, tmp_path):
     """WEB-236, WEB-238 regression: the server's own unit was taken for another where asking
-    systemctl for its invocation id failed, and restarted synchronously, killing the server
-    mid-request. The own unit is read from this process's cgroup, which asks no systemctl."""
+    systemctl for its invocation id failed (a slow bus), and restarted synchronously, killing the
+    server mid-request. It is read from this process's cgroup: systemctl is asked only where the
+    other units run and to restart them, never about the server's own unit."""
     sd = Systemd(monkeypatch, tmp_path, active={"a.service": "user"})
-    sd.timeout = True
     assert system.sync() == {"restarting": True, "failed": []}
+    assert all(c[-3:-1] == ["is-active", "--quiet"] or c[-2] == "restart" for c in sd.calls), sd.calls
+    assert not any(WEB in c for c in sd.calls)
     assert sd.restarts() == [["--user", "--no-ask-password", "restart", "a.service"]]
     assert sd.spawned == [["sh", "-c", f"sleep 1; systemctl --user restart {WEB}"]]
 

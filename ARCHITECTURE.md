@@ -846,7 +846,9 @@ needs them, without either naming the other (PLG-33):
   these it answers, `api.provide_token(type, mint, answers=…)` (`"repo"` alone unless it says more:
   token-auth's `github-app` all four, its `gcp-service-account` `"repo"`); the core asks it nothing
   else (another is none of its), and refuses an answer to `"host"` that is not a host name, so no
-  token ever takes a host's place (github hands the container its host as a plain variable);
+  token ever takes a host's place (github hands the container its host as a plain variable).
+  A `"host"` answer must be a DNS host name (with a port, where it needs one), not an IP address:
+  a GitHub Enterprise Server reached by its IP address alone is refused its host request;
 - a **consumer** asks `run.token(type, which)` in a run's hooks (usually inside a
   `register_credential` function, so the first mint and every refresh ask again) or
   `view.token(type)` in a source or action. Before it registers a credential, a run's consumer

@@ -9,7 +9,8 @@ token-auth's role `tokens` in a run, its group `pollTokens` in the view).
     pulls         the project's open pull requests with their CI (GH-12, GH-14), each offering to be
                   closed with its run's last session (GH-16), and the merged ones (GH-15)
     issues        its open issues, each with a Resolve as resolveRole where that is set (GH-19)
-    branches      every branch, for the start box (GH-13)
+    branches      the repo's branches, up to 5,000, newest first, for the start box; a note
+                  where it has more (GH-13)
     close-pr      an open pull request commented on and closed, as the App's bot (GH-17)
 
 The sources run every minute (GH-18), with the project's token without a role; none, the view says

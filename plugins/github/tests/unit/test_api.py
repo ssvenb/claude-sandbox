@@ -92,6 +92,8 @@ def test_branches_pages_through_every_branch(api, github):
         {"name": "a", "date": "2026-12-01T10:00:00Z"}, {"name": "b", "date": "2026-12-01T10:00:00Z"},
         {"name": "tag-like", "date": None}, {"name": "c", "date": "2026-12-01T10:00:00Z"}]}
     assert [c[2]["variables"].get("after") for c in api.calls] == [None, "c1", "c2"]
+    # GH-13: newest first, as GitHub sorts them for the query (by their last commit's date, descending).
+    assert all("orderBy: {field: TAG_COMMIT_DATE, direction: DESC}" in c[2]["query"] for c in api.calls)
 
 
 def test_branches_says_when_it_stopped_short(api, github, monkeypatch):

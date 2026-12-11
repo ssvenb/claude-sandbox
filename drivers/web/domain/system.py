@@ -1,20 +1,21 @@
-"""The server's own update: pull main, run install.sh, restart under systemd: first the drivers'
-units that may run as system units (install.sh leaves those alone), then this server."""
+"""The server's own update: pull main, run install.sh, restart under systemd: first the units the
+drivers declare (install.sh restarts a user unit only when its command changes, INST-71), then this
+server."""
 import os
 import subprocess
 
 from infra import paths
 from interfaces.driver.host import installer
 
-SERVICE = "claude-sandbox-web.service"  # install.sh registers it
 RESTART_TIMEOUT = 120  # seconds a unit's restart may take before it counts as failed
 
 
 def sync(bind="127.0.0.1"):
-    """Pulls main into this checkout and runs install.sh; then, under systemd, restarts the drivers'
-    running units that may run as system units (WEB-236) and this server, listening where this one
-    does (`bind`). `failed`: each such unit whose restart was refused or failed, with what systemd
-    said (WEB-238)."""
+    """Pulls main into this checkout and runs install.sh; then, under systemd, restarts each running
+    unit the drivers declare other than this server's own (WEB-236), and this server, listening
+    where this one does (`bind`). `failed`: each such unit whose restart was refused or failed, with
+    what systemd said (WEB-238). `restarting`: whether this server restarts itself, which it can
+    where it runs in a unit a driver declares."""
     root = paths.ROOT
     install = [str(root / "install.sh"), "--yes"] + ([] if bind in ("127.0.0.1", "localhost") else ["--bind", bind])
     for step in (["git", "-C", str(root), "pull", "--ff-only", "origin", "main"], install):
@@ -23,17 +24,38 @@ def sync(bind="127.0.0.1"):
             raise ValueError(f"{' '.join(step[:4])} failed:\n" + (done.stderr or done.stdout)[-2000:])
     if not os.environ.get("INVOCATION_ID"):  # systemd sets it in the services it starts
         return {"restarting": False, "failed": []}
-    failed = [{"unit": unit, "message": said} for unit in system_units(root) if (said := restart(unit)) is not None]
+    names = units(root)
+    mine = own(names)
+    failed = [{"unit": unit, "message": said} for unit in names
+              if unit != (mine and mine[0]) and (said := restart(unit)) is not None]
+    if mine is None:  # under systemd, but in no unit a driver declares: none to restart itself by
+        return {"restarting": False, "failed": failed}
+    unit, where = mine
     # Detached and a moment late, so this reply gets out before the restart takes the server down
     # (also after a driver's unit failed to restart, WEB-239).
-    subprocess.Popen(["sh", "-c", f"sleep 1; systemctl --user restart {SERVICE} || systemctl restart {SERVICE}"],
+    subprocess.Popen(["sh", "-c", "sleep 1; " + " ".join(["systemctl", *where, "restart", unit])],
                      start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return {"restarting": True, "failed": failed}
 
 
-def system_units(root):
-    """The units the drivers' manifests (driver.json) declare may run as system units."""
-    return [u["name"] for d in installer.load(root) for u in d.get("units") if u.get("system")]
+def units(root):
+    """Every unit the drivers' manifests (driver.json) declare."""
+    return [u["name"] for d in installer.load(root) for u in d.get("units")]
+
+
+def own(names):
+    """(unit, scope) of the declared unit this server runs in, or None: the one whose invocation is
+    this process's (installer.inside, asked of both scopes)."""
+    invocation = os.environ.get("INVOCATION_ID")
+    for unit in names:
+        for where in (["--user"], []):
+            try:
+                shown = _systemctl(*where, "show", "-p", "InvocationID", "--value", unit, timeout=30).stdout.strip()
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            if invocation and shown == invocation:
+                return unit, where
+    return None
 
 
 def _systemctl(*args, timeout=None):

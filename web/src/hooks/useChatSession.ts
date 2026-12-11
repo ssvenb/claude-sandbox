@@ -12,6 +12,7 @@ import { announceDeleted, onSessionDeleted, sessionTab } from '../lib/tabs';
 import { Transcript } from '../lib/transcript';
 import { LEAVE } from '../plugins';
 import { useEventStream } from './useEventStream';
+import { VIEW_EVERY } from './useDashboard';
 import { usePolling } from './usePolling';
 
 export interface ChatSession {
@@ -127,7 +128,7 @@ export function useChatSession(id: string): ChatSession {
     }, () => {});
   }, [id]);
   usePolling(poll, 3000);
-  usePolling(describe, 60000);
+  usePolling(describe, VIEW_EVERY);
 
   // Deleted from another page (the dashboard): this tab goes with it.
   useEffect(() => onSessionDeleted(s => { if (s.id === id) leave(); }), [id, leave]);

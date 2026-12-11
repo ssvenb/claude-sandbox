@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Web UI to orchestrate sandboxes: a dashboard of the configured projects with their sessions and
-whatever their enabled plugins have to show (`run.sh --web`: open pull requests and issues, say);
+whatever their enabled plugins have to show (each project's view, which the polling service keeps:
+open pull requests with their CI and issues, say);
 a chat page per session, each in its own tab; and what a
 plugin serves itself (web_server: VS Code in the browser, say), on our origin under /plugins/<name>/<run id>/, one for each run.
 
@@ -133,13 +134,13 @@ def parse_args(argv=None):
 if __name__ == "__main__":
     environment.start("web UI server")  # PATH and the sandbox's settings, from install.sh's file (INST-90)
     args = parse_args()
-    # For every run.sh this starts, sessions and --web alike.
+    # For every run.sh this starts.
     os.environ["SANDBOX_WEB_BIND"] = web_bind(args.bind)
     if args.bind and os.environ["SANDBOX_WEB_BIND"] != args.bind:
         os.environ["SANDBOX_WEB_NAME"] = args.bind  # a name resolved to its address: links may keep the name
     os.environ["SANDBOX_PROJECTS_DIR"] = str(args.projects)
     sessions.restore()
-    threading.Thread(target=plugins.poller, args=(args.projects,), daemon=True).start()
+    threading.Thread(target=plugins.watch, args=(args.projects,), daemon=True).start()
     threading.Thread(target=plugins.status_watcher, daemon=True).start()
     server = serve(args.port, args.projects, args.bind, args.allow_host)
     print(f"Sandboxes: http://127.0.0.1:{server.server_address[1]}  (projects: {args.projects})",

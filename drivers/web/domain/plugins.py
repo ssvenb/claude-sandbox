@@ -1,5 +1,7 @@
-"""What a project's plugins do for the web UI (`run.sh --web`): the items they list, the sessions
-they start, what they are told and run, the servers they serve.
+"""What a project's plugins do for the web UI: the items they list, the sessions they start, what
+they are told and run, the servers they serve. All of it is the project's view, which the polling
+service composes (the driver interface's `views`): this server wants every project of its projects
+directory from it and subscribes to each (WEB-232), and runs no source of a plugin itself (WEB-233).
 """
 import glob
 import json
@@ -17,31 +19,74 @@ from pathlib import Path
 from api import models as m
 from domain import projects, sessions, state
 from infra import paths
+from interfaces.driver.host import views
 from pydantic import TypeAdapter, ValidationError
 
 
 OFFERS = ("model", "effort", "commands")  # what an agent offers on `ready`; see agent_offers()
+NOT_DESCRIBED = "Not described yet: the polling service has not told this server its view."
+WATCH_EVERY = 2  # seconds between looks at the projects directory, and between tries to reach the service
+
+_client, _client_lock = None, threading.Lock()
 
 
-def describe(project, keep=False):
-    """What the project's enabled plugins have for the page: `run.sh --web` for the project, as a
-    session would be run. The page draws it without knowing which plugin said what. With
-    `keep`, a failure leaves the last description standing instead of replacing it."""
+def client():
+    """The polling service of this user, as the driver interface reaches it (started when none
+    answers), greeted with this server's projects directory and authentications file."""
+    global _client
+    with _client_lock:
+        if _client is None:
+            _client = views.connect()
+        return _client
+
+
+def viewed(project, view):
+    """What the polling service said of a project: kept, its items fit for the page (None: its file is gone)."""
+    with state.lock:
+        if view is None:
+            state.described.pop(project, None)
+        else:
+            state.described[project] = drawable(view)
+
+
+def watch(projects_file, stop=None):
+    """While the server runs: every project of its projects directory wanted from the polling
+    service, naming no interval, and subscribed to (WEB-232), its views kept as they are pushed.
+    A project added is wanted within WATCH_EVERY seconds; a service lost is reached again, every
+    project wanted anew, its views as they last came meanwhile."""
+    stop = stop or threading.Event()
+    w = state.watch = views.Watch(client(), viewed)
     try:
-        done = subprocess.run([*paths.RUN, "--web", "--project", project], cwd=Path.home(), capture_output=True,
-                              text=True, timeout=120)
-        if done.returncode:  # run.sh's own complaint, e.g. about the project's file
-            raise ValueError(done.stderr.strip().splitlines()[-1] if done.stderr.strip() else "run.sh --web failed")
-        found = json.loads(done.stdout)
-        if not isinstance(found, dict):
-            raise ValueError("run.sh --web said no JSON object")
-        found = drawable(found)
-    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
-        if keep and project in state.described:
-            return state.described[project]
-        found = {"lists": [], "notes": [str(e)]}
-    state.described[project] = found
-    return found
+        while True:
+            try:
+                w.want(projects.projects(projects_file))
+            except Exception as e:  # noqa: BLE001 - whatever it was, it is tried again
+                w.error = str(e) or type(e).__name__
+            if stop.wait(WATCH_EVERY):
+                return
+    finally:
+        w.close()
+
+
+def view(project):
+    """The project's view as the polling service last pushed it (WEB-233): nothing is run for it.
+    Until one came, it says it is not described yet, and why where the service cannot be reached."""
+    with state.lock:
+        found = state.described.get(project)
+    if found is not None:
+        return found
+    error = getattr(state.watch, "error", None)
+    return {"lists": [], "notes": [f"{NOT_DESCRIBED} (the polling service: {error})" if error else NOT_DESCRIBED]}
+
+
+def refresh(project):
+    """The project's view once its sources were called again (POLL-17), kept; the last one where
+    the polling service could not be asked."""
+    try:
+        viewed(project, client().refresh(project))
+    except (views.Failed, views.Refused, ValueError) as e:
+        print(f"  the polling service could not refresh {project}: {e}", file=sys.stderr, flush=True)
+    return view(project)
 
 
 ITEM = TypeAdapter(m.Item)
@@ -58,7 +103,7 @@ def fits(item, shape=ITEM):
 
 
 def drawable(found):
-    """What `run.sh --web` said, its items fit for the page: one it could not draw (no url, say) is
+    """A project's view, its items fit for the page: one it could not draw (no url, say) is
     left out with a note, rather than failing every answer it would be part of."""
     notes = [n for n in found.get("notes") or [] if isinstance(n, str)] if isinstance(found.get("notes"), list) else []
 
@@ -82,7 +127,7 @@ def drawable(found):
 
 
 def status_commands(project):
-    """The web_on_status commands for a session of `project`: its description's. A role assigns
+    """The web_on_status commands for a session of `project`: its view's. A role assigns
     only authentication methods, so every role's are the project's."""
     commands = state.described.get(project, {}).get("on_status")
     return commands if isinstance(commands, dict) else {}
@@ -128,22 +173,6 @@ def status_watcher():
         time.sleep(1)
 
 
-IDLE_POLL = 300  # seconds between descriptions of a project none of whose plugins asked for any
-
-
-def poller(projects_file):
-    """Describes each project again whenever the shortest interval its plugins registered
-    (web_poll) has passed, page or no page: what they watch — a pull request's CI turning
-    green — is noticed."""
-    due = {}
-    while True:
-        for project in projects.projects(projects_file):
-            if time.time() >= due.get(project, 0):
-                poll = describe(project, keep=True).get("poll")
-                due[project] = time.time() + (max(10, poll) if isinstance(poll, (int, float)) else IDLE_POLL)
-        time.sleep(5)
-
-
 def agent_offers(offer=None, project=None):
     """What each project's agent last offered on `ready` (its model, effort, commands), kept in a file
     so a new chat shows it while its sandbox still starts, after a restart too. With `offer`, this
@@ -175,7 +204,7 @@ def run_items(said, run_id):
 
 def offers(s):
     """What deleting session s offers to tidy up: the items of its run carrying an `on_delete`
-    (its open pull request), as the plugins last described the project. Nothing while another
+    (its open pull request), as the project's view last had them. Nothing while another
     session of the run is listed: the run is not over. Caller holds `lock`."""
     if any(o is not s and (o.project, o.run_id) == (s.project, s.run_id) for o in state.sessions.values()):
         return []
@@ -184,30 +213,27 @@ def offers(s):
 
 def tidy(s, urls, offered):
     """For a deleted session: the `on_delete` of each item of its run whose url the page names
-    (its user said yes to each), as `run.sh --web-action`. Only what a plugin offered for this
-    very run, never what the request spells out. Returns what failed, one line each."""
+    (its user said yes to each), as the polling service's action. Only what a plugin offered for
+    this very run, never what the request spells out. Returns what failed, one line each."""
     failed = []
     for item in offered:
         act = item["on_delete"]
         if item.get("url") not in urls:
             continue
+        what = item.get("ref") or item.get("title")
         try:
-            done = subprocess.run([*paths.RUN, "--project", s.project, "--web-action", str(act["plugin"]),
-                                   str(act["action"]), str(act.get("arg", ""))], cwd=Path.home(), capture_output=True,
-                                  text=True, timeout=120)
-            if done.returncode:
-                said = done.stderr.strip()
-                failed.append(f"{item.get('ref') or item.get('title')}: "
-                              + (said.splitlines()[-1] if said else "run.sh --web-action failed"))
-        except (OSError, KeyError, subprocess.TimeoutExpired) as e:
-            failed.append(f"{item.get('ref') or item.get('title')}: {e}")
+            said = client().action(s.project, str(act["plugin"]), str(act["action"]), str(act.get("arg", "")))
+            if not said.get("done"):
+                failed.append(f"{what}: {said.get('message') or 'its action failed'}")
+        except (views.Failed, views.Refused, ValueError, KeyError) as e:
+            failed.append(f"{what}: {e}")
     return failed
 
 
 def live_items(project, run_id):
     """What the project's plugins publish for a run while it runs (its demo server): a plugin.py
-    source's `live` items as last described, a web.sh's web_live_items file read afresh (it changes
-    faster than the project is described)."""
+    source's `live` items as the view last had them, a web.sh's web_live_items file read afresh (it
+    changes faster than its web.sh is run)."""
     found = []
     for entry in state.described.get(project, {}).get("live", []) if run_id else []:
         if isinstance(entry, dict):

@@ -7,6 +7,9 @@ it meets a plugin (SEC-30).
     v = connect()                       the polling service of this user (started when none answers)
     v.get(P), v.refresh(P, …), v.action(P, plugin, name, arg)
     h = v.hold(); h.want(P, …); h.subscribe(P); for push in h: …   (services/poll/host/client.py)
+    w = Watch(v, changed); w.want(projects); w.view(P); w.close()
+                                        projects' views as the service pushes them, wanted
+                                        and subscribed to on one connection, made again when lost
 
     python -I views.py job paths                       this process's projects directory and
                                                        authentications file, resolved (POLL-22)
@@ -25,6 +28,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 from pathlib import Path
 
 if __name__ == "__main__":  # a job, as a process of its own: the core's packages, from this checkout
@@ -77,6 +81,115 @@ def connect(folder=None, env=None) -> Views:
     """The polling service of this user, its socket in ~/.local/state/claude-sandbox/poll (or
     `folder`), greeted with this process's projects directory and authentications file (or `env`'s)."""
     return Views(folder, job=JOB, hello=identity(env))
+
+
+class Watch:
+    """Projects' views as the polling service pushes them (POLL-16), for a driver that reads them
+    while it runs: each project `want()` is given is wanted, naming no interval (POLL-06), and
+    subscribed to, on one connection held open, which lasts until `close()`. A connection lost
+    (the service left, or was replaced by a newer one) is made again at the next `want()`, every
+    project wanted and subscribed to anew; meanwhile each view is as it last came. What kept it
+    from the service is `error`. `changed(project, view)` is told each view as it comes (None:
+    the project's file is gone), from a thread of the connection's own."""
+
+    def __init__(self, client: Views, changed=None):
+        self.client, self.changed = client, changed
+        self.lock = threading.Lock()     # over what follows
+        self.asking = threading.Lock()   # one want() at a time
+        self.views: dict = {}            # project: its view, as it last came
+        self.held = None                 # the connection, while there is one
+        self.asked: set = set()          # the projects wanted and subscribed to on it
+        self.pushes: dict = {}           # project: how many of its views were pushed (an answer older than one is dropped)
+        self.error: str | None = None
+        self.closed = False
+
+    def view(self, project: str):
+        with self.lock:
+            return self.views.get(project)
+
+    def want(self, projects) -> None:
+        """Each of `projects` wanted and subscribed to, those not yet on the connection there is, or
+        all of them on one made now. A project the service refuses (its file went meanwhile) is
+        left out; a service that cannot be reached is `error`, its connection made again next time."""
+        with self.asking:
+            for project in sorted(set(projects)):
+                with self.lock:
+                    if self.closed:
+                        return
+                    held = self.held
+                    if held is not None and project in self.asked:
+                        continue
+                try:
+                    if held is None:
+                        held = self._open()
+                    with self.lock:
+                        before = self.pushes.get(project, 0)
+                    held.want(project)
+                    view = held.subscribe(project)
+                except ValueError:  # not a project of its directory (any more): nothing to watch
+                    continue
+                except (Failed, Refused, OSError) as e:
+                    self._lost(held, str(e) or type(e).__name__)
+                    return
+                with self.lock:
+                    if self.held is not held:
+                        return  # lost meanwhile: made again next time
+                    self.asked.add(project)
+                    self.error = None
+                    if self.pushes.get(project, 0) != before:
+                        continue  # a newer view came first
+                    self.views[project] = view
+                self._tell(project, view)
+
+    def _open(self):
+        held = self.client.hold()
+        with self.lock:
+            if self.closed:
+                held.close()
+                raise Failed("closed")
+            self.held, self.asked = held, set()
+        threading.Thread(target=self._read, args=(held,), daemon=True).start()
+        return held
+
+    def _read(self, held):
+        for push in held:
+            project = push.get("project")
+            if not isinstance(project, str):
+                continue
+            with self.lock:
+                if self.held is not held:
+                    return
+                self.pushes[project] = self.pushes.get(project, 0) + 1
+                view = None if push.get("gone") else push.get("view")
+                if view is None:
+                    self.views.pop(project, None)
+                    self.asked.discard(project)
+                else:
+                    self.views[project] = view
+            self._tell(project, view)
+        self._lost(held, "the polling service hung up")
+
+    def _lost(self, held, why: str) -> None:
+        with self.lock:
+            if held is not None and self.held is not held:
+                return
+            self.held, self.asked = None, set()
+            if not self.closed:
+                self.error = why
+        if held is not None:
+            held.close()
+
+    def _tell(self, project, view):
+        if self.changed is not None:
+            self.changed(project, view)
+
+    def close(self) -> None:
+        """Its wants and subscriptions end (POLL-07)."""
+        with self.lock:
+            self.closed = True
+            held, self.held = self.held, None
+        if held is not None:
+            held.close()
 
 
 # --- the jobs ------------------------------------------------------------------------------------

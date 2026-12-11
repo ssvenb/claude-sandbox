@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import type { MouseEvent } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useDashboard } from '@ui/hooks/useDashboard';
+import { VIEW_EVERY, useDashboard } from '@ui/hooks/useDashboard';
 import { item, project, serve, session, state } from './fixtures';
 
 const running = session({ id: 'ab12', run_id: 'r1', items: [item({ url: 'http://port' })] });
@@ -61,6 +61,23 @@ describe('useDashboard', () => {
       server.routes['GET /api/state'] = new Error('down');
       await act(async () => { vi.advanceTimersByTime(3000); });
       expect(result.current.state.sessions).toEqual([running]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads each project's view again every VIEW_EVERY ms: a pull request's CI changing shows (WEB-163)", async () => {
+    vi.useFakeTimers({ toFake: ['setInterval'] });
+    try {
+      const result = await loaded();
+      const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/api/projects/demo')).length;
+      await act(async () => { await new Promise(r => setTimeout(r, 50)); });  // what the first load asked has come
+      const before = asked();
+      server.routes['GET /api/projects/demo'] = project({ lists: [{ title: 'PRs', items: [item({ url: 'https://pr', status: 'ok' })] }] });
+      await act(async () => { vi.advanceTimersByTime(VIEW_EVERY); });  // (the first wait moved the clock on: when in it, unknown)
+      expect(asked()).toBe(before + 1);
+      await vi.waitFor(() => expect(result.current.plugins.demo!.lists[0]!.items[0]!.status).toBe('ok'));
+      expect(VIEW_EVERY).toBeLessThanOrEqual(10000);
     } finally {
       vi.useRealTimers();
     }

@@ -144,7 +144,7 @@ def test_an_authentication_that_cannot_be_applied_is_a_note_of_the_project(sb, p
 
 
 def test_a_view_plugin_is_loaded_with_the_providers_of_the_others_that_load(sb, polled):
-    """runs.view_plugin, which `--web-action` and the jobs share: another plugin whose register
+    """runs.view_plugin, which the jobs use: another plugin whose register
     fails provides nothing and stops nothing; the one asked for failing raises."""
     from common.host import Die
     from interfaces.driver.host import runs

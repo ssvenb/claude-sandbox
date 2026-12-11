@@ -17,9 +17,10 @@ A driver uses it in one of two ways:
     command()           the argv of a process of its own that does the same, taking the same
                         arguments (the web UI: a session outlives the server that started it)
 
-and, without starting anything: describe what a project's plugins have to show (`--web`), do what
-one of them offered (`--web-action`), remove a run's container (remove), ask whether Docker
-answers (docker_ready), ask whether a run would have a demo (demo).
+and, without starting anything: remove a run's container (remove), ask whether Docker answers
+(docker_ready), ask whether a run would have a demo (demo). What a project's plugins show (its
+view) is the polling service's, through views.py, which runs a plugin's web stage with web_stage
+and loads a plugin.py with view_plugin.
 """
 from __future__ import annotations
 
@@ -34,10 +35,9 @@ import tempfile
 from pathlib import Path
 
 from interfaces.agent.host.agents import resolve_agent, resolve_version
-from interfaces.plugin.host.api import SourceCall, call_action, host_callbacks, load, tokens_of
+from interfaces.plugin.host.api import host_callbacks, load, tokens_of
 from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate, workspace_mirrors
 from common.host import SANDBOX, Die, say
-from services.poll.host import compose
 from services.sandbox.host import sandbox
 from services.sandbox.host.stage import Stage, StageFailed, with_python
 
@@ -49,7 +49,7 @@ from .scopes import ROLE_NAME
 HERE = Path(__file__).resolve().parent
 STAGE_SH = HERE / "stage.sh"  # the host stages: which run, and in which order
 
-USAGE = ("Usage: {} [--project NAME | --group NAME] [--role ROLE] [--resume <RUN_ID> | --run-id <RUN_ID> | --web | --web-action <PLUGIN> <ACTION> <ARG>] "
+USAGE = ("Usage: {} [--project NAME | --group NAME] [--role ROLE] [--resume <RUN_ID> | --run-id <RUN_ID>] "
          "[--branch BRANCH] [--task TEXT] [--chat] [--parent <RUN_ID>] [--set NAME=VALUE]…   (RUN_ID is 6 hex chars)")
 
 
@@ -60,7 +60,7 @@ class Usage(Exception):
 
 
 def parse(argv: list[str]) -> dict:
-    opts = {"resume": False, "web": None, "action": None, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
+    opts = {"resume": False, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
             "group": None, "role": "", "branch": "", "parent": ""}
     i = 0
     while i < len(argv):
@@ -71,17 +71,6 @@ def parse(argv: list[str]) -> dict:
             opts["resume"] = opts["resume"] or arg == "--resume"
             opts["run_id"] = argv[i + 1] if i + 1 < len(argv) else ""
             i += 2
-        # Starts nothing: prints, as JSON, what the project's enabled plugins have for the web UI.
-        elif arg == "--web":
-            opts["web"] = "describe"
-            i += 1
-        # Starts nothing either: does what an item's `on_delete` names, once the web UI's user
-        # said yes to it (closing a deleted session's pull request).
-        elif arg == "--web-action":
-            if len(argv) - i < 4:
-                raise Usage("--web-action needs a plugin, an action and its argument.")
-            opts["web"], opts["action"] = "action", argv[i + 1:i + 4]
-            i += 4
         # Which project: ~/.config/claude-sandbox/projects/<NAME>.json, its settings and its repo.
         elif arg == "--project":
             opts["project"] = argv[i + 1] if i + 1 < len(argv) else ""
@@ -206,49 +195,6 @@ def demo(project: str = "", role: str = "", group: str = "", run_id: str = "", r
     return configured.demo and gives_demo(enabled, configured), configured.role
 
 
-def describe(enabled: list, root: Path, env: dict) -> dict:
-    """What the enabled plugins have for the page (`--web`): every source of theirs called once (a
-    plugin.py's each in a process of its own, at once; a bash one's web.sh in a shell of its own),
-    then composed in priority order with their tie and map filters (the polling service's
-    compose.py), whichever the language. A register(api) that raises is a note naming the plugin,
-    and the others' parts still show (PLG-17); so is a web.sh that fails. A source's view.token is
-    answered by the enabled plugins' token providers, in the project's configuration without a
-    role (PLG-34)."""
-    parts, calls, loaded = [], {}, {}
-    for p in enabled:
-        if not p.python:
-            continue
-        try:
-            loaded[p.name] = load(p, root)
-        except Die as e:
-            calls[p.name] = (None, {"notes": [str(e)]}, [])
-    tokens = tokens_of(loaded, root, env, without_role=True)
-    for name, api in loaded.items():
-        calls[name] = ([SourceCall(api, source, env, tokens) for source in api.sources], api.declarations(), api.filters)
-    for p in enabled:
-        if p.python:
-            started, declared, filters = calls[p.name]
-            views = [c.part() for c in started or []]
-            parts.append({"owner": p.name, "view": compose.merge([declared, *views]), "filters": filters})
-        elif (root / p.name / "web.sh").is_file():
-            view = web_source(p.name, env)
-            parts.append({"owner": p.name, "view": view, "filters": view.pop("filters", None) or []})
-    # Where a run's /workspace is on this machine (its mirror, if it has one), `{run_id}` standing
-    # for the run: a session's checkout, where web_command runs.
-    checkout = f"{env['WORKSPACE_MIRRORS']}/*-{{run_id}}"
-    return compose.compose(parts, base={"checkout": checkout})
-
-
-def web_source(plugin: str, env: dict) -> dict:
-    """A bash plugin's web.sh, alone in a stage of its own: its part of the view. One that fails is
-    a note saying why, as its `die` said it (POLL-12): what it says is said on stderr too, but the
-    page has only the note."""
-    try:
-        return web_stage(env, "web", plugin).report.json("web.json") or {}
-    except Die as e:
-        return {"notes": [f"Plugin '{plugin}': its web.sh failed: {e}"]}
-
-
 def web_stage(env: dict, *args: str) -> Stage:
     """stage.sh's `args` (`web PLUGIN`, `web-action PLUGIN NAME ARG`), alone in a stage of its own:
     the finished stage. Die with why where it failed, as its `die` said it (its last line), which is
@@ -272,7 +218,7 @@ def view_plugin(enabled: list, root: Path, env: dict, plugin):
     """A plugin.py of the project's view loaded (its register(api); what fails raises), and the
     view's token interface (PLG-34): the token providers of the enabled plugin.py ones, in the
     configuration without a role (`env`). One whose register fails provides none: a token it would
-    have given is none. What `--web-action` and the polling service's jobs (views.py) call one with."""
+    have given is none. What the polling service's jobs (views.py) call one with."""
     loaded = {}
     for other in enabled:
         if other is plugin:
@@ -283,18 +229,6 @@ def view_plugin(enabled: list, root: Path, env: dict, plugin):
             except Die:
                 continue
     return loaded[plugin.name], tokens_of(loaded, root, env, without_role=True)
-
-
-def web_action(enabled: list, root: Path, env: dict, plugin: str, name: str, arg: str) -> None:
-    """What an item's `on_delete` names, once the page's user said yes (`--web-action`): the listing
-    plugin's action with the item's argument, as data (PLG-27). Die with what failed (PLG-28). The
-    enabled plugins' token providers answer its view.token, as for a source."""
-    p = next((p for p in enabled if p.name == plugin), None)
-    if p is not None and p.python:
-        api, tokens = view_plugin(enabled, root, env, p)
-        call_action(api, name, env, arg, tokens)
-        return
-    Stage(STAGE_SH, "web-action", plugin, name, arg, env=env, stdout=sys.stderr).finish()
 
 
 def run(opts: dict) -> int:
@@ -311,9 +245,6 @@ def run(opts: dict) -> int:
         raise Die("Name the project (--project NAME) or the project group (--group NAME) to run.")
     if not (opts["project"] or opts["group"]) and not Path(env["PROJECT_CONFIG_FILE"]).is_file():
         raise Die(f"No project file {env['PROJECT_CONFIG_FILE']} (PROJECT_CONFIG_FILE).")
-    web = opts["web"]
-    # --web answers with one JSON document on stdout, so everything else said on the way goes to stderr.
-    out = sys.stderr if web else sys.stdout
     if opts["project"]:
         env["PROJECT_CONFIG_FILE"] = str(project_file(env, opts["project"]))
     os.chdir(SANDBOX)
@@ -327,21 +258,19 @@ def run(opts: dict) -> int:
     env.pop("SANDBOX_ROLE", None)  # only --role says which
     # A resumed run takes the agent and the profile it started with, whatever its group names now.
     pinned = read_pinned(env, env["RUN_ID"]) if opts["resume"] else None
-    # What a project's plugins show (--web, --web-action) is the project's configuration without a
-    # role (POLL-04): no role's settings, its tokens neither (TOK-55).
-    project = load_project(env, opts["role"], opts["group"], pinned, chat=bool(opts["chat"]), without_role=bool(web))
+    project = load_project(env, opts["role"], opts["group"], pinned, chat=bool(opts["chat"]))
     env["SANDBOX_ROLE"] = project.role
     # The run's project group, for every stage: the project's, or the one --group names.
     env["SANDBOX_GROUP"] = project.group
     if project.own:
-        say(f"📄 Project config: {project.config_file}", file=out)
+        say(f"📄 Project config: {project.config_file}")
     elif opts["group"]:
-        say(f"🗂️  Project group: {project.group}", file=out)
-    say(f"🎭 Role: {project.role or '<none>'}", file=out)
-    say(f"👤 Agent profile: {project.agent} {project.profile or '<none: the defaults>'}", file=out)
+        say(f"🗂️  Project group: {project.group}")
+    say(f"🎭 Role: {project.role or '<none>'}")
+    say(f"👤 Agent profile: {project.agent} {project.profile or '<none: the defaults>'}")
     applied = apply_settings(env, project, opts["set"])
     if applied:
-        say(f"⚙️  Project settings: {' '.join(applied)}", file=out)
+        say(f"⚙️  Project settings: {' '.join(applied)}")
     # The repo, for every stage (the core's, not a plugin's to work out for another): REPO_URL as the
     # project's settings left it (git-workspace's "repo"), a git URL or none; a group's run has none.
     check_repo(opts["project"] or Path(project.config_file).stem, env.get("REPO_URL", ""))
@@ -357,30 +286,14 @@ def run(opts: dict) -> int:
     # they are now, resumed or not (DEV-77). Every stage may read it; dev-server starts the demo by it.
     env["SANDBOX_DEMO"] = "1" if project.demo and gives_demo(enabled, project) else "0"
     env["SANDBOX_AUTH_FILE"] = str(auth_file(env))  # for a plugin that reads entries itself (upstream-proxy)
-    try:
-        used = apply_auth(env, [(p.name, p.settings) for p in enabled]
-                          + [(f"agents/{agent.name}", agent.manifest.get("settings") or [])])
-    except Die:
-        if not web:  # the page still has pull requests to show for a project that cannot start yet
-            raise
-        used = []
+    used = apply_auth(env, [(p.name, p.settings) for p in enabled]
+                      + [(f"agents/{agent.name}", agent.manifest.get("settings") or [])])
     if used:
-        say(f"🔐 Authentication: {' '.join(used)}", file=out)
+        say(f"🔐 Authentication: {' '.join(used)}")
     if not shutil.which("jq"):
         raise Die("jq is required on the host: the plugins' stages read their settings with it.")
     stage_env = environ(env, config=project.config, agent_dir=agent.dir, enabled=names,
                         resume="1" if opts["resume"] else "0")
-
-    if web == "action":
-        web_action(enabled, plugin_root(env), stage_env, *opts["action"])
-        print("{}", flush=True)
-        return 0
-    if web:
-        # Resolved exactly as a run would be, but not validated: a project that cannot start yet
-        # (no App key, say) still has pull requests to show.
-        print(json.dumps({**describe(enabled, plugin_root(env), stage_env), "agent": agent.name, "plugins": names,
-                          "repo": env["REPO_URL"]}, separators=(",", ":"), ensure_ascii=False), flush=True)
-        return 0
 
     if opts["chat"] and not (agent.dir / "chat.mjs").is_file():
         raise Die(f"The {agent.name} agent has no chat bridge (agents/{agent.name}/chat.mjs): start it without --chat.")

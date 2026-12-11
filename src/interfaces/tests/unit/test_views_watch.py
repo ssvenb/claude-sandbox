@@ -1,0 +1,160 @@
+"""src/interfaces/driver/host/views.py's Watch: projects' views as the polling service pushes them,
+for a driver that reads them while it runs (the web UI server: WEB-232; the delegation service's
+wait: ORC-111), on a service of its own process with a job command of the test's own."""
+import threading
+
+import pytest
+from support.poll import Served, until
+
+from interfaces.driver.host import views
+
+
+@pytest.fixture
+def served(short_tmp, monkeypatch):
+    s = Served(short_tmp, monkeypatch)
+    yield s
+    s.stop()
+
+
+def watched(served):
+    """A Watch on a client of the service, and what it was told, in order: (project, view)."""
+    told = []
+    w = views.Watch(served.client(), lambda project, view: told.append((project, view)))
+    w.told = told
+    return w
+
+
+def listed(view):
+    return view is not None and [i["title"] for lst in view["lists"] for i in lst["items"]]
+
+
+def test_a_project_wanted_is_subscribed_to_and_its_views_come_as_they_change(served):
+    """WEB-232, POLL-06, POLL-16: wanted naming no interval, its view at once, then each change."""
+    served.world.project("p", sources=(("lister", "pulls", 2),))
+    w = watched(served)
+    w.want(["p"])
+    assert w.told[0][0] == "p" and w.error is None
+    until(lambda: listed(w.view("p")) == ["lister/pulls"])
+    served.world.answer("p", "lister", "pulls", {"lists": [{"title": "PRs", "items": [{"title": "ok now", "url": "u"}]}]})
+    until(lambda: listed(w.view("p")) == ["ok now"], timeout=15)
+    assert ("p", w.view("p")) in w.told
+    w.close()
+
+
+def test_a_project_already_watched_is_not_asked_again_and_a_new_one_is(served):
+    served.world.project("p")
+    served.world.project("q")
+    w = watched(served)
+    w.want(["p"])
+    held = w.held
+    w.want(["p"])
+    assert w.held is held and [p for p, _ in w.told] == ["p"]
+    w.want(["p", "q"])
+    assert w.held is held and [p for p, _ in w.told][:2] == ["p", "q"] and w.asked == {"p", "q"}
+    w.close()
+
+
+def test_a_project_not_of_its_directory_is_left_out_and_the_others_watched(served):
+    served.world.project("p")
+    w = watched(served)
+    w.want(["nope", "p"])
+    assert w.asked == {"p"} and w.error is None and w.view("nope") is None
+    w.close()
+
+
+def test_a_project_whose_file_goes_is_told_gone_and_wanted_again_once_it_is_back(served):
+    served.world.project("p")
+    w = watched(served)
+    w.want(["p"])
+    until(lambda: listed(w.view("p")))
+    (served.world.projects / "p.json").unlink()
+    until(lambda: ("p", None) in w.told)
+    assert w.view("p") is None and w.asked == set()
+    w.close()
+
+
+def test_a_service_lost_keeps_the_views_says_why_and_is_reached_again_with_every_project(served):
+    """A driver goes on while the service is away (it left, or made way for newer code): the views
+    as they last came, and once it answers again every project wanted and subscribed to anew."""
+    served.world.project("p")
+    served.world.project("q")
+    w = watched(served)
+    w.want(["p", "q"])
+    until(lambda: listed(w.view("p")) and listed(w.view("q")))
+    first = w.held
+    served.stop()
+    until(lambda: w.held is None)
+    assert w.error == "the polling service hung up" and listed(w.view("p")) == ["lister/pulls"]
+    w.want(["p", "q"])  # a new service, started by this ask
+    assert w.held is not None and w.held is not first and w.asked == {"p", "q"} and w.error is None
+    until(lambda: [p for p, v in w.told[2:] if v is not None and listed(v)])
+    w.close()
+
+
+def test_a_service_that_cannot_be_reached_is_an_error_and_no_connection(served, monkeypatch):
+    served.world.project("p")
+    c = served.client()
+
+    def refuse():
+        raise views.Failed("the polling service did not start")
+    monkeypatch.setattr(c, "hold", refuse)
+    w = views.Watch(c)
+    w.want(["p"])
+    assert w.error == "the polling service did not start" and w.held is None and w.asked == set()
+
+
+def test_once_closed_its_wants_end_and_it_asks_nothing_more(served):
+    """POLL-07: a want lasts while its connection is open; a wait's ends with it (ORC-111)."""
+    served.world.project("p")
+    w = watched(served)
+    w.want(["p"])
+    held = w.held
+    w.close()
+    assert w.held is None
+    assert list(held) == []  # its connection is closed: nothing more comes on it
+    w.want(["p"])
+    assert w.held is None
+
+
+def test_a_watch_closed_while_it_connects_closes_that_connection(served, monkeypatch):
+    served.world.project("p")
+    c = served.client()
+    w = views.Watch(c)
+    opened, real = [], c.hold
+
+    def hold():
+        h = real()
+        opened.append(h)
+        w.close()  # closed meanwhile, from another thread
+        return h
+    monkeypatch.setattr(c, "hold", hold)
+    w.want(["p"])
+    assert w.held is None and list(opened[0]) == []
+
+
+def test_a_view_pushed_before_the_subscription_is_answered_is_not_overwritten_by_that_older_answer(served):
+    """The answer to `subscribe` is the view then; a push read before it is newer."""
+    served.world.project("p")
+    w = views.Watch(served.client())
+    gate = threading.Event()
+    with w.lock:
+        w.pushes["p"] = 0
+    real = views.Watch._open
+
+    def opened(self):
+        held = real(self)
+        sub = held.subscribe
+
+        def subscribe(project):
+            view = sub(project)
+            with self.lock:  # a push came meanwhile
+                self.pushes[project] += 1
+                self.views[project] = {"lists": [], "newer": True}
+            gate.set()
+            return view
+        held.subscribe = subscribe
+        return held
+    w._open = opened.__get__(w)
+    w.want(["p"])
+    assert gate.is_set() and w.view("p") == {"lists": [], "newer": True}
+    w.close()

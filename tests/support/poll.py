@@ -131,3 +131,29 @@ def pushed(held, test, within=5.0):
         if "view" in m and test(m["view"]):
             return m["view"]
     return None
+
+
+class Served:
+    """A world in `tmp` and a polling service of its own process over it, in `folder` (started by
+    the first client's first ask): `client()` a client of it, as a driver's views.connect() is one."""
+
+    def __init__(self, tmp, monkeypatch, folder=None):
+        from services.poll.host import client as poll_client
+        self.world = World.made(tmp, monkeypatch)
+        self.folder = Path(folder or tmp / "poll")
+        self.clients = []
+        self._client = poll_client
+        monkeypatch.setenv("SANDBOX_POLL_IDLE", "30")
+
+    def client(self):
+        c = self._client.Client(self.folder, job=self.world.job, hello=self.world.data["paths"])
+        self.clients.append(c)
+        return c
+
+    def stop(self):
+        """The service leaves (as one replaced, or killed, would); the next ask starts another."""
+        c = self._client.Client(self.folder, spawn=False, hello=self.world.data["paths"])
+        try:
+            c.shutdown()
+        except self._client.Failed:
+            pass

@@ -268,22 +268,31 @@ def web_stage(env: dict, *args: str) -> Stage:
             sys.stderr.flush()
 
 
+def view_plugin(enabled: list, root: Path, env: dict, plugin):
+    """A plugin.py of the project's view loaded (its register(api); what fails raises), and the
+    view's token interface (PLG-34): the token providers of the enabled plugin.py ones, in the
+    configuration without a role (`env`). One whose register fails provides none: a token it would
+    have given is none. What `--web-action` and the polling service's jobs (views.py) call one with."""
+    loaded = {}
+    for other in enabled:
+        if other is plugin:
+            loaded[other.name] = load(other, root)
+        elif other.python:
+            try:
+                loaded[other.name] = load(other, root)
+            except Die:
+                continue
+    return loaded[plugin.name], tokens_of(loaded, root, env, without_role=True)
+
+
 def web_action(enabled: list, root: Path, env: dict, plugin: str, name: str, arg: str) -> None:
     """What an item's `on_delete` names, once the page's user said yes (`--web-action`): the listing
     plugin's action with the item's argument, as data (PLG-27). Die with what failed (PLG-28). The
     enabled plugins' token providers answer its view.token, as for a source."""
     p = next((p for p in enabled if p.name == plugin), None)
     if p is not None and p.python:
-        loaded = {}
-        for other in enabled:
-            if other is p:
-                loaded[p.name] = load(p, root)
-            elif other.python:
-                try:
-                    loaded[other.name] = load(other, root)
-                except Die:  # what it would provide is not there: a token it gave is none
-                    continue
-        call_action(loaded[p.name], name, env, arg, tokens_of(loaded, root, env, without_role=True))
+        api, tokens = view_plugin(enabled, root, env, p)
+        call_action(api, name, env, arg, tokens)
         return
     Stage(STAGE_SH, "web-action", plugin, name, arg, env=env, stdout=sys.stderr).finish()
 

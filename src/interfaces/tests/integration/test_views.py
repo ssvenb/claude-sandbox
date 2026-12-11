@@ -181,3 +181,14 @@ def test_without_poll_tokens_a_source_gets_none_and_the_view_says_why(reader):
     assert "token: None" in view["notes"]
     assert any(n.startswith("Plugin 'reader': no github-app token for the project: ") for n in view["notes"])
     assert v.action("project", "reader", "close", "7") == {"done": False, "message": "no token to close 7 with"}
+
+
+def test_a_roles_file_that_cannot_be_read_is_no_matter_to_a_projects_view(service, sb, polled):
+    """POLL-04 (#273 integration review): the configuration without a role is this machine's, the
+    group's and the project's alone; a broken roles.json neither stops a view nor its sources and actions."""
+    (sb.tmp / "roles.json").write_text("{ not json")
+    v = service()
+    view = v.refresh("project")
+    assert view["described"] is True and view["plugins"] == ["lister", "tier", "broken"]
+    assert "hello" in view["notes"] and view["lists"] == [{"title": "Bash", "items": [{"title": "b", "url": "ub"}]}]
+    assert v.action("project", "lister", "close", "7") == {"done": True, "message": ""}

@@ -598,3 +598,35 @@ def test_a_view_whose_build_failed_is_built_again_on_the_next_answer_and_on_refr
         assert view is not None and view["notes"] == []
         assert view["lists"][0]["items"] == [{"title": f"x{n}", "url": "u", "mapped": True}]
         held.close()
+
+
+def test_a_refresh_after_a_failed_build_starts_no_second_build_while_one_is_on_its_way(service, world, monkeypatch):
+    """#273 integration review: the view's last build failed, an answer that changed has a build
+    started at once; the refresh that called it waits for that build, and has no other one made."""
+    d = service()
+    catalog = world.project(sources=(("a", "s", 3600),), plugins=["a", "b"])
+    catalog["plugins"][1]["filters"] = [["map", ". + {mapped: true}"]]
+    world.data["catalog"]["p"] = {"ok": catalog}
+    world.save()
+    real, mode = d.runner.jq, {"failing": False, "slow": 0}
+
+    def jq(program, data):
+        time.sleep(mode["slow"])
+        if mode["failing"]:
+            raise ValueError("jq could not start")
+        return real(program, data)
+    monkeypatch.setattr(d.runner, "jq", jq)
+    c = d.client()
+    assert c.refresh("p")["notes"] == []
+    mode["failing"] = True
+    world.answer("p", "a", "s", {"lists": [{"title": "s", "items": [{"title": "x", "url": "u"}]}]})
+    assert c.refresh("p")["notes"] == ["b's map filter failed: jq could not start"]  # its last build failed
+    builds = []
+    compose_from = daemon.Daemon.compose_from
+    monkeypatch.setattr(daemon.Daemon, "compose_from", staticmethod(lambda *a, **k: builds.append(1) or compose_from(*a, **k)))
+    mode.update(failing=False, slow=1)
+    world.answer("p", "a", "s", {"lists": [{"title": "s", "items": [{"title": "y", "url": "u"}]}]})
+    view = c.refresh("p")  # its answer changed: one build, on its way as the refresh looks
+    assert view["notes"] == [] and view["lists"][0]["items"] == [{"title": "y", "url": "u", "mapped": True}]
+    time.sleep(1.5)  # a second build, were one made, would be in by now
+    assert builds == [1]

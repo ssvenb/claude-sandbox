@@ -141,3 +141,15 @@ def test_an_authentication_that_cannot_be_applied_is_a_note_of_the_project(sb, p
     assert [p["name"] for p in said["plugins"]] == ["lister", "tier", "broken"]
     monkeypatch.undo()
     assert views.catalog("project", sb._env({}))["notes"] == []
+
+
+def test_a_view_plugin_is_loaded_with_the_providers_of_the_others_that_load(sb, polled):
+    """runs.view_plugin, which `--web-action` and the jobs share: another plugin whose register
+    fails provides nothing and stops nothing; the one asked for failing raises."""
+    from common.host import Die
+    from interfaces.driver.host import runs
+    ctx = views.Context("project", sb._env({}))
+    api, tokens = runs.view_plugin(ctx.enabled, ctx.root, ctx.env, ctx.plugin("lister"))
+    assert api.name == "lister" and tokens.without_role and not tokens.gives("github-app")
+    with pytest.raises(Die, match="Plugin 'broken': register\\(api\\) failed: no App key"):
+        runs.view_plugin(ctx.enabled, ctx.root, ctx.env, ctx.plugin("broken"))

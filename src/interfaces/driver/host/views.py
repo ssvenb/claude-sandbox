@@ -36,9 +36,9 @@ from interfaces.driver.host import environment  # noqa: E402
 from interfaces.driver.host.auth import apply_auth, auth_file  # noqa: E402
 from interfaces.driver.host.config import (apply_settings, check_repo, declared, load_project, project_file,  # noqa: E402
                                            project_group, projects_dir, without_settings)
-from interfaces.driver.host.runs import environ, web_stage  # noqa: E402
+from interfaces.driver.host.runs import environ, view_plugin, web_stage  # noqa: E402
 from interfaces.driver.host.scopes import group_file, system_file  # noqa: E402
-from interfaces.plugin.host.api import TIMEOUT, in_process, load, part, tokens_of, view_env  # noqa: E402
+from interfaces.plugin.host.api import TIMEOUT, in_process, load, part, view_env  # noqa: E402
 from interfaces.plugin.host.plugins import discover, plugin_root, resolve, workspace_mirrors  # noqa: E402
 from services.poll.host import client as _client  # noqa: E402
 from services.poll.host.daemon import signature  # noqa: E402
@@ -127,19 +127,8 @@ class Context:
         return found
 
     def loaded(self, name: str):
-        """Plugin `name`'s plugin.py loaded (its register(api); what fails raises), and the view's
-        token interface: the token providers of the enabled plugin.py ones, in the configuration
-        without a role (PLG-34), as `run.sh --web` has them. One whose register fails provides none."""
-        loaded = {}
-        for p in self.enabled:
-            if p.name == name:
-                loaded[p.name] = load(p, self.root)
-            elif p.python:
-                try:
-                    loaded[p.name] = load(p, self.root)
-                except Die:
-                    continue
-        return loaded[name], tokens_of(loaded, self.root, self.env, without_role=True)
+        """Plugin `name`'s plugin.py loaded and the view's token interface (runs.view_plugin)."""
+        return view_plugin(self.enabled, self.root, self.env, self.plugin(name))
 
 
 def catalog(name: str, environ_: dict | None = None) -> dict:

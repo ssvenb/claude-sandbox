@@ -45,6 +45,33 @@ def service(world, monkeypatch):
         d.close()
 
 
+@pytest.mark.parametrize("fails", ["write", "replace"])
+def test_the_world_a_job_reads_is_never_half_written(world, monkeypatch, fails):
+    """Regression (#284): World.save() rewrote the world file in place, so a job that read it
+    meanwhile read part of it (a view of MBs takes a while to write), could not parse it and ended
+    without an answer. Cut short at any point, the file holds a whole world, and nothing of the
+    attempt is left beside it."""
+    world.project()
+    before, files = json.loads(world.file.read_text()), sorted(p.name for p in world.tmp.iterdir())
+    world.data["source"]["p/lister/pulls"] = {"ok": {"lists": []}}
+
+    def cut_short(path, text, *a, **kw):  # where a job reading meanwhile finds it
+        with open(path, "w") as f:
+            f.write(text[:len(text) // 2])
+        raise OSError("cut short")
+
+    def not_replaced(self, target):
+        raise OSError("cut short")
+    with monkeypatch.context() as m, pytest.raises(OSError, match="cut short"):
+        if fails == "write":
+            m.setattr(type(world.file), "write_text", cut_short)
+        else:
+            m.setattr(type(world.file), "replace", not_replaced)
+        world.save()
+    assert json.loads(world.file.read_text()) == before
+    assert sorted(p.name for p in world.tmp.iterdir()) == files
+
+
 # --- hello ----------------------------------------------------------------------------------------
 
 def test_a_client_of_another_projects_directory_or_authentications_file_is_refused_naming_both(service, world):

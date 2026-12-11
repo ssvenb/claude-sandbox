@@ -23,7 +23,7 @@ import urllib.request
 import pytest
 
 from support.harness import REPO, host_environment
-from support.poll import leave
+from support.poll import leave, write_whole
 from support.web import FAKE_DOCKER, STUB, vscode_engine
 
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -149,9 +149,7 @@ def board(tmp_path, browser, ui_dist):
         """A plugin's source publishing `items` as `live` (dev-server's demo), written in one step."""
         said = json.loads(page.web_json.read_text())
         said["live"] = items
-        new = page.web_json.with_suffix(".new")
-        new.write_text(json.dumps(said))
-        new.replace(page.web_json)
+        write_whole(page.web_json, json.dumps(said))
     page.publish = publish
     page.project, page.hold, page.commands = project, sandbox / "hold", sandbox / "commands"
     yield page
@@ -799,7 +797,7 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
     # Pushed: its branch is known, a heading of its own, the demo's tag on it (WEB-229), the port still on its window.
     said = json.loads(board.web_json.read_text())
     said["branches"] = [{"branch": f"claude-code/20261112-{RUN}", "run_id": RUN}]
-    board.web_json.write_text(json.dumps(said))
+    write_whole(board.web_json, json.dumps(said))  # the stand-in job reads it every second
     board.reload()
     board.wait_for_selector(f"{HEADING} a.chip:has-text('demo')")
     assert board.text_content(f"{HEADING} .name") == f"claude-code/20261112-{RUN}"
@@ -863,7 +861,7 @@ def test_deleting_asks_about_a_pull_request_opened_since_the_page_last_looked(bo
     said = json.loads(board.web_json.read_text())
     said["run_items"].append({"ref": "#5", "title": "Just opened", "url": "u5", "run_id": RUN,
                               "on_delete": {"plugin": "github", "action": "close-pr", "arg": "5", "ask": "Close #5 too?"}})
-    board.web_json.write_text(json.dumps(said))
+    write_whole(board.web_json, json.dumps(said))  # the stand-in job reads it every second
     delete(board)  # the page has not read the project's view again: the server has it refreshed (WEB-234)
     board.wait_for_selector(NOBODY)
     assert board.asked == ["Close #3 too?", "Close #5 too?"]

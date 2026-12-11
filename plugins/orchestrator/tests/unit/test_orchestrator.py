@@ -150,12 +150,12 @@ def test_it_says_its_tools_with_their_parameters(mcp):
 
 def test_a_tool_is_a_request_of_the_contract_and_a_refusal_an_error_result(mcp, monkeypatch):
     asked = []
-    monkeypatch.setattr(mcp.delegation, "ask", lambda op, **args: asked.append((op, args)) or {"id": "s1"})
+    monkeypatch.setattr(mcp.delegation, "ask", lambda op, over=None, **args: asked.append((op, args)) or {"id": "s1"})
     result = ask(mcp, "tools/call", name="send_message", arguments={"id": "s1", "text": "hi", "extra": "dropped"})["result"]
     assert asked == [("send", {"id": "s1", "text": "hi"})] and json.loads(result["content"][0]["text"]) == {"id": "s1"}
     assert result["isError"] is False
 
-    def refuse(op, **args):
+    def refuse(op, over=None, **args):
         raise mcp.delegation.Refused("not yours", "not-found")
     monkeypatch.setattr(mcp.delegation, "ask", refuse)
     assert ask(mcp, "tools/call", name="stop_session", arguments={"id": "x"})["result"] == {
@@ -165,7 +165,7 @@ def test_a_tool_is_a_request_of_the_contract_and_a_refusal_an_error_result(mcp, 
 def test_a_wait_and_a_delete_are_requests_of_the_contract(mcp, monkeypatch):
     """ORC-96, ORC-94: what is left out of a wait is not sent, for the service's defaults."""
     asked = []
-    monkeypatch.setattr(mcp.delegation, "ask", lambda op, **args: asked.append((op, args)) or [])
+    monkeypatch.setattr(mcp.delegation, "ask", lambda op, over=None, **args: asked.append((op, args)) or [])
     ask(mcp, "tools/call", name="wait_sessions", arguments={})
     ask(mcp, "tools/call", name="wait_sessions", arguments={"ids": ["s1"], "timeout": 30})
     ask(mcp, "tools/call", name="delete_session", arguments={"id": "s1"})
@@ -176,7 +176,7 @@ def test_for_an_agent_that_gives_a_tool_call_60_s_a_wait_is_answered_within_them
     """ORC-102: every wait it asks for is at most 45 s (the agent's 60, less the time an answer may
     take beyond its timeout), and says so; the contract's 600 s for an agent that waits as long as told."""
     asked = []
-    monkeypatch.setattr(mcp.delegation, "ask", lambda op, **args: asked.append(args) or [])
+    monkeypatch.setattr(mcp.delegation, "ask", lambda op, over=None, **args: asked.append(args) or [])
     capped = mcp.tools(agent_limit=60)
     wait = next(t for t in capped if t.name == "wait_sessions")
     assert wait.properties["timeout"]["maximum"] == 45 and "45 s at most" in wait.description

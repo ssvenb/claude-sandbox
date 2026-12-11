@@ -26,7 +26,8 @@ def held(tmp_path, monkeypatch):
     `held.start(run_id)`, `held.until(id, test)` (asked of the session's snapshot)."""
     docker = tmp_path / "bin/docker"
     docker.parent.mkdir()
-    docker.write_text(f'#!/bin/sh\necho "$*" >>"{tmp_path}/docker-calls"\n')
+    # It waits for as long as a file `docker-hold` lies in the test's folder: a Docker slow to answer.
+    docker.write_text(f'#!/bin/sh\nwhile [ -e "{tmp_path}/docker-hold" ]; do sleep 0.02; done\necho "$*" >>"{tmp_path}/docker-calls"\n')
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
     monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")  # the stand-in docker, never a host's broker
@@ -55,6 +56,8 @@ def held(tmp_path, monkeypatch):
                 break
             time.sleep(0.02)
     finally:
+        (tmp_path / "docker-hold").unlink(missing_ok=True)
+        (tmp_path / "hold").unlink(missing_ok=True)
         c.spawn = False
         c.shutdown()
 
@@ -95,12 +98,15 @@ def test_prompts_typed_while_the_sandbox_starts_wait_and_reach_the_agent_in_orde
 
 
 def test_a_session_is_followed_event_by_event_and_listed_as_it_changes(held):
+    (held.tmp / "hold").touch()  # its boot printed whole, its agent not started yet: until the prompt is typed
     s = held.start_run()["session"]
+    held.until(s["id"], lambda snap: any("Cloning into" in e.get("text", "") for e in snap["events"] if e["type"] == "boot"))
     watching = iter(held.watch())
     assert [x["id"] for x in next(watching)["ok"]] == [s["id"]]
     events = iter(held.attach(s["id"]))
     assert next(events)["ok"]["type"] == "snapshot"
-    held.prompt(s["id"], "change it")
+    held.prompt(s["id"], "change it")  # typed while it starts: no boot line after it, the agent's ready still to come
+    (held.tmp / "hold").unlink()
     seen = []
     for message in events:
         seen.append(message["event"]["type"])
@@ -154,9 +160,15 @@ def test_a_stopped_session_has_its_container_removed_and_a_removed_one_leaves_no
     s = held.start_run()["session"]
     held.prompt(s["id"], "long")
     held.until(s["id"], lambda snap: snap["status"] == "working")
+    (held.tmp / "docker-hold").touch()  # its container's removal held until the session has ended
     held.stop(s["id"])
     ended = held.until(s["id"], lambda snap: snap["session"]["exit"] is not None)
-    assert ended["status"] is None and (held.tmp / "docker-calls").read_text().splitlines() == ["rm --force sandbox-0a1b2c"]
+    (held.tmp / "docker-hold").unlink()
+    # The removal is stop()'s own thread, done whenever Docker answers: waited for, not assumed done
+    # (its file is there, empty, before the line is in it).
+    calls = held.tmp / "docker-calls"
+    held.until(s["id"], lambda snap: calls.exists() and calls.read_text().splitlines() == ["rm --force sandbox-0a1b2c"])
+    assert ended["status"] is None
     again = held.start_run(kind="--resume")  # resumed: it takes the ended one's place, and carries on
     assert again["new"] and [x["id"] for x in held.list()] == [again["session"]["id"]]
     held.until(again["session"]["id"], lambda snap: len(prompts(held)) == 2)
@@ -204,8 +216,12 @@ def test_a_session_that_ended_by_itself_while_no_daemon_listened_stays_ended(hel
         if (held.dir / s["id"] / "exit").exists():
             break
         time.sleep(0.02)
+    else:
+        raise AssertionError("the session never ended")
     held.spawn, held.checked = True, False
-    back = held.get(s["id"])
+    # Its holder may still wait to tell a daemon how it ended (none listened as it did): the next
+    # one's pump hears it, as the answers to the first questions go out.
+    back = held.until(s["id"], lambda snap: snap["session"]["exit"] is not None)["session"]
     assert (back["exit"], back["lost"]) == (3, False)
 
 

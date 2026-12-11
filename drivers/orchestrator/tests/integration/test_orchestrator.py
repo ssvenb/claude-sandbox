@@ -276,30 +276,66 @@ def test_for_an_agent_that_gives_a_tool_call_little_time_a_wait_is_answered_with
 
 
 def test_a_wait_the_agent_cancelled_leaves_the_question_asked_meanwhile_to_its_next_wait(world, monkeypatch):
-    """ORC-108, ORC-109: the agent gives up on a wait (the user interrupts it); its session asks a
-    question then; the agent's next wait is answered at once with it, neither held up by the
-    cancelled wait nor robbed of the change by it."""
+    """ORC-108, ORC-109: the agent gives up on a wait (the user interrupts it) that is open on the
+    host; its session asks a question then; the agent's next wait is answered at once with it,
+    neither held up by the cancelled wait nor robbed of the change by it. Each step in an order of
+    the test's own, not of how the threads happen to run (#268): the wait is open in the service
+    before it is cancelled, the question comes while it is, and it looks again only once its asker
+    has let go of it."""
     monkeypatch.setattr(main, "LOOK", 0.05)
     monkeypatch.setattr(main, "AGAIN", -1)  # the cancelled wait stays open, not answered again at once (ORC-112)
-    started, _ = world.tool("start_session", project="app", role="coder", task="ask which database")
-    sid = started["id"]
-    world.tool("wait_sessions", timeout=0)  # its start, told
-    world.mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": "gone", "method": "tools/call",
-                                      "params": {"name": "wait_sessions", "arguments": {"timeout": 600}}}) + "\n")
-    world.mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled",
-                                      "params": {"requestId": "gone"}}) + "\n")
-    world.mcp.stdin.flush()
-    for _ in range(300):
-        if world.held.get(sid)["status"] == "question":
-            break
-        time.sleep(0.05)
-    else:
-        raise AssertionError("the session never asked")
-    time.sleep(0.3)  # the cancelled wait, still open on the host, has looked again since
+    looked, go = threading.Event(), threading.Event()
+    cancelled = {}  # the cancelled wait in the service: its thread, whether its asker is gone, its answer
+    wait, mine = main.Orchestrator.wait, main.Orchestrator.mine
+
+    def waiting(self, ids=None, timeout=None, gone=lambda: False):
+        if timeout != 600:
+            return wait(self, ids, timeout, gone)
+        cancelled.update(thread=threading.current_thread(), gone=gone, looks=0)
+        cancelled["answer"] = wait(self, ids, timeout, gone)
+        return cancelled["answer"]
+
+    def looking(self):  # a wait's look at the sessions: the cancelled one's second waits for the test
+        if threading.current_thread() is cancelled.get("thread"):
+            cancelled["looks"] += 1
+            if cancelled["looks"] == 2:
+                looked.set()
+                assert go.wait(30)
+        return mine(self)
+    monkeypatch.setattr(main.Orchestrator, "wait", waiting)
+    monkeypatch.setattr(main.Orchestrator, "mine", looking)
+
+    def until(test, what):
+        for _ in range(300):
+            if test():
+                return
+            time.sleep(0.05)
+        raise AssertionError(what)
+    (world.tmp / "hold").touch()  # its sandbox boots for as long as this is there: no question yet
+    try:
+        started, _ = world.tool("start_session", project="app", role="coder", task="ask which database")
+        sid = started["id"]
+        until(lambda: "Cloning into" in world.held.snapshot(sid)["events"][-1].get("text", ""), "it never booted as far as the hold")
+        world.tool("wait_sessions", timeout=0)  # its start, told: nothing changes from here until the hold goes
+        world.mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "id": "gone", "method": "tools/call",
+                                          "params": {"name": "wait_sessions", "arguments": {"timeout": 600}}}) + "\n")
+        world.mcp.stdin.flush()
+        assert looked.wait(10), "the wait never reached the service"  # open there, and it looked once: nothing changed
+        world.mcp.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                                          "params": {"requestId": "gone"}}) + "\n")
+        world.mcp.stdin.flush()
+        (world.tmp / "hold").unlink()
+        until(lambda: world.held.get(sid)["status"] == "question", "the session never asked")
+        until(lambda: cancelled["gone"](), "the cancelled wait's asker never let go of it")
+    finally:
+        (world.tmp / "hold").unlink(missing_ok=True)
+        go.set()  # it looks again: the question there, its asker gone
+    until(lambda: "answer" in cancelled, "the cancelled wait never ended")
+    assert cancelled["answer"] == []  # ended unanswered, the question not counted as told (ORC-108)
     began = time.monotonic()
     changed, failed = world.tool("wait_sessions", timeout=20)
     assert not failed and [(c["id"], c["status"]) for c in changed] == [(sid, "question")]
-    assert time.monotonic() - began < 5
+    assert time.monotonic() - began < 5  # not held up by the cancelled wait (ORC-109)
 
 
 # --- the service's start: the host services' environment file (INST-90, INST-91, INST-94) -------

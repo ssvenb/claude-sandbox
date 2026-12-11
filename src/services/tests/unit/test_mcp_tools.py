@@ -11,7 +11,7 @@ import time
 from support.harness import REPO
 
 sys.path.insert(0, str(REPO / "src"))
-from services.agent.container.mcp_tools import Tool, answer, serve
+from services.agent.container.mcp_tools import Tool, answer, call_over, serve
 
 ECHO = Tool("echo", "Says it back.", {"text": {"type": "string"}}, lambda a: (a.get("text", ""), False), ["text"])
 BROKEN = Tool("broken", "Fails.", handler=lambda a: 1 / 0)
@@ -197,3 +197,31 @@ def test_the_calls_after_a_cancelled_one_each_get_their_own_answer():
     assert [(m and m["id"], m and m["result"]["content"][0]["text"]) for m in got] == \
         [(2, "read"), (3, "wait 3"), (4, "wait 4")]
     assert served.read(0.5) is None  # the cancelled call goes unanswered
+
+
+def test_a_call_the_agent_cancelled_is_told_so_while_it_runs():
+    """ORC-108: a cancelled call's handler learns of it (call_over() is set), so one that holds the
+    host's long poll open lets go of it rather than have it answer a change to nobody. A call not
+    cancelled is over once it has answered; outside a call there is none."""
+    started, seen = threading.Event(), []
+
+    def handler(args):
+        over = call_over()
+        started.set()
+        seen.append(over.wait(5))
+        return "late", False
+    served = Served([Tool("block", "Blocks.", {}, handler), NOW])
+    served.send(tool_call(1, "block"))
+    assert started.wait(2)
+    served.send(cancel(1), tool_call(2, "now"))
+    assert served.read()["id"] == 2
+    for _ in range(100):
+        if seen:
+            break
+        time.sleep(0.02)
+    assert seen == [True]
+    kept = []
+    served = Served([Tool("keep", "Keeps its call.", {}, lambda a: (kept.append(call_over()), ("x", False))[1])])
+    served.send(tool_call(1, "keep"))
+    assert served.read()["id"] == 1 and kept[0].wait(2)
+    assert call_over() is None

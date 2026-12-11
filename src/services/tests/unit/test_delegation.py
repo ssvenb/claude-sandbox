@@ -143,6 +143,34 @@ def test_the_client_says_a_refusal_as_the_server_did(served):
     assert e.value.kind == "unreachable"
 
 
+def test_a_request_given_up_on_hangs_up_so_the_host_ends_what_it_does_for_it(short_tmp, monkeypatch):
+    """ORC-108: once the call it asks for is over before its answer came (the agent cancelled it),
+    the client hangs up: the service sees that on its socket and ends the wait unanswered. One
+    answered first is left as it was."""
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(short_tmp / "sessions.sock"))
+    server.listen()
+    asked, heard = threading.Event(), []
+
+    def hold():  # a wait that is never answered: what the service hears on its connection
+        conn, _ = server.accept()
+        with conn:
+            conn.makefile("rb").readline()
+            asked.set()
+            heard.append(conn.recv(1))
+    threading.Thread(target=hold, daemon=True).start()
+    monkeypatch.setenv("DELEGATION_DIR", str(short_tmp))
+    client = load("src/services/delegation/container/delegation.py")
+    over, failed = threading.Event(), []
+    asking = threading.Thread(target=lambda: failed.append(pytest.raises(client.Refused, client.ask, "wait", over=over, timeout=600)))
+    asking.start()
+    assert asked.wait(5)
+    over.set()
+    asking.join(5)
+    server.close()
+    assert heard == [b""] and not asking.is_alive() and failed[0].value.kind == "cancelled"
+
+
 def test_without_the_socket_the_client_says_nothing_answers(tmp_path, monkeypatch):
     monkeypatch.setenv("DELEGATION_DIR", str(tmp_path))
     client = load("src/services/delegation/container/delegation.py")

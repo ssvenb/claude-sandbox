@@ -697,6 +697,53 @@ def test_the_next_daemon_takes_back_every_session_the_last_one_left(monkeypatch,
     assert [s.run_id for s in after.live()] == []
 
 
+def test_a_daemon_that_goes_as_it_saves_a_session_leaves_what_it_saved_before(monkeypatch):
+    """Regression (#276): a daemon that leaves exits while its pump still saves the end of a session,
+    which stops the save where it is. state.json was rewritten in place: emptied, then never
+    written, and the next daemon could not read it and forgot the session."""
+    s = start("resume", "0a1b2c")
+    s.title = "Keep me"
+    s.save()
+
+    class Gone(BaseException):
+        """The process ends here."""
+
+    def dies_as_it_writes(path, text, *a, **kw):
+        open(path, "w").close()  # opened (emptied) for writing, and nothing more
+        raise Gone
+    s._end(3)
+    with monkeypatch.context() as m, pytest.raises(Gone):
+        m.setattr(Path, "write_text", dies_as_it_writes)
+        s.save()
+    after = sessions.Sessions(ALL.dir)
+    after.restore()
+    assert [(x["title"], x["exit"]) for x in after.list()] == [("Keep me", None)]  # as saved before: its holder says the rest
+
+
+@pytest.mark.parametrize("fails", ["write", "replace"])
+def test_a_save_that_fails_leaves_the_state_saved_before_and_nothing_else(monkeypatch, fails):
+    """A save the daemon lives through but cannot finish (a full disk, a folder it may not write
+    in): state.json as it was, and no file of the attempt left in the session's folder."""
+    s = start("resume", "0a1b2c")
+    s.title = "Keep me"
+    s.save()
+    before = sorted(p.name for p in s.dir.iterdir())
+
+    def cut_short(path, text, *a, **kw):
+        with open(path, "w") as f:
+            f.write(text[:len(text) // 2])
+        raise OSError("no space left")
+    s.title = "Lost"
+    with monkeypatch.context() as m:
+        if fails == "write":
+            m.setattr(Path, "write_text", cut_short)
+        else:
+            m.setattr(sessions.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("not here")))
+        s.save()
+    assert sorted(p.name for p in s.dir.iterdir()) == before
+    assert json.loads((s.dir / "state.json").read_text())["title"] == "Keep me"
+
+
 def test_a_prompt_kept_as_it_was_typed_is_not_sent_to_a_holder_that_is_gone(monkeypatch):
     """Regression: a prompt is saved as it is typed; taken back after the machine went down, the
     replay of what the session printed reached `ready` and sent it to a holder that was no more,

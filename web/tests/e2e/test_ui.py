@@ -104,7 +104,7 @@ def board(tmp_path, browser, ui_dist):
         "commands": {"git-workspace": {"changes": [str(sandbox / "plugins/git-workspace/host/changes.py")],
                                        "diff": [str(sandbox / "plugins/git-workspace/host/changes.py"), "--diff", "", "{arg}"]}},
         "servers": {"vs-code": [str(sandbox / "plugins/vs-code/host/vscode.py"), str(tmp_path / "mirrors")]},
-        "live": [str(tmp_path / "ports.json")],
+        "live": [],
         "session_items": [{"run_id": RUN, "ref": "preview", "title": "The run's preview", "url": f"{elsewhere}/preview"}],
         "run_items": [
             {"ref": "#3", "title": "Agent's work", "url": f"{elsewhere}/pr/3", "run_id": RUN, "section": "Pull requests",
@@ -143,7 +143,16 @@ def board(tmp_path, browser, ui_dist):
         page.wait_for_selector(".window")
         return s
     page.resume = resume
-    page.base, page.checkout, page.ports = base, checkout, tmp_path / "ports.json"
+    page.base, page.checkout = base, checkout
+
+    def publish(items):
+        """A plugin's source publishing `items` as `live` (dev-server's demo), written in one step."""
+        said = json.loads(page.web_json.read_text())
+        said["live"] = items
+        new = page.web_json.with_suffix(".new")
+        new.write_text(json.dumps(said))
+        new.replace(page.web_json)
+    page.publish = publish
     page.project, page.hold, page.commands = project, sandbox / "hold", sandbox / "commands"
     yield page
     context.close()
@@ -755,10 +764,10 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
     board.resume()
     port = board.base.rsplit(":", 1)[1]
     # `{host}` is whatever name the page was opened by.
-    board.ports.write_text(json.dumps([{"run_id": RUN, "ref": ":3000", "title": "Port 3000 of the sandbox",
-                                        "url": f"http://{{host}}:{port}/published"},
-                                       {"run_id": RUN, "ref": "demo", "demo": True, "title": "through the web UI's subdomain",
-                                        "port": 5173, "url": f"//{RUN}-5173.{{hostport}}/"}]))
+    board.publish([{"run_id": RUN, "ref": ":3000", "title": "Port 3000 of the sandbox",
+                    "url": f"http://{{host}}:{port}/published"},
+                   {"run_id": RUN, "ref": "demo", "demo": True, "title": "through the web UI's subdomain",
+                    "port": 5173, "url": f"//{RUN}-5173.{{hostport}}/"}])
     # Its branch not known yet (a branch of its own, not pushed): the port on its window, which the same
     # answer of the server brings as the demo, and the demo nowhere (WEB-211).
     board.wait_for_selector(f"{ROW} a.chip:has-text(':3000')")
@@ -779,10 +788,10 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
     host = board.base.split("//", 1)[1]
     # Where the chat's demo button opens (WEB-210).
     assert board.get_attribute(f"{HEADING} a.chip:has-text('demo')", "href") == f"//{RUN}-5173.{host}/"
-    board.ports.write_text("[]")  # its servers stopped
+    board.publish([])  # its servers stopped
     board.wait_for_selector("a.chip:has-text(':3000')", state="detached")
     board.wait_for_selector("a.chip:has-text('demo')", state="detached")
-    board.ports.write_text(json.dumps([{"run_id": RUN, "ref": ":3000", "title": "t", "url": f"http://{{host}}:{port}/published"}]))
+    board.publish([{"run_id": RUN, "ref": ":3000", "title": "t", "url": f"http://{{host}}:{port}/published"}])
     board.wait_for_selector(f"{ROW} a.chip:has-text(':3000')")
     delete(board)
     closes(published, board)  # deleting the session closes its port's tab too

@@ -33,7 +33,7 @@ elif kind == "catalog":
     names = said.get("plugins") or ["github"]
     out = {"ok": {"agent": said.get("agent", "claude"), "repo": said.get("repo", ""), "checkout": said.get("checkout", ""),
                   "notes": [], "files": {str(WEB): sign},
-                  "plugins": [{"name": n, "filters": [], "notes": [], "actions": None,
+                  "plugins": [{"name": n, "filters": [], "notes": [], "actions": ["close-pr"] if n == "github" else [],
                                "declarations": {k: {n: said[k][n]} for k in DECLARED if n in (said.get(k) or {})}} for n in names],
                   "sources": [{"plugin": "github", "name": "web", "seconds": 1, "timeout": 10}]}}
 elif kind == "source" and not WEB.exists():

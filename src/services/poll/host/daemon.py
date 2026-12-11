@@ -559,7 +559,7 @@ class Daemon:
         entry = next((e for e in catalog["plugins"] if e["name"] == plugin), None)
         if entry is None:
             raise ValueError(f"Plugin '{plugin}' is not enabled for project '{p.name}'.")
-        if name not in entry.get("actions", []):
+        if name not in (entry.get("actions") or []):
             raise ValueError(f"Plugin '{plugin}' registered no action '{name}'.")
         ok, said = self.jobs.run(["action", p.name, plugin, name, arg], TIMEOUT)
         with self.lock:  # then that plugin's sources, at once (POLL-18)

@@ -457,9 +457,20 @@ def test_the_coupling_this_replaced_would_be_reported():
     the rule says of it."""
     texts = implementation_texts()
     texts["plugins/git-workspace/host.sh"] += '\nWORKSPACE_REPO=$(git ls-remote --get-url origin)\n'
-    texts["plugins/token-auth/github-app/host.sh"] += '\necho "$WORKSPACE_REPO"\n'
+    texts["plugins/token-auth/plugin.py"] += '\ndef mint(request):\n    return request.env.get("WORKSPACE_REPO")\n'
     assert variable_couplings(texts, declared_variables(manifests())) == [
-        "plugins/token-auth/github-app/host.sh (plugins/token-auth) reads $WORKSPACE_REPO, which is plugins/git-workspace's"]
+        "plugins/token-auth/plugin.py (plugins/token-auth) reads $WORKSPACE_REPO, which is plugins/git-workspace's"]
+
+
+def test_github_and_token_auth_meet_only_through_the_token_interface():
+    """PLG-33: the github plugin asks for a github-app token, naming no plugin; token-auth provides
+    one, naming none: neither uses the other's files or variables."""
+    patterns, functions = path_patterns(COMPONENTS), shell_functions(FILES)
+    for me, other in (("plugins/github", "plugins/token-auth"), ("plugins/token-auth", "plugins/github")):
+        for path in [p for p in FILES if component_of(p) == me]:
+            assert other not in uses(path, (REPO / path).read_text(), patterns, functions), path
+    assert 'run.token(TOKEN' in (REPO / "plugins/github/plugin.py").read_text()
+    assert 'api.provide_token("github-app"' in (REPO / "plugins/token-auth/plugin.py").read_text()
 
 
 # --- a driver and what the sandbox ships -----------------------------------------------------------

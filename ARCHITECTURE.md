@@ -521,6 +521,7 @@ group), so nothing in the image holds against it.
 | `settings` | object[] | `[]` | The settings this plugin reads, for the web UI's settings form. See [Declaring settings](#declaring-settings). |
 | `demo` | string[] | `[]` | The settings of its own that, all on in the run's configuration (set, else their default, and not false), give a run whose role has `demo` on a demo (DEV-74; dev-server's `run`, `command` and `port`). The core works it out before the run starts, for the branch's demo lock, and hands every stage the answer (`SANDBOX_DEMO`). |
 | `authTypes` | object | `{}` | The types of [authentication](REQUIREMENTS.md#authentications) its settings take, each with what it holds: `{"<type>": {"required": [...], "optional": [...], "secrets": [...]}}`. |
+| `retired` | string[] | `[]` | Settings it had and no longer reads: left in this machine's `settings.json`, they are neither refused nor taken (GH-20: token-auth's `resolveRole`, github's now). Any other key no owner declares is refused as ever. |
 
 Validation (`requiredEnv`) runs on the host **before** the image is built, so misconfiguration
 fails fast and cheaply. A manifest names no other plugin: there is no `requires`, `provides` or
@@ -839,11 +840,23 @@ needs them, without either naming the other (PLG-33):
   `api.provide_token("github-app", mint)`. token-auth is the provider of `github-app` and
   `gcp-service-account`. `mint(request)` gets the configuration the request is made in, the
   core's `REPO_URL` and `which` (`"repo"`: the repo's token; `"all"`: every repo of the App,
-  read-only plus issues; `"granted"`: what the repo's token is granted, for a briefing) and returns
-  the token alone, never the authentication it is minted from (TOK-59);
+  read-only plus issues; `"granted"`: what the repo's token is granted, for a briefing; `"host"`:
+  the host its tokens are for, github.com or a GitHub Enterprise Server's, minting nothing) and returns
+  the token alone, never the authentication it is minted from (TOK-59). A provider declares which of
+  these it answers, `api.provide_token(type, mint, answers=…)` (`"repo"` alone unless it says more:
+  token-auth's `github-app` all four, its `gcp-service-account` `"repo"`); the core asks it nothing
+  else (another is none of its), and refuses an answer to `"host"` that is not a host name, so no
+  token ever takes a host's place (github hands the container its host as a plain variable).
+  A `"host"` answer must be a DNS host name (with a port, where it needs one), not an IP address:
+  a GitHub Enterprise Server reached by its IP address alone is refused its host request;
 - a **consumer** asks `run.token(type, which)` in a run's hooks (usually inside a
   `register_credential` function, so the first mint and every refresh ask again) or
-  `view.token(type)` in a source or action.
+  `view.token(type)` in a source or action. Before it registers a credential, a run's consumer
+  asks `run.has_token(type)`, which mints nothing: a provider may say so with
+  `api.provide_token(type, mint, gives)` (`gives(request)`: whether it would answer, token-auth's
+  by the configuration's entry of that kind), and `mint` returns None where it gives none of that
+  type in the request's configuration. `view.token(type, note=False)` leaves the note to another
+  source of the plugin's (github's `pulls` says it once for its three sources).
 
 Only a provider enabled in the configuration the request is made in answers (PLG-34): a run's
 (token-auth, enabled by its role's `tokens`) or the project's without a role (token-auth, enabled by
@@ -852,6 +865,17 @@ its group's `pollTokens`, TOK-54). token-auth answers a run from its role's entr
 never the one from the other (TOK-55); a `pollTokens` github-app entry's permissions are its own
 `access`/`permissions`, default `write`, as a role's (TOK-56). It keeps a role-less token 40 minutes
 in `~/.cache/claude-sandbox/token-auth` (0700, files 0600; TOK-58), as the dashboard's has been kept.
+**The configuration without a role** has one API, the driver interface's: `load_project(env,
+without_role=True)` (`config.py`) loads the system's, the group's and the project's settings and
+takes no role, and its `Project.without_role` is what makes `apply_settings` fill a `withoutRole`
+list's kinds (token-auth's `pollTokens`) and `plugins.resolve` enable a plugin by one, and never by a
+role's list (AUTH-18, PLG-05, TOK-55). Whatever describes a project's view (`run.sh --web` and
+`--web-action` now, the polling service's jobs from phase 3) loads it so, then builds the view's
+token interface from the plugins enabled there, `tokens_of(loaded, root, env, without_role=True)`
+(`api.py`), and hands it to every `SourceCall` and `call_action`: a required argument, which refuses
+a run's interface or none, so no view is left with a silent "no token". A run's is `host_callbacks`'s,
+`tokens_of(..., without_role=False)`.
+
 No enabled provider: the answer is none, with why (PLG-35, PLG-36), and the consumer goes on without
 (github: a note on the project, GH-21; no `gh` login in a run, GH-11). The run's token reaches the
 container only as the consumer registers it (`register_credential`, mounted at `/run/credentials`):
@@ -1339,7 +1363,7 @@ sits beside it, each kind in a directory of its own.
 The project is a [uv](https://docs.astral.sh/uv/) project: `uv sync` creates `.venv` from
 `uv.lock`, and `run.sh`, `drivers/web/serve.sh` and the plugins' host scripts (their `python3`) run in
 it. Add a library with `uv add <package>` where it saves code that would otherwise be maintained
-here — `requests` for the GitHub API (`plugins/token-auth/github-app/github.py`), say. Scripts that run
+here — `requests` for the GitHub API (`plugins/github/github.py`), say. Scripts that run
 inside the container use the image's system Python, so they stay standard library.
 
 ## Feature mechanics

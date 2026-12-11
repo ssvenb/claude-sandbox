@@ -1,5 +1,5 @@
 # shellcheck shell=sh
-# Agent stage, gcp-service-account kind (sourced by ../agent-init.sh). Make the service account's token — minted on the host, refreshed under
+# Agent stage, gcp-service-account kind (sourced by ../agent-init.sh, for the kind plugin.py set up). Make the service account's token — minted on the host, refreshed under
 # /run/credentials — the container's ambient Google identity, the way a GCE VM has one:
 #   client libraries  ask a stand-in metadata server (bin/metadata.py), found via GCE_METADATA_*
 #   gcloud            reads the token file itself on every call (auth/access_token_file)

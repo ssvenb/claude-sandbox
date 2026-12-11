@@ -1,34 +1,51 @@
-"""What the plugins' tests share: a fake GitHub API with a GitHub App, and the web stage's JSON."""
+"""What the plugins' tests share: a fake GitHub API with a GitHub App, a run's host stage over real
+plugins, the project's view (run.sh --web), and a bash web stage's JSON."""
 import http.server
 import json
 import shutil
+import subprocess
 import threading
 import types
 from pathlib import Path
 
 import pytest
 from services.poll.host import compose
-from support.harness import REPO
+from services.sandbox.host.stage import Stage
+from support.harness import REPO, host_config
+
+from interfaces.driver.host import runs
+from interfaces.plugin.host import api, plugins as plugin_interface
 
 
 @pytest.fixture
 def github(sb):
-    """A fake GitHub API for token-auth's github-app/github.py (GITHUB_API_URL), and a GitHub App whose minter
-    (.mint, in a copy of the plugins) says token "tok". Set .open/.merged/.issues/.branches (entries as `gh … --json`
-    gives them), .fail (a status to answer with); read .requests: (method, path, token, body)."""
+    """A fake GitHub API for the github plugin's github.py (GITHUB_API_URL), and a GitHub App whose minter
+    (.mint, token-auth's github-app/mint.py in a copy of the plugins, PLUGIN_ROOT) says token "tok":
+    the authentication "coder" (auth.json, its key in place), which a role's `tokens` or a group's
+    `pollTokens` may name. Set .open/.merged/.issues/.branches (entries as `gh … --json` gives them;
+    .branch_pages to page them), .fail (a status to answer with); read .requests: (method, path,
+    token, body)."""
     class Api(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             n = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(n)) if n else None
             api.requests.append((self.command, self.path, self.headers["Authorization"].split()[-1], body))
+            query = (body or {}).get("query") or ""
             if api.fail:
                 out, status = {"message": "Bad credentials"}, api.fail
-            elif self.path == "/graphql":
+            elif self.path == "/graphql" and "pullRequests" in query:
                 pr = lambda p: {**{k: v for k, v in p.items() if k != "statusCheckRollup"}, "commits": {"nodes": [  # noqa: E731
                     {"commit": {"statusCheckRollup": {"contexts": {"nodes": p["statusCheckRollup"]}} if p["statusCheckRollup"] else None}}]}}
                 out, status = {"data": {"repository": {"open": {"nodes": [pr(p) for p in api.open]},
-                    "merged": {"nodes": api.merged}, "issues": {"nodes": api.issues},
-                    "branches": {"nodes": api.branches}}}}, 200
+                                                       "merged": {"nodes": api.merged}}}}, 200
+            elif self.path == "/graphql" and "issues(" in query:
+                out, status = {"data": {"repository": {"issues": {"nodes": api.issues}}}}, 200
+            elif self.path == "/graphql":
+                pages = api.branch_pages or [api.branches]
+                after = body["variables"].get("after")
+                k = int(after) if after else 0
+                info = {"hasNextPage": k + 1 < len(pages), "endCursor": str(k + 1)}
+                out, status = {"data": {"repository": {"branches": {"nodes": pages[k], "pageInfo": info}}}}, 200
             else:
                 out, status = {}, 200
             data = json.dumps(out).encode()
@@ -42,7 +59,7 @@ def github(sb):
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
-    api = types.SimpleNamespace(open=[], merged=[], issues=[], branches=[], fail=None, requests=[])
+    api = types.SimpleNamespace(open=[], merged=[], issues=[], branches=[], branch_pages=None, fail=None, requests=[])
     threading.Thread(target=server.serve_forever, daemon=True).start()
     sb.env["GITHUB_API_URL"] = f"http://127.0.0.1:{server.server_port}"
     plugins = sb.tmp / "plugins"
@@ -53,9 +70,71 @@ def github(sb):
     shutil.copytree(REPO / "plugins/token-auth", plugins / "token-auth")
     api.mint = plugins / "token-auth/github-app/mint.py"
     api.mint.write_text("#!/bin/sh\necho tok\n")
-    sb.env.update(PLUGIN_ROOT=str(plugins), GH_AUTH="coder", GH_APP_ID="7", GH_PRIVATE_KEY_FILE="/k.pem")
+    (plugins / "token-auth/gcp-service-account/mint.py").write_text("#!/bin/sh\necho ya29\n")
+    file = sb.tmp / "auth.json"
+    entries = json.loads(file.read_text()) if file.exists() else {}
+    file.write_text(json.dumps({**entries, "coder": {"type": "github-app", "appId": "7"}}))
+    file.chmod(0o600)
+    key = sb.tmp / "auth-files/coder/privateKey"
+    key.parent.mkdir(parents=True, exist_ok=True)
+    key.write_text("-----BEGIN RSA PRIVATE KEY-----\nsecret\n")
+    api.key = key
+    sb.env.update(PLUGIN_ROOT=str(plugins), SANDBOX_AUTH_FILE=str(file))
     yield api
     server.shutdown()
+
+
+@pytest.fixture
+def viewed(sb):
+    """`viewed(**env)`: the project's view as `run.sh --web` describes it (its configuration without
+    a role, every enabled plugin's sources, composed); `viewed.act(plugin, action, arg)`: its
+    `--web-action`, the CompletedProcess."""
+    def run(*args, **env):
+        return subprocess.run([*runs.command(), *args], cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
+                              timeout=120, check=False)
+
+    def view(**env):
+        done = run("--web", **env)
+        assert done.returncode == 0, done.stderr
+        return json.loads(done.stdout)
+    view.act = lambda plugin, action, arg, **env: run("--web-action", plugin, action, arg, **env)  # noqa: E731
+    return view
+
+
+@pytest.fixture
+def hosted(sb):
+    """`hosted(names, **env)`: the run's host stage over those plugins (each enabled, from PLUGIN_ROOT,
+    else the checkout's), the project's configuration loaded and its settings applied as run.sh
+    does first (run.sh's authentications: pass their variables): its Stage, every host stage and
+    the first mint done. A refusing stage raises StageFailed, what it said on stderr."""
+    stages = []
+
+    def run(names, **env):
+        env = sb._env(env)
+        root = Path(env.get("PLUGIN_ROOT") or REPO / "plugins")
+        project = host_config.load_project(env)
+        host_config.apply_settings(env, project)
+        enabled = [p for p in plugin_interface.discover(root) if p.name in names.split()]
+        agent = sb.tmp / "agent"
+        agent.mkdir(exist_ok=True)
+        stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=agent,
+                                 enabled=[p.name for p in enabled], resume="0")
+        loaded = {p.name: api.load(p, root) for p in enabled if p.python}
+        s = Stage(runs.STAGE_SH, "host", env=stage_env, callbacks=api.host_callbacks(loaded, root, stage_env))
+        stages.append(s)
+        return s
+    yield run
+    for s in stages:
+        try:
+            s.finish()
+        except Exception:  # noqa: BLE001 - finished by the test already
+            pass
+
+
+def credentials_of(stage) -> dict:
+    """The run's credentials (/run/credentials) as its stage minted them: {name: content}."""
+    mounts = [e.rsplit(":", 1)[1] for e in stage.report.spec if e.startswith("mount:ro:/run/credentials:")]
+    return {f.name: f.read_text() for m in mounts for f in Path(m).iterdir()}
 
 
 @pytest.fixture
@@ -78,7 +157,7 @@ def described(sb):
 
 @pytest.fixture
 def relocated(sb):
-    """A plugin's container stage (its agent-init.sh, or a part's: "token-auth/github-app") as stage() sources it, but with the container's
+    """A plugin's container stage (its agent-init.sh, or a part's: "token-auth/gcp-service-account") as stage() sources it, but with the container's
     own paths in it (/workspace, /run/credentials, …) swapped for the ones given: {path: instead}."""
     def run(plugin, paths, **env):
         script = (REPO / f"plugins/{plugin}/agent-init.sh").read_text()

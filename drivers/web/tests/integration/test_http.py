@@ -200,9 +200,9 @@ def test_roles_are_made_and_every_project_may_be_started_as_each(ui):
     json.load(role("reviewer", {}))
     state = json.load(ui("/api/state"))
     assert state["roles"] == [{"name": "coder", "label": "Coder", "orchestrates": []}, {"name": "reviewer", "orchestrates": []}]
-    # TOK-53, WEB-185: the role Resolve runs as, this machine's: one roles.json holds, else refused naming it.
-    resolve = lambda r: ui("/api/settings", json.dumps({"groups": ["work", "home"], "plugins": {"token-auth": {"resolveRole": r}}}).encode(), "PUT")  # noqa: E731
-    assert json.load(resolve("reviewer"))["config"]["plugins"] == {"token-auth": {"resolveRole": "reviewer"}}
+    # GH-19, WEB-185: the role Resolve runs as, this machine's: one roles.json holds, else refused naming it.
+    resolve = lambda r: ui("/api/settings", json.dumps({"groups": ["work", "home"], "plugins": {"github": {"resolveRole": r}}}).encode(), "PUT")  # noqa: E731
+    assert json.load(resolve("reviewer"))["config"]["plugins"] == {"github": {"resolveRole": "reviewer"}}
     refused = resolve("ghost")
     assert refused.status == 400 and "no role 'ghost'" in refused.read().decode()
     assert role("coder", method="DELETE").status == 200 and role("coder", method="DELETE").status == 404

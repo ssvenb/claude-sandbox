@@ -1,6 +1,6 @@
 #!/bin/sh
-# Build-time install (root, during docker build), github-app kind (run by ../install.sh). GitHub
-# CLI (gh), used to authenticate git and drive GitHub workflows.
+# Build-time install (root, during docker build): the GitHub CLI (gh), which the agent stage logs in
+# with the run's token and through which git authenticates (GH-02).
 set -eu
 
 curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
@@ -13,4 +13,4 @@ apt-get install -y --no-install-recommends gh
 rm -rf /var/lib/apt/lists/*
 
 # Ahead of /usr/bin/gh on PATH: picks the token for the repo gh acts on (bin/gh). COPY'd later.
-ln -sf /opt/plugins/token-auth/github-app/bin/gh /usr/local/bin/gh
+ln -sf /opt/plugins/github/bin/gh /usr/local/bin/gh

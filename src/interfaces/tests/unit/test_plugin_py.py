@@ -66,7 +66,13 @@ def test_register_is_handed_the_api_and_what_it_registers_is_kept_in_order(sb):
 
 @pytest.mark.parametrize("source, message", [
     ("def register(api):\n    raise RuntimeError('no App key')\n", "Plugin 'p': register(api) failed: no App key"),
-    ("def register(api):\n    api.provide_token('x', print)\n", "Plugin 'p': register(api) failed: 'Api' object has no attribute 'provide_token'"),
+    ("def register(api):\n    api.provide_token('x', 'mint')\n", "Plugin 'p': provide_token 'x' takes a function, not 'mint'."),
+    ("def register(api):\n    api.provide_token('a b', print)\n", "Plugin 'p': a token's type is letters, digits"),
+    ("def register(api):\n    api.provide_token('x', print)\n    api.provide_token('x', print)\n", "Plugin 'p': provides x tokens twice."),
+    ("def register(api):\n    api.provide_token('x', print, gives=1)\n", "Plugin 'p': provide_token 'x' gives takes a function, not 1."),
+    ("def register(api):\n    api.provide_token('x', print, answers='host')\n",
+     "Plugin 'p': provide_token 'x' answers some of repo, all, granted, host, not 'host'."),
+    ("def register(api):\n    api.provide_token('x', print, answers=['repo', 'key'])\n", "Plugin 'p': provide_token 'x' answers some of"),
     ("def register(api):\n    api.on_start('start')\n", "Plugin 'p': on_start takes a function, not 'start'."),
     ("def register(api) oops\n", "Plugin 'p': register(api) failed: "),
     ("raise KeyError('x')\n", "Plugin 'p': register(api) failed: 'x'"),
@@ -431,3 +437,67 @@ def test_a_killed_stages_plugin_py_exit_hooks_run_and_write_to_no_fd_it_had(host
     s.finish()
     mirror = sb.home / ".agent-workspaces/repo-20260102-abc123"
     assert lines(host.log) == [f"exit mirror={mirror}"] + ["file=b''"] * 4
+
+
+# --- the token interface: a run's ------------------------------------------------------------------
+
+PROVIDER = '''
+def mint(request):
+    if request.config(".off"):
+        return None
+    return "-".join([request.type, request.which, str(request.without_role), request.config(".k", "none"),
+                     request.env["PLUGIN_NAME"], request.repo or "norepo"])
+def register(api):
+    api.provide_token("x", mint, gives=lambda request: not request.config(".off"), answers=["repo", "all", "granted"])
+'''
+CONSUMER = '''
+import json, os
+def register(api):
+    api.on_start(start)
+def start(run):
+    open(os.environ["LOG"], "a").write(json.dumps([run.has_token("x"), run.has_token("y")]) + "\\n")
+    if run.has_token("x"):
+        for which in ("repo", "all", "granted"):
+            run.register_credential(f"x-{which}", 60, lambda which=which: run.token("x", which))
+    open(os.environ["LOG"], "a").write(json.dumps(run.token("y")) + "\\n")
+'''
+
+
+def credentials_of(s):
+    [mount] = [e for e in s.report.spec if e.startswith("mount:")]
+    return {f.name: f.read_text() for f in Path(mount.rsplit(":", 1)[1]).iterdir()}
+
+
+def test_a_run_asks_the_token_interface_and_an_enabled_provider_answers_naming_neither(host):
+    """PLG-33, PLG-34: the consumer names a type, the provider answers with the run's configuration
+    (its own section, the core's REPO_URL, a run's: with a role); the token alone reaches the
+    credential (TOK-59). A type no plugin provides is none, failing nothing (PLG-35)."""
+    s = host({"provider": {"json": {"priority": 10}, "py": PROVIDER}, "consumer": {"json": {"priority": 20}, "py": CONSUMER}},
+             config={"plugins": {"provider": {"k": "v"}}}, REPO_URL="https://github.com/o/r")
+    assert lines(host.log) == ["[true, false]", "null"]
+    assert credentials_of(s) == {f"x-{w}": f"x-{w}-False-v-provider-https://github.com/o/r" for w in ("repo", "all", "granted")}
+    s.finish()
+
+
+def test_a_provider_that_gives_none_in_the_runs_configuration_is_no_provider(host):
+    """PLG-35 (GH-11): nothing is registered, and the run goes on."""
+    s = host({"provider": {"json": {"priority": 10}, "py": PROVIDER}, "consumer": {"json": {"priority": 20}, "py": CONSUMER}},
+             config={"plugins": {"provider": {"off": True}}})
+    assert lines(host.log) == ["[false, false]", "null"]
+    assert not [e for e in s.report.spec if e.startswith("mount:")]
+    s.finish()
+
+
+@pytest.mark.parametrize("answer, message", [
+    ('raise RuntimeError("mint-gh-token: HTTP 401\\nGH_APP_ID must be the App ID")',
+     "❌ Plugin 'consumer': Could not mint credential 'x-repo':\nmint-gh-token: HTTP 401\nGH_APP_ID must be the App ID"),
+    ('return "a\\nkey"', "Plugin 'provider' answered a x token request with what is not a token."),
+    ('return {"token": "t", "key": "k"}', "Plugin 'provider' answered a x token request with what is not a token."),
+])
+def test_a_provider_that_fails_stops_the_run_with_what_it_said(host, capfd, answer, message):
+    """PLG-36, TOK-11: the first mint fails with the provider's complaint; TOK-59: what is not a
+    token alone is refused."""
+    provider = f"def mint(request):\n    {answer}\ndef register(api):\n    api.provide_token('x', mint)\n"
+    with pytest.raises(stage.StageFailed):
+        host({"provider": {"json": {"priority": 10}, "py": provider}, "consumer": {"json": {"priority": 20}, "py": CONSUMER}})
+    assert message in capfd.readouterr().err

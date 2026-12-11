@@ -1,0 +1,17 @@
+{
+  "name": "github",
+  "title": "GitHub",
+  "description": "What is GitHub's of a project: gh and git in the container, logged in with the run's GitHub App tokens (its repo's, read-only plus issues for every other repo of the App) and aiming pull requests at the role's target branch; the agent briefed on what its tokens may do; and on the dashboard, the project's pull requests with their CI, its issues with a Resolve button, and its branches. It takes its tokens from whichever enabled plugin provides github-app tokens (token-auth: a role's tokens for a run, the group's tokens without a role for the dashboard). Switched on per project group.",
+  "scope": "group",
+  "priority": 12,
+  "settings": [
+    {
+      "key": "resolveRole",
+      "scope": "system",
+      "type": "role",
+      "label": "Resolve issues as",
+      "description": "The role an issue's Resolve button on the dashboard runs as. Unset: it asks each time (with more than one role). A role that is an orchestrator for the project's group starts a new run of the group, told the project and its repo, instead of a session on the project.",
+      "placeholder": "Ask each time"
+    }
+  ]
+}

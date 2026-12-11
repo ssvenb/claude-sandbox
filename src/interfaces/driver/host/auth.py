@@ -13,7 +13,7 @@ The core knows no type: each plugin or agent declares, in its manifest, the type
 what each holds (types()):
 
     "authTypes": {"github-app": {"required": ["appId", "privateKeyFile"],
-                                 "optional": ["host", "username"], "secrets": []}}
+                                 "optional": ["host"], "secrets": []}}
 
 Several may declare one type (each the ones it takes), identically. Projects and plugins never hold
 any of an entry: a plugin or an agent declares a setting of type "auth" that only names an entry, and which of its own (internal)
@@ -190,5 +190,6 @@ def apply_auth(env: dict, owners) -> list[str]:
                         env[var] = str(path)
                 elif found.get(key) not in (None, ""):
                     env[var] = tostring(found[key])
-            used.append(name)
+            if name not in used:  # a kind of two lists (a role's and a view's) is one
+                used.append(name)
     return used

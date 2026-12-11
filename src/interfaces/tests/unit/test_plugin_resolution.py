@@ -10,11 +10,12 @@ from interfaces.plugin.host import plugins
 
 # --- plugins: discovery, enablement, validation (src/interfaces/plugin/host/plugins.py) ---------------------
 
-def resolve(sb, root, validate=False, **env):
-    """The names of the plugins that would run, or the refusal's message."""
+def resolve(sb, root, validate=False, without_role=False, **env):
+    """The names of the plugins that would run (in a run, or `without_role`: in the project's view),
+    or the refusal's message."""
     env = sb._env(env)
     try:
-        project = config.load_project(env)
+        project = config.load_project(env, without_role=without_role)
         config.apply_settings(env, project)
         found = plugins.discover(root)
         enabled = plugins.resolve(found, env, project, env.get("AGENT") or "claude")
@@ -92,7 +93,7 @@ def test_a_plugin_run_by_its_settings_runs_by_its_groups_or_its_roles(sb, fake_p
 
 def test_a_plugin_run_by_its_settings_is_not_run_by_this_machines_settings(sb, fake_plugins):
     """PLG-04: the project's file, its group's and its role's run it; a machine-wide setting
-    (token-auth's resolveRole, TOK-53) is every project's and runs it for none."""
+    (github's resolveRole, GH-19) is every project's and runs it for none."""
     fake_plugins("tokens", enabledBy="settings", settings=[{"key": "tokens", "type": "list", "scope": "role"},
                                                             {"key": "resolveRole", "type": "role", "scope": "system"}])
     sb.env["PLUGIN_ROOT"] = str(fake_plugins.root)
@@ -101,6 +102,39 @@ def test_a_plugin_run_by_its_settings_is_not_run_by_this_machines_settings(sb, f
     assert resolve(sb, fake_plugins.root) == ""
     sb.config({"plugins": {"tokens": {"resolveRole": "coder", "tokens": [{"kind": "k"}]}}})
     assert resolve(sb, fake_plugins.root) == "tokens"
+
+
+KINDS = {"k": {"env": "K_AUTH", "fills": {}}}
+TOKENS = [{"key": "tokens", "type": "list", "scope": "role", "kinds": KINDS},
+          {"key": "pollTokens", "type": "list", "scope": "group", "kinds": KINDS, "withoutRole": True}]
+
+
+def test_a_role_list_runs_it_in_a_run_and_a_without_role_list_in_the_view_alone(sb, fake_plugins):
+    """PLG-05, PLG-34, TOK-55: token-auth runs in a run by its role's tokens, in the project's view
+    (without a role) by its group's pollTokens, never by the one for the other."""
+    fake_plugins("tokens", enabledBy="settings", settings=TOKENS)
+    sb.env["PLUGIN_ROOT"] = str(fake_plugins.root)
+    sb.config({"plugins": {"tokens": {"pollTokens": [{"kind": "k", "auth": "a"}]}}})
+    assert '"pollTokens"' in (sb.tmp / "groups/test.json").read_text()
+    assert resolve(sb, fake_plugins.root) == ""
+    assert resolve(sb, fake_plugins.root, without_role=True) == "tokens"
+    sb.config({"plugins": {"tokens": {"tokens": [{"kind": "k", "auth": "a"}]}}})
+    assert resolve(sb, fake_plugins.root) == "tokens"
+    assert resolve(sb, fake_plugins.root, without_role=True) == ""
+
+
+def test_a_list_of_kinds_fills_their_variables_only_in_the_configuration_it_is_for(sb, fake_plugins):
+    """AUTH-18, TOK-55: the role's entry in a run, the group's without a role in the view."""
+    fake_plugins("tokens", enabledBy="settings", settings=TOKENS)
+    sb.env["PLUGIN_ROOT"] = str(fake_plugins.root)
+    sb.config({"plugins": {"tokens": {"tokens": [{"kind": "k", "auth": "role-auth"}],
+                                      "pollTokens": [{"kind": "k", "auth": "view-auth"}]}}})
+    for without_role, expected in ((False, "role-auth"), (True, "view-auth")):
+        env = sb._env({})
+        project = config.load_project(env, without_role=without_role)
+        config.apply_settings(env, project)
+        assert env["K_AUTH"] == expected
+        assert project.role == ("" if without_role else "test")
 
 
 def test_a_plugin_run_by_its_settings_has_no_switch(sb, fake_plugins):

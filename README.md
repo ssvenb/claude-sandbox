@@ -25,9 +25,11 @@ echo '{"groups": ["work"], "agents": {"claude": {"profiles": [{"name": "team", "
   > ~/.config/claude-sandbox/settings.json
 # a group may have settings of its own, which every project of it shares: which agent runs, with
 # which profile (none, on the defaults, unless it names one), who works on the repo (its branch prefix,
-# commit author, branch guard)
+# commit author, branch guard), whether the github plugin runs (gh and git in the container, the
+# dashboard's pull requests and issues) and the tokens of what runs without a role (the dashboard's)
 mkdir -p ~/.config/claude-sandbox/groups
-echo '{"agent": "claude", "agentProfile": "team", "plugins": {"git-workspace": {"branchPrefix": "work"}}}' \
+echo '{"agent": "claude", "agentProfile": "team", "plugins": {"git-workspace": {"branchPrefix": "work"},
+  "github": {"enabled": true}, "token-auth": {"pollTokens": [{"kind": "github-app", "auth": "coder"}]}}}' \
   > ~/.config/claude-sandbox/groups/work.json
 # a role is a briefing and, per project group, the agent's model and reasoning effort there and its
 # authentication methods (see "Authentications")

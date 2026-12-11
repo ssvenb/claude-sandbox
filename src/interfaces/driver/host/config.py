@@ -82,6 +82,13 @@ class Project:
     demo: bool = False                     # whether that role's runs get a demo (its `demo`, DEV-74; off by default)
     agent: str = "claude"                  # the agent it runs (its group's)
     profile: str = ""                      # the agent's profile it runs with ("": none, the settings' defaults)
+    without_role: bool = False             # the project's configuration without a role (its view's, POLL-04), not a run's
+
+    def takes(self, spec: dict) -> bool:
+        """Whether a list setting declaring kinds counts in this configuration (AUTH-18): one marked
+        `withoutRole` (token-auth's pollTokens) only without a role, any other only in a run (with
+        its role's), so a run never takes the first and a view never the second (TOK-55)."""
+        return bool(spec.get("withoutRole")) == self.without_role
 
     def plugin_setting(self, plugin: str, key: str) -> str:
         """One scalar of a plugin's section, "" when unset — as project_plugin_setting reads it."""
@@ -107,7 +114,7 @@ def _refuse_misplaced(config: dict, scope: str, where: str, owners) -> None:
 
 
 def load_project(env: dict, role: str | None = None, group: str | None = None, pinned: dict | None = None,
-                 chat: bool = True) -> Project:
+                 chat: bool = True, without_role: bool = False) -> Project:
     """The run's configuration: the project's file (PROJECT_CONFIG_FILE, which `--project` sets),
     if any, with the role it runs as (`role`, else $SANDBOX_ROLE, else the first role) and the
     sandbox's own settings laid beside it (scopes.py). A project's file names its group, one of the
@@ -121,8 +128,11 @@ def load_project(env: dict, role: str | None = None, group: str | None = None, p
 
     A run of a project group (`group`, which `--group` sets) has no project's file and no repo:
     its configuration is the system's, the group's and what the role assigns the group, nothing
-    else (an orchestrator's, which starts sessions on the group's projects)."""
-    project = Project("" if group else env.get("PROJECT_CONFIG_FILE") or "")
+    else (an orchestrator's, which starts sessions on the group's projects).
+
+    `without_role`: the project's configuration without a role (its view's, POLL-04): the system's,
+    the group's and the project's settings alone, no role taken, whatever `role` says."""
+    project = Project("" if group else env.get("PROJECT_CONFIG_FILE") or "", without_role=without_role)
     owners = declared(env)
     path = Path(project.config_file)
     own = None
@@ -152,7 +162,7 @@ def load_project(env: dict, role: str | None = None, group: str | None = None, p
             raise Die(f"No project group '{group}' in {scopes.system_file(env)} (there: {', '.join(groups) or 'none'}).")
         project.group = group
     roles = scopes.load_roles(env)
-    project.role = scopes.pick_role(env, roles, role or env.get("SANDBOX_ROLE") or "")
+    project.role = "" if without_role else scopes.pick_role(env, roles, role or env.get("SANDBOX_ROLE") or "")
     parts = {"project": own or {}, "group": {}, "role": {}, "system": system}
     if project.group:
         parts["group"] = scopes.load_group(env, project.group)
@@ -600,8 +610,10 @@ def env_value(spec: dict, value) -> str:
 
 def apply_settings(env: dict, project: Project, sets: dict | None = None) -> list[str]:
     """Lays the project's settings over `env`, in place, as the variables the stages read them
-    from, then this run's --set ones, before the agent and the plugins are resolved. Where each
-    came from, sorted."""
+    from, then this run's --set ones, before the agent and the plugins are resolved. A list of
+    {kind, auth} entries fills its kinds' variables only in the configuration it is for
+    (Project.takes: a role's tokens in a run, a group's pollTokens in the view). Where each came
+    from, sorted."""
     owners = declared(env)
     config = project.config or {}
     applied = []
@@ -611,7 +623,7 @@ def apply_settings(env: dict, project: Project, sets: dict | None = None) -> lis
             if spec.get("env") and spec.get("key") in section:
                 env[spec["env"]] = env_value(spec, section[spec["key"]])
                 applied.append(".".join([*owner.where, spec["key"]]))
-            elif kinds_of(spec) and spec.get("key") in section:
+            elif kinds_of(spec) and spec.get("key") in section and project.takes(spec):
                 where = ".".join([*owner.where, spec["key"]])
                 try:
                     entries = kind_entries(spec, section[spec["key"]], "." + where)

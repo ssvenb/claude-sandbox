@@ -46,11 +46,11 @@ describe('SettingsDialog', () => {
     expect(screen.getByRole('button', { name: 'Update and restart', hidden: true })).toBeTruthy();  // the server's update: a row of its section
   });
 
-  it("shows the role Resolve runs as on the General sheet: a dropdown of the roles by label, 'Ask each time' while unset (TOK-53, WEB-184)", () => {
-    const tokenAuth = { name: 'token-auth', title: 'Authentication methods', scope: 'project',
+  it("shows the role Resolve runs as on the General sheet: a dropdown of the roles by label, 'Ask each time' while unset (GH-19, WEB-184)", () => {
+    const github = { name: 'github', title: 'GitHub', scope: 'group',
       settings: [{ key: 'resolveRole', type: 'role', label: 'Resolve issues as', scope: 'system', placeholder: 'Ask each time' }] };
     const roles = { ...declared, file: '/c/roles.json', config: { coder: { label: 'Coder' }, reviewer: {} } };
-    render(<SettingsDialog settings={{ ...sandbox, machine: { ...machine, plugins: [...machine.plugins, tokenAuth] } as ProjectConfig, roles }}
+    render(<SettingsDialog settings={{ ...sandbox, machine: { ...machine, plugins: [...machine.plugins, github] } as ProjectConfig, roles }}
       onClose={vi.fn()} onSaved={vi.fn()} />);
     const select = screen.getByRole('combobox', { name: 'Resolve issues as', hidden: true }) as HTMLSelectElement;
     expect([...select.options].map(o => o.textContent)).toEqual(['Ask each time', 'Coder', 'reviewer']);

@@ -240,7 +240,7 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 
 | Type | Named by | Fields |
 |------|----------|--------|
-| `github-app` | a `github-app` entry of a role's `.auth["<group>"]`, or of a project group's `pollTokens` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server), `username` (what git and `gh` in the container authenticate as; default: the App's bot) |
+| `github-app` | a `github-app` entry of a role's `.auth["<group>"]`, or of a project group's `pollTokens` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server). git and `gh` in the container authenticate as the App's bot, with the token alone (GH-04, GH-06): an entry's `username`, which they once took, is ignored |
 | `gcp-service-account` | a `gcp-service-account` entry of a role's `.auth["<group>"]`, a route's `auth.credential` (`upstream-proxy`), `.plugins["gcp-vm"].auth` | `serviceAccount`; optional `project`, `credentialFile` (a workload identity federation config, used instead of your application default credentials) |
 | `api-key` | a route's `auth.credential` (`upstream-proxy`), a deepseek profile's `auth` | `key` |
 | `oauth2-client` | a route's `auth.credential` (`upstream-proxy`) | `tokenUrl`, `clientId`, `clientSecret`; optional `audience` |
@@ -937,7 +937,7 @@ requests, issues and branches in its view. Moved here, under new IDs: GH-02 (was
 - **GH-10** Where the run has `github-token`, the github plugin shall make seeing the resolving pull request's CI through to green part of every session's briefing, not of the Resolve task.
 - **GH-11** If the github plugin is enabled and the token interface gives the run no github-app token, then the github plugin shall log `gh` in to nothing, set no git credentials and brief the agent on nothing of GitHub.
 - **GH-12** Where the github plugin is enabled for the project's group, the project's `origin` is on GitHub and the token interface gives the project's configuration without a role a github-app token (token-auth's `pollTokens`, TOK-54), the project's view shall list the project's open pull requests with their CI status, and its issues (the token needs read on issues, checks and commit statuses, and write on pull requests to close one).
-- **GH-13** Where GH-12's conditions hold, the github plugin shall list every branch of the project's repo, page by page, each with the time of its last commit, for the start box (WEB-30).
+- **GH-13** Where GH-12's conditions hold, the github plugin shall list the project's repo's branches, newest first, page by page, up to 5,000, each with the time of its last commit, for the start box (WEB-30); where the repo has more, the project's view shall carry a note saying so.
 - **GH-14** The github plugin shall give a pull request's CI status as failing when any of its checks or commit statuses failed (failure, error, cancelled, timed out, action required, startup failure), else as running when any has not finished, else as passing, and give none when it has neither checks nor statuses.
 - **GH-15** Where GH-12's conditions hold, the github plugin shall list the project's merged pull requests too, marked as merged, so that a run's session shows its work went in.
 - **GH-16** Where a run's open pull request is listed, the github plugin shall offer, when the run's last session is deleted, to close the pull request, asking first (WEB-104).

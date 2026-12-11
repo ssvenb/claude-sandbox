@@ -3,6 +3,17 @@
   "plugins": {
     "git-workspace": {
       "branchGuard": true
+    },
+    "github": {
+      "enabled": true
+    },
+    "token-auth": {
+      "pollTokens": [
+        {
+          "kind": "github-app",
+          "auth": "claude-sandbox"
+        }
+      ]
     }
   }
 }

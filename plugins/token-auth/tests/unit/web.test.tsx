@@ -13,11 +13,11 @@ import { groupOf, missing, tick } from '../../web/Permissions';
 const ROUTE = 'POST /api/plugins/token-auth/suggestions';
 const entrySpec = (manifest.settings.find(s => s.key === 'tokens')!.items as SettingSpec);
 
-function token(entry: JsonObject, offered: unknown) {
+function token(entry: JsonObject, offered: unknown, name = 'groupSettings.work.plugins.token-auth.tokens.0') {
   const server = serve({ [ROUTE]: offered as never });
   vi.stubGlobal('fetch', vi.fn(server.fetch));
   const draft: JsonObject = { value: entry };
-  inForm(() => <Field spec={{ ...entrySpec, key: 'value' }} slot={slot(() => draft, 'value')} name="groupSettings.work.plugins.token-auth.tokens.0" />);
+  inForm(() => <Field spec={{ ...entrySpec, key: 'value' }} slot={slot(() => draft, 'value')} name={name} />);
   return { draft, server, entry: () => draft.value as JsonObject };
 }
 
@@ -45,6 +45,16 @@ describe('the permissions of a github-app token', () => {
     fireEvent.click(box('Issues: read'));
     expect(entry().permissions).toEqual({});
     expect(box('Contents: write').checked).toBe(false);
+  });
+
+  it("on a group's tokens without a role, says the accepted ones are a role's sheet's and asks nothing (TOK-54; #274 review)", async () => {
+    const { server, entry } = token({ kind: 'github-app', auth: 'coder', permissions: { issues: 'read' } }, OFFERED,
+      'plugins.token-auth.pollTokens.0');
+    expect(screen.getByText(/listed on a role’s sheet, under its tokens for this group/)).toBeTruthy();
+    expect(screen.queryByText(/Asking GitHub|Could not list/)).toBeNull();
+    expect(server.calls).toEqual([]);
+    fireEvent.click(box('Issues: write'));  // the saved ones, to edit
+    expect(entry().permissions).toEqual({ issues: 'write' });
   });
 
   it('ticks Read with Write, and unticks Write with Read', async () => {
@@ -76,7 +86,7 @@ describe('the permissions of a github-app token', () => {
     expect(entry().permissions).toEqual({ contents: 'write' });
   });
 
-  it('warns, without blocking, while something the sandbox needs is below read', async () => {
+  it('warns, without blocking, while something the sandbox needs is below read (TOK-50)', async () => {
     token({ kind: 'github-app', auth: 'coder', permissions: { contents: 'write' } }, OFFERED);
     expect(screen.getByText(/Below read: Pull requests, Checks, Commit statuses/)).toBeTruthy();
   });

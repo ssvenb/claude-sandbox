@@ -14,7 +14,7 @@ function drawn(draft: JsonObject) {
 }
 
 describe('RoleControl', () => {
-  it('is a dropdown of every role by label but the one being edited, its placeholder while unset (WEB-184, TOK-53)', () => {
+  it('is a dropdown of every role by label but the one being edited, its placeholder while unset (WEB-184, GH-19)', () => {
     const draft: JsonObject = {};
     const select = drawn(draft);
     expect([...select.options].map(o => [o.value, o.textContent])).toEqual([['', 'Ask each time'], ['coder', 'Coder'], ['reviewer', 'reviewer']]);

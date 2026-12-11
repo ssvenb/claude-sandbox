@@ -14,12 +14,19 @@ plugin (PLG-14):
         api.command("changes", ["host/changes.py"])   # web_command, web_server, web_on_status alike
         api.server(["host/vscode.py"])
         api.on_status(["host/notify.py"])
+        api.provide_token("github-app", mint, gives)   # the token interface: tokens of a type, for others
 
     def start(run):                      # the run's context (Run): every helper a host.sh has
         run.pass_value("GH_HOST", run.config(".host", "github.com"))
+        if run.has_token("github-app"):  # an enabled plugin provides them (PLG-35: else none, no failure)
+            run.register_credential("github-token", 2400, lambda: run.token("github-app", "repo"))
 
     def pulls(view):                     # the view's context (View): the project's, without a role
+        token = view.token("github-app") # None: there is none, and a note says why
         return {"run_items": [...], "notes": [...]}
+
+    def mint(request):                   # a provider's: the token alone, None for none of that type here
+        ...
 
     def close_pr(view, arg):             # arg is data; returns, or raises with what failed
         ...
@@ -33,6 +40,11 @@ plugins.sh's plugins_host_stage asks for each in its plugin's turn. What a hook 
 A source or an action is called (call_source, call_action) in a process of its own, killed past
 its timeout, with the view's context; what a source returns is made its plugin's part of the view
 (part), in the shape web.sh's calls build, for the polling service's composer (PLG-23).
+
+A plugin's token providers (provide_token) answer `run.token` and `view.token` through the
+credentials service's token interface (tokens.py), in the configuration they are asked in: the
+run's (host_callbacks) or the project's without a role (tokens_of(..., without_role=True)), only
+the enabled plugins' of it (PLG-33, PLG-34).
 """
 from __future__ import annotations
 
@@ -50,6 +62,7 @@ from pathlib import Path
 
 from common.host import Die
 from services.credentials.host import credentials
+from services.credentials.host.tokens import WHICH, Request, TokenError, Tokens
 from services.sandbox.host.spec import Helpers, Refused
 
 from .plugins import PLUGIN_PY, Plugin
@@ -76,6 +89,7 @@ class Api:
         self.commands: dict = {}  # name: argv
         self.server_argv: list | None = None     # its server's argv (web_server)
         self.on_status_argv: list | None = None  # its status command's argv (web_on_status)
+        self.providers: list = []  # [(type, mint, gives)]: the token types it provides
 
     def on_start(self, fn):
         """`fn(run)` in the run's host stage, in the plugin's turn (priority, then name)."""
@@ -143,6 +157,30 @@ class Api:
         if self.on_status_argv is not None:
             raise Die(f"Plugin '{self.name}': declares a status command twice.")
         self.on_status_argv = self._argv("on_status", argv)
+
+    # --- the token interface ----------------------------------------------------------------------
+
+    def provide_token(self, kind: str, mint, gives=None, answers=("repo",)):
+        """Tokens of the authentication type `kind` for other plugins (PLG-33): `mint(request)`
+        returns the token alone (a str), never what it is minted from (TOK-59), or None where it
+        gives none of that type in the request's configuration; what it raises is a failed mint
+        (PLG-36). `gives(request)`, optional, says without minting whether it would answer. The
+        request (services.credentials.host.tokens.Request): `type`, `which` ("repo", "all",
+        "granted", "host"), `repo`, `env`, `config(filter, default)` (the plugin's own section) and
+        `without_role` (the project's view, not a run). `answers`: which of those it answers, "repo"
+        alone unless it says more; it is asked nothing else, and its "host" must be a host name."""
+        if not isinstance(kind, str) or not NAME.fullmatch(kind):
+            raise Die(f"Plugin '{self.name}': a token's type is letters, digits, '.', '_' and '-', not {kind!r}.")
+        if any(k == kind for k, *_ in self.providers):
+            raise Die(f"Plugin '{self.name}': provides {kind} tokens twice.")
+        _function(self.name, f"provide_token '{kind}'", mint)
+        if gives is not None:
+            _function(self.name, f"provide_token '{kind}' gives", gives)
+        if isinstance(answers, str) or not isinstance(answers, (list, tuple)) or not answers \
+                or not set(answers) <= set(WHICH):
+            raise Die(f"Plugin '{self.name}': provide_token '{kind}' answers some of {', '.join(WHICH)}, not {answers!r}.")
+        self.providers.append((kind, mint, gives, tuple(answers)))
+        return mint
 
     def _name(self, what: str, name, taken: dict) -> None:
         if not isinstance(name, str) or not NAME.fullmatch(name):
@@ -219,17 +257,39 @@ def load(plugin: Plugin, root: Path) -> Api:
 
 def host_callbacks(loaded: dict, root: Path, env: dict) -> dict:
     """What a run's host stage asks for (plugins.sh's "host:<plugin>"): for each plugin.py loaded
-    (`loaded`: {name: its Api}), its host stage, with the stage's environment `env`."""
-    return {f"host:{name}": partial(_host_stage, api, root / name, env) for name, api in loaded.items()}
+    (`loaded`: {name: its Api}, the run's enabled ones in priority order), its host stage, with the
+    stage's environment `env`; their token providers answer the run's requests."""
+    tokens = tokens_of(loaded, root, env, without_role=False)
+    return {f"host:{name}": partial(_host_stage, api, root / name, env, tokens) for name, api in loaded.items()}
 
 
-def _host_stage(api: Api, directory: Path, env: dict, stage) -> None:
+def tokens_of(loaded: dict, root: Path, env: dict, without_role: bool) -> Tokens:
+    """The token interface of one configuration (its environment `env`): the providers of its
+    enabled plugin.py ones (`loaded`, in priority order), each handed its own environment and section."""
+    tokens = Tokens(without_role)
+    for name, api in loaded.items():
+        own = {k: v for k, v in env.items() if not (without_role and k in RUN_ONLY)}
+        own.update(PLUGIN_NAME=name, PLUGIN_DIR=str(root / name))
+
+        def request_of(kind, which, own=own, name=name):
+            def config(filter=".", default=None):
+                try:
+                    return plugin_config(own, name, filter, default)
+                except ValueError as e:
+                    raise Die(str(e)) from None
+            return Request(kind, which, dict(own), without_role, config)
+        for kind, mint, gives, answers in api.providers:
+            tokens.provide(f"Plugin '{name}'", kind, mint, request_of, gives, answers)
+    return tokens
+
+
+def _host_stage(api: Api, directory: Path, env: dict, tokens: Tokens, stage) -> None:
     """One plugin.py's turn in the host stage (the stage has it as the spec's owner meanwhile): its
     later hooks registered with the stage, in their order among everybody's, then its on_start ones."""
     mirror = stage.get("WORKSPACE_MIRROR")
     run = Run(stage, api.name, directory, {**env, "PLUGIN_NAME": api.name, "PLUGIN_DIR": str(directory),
                                            "WORKSPACE_MIRRORS": "".join(stage.get("WORKSPACE_MIRRORS")),
-                                           "WORKSPACE_MIRROR": "".join(mirror)})
+                                           "WORKSPACE_MIRROR": "".join(mirror)}, tokens)
     for fn in api.afters:
         run.after_host_stages(partial(fn, run))
     for fn in api.exits:
@@ -249,12 +309,26 @@ class Run(Helpers):
     (what the core hands every stage, the plugin's own settings, this machine's), `name` and `dir`
     the plugin's. The pass_ helpers, sibling_pass, sandbox_docker, after_host_stages (`fn()`),
     on_exit (`fn()`) and die are the sandbox service's (spec.py); a later hook sees `env` as it is
-    then."""
+    then. `token` and `has_token` ask the token interface, in the run's configuration."""
 
-    def __init__(self, stage, name: str, directory: Path, env: dict):
+    def __init__(self, stage, name: str, directory: Path, env: dict, tokens: Tokens):
         super().__init__(stage, f"Plugin '{name}'", env)
         self.name = name
         self.dir = Path(directory)
+        self.tokens = _tokens(tokens, without_role=False)
+
+    def token(self, kind: str, which: str = "repo") -> str | None:
+        """A token of the authentication type `kind` for the run (`which`: "repo", "all",
+        "granted", or "host": where its tokens are for), from a plugin enabled in the run that provides them: the token alone, None where
+        none does (PLG-35). What a provider that fails said is raised (TokenError: its message all of
+        it, its `reason` the first line, PLG-36), so a credential minted with it fails as its first
+        mint or a refresh does."""
+        return self.tokens.token(kind, which)
+
+    def has_token(self, kind: str) -> bool:
+        """Whether a plugin enabled in the run gives tokens of type `kind`, minting nothing: what
+        to ask before registering a credential minted from one (GH-11)."""
+        return self.tokens.gives(kind)
 
     def config(self, filter: str = ".", default=None):
         """A value of the plugin's own section of the run's configuration (`.plugins["<name>"]`),
@@ -352,14 +426,30 @@ RUN_ONLY = ("RUN_ID", "RUN_DATE", "RESUME")  # a run's, which a view has none of
 class View:
     """The view's context, handed to a plugin.py's sources and actions: the project's configuration
     without a role. `env` is as a run's hooks have it, without a run (no RUN_ID); `repo` the core's
-    REPO_URL; `name` and `dir` the plugin's; `note(text)` one line shown with the project."""
+    REPO_URL; `name` and `dir` the plugin's; `note(text)` one line shown with the project;
+    `token(type)` a token of the project's configuration without a role."""
 
-    def __init__(self, name: str, directory: Path, env: dict):
+    def __init__(self, name: str, directory: Path, env: dict, tokens: Tokens):
         self.name = name
         self.dir = Path(directory)
         self.env = {k: v for k, v in env.items() if k not in RUN_ONLY} | {"PLUGIN_NAME": name, "PLUGIN_DIR": str(directory)}
         self.repo = self.env.get("REPO_URL") or ""
         self.notes: list[str] = []
+        self.tokens = _tokens(tokens, without_role=True)
+
+    def token(self, kind: str, which: str = "repo", note: bool = True) -> str | None:
+        """A token of the authentication type `kind` for the project's configuration without a role,
+        from a plugin enabled in it that provides them: the token alone. None where there is none
+        (PLG-35) or its provider failed (PLG-36), and a note says why (its first line of complaint),
+        unless `note` is false (another source of the plugin's says it)."""
+        try:
+            token = self.tokens.token(kind, which)
+            why = self.tokens.why(kind)
+        except TokenError as e:
+            token, why = None, e.reason
+        if token is None and note:
+            self.note(f"Plugin '{self.name}': no {kind} token for the project: {why}")
+        return token
 
     def config(self, filter: str = ".", default=None):
         """A value of the plugin's own section of the project's configuration (plugin_config, CFG-14)."""
@@ -375,22 +465,34 @@ class View:
         self.notes.append(str(text))
 
 
-def view_env(api: Api, env: dict) -> View:
-    return View(api.name, api.dir if api.dir is not None else Path(), env)
+def _tokens(tokens, without_role: bool) -> Tokens:
+    """The token interface a context is handed: one of the configuration it is made in, never a
+    stand-in that would answer "no token" for want of it (PLG-34)."""
+    if not isinstance(tokens, Tokens):
+        raise TypeError(f"a plugin's context takes the token interface of its configuration (tokens_of), not {tokens!r}")
+    if tokens.without_role != without_role:
+        raise ValueError("a run's context takes a run's token interface, a view's one without a role (tokens_of)")
+    return tokens
+
+
+def view_env(api: Api, env: dict, tokens: Tokens) -> View:
+    return View(api.name, api.dir if api.dir is not None else Path(), env, tokens)
 
 
 class SourceCall:
     """One call of a plugin.py's source, started at once in a process of its own and killed after
     the source's timeout, with the view's context over `env`; part() is what it gave: its part of
-    the view. What failed is a note on it, naming the plugin, the source and why."""
+    the view. What failed is a note on it, naming the plugin, the source and why. `tokens`: the
+    token interface of the project's configuration without a role (tokens_of)."""
 
-    def __init__(self, api: Api, name: str, env: dict):
+    def __init__(self, api: Api, name: str, env: dict, tokens: Tokens):
+        tokens = _tokens(tokens, without_role=True)
         source = api.sources[name]
         self.name = api.name
         self.who = f"Plugin '{api.name}': source '{name}'"
 
         def call():
-            view = view_env(api, env)
+            view = view_env(api, env, tokens)
             return {"result": source.fn(view), "notes": view.notes}
         self._started = _start(call, source.timeout)
 
@@ -404,15 +506,16 @@ class SourceCall:
         return out
 
 
-def call_action(api: Api, name: str, env: dict, arg: str) -> None:
+def call_action(api: Api, name: str, env: dict, arg: str, tokens: Tokens) -> None:
     """The plugin's action `name` with `arg`, in a process of its own killed after TIMEOUT: returns
     where it did it; Die with its message where it raised, or it has no such action (PLG-27, PLG-28)."""
+    tokens = _tokens(tokens, without_role=True)
     fn = api.actions.get(name)
     if fn is None:
         raise Die(f"Plugin '{api.name}' has no action '{name}'.")
 
     def call():
-        fn(view_env(api, env), arg)
+        fn(view_env(api, env, tokens), arg)
     try:
         in_process(call, TIMEOUT)
     except Exception as e:

@@ -24,12 +24,14 @@ const levels = (spec: ControlProps['spec']) => (spec.choices as Level[] | undefi
 /** The project group a role's setting is made for: its place in the file, groupSettings.<group>.… */
 export const groupOf = (name: string) => /^groupSettings\.([^.]+)\./.exec(name)?.[1] ?? '';
 
-/** What the installations accepted, asked again whenever the token's authentication changes. */
+/** What the installations accepted, asked again whenever the token's authentication changes: on a
+ *  role's sheet alone (TOK-41..TOK-44). A group's tokens without a role (pollTokens) ask nothing. */
 function useOffered(group: string, auth: string): Offered | undefined {
   const [got, setGot] = useState<Offered>();
   useEffect(() => {
     let live = true;
     setGot(undefined);
+    if (!group) return () => { live = false; };
     pluginSuggestions<Offered>('token-auth', group, { kind: 'github-app', auth } as Json).then(
       r => live && setGot(r), e => live && setGot({ error: message(e) }));
     return () => { live = false; };
@@ -56,7 +58,8 @@ export function PermissionsControl({ spec, slot, name, set, id, parent, sibling 
   const saved = isObject(slot.get()) ? (slot.get() as Map) : undefined;
   // Unset: what its access names, shown as such; a box ticked writes the whole map.
   const map: Map = saved ?? ACCESS[access];
-  const offered = useOffered(groupOf(name), auth);
+  const group = groupOf(name);
+  const offered = useOffered(group, auth);
   const keys = [...new Set([...Object.keys(offered?.permissions ?? {}), ...Object.keys(map), 'metadata'])]
     .filter(k => k in NAMES || k in map)
     .sort((a, b) => (NAMES[a] ?? a).localeCompare(NAMES[b] ?? b));
@@ -67,7 +70,8 @@ export function PermissionsControl({ spec, slot, name, set, id, parent, sibling 
 
   return (
     <div className="permissions" id={id}>
-      {offered === undefined && <p className="note">Asking GitHub what the App’s installations accepted…</p>}
+      {!group && <p className="note">What the App’s installations accepted is listed on a role’s sheet, under its tokens for this group.</p>}
+      {group && offered === undefined && <p className="note">Asking GitHub what the App’s installations accepted…</p>}
       {offered?.error && <p className="note problem" role="status">Could not list every permission: {offered.error}. The saved ones are shown.</p>}
       {!!short.length && (
         <p className="note warn" role="status">

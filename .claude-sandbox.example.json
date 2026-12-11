@@ -140,6 +140,9 @@
     },
     "vs-code": {
       "enabled": true
+    },
+    "github": {
+      "enabled": true
     }
   }
 }

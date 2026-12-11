@@ -34,7 +34,7 @@ import tempfile
 from pathlib import Path
 
 from interfaces.agent.host.agents import resolve_agent, resolve_version
-from interfaces.plugin.host.api import SourceCall, call_action, host_callbacks, load
+from interfaces.plugin.host.api import SourceCall, call_action, host_callbacks, load, tokens_of
 from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate, workspace_mirrors
 from common.host import SANDBOX, Die, say
 from services.poll.host import compose
@@ -211,17 +211,20 @@ def describe(enabled: list, root: Path, env: dict) -> dict:
     plugin.py's each in a process of its own, at once; a bash one's web.sh in a shell of its own),
     then composed in priority order with their tie and map filters (the polling service's
     compose.py), whichever the language. A register(api) that raises is a note naming the plugin,
-    and the others' parts still show (PLG-17); so is a web.sh that fails."""
-    parts, calls = [], {}
+    and the others' parts still show (PLG-17); so is a web.sh that fails. A source's view.token is
+    answered by the enabled plugins' token providers, in the project's configuration without a
+    role (PLG-34)."""
+    parts, calls, loaded = [], {}, {}
     for p in enabled:
         if not p.python:
             continue
         try:
-            api = load(p, root)
+            loaded[p.name] = load(p, root)
         except Die as e:
             calls[p.name] = (None, {"notes": [str(e)]}, [])
-            continue
-        calls[p.name] = ([SourceCall(api, name, env) for name in api.sources], api.declarations(), api.filters)
+    tokens = tokens_of(loaded, root, env, without_role=True)
+    for name, api in loaded.items():
+        calls[name] = ([SourceCall(api, source, env, tokens) for source in api.sources], api.declarations(), api.filters)
     for p in enabled:
         if p.python:
             started, declared, filters = calls[p.name]
@@ -258,10 +261,20 @@ def web_source(plugin: str, env: dict) -> dict:
 
 def web_action(enabled: list, root: Path, env: dict, plugin: str, name: str, arg: str) -> None:
     """What an item's `on_delete` names, once the page's user said yes (`--web-action`): the listing
-    plugin's action with the item's argument, as data (PLG-27). Die with what failed (PLG-28)."""
+    plugin's action with the item's argument, as data (PLG-27). Die with what failed (PLG-28). The
+    enabled plugins' token providers answer its view.token, as for a source."""
     p = next((p for p in enabled if p.name == plugin), None)
     if p is not None and p.python:
-        call_action(load(p, root), name, env, arg)
+        loaded = {}
+        for other in enabled:
+            if other is p:
+                loaded[p.name] = load(p, root)
+            elif other.python:
+                try:
+                    loaded[other.name] = load(other, root)
+                except Die:  # what it would provide is not there: a token it gave is none
+                    continue
+        call_action(loaded[p.name], name, env, arg, tokens_of(loaded, root, env, without_role=True))
         return
     Stage(STAGE_SH, "web-action", plugin, name, arg, env=env, stdout=sys.stderr).finish()
 
@@ -296,7 +309,9 @@ def run(opts: dict) -> int:
     env.pop("SANDBOX_ROLE", None)  # only --role says which
     # A resumed run takes the agent and the profile it started with, whatever its group names now.
     pinned = read_pinned(env, env["RUN_ID"]) if opts["resume"] else None
-    project = load_project(env, opts["role"], opts["group"], pinned, chat=bool(opts["chat"]))
+    # What a project's plugins show (--web, --web-action) is the project's configuration without a
+    # role (POLL-04): no role's settings, its tokens neither (TOK-55).
+    project = load_project(env, opts["role"], opts["group"], pinned, chat=bool(opts["chat"]), without_role=bool(web))
     env["SANDBOX_ROLE"] = project.role
     # The run's project group, for every stage: the project's, or the one --group names.
     env["SANDBOX_GROUP"] = project.group

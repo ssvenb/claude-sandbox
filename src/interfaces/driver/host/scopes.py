@@ -179,13 +179,28 @@ def split(config: dict, owners) -> dict:
 
 
 def misplaced(config: dict, scope: str, owners) -> list[str]:
-    """The keys of `config`, a file of `scope`, that belong in another file: "path → scope" each."""
+    """The keys of `config`, a file of `scope`, that belong in another file: "path → scope" each.
+    This machine's settings may keep what an agent or a plugin lists as `retired` in its manifest
+    (a setting it no longer has), which no run takes (GH-20: token-auth's resolveRole, github's
+    now); any other key is where its scope says, an undeclared one the project's."""
     out = []
     for path, _ in leaves(config or {}):
+        if scope == "system" and retired(path, owners):
+            continue
         belongs = scope_at(path, owners)
         if belongs != scope:
             out.append(f"{dotted(path)} belongs in {WHERE[belongs]}")
     return out
+
+
+def retired(path: tuple, owners) -> bool:
+    """Whether `path` (as leaves gives it) is a key of an agent's or a plugin's section that its
+    owner's manifest lists as `retired`: a setting it had and no longer reads."""
+    if len(path) != 3:
+        return False
+    owner = _index(owners).get(path[:2])
+    keys = owner.manifest.get("retired") if owner is not None else None
+    return isinstance(keys, list) and path[2] in keys
 
 
 def dotted(path: tuple) -> str:

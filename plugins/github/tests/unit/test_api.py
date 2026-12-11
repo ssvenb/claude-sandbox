@@ -1,0 +1,136 @@
+"""plugins/github/github.py, the GitHub API calls its sources and its action make, run in-process with
+requests faked."""
+import json
+
+import pytest
+import requests
+from support.harness import load
+
+API = "https://api.github.com"
+
+
+class FakeRequests:
+    """requests.request, faked: records (method, url, json, token); answers each with the next of .replies,
+    a (status, body: JSON, or bytes as they are) or an exception to raise."""
+    def __init__(self, monkeypatch):
+        self.calls, self.replies = [], []
+        monkeypatch.setattr(requests, "request", self)
+
+    def __call__(self, method, url, headers, **kw):
+        self.calls.append((method, url, kw.get("json"), headers["Authorization"]))
+        reply = self.replies.pop(0) if self.replies else (200, {})
+        if isinstance(reply, Exception):
+            raise reply
+        status, body = reply
+        resp = requests.Response()
+        resp.status_code = status
+        resp._content = body if isinstance(body, bytes) else b"" if body is None else json.dumps(body).encode()
+        return resp
+
+
+@pytest.fixture
+def api(monkeypatch):
+    return FakeRequests(monkeypatch)
+
+
+@pytest.fixture
+def github():
+    return load("plugins/github/github.py")
+
+
+@pytest.mark.parametrize("url, host, api_url, graphql", [
+    ("https://github.com/o/r", "github.com", "https://api.github.com", "https://api.github.com/graphql"),
+    ("git@github.com:o/r.git", "github.com", "https://api.github.com", "https://api.github.com/graphql"),
+    ("ssh://git@GHE.example.com:22/o/r/", "ghe.example.com", "https://ghe.example.com/api/v3", "https://ghe.example.com/api/graphql"),
+    ("https://ghe.example.com/o/r.git", "ghe.example.com", "https://ghe.example.com/api/v3", "https://ghe.example.com/api/graphql"),
+    ("/local/checkout", "github.com", "https://api.github.com", "https://api.github.com/graphql"),
+])
+def test_the_api_is_github_coms_or_its_enterprise_servers_by_the_repos_host(github, url, host, api_url, graphql):
+    assert github.host_of(url) == host
+    assert (github.api_url(host), github.graphql_url(github.api_url(host))) == (api_url, graphql)
+    assert github.api_url(host, "http://127.0.0.1:9") == "http://127.0.0.1:9"  # GITHUB_API_URL, as in GitHub Actions
+
+
+@pytest.mark.parametrize("url, slug", [
+    ("https://github.com/o/r", ("o", "r")), ("https://github.com/o/r.git", ("o", "r")), ("git@github.com:o/r.git", ("o", "r")),
+    ("ssh://git@ghe.example.com/o/r/", ("o", "r")), ("https://github.com", None), ("", None)])
+def test_the_repo_of_a_url(github, url, slug):
+    assert github.slug(url) == slug
+
+
+def test_pulls_gives_each_open_pull_request_its_last_commits_checks(api, github):
+    checks = [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+    commit = lambda rollup: {"nodes": [{"commit": {"statusCheckRollup": rollup}}]}  # noqa: E731
+    api.replies = [(200, {"data": {"repository": {
+        "open": {"nodes": [{"number": 1, "commits": commit({"contexts": {"nodes": checks}})},
+                           {"number": 2, "commits": commit(None)},  # no checks at all
+                           {"number": 3, "commits": {"nodes": []}}]},  # no commits
+        "merged": {"nodes": [{"number": 9}]}}}})]
+    assert github.pulls(API, "ghs-tok", "o", "r") == {
+        "open": [{"number": 1, "statusCheckRollup": checks}, {"number": 2, "statusCheckRollup": []},
+                 {"number": 3, "statusCheckRollup": []}],
+        "merged": [{"number": 9}]}
+    [(method, at, body, token)] = api.calls  # one query, as the token given
+    assert (method, at, body["variables"], token) == ("POST", f"{API}/graphql", {"owner": "o", "name": "r"}, "Bearer ghs-tok")
+
+
+def test_issues_are_the_open_ones(api, github):
+    api.replies = [(200, {"data": {"repository": {"issues": {"nodes": [{"number": 7, "title": "i", "url": "u7"}]}}}})]
+    assert github.issues(API, "t", "o", "r") == [{"number": 7, "title": "i", "url": "u7"}]
+    assert "issues(states: OPEN" in api.calls[0][2]["query"]
+
+
+def test_branches_pages_through_every_branch(api, github):
+    """GH-13, WEB-30: any branch, not the first hundred alone; each page after the cursor of the one before."""
+    node = lambda n: {"name": n, "target": {"committedDate": "2026-12-01T10:00:00Z"}}  # noqa: E731
+    api.replies = [
+        (200, {"data": {"repository": {"branches": {"nodes": [node("a")], "pageInfo": {"hasNextPage": True, "endCursor": "c1"}}}}}),
+        (200, {"data": {"repository": {"branches": {"nodes": [node("b"), {"name": "tag-like", "target": {}}],
+                                                    "pageInfo": {"hasNextPage": True, "endCursor": "c2"}}}}}),
+        (200, {"data": {"repository": {"branches": {"nodes": [node("c")], "pageInfo": {"hasNextPage": False, "endCursor": "c3"}}}}})]
+    assert github.branches(API, "t", "o", "r") == {"more": False, "branches": [
+        {"name": "a", "date": "2026-12-01T10:00:00Z"}, {"name": "b", "date": "2026-12-01T10:00:00Z"},
+        {"name": "tag-like", "date": None}, {"name": "c", "date": "2026-12-01T10:00:00Z"}]}
+    assert [c[2]["variables"].get("after") for c in api.calls] == [None, "c1", "c2"]
+    # GH-13: newest first, as GitHub sorts them for the query (by their last commit's date, descending).
+    assert all("orderBy: {field: TAG_COMMIT_DATE, direction: DESC}" in c[2]["query"] for c in api.calls)
+
+
+def test_branches_says_when_it_stopped_short(api, github, monkeypatch):
+    """GH-13: bounded (5,000: MAX_PAGES of a hundred), and it says so where the repo has more."""
+    assert github.MAX_PAGES * 100 == 5000 and "first: 100" in github.BRANCHES  # up to 5,000, a hundred a page
+    monkeypatch.setattr(github, "MAX_PAGES", 2)
+    page = lambda n, more: (200, {"data": {"repository": {"branches": {  # noqa: E731
+        "nodes": [{"name": n, "target": {}}], "pageInfo": {"hasNextPage": more, "endCursor": n}}}}})
+    api.replies = [page("a", True), page("b", True), page("c", False)]
+    assert github.branches(API, "t", "o", "r") == {"more": True, "branches": [{"name": "a", "date": None}, {"name": "b", "date": None}]}
+    assert len(api.calls) == 2
+
+
+def test_close_comments_then_closes_the_pull_request(api, github):
+    github.close(API, "t", "o", "r", 3, "Bye")
+    assert [c[:3] for c in api.calls] == [
+        ("POST", f"{API}/repos/o/r/issues/3/comments", {"body": "Bye"}),
+        ("PATCH", f"{API}/repos/o/r/pulls/3", {"state": "closed"})]
+
+
+def test_a_failed_comment_closes_nothing(api, github):
+    api.replies = [(404, {"message": "Not Found"})]
+    with pytest.raises(github.GitHubError, match=rf"^POST {API}/repos/o/r/issues/3/comments: HTTP 404 Not Found$"):
+        github.close(API, "t", "o", "r", 3, "Bye")
+    assert len(api.calls) == 1
+
+
+@pytest.mark.parametrize("reply, said", [
+    ((401, {"message": "Bad credentials"}), "HTTP 401 Bad credentials"),
+    ((200, {"errors": [{"message": "Could not resolve to a Repository"}]}), "HTTP 200 [{'message': 'Could not resolve"),
+    ((200, {"data": {"repository": None}}), "no repository o/r"),
+    ((502, None), "HTTP 502 None"),
+    ((502, b"<html>\n<p>Bad Gateway</p>\n</html>\n"), "HTTP 502 <html> <p>Bad Gateway</p> </html>"),  # a proxy's page
+    (requests.ConnectionError("refused"), "graphql: refused"),
+])
+def test_a_failure_is_one_line(api, github, reply, said):
+    api.replies = [reply]
+    with pytest.raises(github.GitHubError) as exc:
+        github.issues(API, "t", "o", "r")
+    assert said in str(exc.value) and "\n" not in str(exc.value)

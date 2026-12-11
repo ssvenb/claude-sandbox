@@ -21,9 +21,9 @@ def test_data_mounts_names_the_directory_after_the_repo_without_a_project_file(s
     assert run.ok().mounts == [f"{data}:/data"]
 
 
-@pytest.mark.parametrize("url", ["..", "/x/.git", "."])
+@pytest.mark.parametrize("url", ["..", "/x/.git", ".git", ".", "/", "//", "/x/..", "../"])
 def test_data_mounts_refuses_a_name_that_is_no_directory_of_its_own(sb, url):
-    """SEC-18: the project's own directory and nothing else, never data/ itself or its parent."""
+    """SEC-18, DM-04: the project's own directory and nothing else, never data/ itself or its parent."""
     sb.plugin("data-mounts", REPO_URL=url).dies("cannot name a data directory after")
     assert not (sb.home / ".local/share/claude-sandbox/data").exists()
 

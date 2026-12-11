@@ -715,7 +715,10 @@ hook's helpers run `spec.sh`'s in that bash (`stage.py` and `spec.sh` talk in NU
 records): the one spec stays the bash's, its checks and refusals the same. `after_host_stages` and
 `on_exit` hooks of both kinds are kept in the bash's lists, a Python one as a callback, so they run
 in the order they were registered (PLG-19, PLG-20); a Python exit hook the bash never got to run (it
-was killed) `stage.py` runs itself. An exception or `die` in a hook stops the run, naming the plugin
+was killed) `stage.py` runs itself. The reverse does not hold: a Python exit hook runs in the run's
+process, so it runs when the run ends, fails or is interrupted (SIGINT, SIGTERM, SIGHUP, on which
+`runs.py` lets the stage finish), but not where that process is killed with SIGKILL, which nothing
+catches (netbird's teardown, NB-05). An exception or `die` in a hook stops the run, naming the plugin
 (PLG-22). A run's plugins share that process as `host.sh` files share one shell (SEC-29): no
 boundary between them, and none between runs, which never share it.
 
@@ -1573,6 +1576,7 @@ From `plugins/*/plugin.json` (priority orders the plugins; github's 12 puts its 
 - vs-code: `plugin.py` (the run's mirror, `workspace_mirror`; its server `host/vscode.py`, VS Code in the browser).
 - git-workspace: `plugin.py` (the repo coordinates for `agent-init.sh`; its tie of a run's branch to its run; its commands `changes` and `diff`, `host/changes.py`).
 - agent-status: `plugin.py` (its source `webhook`, which declares `host/notify.py` its status command where the project names a webhook).
+- netbird: `plugin.py` (the `tun` feature; the `NB_AUTH` entry, read from the authentication file; with a netbird-pat, the run's setup key minted through the NetBird API in the run's process, so the PAT never reaches the stage's bash or a command line, and an `on_exit` teardown that deletes the key and the run's peer). The teardown runs when the run ends, fails or is interrupted (SIGINT, SIGTERM, SIGHUP), but not where the run's own process is killed with SIGKILL (NB-05): what is left then is bounded, a single-use key that expires after `keyExpiry` and an ephemeral peer, which NetBird removes once it is offline.
 - orchestrator: its MCP server `bin/orchestrator-mcp`; the user's orchestrator service on the HOST (`drivers/orchestrator`) opens the run's socket for it (`delegation_serve`).
 - gcp-vm: `plugin.py` (starts the broker; its source `vms` every 2 s, the runs' VMs as `live` items), a broker on the HOST (`host/broker.py`, one per run); its `start` tool is `bin/mcp-server`, over `vm up`.
 - project-setup: the sandbox's own Node.js is copied from the official `node` image into `/opt/sandbox-node`.

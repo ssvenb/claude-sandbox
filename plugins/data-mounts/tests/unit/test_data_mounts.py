@@ -4,7 +4,9 @@ from support.harness import load
 
 # --- data-mounts ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("config, mode", [({}, "rw"), ({"readOnly": False}, "rw"), ({"readOnly": True}, "ro")])
+@pytest.mark.parametrize("config, mode", [({}, "rw"), ({"readOnly": False}, "rw"), ({"readOnly": True}, "ro"),
+                                          ({"readOnly": "true"}, "ro"), ({"readOnly": 1}, "rw"), ({"readOnly": 1.0}, "rw"),
+                                          ({"readOnly": "True"}, "rw")])
 def test_data_mounts_the_projects_own_directory(sb, config, mode):
     sb.config({"plugins": {"data-mounts": config}})  # the file is project.json → project "project"
     data = sb.home / ".local/share/claude-sandbox/data/project"

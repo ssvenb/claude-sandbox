@@ -3,6 +3,8 @@ netbird-pat and its teardown (plugin.py), the briefing."""
 import http.server
 import json
 import os
+import re
+import socketserver
 import threading
 
 import pytest
@@ -150,15 +152,18 @@ def test_refuses_what_would_make_a_wider_key(sb, api, groups, expiry, message):
 
 def test_a_refused_pat_fails_the_run(sb, api):
     auth_file(sb, {"nb": {"type": "netbird-pat", "key": "nbp_wrong", "managementUrl": api.url}})
-    with pytest.raises(ValueError, match="could not list the groups at .* \\(is the netbird-pat 'nb' valid\\?\\)"):
+    with pytest.raises(ValueError, match="could not list the groups at .* \\(is the netbird-pat 'nb' valid\\?\\): "
+                                         "GET /groups: HTTP Error 401: Unauthorized") as e:
         mint(sb, ["ci"])
+    assert "nbp_wrong" not in str(e.value)
 
 
 def test_a_failed_create_fails_the_run(sb, api):
     pat(sb, api)
     api.fail["POST /api/setup-keys"] = 500
-    with pytest.raises(ValueError, match="could not create a setup key at"):
+    with pytest.raises(ValueError, match="could not create a setup key at .*: POST /setup-keys: HTTP Error 500") as e:
         mint(sb, ["ci"])
+    assert PAT not in str(e.value)
 
 
 def test_refuses_a_pat_that_could_break_out_of_its_header(sb, api):
@@ -210,9 +215,63 @@ def test_teardown_logs_what_fails_and_still_succeeds(sb, api, capsys, failing):
     api.fail[failing] = 500
     netbird, key_id, _ = mint(sb, ["ci"])
     nb.teardown(netbird, key_id, "sandbox-abc123")  # raises nothing
-    assert "⚠️  netbird: could not" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "⚠️  netbird: could not" in err and "HTTP Error 500" in err and PAT not in err
     # what did not fail was still done
     assert bool(api.keys) == (failing == "DELETE /api/setup-keys")
+
+
+def test_teardown_goes_on_to_the_peer_when_an_answer_breaks_off(sb, api, capsys):
+    """NB-05: a body that ends early (http.client's IncompleteRead, which urllib lets through) is a
+    failed call like any, and the run's peer is still deleted."""
+    pat(sb, api)
+    api.peers.append({"id": "p-run", "name": "sandbox-abc123"})
+    netbird, key_id, _ = mint(sb, ["ci"])
+    api.truncate.append("DELETE /api/setup-keys")
+    nb.teardown(netbird, key_id, "sandbox-abc123")
+    assert f"could not delete setup key {key_id} at {api.url}/api (DELETE /setup-keys/k1: IncompleteRead" in capsys.readouterr().err
+    assert api.calls()[-2:] == ["GET /api/peers", "DELETE /api/peers/p-run"]
+    assert api.peers == [{"id": "p-other", "name": "laptop"}]
+
+
+def test_teardown_with_a_bad_port_warns_of_each_step_and_ends(capsys):
+    """http.client's InvalidURL, which urllib lets through: said, and the hook still ends well."""
+    nb.teardown(nb.Api("http://127.0.0.1:abc", PAT, "nb"), "k1", "sandbox-abc123")
+    err = capsys.readouterr().err
+    assert "could not delete setup key k1 at http://127.0.0.1:abc/api (DELETE /setup-keys/k1: InvalidURL: nonnumeric port: 'abc')" in err
+    assert "could not list the peers at http://127.0.0.1:abc/api to delete sandbox-abc123 (GET /peers" in err
+
+
+@pytest.mark.parametrize("url, why", [("http://127.0.0.1:abc", "nonnumeric port: 'abc'"),
+                                      ("nb.example", "unknown url type"), ("broken", "IncompleteRead"),
+                                      ("not http", "BadStatusLine: garbage"), ("not json", "its answer is not JSON"),
+                                      ("not a list", "its answer is not a list of groups")])
+def test_a_failed_call_at_startup_gives_the_usual_message_with_why(sb, api, url, why):
+    """Whatever the call failed of, the run stops with "could not list the groups at …" and why."""
+    servers = []
+    if url == "broken":
+        api.truncate.append("GET /api/groups")
+        url = api.url
+    elif url in ("not http", "not json", "not a list"):
+        answer = {"not http": b"garbage\r\n\r\n", "not json": b"HTTP/1.0 200 OK\r\n\r\n{",
+                  "not a list": b'HTTP/1.0 200 OK\r\n\r\n{"id": "g"}'}[url]
+
+        class Raw(socketserver.BaseRequestHandler):
+            def handle(self):
+                self.request.recv(65536)
+                self.request.sendall(answer)
+        server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Raw)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers.append(server)
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+    auth_file(sb, {"nb": {"type": "netbird-pat", "key": PAT, "managementUrl": url}})
+    try:
+        with pytest.raises(ValueError, match=f"could not list the groups at .*: GET /groups: .*{re.escape(why)}") as e:
+            mint(sb, ["ci"])
+    finally:
+        for server in servers:
+            server.shutdown()
+    assert PAT not in str(e.value)
 
 
 # --- start(): what the container is handed ----------------------------------------------------

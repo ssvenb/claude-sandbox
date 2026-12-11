@@ -21,7 +21,9 @@ def start(run):
     home = run.env.get("XDG_DATA_HOME") or f"{run.env.get('HOME', '')}/.local/share"
     data = f"{home}/claude-sandbox/data/{project}"
     os.makedirs(data, exist_ok=True)
-    mode = "ro" if run.config(".readOnly", False) in (True, "true") else "rw"
+    # What plugin_config printed "true" for, alone: JSON true or the string "true", never 1 (== True).
+    read_only = run.config(".readOnly", False)
+    mode = "ro" if read_only is True or read_only == "true" else "rw"
     run.pass_mount(data, "/data", mode)
     print(f"📁 data-mounts: {data} → /data ({mode})", flush=True)
 

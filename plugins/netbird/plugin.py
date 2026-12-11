@@ -11,8 +11,12 @@ peer. The authentication NB_AUTH names (auth.json) is either:
 
 A netbird-pat can manage every peer, key and policy of the account, so it never leaves this
 process: never in the stage's environment, never on a command line, never passed in. Teardown logs
-what fails rather than failing.
+what fails (and why) rather than failing, and goes on to the peer whatever failed before. As the
+PAT's, it runs in the run's process: on the run's end, failure or interrupt (SIGINT, SIGTERM,
+SIGHUP), not on a SIGKILL of that process, which leaves the single-use, expiring key and the
+ephemeral peer (NB-05).
 """
+import http.client
 import json
 import os
 import re
@@ -143,16 +147,21 @@ class Api:
         if body is not None:
             headers["Content-Type"] = "application/json"
             data = json.dumps(body, separators=(",", ":")).encode()
-        request = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
+        # Whatever fails, its reason (as curl said it): an HTTP status, an unreachable host, a bad
+        # port, a body that broke off. None of them holds a header, so none the PAT.
         try:
+            request = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
             with self._open(request, timeout=TIMEOUT) as response:
                 answer = response.read()
-        except (urllib.error.URLError, OSError, ValueError) as e:
-            raise ApiError(str(e)) from None
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
+            why = str(e).strip() or type(e).__name__
+            if isinstance(e, http.client.HTTPException) and type(e).__name__ not in why:
+                why = f"{type(e).__name__}: {why}"  # BadStatusLine's is the line alone
+            raise ApiError(f"{method} {path}: {why}") from None
         try:
             return json.loads(answer) if answer.strip() else None
         except ValueError:
-            raise ApiError(f"{method} {path}: not JSON") from None
+            raise ApiError(f"{method} {path}: its answer is not JSON") from None
 
 
 def mint_setup_key(api: Api, groups, expiry: str, name: str) -> tuple:
@@ -165,9 +174,11 @@ def mint_setup_key(api: Api, groups, expiry: str, name: str) -> tuple:
     # The key takes group IDs; the setting takes either, as the dashboard shows them.
     try:
         found = api("GET", "/groups")
-        have = [g.get(k) for g in found for k in ("id", "name")]
-    except (ApiError, TypeError, AttributeError):
-        raise ValueError(f"could not list the groups at {api.base} (is the netbird-pat '{api.auth}' valid?).") from None
+        if not isinstance(found, list) or not all(isinstance(g, dict) for g in found):
+            raise ApiError("GET /groups: its answer is not a list of groups")
+    except ApiError as e:
+        raise ValueError(f"could not list the groups at {api.base} (is the netbird-pat '{api.auth}' valid?): {e}") from None
+    have = [g.get(k) for g in found for k in ("id", "name")]
     missing = [g for g in groups if g not in have]
     if missing:
         raise ValueError(f"no group {', '.join(missing)} at {api.base}.")
@@ -176,8 +187,8 @@ def mint_setup_key(api: Api, groups, expiry: str, name: str) -> tuple:
             "ephemeral": True}
     try:
         created = api("POST", "/setup-keys", body)
-    except ApiError:
-        raise ValueError(f"could not create a setup key at {api.base}.") from None
+    except ApiError as e:
+        raise ValueError(f"could not create a setup key at {api.base}: {e}") from None
     created = created if isinstance(created, dict) else {}
     key_id, key = text(created.get("id")), text(created.get("key"))
     if not key_id or not key:
@@ -187,19 +198,22 @@ def mint_setup_key(api: Api, groups, expiry: str, name: str) -> tuple:
 
 def teardown(api: Api, key_id: str, peer: str) -> None:
     """Once the container is gone, the run's key (spent or not, it enrols nothing more) and the
-    run's peer, named `peer`. Never fails: a peer it misses is ephemeral anyway."""
+    run's peer, named `peer`. Never fails, and a failure of one step stops no later one (NB-05): a
+    peer it misses is ephemeral anyway."""
     try:
         api("DELETE", f"/setup-keys/{urllib.parse.quote(key_id, safe='')}")
-    except ApiError:
-        warn(f"could not delete setup key {key_id} at {api.base}; it expires on its own.")
+    except ApiError as e:
+        warn(f"could not delete setup key {key_id} at {api.base} ({e}); it expires on its own.")
     try:
         peers = api("GET", f"/peers?name={urllib.parse.quote(peer, safe='')}")
-        ids = [p["id"] for p in peers or [] if isinstance(p, dict) and p.get("name") == peer and "id" in p]
-    except (ApiError, TypeError):
-        warn(f"could not list the peers at {api.base} to delete {peer}; it is ephemeral and goes once offline.")
+        if peers is not None and not isinstance(peers, list):
+            raise ApiError("GET /peers: its answer is not a list of peers")
+    except ApiError as e:
+        warn(f"could not list the peers at {api.base} to delete {peer} ({e}); it is ephemeral and goes once offline.")
         return
+    ids = [p["id"] for p in peers or [] if isinstance(p, dict) and p.get("name") == peer and "id" in p]
     for found in ids:
         try:
             api("DELETE", f"/peers/{urllib.parse.quote(text(found), safe='')}")
-        except ApiError:
-            warn(f"could not delete peer {peer} ({found}) at {api.base}; it is ephemeral and goes once offline.")
+        except ApiError as e:
+            warn(f"could not delete peer {peer} ({found}) at {api.base} ({e}); it is ephemeral and goes once offline.")

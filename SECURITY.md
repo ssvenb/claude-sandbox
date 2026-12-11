@@ -32,6 +32,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **SEC-16** The sandbox shall keep the socket of a demo-only route in a directory no sandbox mounts.
 - **SEC-17** The user who runs the sandboxes shall not be in the `docker` group (which is root on the host); see [the Docker broker](ARCHITECTURE.md#the-docker-broker).
 - **SEC-18** Where `data-mounts` is switched on, the sandbox shall hand the container the project's own directory under `~/.local/share/claude-sandbox/data` and nothing else, read-only if the user says so.
+- **DM-04** If the project's name would make its data directory `~/.local/share/claude-sandbox/data` itself or a path outside it (a name that is empty, `.`, `..` or `/`), then the data-mounts plugin shall refuse to start the sandbox with an error message.
 - **SEC-19** While `data-mounts` is not switched on, the sandbox shall mount no data directory.
 - **SEC-20** The sandbox shall document that `data-mounts` gives the agent exactly that part of the host by design, and that it should be switched on only for what the user would let the agent run on their machine.
 - **SEC-28** The sandbox shall run plugin code on the host (a `plugin.py`) only from the plugins of the checkout it runs from, as the user: a plugin is trusted as the sandbox itself is, and never anything the container wrote or names (SEC-11).

@@ -687,3 +687,91 @@ def test_every_plugins_host_side_is_its_plugin_py_alone():
     """PLG-37: no plugin under plugins/ has a host.sh or a web.sh."""
     bash = sorted(str(p.relative_to(REPO)) for name in ("host.sh", "web.sh") for p in (REPO / "plugins").glob(f"*/{name}"))
     assert bash == []
+
+
+# --- a plugin.py and the run it is handed ---------------------------------------------------------
+
+# Public of Run, but not the plugin API: what its docstring (api.py's, spec.py's) does not hand a
+# plugin. `stage` is spec.sh's conversation the helpers speak through (ARCHITECTURE.md: never
+# run.stage); `tokens` the token interface behind `token` and `has_token`; `who` the name the
+# helpers refuse with. Run's methods are its API; of its instance attributes, these are not.
+NOT_THE_PLUGIN_API = {"stage", "tokens", "who"}
+DOCUMENTED_ATTRIBUTES = {"env", "name", "dir"}  # Run's docstring: the stage's environment, the plugin's name and dir
+HOOKS = {"on_start", "after_host_stages", "on_exit"}  # what register(api) hands a function the run with
+
+
+def plugin_api() -> set[str]:
+    """What a hook may use of the run: Run's public names (its own and Helpers'), derived from the
+    class so they do not rot, and the instance attributes its docstring documents."""
+    from interfaces.plugin.host.api import Run
+    return ({n for n in dir(Run) if not n.startswith("_")} | DOCUMENTED_ATTRIBUTES) - NOT_THE_PLUGIN_API
+
+
+def run_accesses(text: str, api: set[str]) -> list[str]:
+    """Every use, in a plugin.py, of an attribute of the run outside `api`, as "function: run.attr":
+    on the first parameter of a function registered as a hook, on a parameter named `run`, and on
+    the parameter of the plugin's own function the run is passed to."""
+    tree = ast.parse(text)
+    defs = {n.name: n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def params(f):
+        return [a.arg for a in f.args.posonlyargs + f.args.args + f.args.kwonlyargs]
+
+    todo = [(name, "run") for name, f in defs.items() if "run" in params(f)]
+    todo += [(c.args[0].id, params(defs[c.args[0].id])[0]) for c in ast.walk(tree)
+             if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr in HOOKS
+             and c.args and isinstance(c.args[0], ast.Name) and c.args[0].id in defs and params(defs[c.args[0].id])]
+    seen, found = set(), set()
+    while todo:
+        name, param = todo.pop()
+        if (name, param) in seen:
+            continue
+        seen.add((name, param))
+        for node in ast.walk(defs[name]):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == param \
+                    and node.attr not in api:
+                found.add(f"{name}: {param}.{node.attr}")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in defs:
+                callee = params(defs[node.func.id])
+                for i, arg in enumerate(node.args):
+                    if isinstance(arg, ast.Name) and arg.id == param and i < len(callee):
+                        todo.append((node.func.id, callee[i]))
+                for kw in node.keywords:
+                    if isinstance(kw.value, ast.Name) and kw.value.id == param and kw.arg in callee:
+                        todo.append((node.func.id, kw.arg))
+    return sorted(found)
+
+
+def test_a_plugin_py_uses_the_plugin_api_of_its_run_alone():
+    """ARCHITECTURE.md: of the run it is handed, a plugin.py uses the plugin API alone (api.py's
+    Run), never run.stage or another attribute outside it."""
+    api = plugin_api()
+    wrong = {str(p.relative_to(REPO)): found for p in sorted((REPO / "plugins").glob("*/plugin.py"))
+             if (found := run_accesses(p.read_text(), api))}
+    assert not wrong, wrong
+
+
+def test_the_plugin_api_is_runs_public_names_but_its_internals():
+    api = plugin_api()
+    assert {"pass_value", "config", "env", "name", "dir", "token", "has_token", "die", "on_exit"} <= api
+    assert not api & ({"stage", "tokens", "who", "_current"})
+
+
+HOOKED = "def register(api):\n    api.on_start(start)\n\n"
+
+
+@pytest.mark.parametrize("text, found", [
+    (HOOKED + "def start(run):\n    run.stage.get('WORKSPACE_MIRROR')\n", ["start: run.stage"]),
+    (HOOKED + "def start(run):\n    run.on_exit(run._current(tidy))\n", ["start: run._current"]),
+    (HOOKED + "def start(ctx):\n    return ctx.tokens.token('github-app', 'repo')\n", ["start: ctx.tokens"]),
+    (HOOKED + "def start(run):\n    helper(1, run)\n\ndef helper(n, r):\n    r.stage.out('x')\n", ["helper: r.stage"]),
+    (HOOKED + "def start(run):\n    helper(r=run)\n\ndef helper(r):\n    return r.who\n", ["helper: r.who"]),
+    (HOOKED + "def start(run):\n    def tidy():\n        run.stage.call('x')\n    run.on_exit(tidy)\n", ["start: run.stage"]),
+    ("def has_sysbox(run):\n    return run.stage\n", ["has_sysbox: run.stage"]),
+    (HOOKED + "def start(run):\n    run.pass_value('X', run.config('.x', 1))\n    run.env['Y'] = run.name + str(run.dir)\n"
+              "    if run.has_token('t'):\n        run.register_credential('c', 60, lambda: run.token('t'))\n", []),
+    (HOOKED + 'def start(run):\n    """Never run.stage."""\n    # nor run._current\n    run.die("run.stage")\n', []),
+    (HOOKED + "def start(run):\n    other(run.env)\n\ndef other(env):\n    return env.stage\n", []),
+])
+def test_a_use_of_the_run_outside_the_plugin_api_is_reported_and_the_api_is_not(text, found):
+    assert run_accesses(text, plugin_api()) == found

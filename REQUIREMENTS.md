@@ -1121,8 +1121,6 @@ The plugin runs the project's server (`.plugins["dev-server"].command`) in the s
 - **ORC-01** The orchestrator plugin shall be off by default and available for any agent.
 - **ORC-02** Where the orchestrator plugin is enabled, it shall make a project group's run an [orchestrator](#orchestrator): its agent's tools (an MCP server) start sessions on the group's projects as other roles and steer them, through the run's socket, which the user's orchestrator service on the host opens for it.
 - **ORC-03** The orchestrator plugin shall be switched on per role and project group (`groupSettings.<group>.plugins.orchestrator.enabled`).
-- **ORC-04** The orchestrator plugin shall limit concurrently started sessions to `maxSessions` (default 3).
-- **ORC-05** The orchestrator plugin shall start only the roles listed in `roles`, or any role but its own when `roles` is empty.
 
 #### Orchestrator runs
 
@@ -1181,7 +1179,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-77** If an orchestrator run's host stage is gone, then the delegation service shall close the run's socket by itself.
 - **ORC-63** If the delegation service is not running when an orchestrator run starts, then the orchestrator plugin shall refuse the run, with a message saying how to start the service.
 - **ORC-64** When the delegation service restarts, it shall open again the sockets it had opened, where the containers have them.
-- **ORC-65** The delegation service shall check every request on the host and refuse it unless: the project is one of the group's; the role is not the orchestrator's own role, and is one of `roles` when `roles` is set; a session asked about (`delete_session`'s `id` and `wait_sessions`' `ids` included) is one this orchestrator started (its `parent`); and no more than `maxSessions` of its sessions run at once.
+- **ORC-65** The delegation service shall check every request on the host and refuse it unless: the project is one of the group's; the role is not the orchestrator's own role, and is one of `roles` unless `roles` is not set or empty; a session asked about (`delete_session`'s `id` and `wait_sessions`' `ids` included) is one this orchestrator started (its `parent`); and no more than `maxSessions` (default 3) of its sessions run at once.
 - **ORC-66** The delegation service shall trust nothing the socket carries: names and text shall be treated as data.
 
 #### Sessions it starts
@@ -1196,8 +1194,8 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-103** When the user deletes an orchestrator run (WEB-104), the web UI shall delete every session that run started as WEB-104 does, and leave their branches and pull requests as they are.
 - **ORC-72** When an orchestrator run is resumed (the same run), the orchestrator shall list again the sessions it started.
 - **ORC-80** When an orchestrator run is resumed, the orchestrator shall be able to resume the sessions it started that were stopped.
-- **ORC-73** Where `roles` is not set, the orchestrator shall be able to start sessions with any role but its own (e.g. a reviewer that may merge what its coder sessions opened); where it is set, ORC-05 applies.
-- **ORC-83** The settings form shall show the orchestrator's `roles` as a checkbox per role of `roles.json` but the one being edited, every box ticked while `roles` is unset (ORC-73, WEB-156).
+- **ORC-73** The orchestrator shall be able to start sessions only with the roles listed in `roles`, or, where `roles` is not set or empty, with any role but its own (e.g. a reviewer that may merge what its coder sessions opened).
+- **ORC-83** The settings form shall show the orchestrator's `roles` as a checkbox per role of `roles.json` but the one being edited, every box ticked while `roles` is not set or empty (ORC-73, WEB-156).
 
 #### Example role
 

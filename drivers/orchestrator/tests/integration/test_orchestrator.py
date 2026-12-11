@@ -153,7 +153,7 @@ def test_a_start_or_resume_on_a_branch_whose_demo_another_session_holds_is_refus
         "Refused (conflict): The demo of branch fix/x of app is held by another session: run fedcba, role coder, “mine”")
     refusal, failed = world.tool("start_session", project="app", role="coder", task="again", branch="fix/x")
     assert failed and "run fedcba, role coder" in refusal
-    assert sorted((s["run_id"], s["exit"] is None) for s in world.held.list()) == [(started["run_id"], False), ("fedcba", True)]
+    assert sorted((s["run_id"], s["exit"] is None) for s in world.held.list()) == sorted([(started["run_id"], False), ("fedcba", True)])
     world.held.stop(person["id"])
     for _ in range(750):
         if world.held.get(person["id"])["exit"] is not None:

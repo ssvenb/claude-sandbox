@@ -19,7 +19,9 @@ There is no login: it listens on loopback only, unless --insecure-no-login. The 
 serve-oauth.sh, which puts a Google sign-in in front of it.
 
 DIR holds a <name>.json per project (default ~/.config/claude-sandbox/projects), its settings and
-the repo it works on, and is re-read on every request. Sessions outlive this process: they are
+the repo it works on, and is re-read on every request. The projects' views come from the polling
+service, whose projects directory is the host services' environment file's (INST-90): a DIR that is
+another one is refused by it (POLL-22), and every project's panel says so. Sessions outlive this process: they are
 the session daemon's, each under a holder of its own, and a server that starts takes up what the
 daemon holds, running or ended, whoever started it — a restart cuts nothing off.
 """

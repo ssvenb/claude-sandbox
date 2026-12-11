@@ -227,7 +227,7 @@ def test_an_orchestrator_waits_on_its_session_sees_its_pull_requests_ci_and_dele
     deleted, _ = world.tool("delete_session", id=sid)
     assert deleted["id"] == sid
     assert world.tool("list_sessions")[0] == [] and world.held.list() == []
-    assert not (world.tmp / "actions").exists()  # its pull request and branch left alone
+    assert served.world.calls("action") == []  # its pull request and branch left alone: no action asked
 
 
 def test_waits_sent_in_one_message_answer_together_and_the_next_message_s_wait_blocks(world, monkeypatch):

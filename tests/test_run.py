@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 from support.harness import REPO, FakeDocker, host_environment
+from support.plugins import job, view_env, view_of
 
 from interfaces.driver.host import runs
 
@@ -106,15 +107,28 @@ def test_host_proxy_runs_exactly_as_long_as_the_container(sb, run_sh, short_tmp)
     assert all(os.listdir(d) == ["lock"] for d in proxy_dirs), "a proxy outlived run.sh"
 
 
-def test_web_describes_the_project_and_starts_nothing(sb, run_sh):
-    done = run_sh("--web")
-    assert done.returncode == 0, done.stderr
-    said = json.loads(done.stdout)
-    assert said["agent"] == "claude" and "dev-server" in said["plugins"]
+def viewed(sb, config=BASE, **env):
+    """The project's view as the polling service composes it from the driver interface's jobs
+    (support.plugins.view_of): what `run.sh --web` printed before it was removed."""
+    if config is not None:
+        sb.config(config)
+    return view_of(view_env(sb, env))
+
+
+def test_run_sh_describes_no_project_any_more(sb, run_sh):
+    """#255: a project's view is the polling service's alone; run.sh starts runs."""
+    for args in (["--web"], ["--web-action", "dev-server", "close", "1"]):
+        done = run_sh(*args)
+        assert done.returncode == 1 and f"Unknown argument: {args[0]}" in done.stderr and done.calls == []
+
+
+def test_the_view_describes_the_project_and_starts_nothing(sb, run_sh):
+    said = viewed(sb)
+    assert said["agent"] == "claude" and "dev-server" in said["plugins"] and said["described"]
     assert said["live"] == [f"{sb.home}/.local/state/claude-sandbox/dev-server/items.json"]
     # Where a run's mirror would be, the core's: a run of this project has none (no plugin asks for it).
     assert said["lists"] == [] and said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
-    assert done.calls == []
+    assert FakeDocker(sb.tmp / "fake-docker").calls() == []
 
 
 def test_one_image_build_at_a_time(sb, run_sh, tmp_path):
@@ -434,13 +448,11 @@ def register(api):
     return {"PLUGIN_ROOT": str(root), "LOG": str(sb.tmp / "log"), "config": config}
 
 
-def test_web_composes_python_and_bash_plugins_with_their_ties_and_maps(sb, run_sh, mixed):
+def test_the_view_composes_python_and_bash_plugins_with_their_ties_and_maps(sb, run_sh, mixed):
     """PLG-23, PLG-29..PLG-32, PLG-17: each plugin's part in priority order, whichever its
     language; a tie and a map apply to the plugins before their own alone, across languages; a
     register that raises is a note, the others' parts shown."""
-    done = run_sh("--web", **mixed)
-    assert done.returncode == 0, done.stderr
-    said = json.loads(done.stdout)
+    said = viewed(sb, **mixed)
     assert said["plugins"] == ["lister", "tier", "mapper", "broken", "after"]
     # lister's pull request: tied to its run by tier's (bash) filter, mapped by mapper's (Python).
     assert said["run_items"] == [{"title": "pr", "url": "u7", "branch": "claude-code/20261112-09fc4c", "run_id": "09fc4c",
@@ -452,36 +464,36 @@ def test_web_composes_python_and_bash_plugins_with_their_ties_and_maps(sb, run_s
     assert said["live"] == [{"title": "demo", "url": "ud", "run_id": "09fc4c"}]
     assert said["notes"] == ["hello", "Plugin 'broken': register(api) failed: no App key"]
     assert said["commands"] == {"mapper": {"changes": [f"{mixed['PLUGIN_ROOT']}/mapper/host/changes.py", "{arg}"]}}
-    assert said["poll"] == 60 and said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
-    assert done.calls == []
+    assert said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
+    seconds = {(s["plugin"], s["name"]): s["seconds"] for s in said["catalog"]["sources"]}
+    assert seconds == {("lister", "pulls"): 60, ("tier", "web.sh"): 300, ("after", "web.sh"): 300}
+    assert FakeDocker(sb.tmp / "fake-docker").calls() == []
 
 
-def test_web_action_runs_a_plugin_pys_action_and_says_what_failed(sb, run_sh, mixed):
+def test_an_action_runs_a_plugin_pys_action_and_says_what_failed(sb, run_sh, mixed):
     """PLG-27, PLG-28: the item's argument, as data; what the action raises is its message."""
-    done = run_sh("--web-action", "lister", "close", "7", **mixed)
-    assert done.returncode == 0, done.stderr
-    assert (sb.tmp / "log").read_text() == "closed 7\n" and done.stdout == "{}\n"
-    done = run_sh("--web-action", "lister", "close", "8", **mixed)
-    assert done.returncode == 1 and done.stderr.strip().splitlines()[-1] == "❌ no pull request 8"
-    done = run_sh("--web-action", "lister", "merge", "7", **mixed)
-    assert done.stderr.strip().splitlines()[-1] == "❌ Plugin 'lister' has no action 'merge'."
-    done = run_sh("--web-action", "tier", "close", "7", **mixed)  # a bash one's: its web.sh, which did not do it
-    assert done.returncode == 1 and done.stderr.strip().splitlines()[-1] == "❌ tier did not do 'close'"
+    config = mixed.pop("config")
+    sb.config(config)
+    env = view_env(sb, mixed)
+    assert job(env, "action", "project", "lister", "close", "7") == {"ok": {}}
+    assert (sb.tmp / "log").read_text() == "closed 7\n"
+    assert job(env, "action", "project", "lister", "close", "8") == {"error": "no pull request 8"}
+    assert job(env, "action", "project", "lister", "merge", "7") == {"error": "Plugin 'lister' registered no action 'merge'."}
+    # a bash one's: its web.sh, which did not do it
+    assert job(env, "action", "project", "tier", "close", "7") == {"error": "tier did not do 'close'"}
 
 
-def test_web_says_a_failing_web_sh_and_shows_the_others(sb, run_sh, mixed):
+def test_the_view_says_a_failing_web_sh_and_shows_the_others(sb, run_sh, mixed):
     (sb.tmp / "plugins/after/web.sh").write_text("die 'no token'\n")
-    done = run_sh("--web", **mixed)
-    assert done.returncode == 0, done.stderr
-    said = json.loads(done.stdout)
+    said = viewed(sb, **mixed)
     # POLL-12 (#271 review): why, as its die said it, not on stderr alone (which the web server drops).
-    assert said["notes"][-1] == "Plugin 'after': its web.sh failed: no token" and "❌ no token" in done.stderr
+    assert said["notes"][-1] == "Plugin 'after': source 'web.sh': no token"
     assert [s["title"] for s in said["lists"]] == ["Bash"] and len(said["run_items"]) == 1
 
 
-def test_web_holds_a_source_to_its_timeout_while_a_slow_web_sh_runs(sb, run_sh, mixed):
-    """PLG-25 (#271 review): a plugin.py's source is killed at its deadline though its result is
-    collected only after every web.sh ran."""
+def test_the_view_holds_a_source_to_its_timeout(sb, run_sh, mixed):
+    """PLG-25 (#271 review): a plugin.py's source is killed at its deadline, whatever else of the
+    project's runs."""
     finished = sb.tmp / "finished"
     (sb.tmp / "plugins/lister/plugin.py").write_text(f"""
 import time
@@ -492,9 +504,8 @@ def register(api):
     api.source("slow", 60, slow, timeout=1)
 """)
     (sb.tmp / "plugins/after/web.sh").write_text("sleep 3\n")
-    done = run_sh("--web", **mixed)
-    assert done.returncode == 0, done.stderr
-    assert "Plugin 'lister': source 'slow': timed out after 1 s" in json.loads(done.stdout)["notes"]
+    said = viewed(sb, **mixed)
+    assert any(n.startswith("Plugin 'lister': source 'slow': ") and "1 s" in n for n in said["notes"]), said["notes"]
     assert not finished.exists()
 
 
@@ -508,9 +519,7 @@ def test_the_mirrors_place_is_no_setting_whatever_run_sh_is_exported(sb, run_sh,
     (sb.tmp / "plugins/broken/plugin.py").write_text(
         "def register(api):\n    api.source('s', 60, lambda view: {'notes': ['plugin.py: ' + view.env['WORKSPACE_MIRRORS']]})\n"
         "    api.on_start(lambda run: open(run.env['LOG'], 'a').write('on_start: ' + run.env['WORKSPACE_MIRRORS'] + '\\n'))\n")
-    done = run_sh("--web", WORKSPACE_MIRRORS="/elsewhere", **mixed)
-    assert done.returncode == 0, done.stderr
-    said = json.loads(done.stdout)
+    said = viewed(sb, WORKSPACE_MIRRORS="/elsewhere", **mixed)
     assert said["checkout"] == f"{mirrors}/*-{{run_id}}"
     assert {f"plugin.py: {mirrors}", f"web.sh: {mirrors}"} <= set(said["notes"])
     done = run_sh(WORKSPACE_MIRRORS="/elsewhere", **mixed)  # a run: its host stages

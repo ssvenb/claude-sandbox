@@ -3,10 +3,12 @@ dashboard, a session's chat from its first moment, tabs, closing, favicons, CI m
 
 The server runs from a copy of drivers/web with the built pages (web/dist, built first when
 it is missing or older than its sources: see tests/support/web.py's build_ui), next to a stand-in run.sh
-(tests/stubs/chat_run.py):
-`--web` answers with the JSON below (what the plugins would describe, tested on their own in
-plugins/github/tests/unit/test_github.py), `--web-action` is logged to `actions`, and a session is a sandbox that boots
-and then an agent behind a chat bridge, whose turn depends on what it is asked ("ask", "long", …).
+(tests/stubs/chat_run.py): a session is a sandbox that boots and then an agent behind a chat bridge,
+whose turn depends on what it is asked ("ask", "long", …). The project's view is the polling
+service's, which the server starts as it would, with a stand-in for the driver interface's jobs
+(tests/stubs/poll_job.py): its one source answers the JSON below (what the plugins would describe,
+tested on their own in plugins/github/tests/unit/test_github.py) every second, and an action is
+logged to `actions`.
 `docker` is DOCKER below. Skipped without Playwright (pip install playwright, then
 `python -m playwright install chromium`, or a chromium on the PATH).
 """
@@ -21,6 +23,7 @@ import urllib.request
 import pytest
 
 from support.harness import REPO, host_environment
+from support.poll import leave
 from support.web import FAKE_DOCKER, STUB, vscode_engine
 
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -70,6 +73,12 @@ def board(tmp_path, browser, ui_dist):
     shutil.copy(REPO / ".claude-sandbox.example.json", sandbox)
     # A run as a process of its own (runs.command()) is the stand-in, which keeps its files in the checkout.
     tool(sandbox / "src/interfaces/driver/host/__main__.py", STUB.read_text())
+    # The polling service's jobs (views.JOB) are the stand-in's, which answers from web.json beside it.
+    tool(sandbox / "poll_job.py", (REPO / "tests/stubs/poll_job.py").read_text())
+    views_py = sandbox / "src/interfaces/driver/host/views.py"
+    job = 'JOB = [sys.executable, "-I", str(Path(__file__).resolve()), "job"]'
+    assert job in views_py.read_text()
+    views_py.write_text(views_py.read_text().replace(job, f'JOB = [sys.executable, "-I", {str(sandbox / "poll_job.py")!r}]'))
     tool(tmp_path / "bin/docker", DOCKER)
     tool(tmp_path / "bin/fake-docker", FAKE_DOCKER)
     project = tmp_path / "proj"
@@ -80,7 +89,7 @@ def board(tmp_path, browser, ui_dist):
     (tmp_path / "projects/proj.json").write_text(json.dumps({"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git"}}}))
     (tmp_path / ".config/claude-sandbox").mkdir(parents=True)
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
-    env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
+    env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path), "SANDBOX_PROJECTS_DIR": str(tmp_path / "projects"),
            "SHELL": "/bin/sh", "XDG_DATA_HOME": str(tmp_path / "data"), "STUB_BOOT": "0.02", "STUB_DIR": str(sandbox),
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/fake-docker")}
@@ -150,6 +159,7 @@ def board(tmp_path, browser, ui_dist):
     sys.path.insert(0, str(REPO / "src"))
     from services.sandbox.host import client as session_client
     session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
+    leave(env)  # and the polling service
 
 
 def opens_tab(page, click):
@@ -821,7 +831,7 @@ def test_deleting_asks_about_a_pull_request_opened_since_the_page_last_looked(bo
     said["run_items"].append({"ref": "#5", "title": "Just opened", "url": "u5", "run_id": RUN,
                               "on_delete": {"plugin": "github", "action": "close-pr", "arg": "5", "ask": "Close #5 too?"}})
     board.web_json.write_text(json.dumps(said))
-    delete(board)  # the page has not described the project again, the server does
+    delete(board)  # the page has not read the project's view again: the server has it refreshed (WEB-234)
     board.wait_for_selector(NOBODY)
     assert board.asked == ["Close #3 too?", "Close #5 too?"]
 

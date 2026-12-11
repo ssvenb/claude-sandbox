@@ -116,8 +116,6 @@ def value(argv, flag):
     ([], {}),
     (["--resume", "0a1b2c"], {"resume": True, "run_id": "0a1b2c"}),
     (["--run-id", "0a1b2c", "--chat"], {"run_id": "0a1b2c", "chat": True}),
-    (["--web"], {"web": "describe"}),
-    (["--web-action", "p", "act", "x"], {"web": "action", "action": ["p", "act", "x"]}),
     (["--project", "app", "--task", "Fix it", "--set", "A=1", "--set", "B=x=y"],
      {"project": "app", "task": "Fix it", "set": {"A": "1", "B": "x=y"}}),
     (["--project", "app", "--role", "reviewer"], {"project": "app", "role": "reviewer"}),
@@ -126,7 +124,7 @@ def value(argv, flag):
     (["--project", "app", "--parent", "ffffff"], {"project": "app", "parent": "ffffff"}),
 ])
 def test_parse_reads_the_options(argv, opts):
-    default = {"resume": False, "web": None, "action": None, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
+    default = {"resume": False, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
                "group": None, "role": "", "branch": "", "parent": ""}
     assert runs.parse(argv) == {**default, **opts}
 
@@ -145,7 +143,8 @@ def test_parse_reads_the_options(argv, opts):
     (["--branch", "a..b"], "--branch needs a branch's name (got 'a..b')."),
     (["--branch", "a b"], "--branch needs a branch's name (got 'a b')."),
     (["--branch", "x.lock"], "--branch needs a branch's name (got 'x.lock')."),
-    (["--web-action", "p", "act"], "--web-action needs a plugin, an action and its argument."),
+    (["--web"], "Unknown argument: --web"),  # what a project's plugins show is the polling service's (views.py)
+    (["--web-action", "p", "act", "x"], "Unknown argument: --web-action"),
     (["--set", "AGENT_EFFORT"], "--set needs NAME=VALUE."),
     (["--set", "=1"], "--set needs NAME=VALUE."),
     (["--resume", "0a1b2c", "--task", "Fix it"], "--task starts a fresh run; it cannot resume one."),
@@ -298,8 +297,6 @@ def test_a_resumed_run_takes_the_agent_profile_model_and_effort_it_started_with_
     assert orchestrate("--resume", "0a1b2c", config=None) == 0
     env = orchestrate.stages[0].env
     assert (env["AGENT"], env["AGENT_VERSION"], env["AGENT_MODEL"], env["AGENT_EFFORT"]) == ("claude", "2.0.0", "sonnet", "high")
-    assert orchestrate("--resume", "0a1b2c", "--web", config=None) == 0  # what the page asks: as the run is
-    assert orchestrate.stages[0].env["AGENT"] == "claude"
     # A pick in its composer since (WEB-216): on a terminal laid in; behind the chat bridge its agent is
     # told it, so it starts on the role's current model, which an unlisted pick leaves it on (WEB-219).
     config.pick(sb._env({}), "0a1b2c", "model", "opus")
@@ -544,42 +541,6 @@ def test_a_refusing_stage_leaves_no_starters_environment_behind(orchestrate, tmp
     orchestrate.refuse = 3
     assert orchestrate() == 3
     assert list(tmp_path.glob("claude-sandbox-starter-*")) == []
-
-
-# --- --web, --web-action --------------------------------------------------------------------
-
-def test_web_describes_the_project_on_stdout_alone_and_builds_nothing(orchestrate, capsys):
-    config = {**BASE, "agents": {"claude": {"auth": "nobody"}}}  # cannot start yet: still described
-    assert orchestrate("--web", config=config) == 0
-    out, err = capsys.readouterr()
-    assert json.loads(out) == {"lists": [], "run_items": [], "session_items": [], "live": [], "notes": [], "commands": {},
-                               "servers": {}, "on_status": {}, "checkout": f"{runs.Path.home()}/.agent-workspaces/*-{{run_id}}",
-                               "agent": "claude", "plugins": ["demo"], "repo": ""}
-    assert "📄 Project config" in err and "⚙️  Project settings" in err
-    [web] = orchestrate.stages  # the one plugin's web.sh, in a stage of its own
-    assert (web.mode, web.args, web.stdout, web.finished, orchestrate.calls) == ("web", ("demo",), runs.sys.stderr, True, [])
-
-
-def test_web_tells_the_projects_repo(orchestrate, projects, capsys):
-    """For Resolve's first message to a project group's run (WEB-182): the core's REPO_URL."""
-    projects("https://github.com/acme/app.git")
-    assert orchestrate("--project", "app", "--web", config=None) == 0
-    assert json.loads(capsys.readouterr().out)["repo"] == "https://github.com/acme/app.git"
-
-
-def test_web_is_not_validated(sb, orchestrate, capsys):
-    (sb.tmp / "plugins/needy").mkdir()
-    (sb.tmp / "plugins/needy/plugin.json").write_text(json.dumps({"requiredEnv": ["NEEDY_KEY"], "settings": [{"key": "key", "env": "NEEDY_KEY"}]}))
-    assert orchestrate("--web", config=NEEDY) == 0
-    assert json.loads(capsys.readouterr().out)["plugins"] == ["demo", "needy"]
-
-
-def test_a_web_action_runs_in_its_stage_and_answers_an_empty_object(orchestrate, capsys):
-    assert orchestrate("--web-action", "demo", "close-pr", "3") == 0
-    assert capsys.readouterr().out == "{}\n"
-    [action] = orchestrate.stages
-    assert (action.mode, action.args, action.stdout, action.finished) == ("web-action", ("demo", "close-pr", "3"), runs.sys.stderr, True)
-    assert orchestrate.calls == []
 
 
 def test_the_run_uses_the_broker_where_there_is_one_and_says_which_docker(orchestrate, monkeypatch, capsys):

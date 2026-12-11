@@ -350,9 +350,8 @@ def test_without_a_terminal_a_run_is_refused(at_a_terminal, argv, capsys):
     assert "run.sh needs a terminal" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("argv", [["--project", "app", "--web"], ["--project", "app", "--web-action", "p", "a", "x"],
-                                  ["--project", "app", "--run-id", "0a1b2c", "--chat"]])
-def test_what_starts_no_run_of_its_own_or_is_a_sessions_own_process_is_this_process_even_in_a_terminal(at_a_terminal, argv):
+@pytest.mark.parametrize("argv", [["--project", "app", "--run-id", "0a1b2c", "--chat"]])
+def test_a_sessions_own_process_is_this_process_even_in_a_terminal(at_a_terminal, argv):
     assert cli.main(argv) == 7 and at_a_terminal.ran == [argv] and at_a_terminal.held.asked == []
 
 

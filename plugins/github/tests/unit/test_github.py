@@ -148,7 +148,7 @@ def test_a_runs_token_that_cannot_be_minted_stops_it_naming_github_and_what_the_
     assert "Plugin 'github': Could not mint credential 'github-token':\nmint-gh-token: HTTP 401\ncheck the App ID" in capfd.readouterr().err
 
 
-# --- the project's view: sources and close-pr (run.sh --web, --web-action) -----------------------------
+# --- the project's view: sources and close-pr (the polling service's jobs) -----------------------------
 
 GH_OPEN = [{"number": 3, "title": "t", "url": "u3", "headRefName": "claude-code/20261112-09fc4c", "headRefOid": "c3", "isDraft": True,
             "statusCheckRollup": [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"},
@@ -190,7 +190,7 @@ def test_the_view_lists_pull_requests_issues_and_branches_and_git_workspace_ties
          "on_delete": close("4", "by hand")},
         {"ref": "#2", "title": "m", "url": "u2", "branch": "claude-code/20261111-0a0a0a",
          "note": "Merged", "status": "done", "status_text": "Merged", "run_id": "0a0a0a"}]
-    assert said["poll"] == 60  # GH-18
+    assert {s["seconds"] for s in said["catalog"]["sources"] if s["plugin"] == "github"} == {60}  # GH-18
     [issues] = said["lists"]
     [issue] = issues["items"]
     assert issues["title"] == "Issues" and {k: issue[k] for k in ("ref", "title", "url")} == {"ref": "#7", "title": "i", "url": "u7"}
@@ -301,20 +301,16 @@ def test_nothing_is_asked_without_the_switch_or_a_github_repo(sb, github, viewed
 def test_close_pr_comments_then_closes_as_the_app_and_refuses_what_is_no_number(sb, github, viewed):
     """GH-16, GH-17: the item's argument, data; what failed is its message."""
     project(sb)
-    done = viewed.act("github", "close-pr", "3")
-    assert done.returncode == 0, done.stderr
+    assert viewed.act("github", "close-pr", "3") == {"ok": {}}
     assert github.requests == [
         ("POST", "/repos/o/r/issues/3/comments", "tok", {"body": "Closed from the sandbox's web UI, with the session that worked on it."}),
         ("PATCH", "/repos/o/r/pulls/3", "tok", {"state": "closed"})]
     github.fail = 404
-    done = viewed.act("github", "close-pr", "9")
-    assert done.returncode == 1 and done.stderr.strip().splitlines()[-1].endswith("/repos/o/r/issues/9/comments: HTTP 404 Bad credentials")
+    assert viewed.act("github", "close-pr", "9")["error"].endswith("/repos/o/r/issues/9/comments: HTTP 404 Bad credentials")
     for arg in ("3; rm -rf /", "-1", "03", ""):
-        done = viewed.act("github", "close-pr", arg)
-        assert done.stderr.strip().splitlines()[-1] == f"❌ not a pull request number: {arg}".strip()
-    assert viewed.act("github", "merge-pr", "3").stderr.strip().splitlines()[-1] == "❌ Plugin 'github' has no action 'merge-pr'."
+        assert viewed.act("github", "close-pr", arg) == {"error": f"not a pull request number: {arg}"}
+    assert viewed.act("github", "merge-pr", "3") == {"error": "Plugin 'github' registered no action 'merge-pr'."}
     assert len(github.requests) == 3  # nothing asked GitHub for the refused ones
     project(sb, token_auth=None)
     github.fail = None
-    done = viewed.act("github", "close-pr", "3")
-    assert done.returncode == 1 and "no plugin enabled for the project without a role provides github-app tokens" in done.stderr
+    assert "no plugin enabled for the project without a role provides github-app tokens" in viewed.act("github", "close-pr", "3")["error"]

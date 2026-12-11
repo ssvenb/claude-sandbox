@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Stands in for the driver interface's polling jobs (views.py job …) under the web UI's browser
+tests: the project's view is web.json from next to it, as one source of one plugin ("github",
+every second), the other plugins of its `plugins` declaring what it says of them (commands,
+servers), its catalog made again each time web.json changes (POLL-05); an action is logged to
+`actions` next to it and done."""
+import json
+import os
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+kind, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("", [])
+home = Path(os.environ.get("HOME") or Path.home())
+WEB = HERE / "web.json"
+
+
+def signature(path):  # as the polling service tells a file changed (daemon.signature)
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return [st.st_ino, st.st_size, st.st_mtime_ns]
+
+
+sign = signature(WEB)
+said = json.loads(WEB.read_text()) if kind in ("catalog", "source") and WEB.exists() else {}
+DECLARED = ("commands", "servers", "on_status")
+if kind == "paths":
+    out = {"ok": {"projects_dir": str(Path(os.environ.get("SANDBOX_PROJECTS_DIR") or home / ".config/claude-sandbox/projects").resolve()),
+                  "auth_file": str(Path(os.environ.get("SANDBOX_AUTH_FILE") or home / ".config/claude-sandbox/auth.json").resolve())}}
+elif kind == "catalog":
+    names = said.get("plugins") or ["github"]
+    out = {"ok": {"agent": said.get("agent", "claude"), "repo": said.get("repo", ""), "checkout": said.get("checkout", ""),
+                  "notes": [], "files": {str(WEB): sign},
+                  "plugins": [{"name": n, "filters": [], "notes": [], "actions": None,
+                               "declarations": {k: {n: said[k][n]} for k in DECLARED if n in (said.get(k) or {})}} for n in names],
+                  "sources": [{"plugin": "github", "name": "web", "seconds": 1, "timeout": 10}]}}
+elif kind == "source" and not WEB.exists():
+    out = {"error": "no web.json yet"}
+elif kind == "source":
+    out = {"ok": {k: v for k, v in said.items() if k not in ("agent", "plugins", "checkout", "repo", *DECLARED)}}
+elif kind == "action":
+    with open(HERE / "actions", "a") as f:
+        f.write(" ".join(args[1:4]) + "\n")
+    out = {"ok": {}}
+else:
+    out = {"error": f"no such job: {kind}"}
+print(json.dumps(out))

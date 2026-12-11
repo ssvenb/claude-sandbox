@@ -869,10 +869,10 @@ in `~/.cache/claude-sandbox/token-auth` (0700, files 0600; TOK-58), as the dashb
 without_role=True)` (`config.py`) loads the system's, the group's and the project's settings and
 takes no role, and its `Project.without_role` is what makes `apply_settings` fill a `withoutRole`
 list's kinds (token-auth's `pollTokens`) and `plugins.resolve` enable a plugin by one, and never by a
-role's list (AUTH-18, PLG-05, TOK-55). Whatever describes a project's view (`run.sh --web` and
-`--web-action` now, the polling service's jobs from phase 3) loads it so, then builds the view's
+role's list (AUTH-18, PLG-05, TOK-55). What describes a project's view (the polling service's jobs,
+the driver interface's `views.py`) loads it so, then builds the view's
 token interface from the plugins enabled there, `tokens_of(loaded, root, env, without_role=True)`
-(`api.py`), and hands it to every `SourceCall` and `call_action`: a required argument, which refuses
+(`api.py`, through `runs.view_plugin`), and hands it to every source and action (`view_env`): a required argument, which refuses
 a run's interface or none, so no view is left with a silent "no token". A run's is `host_callbacks`'s,
 `tokens_of(..., without_role=False)`.
 
@@ -1151,8 +1151,7 @@ after that timeout itself, and, a subreaper too, whatever a killed job left behi
 
 A `plugin.py`'s source or action is handed the view's token interface (`view.token`): the token
 providers of the project's enabled `plugin.py` ones, in its configuration without a role
-(`load_project(env, without_role=True)`, `tokens_of(…, without_role=True)`), as `run.sh --web` has
-them, so github's sources get token-auth's `pollTokens` token (PLG-34, TOK-54).
+(`load_project(env, without_role=True)`, `tokens_of(…, without_role=True)`), so github's sources get token-auth's `pollTokens` token (PLG-34, TOK-54).
 
 It runs a project's catalog when the project is first asked about and again before the next call
 once the project's file, its group's settings or `settings.json` changed (POLL-05), and drops a
@@ -1207,15 +1206,22 @@ catalog lists, an interval and an action's argument, which reaches the action as
 **Who reaches it**, through the driver interface's `views` alone (drivers use nothing else):
 
 - **The web UI server** wants every project of its projects directory, naming no interval, for as
-  long as it runs, and subscribes to each (WEB-232): `state.described` is what the pushes said.
+  long as it runs, and subscribes to each (WEB-232), on one connection the driver interface's
+  `views.Watch` holds (a project added is wanted within 2 s; a service lost is reached again and
+  every project wanted anew, the views as they last came meanwhile): `state.described` is what the
+  pushes said, and a project none came for yet is "not described yet", with why where the service
+  cannot be reached. The page reads a project's view every 10 s.
   `GET /api/projects/<name>` answers it and runs nothing (WEB-233); the cleanup offers refresh the
   session's project first (WEB-234), and a yes to an `on_delete` is `views.action`. Live items come
   in the view like any; the web UI keeps re-reading a bash plugin's `web_live_items` file until that
   plugin is migrated.
 - **The delegation service**, while a `wait_sessions` call is open, wants the projects of the
-  sessions it waits on, naming no interval (ORC-111), and reads each session's pull request and its
-  CI from their views (ORC-110): it runs no plugin code, so an orchestrator's agent can make the host
-  poll neither another project nor more often than the plugins declare.
+  sessions it waits on, naming no interval (ORC-111), on a `views.Watch` of the wait's own, in a
+  thread of its own (a service that cannot be reached holds no wait up: the CI is unknown until it
+  answers), greeted with the run's starter's projects directory and authentications file; and reads
+  each session's pull request and its CI from their views (ORC-110): it runs no plugin code, so an
+  orchestrator's agent can make the host poll neither another project nor more often than the
+  plugins declare.
 
 `run.sh --web` and `--web-action`, which ran every `web.sh` of a project at each ask, are gone: the
 polling service is the one place a project's sources run.

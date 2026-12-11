@@ -16,7 +16,7 @@ def register(api):
 def start(run):
     project = basename(run.env.get("PROJECT_CONFIG_FILE") or run.env.get("REPO_URL") or "repo")
     project = project.removesuffix(".json").removesuffix(".git")
-    if project in ("", ".", ".."):
+    if project in ("", ".", "..") or "/" in project:  # DM-04: data/ itself or outside it
         run.die(f"cannot name a data directory after '{project}'")
     home = run.env.get("XDG_DATA_HOME") or f"{run.env.get('HOME', '')}/.local/share"
     data = f"{home}/claude-sandbox/data/{project}"

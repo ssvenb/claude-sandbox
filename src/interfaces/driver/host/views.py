@@ -38,7 +38,7 @@ from interfaces.driver.host.config import (apply_settings, check_repo, declared,
                                            project_group, projects_dir, without_settings)
 from interfaces.driver.host.runs import environ, web_stage  # noqa: E402
 from interfaces.driver.host.scopes import group_file, system_file  # noqa: E402
-from interfaces.plugin.host.api import TIMEOUT, in_process, load, part, view_env  # noqa: E402
+from interfaces.plugin.host.api import TIMEOUT, in_process, load, part, tokens_of, view_env  # noqa: E402
 from interfaces.plugin.host.plugins import discover, plugin_root, resolve, workspace_mirrors  # noqa: E402
 from services.poll.host import client as _client  # noqa: E402
 from services.poll.host.daemon import signature  # noqa: E402
@@ -83,7 +83,7 @@ def connect(folder=None, env=None) -> Views:
 
 def _configuration(env: dict):
     """The project's configuration without a role (POLL-04): the one place it is loaded, for the jobs."""
-    return load_project(env, roleless=True)
+    return load_project(env, without_role=True)
 
 
 class Context:
@@ -126,6 +126,21 @@ class Context:
             raise Die(f"Plugin '{name}' is not enabled for this project.")
         return found
 
+    def loaded(self, name: str):
+        """Plugin `name`'s plugin.py loaded (its register(api); what fails raises), and the view's
+        token interface: the token providers of the enabled plugin.py ones, in the configuration
+        without a role (PLG-34), as `run.sh --web` has them. One whose register fails provides none."""
+        loaded = {}
+        for p in self.enabled:
+            if p.name == name:
+                loaded[p.name] = load(p, self.root)
+            elif p.python:
+                try:
+                    loaded[p.name] = load(p, self.root)
+                except Die:
+                    continue
+        return loaded[name], tokens_of(loaded, self.root, self.env, without_role=True)
+
 
 def catalog(name: str, environ_: dict | None = None) -> dict:
     """Project `name`'s enabled plugins in priority order: a plugin.py's registrations (a register
@@ -162,10 +177,10 @@ def source(name: str, plugin: str, source_: str, environ_: dict | None = None) -
         if source_ != WEB_SH or not (ctx.root / p.name / WEB_SH).is_file():
             raise Die(f"Plugin '{plugin}' has no source '{source_}'.")
         return web_stage(ctx.env, "web", plugin).report.json("web.json") or {}
-    api = load(p, ctx.root)
+    api, tokens = ctx.loaded(plugin)
     if source_ not in api.sources:
         raise Die(f"Plugin '{plugin}' has no source '{source_}'.")
-    view = view_env(api, ctx.env)
+    view = view_env(api, ctx.env, tokens)
     out = part(plugin, api.sources[source_].fn(view), f"Plugin '{plugin}': source '{source_}'")
     out["notes"] = [*map(str, view.notes), *out["notes"]]
     return out
@@ -181,11 +196,11 @@ def action(name: str, plugin: str, action_: str, arg: str, environ_: dict | None
             raise Die(f"Plugin '{plugin}' registered no action '{action_}'.")
         web_stage(ctx.env, "web-action", plugin, action_, arg)
         return
-    api = load(p, ctx.root)
+    api, tokens = ctx.loaded(plugin)
     fn = api.actions.get(action_)
     if fn is None:
         raise Die(f"Plugin '{plugin}' registered no action '{action_}'.")
-    fn(view_env(api, ctx.env), arg)
+    fn(view_env(api, ctx.env, tokens), arg)
 
 
 def job(argv: list[str]) -> dict:

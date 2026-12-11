@@ -1149,6 +1149,11 @@ after that timeout itself, and, a subreaper too, whatever a killed job left behi
 | `source P PLUGIN NAME SECONDS` | the same configuration, then that one source (a `plugin.py`'s function, or the bash `web.sh` in a shell of its own), held to SECONDS (its timeout, from the catalog): its result; a failure (a `web.sh`'s `die`) is the job's error, so the last result stands |
 | `action P PLUGIN NAME ARG` | that plugin's action with ARG as data (a `plugin.py`'s function; a bash `web.sh` with `WEB_ACTION`, `WEB_ACTION_ARG`): done, or what failed |
 
+A `plugin.py`'s source or action is handed the view's token interface (`view.token`): the token
+providers of the project's enabled `plugin.py` ones, in its configuration without a role
+(`load_project(env, without_role=True)`, `tokens_of(…, without_role=True)`), as `run.sh --web` has
+them, so github's sources get token-auth's `pollTokens` token (PLG-34, TOK-54).
+
 It runs a project's catalog when the project is first asked about and again before the next call
 once the project's file, its group's settings or `settings.json` changed (POLL-05), and drops a
 project whose file is gone (POLL-03).

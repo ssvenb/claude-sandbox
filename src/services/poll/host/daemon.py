@@ -628,7 +628,7 @@ class Daemon:
             while not self.closing.is_set() and not p.gone \
                     and not all(since(s.ended) or p.sources.get((s.plugin, s.name)) is not s for s in sources):
                 self.changed.wait(1.0)
-            if not p.clean and not p.gone and p.catalog is not None:
+            if not p.clean and not p.gone and p.catalog is not None and not (p.dirty or p.composing):
                 self._compose(p)  # its last build failed: tried again, whether or not an answer changed
             deadline = time.monotonic() + REBUILD
             while not self.closing.is_set() and not p.gone and (p.dirty or p.composing) and time.monotonic() < deadline:

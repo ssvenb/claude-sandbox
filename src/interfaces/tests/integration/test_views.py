@@ -15,10 +15,9 @@ from interfaces.driver.host import views
 from services.poll.host import daemon
 
 
-@pytest.fixture
-def service(sb, polled, short_tmp, monkeypatch):
-    """views.connect() on a socket of this test's own, from sb.env (its environment file written
-    in sb.home); the service it started stopped at the end."""
+def serving(sb, short_tmp, monkeypatch):
+    """views.connect() on a socket of this test's own, from sb.env as it is now (its environment
+    file written in sb.home); every service it started stopped at the end (a generator)."""
     sb.env["SANDBOX_POLL_IDLE"] = "30"
     for name, value in sb._env({}).items():
         monkeypatch.setenv(name, value)
@@ -39,6 +38,12 @@ def service(sb, polled, short_tmp, monkeypatch):
             break
         except (views.Failed, views.Refused):
             pass
+
+
+@pytest.fixture
+def service(sb, polled, short_tmp, monkeypatch):
+    """The service, on the project `polled` made."""
+    yield from serving(sb, short_tmp, monkeypatch)
 
 
 def until(check, timeout=20.0):
@@ -117,3 +122,62 @@ def test_without_a_safe_environment_file_the_service_does_not_start(service, sb,
     spoil(sb.home / ".config/claude-sandbox/environment")
     with pytest.raises(views.Failed, match="polling service: .*" + message):
         service().get("project")
+
+
+# --- the view's token interface (PLG-34, TOK-54) -----------------------------------------------
+
+READER = """
+def s(view):
+    return {"notes": ["token: %s" % view.token("github-app")]}
+def close(view, arg):
+    if view.token("github-app") != "tok":
+        raise RuntimeError("no token to close %s with" % arg)
+def register(api):
+    api.source("s", 60, s)
+    api.action("close", close)
+"""
+
+
+@pytest.fixture
+def reader(sb, github, short_tmp, monkeypatch):
+    """`reader(token_auth)`: project "project" of sb.tmp, its group's token-auth settings
+    `token_auth`, and a plugin.py, reader, whose source says the github-app token its view gets and
+    whose action needs it; token-auth's github-app the real one, its App's minter saying "tok"
+    (support.plugins' github); then the service, started on it."""
+    root = sb.tmp / "plugins"
+    (root / "reader").mkdir()
+    (root / "reader/plugin.json").write_text(json.dumps({"priority": 90}))
+    (root / "reader/plugin.py").write_text(READER)
+    sb.env["SANDBOX_PROJECTS_DIR"] = str(sb.tmp)
+    for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
+        sb.env.pop(name, None)
+    services = []
+
+    def start(token_auth):
+        sb.config({"plugins": {"reader": {"enabled": True}, "git-workspace": {"repo": "https://github.com/o/r"},
+                               **({"token-auth": token_auth} if token_auth else {})}})
+        services.append(serving(sb, short_tmp, monkeypatch))
+        return next(services[-1])()
+    yield start
+    for s in services:
+        next(s, None)
+
+
+def test_a_source_and_an_action_get_the_groups_poll_token_without_a_role(reader):
+    """PLG-34, TOK-54, TOK-55: the polling service's jobs hand a plugin.py's source and action the
+    token interface of the project's configuration without a role: token-auth's github-app, from
+    the group's pollTokens, never the role's tokens."""
+    v = reader({"pollTokens": [{"kind": "github-app", "auth": "coder", "access": "read"}],
+                "tokens": [{"kind": "github-app", "auth": "coder"}]})
+    view = v.refresh("project")
+    assert "token: tok" in view["notes"] and view["plugins"][-1] == "reader"
+    assert v.action("project", "reader", "close", "7") == {"done": True, "message": ""}
+
+
+def test_without_poll_tokens_a_source_gets_none_and_the_view_says_why(reader):
+    """PLG-35: a role's tokens are no view's (TOK-55): the source gets none, the view a note."""
+    v = reader({"tokens": [{"kind": "github-app", "auth": "coder"}]})
+    view = v.refresh("project")
+    assert "token: None" in view["notes"]
+    assert any(n.startswith("Plugin 'reader': no github-app token for the project: ") for n in view["notes"])
+    assert v.action("project", "reader", "close", "7") == {"done": False, "message": "no token to close 7 with"}

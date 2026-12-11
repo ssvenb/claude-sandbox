@@ -41,8 +41,7 @@ def orchestrate(sb, monkeypatch):
             run.stages.append(self.record)
             nul = lambda items: "".join(f"{i}\0" for i in items).encode()  # noqa: E731
             self.report = stage.Report({"spec": nul(["env:FROM_STAGE=1"]), "build": nul(["--build-arg", "B=1"]),
-                                        "env": nul(f"{k}={v}" for k, v in {**env, "EXPORTED": "1"}.items()),
-                                        "web.json": b'{"lists": []}'})
+                                        "env": nul(f"{k}={v}" for k, v in {**env, "EXPORTED": "1"}.items())})
 
         def finish(self):
             self.record.finished = True

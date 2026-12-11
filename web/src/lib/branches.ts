@@ -1,5 +1,5 @@
 // The branches a new session can be started on (WEB-30, WEB-148..WEB-153): what a project's
-// plugins listed of its remote (web_branches), newest commit first, each labelled with the open
+// plugins listed of its remote, newest commit first, each labelled with the open
 // pull request on it and the session that pushed it.
 import type { ProjectInfo, RoleInfo, Session } from '../api/types';
 import { openPulls } from './items';

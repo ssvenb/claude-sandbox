@@ -517,9 +517,12 @@ def slow(view):
 def register(api):
     api.source("slow", 60, slow, timeout=1)
 """)
+    # after's source is slow too, but within its timeout (30 s): its part still comes.
+    (sb.tmp / "plugins/after/plugin.py").write_text("import time\n" + AFTER.replace('    return {"lists"', '    time.sleep(3)\n    return {"lists"'))
     said = viewed(sb, **mixed)
     assert any(n.startswith("Plugin 'lister': source 'slow': ") and "1 s" in n for n in said["notes"]), said["notes"]
     assert not finished.exists()
+    assert {"title": "After", "items": [{"title": "a", "url": "ua"}]} in said["lists"]
 
 
 def test_the_mirrors_place_is_no_setting_whatever_run_sh_is_exported(sb, run_sh, mixed):

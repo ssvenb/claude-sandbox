@@ -102,9 +102,10 @@
   h2.band { margin: 0 0 12px; font-size: 15px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
   /* With nothing running there is no left side: the projects take the width, in columns. */
   .board.quiet { grid-template-columns: minmax(0, 1fr); }
-  /* Columns, not a grid: each panel sits right under the one before, with no row to line up with. */
-  .board.quiet .projects { columns: 360px; column-gap: 12px; }
-  .board.quiet .projects h2.band { column-span: all; }
+  /* Columns, not a grid: each panel sits right under the one before, with no row to line up with. They go in
+     each group's own box, never on the side that scrolls: one of a fixed height fills a column to it, then cuts
+     the panel there and runs on into more columns to its right. */
+  .board.quiet .projects .panels { columns: 360px; column-gap: 12px; }
   .board.quiet .project { break-inside: avoid; margin: 0 0 12px; }
   /* The left: under each project's name, a window per running session, lit in the colour of what
      its agent is doing. */
@@ -115,8 +116,7 @@
   .windows { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
   /* A project group's heading, over its projects: on either side. */
   h3.cluster { margin: 0 0 10px; font-size: 13px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
-  section.cluster + section.cluster, .project + h3.cluster { margin-top: 26px; }
-  .board.quiet .projects h3.cluster { column-span: all; }
+  section.cluster + section.cluster { margin-top: 26px; }
   /* A branch's heading: its name, and the pull request on it with its CI. */
   .branch + .branch { margin-top: 14px; }
   .branch > h4 { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0 0 8px; color: var(--muted); font-size: 13px; font-weight: 600; }

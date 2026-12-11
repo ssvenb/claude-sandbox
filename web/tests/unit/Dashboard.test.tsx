@@ -44,7 +44,7 @@ describe('Dashboard', () => {
     const { container } = render(<Dashboard />);
     await screen.findByText('Running now');
     expect(container.querySelector('.orchestrators')).toBeNull();
-    expect([...container.querySelectorAll('aside.projects > h3.cluster, aside.projects .project h3')].map(h => h.textContent)).toEqual(['work', 'b', 'play', 'a', 'c', 'z']);
+    expect([...container.querySelectorAll('aside.projects h3.cluster, aside.projects .project h3')].map(h => h.textContent)).toEqual(['work', 'b', 'play', 'a', 'c', 'z']);
     expect([...container.querySelectorAll('.running h3')].map(h => h.textContent)).toEqual(['work', 'b', 'z']);
   });
 
@@ -57,7 +57,7 @@ describe('Dashboard', () => {
     vi.stubGlobal('fetch', vi.fn(server.fetch));
     const { container } = render(<Dashboard />);
     await screen.findByText('Running now');
-    expect([...container.querySelectorAll('aside.projects > h3.cluster, aside.projects .project h3')].map(h => h.textContent)).toEqual(['work', 'b', 'play', 'a', 'gone', 'none']);
+    expect([...container.querySelectorAll('aside.projects h3.cluster, aside.projects .project h3')].map(h => h.textContent)).toEqual(['work', 'b', 'play', 'a', 'gone', 'none']);
     const errors = [...container.querySelectorAll('aside.projects .project')].map(p => p.querySelector('.problem')?.textContent ?? null);
     expect(errors).toEqual([null, null,
       "Its file's group must name one of the project groups in settings.json (there: work, play); it names 'old'.",

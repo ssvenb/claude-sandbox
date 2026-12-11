@@ -20,8 +20,9 @@ serve-oauth.sh, which puts a Google sign-in in front of it.
 
 DIR holds a <name>.json per project (default ~/.config/claude-sandbox/projects), its settings and
 the repo it works on, and is re-read on every request. The projects' views come from the polling
-service, whose projects directory is the host services' environment file's (INST-90): a DIR that is
-another one is refused by it (POLL-22), and every project's panel says so. Sessions outlive this process: they are
+service, whose projects directory is the host services' environment file's (INST-90), and which
+serves no client of another (POLL-22): a DIR that is another one is refused here, at the start
+(WEB-04, WEB-235). Sessions outlive this process: they are
 the session daemon's, each under a holder of its own, and a server that starts takes up what the
 daemon holds, running or ended, whoever started it — a restart cuts nothing off.
 """
@@ -43,7 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))  # the driv
 from api.app import app
 from api.common import Conf
 from domain import plugins, sessions
-from interfaces.driver.host import environment
+from interfaces.driver.host import environment, views
 from front import Front
 
 
@@ -130,6 +131,12 @@ def parse_args(argv=None):
         parser.error(f"--bind {args.bind!r} is off loopback, and there is no login: anyone who can reach it could "
                      "start sandboxes as you. Put a sign-in in front with drivers/web/serve-oauth.sh, or, on a network "
                      "only you reach, add --insecure-no-login.")
+    theirs = Path(views.identity(os.environ)["projects_dir"])  # the polling service's: the environment file's (INST-90)
+    if args.projects.resolve() != theirs:
+        parser.error(f"--projects {args.projects} is not the projects directory the polling service serves, {theirs} "
+                     f"(SANDBOX_PROJECTS_DIR in {environment.path()}, which ./install.sh writes): it would show no "
+                     "project's pull requests, issues or branches (WEB-235). Leave --projects out, or set "
+                     "SANDBOX_PROJECTS_DIR there and restart the host services.")
     return args
 
 

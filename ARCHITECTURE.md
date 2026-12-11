@@ -1209,14 +1209,21 @@ catalog lists, an interval and an action's argument, which reaches the action as
   long as it runs, and subscribes to each (WEB-232), on one connection the driver interface's
   `views.Watch` holds (a project added is wanted within 2 s; a service lost is reached again and
   every project wanted anew, the views as they last came meanwhile): `state.described` is what the
-  pushes said, and a project none came for yet is "not described yet", with why where the service
-  cannot be reached. The page reads a project's view every 10 s.
+  pushes said, in the order they came, and a project none came for yet is "not described yet", with
+  why where the service cannot be reached. A view that says "not described yet" (a service started
+  anew has none: POLL-20) replaces no described one (`views.kept`): its pull requests, servers and
+  status commands stand until the sources answer again. A plugin's server that runs is reused
+  whatever the view says; one not declared yet (a bash plugin's `web.sh` not in yet) is waited for
+  20 s, then answered 503, to try again. Its projects directory is the polling service's: a
+  `--projects` that is another one is refused at the start (WEB-04, WEB-235). The page reads a
+  project's view every 10 s; the cleanup offers are the refresh's own answer.
   `GET /api/projects/<name>` answers it and runs nothing (WEB-233); the cleanup offers refresh the
   session's project first (WEB-234), and a yes to an `on_delete` is `views.action`. Live items come
   in the view like any; the web UI keeps re-reading a bash plugin's `web_live_items` file until that
   plugin is migrated.
 - **The delegation service**, while a `wait_sessions` call is open, wants the projects of the
-  sessions it waits on, naming no interval (ORC-111), on a `views.Watch` of the wait's own, in a
+  sessions it waits on, naming no interval (ORC-111), on a `views.Watch` of the wait's own, which
+  starts from the views the earlier waits kept (a "not described yet" replaces none), in a
   thread of its own (a service that cannot be reached holds no wait up: the CI is unknown until it
   answers), greeted with the run's starter's projects directory and authentications file; and reads
   each session's pull request and its CI from their views (ORC-110): it runs no plugin code, so an

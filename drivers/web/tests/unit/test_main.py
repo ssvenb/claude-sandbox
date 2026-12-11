@@ -94,6 +94,21 @@ def test_only_loopback_counts_as_loopback(monkeypatch):
     assert not main.loopback("nowhere.example")
 
 
+def test_projects_the_polling_service_does_not_serve_are_refused(tmp_path, monkeypatch, capsys):
+    """WEB-04, WEB-235: --projects is the environment file's projects directory (here as loaded:
+    SANDBOX_PROJECTS_DIR), by any path; another one is refused, naming both."""
+    (tmp_path / "theirs").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "theirs")
+    monkeypatch.setenv("SANDBOX_PROJECTS_DIR", str(tmp_path / "theirs"))
+    assert main.parse_args([]).projects == tmp_path / "theirs"
+    assert main.parse_args(["--projects", str(tmp_path / "link")]).projects == tmp_path / "link"
+    with pytest.raises(SystemExit) as refused:
+        main.parse_args(["--projects", str(tmp_path / "mine")])
+    said = capsys.readouterr().err
+    assert refused.value.code == 2 and f"--projects {tmp_path / 'mine'} is not the projects directory" in said
+    assert str(tmp_path / "theirs") in said and "WEB-235" in said
+
+
 def test_a_bind_off_loopback_is_refused_without_insecure_no_login(capsys):
     with pytest.raises(SystemExit) as refused:
         main.parse_args(["--bind", "0.0.0.0"])

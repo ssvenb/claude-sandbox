@@ -1299,7 +1299,7 @@ plugin lists that is not of the page's shape (no `url`, say) is left out, with a
 | `GET`, `POST /api/agents/<name>/sign-in` | start the agent's sign-in and go on to its page (a link to follow); hand it the code, `{code}` |
 | `GET /api/agents/<name>/sign-in-status` | `{signedIn}` |
 | `GET /api/agents/<name>/suggestions` | what the agent's `suggest` prints: `{key: [name, ...] or why there are none}` |
-| `POST /api/server/sync` | pull main, run `install.sh` (no root: what the host then lacks, it says, with the `install-host.sh` command); under systemd, restart the drivers' running units that may run as system units (a refused or failed restart is reported, naming the unit), then restart the server |
+| `POST /api/server/sync` | pull main, run `install.sh` (no root: what the host then lacks, it says, with the `install-host.sh` command); under systemd, restart the drivers' running units, user or system, other than the server's own (a refused or failed restart is reported, naming the unit), then restart the server |
 
 ## Migration to Python host sides
 

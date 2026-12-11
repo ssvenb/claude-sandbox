@@ -45,6 +45,14 @@ def on_terminal(argv, rows, cols):
     return child.pid, ours
 
 
+def record(folder, code):
+    """DIR/exit with `code`, whole or not at all: written beside it, then moved into place, so a
+    holder killed on the way leaves no empty one behind (WEB-240)."""
+    tmp = folder / f".exit.{os.getpid()}"
+    tmp.write_text(str(code))
+    os.replace(tmp, folder / "exit")
+
+
 def main():
     folder, rest = Path(sys.argv[1]), sys.argv[2:]
     terminal = rest[0] == "--pty"
@@ -117,7 +125,7 @@ def main():
                     data = b""
                 if not data:
                     code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
-                    (folder / "exit").write_text(str(code))
+                    record(folder, code)
                     inbox.put(None)
                     told(attached())
                     continue

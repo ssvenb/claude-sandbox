@@ -312,9 +312,12 @@ class Session:
                 out = folder / "out"
                 if out.exists():
                     s._data(out.read_bytes()[max(0, s._resume_from()):])
-                code = (folder / "exit").read_text() if (folder / "exit").exists() else "-1"
+                try:  # none, or one its holder was killed writing (WEB-240): -1, as _pump() has it
+                    code = int((folder / "exit").read_text())
+                except (OSError, ValueError):
+                    code = -1
                 with s.lock:
-                    s._end(int(code))
+                    s._end(code)
                     s.save()
         return s
 

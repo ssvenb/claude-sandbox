@@ -6,11 +6,13 @@ from domain import errors, roles
 from infra import paths
 
 from interfaces.driver.host import config as project_config
+from support.harness import REPO
 
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    """A sandbox declaring its own targetBranch (a role's per group), token-auth (its tokens what a role sets per group), git-workspace (its
+    """A sandbox declaring its own targetBranch (a role's per group), token-auth (its tokens what a role sets per group), github (the
+    role Resolve runs as, this machine's), git-workspace (its
     branch prefix a project group's, its base branch the project's) and one
     system-scoped plugin, two project groups, and its files' places."""
     def put(path, data):
@@ -18,8 +20,8 @@ def home(tmp_path, monkeypatch):
         path.write_text(json.dumps(data))
     put(tmp_path / "kernel.json", {"settings": [{"key": "targetBranch", "scope": "role", "type": "string"}]})
     put(tmp_path / "plugins/token-auth/plugin.json", {"settings": [
-        {"key": "tokens", "scope": "role", "type": "list", "items": {"type": "enum", "choices": ["read", "write"]}},
-        {"key": "resolveRole", "scope": "system", "type": "role"}]})
+        {"key": "tokens", "scope": "role", "type": "list", "items": {"type": "enum", "choices": ["read", "write"]}}]})
+    put(tmp_path / "plugins/github/plugin.json", {"scope": "group", "settings": [{"key": "resolveRole", "scope": "system", "type": "role"}]})
     put(tmp_path / "plugins/git-workspace/plugin.json", {"settings": [
         {"key": "branchPrefix", "scope": "group", "type": "string"}, {"key": "baseBranch", "type": "string"}]})
     put(tmp_path / "settings.json", {"groups": ["work", "home"]})
@@ -58,7 +60,7 @@ def test_roles_are_written_read_and_deleted(home):
     got = roles.read_roles()
     assert got["exists"] and got["file"].endswith("roles.json")
     assert got["config"] == {"coder": coder, "reader": {"groupSettings": {"work": tokens(["read"])}}}
-    assert [p["scope"] for p in got["plugins"]] == ["system", "project", "role", "project"]  # each says which file it is switched in
+    assert [p["scope"] for p in got["plugins"]] == ["system", "project", "group", "role", "project"]  # each says which file it is switched in
     roles.delete_role("reader")
     assert list(roles.read_roles()["config"]) == ["coder"]
     with pytest.raises(errors.NotFound):
@@ -127,13 +129,43 @@ def test_a_setting_of_type_role_names_a_role_there_is(home):
 
 
 def test_the_role_resolve_runs_as_is_one_there_is(home):
-    """TOK-53, WEB-185: token-auth's resolveRole, this machine's, names a role of roles.json or is refused."""
+    """GH-19, WEB-185: github's resolveRole, this machine's, names a role of roles.json or is refused."""
     roles.write_role("coder", {})
-    roles.write_system({"groups": ["work", "home"], "plugins": {"token-auth": {"resolveRole": "coder"}}}, [])
-    assert roles.read_system()["config"]["plugins"] == {"token-auth": {"resolveRole": "coder"}}
-    with pytest.raises(ValueError, match=r'\.plugins\["token-auth"\]\.resolveRole: no role \'ghost\' .*\(there: coder\)'):
-        roles.write_system({"groups": ["work", "home"], "plugins": {"token-auth": {"resolveRole": "ghost"}}}, [])
-    assert roles.read_system()["config"]["plugins"]["token-auth"] == {"resolveRole": "coder"}
+    roles.write_system({"groups": ["work", "home"], "plugins": {"github": {"resolveRole": "coder"}}}, [])
+    assert roles.read_system()["config"]["plugins"] == {"github": {"resolveRole": "coder"}}
+    with pytest.raises(ValueError, match=r'\.plugins\["github"\]\.resolveRole: no role \'ghost\' .*\(there: coder\)'):
+        roles.write_system({"groups": ["work", "home"], "plugins": {"github": {"resolveRole": "ghost"}}}, [])
+    assert roles.read_system()["config"]["plugins"]["github"] == {"resolveRole": "coder"}
+
+
+def test_token_auths_old_resolve_role_left_in_the_machines_settings_is_kept_and_ignored(home):
+    """GH-20: no migration; it is neither refused nor checked."""
+    roles.write_system({"groups": ["work", "home"], "plugins": {"token-auth": {"resolveRole": "ghost"}}}, [])
+    assert roles.read_system()["config"]["plugins"] == {"token-auth": {"resolveRole": "ghost"}}
+
+
+def test_the_groups_tokens_without_a_role_are_refused_unless_of_a_roles_tokens_shape(home):
+    """TOK-57, TOK-54: the group's pollTokens, checked as a role's tokens are (TOK-03, TOK-38),
+    naming the entry; github's switch is the group's (GH-01)."""
+    (home / "plugins/token-auth/plugin.json").write_text((REPO / "plugins/token-auth/plugin.json").read_text())
+    (home / "plugins/github/plugin.json").write_text((REPO / "plugins/github/plugin.json").read_text())
+    (home / "auth.json").write_text(json.dumps({"coder": {"type": "github-app", "appId": "1"},
+                                                "data": {"type": "gcp-service-account"}}))
+    (home / "auth.json").chmod(0o600)
+    poll = lambda *entries: {"plugins": {"token-auth": {"pollTokens": list(entries)}, "github": {"enabled": True}}}  # noqa: E731
+    roles.write_group("work", poll({"kind": "github-app", "auth": "coder", "permissions": {"issues": "read"}}))
+    assert roles.read_group("work")["config"]["plugins"]["token-auth"]["pollTokens"][0]["auth"] == "coder"
+    for entries, error in (
+        ([{"kind": "github-app", "auth": "coder", "permissions": {"issues": "admin"}}], r'pollTokens\[0\]\.permissions is not a valid map'),
+        ([{"kind": "github-app", "auth": "coder", "access": "all"}], r'pollTokens\[0\]\.access is not a valid enum'),
+        ([{"kind": "github-app"}], r'pollTokens\[0\]\.auth is required'),
+        ([{"kind": "github-app", "auth": "data"}], r"pollTokens\[0\]: 'data' is a gcp-service-account, not a github-app"),
+        ([{"kind": "github-app", "auth": "coder"}, {"kind": "github-app", "auth": "coder"}], r"pollTokens\[1\]: a second github-app entry"),
+    ):
+        with pytest.raises(ValueError, match=error):
+            roles.write_group("work", poll(*entries))
+    with pytest.raises(ValueError, match=r'pollTokens belongs in the project group'):
+        roles.write_role("coder", {"groupSettings": {"work": {"plugins": {"token-auth": {"pollTokens": []}}}}})
 
 
 def test_the_machines_settings_hold_only_its_keys(home):

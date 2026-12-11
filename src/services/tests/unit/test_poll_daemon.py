@@ -12,7 +12,7 @@ import pytest
 
 from services.poll.host import client as poll_client
 from services.poll.host import daemon
-from support.poll import World, until
+from support.poll import World, endless, jq_of, until
 
 @pytest.fixture
 def world(short_tmp, monkeypatch):
@@ -337,7 +337,7 @@ def test_a_filter_that_never_ends_is_killed_and_said_and_holds_nothing_else(serv
     refresh = threading.Thread(target=c.refresh, args=("p",))
     began = time.monotonic()
     refresh.start()
-    time.sleep(0.5)
+    until(lambda: jq_of(os.getpid()))  # the filter runs
     asked = time.monotonic()
     assert d.client().get("q")["described"] is False and time.monotonic() - asked < 0.5  # answered while jq runs
     refresh.join(20)
@@ -482,3 +482,95 @@ def test_the_catalogs_notes_are_the_views(service, world):
     world.project(notes=["Its authentications: none"])
     d.client().refresh("p")
     assert d.client().get("p")["notes"] == ["Its authentications: none"]
+
+
+
+# --- one project's filters hold no other back (#273 review 2) -----------------------------------
+
+def test_a_project_whose_filter_never_ends_holds_no_other_projects_pushes_or_refreshes(service, world, monkeypatch):
+    """SEC-30, POLL-16, POLL-17: project A answers anew every 2 s and its view's filter never ends;
+    project B is still composed, pushed and refreshed at once, and a refresh of A answers in a while
+    with the view as it was, saying it is still being composed."""
+    monkeypatch.setattr(daemon.compose, "FILTER_TIMEOUT", 4)
+    monkeypatch.setattr(daemon, "REBUILD", 1)
+    d = service()
+    endless(world, "a")
+    world.data["source"]["a/a/s"]["vary"] = True
+    world.save()
+    world.project("b")
+    held = d.client().hold()
+    held.want("a", seconds=2)
+    held.subscribe("b")
+    until(lambda: jq_of(os.getpid()))  # A's filter runs, and will again
+    for n in range(3):
+        world.answer("b", "lister", "pulls", {"lists": [{"title": f"b{n}", "items": []}]})
+        began = time.monotonic()
+        view = d.client().refresh("b")
+        assert time.monotonic() - began < 2 and view["lists"][0]["title"] == f"b{n}"
+        assert pushed(held, lambda v: [x["title"] for x in v["lists"]] == [f"b{n}"], within=2)
+    began = time.monotonic()
+    view = d.client().refresh("a")
+    assert time.monotonic() - began < 4
+    assert view["notes"][-1] == daemon.STILL_COMPOSING
+    held.close()
+
+
+def test_an_unchanged_answer_composes_nothing_anew(service, world, monkeypatch):
+    d = service()
+    world.project()
+    c = d.client()
+    c.refresh("p")
+    composed = []
+    real = daemon.Daemon.compose_from
+    monkeypatch.setattr(daemon.Daemon, "compose_from", staticmethod(lambda *a, **k: composed.append(1) or real(*a, **k)))
+    c.refresh("p")
+    c.refresh("p")
+    assert composed == [] and len(world.calls()) == 3
+
+
+def test_a_filters_jq_is_killed_and_reaped_when_the_service_leaves(service, world):
+    d = service()
+    endless(world)
+    d.client().get("p")
+    [jq] = until(lambda: jq_of(os.getpid()))
+    d.close()
+    assert not jq_of(os.getpid())
+    with pytest.raises(ChildProcessError):
+        os.waitpid(jq, os.WNOHANG)  # reaped too
+
+
+# --- what the sweep spares ---------------------------------------------------------------------
+
+def test_the_sweep_kills_a_left_child_of_another_session_alone(monkeypatch):
+    """A running job (another session's, but known) and what the service runs itself (jq, of its
+    own session) are spared; a child of another session that is no job is killed and reaped."""
+    jobs = daemon.Jobs(["job"], reaper=True)
+    jobs.pids = {101}
+    mine = os.getsid(0)
+    monkeypatch.setattr(daemon, "children", lambda: {101: 101, 102: mine, 103: 555})
+    killed, reaped = [], []
+    monkeypatch.setattr(daemon.os, "kill", lambda pid, sig: killed.append((pid, sig)))
+    monkeypatch.setattr(daemon.os, "waitpid", lambda pid, flags: reaped.append(pid) or (pid, 0))
+    jobs.sweep()
+    assert killed == [(103, daemon.signal.SIGKILL)] and reaped == [103]
+    jobs.reaper = False
+    killed.clear()
+    jobs.sweep()
+    assert killed == []  # where it is no subreaper, it kills nothing
+
+
+def pushed(held, test, within=5.0):
+    """Whether a view `test` holds for is pushed on `held` within `within` seconds."""
+    import queue
+    end = time.monotonic() + within
+    while (left := end - time.monotonic()) > 0:
+        try:
+            line = held.pushes.get(timeout=left)
+        except queue.Empty:
+            return False
+        if line is None:
+            return False
+        m = json.loads(line)
+        if "view" in m and test(m["view"]):
+            return True
+    return False

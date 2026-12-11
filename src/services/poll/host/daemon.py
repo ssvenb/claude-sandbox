@@ -35,7 +35,8 @@ The first request of every connection is `hello`; a refusal ends the connection:
                                         {}; the project's sources (the plugin's, those of the name)
                                         run at least every `seconds` (2..3600: POLL-08) while the
                                         connection is open (POLL-06, POLL-07)
-    refresh {project, plugin?, source?} {} once each source called has answered or been killed (POLL-17)
+    refresh {project, plugin?, source?} the view once each source called has answered or been killed
+                                        (POLL-17) and it has them; REBUILD s later, as it is, with a note
     action {project, plugin, name, arg} {done, message}; then that plugin's sources are called
                                         (POLL-18); refused for a plugin not enabled, or an action it
                                         did not register (POLL-19)

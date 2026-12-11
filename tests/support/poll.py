@@ -3,6 +3,7 @@ interface's (the service knows no plugin), and the world it answers from."""
 import json
 import sys
 import time
+from pathlib import Path
 
 from services.poll.host import daemon
 
@@ -21,6 +22,8 @@ if isinstance(said, dict) and "escape" in said:  # leaves a process of a session
 if isinstance(said, dict) and "raw" in said:  # an answer without end
     sys.stdout.write("x" * said["raw"]); sys.stdout.flush(); time.sleep(30)
 time.sleep(said.pop("sleep", 0) if isinstance(said, dict) else 0)
+if isinstance(said, dict) and said.pop("vary", False):  # an answer of its own each time
+    said["ok"] = {**said["ok"], "notes": [str(time.time())]}
 if kind == "action" and "ok" in said:
     log.write(f"arg {args[3]}\n")
 log.write(" ".join([kind, *args[:3], "end"]) + "\n"); log.flush()
@@ -86,3 +89,26 @@ def until(check, timeout=10.0):
             return value
         time.sleep(0.05)
     raise AssertionError("never came to be")
+
+
+def jq_of(pid: int) -> list[int]:
+    """The jq processes process `pid` runs (the composers' filters)."""
+    found = []
+    for st in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            head, rest = st.read_text().rsplit(")", 1)
+        except (OSError, ValueError):
+            continue
+        fields = rest.split()
+        if head.endswith("(jq") and fields[1] == str(pid) and fields[0] != "Z":
+            found.append(int(st.parent.name))
+    return found
+
+
+def endless(world, project="p"):
+    """Project `project`: plugin a's source, then plugin b's map filter, which never ends."""
+    catalog = world.project(project, sources=(("a", "s", 3600),), plugins=["a", "b"])
+    catalog["plugins"][1]["filters"] = [["map", "until(false; .)"]]
+    world.data["catalog"][project] = {"ok": catalog}
+    world.save()
+    return catalog

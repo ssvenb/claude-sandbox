@@ -1174,8 +1174,10 @@ declarations and the notes: the shape the page has always drawn (`lists`, `run_i
 `on_status`, `checkout`, `agent`, `plugins`, `repo`). Until a source of the project answers, the
 view says it is not described yet (POLL-15): `described` false and a note saying so (a project
 whose plugins have no source is described once its catalog is in). The plugins' tie and map filters
-are a plugin's code too: a view is composed by a thread of its own, outside the service's locks,
-each filter's jq killed after 5 s (a note naming the plugin), and a view that cannot be composed
+are a plugin's code too: each project's view is composed by a thread of that project's own, outside
+the service's locks, so no project's filters hold another's view back; each filter's jq is killed
+after 5 s (a note naming the plugin), and all of them when the service leaves, however it leaves.
+An answer the same as its source's last composes nothing anew, and a view that cannot be composed
 keeps its last, with a note saying why.
 
 **Its API**: one JSON line a request, as the session daemon's, each answered in order on the
@@ -1189,7 +1191,7 @@ connection's own, so a client that does not read holds nothing of the service's.
 | `get {project}` | the view as last composed, without waiting (POLL-14) |
 | `subscribe {project}` | the view now, then again on the connection each time it changes (POLL-16) |
 | `want {project, plugin?, source?, seconds?}` | nothing; lasts while the connection is open (POLL-06..POLL-08) |
-| `refresh {project, plugin?, source?}` | once each source called has answered or been killed (POLL-17) |
+| `refresh {project, plugin?, source?}` | the view, once each source called has answered or been killed (POLL-17) and the view has them; where it is still being composed 15 s later, as it was, with a note saying so |
 | `action {project, plugin, name, arg}` | done, or its message; then that plugin's sources are refreshed (POLL-18). An action of a plugin not enabled, or not registered, is refused (POLL-19) |
 
 It takes nothing else from a client: a project of its projects directory, names of what the

@@ -197,10 +197,10 @@ class Api:
             raise Die(f"Plugin '{self.name}': registers the {what} '{name}' twice.")
 
     def _argv(self, what: str, argv) -> list[str]:
-        if isinstance(argv, (str, bytes)) or not isinstance(argv, (list, tuple)) or not argv \
-                or not all(isinstance(a, str) for a in argv):
+        command = _command(argv, self.dir)
+        if command is None:
             raise Die(f"Plugin '{self.name}': {what} takes a command as a list of strings, not {argv!r}.")
-        return _command(argv, self.dir)
+        return command
 
     def declarations(self) -> dict:
         """What the view carries of the plugin's to the web UI: its commands, its server and its
@@ -515,8 +515,9 @@ def part(name: str, result, who: str, directory: Path | None = None, declares_on
             out["notes"].append(f"{who}: returned a status command (on_status), but its plugin declares one with "
                                 "api.on_status: the declared one stands, the source's is left out.")
         elif key == "on_status":
-            if isinstance(value, list) and value and all(isinstance(a, str) for a in value):
-                out[key] = {name: _command(value, directory)}
+            command = _command(value, directory)
+            if command is not None:
+                out[key] = {name: command}
             else:
                 wrong.append(key)
         elif key == "notes":
@@ -539,8 +540,11 @@ def part(name: str, result, who: str, directory: Path | None = None, declares_on
     return out
 
 
-def _command(argv, directory: Path | None) -> list[str]:
-    """A plugin's command, a relative path as its first word taken in the plugin's `directory`."""
+def _command(argv, directory: Path | None) -> list[str] | None:
+    """A plugin's command, a relative path as its first word taken in the plugin's `directory`; None
+    where `argv` is not a command (a non-empty list or tuple of strings)."""
+    if not isinstance(argv, (list, tuple)) or not argv or not all(isinstance(a, str) for a in argv):
+        return None
     argv = list(argv)
     if "/" in argv[0] and not os.path.isabs(argv[0]) and directory is not None:
         argv[0] = str(Path(directory) / argv[0])

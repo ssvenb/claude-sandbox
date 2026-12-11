@@ -66,6 +66,40 @@ def test_register_keeps_the_sources_actions_filters_and_declarations(loaded):
                                 "servers": {"p": ["/abs/vscode.py"]}, "on_status": {"p": [f"{d}/host/notify.py"]}}
 
 
+def test_the_declared_commands_are_resolved_as_a_sources_status_command_is(loaded):
+    """api.command, api.server and api.on_status take a tuple as a list; a relative path is the
+    plugin's own, an absolute path and a bare command stay as they are (one resolution: part's too)."""
+    a = loaded("""
+        def register(api):
+            api.command("rel", ("host/c.py", "x"))
+            api.command("bare", ["git"])
+            api.server(("host/s.py",))
+            api.on_status(["/abs/n.py"])
+    """)
+    d = str(loaded.root / "p")
+    assert a.declarations() == {"commands": {"p": {"rel": [f"{d}/host/c.py", "x"], "bare": ["git"]}},
+                                "servers": {"p": [f"{d}/host/s.py"]}, "on_status": {"p": ["/abs/n.py"]}}
+
+
+@pytest.mark.parametrize("argv, directory, command", [
+    (["host/x.py", "a"], Path("/plugins/p"), ["/plugins/p/host/x.py", "a"]),
+    (("host/x.py",), Path("/plugins/p"), ["/plugins/p/host/x.py"]),
+    (["host/x.py"], None, ["host/x.py"]),
+    (["/abs/x.py"], Path("/plugins/p"), ["/abs/x.py"]),
+    (["git", "status"], Path("/plugins/p"), ["git", "status"]),
+    ([], Path("/plugins/p"), None),
+    ("host/x.py", Path("/plugins/p"), None),
+    (b"x", Path("/plugins/p"), None),
+    (["x", 1], Path("/plugins/p"), None),
+    (None, Path("/plugins/p"), None),
+    ({"x": 1}, Path("/plugins/p"), None),
+])
+def test_a_plugins_command_is_checked_and_resolved_in_one_place(argv, directory, command):
+    """What api.command, api.server, api.on_status and a source's on_status share: None for what
+    is not a non-empty list of strings, else the command, a relative path the plugin's own."""
+    assert api._command(argv, directory) == command
+
+
 def test_a_plugin_without_sources_or_declarations_declares_nothing(loaded):
     assert loaded("def register(api): pass\n").declarations() == {"commands": {}, "servers": {}, "on_status": {}}
 
@@ -90,7 +124,12 @@ def test_a_plugin_without_sources_or_declarations_declares_nothing(loaded):
     ("api.command('c', 'ls -l')", "Plugin 'p': command 'c' takes a command as a list of strings, not 'ls -l'."),
     ("api.command('c', [])", "command 'c' takes a command as a list of strings"),
     ("api.command('c', ['x']); api.command('c', ['y'])", "Plugin 'p': registers the command 'c' twice."),
+    ("api.command('c', b'ls')", "Plugin 'p': command 'c' takes a command as a list of strings, not b'ls'."),
+    ("api.command('c', None)", "Plugin 'p': command 'c' takes a command as a list of strings, not None."),
     ("api.server(['a', 1])", "Plugin 'p': server takes a command as a list of strings"),
+    ("api.server(())", "Plugin 'p': server takes a command as a list of strings, not ()."),
+    ("api.on_status('notify.py')", "Plugin 'p': on_status takes a command as a list of strings, not 'notify.py'."),
+    ("api.on_status([])", "Plugin 'p': on_status takes a command as a list of strings, not []."),
     ("api.server(['a']); api.server(['b'])", "Plugin 'p': declares a server twice."),
     ("api.on_status(['a']); api.on_status(['b'])", "Plugin 'p': declares a status command twice."),
 ])
@@ -132,6 +171,8 @@ def test_a_sources_part_is_of_its_shape():
     # A command of the plugin's own, as api.on_status takes it: relative to its directory.
     (["host/notify.py", "https://h", "generic"], {"on_status": {"p": ["/plugins/p/host/notify.py", "https://h", "generic"]}}),
     (["/usr/bin/logger", "x"], {"on_status": {"p": ["/usr/bin/logger", "x"]}}),
+    (["logger", "x"], {"on_status": {"p": ["logger", "x"]}}),
+    (("host/notify.py",), {"on_status": {"p": ["/plugins/p/host/notify.py"]}}),
     (None, {}),
     ([], {"notes": [f"{WHO}: left out what is not its part of the view: on_status."]}),
     ("notify.py", {"notes": [f"{WHO}: left out what is not its part of the view: on_status."]}),

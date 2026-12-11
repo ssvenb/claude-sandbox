@@ -33,8 +33,8 @@ export function onBranch(said: ProjectInfo | undefined, branch: string): Item[] 
 /** The items on a session's row, while it is its run's holder: what plugins tied to its run, the
  *  pull requests on the branch it works on (WEB-161); then what it carries itself. While it runs,
  *  what is on its branch is on the branch's heading in running now instead (WEB-163), and so is
- *  its demo (an item marked `demo`): never on its window (WEB-32, WEB-209), nowhere while its
- *  branch is not known (WEB-211). What else it carries stays on its window. */
+ *  its demo (an item marked `demo`): never on its window (WEB-32, WEB-229), nowhere while its
+ *  branch is not known (WEB-231). What else it carries stays on its window. */
 export function tiedItems(state: AppState, plugins: Plugins, s: Session): Item[] {
   const said = s.project ? plugins[s.project] : undefined;  // a project group's has no plugins
   const own = s.exit === null ? otherLiveItems(s) : liveItems(s);
@@ -46,7 +46,7 @@ export function tiedItems(state: AppState, plugins: Plugins, s: Session): Item[]
 }
 
 /** A branch in running now: its pull requests, then the demos of the sessions running on it (a
- *  **demo** tag each: WEB-209), and those sessions ("": not known yet, with no items: WEB-211). */
+ *  **demo** tag each: WEB-229), and those sessions ("": not known yet, with no items: WEB-231). */
 export interface RunningBranch {
   branch: string;
   items: Item[];

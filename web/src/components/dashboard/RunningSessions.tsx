@@ -30,9 +30,9 @@ interface Props {
 
 /** The left of the board: what is running now on the projects, a window per session under its
  *  project group, its project and its branch, with the branch's pull request on its heading and
- *  beside it a **demo** tag for each of its sessions' demos, opening it (WEB-31, WEB-163, WEB-209,
- *  WEB-210), whose tab is its session's, to close with it; a session on no known branch yet under its project after the branches, its demo shown
- *  nowhere here (WEB-166, WEB-211). */
+ *  beside it a **demo** tag for each of its sessions' demos, opening it (WEB-31, WEB-163, WEB-229,
+ *  WEB-230), whose tab is its session's, to close with it; a session on no known branch yet under its project after the branches, its demo shown
+ *  nowhere here (WEB-166, WEB-231). */
 export function RunningSessions({ clusters, itemsOf, startedBy, roles = [] }: Props) {
   const { openItem } = useDashboardActions();
   const windows = (sessions: Session[]) => (

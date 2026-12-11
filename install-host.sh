@@ -6,7 +6,8 @@
 #   --user NAME           who runs the sandboxes: through Docker's broker, set up for them
 #   --checkout DIR        NAME's checkout: the units the drivers' manifests (this copy's drivers/*/driver.json)
 #                         mark `system`, as system units of DIR run as NAME, for a NAME without a
-#                         systemd user session (a web UI that is a system service)
+#                         systemd user session (a web UI that is a system service), and a polkit rule
+#                         letting NAME restart them (the web UI's Update and restart)
 #   --remove-from-docker-group  take NAME out of the docker group (root on this host): the broker does without it
 #   --sysbox-version V    install Sysbox V (e.g. 0.7.1), not its latest, in place of another; fails if it does not
 #   --sysbox-sha256 HASH  the .deb's sha256: refused when it differs (needs --sysbox-version)
@@ -167,6 +168,7 @@ fi
 step "Docker broker"
 broker_dir=${SANDBOX_BROKER_DIR:-/usr/local/lib/claude-sandbox}
 unit_dir=${SYSTEMD_UNIT_DIR:-/etc/systemd/system}
+polkit_dir=${POLKIT_RULES_DIR:-/etc/polkit-1/rules.d}
 in_docker_group() { id -nG "$USER_NAME" | tr ' ' '\n' | grep -qx docker; }
 # write_if_changed <file>: stdin into <file> (mode 644), unless it says that already; CHANGED=1 if not.
 write_if_changed() {
@@ -269,6 +271,16 @@ if [ -n "$CHECKOUT" ]; then
         warn "$USER_NAME also has a user unit $unit beside the system one: run ./install.sh as $USER_NAME, which disables it."
       fi
     done
+    # The web UI's Update and restart runs as NAME and restarts these units (WEB-236): polkit lets
+    # NAME restart them, nothing else (INST-96, INST-97). polkitd reads rules.d as it changes.
+    names=$(for row in "${units[@]}"; do printf '%s ' "${row%%$'\t'*}"; done)
+    if [ -d "$polkit_dir" ]; then
+      text=$(python3 -I "$installer" polkit-rule "$here" "$USER_NAME") || exit 1
+      write_if_changed "$polkit_dir/50-claude-sandbox.rules" <<<"$text"
+      ok "$USER_NAME may restart ${names% } (polkit: $polkit_dir/50-claude-sandbox.rules)"
+    else
+      warn "No polkit rules here ($polkit_dir: no polkit, or one older than 0.106): $USER_NAME cannot restart ${names% }, so Update and restart says so; after an update, run: sudo systemctl restart ${names% }"
+    fi
   fi
 fi
 

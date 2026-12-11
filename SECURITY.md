@@ -53,6 +53,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **INST-82** install-host.sh shall take the units it registers from the driver manifests of the copy it runs from, never from `--checkout DIR`, which NAME can write.
 - **INST-83** install-host.sh shall write each system unit of a driver to run as NAME (`User=NAME`), taking nothing from the driver's manifest but the unit's name, description, command (a path inside the driver's directory) and the units it starts after.
 - **INST-85** If the checkout directory install-host.sh builds a system unit's command from is not an absolute path, then install-host.sh shall stop with an error message before writing any unit, checked where the unit's command is built and not only where `--checkout DIR` is read: an absolute command keeps systemd's prefixes (`+`, `!`, …) out of `ExecStart=`.
+- **INST-97** The polkit rule install-host.sh writes (INST-96) shall grant NAME only the verb `restart` of `org.freedesktop.systemd1.manage-units`, only for the system units its own copy's manifests mark `system`, which already run as NAME: not start, stop, enable or any other unit, and with the user and units JSON-quoted.
 
 ## Authentications › The authentication file
 

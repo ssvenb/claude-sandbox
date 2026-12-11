@@ -303,3 +303,23 @@ def test_inside_the_unit_of_the_cgroup_and_no_other(tmp_path, monkeypatch):
     (tmp_path / "cgroup").write_text("0::/system.slice/a.service\n")
     monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "cgroup"))
     assert installer.inside("a.service") and not installer.inside("b.service")
+
+
+def test_the_polkit_rule_lets_the_user_restart_exactly_its_system_units():
+    """INST-96, INST-97: the verb restart alone, of the units named, for the user named, quoted as JSON."""
+    text = installer.polkit_rule("svc", ["a.service", 'b"c.service'])
+    assert text.startswith("// install-host.sh's:")
+    assert 'action.id == "org.freedesktop.systemd1.manage-units"' in text
+    assert 'subject.user == "svc"' in text and 'action.lookup("verb") == "restart"' in text
+    assert '["a.service", "b\\"c.service"].indexOf(action.lookup("unit")) >= 0' in text
+    assert "polkit.Result.YES" in text and text.count("action.lookup(\"verb\")") == 1
+
+
+def test_install_host_s_polkit_rule_names_the_units_it_registers(tmp_path, capsys):
+    """INST-96: installer.py's polkit-rule operation, as install-host.sh calls it."""
+    root = tmp_path / "root"
+    drivers(root, o={"units": [{"name": "o.service", "command": "serve.sh", "system": True},
+                               {"name": "u.service", "command": "serve.sh"}]})
+    assert installer.main(["polkit-rule", str(root), "svc"]) == 0
+    out = capsys.readouterr().out
+    assert '["o.service"]' in out and "u.service" not in out

@@ -15,6 +15,7 @@ environment exists, and install-host.sh as root from its own copy, which needs n
     installer.py system-units ROOT [CHECKOUT]  install-host.sh: the manifests checked; with CHECKOUT, the
                                                units it registers there, one a line: NAME<TAB>COMMAND
     installer.py system-unit ROOT UNIT CHECKOUT USER PATH   install-host.sh: that system unit's text
+    installer.py polkit-rule ROOT USER         install-host.sh: the polkit rule letting USER restart them
 """
 from __future__ import annotations
 
@@ -588,6 +589,21 @@ def system_units(drivers: list[Driver], checkout: Path) -> list[tuple[Driver, di
     return found
 
 
+def polkit_rule(user: str, units: list[str]) -> str:
+    """A polkit rule letting USER restart these system units, and do nothing else with them or any
+    other (INST-96, INST-97): the web UI's Update and restart, as USER (WEB-236). JSON-quoted."""
+    return ("// install-host.sh's: lets " + user + " restart the claude-sandbox system units run as "
+            + user + " (Update and restart), and nothing else.\n"
+            "polkit.addRule(function (action, subject) {\n"
+            '  if (action.id == "org.freedesktop.systemd1.manage-units" &&\n'
+            f"      subject.user == {json.dumps(user)} &&\n"
+            '      action.lookup("verb") == "restart" &&\n'
+            f'      {json.dumps(units)}.indexOf(action.lookup("unit")) >= 0) {{\n'
+            "    return polkit.Result.YES;\n"
+            "  }\n"
+            "});\n")
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
         print(__doc__, file=sys.stderr)
@@ -615,6 +631,11 @@ def main(argv: list[str]) -> int:
                     sys.stdout.write(system_unit(u, command, user, path))
                     return 0
             raise Refused(f"no driver declares the system unit {unit}")
+        elif op == "polkit-rule":
+            if CONTROL.search(argv[2]):  # the comment's line: a line break would add code to root's rule
+                raise Refused("the user's name has a control character: no polkit rule is written with it")
+            names = [u["name"] for d in drivers for u in d.get("units") if u["system"]]
+            sys.stdout.write(polkit_rule(argv[2], names))
         else:
             print(__doc__, file=sys.stderr)
             return 2

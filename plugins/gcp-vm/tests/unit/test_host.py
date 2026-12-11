@@ -138,9 +138,9 @@ def test_refuses_a_directory_for_the_runs_that_is_not_its_own(vm_sb, hosted, cap
 def test_needs_ssh_on_this_machine(vm_sb, hosted, capfd, tmp_path):
     bare = tmp_path / "no-ssh"  # every command of the stage's PATH but ssh
     bare.mkdir()
-    for d in reversed(vm_sb.env["PATH"].split(os.pathsep)):
+    for d in vm_sb.env["PATH"].split(os.pathsep):  # the first of a name on PATH, as a lookup finds it
         for tool in os.scandir(d) if os.path.isdir(d) else []:
-            if tool.name != "ssh" and not (bare / tool.name).exists():
+            if tool.name != "ssh" and not os.path.lexists(bare / tool.name):
                 os.symlink(tool.path, bare / tool.name)
     with pytest.raises(StageFailed):
         hosted("gcp-vm", **settings(PATH=f"{os.path.dirname(sys.executable)}:{bare}"))

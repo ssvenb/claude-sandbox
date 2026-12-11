@@ -240,7 +240,7 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 
 | Type | Named by | Fields |
 |------|----------|--------|
-| `github-app` | a `github-app` entry of a role's `.auth["<group>"]`, or of a project group's `pollTokens` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server), `username` (what git and `gh` in the container authenticate as; default: the App's bot) |
+| `github-app` | a `github-app` entry of a role's `.auth["<group>"]`, or of a project group's `pollTokens` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server). git and `gh` in the container authenticate as the App's bot, with the token alone (GH-04, GH-06): an entry's `username`, which they once took, is ignored |
 | `gcp-service-account` | a `gcp-service-account` entry of a role's `.auth["<group>"]`, a route's `auth.credential` (`upstream-proxy`), `.plugins["gcp-vm"].auth` | `serviceAccount`; optional `project`, `credentialFile` (a workload identity federation config, used instead of your application default credentials) |
 | `api-key` | a route's `auth.credential` (`upstream-proxy`), a deepseek profile's `auth` | `key` |
 | `oauth2-client` | a route's `auth.credential` (`upstream-proxy`) | `tokenUrl`, `clientId`, `clientSecret`; optional `audience` |

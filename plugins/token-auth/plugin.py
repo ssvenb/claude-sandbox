@@ -205,7 +205,7 @@ def mint_gcp(env) -> str:
 def _host_env(env) -> dict:
     """What a minter runs with of the configuration's environment: this machine's own (PATH, HOME,
     a proxy, GITHUB_API_URL), none of the kinds' variables but those it is handed."""
-    skip = {"GH_AUTH", "GH_APP_ID", "GH_PRIVATE_KEY_FILE", "GH_HOST", "GH_USERNAME", "GH_ACCESS", "GH_PERMISSIONS",
+    skip = {"GH_AUTH", "GH_APP_ID", "GH_PRIVATE_KEY_FILE", "GH_HOST", "GH_ACCESS", "GH_PERMISSIONS",
             "GCP_AUTH", "GCP_SERVICE_ACCOUNT", "GCP_PROJECT", "GCP_CREDENTIAL_FILE", "PROJECT_CONFIG_JSON"}
     return {k: v for k, v in env.items() if k not in skip}
 

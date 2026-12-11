@@ -14,8 +14,7 @@
         "privateKeyFile"
       ],
       "optional": [
-        "host",
-        "username"
+        "host"
       ],
       "secrets": []
     },
@@ -120,8 +119,7 @@
           "fills": {
             "appId": "GH_APP_ID",
             "privateKeyFile": "GH_PRIVATE_KEY_FILE",
-            "host": "GH_HOST",
-            "username": "GH_USERNAME"
+            "host": "GH_HOST"
           }
         },
         "gcp-service-account": {
@@ -224,8 +222,7 @@
           "fills": {
             "appId": "GH_APP_ID",
             "privateKeyFile": "GH_PRIVATE_KEY_FILE",
-            "host": "GH_HOST",
-            "username": "GH_USERNAME"
+            "host": "GH_HOST"
           }
         },
         "gcp-service-account": {

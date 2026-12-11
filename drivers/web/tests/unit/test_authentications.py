@@ -27,7 +27,7 @@ def sent(entries):
 def test_without_a_file_there_are_no_authentications(file):
     got = a.read_auth()
     assert (got["file"], got["exists"], got["config"], got["files"]) == (str(file), False, {}, {})
-    assert got["types"]["github-app"] == {"required": ["appId", "privateKeyFile"], "optional": ["host", "username"], "secrets": []}
+    assert got["types"]["github-app"] == {"required": ["appId", "privateKeyFile"], "optional": ["host"], "secrets": []}
 
 
 @pytest.mark.parametrize("text, error", [("{not json", "not valid JSON"), ("[]", "must hold a JSON object")])

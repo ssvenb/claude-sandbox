@@ -88,9 +88,24 @@ def test_token_auth_builds_in_and_sets_up_only_the_configured_kinds(hosted, root
 
 
 def test_github_app_never_passes_the_key(hosted, root, key):
-    """TOK-59, NB: nothing of the App's authentication reaches the container."""
-    s = hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key, GH_HOST="ghe.example.com", GH_USERNAME="bot")
+    """TOK-59: nothing of the App's authentication reaches the container."""
+    s = hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key, GH_HOST="ghe.example.com")
     assert s.report.spec == ["env:TOKEN_AUTH_KINDS=github-app"]
+
+
+def test_a_github_app_entrys_old_username_is_no_field_and_fills_nothing(sb):
+    """AUTH-16: git and gh authenticate as the App's bot, with the token alone; an entry still
+    holding `username` is taken, its username ignored."""
+    from interfaces.driver.host import auth
+    file = sb.home / ".config/claude-sandbox/auth.json"
+    file.parent.mkdir(parents=True)
+    file.write_text(json.dumps({"coder": {"type": "github-app", "appId": "7", "username": "bot"}}))
+    file.chmod(0o600)
+    assert auth.types({"PLUGIN_ROOT": str(REPO / "plugins"), "AGENT_ROOT": str(REPO / "agents")})["github-app"]["optional"] == ("host",)
+    found = {p.name: p for p in plugins.discover(REPO / "plugins")}
+    env = {"HOME": str(sb.home), "GH_AUTH": "coder"}
+    assert auth.apply_auth(env, [("token-auth", found["token-auth"].settings)]) == ["coder"]
+    assert env["GH_APP_ID"] == "7" and not any("bot" in v for v in env.values())
 
 
 def test_github_app_needs_the_key_file(hosted, root, sb, capfd):

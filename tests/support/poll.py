@@ -40,6 +40,7 @@ class World:
         self.file, self.log = tmp / "world.json", tmp / "calls.log"
         self.projects = tmp / "projects"
         self.projects.mkdir()
+        self.keep_files = False  # a project's file a driver's test wrote is left as it is
         self.data = {"paths": {"projects_dir": str(self.projects), "auth_file": str(tmp / "auth.json")},
                      "catalog": {}, "source": {}, "action": {}}
         self.save()
@@ -61,8 +62,8 @@ class World:
     def project(self, name="p", sources=(("lister", "pulls", 3600),), plugins=None, **more):
         """Project `name`: its file, a catalog with `sources` ((plugin, name, seconds), each answering
         a list item), the plugins listed in `plugins` (default: those of the sources)."""
-        if not (self.projects / f"{name}.json").exists():  # a project's file a test wrote is left as it is
-            (self.projects / f"{name}.json").write_text("{}")
+        if not (self.keep_files and (self.projects / f"{name}.json").exists()):
+            (self.projects / f"{name}.json").write_text("{}")  # (rewritten: a change to it, POLL-05)
         names = plugins or list(dict.fromkeys(s[0] for s in sources))
         catalog = {"agent": "claude", "repo": "https://x/r", "checkout": "/m/*-{run_id}",
                    "plugins": [{"name": n, "declarations": {}, "filters": [], "notes": [], "actions": ["close"]} for n in names],
@@ -145,7 +146,7 @@ class Served:
         from services.poll.host import client as poll_client
         self.world = World.made(tmp, monkeypatch)
         if env is not None:
-            self.world.projects = Path(env["SANDBOX_PROJECTS_DIR"])
+            self.world.projects, self.world.keep_files = Path(env["SANDBOX_PROJECTS_DIR"]), True
             self.world.data["paths"] = views.identity(env)
             self.world.save()
             folder = folder or daemon.state_dir(env)

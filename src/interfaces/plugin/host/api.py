@@ -307,11 +307,11 @@ class Run(Helpers):
     on_exit (`fn()`) and die are the sandbox service's (spec.py); a later hook sees `env` as it is
     then. `token` and `has_token` ask the token interface, in the run's configuration."""
 
-    def __init__(self, stage, name: str, directory: Path, env: dict, tokens: Tokens | None = None):
+    def __init__(self, stage, name: str, directory: Path, env: dict, tokens: Tokens):
         super().__init__(stage, f"Plugin '{name}'", env)
         self.name = name
         self.dir = Path(directory)
-        self.tokens = tokens if tokens is not None else Tokens(without_role=False)
+        self.tokens = _tokens(tokens, without_role=False)
 
     def token(self, kind: str, which: str = "repo") -> str | None:
         """A token of the authentication type `kind` for the run (`which`: "repo", "all" or
@@ -425,13 +425,13 @@ class View:
     REPO_URL; `name` and `dir` the plugin's; `note(text)` one line shown with the project;
     `token(type)` a token of the project's configuration without a role."""
 
-    def __init__(self, name: str, directory: Path, env: dict, tokens: Tokens | None = None):
+    def __init__(self, name: str, directory: Path, env: dict, tokens: Tokens):
         self.name = name
         self.dir = Path(directory)
         self.env = {k: v for k, v in env.items() if k not in RUN_ONLY} | {"PLUGIN_NAME": name, "PLUGIN_DIR": str(directory)}
         self.repo = self.env.get("REPO_URL") or ""
         self.notes: list[str] = []
-        self.tokens = tokens if tokens is not None else Tokens(without_role=True)
+        self.tokens = _tokens(tokens, without_role=True)
 
     def token(self, kind: str, which: str = "repo", note: bool = True) -> str | None:
         """A token of the authentication type `kind` for the project's configuration without a role,
@@ -461,7 +461,17 @@ class View:
         self.notes.append(str(text))
 
 
-def view_env(api: Api, env: dict, tokens: Tokens | None = None) -> View:
+def _tokens(tokens, without_role: bool) -> Tokens:
+    """The token interface a context is handed: one of the configuration it is made in, never a
+    stand-in that would answer "no token" for want of it (PLG-34)."""
+    if not isinstance(tokens, Tokens):
+        raise TypeError(f"a plugin's context takes the token interface of its configuration (tokens_of), not {tokens!r}")
+    if tokens.without_role != without_role:
+        raise ValueError("a run's context takes a run's token interface, a view's one without a role (tokens_of)")
+    return tokens
+
+
+def view_env(api: Api, env: dict, tokens: Tokens) -> View:
     return View(api.name, api.dir if api.dir is not None else Path(), env, tokens)
 
 
@@ -471,7 +481,8 @@ class SourceCall:
     the view. What failed is a note on it, naming the plugin, the source and why. `tokens`: the
     token interface of the project's configuration without a role (tokens_of)."""
 
-    def __init__(self, api: Api, name: str, env: dict, tokens: Tokens | None = None):
+    def __init__(self, api: Api, name: str, env: dict, tokens: Tokens):
+        tokens = _tokens(tokens, without_role=True)
         source = api.sources[name]
         self.name = api.name
         self.who = f"Plugin '{api.name}': source '{name}'"
@@ -491,9 +502,10 @@ class SourceCall:
         return out
 
 
-def call_action(api: Api, name: str, env: dict, arg: str, tokens: Tokens | None = None) -> None:
+def call_action(api: Api, name: str, env: dict, arg: str, tokens: Tokens) -> None:
     """The plugin's action `name` with `arg`, in a process of its own killed after TIMEOUT: returns
     where it did it; Die with its message where it raised, or it has no such action (PLG-27, PLG-28)."""
+    tokens = _tokens(tokens, without_role=True)
     fn = api.actions.get(name)
     if fn is None:
         raise Die(f"Plugin '{api.name}' has no action '{name}'.")

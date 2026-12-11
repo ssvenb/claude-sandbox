@@ -857,6 +857,17 @@ its group's `pollTokens`, TOK-54). token-auth answers a run from its role's entr
 never the one from the other (TOK-55); a `pollTokens` github-app entry's permissions are its own
 `access`/`permissions`, default `write`, as a role's (TOK-56). It keeps a role-less token 40 minutes
 in `~/.cache/claude-sandbox/token-auth` (0700, files 0600; TOK-58), as the dashboard's has been kept.
+**The configuration without a role** has one API, the driver interface's: `load_project(env,
+without_role=True)` (`config.py`) loads the system's, the group's and the project's settings and
+takes no role, and its `Project.without_role` is what makes `apply_settings` fill a `withoutRole`
+list's kinds (token-auth's `pollTokens`) and `plugins.resolve` enable a plugin by one, and never by a
+role's list (AUTH-18, PLG-05, TOK-55). Whatever describes a project's view (`run.sh --web` and
+`--web-action` now, the polling service's jobs from phase 3) loads it so, then builds the view's
+token interface from the plugins enabled there, `tokens_of(loaded, root, env, without_role=True)`
+(`api.py`), and hands it to every `SourceCall` and `call_action`: a required argument, which refuses
+a run's interface or none, so no view is left with a silent "no token". A run's is `host_callbacks`'s,
+`tokens_of(..., without_role=False)`.
+
 No enabled provider: the answer is none, with why (PLG-35, PLG-36), and the consumer goes on without
 (github: a note on the project, GH-21; no `gh` login in a run, GH-11). The run's token reaches the
 container only as the consumer registers it (`register_credential`, mounted at `/run/credentials`):

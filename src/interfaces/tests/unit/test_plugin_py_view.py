@@ -10,6 +10,9 @@ import pytest
 
 from common.host import Die
 from interfaces.plugin.host import api, plugins
+from services.credentials.host.tokens import Tokens
+
+NONE = Tokens(without_role=True)  # a view's token interface with no provider in it
 
 
 @pytest.fixture
@@ -113,7 +116,7 @@ def test_a_source_gives_its_plugins_part_in_web_shs_shape(loaded):
         def register(api):
             api.source("pulls", 60, pulls)
     """)
-    part = api.SourceCall(a, "pulls", env()).part()
+    part = api.SourceCall(a, "pulls", env(), NONE).part()
     stamped = {"action": "close-pr", "arg": "3", "ask": "Close?", "plugin": "p"}
     assert part == {"lists": [{"title": "Issues", "items": [{"title": "i", "url": "ui", "on_delete": stamped}]}],
                     "run_items": [{"title": "pr", "url": "u3", "branch": "b", "on_delete": stamped}],
@@ -133,7 +136,7 @@ def test_a_sources_view_is_the_projects_without_a_run(loaded, sb):
         def register(api):
             api.source("s", 60, s)
     """.replace("def s", "import json\n        def s", 1))
-    [said] = api.SourceCall(a, "s", env()).part()["notes"]
+    [said] = api.SourceCall(a, "s", env(), NONE).part()["notes"]
     assert json.loads(said) == ["ghe", [1], "dflt", "https://github.com/o/r", "p", str(loaded.root / "p"), False, False, "p"]
 
 
@@ -149,7 +152,7 @@ def test_a_sources_view_is_the_projects_without_a_run(loaded, sb):
 ])
 def test_a_source_that_fails_is_a_note_naming_the_plugin_and_the_source(loaded, body, note):
     a = loaded(f"def s(view):\n    {body}\ndef register(api):\n    api.source('s', 60, s)\n")
-    part = api.SourceCall(a, "s", env()).part()
+    part = api.SourceCall(a, "s", env(), NONE).part()
     assert any(n.startswith(note) for n in part["notes"]), part["notes"]
     assert part["lists"] == [] and part["run_items"] == []
 
@@ -167,7 +170,7 @@ def test_a_source_past_its_timeout_is_killed_with_what_it_started(loaded, sb):
             api.source("s", 60, s, timeout=1)
     """)
     began = time.monotonic()
-    assert api.SourceCall(a, "s", env()).part()["notes"] == ["Plugin 'p': source 's': timed out after 1 s"]
+    assert api.SourceCall(a, "s", env(), NONE).part()["notes"] == ["Plugin 'p': source 's': timed out after 1 s"]
     assert time.monotonic() - began < 10
     pid = int(pidfile.read_text())
     for _ in range(50):
@@ -192,14 +195,14 @@ def test_sources_run_at_once_each_in_a_process_of_its_own(loaded):
                 api.source(n, 60, s)
     """)
     began = time.monotonic()
-    calls = [api.SourceCall(a, n, env()) for n in a.sources]
+    calls = [api.SourceCall(a, n, env(), NONE) for n in a.sources]
     pids = [c.part()["notes"][0] for c in calls]
     assert time.monotonic() - began < 2.5 and len(set(pids)) == 3 and str(os.getpid()) not in pids
 
 
 def test_what_a_source_prints_is_not_its_answer(loaded, capfd):
     a = loaded("def s(view):\n    print('chatter')\n    return {'notes': ['n']}\ndef register(api):\n    api.source('s', 60, s)\n")
-    assert api.SourceCall(a, "s", env()).part()["notes"] == ["n"]
+    assert api.SourceCall(a, "s", env(), NONE).part()["notes"] == ["n"]
     out = capfd.readouterr()
     assert "chatter" in out.err and "chatter" not in out.out
 
@@ -215,7 +218,7 @@ def test_an_action_runs_with_the_items_argument_as_data(loaded, sb):
         def register(api):
             api.action("close-pr", close)
     """)
-    api.call_action(a, "close-pr", env(), "3; rm -rf /")
+    api.call_action(a, "close-pr", env(), "3; rm -rf /", NONE)
     assert done.read_text() == "p 3; rm -rf /"
 
 
@@ -228,9 +231,9 @@ def test_an_action_that_raises_says_its_message_and_one_not_registered_is_refuse
             api.action("close-pr", close)
     """)
     with pytest.raises(Die, match=r"^not a pull request number: x$"):
-        api.call_action(a, "close-pr", env(), "x")
+        api.call_action(a, "close-pr", env(), "x", NONE)
     with pytest.raises(Die, match=r"^Plugin 'p' has no action 'merge'\.$"):
-        api.call_action(a, "merge", env(), "x")
+        api.call_action(a, "merge", env(), "x", NONE)
 
 
 def test_a_call_past_its_timeout_is_killed_then_even_when_collected_later(loaded, sb):
@@ -246,7 +249,7 @@ def test_a_call_past_its_timeout_is_killed_then_even_when_collected_later(loaded
         def register(api):
             api.source("s", 60, s, timeout=1)
     """)
-    call = api.SourceCall(a, "s", env())
+    call = api.SourceCall(a, "s", env(), NONE)
     time.sleep(3.5)  # the bash web.sh run meanwhile
     assert call.part()["notes"] == ["Plugin 'p': source 's': timed out after 1 s"]
     assert not finished.exists()
@@ -261,7 +264,7 @@ def test_a_call_that_ended_in_time_counts_however_late_and_large_its_result(load
         def register(api):
             api.source("s", 60, s, timeout=1)
     """)
-    call = api.SourceCall(a, "s", env())
+    call = api.SourceCall(a, "s", env(), NONE)
     time.sleep(2)
     assert [len(n) for n in call.part()["notes"]] == [200_000, 3]
 
@@ -298,7 +301,7 @@ def test_a_child_that_leaves_the_calls_session_neither_holds_the_call_nor_outliv
             api.source("s", 60, s, timeout=1)
     """)
     began = time.monotonic()
-    assert api.SourceCall(a, "s", env()).part()["notes"] == notes
+    assert api.SourceCall(a, "s", env(), NONE).part()["notes"] == notes
     assert time.monotonic() - began < 5
     pid = int(pidfile.read_text())
     for _ in range(30):
@@ -322,7 +325,7 @@ def test_a_supervisor_that_fails_says_why(loaded, monkeypatch):
             return real()  # the supervisor, which then fails to fork the call
         raise OSError(11, "Resource temporarily unavailable")
     monkeypatch.setattr(os, "fork", fork)
-    [note] = api.SourceCall(a, "s", env()).part()["notes"]
+    [note] = api.SourceCall(a, "s", env(), NONE).part()["notes"]
     assert note == "Plugin 'p': source 's': its supervisor failed: [Errno 11] Resource temporarily unavailable"
 
 
@@ -336,7 +339,7 @@ def test_an_answer_in_time_is_drained_however_late_past_the_grace_it_is_collecte
         def register(api):
             api.source("s", 60, s, timeout=1)
     """)
-    call = api.SourceCall(a, "s", env())
+    call = api.SourceCall(a, "s", env(), NONE)
     time.sleep(1.5)  # past its deadline and the grace
     assert [len(n) for n in call.part()["notes"]] == [200_000, 3]
 
@@ -364,7 +367,7 @@ def test_a_supervisor_that_never_answers_is_killed_once_and_the_call_with_it(loa
     killed, real_kill = [], api._kill
     monkeypatch.setattr(api, "_kill", lambda pid: killed.append(pid) or real_kill(pid))
     began = time.monotonic()
-    call = api.SourceCall(a, "s", env())
+    call = api.SourceCall(a, "s", env(), NONE)
     assert call.part()["notes"] == ["Plugin 'p': source 's': timed out after 1 s, and its supervisor did not say so"]
     assert time.monotonic() - began < 5 and killed == [call._started[0]]
     worker = int(pidfile.read_text())
@@ -391,7 +394,7 @@ def test_a_supervisor_failure_without_a_message_names_its_kind(loaded, monkeypat
             raise error
         return real()
     monkeypatch.setattr(os, "fork", fork)
-    assert api.SourceCall(a, "s", env()).part()["notes"] == [f"Plugin 'p': source 's': {note}"]
+    assert api.SourceCall(a, "s", env(), NONE).part()["notes"] == [f"Plugin 'p': source 's': {note}"]
 
 
 def test_a_failure_without_a_message_names_its_kind():
@@ -453,3 +456,17 @@ def test_an_actions_view_token_is_answered_too(loaded, sb):
     """, name="p")
     api.call_action(p, "close", env(), "7", api.tokens_of({"token": provider, "p": p}, loaded.root, env(), without_role=True))
     assert log.read_text() == "tok 7"
+
+
+@pytest.mark.parametrize("tokens, error", [
+    (None, TypeError), ("tokens", TypeError), (Tokens(without_role=False), ValueError)])
+def test_a_view_is_handed_the_token_interface_of_its_configuration_or_refused(loaded, tokens, error):
+    """No stand-in: a source or an action without the view's token interface (one without a role)
+    would answer "no token" where an enabled provider would give one (#274 review)."""
+    a = loaded("def s(view): pass\ndef act(view, arg): pass\ndef register(api):\n    api.source('s', 60, s)\n    api.action('a', act)\n")
+    with pytest.raises(error):
+        api.SourceCall(a, "s", env(), tokens)
+    with pytest.raises(error):
+        api.call_action(a, "a", env(), "x", tokens)
+    with pytest.raises(error):
+        api.view_env(a, env(), tokens)

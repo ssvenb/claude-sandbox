@@ -1,6 +1,6 @@
 """src/services/poll/host/daemon.py and client.py: the polling service, with a job command of the
 test's own standing for the driver interface's (the service knows no plugin): its API, its
-scheduling, its views and its directory (POLL-02..POLL-20, POLL-22, POLL-23, POLL-25)."""
+scheduling, its views and its directory (POLL-02..POLL-20, POLL-22, POLL-23, POLL-25, POLL-26)."""
 import json
 import os
 import stat
@@ -687,3 +687,28 @@ def test_an_unchanged_answer_queues_no_build_while_one_after_a_failed_build_is_o
     view = blocked.settled()
     assert blocked.builds == [1]
     assert view["notes"] == [] and view["lists"][0]["items"] == [{"title": "y", "url": "u", "mapped": True}]
+
+
+# --- the log --------------------------------------------------------------------------------------
+
+def test_a_failing_catalog_is_logged_once_per_reason(tmp_path, capsys):
+    """POLL-26: the project's name and why on standard error, unless its previous catalog failed
+    for the same reason."""
+    answers = []
+    stub = types.SimpleNamespace(
+        jobs=types.SimpleNamespace(run=lambda args, timeout: answers.pop(0)),
+        lock=threading.Lock(), changed=types.SimpleNamespace(notify_all=lambda: None),
+        projects_dir=str(tmp_path), _compose=lambda p: None)
+    stub._take_catalog = lambda p, catalog: daemon.Daemon._take_catalog(stub, p, catalog)
+    p = daemon.Project("p")
+
+    def catalog(ok, said):
+        answers.append((ok, said))
+        daemon.Daemon._run_catalog(stub, p)
+        return capsys.readouterr().err
+
+    assert catalog(False, "Project config is not JSON") == "❌ polling service: Project 'p': Project config is not JSON\n"
+    assert catalog(False, "Project config is not JSON") == ""
+    assert catalog(False, "no such plugin") == "❌ polling service: Project 'p': no such plugin\n"
+    assert catalog(True, {"sources": [], "plugins": []}) == "" and p.error is None
+    assert catalog(False, "no such plugin") == "❌ polling service: Project 'p': no such plugin\n"

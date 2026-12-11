@@ -787,6 +787,7 @@ about, and keeps each project's **view**: what the dashboard draws beyond the se
 - **POLL-20** The polling service shall keep the views in its memory alone: a service started anew has none.
 - **POLL-21** The polling service shall run every source and action with its own environment (INST-90), less every setting of the sandbox's, never with a client's.
 - **POLL-22** If a client's `SANDBOX_PROJECTS_DIR` or `SANDBOX_AUTH_FILE` resolves to another path than the polling service's, then the polling service shall refuse the client, naming both paths.
+- **POLL-26** If a project's catalog fails, then the polling service shall write to its log (its standard error) the project's name and why, unless the project's previous catalog failed for the same reason: a retry that fails the same way writes nothing.
 
 ## Plugins
 

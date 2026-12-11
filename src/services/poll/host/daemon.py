@@ -683,7 +683,10 @@ class Daemon:
                 except (ValueError, TypeError, KeyError, AttributeError) as e:
                     ok, said = False, f"its catalog is none: {e}"
             if not ok:  # tried again in a while, or once its files change again
-                p.error = f"Project '{p.name}': {said}"
+                error = f"Project '{p.name}': {said}"
+                if error != p.error:  # a retry that fails the same way says nothing (POLL-26)
+                    print(f"❌ polling service: {error}", file=sys.stderr, flush=True)
+                p.error = error
                 p.retry = time.monotonic() + RETRY
                 p.files = {f: signature(f) for f in p.files or [str(Path(self.projects_dir) / f"{p.name}.json")]}
             if not p.gone:

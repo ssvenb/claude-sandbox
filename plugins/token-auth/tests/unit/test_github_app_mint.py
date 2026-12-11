@@ -197,7 +197,7 @@ def test_github_token_all_ignores_the_chosen_permissions(gh_env, monkeypatch):
 
 
 def test_github_granted_says_what_the_token_gets_and_mints_nothing(gh_env, monkeypatch, capsys):
-    """TOK-25: the briefing's source, capped at the installation."""
+    """TOK-60: what the token is granted, the briefing's source (GH-09), capped at the installation."""
     monkeypatch.setenv("GH_PERMISSIONS", json.dumps({"contents": "write", "pages": "write"}))
     api = mint_with(monkeypatch, ["--granted"], granted={"contents": "write", "pages": "read", "metadata": "read"})
     assert json.loads(capsys.readouterr().out) == {"contents": "write", "metadata": "read", "pages": "read"}

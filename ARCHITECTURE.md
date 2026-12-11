@@ -840,7 +840,8 @@ needs them, without either naming the other (PLG-33):
   `api.provide_token("github-app", mint)`. token-auth is the provider of `github-app` and
   `gcp-service-account`. `mint(request)` gets the configuration the request is made in, the
   core's `REPO_URL` and `which` (`"repo"`: the repo's token; `"all"`: every repo of the App,
-  read-only plus issues; `"granted"`: what the repo's token is granted, for a briefing) and returns
+  read-only plus issues; `"granted"`: what the repo's token is granted, for a briefing; `"host"`:
+  the host its tokens are for, github.com or a GitHub Enterprise Server's, minting nothing) and returns
   the token alone, never the authentication it is minted from (TOK-59);
 - a **consumer** asks `run.token(type, which)` in a run's hooks (usually inside a
   `register_credential` function, so the first mint and every refresh ask again) or
@@ -1356,7 +1357,7 @@ sits beside it, each kind in a directory of its own.
 The project is a [uv](https://docs.astral.sh/uv/) project: `uv sync` creates `.venv` from
 `uv.lock`, and `run.sh`, `drivers/web/serve.sh` and the plugins' host scripts (their `python3`) run in
 it. Add a library with `uv add <package>` where it saves code that would otherwise be maintained
-here — `requests` for the GitHub API (`plugins/token-auth/github-app/github.py`), say. Scripts that run
+here — `requests` for the GitHub API (`plugins/github/github.py`), say. Scripts that run
 inside the container use the image's system Python, so they stay standard library.
 
 ## Feature mechanics

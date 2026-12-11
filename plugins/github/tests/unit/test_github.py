@@ -111,6 +111,18 @@ def test_a_run_gets_its_roles_three_tokens_mounted_from_whichever_plugin_provide
     assert credentials_of(s) == {"github-token": "ghs-review", "github-token-all": "ghs --all-review",
                                  "github-permissions": "ghs --granted-review"}
     assert not any("secret" in e or str(github.key) in e for e in s.report.spec)  # TOK-59
+    assert "env:GITHUB_HOST=github.com" in s.report.spec
+
+
+def test_a_groups_run_on_an_enterprise_server_logs_gh_in_to_the_host_its_tokens_are_for(sb, hosted, github, relocated, creds):
+    """#274 review: a project group's run has no repo to tell the host; its tokens' host is the one."""
+    sb.config({"plugins": {"github": {"enabled": True}, "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}})
+    s = hosted("token-auth github", GH_APP_ID="7", GH_PRIVATE_KEY_FILE=github.key, GH_HOST="ghe.example.com")
+    assert "env:GITHUB_HOST=ghe.example.com" in s.report.spec
+    sb.stub("sleep", "exit 1")
+    relocated("github", {"/run/credentials": creds}, REPO_URL="", GITHUB_HOST="ghe.example.com").ok()
+    assert gh_calls(sb)[0] == "auth login --hostname ghe.example.com --with-token"
+    assert helpers(sb, "https://ghe.example.com")[1].endswith("/usr/bin/gh auth git-credential")
 
 
 @pytest.mark.parametrize("plugins_, config", [

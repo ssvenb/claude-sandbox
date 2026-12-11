@@ -10,7 +10,8 @@ A provider is registered only for a configuration its plugin is enabled in (whoe
 Tokens hands it the enabled plugins' providers alone), so only such a provider answers (PLG-34).
 `mint(request)` is handed a Request: the configuration the request is made in (`env`, `config`,
 `without_role`), the core's REPO_URL (`repo`) and `which` ("repo": the repo's token; "all": every
-repo of the App, read-only plus issues; "granted": what the repo's token is granted, for a briefing).
+repo of the App, read-only plus issues; "granted": what the repo's token is granted, for a briefing;
+"host": the host its tokens are for, github.com or a GitHub Enterprise Server's, minting nothing).
 It returns the token alone (a str of one line), never the authentication it is minted from
 (TOK-59); None where it gives none of that type in that configuration; what it raises is a failed
 mint. `gives(request)` says, minting nothing, whether it would answer (a run's consumer asks before
@@ -22,7 +23,7 @@ its message all of it (TOK-11: the run stops with what the minter said).
 """
 from __future__ import annotations
 
-WHICH = ("repo", "all", "granted")
+WHICH = ("repo", "all", "granted", "host")
 
 
 class TokenError(Exception):

@@ -151,6 +151,8 @@ def github_app(request):
     env = request.env
     if not env.get("GH_AUTH"):
         return None
+    if request.which == "host":  # where its tokens are for: the authentication's host, minting nothing
+        return env.get("GH_HOST") or "github.com"
     if not env.get("GH_APP_ID") or not env.get("GH_PRIVATE_KEY_FILE"):
         raise RuntimeError(f"token-auth: github-app authentication '{env['GH_AUTH']}' is not complete (its appId, its private key).")
     access, permissions = entry_permissions(entry(request.config, request.without_role))

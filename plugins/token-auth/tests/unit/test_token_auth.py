@@ -221,6 +221,10 @@ def test_github_app_provides_the_runs_three_tokens_from_its_roles_entry(sb, root
     assert t.token("github-app", "all") == f"gh --all 7 {key} github.com review none https://github.com/o/r"
     assert t.token("github-app", "granted") == f"gh --granted 7 {key} github.com review none https://github.com/o/r"
     assert t.token("gcp-service-account") is None  # PLG-35: none of that kind here
+    # Where its tokens are for, minting nothing: the authentication's host (a GitHub Enterprise Server's).
+    (root / "token-auth/github-app/mint.py").write_text("#!/bin/sh\nexit 1\n")
+    assert t.token("github-app", "host") == "github.com"
+    assert tokens(sb, root, False, GH_PRIVATE_KEY_FILE=key, **{**APP, "GH_HOST": "ghe.example.com"}).token("github-app", "host") == "ghe.example.com"
 
 
 def test_a_view_takes_the_groups_poll_tokens_never_a_roles(sb, root, key):

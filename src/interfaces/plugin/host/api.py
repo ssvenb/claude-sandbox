@@ -314,8 +314,8 @@ class Run(Helpers):
         self.tokens = _tokens(tokens, without_role=False)
 
     def token(self, kind: str, which: str = "repo") -> str | None:
-        """A token of the authentication type `kind` for the run (`which`: "repo", "all" or
-        "granted"), from a plugin enabled in the run that provides them: the token alone, None where
+        """A token of the authentication type `kind` for the run (`which`: "repo", "all",
+        "granted", or "host": where its tokens are for), from a plugin enabled in the run that provides them: the token alone, None where
         none does (PLG-35). What a provider that fails said is raised (TokenError: its message all of
         it, its `reason` the first line, PLG-36), so a credential minted with it fails as its first
         mint or a refresh does."""

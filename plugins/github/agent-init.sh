@@ -7,9 +7,10 @@
 GH_TOKEN_FILE=/run/credentials/github-token
 [ -s "$GH_TOKEN_FILE" ] || { unset GH_TOKEN_FILE; return 0; }
 
-# The run's repo's host (github.com, or a GitHub Enterprise Server's), which gh asks.
+# The run's repo's host (github.com, or a GitHub Enterprise Server's), which gh asks; without a repo
+# (a project group's run), the host the run's tokens are for (GITHUB_HOST, plugin.py's).
 GH_HOST=$(printf '%s\n' "${REPO_URL:-}" | sed -nE 's#^([a-z+]+://)?([^@/]+@)?([^/:]+\.[^/:]+)[/:].*#\3#p' | tr 'A-Z' 'a-z')
-export GH_HOST="${GH_HOST:-github.com}"
+export GH_HOST="${GH_HOST:-${GITHUB_HOST:-github.com}}"
 gh auth login --hostname "$GH_HOST" --with-token <"$GH_TOKEN_FILE"
 gh auth setup-git --hostname "$GH_HOST"
 # git, like bin/gh: every repo with the read-only token (plus issues), the run's own with gh's login (GH-06, GH-07).

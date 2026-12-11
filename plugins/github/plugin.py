@@ -54,6 +54,9 @@ def start(run):
     mint and at every refresh, so a failed one stops the run or is retried as any credential."""
     if not run.has_token(TOKEN):  # GH-11: no gh login, no git credentials, no briefing
         return
+    # The host its tokens are for (a GitHub Enterprise Server's), for gh where the run has no repo
+    # to tell it (a project group's run).
+    run.pass_value("GITHUB_HOST", run.token(TOKEN, "host") or "github.com")
     for name, which in CREDENTIALS:
         run.register_credential(name, REFRESH, partial(_token, run, which))
 

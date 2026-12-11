@@ -57,6 +57,7 @@ def held(tmp_path, monkeypatch):
             time.sleep(0.02)
     finally:
         (tmp_path / "docker-hold").unlink(missing_ok=True)
+        (tmp_path / "hold").unlink(missing_ok=True)
         c.spawn = False
         c.shutdown()
 
@@ -97,12 +98,15 @@ def test_prompts_typed_while_the_sandbox_starts_wait_and_reach_the_agent_in_orde
 
 
 def test_a_session_is_followed_event_by_event_and_listed_as_it_changes(held):
+    (held.tmp / "hold").touch()  # its boot printed whole, its agent not started yet: until the prompt is typed
     s = held.start_run()["session"]
+    held.until(s["id"], lambda snap: any("Cloning into" in e.get("text", "") for e in snap["events"] if e["type"] == "boot"))
     watching = iter(held.watch())
     assert [x["id"] for x in next(watching)["ok"]] == [s["id"]]
     events = iter(held.attach(s["id"]))
     assert next(events)["ok"]["type"] == "snapshot"
-    held.prompt(s["id"], "change it")
+    held.prompt(s["id"], "change it")  # typed while it starts: no boot line after it, the agent's ready still to come
+    (held.tmp / "hold").unlink()
     seen = []
     for message in events:
         seen.append(message["event"]["type"])

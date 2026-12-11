@@ -1,16 +1,26 @@
-"""plugins/token-auth: which kinds it builds in and mints for, and its kinds' host and container
-stages (github-app, gcp-service-account)."""
+"""plugins/token-auth: which kinds it builds in and mints for, its host side (plugin.py: its hooks and
+its token providers) and its container stage (gcp-service-account; github-app has none: gh and git
+are the github plugin's)."""
+import json
 import os
 import shutil
+import stat
+import time
 
 import pytest
 from support.harness import REPO, stage
+from support.plugins import credentials_of
+
+from interfaces.plugin.host import api, plugins
+from services.credentials.host.tokens import TokenError
+from services.sandbox.host.stage import StageFailed
 
 
 def test_token_auth_sets_up_only_the_kinds_it_minted_for(sb):
-    """No kinds: no gh login, no metadata server, nothing told; an unknown one is not sourced."""
+    """No kinds, or github-app alone (its container side is the github plugin's): no gh login, no
+    metadata server, nothing told; an unknown one is not sourced."""
     sb.stub("gh", f'echo "gh $*" >>{sb.tmp}/gh-calls\n')
-    for kinds in ("", "gitlab"):
+    for kinds in ("", "gitlab", "github-app"):
         run = stage(sb, "token-auth", TOKEN_AUTH_KINDS=kinds, PLUGIN_DIR=REPO / "plugins/token-auth")
         assert run.prompt == "" and not (sb.tmp / "gh-calls").exists()
 
@@ -30,168 +40,90 @@ def test_token_auth_gcp_service_account_starts_its_metadata_server_and_briefs_th
     assert "`sa@p.iam.gserviceaccount.com` (project `p`)" in run.prompt and "127.0.0.1:4567" in run.prompt
 
 
-# --- token-auth: the kinds of token, and minting after every host stage ------------------------
+# --- the host stage (plugin.py's on_start) ------------------------------------------------------------
 
 SA = "sandbox@my-proj.iam.gserviceaccount.com"
 
 
-SHOW = "ENABLED_PLUGINS=token-auth\nplugins_host_stage\nprintf '%s\\n' \"${CREDENTIALS[@]}\" \"${STAGE_AFTER_HOST[@]}\""
-
-
-def test_token_auth_without_tokens_installs_and_mints_nothing(sb):
-    run = sb.bash(SHOW + " ''").ok()
-    assert run.builds == {"TOKEN_AUTH_KINDS": ""} and run.env == {} and run.spec == []
-    assert run.out.strip() == ""  # no credential, nothing after the host stages
-
-
-def test_token_auth_builds_in_and_sets_up_only_the_configured_kinds(sb):
-    key = sb.tmp / "app.pem"
-    key.write_text("k")
-    run = sb.bash(SHOW, GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key, GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA).ok()
-    assert run.builds == {"TOKEN_AUTH_KINDS": "github-app gcp-service-account"}
-    assert run.env["TOKEN_AUTH_KINDS"] == "github-app gcp-service-account"
-    assert run.out.splitlines()[1:] == ["github-token 2400 github_auth_mint", "github-token-all 2400 github_auth_mint_all",
-                                    "github-permissions 2400 github_auth_granted", "gcp-token 2400 gcp_auth_mint", "credentials_start"]
-    run = sb.bash(SHOW, GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA).ok()
-    assert run.builds == {"TOKEN_AUTH_KINDS": "gcp-service-account"} and "github" not in run.out
-
-
-def test_token_auth_mints_for_the_runs_repo_without_git_workspace(sb):
-    """The repo a token is scoped to is the core's REPO_URL (the project's): token-auth needs no
-    other plugin to have worked it out first."""
-    origin = "https://github.com/acme/app.git"
+@pytest.fixture
+def root(sb):
+    """A copy of the plugins, token-auth's minters stand-ins that say what they were handed."""
     root = sb.tmp / "plugins"
     root.mkdir()
+    for p in (REPO / "plugins").iterdir():
+        (root / p.name).symlink_to(p)
+    (root / "token-auth").unlink()
     shutil.copytree(REPO / "plugins/token-auth", root / "token-auth")
-    mint = root / "token-auth/github-app/mint.py"
-    mint.write_text('#!/bin/sh\necho "token for ${REPO_URL:-no repo} $*"\n')
+    (root / "token-auth/github-app/mint.py").write_text(
+        '#!/bin/sh\necho "gh${*:+ $*} $GH_APP_ID $GH_PRIVATE_KEY_FILE $GH_HOST $GH_ACCESS ${GH_PERMISSIONS:-none} ${REPO_URL:-norepo}"\n')
+    (root / "token-auth/gcp-service-account/mint.py").write_text(
+        '#!/bin/sh\necho "ya29 $GCP_SERVICE_ACCOUNT ${GCP_CREDENTIAL_FILE:-none}"\n')
+    sb.env["PLUGIN_ROOT"] = str(root)
+    return root
+
+
+@pytest.fixture
+def key(sb):
     key = sb.tmp / "app.pem"
-    key.write_text("k")
-    run = sb.staged("ENABLED_PLUGINS=token-auth\nplugins_host_stage\nstage_run_after_host\n"
-                    'cat "$CREDENTIALS_DIR/github-token" "$CREDENTIALS_DIR/github-token-all"',
-                    PLUGIN_ROOT=root, GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key, REPO_URL=origin).ok()
-    assert run.out.splitlines()[-2:] == [f"token for {origin} ", f"token for {origin} --all"]
-    assert any(m.endswith("/credentials:/run/credentials:ro") for m in run.mounts)
+    key.write_text("-----BEGIN RSA PRIVATE KEY-----\nsecret\n")
+    return key
 
 
-def test_gcp_service_account_registers_a_token_for_the_service_account(sb):
-    run = sb.bash(SHOW, GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA).ok()
-    assert run.env == {"TOKEN_AUTH_KINDS": "gcp-service-account", "GCP_SERVICE_ACCOUNT": SA, "GCP_PROJECT": "my-proj"}
-    assert "gcp-token 2400 gcp_auth_mint" in run.out
+def test_token_auth_without_tokens_installs_and_mints_nothing(hosted, root):
+    """TOK-06."""
+    s = hosted("token-auth")
+    assert s.report.build == ["--build-arg", "TOKEN_AUTH_KINDS="] and s.report.spec == []
 
 
-def fake_minter(sb, body):
-    fake = sb.tmp / "fake-kind"
-    fake.mkdir()
-    (fake / "mint.py").write_text("#!/bin/sh\n" + body)
-    (fake / "mint.py").chmod(0o755)
-    return fake
+def test_token_auth_builds_in_and_sets_up_only_the_configured_kinds(hosted, root, key):
+    """TOK-05: the kinds' tools; github-app's container side is none of token-auth's (it mints
+    nothing for the run itself: whoever asks the token interface registers it)."""
+    s = hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key, GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA)
+    assert s.report.build == ["--build-arg", "TOKEN_AUTH_KINDS=github-app gcp-service-account"]
+    assert [e for e in s.report.spec if e.startswith("env:")] == [
+        "env:TOKEN_AUTH_KINDS=github-app gcp-service-account", f"env:GCP_SERVICE_ACCOUNT={SA}", "env:GCP_PROJECT=my-proj"]
+    assert credentials_of(s) == {"gcp-token": f"ya29 {SA} none"}
+    s = hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key)
+    assert s.report.build == ["--build-arg", "TOKEN_AUTH_KINDS=github-app"] and credentials_of(s) == {}
 
 
-def test_gcp_service_account_mint_runs_the_minter_with_the_account(sb):
-    fake = fake_minter(sb, 'echo "minted for $GCP_SERVICE_ACCOUNT"\n')
-    run = sb.bash(f"ENABLED_PLUGINS=token-auth\nplugins_host_stage\nGCP_AUTH_DIR={fake}\ngcp_auth_mint",
-                  GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA).ok()
-    assert run.out.endswith(f"minted for {SA}\n")
+def test_github_app_never_passes_the_key(hosted, root, key):
+    """TOK-59, NB: nothing of the App's authentication reaches the container."""
+    s = hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key, GH_HOST="ghe.example.com", GH_USERNAME="bot")
+    assert s.report.spec == ["env:TOKEN_AUTH_KINDS=github-app"]
 
 
-def test_gcp_service_account_hands_the_credential_file_to_the_minter(sb):
-    cred = sb.tmp / "wif.json"
-    cred.write_text("{}")
-    fake = fake_minter(sb, 'echo "minted from $GCP_CREDENTIAL_FILE"\n')
-    run = sb.bash(f"ENABLED_PLUGINS=token-auth\nplugins_host_stage\nGCP_AUTH_DIR={fake}\ngcp_auth_mint",
-                  GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA, GCP_CREDENTIAL_FILE=str(cred)).ok()
-    assert run.out.endswith(f"minted from {cred}\n")
-    assert "GCP_CREDENTIAL_FILE" not in run.env
-
-
-def test_gcp_service_account_unreadable_credential_file_fails(sb):
-    sb.plugin("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA, GCP_CREDENTIAL_FILE="/nope.json").dies("not readable")
-
-
-@pytest.mark.parametrize("account, project, outcome", [
-    ("me@gmail.com", None, "must be a service account email"),
-    ("123-compute@developer.gserviceaccount.com", None, "a project."),
-    ("123-compute@developer.gserviceaccount.com", "explicit", "explicit"),
-    (SA, "override", "override"),
-])
-def test_gcp_service_account_account_and_project(sb, account, project, outcome):
-    run = sb.plugin("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=account, GCP_PROJECT=project)
-    if outcome in ("explicit", "override"):
-        assert run.ok().env["GCP_PROJECT"] == outcome
-    else:
-        run.dies(outcome)
-
-
-def test_github_app_needs_the_key_file(sb):
-    sb.plugin("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=sb.tmp / "none.pem").dies(
-        "has no private key yet: upload it in the sandbox settings")
+def test_github_app_needs_the_key_file(hosted, root, sb, capfd):
+    with pytest.raises(StageFailed):
+        hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=sb.tmp / "none.pem")
+    assert "Plugin 'token-auth': github-app authentication 'coder' has no private key yet: upload it in the sandbox settings." \
+        in capfd.readouterr().err
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
-def test_github_app_needs_a_key_file_its_user_can_read(sb):
-    key = sb.tmp / "app.pem"
-    key.write_text("k")
+def test_github_app_needs_a_key_file_its_user_can_read(hosted, root, key, capfd):
     key.chmod(0)
-    sb.plugin("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key).dies("is not readable by")
+    with pytest.raises(StageFailed):
+        hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key)
+    assert "is not readable by" in capfd.readouterr().err
 
 
-def test_github_app_registers_a_token_and_never_passes_the_key(sb):
-    key = sb.tmp / "app.pem"
-    key.write_text("-----BEGIN RSA PRIVATE KEY-----\nsecret\n")
-    run = sb.bash(SHOW, GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key).ok()
-    assert run.env == {"TOKEN_AUTH_KINDS": "github-app", "GH_ACCESS": "write", "GH_HOST": "github.com"}
-    assert "github-token 2400 github_auth_mint" in run.out
-    assert not any("secret" in a or str(key) in a for a in run.spec)
-    run = sb.bash(SHOW, GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key, GH_HOST="ghe.example.com", GH_USERNAME="bot").ok()
-    assert run.env == {"TOKEN_AUTH_KINDS": "github-app", "GH_ACCESS": "write", "GH_HOST": "ghe.example.com", "GH_USERNAME": "bot"}
-
-
-def test_github_app_mint_sees_the_repo_url_set_by_later_plugins(sb):
-    key = sb.tmp / "app.pem"
-    key.write_text("k")
-    fake = fake_minter(sb, 'echo "$GH_APP_ID $GH_PRIVATE_KEY_FILE $GH_HOST $REPO_URL $GH_ACCESS"\n')
-    run = sb.bash(f"ENABLED_PLUGINS=token-auth\nplugins_host_stage\nGITHUB_AUTH_DIR={fake}\n"
-                  "REPO_URL=https://github.com/acme/w.git\ngithub_auth_mint",
-                  GH_AUTH="coder", GH_APP_ID=7, GH_PRIVATE_KEY_FILE=key).ok()
-    assert run.out.endswith(f"7 {key} github.com https://github.com/acme/w.git write\n")
-
-
-@pytest.mark.parametrize("access, outcome", [("review", "review"), ("read", "read"), ("admin", "access must be write, merge, review or read")])
-def test_github_app_token_access_is_the_roles_entrys(sb, access, outcome):
-    """The role's github-app entry says what the repo token may do; the minter and the briefing get it."""
-    key = sb.tmp / "app.pem"
-    key.write_text("k")
-    sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder", "access": access}]}}})
-    run = sb.staged(SHOW, GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key)
-    if outcome in ("review", "read"):
-        assert run.ok().env["GH_ACCESS"] == outcome
-    else:
-        run.dies(outcome)
-
-
-def github_entry(sb, **entry):
-    key = sb.tmp / "app.pem"
-    key.write_text("k")
+def entry_run(sb, hosted, key, **entry):
     sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder", **entry}]}}})
-    return sb.staged(SHOW, GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key)
+    return hosted("token-auth", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key)
 
 
-def test_github_app_permissions_reach_the_minter(sb):
-    """TOK-35: the role's permissions, as the minter takes them; its access stays for the briefing."""
-    run = github_entry(sb, access="read", permissions={"contents": "write"}).ok()
-    assert run.env["GH_ACCESS"] == "read"
-    assert "github-permissions 2400 github_auth_granted" in run.out
-
-
-@pytest.mark.parametrize("permissions, wrong", [
-    ({"contents": "admin"}, "contents: admin"),
-    ({"members": "read"}, "members: read"),
-    (["contents"], "not a map"),
+@pytest.mark.parametrize("entry, wrong", [
+    ({"access": "admin"}, "access must be write, merge, review or read (got: admin)"),
+    ({"permissions": {"contents": "admin"}}, "(wrong: contents: admin)"),
+    ({"permissions": {"members": "read"}}, "(wrong: members: read)"),
+    ({"permissions": ["contents"]}, "not a map"),
 ])
-def test_github_app_permissions_that_are_none_are_refused(sb, permissions, wrong):
-    """TOK-38: only repository permissions, read or write."""
-    github_entry(sb, permissions=permissions).dies(wrong)
+def test_github_app_entries_that_are_none_are_refused(sb, hosted, root, key, capfd, entry, wrong):
+    """TOK-38: only an access it knows, only repository permissions, read or write."""
+    with pytest.raises(StageFailed):
+        entry_run(sb, hosted, key, **entry)
+    assert wrong in capfd.readouterr().err
 
 
 @pytest.mark.parametrize("entry, paths", [
@@ -202,6 +134,131 @@ def test_github_app_permissions_that_are_none_are_refused(sb, permissions, wrong
     ({"permissions": {}, "allowedPaths": ["a/*"]}, None),  # every box unticked: no contents to write
     ({}, None),
 ])
-def test_github_app_hands_on_allowed_paths_only_with_contents_write(sb, entry, paths):
+def test_github_app_hands_on_allowed_paths_only_with_contents_write(sb, hosted, root, key, entry, paths):
     """TOK-40: PUSH_PATHS, the core's, only where the token writes contents."""
-    assert github_entry(sb, **entry).ok().env.get("PUSH_PATHS") == paths
+    env = dict(e.removeprefix("env:").split("=", 1) for e in entry_run(sb, hosted, key, **entry).report.spec if e.startswith("env:"))
+    assert env.get("PUSH_PATHS") == paths
+
+
+def test_gcp_service_account_hands_the_credential_file_to_the_minter(hosted, root, sb):
+    cred = sb.tmp / "wif.json"
+    cred.write_text("{}")
+    s = hosted("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA, GCP_CREDENTIAL_FILE=str(cred))
+    assert credentials_of(s) == {"gcp-token": f"ya29 {SA} {cred}"}
+    assert not any("GCP_CREDENTIAL_FILE" in e for e in s.report.spec)
+
+
+def test_gcp_service_account_unreadable_credential_file_fails(hosted, root, capfd):
+    with pytest.raises(StageFailed):
+        hosted("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA, GCP_CREDENTIAL_FILE="/nope.json")
+    assert "is not readable" in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("account, project, outcome", [
+    ("me@gmail.com", None, "must be a service account email"),
+    ("123-compute@developer.gserviceaccount.com", None, "a project."),
+    ("123-compute@developer.gserviceaccount.com", "explicit", "explicit"),
+    (SA, "override", "override"),
+])
+def test_gcp_service_account_account_and_project(hosted, root, capfd, account, project, outcome):
+    if outcome in ("explicit", "override"):
+        s = hosted("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=account, GCP_PROJECT=project)
+        assert f"env:GCP_PROJECT={outcome}" in s.report.spec
+    else:
+        with pytest.raises(StageFailed):
+            hosted("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=account, GCP_PROJECT=project)
+        assert outcome in capfd.readouterr().err
+
+
+def test_a_failing_gcp_mint_stops_the_run_with_what_the_minter_said(hosted, root, capfd):
+    """TOK-11."""
+    (root / "token-auth/gcp-service-account/mint.py").write_text('#!/bin/sh\necho "mint-gcp-token: no Google login" >&2\nexit 1\n')
+    with pytest.raises(StageFailed):
+        hosted("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA)
+    assert "Could not mint credential 'gcp-token':\nmint-gcp-token: no Google login" in capfd.readouterr().err
+
+
+# --- the token providers ------------------------------------------------------------------------------
+
+def tokens(sb, root, without_role, **env):
+    """token-auth's providers, in the configuration sb.config wrote (a run's, or without a role), its
+    authentication's variables as run.sh fills them (`env`)."""
+    from interfaces.driver.host import config
+    env = sb._env(env)
+    project = config.load_project(env, without_role=without_role)
+    config.apply_settings(env, project)
+    env["PROJECT_CONFIG_JSON"] = json.dumps(project.config or {})
+    [p] = [p for p in plugins.discover(root) if p.name == "token-auth"]
+    return api.tokens_of({"token-auth": api.load(p, root)}, root, env, without_role=without_role)
+
+
+APP = {"GH_APP_ID": "7", "GH_HOST": "github.com", "REPO_URL": "https://github.com/o/r"}
+
+
+def test_github_app_provides_the_runs_three_tokens_from_its_roles_entry(sb, root, key):
+    """TOK-21, TOK-33, TOK-60, TOK-04: the run's repo's token with its role's permissions, every
+    repo's, what the first is granted; the token alone."""
+    sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder", "access": "review"}],
+                                          "pollTokens": [{"kind": "github-app", "auth": "poller", "access": "read"}]}}})
+    t = tokens(sb, root, False, GH_PRIVATE_KEY_FILE=key, **APP)
+    assert t.gives("github-app") and not t.gives("gcp-service-account")
+    assert t.token("github-app") == f"gh 7 {key} github.com review none https://github.com/o/r"
+    assert t.token("github-app", "all") == f"gh --all 7 {key} github.com review none https://github.com/o/r"
+    assert t.token("github-app", "granted") == f"gh --granted 7 {key} github.com review none https://github.com/o/r"
+    assert t.token("gcp-service-account") is None  # PLG-35: none of that kind here
+
+
+def test_a_view_takes_the_groups_poll_tokens_never_a_roles(sb, root, key):
+    """TOK-54, TOK-55, TOK-56: without a role, the group's entry, its own permissions (default write);
+    a role's entry never answers a view, nor a group's a run."""
+    sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder", "access": "read"}],
+                                          "pollTokens": [{"kind": "github-app", "auth": "poller", "permissions": {"issues": "read"}}]}}})
+    t = tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP)
+    assert t.token("github-app") == f'gh 7 {key} github.com write {{"issues": "read"}} https://github.com/o/r'
+    sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}})
+    assert tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP).token("github-app") is None  # no pollTokens: none
+    sb.config({"plugins": {"token-auth": {"pollTokens": [{"kind": "github-app", "auth": "poller"}]}}})
+    assert tokens(sb, root, False, GH_PRIVATE_KEY_FILE=key, **APP).token("github-app") is None  # no tokens: none
+
+
+def test_a_views_token_is_kept_forty_minutes_where_only_its_user_reaches(sb, root, key):
+    """TOK-58: reused while it is younger than 40 minutes, then minted again; 0700, 0600."""
+    mints = sb.tmp / "mints"
+    (root / "token-auth/github-app/mint.py").write_text(f'#!/bin/sh\necho x >>"{mints}"\necho "ghs-$(wc -l <"{mints}" | tr -d " ")"\n')
+    sb.config({"plugins": {"token-auth": {"pollTokens": [{"kind": "github-app", "auth": "poller"}]}}})
+    t = tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP)
+    assert [t.token("github-app"), t.token("github-app")] == ["ghs-1", "ghs-1"]
+    [kept] = (sb.home / ".cache/claude-sandbox/token-auth").iterdir()
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600 and stat.S_IMODE(kept.parent.stat().st_mode) == 0o700
+    old = time.time() - 41 * 60
+    os.utime(kept, (old, old))
+    assert t.token("github-app") == "ghs-2"
+    assert tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **{**APP, "GH_APP_ID": "8"}).token("github-app") == "ghs-3"  # another App
+    # A run's is never kept: each mint, and every refresh, asks GitHub.
+    sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}})
+    run = tokens(sb, root, False, GH_PRIVATE_KEY_FILE=key, **APP)
+    assert [run.token("github-app"), run.token("github-app")] == ["ghs-4", "ghs-5"]
+
+
+def test_a_failed_mint_answers_the_minters_complaint(sb, root, key):
+    """PLG-36: its first line the reason, all of it the message (TOK-11)."""
+    (root / "token-auth/github-app/mint.py").write_text(
+        '#!/bin/sh\necho "mint-gh-token: POST /app/installations/1/access_tokens failed: HTTP 401" >&2\necho "GH_APP_ID must be" >&2\nexit 1\n')
+    sb.config({"plugins": {"token-auth": {"pollTokens": [{"kind": "github-app", "auth": "poller"}]}}})
+    with pytest.raises(TokenError) as e:
+        tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP).token("github-app")
+    assert e.value.reason == "mint-gh-token: POST /app/installations/1/access_tokens failed: HTTP 401"
+    assert str(e.value).endswith("GH_APP_ID must be")
+    assert not (sb.home / ".cache/claude-sandbox/token-auth").exists() or not list((sb.home / ".cache/claude-sandbox/token-auth").iterdir())
+
+
+def test_a_wrong_poll_tokens_entry_is_a_failed_mint_naming_it(sb, root, key):
+    sb.config({"plugins": {"token-auth": {"pollTokens": [{"kind": "github-app", "auth": "poller", "access": "admin"}]}}})
+    with pytest.raises(TokenError, match="access must be write, merge, review or read"):
+        tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP).token("github-app")
+
+
+def test_gcp_service_account_provides_its_token(sb, root):
+    sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "gcp-service-account", "auth": "data"}]}}})
+    t = tokens(sb, root, False, GCP_SERVICE_ACCOUNT=SA)
+    assert t.gives("gcp-service-account") and t.token("gcp-service-account") == f"ya29 {SA} none"

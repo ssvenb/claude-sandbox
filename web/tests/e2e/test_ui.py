@@ -257,11 +257,35 @@ def test_with_nothing_running_each_project_sits_right_under_the_one_before(board
         const {state, plugins} = dashboard, p = state.projects[0];
         plugins[p].lists[0].items = Array.from({length: 12}, (_, i) => ({ref: '#' + i, title: 'Issue ' + i, url: location.origin + '/i/' + i}));
         state.projects = [p, ...['/b', '/c', '/d'].map(q => p + q)];
+        state.project_groups = Object.fromEntries(state.projects.map(q => [q, state.project_groups[p]]));  // one group's columns
         dashboard.render();
     }""")
     boxes = [board.locator(".project").nth(k).bounding_box() for k in range(4)]
     stacked = [(a, b) for a, b in zip(boxes, boxes[1:]) if a["x"] == b["x"]]
     assert stacked and all(abs(b["y"] - (a["y"] + a["height"]) - 12) < 1 for a, b in stacked)  # no row's gap under a short one
+
+
+def test_with_nothing_running_no_project_is_cut_across_columns_and_the_projects_only_scroll_down(board):
+    # WEB-33: the columns sit under each group's heading, not on the side that scrolls; a panel taller than
+    # what is left of the window once cut into strips, one to a column, and the side scrolled sideways.
+    board.set_viewport_size({"width": 1280, "height": 600})
+    board.evaluate("""() => {
+        const {state, plugins} = dashboard, p = state.projects[0];
+        plugins[p].lists[0].items = Array.from({length: 30}, (_, i) => ({ref: '#' + i, title: 'Issue ' + i, url: location.origin + '/i/' + i}));
+        const groups = {[p]: 'work', [p + '/b']: 'work', [p + '/c']: 'home', [p + '/d']: 'home', [p + '/e']: 'play', [p + '/f']: 'play'};
+        state.groups = ['work', 'home', 'play'];
+        state.projects = Object.keys(groups);
+        state.project_groups = groups;
+        dashboard.render();
+    }""")
+    assert board.locator(".board.quiet h3.cluster").all_text_contents() == ["work", "home", "play"]
+    side = ".board.quiet .projects"
+    assert board.eval_on_selector(side, "e => e.scrollWidth <= e.clientWidth")  # never sideways
+    assert board.eval_on_selector(side, "e => e.scrollHeight > e.clientHeight")  # taller than the window: it scrolls down
+    rects = board.eval_on_selector_all(".project", "ps => ps.map(p => p.getClientRects().length)")
+    assert rects == [1] * 6  # each panel whole, in one column
+    boxes = [board.locator(".project").nth(k).bounding_box() for k in range(6)]
+    assert boxes[0]["height"] > 600 and all(b["height"] > 40 for b in boxes)  # the tall one whole, none a strip
 
 
 def test_each_side_of_the_dashboard_scrolls_on_its_own_under_a_chat_bar_that_stays(board):

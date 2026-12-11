@@ -125,13 +125,18 @@ export default function Dashboard() {
                 {!!running.length && <RunningSessions clusters={running} itemsOf={itemsOf} startedBy={byOf} roles={state.roles} />}
                 <aside className="projects">
                   <h2 className="band">Projects</h2>
-                  {clusters.map(({ group, projects }) => [
-                    group && <h3 key={'@' + group} className="cluster" title={`Project group ${group}`}>{group}</h3>,
-                    ...projects.map(project => {
-                      const info = plugins[project];
-                      return <ProjectPanel key={project} project={project} info={info} problem={problemOf(project)} lists={info ? listedIn(state, project, info) : []} ended={endedOf(endedIn(state, project))} />;
-                    }),
-                  ])}
+                  {/* A group's panels in a box of their own, which the columns go in: the side scrolls, the box is as tall as they are. */}
+                  {clusters.map(({ group, projects }) => (
+                    <section key={'@' + group} className="cluster">
+                      {group && <h3 className="cluster" title={`Project group ${group}`}>{group}</h3>}
+                      <div className="panels">
+                        {projects.map(project => {
+                          const info = plugins[project];
+                          return <ProjectPanel key={project} project={project} info={info} problem={problemOf(project)} lists={info ? listedIn(state, project, info) : []} ended={endedOf(endedIn(state, project))} />;
+                        })}
+                      </div>
+                    </section>
+                  ))}
                 </aside>
               </div>
             ) : <NoProjects file={state.projects_file} />}

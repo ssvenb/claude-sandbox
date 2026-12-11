@@ -272,7 +272,7 @@ class Source:
         self.running = False
         self.again = False               # a refresh or an action asked for a call
         self.last: float | None = None   # when its last call started
-        self.started = self.done = 0     # calls started, ended
+        self.ended: float | None = None  # when the last call that ended started
 
     def interval(self, wants) -> float:
         """The shortest of its own interval and the open wants' for it (POLL-06). Its own: what
@@ -537,9 +537,10 @@ class Daemon:
         return {}
 
     def refresh(self, conn, args):
+        asked = time.monotonic()
         p = self.ask(args.get("project"))
         plugin, source = self._names(args)
-        self._refresh(p, self._sources(p, plugin, source))
+        self._refresh(p, self._sources(p, plugin, source), asked)
         return {}
 
     def action(self, conn, args):
@@ -602,16 +603,18 @@ class Daemon:
             raise ValueError(f"No source '{source}'" + (f" of plugin '{plugin}'" if plugin else "") + f" in project '{p.name}'.")
         return found
 
-    def _refresh(self, p: Project, sources: list[Source]) -> None:
-        """Has each of `sources` called at once, and waits until each such call has ended (POLL-17)."""
+    def _refresh(self, p: Project, sources: list[Source], asked: float) -> None:
+        """Has each of `sources` called at once, unless a call that started since it was `asked`
+        runs or ran, and waits until such a call of each has ended (POLL-17)."""
+        def since(t):
+            return t is not None and t >= asked
         with self.lock:
-            targets = []
             for s in sources:
-                s.again = True
-                targets.append((s, s.started + 1))  # the next call: after the one running, if one is
+                if not (since(s.ended) or (s.running and since(s.last))):
+                    s.again = True  # after the one running, if one is
             self.changed.notify_all()
             while not self.closing.is_set() and not p.gone:
-                if all(s.done >= n or p.sources.get((s.plugin, s.name)) is not s for s, n in targets) \
+                if all(since(s.ended) or p.sources.get((s.plugin, s.name)) is not s for s in sources) \
                         and not p.dirty and not p.composing:  # and the view has them
                     return
                 self.changed.wait(1.0)
@@ -642,7 +645,6 @@ class Daemon:
                         due = now if s.again or s.last is None else s.last + s.interval(p.wants)
                         if due <= now:
                             s.running, s.again, s.last = True, False, now
-                            s.started += 1
                             self._start(self._call, p, s)
                         else:
                             wake = min(wake, due)
@@ -694,8 +696,7 @@ class Daemon:
     def _call(self, p: Project, s: Source):
         ok, said = self.jobs.run(["source", p.name, s.plugin, s.name, f"{s.timeout:g}"], s.timeout)
         with self.lock:
-            s.running = False
-            s.done += 1
+            s.running, s.ended = False, s.last
             if ok:
                 try:
                     said = compose.check(said, s.plugin)

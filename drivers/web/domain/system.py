@@ -1,15 +1,20 @@
-"""The server's own update: pull main, run install.sh, restart under systemd."""
+"""The server's own update: pull main, run install.sh, restart under systemd: first the drivers'
+units that may run as system units (install.sh leaves those alone), then this server."""
 import os
 import subprocess
 
 from infra import paths
+from interfaces.driver.host import installer
 
 SERVICE = "claude-sandbox-web.service"  # install.sh registers it
+RESTART_TIMEOUT = 120  # seconds a unit's restart may take before it counts as failed
 
 
 def sync(bind="127.0.0.1"):
-    """Pulls main into this checkout and runs install.sh; then, under systemd, restarts this server,
-    listening where this one does (`bind`)."""
+    """Pulls main into this checkout and runs install.sh; then, under systemd, restarts the drivers'
+    running units that may run as system units (WEB-236) and this server, listening where this one
+    does (`bind`). `failed`: each such unit whose restart was refused or failed, with what systemd
+    said (WEB-238)."""
     root = paths.ROOT
     install = [str(root / "install.sh"), "--yes"] + ([] if bind in ("127.0.0.1", "localhost") else ["--bind", bind])
     for step in (["git", "-C", str(root), "pull", "--ff-only", "origin", "main"], install):
@@ -17,8 +22,50 @@ def sync(bind="127.0.0.1"):
         if done.returncode:
             raise ValueError(f"{' '.join(step[:4])} failed:\n" + (done.stderr or done.stdout)[-2000:])
     if not os.environ.get("INVOCATION_ID"):  # systemd sets it in the services it starts
-        return {"restarting": False}
-    # Detached and a moment late, so this reply gets out before the restart takes the server down.
+        return {"restarting": False, "failed": []}
+    failed = [{"unit": unit, "message": said} for unit in system_units(root) if (said := restart(unit)) is not None]
+    # Detached and a moment late, so this reply gets out before the restart takes the server down
+    # (also after a driver's unit failed to restart, WEB-239).
     subprocess.Popen(["sh", "-c", f"sleep 1; systemctl --user restart {SERVICE} || systemctl restart {SERVICE}"],
                      start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return {"restarting": True}
+    return {"restarting": True, "failed": failed}
+
+
+def system_units(root):
+    """The units the drivers' manifests (driver.json) declare may run as system units."""
+    return [u["name"] for d in installer.load(root) for u in d.get("units") if u.get("system")]
+
+
+def _systemctl(*args, timeout=None):
+    return subprocess.run(["systemctl", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=timeout)
+
+
+def scope(unit):
+    """Where the unit runs: ["--user"] as a user unit, [] as a system unit, None where it does not
+    run (stopped, not registered, or no systemd). Asked of each scope with is-active, as a
+    `try-restart` of a user unit that is not loaded succeeds without doing anything."""
+    for where in (["--user"], []):
+        try:
+            if _systemctl(*where, "is-active", "--quiet", unit, timeout=30).returncode == 0:
+                return where
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    return None
+
+
+def restart(unit):
+    """Restarts the unit where it runs (WEB-236), leaving it be where it does not (WEB-237): None,
+    or what systemd said when it refused or failed (WEB-238). Never asks for a password: a refusal
+    is said, not waited on."""
+    where = scope(unit)
+    if where is None:
+        return None
+    try:
+        done = _systemctl(*where, "--no-ask-password", "restart", unit, timeout=RESTART_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return f"systemctl restart {unit} did not finish within {RESTART_TIMEOUT} seconds"
+    except OSError as e:
+        return str(e)
+    if done.returncode:
+        return (done.stderr or done.stdout).strip()[-2000:] or f"systemctl restart {unit} exited with {done.returncode}"
+    return None

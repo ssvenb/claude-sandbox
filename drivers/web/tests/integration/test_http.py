@@ -604,3 +604,45 @@ def test_the_server_takes_its_projects_from_the_environment_file_over_its_own(tm
         proc.terminate()
         proc.wait(10)
         session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
+
+
+SYSTEMCTL = r"""#!/bin/sh
+# systemctl stubbed: a.service runs as a user unit, b.service as a system unit whose restart is
+# refused, c.service runs nowhere. Each call logged.
+echo "$*" >> "$0.log"
+case "$*" in
+  "--user is-active --quiet a.service"|"is-active --quiet b.service") exit 0 ;;
+  *is-active*) exit 3 ;;
+  "--no-ask-password restart b.service") echo "Failed to restart b.service: Access denied" >&2; exit 1 ;;
+esac
+"""
+
+
+def test_update_and_restart_restarts_the_drivers_running_system_units_and_says_which_did_not(tmp_path, monkeypatch):
+    """WEB-64, WEB-236..239 through HTTP, the units read from the checkout's driver.json and found
+    and restarted by the systemctl on PATH."""
+    from infra import paths
+    checkout, bin_dir = tmp_path / "checkout", tmp_path / "bin"
+    for name, units in {"a": [{"name": "a.service", "command": "a.sh", "system": True}],
+                        "b": [{"name": "b.service", "command": "b.sh", "system": True},
+                              {"name": "user.service", "command": "u.sh"}],
+                        "c": [{"name": "c.service", "command": "c.sh", "system": True}]}.items():
+        (checkout / "drivers" / name).mkdir(parents=True)
+        (checkout / "drivers" / name / "driver.json").write_text(json.dumps({"name": name, "units": units}))
+    bin_dir.mkdir()
+    for path, text in {checkout / "install.sh": "#!/bin/sh\n", bin_dir / "git": "#!/bin/sh\n", bin_dir / "systemctl": SYSTEMCTL}.items():
+        path.write_text(text)
+        path.chmod(0o755)
+    monkeypatch.setattr(paths, "ROOT", checkout)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("INVOCATION_ID", "x")
+    call = api_server(tmp_path, monkeypatch)
+    try:
+        status, body, _ = call("POST", "/api/server/sync")
+    finally:
+        call.server.shutdown()
+    assert status == 200
+    assert body == {"restarting": True, "failed": [{"unit": "b.service", "message": "Failed to restart b.service: Access denied"}]}
+    restarts = [line for line in (bin_dir / "systemctl.log").read_text().splitlines() if " restart " in f" {line} "]
+    assert restarts[:2] == ["--user --no-ask-password restart a.service", "--no-ask-password restart b.service"]
+    assert not any("c.service" in r or "user.service" in r for r in restarts)

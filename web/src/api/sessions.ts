@@ -1,7 +1,7 @@
 // The server's API, call by call: its resources, as drivers/web/api's routes name them.
 import { api, del, post, put } from './client';
 import type { Answers } from './events';
-import type { AppState, AuthConfig, AuthFileInfo, Group, GroupModels, Json, JsonObject, NewSession, Offer, Picture, ProjectConfig, Upload, ProjectInfo, Session, Suggestions } from './types';
+import type { AppState, AuthConfig, AuthFileInfo, Group, GroupModels, Json, JsonObject, NewSession, Offer, Picture, ProjectConfig, Upload, ProjectInfo, Session, Suggestions, Synced } from './types';
 
 const session = (id: string) => `/api/sessions/${encodeURIComponent(id)}`;
 const project = (name: string) => `/api/projects/${encodeURIComponent(name)}`;
@@ -78,8 +78,9 @@ export const getGroupModels = (name: string) => api<GroupModels>(`/api/groups/${
 export const saveGroup = (name: string, config: JsonObject) => put<ProjectConfig>(`/api/groups/${part(name)}`, config);
 
 // The server itself, and the agents' sign-ins on it.
-/** Pulls main, runs install.sh and, under systemd, restarts the server. */
-export const syncServer = () => post<{ restarting: boolean }>('/api/server/sync');
+/** Pulls main, runs install.sh and, under systemd, restarts the drivers' units that may run as
+ *  system units (`failed`: those whose restart was refused or failed) and the server. */
+export const syncServer = () => post<Synced>('/api/server/sync');
 const signIn = (agent: string) => `/api/agents/${part(agent)}/sign-in`;
 /** Starts the agent's sign-in (dropping one under way): the link to its page. A POST, never a link
  *  to follow, so no other site can start one (and cancel yours). */

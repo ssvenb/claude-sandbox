@@ -109,7 +109,11 @@ def test_the_service_takes_its_environment_from_the_file_and_refuses_to_start_wi
     service().spawn = False
 
 
-def test_without_the_environment_file_the_service_does_not_start(service, sb):
-    (sb.home / ".config/claude-sandbox/environment").unlink()
-    with pytest.raises(views.Failed, match="environment is missing: run ./install.sh"):
+@pytest.mark.parametrize("spoil, message", [
+    (lambda f: f.unlink(), "environment is missing: run ./install.sh"),               # INST-91
+    (lambda f: f.chmod(0o666), "environment is writable by others \\(mode 0666\\)"),  # INST-94
+])
+def test_without_a_safe_environment_file_the_service_does_not_start(service, sb, spoil, message):
+    spoil(sb.home / ".config/claude-sandbox/environment")
+    with pytest.raises(views.Failed, match="polling service: .*" + message):
         service().get("project")

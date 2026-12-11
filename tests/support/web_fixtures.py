@@ -54,7 +54,7 @@ def ui(tmp_path, ui_dist):
     def call(path, body=None, method=None, **headers):
         req = urllib.request.Request(base + path, data=body, headers={"Content-Type": "application/json", **headers}, method=method)
         try:
-            return urllib.request.urlopen(req, timeout=10)
+            return urllib.request.urlopen(req, timeout=30)
         except urllib.error.HTTPError as e:
             return e
     call.project, call.tmp = "proj", tmp_path

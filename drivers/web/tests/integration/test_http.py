@@ -65,7 +65,7 @@ def test_only_what_the_build_made_for_the_pages_is_served(ui, path):
 
 def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_ends_with_the_run(ui):
     vscode = "/plugins/vs-code/0a1b2c/"  # vs-code serves VS Code, one for each run
-    ui.viewed()  # its servers are declared in the view, which the polling service pushes
+    ui.viewed()  # the project's plugins listed: vs-code's server declared then, or a moment later
     mirror = ui.tmp / ".agent-workspaces/proj-20261112-0a1b2c"
     mirror.mkdir(parents=True)
     (ui.tmp / ".agent-workspaces/proj-20261112-ffffff").mkdir()  # another run's
@@ -77,13 +77,9 @@ def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_
     docker.parent.mkdir()
     docker.write_text("#!/bin/sh\necho 'cannot build' >&2; exit 1\n")
     docker.chmod(0o755)
-    for _ in range(300):  # each plugin's part comes as its source answers: vs-code's declares its server
-        failed = ui(vscode + "?folder=/x")
-        said = json.load(failed)["error"]
-        if "has a server of the plugin" not in said:
-            break
-        time.sleep(0.1)
-    assert failed.status == 502 and "docker" in said  # what the plugin said
+    # Asked as soon as the view lists vs-code: the server waits for its part (its web.sh's) to declare it.
+    failed = ui(vscode + "?folder=/x")
+    assert failed.status == 502 and "docker" in json.load(failed)["error"]  # what the plugin said
     docker.write_text(FAKE_DOCKER)
 
     seen = ui(vscode + "?folder=/x").read()  # started afresh, the failed one gone

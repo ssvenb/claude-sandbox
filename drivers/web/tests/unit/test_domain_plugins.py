@@ -447,9 +447,9 @@ def runs(**projects):
 
 
 def test_a_plugin_no_project_of_the_run_serves_has_no_server():
-    state.described.update({"/p": {"servers": {"p": ["serve"]}}, "/q": {"servers": {"q": ["serve"]}}})
+    state.described.update({"/p": {"servers": {"p": ["serve"]}, "plugins": ["p"]}, "/q": {"servers": {"q": ["serve"]}, "plugins": ["q"]}})
     runs(a0a0a0="/p")
-    with pytest.raises(ValueError, match="no session of run a0a0a0 here has a server of the plugin q"):
+    with pytest.raises(ValueError, match="the plugin q is not enabled for project /p"):
         plugins.plugin_server("q", "a0a0a0")  # another project's plugin
     with pytest.raises(ValueError, match="no session of run ffffff here"):
         plugins.plugin_server("p", "ffffff")  # no such run listed
@@ -488,6 +488,40 @@ def test_a_plugins_server_starts_on_first_use_on_a_socket_of_its_own_for_each_ru
     other = plugins.plugin_server("p", "b1b1b1")  # another run: a server, socket and directory of its own
     assert len(spawn) == 2 and os.path.dirname(other) != os.path.dirname(path)
     assert spawn[1].env["WEB_BASE"] == "/plugins/p/b1b1b1"
+
+
+def test_a_click_before_the_plugins_part_of_the_view_came_waits_for_it(spawn):
+    """#277 review: the page's VS Code button is there before vs-code's web.sh answered (its server
+    is declared by it); the request waits for the declaration, then starts the server."""
+    state.described["/p"] = {"plugins": ["git-workspace", "p"], "described": True}
+    runs(a0a0a0="/p")
+    threading.Timer(0.3, lambda: state.described.update({"/p": {**state.described["/p"], "servers": {"p": ["serve"]}}})).start()
+    started = time.monotonic()
+    path = plugins.plugin_server("p", "a0a0a0")
+    assert path == spawn[0].env["WEB_SOCKET"] and 0.2 < time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize("said", [None, {"lists": [], "described": False}, {"plugins": ["p"], "described": True}])
+def test_a_server_not_declared_in_time_is_not_ready_saying_to_try_again(spawn, monkeypatch, said):
+    """No view yet, one not described yet, or one without the plugin's part yet: NotReady (503)."""
+    monkeypatch.setattr(plugins, "SERVER_WAIT", 0.2)
+    if said is not None:
+        state.described["/p"] = said
+    runs(a0a0a0="/p")
+    with pytest.raises(plugins.NotReady, match="p's part of project /p's view has not come yet: try again in a moment"):
+        plugins.plugin_server("p", "a0a0a0")
+    assert spawn == []
+
+
+def test_a_running_server_is_reused_whatever_the_view_says_meanwhile(spawn, monkeypatch):
+    """#277 review: a view without its declaration (a polling service started anew, its sources not
+    in yet) stops no VS Code that runs: its tab's requests still reach it."""
+    monkeypatch.setattr(plugins, "SERVER_WAIT", 0)
+    state.described["/p"] = {"servers": {"p": ["serve"]}, "plugins": ["p"]}
+    runs(a0a0a0="/p")
+    path = plugins.plugin_server("p", "a0a0a0")
+    state.described["/p"] = {"plugins": ["p"], "lists": []}
+    assert plugins.plugin_server("p", "a0a0a0") == path and len(spawn) == 1
 
 
 def test_a_plugins_server_that_will_not_start_says_what_it_printed(spawn):

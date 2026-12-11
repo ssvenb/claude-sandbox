@@ -327,20 +327,55 @@ def server_command(project, plugin):
     return said.get(plugin) if isinstance(said, dict) else None
 
 
+SERVER_WAIT = 20  # seconds a request waits for a plugin's server to be declared in its project's view
+
+
+class NotReady(Exception):
+    """A plugin's server is not declared yet: its part of the project's view has not come (try again)."""
+
+
+def declared_server(project, plugin, wait=None):
+    """How the project's plugin says to start its server (web_server). While the plugin is one of
+    the project's but its part of the view has not come yet (its source has not answered since the
+    server or the polling service started), waited for, `wait` seconds at most (SERVER_WAIT), then
+    NotReady; ValueError for a plugin of the project with no server, or not of it."""
+    end = None
+    while True:
+        command = server_command(project, plugin)
+        if command:
+            return command
+        end = end or time.monotonic() + (SERVER_WAIT if wait is None else wait)
+        with state.lock:
+            said = state.described.get(project)
+        known = isinstance(said, dict) and said.get("described") is not False and isinstance(said.get("plugins"), list)
+        if known and plugin not in said["plugins"]:
+            raise ValueError(f"the plugin {plugin} is not enabled for project {project}")
+        if time.monotonic() >= end:
+            raise NotReady(f"{plugin}'s part of project {project}'s view has not come yet: try again in a moment")
+        time.sleep(0.2)
+
+
 def plugin_server(plugin, run_id):
     """The socket of a plugin's own HTTP server for a run (web_server), started on first use: one
     for each run, as the project of the run's session says to start it, with the run in WEB_RUN_ID
-    and its paths under /plugins/<plugin>/<run_id>."""
+    and its paths under /plugins/<plugin>/<run_id>. One running is the run's, whatever the view
+    says meanwhile; one to start waits for the view to declare it (declared_server)."""
     with state.lock:
         project = next((s.project for s in state.sessions.values() if s.run_id == run_id), None)
-    command = server_command(project, plugin) if project else None
-    if not command:
+    if not project:
         raise ValueError(f"no session of run {run_id} here has a server of the plugin {plugin}")
+    with servers_lock:
+        proc, _ = servers.get((plugin, run_id), (None, None))
+        running = proc is not None and proc.poll() is None
+    command = None if running else declared_server(project, plugin)
     with servers_lock:
         proc, path = servers.get((plugin, run_id), (None, None))
         if proc is None or proc.poll() is not None:
             if proc:  # it died: its socket and log go with it
                 shutil.rmtree(os.path.dirname(os.path.dirname(path)), ignore_errors=True)
+            command = command or server_command(project, plugin)  # (it died since it was looked at)
+            if not command:
+                raise NotReady(f"{plugin}'s part of project {project}'s view has not come yet: try again in a moment")
             # What a plugin serves may be a shell on your account (VS Code is). A socket in a 0700
             # directory keeps other local users out, and the only way in for a browser is
             # front.py's relay, behind the same guard as the chats: it needs no login of its own.

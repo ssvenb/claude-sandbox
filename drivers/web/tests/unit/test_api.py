@@ -354,8 +354,15 @@ def test_this_machines_settings_are_read_and_written(api, monkeypatch):
 
 
 def test_sync_updates_the_server_where_it_listens(api, monkeypatch):
-    monkeypatch.setattr(system, "sync", lambda bind: {"restarting": bind == "127.0.0.1"})
-    assert api.post("/api/server/sync").json() == {"restarting": True}
+    monkeypatch.setattr(system, "sync", lambda bind: {"restarting": bind == "127.0.0.1", "failed": []})
+    assert api.post("/api/server/sync").json() == {"restarting": True, "failed": []}
+
+
+def test_sync_says_which_units_did_not_restart(api, monkeypatch):
+    """WEB-238: each unit whose restart was refused or failed, with what systemd said."""
+    failed = [{"unit": "a.service", "message": "Access denied"}]
+    monkeypatch.setattr(system, "sync", lambda bind: {"restarting": True, "failed": failed})
+    assert api.post("/api/server/sync").json() == {"restarting": True, "failed": failed}
 
 
 def test_a_projects_view_is_what_the_page_draws_of_it(api, monkeypatch):

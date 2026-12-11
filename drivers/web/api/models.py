@@ -161,8 +161,15 @@ class PluginSuggestions(RootModel[Dict[str, Any]]):
     """What a plugin's `suggest` printed: a JSON object of its own, for its own control."""
 
 
+class UnitRestartFailed(Shape):
+    unit: str = Field(description="A unit a driver declares, other than the server's own")
+    message: str = Field(description='What systemd said when it refused or failed to restart it')
+
+
 class Synced(Shape):
     restarting: bool = Field(description='Under systemd: the server restarts itself')
+    failed: List[UnitRestartFailed] = Field(
+        description="The drivers' units whose restart was refused or failed, or that were not restarted: the update is not applied in full")
 
 
 class PluginResult(Shape):

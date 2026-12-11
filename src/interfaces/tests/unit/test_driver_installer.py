@@ -272,3 +272,34 @@ def test_install_host_takes_the_system_units_and_their_commands_in_the_checkout(
     (checkout / "drivers/o/serve.sh").chmod(0o755)
     assert [(u["name"], c) for _, u, c in installer.system_units(found, checkout)] == [
         ("o.service", f"{checkout}/drivers/o/serve.sh")]
+
+
+# --- the unit this process runs in (INST-71, WEB-236) -----------------------------------------------
+
+@pytest.mark.parametrize("cgroup, own", [
+    ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/claude-sandbox-web.service\n",
+     ("claude-sandbox-web.service", ["--user"])),
+    ("0::/system.slice/claude-sandbox-web.service\n", ("claude-sandbox-web.service", [])),
+    ("0::/system.slice/x.service/worker\n", ("x.service", [])),  # a subgroup of the service's own
+    ("12:cpu:/\n1:name=systemd:/user.slice/user-1000.slice/user@1000.service/app.slice/a.service\n",
+     ("a.service", ["--user"])),  # cgroup v1
+    ("0::/user.slice/user-1000.slice/session-1.scope\n", None),  # a login shell: in no service
+])
+def test_own_unit_is_read_from_the_cgroup(tmp_path, monkeypatch, cgroup, own):
+    (tmp_path / "cgroup").write_text(cgroup)
+    monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "cgroup"))
+    assert installer.own_unit() == own
+
+
+def test_an_unreadable_cgroup_is_an_error_and_inside_no_unit(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "none"))
+    with pytest.raises(OSError):
+        installer.own_unit()
+    assert installer.inside("a.service") is False
+
+
+def test_inside_the_unit_of_the_cgroup_and_no_other(tmp_path, monkeypatch):
+    """INST-71: install.sh run by the web UI's Update and restart is in its unit."""
+    (tmp_path / "cgroup").write_text("0::/system.slice/a.service\n")
+    monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "cgroup"))
+    assert installer.inside("a.service") and not installer.inside("b.service")

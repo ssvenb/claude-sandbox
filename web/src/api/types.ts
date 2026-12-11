@@ -18,6 +18,9 @@ export type ItemList = Api.ItemList;
 export type ProjectInfo = Api.ProjectInfo;
 /** What deleting a session offers to tidy up with it, a yes/no each. */
 export type Offer = Api.Offer;
+/** What Update and restart did: whether the server restarts, and the drivers' units that did not. */
+export type Synced = Api.Synced;
+export type UnitRestartFailed = Api.UnitRestartFailed;
 
 /** A picture pasted into a message: its media type and its bytes in base64. Held in the tray, it may
  *  be any file attached by hand, then with its name: what is not a picture goes as a file. */

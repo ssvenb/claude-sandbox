@@ -375,6 +375,7 @@ def test_a_view_that_cannot_be_composed_keeps_its_last_and_says_why(service, wor
     c.refresh("p")
     real = daemon.compose.compose
     monkeypatch.setattr(daemon.compose, "compose", lambda *a, **k: 1 / 0)
+    world.answer("p", "lister", "pulls", {"lists": [{"title": "new", "items": []}]})  # a change, to compose
     c.refresh("p")
     view = c.get("p")
     assert view["lists"][0]["title"] == "pulls"

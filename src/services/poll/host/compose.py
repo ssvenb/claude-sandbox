@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
 
 FILTER_TIMEOUT = 5  # seconds a tie or map filter may take (a plugin's jq, which may never end)
 LISTS = ("lists", "run_items", "session_items", "live", "notes")   # each part's laid one after the other
@@ -39,7 +40,7 @@ PROGRAMS = {
 }
 
 
-def compose(parts: list[dict], base: dict | None = None) -> dict:
+def compose(parts: list[dict], base: dict | None = None, runner: Runner | None = None) -> dict:
     """The view: `base` (what is the project's whatever its parts say: where a run's checkout is),
     then the parts' views laid together in their order, after every part's filters."""
     views = [dict(p.get("view") or {}) for p in parts]
@@ -53,7 +54,7 @@ def compose(parts: list[dict], base: dict | None = None) -> dict:
             try:
                 if not (isinstance(f, list) and len(f) == 2):
                     raise ValueError(f"not a filter: {f!r}")
-                views[:k] = apply(kind, f[1], views[:k])
+                views[:k] = apply(kind, f[1], views[:k], runner)
             except ValueError as e:
                 notes.append(f"{part.get('owner') or 'A plugin'}'s {kind} filter failed: {e}")
     view = merge(views, base)
@@ -61,16 +62,55 @@ def compose(parts: list[dict], base: dict | None = None) -> dict:
     return view
 
 
-def apply(kind: str, text: str, views: list[dict]) -> list[dict]:
+class Runner:
+    """What runs the filters' jq, each held to FILTER_TIMEOUT; stop() kills and reaps every one
+    running and has none start any more: what a process that leaves (the polling service) calls,
+    as its plugins' filters may never end."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.running: set = set()
+        self.stopped = False
+
+    def jq(self, program: str, data: str) -> subprocess.CompletedProcess:
+        with self.lock:
+            if self.stopped:
+                raise ValueError("the composer has stopped")
+            proc = subprocess.Popen(["jq", "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True)
+            self.running.add(proc)
+        try:
+            out, err = proc.communicate(data, timeout=FILTER_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise ValueError(f"it ran longer than {FILTER_TIMEOUT:g} s") from None
+        finally:
+            with self.lock:
+                self.running.discard(proc)
+        return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
+
+    def stop(self) -> None:
+        with self.lock:
+            self.stopped = True
+            running = list(self.running)
+        for proc in running:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            proc.wait()
+
+
+RUNNER = Runner()  # this process's, unless a caller has one of its own
+
+
+def apply(kind: str, text: str, views: list[dict], runner: Runner | None = None) -> list[dict]:
     """`views` with a tie or map filter (`text`, jq) applied to each one's items. ValueError where
     jq refuses it."""
     if kind not in PROGRAMS or not isinstance(text, str) or not text.strip():
         raise ValueError(f"not a filter: {kind} {text!r}")
-    try:
-        done = subprocess.run(["jq", "-c", "map(" + PROGRAMS[kind].format(text) + ")"], input=json.dumps(views),
-                              capture_output=True, text=True, check=False, timeout=FILTER_TIMEOUT)
-    except subprocess.TimeoutExpired:  # killed
-        raise ValueError(f"it ran longer than {FILTER_TIMEOUT:g} s") from None
+    done = (runner or RUNNER).jq("map(" + PROGRAMS[kind].format(text) + ")", json.dumps(views))
     if done.returncode:
         raise ValueError(done.stderr.strip().splitlines()[-1] if done.stderr.strip() else f"jq exit status {done.returncode}")
     return json.loads(done.stdout)

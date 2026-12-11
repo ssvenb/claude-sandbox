@@ -81,6 +81,8 @@ ANSWER = 64 << 20    # the most a job may answer: past it, it is killed
 ARG = 1 << 16        # the longest action argument taken
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a plugin's, a source's, an action's
 NOT_DESCRIBED = "Not described yet: no source of the project has answered."
+STILL_COMPOSING = "Still being composed: this is the view as it was."
+REBUILD = 15         # seconds a refresh waits for the view to have its calls' results
 
 
 class Refused(Exception):
@@ -197,20 +199,26 @@ class Jobs:
             except OSError as e:
                 return False, f"the job did not start: {e}"
             self.pids.add(proc.pid)
-        data = b""
+        chunks, size = [], 0
         deadline = time.monotonic() + timeout + GRACE
         try:
             # Its answer ends with a newline, not with the pipe's end: what it started may hold the pipe.
-            while b"\n" not in data:
+            while True:
                 ready, _, _ = select.select([proc.stdout], [], [], max(deadline - time.monotonic(), 0))
                 if not ready:
                     return False, f"timed out after {timeout:g} s"
                 chunk = os.read(proc.stdout.fileno(), 1 << 16)
                 if not chunk:
                     break
-                data += chunk
-                if len(data) > ANSWER and b"\n" not in data[:ANSWER + 1]:
+                end = chunk.find(b"\n")
+                if end >= 0:
+                    chunk = chunk[:end + 1]
+                if size + len(chunk) > ANSWER + 1:
                     return False, f"answered more than {ANSWER >> 20} MiB"
+                chunks.append(chunk)
+                size += len(chunk)
+                if end >= 0:
+                    break
         finally:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)  # before it is reaped: whatever is left of its session's group
@@ -222,7 +230,7 @@ class Jobs:
                 self.pids.discard(proc.pid)
             self.sweep()
         try:
-            said = json.loads(data.split(b"\n", 1)[0])
+            said = json.loads(b"".join(chunks))
         except ValueError:
             return False, f"ended without an answer (exit status {proc.returncode})"
         if not isinstance(said, dict) or not ("ok" in said or "error" in said):
@@ -374,6 +382,7 @@ class Daemon:
         self.projects_dir = str(paths["projects_dir"])
         self.auth_file = str(paths["auth_file"])
         self.stamp = stamp()
+        self.runner = compose.Runner()  # its composers' jq
         self.lock = threading.RLock()
         self.changed = threading.Condition(self.lock)  # a project's state changed: whoever waits looks again
         self.projects: dict[str, Project] = {}
@@ -394,7 +403,6 @@ class Daemon:
     def serve(self):
         """Until close(): a thread per connection, one scheduling the calls."""
         threading.Thread(target=self._schedule, daemon=True).start()
-        threading.Thread(target=self._composer, daemon=True).start()
         if self.idle is not None:
             threading.Thread(target=self._leave_when_idle, daemon=True).start()
         while not self.closing.is_set():
@@ -423,6 +431,7 @@ class Daemon:
             pass
         self.server.close()
         self.jobs.kill()
+        self.runner.stop()  # the composers' jq, killed and reaped: a filter that never ends ends with it
         self.closed.set()
 
     def _leave_when_idle(self):
@@ -540,8 +549,7 @@ class Daemon:
         asked = time.monotonic()
         p = self.ask(args.get("project"))
         plugin, source = self._names(args)
-        self._refresh(p, self._sources(p, plugin, source), asked)
-        return {}
+        return self._refresh(p, self._sources(p, plugin, source), asked)
 
     def action(self, conn, args):
         p = self.ask(args.get("project"))
@@ -603,9 +611,11 @@ class Daemon:
             raise ValueError(f"No source '{source}'" + (f" of plugin '{plugin}'" if plugin else "") + f" in project '{p.name}'.")
         return found
 
-    def _refresh(self, p: Project, sources: list[Source], asked: float) -> None:
+    def _refresh(self, p: Project, sources: list[Source], asked: float) -> dict:
         """Has each of `sources` called at once, unless a call that started since it was `asked`
-        runs or ran, and waits until such a call of each has ended (POLL-17)."""
+        runs or ran, and waits until such a call of each has ended (POLL-17), each bounded by its
+        timeout; then for the view to have them, REBUILD seconds at the most. The view: as it is
+        then, with a note where it is still being composed."""
         def since(t):
             return t is not None and t >= asked
         with self.lock:
@@ -613,11 +623,15 @@ class Daemon:
                 if not (since(s.ended) or (s.running and since(s.last))):
                     s.again = True  # after the one running, if one is
             self.changed.notify_all()
-            while not self.closing.is_set() and not p.gone:
-                if all(since(s.ended) or p.sources.get((s.plugin, s.name)) is not s for s in sources) \
-                        and not p.dirty and not p.composing:  # and the view has them
-                    return
+            while not self.closing.is_set() and not p.gone \
+                    and not all(since(s.ended) or p.sources.get((s.plugin, s.name)) is not s for s in sources):
                 self.changed.wait(1.0)
+            deadline = time.monotonic() + REBUILD
+            while not self.closing.is_set() and not p.gone and (p.dirty or p.composing) and time.monotonic() < deadline:
+                self.changed.wait(max(min(deadline - time.monotonic(), 1.0), 0.01))
+            if p.dirty or p.composing:
+                return {**p.view, "notes": [*p.view.get("notes", []), STILL_COMPOSING]}
+            return p.view
 
     # --- scheduling --------------------------------------------------------------------------------
 
@@ -702,12 +716,13 @@ class Daemon:
                     said = compose.check(said, s.plugin)
                 except ValueError as e:
                     ok, said = False, str(e)
+            before = (s.result, s.note)
             if ok:
                 s.result, s.note = said, None
             else:  # the last result stands, with why (POLL-12)
                 s.note = f"Plugin '{s.plugin}': source '{s.name}': {said}"
-            if not p.gone and p.sources.get((s.plugin, s.name)) is s:
-                self._compose(p)
+            if not p.gone and p.sources.get((s.plugin, s.name)) is s and (s.result, s.note) != before:
+                self._compose(p)  # only what changed is composed anew
             self.changed.notify_all()
 
     # --- the view ----------------------------------------------------------------------------------
@@ -719,9 +734,12 @@ class Daemon:
         map filters run there, each held to compose.FILTER_TIMEOUT."""
         if p.catalog is None:
             self._show(p, self.compose(p))
-        else:
-            p.dirty = True
-            self.changed.notify_all()
+            return
+        p.dirty = True
+        if not p.composing:  # each project its own composer: none waits for another's filters
+            p.composing = True
+            self._start(self._composer, p)
+        self.changed.notify_all()
 
     def _show(self, p: Project, view: dict):
         if view != p.view:
@@ -729,26 +747,26 @@ class Daemon:
             for conn in list(p.subscribers):
                 conn.send({"project": p.name, "view": view})
 
-    def _composer(self):
-        """Composes each project whose view is to be made anew, one at a time. One that cannot be
-        composed keeps its last view, with a note saying why: a view never stands still for it."""
-        while not self.closing.is_set():
+    def _composer(self, p: Project):
+        """Composes project `p` anew until nothing of it changed since; a project's composer, which
+        holds no other's back. A view that cannot be composed keeps its last, with a note saying
+        why: a view never stands still for it."""
+        while True:
             with self.lock:
-                p = next((p for p in self.projects.values() if p.dirty), None)
-                if p is None:
-                    self.changed.wait(TICK)
-                    continue
-                p.dirty, p.composing = False, True
+                if not p.dirty or p.gone or self.closing.is_set():
+                    p.composing = False
+                    self.changed.notify_all()
+                    return
+                p.dirty = False
                 inputs = self._inputs(p)
             try:
-                view = self.compose_from(*inputs)
+                view = self.compose_from(*inputs, runner=self.runner)
             except Exception as e:  # noqa: BLE001 - whatever it was, the view says it and stands
                 last = p.good or {**compose.merge([]), "described": False}
                 view = {**last, "notes": [*last.get("notes", []), f"The view of project '{p.name}' could not be composed: {e}"]}
             else:
                 p.good = view
             with self.lock:
-                p.composing = False
                 if not p.gone:
                     self._show(p, view)
                 self.changed.notify_all()
@@ -762,7 +780,7 @@ class Daemon:
         return self.compose_from(*self._inputs(p))
 
     @staticmethod
-    def compose_from(catalog, sources, error) -> dict:
+    def compose_from(catalog, sources, error, runner=None) -> dict:
         """Each plugin's part (its declarations, its sources' last results, why a call failed), in
         the catalog's order, composed with the plugins' tie and map filters; the catalog's agent,
         plugins, repo and notes with it. Until a source answered, it says it is not described yet
@@ -782,7 +800,7 @@ class Daemon:
                     views.append(result)
             views.append({"notes": [*(entry.get("notes") or []), *(note for _, note in mine if note)]})
             parts.append({"owner": entry["name"], "view": compose.merge(views), "filters": filters})
-        view = compose.compose(parts, base={"checkout": catalog.get("checkout", "")})
+        view = compose.compose(parts, base={"checkout": catalog.get("checkout", "")}, runner=runner)
         view["notes"] = [*(catalog.get("notes") or []), *view["notes"]]
         described = not sources or any(result is not None for _, result, _ in sources)
         if error:

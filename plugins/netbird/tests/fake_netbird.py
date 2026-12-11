@@ -13,7 +13,8 @@ PAT = "nbp_FakePersonalAccessToken0123456789"
 
 class NetBird(ThreadingHTTPServer):
     """`fail` maps "METHOD /api/path-prefix" to the HTTP status such a request is refused with;
-    `truncate` lists such prefixes whose answer breaks off mid-body (the request done all the same)."""
+    `truncate` lists such prefixes whose answer breaks off mid-body (the request done all the same);
+    `raw` maps such prefixes to the body (bytes, any) they are answered with, status 200."""
 
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
@@ -24,6 +25,7 @@ class NetBird(ThreadingHTTPServer):
         self.requests: list[dict] = []
         self.fail: dict[str, int] = {}
         self.truncate: list[str] = []
+        self.raw: dict[str, bytes] = {}
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     @property
@@ -62,6 +64,12 @@ class Handler(BaseHTTPRequestHandler):
         for prefix, status in s.fail.items():
             if f"{method} {url.path}".startswith(prefix):
                 return self._answer(status, {"message": "refused", "code": status})
+        for prefix, data in s.raw.items():
+            if f"{method} {url.path}".startswith(prefix):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                return self.wfile.write(data)
         if self.headers.get("Authorization") != f"Token {PAT}":
             return self._answer(401, {"message": "token invalid", "code": 401})
         parts = url.path.split("/")[1:]  # api, collection, [id]

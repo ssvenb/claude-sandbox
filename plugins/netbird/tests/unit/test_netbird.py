@@ -150,6 +150,22 @@ def test_refuses_what_would_make_a_wider_key(sb, api, groups, expiry, message):
     assert not api.keys
 
 
+def test_refuses_a_group_without_an_id(sb, api):
+    """A group the setting names, listed without an id: refused naming it, not a KeyError."""
+    pat(sb, api)
+    api.groups.append({"name": "noid"})
+    with pytest.raises(ValueError, match=f"the group noid at {api.url}/api has no id"):
+        mint(sb, ["sandboxes", "noid"])
+    assert not api.keys
+
+
+def test_a_too_deeply_nested_answer_fails_the_run_with_the_usual_message(sb, api):
+    pat(sb, api)
+    api.raw["GET /api/groups"] = b"[" * 100000
+    with pytest.raises(ValueError, match="could not list the groups at .*: GET /groups: its answer is not JSON"):
+        mint(sb, ["ci"])
+
+
 def test_a_refused_pat_fails_the_run(sb, api):
     auth_file(sb, {"nb": {"type": "netbird-pat", "key": "nbp_wrong", "managementUrl": api.url}})
     with pytest.raises(ValueError, match="could not list the groups at .* \\(is the netbird-pat 'nb' valid\\?\\): "
@@ -232,6 +248,40 @@ def test_teardown_goes_on_to_the_peer_when_an_answer_breaks_off(sb, api, capsys)
     assert f"could not delete setup key {key_id} at {api.url}/api (DELETE /setup-keys/k1: IncompleteRead" in capsys.readouterr().err
     assert api.calls()[-2:] == ["GET /api/peers", "DELETE /api/peers/p-run"]
     assert api.peers == [{"id": "p-other", "name": "laptop"}]
+
+
+def test_teardown_goes_on_to_the_peer_when_an_answer_is_too_deeply_nested(sb, api, capsys):
+    """NB-05: an answer too deeply nested to parse is a failed call like any, not a RecursionError
+    that skips the peer."""
+    pat(sb, api)
+    api.peers.append({"id": "p-run", "name": "sandbox-abc123"})
+    netbird, key_id, _ = mint(sb, ["ci"])
+    api.raw["DELETE /api/setup-keys"] = b"[" * 100000
+    nb.teardown(netbird, key_id, "sandbox-abc123")
+    assert "(DELETE /setup-keys/k1: its answer is not JSON)" in capsys.readouterr().err
+    assert api.peers == [{"id": "p-other", "name": "laptop"}]
+
+
+def test_teardown_takes_a_peers_object_by_its_values(sb, api, capsys):
+    """/peers answered as an object: its values are the peers (as the bash took them); still only
+    the run's, by its exact name and with an id."""
+    pat(sb, api)
+    netbird, key_id, _ = mint(sb, ["ci"])
+    api.raw["GET /api/peers"] = json.dumps({
+        "a": {"id": "p-run", "name": "sandbox-abc123"}, "b": {"id": "p-other", "name": "laptop"},
+        "c": {"id": "p-near", "name": "sandbox-abc1234"}, "d": {"name": "sandbox-abc123"}, "e": "p-x"}).encode()
+    nb.teardown(netbird, key_id, "sandbox-abc123")
+    assert "⚠️" not in capsys.readouterr().err
+    assert [c for c in api.calls() if c.startswith("DELETE /api/peers")] == ["DELETE /api/peers/p-run"]
+
+
+def test_teardown_warns_of_a_peers_answer_neither_list_nor_object(sb, api, capsys):
+    pat(sb, api)
+    netbird, key_id, _ = mint(sb, ["ci"])
+    api.raw["GET /api/peers"] = b'"sandbox-abc123"'
+    nb.teardown(netbird, key_id, "sandbox-abc123")
+    assert "(GET /peers: its answer is not a list of peers)" in capsys.readouterr().err
+    assert not [c for c in api.calls() if c.startswith("DELETE /api/peers")]
 
 
 def test_teardown_with_a_bad_port_warns_of_each_step_and_ends(capsys):

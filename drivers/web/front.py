@@ -57,6 +57,10 @@ class Front:
                 if not (run := re.match(r"/plugins/[\w-]+/([0-9a-f]{6})(?:/|$)", scope["path"])):
                     raise ValueError("a plugin's server is a run's: /plugins/<plugin>/<run id>/")
                 path = await run_in_threadpool(plugins.plugin_server, m[1], run[1])
+            except plugins.NotReady as e:  # its part of the view has not come yet: a moment later it may have
+                if scope["type"] == "websocket":
+                    return await send({"type": "websocket.close", "code": 1013})
+                return await JSONResponse({"error": str(e)}, 503, headers={"Retry-After": "5"})(scope, receive, send)
             except (ValueError, OSError) as e:
                 if scope["type"] == "websocket":
                     return await send({"type": "websocket.close", "code": 1011})

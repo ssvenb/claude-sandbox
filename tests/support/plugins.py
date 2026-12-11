@@ -1,5 +1,6 @@
 """What the plugins' tests share: a fake GitHub API with a GitHub App, a run's host stage over real
-plugins, the project's view (run.sh --web), and a bash web stage's JSON."""
+plugins, the project's view (the polling service's jobs, composed as it composes them), and a bash
+web stage's JSON."""
 import http.server
 import json
 import shutil
@@ -13,8 +14,9 @@ from services.poll.host import compose
 from services.sandbox.host.stage import Stage
 from support.harness import REPO, host_config
 
-from interfaces.driver.host import runs
+from interfaces.driver.host import runs, views
 from interfaces.plugin.host import api, plugins as plugin_interface
+from services.poll.host import daemon
 
 
 @pytest.fixture
@@ -84,20 +86,51 @@ def github(sb):
     server.shutdown()
 
 
+def job(env: dict, *argv: str) -> dict:
+    """A job of the driver interface's, as the polling service runs it: a process of its own, with
+    `env`; its one line, {"ok": …} or {"error": why}."""
+    done = subprocess.run([*views.JOB, *argv], env=env, capture_output=True, text=True, timeout=180)
+    assert done.returncode == 0, done.stderr
+    [line] = done.stdout.splitlines()
+    return json.loads(line)
+
+
+def view_of(env: dict, project: str = "project") -> dict:
+    """Project `project`'s view as the polling service composes it, every source called once: its
+    catalog, each source's job (an answer held to a part's shape: compose.check; a failure is a
+    note, as the service says it: POLL-12), laid together by the service's own compose_from. The
+    catalog goes along as `catalog` (its sources' intervals: what was `poll`)."""
+    said = job(env, "catalog", project)
+    assert "ok" in said, said
+    catalog, sources = said["ok"], []
+    for s in catalog["sources"]:
+        answer = job(env, "source", project, s["plugin"], s["name"], f"{s['timeout']:g}")
+        try:
+            part = compose.check(answer["ok"], s["plugin"]) if "ok" in answer else None
+            note = None if "ok" in answer else answer["error"]
+        except ValueError as e:
+            part, note = None, str(e)
+        sources.append((s["plugin"], part, note and f"Plugin '{s['plugin']}': source '{s['name']}': {note}"))
+    return {**daemon.Daemon.compose_from(catalog, sources, None), "catalog": catalog}
+
+
+def view_env(sb, env: dict) -> dict:
+    """sb's environment as the polling service's jobs have it for sb's project ("project" of the
+    projects directory sb.tmp), with `env`."""
+    merged = sb._env({"SANDBOX_PROJECTS_DIR": str(sb.tmp), **env})
+    for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
+        merged.pop(name, None)
+    return merged
+
+
 @pytest.fixture
 def viewed(sb):
-    """`viewed(**env)`: the project's view as `run.sh --web` describes it (its configuration without
-    a role, every enabled plugin's sources, composed); `viewed.act(plugin, action, arg)`: its
-    `--web-action`, the CompletedProcess."""
-    def run(*args, **env):
-        return subprocess.run([*runs.command(), *args], cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
-                              timeout=120, check=False)
-
+    """`viewed(**env)`: the project's view as the polling service composes it from the driver
+    interface's jobs (its configuration without a role, every enabled plugin's sources: view_of);
+    `viewed.act(plugin, action, arg)`: its action job, {"ok": {}} or {"error": what failed}."""
     def view(**env):
-        done = run("--web", **env)
-        assert done.returncode == 0, done.stderr
-        return json.loads(done.stdout)
-    view.act = lambda plugin, action, arg, **env: run("--web-action", plugin, action, arg, **env)  # noqa: E731
+        return view_of(view_env(sb, env))
+    view.act = lambda plugin, action, arg, **env: job(view_env(sb, env), "action", "project", plugin, action, arg)  # noqa: E731
     return view
 
 
@@ -139,7 +172,7 @@ def credentials_of(stage) -> dict:
 
 @pytest.fixture
 def described(sb):
-    """Run the web stage of the given plugins (each web.sh alone, as `run.sh --web` does), composed
+    """Run the web stage of the given plugins (each web.sh alone, as the polling service's jobs do), composed
     in their order with their tie and map filters; the JSON they describe the project with."""
     def run(plugins, **env):
         out, parts = sb.tmp / "web.json", []

@@ -3,13 +3,14 @@ run's socket, and the delegation contract served there, every request checked ag
 project group, its role, its limit and the sessions it started."""
 import json
 import os
+import queue
 import threading
 import time
 
 import pytest
 from support.harness import load
 
-from interfaces.driver.host import delegation, sessions
+from interfaces.driver.host import delegation, sessions, views
 
 main = load("drivers/orchestrator/main.py")
 
@@ -60,6 +61,62 @@ class Held:
         del self.sessions[sid]
 
 
+class Polling:
+    """The polling service as the driver interface's views client reaches it: each project's view
+    as a test has it (`set`), pushed to the connections subscribed to it; what each connection
+    wanted. `down` makes it unreachable."""
+
+    def __init__(self):
+        self.views, self.held, self.down = {}, [], False
+        self.lock = threading.Lock()
+
+    def hold(self):
+        if self.down:
+            raise views.Failed("no polling service answers")
+        h = PollHeld(self)
+        with self.lock:
+            self.held.append(h)
+        return h
+
+    def set(self, project, view):
+        with self.lock:
+            self.views[project] = view
+            for h in self.held:
+                if project in h.subscribed and not h.closed:
+                    h.pushes.put({"project": project, "view": view})
+
+    def open(self):
+        """The connections still open, and what each wanted: [(project, plugin, source, seconds), …]."""
+        with self.lock:
+            return [h.wanted for h in self.held if not h.closed]
+
+    def view(self, project):
+        with self.lock:
+            return self.views.get(project, {"lists": [], "notes": ["Not described yet"], "described": False})
+
+
+class PollHeld:
+    def __init__(self, polling):
+        self.polling, self.wanted, self.subscribed, self.closed = polling, [], set(), False
+        self.pushes = queue.Queue()
+
+    def want(self, project, plugin=None, source=None, seconds=None):
+        self.wanted.append((project, plugin, source, seconds))
+        return {}
+
+    def subscribe(self, project):
+        self.subscribed.add(project)
+        return self.polling.view(project)
+
+    def __iter__(self):
+        while (push := self.pushes.get()) is not None:
+            yield push
+
+    def close(self):
+        self.closed = True
+        self.pushes.put(None)
+
+
 @pytest.fixture
 def orch(tmp_path):
     for name, group in (("app", "work"), ("api", "work"), ("blog", "home")):
@@ -68,9 +125,11 @@ def orch(tmp_path):
     env = {"SANDBOX_PROJECTS_DIR": str(tmp_path), "SANDBOX_ROLES_FILE": str(tmp_path / "roles.json"), "HOME": "/h",
            "RUN_ID": "abc123", "GH_AUTH": "lead"}
     held = Held()
+    polling = Polling()  # each project's view, as a test has the polling service compose it
+    asked = []
     orch = main.Orchestrator(held, run_id="abc123", group="work", role="lead", max_sessions=2, env=env,
-                             describe=lambda project, env: orch.descriptions.get(project))
-    orch.descriptions = {}  # what each project's plugins say (run.sh --web), as a test has them say it
+                             polling=lambda env: asked.append(env) or polling)
+    orch.polling_, orch.polling_asked = polling, asked
     return orch
 
 
@@ -358,7 +417,7 @@ def test_a_change_since_the_socket_opened_answers_the_first_wait(orch, quick):
     """ORC-99: before the first answer, since the run's socket opened (a session started since counts)."""
     orch.held.add("s1", "111111")
     orch.held.add("s0", "000000", parent="ffffff")  # not its own
-    fresh = main.Orchestrator(orch.held, run_id="abc123", group="work", role="lead", env=orch.env, describe=lambda p, e: None)
+    fresh = main.Orchestrator(orch.held, run_id="abc123", group="work", role="lead", env=orch.env, polling=lambda e: Polling())
     assert ask(fresh, "wait", timeout=0) == []
     orch.held.add("s2", "222222", status="starting")
     assert [c["id"] for c in ask(fresh, "wait", timeout=0)] == ["s2"]
@@ -548,26 +607,116 @@ def pulls(branch, status, run_id=None):
 @pytest.mark.parametrize("branch", ["", "fix/x"])
 def test_the_ci_of_the_pull_request_on_its_branch_changing_is_a_change(orch, quick, monkeypatch, branch):
     """ORC-97: as the dashboard shows it, on the branch the session was started on or its run's own.
-    Learning it the first time is no change; its status turning is."""
-    monkeypatch.setattr(main, "DESCRIBE", 0)  # described again at every look
+    Learning it the first time is no change; its status turning is (pushed by the polling service)."""
     head = branch or "claude-code/20261209-111111"
     orch.held.add("s1", "111111", exit=0, events=3, branch=branch)
-    orch.descriptions["app"] = pulls(head, "pending")
+    orch.polling_.set("app", pulls(head, "pending"))
     settled(orch)
-    assert ask(orch, "wait", timeout=1) == []  # described meanwhile: pending, as it was
-    later(0.1, lambda: orch.descriptions.update(app=pulls(head, "ok")))
+    assert ask(orch, "wait", timeout=1) == []  # its view came meanwhile: pending, as it was
+    later(0.1, lambda: orch.polling_.set("app", pulls(head, "ok")))
     assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "ended", "next": 3,
                                              "pull": {"url": "https://github.com/o/app/pull/7", "ci": "ok"}}]
 
 
 def test_a_pull_request_on_another_branch_is_none_of_its(orch, quick, monkeypatch):
-    monkeypatch.setattr(main, "DESCRIBE", 0)
     orch.held.add("s1", "111111", exit=0, branch="fix/x")
-    orch.descriptions["app"] = pulls("fix/y", "pending")
+    orch.polling_.set("app", pulls("fix/y", "pending"))
     settled(orch)
     assert ask(orch, "wait", timeout=1) == []
-    orch.descriptions["app"] = pulls("fix/y", "fail")
+    orch.polling_.set("app", pulls("fix/y", "fail"))
     assert ask(orch, "wait", timeout=1) == []
+
+
+def test_a_ci_changed_between_two_waits_answers_the_next_at_once(orch, quick):
+    """ORC-97, ORC-99: the polling service polls the project whether or not a wait is open
+    (POLL-03); the next wait's subscription brings the view as it is now."""
+    orch.held.add("s1", "111111", exit=0, events=3, branch="fix/x")
+    orch.polling_.set("app", pulls("fix/x", "pending"))
+    settled(orch)
+    assert ask(orch, "wait", timeout=1) == []
+    orch.polling_.set("app", pulls("fix/x", "fail"))  # no wait open: nobody subscribed
+    assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "ended", "next": 3,
+                                             "pull": {"url": "https://github.com/o/app/pull/7", "ci": "fail"}}]
+
+
+def test_a_project_not_described_yet_has_no_ci_and_learning_it_is_no_change(orch, quick):
+    """POLL-15: a view that says it is not described yet tells nothing of a pull request."""
+    orch.held.add("s1", "111111", exit=0, events=3, branch="fix/x")
+    settled(orch)
+    assert ask(orch, "wait", timeout=1) == []
+    orch.polling_.set("app", {**pulls("fix/x", "ok"), "described": False})
+    assert ask(orch, "wait", timeout=1) == []
+    assert orch._pull(orch.held.sessions["s1"]) is main.UNKNOWN
+    orch.polling_.set("app", pulls("fix/x", "ok"))
+    assert ask(orch, "wait", timeout=1) == []
+
+
+def test_a_wait_wants_only_its_sessions_projects_naming_no_interval_and_only_while_it_is_open(orch, quick):
+    """ORC-111, ORC-65: the projects of the sessions it waits on (those `ids` names, else every one
+    it started), wanted with no plugin, source or interval, on a connection of the wait's own that
+    closes with it; the polling service is greeted with the run's starter's environment."""
+    orch.held.add("s1", "111111", project="app", status="working")
+    orch.held.add("s2", "222222", project="api", status="working")
+    orch.held.add("x1", "333333", project="blog", parent="ffffff")  # another orchestrator's
+    settled(orch)
+    seen = []
+    later(0.2, lambda: seen.append(orch.polling_.open()))
+    assert ask(orch, "wait", ids=["s1"], timeout=1) == []
+    assert seen == [[[("app", None, None, None)]]]
+    later(0.2, lambda: seen.append(orch.polling_.open()))
+    assert ask(orch, "wait", timeout=1) == []
+    assert sorted(seen[1][0]) == [("api", None, None, None), ("app", None, None, None)]
+    for _ in range(100):
+        if orch.polling_.open() == []:
+            break
+        time.sleep(0.01)
+    assert orch.polling_.open() == []  # no wait open: nothing wanted
+    assert orch.polling_asked == [orch.env]
+
+
+def test_a_polling_service_that_cannot_be_reached_leaves_the_ci_unknown_and_the_wait_answers(orch, quick, capsys):
+    """The wait goes on without it: a status change is still told, with no pull request; once the
+    service answers again, its CI is learnt without counting as a change."""
+    orch.held.add("s1", "111111", status="working", events=1, branch="fix/x")
+    orch.polling_.set("app", pulls("fix/x", "pending"))
+    orch.polling_.down = True
+    settled(orch)
+    later(0.1, lambda: orch.held.sessions["s1"].update(status="idle"))
+    assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "idle", "next": 1}]
+    assert "the polling service: no polling service answers" in capsys.readouterr().err
+    orch.polling_.down = False
+    assert ask(orch, "wait", timeout=1) == []  # learnt: pending
+    later(0.1, lambda: orch.polling_.set("app", pulls("fix/x", "ok")))
+    assert ask(orch, "wait", timeout=5)[0]["pull"] == {"url": "https://github.com/o/app/pull/7", "ci": "ok"}
+
+
+def test_a_ci_change_across_a_new_polling_service_is_a_change(orch, quick):
+    """ORC-97 (#277 review): a polling service started anew has no views (POLL-20) and answers
+    "not described yet"; the CI stays what it was meanwhile, so a status change told then marks it
+    as it was, and its turning once the view is back is a change, not learnt anew."""
+    orch.held.add("s1", "111111", status="working", events=1, branch="fix/x")
+    orch.polling_.set("app", pulls("fix/x", "pending"))
+    settled(orch)
+    assert ask(orch, "wait", timeout=1) == []  # learnt: pending
+    orch.polling_.views.clear()  # the service replaced: nothing described
+    later(0.1, lambda: orch.held.sessions["s1"].update(status="idle"))
+    assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "idle", "next": 1,
+                                             "pull": {"url": "https://github.com/o/app/pull/7", "ci": "pending"}}]
+    later(0.1, lambda: orch.polling_.set("app", pulls("fix/x", "ok")))
+    assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "idle", "next": 1,
+                                             "pull": {"url": "https://github.com/o/app/pull/7", "ci": "ok"}}]
+
+
+def test_a_wait_runs_no_plugin_code(orch, quick, monkeypatch):
+    """ORC-110: the CI is the view's alone; nothing is run on the host for it."""
+    import subprocess
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail(f"ran {a}"))
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail(f"ran {a}"))
+    orch.held.add("s1", "111111", exit=0, events=3, branch="fix/x")
+    orch.polling_.set("app", pulls("fix/x", "pending"))
+    settled(orch)
+    assert ask(orch, "wait", timeout=1) == []
+    assert not hasattr(main, "subprocess")
 
 
 # --- the service: every orchestrator run's socket ------------------------------------------------------

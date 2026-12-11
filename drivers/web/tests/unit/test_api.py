@@ -224,7 +224,7 @@ def group_chat(sid="g1"):
 
 def test_a_project_groups_session_is_deleted_with_no_plugins_to_ask(api, monkeypatch):
     forgotten = []
-    monkeypatch.setattr(plugins, "describe", lambda *_, **__: pytest.fail("described"))
+    monkeypatch.setattr(plugins, "refresh", lambda *_: pytest.fail("refreshed"))
     monkeypatch.setattr(plugins, "end_servers", lambda *_: pytest.fail("no servers"))
     monkeypatch.setattr(plugins, "plugin_command", lambda *_: pytest.fail("no plugins"))
     monkeypatch.setattr(sessions, "forget_run", lambda run_id: forgotten.append(run_id) or [])
@@ -301,13 +301,14 @@ def test_deleting_a_runs_last_session_drops_what_its_agent_kept_of_it(api, monke
 
 
 def test_what_deleting_a_session_offers_to_tidy_is_asked_afresh(api, monkeypatch):
-    described = []
-    monkeypatch.setattr(plugins, "describe", lambda project, keep=False: described.append((project, keep)))
-    monkeypatch.setattr(plugins, "offers", lambda s: [
+    """WEB-234: its project's view refreshed by the polling service before the offers are listed."""
+    described, fresh = [], {"run_items": []}
+    monkeypatch.setattr(plugins, "refresh", lambda project: described.append(project) or fresh)
+    monkeypatch.setattr(plugins, "offers", lambda s, said=None: pytest.fail("not the refreshed view") if said is not fresh else [
         {"url": "u3", "ref": "#3", "on_delete": {"ask": "Close #3?"}}, {"url": "u4", "title": "PR 4", "on_delete": {}}])
     assert api.get("/api/sessions/c1/cleanup-offers").json() == {"offers": [
         {"url": "u3", "ref": "#3", "title": None, "ask": "Close #3?"}, {"url": "u4", "ref": None, "title": "PR 4", "ask": "Tidy up PR 4 too?"}]}
-    assert described == [("proj", True)]
+    assert described == ["proj"]
 
 
 def test_a_plugins_command_answers_what_it_printed(api, monkeypatch):
@@ -357,9 +358,11 @@ def test_sync_updates_the_server_where_it_listens(api, monkeypatch):
     assert api.post("/api/server/sync").json() == {"restarting": True}
 
 
-def test_a_projects_description_is_what_the_page_draws_of_it(api, monkeypatch):
+def test_a_projects_view_is_what_the_page_draws_of_it(api, monkeypatch):
+    """WEB-233: the polling service's view, as it last came; nothing is run for it."""
     item = {"url": "https://x/pr/1", "title": "PR 1"}
-    monkeypatch.setattr(plugins, "describe", lambda name: {
+    monkeypatch.setattr(plugins, "refresh", lambda *_: pytest.fail("refreshed"))
+    monkeypatch.setattr(plugins, "view", lambda name: {
         "lists": [{"title": "PRs", "items": [item]}], "notes": [], "agent": "claude", "plugins": ["git-workspace"],
         "run_items": [], "live": ["/f"], "commands": {"x": {"y": ["rm", "-rf"]}}, "on_status": {}, "checkout": "/x"})
     got = api.get("/api/projects/proj").json()

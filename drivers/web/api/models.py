@@ -206,7 +206,7 @@ class Branch(Shape):
 
 
 class ProjectInfo(Shape):
-    """What a project's plugins say about it (`run.sh --web`), as far as the page is concerned."""
+    """What a project's plugins say about it (its view, as the polling service composed it), as far as the page is concerned."""
     lists: List[ItemList]
     notes: List[str]
     agent: Optional[str] = None

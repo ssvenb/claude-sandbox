@@ -368,7 +368,7 @@ PREFIX=$(plugin_config '.branchPrefix' "")
 
 ```bash
 ./install.sh --group work --project ~/code/my-repo --project ~/code/other-repo   # builds the UI, configures the projects
-claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR, --allow-host NAME)
+claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR: the environment file's, --allow-host NAME)
 ```
 
 - **WEB-209** The web driver shall declare the launcher `claude-sandbox-web`, which runs `drivers/web/serve.sh`.
@@ -377,7 +377,8 @@ claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR, --
 - **WEB-212** The web driver's install hook shall build the web pages (WEB-10).
 - **WEB-02** When `claude-sandbox-web` is run, the web UI server shall serve the web UI on `http://127.0.0.1:8787` by default.
 - **WEB-03** Where `--port N` is given, the web UI server shall listen on port `N`.
-- **WEB-04** Where `--projects DIR` is given, the web UI server shall read the projects from `DIR`.
+- **WEB-04** Where `--projects DIR` is given, the web UI server shall read the projects from `DIR`, which must be the projects directory of the host services' environment file (`SANDBOX_PROJECTS_DIR`, INST-90): the polling service's, which serves only clients of its own projects directory (POLL-22).
+- **WEB-235** If `--projects DIR` resolves to another directory than the projects directory of the host services' environment file, then the web UI server shall refuse to start, naming both directories and where the environment file's is set.
 - **WEB-05** Where `--allow-host NAME` is given, the web UI server shall accept requests whose Host is `NAME`.
 - **WEB-06** The web UI shall treat each `<name>.json` file in `~/.config/claude-sandbox/projects` as a project.
 - **WEB-07** The web UI server shall need only `python3` and [uv](https://docs.astral.sh/uv/) on the host, and shall not need `gh`.

@@ -14,7 +14,7 @@ export type NewSession = Api.NewSession;
 export type Item = Api.Item;
 export type ItemStatus = NonNullable<Item['status']>;
 export type ItemList = Api.ItemList;
-/** What a project's plugins say about it (`run.sh --web`). */
+/** What a project's plugins say about it: its view, as the polling service composed it. */
 export type ProjectInfo = Api.ProjectInfo;
 /** What deleting a session offers to tidy up with it, a yes/no each. */
 export type Offer = Api.Offer;

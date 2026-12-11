@@ -3,7 +3,7 @@ plugins/ with a plugin.json manifest and optional lifecycle scripts, one per pri
 
     plugin.py      its host side in Python: register(api) says what it does (api.py beside this file)
     host.sh        or in bash: sourced on the host by plugins.sh, beside this file — validates config, adds to SANDBOX_SPEC
-    web.sh         sourced on the host by `run.sh --web` — what the web UI shows for a project
+    web.sh         sourced on the host by the polling service's jobs — what the web UI shows for a project
     root-init.sh   sourced in the container as root: setup that needs root, not a boundary
     agent-init.sh  sourced in the container as the unprivileged 'node' user
 

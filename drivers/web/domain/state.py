@@ -7,5 +7,6 @@ import threading
 # web_on_status is told a session's page by (on_status()).
 page_origin = None
 sessions = {}
-described = {}  # project → what describe() last said about it
+described = {}  # project → its view, as the polling service last pushed it (plugins.viewed)
+watch = None  # the driver interface's views.Watch over every project, while plugins.watch() runs
 lock = threading.RLock()  # guards `sessions` and what each one last said of itself (the mirror of the daemon's)

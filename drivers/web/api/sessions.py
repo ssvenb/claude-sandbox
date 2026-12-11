@@ -78,15 +78,15 @@ def stop_session(sid: str):
 
 @router.get("/api/sessions/{sid}/cleanup-offers", response_model=m.Offers)
 def cleanup_offers(sid: str):
-    """What its page asks about before deleting it, one yes/no each. Described afresh first: the
-    pull request a run opened a moment ago is offered too, and one closed or merged since is not.
-    A project group's has no plugins, so nothing."""
+    """What its page asks about before deleting it, one yes/no each. Its project's view refreshed
+    first (WEB-234): the pull request a run opened a moment ago is offered too, and one closed or
+    merged since is not. A project group's has no plugins, so nothing."""
     s = session(sid)
     if not s.project:
         return {"offers": []}
-    plugins.describe(s.project, keep=True)
+    said = plugins.refresh(s.project)  # its answer itself: a push of an older view cannot hide what it has
     with state.lock:
-        found = plugins.offers(s)
+        found = plugins.offers(s, said)
     return {"offers": [{k: i.get(k) for k in ("url", "ref", "title")}
                        | {"ask": str(i["on_delete"].get("ask") or f"Tidy up {i.get('ref') or i.get('title')} too?")}
                        for i in found]}

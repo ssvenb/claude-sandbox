@@ -40,8 +40,8 @@ ENABLED_PLUGINS="${ENABLED_PLUGINS:-}"
 # The web UI knows nothing about any plugin: it draws what the enabled plugins of a project
 # describe here, and the page code they bring themselves (web_command, web_server). WEB_JSON is one
 # plugin's part of that description (its web.sh is sourced alone, in a shell of its own:
-# plugins_web_source), which the driver interface composes with the others' (the polling service's
-# compose.py) for `run.sh --web`.
+# plugins_web_source), which the polling service composes with the others' (its compose.py) into
+# the project's view.
 
 # Where every run's mirror of /workspace is on this machine (see workspace_mirror): no setting, the
 # driver interface's (plugins.py's workspace_mirrors, which the view's checkout is made from too).
@@ -59,7 +59,7 @@ WEB_JSON='{"lists":[],"notes":[],"session_items":[],"run_items":[],"live":[],"co
 #
 # `on_delete` ({ask, action, arg}) offers to tidy an item up when its run's session is deleted:
 # the page asks `ask` (a yes/no question, "Close pull request #12?"), and only on a yes runs
-# `run.sh --web-action <plugin> <action> <arg>`, which sources the listing plugin's web.sh with
+# the polling service's action (the driver interface's `views.py job action`), which sources the listing plugin's web.sh with
 # WEB_ACTION and WEB_ACTION_ARG set (see plugins_web_action). The listing helpers stamp the
 # plugin's name into it.
 

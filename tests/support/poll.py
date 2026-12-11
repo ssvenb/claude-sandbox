@@ -40,6 +40,7 @@ class World:
         self.file, self.log = tmp / "world.json", tmp / "calls.log"
         self.projects = tmp / "projects"
         self.projects.mkdir()
+        self.keep_files = False  # a project's file a driver's test wrote is left as it is
         self.data = {"paths": {"projects_dir": str(self.projects), "auth_file": str(tmp / "auth.json")},
                      "catalog": {}, "source": {}, "action": {}}
         self.save()
@@ -61,7 +62,8 @@ class World:
     def project(self, name="p", sources=(("lister", "pulls", 3600),), plugins=None, **more):
         """Project `name`: its file, a catalog with `sources` ((plugin, name, seconds), each answering
         a list item), the plugins listed in `plugins` (default: those of the sources)."""
-        (self.projects / f"{name}.json").write_text("{}")
+        if not (self.keep_files and (self.projects / f"{name}.json").exists()):
+            (self.projects / f"{name}.json").write_text("{}")  # (rewritten: a change to it, POLL-05)
         names = plugins or list(dict.fromkeys(s[0] for s in sources))
         catalog = {"agent": "claude", "repo": "https://x/r", "checkout": "/m/*-{run_id}",
                    "plugins": [{"name": n, "declarations": {}, "filters": [], "notes": [], "actions": ["close"]} for n in names],
@@ -131,3 +133,49 @@ def pushed(held, test, within=5.0):
         if "view" in m and test(m["view"]):
             return m["view"]
     return None
+
+
+class Served:
+    """A world in `tmp` and a polling service of its own process over it, in `folder` (started by
+    the first client's first ask): `client()` a client of it, as a driver's views.connect() is one."""
+
+    def __init__(self, tmp, monkeypatch, folder=None, env=None):
+        """With `env`, a service of that environment's projects directory and authentications file
+        (a driver's), in its HOME's polling service folder: the one a driver under test reaches."""
+        from interfaces.driver.host import views
+        from services.poll.host import client as poll_client
+        self.world = World.made(tmp, monkeypatch)
+        if env is not None:
+            self.world.projects, self.world.keep_files = Path(env["SANDBOX_PROJECTS_DIR"]), True
+            self.world.data["paths"] = views.identity(env)
+            self.world.save()
+            folder = folder or daemon.state_dir(env)
+        self.folder = Path(folder or tmp / "poll")
+        self.clients = []
+        self._client = poll_client
+        monkeypatch.setenv("SANDBOX_POLL_IDLE", "30")
+
+    def client(self):
+        c = self._client.Client(self.folder, job=self.world.job, hello=self.world.data["paths"])
+        self.clients.append(c)
+        return c
+
+    def stop(self):
+        """The service leaves (as one replaced, or killed, would); the next ask starts another."""
+        c = self._client.Client(self.folder, spawn=False, hello=self.world.data["paths"])
+        try:
+            c.shutdown()
+        except self._client.Failed:
+            pass
+
+
+def leave(env):
+    """Has the polling service of `env`'s HOME leave, as a client of `env`'s projects directory and
+    authentications file asks it (POLL-22): one a server under test started outlives it otherwise."""
+    from interfaces.driver.host import views
+    from services.poll.host import client as poll_client
+    c = poll_client.Client(daemon.state_dir(env), spawn=False, hello=views.identity(env))
+    try:
+        c.shutdown()
+    except (poll_client.Failed, daemon.Refused, OSError):
+        pass

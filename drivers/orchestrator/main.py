@@ -14,6 +14,11 @@ them, stops, resumes and deletes them, and waits for them to change (a long poll
 and `run.sh --list` show them, marked with their parent, and a person may answer a question there
 first. They run with the environment the run's open handed over: its starter's.
 
+A wait learns a session's pull request and its CI from its project's view, the one the dashboard
+draws, which the polling service keeps (the driver interface's `views`): while it is open it wants
+the projects of the sessions it waits on, naming no interval, and runs no plugin code itself
+(ORC-97, ORC-110, ORC-111).
+
 Nothing a run's socket carries is trusted. For every request it checks that the project is one of
 the group's, that the role is not the orchestrator's own (and one of its roles, when it was given
 some), that a session it is asked about is one this orchestrator started (its `parent`, which the
@@ -34,7 +39,6 @@ import shutil
 import signal
 import socket
 import socketserver
-import subprocess
 import sys
 import threading
 import time
@@ -42,38 +46,33 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from interfaces.driver.host import RUN_ID, agents, delegation, environment, runs, sessions  # noqa: E402
+from interfaces.driver.host import RUN_ID, agents, delegation, environment, sessions, views  # noqa: E402
 
 MAX_SESSIONS = 3
 STATUS = ("starting", "working", "idle", "question")
 WAIT = 600         # seconds a wait lasts when it names no timeout, and at most (the contract's)
 LOOK = 1.0         # seconds between a wait's looks at the sessions
 AGAIN = 2.0        # seconds after a wait's answer in which the next wait, nothing else asked between, answers it again (ORC-112)
-DESCRIBE = 300     # seconds between descriptions of a project whose plugins asked for none (web_poll), as the web UI's
-UNKNOWN = object()  # a pull request's CI while its project was not described yet
+UNKNOWN = object()  # a pull request's CI while its project's view is not had (not described yet)
 
 
-def describe(project, env):
-    """What a project's plugins have for the page (`run.sh --web`, as the web UI asks it): its pull
-    requests with their CI, its branches. None if it cannot be had."""
-    try:
-        done = subprocess.run([*runs.command(), "--web", "--project", project], cwd=env.get("HOME") or None, env=env,
-                              capture_output=True, text=True, timeout=120)
-        found = json.loads(done.stdout) if done.returncode == 0 else None
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return None
-    return found if isinstance(found, dict) else None
+def polling(env):
+    """The polling service, greeted with the projects directory and authentications file of the
+    run's starter: one view per project, the dashboard's (ORC-97, ORC-110)."""
+    return views.connect(env=env)
 
 
 class Orchestrator:
     """One orchestrator run's view of the sessions: what it may start, and the ones it started."""
 
-    def __init__(self, held, *, run_id, group, role, env, max_sessions=MAX_SESSIONS, allowed=(), describe=describe):
+    def __init__(self, held, *, run_id, group, role, env, max_sessions=MAX_SESSIONS, allowed=(), polling=polling):
         self.held, self.run_id, self.group, self.role = held, run_id, group, role
         self.max, self.allowed = max_sessions, tuple(allowed)
         self.env = env  # its run's starter's: what the sessions it starts run with, and whose configuration it checks
         self.lock = threading.Lock()  # one start at a time: the limit holds
-        self.describer, self.described, self.describing = describe, {}, set()  # project: (when, what its plugins said), for its pull requests' CI
+        self.polling, self.client = polling, None  # the polling service, reached at the first wait
+        self.described = {}  # project: its view as the polling service last pushed it, for its pull requests' CI
+        self.described_lock = threading.Lock()
         self.seen = {}  # run id: how its session was when a wait last answered (before the first: when the socket opened)
         self.seen_lock = threading.Lock()
         # Its one open wait (SEC-08: a wait holds a thread here and looks at the daemon every LOOK
@@ -219,11 +218,13 @@ class Orchestrator:
         return found
 
     def _pull(self, s):
-        """The open pull request on the branch a session works on, as the dashboard shows it: (url,
-        its CI status); None without one, UNKNOWN while its project was not described yet."""
+        """The open pull request on the branch a session works on, as the dashboard shows it (its
+        project's view: ORC-110): (url, its CI status); None without one, UNKNOWN while its project's
+        view is not had."""
         project = (s.get("meta") or {}).get("project", "")
-        said = (self.described.get(project) or (0, None))[1]
-        if said is None:
+        with self.described_lock:
+            said = self.described.get(project)
+        if not isinstance(said, dict) or said.get("described") is False:
             return UNKNOWN
         branch = (s.get("meta") or {}).get("branch") or next(
             (b.get("branch") for b in said.get("branches") or [] if isinstance(b, dict) and b.get("run_id") == s["run_id"]), "")
@@ -233,27 +234,39 @@ class Orchestrator:
                 return (str(i.get("url") or ""), i.get("status"))
         return None
 
-    def _describe(self, projects):
-        """Has each of those projects described again, in the background, whose last description is
-        older than its plugins asked for (web_poll; DESCRIBE without): a wait looks on meanwhile."""
-        for project in projects:
-            when, said = self.described.get(project, (None, None))
-            poll = (said or {}).get("poll")
-            every = max(10, poll) if isinstance(poll, (int, float)) and not isinstance(poll, bool) else DESCRIBE
-            with self.seen_lock:
-                if project in self.describing or (when is not None and time.monotonic() - when < every):
-                    continue
-                self.describing.add(project)
-            threading.Thread(target=self._described, args=(project, said), daemon=True).start()
+    def _viewed(self, project, view):
+        """A project's view as it came: kept, unless it says not described yet where the last one
+        was (a polling service started anew): the pull request's CI stays what it was (ORC-97)."""
+        with self.described_lock:
+            if view is None:
+                self.described.pop(project, None)
+            else:
+                self.described[project] = views.kept(self.described.get(project), view)
 
-    def _described(self, project, said):
-        found = None
+    def _watch(self, projects, ended):
+        """While a wait is open (until `ended`): the projects of the sessions it waits on, as
+        `projects()` has them now, wanted from the polling service, naming no interval, and their
+        views kept as they come (ORC-111). A service that cannot be reached is tried again every
+        LOOK seconds, in this thread of the wait's own: the wait looks on meanwhile."""
         try:
-            found = self.describer(project, self.env)
+            if self.client is None:
+                self.client = self.polling(self.env)
+            with self.described_lock:
+                kept = dict(self.described)
+            watch = views.Watch(self.client, self._viewed, views=kept)
+        except Exception as e:  # noqa: BLE001 - the wait goes on, its CI unknown
+            print(f"orchestrator: the polling service: {e}", file=sys.stderr, flush=True)
+            return
+        said = None
+        try:
+            while not ended.is_set():
+                watch.want(projects())
+                if watch.error and watch.error != said:
+                    print(f"orchestrator: the polling service: {watch.error}", file=sys.stderr, flush=True)
+                said = watch.error
+                ended.wait(LOOK)
         finally:
-            with self.seen_lock:
-                self.described[project] = (time.monotonic(), found if found is not None else said)
-                self.describing.discard(project)
+            watch.close()
 
     def _state(self, s):
         """What of a session counts for a wait (ORC-97): which one it is, its events, its status, its
@@ -294,10 +307,19 @@ class Orchestrator:
             self.waiting.set()  # the one open before this, if any, ends
             ended = self.waiting = threading.Event()
             again = self.answered if self.answered and asked - self.answered[0] <= AGAIN else None
+        over = threading.Event()  # this wait's end: its wants end with it (ORC-111)
+        projects = [frozenset()]  # the projects of the sessions it waits on, replaced whole as more come
+        threading.Thread(target=self._watch, args=(lambda: projects[0], over), daemon=True).start()
+        try:
+            return self._wait(watched, until, ended, again, gone, projects)
+        finally:
+            over.set()
+
+    def _wait(self, watched, until, ended, again, gone, projects):
         while True:
             listed = self.mine()
             latest = {r: s for r, s in self._latest(listed).items() if watched is None or r in watched}
-            self._describe(sorted({(s.get("meta") or {}).get("project", "") for s in latest.values()} - {""}))
+            projects[0] |= {(s.get("meta") or {}).get("project", "") for s in latest.values()} - {""}
             with self.seen_lock:
                 changed = [s for s in latest.values() if self._changed(s)]
             if gone():

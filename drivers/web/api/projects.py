@@ -1,4 +1,4 @@
-"""The projects: their files, what their plugins describe, their settings."""
+"""The projects: their files, their views (what their plugins show), their settings."""
 from typing import Any, Dict
 
 from domain import plugins, projects
@@ -23,8 +23,8 @@ def create_project(req: m.NewProject):
 
 @router.get("/api/projects/{name}", response_model=m.ProjectInfo)
 def get_project(name: str, c: Conf = Depends(conf)):
-    """What its plugins describe: lists, items, its agent."""
-    return plugins.describe(known(c, name))
+    """Its view, as the polling service last composed it: lists, items, its agent (WEB-233)."""
+    return plugins.view(known(c, name))
 
 
 @router.delete("/api/projects/{name}", response_model=m.Ok)

@@ -65,7 +65,7 @@ def test_only_what_the_build_made_for_the_pages_is_served(ui, path):
 
 def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_ends_with_the_run(ui):
     vscode = "/plugins/vs-code/0a1b2c/"  # vs-code serves VS Code, one for each run
-    json.load(ui("/api/projects/" + ui.project))
+    ui.viewed()  # the project's plugins listed: vs-code's server declared then, or a moment later
     mirror = ui.tmp / ".agent-workspaces/proj-20261112-0a1b2c"
     mirror.mkdir(parents=True)
     (ui.tmp / ".agent-workspaces/proj-20261112-ffffff").mkdir()  # another run's
@@ -77,6 +77,7 @@ def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_
     docker.parent.mkdir()
     docker.write_text("#!/bin/sh\necho 'cannot build' >&2; exit 1\n")
     docker.chmod(0o755)
+    # Asked as soon as the view lists vs-code: the server waits for its part (its web.sh's) to declare it.
     failed = ui(vscode + "?folder=/x")
     assert failed.status == 502 and "docker" in json.load(failed)["error"]  # what the plugin said
     docker.write_text(FAKE_DOCKER)
@@ -140,10 +141,13 @@ def test_a_plugins_websocket_passes_the_tunnel_as_it_came(tmp_path, monkeypatch)
         plugin.shutdown()
 
 
-def test_the_page_gets_what_the_projects_plugins_describe(ui):
-    # No plugin of this bare directory has anything to list, but the answer is run.sh's own.
-    said = json.load(ui("/api/projects/" + ui.project))
+def test_the_page_gets_the_projects_view_from_the_polling_service(ui):
+    """WEB-232, WEB-233: the server wants the project from the polling service (started by it,
+    through the environment file), which runs the project's plugins' sources; the page gets its view."""
+    said = ui.viewed()
+    # No plugin of this bare directory has anything to list, but the view is the polling service's own.
     assert said["lists"] == [] and said["agent"] == "claude" and "git-workspace" in said["plugins"]
+    assert (ui.tmp / ".local/state/claude-sandbox/poll/daemon.sock").exists()
     assert ui("/api/projects/etc").status == ui("/api/projects/%2Fetc").status == 404  # not a configured project
 
 
@@ -527,7 +531,7 @@ def test_claudes_suggestions_over_http_are_your_configs_servers_and_why_no_conne
 
 def test_the_server_refuses_to_listen_off_loopback_without_a_login(tmp_path):
     cmd = [sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", tmp_path, "--bind", "0.0.0.0"]
-    env = {**os.environ, "HOME": str(tmp_path)}
+    env = {**os.environ, "HOME": str(tmp_path), "SANDBOX_PROJECTS_DIR": str(tmp_path)}
     host_environment(tmp_path, env)
     done = subprocess.run(cmd, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL, env=env)
     assert done.returncode == 2 and "serve-oauth.sh" in done.stderr and "--insecure-no-login" in done.stderr
@@ -558,6 +562,29 @@ def test_the_server_refuses_to_start_without_a_safe_environment_file_naming_it(t
                           env={**os.environ, "HOME": str(tmp_path)})
     assert done.returncode == 1 and done.stdout == ""
     assert done.stderr.startswith(f"❌ web UI server: {file}") and "./install.sh" in done.stderr
+
+
+def test_the_server_refuses_to_start_on_projects_the_polling_service_does_not_serve_naming_both(tmp_path):
+    """WEB-04, WEB-235 (POLL-22): --projects another directory than the environment file's: no
+    dashboard without views, but a refusal at the start; the same directory, by another path, is it."""
+    (tmp_path / "theirs").mkdir()
+    (tmp_path / "mine").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "theirs")
+    env = {**os.environ, "HOME": str(tmp_path)}
+    host_environment(tmp_path, {"PATH": os.environ["PATH"], "SANDBOX_PROJECTS_DIR": str(tmp_path / "theirs")})
+    done = subprocess.run([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / "mine"],
+                          capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL, env=env)
+    assert done.returncode == 2 and done.stdout == ""
+    assert f"--projects {tmp_path / 'mine'} is not the projects directory the polling service serves, {tmp_path / 'theirs'}" in done.stderr
+    assert f"SANDBOX_PROJECTS_DIR in {tmp_path / '.config/claude-sandbox/environment'}" in done.stderr
+    proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / "link"],
+                            stdout=subprocess.PIPE, text=True, env=env)
+    try:
+        assert proc.stdout.readline().startswith("Sandboxes: http://127.0.0.1:")  # it starts
+    finally:
+        proc.terminate()
+        proc.wait(10)
+        session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
 
 
 def test_the_server_takes_its_projects_from_the_environment_file_over_its_own(tmp_path):

@@ -138,6 +138,19 @@ def test_a_plugin_server_without_a_run_is_a_bad_gateway(through, monkeypatch, pa
     assert got.status_code == 502 and "/plugins/<plugin>/<run id>/" in got.json()["error"]
 
 
+def test_a_plugins_server_not_declared_yet_is_unavailable_for_now(through, monkeypatch):
+    """#277 review: its part of the project's view has not come yet: 503, to try again shortly."""
+    def early(name, run_id):
+        raise plugins.NotReady(f"{name}'s part of project p's view has not come yet: try again in a moment")
+    monkeypatch.setattr(plugins, "plugin_server", early)
+    got = through.get("/plugins/vs-code/0a1b2c/")
+    assert (got.status_code, got.headers["retry-after"]) == (503, "5")
+    assert got.json() == {"error": "vs-code's part of project p's view has not come yet: try again in a moment"}
+    with pytest.raises(WebSocketDisconnect) as e, through.websocket_connect("/plugins/vs-code/0a1b2c/ws"):
+        pass
+    assert e.value.code == 1013
+
+
 def test_a_plugins_server_that_will_not_start_is_a_bad_gateway(through, monkeypatch):
     def fail(name, run_id):
         raise ValueError(f"no session of run {run_id} here has a server of the plugin {name}")

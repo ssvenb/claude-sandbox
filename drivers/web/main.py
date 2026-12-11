@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Web UI to orchestrate sandboxes: a dashboard of the configured projects with their sessions and
-whatever their enabled plugins have to show (`run.sh --web`: open pull requests and issues, say);
+whatever their enabled plugins have to show (each project's view, which the polling service keeps:
+open pull requests with their CI and issues, say);
 a chat page per session, each in its own tab; and what a
 plugin serves itself (web_server: VS Code in the browser, say), on our origin under /plugins/<name>/<run id>/, one for each run.
 
@@ -18,7 +19,10 @@ There is no login: it listens on loopback only, unless --insecure-no-login. The 
 serve-oauth.sh, which puts a Google sign-in in front of it.
 
 DIR holds a <name>.json per project (default ~/.config/claude-sandbox/projects), its settings and
-the repo it works on, and is re-read on every request. Sessions outlive this process: they are
+the repo it works on, and is re-read on every request. The projects' views come from the polling
+service, whose projects directory is the host services' environment file's (INST-90), and which
+serves no client of another (POLL-22): a DIR that is another one is refused here, at the start
+(WEB-04, WEB-235). Sessions outlive this process: they are
 the session daemon's, each under a holder of its own, and a server that starts takes up what the
 daemon holds, running or ended, whoever started it — a restart cuts nothing off.
 """
@@ -40,7 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))  # the driv
 from api.app import app
 from api.common import Conf
 from domain import plugins, sessions
-from interfaces.driver.host import environment
+from interfaces.driver.host import environment, views
 from front import Front
 
 
@@ -127,19 +131,25 @@ def parse_args(argv=None):
         parser.error(f"--bind {args.bind!r} is off loopback, and there is no login: anyone who can reach it could "
                      "start sandboxes as you. Put a sign-in in front with drivers/web/serve-oauth.sh, or, on a network "
                      "only you reach, add --insecure-no-login.")
+    theirs = Path(views.identity(os.environ)["projects_dir"])  # the polling service's: the environment file's (INST-90)
+    if args.projects.resolve() != theirs:
+        parser.error(f"--projects {args.projects} is not the projects directory the polling service serves, {theirs} "
+                     f"(SANDBOX_PROJECTS_DIR in {environment.path()}, which ./install.sh writes): it would show no "
+                     "project's pull requests, issues or branches (WEB-235). Leave --projects out, or set "
+                     "SANDBOX_PROJECTS_DIR there and restart the host services.")
     return args
 
 
 if __name__ == "__main__":
     environment.start("web UI server")  # PATH and the sandbox's settings, from install.sh's file (INST-90)
     args = parse_args()
-    # For every run.sh this starts, sessions and --web alike.
+    # For every run.sh this starts.
     os.environ["SANDBOX_WEB_BIND"] = web_bind(args.bind)
     if args.bind and os.environ["SANDBOX_WEB_BIND"] != args.bind:
         os.environ["SANDBOX_WEB_NAME"] = args.bind  # a name resolved to its address: links may keep the name
     os.environ["SANDBOX_PROJECTS_DIR"] = str(args.projects)
     sessions.restore()
-    threading.Thread(target=plugins.poller, args=(args.projects,), daemon=True).start()
+    threading.Thread(target=plugins.watch, args=(args.projects,), daemon=True).start()
     threading.Thread(target=plugins.status_watcher, daemon=True).start()
     server = serve(args.port, args.projects, args.bind, args.allow_host)
     print(f"Sandboxes: http://127.0.0.1:{server.server_address[1]}  (projects: {args.projects})",

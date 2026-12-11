@@ -95,19 +95,22 @@ def test_stage_sh_is_only_started_by_run_sh(sb):
     assert done.returncode and "stage.sh is started by run.sh" in done.stderr
 
 
-@pytest.mark.parametrize("web, note", [
-    ("die 'no token'\n", "Plugin 'one': its web.sh failed: no token"),
-    ("echo 'Nope.' >&2\nexit 4\n", "Plugin 'one': its web.sh failed: Nope."),
-    ("exit 3\n", "Plugin 'one': its web.sh failed: exit status 3"),
+@pytest.mark.parametrize("web, why", [
+    ("die 'no token'\n", "no token"),
+    ("echo 'Nope.' >&2\nexit 4\n", "Nope."),
+    ("exit 3\n", "exit status 3"),
 ])
-def test_a_failing_web_sh_is_a_note_saying_why_and_on_stderr_too(sb, capfd, web, note):
-    """POLL-12 (#271 review): why, as its die said it, in the note the page shows."""
+def test_a_failing_web_sh_says_why_and_on_stderr_too(sb, capfd, web, why):
+    """POLL-12 (#271 review): why, as its die said it, which the polling service's note says."""
+    from common.host import Die
     root = sb.tmp / "plugins"
     (root / "one").mkdir(parents=True)
     (root / "one/web.sh").write_text(web)
     env = runs.environ(sb._env({"PLUGIN_ROOT": root}), config={"plugins": {}}, agent_dir=sb.tmp, enabled=["one"], resume="0")
-    assert runs.web_source("one", env) == {"notes": [note]}
-    assert note.rsplit(": ", 1)[1] in capfd.readouterr().err or web.startswith("exit 3")
+    with pytest.raises(Die) as e:
+        runs.web_stage(env, "web", "one")
+    assert str(e.value) == why
+    assert why in capfd.readouterr().err or web.startswith("exit 3")
 
 
 def test_a_web_sh_s_part_is_what_it_reported(sb):
@@ -115,5 +118,5 @@ def test_a_web_sh_s_part_is_what_it_reported(sb):
     (root / "one").mkdir(parents=True)
     (root / "one/web.sh").write_text('web_note hi\nweb_map_items .\n')
     env = runs.environ(sb._env({"PLUGIN_ROOT": root}), config={"plugins": {}}, agent_dir=sb.tmp, enabled=["one"], resume="0")
-    part = runs.web_source("one", env)
+    part = runs.web_stage(env, "web", "one").report.json("web.json")
     assert (part["notes"], part["filters"]) == (["hi"], [["map", "."]])

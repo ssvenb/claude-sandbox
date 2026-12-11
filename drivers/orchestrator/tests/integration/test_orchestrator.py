@@ -12,6 +12,7 @@ import time
 
 import pytest
 from support.harness import REPO, host_environment, load
+from support.poll import Served
 
 from interfaces.driver.host import delegation, sessions
 
@@ -182,17 +183,20 @@ def test_a_session_started_at_an_effort_reasons_at_it(world):
     assert heard()[0] == {"type": "effort", "level": "high"}
 
 
-def test_an_orchestrator_waits_on_its_session_sees_its_pull_requests_ci_and_deletes_it(world, monkeypatch):
-    """ORC-96..ORC-99, ORC-94, ORC-95: through its MCP server, on a real session daemon; what the
-    project's plugins say (run.sh --web: the stand-in prints web.json) gives the pull request's CI."""
-    monkeypatch.setattr(main, "DESCRIBE", 0)  # described again at every look
+def test_an_orchestrator_waits_on_its_session_sees_its_pull_requests_ci_and_deletes_it(world, short_tmp, monkeypatch):
+    """ORC-96..ORC-99, ORC-94, ORC-95, ORC-110, ORC-111: through its MCP server, on a real session
+    daemon; the project's view, which a polling service of its own process keeps (its job the test's
+    stand-in: the plugins are tested on their own), gives the pull request's CI."""
     monkeypatch.setattr(main, "LOOK", 0.05)
     monkeypatch.setattr(main, "AGAIN", -1)  # each wait here read the previous answer (ORC-112: its own test)
+    served = Served(short_tmp, monkeypatch, env=world.env)
+    served.world.project("app", sources=(("github", "pulls", 3600),))
 
     def pull(status):
-        (world.tmp / "web.json").write_text(json.dumps({"lists": [{"title": "Pull requests", "items": [
-            {"url": "https://github.com/o/app/pull/7", "title": "Fix", "branch": "fix/x", "status": status}]}]}))
+        served.world.answer("app", "github", "pulls", {"lists": [{"title": "Pull requests", "items": [
+            {"url": "https://github.com/o/app/pull/7", "title": "Fix", "branch": "fix/x", "status": status}]}]})
     pull("pending")
+    served.client().get("app")  # the service started, with the test's job: the orchestrator's client finds it
     started, _ = world.tool("start_session", project="app", role="coder", task="ask which database", branch="fix/x")
     sid = started["id"]
 
@@ -213,14 +217,17 @@ def test_an_orchestrator_waits_on_its_session_sees_its_pull_requests_ci_and_dele
     assert world.tool("wait_sessions", ids=[sid], timeout=1)[0] == []  # told already: no change since
 
     pull("ok")
+    served.client().refresh("app")  # as the dashboard's cleanup offers would: its source called again (POLL-17)
     assert waited(lambda c: c.get("pull", {}).get("ci") == "ok")["pull"]["url"] == "https://github.com/o/app/pull/7"
+    assert len(served.world.calls()) == 2  # its one source: once when first asked, once refreshed; never by a wait
+    served.stop()
 
     refusal, failed = world.tool("wait_sessions", timeout=601)
     assert failed and "a whole number of seconds from 0 to 600" in refusal
     deleted, _ = world.tool("delete_session", id=sid)
     assert deleted["id"] == sid
     assert world.tool("list_sessions")[0] == [] and world.held.list() == []
-    assert not (world.tmp / "actions").exists()  # its pull request and branch left alone
+    assert served.world.calls("action") == []  # its pull request and branch left alone: no action asked
 
 
 def test_waits_sent_in_one_message_answer_together_and_the_next_message_s_wait_blocks(world, monkeypatch):

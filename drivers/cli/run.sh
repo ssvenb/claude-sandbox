@@ -2,7 +2,7 @@
 # Build and launch a coding-agent sandbox container. Runs on YOUR machine, where the long-lived
 # credentials stay; the container only ever receives what the agent and the enabled plugins hand it.
 #
-#   run.sh [--resume <RUN_ID> | --run-id <RUN_ID> | --web | --web-action <PLUGIN> <ACTION> <ARG>]
+#   run.sh [--resume <RUN_ID> | --run-id <RUN_ID>]
 #          [--project NAME | --group NAME] [--role ROLE] [--branch BRANCH] [--task TEXT] [--chat] [--parent RUN_ID] [--set NAME=VALUE]…
 #
 # This is the command line driver: the launcher of the driver interface (src/interfaces/driver/host,

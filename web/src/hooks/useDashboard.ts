@@ -1,5 +1,6 @@
 // The dashboard's data and what its buttons do. It polls /api/state (the sessions) every few
-// seconds and /api/projects/<name> (what each project's plugins describe, `run.sh --web`) every minute.
+// seconds and /api/projects/<name> (each project's view, as the polling service last composed it;
+// the server runs nothing for it) every VIEW_EVERY ms.
 import { useCallback, useEffect, useMemo, useReducer, useRef, type MouseEvent } from 'react';
 import { message } from '../api/client';
 import * as server from '../api/sessions';
@@ -10,6 +11,9 @@ import { DASHBOARD_TAB, sessionPage, titled } from '../lib/session';
 import { deleteAfterAsking, stopAfterAsking } from '../lib/sessionActions';
 import { announceDeleted, closeTab, isFresh, itemTab, onSessionDeleted, openTab, remember, sessionTab } from '../lib/tabs';
 import { usePolling } from './usePolling';
+
+/** How often a project's view is read again: a pull request's CI turning green shows this soon after the polling service saw it. */
+export const VIEW_EVERY = 10000;
 
 /** What the page draws from. It is replaced and changed in place; `draw()` draws it again. */
 interface Board {
@@ -33,7 +37,7 @@ declare global {
 }
 
 export interface Dashboard extends Board {
-  /** Describes a project again: what its plugins show now. */
+  /** Reads a project's view again: what its plugins show now. */
   reload: (project: string) => Promise<void>;
   /** Whether it started: a refusal is said (DEV-85). */
   start: (what: NewSession) => Promise<boolean>;
@@ -67,7 +71,7 @@ export function useDashboard(): Dashboard {
   }, [board, reload]);
 
   usePolling(refresh, 3000, { now: true });
-  usePolling(() => board.state.projects.forEach(p => void reload(p)), 60000);
+  usePolling(() => board.state.projects.forEach(p => void reload(p)), VIEW_EVERY);
 
   // A session's tabs: its page, any item (its pull request) a plugin tied to its run, and those opened from it.
   const closeTabs = useCallback((s: Session) => {

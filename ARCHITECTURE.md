@@ -1135,13 +1135,18 @@ service make way, as with the session daemon. It loads the host services' enviro
 (POLL-22), so one view per project is shared only by clients that mean the same project.
 
 **It knows no plugin** (layer 3). Whoever starts it hands it the driver interface's job command
-(`python -m interfaces.driver.host.views job …`, in the uv environment), and it runs, as a process
-of its own each (POLL-10), with stdout one JSON document:
+(`python -I src/interfaces/driver/host/views.py job …`, in the uv environment), and it runs, as a
+process of its own each in a session of its own (POLL-10), with stdout one JSON line (`{"ok": …}`
+or `{"error": why}`). The job reads the configuration and runs the plugin's code under the plugin
+interface's supervisor (`in_process`: a subreaper that kills the call and whatever it started, even
+what left its session, at the call's timeout: SEC-30); the service kills the job's session a grace
+after that timeout itself, and, a subreaper too, whatever a killed job left behind:
 
 | Job | What the driver interface does in it |
 |-----|--------------------------------------|
-| `catalog P` | resolves project P's configuration without a role (POLL-04), loads its enabled plugins (their `register(api)`; a bash one's `web.sh` is one source, `web.sh`) and prints its agent, its plugins and repo, each source (plugin, name, priority, interval, timeout), the tie and map filters and the declarations (commands, servers, status commands). An exception in a `register` is a note, the other plugins described (PLG-17) |
-| `source P PLUGIN NAME` | the same configuration, then that one source (a `plugin.py`'s function, or the bash `web.sh` in a shell of its own): its result |
+| `paths` | the service's own `SANDBOX_PROJECTS_DIR` and `SANDBOX_AUTH_FILE`, resolved, which every client's must be (POLL-22); run once at its start |
+| `catalog P` | resolves project P's configuration without a role (POLL-04), loads its enabled plugins (their `register(api)`; a bash one's `web.sh` is one source, `web.sh`) and prints its agent, its plugins and repo, each source (plugin, name, priority, interval, timeout), the tie and map filters and the declarations (commands, servers, status commands), the actions each registered (a bash one's: any, its `web.sh` says whether it did it), and the files the configuration was read from as they were (the project's, its group's, `settings.json`). An exception in a `register` is a note, the other plugins described (PLG-17) |
+| `source P PLUGIN NAME SECONDS` | the same configuration, then that one source (a `plugin.py`'s function, or the bash `web.sh` in a shell of its own), held to SECONDS (its timeout, from the catalog): its result; a failure (a `web.sh`'s `die`) is the job's error, so the last result stands |
 | `action P PLUGIN NAME ARG` | that plugin's action with ARG as data (a `plugin.py`'s function; a bash `web.sh` with `WEB_ACTION`, `WEB_ACTION_ARG`): done, or what failed |
 
 It runs a project's catalog when the project is first asked about and again before the next call
@@ -1150,12 +1155,13 @@ project whose file is gone (POLL-03).
 
 **Scheduling.** Once asked about (`get`, `subscribe`, `want`), a project's sources run at their
 own intervals, page or no page, until its file is gone or the service exits (POLL-03). A `want`
-(a project, optionally a source, optionally an interval, clamped to 2..3600 s: POLL-08) lasts while
+(a project, optionally a plugin and a source, optionally an interval, clamped to 2..3600 s: POLL-08) lasts while
 its client's connection is open (POLL-07) and can only make a source run more often: the shortest of
 its own interval and the open wants' applies (POLL-06). One call of a project's source runs at a
 time (POLL-09); a call past its timeout (the source's, 1..120 s, default 30 s; 30 s for an action)
 is killed (POLL-11), and a failed or killed call leaves the source's last result standing, with a
-note naming the plugin, the source and why (POLL-12).
+note naming the plugin, the source and why (POLL-12). A bash `web.sh` runs every 300 s, or as often
+as its last answer's `web_poll` asked.
 
 **Cache and composition.** For each project, each source's last result and when, in memory alone
 (POLL-20). The view (`compose.py`) is those results laid together in plugin priority order (ties by
@@ -1164,17 +1170,21 @@ plugins of a lower priority alone (PLG-29..PLG-31), with the catalog's agent, pl
 declarations and the notes: the shape the page has always drawn (`lists`, `run_items`,
 `session_items`, `live`, `branches`, `branches_error`, `notes`, `commands`, `servers`,
 `on_status`, `checkout`, `agent`, `plugins`, `repo`). Until a source of the project answers, the
-view says it is not described yet (POLL-15).
+view says it is not described yet (POLL-15): `described` false and a note saying so (a project
+whose plugins have no source is described once its catalog is in).
 
-**Its API**: one JSON line a request, as the session daemon's.
+**Its API**: one JSON line a request, as the session daemon's, each answered in order on the
+connection, which may carry many: its wants and subscriptions last until it closes. Every
+connection says `hello` first. What it sends a client is queued and written by a thread of the
+connection's own, so a client that does not read holds nothing of the service's.
 
 | Request | Answer |
 |---------|--------|
 | `hello {projects_dir, auth_file}` | refused where they differ from the service's (POLL-22) |
 | `get {project}` | the view as last composed, without waiting (POLL-14) |
 | `subscribe {project}` | the view now, then again on the connection each time it changes (POLL-16) |
-| `want {project, source?, seconds?}` | nothing; lasts while the connection is open (POLL-06..POLL-08) |
-| `refresh {project, source?}` | once each source called has answered or been killed (POLL-17) |
+| `want {project, plugin?, source?, seconds?}` | nothing; lasts while the connection is open (POLL-06..POLL-08) |
+| `refresh {project, plugin?, source?}` | once each source called has answered or been killed (POLL-17) |
 | `action {project, plugin, name, arg}` | done, or its message; then that plugin's sources are refreshed (POLL-18). An action of a plugin not enabled, or not registered, is refused (POLL-19) |
 
 It takes nothing else from a client: a project of its projects directory, names of what the

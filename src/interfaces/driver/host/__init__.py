@@ -12,6 +12,7 @@ drivers/cli, the web UI's server in drivers/web) uses, and where a run is put to
                 them, and what they install of each (run on its own, with the system's python3 -I)
     sessions.py the runs held on this machine, whoever started them: a run as a session of the session daemon
     terminal.py a terminal attached to a session that runs in one
+    views.py    the projects' views, as the polling service keeps them, and the jobs it runs on the plugins
     stage.sh    the host stages of a run, in order (bash: the plugins' and agents' scripts stay shell)
 
 It uses the plugin and agent interfaces (layer 4) to learn which plugins and which agent there

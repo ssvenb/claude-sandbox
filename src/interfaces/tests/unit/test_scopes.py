@@ -28,6 +28,9 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
     assert at("agents", "claude", "profiles") == at("agents", "deepseek", "profiles") == "system"  # SET-45
     assert at("plugins", "agent-status", "webhook") == at("plugins", "agent-status", "enabled") == "project"
     assert at("plugins", "token-auth", "tokens") == "role"  # what a role assigns per group
+    assert at("plugins", "token-auth", "pollTokens") == "group"  # the tokens without a role, the group's (TOK-54)
+    assert at("plugins", "github", "enabled") == "group"  # switched on per project group (GH-01)
+    assert at("plugins", "github", "resolveRole") == "system"  # this machine's (GH-19)
     assert at("targetBranch") == "role"  # where a role's work lands, per group: the sandbox's own, git and forges read it
     assert at("plugins", "token-auth", "enabled") == "project"
     assert at("plugins", "git-workspace", "baseBranch") == at("plugins", "git-workspace", "enabled") == "project"
@@ -69,6 +72,23 @@ def test_misplaced_keys_are_named_with_the_file_they_belong_in(owners):
     assert scopes.misplaced({"plugins": {"git-workspace": {"repo": "x"}}, "groups": []}, "system", owners) == [
         '.plugins["git-workspace"].repo belongs in the project\'s file']
     assert scopes.misplaced({"groups": []}, "project", owners) == [".groups belongs in the sandbox's settings"]
+
+
+def test_this_machines_settings_keep_what_no_owner_declares_and_no_run_takes_it(sb, owners):
+    """GH-20: a `.plugins["token-auth"].resolveRole` left in settings.json is ignored: neither refused
+    nor taken. Elsewhere an undeclared key is as it was (the project's)."""
+    left = {"groups": ["test"], "plugins": {"token-auth": {"resolveRole": "coder"}, "gone": {"x": 1}}}
+    assert scopes.misplaced(left, "system", owners) == []
+    assert scopes.misplaced({"plugins": {"token-auth": {"enabled": True}}}, "system", owners) == [
+        '.plugins["token-auth"].enabled belongs in the project\'s file']
+    assert scopes.misplaced({"plugins": {"token-auth": {"resolveRole": "coder"}}}, "role", owners) == [
+        '.plugins["token-auth"].resolveRole belongs in the project\'s file']
+    assert "token-auth" not in scopes.merge({"system": left}, owners).get("plugins", {})
+    sb.config({"plugins": {"git-workspace": {"repo": "https://github.com/o/r"}}})
+    system = json.loads((sb.tmp / "settings.json").read_text())
+    (sb.tmp / "settings.json").write_text(json.dumps({**system, "plugins": {"token-auth": {"resolveRole": "coder"}}}))
+    project = config.load_project(sb._env({}))
+    assert "token-auth" not in project.config["plugins"]
 
 
 def test_an_agents_and_its_profiles_settings_are_refused_outside_their_files_naming_them(owners):

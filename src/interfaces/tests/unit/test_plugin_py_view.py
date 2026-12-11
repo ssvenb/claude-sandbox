@@ -396,3 +396,60 @@ def test_a_supervisor_failure_without_a_message_names_its_kind(loaded, monkeypat
 
 def test_a_failure_without_a_message_names_its_kind():
     assert (api._why(KeyError()), api._why(KeyboardInterrupt()), api._why(ValueError("v"))) == ("KeyError", "KeyboardInterrupt", "v")
+
+
+# --- the token interface: the view's -------------------------------------------------------------
+
+def test_a_sources_view_token_is_the_projects_without_a_role_from_an_enabled_provider(loaded, sb):
+    """PLG-33, PLG-34: tokens_of hands the providers of the plugins loaded (the enabled ones) the
+    project's configuration without a role; a source asks, naming no plugin."""
+    provider = loaded("""
+        def mint(request):
+            return f"{request.type}-{request.which}-{request.without_role}-{request.config('.host')}-{'RUN_ID' in request.env}"
+        def register(api):
+            api.provide_token("x", mint)
+    """, name="token")
+    p = loaded("""
+        def s(view):
+            return {"notes": [view.token("x"), str(view.token("x", "granted")), str(view.token("y"))]}
+        def register(api):
+            api.source("s", 60, s)
+    """, name="p")
+    env_ = env(PROJECT_CONFIG_JSON=json.dumps({"plugins": {"token": {"host": "ghe"}}}))
+    tokens = api.tokens_of({"token": provider, "p": p}, loaded.root, env_, without_role=True)
+    assert api.SourceCall(p, "s", env_, tokens).part()["notes"] == [
+        "Plugin 'p': no y token for the project: no plugin enabled for the project without a role provides y tokens",
+        "x-repo-True-ghe-False", "x-granted-True-ghe-False", "None"]
+    # Not loaded (not enabled): no provider.
+    alone = api.tokens_of({"p": p}, loaded.root, env_, without_role=True)
+    assert api.SourceCall(p, "s", env_, alone).part()["notes"][0].endswith("provides x tokens")
+
+
+def test_a_view_token_whose_provider_fails_is_none_with_its_first_line_as_the_note(loaded):
+    """PLG-36: the source goes on without; the note says why, the provider's first line."""
+    provider = loaded("""
+        def register(api):
+            api.provide_token("x", lambda request: (_ for _ in ()).throw(RuntimeError("HTTP 401 Bad credentials\\nhint")))
+    """, name="token")
+    p = loaded("""
+        def s(view):
+            return {"notes": [str(view.token("x")), str(view.token("x", note=False))]}
+        def register(api):
+            api.source("s", 60, s)
+    """, name="p")
+    tokens = api.tokens_of({"token": provider, "p": p}, loaded.root, env(), without_role=True)
+    assert api.SourceCall(p, "s", env(), tokens).part()["notes"] == [
+        "Plugin 'p': no x token for the project: HTTP 401 Bad credentials", "None", "None"]
+
+
+def test_an_actions_view_token_is_answered_too(loaded, sb):
+    log = sb.tmp / "log"
+    provider = loaded('def register(api):\n    api.provide_token("x", lambda request: "tok")\n', name="token")
+    p = loaded(f"""
+        def act(view, arg):
+            open("{log}", "w").write(view.token("x") + " " + arg)
+        def register(api):
+            api.action("close", act)
+    """, name="p")
+    api.call_action(p, "close", env(), "7", api.tokens_of({"token": provider, "p": p}, loaded.root, env(), without_role=True))
+    assert log.read_text() == "tok 7"

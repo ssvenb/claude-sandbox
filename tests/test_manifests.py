@@ -171,8 +171,19 @@ def test_an_agent_ties_nothing_to_a_plugin(name):
 
 
 def test_every_settings_variable_is_declared_by_exactly_one_owner():
-    """The stages read a setting from its variable, so two owners must not share one."""
-    declared = [v for _, path in OWNERS for v in setting_vars(json.loads(path.read_text()).get("settings", []))]
+    """The stages read a setting from its variable, so two owners must not share one. Within one, a
+    kinds list for a run and its twin for the configuration without a role (`withoutRole`, AUTH-18:
+    token-auth's tokens and pollTokens) fill the same variables, never both in one configuration."""
+    declared = []
+    for _, path in OWNERS:
+        settings = json.loads(path.read_text()).get("settings", [])
+        mine = setting_vars(settings)
+        twins = [s for s in settings if "kinds" in s]
+        if len(twins) == 2 and sorted(bool(s.get("withoutRole")) for s in twins) == [False, True]:
+            assert twins[0]["kinds"] == twins[1]["kinds"], path
+            mine = setting_vars([s for s in settings if not s.get("withoutRole")])
+        assert len(mine) == len(set(mine)), f"{path}: declared twice"
+        declared += mine
     assert len(declared) == len(set(declared)), "declared twice"
 
 

@@ -65,6 +65,32 @@ def test_a_source_gives_its_part_of_the_view_from_the_services_environment_less_
     assert said["filters"][0][0] == "tie"
 
 
+def test_a_sources_part_is_in_web_shs_shape_its_views_notes_first(sb, polled):
+    """PLG-23: sections, run items, session items, live items, branches or why not, notes; each
+    on_delete stamped with the plugin, as web.sh's; view.note's notes before the source's own."""
+    polled.write("lister", "plugin.py", """
+def s(view):
+    view.note("first")
+    close = {"action": "close", "arg": "3", "ask": "Close?"}
+    return {"lists": [{"title": "Issues", "items": [{"title": "i", "url": "ui", "on_delete": close}]}],
+            "run_items": [{"title": "pr", "url": "u3", "branch": "b", "on_delete": close}],
+            "session_items": [{"title": "s", "url": "us", "run_id": "0a1b2c"}],
+            "live": [{"title": "demo", "url": "ud", "run_id": "0a1b2c"}],
+            "branches": [{"branch": "main", "date": "2026-12-01"}], "branches_error": "partly",
+            "notes": ["second"], "junk": 1}
+def register(api):
+    api.source("s", 60, s)
+""")
+    stamped = {"action": "close", "arg": "3", "ask": "Close?", "plugin": "lister"}
+    assert job(sb, "source", "project", "lister", "s", "30") == {"ok": {
+        "lists": [{"title": "Issues", "items": [{"title": "i", "url": "ui", "on_delete": stamped}]}],
+        "run_items": [{"title": "pr", "url": "u3", "branch": "b", "on_delete": stamped}],
+        "session_items": [{"title": "s", "url": "us", "run_id": "0a1b2c"}],
+        "live": [{"title": "demo", "url": "ud", "run_id": "0a1b2c"}],
+        "branches": [{"branch": "main", "date": "2026-12-01"}], "branches_error": "partly",
+        "notes": ["first", "second", "Plugin 'lister': source 's': left out what is not its part of the view: junk."]}}
+
+
 def test_a_sources_status_command_is_its_plugins_unless_it_declares_one(sb, polled):
     """PLG-23, PLG-40: the job's part names the source's status command by its plugin, relative to
     its directory; a plugin that declared one with api.on_status keeps that one, with a note."""

@@ -37,9 +37,10 @@ run (SEC-29): the driver interface hands the host stage the callbacks host_callb
 plugins.sh's plugins_host_stage asks for each in its plugin's turn. What a hook raises, or a
 `run.die`, stops the run, the plugin named (PLG-16, PLG-22).
 
-A source or an action is called (call_source, call_action) in a process of its own, killed past
-its timeout, with the view's context; what a source returns is made its plugin's part of the view
-(part), in the shape web.sh's calls build, for the polling service's composer (PLG-23).
+A source or an action is called only in the polling service's jobs (the driver interface's
+views.py: SEC-30), each in a process of its own (in_process), killed past its timeout, with the
+view's context (view_env); what a source returns is made its plugin's part of the view (part), in
+the shape web.sh's calls build, for the polling service's composer (PLG-23).
 
 A plugin's token providers (provide_token) answer `run.token` and `view.token` through the
 credentials service's token interface (tokens.py), in the configuration they are asked in: the
@@ -483,51 +484,6 @@ def _tokens(tokens, without_role: bool) -> Tokens:
 
 def view_env(api: Api, env: dict, tokens: Tokens) -> View:
     return View(api.name, api.dir if api.dir is not None else Path(), env, tokens)
-
-
-class SourceCall:
-    """One call of a plugin.py's source, started at once in a process of its own and killed after
-    the source's timeout, with the view's context over `env`; part() is what it gave: its part of
-    the view. What failed is a note on it, naming the plugin, the source and why. `tokens`: the
-    token interface of the project's configuration without a role (tokens_of)."""
-
-    def __init__(self, api: Api, name: str, env: dict, tokens: Tokens):
-        tokens = _tokens(tokens, without_role=True)
-        source = api.sources[name]
-        self.name = api.name
-        self.dir = api.dir
-        self.declares_on_status = api.on_status_argv is not None
-        self.who = f"Plugin '{api.name}': source '{name}'"
-
-        def call():
-            view = view_env(api, env, tokens)
-            return {"result": source.fn(view), "notes": view.notes}
-        self._started = _start(call, source.timeout)
-
-    def part(self) -> dict:
-        try:
-            said = _wait(self._started) or {}
-        except Exception as e:
-            return {**part(self.name, None, self.who), "notes": [f"{self.who}: {_why(e)}"]}
-        out = part(self.name, said.get("result"), self.who, self.dir, self.declares_on_status)
-        out["notes"] = [*map(str, said.get("notes") or []), *out["notes"]]
-        return out
-
-
-def call_action(api: Api, name: str, env: dict, arg: str, tokens: Tokens) -> None:
-    """The plugin's action `name` with `arg`, in a process of its own killed after TIMEOUT: returns
-    where it did it; Die with its message where it raised, or it has no such action (PLG-27, PLG-28)."""
-    tokens = _tokens(tokens, without_role=True)
-    fn = api.actions.get(name)
-    if fn is None:
-        raise Die(f"Plugin '{api.name}' has no action '{name}'.")
-
-    def call():
-        fn(view_env(api, env, tokens), arg)
-    try:
-        in_process(call, TIMEOUT)
-    except Exception as e:
-        raise Die(str(e) or type(e).__name__) from None
 
 
 def part(name: str, result, who: str, directory: Path | None = None, declares_on_status: bool = False) -> dict:

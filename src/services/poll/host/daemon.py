@@ -152,14 +152,14 @@ def stale(p) -> bool:
 PR_SET_CHILD_SUBREAPER = 36  # Linux's prctl(2)
 
 
-def subreaper() -> None:
+def subreaper() -> bool:
     """Makes this process the subreaper of what it starts: what a job started and left behind
-    becomes this process's child, for Jobs.sweep() to kill. Nothing where there is no prctl."""
+    becomes this process's child, for Jobs.sweep() to kill. Whether it is one (Linux's prctl)."""
     try:
         import ctypes
-        ctypes.CDLL(None, use_errno=True).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
+        return ctypes.CDLL(None, use_errno=True).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0
     except (OSError, AttributeError):
-        pass
+        return False
 
 
 def children() -> set[int]:
@@ -181,8 +181,9 @@ class Jobs:
     interface's supervisor kills the call and whatever it started); this kills the job GRACE
     seconds later, and whatever was left behind (sweep)."""
 
-    def __init__(self, command: list[str]):
+    def __init__(self, command: list[str], reaper: bool = False):
         self.command = list(command)
+        self.reaper = reaper          # this process is the subreaper of what it starts: sweep() kills what is left
         self.lock = threading.Lock()  # held while a process of ours is started or runs jq, and by sweep()
         self.pids: set[int] = set()   # the jobs running: sweep() leaves them be
 
@@ -230,6 +231,8 @@ class Jobs:
     def sweep(self) -> None:
         """Kills every child of this process that is no job: what a job left behind once its own
         supervisor was gone (it became ours, a subreaper's)."""
+        if not self.reaper:
+            return
         with self.lock:
             for pid in children() - self.pids:
                 try:
@@ -752,8 +755,7 @@ def main(argv):
         print(f"❌ polling service: {e}", file=sys.stderr, flush=True)
         return 1
     try:
-        subreaper()
-        jobs = Jobs(command)
+        jobs = Jobs(command, reaper=subreaper())
         ok, paths = jobs.run(["paths"], TIMEOUT)
         if not ok or not isinstance(paths, dict):
             print(f"❌ polling service: its paths job failed: {paths}", file=sys.stderr, flush=True)

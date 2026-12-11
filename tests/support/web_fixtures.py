@@ -15,6 +15,7 @@ from support.harness import REPO, host_environment
 sys.path.insert(0, str(REPO / "drivers/web"))
 from domain import sessions, state
 from infra import paths
+from support.poll import leave
 from support.web import STUB, UI, build_ui, vscode_engine  # noqa: F401
 
 from interfaces.driver.host import runs
@@ -42,6 +43,7 @@ def ui(tmp_path, ui_dist):
     (tmp_path / ".config/claude-sandbox/roles.json").write_text(json.dumps({"coder": {}}))
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work"]}))
     env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
+           "SANDBOX_PROJECTS_DIR": str(listing),  # the polling service's too (POLL-22), from the environment file
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/docker")}
     host_environment(tmp_path, env)
@@ -56,6 +58,16 @@ def ui(tmp_path, ui_dist):
         except urllib.error.HTTPError as e:
             return e
     call.project, call.tmp = "proj", tmp_path
+
+    def viewed(test=lambda v: True, within=30):
+        """The project's view, once the polling service the server wants it from pushed one `test` holds for."""
+        for _ in range(within * 10):
+            said = json.load(call("/api/projects/" + call.project))
+            if said.get("plugins") and test(said):
+                return said
+            time.sleep(0.1)
+        raise AssertionError(f"never viewed so: {said}")
+    call.viewed = viewed
     yield call
     for s in json.load(call("/api/state"))["sessions"]:  # they would outlive the server
         call(f"/api/sessions/{s['id']}", method="DELETE")
@@ -65,8 +77,9 @@ def ui(tmp_path, ui_dist):
         time.sleep(0.05)
     proc.terminate()
     proc.wait(5)
-    # The session daemon the server started outlives it, as it should: this test's goes with the test.
+    # The session daemon and the polling service the server started outlive it, as they should: this test's go with the test.
     session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
+    leave(env)
 
 
 @pytest.fixture

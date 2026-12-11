@@ -1,4 +1,5 @@
-"""drivers/web/domain/plugins.py: what a project's plugins describe, start, publish and are told."""
+"""drivers/web/domain/plugins.py: what a project's plugins show (its view, the polling service's),
+start, publish and are told."""
 import json
 import os
 import shutil
@@ -20,6 +21,35 @@ GOOD = {"url": "https://x/pr/1", "title": "PR 1", "run_id": "0a1b2c"}
 def nothing_described(monkeypatch):
     monkeypatch.setattr(state, "described", {})
     monkeypatch.setattr(state, "sessions", {})
+    monkeypatch.setattr(state, "watch", None)
+
+
+class Polling:
+    """The polling service's client (views.connect()) stood in for: what it was asked, and what it
+    answers each (a value, or an exception raised)."""
+
+    def __init__(self, refresh=None, action=None):
+        self.asked, self.answers = [], {"refresh": refresh, "action": action or {"done": True, "message": ""}}
+
+    def _answer(self, op, *args):
+        self.asked.append((op, *args))
+        said = self.answers[op]
+        if isinstance(said, Exception):
+            raise said
+        return said
+
+    def refresh(self, project):
+        return self._answer("refresh", project)
+
+    def action(self, project, plugin, name, arg=""):
+        return self._answer("action", project, plugin, name, arg)
+
+
+@pytest.fixture
+def polling(monkeypatch):
+    p = Polling()
+    monkeypatch.setattr(plugins, "client", lambda: p)
+    return p
 
 
 def ran(monkeypatch, returncode=0, stdout="", stderr="", raises=None):
@@ -78,34 +108,70 @@ def test_branches_are_listed_newest_first_and_why_none_are_is_kept():
     assert "branches" not in plugins.drawable({})
 
 
-def test_a_project_is_described_by_run_sh_web(monkeypatch):
-    calls = ran(monkeypatch, stdout=json.dumps({"lists": []}))
-    got = plugins.describe("p")
-    assert calls == [[*paths.RUN, "--web", "--project", "p"]]
-    assert got == state.described["p"] and got["lists"] == []
+def test_a_projects_view_is_what_the_polling_service_pushed_fit_for_the_page():
+    """WEB-233: answered from the view as it came, nothing run for it; gone with its file."""
+    plugins.viewed("p", {"lists": [{"title": "PRs", "items": [GOOD, {"title": "no url"}]}], "notes": [], "described": True})
+    got = plugins.view("p")
+    assert got is state.described["p"] and got["lists"] == [{"title": "PRs", "items": [GOOD]}]
+    assert got["notes"] == ["1 item of 'PRs' left out: not an item the page can draw (a url and a title)"]
+    plugins.viewed("p", None)
+    assert "p" not in state.described
 
 
-@pytest.mark.parametrize("done, note", [
-    ({"returncode": 1, "stderr": "warning\n❌ No project 'p'\n"}, "❌ No project 'p'"),
-    ({"returncode": 2}, "run.sh --web failed"),
-    ({"stdout": "not json"}, "Expecting value"),
-    ({"stdout": "[]"}, "run.sh --web said no JSON object"),
-    ({"raises": subprocess.TimeoutExpired("run.sh", 120)}, "timed out"),
-    ({"raises": OSError("no run.sh")}, "no run.sh"),
-])
-def test_a_project_run_sh_cannot_describe_says_why(monkeypatch, done, note):
-    ran(monkeypatch, **done)
-    [said] = plugins.describe("p")["notes"]
-    assert note in said and plugins.describe("p")["lists"] == []
+def test_a_project_with_no_view_yet_is_not_described_yet_and_says_why_the_service_was_not_reached(monkeypatch):
+    assert plugins.view("p") == {"lists": [], "notes": [plugins.NOT_DESCRIBED]}
+    monkeypatch.setattr(state, "watch", NS(error="the polling service did not start"))
+    assert plugins.view("p")["notes"] == [f"{plugins.NOT_DESCRIBED} (the polling service: the polling service did not start)"]
 
 
-def test_a_description_that_fails_again_may_leave_the_last_one_standing(monkeypatch):
-    ran(monkeypatch, stdout='{"lists": [], "poll": 60}')
-    last = plugins.describe("p")
-    ran(monkeypatch, returncode=1)
-    assert plugins.describe("p", keep=True) is last and state.described["p"] is last
-    assert plugins.describe("p")["notes"] == ["run.sh --web failed"]
-    assert plugins.describe("q", keep=True)["notes"] == ["run.sh --web failed"]  # nothing to keep
+def test_a_refresh_has_the_polling_service_call_the_projects_sources_and_keeps_its_view(polling):
+    """WEB-234, POLL-17: what the cleanup offers are listed from."""
+    polling.answers["refresh"] = {"lists": [], "run_items": [GOOD], "notes": []}
+    assert plugins.refresh("p")["run_items"] == [GOOD] and state.described["p"]["run_items"] == [GOOD]
+    assert polling.asked == [("refresh", "p")]
+
+
+@pytest.mark.parametrize("error", [plugins.views.Failed("no polling service answers"), plugins.views.Refused("client refused"),
+                                   ValueError("no project 'p'")])
+def test_a_refresh_the_polling_service_cannot_do_leaves_the_last_view_standing(polling, error, capsys):
+    plugins.viewed("p", {"lists": [], "run_items": [GOOD], "notes": []})
+    last = state.described["p"]
+    polling.answers["refresh"] = error
+    assert plugins.refresh("p") is last
+    assert str(error) in capsys.readouterr().err
+
+
+def test_the_watch_wants_every_project_of_the_directory_and_one_added_too(tmp_path, monkeypatch, polling):
+    """WEB-232: every project wanted (naming no interval: Watch.want takes none) while the server
+    runs, a project added since within WATCH_EVERY seconds; the views kept as they come."""
+    listing = tmp_path / "projects"
+    listing.mkdir()
+    (listing / "a.json").write_text("{}")
+    wanted, stop = [], threading.Event()
+
+    class Watch:
+        def __init__(self, client, changed):
+            assert client is polling
+            self.changed, self.error, self.closed = changed, None, False
+
+        def want(self, projects):
+            wanted.append(sorted(projects))
+            if len(wanted) == 1:
+                (listing / "b.json").write_text("{}")
+                self.changed("a", {"lists": [], "notes": []})
+            if len(wanted) == 2:
+                raise OSError("its directory went")
+            if len(wanted) == 3:
+                stop.set()
+
+        def close(self):
+            self.closed = True
+    monkeypatch.setattr(plugins.views, "Watch", Watch)
+    monkeypatch.setattr(plugins, "WATCH_EVERY", 0.01)
+    plugins.watch(listing, stop)
+    assert wanted == [["a"], ["a", "b"], ["a", "b"]]
+    assert state.described["a"] == {"lists": [], "notes": [], "run_items": [], "session_items": []}
+    assert state.watch.closed and state.watch.error == "its directory went"
 
 
 def test_on_status_tells_each_change_of_the_status_the_page_shows(monkeypatch):
@@ -136,7 +202,7 @@ def test_on_status_tells_each_change_of_the_status_the_page_shows(monkeypatch):
 
 def test_a_session_of_any_role_is_told_by_its_projects_plugins(monkeypatch):
     """A role assigns only authentication methods: whatever role a session runs as, its project's
-    description says what is told, and `run.sh --web` is not asked again for the role."""
+    view says what is told, and nothing is asked again for the role."""
     told = []
     monkeypatch.setattr(plugins, "threading", NS(Thread=Now))
     monkeypatch.setattr(plugins, "run_on_status", lambda *run: told.append(run[:2]))
@@ -186,30 +252,6 @@ def test_the_status_watcher_tells_the_changes_every_second(monkeypatch):
     assert len(seen) == 2 and seen[0] is seen[1]
 
 
-def test_the_poller_describes_each_project_as_often_as_its_plugins_asked(tmp_path, monkeypatch):
-    """A project is described again once the shortest web_poll of its plugins has passed (never
-    under 10 s), and one whose plugins asked for none every IDLE_POLL."""
-    listing = tmp_path / "projects"
-    listing.mkdir()
-    for name in ("watched", "quiet", "eager"):
-        (listing / f"{name}.json").write_text("{}")
-    now, seen = [1000.0], []
-
-    def sleep(seconds):
-        now[0] += seconds
-        if now[0] > 1000 + plugins.IDLE_POLL + 6:
-            raise StopIteration
-
-    monkeypatch.setattr(plugins, "time", NS(time=lambda: now[0], sleep=sleep))
-    polls = {"watched": 60, "quiet": None, "eager": 1}
-    monkeypatch.setattr(plugins, "describe", lambda project, keep=False: (seen.append((project, now[0] - 1000)), {"poll": polls[project]})[1])
-    with pytest.raises(StopIteration):
-        plugins.poller(listing)
-    assert [at for p, at in seen if p == "watched"] == [0, 60, 120, 180, 240, 300]
-    assert [at for p, at in seen if p == "quiet"] == [0, 300]
-    assert [at for p, at in seen if p == "eager"][:3] == [0, 10, 20]
-
-
 def test_what_an_agent_offered_is_kept_for_the_next_chat_of_its_project():
     file = paths.STATE.parent / "offers.json"
     assert plugins.agent_offers() == {}
@@ -235,9 +277,10 @@ def test_a_runs_row_has_the_items_of_its_run_wherever_its_plugins_listed_them():
     assert plugins.run_items(said, None) == [] and plugins.run_items({}, "r1") == []
 
 
-def test_deleting_tidies_up_only_what_a_plugin_offered_for_that_run(monkeypatch):
+def test_deleting_tidies_up_only_what_a_plugin_offered_for_that_run(polling):
     """offers(): the run's items with an on_delete, none while another session of the run is
-    listed; tidy(): runs `run.sh --web-action` for those of them the page's user said yes to."""
+    listed; tidy(): has the polling service run the action (POLL-18) for those of them the page's
+    user said yes to, and says what failed."""
     close = lambda n: {"plugin": "github-auth", "action": "close-pr", "arg": n}
     state.described["/p"] = {"lists": [], "run_items": [
         {"ref": "#3", "url": "u3", "run_id": "0a1b2c", "on_delete": close("3")},
@@ -252,15 +295,15 @@ def test_deleting_tidies_up_only_what_a_plugin_offered_for_that_run(monkeypatch)
     del state.sessions["b"]
     offered = plugins.offers(s)
     assert [i["url"] for i in offered] == ["u3", "u9"]
-    calls = ran(monkeypatch)
     assert plugins.tidy(s, ["u3", "u4", "u2"], offered) == []  # only #3: u4 is not this run's, u2 offers nothing
-    assert calls == [[*paths.RUN, "--project", "/p", "--web-action", "github-auth", "close-pr", "3"]]
-    ran(monkeypatch, returncode=1, stderr="❌ gh pr close: gone\n")
-    assert plugins.tidy(s, ["u3", "u9"], offered) == ["#3: ❌ gh pr close: gone", "PR 9: ❌ gh pr close: gone"]
-    ran(monkeypatch, returncode=1)
-    assert plugins.tidy(s, ["u3"], offered) == ["#3: run.sh --web-action failed"]
-    ran(monkeypatch, raises=subprocess.TimeoutExpired("run.sh", 120))
-    assert plugins.tidy(s, ["u3"], offered)[0].startswith("#3: Command 'run.sh' timed out")
+    assert polling.asked == [("action", "/p", "github-auth", "close-pr", "3")]
+    polling.answers["action"] = {"done": False, "message": "gh pr close: gone"}
+    assert plugins.tidy(s, ["u3", "u9"], offered) == ["#3: gh pr close: gone", "PR 9: gh pr close: gone"]
+    polling.answers["action"] = {"done": False}
+    assert plugins.tidy(s, ["u3"], offered) == ["#3: its action failed"]
+    for error in (plugins.views.Failed("the polling service: gone"), ValueError("Plugin 'github-auth' is not enabled for project '/p'.")):
+        polling.answers["action"] = error
+        assert plugins.tidy(s, ["u3"], offered) == [f"#3: {error}"]
 
 
 def test_a_running_sessions_live_items_are_read_afresh_on_every_poll(tmp_path):

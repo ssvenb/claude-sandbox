@@ -157,3 +157,15 @@ class Served:
             c.shutdown()
         except self._client.Failed:
             pass
+
+
+def leave(env):
+    """Has the polling service of `env`'s HOME leave, as a client of `env`'s projects directory and
+    authentications file asks it (POLL-22): one a server under test started outlives it otherwise."""
+    from interfaces.driver.host import views
+    from services.poll.host import client as poll_client
+    c = poll_client.Client(daemon.state_dir(env), spawn=False, hello=views.identity(env))
+    try:
+        c.shutdown()
+    except (poll_client.Failed, daemon.Refused, OSError):
+        pass

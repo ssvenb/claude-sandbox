@@ -65,7 +65,7 @@ def test_only_what_the_build_made_for_the_pages_is_served(ui, path):
 
 def test_a_runs_plugin_server_starts_on_first_use_behind_the_guarded_tunnel_and_ends_with_the_run(ui):
     vscode = "/plugins/vs-code/0a1b2c/"  # vs-code serves VS Code, one for each run
-    json.load(ui("/api/projects/" + ui.project))
+    ui.viewed()  # its servers are declared in the view, which the polling service pushed
     mirror = ui.tmp / ".agent-workspaces/proj-20261112-0a1b2c"
     mirror.mkdir(parents=True)
     (ui.tmp / ".agent-workspaces/proj-20261112-ffffff").mkdir()  # another run's
@@ -140,10 +140,13 @@ def test_a_plugins_websocket_passes_the_tunnel_as_it_came(tmp_path, monkeypatch)
         plugin.shutdown()
 
 
-def test_the_page_gets_what_the_projects_plugins_describe(ui):
-    # No plugin of this bare directory has anything to list, but the answer is run.sh's own.
-    said = json.load(ui("/api/projects/" + ui.project))
+def test_the_page_gets_the_projects_view_from_the_polling_service(ui):
+    """WEB-232, WEB-233: the server wants the project from the polling service (started by it,
+    through the environment file), which runs the project's plugins' sources; the page gets its view."""
+    said = ui.viewed()
+    # No plugin of this bare directory has anything to list, but the view is the polling service's own.
     assert said["lists"] == [] and said["agent"] == "claude" and "git-workspace" in said["plugins"]
+    assert (ui.tmp / ".local/state/claude-sandbox/poll/daemon.sock").exists()
     assert ui("/api/projects/etc").status == ui("/api/projects/%2Fetc").status == 404  # not a configured project
 
 

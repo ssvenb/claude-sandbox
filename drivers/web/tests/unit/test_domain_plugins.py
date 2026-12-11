@@ -124,11 +124,17 @@ def test_a_project_with_no_view_yet_is_not_described_yet_and_says_why_the_servic
     assert plugins.view("p")["notes"] == [f"{plugins.NOT_DESCRIBED} (the polling service: the polling service did not start)"]
 
 
-def test_a_refresh_has_the_polling_service_call_the_projects_sources_and_keeps_its_view(polling):
-    """WEB-234, POLL-17: what the cleanup offers are listed from."""
-    polling.answers["refresh"] = {"lists": [], "run_items": [GOOD], "notes": []}
-    assert plugins.refresh("p")["run_items"] == [GOOD] and state.described["p"]["run_items"] == [GOOD]
-    assert polling.asked == [("refresh", "p")]
+def test_a_refresh_has_the_polling_service_call_the_projects_sources_and_is_its_answer(polling):
+    """WEB-234, POLL-17: what the cleanup offers are listed from: the refresh's answer itself, not
+    the kept view, which a push of an older view may have overwritten meanwhile (#277 review)."""
+    plugins.viewed("p", {"lists": [], "run_items": [], "notes": []})  # older: no pull request yet
+    polling.answers["refresh"] = {"lists": [], "run_items": [{**GOOD, "on_delete": {"action": "close"}}, {"title": "x"}], "notes": []}
+    said = plugins.refresh("p")
+    assert said["run_items"] == [{**GOOD, "on_delete": {"action": "close"}}]  # fit for the page
+    assert polling.asked == [("refresh", "p")] and state.described["p"]["run_items"] == []  # the watch's to keep
+    s = NS(project="p", run_id="0a1b2c")
+    state.sessions["a"] = s
+    assert plugins.offers(s) == [] and plugins.offers(s, said) == [{**GOOD, "on_delete": {"action": "close"}}]
 
 
 @pytest.mark.parametrize("error", [plugins.views.Failed("no polling service answers"), plugins.views.Refused("client refused"),

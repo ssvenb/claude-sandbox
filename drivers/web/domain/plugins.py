@@ -80,10 +80,11 @@ def view(project):
 
 
 def refresh(project):
-    """The project's view once its sources were called again (POLL-17), kept; the last one where
-    the polling service could not be asked."""
+    """The project's view once its sources were called again (POLL-17), fit for the page: the
+    refresh's own answer, which a push composed before it cannot hide (the watch's pushes bring it to
+    state.described); the last view where the polling service could not be asked."""
     try:
-        viewed(project, client().refresh(project))
+        return drawable(client().refresh(project))
     except (views.Failed, views.Refused, ValueError) as e:
         print(f"  the polling service could not refresh {project}: {e}", file=sys.stderr, flush=True)
     return view(project)
@@ -202,13 +203,14 @@ def run_items(said, run_id):
     return [i for i in items if run_id and i.get("run_id") == run_id]
 
 
-def offers(s):
+def offers(s, said=None):
     """What deleting session s offers to tidy up: the items of its run carrying an `on_delete`
-    (its open pull request), as the project's view last had them. Nothing while another
-    session of the run is listed: the run is not over. Caller holds `lock`."""
+    (its open pull request), as the project's view `said` has them (else as it was last kept).
+    Nothing while another session of the run is listed: the run is not over. Caller holds `lock`."""
     if any(o is not s and (o.project, o.run_id) == (s.project, s.run_id) for o in state.sessions.values()):
         return []
-    return [i for i in run_items(state.described.get(s.project, {}), s.run_id) if isinstance(i.get("on_delete"), dict)]
+    said = state.described.get(s.project, {}) if said is None else said
+    return [i for i in run_items(said, s.run_id) if isinstance(i.get("on_delete"), dict)]
 
 
 def tidy(s, urls, offered):

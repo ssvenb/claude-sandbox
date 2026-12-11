@@ -302,9 +302,9 @@ def test_deleting_a_runs_last_session_drops_what_its_agent_kept_of_it(api, monke
 
 def test_what_deleting_a_session_offers_to_tidy_is_asked_afresh(api, monkeypatch):
     """WEB-234: its project's view refreshed by the polling service before the offers are listed."""
-    described = []
-    monkeypatch.setattr(plugins, "refresh", lambda project: described.append(project))
-    monkeypatch.setattr(plugins, "offers", lambda s: [
+    described, fresh = [], {"run_items": []}
+    monkeypatch.setattr(plugins, "refresh", lambda project: described.append(project) or fresh)
+    monkeypatch.setattr(plugins, "offers", lambda s, said=None: pytest.fail("not the refreshed view") if said is not fresh else [
         {"url": "u3", "ref": "#3", "on_delete": {"ask": "Close #3?"}}, {"url": "u4", "title": "PR 4", "on_delete": {}}])
     assert api.get("/api/sessions/c1/cleanup-offers").json() == {"offers": [
         {"url": "u3", "ref": "#3", "title": None, "ask": "Close #3?"}, {"url": "u4", "ref": None, "title": "PR 4", "ask": "Tidy up PR 4 too?"}]}

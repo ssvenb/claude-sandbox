@@ -84,9 +84,9 @@ def cleanup_offers(sid: str):
     s = session(sid)
     if not s.project:
         return {"offers": []}
-    plugins.refresh(s.project)
+    said = plugins.refresh(s.project)  # its answer itself: a push of an older view cannot hide what it has
     with state.lock:
-        found = plugins.offers(s)
+        found = plugins.offers(s, said)
     return {"offers": [{k: i.get(k) for k in ("url", "ref", "title")}
                        | {"ask": str(i["on_delete"].get("ask") or f"Tidy up {i.get('ref') or i.get('title')} too?")}
                        for i in found]}

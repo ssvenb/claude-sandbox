@@ -5,7 +5,9 @@ machine needs no gh CLI):
     pulls(api, token, owner, name)        {"open": [...], "merged": [...]}: each pull request in the shape
                                           `gh pr list --json` gives (statusCheckRollup a list)
     issues(api, token, owner, name)       the open issues: [{number, title, url}]
-    branches(api, token, owner, name)     every branch, newest commit first: [{name, date}], page by page
+    branches(api, token, owner, name)     every branch, newest commit first, page by page:
+                                          {"branches": [{name, date}], "more": whether there were more
+                                          than MAX_PAGES pages of them, left out}
     close(api, token, owner, name, n, text)  comment `text` on pull request n, then close it
 
 One GraphQL query a list (branches: a hundred a page). A failure raises GitHubError, one line.
@@ -103,16 +105,18 @@ def issues(api: str, token: str, owner: str, name: str) -> list:
     return (query(api, token, ISSUES, owner=owner, name=name).get("issues") or {}).get("nodes") or []
 
 
-def branches(api: str, token: str, owner: str, name: str) -> list:
-    nodes, after = [], None
+def branches(api: str, token: str, owner: str, name: str) -> dict:
+    nodes, after, more = [], None, False
     for _ in range(MAX_PAGES):
         page = query(api, token, BRANCHES, owner=owner, name=name, after=after).get("branches") or {}
         nodes += page.get("nodes") or []
         info = page.get("pageInfo") or {}
-        if not info.get("hasNextPage"):
+        more = bool(info.get("hasNextPage"))
+        if not more:
             break
         after = info.get("endCursor")
-    return [{"name": b["name"], "date": (b.get("target") or {}).get("committedDate")} for b in nodes]
+    return {"branches": [{"name": b["name"], "date": (b.get("target") or {}).get("committedDate")} for b in nodes],
+            "more": more}
 
 
 def close(api: str, token: str, owner: str, name: str, number: int, text: str) -> None:

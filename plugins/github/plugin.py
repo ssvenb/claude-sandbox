@@ -173,7 +173,10 @@ def branches(view):
     found = project.ask("branches")
     if found is None:
         return {"branches_error": "GitHub did not list them (see the project's notes)"}
-    return {"branches": [{"branch": b["name"], "date": b["date"]} for b in found]}
+    if found["more"]:  # bounded, so a source keeps to its time: said, never silently short
+        view.note(f"github branches: the repo has more than {len(found['branches'])} branches; "
+                  "the start box lists those with the newest commits")
+    return {"branches": [{"branch": b["name"], "date": b["date"]} for b in found["branches"]]}
 
 
 def close_pr(view, arg):

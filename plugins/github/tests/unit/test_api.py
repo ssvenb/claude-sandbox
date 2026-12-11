@@ -88,10 +88,20 @@ def test_branches_pages_through_every_branch(api, github):
         (200, {"data": {"repository": {"branches": {"nodes": [node("b"), {"name": "tag-like", "target": {}}],
                                                     "pageInfo": {"hasNextPage": True, "endCursor": "c2"}}}}}),
         (200, {"data": {"repository": {"branches": {"nodes": [node("c")], "pageInfo": {"hasNextPage": False, "endCursor": "c3"}}}}})]
-    assert github.branches(API, "t", "o", "r") == [
+    assert github.branches(API, "t", "o", "r") == {"more": False, "branches": [
         {"name": "a", "date": "2026-12-01T10:00:00Z"}, {"name": "b", "date": "2026-12-01T10:00:00Z"},
-        {"name": "tag-like", "date": None}, {"name": "c", "date": "2026-12-01T10:00:00Z"}]
+        {"name": "tag-like", "date": None}, {"name": "c", "date": "2026-12-01T10:00:00Z"}]}
     assert [c[2]["variables"].get("after") for c in api.calls] == [None, "c1", "c2"]
+
+
+def test_branches_says_when_it_stopped_short(api, github, monkeypatch):
+    """A bound on a source's time, never a silent one (GH-13; #274 review)."""
+    monkeypatch.setattr(github, "MAX_PAGES", 2)
+    page = lambda n, more: (200, {"data": {"repository": {"branches": {  # noqa: E731
+        "nodes": [{"name": n, "target": {}}], "pageInfo": {"hasNextPage": more, "endCursor": n}}}}})
+    api.replies = [page("a", True), page("b", True), page("c", False)]
+    assert github.branches(API, "t", "o", "r") == {"more": True, "branches": [{"name": "a", "date": None}, {"name": "b", "date": None}]}
+    assert len(api.calls) == 2
 
 
 def test_close_comments_then_closes_the_pull_request(api, github):

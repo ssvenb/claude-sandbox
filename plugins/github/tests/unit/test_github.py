@@ -235,6 +235,15 @@ def test_a_pull_requests_ci_status(rollup, status):
     assert (got.get("status"), got.get("status_text")) == (status or (None, None))
 
 
+def test_more_branches_than_it_lists_is_a_note(sb, github, viewed):
+    """GH-13 (#274 review): the start box's branches are bounded; that it stopped short is said."""
+    project(sb)
+    github.branch_pages = [[{"name": f"b{k}", "target": {"committedDate": None}}] for k in range(51)]
+    said = viewed()
+    assert len(said["branches"]) == 50
+    assert said["notes"] == ["github branches: the repo has more than 50 branches; the start box lists those with the newest commits"]
+
+
 def test_a_failing_github_api_is_a_note_and_the_start_box_says_why(sb, github, viewed):
     project(sb)
     github.fail = 401

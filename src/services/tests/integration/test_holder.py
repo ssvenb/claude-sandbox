@@ -17,13 +17,16 @@ HOLDER = REPO / "src/services/sandbox/host/holder.py"
 @pytest.fixture
 def holder(tmp_path):
     """`holder(*argv, pty=None)` starts one in a folder of its own and attaches to it: `.send(message)`,
-    `.until(text)` (what it printed so far, decoded), `.exit()` (how its process ended)."""
+    `.until(text)` (what it printed so far, decoded), `.exit()` (how its process ended). With
+    `prelude`, that Python code runs in the holder's process before the holder does."""
     started = []
 
-    def hold(*argv, pty=None, start=0):
+    def hold(*argv, pty=None, start=0, prelude=None):
         folder = tmp_path / f"s{len(started)}"
         folder.mkdir()
-        proc = subprocess.Popen([sys.executable, HOLDER, folder, *(["--pty", pty] if pty else []), "--", *argv], cwd=tmp_path)
+        then = "import runpy, sys\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')"
+        python = [sys.executable, *(["-c", f"{prelude}\n{then}"] if prelude else [])]
+        proc = subprocess.Popen([*python, HOLDER, folder, *(["--pty", pty] if pty else []), "--", *argv], cwd=tmp_path)
         started.append(proc)
         for _ in range(200):
             if (folder / "sock").exists() and (folder / "pid").exists():
@@ -87,6 +90,27 @@ def test_a_process_on_a_terminal_has_one_of_the_size_asked_for_which_follows_wha
     shown = h.until("got:hello")
     assert "10 20" in shown and h.exit() == 4
     assert b"30 100" in (h.folder / "out").read_bytes()  # kept, as a chat's output is
+
+
+# The holder's process, made to end before the holder has its handle on it back: each process
+# started is waited for until it has ended, and left for whoever reaps it.
+ENDED_AT_ONCE = """
+import os, subprocess
+class EndedAtOnce(subprocess.Popen):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOWAIT)
+subprocess.Popen = EndedAtOnce
+"""
+
+
+def test_a_process_on_a_terminal_that_ends_at_once_is_still_the_holders_to_say_how(holder):
+    """#305: the handle on a terminal's process was let go of as it was started, and once its process
+    had ended by then, letting go of it reaped it: the holder's own wait failed (ECHILD), and it went
+    without a word, its socket left behind, which a daemon starting the session was refused on."""
+    h = holder("sh", "-c", "echo all of it; exit 3", pty="24x80", prelude=ENDED_AT_ONCE)
+    assert "all of it" in h.until("all of it") and h.exit() == 3
+    assert (h.folder / "exit").read_text() == "3"
 
 
 def test_what_is_typed_on_a_terminal_reaches_what_runs_in_it_as_keys(holder):

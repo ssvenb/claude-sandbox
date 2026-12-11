@@ -36,13 +36,14 @@ def resize(fd, rows, cols):
 
 def on_terminal(argv, rows, cols):
     """ARGV on a terminal of its own, which it controls (so Ctrl-C and a resize reach what runs in
-    it): its pid, and the terminal's other end, to read and to write."""
+    it): its process, and the terminal's other end, to read and to write. The process is waited for
+    through what this hands back: let go of, that would reap one that had ended already (#305)."""
     ours, theirs = os.openpty()
     resize(ours, rows, cols)
     child = subprocess.Popen(argv, stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True,
                              preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
     os.close(theirs)
-    return child.pid, ours
+    return child, ours
 
 
 def record(folder, code):
@@ -58,14 +59,14 @@ def main():
     terminal = rest[0] == "--pty"
     if terminal:
         rows, cols = (int(n) for n in rest[1].split("x"))
-        pid, out_fd = on_terminal(rest[3:], rows, cols)
+        child, out_fd = on_terminal(rest[3:], rows, cols)
         in_fd = out_fd
     else:
         child = subprocess.Popen(rest[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  start_new_session=True)  # a group of its own, to stop as one
-        pid, out_fd, in_fd = child.pid, child.stdout.fileno(), child.stdin.fileno()
+        out_fd, in_fd = child.stdout.fileno(), child.stdin.fileno()
     log = open(folder / "out", "a+b", buffering=0)
-    (folder / "pid").write_text(str(pid))
+    (folder / "pid").write_text(str(child.pid))
     total = 0
 
     # Input goes through a thread: a big prompt (pictures) must not stop the output being read.
@@ -124,7 +125,7 @@ def main():
                 except OSError:
                     data = b""
                 if not data:
-                    code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+                    code = child.wait()  # what ended it, as waitstatus_to_exitcode() has it: -N for signal N
                     record(folder, code)
                     inbox.put(None)
                     told(attached())

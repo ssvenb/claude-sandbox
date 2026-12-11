@@ -61,7 +61,8 @@ class World:
     def project(self, name="p", sources=(("lister", "pulls", 3600),), plugins=None, **more):
         """Project `name`: its file, a catalog with `sources` ((plugin, name, seconds), each answering
         a list item), the plugins listed in `plugins` (default: those of the sources)."""
-        (self.projects / f"{name}.json").write_text("{}")
+        if not (self.projects / f"{name}.json").exists():  # a project's file a test wrote is left as it is
+            (self.projects / f"{name}.json").write_text("{}")
         names = plugins or list(dict.fromkeys(s[0] for s in sources))
         catalog = {"agent": "claude", "repo": "https://x/r", "checkout": "/m/*-{run_id}",
                    "plugins": [{"name": n, "declarations": {}, "filters": [], "notes": [], "actions": ["close"]} for n in names],
@@ -137,9 +138,17 @@ class Served:
     """A world in `tmp` and a polling service of its own process over it, in `folder` (started by
     the first client's first ask): `client()` a client of it, as a driver's views.connect() is one."""
 
-    def __init__(self, tmp, monkeypatch, folder=None):
+    def __init__(self, tmp, monkeypatch, folder=None, env=None):
+        """With `env`, a service of that environment's projects directory and authentications file
+        (a driver's), in its HOME's polling service folder: the one a driver under test reaches."""
+        from interfaces.driver.host import views
         from services.poll.host import client as poll_client
         self.world = World.made(tmp, monkeypatch)
+        if env is not None:
+            self.world.projects = Path(env["SANDBOX_PROJECTS_DIR"])
+            self.world.data["paths"] = views.identity(env)
+            self.world.save()
+            folder = folder or daemon.state_dir(env)
         self.folder = Path(folder or tmp / "poll")
         self.clients = []
         self._client = poll_client

@@ -150,10 +150,12 @@ def test_refuses_what_would_make_a_wider_key(sb, api, groups, expiry, message):
     assert not api.keys
 
 
-def test_refuses_a_group_without_an_id(sb, api):
-    """A group the setting names, listed without an id: refused naming it, not a KeyError."""
+@pytest.mark.parametrize("group", [{"name": "noid"}, {"name": "noid", "id": None}, {"name": "noid", "id": ""}])
+def test_refuses_a_group_without_an_id(sb, api, group):
+    """A group the setting names, listed without an id (missing, null or empty): refused naming it,
+    not a KeyError nor a key whose auto_groups hold a null."""
     pat(sb, api)
-    api.groups.append({"name": "noid"})
+    api.groups.append(group)
     with pytest.raises(ValueError, match=f"the group noid at {api.url}/api has no id"):
         mint(sb, ["sandboxes", "noid"])
     assert not api.keys

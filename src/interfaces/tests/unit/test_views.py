@@ -1,0 +1,129 @@
+"""src/interfaces/driver/host/views.py: the jobs the polling service runs (its catalog of a project,
+one source, one action: POLL-04, POLL-10..POLL-12, POLL-21, POLL-25, SEC-30), and its client as the
+driver interface starts it (INST-90, INST-91)."""
+import json
+import os
+import subprocess
+import sys
+import time
+
+import pytest
+
+from interfaces.driver.host import environment, views
+
+
+def job(sb, *argv, **env):
+    """The job as the service runs it: a process of its own, with sb.env (and `env`)."""
+    done = subprocess.run([*views.JOB, *argv], env=sb._env(env), capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    [line] = done.stdout.splitlines()
+    return json.loads(line)
+
+
+def test_paths_are_the_processs_projects_directory_and_authentications_file_resolved(sb, polled):
+    """POLL-22: what a client's are held to, as this environment resolves them."""
+    link = sb.tmp / "link"
+    link.symlink_to(sb.tmp)
+    said = job(sb, "paths", SANDBOX_PROJECTS_DIR=str(link), SANDBOX_AUTH_FILE="")
+    assert said == {"ok": {"projects_dir": str(sb.tmp.resolve()),
+                           "auth_file": str((sb.home / ".config/claude-sandbox/auth.json").resolve())}}
+    assert views.identity({"HOME": str(sb.home), "SANDBOX_PROJECTS_DIR": str(link)})["projects_dir"] == str(sb.tmp.resolve())
+
+
+def test_the_catalog_lists_the_plugins_in_priority_order_with_their_sources_actions_and_files(sb, polled):
+    """POLL-04, POLL-13, PLG-17: a plugin.py's registrations; a bash plugin's web.sh as its one
+    source, whose actions it says itself; a register that raises is a note, the others listed."""
+    said = job(sb, "catalog", "project")["ok"]
+    assert [p["name"] for p in said["plugins"]] == ["lister", "tier", "broken"]
+    lister, tier, broken = said["plugins"]
+    assert lister["actions"] == ["close"] and lister["filters"] == []
+    assert lister["declarations"]["commands"] == {"lister": {"changes": [f"{polled.root}/lister/host/changes.py", "{arg}"]}}
+    assert tier["actions"] is None and broken["notes"] == ["Plugin 'broken': register(api) failed: no App key"]
+    assert said["sources"] == [{"plugin": "lister", "name": "pulls", "seconds": 60, "timeout": 30},
+                               {"plugin": "tier", "name": "web.sh", "seconds": views.WEB_SH_SECONDS, "timeout": 30}]
+    # The files the configuration was read from (POLL-05), each as it was then.
+    assert set(said["files"]) == {str(polled.file), str(sb.tmp / "settings.json"), str(sb.tmp / "groups/test.json")}
+    assert said["files"][str(polled.file)][1] == polled.file.stat().st_size
+    assert said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}" and said["agent"] == "claude"
+
+
+def test_a_project_not_of_the_projects_directory_has_no_catalog(sb, polled):
+    """POLL-25: the job takes a project's name alone, never a path."""
+    assert "not a project name" in job(sb, "catalog", "../etc/passwd")["error"]
+    assert "No project 'other'" in job(sb, "catalog", "other")["error"]
+
+
+def test_a_source_gives_its_part_of_the_view_from_the_services_environment_less_the_sandboxs_settings(sb, polled):
+    """PLG-23, POLL-21: a plugin.py's source with the view's context, no run's (RUN_ID) and none of
+    the sandbox's settings the service's environment has (TARGET_BRANCH); a bash web.sh's part
+    as its calls recorded it, filters and interval with it."""
+    said = job(sb, "source", "project", "lister", "pulls", "30", RUN_ID="0a1b2c", TARGET_BRANCH="elsewhere")["ok"]
+    assert said["run_items"][0]["on_delete"] == {"action": "close", "arg": "7", "ask": "Close #7?", "plugin": "lister"}
+    assert said["notes"] == ["hello", "env: "]
+    said = job(sb, "source", "project", "tier", "web.sh", "30")["ok"]
+    assert said["lists"] == [{"title": "Bash", "items": [{"title": "b", "url": "ub"}]}] and said["poll"] == 120
+    assert said["filters"][0][0] == "tie"
+
+
+def test_a_failing_source_is_an_error_not_a_part(sb, polled):
+    """POLL-12: the service keeps the last result, so what failed is the job's error, a web.sh's
+    as its die said it."""
+    polled.write("tier", "web.sh", "die 'no token'\n")
+    assert job(sb, "source", "project", "tier", "web.sh", "30") == {"error": "no token"}
+    polled.write("lister", "plugin.py", "def register(api):\n    api.source('pulls', 60, lambda view: 1 / 0)\n")
+    assert job(sb, "source", "project", "lister", "pulls", "30") == {"error": "division by zero"}
+    assert job(sb, "source", "project", "lister", "nope", "30") == {"error": "Plugin 'lister' has no source 'nope'."}
+    assert job(sb, "source", "project", "broken", "pulls", "30")["error"] == "Plugin 'broken': register(api) failed: no App key"
+
+
+def test_a_source_past_its_timeout_is_killed_with_what_it_started(sb, polled):
+    """POLL-11, SEC-30: the job's supervisor holds the call to the timeout it is given, and kills
+    what the call started, even what left its session."""
+    pid_file = sb.tmp / "escaped"
+    polled.write("lister", "plugin.py", f"""
+import subprocess, time
+def slow(view):
+    p = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    open("{pid_file}", "w").write(str(p.pid))
+    time.sleep(60)
+def register(api):
+    api.source("pulls", 60, slow, timeout=1)
+""")
+    began = time.monotonic()
+    assert job(sb, "source", "project", "lister", "pulls", "1") == {"error": "timed out after 1 s"}
+    assert time.monotonic() - began < 15
+    pid = int(pid_file.read_text())
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("the source's escaped child outlived it")
+
+
+def test_an_action_takes_its_argument_as_data_and_says_what_failed(sb, polled):
+    """PLG-27, PLG-28, POLL-25: a plugin.py's action and a bash web.sh's, the argument handed over
+    as it is, never read as a flag; one not registered is refused."""
+    assert job(sb, "action", "project", "lister", "close", "7") == {"ok": {}}
+    assert job(sb, "action", "project", "lister", "close", "--8") == {"error": "no pull request --8"}
+    assert job(sb, "action", "project", "lister", "merge", "7") == {"error": "Plugin 'lister' registered no action 'merge'."}
+    assert job(sb, "action", "project", "tier", "sweep", "$(touch x); -rf") == {"ok": {}}
+    assert job(sb, "action", "project", "tier", "close", "7") == {"error": "tier did not do 'close'"}
+    assert polled.log.read_text() == "closed 7\nswept $(touch x); -rf\n"
+
+
+def test_an_unknown_job_is_said(sb, polled):
+    assert "no such job" in job(sb, "catalog")["error"]
+    done = subprocess.run([*views.JOB[:-1]], env=sb._env({}), capture_output=True, text=True)
+    assert done.returncode == 2 and "usage" in done.stderr
+
+
+def test_the_service_is_started_through_the_environment_file(short_tmp):
+    """INST-90, INST-91, INST-94: what starts it is environment.py, which loads the file first,
+    naming the service, then runs the service's script; outside this process's unit."""
+    v = views.connect(short_tmp / "poll")
+    assert v.job == views.JOB and set(v.hello) == {"projects_dir", "auth_file"}
+    command = v._command(["daemon.py", "DIR"])
+    assert command == [sys.executable, "-I", str(environment.path.__code__.co_filename), "polling service", "daemon.py", "DIR"]

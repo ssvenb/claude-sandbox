@@ -725,8 +725,12 @@ class Daemon:
                 s.result, s.note = said, None
             else:  # the last result stands, with why (POLL-12)
                 s.note = f"Plugin '{s.plugin}': source '{s.name}': {said}"
-            if not p.gone and p.sources.get((s.plugin, s.name)) is s and ((s.result, s.note) != before or not p.clean):
-                self._compose(p)  # what changed is composed anew, and a view whose last build failed
+            changed = (s.result, s.note) != before
+            # What changed is composed anew; so is a view whose last build failed, unless a build of
+            # it is queued or on its way already: that one has this answer, as it is the last.
+            if not p.gone and p.sources.get((s.plugin, s.name)) is s \
+                    and (changed or (not p.clean and not (p.dirty or p.composing))):
+                self._compose(p)
             self.changed.notify_all()
 
     # --- the view ----------------------------------------------------------------------------------

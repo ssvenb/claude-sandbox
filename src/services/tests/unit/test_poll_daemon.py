@@ -7,6 +7,7 @@ import stat
 import sys
 import threading
 import time
+import types
 
 import pytest
 
@@ -600,18 +601,25 @@ def test_a_view_whose_build_failed_is_built_again_on_the_next_answer_and_on_refr
         held.close()
 
 
-def test_a_refresh_after_a_failed_build_starts_no_second_build_while_one_is_on_its_way(service, world, monkeypatch):
-    """#273 integration review: the view's last build failed, an answer that changed has a build
-    started at once; the refresh that called it waits for that build, and has no other one made."""
+@pytest.fixture
+def blocked(service, world, monkeypatch):
+    """A service whose project p's last build failed, then whose next build (of a changed answer,
+    by a want's call) is held inside its filter's jq until it is let go: `.builds` counts the builds
+    from then on, `.settled()` lets it go and waits until no build is on its way any more."""
+    monkeypatch.setattr(daemon, "REBUILD", 0.5)
     d = service()
     catalog = world.project(sources=(("a", "s", 3600),), plugins=["a", "b"])
     catalog["plugins"][1]["filters"] = [["map", ". + {mapped: true}"]]
     world.data["catalog"]["p"] = {"ok": catalog}
     world.save()
-    real, mode = d.runner.jq, {"failing": False, "slow": 0}
+    real, mode = d.runner.jq, {"failing": False, "hold": False}
+    entered, release = threading.Event(), threading.Event()
 
     def jq(program, data):
-        time.sleep(mode["slow"])
+        if mode["hold"]:
+            mode["hold"] = False
+            entered.set()
+            release.wait(10)
         if mode["failing"]:
             raise ValueError("jq could not start")
         return real(program, data)
@@ -624,9 +632,42 @@ def test_a_refresh_after_a_failed_build_starts_no_second_build_while_one_is_on_i
     builds = []
     compose_from = daemon.Daemon.compose_from
     monkeypatch.setattr(daemon.Daemon, "compose_from", staticmethod(lambda *a, **k: builds.append(1) or compose_from(*a, **k)))
-    mode.update(failing=False, slow=1)
+    mode.update(failing=False, hold=True)
     world.answer("p", "a", "s", {"lists": [{"title": "s", "items": [{"title": "y", "url": "u"}]}]})
-    view = c.refresh("p")  # its answer changed: one build, on its way as the refresh looks
+    wanted = d.client().hold()
+    wanted.want("p", seconds=2)  # its next call, in 2 s, answers anew: a build, held in its jq
+    assert entered.wait(10)
+    wanted.close()  # no further call of its own
+    p = d.projects["p"]
+
+    def settled():
+        release.set()
+        until(lambda: not (p.dirty or p.composing))
+        return c.get("p")
+    return types.SimpleNamespace(d=d, c=c, p=p, builds=builds, settled=settled)
+
+
+def test_a_refresh_after_a_failed_build_starts_no_second_build_while_one_is_on_its_way(blocked, world):
+    """#273 reviews: while the build of the last answer (the view's last build failed) is held on
+    its way, a refresh, whose call answers the same, waits for it (here: answers before it is in,
+    REBUILD) and has no other build made."""
+    assert blocked.p.composing and not blocked.p.clean and blocked.builds == [1]
+    view = blocked.c.refresh("p")  # its call answers the same as the last; then it looks at the view
+    assert view["notes"][-1] == daemon.STILL_COMPOSING  # it looked while the build was held
+    view = blocked.settled()
+    assert blocked.builds == [1]
     assert view["notes"] == [] and view["lists"][0]["items"] == [{"title": "y", "url": "u", "mapped": True}]
-    time.sleep(1.5)  # a second build, were one made, would be in by now
-    assert builds == [1]
+
+
+def test_an_unchanged_answer_queues_no_build_while_one_after_a_failed_build_is_on_its_way(blocked, world):
+    """#273 verification review: the same answer again, while the build of the view whose last
+    build failed is held on its way, has none other made (that one has it)."""
+    calls = len(world.calls("source", "end"))
+    held = blocked.d.client().hold()
+    held.want("p", seconds=2)
+    until(lambda: len(world.calls("source", "end")) > calls, timeout=8)  # one more call, the same answer
+    held.close()
+    assert blocked.p.composing  # still held as it came
+    view = blocked.settled()
+    assert blocked.builds == [1]
+    assert view["notes"] == [] and view["lists"][0]["items"] == [{"title": "y", "url": "u", "mapped": True}]

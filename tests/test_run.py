@@ -10,6 +10,7 @@ import signal
 import socket
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 from support.harness import REPO, FakeDocker, host_environment
@@ -515,3 +516,16 @@ def test_the_mirrors_place_is_no_setting_whatever_run_sh_is_exported(sb, run_sh,
     done = run_sh(WORKSPACE_MIRRORS="/elsewhere", **mixed)  # a run: its host stages
     assert done.returncode == 0, done.stderr
     assert (sb.tmp / "log").read_text().splitlines() == [f"on_start: {mirrors}", f"host.sh: {mirrors}"]
+
+
+def test_a_run_mounts_nothing_of_the_polling_service(sb, run_sh):
+    """POLL-24: neither its socket nor its directory, nor a directory holding them, reaches a container."""
+    poll = sb.home / ".local/state/claude-sandbox/poll"
+    poll.mkdir(parents=True, mode=0o700)
+    (poll / "daemon.sock").write_text("")
+    (sb.home / ".claude").mkdir()
+    done = run_sh(config={**BASE, "agents": {"claude": {"homeMount": True, "auth": "tok"}}})
+    assert done.returncode == 0, done.stderr
+    [run] = calls(done, "run")
+    sources = [Path(b.split(":")[0]) for b in run["HostConfig"]["Binds"]]
+    assert sources and not [s for s in sources if poll == s or poll.is_relative_to(s) or s.is_relative_to(poll)]

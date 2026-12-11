@@ -167,3 +167,50 @@ def relocated(sb):
         copy.write_text(script)
         return sb.sh(f". {copy}\n{env.pop('after', '')}", **{"PLUGIN_DIR": REPO / "plugins" / plugin, **env})
     return run
+
+
+POLLED = {
+    "lister": (10, "plugin.py", """
+import json, os
+def pulls(view):
+    close = {"action": "close", "arg": "7", "ask": "Close #7?"}
+    return {"run_items": [{"title": "pr", "url": "u7", "branch": "claude-code/20261112-09fc4c", "on_delete": close}],
+            "notes": [view.config(".greeting", "hi"), "env: " + ",".join(sorted(k for k in ("CLIENT_ONLY", "RUN_ID", "TARGET_BRANCH") if k in view.env))]}
+def close(view, arg):
+    if arg != "7":
+        raise RuntimeError(f"no pull request {arg}")
+    open(view.env["LOG"], "a").write(f"closed {arg}\\n")
+def register(api):
+    api.source("pulls", 60, pulls)
+    api.action("close", close)
+    api.command("changes", ["host/changes.py", "{arg}"])
+"""),
+    "tier": (20, "web.sh", """web_tie_items 'if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end'
+web_list Bash '[{"title": "b", "url": "ub"}]'
+web_poll 120
+if [ "${WEB_ACTION:-}" = sweep ]; then echo "swept $WEB_ACTION_ARG" >>"$LOG"; web_action_done; fi
+"""),
+    "broken": (40, "plugin.py", "def register(api):\n    raise RuntimeError('no App key')\n"),
+}
+
+
+@pytest.fixture
+def polled(sb):
+    """A project, "project" of the projects directory sb.tmp, with plugins of both kinds in priority
+    order: lister (plugin.py: a source "pulls", an action "close", a command), tier (web.sh: ties by
+    branch, lists a section, asks for 120 s, does the action "sweep"), broken (plugin.py: register
+    raises). What the polling service's jobs and service are run with: sb.env, as updated here.
+    `.write(name, file, text)` rewrites a plugin's file."""
+    root = sb.tmp / "plugins"
+    for name, (priority, file, text) in POLLED.items():
+        (root / name).mkdir(parents=True)
+        (root / name / "plugin.json").write_text(json.dumps({"priority": priority}))
+        (root / name / file).write_text(text)
+    sb.config({"plugins": {name: {"enabled": True} for name in POLLED} | {"lister": {"enabled": True, "greeting": "hello"}}})
+    sb.env.update(PLUGIN_ROOT=str(root), LOG=str(sb.tmp / "log"), SANDBOX_PROJECTS_DIR=str(sb.tmp))
+    for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
+        sb.env.pop(name, None)
+
+    def write(name, file, text):
+        (root / name / file).write_text(text)
+    return types.SimpleNamespace(root=root, write=write, file=sb.tmp / "project.json", log=sb.tmp / "log")

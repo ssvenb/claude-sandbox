@@ -308,3 +308,21 @@ def test_a_project_group_there_is_not_is_refused(sb):
     sb.config({})
     with pytest.raises(driver.Die, match="No project group 'other' in .*settings.json \\(there: test\\)"):
         config.load_project(sb._env({}), None, "other")
+
+
+def test_a_configuration_without_a_role_takes_none_of_any_roles(sb):
+    """POLL-04: the polling service's configuration of a project (load_project's without_role) is
+    the system's, the group's and the project's alone: the role's part for the group (token-auth's
+    tokens) is not in it, whichever role $SANDBOX_ROLE names, and a roles' file that cannot be read
+    is no matter (#273 integration review)."""
+    sb.config({"plugins": {"git-workspace": {"repo": "https://github.com/a/x"},
+                           "token-auth": {"tokens": [{"kind": "github-app", "auth": "lead"}]}}})
+    env = sb._env({"SANDBOX_ROLE": "test"})
+    assert config.load_project(env).role == "test"  # with a role, its part is there
+    project = config.load_project(env, without_role=True)
+    assert project.role == "" and "token-auth" not in project.config["plugins"]
+    assert project.config["plugins"]["git-workspace"] == {"repo": "https://github.com/a/x"}
+    (sb.tmp / "roles.json").write_text("not json")
+    assert config.load_project(env, without_role=True).config == project.config
+    with pytest.raises(driver.Die):
+        config.load_project(env)  # a run's: its roles' file must be read

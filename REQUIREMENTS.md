@@ -763,7 +763,7 @@ about, and keeps each project's **view**: what the dashboard draws beyond the se
 - **POLL-03** When a client first asks about a project (`get`, `subscribe`, `want`), the polling service shall run each source of the project's enabled plugins at the source's interval from then on, until the project's file is gone or the service exits.
 - **POLL-04** The polling service shall take a project's enabled plugins and their configuration from the project's configuration without a role: this machine's settings, its project group's and its own.
 - **POLL-05** When the project's file, its group's settings or this machine's settings change, the polling service shall take the project's enabled plugins and sources from the changed files before it next calls any of them.
-- **POLL-06** While clients want a project's source (`want`: a project, optionally a source, optionally an interval), the polling service shall run it at the shortest of the source's interval and the intervals of the wants still open; a want naming no source wants every source of the project, one naming no interval the source's own.
+- **POLL-06** While clients want a project's source (`want`: a project, optionally a plugin, optionally a source, optionally an interval), the polling service shall run it at the shortest of the source's interval and the intervals of the wants still open; a want naming no plugin and no source wants every source of the project, one naming a plugin alone that plugin's sources, one naming no interval the source's own.
 - **POLL-07** A want shall last while the connection of the client that made it is open.
 - **POLL-08** If a want names an interval below 2 s or above 3600 s, then the polling service shall take 2 s or 3600 s instead.
 - **POLL-09** The polling service shall run at most one call of a project's source at a time.
@@ -774,7 +774,7 @@ about, and keeps each project's **view**: what the dashboard draws beyond the se
 - **POLL-14** When a client asks for a project's view (`get`), the polling service shall answer the view as last composed, without waiting for any source.
 - **POLL-15** If no source of a project has answered yet, then the polling service's view of the project shall say that it is not described yet.
 - **POLL-16** When a project's view changes, the polling service shall send it to every client that subscribed to the project (`subscribe`).
-- **POLL-17** When a client asks for a refresh (`refresh`: a project, optionally a source), the polling service shall call those sources at once and answer once each has answered or been killed.
+- **POLL-17** When a client asks for a refresh (`refresh`: a project, optionally a plugin, optionally a source), the polling service shall call those sources at once and answer with the project's view once each has answered or been killed and the view has been composed anew, waiting at most 15 s for that; if the view is still being composed then, the polling service shall answer with the view as it is, with a note saying so.
 - **POLL-18** When a client asks for an action (`action`: a project, a plugin, the action's name and its argument), the polling service shall run it (PLG-27), answer whether it succeeded with its message, and then refresh that plugin's sources of the project.
 - **POLL-19** If an action names a plugin not enabled for the project, or an action that plugin did not register, then the polling service shall refuse it, naming which.
 - **POLL-20** The polling service shall keep the views in its memory alone: a service started anew has none.

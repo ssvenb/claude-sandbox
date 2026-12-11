@@ -161,7 +161,7 @@ def load_project(env: dict, role: str | None = None, group: str | None = None, p
         if group not in groups:
             raise Die(f"No project group '{group}' in {scopes.system_file(env)} (there: {', '.join(groups) or 'none'}).")
         project.group = group
-    roles = scopes.load_roles(env)
+    roles = {} if without_role else scopes.load_roles(env)  # without a role, the roles' file is no matter (POLL-04)
     project.role = "" if without_role else scopes.pick_role(env, roles, role or env.get("SANDBOX_ROLE") or "")
     parts = {"project": own or {}, "group": {}, "role": {}, "system": system}
     if project.group:

@@ -1,5 +1,7 @@
 """src/services/poll/host/compose.py: a project's view from its parts, in their order, then each
 part's tie and map filters applied to the parts before it alone (PLG-29..PLG-31)."""
+import pytest
+
 from services.poll.host import compose
 
 PR = {"title": "pr", "url": "u1", "branch": "claude-code/20261112-09fc4c"}
@@ -75,3 +77,29 @@ def test_a_filter_that_fails_leaves_the_items_and_says_whose_it_was():
 
 def test_the_first_parts_filters_have_nothing_to_apply_to():
     assert compose.compose([part("a", [("tie", "(((")], run_items=[{"title": "a", "url": "u"}])])["notes"] == []
+
+
+def test_a_filter_that_never_ends_is_killed_and_said(monkeypatch):
+    """SEC-30: jq held to FILTER_TIMEOUT."""
+    monkeypatch.setattr(compose, "FILTER_TIMEOUT", 1)
+    view = compose.compose([part("a", run_items=[PR]), part("b", [("map", "until(false; .)")])])
+    assert view["run_items"] == [PR] and view["notes"] == ["b's map filter failed: it ran longer than 1 s"]
+
+
+def test_a_filter_that_is_none_is_said_not_raised():
+    view = compose.compose([part("a", run_items=[PR]), {"owner": "b", "view": {}, "filters": ["oops", ["map"]]}])
+    assert view["run_items"] == [PR]
+    assert view["notes"] == ["b's tie or map filter failed: not a filter: 'oops'", "b's map filter failed: not a filter: ['map']"]
+
+
+def test_a_part_is_checked_against_its_shape():
+    good = {"lists": [{"title": "t", "items": [{"title": "a", "url": "u"}]}], "run_items": [], "session_items": [],
+            "live": ["/f", {"title": "d", "url": "u", "run_id": "0a1b2c"}], "notes": ["n"], "branches": [],
+            "branches_error": "e", "commands": {"p": {"c": ["x"]}}, "servers": {"p": ["s"]}, "on_status": {"p": ["n"]},
+            "filters": [["tie", "."], ["map", "."]], "poll": 60}
+    assert compose.check(good, "p") is good
+    for bad, why in (({"notes": [1]}, "notes not of their shape"), ({"poll": True}, "poll not of their shape"),
+                     ({"servers": {"q": ["s"]}}, "declares for another plugin: q"), ({"x": 1}, "has what no part has: x"),
+                     ({"commands": {"p": {"c": []}}}, "commands not of their shape"), ("x", "is str, not an object")):
+        with pytest.raises(ValueError, match=why):
+            compose.check(bad, "p")

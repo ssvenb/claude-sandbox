@@ -1,6 +1,7 @@
 """The host services' environment file (INST-88..INST-95): ~/.config/claude-sandbox/environment,
 which install.sh writes (one NAME=VALUE line each, the value as it is), and which the web UI server,
-the delegation service and the session daemon each read themselves, as the user, at start.
+the delegation service, the session daemon and the polling service each read themselves, as the
+user, at start.
 
     environment.load()               this process's environment from the file: PATH and the
                                      sandbox's settings over those it inherited (INST-90); Refused
@@ -10,8 +11,8 @@ the delegation service and the session daemon each read themselves, as the user,
     python -I environment.py NAME CMD...
                                      the same for service NAME, then this process becomes
                                      `python CMD...`: how the driver interface starts the session
-                                     daemon (layer 3), which may not use this module, so that it
-                                     reads the file itself
+                                     daemon and the polling service (layer 3), which may not use
+                                     this module, so that each reads the file itself
 
 The standard library alone: it runs as a script of its own, too.
 """

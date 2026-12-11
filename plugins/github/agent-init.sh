@@ -1,16 +1,18 @@
 # shellcheck shell=sh
-# Agent stage, github-app kind (sourced by ../agent-init.sh): authenticate gh — and through it git — with the installation token the host minted.
-# The App key never enters the container; the host re-mints the token every 40 min and replaces
-# the file, so hand each new one to gh as it arrives.
+# Agent stage: gh, and through it git, authenticated with the run's GitHub tokens, which the host
+# mints (asked of the token interface) and re-mints every 40 minutes under /run/credentials (GH-03);
+# what they are minted from never enters the container. Without github-token the run has no GitHub
+# token: gh logs in to nothing, git gets no credentials and the agent is told nothing (GH-11).
 
-export GH_HOST="${GH_HOST:-github.com}"
 GH_TOKEN_FILE=/run/credentials/github-token
-# gh's git credential helper reports the host's `user`; every login resets it to the App's bot.
-gh_set_user() { [ -z "${GH_USERNAME:-}" ] || gh config set -h "$GH_HOST" user "$GH_USERNAME" 2>/dev/null; }
+[ -s "$GH_TOKEN_FILE" ] || { unset GH_TOKEN_FILE; return 0; }
+
+# The run's repo's host (github.com, or a GitHub Enterprise Server's), which gh asks.
+GH_HOST=$(printf '%s\n' "${REPO_URL:-}" | sed -nE 's#^([a-z+]+://)?([^@/]+@)?([^/:]+\.[^/:]+)[/:].*#\3#p' | tr 'A-Z' 'a-z')
+export GH_HOST="${GH_HOST:-github.com}"
 gh auth login --hostname "$GH_HOST" --with-token <"$GH_TOKEN_FILE"
-gh_set_user
 gh auth setup-git --hostname "$GH_HOST"
-# git, like bin/gh: every repo with the read-only token (plus issues), the run's own with gh's login.
+# git, like bin/gh: every repo with the read-only token (plus issues), the run's own with gh's login (GH-06, GH-07).
 git config --global --replace-all "credential.https://$GH_HOST.helper" ''
 git config --global --add "credential.https://$GH_HOST.helper" \
   '!GH_TOKEN=$(cat /run/credentials/github-token-all) /usr/bin/gh auth git-credential'
@@ -23,24 +25,23 @@ case "${REPO_URL:-}" in
 esac
 echo "✅ GitHub CLI authenticated successfully for the Agent!"
 
+# The host replaces the file with each new token: hand each one to gh as it arrives (GH-05).
 (
   last=$(cat "$GH_TOKEN_FILE")
   while sleep 60; do
     token=$(cat "$GH_TOKEN_FILE") || continue
     [ "$token" != "$last" ] || continue
-    printf '%s\n' "$token" | gh auth login --hostname "$GH_HOST" --with-token && { last=$token; gh_set_user; }
+    printf '%s\n' "$token" | gh auth login --hostname "$GH_HOST" --with-token && last=$token
   done
 ) </dev/null >/dev/null 2>&1 &
 unset GH_TOKEN_FILE
 
-# What the tokens may do: the permissions the run's token is granted (the host's minter writes them,
-# capped at what the App's installation accepted, to /run/credentials/github-permissions). What the
-# agent does with them (open a pull request, review one) is its role's briefing's to say.
+# What the tokens may do: the permissions the run's token is granted (capped at what the App's
+# installation accepted, /run/credentials/github-permissions; GH-09). What the agent does with
+# them (open a pull request, review one) is its role's briefing's to say; seeing a pull request's
+# CI through to green is every session's (GH-10).
 agent_briefing_is_open || return 0
-# Without it (a minter of old), what the role's access asks for (permissions.json).
-_gh_granted=$(cat /run/credentials/github-permissions 2>/dev/null) ||
-  _gh_granted=$(jq -c --arg a "${GH_ACCESS:-write}" '.access[$a] + {metadata: "read"}' "$PLUGIN_DIR/github-app/permissions.json" 2>/dev/null) ||
-  _gh_granted='{}'
+_gh_granted=$(cat /run/credentials/github-permissions 2>/dev/null) || _gh_granted='{}'
 _gh_may="which it may use with these permissions and no others: $(printf '%s' "$_gh_granted" | jq -r 'to_entries | map("\(.key): \(.value)") | join(", ")' 2>/dev/null)"
 _gh_writes=$(printf '%s' "$_gh_granted" | jq -r 'any(.[]; . == "write")' 2>/dev/null)
 agent_brief <<BRIEF
@@ -57,6 +58,9 @@ directory's origin. If a call is refused (401, 403, or 404 on a repository that 
 probably went out with the wrong token: name the repository with \`--repo\`, or set it yourself,
 e.g. \`GH_TOKEN=\$(cat /run/credentials/github-token-all) /usr/bin/gh …\`. Writing anything but
 issues to another repository is not possible.
+
+A pull request you open is not done until its CI is green: watch its checks
+(\`gh pr checks --watch\`), and where one fails, read why, fix it and push again.
 BRIEF
 unset _gh_may _gh_granted
 [ "$_gh_writes" = true ] || { unset _gh_writes; return 0; }

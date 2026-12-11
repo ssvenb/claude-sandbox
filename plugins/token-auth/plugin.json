@@ -1,31 +1,41 @@
 {
   "name": "token-auth",
   "title": "Authentication methods",
-  "description": "Owns every short-lived token the sandbox holds: minted on the host from what never enters the container (a GitHub App's private key, your Google login), refreshed for the life of the run and mounted read-only at /run/credentials. One entry per kind: github-app authenticates gh and git, gcp-service-account makes a service account the container's ambient Google identity. Its tokens are not set in a project: each role assigns them per project group, and a run takes its role's for its project's group. No tokens: installs and mints nothing.",
+  "description": "Owns every short-lived token the sandbox holds: minted on the host from what never enters the container (a GitHub App's private key, your Google login) and handed to the plugins that ask for one through the token interface (the github plugin's gh and git, the project's pull requests). github-app: installation tokens for the run's repo and every repo of the App; gcp-service-account: a service account as the container's ambient Google identity. A run takes its role's tokens for its project's group; the project's view (its pull requests, issues and branches) its group's tokens without a role. No tokens: installs and mints nothing.",
   "scope": "project",
   "priority": 10,
   "enabledBy": "settings",
   "requiredEnv": [],
   "suggest": "github-app/permissions.py",
   "authTypes": {
-    "github-app": {"required": ["appId", "privateKeyFile"], "optional": ["host", "username"], "secrets": []},
-    "gcp-service-account": {"required": [], "optional": ["serviceAccount", "project", "credentialFile"], "secrets": []}
+    "github-app": {
+      "required": [
+        "appId",
+        "privateKeyFile"
+      ],
+      "optional": [
+        "host",
+        "username"
+      ],
+      "secrets": []
+    },
+    "gcp-service-account": {
+      "required": [],
+      "optional": [
+        "serviceAccount",
+        "project",
+        "credentialFile"
+      ],
+      "secrets": []
+    }
   },
   "settings": [
-    {
-      "key": "resolveRole",
-      "scope": "system",
-      "type": "role",
-      "label": "Resolve issues as",
-      "description": "The role an issue's Resolve button on the dashboard runs as. Unset: it asks each time (with more than one role). A role that is an orchestrator for the project's group starts a new run of the group, told the project and its repo, instead of a session on the project.",
-      "placeholder": "Ask each time"
-    },
     {
       "key": "tokens",
       "scope": "role",
       "type": "list",
       "label": "Tokens",
-      "description": "One entry per kind of token, each naming the authentication it is minted from. github-app: installation tokens for gh and git (github-token, scoped to the run's repo; github-token-all, every repo of the App read-only plus issues). gcp-service-account: 1-hour access tokens for the service account (gcp-token), which your application default credentials (or its credentialFile) needs roles/iam.serviceAccountTokenCreator on.",
+      "description": "One entry per kind of token, each naming the authentication it is minted from. github-app: installation tokens for the run (github-token, scoped to the run's repo; github-token-all, every repo of the App read-only plus issues), which the github plugin logs gh and git in with. gcp-service-account: 1-hour access tokens for the service account (gcp-token), which your application default credentials (or its credentialFile) needs roles/iam.serviceAccountTokenCreator on.",
       "items": {
         "type": "object",
         "title": "kind",
@@ -33,14 +43,20 @@
           {
             "key": "kind",
             "type": "enum",
-            "choices": ["github-app", "gcp-service-account"],
+            "choices": [
+              "github-app",
+              "gcp-service-account"
+            ],
             "label": "Kind",
             "required": true
           },
           {
             "key": "auth",
             "type": "auth",
-            "auth": ["github-app", "gcp-service-account"],
+            "auth": [
+              "github-app",
+              "gcp-service-account"
+            ],
             "label": "Authentication",
             "description": "One of your authentications of that kind. What it holds (a private key, a login) never enters the container.",
             "required": true
@@ -48,29 +64,53 @@
           {
             "key": "access",
             "type": "enum",
-            "choices": ["write", "merge", "review", "read"],
+            "choices": [
+              "write",
+              "merge",
+              "review",
+              "read"
+            ],
             "label": "Access",
             "description": "What the token for the run's repository may do, unless its permissions are chosen one by one. write: push, open pull requests and issues, run workflows. merge: push and merge pull requests, nothing of workflows or issues. review: read, and review, approve and comment pull requests; no push. read: read only. A GitHub App never gets more than it is installed with.",
             "default": "write",
-            "when": {"kind": ["github-app"]}
+            "when": {
+              "kind": [
+                "github-app"
+              ]
+            }
           },
           {
             "key": "permissions",
             "type": "map",
-            "choices": ["read", "write"],
+            "choices": [
+              "read",
+              "write"
+            ],
             "control": "github-permissions",
             "label": "Permissions",
             "description": "The token's permissions for the run's repository, one by one (a repository permission: read or write); set, they win over its access. metadata: read always. Capped at what the App's installation has accepted, which the form lists for the group's repos.",
-            "when": {"kind": ["github-app"]}
+            "when": {
+              "kind": [
+                "github-app"
+              ]
+            }
           },
           {
             "key": "allowedPaths",
             "type": "list",
-            "items": {"type": "string", "placeholder": "docs/**", "monospace": true},
+            "items": {
+              "type": "string",
+              "placeholder": "docs/**",
+              "monospace": true
+            },
             "drawnBy": "permissions",
             "label": "Allowed files",
             "description": "Glob patterns of the paths a push may change (* within a directory, ** any number of them), where the token writes contents. Empty: any. A guardrail: the branch guard checks it, and git push --no-verify skips that.",
-            "when": {"kind": ["github-app"]}
+            "when": {
+              "kind": [
+                "github-app"
+              ]
+            }
           }
         ]
       },
@@ -93,6 +133,111 @@
           }
         }
       }
+    },
+    {
+      "key": "pollTokens",
+      "scope": "group",
+      "type": "list",
+      "label": "Tokens without a role",
+      "description": "The tokens of what runs without a role: the project's view (its pull requests with their CI, its issues and branches), for every project of the group. One entry per kind, as a role's tokens; a github-app token needs read on issues, checks and commit statuses, and write on pull requests to close one. Never handed to a run.",
+      "items": {
+        "type": "object",
+        "title": "kind",
+        "fields": [
+          {
+            "key": "kind",
+            "type": "enum",
+            "choices": [
+              "github-app",
+              "gcp-service-account"
+            ],
+            "label": "Kind",
+            "required": true
+          },
+          {
+            "key": "auth",
+            "type": "auth",
+            "auth": [
+              "github-app",
+              "gcp-service-account"
+            ],
+            "label": "Authentication",
+            "description": "One of your authentications of that kind. What it holds (a private key, a login) never enters the container.",
+            "required": true
+          },
+          {
+            "key": "access",
+            "type": "enum",
+            "choices": [
+              "write",
+              "merge",
+              "review",
+              "read"
+            ],
+            "label": "Access",
+            "description": "What the token for the run's repository may do, unless its permissions are chosen one by one. write: push, open pull requests and issues, run workflows. merge: push and merge pull requests, nothing of workflows or issues. review: read, and review, approve and comment pull requests; no push. read: read only. A GitHub App never gets more than it is installed with.",
+            "default": "write",
+            "when": {
+              "kind": [
+                "github-app"
+              ]
+            }
+          },
+          {
+            "key": "permissions",
+            "type": "map",
+            "choices": [
+              "read",
+              "write"
+            ],
+            "control": "github-permissions",
+            "label": "Permissions",
+            "description": "The token's permissions for the run's repository, one by one (a repository permission: read or write); set, they win over its access. metadata: read always. Capped at what the App's installation has accepted, which the form lists for the group's repos.",
+            "when": {
+              "kind": [
+                "github-app"
+              ]
+            }
+          },
+          {
+            "key": "allowedPaths",
+            "type": "list",
+            "items": {
+              "type": "string",
+              "placeholder": "docs/**",
+              "monospace": true
+            },
+            "drawnBy": "permissions",
+            "label": "Allowed files",
+            "description": "Glob patterns of the paths a push may change (* within a directory, ** any number of them), where the token writes contents. Empty: any. A guardrail: the branch guard checks it, and git push --no-verify skips that.",
+            "when": {
+              "kind": [
+                "github-app"
+              ]
+            }
+          }
+        ]
+      },
+      "kinds": {
+        "github-app": {
+          "env": "GH_AUTH",
+          "fills": {
+            "appId": "GH_APP_ID",
+            "privateKeyFile": "GH_PRIVATE_KEY_FILE",
+            "host": "GH_HOST",
+            "username": "GH_USERNAME"
+          }
+        },
+        "gcp-service-account": {
+          "env": "GCP_AUTH",
+          "fills": {
+            "serviceAccount": "GCP_SERVICE_ACCOUNT",
+            "project": "GCP_PROJECT",
+            "credentialFile": "GCP_CREDENTIAL_FILE"
+          }
+        }
+      },
+      "withoutRole": true
     }
   ]
 }

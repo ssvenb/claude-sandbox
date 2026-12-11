@@ -1,5 +1,5 @@
 #!/bin/sh
-# gh, with the token for the repo it acts on. The run's own repo (REPO_URL) gets gh's login, the
+# The github plugin's gh, with the token for the repo it acts on. The run's own repo (REPO_URL) gets gh's login, the
 # token scoped to it that may push and open pull requests; any other repo gets github-token-all,
 # which reads every repo of the App and writes issues (#85).
 # A pull request created on the run's own repo targets the core's TARGET_BRANCH (a role's

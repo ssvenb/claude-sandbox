@@ -76,7 +76,7 @@ describe('the permissions of a github-app token', () => {
     expect(entry().permissions).toEqual({ contents: 'write' });
   });
 
-  it('warns, without blocking, while something the sandbox needs is below read', async () => {
+  it('warns, without blocking, while something the sandbox needs is below read (TOK-50)', async () => {
     token({ kind: 'github-app', auth: 'coder', permissions: { contents: 'write' } }, OFFERED);
     expect(screen.getByText(/Below read: Pull requests, Checks, Commit statuses/)).toBeTruthy();
   });

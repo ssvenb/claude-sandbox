@@ -843,7 +843,12 @@ needs them, without either naming the other (PLG-33):
   the token alone, never the authentication it is minted from (TOK-59);
 - a **consumer** asks `run.token(type, which)` in a run's hooks (usually inside a
   `register_credential` function, so the first mint and every refresh ask again) or
-  `view.token(type)` in a source or action.
+  `view.token(type)` in a source or action. Before it registers a credential, a run's consumer
+  asks `run.has_token(type)`, which mints nothing: a provider may say so with
+  `api.provide_token(type, mint, gives)` (`gives(request)`: whether it would answer, token-auth's
+  by the configuration's entry of that kind), and `mint` returns None where it gives none of that
+  type in the request's configuration. `view.token(type, note=False)` leaves the note to another
+  source of the plugin's (github's `pulls` says it once for its three sources).
 
 Only a provider enabled in the configuration the request is made in answers (PLG-34): a run's
 (token-auth, enabled by its role's `tokens`) or the project's without a role (token-auth, enabled by

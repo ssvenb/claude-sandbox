@@ -7,12 +7,12 @@ import { projectName } from './session';
 /** The role to run as (none: with no role); the roles to ask the user to pick from; or why nothing starts. */
 export type RoleChoice = { role?: string } | { ask: RoleInfo[] } | { error: string };
 
-/** The item's own role (token-auth's resolveRole) where it names one roles.json holds; without
+/** The item's own role (the plugin's that listed it: github's resolveRole) where it names one roles.json holds; without
  *  one, the user is asked while there are several roles, else it runs as the one or none. */
 export function roleFor(start: Start, roles: RoleInfo[]): RoleChoice {
   if (start.role)
     return roles.some(r => r.name === start.role) ? { role: start.role } : {
-      error: `${start.label} runs as the role '${start.role}' (token-auth's resolveRole, in the General settings), `
+      error: `${start.label} runs as the role '${start.role}' (set in the General settings), `
         + `but there is no such role (there: ${roles.map(r => r.name).join(', ') || 'none'}). `
         + 'Pick another role there, or unset it to be asked each time.',
     };

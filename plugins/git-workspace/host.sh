@@ -7,7 +7,7 @@
 #
 # TARGET_BRANCH, the core's (the sandbox's targetBranch, a role's per project group), is where the
 # work lands: a run's branch is cut from it unless the project names its own BASE_BRANCH. What a
-# pull request is, and aiming one at it, is a forge's (token-auth's gh): git knows branches.
+# pull request is, and aiming one at it, is a forge's (the github plugin's gh): git knows branches.
 # A target naming {branch} (integration/{branch}) is the run's own, made later (once its tests pass,
 # say): no run is cut from it, nor does origin have it yet. The agent stage expands it.
 case "${TARGET_BRANCH:-}" in

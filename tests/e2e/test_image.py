@@ -243,13 +243,12 @@ git push -q --no-verify origin HEAD:main 2>/dev/null; echo "no-verify=$?" """  #
                 BASE_BRANCH="main").out.splitlines() == ["own=0", "main=0", "no-verify=0"]
 
 
-def test_token_auth_github_app_logs_gh_in_with_the_minted_token(image):
+def test_github_logs_gh_in_with_the_runs_token(image):
+    """GH-04, GH-06, GH-07, GH-09: what the host minted (the token interface's, here the fixture's)."""
     probe = ("cat /tmp/gh.log; git config --global --get-all credential.https://github.com.helper; "
              "git config --global --get-all credential.https://github.com/e2e/repo.git.helper")
-    b = boot(image, "token-auth", probe, TOKEN_AUTH_KINDS="github-app", GH_HOST="github.com", GH_USERNAME="e2e-bot",
-             REPO_URL="https://github.com/e2e/repo", ROLE_BRIEFING=ROLE_BRIEFING)
+    b = boot(image, "github", probe, REPO_URL="https://github.com/e2e/repo", ROLE_BRIEFING=ROLE_BRIEFING)
     assert b.out.splitlines() == ["auth login --hostname github.com --with-token | ghs_e2e",
-                                  "config set -h github.com user e2e-bot",
                                   "auth setup-git --hostname github.com",
                                   "", "!GH_TOKEN=$(cat /run/credentials/github-token-all) /usr/bin/gh auth git-credential",
                                   "", "!/usr/bin/gh auth git-credential"]
@@ -257,9 +256,22 @@ def test_token_auth_github_app_logs_gh_in_with_the_minted_token(image):
     assert "which it may use with these permissions and no others: " in b.briefing and "github-token-all" in b.briefing
 
 
+def test_github_without_a_token_logs_nothing_in(image):
+    """GH-11."""
+    b = boot(image, "github", "cat /tmp/gh.log 2>/dev/null; echo done", before="rm /run/credentials/github-token",
+             REPO_URL="https://github.com/e2e/repo", ROLE_BRIEFING=ROLE_BRIEFING)
+    assert b.out.splitlines() == ["done"] and "## GitHub" not in b.briefing
+
+
 def test_token_auth_without_kinds_logs_nothing_in(image):
     b = boot(image, "token-auth", "cat /tmp/gh.log 2>/dev/null; echo done")
     assert b.out.splitlines() == ["done"] and "GCE_METADATA_HOST" not in b.env
+
+
+def test_token_auths_github_app_has_no_container_side(image):
+    """gh and git are the github plugin's: token-auth's github-app kind logs nothing in."""
+    b = boot(image, "token-auth", "cat /tmp/gh.log 2>/dev/null; echo done", TOKEN_AUTH_KINDS="github-app")
+    assert b.out.splitlines() == ["done"]
 
 
 def test_ca_certs_joins_the_trust_store(image):

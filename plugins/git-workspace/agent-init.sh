@@ -1,6 +1,6 @@
 # shellcheck shell=sh
 # Agent stage: provision /workspace and the per-run branch: a clone of REPO_URL (whatever
-# credentials the run has authenticate it: token-auth's github-app, none for a public repo),
+# credentials the run has authenticate it: the github plugin's git credentials from the run's github-app token, none for a public repo: CFG-16),
 # or, for a project with no repo, the empty repository the core started there: put on the branch.
 
 # Prefix and commit identity come from the running agent (what it says of itself through the agent
@@ -116,7 +116,7 @@ else
 fi
 
 # A target naming {branch} (integration/{branch}) is this run's own: {branch} becomes the run's
-# branch, now that it is known, and TARGET_BRANCH the expanded name for the agent's tools (token-auth's
+# branch, now that it is known, and TARGET_BRANCH the expanded name for the agent's tools (the github plugin's
 # gh aims pull requests at it). It does not exist yet: something else creates it later.
 target_later=
 case "${TARGET_BRANCH:-}" in
@@ -138,7 +138,7 @@ esac
 
 # Where the work lands (the core's TARGET_BRANCH: a role's targetBranch for the project's group), for a run of its own branch: one started on an
 # existing branch has its pull request, if any, already aimed. What a pull request is, and how the
-# agent opens one, is the forge's (token-auth's gh passes --base); this only says where it goes.
+# agent opens one, is the forge's (the github plugin's gh passes --base, GH-08); this only says where it goes.
 if [ -n "${TARGET_BRANCH:-}" ] && [ -n "${REPO_URL:-}" ] && [ -z "${RUN_BRANCH:-}" ]; then
   printf " Its work lands on %s: a pull or merge request for it targets %s, not the repository's default branch." \
     "$TARGET_BRANCH" "$TARGET_BRANCH" | agent_brief

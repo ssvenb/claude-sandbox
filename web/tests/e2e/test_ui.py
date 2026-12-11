@@ -5,7 +5,7 @@ The server runs from a copy of drivers/web with the built pages (web/dist, built
 it is missing or older than its sources: see tests/support/web.py's build_ui), next to a stand-in run.sh
 (tests/stubs/chat_run.py):
 `--web` answers with the JSON below (what the plugins would describe, tested on their own in
-plugins/token-auth/tests/unit/test_github_app.py), `--web-action` is logged to `actions`, and a session is a sandbox that boots
+plugins/github/tests/unit/test_github.py), `--web-action` is logged to `actions`, and a session is a sandbox that boots
 and then an agent behind a chat bridge, whose turn depends on what it is asked ("ask", "long", …).
 `docker` is DOCKER below. Skipped without Playwright (pip install playwright, then
 `python -m playwright install chromium`, or a chromium on the PATH).
@@ -91,7 +91,7 @@ def board(tmp_path, browser, ui_dist):
     # Items on another origin, as GitHub's are: localhost is the same server, another origin.
     elsewhere = base.replace("127.0.0.1", "localhost")
     (sandbox / "web.json").write_text(json.dumps({"notes": [], "agent": "claude", "checkout": f"{tmp_path}/mirrors/*-{{run_id}}",
-        "plugins": ["vs-code", "git-workspace", "token-auth"],
+        "plugins": ["vs-code", "github", "git-workspace", "token-auth"],
         "commands": {"git-workspace": {"changes": [str(sandbox / "plugins/git-workspace/host/changes.py")],
                                        "diff": [str(sandbox / "plugins/git-workspace/host/changes.py"), "--diff", "", "{arg}"]}},
         "servers": {"vs-code": [str(sandbox / "plugins/vs-code/host/vscode.py"), str(tmp_path / "mirrors")]},
@@ -100,11 +100,11 @@ def board(tmp_path, browser, ui_dist):
         "run_items": [
             {"ref": "#3", "title": "Agent's work", "url": f"{elsewhere}/pr/3", "run_id": RUN, "section": "Pull requests",
              "status": "fail", "status_text": "CI: 1 of 2 checks failed",
-             "on_delete": {"plugin": "token-auth", "action": "close-pr", "arg": "3", "ask": "Close #3 too?"}},
+             "on_delete": {"plugin": "github", "action": "close-pr", "arg": "3", "ask": "Close #3 too?"}},
             {"ref": "#2", "title": "Went in", "url": f"{elsewhere}/pr/2", "run_id": RUN,
              "note": "Merged", "status": "done", "status_text": "Merged"},
             {"ref": "#4", "title": "By hand", "url": f"{elsewhere}/pr/4", "branch": "fix/by-hand", "section": "Pull requests", "status": "ok", "status_text": "CI: 2 checks passed",
-             "on_delete": {"plugin": "token-auth", "action": "close-pr", "arg": "4", "ask": "Close #4 too?"}}],
+             "on_delete": {"plugin": "github", "action": "close-pr", "arg": "4", "ask": "Close #4 too?"}}],
         "lists": [
         {"title": "Issues", "items": [{"ref": "#7", "title": "A bug", "url": f"{elsewhere}/issues/7",
                                        "start": {"label": "Resolve", "task": "Fix issue #7 now"}}]}]}))
@@ -811,7 +811,7 @@ def test_deleting_a_session_asks_before_closing_its_open_pull_request(board):
         if board.actions.exists():
             break
         board.wait_for_timeout(100)
-    assert board.actions.read_text() == "token-auth close-pr 3\n"
+    assert board.actions.read_text() == "github close-pr 3\n"
 
 
 def test_deleting_asks_about_a_pull_request_opened_since_the_page_last_looked(board):
@@ -819,7 +819,7 @@ def test_deleting_asks_about_a_pull_request_opened_since_the_page_last_looked(bo
     board.wait_for_selector(f"{ROW} a.chip.fail")
     said = json.loads(board.web_json.read_text())
     said["run_items"].append({"ref": "#5", "title": "Just opened", "url": "u5", "run_id": RUN,
-                              "on_delete": {"plugin": "token-auth", "action": "close-pr", "arg": "5", "ask": "Close #5 too?"}})
+                              "on_delete": {"plugin": "github", "action": "close-pr", "arg": "5", "ask": "Close #5 too?"}})
     board.web_json.write_text(json.dumps(said))
     delete(board)  # the page has not described the project again, the server does
     board.wait_for_selector(NOBODY)
@@ -1055,10 +1055,10 @@ def test_the_menus_settings_and_agents_hold_this_machines_own(board):
     board.click("button[aria-label='General settings']")
     board.wait_for_selector("dialog[open] form h2:text-is('General')")
     assert board.eval_on_selector_all("dialog[open] .nav button .name", "bs => bs.map(b => b.textContent)") == [
-        "Authentications", "CA certificates", "Authentication methods", "Server"]
-    # TOK-53: the role an issue's Resolve runs as, this machine's: unset, asked each time.
-    board.click("[data-nav='plugin-token-auth']")
-    assert board.eval_on_selector("[data-card='plugin-token-auth'] select", "s => s.options[s.selectedIndex].textContent") == "Ask each time"
+        "Authentications", "CA certificates", "GitHub", "Server"]
+    # GH-19: the role an issue's Resolve runs as, this machine's (github's): unset, asked each time.
+    board.click("[data-nav='plugin-github']")
+    assert board.eval_on_selector("[data-card='plugin-github'] select", "s => s.options[s.selectedIndex].textContent") == "Ask each time"
     board.click("[data-nav='server']")  # updating the server: an action of its section
     assert board.is_visible("[data-card='server'] button[aria-label='Update and restart']")
     board.click("[data-nav='plugin-ca-certs']")
@@ -1123,9 +1123,11 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
     # A group's settings, behind its gear: who works on the repo, for every project of it.
     board.click("button[aria-label='Settings of group work']")
     board.wait_for_selector("dialog[open] form h2:text-is('work')")
-    assert board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)") == ["agent", "plugin-gcp-vm", "plugin-git-workspace"]
+    # github's switch and token-auth's tokens without a role are the group's too (GH-01, TOK-54).
+    assert board.eval_on_selector_all("dialog[open] .card", "cs => cs.map(c => c.dataset.card)") == [
+        "agent", "plugin-gcp-vm", "plugin-git-workspace", "plugin-github", "plugin-token-auth"]
     assert board.is_visible("select[name='agent']") and board.query_selector("select[name='agentProfile']")  # which agent, which profile (WEB-158)
-    board.click("dialog[open] [data-nav='plugin-git-workspace']")  # three sections: one at a time
+    board.click("dialog[open] [data-nav='plugin-git-workspace']")  # its sections: one at a time
     assert not board.query_selector("[name='plugins.git-workspace.baseBranch']")  # the project's
     board.fill("input[name='plugins.git-workspace.branchPrefix']", "bot")
     board.click("dialog button[type=submit]")

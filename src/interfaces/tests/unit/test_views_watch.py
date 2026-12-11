@@ -75,19 +75,47 @@ def test_a_project_whose_file_goes_is_told_gone_and_wanted_again_once_it_is_back
 
 def test_a_service_lost_keeps_the_views_says_why_and_is_reached_again_with_every_project(served):
     """A driver goes on while the service is away (it left, or made way for newer code): the views
-    as they last came, and once it answers again every project wanted and subscribed to anew."""
+    as they last came, and once it answers again every project wanted and subscribed to anew. A new
+    service has no views (POLL-20): its "not described yet" replaces none of them (#277 review)."""
     served.world.project("p")
     served.world.project("q")
     w = watched(served)
     w.want(["p", "q"])
     until(lambda: listed(w.view("p")) and listed(w.view("q")))
-    first = w.held
+    first, told = w.held, len(w.told)
     served.stop()
     until(lambda: w.held is None)
     assert w.error == "the polling service hung up" and listed(w.view("p")) == ["lister/pulls"]
+    served.world.answer("p", "lister", "pulls", {"lists": [{"title": "PRs", "items": [{"title": "again", "url": "u"}]}]},
+                        sleep=1)  # the new service's first answer comes a moment after it is asked
     w.want(["p", "q"])  # a new service, started by this ask
     assert w.held is not None and w.held is not first and w.asked == {"p", "q"} and w.error is None
-    until(lambda: [p for p, v in w.told[2:] if v is not None and listed(v)])
+    until(lambda: listed(w.view("p")) == ["again"])
+    after = w.told[told:]
+    assert after and all(v["described"] is not False and listed(v) for _, v in after)  # never blank in between
+    assert listed(w.view("q")) == ["lister/pulls"]
+    w.close()
+
+
+def test_a_not_described_view_replaces_no_described_one_but_one_not_described_yet_and_a_gone_project():
+    """kept(): what a project's view is, a view having come after another."""
+    good, blank = {"lists": [1], "described": True}, {"lists": [], "described": False}
+    assert views.kept(good, blank) is good
+    assert views.kept(blank, good) is good and views.kept(None, blank) is blank and views.kept(blank, blank) is blank
+    assert views.kept(good, None) is None  # gone
+    assert views.kept({"lists": [1]}, blank) == {"lists": [1]}  # no word of it: described
+
+
+def test_a_watch_starts_from_the_views_it_is_given_and_a_blank_answer_keeps_them(served):
+    """A driver's views kept from an earlier Watch (the delegation service's: one a wait) stand
+    while a new service has none."""
+    served.world.project("p")
+    served.world.answer("p", "lister", "pulls", {"lists": []}, sleep=2)
+    good = {"lists": [{"title": "PRs", "items": [{"title": "kept", "url": "u"}]}], "notes": [], "described": True}
+    told = []
+    w = views.Watch(served.client(), lambda project, view: told.append(view), views={"p": good})
+    w.want(["p"])
+    assert told == [good] and w.view("p") is good
     w.close()
 
 
@@ -157,4 +185,37 @@ def test_a_view_pushed_before_the_subscription_is_answered_is_not_overwritten_by
     w._open = opened.__get__(w)
     w.want(["p"])
     assert gate.is_set() and w.view("p") == {"lists": [], "newer": True}
+    w.close()
+
+
+def test_the_driver_is_never_told_an_older_view_after_a_newer_one(served):
+    """#277 review: the subscription's answer kept, then a push kept and told before that answer
+    is told: the driver's last word is the push's, as the Watch's own is."""
+    served.world.project("p")
+    told = []
+    w = views.Watch(served.client(), lambda project, view: told.append(view))
+    real = views.Watch._open
+
+    def opened(self):
+        held = real(self)
+        sub = held.subscribe
+
+        def subscribe(project):
+            view = sub(project)
+            real_tell = self._tell
+
+            def tell_late(project_):  # the answer is told only after a push came, was kept and told
+                self._tell = real_tell
+                with self.lock:
+                    self.pushes[project_] = self.pushes.get(project_, 0) + 1
+                    self.views[project_] = {"lists": [], "newer": True}
+                real_tell(project_)
+                real_tell(project_)
+            self._tell = tell_late
+            return view
+        held.subscribe = subscribe
+        return held
+    w._open = opened.__get__(w)
+    w.want(["p"])
+    assert told and told[-1] == {"lists": [], "newer": True} == w.view("p")
     w.close()

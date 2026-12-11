@@ -83,20 +83,34 @@ def connect(folder=None, env=None) -> Views:
     return Views(folder, job=JOB, hello=identity(env))
 
 
+def kept(last, view):
+    """Which of a project's views to keep, `view` having come after `last`: `view`, unless it says
+    the project is not described yet (POLL-15: a service started anew, or a catalog run again)
+    where `last` was described. Its pull requests and their CI, its servers and status commands
+    stay what they were until the sources answer again."""
+    if isinstance(view, dict) and view.get("described") is False and isinstance(last, dict) \
+            and last.get("described") is not False:
+        return last
+    return view
+
+
 class Watch:
     """Projects' views as the polling service pushes them (POLL-16), for a driver that reads them
     while it runs: each project `want()` is given is wanted, naming no interval (POLL-06), and
     subscribed to, on one connection held open, which lasts until `close()`. A connection lost
     (the service left, or was replaced by a newer one) is made again at the next `want()`, every
-    project wanted and subscribed to anew; meanwhile each view is as it last came. What kept it
-    from the service is `error`. `changed(project, view)` is told each view as it comes (None:
-    the project's file is gone), from a thread of the connection's own."""
+    project wanted and subscribed to anew; meanwhile each view is as it last came, and so it stays
+    until a described one comes (kept()): a new service has none yet (POLL-20). What kept it from
+    the service is `error`. `changed(project, view)` is told each view as it is kept (None: the
+    project's file is gone), in the order they were kept, from a thread of the connection's own;
+    `views` is what it starts from (a driver's, kept from an earlier Watch)."""
 
-    def __init__(self, client: Views, changed=None):
+    def __init__(self, client: Views, changed=None, views: dict | None = None):
         self.client, self.changed = client, changed
         self.lock = threading.Lock()     # over what follows
         self.asking = threading.Lock()   # one want() at a time
-        self.views: dict = {}            # project: its view, as it last came
+        self.telling = threading.Lock()  # one tell at a time, each the view kept then: none older after a newer
+        self.views: dict = dict(views or {})  # project: its view, as it was kept
         self.held = None                 # the connection, while there is one
         self.asked: set = set()          # the projects wanted and subscribed to on it
         self.pushes: dict = {}           # project: how many of its views were pushed (an answer older than one is dropped)
@@ -138,8 +152,8 @@ class Watch:
                     self.error = None
                     if self.pushes.get(project, 0) != before:
                         continue  # a newer view came first
-                    self.views[project] = view
-                self._tell(project, view)
+                    self.views[project] = kept(self.views.get(project), view)
+                self._tell(project)
 
     def _open(self):
         held = self.client.hold()
@@ -165,8 +179,8 @@ class Watch:
                     self.views.pop(project, None)
                     self.asked.discard(project)
                 else:
-                    self.views[project] = view
-            self._tell(project, view)
+                    self.views[project] = kept(self.views.get(project), view)
+            self._tell(project)
         self._lost(held, "the polling service hung up")
 
     def _lost(self, held, why: str) -> None:
@@ -179,8 +193,14 @@ class Watch:
         if held is not None:
             held.close()
 
-    def _tell(self, project, view):
-        if self.changed is not None:
+    def _tell(self, project):
+        """The driver told the project's view as it is kept now: whichever thread tells last tells
+        the newest, so the driver's copy is never left older than this one's."""
+        if self.changed is None:
+            return
+        with self.telling:
+            with self.lock:
+                view = self.views.get(project)
             self.changed(project, view)
 
     def close(self) -> None:

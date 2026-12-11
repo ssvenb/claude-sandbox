@@ -690,6 +690,23 @@ def test_a_polling_service_that_cannot_be_reached_leaves_the_ci_unknown_and_the_
     assert ask(orch, "wait", timeout=5)[0]["pull"] == {"url": "https://github.com/o/app/pull/7", "ci": "ok"}
 
 
+def test_a_ci_change_across_a_new_polling_service_is_a_change(orch, quick):
+    """ORC-97 (#277 review): a polling service started anew has no views (POLL-20) and answers
+    "not described yet"; the CI stays what it was meanwhile, so a status change told then marks it
+    as it was, and its turning once the view is back is a change, not learnt anew."""
+    orch.held.add("s1", "111111", status="working", events=1, branch="fix/x")
+    orch.polling_.set("app", pulls("fix/x", "pending"))
+    settled(orch)
+    assert ask(orch, "wait", timeout=1) == []  # learnt: pending
+    orch.polling_.views.clear()  # the service replaced: nothing described
+    later(0.1, lambda: orch.held.sessions["s1"].update(status="idle"))
+    assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "idle", "next": 1,
+                                             "pull": {"url": "https://github.com/o/app/pull/7", "ci": "pending"}}]
+    later(0.1, lambda: orch.polling_.set("app", pulls("fix/x", "ok")))
+    assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "idle", "next": 1,
+                                             "pull": {"url": "https://github.com/o/app/pull/7", "ci": "ok"}}]
+
+
 def test_a_wait_runs_no_plugin_code(orch, quick, monkeypatch):
     """ORC-110: the CI is the view's alone; nothing is run on the host for it."""
     import subprocess

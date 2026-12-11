@@ -235,11 +235,13 @@ class Orchestrator:
         return None
 
     def _viewed(self, project, view):
+        """A project's view as it came: kept, unless it says not described yet where the last one
+        was (a polling service started anew): the pull request's CI stays what it was (ORC-97)."""
         with self.described_lock:
             if view is None:
                 self.described.pop(project, None)
             else:
-                self.described[project] = view
+                self.described[project] = views.kept(self.described.get(project), view)
 
     def _watch(self, projects, ended):
         """While a wait is open (until `ended`): the projects of the sessions it waits on, as
@@ -249,7 +251,9 @@ class Orchestrator:
         try:
             if self.client is None:
                 self.client = self.polling(self.env)
-            watch = views.Watch(self.client, self._viewed)
+            with self.described_lock:
+                kept = dict(self.described)
+            watch = views.Watch(self.client, self._viewed, views=kept)
         except Exception as e:  # noqa: BLE001 - the wait goes on, its CI unknown
             print(f"orchestrator: the polling service: {e}", file=sys.stderr, flush=True)
             return

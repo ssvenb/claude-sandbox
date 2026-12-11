@@ -11,7 +11,7 @@ that command run as a process of its own (POLL-10), killed at its timeout (POLL-
                              {"ok": …} or {"error": why}
 
     paths      {projects_dir, auth_file}: this service's, resolved, which a client's must be (POLL-22)
-    catalog    {agent, repo, checkout, plugins: [{name, declarations, filters, notes, actions}],
+    catalog    {agent, repo, checkout, notes, plugins: [{name, declarations, filters, notes, actions}],
                sources: [{plugin, name, seconds, timeout}], files: {path: signature}}: the
                project's enabled plugins in priority order, each one's declarations, tie and map
                filters, the notes of a register that failed (PLG-17) and the actions it registered
@@ -77,6 +77,7 @@ GRACE = 10           # seconds past a job's timeout before it is killed here: th
 RETRY = 60           # seconds before a catalog that failed is run again (sooner where its files change)
 TICK = 1.0           # seconds between looks at the projects' files when nothing is due sooner
 LINE = 1 << 20       # the longest request line taken
+ANSWER = 64 << 20    # the most a job may answer: past it, it is killed
 ARG = 1 << 16        # the longest action argument taken
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a plugin's, a source's, an action's
 NOT_DESCRIBED = "Not described yet: no source of the project has answered."
@@ -162,16 +163,16 @@ def subreaper() -> bool:
         return False
 
 
-def children() -> set[int]:
-    """This process's children, by /proc."""
-    found, me = set(), str(os.getpid())
+def children() -> dict[int, int]:
+    """This process's children, by /proc: {pid: its session}."""
+    found, me = {}, str(os.getpid())
     for st in Path("/proc").glob("[0-9]*/stat"):
         try:
             fields = st.read_text().rsplit(")", 1)[1].split()
         except (OSError, IndexError):
             continue
         if fields[1] == me:
-            found.add(int(st.parent.name))
+            found[int(st.parent.name)] = int(fields[3])
     return found
 
 
@@ -184,7 +185,7 @@ class Jobs:
     def __init__(self, command: list[str], reaper: bool = False):
         self.command = list(command)
         self.reaper = reaper          # this process is the subreaper of what it starts: sweep() kills what is left
-        self.lock = threading.Lock()  # held while a process of ours is started or runs jq, and by sweep()
+        self.lock = threading.Lock()  # held while a job is started, and by sweep()
         self.pids: set[int] = set()   # the jobs running: sweep() leaves them be
 
     def run(self, args: list[str], timeout: float) -> tuple[bool, object]:
@@ -208,6 +209,8 @@ class Jobs:
                 if not chunk:
                     break
                 data += chunk
+                if len(data) > ANSWER and b"\n" not in data[:ANSWER + 1]:
+                    return False, f"answered more than {ANSWER >> 20} MiB"
         finally:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)  # before it is reaped: whatever is left of its session's group
@@ -229,12 +232,15 @@ class Jobs:
         return True, said["ok"]
 
     def sweep(self) -> None:
-        """Kills every child of this process that is no job: what a job left behind once its own
-        supervisor was gone (it became ours, a subreaper's)."""
+        """Kills every child of this process that is no job and not of this process's session:
+        what a job left behind once its own supervisor was gone (it became ours, a subreaper's).
+        A job and all it starts are of other sessions (its own, or ones they made); what this
+        process starts itself (the composer's jq) is of this one's."""
         if not self.reaper:
             return
+        mine = os.getsid(0)
         with self.lock:
-            for pid in children() - self.pids:
+            for pid in [pid for pid, sid in children().items() if pid not in self.pids and sid != mine]:
                 try:
                     os.kill(pid, signal.SIGKILL)
                 except OSError:
@@ -269,12 +275,13 @@ class Source:
         self.started = self.done = 0     # calls started, ended
 
     def interval(self, wants) -> float:
-        """The shortest of its own interval, what its last answer asked for (a bash web.sh's
-        web_poll) and the open wants' for it (POLL-06)."""
+        """The shortest of its own interval and the open wants' for it (POLL-06). Its own: what
+        its last answer asked for where it did (a bash web.sh's web_poll), within SECONDS; else
+        the catalog's."""
         shortest = self.seconds
         poll = (self.result or {}).get("poll")
         if isinstance(poll, (int, float)) and not isinstance(poll, bool) and poll == poll:
-            shortest = min(shortest, clamp(poll))
+            shortest = clamp(poll)
         for w in wants:
             if w.seconds is not None and w.matches(self):
                 shortest = min(shortest, w.seconds)
@@ -301,6 +308,9 @@ class Project:
         self.wants: list[Want] = []
         self.subscribers: set = set()
         self.view: dict = {}
+        self.good: dict | None = None      # the last view composed without a failure
+        self.dirty = False                 # to be composed anew
+        self.composing = False
         self.gone = False
 
 
@@ -384,6 +394,7 @@ class Daemon:
     def serve(self):
         """Until close(): a thread per connection, one scheduling the calls."""
         threading.Thread(target=self._schedule, daemon=True).start()
+        threading.Thread(target=self._composer, daemon=True).start()
         if self.idle is not None:
             threading.Thread(target=self._leave_when_idle, daemon=True).start()
         while not self.closing.is_set():
@@ -600,7 +611,8 @@ class Daemon:
                 targets.append((s, s.started + 1))  # the next call: after the one running, if one is
             self.changed.notify_all()
             while not self.closing.is_set() and not p.gone:
-                if all(s.done >= n or p.sources.get((s.plugin, s.name)) is not s for s, n in targets):
+                if all(s.done >= n or p.sources.get((s.plugin, s.name)) is not s for s, n in targets) \
+                        and not p.dirty and not p.composing:  # and the view has them
                     return
                 self.changed.wait(1.0)
 
@@ -684,10 +696,15 @@ class Daemon:
         with self.lock:
             s.running = False
             s.done += 1
-            if ok and isinstance(said, dict):
+            if ok:
+                try:
+                    said = compose.check(said, s.plugin)
+                except ValueError as e:
+                    ok, said = False, str(e)
+            if ok:
                 s.result, s.note = said, None
             else:  # the last result stands, with why (POLL-12)
-                s.note = f"Plugin '{s.plugin}': source '{s.name}': {said if not ok else 'answered no part of the view'}"
+                s.note = f"Plugin '{s.plugin}': source '{s.name}': {said}"
             if not p.gone and p.sources.get((s.plugin, s.name)) is s:
                 self._compose(p)
             self.changed.notify_all()
@@ -695,39 +712,80 @@ class Daemon:
     # --- the view ----------------------------------------------------------------------------------
 
     def _compose(self, p: Project):
-        """The project's view anew (POLL-13), sent to its subscribers where it changed (POLL-16).
-        Called with the lock held."""
-        view = self.compose(p)
+        """Has the project's view made anew (POLL-13) and sent to its subscribers where it changed
+        (POLL-16). Called with the lock held. Until its catalog is in, the view is what it says of
+        the project at once; after, the composer makes it, outside the lock: the plugins' tie and
+        map filters run there, each held to compose.FILTER_TIMEOUT."""
+        if p.catalog is None:
+            self._show(p, self.compose(p))
+        else:
+            p.dirty = True
+            self.changed.notify_all()
+
+    def _show(self, p: Project, view: dict):
         if view != p.view:
             p.view = view
             for conn in list(p.subscribers):
                 conn.send({"project": p.name, "view": view})
 
+    def _composer(self):
+        """Composes each project whose view is to be made anew, one at a time. One that cannot be
+        composed keeps its last view, with a note saying why: a view never stands still for it."""
+        while not self.closing.is_set():
+            with self.lock:
+                p = next((p for p in self.projects.values() if p.dirty), None)
+                if p is None:
+                    self.changed.wait(TICK)
+                    continue
+                p.dirty, p.composing = False, True
+                inputs = self._inputs(p)
+            try:
+                view = self.compose_from(*inputs)
+            except Exception as e:  # noqa: BLE001 - whatever it was, the view says it and stands
+                last = p.good or {**compose.merge([]), "described": False}
+                view = {**last, "notes": [*last.get("notes", []), f"The view of project '{p.name}' could not be composed: {e}"]}
+            else:
+                p.good = view
+            with self.lock:
+                p.composing = False
+                if not p.gone:
+                    self._show(p, view)
+                self.changed.notify_all()
+
+    def _inputs(self, p: Project) -> tuple:
+        """What its view is made of, as it is now (called with the lock held)."""
+        return (p.catalog, [(s.plugin, s.result, s.note) for s in p.sources.values()], p.error)
+
     def compose(self, p: Project) -> dict:
+        """The project's view, at once (called with the lock held)."""
+        return self.compose_from(*self._inputs(p))
+
+    @staticmethod
+    def compose_from(catalog, sources, error) -> dict:
         """Each plugin's part (its declarations, its sources' last results, why a call failed), in
         the catalog's order, composed with the plugins' tie and map filters; the catalog's agent,
-        plugins and repo with it. Until a source answered, it says it is not described yet (POLL-15)."""
-        catalog = p.catalog
+        plugins, repo and notes with it. Until a source answered, it says it is not described yet
+        (POLL-15): a project whose plugins have none is described once its catalog is in."""
         if catalog is None:
             view = compose.merge([])
-            view["notes"] = [p.error] if p.error else [NOT_DESCRIBED]
+            view["notes"] = [error] if error else [NOT_DESCRIBED]
             return {**view, "described": False}
         parts = []
         for entry in catalog["plugins"]:
-            mine = [s for s in p.sources.values() if s.plugin == entry["name"]]
+            mine = [(result, note) for plugin, result, note in sources if plugin == entry["name"]]
             views, filters = [entry.get("declarations") or {}], list(entry.get("filters") or [])
-            for s in mine:
-                if s.result is not None:
-                    result = dict(s.result)
+            for result, _ in mine:
+                if result is not None:
+                    result = dict(result)
                     filters += result.pop("filters", None) or []  # a bash web.sh's, recorded in its part
                     views.append(result)
-            views.append({"notes": [*(entry.get("notes") or []), *(s.note for s in mine if s.note)]})
+            views.append({"notes": [*(entry.get("notes") or []), *(note for _, note in mine if note)]})
             parts.append({"owner": entry["name"], "view": compose.merge(views), "filters": filters})
-        with self.jobs.lock:  # jq runs: no sweep meanwhile
-            view = compose.compose(parts, base={"checkout": catalog.get("checkout", "")})
-        described = not p.sources or any(s.result is not None for s in p.sources.values())
-        if p.error:
-            view["notes"].append(p.error)
+        view = compose.compose(parts, base={"checkout": catalog.get("checkout", "")})
+        view["notes"] = [*(catalog.get("notes") or []), *view["notes"]]
+        described = not sources or any(result is not None for _, result, _ in sources)
+        if error:
+            view["notes"].append(error)
         if not described:
             view["notes"].append(NOT_DESCRIBED)
         return {**view, "agent": catalog.get("agent", ""), "plugins": [e["name"] for e in catalog["plugins"]],

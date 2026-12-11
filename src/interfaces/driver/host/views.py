@@ -81,6 +81,11 @@ def connect(folder=None, env=None) -> Views:
 
 # --- the jobs ------------------------------------------------------------------------------------
 
+def _configuration(env: dict):
+    """The project's configuration without a role (POLL-04): the one place it is loaded, for the jobs."""
+    return load_project(env, roleless=True)
+
+
 class Context:
     """Project `name`'s configuration without a role (POLL-04), as its sources and actions see it,
     from `environ_` (this process's) less every setting of the sandbox's (POLL-21)."""
@@ -95,7 +100,7 @@ class Context:
         # What the configuration is read from, as it is before it is read: a change after is seen (POLL-05).
         group = project_group(env, name)
         self.files = {str(f): signature(str(f)) for f in (self.file, system_file(env), *([group_file(env, group)] if group else []))}
-        project = load_project(env, roleless=True)
+        project = _configuration(env)
         env["SANDBOX_ROLE"], env["SANDBOX_GROUP"] = "", project.group
         apply_settings(env, project, {})
         check_repo(name, env.get("REPO_URL", ""))
@@ -106,11 +111,12 @@ class Context:
         self.enabled = resolve(discover(self.root), env, project, self.agent.name)
         env["SANDBOX_DEMO"] = "0"
         env["SANDBOX_AUTH_FILE"] = str(auth_file(env))
+        self.notes: list[str] = []  # what the view says of the project itself
         try:
             apply_auth(env, [(p.name, p.settings) for p in self.enabled]
                        + [(f"agents/{self.agent.name}", self.agent.manifest.get("settings") or [])])
-        except Die:  # a project that cannot start a run yet (no App key, say) still has pull requests to show
-            pass
+        except Die as e:  # a project that cannot start a run yet (no App key, say) still has pull requests to show
+            self.notes.append(f"Its authentications: {e}")
         self.env = environ(env, config=project.config, agent_dir=self.agent.dir,
                            enabled=[p.name for p in self.enabled], resume="0")
 
@@ -143,7 +149,7 @@ def catalog(name: str, environ_: dict | None = None) -> dict:
             entry["actions"] = None  # its web.sh says whether it did one (web_action_done)
             sources.append({"plugin": p.name, "name": WEB_SH, "seconds": WEB_SH_SECONDS, "timeout": TIMEOUT})
         plugins.append(entry)
-    return {"agent": ctx.agent.name, "repo": ctx.repo, "plugins": plugins, "sources": sources, "files": ctx.files,
+    return {"agent": ctx.agent.name, "repo": ctx.repo, "plugins": plugins, "sources": sources, "files": ctx.files, "notes": ctx.notes,
             # Where a run's /workspace is on this machine (its mirror), `{run_id}` standing for the run.
             "checkout": f"{workspace_mirrors(ctx.env)}/*-{{run_id}}"}
 

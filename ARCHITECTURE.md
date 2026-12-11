@@ -1160,8 +1160,10 @@ its client's connection is open (POLL-07) and can only make a source run more of
 its own interval and the open wants' applies (POLL-06). One call of a project's source runs at a
 time (POLL-09); a call past its timeout (the source's, 1..120 s, default 30 s; 30 s for an action)
 is killed (POLL-11), and a failed or killed call leaves the source's last result standing, with a
-note naming the plugin, the source and why (POLL-12). A bash `web.sh` runs every 300 s, or as often
-as its last answer's `web_poll` asked.
+note naming the plugin, the source and why (POLL-12); so does an answer that is not of a part's
+shape (`compose.check`: its keys and their types, declarations of its own plugin alone, filters
+that are ties and maps), or one past 64 MiB, whose job is killed. A bash `web.sh` runs at the
+interval its last answer's `web_poll` named, else every 300 s.
 
 **Cache and composition.** For each project, each source's last result and when, in memory alone
 (POLL-20). The view (`compose.py`) is those results laid together in plugin priority order (ties by
@@ -1171,7 +1173,10 @@ declarations and the notes: the shape the page has always drawn (`lists`, `run_i
 `session_items`, `live`, `branches`, `branches_error`, `notes`, `commands`, `servers`,
 `on_status`, `checkout`, `agent`, `plugins`, `repo`). Until a source of the project answers, the
 view says it is not described yet (POLL-15): `described` false and a note saying so (a project
-whose plugins have no source is described once its catalog is in).
+whose plugins have no source is described once its catalog is in). The plugins' tie and map filters
+are a plugin's code too: a view is composed by a thread of its own, outside the service's locks,
+each filter's jq killed after 5 s (a note naming the plugin), and a view that cannot be composed
+keeps its last, with a note saying why.
 
 **Its API**: one JSON line a request, as the session daemon's, each answered in order on the
 connection, which may carry many: its wants and subscriptions last until it closes. Every

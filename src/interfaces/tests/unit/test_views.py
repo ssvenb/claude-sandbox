@@ -127,3 +127,17 @@ def test_the_service_is_started_through_the_environment_file(short_tmp):
     assert v.job == views.JOB and set(v.hello) == {"projects_dir", "auth_file"}
     command = v._command(["daemon.py", "DIR"])
     assert command == [sys.executable, "-I", str(environment.path.__code__.co_filename), "polling service", "daemon.py", "DIR"]
+
+
+def test_an_authentication_that_cannot_be_applied_is_a_note_of_the_project(sb, polled, monkeypatch):
+    """#273 review: the view says why a project has no token, and its plugins are still listed."""
+    from common.host import Die
+
+    def refuse(env, owners):
+        raise Die("No authentication 'lead' in auth.json")
+    monkeypatch.setattr(views, "apply_auth", refuse)
+    said = views.catalog("project", sb._env({}))
+    assert said["notes"] == ["Its authentications: No authentication 'lead' in auth.json"]
+    assert [p["name"] for p in said["plugins"]] == ["lister", "tier", "broken"]
+    monkeypatch.undo()
+    assert views.catalog("project", sb._env({}))["notes"] == []

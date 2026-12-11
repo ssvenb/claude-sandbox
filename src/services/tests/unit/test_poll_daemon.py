@@ -473,3 +473,11 @@ def test_a_subscriber_that_does_not_read_keeps_no_other_client_waiting(service, 
         assert time.monotonic() - began < 5
         assert c.get("p")["lists"][0]["title"] == f"big{n}"
     stuck.close()
+
+
+def test_the_catalogs_notes_are_the_views(service, world):
+    """What the catalog says of the project itself (an authentication it could not apply) is shown."""
+    d = service()
+    world.project(notes=["Its authentications: none"])
+    d.client().refresh("p")
+    assert d.client().get("p")["notes"] == ["Its authentications: none"]

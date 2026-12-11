@@ -70,6 +70,7 @@ def github(sb):
     shutil.copytree(REPO / "plugins/token-auth", plugins / "token-auth")
     api.mint = plugins / "token-auth/github-app/mint.py"
     api.mint.write_text("#!/bin/sh\necho tok\n")
+    (plugins / "token-auth/gcp-service-account/mint.py").write_text("#!/bin/sh\necho ya29\n")
     file = sb.tmp / "auth.json"
     entries = json.loads(file.read_text()) if file.exists() else {}
     file.write_text(json.dumps({**entries, "coder": {"type": "github-app", "appId": "7"}}))

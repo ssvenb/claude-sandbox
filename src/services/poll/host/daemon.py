@@ -320,6 +320,7 @@ class Project:
         self.good: dict | None = None      # the last view composed without a failure
         self.dirty = False                 # to be composed anew
         self.composing = False
+        self.clean = True                  # its last build had no failure: an unchanged answer needs none
         self.gone = False
 
 
@@ -627,6 +628,8 @@ class Daemon:
             while not self.closing.is_set() and not p.gone \
                     and not all(since(s.ended) or p.sources.get((s.plugin, s.name)) is not s for s in sources):
                 self.changed.wait(1.0)
+            if not p.clean and not p.gone and p.catalog is not None:
+                self._compose(p)  # its last build failed: tried again, whether or not an answer changed
             deadline = time.monotonic() + REBUILD
             while not self.closing.is_set() and not p.gone and (p.dirty or p.composing) and time.monotonic() < deadline:
                 self.changed.wait(max(min(deadline - time.monotonic(), 1.0), 0.01))
@@ -722,8 +725,8 @@ class Daemon:
                 s.result, s.note = said, None
             else:  # the last result stands, with why (POLL-12)
                 s.note = f"Plugin '{s.plugin}': source '{s.name}': {said}"
-            if not p.gone and p.sources.get((s.plugin, s.name)) is s and (s.result, s.note) != before:
-                self._compose(p)  # only what changed is composed anew
+            if not p.gone and p.sources.get((s.plugin, s.name)) is s and ((s.result, s.note) != before or not p.clean):
+                self._compose(p)  # what changed is composed anew, and a view whose last build failed
             self.changed.notify_all()
 
     # --- the view ----------------------------------------------------------------------------------
@@ -760,14 +763,17 @@ class Daemon:
                     return
                 p.dirty = False
                 inputs = self._inputs(p)
+            failed: list = []
             try:
-                view = self.compose_from(*inputs, runner=self.runner)
+                view = self.compose_from(*inputs, runner=self.runner, failed=failed)
             except Exception as e:  # noqa: BLE001 - whatever it was, the view says it and stands
                 last = p.good or {**compose.merge([]), "described": False}
                 view = {**last, "notes": [*last.get("notes", []), f"The view of project '{p.name}' could not be composed: {e}"]}
+                failed.append(str(e))
             else:
                 p.good = view
             with self.lock:
+                p.clean = not failed  # a build that failed, or failed in part, is tried again
                 if not p.gone:
                     self._show(p, view)
                 self.changed.notify_all()
@@ -781,7 +787,7 @@ class Daemon:
         return self.compose_from(*self._inputs(p))
 
     @staticmethod
-    def compose_from(catalog, sources, error, runner=None) -> dict:
+    def compose_from(catalog, sources, error, runner=None, failed=None) -> dict:
         """Each plugin's part (its declarations, its sources' last results, why a call failed), in
         the catalog's order, composed with the plugins' tie and map filters; the catalog's agent,
         plugins, repo and notes with it. Until a source answered, it says it is not described yet
@@ -801,7 +807,7 @@ class Daemon:
                     views.append(result)
             views.append({"notes": [*(entry.get("notes") or []), *(note for _, note in mine if note)]})
             parts.append({"owner": entry["name"], "view": compose.merge(views), "filters": filters})
-        view = compose.compose(parts, base={"checkout": catalog.get("checkout", "")}, runner=runner)
+        view = compose.compose(parts, base={"checkout": catalog.get("checkout", "")}, runner=runner, failed=failed)
         view["notes"] = [*(catalog.get("notes") or []), *view["notes"]]
         described = not sources or any(result is not None for _, result, _ in sources)
         if error:

@@ -40,9 +40,10 @@ PROGRAMS = {
 }
 
 
-def compose(parts: list[dict], base: dict | None = None, runner: Runner | None = None) -> dict:
+def compose(parts: list[dict], base: dict | None = None, runner: Runner | None = None, failed: list | None = None) -> dict:
     """The view: `base` (what is the project's whatever its parts say: where a run's checkout is),
-    then the parts' views laid together in their order, after every part's filters."""
+    then the parts' views laid together in their order, after every part's filters. Each filter
+    that failed is a note, and is added to `failed` too, where one is given."""
     views = [dict(p.get("view") or {}) for p in parts]
     notes = []
     for k, part in enumerate(parts):
@@ -57,6 +58,8 @@ def compose(parts: list[dict], base: dict | None = None, runner: Runner | None =
                 views[:k] = apply(kind, f[1], views[:k], runner)
             except ValueError as e:
                 notes.append(f"{part.get('owner') or 'A plugin'}'s {kind} filter failed: {e}")
+                if failed is not None:
+                    failed.append(notes[-1])
     view = merge(views, base)
     view["notes"] += notes
     return view

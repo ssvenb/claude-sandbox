@@ -1177,8 +1177,10 @@ whose plugins have no source is described once its catalog is in). The plugins' 
 are a plugin's code too: each project's view is composed by a thread of that project's own, outside
 the service's locks, so no project's filters hold another's view back; each filter's jq is killed
 after 5 s (a note naming the plugin), and all of them when the service leaves, however it leaves.
-An answer the same as its source's last composes nothing anew, and a view that cannot be composed
-keeps its last, with a note saying why.
+An answer the same as its source's last composes nothing anew while the last build was clean; one
+that failed, or failed in part (a filter that timed out, a jq that could not start), is built again
+on the next answer and on a refresh. A view that cannot be composed keeps its last, with a note
+saying why.
 
 **Its API**: one JSON line a request, as the session daemon's, each answered in order on the
 connection, which may carry many: its wants and subscriptions last until it closes. Every

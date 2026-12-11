@@ -1,6 +1,7 @@
 """What the polling service's tests share: a job command of their own standing for the driver
 interface's (the service knows no plugin), and the world it answers from."""
 import json
+import queue
 import sys
 import time
 from pathlib import Path
@@ -112,3 +113,21 @@ def endless(world, project="p"):
     world.data["catalog"][project] = {"ok": catalog}
     world.save()
     return catalog
+
+
+def pushed(held, test, within=5.0):
+    """The first view pushed on `held` (a client's held connection) that `test` holds for, within
+    `within` seconds; None where none was (never blocking longer)."""
+    end = time.monotonic() + within
+    while (left := end - time.monotonic()) > 0:
+        try:
+            line = held.pushes.get(timeout=left)
+        except queue.Empty:
+            return None
+        if line is None:
+            held.pushes.put(None)
+            return None
+        m = json.loads(line)
+        if "view" in m and test(m["view"]):
+            return m["view"]
+    return None

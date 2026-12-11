@@ -12,7 +12,7 @@ import pytest
 
 from services.poll.host import client as poll_client
 from services.poll.host import daemon
-from support.poll import World, endless, jq_of, until
+from support.poll import World, endless, jq_of, pushed, until
 
 @pytest.fixture
 def world(short_tmp, monkeypatch):
@@ -489,8 +489,9 @@ def test_the_catalogs_notes_are_the_views(service, world):
 
 def test_a_project_whose_filter_never_ends_holds_no_other_projects_pushes_or_refreshes(service, world, monkeypatch):
     """SEC-30, POLL-16, POLL-17: project A answers anew every 2 s and its view's filter never ends;
-    project B is still composed, pushed and refreshed at once, and a refresh of A answers in a while
-    with the view as it was, saying it is still being composed."""
+    project B is still composed, pushed and refreshed at once, and a refresh of A answers after
+    waiting for the view at most 15 s (REBUILD, here 1) with the view as it was, saying it is still
+    being composed (POLL-17)."""
     monkeypatch.setattr(daemon.compose, "FILTER_TIMEOUT", 4)
     monkeypatch.setattr(daemon, "REBUILD", 1)
     d = service()
@@ -559,18 +560,41 @@ def test_the_sweep_kills_a_left_child_of_another_session_alone(monkeypatch):
     assert killed == []  # where it is no subreaper, it kills nothing
 
 
-def pushed(held, test, within=5.0):
-    """Whether a view `test` holds for is pushed on `held` within `within` seconds."""
-    import queue
-    end = time.monotonic() + within
-    while (left := end - time.monotonic()) > 0:
-        try:
-            line = held.pushes.get(timeout=left)
-        except queue.Empty:
-            return False
-        if line is None:
-            return False
-        m = json.loads(line)
-        if "view" in m and test(m["view"]):
-            return True
-    return False
+
+def test_a_view_whose_build_failed_is_built_again_on_the_next_answer_and_on_refresh(service, world, monkeypatch):
+    """POLL-13, POLL-17 (#273 review 3): a filter that failed once (a jq that could not start, a
+    timeout under load) is applied again though no source's answer changed since: on the source's
+    next answer, and on a refresh, which answers the view built anew."""
+    d = service()
+    catalog = world.project(sources=(("a", "s", 3600),), plugins=["a", "b"])
+    catalog["plugins"][1]["filters"] = [["map", ". + {mapped: true}"]]
+    world.data["catalog"]["p"] = {"ok": catalog}
+    world.save()
+    real, fails = d.runner.jq, []
+
+    def jq(program, data):
+        if fails and fails.pop():
+            raise ValueError("jq could not start")
+        return real(program, data)
+    monkeypatch.setattr(d.runner, "jq", jq)
+    c = d.client()
+    assert c.refresh("p")["notes"] == []
+    failed = lambda v: v["notes"] == ["b's map filter failed: jq could not start"]  # noqa: E731
+    for n, recover in enumerate(("answer", "refresh")):
+        held = d.client().hold()
+        held.subscribe("p")
+        wanted = d.client().hold()
+        wanted.want("p", seconds=2)
+        fails.append(1)
+        world.answer("p", "a", "s", {"lists": [{"title": "s", "items": [{"title": f"x{n}", "url": "u"}]}]})
+        view = pushed(held, failed, within=8)  # its next call's answer changed: built, and failed
+        assert view is not None and view["lists"][0]["items"] == [{"title": f"x{n}", "url": "u"}]
+        if recover == "refresh":
+            wanted.close()  # no further answer of its own: the refresh alone builds it again
+            view = c.refresh("p")
+        else:  # its next answer, the same as the last
+            view = pushed(held, lambda v: not v["notes"], within=8)
+            wanted.close()
+        assert view is not None and view["notes"] == []
+        assert view["lists"][0]["items"] == [{"title": f"x{n}", "url": "u", "mapped": True}]
+        held.close()

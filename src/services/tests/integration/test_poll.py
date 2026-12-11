@@ -6,7 +6,7 @@ import signal
 import time
 
 import pytest
-from support.poll import World, endless, jq_of, until
+from support.poll import World, endless, jq_of, pushed, until
 
 from services.poll.host import client as poll_client
 from services.poll.host import daemon
@@ -105,8 +105,8 @@ def test_the_sweep_spares_a_running_job_and_the_services_own_jq(started):
     view = c.refresh("q")  # its esc ends (and the sweep runs) while its slow runs
     assert gone(int(escaped.read_text())) or until(lambda: gone(int(escaped.read_text())))
     assert view["notes"] == [] and view["lists"] == [{"title": "slow", "items": [{"title": "x/slow", "url": "u"}]}]
-    view = until(lambda: next(m["view"] for m in held if "view" in m and m["view"]["described"]), timeout=15)
-    assert view["notes"] == ["b's map filter failed: it ran longer than 5 s"]  # not killed by the sweep
+    view = pushed(held, lambda v: v["described"], within=15)
+    assert view is not None and view["notes"] == ["b's map filter failed: it ran longer than 5 s"]  # not killed by the sweep
     held.close()
 
 
@@ -118,9 +118,11 @@ def test_a_filters_jq_does_not_outlive_the_service(started, monkeypatch, leave):
     if leave == "idle":
         monkeypatch.setenv("SANDBOX_POLL_IDLE", "1")
     c = started()
-    c.get("p")
+    held = c.hold()  # a client connected while its jq starts: the idle time counts from its going
+    held.want("p")
     service = pid_of(c)
     [jq] = until(lambda: jq_running(service), timeout=10)
+    held.close()
     if leave == "shutdown":
         c.shutdown()
     elif leave == "sigterm":

@@ -782,7 +782,7 @@ def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projec
 
 
 def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_tag_on_its_branchs_heading(board):
-    """WEB-32, WEB-209..WEB-211: what a plugin publishes for a running session stays on its window; its
+    """WEB-32, WEB-229..WEB-231: what a plugin publishes for a running session stays on its window; its
     demo (marked `demo`, as dev-server writes it) goes on its branch's heading, and nowhere while its
     branch is not known."""
     board.resume()
@@ -793,10 +793,10 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
                    {"run_id": RUN, "ref": "demo", "demo": True, "title": "through the web UI's subdomain",
                     "port": 5173, "url": f"//{RUN}-5173.{{hostport}}/"}])
     # Its branch not known yet (a branch of its own, not pushed): the port on its window, which the same
-    # answer of the server brings as the demo, and the demo nowhere (WEB-211).
+    # answer of the server brings as the demo, and the demo nowhere (WEB-231).
     board.wait_for_selector(f"{ROW} a.chip:has-text(':3000')")
     assert board.query_selector("a.chip:has-text('demo')") is None and board.query_selector(HEADING) is None
-    # Pushed: its branch is known, a heading of its own, the demo's tag on it (WEB-209), the port still on its window.
+    # Pushed: its branch is known, a heading of its own, the demo's tag on it (WEB-229), the port still on its window.
     said = json.loads(board.web_json.read_text())
     said["branches"] = [{"branch": f"claude-code/20261112-{RUN}", "run_id": RUN}]
     board.web_json.write_text(json.dumps(said))
@@ -810,7 +810,7 @@ def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_t
     assert board.query_selector(f"{HEADING} a.chip.live:has-text('demo') .lamp:not(.up)")
     assert not board.query_selector("a.chip.live:has-text(':3000')")
     host = board.base.split("//", 1)[1]
-    # Where the chat's demo button opens (WEB-210).
+    # Where the chat's demo button opens (WEB-230).
     assert board.get_attribute(f"{HEADING} a.chip:has-text('demo')", "href") == f"//{RUN}-5173.{host}/"
     board.publish([])  # its servers stopped
     board.wait_for_selector("a.chip:has-text(':3000')", state="detached")

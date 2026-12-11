@@ -25,7 +25,7 @@ describe('RunningSessions', () => {
     expect(actions.openItem).toHaveBeenCalled();
   });
 
-  it("puts a session's demo on its branch's heading beside the pull request, its tab the session's (WEB-209, WEB-210)", () => {
+  it("puts a session's demo on its branch's heading beside the pull request, its tab the session's (WEB-229, WEB-230)", () => {
     const a = session({ id: 'a', run_id: 'aaaaaa' }), b = session({ id: 'b', run_id: 'bbbbbb' });
     const pr = item({ url: 'https://example.com/pr/3', ref: '#3', status: 'ok' });
     const demo = item({ url: '//bbbbbb-5173.example.com/', ref: 'demo', port: 5173, run_id: 'bbbbbb', demo: true });

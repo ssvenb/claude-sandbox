@@ -65,7 +65,7 @@ describe('Dashboard', () => {
     expect([...container.querySelectorAll('.running h3')].map(h => h.textContent)).toEqual(['work', 'b', 'gone']);
   });
 
-  it("shows a running session's demo as a tag on its branch's heading beside the pull request, opening the demo, never on its window, nowhere while its branch is not known, and what else it publishes on its window (WEB-209..WEB-211, WEB-32)", async () => {
+  it("shows a running session's demo as a tag on its branch's heading beside the pull request, opening the demo, never on its window, nowhere while its branch is not known, and what else it publishes on its window (WEB-229..WEB-231, WEB-32)", async () => {
     const demo = (run: string) => item({ url: `//${run}-5173.{hostport}/`, ref: 'demo', title: 'The demo', port: 5173, run_id: run, demo: true });
     const port = (run: string) => item({ url: `http://{host}:3000/${run}`, ref: ':3000', title: 'Another server', port: 3000, run_id: run });
     const pr = item({ url: 'https://example.com/pr/3', ref: '#3', branch: 'fix/login', status: 'ok' });
@@ -84,10 +84,10 @@ describe('Dashboard', () => {
     const heading = container.querySelector('.running .branch h4')!;
     expect([...heading.querySelectorAll('a.chip')].map(a => a.textContent)).toEqual(['✓#3', 'demo']);
     const tag = heading.querySelectorAll<HTMLAnchorElement>('a.chip')[1]!;
-    expect(tag.getAttribute('href')).toBe(`//aaaaaa-5173.${location.host}/`);  // the chat's demo button's address (WEB-210)
+    expect(tag.getAttribute('href')).toBe(`//aaaaaa-5173.${location.host}/`);  // the chat's demo button's address (WEB-230)
     // Never on a window (WEB-32); what else a session publishes stays on its own, its branch known or not.
     expect([...container.querySelectorAll('.running .window a.chip')].map(a => a.textContent)).toEqual([':3000', ':3000']);
-    expect(container.querySelector('.running .branch.none')!.textContent).not.toContain('demo');  // branch not known (WEB-211)
+    expect(container.querySelector('.running .branch.none')!.textContent).not.toContain('demo');  // branch not known (WEB-231)
     expect([...container.querySelectorAll('.running a.chip.live')].filter(a => a.textContent === 'demo')).toHaveLength(1);
     fireEvent.click(tag, { button: 0 });
     expect(opened.location.replace).toHaveBeenCalledWith(`//aaaaaa-5173.${location.host}/`);

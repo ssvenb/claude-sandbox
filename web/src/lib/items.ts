@@ -18,7 +18,7 @@ export const here = (i: Item): Item => ({
 export const liveItems = (s: Session): Item[] => (s.items ?? []).map(here);
 
 /** Its demo (dev-server's, marked `demo`: DEV-74), which the dashboard shows on its branch's heading
- *  (WEB-209); and the rest of what it carries, which stays on its window. */
+ *  (WEB-229); and the rest of what it carries, which stays on its window. */
 export const demoItems = (s: Session): Item[] => liveItems(s).filter(i => i.demo);
 export const otherLiveItems = (s: Session): Item[] => liveItems(s).filter(i => !i.demo);
 

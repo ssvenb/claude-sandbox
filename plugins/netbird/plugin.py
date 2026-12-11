@@ -183,7 +183,7 @@ def mint_setup_key(api: Api, groups, expiry: str, name: str) -> tuple:
     missing = [g for g in groups if g not in have]
     if missing:
         raise ValueError(f"no group {', '.join(missing)} at {api.base}.")
-    no_id = [g["name"] for g in found if g.get("name") in groups and "id" not in g]
+    no_id = [g["name"] for g in found if g.get("name") in groups and g.get("id") in (None, "")]
     if no_id:
         raise ValueError(f"the group {', '.join(no_id)} at {api.base} has no id.")
     ids = sorted({g["id"] for g in found if g.get("id") in groups or g.get("name") in groups}, key=str)

@@ -103,7 +103,7 @@ else
 fi
 
 # The permissions plugin's docker option (off by default) runs its sandboxes under Sysbox, for a Docker
-# daemon of its own. The same check as plugins/permissions/host.sh: the binary alone is not enough, Docker must list the runtime.
+# daemon of its own. The same check as plugins/virtualization/plugin.py: the binary alone is not enough, Docker must list the runtime.
 step "Sysbox"
 sysbox_registered() { docker info --format '{{range $name, $_ := .Runtimes}}{{$name}} {{end}}' 2>/dev/null | grep -qw sysbox-runc; }
 # A pinned version the caller asked for is a failure where it does not install, not a warning.

@@ -201,3 +201,19 @@ def test_the_agents_limit_is_its_argument(mcp, argv, limit):
 def test_without_its_server_a_tool_says_so(mcp):
     result = ask(mcp, "tools/call", name="group", arguments={})["result"]
     assert result["isError"] and "does not answer" in result["content"][0]["text"]
+
+
+@pytest.mark.parametrize("setting, most, roles", [({"maxSessions": "2"}, 2, []), ({"maxSessions": ""}, 3, []),
+                                                  ({"roles": ["coder", 7, None, "reviewer"]}, 3, ["coder", "reviewer"])])
+def test_limits_are_read_as_the_settings_give_them(served, setting, most, roles):
+    """A number or its digits; an empty one is the default; a role that is not a name is left out."""
+    served.config({"plugins": {"orchestrator": {"enabled": True, **setting}}})
+    served.plugin("orchestrator").ok()
+    assert (served.opened[0]["max_sessions"], served.opened[0]["roles"]) == (most, roles)
+
+
+@pytest.mark.parametrize("most", [True, -1, 2.5, "two"])
+def test_a_max_that_is_no_whole_number_from_1_is_refused(served, most):
+    served.config({"plugins": {"orchestrator": {"enabled": True, "maxSessions": most}}})
+    served.plugin("orchestrator").dies("Plugin 'orchestrator': maxSessions is a number from 1 on")
+    assert served.opened == []

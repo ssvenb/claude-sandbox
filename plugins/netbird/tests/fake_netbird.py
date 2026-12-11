@@ -1,4 +1,4 @@
-"""A stand-in for the few NetBird REST API calls host/setup-key.sh makes, over HTTP on loopback:
+"""A stand-in for the few NetBird REST API calls plugin.py makes, over HTTP on loopback:
 groups to resolve, setup keys to create and delete, peers to find and delete. Every request is
 kept, with the Authorization header it came with."""
 from __future__ import annotations

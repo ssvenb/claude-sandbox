@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build-time install (root, during docker build): the recipes in $BUILD_TOOLS, then the project's
 # Node ($BUILD_NODE, into /opt/node, which the Dockerfile puts on PATH) and the packages in
-# $BUILD_TOOLS_APT / _NPM / _PIP. All are build args (see host.sh and the Dockerfile's defaults).
+# $BUILD_TOOLS_APT / _NPM / _PIP. All are build args (see plugin.py and the Dockerfile's defaults).
 # The sandbox's own Node is not this one: the Dockerfile copies it from the official image.
 # The lists hold names validated on the host and are expanded unquoted; -f keeps ruff==0.6.* a name.
 #

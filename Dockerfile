@@ -92,7 +92,7 @@ RUN --mount=type=bind,from=installers,source=/i/plugins,target=/tmp/plugins \
     done
 
 # 3. The project's own: its Node (BUILD_NODE) and packages (BUILD_TOOLS_APT/_NPM/_PIP), all
-# project-setup's (see its host.sh) and all empty when it is off.
+# project-setup's (see its plugin.py) and all empty when it is off.
 ARG BUILD_NODE=
 ARG BUILD_TOOLS_APT=
 ARG BUILD_TOOLS_NPM=

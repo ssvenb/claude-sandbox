@@ -36,3 +36,12 @@ def test_ca_certs_skips_files_that_are_not_certificates(sb, ca_dir):
     run = sb.plugin("ca-certs", CA_CERTS_DIR=ca_dir).ok()
     assert f"skipping {ca_dir}/README" in run.err
     assert run.builds["EXTRA_CA_CERTS"].count("-----BEGIN CERTIFICATE-----") == 2
+
+
+def test_ca_certs_takes_what_the_directorys_glob_does(sb, ca_dir):
+    """As host.sh's `*` did: no hidden file, no subdirectory, every certificate in name order."""
+    (ca_dir / ".hidden").write_text("not a certificate")
+    (ca_dir / "sub").mkdir()
+    run = sb.plugin("ca-certs", CA_CERTS_DIR=ca_dir).ok()
+    assert run.err == "" and run.builds["EXTRA_CA_CERTS"].count("-----BEGIN CERTIFICATE-----") == 2
+    assert run.builds["EXTRA_CA_CERTS"].endswith("-----END CERTIFICATE-----\n")

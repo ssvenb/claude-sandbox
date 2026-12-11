@@ -1,12 +1,14 @@
-"""plugins/upstream-proxy/host.sh: the project's routes, served by the core credential proxy
+"""plugins/upstream-proxy/plugin.py: the project's routes, served by the core credential proxy
 (src/services/credproxy/host/credential-proxy.sh): the proxy it starts, shares and sweeps, and what it hands the sandbox."""
 import glob
+import importlib.util
 import json
 import os
 import signal
 import subprocess
 
 import pytest
+from support.harness import REPO
 
 # --- upstream-proxy ------------------------------------------------------------------------
 
@@ -171,3 +173,27 @@ def test_upstream_proxy_refuses_a_route_whose_auth_is_more_than_a_credential(pro
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes(auth=auth)}}})
     proxy_sb.plugin("upstream-proxy").dies("holds only credential, header and accessBoundary")
     assert proxy_dirs(proxy_sb) == []
+
+
+@pytest.mark.parametrize("route", ["api", {"name": "api", "port": 18080, "upstream": "http://127.0.0.1:9", "auth": []}])
+def test_upstream_proxy_refuses_a_route_that_is_not_an_object_or_whose_auth_is_not(proxy_sb, route):
+    proxy_sb.config({"plugins": {"upstream-proxy": {"routes": [route]}}})
+    proxy_sb.plugin("upstream-proxy").dies("holds only credential, header and accessBoundary")
+    assert proxy_dirs(proxy_sb) == []
+
+
+def test_upstream_proxy_hands_the_proxy_the_routes_as_jq_writes_them(proxy_sb):
+    """The proxy is keyed on the routes' text, which a project's runs share it by: the same text
+    host.sh handed it (jq -c), whatever language reads the routes."""
+    upstream = importlib.util.spec_from_file_location("upstream_proxy_plugin", REPO / "plugins/upstream-proxy/plugin.py")
+    module = importlib.util.module_from_spec(upstream)
+    upstream.loader.exec_module(module)
+    section = {"routes": [{"name": "api", "port": 18080, "upstream": "https://é.example/${X}", "auth": False,
+                           "containerEnv": {"A": "1 2", "B": "\t\"q\""}, "maxBodyBytes": 1000}]}
+    served = []
+    run = type("Run", (), {"env": {}, "config": lambda self, f, d=None: section.get(f.lstrip("."), d),
+                           "credential_proxy_serve": lambda self, name, routes: served.append((name, routes)),
+                           "die": lambda self, m: pytest.fail(m)})()
+    module.start(run)
+    jq = subprocess.run(["jq", "-c", ".routes"], input=json.dumps(section), capture_output=True, text=True, check=True)
+    assert served == [("upstream-proxy", jq.stdout.rstrip("\n"))]

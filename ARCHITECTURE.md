@@ -741,7 +741,9 @@ branches) of the plugins of a lower priority alone (PLG-29..PLG-31).
 
 A `plugin.py` imports no other plugin's code and reads no other plugin's settings or files
 (`tests/test_architecture.py`, as for its shell files); it may use the services' Python
-(`services.sandbox.host.docker`, the agent service).
+(`services.sandbox.host.docker`, the agent service). Of the run it is handed it uses the plugin API alone
+(`src/interfaces/plugin/host/api.py`'s `Run`), never `run.stage` or another attribute outside it
+(`tests/test_architecture.py`).
 
 ### `install.sh` — build stage (root)
 

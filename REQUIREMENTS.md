@@ -1280,7 +1280,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **VM-78** When the agent runs `vm down`, the gcp-vm plugin shall delete the VM.
 - **VM-79** When no `ssh vm` connection is open and none of the agent's processes is left in the VM for 5 minutes, the broker shall delete the VM.
 - **VM-80** While no `ssh vm` connection is open, the broker shall log in with its own key once a minute and count the processes in the `agent` user's slice of the cgroup tree (all but its systemd manager), so that a detached process (`nohup`, `tmux`) keeps the VM until it ends.
-- **VM-81** When the run ends (its exit hook, or the broker noticing the run's shell is gone), the broker shall delete the VM.
+- **VM-81** When the run ends (its exit hook, or the broker noticing the run's process is gone), the broker shall delete the VM.
 - **VM-82** The gcp-vm plugin shall have Google delete the VM 5 hours after it started, whatever happens to the host (`scheduling.maxRunDuration` with `instanceTerminationAction: DELETE`).
 - **VM-83** When a broker starts on the host, it shall delete the VMs of runs that have no broker left (e.g. after a reboot).
 - **VM-84** When a run is resumed, the broker shall find the run's existing VM (an aggregated list by label).

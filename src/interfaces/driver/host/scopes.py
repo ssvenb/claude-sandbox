@@ -180,11 +180,12 @@ def split(config: dict, owners) -> dict:
 
 def misplaced(config: dict, scope: str, owners) -> list[str]:
     """The keys of `config`, a file of `scope`, that belong in another file: "path → scope" each.
-    This machine's settings may keep what no agent or plugin declares (any longer) in its section,
-    which no run takes (GH-20: a `.plugins["token-auth"].resolveRole` left from before github's)."""
+    This machine's settings may keep what an agent or a plugin lists as `retired` in its manifest
+    (a setting it no longer has), which no run takes (GH-20: token-auth's resolveRole, github's
+    now); any other key is where its scope says, an undeclared one the project's."""
     out = []
     for path, _ in leaves(config or {}):
-        if scope == "system" and undeclared(path, owners):
+        if scope == "system" and retired(path, owners):
             continue
         belongs = scope_at(path, owners)
         if belongs != scope:
@@ -192,13 +193,14 @@ def misplaced(config: dict, scope: str, owners) -> list[str]:
     return out
 
 
-def undeclared(path: tuple, owners) -> bool:
+def retired(path: tuple, owners) -> bool:
     """Whether `path` (as leaves gives it) is a key of an agent's or a plugin's section that its
-    owner declares no setting for (its switch, `enabled`, aside)."""
-    if len(path) != 3 or path[2] == "enabled":
+    owner's manifest lists as `retired`: a setting it had and no longer reads."""
+    if len(path) != 3:
         return False
     owner = _index(owners).get(path[:2])
-    return owner is None or not any(s.get("key") == path[2] for s in owner.settings)
+    keys = owner.manifest.get("retired") if owner is not None else None
+    return isinstance(keys, list) and path[2] in keys
 
 
 def dotted(path: tuple) -> str:

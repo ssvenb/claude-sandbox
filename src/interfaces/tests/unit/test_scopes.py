@@ -74,11 +74,14 @@ def test_misplaced_keys_are_named_with_the_file_they_belong_in(owners):
     assert scopes.misplaced({"groups": []}, "project", owners) == [".groups belongs in the sandbox's settings"]
 
 
-def test_this_machines_settings_keep_what_no_owner_declares_and_no_run_takes_it(sb, owners):
-    """GH-20: a `.plugins["token-auth"].resolveRole` left in settings.json is ignored: neither refused
-    nor taken. Elsewhere an undeclared key is as it was (the project's)."""
-    left = {"groups": ["test"], "plugins": {"token-auth": {"resolveRole": "coder"}, "gone": {"x": 1}}}
+def test_this_machines_settings_keep_a_retired_key_and_no_run_takes_it_and_refuse_an_unknown_one(sb, owners):
+    """GH-20: a `.plugins["token-auth"].resolveRole` left in settings.json (token-auth retires it) is
+    ignored: neither refused nor taken. Any other key no owner declares is still refused (a typo of
+    github's resolveRole, a plugin's that is gone), and a retired one anywhere else."""
+    left = {"groups": ["test"], "plugins": {"token-auth": {"resolveRole": "coder"}}}
     assert scopes.misplaced(left, "system", owners) == []
+    assert scopes.misplaced({"plugins": {"github": {"resolveRol": "coder"}, "gone": {"x": 1}}}, "system", owners) == [
+        '.plugins["github"].resolveRol belongs in the project group\'s settings', '.plugins["gone"].x belongs in the project\'s file']
     assert scopes.misplaced({"plugins": {"token-auth": {"enabled": True}}}, "system", owners) == [
         '.plugins["token-auth"].enabled belongs in the project\'s file']
     assert scopes.misplaced({"plugins": {"token-auth": {"resolveRole": "coder"}}}, "role", owners) == [

@@ -521,6 +521,7 @@ group), so nothing in the image holds against it.
 | `settings` | object[] | `[]` | The settings this plugin reads, for the web UI's settings form. See [Declaring settings](#declaring-settings). |
 | `demo` | string[] | `[]` | The settings of its own that, all on in the run's configuration (set, else their default, and not false), give a run whose role has `demo` on a demo (DEV-74; dev-server's `run`, `command` and `port`). The core works it out before the run starts, for the branch's demo lock, and hands every stage the answer (`SANDBOX_DEMO`). |
 | `authTypes` | object | `{}` | The types of [authentication](REQUIREMENTS.md#authentications) its settings take, each with what it holds: `{"<type>": {"required": [...], "optional": [...], "secrets": [...]}}`. |
+| `retired` | string[] | `[]` | Settings it had and no longer reads: left in this machine's `settings.json`, they are neither refused nor taken (GH-20: token-auth's `resolveRole`, github's now). Any other key no owner declares is refused as ever. |
 
 Validation (`requiredEnv`) runs on the host **before** the image is built, so misconfiguration
 fails fast and cheaply. A manifest names no other plugin: there is no `requires`, `provides` or

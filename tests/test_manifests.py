@@ -36,6 +36,10 @@ def test_plugin_manifest_is_well_formed(name):
     assert "enabledByCore" not in m  # gone: a plugin runs by its own switch or settings alone
     assert "secrets" not in m  # gone: nothing in the container is kept from the agent
     assert m.get("requiredAgent", AGENTS[0]) in AGENTS
+    # The settings it no longer has, which this machine's settings may still hold (GH-20): none it declares.
+    retired = m.get("retired", [])
+    assert isinstance(retired, list) and all(isinstance(k, str) and k for k in retired), name
+    assert not set(retired) & {s.get("key") for s in m.get("settings", [])}, name
 
 
 @pytest.mark.parametrize("name", AGENTS)

@@ -28,6 +28,9 @@
       "secrets": []
     }
   },
+  "retired": [
+    "resolveRole"
+  ],
   "settings": [
     {
       "key": "tokens",

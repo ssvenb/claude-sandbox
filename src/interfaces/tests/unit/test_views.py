@@ -153,3 +153,24 @@ def test_a_view_plugin_is_loaded_with_the_providers_of_the_others_that_load(sb, 
     assert api.name == "lister" and tokens.without_role and not tokens.gives("github-app")
     with pytest.raises(Die, match="Plugin 'broken': register\\(api\\) failed: no App key"):
         runs.view_plugin(ctx.enabled, ctx.root, ctx.env, ctx.plugin("broken"))
+
+
+def test_the_catalog_tells_the_projects_repo_and_a_plugin_left_unset_is_still_viewed(sb, polled):
+    """WEB-182 (Resolve's first message to a project group's run takes the project's repo from its
+    view): the core's REPO_URL, from the plugin setting that declares it (git-workspace's `repo`, a
+    stand-in's here). A view is not a run: a plugin whose requiredEnv is unmet is not validated
+    away, its source answers and its part shows (as `run.sh --web`'s did, #277 review)."""
+    (polled.root / "cloner").mkdir()
+    (polled.root / "cloner/plugin.json").write_text(json.dumps(
+        {"enabledBy": "settings", "settings": [{"key": "repo", "env": "REPO_URL", "type": "string"}]}))
+    (polled.root / "needy").mkdir()
+    (polled.root / "needy/plugin.json").write_text(json.dumps(
+        {"priority": 50, "requiredEnv": ["NEEDY_KEY"], "settings": [{"key": "key", "env": "NEEDY_KEY"}]}))
+    (polled.root / "needy/web.sh").write_text("web_list Needy '[{\"title\": \"n\", \"url\": \"un\"}]'\n")
+    sb.config({"plugins": {"lister": {"enabled": True}, "needy": {"enabled": True},
+                           "cloner": {"repo": "https://github.com/acme/app.git"}}})
+    said = job(sb, "catalog", "project")["ok"]
+    assert said["repo"] == "https://github.com/acme/app.git"
+    assert "needy" in [p["name"] for p in said["plugins"]] and {"plugin": "needy", "name": "web.sh"} in [
+        {k: s[k] for k in ("plugin", "name")} for s in said["sources"]]
+    assert job(sb, "source", "project", "needy", "web.sh", "30")["ok"]["lists"] == [{"title": "Needy", "items": [{"title": "n", "url": "un"}]}]

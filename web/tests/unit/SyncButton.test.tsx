@@ -26,7 +26,19 @@ describe('SyncRow', () => {
     render(<SyncRow />);
     await press();
     expect(server.calls.map(c => c[0])).toEqual(['POST /api/server/sync']);
-    expect(alert).toHaveBeenCalledWith('Updated. This server does not run as claude-sandbox-web.service: restart it yourself.');
+    expect(alert).toHaveBeenCalledWith('Updated. This server does not run in a unit a driver declares, or cannot tell which: restart it yourself.');
+  });
+
+  it('WEB-238: names the units it did not restart where the server does not restart itself either', async () => {
+    server.routes['POST /api/server/sync'] = { restarting: false, failed: [
+      { unit: 'a.service', message: 'not restarted: could not tell which unit this server runs in' }] };
+    render(<SyncRow />);
+    await press();
+    const said = vi.mocked(alert).mock.calls[0][0] as string;
+    expect(said).toMatch(/^The update was not applied in full/);
+    expect(said).toContain('a.service: not restarted: could not tell which unit this server runs in');
+    expect(said).toMatch(/restart it yourself\.$/);
+    expect(said).not.toMatch(/Updated/);
   });
 
   it('waits for the restarted server, and says where to look when it does not come back', async () => {

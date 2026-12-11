@@ -374,18 +374,30 @@ def systemctl(*args) -> bool:
         return False
 
 
+def own_unit() -> tuple[str, list[str]] | None:
+    """The service this process runs in, from its cgroup, and its scope (["--user"] or []): None
+    outside one. Asks no systemctl, so it cannot hang; OSError where the cgroup cannot be read.
+    CLAUDE_SANDBOX_CGROUP stands in for /proc/self/cgroup (tests)."""
+    text = Path(os.environ.get("CLAUDE_SANDBOX_CGROUP") or "/proc/self/cgroup").read_text()
+    # cgroup v2's one line "0::/path", or v1's systemd hierarchy "N:name=systemd:/path"
+    path = next((line.split(":", 2)[2] for line in text.splitlines()
+                 if line.startswith("0::") or ":name=systemd:" in line), "")
+    parts = path.strip().split("/")
+    services = [i for i, p in enumerate(parts) if p.endswith(".service")]
+    if not services:
+        return None
+    unit = parts[services[-1]]
+    return unit, ["--user"] if any(p.startswith("user@") for p in parts[:services[-1]]) else []
+
+
 def inside(unit: str) -> bool:
     """Whether install.sh runs in that unit (the web UI's Update and restart, which restarts it
-    itself, INST-71): systemd gives a service's processes its invocation's id."""
-    invocation = os.environ.get("INVOCATION_ID")
-    if not invocation:
-        return False
+    itself, INST-71): where its cgroup cannot be read, it does not."""
     try:
-        shown = subprocess.run(["systemctl", "--user", "show", "-p", "InvocationID", "--value", unit],
-                               stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout.strip()
+        own = own_unit()
     except OSError:
         return False
-    return shown == invocation
+    return own is not None and own[0] == unit
 
 
 def restart(unit: str):

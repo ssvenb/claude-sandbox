@@ -25,7 +25,13 @@ def sync(bind="127.0.0.1"):
     if not os.environ.get("INVOCATION_ID"):  # systemd sets it in the services it starts
         return {"restarting": False, "failed": []}
     names = units(root)
-    mine = own(names)
+    try:
+        mine = installer.own_unit()
+    except OSError as e:  # which unit it runs in unknown: restarting one may kill this server before it answers
+        said = f"not restarted: could not tell which unit this server runs in ({e})"
+        return {"restarting": False, "failed": [{"unit": u, "message": said} for u in names if scope(u) is not None]}
+    if mine is not None and mine[0] not in names:
+        mine = None  # a unit no driver declares (systemd-run, say): not one this server restarts itself by
     failed = [{"unit": unit, "message": said} for unit in names
               if unit != (mine and mine[0]) and (said := restart(unit)) is not None]
     if mine is None:  # under systemd, but in no unit a driver declares: none to restart itself by
@@ -41,21 +47,6 @@ def sync(bind="127.0.0.1"):
 def units(root):
     """Every unit the drivers' manifests (driver.json) declare."""
     return [u["name"] for d in installer.load(root) for u in d.get("units")]
-
-
-def own(names):
-    """(unit, scope) of the declared unit this server runs in, or None: the one whose invocation is
-    this process's (installer.inside, asked of both scopes)."""
-    invocation = os.environ.get("INVOCATION_ID")
-    for unit in names:
-        for where in (["--user"], []):
-            try:
-                shown = _systemctl(*where, "show", "-p", "InvocationID", "--value", unit, timeout=30).stdout.strip()
-            except (OSError, subprocess.TimeoutExpired):
-                continue
-            if invocation and shown == invocation:
-                return unit, where
-    return None
 
 
 def _systemctl(*args, timeout=None):

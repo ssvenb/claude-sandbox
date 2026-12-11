@@ -162,14 +162,14 @@ class PluginSuggestions(RootModel[Dict[str, Any]]):
 
 
 class UnitRestartFailed(Shape):
-    unit: str = Field(description="A driver's unit that may run as a system unit")
+    unit: str = Field(description="A unit a driver declares, other than the server's own")
     message: str = Field(description='What systemd said when it refused or failed to restart it')
 
 
 class Synced(Shape):
     restarting: bool = Field(description='Under systemd: the server restarts itself')
     failed: List[UnitRestartFailed] = Field(
-        description="The drivers' units whose restart was refused or failed: the update is not applied in full")
+        description="The drivers' units whose restart was refused or failed, or that were not restarted: the update is not applied in full")
 
 
 class PluginResult(Shape):

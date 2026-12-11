@@ -608,12 +608,10 @@ def test_the_server_takes_its_projects_from_the_environment_file_over_its_own(tm
 
 SYSTEMCTL = r"""#!/bin/sh
 # systemctl stubbed: a.service runs as a user unit, b.service as a system unit whose restart is
-# refused, user.service (declared without "system") as a user unit, c.service nowhere, and the
-# server runs in web.service, a user unit of invocation "x". Each call logged.
+# refused, user.service (declared without "system") as a user unit, c.service nowhere, and
+# web.service, the server's own, as a user unit. Each call logged.
 echo "$*" >> "$0.log"
 case "$*" in
-  "--user show -p InvocationID --value web.service") echo x; exit 0 ;;
-  *show*) echo; exit 0 ;;
   "--user is-active --quiet a.service"|"is-active --quiet b.service"|"--user is-active --quiet user.service") exit 0 ;;
   "--user is-active --quiet web.service") exit 0 ;;
   *is-active*) exit 3 ;;
@@ -642,6 +640,8 @@ def test_update_and_restart_restarts_the_drivers_running_units_and_says_which_di
     monkeypatch.setattr(paths, "ROOT", checkout)
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
     monkeypatch.setenv("INVOCATION_ID", "x")
+    (tmp_path / "cgroup").write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/web.service\n")
+    monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "cgroup"))  # stands in for /proc/self/cgroup
     call = api_server(tmp_path, monkeypatch)
     try:
         status, body, _ = call("POST", "/api/server/sync")

@@ -78,8 +78,9 @@ export const getGroupModels = (name: string) => api<GroupModels>(`/api/groups/${
 export const saveGroup = (name: string, config: JsonObject) => put<ProjectConfig>(`/api/groups/${part(name)}`, config);
 
 // The server itself, and the agents' sign-ins on it.
-/** Pulls main, runs install.sh and, under systemd, restarts the drivers' units that may run as
- *  system units (`failed`: those whose restart was refused or failed) and the server. */
+/** Pulls main, runs install.sh and, under systemd, restarts each running unit a driver declares,
+ *  other than the server's own (`failed`: those whose restart was refused, failed or was not
+ *  attempted), and the server. */
 export const syncServer = () => post<Synced>('/api/server/sync');
 const signIn = (agent: string) => `/api/agents/${part(agent)}/sign-in`;
 /** Starts the agent's sign-in (dropping one under way): the link to its page. A POST, never a link

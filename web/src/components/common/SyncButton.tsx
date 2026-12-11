@@ -16,7 +16,8 @@ async function sync() {
   if (!confirm(TITLE + '?\nSessions keep running: the restarted server takes them back.')) return;
   try {
     const { restarting, failed } = await syncServer();
-    if (!restarting) return alert('Updated. This server does not run as claude-sandbox-web.service: restart it yourself.');
+    if (!restarting) return alert((failed.length ? notApplied(failed) + '\n\n' : 'Updated. ')
+      + 'This server does not run in a unit a driver declares, or cannot tell which: restart it yourself.');
     // WEB-238: a driver's unit that did not restart still runs the old code; the server restarts all the same (WEB-239).
     if (failed.length) alert(notApplied(failed));
     // Back once the restarted server answers.

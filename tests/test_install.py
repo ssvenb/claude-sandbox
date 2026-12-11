@@ -786,9 +786,10 @@ def test_a_unit_of_another_checkout_is_pointed_at_this_one_and_restarted(host):
 def test_a_unit_install_sh_runs_in_is_not_restarted_by_it(host):
     """INST-71: the web UI's Update and restart runs install.sh in its unit, and restarts it itself."""
     unit, _ = other_checkouts(host)
-    host.stub("systemctl", 'case "$*" in "cat "*) exit 1 ;; "--user show -p InvocationID --value a.service") echo inv-1 ;; esac\n')
+    host.stub("systemctl", 'case "$*" in "cat "*) exit 1 ;; esac\n')
+    (cgroup := host.tmp / "cgroup").write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/a.service\n")
     root = drivers(host)
-    done = host.run(root / "install.sh", "--yes", "--a-opt", "w", env={"INVOCATION_ID": "inv-1"})
+    done = host.run(root / "install.sh", "--yes", "--a-opt", "w", env={"INVOCATION_ID": "inv-1", "CLAUDE_SANDBOX_CGROUP": str(cgroup)})
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"ExecStart={root}/drivers/a/serve.sh" in unit.read_text().splitlines()
     assert calls(done, "systemctl --user restart") == []

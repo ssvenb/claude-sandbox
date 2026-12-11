@@ -431,7 +431,7 @@ export interface SuggestionsAsked {
 export interface Synced {
   /** Under systemd: the server restarts itself */
   restarting: boolean;
-  /** The drivers' units whose restart was refused or failed: the update is not applied in full */
+  /** The drivers' units whose restart was refused or failed, or that were not restarted: the update is not applied in full */
   failed: UnitRestartFailed[];
 }
 
@@ -445,7 +445,7 @@ export interface Tidy {
 }
 
 export interface UnitRestartFailed {
-  /** A driver's unit that may run as a system unit */
+  /** A unit a driver declares, other than the server's own */
   unit: string;
   /** What systemd said when it refused or failed to restart it */
   message: string;

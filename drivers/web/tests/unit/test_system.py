@@ -22,14 +22,20 @@ WEB = "web.service"  # the server's own unit in the stubbed checkout
 
 class Systemd:
     """systemctl stubbed: the units active in each scope ("user", "system"), what a restart in a
-    scope says when it is refused, and the unit (and scope) this server runs in (`own`, invocation
-    "x"). Records each systemctl it was asked; git and install.sh pass."""
+    scope says when it is refused, and the unit (and scope) this server runs in (`own`, in the
+    cgroup file that stands in for /proc/self/cgroup). Records each systemctl it was asked; git and install.sh pass."""
 
     def __init__(self, monkeypatch, tmp_path, active=(), refused=None, missing=False, own=(WEB, "user")):
         self.active, self.refused, self.missing, self.own = dict(active), refused or {}, missing, own
         self.calls, self.spawned = [], []
         if own:
             self.active.setdefault(own[0], own[1])
+        self.timeout = False  # whether `systemctl show` hangs
+        cgroup = {None: "0::/user.slice/user-1000.slice/session-1.scope",
+                  "user": f"0::/user.slice/user-1000.slice/user@1000.service/app.slice/{own and own[0]}",
+                  "system": f"0::/system.slice/{own and own[0]}"}[own and own[1]]
+        (tmp_path / "cgroup").write_text(cgroup + "\n")
+        monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "cgroup"))
         for name, units in {"orchestrator": [{"name": "a.service", "command": "serve.sh", "system": True}],
                             "web": [{"name": WEB, "command": "serve.sh"}],
                             "other": [{"name": "b.service", "command": "b.sh", "system": True},
@@ -49,8 +55,8 @@ class Systemd:
         self.calls.append(cmd[1:])
         where = "user" if cmd[1] == "--user" else "system"
         unit = cmd[-1]
-        if "show" in cmd:
-            return subprocess.CompletedProcess(cmd, 0, "x\n" if self.own == (unit, where) else "\n", "")
+        if "show" in cmd and self.timeout:  # what found the server's own unit before
+            raise subprocess.TimeoutExpired(cmd, 30)
         if "is-active" in cmd:
             return subprocess.CompletedProcess(cmd, 0 if self.active.get(unit) == where else 3, "", "")
         if (where, unit) in self.refused:
@@ -128,6 +134,28 @@ def test_web_236_237_the_servers_own_unit_is_skipped_and_restarted_last_detached
     assert not any("is-active" in c and "c.service" in c for c in sd.calls)
 
 
+def test_web_236_a_hanging_systemctl_never_has_the_server_restart_itself_before_it_answers(monkeypatch, tmp_path):
+    """WEB-236, WEB-238 regression: the server's own unit was taken for another where asking
+    systemctl for its invocation id failed, and restarted synchronously, killing the server
+    mid-request. The own unit is read from this process's cgroup, which asks no systemctl."""
+    sd = Systemd(monkeypatch, tmp_path, active={"a.service": "user"})
+    sd.timeout = True
+    assert system.sync() == {"restarting": True, "failed": []}
+    assert sd.restarts() == [["--user", "--no-ask-password", "restart", "a.service"]]
+    assert sd.spawned == [["sh", "-c", f"sleep 1; systemctl --user restart {WEB}"]]
+
+
+def test_web_236_an_unreadable_cgroup_restarts_no_unit_and_says_so(monkeypatch, tmp_path):
+    """WEB-236, WEB-238: where it cannot tell which unit it runs in, the server restarts none
+    (one may be its own), and names each running one as not restarted."""
+    sd = Systemd(monkeypatch, tmp_path, active={"a.service": "user"})
+    (tmp_path / "cgroup").unlink()
+    done = system.sync()
+    assert done["restarting"] is False and sd.restarts() == [] and sd.spawned == []
+    assert [f["unit"] for f in done["failed"]] == ["a.service", WEB]
+    assert "could not tell which unit this server runs in" in done["failed"][0]["message"]
+
+
 def test_web_236_in_no_declared_unit_every_running_unit_is_restarted_but_not_the_server(monkeypatch, tmp_path):
     """Under systemd but in no unit a driver declares (systemd-run, say): none is taken for the
     server's own, and the server, whose unit it cannot name, does not restart itself."""
@@ -161,8 +189,8 @@ def test_web_236_the_units_restart_before_the_server_answers_and_restarts_itself
 def test_web_237_a_unit_that_does_not_run_is_left_alone_and_no_failure(monkeypatch, tmp_path, missing):
     """WEB-237: stopped or not registered (is-active fails in both scopes), or no systemctl at all."""
     sd = Systemd(monkeypatch, tmp_path, missing=missing)
-    assert system.sync() == {"restarting": not missing, "failed": []}  # no systemctl: no unit to restart itself by
-    assert sd.restarts() == [] and len(sd.spawned) == (0 if missing else 1)
+    assert system.sync() == {"restarting": True, "failed": []}
+    assert sd.restarts() == [] and len(sd.spawned) == 1
 
 
 def test_web_238_239_a_refused_restart_is_said_and_the_server_restarts_all_the_same(monkeypatch, tmp_path):
@@ -204,12 +232,19 @@ def test_web_236_a_failed_install_restarts_no_unit(monkeypatch, tmp_path):
     assert sd.calls == [] and sd.spawned == []
 
 
-def test_the_units_are_read_from_this_checkouts_driver_manifests(monkeypatch):
-    """WEB-236 against the real manifests: the orchestrator's unit is among them, and the web
-    unit, which this server runs in, is taken for its own and not restarted with the others."""
-    names = system.units(paths.ROOT)
+def test_the_units_are_read_from_this_checkouts_driver_manifests(monkeypatch, tmp_path):
+    """WEB-236 against the real manifests, the server in the web unit: the orchestrator's unit is
+    restarted, the web unit is taken for the server's own and restarted last, detached."""
+    root = paths.ROOT
+    names = system.units(root)
     assert {"claude-sandbox-orchestrator.service", "claude-sandbox-web.service"} <= set(names)
+    (tmp_path / "cgroup").write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/claude-sandbox-web.service\n")
+    monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "cgroup"))
     monkeypatch.setenv("INVOCATION_ID", "x")
-    monkeypatch.setattr(system, "_systemctl", lambda *args, **_: subprocess.CompletedProcess(
-        args, 0, "x\n" if args[:1] == ("--user",) and args[-1] == "claude-sandbox-web.service" else "\n", ""))
-    assert system.own(names) == ("claude-sandbox-web.service", ["--user"])
+    calls, spawned = [], []
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **_: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""))
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **_: spawned.append(cmd))
+    assert system.sync() == {"restarting": True, "failed": []}
+    restarted = [c[-1] for c in calls if c[0] == "systemctl" and "restart" in c]
+    assert "claude-sandbox-orchestrator.service" in restarted and "claude-sandbox-web.service" not in restarted
+    assert spawned == [["sh", "-c", "sleep 1; systemctl --user restart claude-sandbox-web.service"]]

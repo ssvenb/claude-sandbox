@@ -179,13 +179,26 @@ def split(config: dict, owners) -> dict:
 
 
 def misplaced(config: dict, scope: str, owners) -> list[str]:
-    """The keys of `config`, a file of `scope`, that belong in another file: "path → scope" each."""
+    """The keys of `config`, a file of `scope`, that belong in another file: "path → scope" each.
+    This machine's settings may keep what no agent or plugin declares (any longer) in its section,
+    which no run takes (GH-20: a `.plugins["token-auth"].resolveRole` left from before github's)."""
     out = []
     for path, _ in leaves(config or {}):
+        if scope == "system" and undeclared(path, owners):
+            continue
         belongs = scope_at(path, owners)
         if belongs != scope:
             out.append(f"{dotted(path)} belongs in {WHERE[belongs]}")
     return out
+
+
+def undeclared(path: tuple, owners) -> bool:
+    """Whether `path` (as leaves gives it) is a key of an agent's or a plugin's section that its
+    owner declares no setting for (its switch, `enabled`, aside)."""
+    if len(path) != 3 or path[2] == "enabled":
+        return False
+    owner = _index(owners).get(path[:2])
+    return owner is None or not any(s.get("key") == path[2] for s in owner.settings)
 
 
 def dotted(path: tuple) -> str:

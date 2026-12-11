@@ -133,12 +133,18 @@ def configured(p: Plugin, project) -> bool:
     """Whether the run's configuration (the project's file, its group's, its role's) sets any of the
     plugin's settings to anything but nothing (`empty`). A form leaves a switch at its default
     unset, so a plugin of switches runs once one of them is switched on. One of this machine's
-    (scope "system", token-auth's resolveRole) is every project's, and runs it for none (PLG-04)."""
+    (scope "system", github's resolveRole) is every project's, and runs it for none (PLG-04). A
+    list of {kind, auth} entries counts only in the configuration it is for (AUTH-18): one marked
+    `withoutRole` (token-auth's pollTokens) only in the project's without a role, any other only in
+    a run (PLG-05, TOK-55)."""
     section = ((project.config or {}).get("plugins") or {}).get(p.name)
     if not isinstance(section, dict):
         return False
+    without_role = bool(getattr(project, "without_role", False))
     for spec in p.settings:
-        if spec.get("scope") != "system" and not empty(section.get(spec.get("key"))):
+        if spec.get("scope") == "system" or (spec.get("kinds") and bool(spec.get("withoutRole")) != without_role):
+            continue
+        if not empty(section.get(spec.get("key"))):
             return True
     return False
 

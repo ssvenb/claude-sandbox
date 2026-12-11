@@ -190,5 +190,6 @@ def apply_auth(env: dict, owners) -> list[str]:
                         env[var] = str(path)
                 elif found.get(key) not in (None, ""):
                     env[var] = tostring(found[key])
-            used.append(name)
+            if name not in used:  # a kind of two lists (a role's and a view's) is one
+                used.append(name)
     return used

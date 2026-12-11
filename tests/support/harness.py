@@ -229,7 +229,9 @@ cd "{REPO}"
         except driver.Die as e:
             return Run(1, "", f"❌ {e}\n")
         config = json.dumps(project.config) if project.config is not None else ""
-        return self.bash(snippet, **{**merged, "PROJECT_CONFIG_JSON": config})
+        # Under stage.py, as a run's host stage is: a plugin.py's hooks run in their plugin's turn.
+        from support import stages
+        return stages.run(self, snippet, {**merged, "PROJECT_CONFIG_JSON": config})
 
     def plugin(self, name: str, **env) -> Run:
         """One plugin's host stage, after the project's config was loaded."""

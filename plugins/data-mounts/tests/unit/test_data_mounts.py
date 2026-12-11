@@ -1,9 +1,12 @@
 """plugins/data-mounts: the project's own data directory."""
 import pytest
+from support.harness import load
 
 # --- data-mounts ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("config, mode", [({}, "rw"), ({"readOnly": False}, "rw"), ({"readOnly": True}, "ro")])
+@pytest.mark.parametrize("config, mode", [({}, "rw"), ({"readOnly": False}, "rw"), ({"readOnly": True}, "ro"),
+                                          ({"readOnly": "true"}, "ro"), ({"readOnly": 1}, "rw"), ({"readOnly": 1.0}, "rw"),
+                                          ({"readOnly": "True"}, "rw")])
 def test_data_mounts_the_projects_own_directory(sb, config, mode):
     sb.config({"plugins": {"data-mounts": config}})  # the file is project.json → project "project"
     data = sb.home / ".local/share/claude-sandbox/data/project"
@@ -16,3 +19,16 @@ def test_data_mounts_names_the_directory_after_the_repo_without_a_project_file(s
     run = sb.plugin("data-mounts", REPO_URL="https://github.com/me/my-repo.git",
                     XDG_DATA_HOME=sb.tmp / "xdg")
     assert run.ok().mounts == [f"{data}:/data"]
+
+
+@pytest.mark.parametrize("url", ["..", "/x/.git", "."])
+def test_data_mounts_refuses_a_name_that_is_no_directory_of_its_own(sb, url):
+    """SEC-18: the project's own directory and nothing else, never data/ itself or its parent."""
+    sb.plugin("data-mounts", REPO_URL=url).dies("cannot name a data directory after")
+    assert not (sb.home / ".local/share/claude-sandbox/data").exists()
+
+
+@pytest.mark.parametrize("path, name", [("a/b/c.json", "c.json"), ("a/b/", "b"), ("b", "b"), ("/", "/"), ("", ""),
+                                        ("git@github.com:me/repo.git", "repo.git")])
+def test_data_mounts_names_it_as_basename_does(path, name):
+    assert load("plugins/data-mounts/plugin.py").basename(path) == name

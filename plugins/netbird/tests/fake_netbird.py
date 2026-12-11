@@ -1,4 +1,4 @@
-"""A stand-in for the few NetBird REST API calls host/setup-key.sh makes, over HTTP on loopback:
+"""A stand-in for the few NetBird REST API calls plugin.py makes, over HTTP on loopback:
 groups to resolve, setup keys to create and delete, peers to find and delete. Every request is
 kept, with the Authorization header it came with."""
 from __future__ import annotations
@@ -12,7 +12,8 @@ PAT = "nbp_FakePersonalAccessToken0123456789"
 
 
 class NetBird(ThreadingHTTPServer):
-    """`fail` maps "METHOD /api/path-prefix" to the HTTP status such a request is refused with."""
+    """`fail` maps "METHOD /api/path-prefix" to the HTTP status such a request is refused with;
+    `truncate` lists such prefixes whose answer breaks off mid-body (the request done all the same)."""
 
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
@@ -22,6 +23,7 @@ class NetBird(ThreadingHTTPServer):
         self.keys: dict[str, dict] = {}
         self.requests: list[dict] = []
         self.fail: dict[str, int] = {}
+        self.truncate: list[str] = []
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     @property
@@ -42,13 +44,17 @@ class Handler(BaseHTTPRequestHandler):
         data = json.dumps(body).encode() if body is not None else b""
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
+        broken = any(self._called.startswith(prefix) for prefix in self.server.truncate)
+        self.send_header("Content-Length", str(len(data) + 100 if broken else len(data)))
         self.end_headers()
         self.wfile.write(data)
+        if broken:  # the rest never comes
+            self.close_connection = True
 
     def _handle(self, method: str):
         s = self.server
         url = urllib.parse.urlsplit(self.path)
+        self._called = f"{method} {url.path}"
         length = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(length)) if length else None
         s.requests.append({"method": method, "path": url.path, "query": urllib.parse.parse_qs(url.query),

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build-time install (root, during docker build): with $VIRTUALIZATION_DOCKER, Docker Engine; with
-# $VIRTUALIZATION_KVM, QEMU (build args, 1 when on, both by default; host.sh always says which).
+# $VIRTUALIZATION_KVM, QEMU (build args, 1 when on, both by default; plugin.py always says which).
 set -eu
 
 pkgs=
@@ -17,7 +17,7 @@ if [ "${VIRTUALIZATION_KVM:-0}" = 1 ]; then
 fi
 
 # Docker: Engine + CLI + compose and buildx from Docker's official apt repo. The daemon runs inside
-# the sandbox, which host.sh starts under Sysbox.
+# the sandbox, which plugin.py starts under Sysbox.
 if [ "${VIRTUALIZATION_DOCKER:-0}" = 1 ]; then
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc

@@ -858,7 +858,11 @@ PLG-29..PLG-32.
 - **NB-02** Where the netbird plugin is enabled, it shall install the NetBird client and enrol the container as its own peer named `sandbox-<RUN_ID>`, adding `NET_ADMIN` and `/dev/net/tun` to the container.
 - **NB-03** Where the netbird plugin uses a `netbird-pat` authentication (`NB_AUTH`), the host shall mint a single-use, ephemeral setup key for each run, expiring after `keyExpiry` seconds (default 600) and joining only the configured `groups`.
 - **NB-04** Where the netbird plugin uses a `netbird-pat` authentication, the PAT shall never enter the container.
-- **NB-05** When a run using a `netbird-pat` authentication ends, the host shall delete the run's setup key and the run's peer.
+- **NB-05** When a run using a `netbird-pat` authentication ends, fails or is interrupted (SIGINT, SIGTERM, SIGHUP), the host shall delete the run's setup key and the run's peer.
+
+  Note: the teardown runs in the run's own process, the only one that holds the PAT (NB-04), so it does not run where
+  that process is killed with SIGKILL. What is left then is bounded: the setup key is single-use and expires after
+  `keyExpiry` seconds (NB-03), and the peer is ephemeral, which NetBird removes once it is offline.
 - **NB-06** Where the netbird plugin uses a `netbird-setup-key` authentication (the weaker fallback), the plugin shall pass the key into the container as is, where it is readable and reusable by the agent while valid.
 
 ### token-auth

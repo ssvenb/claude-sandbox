@@ -2,7 +2,7 @@
 import os
 
 import pytest
-from support.harness import stage
+from support.harness import load, stage
 
 
 def test_virtualization_off_builds_in_neither(sb):
@@ -56,3 +56,68 @@ def test_virtualization_kvm_needs_the_device(sb):
 def test_virtualization_kvm_off_passes_no_device(sb):
     run = sb.plugin("virtualization").ok()
     assert "feature:kvm" not in run.spec and "KVM_DEVICE_GID" not in run.env
+
+
+# --- plugin.py's start, with a device of its own (/dev/kvm or not, on any host) -------------------
+
+virtualization = load("plugins/virtualization/plugin.py")
+
+
+class Run:
+    """A stand-in for the run's context: what start() hands the sandbox and the build, in order."""
+
+    def __init__(self, info=None, **env):
+        self.env, self.spec, self.builds, self._info = env, [], {}, info
+
+    def pass_build_arg(self, name, value):
+        self.builds[name] = value
+
+    def pass_value(self, name, value):
+        self.spec.append(f"env:{name}={value}")
+
+    def pass_feature(self, name):
+        self.spec.append(f"feature:{name}")
+
+    def sandbox_docker(self, op):
+        assert op == "host.info"
+        if isinstance(self._info, Exception):
+            raise self._info
+        return self._info
+
+    def die(self, message):
+        raise RuntimeError(message)
+
+
+def test_kvm_hands_over_a_character_device_and_its_group(monkeypatch):
+    monkeypatch.setattr(virtualization, "KVM", "/dev/null")  # a character device every host has
+    run = Run(VIRTUALIZATION_KVM="1")
+    virtualization.start(run)
+    assert run.spec == ["env:VIRTUALIZATION_KVM=1", "feature:kvm", f"env:KVM_DEVICE_GID={os.stat('/dev/null').st_gid}"]
+    assert run.builds == {"VIRTUALIZATION_DOCKER": "0", "VIRTUALIZATION_KVM": "1"}
+
+
+@pytest.mark.parametrize("device", ["none", "file"])
+def test_kvm_refuses_what_is_not_a_character_device(monkeypatch, tmp_path, device):
+    (tmp_path / "file").write_text("")
+    monkeypatch.setattr(virtualization, "KVM", str(tmp_path / device))
+    with pytest.raises(RuntimeError, match="not found — virtualisation off in firmware"):
+        virtualization.start(Run(VIRTUALIZATION_KVM="1"))
+
+
+@pytest.mark.parametrize("info, ok", [('{"runtimes": ["runc", "sysbox-runc"]}', True), ('{"runtimes": ["runc"]}', False),
+                                      ('{"runtimes": null}', False), ("[]", False), ("not json", False),
+                                      (RuntimeError("no Docker"), False)])
+def test_docker_needs_the_host_to_list_sysbox(info, ok):
+    run = Run(info, VIRTUALIZATION_DOCKER="1")
+    if ok:
+        virtualization.start(run)
+        assert run.spec == ["env:VIRTUALIZATION_DOCKER=1", "feature:sysbox"]
+    else:
+        with pytest.raises(RuntimeError, match="needs the Sysbox runtime"):
+            virtualization.start(run)
+
+
+def test_a_switch_set_but_not_1_is_off():
+    run = Run(VIRTUALIZATION_DOCKER="", VIRTUALIZATION_KVM="0")
+    virtualization.start(run)
+    assert run.spec == [] and run.builds == {"VIRTUALIZATION_DOCKER": "0", "VIRTUALIZATION_KVM": "0"}

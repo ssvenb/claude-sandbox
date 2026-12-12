@@ -40,11 +40,11 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md); the security requirements a
 ### install-host.sh
 
 - **INST-10** If `install-host.sh` is not run as root, then install-host.sh shall refuse to run.
-- **INST-11** When `sudo ./install-host.sh --user NAME` is run, install-host.sh shall install and set up the system-wide tools the sandbox needs, for user NAME, who runs the sandboxes, but what containers running hold back (INST-41, INST-100), up to the first error that stops it.
-- **INST-12** Where `--sysbox-version VERSION --sysbox-sha256 HASH` are given (e.g. `--sysbox-version 0.6.7`), install-host.sh shall, in a run as root that none of INST-10, INST-59, INST-78 has stopped, install that pinned Sysbox version, verified against HASH, unless containers are running (INST-100).
+- **INST-11** When `sudo ./install-host.sh --user NAME` is run, install-host.sh shall install and set up the system-wide tools the sandbox needs, for user NAME, who runs the sandboxes, but what containers running hold back (INST-41, INST-108), up to the first error that stops it.
+- **INST-12** Where `--sysbox-version VERSION --sysbox-sha256 HASH` are given (e.g. `--sysbox-version 0.6.7`), install-host.sh shall, in a run as root that none of INST-10, INST-59, INST-78 has stopped, install that pinned Sysbox version, verified against HASH, unless containers are running (INST-108).
 - **INST-15** install-host.sh shall restart Docker only right after finding no container running.
 - **INST-16** install-host.sh shall touch no home directory.
-- **INST-100** If containers are running when Sysbox would be installed, then install-host.sh shall leave Sysbox as it is, say so, and go on.
+- **INST-108** If containers are running when Sysbox would be installed, then install-host.sh shall leave Sysbox as it is, say so, and go on.
 - **INST-18** When install-host.sh is run again with the same arguments, on a host unchanged since a run that exited with status 0, install-host.sh shall change nothing.
 
 ### install.sh
@@ -54,7 +54,7 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md); the security requirements a
 - **INST-21** If the host lacks git, jq, curl, docker or python3, then install.sh shall stop with an error message naming them and exit status 1, with `run: sudo ./install-host.sh --user NAME`.
 - **INST-22** If the host lacks a tool install.sh cannot install itself and install-host.sh does not provide, then install.sh shall stop with an error.
 - **INST-25** When install.sh is run again with the same arguments, from the same checkout with unchanged content and with the same environment, on a host unchanged since a run that exited with status 0, install.sh shall change nothing that run set up.
-- **INST-99** When install.sh is run again as INST-25 says, install.sh shall exit with status 0.
+- **INST-107** When install.sh is run again as INST-25 says, install.sh shall exit with status 0.
 - **INST-26** Where `--skip DRIVER` is given (repeatable; DRIVER a directory name under `drivers/`), install.sh shall install nothing of that driver.
 - **INST-53** If `--skip` names no driver under `drivers/`, then install.sh shall stop with an error message naming the drivers there, before changing anything.
 - **INST-54** Where a driver is skipped, install.sh shall leave what an earlier run installed of it (its launchers, its units) as it was.
@@ -65,7 +65,7 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md); the security requirements a
 - **INST-51** If `--project DIR` is given without `--group NAME`, then install.sh shall stop with an error message before changing anything.
 - **INST-45** Where `--project DIR` is given and `<its name>.json` already exists, install.sh shall leave that file unchanged.
 - **INST-29** Where `--bind HOST` is given to install.sh and the web driver is not skipped and its unit is a user unit, the web driver shall, in a run without `--help` that none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61 has stopped, have its service (WEB-210) listen on HOST (a VPN name, say) rather than loopback.
-- **INST-101** Where `--bind` is not given to install.sh and the web driver is not skipped and its unit is a user unit, the web driver shall, in a run without `--help` that none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61 has stopped, have its service listen on loopback.
+- **INST-109** Where `--bind` is not given to install.sh and the web driver is not skipped and its unit is a user unit, the web driver shall, in a run without `--help` that none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61 has stopped, have its service listen on loopback.
 
 Whether the web service runs without a login is in [SECURITY.md](SECURITY.md) (INST-30, INST-102): only while the run that set it up was given `--bind`.
 

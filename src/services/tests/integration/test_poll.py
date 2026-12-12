@@ -1,8 +1,10 @@
 """The polling service as a process of its own (daemon.py's main, started by its client) with a job
 command of the test's own: what a job leaves behind is killed, and a client of newer code has an
 older service make way."""
+import builtins
 import os
 import signal
+import subprocess
 
 import pytest
 from support.poll import World, endless, jq_of, pushed, until
@@ -41,15 +43,31 @@ def pid_of(c) -> int:
 
 
 def gone(pid) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return True
+    """Whether a process is gone, or a zombie no one reaped. Reaped before the open: no such file;
+    after it, before the read: ESRCH (#333)."""
     try:
         with open(f"/proc/{pid}/stat") as f:
             return f.read().rsplit(")", 1)[1].split()[0] == "Z"
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         return True
+
+
+def test_a_process_reaped_between_gone_opening_its_stat_and_reading_it_is_gone(monkeypatch):
+    """#333: /proc/PID/stat opened while the process lives and read once it is reaped fails with
+    ESRCH (ProcessLookupError), not FileNotFoundError: that, too, is a process gone."""
+    child = subprocess.Popen(["sleep", "60"])
+
+    def opened_then_reaped(path, *args, **kwargs):
+        f = builtins.open(path, *args, **kwargs)
+        child.kill()
+        child.wait()
+        return f
+    monkeypatch.setitem(globals(), "open", opened_then_reaped)
+    try:
+        assert gone(child.pid)
+    finally:
+        child.kill()
+        child.wait()
 
 
 def test_what_a_job_left_behind_of_another_session_is_killed(started):

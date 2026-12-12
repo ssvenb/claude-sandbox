@@ -1,5 +1,4 @@
 """Unit tests of attaching a terminal to a session (interfaces/driver/host/terminal.py)."""
-import base64
 import os
 import threading
 
@@ -43,7 +42,7 @@ FIRST = {"ok": {"type": "terminal", "printed": "", "offset": 0, "session": {"exi
 
 def attached(held, typing):
     stdin_r, stdin_w = os.pipe()
-    out_r, out_w = os.pipe()
+    _, out_w = os.pipe()
     os.write(stdin_w, typing)
     result = {}
 

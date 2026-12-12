@@ -158,7 +158,8 @@ def test_a_request_given_up_on_hangs_up_so_the_host_ends_what_it_does_for_it(sho
             conn.makefile("rb").readline()
             asked.set()
             heard.append(conn.recv(1))
-    threading.Thread(target=hold, daemon=True).start()
+    holding = threading.Thread(target=hold, daemon=True)
+    holding.start()
     monkeypatch.setenv("DELEGATION_DIR", str(short_tmp))
     client = load("src/services/delegation/container/delegation.py")
     over, failed = threading.Event(), []
@@ -167,8 +168,9 @@ def test_a_request_given_up_on_hangs_up_so_the_host_ends_what_it_does_for_it(sho
     assert asked.wait(5)
     over.set()
     asking.join(5)
+    holding.join(5)  # the asker gone, what the service heard is in once `hold` has recorded it
     server.close()
-    assert heard == [b""] and not asking.is_alive() and failed[0].value.kind == "cancelled"
+    assert not holding.is_alive() and heard == [b""] and not asking.is_alive() and failed[0].value.kind == "cancelled"
 
 
 def test_without_the_socket_the_client_says_nothing_answers(tmp_path, monkeypatch):

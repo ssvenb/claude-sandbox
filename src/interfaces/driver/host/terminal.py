@@ -91,19 +91,23 @@ def _attached(held, sid, stdin, stdout, most, redraw, seen, keys):
     wake, woken = os.pipe()  # the thread that prints says so here when there is nothing more to print
 
     def printing():
-        for message in messages:
-            if "o" in message:
-                data = base64.b64decode(message["o"])
-                try:
-                    os.write(stdout, data)
-                except OSError:  # the terminal is gone: the loop below hears of it too
-                    break
-                seen["offset"] += len(data)
-            elif message.get("event", {}).get("type") == "exit":
-                ended["code"] = message["event"]["code"]
-            elif "end" in message:
-                ended.setdefault("code", first["session"]["exit"])
-        os.write(woken, b"x")  # it ended, or the daemon went
+        try:
+            for message in messages:
+                if "o" in message:
+                    data = base64.b64decode(message["o"])
+                    try:
+                        os.write(stdout, data)
+                    except OSError:  # the terminal is gone: the loop below hears of it too
+                        break
+                    seen["offset"] += len(data)
+                elif message.get("event", {}).get("type") == "exit":
+                    ended["code"] = message["event"]["code"]
+                elif "end" in message:
+                    ended.setdefault("code", first["session"]["exit"])
+        except Exception:  # noqa: BLE001  outside the protocol: as if the daemon went
+            ended.pop("code", None)
+        finally:
+            os.write(woken, b"x")  # it ended, or the daemon went: the loop below always hears of it
     printer = threading.Thread(target=printing, daemon=True)
     printer.start()
 

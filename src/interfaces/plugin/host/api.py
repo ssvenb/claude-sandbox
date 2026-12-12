@@ -58,7 +58,7 @@ import signal
 import subprocess
 import sys
 import time
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 
 from common.host import Die
@@ -580,6 +580,7 @@ def _start(fn, timeout: float) -> tuple[int, int, float, float]:
     the verdict comes on, when it started, the timeout.)"""
     for stream in (sys.stdout, sys.stderr):
         stream.flush()
+    prctl = _prctl()  # here, before the fork: the supervisor and the worker take no lock of another thread's (#310)
     began = time.monotonic()
     r, w = os.pipe()
     pid = os.fork()
@@ -587,7 +588,7 @@ def _start(fn, timeout: float) -> tuple[int, int, float, float]:
         try:
             os.close(r)
             try:
-                said = _supervise(fn, timeout, w)
+                said = _supervise(fn, timeout, w, prctl)
             except BaseException as e:  # noqa: BLE001 - said, whatever it was
                 said = json.dumps({"error": f"its supervisor failed: {_why(e)}"}).encode()
             while said:
@@ -598,12 +599,13 @@ def _start(fn, timeout: float) -> tuple[int, int, float, float]:
     return pid, r, began, timeout
 
 
-def _supervise(fn, timeout: float, verdict: int) -> bytes:  # pragma: no cover - runs in the supervisor
+def _supervise(fn, timeout: float, verdict: int, prctl) -> bytes:  # pragma: no cover - runs in the supervisor
     """In the supervisor: `fn()` in a worker of its own process group; its verdict, as JSON. What
     the call started is the supervisor's to kill, even where it left the call's process group or
     session (a child subreaper: an orphan of the call's becomes the supervisor's child), and none of
-    it ever holds `verdict`, the pipe the supervisor answers on."""
-    _prctl(PR_SET_CHILD_SUBREAPER, 1)
+    it ever holds `verdict`, the pipe the supervisor answers on. `prctl` is _prctl()'s, resolved
+    before the fork."""
+    prctl(PR_SET_CHILD_SUBREAPER, 1)
     r, w = os.pipe()
     began = time.monotonic()
     pid = os.fork()
@@ -611,10 +613,12 @@ def _supervise(fn, timeout: float, verdict: int) -> bytes:  # pragma: no cover -
         try:
             os.close(verdict)  # first, so that nothing it starts holds the supervisor's answer open
             os.close(r)
-            _prctl(PR_SET_PDEATHSIG, signal.SIGKILL)  # its supervisor killed (GRACE): it goes too
+            prctl(PR_SET_PDEATHSIG, signal.SIGKILL)  # its supervisor killed (GRACE): it goes too
             os.setpgid(0, 0)
             os.dup2(2, 1)  # stdout is its caller's answer
-            sys.stdout = sys.stderr
+            # Streams of its own on stderr: another thread may have held sys.stderr's lock at the fork.
+            sys.stdout = sys.stderr = open(2, "w", encoding=getattr(sys.stderr, "encoding", None) or "utf-8",
+                                           errors="backslashreplace", buffering=1, closefd=False)
             try:
                 said = json.dumps({"ok": fn()})
             except BaseException as e:  # noqa: BLE001 - whatever it was, its caller says it
@@ -694,13 +698,19 @@ def _why(e: BaseException) -> str:
 PR_SET_PDEATHSIG, PR_SET_CHILD_SUBREAPER = 1, 36  # Linux's prctl(2)
 
 
-def _prctl(option: int, value: int) -> None:  # pragma: no cover - runs in the supervisor and the worker
-    """Linux's prctl(2), where there is one; elsewhere nothing."""
+@cache
+def _prctl():
+    """`prctl(option, value)`: Linux's prctl(2), where there is one; elsewhere a call that does
+    nothing. Resolved (ctypes imported, the C library's function looked up) in the process that
+    forks a call's supervisor, before it does (#310): a fork copies the forking thread alone, so a
+    lock another thread held then (an import's, the dynamic loader's) stays held in the child for
+    good, and a supervisor that imported or loaded anything there could wait on it forever."""
     try:
         import ctypes
-        ctypes.CDLL(None, use_errno=True).prctl(option, value, 0, 0, 0)
+        fn = ctypes.CDLL(None).prctl
     except (OSError, AttributeError):
-        pass
+        return lambda option, value: None
+    return lambda option, value: fn(option, value, 0, 0, 0)
 
 
 def _kill_children() -> None:  # pragma: no cover - runs in the supervisor

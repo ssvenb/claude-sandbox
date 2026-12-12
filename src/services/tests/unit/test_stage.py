@@ -1,8 +1,11 @@
 """src/services/sandbox/host/stage.py: a host stage's bash process, its report and the Python it asks
 for (callbacks), around a stand-in for the script the driver interface names, sourced with spec.sh."""
+import fcntl
 import os
 import signal
+import struct
 import sys
+import termios
 import time
 from pathlib import Path
 
@@ -15,13 +18,15 @@ from services.sandbox.host import stage
 @pytest.fixture
 def script(tmp_path):
     """A stage script made of a bash snippet, sourced with spec.sh's helpers; it reports with
-    `report_list <file> <item>…` and `stage_reported`. `script.run(*args, callbacks=…)` starts it as a Stage."""
+    `report_list <file> <item>…` and `stage_reported`. `script.run(*args, callbacks=…, env=…)` starts it as a
+    Stage, with `env` beside PATH."""
     path = tmp_path / "stage.sh"
 
     def use(body):
         path.write_text(f'set -euo pipefail\n. "{REPO}/src/services/sandbox/host/spec.sh"\n'
                         'report_list() { f=$1; shift; printf "%s\\0" "$@" >"$SANDBOX_STAGE_REPORT/$f"; }\n' + body)
-    use.run = lambda *args, callbacks=None: stage.Stage(path, *args, env={"PATH": os.environ["PATH"]}, callbacks=callbacks)
+    use.run = lambda *args, callbacks=None, env=None: stage.Stage(path, *args, env={"PATH": os.environ["PATH"], **(env or {})},
+                                                                  callbacks=callbacks)
     return use
 
 
@@ -187,7 +192,7 @@ def test_an_exit_hook_of_this_side_runs_even_where_the_stage_was_killed(script, 
     assert s.finish() == -9 and log.read_text() == "tidied\n"
 
 
-def test_a_stage_ending_on_a_signal_runs_this_sides_exit_hooks_on_its_way(script, tmp_path):
+def test_a_stage_ending_on_a_signal_runs_this_sides_exit_hooks_on_its_way(script, tmp_path, signals_heard):
     """A hang-up reaches the stage too (the web UI's to a session's process group): its exit hooks
     start by themselves, this side's among them, and finish() waits for them."""
     log = tmp_path / "log"
@@ -212,6 +217,112 @@ def watchdog():
     yield
     signal.alarm(0)
     signal.signal(signal.SIGALRM, old)
+
+
+ENDING = [signal.SIGHUP, signal.SIGINT, signal.SIGTERM]
+
+
+@pytest.fixture
+def signals_heard():
+    """The signals that end a stage reach the stages started here even where this process ignores
+    them by inheritance (`pytest &` from a script ignores SIGINT, `nohup` SIGHUP), which a stage would
+    inherit and could not trap: a handler of this process's, unlike an ignored signal, is not."""
+    ignored = [sig for sig in ENDING if signal.getsignal(sig) is signal.SIG_IGN]
+    for sig in ignored:
+        signal.signal(sig, lambda *_: None)
+    yield
+    for sig in ignored:
+        signal.signal(sig, signal.SIG_IGN)
+
+
+def _until(done, what):
+    """Waits for `done()`, failing after a deadline: what the next step of a test depends on."""
+    deadline = time.monotonic() + 10
+    while not done():
+        assert time.monotonic() < deadline, f"never: {what}"
+        time.sleep(0.01)
+
+
+def _signal_mid_record(s, sig):
+    """Has the stage `s` read part of a record of this side's (a field short), wait for the rest
+    (blocked in its `read`), and be delivered `sig` meanwhile."""
+    def unread():
+        return struct.unpack("i", fcntl.ioctl(s._out, termios.FIONREAD, b"\0" * 4))[0]
+
+    def waiting():  # asleep: in its `read`, all it does in the middle of a record (no command, no fork)
+        return Path(f"/proc/{s.proc.pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "S"
+
+    def pending():
+        status = Path(f"/proc/{s.proc.pid}/status").read_text().splitlines()
+        return any(int(line.split()[1], 16) >> (sig - 1) & 1 for line in status if line.startswith(("SigPnd", "ShdPnd")))
+    os.write(s._out, b"2\0get\0")
+    _until(lambda: unread() == 0 and waiting(), "the stage read part of the record and waits for the rest")
+    os.kill(s.proc.pid, sig)
+    _until(lambda: not pending(), "the stage got the signal")
+
+
+def _hooks(log, *more):
+    """A host callback registering an exit hook on each side (this side's first), then `more`."""
+    def host(s):
+        s.call("stage_callback_hook", "exit", s.callback(lambda: log.open("a").write("py-exit\n"), exit=True))
+        for hook in (f"echo sh-exit >>{log}", *more):
+            s.call("on_exit", hook)
+    return host
+
+
+@pytest.mark.parametrize("env", [{}, {"POSIXLY_CORRECT": "1"}], ids=["bash", "posix"])
+@pytest.mark.parametrize("sig", ENDING)
+def test_a_signal_in_the_middle_of_a_record_waits_for_its_end_and_the_exit_hooks_all_run(
+        script, tmp_path, sig, env, signals_heard, watchdog):
+    """Regression (#332): a signal that came while the stage had read part of a record of this
+    side's (stage.py writing `finish` as the signal came) started the exit hooks there, which took
+    what was left of the record for the next one ("stage.py sent a record of '' fields") and died
+    of it: the shell's exit hooks never ran. Forced here: part of a record read, the signal
+    delivered, only then the rest. In POSIX mode (the user's POSIXLY_CORRECT) too, where a trapped
+    signal ends a `read`."""
+    log = tmp_path / "log"
+    script('stage_callback host\nstage_reported\nstage_serve\n')
+    s = script.run("host", callbacks={"host": _hooks(log)}, env=env)
+    _signal_mid_record(s, sig)
+    os.write(s._out, b"STAGE_REQUESTS\0")
+    with pytest.raises(stage.StageFailed):  # it ends on the signal rather than answer
+        s._serve()
+    assert s.finish() == -sig
+    assert log.read_text() == "py-exit\nsh-exit\n"
+
+
+def _stage_py_gone(s):
+    """stage.py's end of the pipe it writes the stage on closed, as when it dies (finish() writes on
+    /dev/null instead)."""
+    os.close(s._out)
+    s._out = os.open(os.devnull, os.O_WRONLY)
+
+
+@pytest.mark.parametrize("sig", ENDING)
+def test_a_signal_waiting_for_the_rest_of_a_record_acts_once_stage_py_is_gone(script, tmp_path, sig, signals_heard, watchdog):
+    """stage.py gone in the middle of a record: the signal acts then, the stage's exit hooks run
+    (this side's left to finish()) and it dies of it."""
+    log = tmp_path / "log"
+    script('stage_callback host\nstage_reported\nstage_serve\n')
+    s = script.run("host", callbacks={"host": _hooks(log)})
+    _signal_mid_record(s, sig)
+    _stage_py_gone(s)
+    assert s.proc.wait() == -sig and log.read_text() == "sh-exit\n"
+    assert s.finish() == -sig and log.read_text() == "sh-exit\npy-exit\n"
+
+
+def test_a_signal_once_stage_py_is_gone_in_the_middle_of_a_record_is_not_held_up(script, tmp_path, signals_heard, watchdog):
+    """After that, a signal is not kept waiting for the end of a record that never comes: one in an
+    exit hook that hangs ends the stage."""
+    log = tmp_path / "log"
+    script('stage_callback host\nstage_reported\nstage_serve\n')
+    s = script.run("host", callbacks={"host": _hooks(log, f"echo stuck >>{log}; while :; do sleep 0.01; done")})
+    _signal_mid_record(s, signal.SIGHUP)
+    _stage_py_gone(s)
+    _until(lambda: log.exists() and log.read_text() == "sh-exit\nstuck\n", "the stage's exit hooks hang")
+    os.kill(s.proc.pid, signal.SIGTERM)
+    assert s.proc.wait() == -signal.SIGTERM
+    s.finish()
 
 
 def test_a_callback_interrupted_while_the_stage_runs_its_exit_hooks_is_answered_and_the_stage_ends(script, tmp_path, watchdog):
@@ -252,6 +363,16 @@ def test_a_value_larger_than_a_pipe_holds_is_handed_whole(script):
         s.call("pass_value", "BIG", big)
     script('stage_callback host\nstage_report_spec\nstage_reported\n')
     assert script.run("host", callbacks={"host": host}).report.spec == [f"env:BIG={big}"]
+
+
+def test_a_record_of_more_fields_than_one_digit_counts_is_taken_whole(script):
+    """The stage reads a record's count a byte, then the rest (#332): both make the count."""
+    args = [str(i) for i in range(12)]
+
+    def host(s):
+        assert s.out("each", *args) == args
+    script('each() { printf "%s\\n" "$@"; }\nstage_callback host\nstage_reported\n')
+    script.run("host", callbacks={"host": host}).finish()
 
 
 @pytest.mark.parametrize("function", ['refuses() { echo partial; die "no siblings here"; }',

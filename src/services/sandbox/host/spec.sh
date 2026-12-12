@@ -177,6 +177,29 @@ stage_run_exit_hooks() {
 }
 trap stage_run_exit_hooks EXIT
 
+# A signal that ends the run (the web UI's hang-up, Ctrl-C, TERM) runs the exit hooks too, which
+# talk with stage.py: never with part of one of its records read, or what is left of it would be
+# taken for the next (#332). Left to itself, bash acts on such a signal between any two bytes it
+# reads; trapped, it waits for the end of the record (stage.py is sending the rest, or is gone),
+# and then the stage dies of it. Not in POSIX mode (POSIXLY_CORRECT in the user's environment):
+# there a trapped signal ends a `read`, and what it read of the record is lost all the same. So the
+# stage leaves it, which unsets POSIXLY_CORRECT for what it runs too.
+set +o posix
+_STAGE_RECORD=""  # the first byte of a record of stage.py's, while the rest is still to come
+_STAGE_SIGNAL=""  # a signal that came meanwhile
+_stage_signalled() {
+  if [ -n "$_STAGE_RECORD" ]; then
+    _STAGE_SIGNAL=$1
+    return 0
+  fi
+  _STAGE_SIGNAL=""
+  trap - "$1"
+  kill -s "$1" $$
+}
+trap '_stage_signalled HUP' HUP
+trap '_stage_signalled INT' INT
+trap '_stage_signalled TERM' TERM
+
 # --- what the stage tells stage.py, and what it asks of it --------------------------------------
 
 # stage_report_spec: the sandbox's spec, the build args and the stage's exported environment.
@@ -199,15 +222,25 @@ _stage_send() {
 }
 
 # _stage_receive: one record from stage.py, into STAGE_RECEIVED. Fails once stage.py is gone.
+# Its first byte is read alone: once that is in, _STAGE_RECORD says a signal waits for the rest.
 _stage_receive() {
   local _stage_fd=${SANDBOX_STAGE_COMMAND_FD:?a stage is started by stage.py} _stage_n _stage_i _stage_field
-  IFS= read -r -d '' -u "$_stage_fd" _stage_n || return 1
-  [[ $_stage_n =~ ^[0-9]+$ ]] || die "stage.py sent a record of '$_stage_n' fields."
+  _STAGE_RECORD=""
+  IFS= read -r -n 1 -d '' -u "$_stage_fd" _STAGE_RECORD || { _stage_received; return 1; }
+  IFS= read -r -d '' -u "$_stage_fd" _stage_n || { _stage_received; return 1; }
+  _stage_n=$_STAGE_RECORD$_stage_n
+  [[ $_stage_n =~ ^[0-9]+$ ]] || { _stage_received; die "stage.py sent a record of '$_stage_n' fields."; }
   STAGE_RECEIVED=()
   for ((_stage_i = 0; _stage_i < _stage_n; _stage_i++)); do
-    IFS= read -r -d '' -u "$_stage_fd" _stage_field || return 1
+    IFS= read -r -d '' -u "$_stage_fd" _stage_field || { _stage_received; return 1; }
     STAGE_RECEIVED+=("$_stage_field")
   done
+  _stage_received
+}
+# _stage_received: the record is read (or stage.py is gone): a signal that came meanwhile acts now.
+_stage_received() {
+  _STAGE_RECORD=""
+  [ -z "$_STAGE_SIGNAL" ] || _stage_signalled "$_STAGE_SIGNAL"
 }
 
 # stage_reported: says the stage is done (and, a run's host stage, its report complete).

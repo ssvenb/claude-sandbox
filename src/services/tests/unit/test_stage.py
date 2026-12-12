@@ -296,6 +296,16 @@ def test_a_value_larger_than_a_pipe_holds_is_handed_whole(script):
     assert script.run("host", callbacks={"host": host}).report.spec == [f"env:BIG={big}"]
 
 
+def test_a_record_of_more_fields_than_one_digit_counts_is_taken_whole(script):
+    """The stage reads a record's count a byte, then the rest (#332): both make the count."""
+    args = [str(i) for i in range(12)]
+
+    def host(s):
+        assert s.out("each", *args) == args
+    script('each() { printf "%s\\n" "$@"; }\nstage_callback host\nstage_reported\n')
+    script.run("host", callbacks={"host": host}).finish()
+
+
 @pytest.mark.parametrize("function", ['refuses() { echo partial; die "no siblings here"; }',
                                       'refuses() { false; echo "after a failure"; }'])
 def test_a_refusal_in_what_out_runs_stops_the_stage_as_calls_does(script, tmp_path, function):

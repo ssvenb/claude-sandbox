@@ -182,7 +182,7 @@ trap stage_run_exit_hooks EXIT
 # taken for the next (#332). Left to itself, bash acts on such a signal between any two bytes it
 # reads; trapped, it waits for the end of the record (stage.py is sending the rest, or is gone),
 # and then the stage dies of it as it would have.
-_STAGE_RECORD=""  # what is read of a record of stage.py's, while it is not read whole
+_STAGE_RECORD=""  # the first byte of a record of stage.py's, while the rest is still to come
 _STAGE_SIGNAL=""  # a signal that came meanwhile
 _stage_signalled() {
   if [ -n "$_STAGE_RECORD" ]; then

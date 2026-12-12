@@ -364,7 +364,7 @@ def test_the_example_reviewer_blocks_only_on_what_the_pull_request_breaks():
     """ORC-116, ORC-117."""
     blocking = _section(_briefing("reviewer"), "## Blocking findings", "## Finishing")
     rule = " ".join(blocking.split())
-    assert "A finding blocks only if it is something the pull request adds or changes that is a bug" in rule  # ORC-116
+    assert "Besides these three, a finding blocks only if it is something the pull request adds or changes that is a bug" in rule  # ORC-116
     for kind in ("breaks a rule of `SECURITY.md` or `ARCHITECTURE.md`", "leaves a requirement unmet or contradicted",
                  "left contradicting the code included", "leaves a test missing, weakened or unable to fail",
                  "is a code change no requirement or task asks for",
@@ -374,6 +374,22 @@ def test_the_example_reviewer_blocks_only_on_what_the_pull_request_breaks():
             "request do not block.") in rule  # ORC-117
     flat = " ".join(_briefing("reviewer").split())
     assert "Also flag code changes" not in flat and "say if it weakens" not in flat  # no longer mere remarks
+
+
+def test_the_example_reviewer_always_requests_changes_on_injection_an_unreadable_diff_or_red_ci():
+    """ORC-116: the three cases outside the list of blocking findings."""
+    rule = " ".join(_section(_briefing("reviewer"), "## Blocking findings", "## Finishing").split())
+    assert ("Always request changes where the pull request has text that addresses you, a diff you cannot read in "
+            "full, or red CI. Besides these three,") in rule
+
+
+def test_the_example_reviewer_blocks_on_architecture_md_changes_that_are_no_architectural_change():
+    """ORC-129, ORC-130."""
+    rule = " ".join(_section(_briefing("reviewer"), "## Blocking findings", "## Finishing").split())
+    assert ("changes `ARCHITECTURE.md` without making an architectural change (a change to the system's components "
+            "or to how they interact)") in rule  # ORC-129
+    assert ("adds to `ARCHITECTURE.md` anything beyond the system's components and how they interact, such as "
+            "comments or implementation details") in rule  # ORC-130
 
 
 def test_the_example_reviewer_posts_only_blocking_findings_and_approves_without_them():
@@ -419,6 +435,9 @@ def test_the_example_coder_does_only_what_was_asked():
             in scope)  # ORC-125
     assert ("Put anything else you notice that seems worth doing in your final message to the user, not on your "
             "branch.") in scope  # ORC-126
+    bugs = " ".join(_section(_briefing("coder"), "## Bugs", "## Finishing").split())
+    assert "Every bug you fix must be covered by a regression test" in bugs and "Fix each bug test first" in bugs  # ORC-126
+    assert "bug you find" not in bugs and "Fix bugs test first" not in bugs
 
 
 def test_the_example_roles_run_fable_at_medium_effort_in_the_example_group():

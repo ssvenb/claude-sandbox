@@ -510,3 +510,14 @@ def test_the_example_orchestrator_starts_every_session_at_low_effort():
     assert "Start every session at `low` effort: always set `start_session`'s `effort`" in effort
     assert "Pick `medium` for a larger bug fix or a smaller feature, `high` only for a large refactor" in effort
     assert "anything but low, and why" in effort and "leave `effort` out" not in briefing
+
+
+def test_the_example_orchestrator_and_requirements_engineer_change_architecture_md_only_on_the_users_word():
+    """ARCHITECTURE.md changes only when the user explicitly says so: the requirements engineer asks rather
+    than changing it, and the orchestrator tells its sessions so and agrees to no change of it for the user."""
+    engineer = " ".join(_briefing("requirements-engineer").split())
+    assert "Change `ARCHITECTURE.md` only when the user explicitly says so: where the requirements leave it stale, name what and ask." in engineer
+    assert "Bring `ARCHITECTURE.md` and `SECURITY.md` in line" not in engineer
+    lead = " ".join(_briefing("lead").split())
+    assert ("`ARCHITECTURE.md` is changed only when the user explicitly says so: tell every session that, and never agree "
+            "to a change of it on the user's behalf.") in lead

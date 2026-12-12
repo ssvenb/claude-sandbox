@@ -1,8 +1,11 @@
 """src/services/sandbox/host/stage.py: a host stage's bash process, its report and the Python it asks
 for (callbacks), around a stand-in for the script the driver interface names, sourced with spec.sh."""
+import fcntl
 import os
 import signal
+import struct
 import sys
+import termios
 import time
 from pathlib import Path
 
@@ -199,6 +202,45 @@ def test_a_stage_ending_on_a_signal_runs_this_sides_exit_hooks_on_its_way(script
     s = script.run("host", callbacks={"host": host})
     os.kill(s.proc.pid, signal.SIGHUP)
     s.finish()
+    assert log.read_text() == "py-exit\nsh-exit\n"
+
+
+def _until(done, what):
+    """Waits for `done()`, failing after a deadline: what the next step of a test depends on."""
+    deadline = time.monotonic() + 10
+    while not done():
+        assert time.monotonic() < deadline, f"never: {what}"
+
+
+@pytest.mark.parametrize("sig", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM])
+def test_a_signal_in_the_middle_of_a_record_waits_for_its_end_and_the_exit_hooks_all_run(script, tmp_path, sig):
+    """Regression (#332): a signal that came while the stage had read part of a record of this
+    side's (stage.py writing `finish` as the signal came) started the exit hooks there, which took
+    what was left of the record for the next one ("stage.py sent a record of '' fields") and died
+    of it: the shell's exit hooks never ran. Forced here: part of a record read, the signal
+    delivered, only then the rest."""
+    log = tmp_path / "log"
+
+    def host(s):
+        s.call("stage_callback_hook", "exit", s.callback(lambda: log.write_text("py-exit\n"), exit=True))
+        s.call("on_exit", f"echo sh-exit >>{log}")
+    script('stage_callback host\nstage_reported\nstage_serve\n')
+    s = script.run("host", callbacks={"host": host})
+
+    def unread():
+        return struct.unpack("i", fcntl.ioctl(s._out, termios.FIONREAD, b"\0" * 4))[0]
+
+    def pending():
+        status = Path(f"/proc/{s.proc.pid}/status").read_text().splitlines()
+        return any(int(line.split()[1], 16) >> (sig - 1) & 1 for line in status if line.startswith(("SigPnd", "ShdPnd")))
+    os.write(s._out, b"2\0get\0")  # a record a field short
+    _until(lambda: unread() == 0, "the stage read the part of the record")
+    os.kill(s.proc.pid, sig)
+    _until(lambda: not pending(), "the stage got the signal")
+    os.write(s._out, b"STAGE_REQUESTS\0")
+    with pytest.raises(stage.StageFailed):  # it ends on the signal rather than answer
+        s._serve()
+    assert s.finish() == -sig
     assert log.read_text() == "py-exit\nsh-exit\n"
 
 

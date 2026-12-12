@@ -823,8 +823,8 @@ stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
 
   Note: a `plugin.py`'s `on_exit` hooks run in the run's own process. They run when the run ends, fails or is
   interrupted (SIGINT, SIGTERM, SIGHUP), but not when that process is killed with SIGKILL: then the Python exit hooks
-  do not run, and the run's container keeps running (the Docker client only detaches) until it is removed, by the
-  session daemon's stop, by a later start of the same run, or by hand. Bash `on_exit` hooks (e.g. the agents'
+  do not run, and the run's container keeps running (the Docker client only detaches) until the session is stopped
+  (the session daemon removes it) or it is removed by hand. Bash `on_exit` hooks (e.g. the agents'
   `home.sh` prune) still run, because the stage's bash outlives that process. An exit hook is therefore best-effort:
   a plugin shall leave only bounded or self-expiring leftovers where it does not run (netbird NB-05, dev-server
   DEV-61; gcp-vm's broker watches the run's process instead, VM-81).

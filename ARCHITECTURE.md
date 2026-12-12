@@ -720,7 +720,7 @@ was killed) `stage.py` runs itself. The reverse does not hold: a Python exit hoo
 process, so it runs when the run ends, fails or is interrupted (SIGINT, SIGTERM, SIGHUP, on which
 `runs.py` lets the stage finish), but not where that process is killed with SIGKILL, which nothing
 catches. Then no Python exit hook runs and the run's container keeps running (the Docker client only
-detaches) until the session daemon's stop, a later start of the same run, or a hand removes it; the
+detaches) until the session is stopped (the session daemon removes it) or it is removed by hand; the
 bash's exit hooks (the agents' `home.sh` prune) still run, as the bash outlives the process. A
 plugin's exit hook is best-effort: what it would clean up must be bounded or expire by itself where
 it does not run (PLG-20; netbird's key and peer, NB-05; dev-server's demo container, DEV-61). An exception or `die` in a hook stops the run, naming the plugin

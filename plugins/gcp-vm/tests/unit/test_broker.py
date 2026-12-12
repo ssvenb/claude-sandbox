@@ -8,7 +8,7 @@ import subprocess
 import threading
 
 import pytest
-from support.harness import REPO, load
+from support.harness import load
 
 broker = load("plugins/gcp-vm/host/broker.py")
 fake = load("plugins/gcp-vm/tests/fake_gce.py")

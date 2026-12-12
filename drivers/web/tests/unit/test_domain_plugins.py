@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
-from domain import plugins, sessions, state
+from domain import plugins, state
 from infra import paths
 
 GOOD = {"url": "https://x/pr/1", "title": "PR 1", "run_id": "0a1b2c"}
@@ -287,7 +287,7 @@ def test_deleting_tidies_up_only_what_a_plugin_offered_for_that_run(polling):
     """offers(): the run's items with an on_delete, none while another session of the run is
     listed; tidy(): has the polling service run the action (POLL-18) for those of them the page's
     user said yes to, and says what failed."""
-    close = lambda n: {"plugin": "github-auth", "action": "close-pr", "arg": n}
+    close = lambda n: {"plugin": "github-auth", "action": "close-pr", "arg": n}  # noqa: E731
     state.described["/p"] = {"lists": [], "run_items": [
         {"ref": "#3", "url": "u3", "run_id": "0a1b2c", "on_delete": close("3")},
         {"title": "PR 9", "url": "u9", "run_id": "0a1b2c", "on_delete": close("9")},

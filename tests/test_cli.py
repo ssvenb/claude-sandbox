@@ -112,7 +112,6 @@ import fcntl  # noqa: E402
 import json  # noqa: E402
 import pty  # noqa: E402
 import select  # noqa: E402
-import signal  # noqa: E402
 import termios  # noqa: E402
 
 # The agent in its container, stood in for (fake docker's attached start): it says it is up, says

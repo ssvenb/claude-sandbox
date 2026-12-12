@@ -129,11 +129,11 @@ def check(path: str, data) -> dict:
     if "skipFlag" in data:
         _match(path, "skipFlag", data["skipFlag"], FLAG, "a flag (--name)")
     launchers, units, flags = [], [], []
-    for i, l in enumerate(_list(path, "launchers", data.get("launchers", []))):
+    for i, la in enumerate(_list(path, "launchers", data.get("launchers", []))):
         where = f"launchers[{i}]"
-        _keys(path, where, l, LAUNCHER_KEYS, ("name", "command"))
-        launchers.append({"name": _match(path, f"{where}.name", l["name"], LAUNCHER, "a command's name"),
-                          "command": _command(path, f"{where}.command", l["command"], inside=False)})
+        _keys(path, where, la, LAUNCHER_KEYS, ("name", "command"))
+        launchers.append({"name": _match(path, f"{where}.name", la["name"], LAUNCHER, "a command's name"),
+                          "command": _command(path, f"{where}.command", la["command"], inside=False)})
     for i, u in enumerate(_list(path, "units", data.get("units", []))):
         where = f"units[{i}]"
         _keys(path, where, u, UNIT_KEYS, ("name", "command"))
@@ -164,7 +164,7 @@ def check(path: str, data) -> dict:
                 raise Refused(f"{path}: {where}.unitArgs: another flag's unitArgs are for {ua['unit']} already")
             flag["unitArgs"] = {"unit": ua["unit"], "args": args}
         flags.append(flag)
-    for what, names in (("launcher", [l["name"] for l in launchers]), ("unit", unit_names),
+    for what, names in (("launcher", [it["name"] for it in launchers]), ("unit", unit_names),
                         ("flag", [f["name"] for f in flags] + ([data["skipFlag"]] if "skipFlag" in data else []))):
         twice = sorted({n for n in names if names.count(n) > 1})
         if twice:
@@ -190,7 +190,7 @@ def load(root: Path) -> list[Driver]:
         drivers.append(Driver(d.name, d, manifest))
     seen: dict[tuple[str, str], Driver] = {}
     for d in drivers:
-        declared = [("launcher", l["name"]) for l in d.get("launchers")] + [("unit", u["name"]) for u in d.get("units")]
+        declared = [("launcher", it["name"]) for it in d.get("launchers")] + [("unit", u["name"]) for u in d.get("units")]
         declared += [("flag", f["name"]) for f in d.get("flags")]
         if d.manifest and d.manifest["skipFlag"]:
             declared.append(("flag", d.manifest["skipFlag"]))
@@ -475,7 +475,7 @@ class Install:
                 raise Refused(f"the {d.name} driver's install hook (drivers/{d.name}/{HOOK}) failed with status {status}: see the error above.")
 
     def launchers(self):
-        rows = [(l["name"], self.command(d, l["command"])) for d in self.drivers for l in d.get("launchers")]
+        rows = [(it["name"], self.command(d, it["command"])) for d in self.drivers for it in d.get("launchers")]
         if not rows:
             return
         step("Commands")
@@ -541,14 +541,14 @@ class Install:
     def repoint(self, name: str, file: Path, start: str):
         """A unit of another checkout pointed at this one, and the drop-ins of its flags with it (INST-70)."""
         lines = file.read_text().splitlines()
-        old = next((l for l in lines if l.startswith("ExecStart=")), None)
-        write(file, "\n".join(start if l.startswith("ExecStart=") else l for l in lines) + "\n")
+        old = next((it for it in lines if it.startswith("ExecStart=")), None)
+        write(file, "\n".join(start if it.startswith("ExecStart=") else it for it in lines) + "\n")
         dropins = file.parent / f"{name}.d"
         if old is None or not dropins.is_dir():
             return
         for dropin in dropins.glob("*.conf"):
             text = dropin.read_text().splitlines()
-            write(dropin, "\n".join(start + l[len(old):] if l.startswith(old + " ") or l == old else l for l in text) + "\n")
+            write(dropin, "\n".join(start + it[len(old):] if it.startswith(old + " ") or it == old else it for it in text) + "\n")
 
     def unit_args(self, d: Driver, f: dict, value: str):
         """A flag's arguments to its unit's command, in a drop-in later runs keep (INST-29, INST-56)."""

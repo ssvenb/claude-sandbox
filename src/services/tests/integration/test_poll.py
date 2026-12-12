@@ -3,7 +3,6 @@ command of the test's own: what a job leaves behind is killed, and a client of n
 older service make way."""
 import os
 import signal
-import time
 
 import pytest
 from support.poll import World, endless, jq_of, pushed, until

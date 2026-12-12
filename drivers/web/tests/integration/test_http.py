@@ -153,7 +153,7 @@ def test_the_page_gets_the_projects_view_from_the_polling_service(ui):
 
 def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
     file = ui.tmp / "projects/proj.json"
-    put = lambda config, **headers: ui(f"/api/projects/{ui.project}/config", json.dumps(config).encode(),
+    put = lambda config, **headers: ui(f"/api/projects/{ui.project}/config", json.dumps(config).encode(),  # noqa: E731
                                        "PUT", **headers)
     got = json.load(ui(f"/api/projects/{ui.project}/config"))
     assert (got["file"], got["exists"], got["config"]) == (str(file), True, {"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git"}, "vs-code": {"enabled": True}}})
@@ -194,7 +194,7 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
 
 
 def test_roles_are_made_and_every_project_may_be_started_as_each(ui):
-    role = lambda name, body=None, method="PUT": ui(f"/api/roles/{name}", None if body is None else json.dumps(body).encode(), method)
+    role = lambda name, body=None, method="PUT": ui(f"/api/roles/{name}", None if body is None else json.dumps(body).encode(), method)  # noqa: E731
     got = json.load(role("coder", {"label": "Coder", "briefing": "Code.", "groupSettings": {"work": {}}}))
     assert got["file"] == str(ui.tmp / ".config/claude-sandbox/roles.json") and list(got["config"]) == ["coder"]
     assert role("coder", {"plugins": {"git-workspace": {"repo": "u"}}}).status == role("coder", {"agent": "claude"}).status == 400  # a project's key
@@ -285,7 +285,7 @@ def test_token_auth_takes_one_token_per_kind_of_its_kind(ui):
     auth.write_text(json.dumps({"coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
     auth.chmod(0o600)
     file = ui.tmp / ".config/claude-sandbox/roles.json"
-    put = lambda tokens: ui("/api/roles/coder", json.dumps(
+    put = lambda tokens: ui("/api/roles/coder", json.dumps(  # noqa: E731
         {"groupSettings": {"work": {"plugins": {"token-auth": {"tokens": tokens}}}}}).encode(), "PUT")  # noqa: E731
     got = json.load(ui("/api/roles"))
     [tokens] = [s for s in next(p for p in got["plugins"] if p["name"] == "token-auth")["settings"] if s["key"] == "tokens"]
@@ -300,7 +300,7 @@ def test_token_auth_takes_one_token_per_kind_of_its_kind(ui):
 
 
 def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_you_alone(ui):
-    post = lambda path, body, method=None: ui(path, json.dumps(body).encode(), method)
+    post = lambda path, body, method=None: ui(path, json.dumps(body).encode(), method)  # noqa: E731
     new = "https://github.com/o/new"
     assert post("/api/projects", {"name": "new", "repo": new}).status == 400  # in no group
     assert post("/api/projects", {"name": "new", "repo": "~/code/new", "group": "work"}).status == 400  # a git URL alone
@@ -330,7 +330,7 @@ def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_yo
     assert json.loads(file.read_text()) == entries
 
     # A file is uploaded to its place under the entry's name, readable by you alone; and deleted.
-    upload = lambda where, data: ui(f"/api/auth/{where}", data, "PUT")
+    upload = lambda where, data: ui(f"/api/auth/{where}", data, "PUT")  # noqa: E731
     got = json.load(upload("coder/files/privateKeyFile", b"-----BEGIN KEY-----\n"))
     key = files / "coder/privateKey"
     told = {"kind": "Key", "size": 20, "modified": int(key.stat().st_mtime)}  # what it is, never its bytes
@@ -352,7 +352,7 @@ def test_a_session_outlives_its_tabs_until_stopped_or_deleted(tmp_path, monkeypa
     server = main.serve(0, configured(tmp_path, monkeypatch))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
-    post = lambda path, method="POST": urllib.request.urlopen(urllib.request.Request(
+    post = lambda path, method="POST": urllib.request.urlopen(urllib.request.Request(  # noqa: E731
         base + path, b"", headers={"Origin": base}, method=method), timeout=5)
     # As the session daemon has them: the server only mirrors what it is told of them.
     stopped = session_daemon.of(sessions.start(str(tmp_path), "resume", "0a1b2c"))

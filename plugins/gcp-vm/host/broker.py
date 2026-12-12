@@ -39,7 +39,6 @@ With --items-file, the VM is also a chip on the run's session in the web UI whil
 from __future__ import annotations
 
 import argparse
-import base64
 import datetime
 import fcntl
 import hashlib

@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from api import models as m
-from domain import projects, sessions, state
+from domain import projects, state
 from infra import paths
 from interfaces.driver.host import views
 from pydantic import TypeAdapter, ValidationError
@@ -113,8 +113,8 @@ def drawable(found):
         if left := (len(items) if isinstance(items, list) else 1 if items else 0) - len(kept):
             notes.append(f"{left} item{'s' * (left > 1)} of {where} left out: not an item the page can draw (a url and a title)")
         return kept
-    lists = [{**l, "items": keep(l.get("items"), repr(l["title"]))} for l in found.get("lists") or []
-             if isinstance(l, dict) and isinstance(l.get("title"), str)]
+    lists = [{**it, "items": keep(it.get("items"), repr(it["title"]))} for it in found.get("lists") or []
+             if isinstance(it, dict) and isinstance(it.get("title"), str)]
     if isinstance(found.get("lists"), list) and (left := len(found["lists"]) - len(lists)):
         notes.append(f"{left} list{'s' * (left > 1)} of the project left out: not a list the page can draw (a title and items)")
     branches = found.get("branches")

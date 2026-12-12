@@ -9,7 +9,6 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from support.harness import REPO
 
 V4_PRO = '["deepseek-official","deepseek-v4-pro"]'
 FLASH = '["deepseek-official","deepseek-v4-flash"]'

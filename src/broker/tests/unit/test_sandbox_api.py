@@ -150,7 +150,7 @@ def test_the_engine_answers_an_id_or_its_message(short_tmp):
         while b"\r\n\r\n" not in data:
             data += c.recv(65536)
         head, _, rest = data.partition(b"\r\n\r\n")
-        length = int(next(l.split(b":")[1] for l in head.split(b"\r\n") if l.lower().startswith(b"content-length")))
+        length = int(next(it.split(b":")[1] for it in head.split(b"\r\n") if it.lower().startswith(b"content-length")))
         while len(rest) < length:
             rest += c.recv(65536)
         got.append((head.split(b"\r\n")[0].decode(), json.loads(rest)))

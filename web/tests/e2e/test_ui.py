@@ -297,7 +297,7 @@ def test_each_side_of_the_dashboard_scrolls_on_its_own_under_a_chat_bar_that_sta
         said.lists[0].items = Array.from({length: 40}, (_, i) => ({ref: '#' + i, title: 'Issue ' + i, url: location.origin + '/i/' + i}));
         dashboard.render();
     }""")
-    box = lambda sel: board.locator(sel).bounding_box()
+    box = lambda sel: board.locator(sel).bounding_box()  # noqa: E731
     bar = box(".starter")
     for side, other in ((".running", ".projects"), (".projects", ".running")):
         assert board.eval_on_selector(side, "e => e.scrollHeight > e.clientHeight + 200")
@@ -330,7 +330,7 @@ def test_the_orchestrators_band_is_one_row_across_the_page_that_scrolls_sideways
             ({...s, id: 'o' + i, project: '', group: 'work', run_id: 'o' + i, title: 'Run ' + i, exit: i % 2 ? 0 : null}))];
         dashboard.render();
     }""")
-    box = lambda sel: board.locator(sel).bounding_box()
+    box = lambda sel: board.locator(sel).bounding_box()  # noqa: E731
     assert board.locator("h2.band").all_inner_texts() == ["Orchestrators", "Running now", "Projects"]
     windows = [board.locator(".orchestrators .window").nth(k).bounding_box() for k in range(8)]
     assert len({w["y"] for w in windows}) == 1  # one row

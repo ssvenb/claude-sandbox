@@ -1,9 +1,8 @@
 """plugins/permissions: the tools the build installs, the switches the boot gets."""
-import os
 import shutil
 
 import pytest
-from support.harness import REPO, stage
+from support.harness import REPO
 
 
 def test_permissions_off_changes_nothing(sb):

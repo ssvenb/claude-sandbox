@@ -514,7 +514,7 @@ def driver_names(drivers) -> dict[str, re.Pattern]:
     names = {}
     for d in drivers:
         names[f"drivers/{d.name}"] = re.compile(rf"(?<![\w-])drivers/{re.escape(d.name)}(?![\w-])")
-        declared = [l["name"] for l in d.get("launchers")] + [u["name"] for u in d.get("units")]
+        declared = [it["name"] for it in d.get("launchers")] + [u["name"] for u in d.get("units")]
         declared += [u["name"].removesuffix(".service") for u in d.get("units")]  # as systemctl takes it too
         declared += [f["name"] for f in d.get("flags")] + ([d.manifest["skipFlag"]] if d.manifest and d.manifest["skipFlag"] else [])
         for name in declared:

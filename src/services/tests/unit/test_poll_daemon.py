@@ -4,7 +4,6 @@ scheduling, its views and its directory (POLL-02..POLL-20, POLL-22, POLL-23, POL
 import json
 import os
 import stat
-import sys
 import threading
 import time
 import types
@@ -85,7 +84,7 @@ def test_a_client_of_another_projects_directory_or_authentications_file_is_refus
 
 def test_a_connection_says_hello_first(service, world):
     import socket
-    d = service()
+    service()
     world.project()
     conn = socket.socket(socket.AF_UNIX)
     conn.connect(str(world.tmp / "poll" / daemon.SOCKET))

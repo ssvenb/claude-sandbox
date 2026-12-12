@@ -605,12 +605,12 @@ def test_the_drivers_here_declare_what_they_want_installed():
     drivers = {d.name: d for d in installer.load(REPO)}
     assert sorted(drivers) == ["cli", "orchestrator", "web"]
     cli, orchestrator, web = drivers["cli"], drivers["orchestrator"], drivers["web"]
-    assert [(l["name"], f"{REPO}/drivers/cli/{l['command']}") for l in cli.get("launchers")] == [
+    assert [(it["name"], f"{REPO}/drivers/cli/{it['command']}") for it in cli.get("launchers")] == [
         ("claude-sandbox", f"{REPO}/drivers/cli/../../run.sh")]
     assert cli.get("units") == [] and cli.get("flags") == []
     assert [(u["name"], u["command"], u["system"]) for u in orchestrator.get("units")] == [
         ("claude-sandbox-orchestrator.service", "serve.sh", True)]
-    assert [(l["name"], l["command"]) for l in web.get("launchers")] == [("claude-sandbox-web", "serve.sh")]
+    assert [(it["name"], it["command"]) for it in web.get("launchers")] == [("claude-sandbox-web", "serve.sh")]
     assert [(u["name"], u["command"], u["system"]) for u in web.get("units")] == [("claude-sandbox-web.service", "serve.sh", False)]
     assert web.manifest["skipFlag"] == "--no-web"
     [bind] = web.get("flags")
@@ -775,9 +775,9 @@ def test_help_lists_the_drivers_flags_with_their_driver_and_help(host):
     done = host.run(root / "install.sh", "--help")
     assert done.returncode == 0 and done.log == []
     lines = done.stdout.splitlines()
-    assert any(l.split()[:3] == ["--a-opt", "V", "[a]"] and l.endswith("a's option") for l in lines)
-    assert any(l.split()[:2] == ["--b-switch", "[b]"] and l.endswith("b's switch") for l in lines)
-    assert any(l.split()[:2] == ["--no-a", "[a]"] for l in lines) and "--skip DRIVER" in done.stdout
+    assert any(it.split()[:3] == ["--a-opt", "V", "[a]"] and it.endswith("a's option") for it in lines)
+    assert any(it.split()[:2] == ["--b-switch", "[b]"] and it.endswith("b's switch") for it in lines)
+    assert any(it.split()[:2] == ["--no-a", "[a]"] for it in lines) and "--skip DRIVER" in done.stdout
 
 
 def test_a_user_unit_runs_with_install_sh_s_path(host):

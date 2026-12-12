@@ -395,3 +395,12 @@ def test_a_plugins_suggest_is_a_program_of_its_own(plugin):
     if program is not None:
         path = REPO / "plugins" / plugin / program
         assert ".." not in program.split("/") and path.is_file() and os.access(path, os.X_OK), plugin
+
+
+def test_the_example_orchestrator_starts_every_session_at_low_effort():
+    """It always names an effort, low unless the task is larger, as a session naming none runs at its role's."""
+    briefing = json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]["briefing"]
+    effort = briefing[briefing.index("## Effort"):briefing.index("## Steer your sessions")]
+    assert "Start every session at `low` effort: always set `start_session`'s `effort`" in effort
+    assert "Pick `medium` for a larger bug fix or a smaller feature, `high` only for a large refactor" in effort
+    assert "anything but low, and why" in effort and "leave `effort` out" not in briefing

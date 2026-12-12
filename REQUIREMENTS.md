@@ -38,7 +38,7 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md); the security requirements a
 
 - **INST-10** If `install-host.sh` is not run as root, then install-host.sh shall refuse to run.
 - **INST-11** When `sudo ./install-host.sh --user NAME` is run, install-host.sh shall install and set up the system-wide tools the sandbox needs, for user NAME, who runs the sandboxes, but what containers running hold back (INST-41, INST-100), up to the first error that stops it.
-- **INST-12** Where `--sysbox-version VERSION --sysbox-sha256 HASH` are given (e.g. `--sysbox-version 0.6.7`), install-host.sh shall install that pinned Sysbox version, verified against HASH, unless containers are running (INST-100).
+- **INST-12** Where `--sysbox-version VERSION --sysbox-sha256 HASH` are given (e.g. `--sysbox-version 0.6.7`), install-host.sh shall, in a run as root that none of INST-10, INST-59, INST-78 has stopped, install that pinned Sysbox version, verified against HASH, unless containers are running (INST-100).
 - **INST-15** install-host.sh shall restart Docker only right after finding no container running.
 - **INST-16** install-host.sh shall touch no home directory.
 - **INST-100** If containers are running when Sysbox would be installed, then install-host.sh shall leave Sysbox as it is, say so, and go on.
@@ -48,21 +48,21 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md); the security requirements a
 
 - **INST-19** When `./install.sh` is run as NAME without root and without `--help`, install.sh shall install the tools the sandbox needs and every [driver](#drivers) under `drivers/` but those skipped (INST-26), up to the first error that stops it.
 - **INST-20** install.sh shall never install anything machine-wide.
-- **INST-21** If the host lacks something install-host.sh provides, then install.sh shall stop with an error message naming it, with `run: sudo ./install-host.sh --user NAME`.
-- **INST-22** If the host lacks a tool install.sh cannot install itself, then install.sh shall stop with an error.
+- **INST-21** If the host lacks git, jq, curl, docker or python3, then install.sh shall stop with an error message naming them and exit status 1, with `run: sudo ./install-host.sh --user NAME`.
+- **INST-22** If the host lacks a tool install.sh cannot install itself and install-host.sh does not provide, then install.sh shall stop with an error.
 - **INST-25** When install.sh is run again with the same arguments, from the same checkout with unchanged content and with the same environment, on a host unchanged since a run that exited with status 0, install.sh shall change nothing that run set up.
 - **INST-99** When install.sh is run again as INST-25 says, install.sh shall exit with status 0.
 - **INST-26** Where `--skip DRIVER` is given (repeatable; DRIVER a directory name under `drivers/`), install.sh shall install nothing of that driver.
 - **INST-53** If `--skip` names no driver under `drivers/`, then install.sh shall stop with an error message naming the drivers there, before changing anything.
 - **INST-54** Where a driver is skipped, install.sh shall leave what an earlier run installed of it (its launchers, its units) as it was.
 - **INST-55** If a flag that a skipped driver declares is given, then install.sh shall ignore the flag and say so.
-- **INST-27** Where `--dev` is given, install.sh shall also install the test tools.
-- **INST-28** Where `--project DIR --group NAME` is given and `<its name>.json` does not exist, install.sh shall configure DIR's repo (its `origin`) as a project of the project group NAME, writing `<its name>.json`.
-- **INST-50** Where `--group NAME` names a group not among the system's `groups`, install.sh shall add it to them.
+- **INST-27** Where `--dev` is given, install.sh shall, in a run without `--help` that none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61 has stopped, also install the test tools.
+- **INST-28** Where `--project DIR --group NAME` is given and `<its name>.json` does not exist, install.sh shall, in a run without `--help` that none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61 has stopped, configure DIR's repo (its `origin`) as a project of the project group NAME, writing `<its name>.json`.
+- **INST-50** Where `--group NAME` names a group not among the system's `groups`, install.sh shall, in a run without `--help` that none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61 has stopped, add it to them.
 - **INST-51** If `--project DIR` is given without `--group NAME`, then install.sh shall stop with an error message before changing anything.
 - **INST-45** Where `--project DIR` is given and `<its name>.json` already exists, install.sh shall leave that file unchanged.
-- **INST-29** Where `--bind HOST` is given to install.sh and the web driver is not skipped, the web driver shall have its service (WEB-210) listen on HOST (a VPN name, say) rather than loopback.
-- **INST-101** Where `--bind` is not given to install.sh and the web driver is not skipped, the web driver shall have its service listen on loopback.
+- **INST-29** Where `--bind HOST` is given to install.sh and the web driver is not skipped and its unit is a user unit, the web driver shall, in a run without `--help` that none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61 has stopped, have its service (WEB-210) listen on HOST (a VPN name, say) rather than loopback.
+- **INST-101** Where `--bind` is not given to install.sh and the web driver is not skipped and its unit is a user unit, the web driver shall, in a run without `--help` that none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61 has stopped, have its service listen on loopback.
 
 Whether the web service runs without a login is in [SECURITY.md](SECURITY.md) (INST-30, INST-102): only while the run that set it up was given `--bind`.
 
@@ -74,7 +74,7 @@ install hook of its own does what cannot be declared.
 
 - **INST-57** install.sh and install-host.sh shall install of a driver only what its manifest (`drivers/<name>/driver.json`) declares and, for install.sh, what its install hook does.
 - **INST-58** Where a directory under `drivers/` has no manifest, install.sh and install-host.sh shall install nothing of it.
-- **INST-59** If a driver's manifest is not valid JSON or does not match the manifest's schema, then install.sh and install-host.sh shall stop with an error message naming the file, before changing anything; where the host has no python3, install-host.sh shall install its packages first and check the manifests right after, before changing anything else.
+- **INST-59** If a driver's manifest is not valid JSON or does not match the manifest's schema, then install.sh and install-host.sh shall stop with an error message naming the file, before changing anything; where the host has no python3, install-host.sh shall, in a run as root that INST-10 has not stopped, install its packages first and check the manifests right after, before changing anything else.
 - **INST-60** If two drivers declare the same launcher, unit or flag, or a driver declares a flag that is one of install.sh's own, then install.sh shall stop with an error message naming both, before changing anything.
 - **INST-61** If an argument is neither one of install.sh's own nor a flag a driver declares, then install.sh shall stop with an error message and exit status 1, before changing anything.
 - **INST-62** When `./install.sh --help` is run, install.sh shall list every flag the drivers declare, each with its driver's name and the help its manifest gives.
@@ -90,17 +90,17 @@ install hook of its own does what cannot be declared.
 
 - **INST-68** Where NAME has a systemd user session, install.sh shall register each unit of a driver it installs, but one registered as a system unit (INST-72), as a systemd user unit, enabled and started, that runs the unit's command in this checkout, unless systemd refuses it (INST-73, INST-74).
 - **INST-69** When install.sh writes a user unit, install.sh shall give it the `PATH` install.sh runs with, each character as it is (a `$` included): systemd expands no `$` in `Environment=`.
-- **INST-70** Where a driver install.sh installs has a user unit that runs its command in another checkout, install.sh shall point it at this checkout's.
+- **INST-70** Where systemctl is installed, no system unit of that name is registered, and a driver install.sh installs has a user unit file whose command runs in another checkout, install.sh shall point it at this checkout's.
 - **INST-71** When install.sh changes the command of a unit, install.sh shall restart the unit, unless install.sh itself runs in that unit (the web UI's **Update and restart**, WEB-64, restarts it itself).
 - **INST-72** Where a unit of a driver install.sh installs is registered as a system unit, install.sh shall leave the system unit as it is, and disable and remove a user unit of it beside it, saying so.
 - **INST-73** If systemd runs and install.sh can neither register as a user unit a unit that its driver declares may run as a system unit, nor finds it registered as a system unit, then install.sh shall stop with an error message naming `sudo ./install-host.sh --user NAME --checkout DIR`.
 - **INST-74** If systemd runs and install.sh cannot register as a user unit a unit that its driver does not declare may run as a system unit, then install.sh shall say that the unit is not registered and go on.
-- **INST-75** Where systemd does not run (a container, WSL without systemd), install.sh shall only say which units are not registered, each with the command to start by hand.
+- **INST-75** Where systemd does not run (a container, WSL without systemd), install.sh shall, for each unit that has no user unit file, only say that it is not registered, with the command to start it by hand.
 - **INST-77** When `sudo ./install-host.sh --user NAME --checkout DIR` is run, systemd runs and none of INST-59, INST-78, INST-85, INST-104 has stopped it, install-host.sh shall register each unit a driver declares may run as a system unit as a system unit that runs the unit's command in DIR as NAME.
 - **INST-84** When install-host.sh writes a system unit and `getent passwd NAME` gives NAME a home directory, install-host.sh shall give it as its `PATH` NAME's `~/.local/bin` followed by `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, each character as it is (a `$` included).
 - **INST-86** If `getent passwd NAME` gives NAME no home directory, then install-host.sh shall give each system unit it writes `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` alone as its `PATH`, and go on.
 - **INST-87** If `getent passwd NAME` gives NAME no home directory, then install-host.sh shall warn that NAME has no home directory, so the system units will not find commands in `~/.local/bin` (uv among them).
-- **INST-78** If `--checkout DIR` is not a claude-sandbox checkout, or lacks the command of a unit install-host.sh would register, then install-host.sh shall stop with an error message before changing anything; where the host has no python3, install-host.sh shall install its packages first and check `--checkout DIR` right after, before changing anything else.
+- **INST-78** If `--checkout DIR` is not a claude-sandbox checkout, or lacks the command of a unit install-host.sh would register, then install-host.sh shall stop with an error message before changing anything; where the host has no python3, install-host.sh shall, in a run as root that INST-10 has not stopped, install its packages first and check `--checkout DIR` right after, before changing anything else.
 - **INST-79** If NAME also has a user unit of a unit install-host.sh registers as a system unit, then install-host.sh shall say so, naming `./install.sh` (as NAME) to disable it.
 - **INST-80** Where `--checkout DIR` is given and systemd does not run, install-host.sh shall register no unit and name each command for NAME to start by hand.
 - **INST-96** When `sudo ./install-host.sh --user NAME --checkout DIR` registers system units and polkit reads rules from `/etc/polkit-1/rules.d`, install-host.sh shall write there a polkit rule letting NAME restart those units without a password, so that **Update and restart** (WEB-236) restarts them.
@@ -134,15 +134,14 @@ See [SECURITY.md](SECURITY.md) for how the file is written and read (INST-93..IN
 
 ### Docker's build cache
 
-- **INST-39** When `/etc/docker/daemon.json` keeps less than 40 GB of build cache, install-host.sh shall set the BuildKit garbage collector to keep 40 GB:
+- **INST-39** When `/etc/docker/daemon.json` keeps less than 40 GB of build cache and no containers are running, install-host.sh shall, in a run as root that none of INST-10, INST-59, INST-78 has stopped, set the BuildKit garbage collector to keep 40 GB:
 
 ```json
 { "builder": { "gc": { "enabled": true, "defaultKeepStorage": "40GB" } } }
 ```
 
 - **INST-40** When install-host.sh changes `/etc/docker/daemon.json`, install-host.sh shall keep whatever else the file says.
-- **INST-48** When install-host.sh changes `/etc/docker/daemon.json`, install-host.sh shall save the old file as `daemon.json.bak`.
-- **INST-105** Where `daemon.json.bak` already exists, install-host.sh shall replace it with the file it changes.
+- **INST-48** When install-host.sh changes `/etc/docker/daemon.json`, install-host.sh shall save the old file as `daemon.json.bak`, replacing an existing `daemon.json.bak`.
 - **INST-49** When install-host.sh changes `/etc/docker/daemon.json`, install-host.sh shall restart Docker.
 - **INST-104** If `/etc/docker/daemon.json` is not valid JSON or not a JSON object, then install-host.sh shall stop with an error message naming the file, before changing it.
 - **INST-41** If containers are running when the build cache would be configured, then install-host.sh shall leave `/etc/docker/daemon.json` unchanged and say so.
@@ -1411,10 +1410,12 @@ resource.name.extract("/disks/{name}").startsWith("sandbox-vm-")
 
 ## The requirements' formal model
 
-A formal model, in TLA+, sits beside the text for selected areas: it is an abstract representation of
-what the requirements say, not a test of the system, and the markdown stays the source of truth. The
-model check is the CI check that holds a model to the text and runs the model checker on it. How it
-is built, and how an area is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
+A formal model, in SMT-LIB, sits beside the text for selected areas: each requirement it covers is a
+clause, a condition over situation variables implying values of outcomes, and a re-run is modelled as
+the previous run's facts plus this run's. It is an abstract representation of what the requirements
+say, not a test of the system, and the markdown stays the source of truth. The model check is the CI
+check that holds a model to the text and asks an SMT solver about it. How it is built, and how an area
+is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 
 ### A requirement's text and hash
 
@@ -1426,13 +1427,15 @@ is built, and how an area is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 
 ### Models and their sections
 
-- **SPEC-06** The model check shall check each area's model, written in TLA+, with the TLC model checker, over every situation the model can reach within the bounds the model declares.
+- **SPEC-06** The model check shall check each area's model, written in SMT-LIB 2, with the version of the Z3 solver the repository pins, over every situation the model's variables and constraints allow.
 - **SPEC-07** The model check shall take as a model's modelled sections the headings the model names, each by its file and its heading path (`SECURITY.md: Installation and running › install.sh`).
 - **SPEC-08** If a model names a heading its file does not have, then the model check shall fail, naming the heading.
 - **SPEC-09** The installer's model shall name as its modelled sections REQUIREMENTS.md's Installation and running › install-host.sh, › install.sh, › Drivers, › Drivers › Systemd units, › The host services' environment and › Docker's build cache, and SECURITY.md's Installation and running › The host services' environment, › install-host.sh and › install.sh.
-- **SPEC-10** When a pull request changes REQUIREMENTS.md, SECURITY.md or a model, CI shall run the model check.
+- **SPEC-10** When a pull request changes REQUIREMENTS.md, SECURITY.md, a model, the model check's code or its workflow, CI shall run the model check, and on no other pull request.
 - **SPEC-11** If the model check fails, then CI shall fail the pull request's check.
-- **SPEC-23** If checking a model takes longer than 10 minutes, then the model check shall stop it and fail, saying that the model's bounds must be reduced.
+- **SPEC-23** If the solver has not answered a query within 60 seconds, then the model check shall stop it and fail, naming the query's requirement IDs.
+- **SPEC-24** If the solver answers a query with unknown, then the model check shall fail, naming the query's requirement IDs and the solver's reason.
+- **SPEC-25** If the model check runs longer than 10 minutes, then the model check shall stop and fail.
 
 ### Model and text in step
 
@@ -1444,9 +1447,9 @@ is built, and how an area is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 
 ### What the model check finds
 
-- **SPEC-17** If, in a situation the model can reach, two clauses that apply demand different values of one outcome, then the model check shall fail, naming both requirement IDs, the outcome and the two values, and printing the steps that reach the situation.
-- **SPEC-18** If a clause's trigger, state, feature or condition holds in no situation the model can reach, then the model check shall fail, naming the requirement ID.
-- **SPEC-19** If, in a situation the model can reach, an outcome the model declares must be decided there is demanded by no clause that applies, then the model check shall fail, naming the outcome and printing the steps that reach the situation.
-- **SPEC-20** If, in every situation the model can reach where a clause applies, each of its demands is also made by another clause that applies, then the model check shall fail, naming the requirement ID and the IDs of those other clauses.
+- **SPEC-17** If some situation the model allows satisfies the conditions of two clauses that demand different values of one outcome, then the model check shall fail, naming both requirement IDs, the outcome and the two values, and giving one such situation.
+- **SPEC-18** If no situation the model allows satisfies a clause's condition, then the model check shall fail, naming the requirement ID.
+- **SPEC-19** If some situation the model allows satisfies the condition under which the model declares an outcome must be decided, and no clause that demands a value of that outcome applies in it, then the model check shall fail, naming the outcome and giving one such situation.
+- **SPEC-20** If no situation the model allows satisfies a clause's condition without some other clause that applies also demanding each of its values, then the model check shall fail, naming the requirement ID and the IDs of the other clauses the solver needed to show it.
 - **SPEC-21** Where a model waives a gap or a redundancy with a reason, the model check shall list the waiver in its output and not fail on it.
 - **SPEC-22** If a waiver in a model gives no reason, then the model check shall fail, naming the waiver.

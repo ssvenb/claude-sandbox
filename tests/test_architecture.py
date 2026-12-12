@@ -709,36 +709,61 @@ def plugin_api() -> set[str]:
 
 def run_accesses(text: str, api: set[str]) -> list[str]:
     """Every use, in a plugin.py, of an attribute of the run outside `api`, as "function: run.attr":
-    on the first parameter of a function registered as a hook, on a parameter named `run`, and on
-    the parameter of the plugin's own function the run is passed to."""
+    on the first parameter of a function or lambda registered as a hook on what `register(api)` is
+    handed (called, by `fn=`, or as a decorator; `run.on_exit(fn)` calls fn with nothing), on a
+    parameter named `run`, and on the parameter of the plugin's own function the run is passed to."""
     tree = ast.parse(text)
     defs = {n.name: n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
 
     def params(f):
         return [a.arg for a in f.args.posonlyargs + f.args.args + f.args.kwonlyargs]
 
-    todo = [(name, "run") for name, f in defs.items() if "run" in params(f)]
-    todo += [(c.args[0].id, params(defs[c.args[0].id])[0]) for c in ast.walk(tree)
-             if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr in HOOKS
-             and c.args and isinstance(c.args[0], ast.Name) and c.args[0].id in defs and params(defs[c.args[0].id])]
-    seen, found = set(), set()
-    while todo:
-        name, param = todo.pop()
-        if (name, param) in seen:
-            continue
-        seen.add((name, param))
-        for node in ast.walk(defs[name]):
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == param \
-                    and node.attr not in api:
-                found.add(f"{name}: {param}.{node.attr}")
+    def passed(f, param):  # the plugin's own functions `param` is passed to, and their parameter it lands in
+        for node in ast.walk(f):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in defs:
                 callee = params(defs[node.func.id])
                 for i, arg in enumerate(node.args):
                     if isinstance(arg, ast.Name) and arg.id == param and i < len(callee):
-                        todo.append((node.func.id, callee[i]))
+                        yield defs[node.func.id], callee[i]
                 for kw in node.keywords:
                     if isinstance(kw.value, ast.Name) and kw.value.id == param and kw.arg in callee:
-                        todo.append((node.func.id, kw.arg))
+                        yield defs[node.func.id], kw.arg
+
+    def hook(node, name):  # api.on_start, api.after_host_stages, api.on_exit
+        return isinstance(node, ast.Attribute) and node.attr in HOOKS \
+            and isinstance(node.value, ast.Name) and node.value.id == name
+
+    # what register(api) is handed, and every function of the plugin's own it hands it on to
+    todo = [(defs["register"], params(defs["register"])[0])] if "register" in defs and params(defs["register"]) else []
+    seen, hooked = set(), []
+    while todo:
+        f, name = todo.pop()
+        if (id(f), name) in seen:
+            continue
+        seen.add((id(f), name))
+        todo += passed(f, name)
+        for node in ast.walk(f):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(hook(d, name) for d in node.decorator_list):
+                hooked.append(node)
+            if isinstance(node, ast.Call) and hook(node.func, name):
+                for fn in node.args[:1] + [kw.value for kw in node.keywords if kw.arg == "fn"]:
+                    if isinstance(fn, ast.Lambda):
+                        hooked.append(fn)
+                    elif isinstance(fn, ast.Name) and fn.id in defs:
+                        hooked.append(defs[fn.id])
+    todo = [(f, "run") for f in defs.values() if "run" in params(f)]
+    todo += [(f, params(f)[0]) for f in hooked if params(f)]
+    seen, found = set(), set()
+    while todo:
+        f, param = todo.pop()
+        if (id(f), param) in seen:
+            continue
+        seen.add((id(f), param))
+        todo += passed(f, param)
+        for node in ast.walk(f):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == param \
+                    and node.attr not in api:
+                found.add(f"{getattr(f, 'name', 'lambda')}: {param}.{node.attr}")
     return sorted(found)
 
 
@@ -768,10 +793,18 @@ HOOKED = "def register(api):\n    api.on_start(start)\n\n"
     (HOOKED + "def start(run):\n    helper(r=run)\n\ndef helper(r):\n    return r.who\n", ["helper: r.who"]),
     (HOOKED + "def start(run):\n    def tidy():\n        run.stage.call('x')\n    run.on_exit(tidy)\n", ["start: run.stage"]),
     ("def has_sysbox(run):\n    return run.stage\n", ["has_sysbox: run.stage"]),
+    ("def register(api):\n    @api.on_exit\n    def tidy(ctx):\n        ctx.stage.call('x')\n", ["tidy: ctx.stage"]),
+    ("def register(api):\n    api.on_start(lambda ctx: ctx.stage.get('X'))\n", ["lambda: ctx.stage"]),
+    ("def register(api):\n    api.after_host_stages(fn=settle)\n\ndef settle(ctx):\n    return ctx.who\n",
+     ["settle: ctx.who"]),
+    ("def register(api):\n    hooks(a=api)\n\ndef hooks(a):\n    a.on_start(start)\n\ndef start(ctx):\n    ctx.stage.out('x')\n",
+     ["start: ctx.stage"]),
+    ("def register(plugin):\n    @plugin.on_start\n    def start(ctx):\n        return ctx.tokens\n", ["start: ctx.tokens"]),
     (HOOKED + "def start(run):\n    run.pass_value('X', run.config('.x', 1))\n    run.env['Y'] = run.name + str(run.dir)\n"
               "    if run.has_token('t'):\n        run.register_credential('c', 60, lambda: run.token('t'))\n", []),
     (HOOKED + 'def start(run):\n    """Never run.stage."""\n    # nor run._current\n    run.die("run.stage")\n', []),
     (HOOKED + "def start(run):\n    other(run.env)\n\ndef other(env):\n    return env.stage\n", []),
+    (HOOKED + "def start(run):\n    p = run.dir / 'x'\n    def tidy(path=p):\n        path.unlink()\n    run.on_exit(tidy)\n", []),
 ])
 def test_a_use_of_the_run_outside_the_plugin_api_is_reported_and_the_api_is_not(text, found):
     assert run_accesses(text, plugin_api()) == found

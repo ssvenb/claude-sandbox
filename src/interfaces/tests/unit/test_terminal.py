@@ -1,9 +1,11 @@
 """src/interfaces/driver/host/terminal.py: a terminal attached to a session that runs in one, the
 session daemon in this process, its session a real process on a terminal of its own (its holder's),
 and "this" terminal one the test holds the other end of."""
+import base64
 import fcntl
 import os
 import pty
+import queue
 import select
 import struct
 import sys
@@ -166,6 +168,139 @@ def test_a_daemon_that_went_meanwhile_is_attached_to_anew_without_a_word(held, t
     assert mine.shown.count("up in") == 1 and mine.shown.count("said: still here") == 1
     os.write(mine.ours, b"bye\r")
     assert mine.ended() == ("ended", 5)
+
+
+class Daemons:
+    """The daemon's client, as attach() uses it, of daemons that go when the test says: each
+    attachment is a new one (`next()`), and those numbered in `gone` (from 0) are to one that
+    went as it was attached to; those in `ended` (number: exit status) to a session that has
+    ended (the daemon's answer, then its end)."""
+    Failed, Conflict = sessions.Failed, sessions.Conflict
+
+    def __init__(self, gone=(), ended=None):
+        self.attachments, self.gone, self.ended, self.made = queue.Queue(), gone, ended or {}, 0
+
+    def attach(self, sid, **from_):
+        attachment = Attachment(self.ended.get(self.made))
+        attachment.gone, self.made = self.made in self.gone, self.made + 1
+        self.attachments.put(attachment)
+        return attachment
+
+    def next(self):
+        return self.attachments.get(timeout=10)
+
+
+class Attachment:
+    """One attachment's stream. Once its daemon is `gone`, what is sent on it goes nowhere (and
+    send() says so), and what it prints ends only once it is closed: who reads it has not heard
+    of its end yet."""
+
+    def __init__(self, exit=None):
+        self.gone, self.tried, self.exit = False, threading.Event(), exit
+        self.typed, self.printed = b"", queue.Queue()
+        if exit is not None:
+            self.printed.put({"end": True})
+
+    def send(self, message):
+        if "in" in message:
+            self.tried.set()
+            if not self.gone:
+                self.typed += base64.b64decode(message["in"])
+        return not self.gone
+
+    def until(self, typed):
+        for _ in range(500):
+            if len(self.typed) >= len(typed):
+                break
+            time.sleep(0.02)
+        return self.typed
+
+    def __iter__(self):
+        yield {"ok": {"type": "terminal", "printed": "", "offset": 0, "session": {"exit": self.exit}}}
+        while True:
+            message = self.printed.get()
+            if message is None:
+                return
+            yield message
+            if "end" in message:
+                return
+
+    def close(self):
+        self.printed.put(None)
+
+
+def test_what_is_typed_as_the_daemon_goes_is_typed_once_attached_anew():
+    """#311: the daemon went, and the stream had not ended yet: what was typed then was lost."""
+    daemons = Daemons(gone={1})
+    mine = Mine().attach(daemons, "s")
+    first = daemons.next()
+    first.gone = True
+    os.write(mine.ours, b"and now\r")
+    assert first.tried.wait(10)
+    first.close()  # it ends: attached to anew (and to a daemon that went again as it was, once more)
+    second = daemons.next()
+    assert second.tried.wait(10)
+    second.close()
+    third = daemons.next()
+    assert third.until(b"and now\r") == b"and now\r"
+    os.write(mine.ours, b"x")
+    assert third.until(b"and now\rx") == b"and now\rx"  # in order, and none of it twice
+    assert first.typed == second.typed == b""
+    os.write(mine.ours, b"\x10\x11")
+    assert mine.ended() == ("detached", None)
+
+
+def test_what_is_typed_as_the_session_ends_is_not_typed_and_it_ended():
+    """What did not go because the session ended (not the daemon): its end, not attaching anew."""
+    daemons = Daemons()
+    mine = Mine().attach(daemons, "s")
+    first = daemons.next()
+    first.gone = True  # the session ended, and the daemon hung up
+    os.write(mine.ours, b"x")
+    assert first.tried.wait(10)
+    first.printed.put({"event": {"type": "exit", "code": 5}})
+    first.printed.put({"end": True})
+    assert mine.ended() == ("ended", 5) and daemons.attachments.empty()
+
+
+def test_what_did_not_go_as_the_daemon_went_is_not_typed_to_a_session_that_ended_meanwhile():
+    daemons = Daemons(gone={1}, ended={1: 5})
+    mine = Mine().attach(daemons, "s")
+    first = daemons.next()
+    first.gone = True
+    os.write(mine.ours, b"x")
+    assert first.tried.wait(10)
+    first.close()  # the daemon went, and the session ended meanwhile
+    second = daemons.next()
+    assert mine.ended() == ("ended", 5) and not second.tried.is_set() and daemons.attachments.empty()
+
+
+@pytest.mark.parametrize("after, typed, how", [
+    (b"\x11", b"", ("detached", None)),     # the detach keys, the daemon going between them
+    (b"x\x10\x11", b"\x10x", ("detached", None)),  # a Ctrl-P and anything else: both are typed
+])
+def test_a_ctrl_p_held_back_as_the_daemon_goes_is_held_back_still(after, typed, how):
+    daemons = Daemons()
+    mine = Mine().attach(daemons, "s")
+    first = daemons.next()
+    os.write(mine.ours, b"a\x10")
+    assert first.until(b"a") == b"a"
+    first.close()  # the daemon went, and it heard of it
+    second = daemons.next()
+    os.write(mine.ours, after)
+    assert mine.ended() == how and second.typed == typed
+
+
+def test_what_was_typed_before_the_detach_keys_as_the_daemon_goes_is_typed_before_it_detaches():
+    daemons = Daemons()
+    mine = Mine().attach(daemons, "s")
+    first = daemons.next()
+    first.gone = True
+    os.write(mine.ours, b"ab\x10\x11")
+    assert first.tried.wait(10)
+    first.close()
+    second = daemons.next()
+    assert mine.ended() == ("detached", None) and second.typed == b"ab"
 
 
 def test_a_chat_is_not_attached_to_from_a_terminal(held):

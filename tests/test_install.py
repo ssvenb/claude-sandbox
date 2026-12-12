@@ -65,11 +65,17 @@ class Host:
         (self.stubs / name).chmod(0o755)
 
     def docker(self, running=""):
-        # `info --format TEMPLATE` as install-host.sh asks it (root's docker), `{{json .}}` as
-        # install.sh's sandbox_docker.py does.
+        """`running`: what `docker ps -q` says, or a list of what it says on each call (the last from
+        then on). `info --format TEMPLATE` as install-host.sh asks it (root's docker), `{{json .}}`
+        as install.sh's sandbox_docker.py does."""
+        answers = running if isinstance(running, list) else [running]
+        count = self.tmp / "docker-ps-calls"
+        count.unlink(missing_ok=True)
+        cases = "".join(f'{i}) printf "%s" "{a}" ;; ' for i, a in enumerate(answers[:-1]))
         self.stub("docker", 'case "$1 $2 $3" in "info --format {{json .}}") '
                             'echo \'{"Runtimes": {"runc": {}, "sysbox-runc": {}}}\' ;; "info --format"*) echo "runc sysbox-runc" ;;'
-                            f' "ps -q "*) printf "%s" "{running}" ;; esac\n')
+                            f' "ps -q "*) n=$(cat "{count}" 2>/dev/null || echo 0); echo $((n + 1)) >"{count}"\n'
+                            f'  case $n in {cases}*) printf "%s" "{answers[-1]}" ;; esac ;; esac\n')
 
     def root(self):
         """`id` as root sees itself, with a service user `svc`."""
@@ -90,7 +96,10 @@ class Host:
         done = subprocess.run(["bash", *map(str, args)], env=env, capture_output=True, text=True, timeout=120,
                               check=False, stdin=subprocess.DEVNULL)
         done.log = self.logfile.read_text().splitlines()
-        done.keep = json.loads(self.daemon.read_text())["builder"]["gc"]["defaultKeepStorage"]
+        try:
+            done.keep = json.loads(self.daemon.read_text())["builder"]["gc"]["defaultKeepStorage"]
+        except (ValueError, LookupError, TypeError):  # a daemon.json that is none, or keeps no size
+            done.keep = None
         return done
 
     def install(self, *args, missing=()):
@@ -341,6 +350,60 @@ def test_install_host_never_restarts_docker_under_running_containers(host):
     assert done.keep == "2GB" and calls(done, "systemctl restart", "service") == []
 
 
+@pytest.mark.parametrize("content", ["{not json", "[1]"])
+def test_install_host_stops_on_a_daemon_json_that_is_no_json_object_before_changing_it(host, content):
+    """INST-104, INST-77: it names the file and stops, the file as it was, Docker unrestarted, and so
+    no system unit registered (they come after it)."""
+    host.root()
+    host.daemon.write_text(content)
+    done = host.install_host("--checkout", REPO)
+    assert done.returncode != 0 and str(host.daemon) in done.stderr and "❌" in done.stderr
+    assert host.daemon.read_text() == content and not host.daemon.with_name("daemon.json.bak").exists()
+    assert calls(done, "systemctl restart", "service") == []
+    assert not (host.units / "claude-sandbox-orchestrator.service").exists() and list(host.polkit.iterdir()) == []
+
+
+@pytest.mark.parametrize("content", [
+    '{"builder": {"gc": {"enabled": false}}, "log-driver": "local"}',  # the garbage collector off
+    '{"builder": {"gc": {"enabled": true, "defaultKeepStorage": "40GB"}}}',
+    '{"builder": {"gc": {"defaultKeepStorage": "1TB"}}}',
+])
+def test_install_host_leaves_a_daemon_json_that_keeps_enough_build_cache_as_it_is(host, content):
+    """INST-42."""
+    host.root()
+    host.daemon.write_text(content)
+    done = host.install_host()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert host.daemon.read_text() == content and not host.daemon.with_name("daemon.json.bak").exists()
+    assert calls(done, "systemctl restart", "service") == [] and "keeps 40GB or more" in done.stdout
+
+
+@pytest.mark.parametrize("pin", [[], ["--sysbox-version", "0.7.1"]], ids=["latest", "pinned"])
+def test_a_missing_sysbox_under_running_containers_is_left_as_it_is_and_the_install_goes_on(host, pin):
+    """INST-100, INST-12, INST-15: installing it would restart Docker; said, and the broker still set up."""
+    host.root()
+    (host.stubs / "sysbox-runc").unlink()
+    host.docker(running="abc123")
+    done = host.install_host(*pin)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "sysbox-runc is missing, and installing it restarts Docker" in done.stderr
+    assert calls(done, "apt-get", "curl", "systemctl restart") == []
+    assert (host.broker / "broker.py").is_file() and "Docker broker for svc" in done.stdout
+
+
+def test_containers_started_while_sysbox_downloads_leave_it_as_it_is(host):
+    """INST-15, INST-100: checked again right before its package (which restarts Docker) installs."""
+    host.root()
+    host.sysbox.write_text("0.6.7.linux")
+    host.stub("curl", '[ "$1" = -fsSLo ] && echo deb >"$2"\nexit 0\n')
+    host.docker(running=["", "abc123"])
+    done = host.install_host("--sysbox-version", "0.7.1")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert any(c.endswith("sysbox-ce_0.7.1.linux_amd64.deb") for c in calls(done, "curl"))  # downloaded
+    assert calls(done, "apt-get remove", "apt-get install", "systemctl restart") == []
+    assert "containers are running" in done.stderr and (host.broker / "broker.py").is_file()
+
+
 def test_install_host_installs_a_pinned_sysbox_only_with_its_checksum(host):
     host.root()
     (host.stubs / "sysbox-runc").unlink()
@@ -373,6 +436,7 @@ def test_a_pinned_sysbox_replaces_another_version_but_never_under_running_contai
     host.stub("curl", '[ "$1" = -fsSLo ] && echo deb >"$2"\nexit 0\n')
     host.docker(running="abc123")
     done = host.install_host("--sysbox-version", "0.7.1")
+    assert done.returncode == 0, done.stdout + done.stderr  # INST-100: it goes on
     assert "Sysbox 0.6.7.linux is installed, not the pinned 0.7.1" in done.stderr
     assert calls(done, "apt-get remove", "apt-get install") == []
     host.docker()

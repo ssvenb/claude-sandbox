@@ -154,7 +154,8 @@ def configured(daemon_json: Path = DAEMON_JSON) -> str:
 
 if __name__ == "__main__":
     # configure-cache [DAEMON_JSON]: nothing when the cache is big enough; else why (stderr) and
-    # the file as it should be (stdout). Status 1 when the file cannot be read.
+    # the file as it should be (stdout). Status 3 when the file is not valid JSON or not a JSON
+    # object (install-host.sh stops on it, INST-104), 1 when it cannot be read otherwise.
     if sys.argv[1:2] != ["configure-cache"]:
         sys.exit("usage: image.py configure-cache [DAEMON_JSON]")
     path = Path(sys.argv[2]) if len(sys.argv) > 2 else DAEMON_JSON
@@ -164,4 +165,5 @@ if __name__ == "__main__":
             print(problem, file=sys.stderr)
             print(configured(path))
     except (OSError, ValueError) as e:
-        sys.exit(f"{path} could not be read ({e}): set builder.gc.defaultKeepStorage to {KEEP} in it yourself.")
+        print(f"{path} could not be read ({e}): set builder.gc.defaultKeepStorage to {KEEP} in it yourself.", file=sys.stderr)
+        sys.exit(3 if isinstance(e, ValueError) else 1)

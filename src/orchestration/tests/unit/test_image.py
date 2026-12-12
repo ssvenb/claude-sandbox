@@ -78,21 +78,30 @@ def test_the_configured_file_keeps_what_else_it_says(tmp_path, gc, configured):
 SCRIPT = REPO / "src/orchestration/host/configure-build-cache.sh"
 
 
-def _configure(tmp_path, content, systemd=True, running=""):
-    """The script over a daemon.json in tmp_path, with Docker (`running`: what `docker ps -q` says)
-    and its restart stood in for."""
+def _configure(tmp_path, content, systemd=True, running="", bak=None):
+    """The script over a daemon.json in tmp_path, with Docker (`running`: what `docker ps -q` says,
+    or a list of what it says on each call, the last from then on) and its restart stood in for;
+    `bak`: a daemon.json.bak there already."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     log = tmp_path / "restarts"
     (bin_dir / "systemctl").write_text(f'#!/bin/sh\n[ "$1" = cat ] && exit {0 if systemd else 1}\necho "systemctl $*" >>"{log}"\n')
     (bin_dir / "service").write_text(f'#!/bin/sh\necho "service $*" >>"{log}"\n')
-    (bin_dir / "docker").write_text(f'#!/bin/sh\n[ "$1 $2" = "ps -q" ] && printf "%s" "{running}"\nexit 0\n')
+    answers = running if isinstance(running, list) else [running]
+    count = tmp_path / "docker-ps-calls"
+    cases = "".join(f'{i}) printf "%s" "{a}" ;; ' for i, a in enumerate(answers[:-1]))
+    (bin_dir / "docker").write_text(f'#!/bin/sh\n[ "$1 $2" = "ps -q" ] || exit 0\n'
+                                    f'n=$(cat "{count}" 2>/dev/null || echo 0); echo $((n + 1)) >"{count}"\n'
+                                    f'case $n in {cases}*) printf "%s" "{answers[-1]}" ;; esac\n')
     for stub in ("systemctl", "service", "docker"):
         (bin_dir / stub).chmod(0o755)
     path = tmp_path / "etc/docker/daemon.json"
     if content is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
+    if bak is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.with_name("daemon.json.bak").write_text(bak)
     env = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin"}
     done = subprocess.run([SCRIPT, sys.executable, path], env=env, capture_output=True, text=True)
     done.path, done.restarts = path, log.read_text().splitlines() if log.exists() else []
@@ -119,14 +128,47 @@ def test_no_daemon_json_is_created_and_docker_restarted_without_systemd(tmp_path
     assert not (done.path.parent / "daemon.json.bak").exists() and done.restarts == ["service docker restart"]
 
 
-def test_a_daemon_json_it_cannot_read_is_left_alone(tmp_path):
-    done = _configure(tmp_path, "{not json")
+@pytest.mark.parametrize("content", ["{not json", "[1]", "\xff"])
+def test_a_daemon_json_that_is_no_json_object_is_left_alone_with_its_own_status(tmp_path, content):
+    """INST-104: status 3, which install-host.sh stops on, naming the file; nothing changed."""
+    done = _configure(tmp_path, content)
+    assert done.returncode == 3 and "could not be read" in done.stderr and str(done.path) in done.stderr
+    assert done.path.read_text() == content and done.restarts == []
+    assert not (done.path.parent / "daemon.json.bak").exists()
+
+
+def test_a_daemon_json_it_cannot_read_otherwise_is_left_alone(tmp_path):
+    """Not INST-104's (a directory there, say): status 1, which install-host.sh only warns of."""
+    (tmp_path / "etc/docker/daemon.json").mkdir(parents=True)
+    done = _configure(tmp_path, None)
     assert done.returncode == 1 and "could not be read" in done.stderr
-    assert done.path.read_text() == "{not json" and done.restarts == []
+    assert done.path.is_dir() and done.restarts == []
+
+
+def test_an_old_daemon_json_bak_is_replaced_with_the_file_it_changes(tmp_path):
+    """INST-105, INST-48."""
+    old = '{"builder": {"gc": {"defaultKeepStorage": "2GB"}}}'
+    done = _configure(tmp_path, old, bak='{"an": "older one"}')
+    assert done.returncode == 0, done.stderr
+    assert (done.path.parent / "daemon.json.bak").read_text() == old
+
+
+@pytest.mark.parametrize("old", ['{"builder": {"gc": {"defaultKeepStorage": "2GB"}}}', None], ids=["a file", "no file"])
+def test_containers_started_before_the_restart_leave_daemon_json_as_it_was(tmp_path, old):
+    """INST-15, INST-41: checked again right before the restart; running containers then put the old
+    file back (none, where there was none), and Docker is not restarted."""
+    done = _configure(tmp_path, old, running=["", "abc123"])
+    assert done.returncode == 1 and "containers are running" in done.stderr
+    assert done.restarts == [] and (tmp_path / "docker-ps-calls").read_text().strip() == "2"
+    if old is None:
+        assert not done.path.exists()
+    else:
+        assert done.path.read_text() == old
 
 
 def test_under_running_containers_it_changes_nothing(tmp_path):
-    """Its restart would stop them: it says so, and the next run (with none running) sets it."""
+    """INST-15, INST-41: its restart would stop them: it says so, and the next run (with none
+    running) sets it."""
     old = '{"builder": {"gc": {"defaultKeepStorage": "2GB"}}}'
     done = _configure(tmp_path, old, running="abc123")
     assert done.returncode == 1 and "containers are running" in done.stderr

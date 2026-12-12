@@ -72,9 +72,18 @@ def test_sync_pulls_main_and_installs_without_restarting_outside_systemd(ran):
     assert "--bind" not in steps[-1]
 
 
-def test_a_service_bound_elsewhere_stays_bound_there(ran):
-    system.sync("claude-box.netbird.cloud")
-    assert ran[0][-1][-2:] == ["--bind", "claude-box.netbird.cloud"]
+@pytest.mark.parametrize("bind, args", [
+    ("claude-box.netbird.cloud", ["--bind", "claude-box.netbird.cloud"]),  # off loopback: where it listens
+    ("100.64.0.7", ["--bind", "100.64.0.7"]),
+    ("127.0.0.1", []),  # on loopback: no --bind, so install.sh puts the service there (INST-101)
+    ("localhost", []),
+])
+def test_update_and_restart_gives_install_sh_the_address_it_listens_on_off_loopback(ran, bind, args):
+    """WEB-241, INST-29: a server listening off loopback stays there after its update."""
+    steps, _ = ran
+    system.sync(bind)
+    install = steps[-1]
+    assert install[0].endswith("install.sh") and install[1:] == ["--yes", *args]
 
 
 def test_under_systemd_the_server_restarts_itself_once_it_has_answered(monkeypatch, tmp_path):

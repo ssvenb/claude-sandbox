@@ -870,14 +870,22 @@ def test_a_manifest_that_is_none_or_that_clashes_stops_install_sh_before_anythin
 
 
 def test_help_lists_the_drivers_flags_with_their_driver_and_help(host):
-    """INST-62."""
+    """INST-62, INST-103: and changes nothing."""
     root = drivers(host)
-    done = host.run(root / "install.sh", "--help")
-    assert done.returncode == 0 and done.log == []
+    done = host.run(root / "install.sh", "--yes", "--help", "--a-opt", "v")
+    assert done.returncode == 0 and done.log == [] and not (host.tmp / "home").exists()
     lines = done.stdout.splitlines()
     assert any(it.split()[:3] == ["--a-opt", "V", "[a]"] and it.endswith("a's option") for it in lines)
     assert any(it.split()[:2] == ["--b-switch", "[b]"] and it.endswith("b's switch") for it in lines)
     assert "--no-a" not in done.stdout and "--skip DRIVER" in done.stdout
+
+
+def test_help_of_this_checkout_says_its_usage_and_changes_nothing(host):
+    """INST-103, INST-62: its whole usage, the drivers' flags after it; no call, nothing in $HOME."""
+    done = host.run(REPO / "install.sh", "--help")
+    assert done.returncode == 0 and done.log == [] and not (host.tmp / "home").exists()
+    assert "./install.sh [--yes]" in done.stdout and "Safe to run again" in done.stdout and "set -e" not in done.stdout
+    assert "--bind HOST" in done.stdout and "[web]" in done.stdout
 
 
 def test_a_user_unit_runs_with_install_sh_s_path(host):

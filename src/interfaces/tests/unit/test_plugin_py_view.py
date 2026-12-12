@@ -3,8 +3,10 @@ tie and map filters and declarations, as register(api) registers them; and what 
 service's jobs (driver/host/views.py, tested in test_views.py) call a source with: the view's
 context (view_env), a process of its own (in_process), its part of the view (part) (PLG-23..PLG-28,
 PLG-32, CFG-14, SEC-30)."""
+import builtins
 import json
 import os
+import subprocess
 import textwrap
 import time
 from pathlib import Path
@@ -271,11 +273,32 @@ def test_a_call_that_ended_in_time_counts_however_late_and_large_its_result():
 
 
 def _gone(pid):
-    """Whether a process is gone, or a zombie no one reaped (a container's init may not)."""
+    """Whether a process is gone, or a zombie no one reaped (a container's init may not). Reaped
+    before the open: no such file; after it, before the read: ESRCH (#338)."""
     try:
-        return open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[0] == "Z"
-    except FileNotFoundError:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] == "Z"
+    except (FileNotFoundError, ProcessLookupError):
         return True
+
+
+def test_a_process_reaped_between_gone_opening_its_stat_and_reading_it_is_gone(monkeypatch):
+    """#338: /proc/PID/stat opened while the process lives and read once it is reaped fails with
+    ESRCH (ProcessLookupError), not FileNotFoundError: that, too, is a process gone."""
+    child = subprocess.Popen(["sleep", "60"])
+    assert not _gone(child.pid)
+
+    def opened_then_reaped(path, *args, **kwargs):
+        f = builtins.open(path, *args, **kwargs)
+        child.kill()
+        child.wait()
+        return f
+    monkeypatch.setitem(globals(), "open", opened_then_reaped)
+    try:
+        assert _gone(child.pid)
+    finally:
+        child.kill()
+        child.wait()
 
 
 @pytest.mark.parametrize("slow", [False, True])

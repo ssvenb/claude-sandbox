@@ -516,7 +516,7 @@ def driver_names(drivers) -> dict[str, re.Pattern]:
         names[f"drivers/{d.name}"] = re.compile(rf"(?<![\w-])drivers/{re.escape(d.name)}(?![\w-])")
         declared = [it["name"] for it in d.get("launchers")] + [u["name"] for u in d.get("units")]
         declared += [u["name"].removesuffix(".service") for u in d.get("units")]  # as systemctl takes it too
-        declared += [f["name"] for f in d.get("flags")] + ([d.manifest["skipFlag"]] if d.manifest and d.manifest["skipFlag"] else [])
+        declared += [f["name"] for f in d.get("flags")]
         for name in declared:
             if name != PROJECT:
                 names[name] = re.compile(rf"(?<![\w./-]){re.escape(name)}(?![\w-])")
@@ -542,7 +542,7 @@ def test_the_core_and_the_installers_name_no_driver():
 @pytest.mark.parametrize("path, text, found", [
     ("install.sh", 'ln -sfn "$here/drivers/web/serve.sh" "$bin/x"\n', ["drivers/web"]),
     ("install.sh", "service=claude-sandbox-web.service\n", ["claude-sandbox-web", "claude-sandbox-web.service"]),
-    ("install.sh", "    --no-web) WEB=0 ;;\n", ["--no-web"]),
+    ("install.sh", "    --bind) BIND=$2 ;;\n", ["--bind"]),
     ("src/services/x/host/x.py", 'START = "install.sh registers it as the user service claude-sandbox-orchestrator"\n',
      ["claude-sandbox-orchestrator"]),
     ("install.sh", "# the web driver's --bind, claude-sandbox-web.service\nx=1\n", []),

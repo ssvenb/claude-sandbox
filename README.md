@@ -18,7 +18,7 @@ token — and each run works on its own
                           # under drivers/ as its driver.json declares: builds the web UI, links
                           # `claude-sandbox` and `claude-sandbox-web` into ~/.local/bin, registers
                           # the web UI's and the orchestrator's systemd user services
-                          # (./install.sh --help: --skip DRIVER, --no-web, --bind HOST, ...)
+                          # (./install.sh --help: --skip DRIVER, --bind HOST, ...)
 # every project is part of a project group, defined in this machine's settings, beside each agent's
 # profiles (what it runs with: its token, version)
 echo '{"groups": ["work"], "agents": {"claude": {"profiles": [{"name": "team", "auth": "team-token"}]}}}' \
@@ -53,7 +53,7 @@ claude-sandbox --stop a1b2c3                       # stop one, and forget it
 The host needs Docker (with [Sysbox](https://github.com/nestybox/sysbox) for the `permissions`
 plugin's `docker` option), `git`, `jq`, `curl`, [uv](https://docs.astral.sh/uv/) and Node 20.19+.
 `sudo ./install-host.sh --user NAME` sets up the machine, `./install.sh` (as NAME) the rest:
-every driver under `drivers/` (`--skip DRIVER` leaves one out, `--no-web` the web UI's; `--bind HOST`
+every driver under `drivers/` (`--skip DRIVER` leaves one out, `--skip web` the web UI's; `--bind HOST`
 has the web UI's service listen on HOST without a login, and later runs keep it). Where NAME has no
 systemd user session (the web UI a system service, say), add `--checkout DIR` (NAME's checkout):
 it registers as system units run as NAME the units the drivers declare may run as one (the

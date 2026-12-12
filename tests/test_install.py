@@ -94,7 +94,7 @@ class Host:
         return done
 
     def install(self, *args, missing=()):
-        return self.run(REPO / "install.sh", "--yes", "--no-web", "--no-launchers", *args, missing=missing)
+        return self.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", *args, missing=missing)
 
     def install_host(self, *args, root=REPO):
         return self.run(root / "install-host.sh", "--user", "svc", *args)
@@ -422,7 +422,7 @@ def environment_file(host):
 
 
 def test_it_writes_the_environment_file_for_the_user_alone_with_path_and_the_sandboxs_settings_as_they_are(host):
-    done = host.run(REPO / "install.sh", "--yes", "--no-web", "--no-launchers",
+    done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers",
                     env={"SANDBOX_PROJECTS_DIR": "/p a/b=c $HOME 'q'", "SANDBOX_AUTH_FILE": "/auth.json",
                          "SANDBOX_DELEGATION_DIR": "", "SANDBOX_ROLES_FILE": "/not/this"})
     assert done.returncode == 0, done.stdout + done.stderr
@@ -434,7 +434,7 @@ def test_it_writes_the_environment_file_for_the_user_alone_with_path_and_the_san
 
 
 def test_a_second_run_writes_the_environment_file_anew_from_its_own_environment(host):
-    first = host.run(REPO / "install.sh", "--yes", "--no-web", "--no-launchers", env={"SANDBOX_AUTH_FILE": "/auth.json"})
+    first = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", env={"SANDBOX_AUTH_FILE": "/auth.json"})
     assert first.returncode == 0, first.stdout + first.stderr
     environment_file(host).chmod(0o666)
     again = host.install()
@@ -508,9 +508,9 @@ def test_bind_has_the_web_service_listen_there_without_a_login_and_later_runs_ke
 
 def test_the_orchestrator_service_is_a_user_service_of_this_checkout_web_ui_or_not(host):
     """One per user: what serves the orchestrator runs' sockets, run.sh's as the web UI's (ORC-76,
-    INST-68); --no-web skips the web driver alone (INST-52, WEB-211)."""
+    INST-68); --skip web skips the web driver alone (INST-26)."""
     host.stub("systemctl", 'case "$*" in *cat*) exit 1 ;; esac\n')
-    done = host.run(REPO / "install.sh", "--yes", "--no-launchers", "--no-web")
+    done = host.run(REPO / "install.sh", "--yes", "--no-launchers", "--skip", "web")
     assert done.returncode == 0, done.stdout + done.stderr
     unit = (host.tmp / "home/.config/systemd/user/claude-sandbox-orchestrator.service").read_text()
     assert f"ExecStart={REPO}/drivers/orchestrator/serve.sh" in unit.splitlines() and "Restart=on-failure" in unit
@@ -598,10 +598,10 @@ def test_a_project_without_a_group_stops_before_anything_changes(host):
     assert done.log == [] and not (host.tmp / "home").exists()
 
 
-# --- the drivers: what each declares in its driver.json, installed in one place (INST-52..83) ----------
+# --- the drivers: what each declares in its driver.json, installed in one place (INST-53..83) ----------
 
 def test_the_drivers_here_declare_what_they_want_installed():
-    """INST-76, WEB-209, WEB-210, WEB-211, ORC-76: the manifests as the installers read them."""
+    """INST-76, WEB-209, WEB-210, ORC-76: the manifests as the installers read them."""
     drivers = {d.name: d for d in installer.load(REPO)}
     assert sorted(drivers) == ["cli", "orchestrator", "web"]
     cli, orchestrator, web = drivers["cli"], drivers["orchestrator"], drivers["web"]
@@ -612,7 +612,7 @@ def test_the_drivers_here_declare_what_they_want_installed():
         ("claude-sandbox-orchestrator.service", "serve.sh", True)]
     assert [(it["name"], it["command"]) for it in web.get("launchers")] == [("claude-sandbox-web", "serve.sh")]
     assert [(u["name"], u["command"], u["system"]) for u in web.get("units")] == [("claude-sandbox-web.service", "serve.sh", False)]
-    assert web.manifest["skipFlag"] == "--no-web"
+    assert "skipFlag" not in json.loads((REPO / "drivers/web/driver.json").read_text())  # --skip web alone (INST-26)
     [bind] = web.get("flags")
     assert bind["name"] == "--bind" and bind["unitArgs"] == {
         "unit": "claude-sandbox-web.service", "args": ["--bind", "{value}", "--insecure-no-login"]}
@@ -636,9 +636,9 @@ def test_a_plain_install_installs_every_driver_here(host):
     assert f"npm in {REPO}/web" in done.log and "npm run build" in done.log
 
 
-# Two drivers of a checkout of their own: `a` with a hook, a flag to its unit and a flag that skips
-# it; `b` with a unit that may run as a system unit; `c` without a manifest.
-A = {"name": "a", "skipFlag": "--no-a",
+# Two drivers of a checkout of their own: `a` with a hook and a flag to its unit; `b` with a unit
+# that may run as a system unit; `c` without a manifest.
+A = {"name": "a",
      "flags": [{"name": "--a-opt", "value": "V", "help": "a's option",
                 "unitArgs": {"unit": "a.service", "args": ["--opt", "{value}"]}}],
      "launchers": [{"name": "a-cmd", "command": "run.sh"}],
@@ -727,11 +727,11 @@ def test_a_skipped_driver_gets_nothing_and_keeps_what_an_earlier_run_installed(h
     assert calls(done, "hook b")
 
 
-def test_a_drivers_skip_flag_skips_it_and_a_flag_of_a_skipped_driver_is_ignored_and_said(host):
-    """INST-52, INST-55."""
+def test_a_flag_of_a_skipped_driver_is_ignored_and_said(host):
+    """INST-26, INST-55."""
     session(host)
     root = drivers(host)
-    done = host.run(root / "install.sh", "--yes", "--no-a", "--a-opt", "v")
+    done = host.run(root / "install.sh", "--yes", "--skip", "a", "--a-opt", "v")
     assert done.returncode == 0, done.stdout + done.stderr
     assert "--a-opt is the a driver's, which is skipped: ignored." in done.stderr
     assert calls(done, "hook a") == [] and not (host.user_units() / "a.service").exists()
@@ -741,6 +741,7 @@ def test_a_drivers_skip_flag_skips_it_and_a_flag_of_a_skipped_driver_is_ignored_
 @pytest.mark.parametrize("args, says", [
     (["--skip", "zzz"], "--skip zzz: no such driver; the drivers under drivers/ are: a, b, c"),  # INST-53
     (["--zzz"], "Unknown argument: --zzz"),  # INST-61
+    (["--no-a"], "Unknown argument: --no-a"),  # INST-61: no flag skips a driver but --skip
     (["--a-opt"], "--a-opt needs V."),  # INST-61
 ])
 def test_what_install_sh_does_not_take_stops_it_before_anything_changes(host, args, says):
@@ -748,6 +749,13 @@ def test_what_install_sh_does_not_take_stops_it_before_anything_changes(host, ar
     root = drivers(host)
     done = host.run(root / "install.sh", "--yes", *args)
     assert done.returncode == 1 and says in done.stderr
+    assert done.log == [] and not (host.tmp / "home").exists()
+
+
+def test_no_web_is_no_argument_of_install_sh(host):
+    """INST-61: the web driver is skipped with --skip web alone; --no-web is nobody's flag."""
+    done = host.run(REPO / "install.sh", "--yes", "--no-web")
+    assert done.returncode == 1 and "Unknown argument: --no-web" in done.stderr
     assert done.log == [] and not (host.tmp / "home").exists()
 
 
@@ -760,6 +768,7 @@ def test_what_install_sh_does_not_take_stops_it_before_anything_changes(host, ar
      "drivers/a/driver.json and drivers/b/driver.json both declare the unit b.service"),
     (A, {**B, "flags": [{"name": "--a-opt"}]}, "drivers/a/driver.json and drivers/b/driver.json both declare the flag --a-opt"),
     (A, {**B, "flags": [{"name": "--dev"}]}, "drivers/b/driver.json declares the flag --dev, which is install.sh's own"),
+    ({**A, "skipFlag": "--no-a"}, B, "drivers/a/driver.json: the manifest has no key skipFlag"),  # INST-59: --skip alone
 ])
 def test_a_manifest_that_is_none_or_that_clashes_stops_install_sh_before_anything_changes(host, a, b, says):
     """INST-59, INST-60."""
@@ -777,7 +786,7 @@ def test_help_lists_the_drivers_flags_with_their_driver_and_help(host):
     lines = done.stdout.splitlines()
     assert any(it.split()[:3] == ["--a-opt", "V", "[a]"] and it.endswith("a's option") for it in lines)
     assert any(it.split()[:2] == ["--b-switch", "[b]"] and it.endswith("b's switch") for it in lines)
-    assert any(it.split()[:2] == ["--no-a", "[a]"] for it in lines) and "--skip DRIVER" in done.stdout
+    assert "--no-a" not in done.stdout and "--skip DRIVER" in done.stdout
 
 
 def test_a_user_unit_runs_with_install_sh_s_path(host):

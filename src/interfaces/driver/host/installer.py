@@ -41,7 +41,7 @@ UNIT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.service")
 AFTER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@:-]*")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
-TOP_KEYS = {"name", "description", "skipFlag", "flags", "launchers", "units"}
+TOP_KEYS = {"name", "description", "flags", "launchers", "units"}
 LAUNCHER_KEYS = {"name", "command"}
 UNIT_KEYS = {"name", "description", "command", "after", "system"}
 FLAG_KEYS = {"name", "value", "help", "unitArgs"}
@@ -126,8 +126,6 @@ def check(path: str, data) -> dict:
     for key in ("name", "description"):
         if key in data:
             _text(path, key, data[key], multiline=True)
-    if "skipFlag" in data:
-        _match(path, "skipFlag", data["skipFlag"], FLAG, "a flag (--name)")
     launchers, units, flags = [], [], []
     for i, la in enumerate(_list(path, "launchers", data.get("launchers", []))):
         where = f"launchers[{i}]"
@@ -165,11 +163,11 @@ def check(path: str, data) -> dict:
             flag["unitArgs"] = {"unit": ua["unit"], "args": args}
         flags.append(flag)
     for what, names in (("launcher", [it["name"] for it in launchers]), ("unit", unit_names),
-                        ("flag", [f["name"] for f in flags] + ([data["skipFlag"]] if "skipFlag" in data else []))):
+                        ("flag", [f["name"] for f in flags])):
         twice = sorted({n for n in names if names.count(n) > 1})
         if twice:
             raise Refused(f"{path}: the {what} {twice[0]} is declared twice")
-    return {"name": data.get("name", ""), "description": data.get("description", ""), "skipFlag": data.get("skipFlag"),
+    return {"name": data.get("name", ""), "description": data.get("description", ""),
             "launchers": launchers, "units": units, "flags": flags}
 
 
@@ -192,8 +190,6 @@ def load(root: Path) -> list[Driver]:
     for d in drivers:
         declared = [("launcher", it["name"]) for it in d.get("launchers")] + [("unit", u["name"]) for u in d.get("units")]
         declared += [("flag", f["name"]) for f in d.get("flags")]
-        if d.manifest and d.manifest["skipFlag"]:
-            declared.append(("flag", d.manifest["skipFlag"]))
         for what, name in declared:
             if what == "flag" and name in OWN_FLAGS:
                 raise Refused(f"{d.path} declares the flag {name}, which is install.sh's own")
@@ -223,8 +219,6 @@ def parse(drivers: list[Driver], argv: list[str]) -> Args:
     for d in drivers:
         for f in d.get("flags"):
             by_flag[f["name"]] = (d, f)
-        if d.manifest and d.manifest["skipFlag"]:
-            by_flag[d.manifest["skipFlag"]] = (d, None)
     given: list[tuple[Driver, dict, str]] = []
     i = 0
     while i < len(argv):
@@ -253,9 +247,7 @@ def parse(drivers: list[Driver], argv: list[str]) -> Args:
             i += 1
         elif arg in by_flag:
             d, f = by_flag[arg]
-            if f is None:  # its driver's skip flag (INST-52)
-                a.skip.append(d.name)
-            elif f["value"] is not None:
+            if f["value"] is not None:
                 given.append((d, f, value(f["value"])))
                 i += 1
             else:
@@ -287,8 +279,6 @@ def flags_help(drivers: list[Driver]) -> str:
     """The flags the drivers declare, each with its driver's name and its help (INST-62)."""
     rows = []
     for d in drivers:
-        if d.manifest and d.manifest["skipFlag"]:
-            rows.append((d.manifest["skipFlag"], f"[{d.name}] skip the {d.name} driver: --skip {d.name}"))
         for f in d.get("flags"):
             rows.append((f["name"] + (f" {f['value']}" if f["value"] else ""), f"[{d.name}] {f['help']}".rstrip()))
     if not rows:

@@ -412,6 +412,16 @@ def test_copilot_is_started_as_the_terminal_would_and_its_events_become_chat_eve
     b.close()
 
 
+def test_copilot_says_when_its_models_cannot_be_listed_and_runs_on(tmp_path, bridge):
+    b = bridge("copilot", tmp_path, COPILOT_TURN, FAKE_MODELS_ERROR="offline")
+    ready = b.until(lambda e: e["type"] == "ready")
+    assert {"type": "notice", "level": "warning", "text": "Could not list Copilot's models: offline"} in b.events
+    assert ready["models"] == [] and ready["model"] == "gpt-test"
+    b.say(type="prompt", text="do it")
+    assert b.until(lambda e: e["type"] == "turn")
+    b.close()
+
+
 def test_copilots_question_waits_for_the_pages_answer(tmp_path, bridge):
     b = bridge("copilot", tmp_path, [{"ask": {"question": "Red or blue?", "choices": ["Red", "Blue"]}}])
     b.until(lambda e: e["type"] == "ready")

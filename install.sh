@@ -3,14 +3,13 @@
 # creates the Python environment (uv), and installs every driver under drivers/ (but those skipped)
 # as its driver.json declares: its install hook (setup.sh), its commands in ~/.local/bin, its systemd
 # units. What the host needs machine-wide (packages, Docker, Sysbox, Docker's build cache) is
-# install-host.sh's, run as root: this names what is missing and the command, and never calls sudo
-# but to offer that command where sudo works without a password.
+# install-host.sh's, run as root first (sudo ./install-host.sh --user you): this names what is
+# missing with that command, and never calls sudo.
 #
 #   ./install.sh [--yes] [--dev] [--skip DRIVER]... [--no-launchers] [--group NAME [--project DIR]...] [DRIVER FLAGS]
 #
 #   --yes           install what is missing without asking: uv (and what a driver's hook installs,
-#                   such as Node) into your home; where sudo works without a password, the host's
-#                   part first (sudo ./install-host.sh --user you)
+#                   such as Node) into your home
 #   --dev           also what the tests need: pytest, Playwright and its Chromium
 #   --skip DRIVER   install nothing of the driver drivers/DRIVER (repeatable); what an earlier run
 #                   installed of it stays as it is
@@ -28,7 +27,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 installer="$here/src/interfaces/driver/host/installer.py"
 
 usage() {
-  sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   local flags
   flags=$(python3 -I "$installer" help "$here" 2>/dev/null) && [ -n "$flags" ] && printf '\n%s\n' "$flags"
   exit "${1:-0}"
@@ -66,11 +65,9 @@ confirm() {
   case "$answer" in y|Y|yes|Yes) return 0 ;; *) return 1 ;; esac
 }
 
-# What install-host.sh provides, machine-wide and as root. This script never installs it itself: it
-# names what is missing with the command that does. With sudo that works without asking (a personal
-# machine), it offers to run that command first, and with --yes runs it.
-host_cmd=("$here/install-host.sh" --user "$(id -un)")
-host_hint="sudo ${host_cmd[*]}"
+# What install-host.sh provides, machine-wide and as root. This script never installs it itself, nor
+# runs install-host.sh, nor calls sudo: it names what is missing with the command that does (INST-21).
+host_hint="sudo $here/install-host.sh --user $(id -un)"
 daemon_json=${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}
 # Docker as the sandboxes reach it: through install-host.sh's broker where it is set up (#156).
 host_info() { python3 "$here/src/orchestration/host/sandbox_docker.py" host.info 2>/dev/null; }
@@ -102,20 +99,8 @@ why() {
 step "Checking what the host needs"
 [ "$(uname -s)" = Linux ] || warn "Only Linux hosts are tested; on $(uname -s) some plugins' host stages may not work."
 check_host
-if [ "$(uname -s)" = Linux ] && [ $((${#MISSING[@]} + ${#LACKING[@]})) -gt 0 ]; then
-  gaps=$(printf '%s, ' ${MISSING[@]+"${MISSING[@]}"} ${LACKING[@]+"${LACKING[@]}"}); gaps=${gaps%, }
-  if [ "$(id -u)" = 0 ]; then run_host=("${host_cmd[@]}")
-  elif have sudo && sudo -n true 2>/dev/null; then run_host=(sudo "${host_cmd[@]}")
-  else run_host=()
-  fi
-  if [ ${#run_host[@]} -gt 0 ] && confirm "The host lacks $gaps. Set it up with: $host_hint ?"; then
-    "${run_host[@]}" || die "install-host.sh failed: see the error above."
-    check_host
-  fi
-fi
 for cmd in git jq curl docker; do have "$cmd" && ok "$cmd"; done
 for gap in ${MISSING[@]+"${MISSING[@]}"}; do warn "$gap is missing: $(why "$gap")."; done
-for gap in ${LACKING[@]+"${LACKING[@]}"}; do warn "$gap is not set up: $(why "$gap")."; done
 if have sysbox-runc && have docker && ! sysbox_registered; then
   warn "sysbox-runc is installed but this Docker daemon does not list it as a runtime: the permissions plugin's docker option will refuse to start. Docker Desktop's daemon cannot use it; use Docker Engine on this host, or switch the permissions plugin's docker option off in your projects."
 fi
@@ -130,9 +115,10 @@ if [ ${#MISSING[@]} -gt 0 ]; then
   fi
   die "Missing: ${MISSING[*]}. Install them and run ./install.sh again."
 fi
-if [ ${#LACKING[@]} -gt 0 ]; then
-  warn "To set up ${LACKING[*]}, run: $host_hint"
-fi
+# LACKING, what install-host.sh provides but this can do without (worse): said with its command, and
+# the install goes on. To have it stop instead (INST-21 read so), make the last line's `warn` a `die`.
+for gap in ${LACKING[@]+"${LACKING[@]}"}; do warn "$gap is not set up: $(why "$gap")."; done
+[ ${#LACKING[@]} -eq 0 ] || warn "To set up ${LACKING[*]}, run: $host_hint"
 
 step "Python environment (uv)"
 if ! have uv; then

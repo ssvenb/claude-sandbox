@@ -1,5 +1,5 @@
 """install-host.sh and install.sh (#151): the machine-wide setup as root, and the per-user install
-without root, which never calls sudo but to run install-host.sh where sudo works without asking.
+without root, which never calls sudo: it names install-host.sh's command for what the host lacks.
 Every command either touches is stood in for, so nothing here changes the machine."""
 import json
 import os
@@ -459,8 +459,8 @@ def test_what_is_missing_is_named_with_the_install_host_command(host):
     assert done.returncode == 1
     assert "jq is missing" in done.stderr and "docker is missing" in done.stderr
     assert "Missing: jq docker" in done.stderr and f"run: sudo {HOST_CMD}" in done.stderr
-    # Nothing tried: sudo only asked whether it works, no package manager, not halfway into the install.
-    assert calls(done, "sudo", "apt-get", "usermod", "uv") == ["sudo -n true"]
+    # Nothing tried: no sudo, no package manager, not halfway into the install.
+    assert calls(done, "sudo", "apt-get", "usermod", "uv") == []
     assert "Python environment" not in done.stdout
 
 
@@ -469,19 +469,18 @@ def test_a_small_build_cache_is_said_with_the_install_host_command_and_left_alon
     done = host.install()
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Docker's build cache is not set up" in done.stderr and f"run: sudo {HOST_CMD}" in done.stderr
-    assert done.keep == "2GB" and [c for c in calls(done, "sudo", "systemctl") if not c.startswith(("systemctl --user", "systemctl cat "))] == ["sudo -n true"]
+    assert done.keep == "2GB" and [c for c in calls(done, "sudo", "systemctl") if not c.startswith(("systemctl --user", "systemctl cat "))] == []
 
 
-def test_with_yes_and_working_sudo_it_runs_install_host_for_this_user_first(host):
-    host.cache("2GB")
-    # sudo that works without asking; "running" install-host.sh sets the host up.
-    host.stub("sudo", f'[ "$1" = -n ] && exit 0\ncp "{host.stubs}/git" "{host.stubs}/jq"\n'
-                      f'echo \'{{"builder": {{"gc": {{"defaultKeepStorage": "40GB"}}}}}}\' >"{host.daemon}"\n')
+def test_with_working_sudo_a_missing_tool_still_stops_it_naming_install_host(host):
+    """INST-21, INST-20: install.sh never runs install-host.sh, not even with --yes and a sudo that
+    asks no password; it stops, naming the command, and changes nothing."""
+    host.stub("sudo", "exit 0\n")
     done = host.install(missing=("jq",))
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert calls(done, "sudo") == ["sudo -n true", f"sudo {HOST_CMD}"]
-    assert done.log.index(f"sudo {HOST_CMD}") < next(i for i, c in enumerate(done.log) if c.startswith("uv sync"))
-    assert "is missing" not in done.stderr and "not set up" not in done.stderr
+    assert done.returncode == 1
+    assert "jq is missing" in done.stderr and f"run: sudo {HOST_CMD}" in done.stderr
+    assert calls(done, "sudo", "uv", "apt-get") == []
+    assert not environment_file(host).exists() and "Python environment" not in done.stdout
 
 
 def node(host):

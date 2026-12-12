@@ -14,6 +14,9 @@ token — and each run works on its own
 ## Quick start
 
 ```bash
+sudo ./install-host.sh --user "$USER"   # once, as root: Docker, Sysbox, git, jq, curl, python3, the
+                          # build cache, the Docker broker; install.sh needs it run first, and never
+                          # runs it (nor sudo) itself: it stops, naming it, where the host lacks it
 ./install.sh              # once: checks the host, creates the uv environment, installs every driver
                           # under drivers/ as its driver.json declares: builds the web UI, links
                           # `claude-sandbox` and `claude-sandbox-web` into ~/.local/bin, registers
@@ -52,7 +55,7 @@ claude-sandbox --stop a1b2c3                       # stop one, and forget it
 
 The host needs Docker (with [Sysbox](https://github.com/nestybox/sysbox) for the `permissions`
 plugin's `docker` option), `git`, `jq`, `curl`, [uv](https://docs.astral.sh/uv/) and Node 20.19+.
-`sudo ./install-host.sh --user NAME` sets up the machine, `./install.sh` (as NAME) the rest:
+`sudo ./install-host.sh --user NAME` sets up the machine, first, then `./install.sh` (as NAME) the rest:
 every driver under `drivers/` (`--skip DRIVER` leaves one out, `--skip web` the web UI's; `--bind HOST`
 has the web UI's service listen on HOST without a login, for as long as the last run was given it). Where NAME has no
 systemd user session (the web UI a system service, say), add `--checkout DIR` (NAME's checkout):

@@ -1,7 +1,9 @@
 """src/services/credentials/host/credentials.sh: short-lived credentials, registered by a plugin's
 or an agent's host stage, minted once every host stage is done, refreshed for the life of the run
 and mounted read-only at /run/credentials."""
+import builtins
 import os
+import subprocess
 import time
 
 import pytest
@@ -85,15 +87,44 @@ def test_refresher_follows_the_wall_clock(sb):
 
 
 
+def _gone(pid):
+    """Whether a process is gone, or a zombie no one reaped. Reaped before the open: no such file;
+    after it, before the read: ESRCH (#338)."""
+    try:
+        with open(f"/proc/{pid}/status") as f:
+            return "\nState:\tZ" in f.read()
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+
+
+def test_a_process_reaped_between_gone_opening_its_status_and_reading_it_is_gone(monkeypatch):
+    """#338: /proc/PID/status opened while the process lives and read once it is reaped fails with
+    ESRCH (ProcessLookupError), not FileNotFoundError: that, too, is a process gone."""
+    child = subprocess.Popen(["/bin/sleep", "60"])
+    try:
+        assert not _gone(child.pid)
+
+        def opened_then_reaped(path, *args, **kwargs):
+            f = builtins.open(path, *args, **kwargs)
+            child.kill()
+            child.wait()
+            return f
+        monkeypatch.setitem(globals(), "open", opened_then_reaped)
+        assert _gone(child.pid)
+    finally:
+        child.kill()
+        child.wait()
+
+
 def test_the_refresher_stops_with_the_stages_shell_even_if_it_was_killed(sb):
     """kill -9 leaves no exit hook to run: the refresher notices its shell is gone."""
     sb.stub("sleep", "/bin/sleep 0.05\n")
     pid = sb.tmp / "pid"
     sb.bash(CREDS + f'mint() {{ echo t; }}\nregister_credential tok 60 mint\ncredentials_start\n'
             f'echo "$CREDENTIALS_PID" >{pid}\nkill -9 $$')
-    status = f"/proc/{pid.read_text().strip()}/status"
+    refresher = int(pid.read_text().strip())
     for _ in range(100):
-        if not os.path.exists(status) or "\nState:\tZ" in open(status).read():
+        if _gone(refresher):
             break
         time.sleep(0.05)
     else:

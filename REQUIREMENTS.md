@@ -32,6 +32,9 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md); the security requirements a
 ### Host prerequisites
 
 - **INST-08** The sandbox shall require on the host only Docker and the common tools that `install-host.sh` and `install.sh` set up.
+- **INST-99** The sandbox shall need no bash on the host to start, resume, attach to or stop a session, or to run the web UI server, the delegation service, the session daemon or the polling service: bash is needed only by the installation (INST-100).
+- **INST-100** The host side of the sandbox shall contain no shell script other than the installation's (`install.sh`, `install-host.sh`, a driver's install hook such as `drivers/web/setup.sh`, and `src/orchestration/host/configure-build-cache.sh`) and the launchers `run.sh` (`drivers/cli/run.sh`), `drivers/web/serve.sh` and `drivers/orchestrator/serve.sh`: everything else that runs on the host is Python.
+- **INST-101** The launchers `drivers/cli/run.sh`, `drivers/web/serve.sh` and `drivers/orchestrator/serve.sh` shall run under POSIX `sh` (no bash) and do nothing but start their program in the sandbox's Python environment.
 - **INST-09** Where the `permissions` plugin's `docker` option is on (off by default), the sandbox shall require Docker's [Sysbox](https://github.com/nestybox/sysbox) runtime on the host.
 
 ### install-host.sh
@@ -355,8 +358,8 @@ prefix = run.config(".branchPrefix", "")
 - **SET-31** The sandbox shall take from the environment only where its files are: `SANDBOX_PROJECTS_DIR` (default `~/.config/claude-sandbox/projects`) and `SANDBOX_AUTH_FILE` (default `~/.config/claude-sandbox/auth.json`, see [Authentications](#authentications)).
 - **SET-32** When the web UI starts `run.sh`, the web UI shall set `SANDBOX_WEB_BIND` (the address it listens on) and `SANDBOX_WEB_NAME` (the host name its `--bind` gave for it).
 - **SET-33** Plugins that publish what a session serves shall default to the host name in `SANDBOX_WEB_NAME`.
-- **SET-34** Where the web UI is served through `serve-oauth.sh`, the web UI shall set `SANDBOX_WEB_SUBDOMAINS=1`.
-- **SET-40** Where the web UI is served through `serve-oauth.sh`, the web UI shall serve what a session serves through its subdomains, behind its sign-in.
+- **SET-34** Where the web UI is served through `serve-oauth.py`, the web UI shall set `SANDBOX_WEB_SUBDOMAINS=1`.
+- **SET-40** Where the web UI is served through `serve-oauth.py`, the web UI shall serve what a session serves through its subdomains, behind its sign-in.
 
 ### Mounts and ownership
 
@@ -391,24 +394,24 @@ claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR: th
 
 ### Google sign-in
 
-- **WEB-15** When `drivers/web/serve-oauth.sh` is run, it shall run the web UI server on `127.0.0.1:8786` (overridable by `SANDBOX_WEB_UPSTREAM_PORT`) and [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) (installed separately) on `0.0.0.0:4180` in front of it with Google sign-in.
+- **WEB-15** When `drivers/web/serve-oauth.py` is run, it shall run the web UI server on `127.0.0.1:8786` (overridable by `SANDBOX_WEB_UPSTREAM_PORT`) and [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) (installed separately) on `0.0.0.0:4180` in front of it with Google sign-in.
 
 ```bash
 export OAUTH2_PROXY_CLIENT_ID=... OAUTH2_PROXY_CLIENT_SECRET=... \
        OAUTH2_PROXY_COOKIE_SECRET=$(openssl rand -hex 16)
-drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levatioai.com] [-- oauth2-proxy flag...]
+drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levatioai.com] [-- oauth2-proxy flag...]
 ```
 
-- **WEB-16** `serve-oauth.sh` shall take the OAuth client from `OAUTH2_PROXY_CLIENT_ID`, `OAUTH2_PROXY_CLIENT_SECRET` and `OAUTH2_PROXY_COOKIE_SECRET`, the public host name from `--host`, the proxy port from `--port` (default `4180`), the permitted email domain from `--domain` (default `levatioai.com`).
-- **WEB-120** `serve-oauth.sh` shall pass any arguments after `--` on to oauth2-proxy.
-- **WEB-17** While behind `serve-oauth.sh`, the web UI shall let through only accounts of the one configured email domain.
+- **WEB-16** `serve-oauth.py` shall take the OAuth client from `OAUTH2_PROXY_CLIENT_ID`, `OAUTH2_PROXY_CLIENT_SECRET` and `OAUTH2_PROXY_COOKIE_SECRET`, the public host name from `--host`, the proxy port from `--port` (default `4180`), the permitted email domain from `--domain` (default `levatioai.com`).
+- **WEB-120** `serve-oauth.py` shall pass any arguments after `--` on to oauth2-proxy.
+- **WEB-17** While behind `serve-oauth.py`, the web UI shall let through only accounts of the one configured email domain.
 - **WEB-18** The OAuth client shall be a Google Cloud *Web application* client with the redirect URI `https://<host>/oauth2/callback`, created in the Console (Google Auth Platform → Clients), since Google has no API, and so no Terraform resource, for these clients.
 - **WEB-121** Where the OAuth client's consent screen is of type **Internal**, Google's sign-in shall keep out every account outside the Workspace.
 - **WEB-19** Since oauth2-proxy sets its cookie `Secure`, the signed-in web UI shall be served over HTTPS, either behind a TLS proxy or by passing `-- --https-address=:443 --tls-cert-file=... --tls-key-file=...`.
 
 ### Demo servers behind sign-in
 
-- **WEB-20** While behind `serve-oauth.sh`, the web UI shall serve each session's demo server (see [Dev server](#dev-server)) behind the same sign-in on its own subdomain `https://<RUN_ID>-<port>.<host>/`, which requires a DNS record and TLS certificate for `*.<host>` (over NetBird: a wildcard DNS record for the peer's address).
+- **WEB-20** While behind `serve-oauth.py`, the web UI shall serve each session's demo server (see [Dev server](#dev-server)) behind the same sign-in on its own subdomain `https://<RUN_ID>-<port>.<host>/`, which requires a DNS record and TLS certificate for `*.<host>` (over NetBird: a wildcard DNS record for the peer's address).
 - **WEB-21** The sign-in proxy shall set its cookie for the whole domain, keeping the name `_oauth2_proxy`.
 - **WEB-23** The demo servers shall listen on `127.0.0.1` only, whatever address the web UI server has.
 - **WEB-24** The web UI server shall pass the Host header through to the demo unchanged, so a demo that checks it must accept the subdomain.
@@ -441,7 +444,7 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **WEB-32** Each running session's window shall say what it was asked and what it is doing right now and, top right, its stop button.
 - **WEB-163** Where a running session's branch has an open pull request, the dashboard shall show the pull request, with its CI status as the project's view last had it (POLL-13), on that branch's heading in running now.
 - **WEB-229** Where a running session has a demo (DEV-74), the dashboard shall show a **demo** tag on the heading of the session's branch in running now, beside the pull request's (WEB-163).
-- **WEB-230** When the user clicks a branch's **demo** tag, the web UI shall open the demo at the address the demo button in the session's chat opens (behind `serve-oauth.sh`, the demo's subdomain, WEB-20).
+- **WEB-230** When the user clicks a branch's **demo** tag, the web UI shall open the demo at the address the demo button in the session's chat opens (behind `serve-oauth.py`, the demo's subdomain, WEB-20).
 - **WEB-231** While a running session with a demo has no branch known (WEB-166), the dashboard shall show no **demo** tag for it, neither on a heading nor in the session's window, until its branch is known: the demo button in the session's chat (DEV-60) reaches the demo meanwhile.
 - **WEB-164** The dashboard shall list a project's branches in running now by the latest start of their running sessions, newest first.
 - **WEB-165** The dashboard shall list a branch's running sessions with those waiting on the user's answer first, then working, starting and idle ones, the newer first within each.
@@ -663,6 +666,23 @@ drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levati
 - **AGT-04** When the image is built, the sandbox shall ship every agent's files in the image but run only the selected agent's `install.sh`, so that an unused agent's binaries stay out of the image.
 - **AGT-05** The sandbox shall tag the image per agent, so that switching between agents does not rebuild the image.
 
+### The agent interface
+
+An agent's host side is Python: its `agent.py`, whose `register(api)` declares its host hooks, as a
+plugin's `plugin.py` does. Its container side stays shell (`install.sh`, `agent-init.sh`, `launch.sh`).
+See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
+
+- **AGT-74** The sandbox shall call the running agent's `agent.py` `register(api)` and take the agent's host hooks from what `register` registered alone.
+- **AGT-75** When a run starts, the sandbox shall run the agent's home hooks (`api.on_home`) before any plugin's host stage.
+- **AGT-76** When every enabled plugin's host stage is done, the sandbox shall run the agent's host hooks (`api.on_start`), before the functions registered with `after_host_stages` (PLG-19).
+- **AGT-77** The sandbox shall give the agent's home and host hooks the same `run` it gives a `plugin.py`'s host hooks (PLG-21: `pass_env`, `pass_value`, `pass_mount`, `on_exit`, `after_host_stages`, `credential_proxy_serve`, `die` and the rest), each with the same effect, plus `agent_auth_provided` (whether a plugin called `agent_auth_provide` in this run).
+- **AGT-78** When a sign-in of the agent on the dashboard has succeeded, the sandbox shall run the agent's after-sign-in hooks (`api.after_sign_in`), if it registered any.
+- **AGT-79** When a run is deleted for good (its last session deleted in the web UI), the sandbox shall run the agent's forget-run hooks (`api.forget_run`) with the run's RUN_ID, if it registered any.
+- **AGT-80** If the agent's `register(api)` or one of its home or host hooks raises an exception or calls `die`, then run.sh shall stop the run with an error message naming the agent and the exception's message.
+- **AGT-81** If an agent's after-sign-in or forget-run hook raises an exception, then the sandbox shall report the hook as failed, leaving the sign-in signed in and the run deleted.
+- **AGT-82** Every agent under `agents/` shall have its host side in its `agent.py` alone: none shall have a `home.sh`, `host.sh`, `after-sign-in.sh` or `forget-run.sh`.
+- **AGT-83** If an agent has a `home.sh`, `host.sh`, `after-sign-in.sh` or `forget-run.sh`, then the sandbox shall refuse to load it, naming the file and saying that an agent's host side is its `agent.py`.
+
 ### claude
 
 - **AGT-06** The claude agent shall take its credentials either from a `claude-token` authentication named by `CLAUDE_AUTH`, or from the user's login with `CLAUDE_HOME_MOUNT`.
@@ -814,25 +834,28 @@ about, and keeps each project's **view**: what the dashboard draws beyond the se
 A plugin's host side is Python: its `plugin.py`, whose `register(api)` declares what the plugin does
 on the host (its host hooks, its sources and actions for the project's view). Its container side
 stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
-[ARCHITECTURE.md](ARCHITECTURE.md#pluginpy--the-host-side-in-python).
+[ARCHITECTURE.md](ARCHITECTURE.md#pluginpy--registerapi).
 
 - **PLG-14** Where a plugin has a `plugin.py`, the sandbox shall call its `register(api)` and take the plugin's host hooks, sources, actions, tie and map filters and declarations from what `register` registered alone.
 - **PLG-16** If a plugin's `register(api)` raises an exception while a run starts, then run.sh shall stop the run with an error message naming the plugin and the exception's message.
 - **PLG-17** If a plugin's `register(api)` raises an exception while the polling service describes a project, then the project's view shall carry a note naming the plugin and the exception's message, and the other plugins' parts shall be shown.
 - **PLG-18** The sandbox shall run every enabled plugin's host stage (its `plugin.py`'s `on_start` hooks) in priority order (lower first, ties by name).
-- **PLG-19** When every host stage is done, the sandbox shall run the functions registered with `after_host_stages` (by a `plugin.py` or an agent's `host.sh`) in the order they were registered, before the image is built.
+- **PLG-19** When every host stage is done, the sandbox shall run the functions registered with `after_host_stages` (by a `plugin.py` or an agent's `agent.py`) in the order they were registered, before the image is built.
 - **PLG-20** When the run's container is gone, the sandbox shall run the functions registered with `on_exit`, whether the run ended, failed or was interrupted.
 
-  Note: a `plugin.py`'s `on_exit` hooks run in the run's own process. They run when the run ends, fails or is
-  interrupted (SIGINT, SIGTERM, SIGHUP), but not when that process is killed with SIGKILL: then the Python exit hooks
-  do not run, and the run's container keeps running (the Docker client only detaches) until the session is stopped
-  (the session daemon removes it) or it is removed by hand. Bash `on_exit` hooks (e.g. the agents'
-  `home.sh` prune) still run, because the stage's bash outlives that process. An exit hook is therefore best-effort:
-  a plugin shall leave only bounded or self-expiring leftovers where it does not run (netbird NB-05, dev-server
-  DEV-61; gcp-vm's broker watches the run's process instead, VM-81).
-- **PLG-21** The sandbox shall give a `plugin.py`'s host hooks the host stage's helpers (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `plugin_config`, `die`), each with the effect [ARCHITECTURE.md](ARCHITECTURE.md#the-host-stage-your-user) gives it.
+  Note: every `on_exit` hook, a `plugin.py`'s or an `agent.py`'s, runs in the run's own process: there is no
+  bash stage beside it. They run when the run ends, fails or is interrupted (SIGINT, SIGTERM, SIGHUP; PLG-41,
+  PLG-42), but not when that process is killed with SIGKILL: then no exit hook runs (the claude and copilot agents'
+  prune of the run's home copy included, which the next start or forget-run makes up for), and the run's container
+  keeps running (the Docker client only detaches) until the session is stopped (the session daemon removes it) or
+  it is removed by hand. An exit hook is therefore best-effort: a plugin or agent shall leave only bounded or
+  self-expiring leftovers where it does not run (netbird NB-05, dev-server DEV-61; gcp-vm's broker watches the
+  run's process instead, VM-81).
+- **PLG-41** When the run's host stage receives SIGHUP, SIGINT or SIGTERM, the sandbox shall start running the `on_exit` hooks within 5 s, whatever the stage was doing (a hook, a write to the stage's spec, the wait for the container): no signal waits for an unfinished step.
+- **PLG-42** When the run's last `on_exit` hook after a SIGHUP, SIGINT or SIGTERM has returned, the sandbox shall end the run's host-stage process within 5 s.
+- **PLG-21** The sandbox shall give a `plugin.py`'s host hooks the host stage's helpers (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `plugin_config`, `die`), each with the effect [ARCHITECTURE.md](ARCHITECTURE.md#pluginpy--registerapi) gives it.
 - **PLG-22** If a `plugin.py`'s host hook raises an exception or calls `die`, then run.sh shall stop the run with an error message naming the plugin.
-- **PLG-23** A plugin's source (`api.source(name, seconds, fn)`) shall give its part of the project's view: sections of items, run items, session items, live items, the repo's branches or why they could not be listed, and notes, and its own plugin's status command (`on_status`), by that plugin's name alone, each with the meaning [ARCHITECTURE.md](ARCHITECTURE.md#the-projects-view-your-user) gives it.
+- **PLG-23** A plugin's source (`api.source(name, seconds, fn)`) shall give its part of the project's view: sections of items, run items, session items, live items, the repo's branches or why they could not be listed, and notes, and its own plugin's status command (`on_status`), by that plugin's name alone, each with the meaning [ARCHITECTURE.md](ARCHITECTURE.md#the-projects-view) gives it.
 - **PLG-24** If a source's interval is not a whole number of seconds from 2 to 3600, then the sandbox shall refuse to load the plugin, naming the source.
 - **PLG-25** Where a source declares a timeout, the sandbox shall give each of its calls that long; otherwise 30 s.
 - **PLG-26** If a source's timeout is not a whole number of seconds from 1 to 120, then the sandbox shall refuse to load the plugin, naming the source.
@@ -841,7 +864,7 @@ stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
 - **PLG-29** The sandbox shall apply a plugin's tie filter (`api.tie(jq filter)`) to the items and branches of every plugin of a lower priority, handing each to the run the filter names, as WEB-161..WEB-163 show them.
 - **PLG-30** The sandbox shall apply a plugin's map filter (`api.map(jq filter)`) to every item of the plugins of a lower priority.
 - **PLG-31** The sandbox shall apply the tie and map filters in plugin priority order once every source's last result is in.
-- **PLG-32** The sandbox shall run a `plugin.py`'s declared page commands (`api.command(name, argv)`), servers (`api.server(argv)`) and status commands (`api.on_status(argv)`) as [ARCHITECTURE.md](ARCHITECTURE.md#the-projects-view-your-user) says.
+- **PLG-32** The sandbox shall run a `plugin.py`'s declared page commands (`api.command(name, argv)`), servers (`api.server(argv)`) and status commands (`api.on_status(argv)`) as [ARCHITECTURE.md](ARCHITECTURE.md#the-projects-view) says.
 - **PLG-40** If a plugin declares a status command with `api.on_status` and a source of it returns one too, then the sandbox shall keep the declared one and leave the source's out of the view, with a note naming the plugin and the source.
 
 #### The token interface
@@ -1094,7 +1117,7 @@ The plugin runs the project's server (`.plugins["dev-server"].command`) in the s
 - **DEV-56** The dev-server plugin shall run in the demo container the same `command` as in the sandbox.
 - **DEV-57** When a file the agent edits changes, the dev-server plugin shall restart the demo server, except for changes under `.git`, `node_modules`, `.venv`, `__pycache__` or `dist`.
 - **DEV-58** While the demo server is not running, the dev-server plugin shall try to start it again every 10 seconds.
-- **DEV-59** The dev-server plugin shall publish the demo container's `port` on the host at a free port, on the address the web UI listens on (`SANDBOX_WEB_BIND`; `127.0.0.1` for a run started from a terminal; `127.0.0.1` under `serve-oauth.sh`, whose links are the web UI's subdomains, see [Web UI](#web-ui)).
+- **DEV-59** The dev-server plugin shall publish the demo container's `port` on the host at a free port, on the address the web UI listens on (`SANDBOX_WEB_BIND`; `127.0.0.1` for a run started from a terminal; `127.0.0.1` under `serve-oauth.py`, whose links are the web UI's subdomains, see [Web UI](#web-ui)).
 - **DEV-60** The dev-server plugin shall show the published demo port as a button in the run's chat, and on the dashboard as a **demo** tag on the heading of the run's branch (WEB-229).
 - **DEV-61** When the run ends, the dev-server plugin shall remove the demo container with it.
 

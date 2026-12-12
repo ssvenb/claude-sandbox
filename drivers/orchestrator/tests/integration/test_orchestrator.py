@@ -114,8 +114,9 @@ def test_an_orchestrator_starts_a_session_reads_it_answers_its_question_and_stop
     refusal, failed = world.tool("start_session", project="app", role="coder", task="two")
     assert failed and "the most it may have at once" in refusal
 
-    read = world.until(sid, lambda r: r["question"])
-    assert read["session"]["status"] == "question" and read["question"]["questions"][0]["options"] == ["SQLite", "Postgres"]
+    # The bridge says it asks (the question's event), then that it waits on the answer (its status): two lines.
+    read = world.until(sid, lambda r: r["question"] and r["session"]["status"] == "question")
+    assert read["question"]["questions"][0]["options"] == ["SQLite", "Postgres"]
     assert {"type": "user", "text": "ask which database"} in read["events"]
     world.tool("answer_question", id=sid, question=read["question"]["id"], answers={"Which database?": "Postgres"})
     read = world.until(sid, lambda r: r["session"]["status"] == "idle")
@@ -375,3 +376,23 @@ def test_the_service_refuses_to_start_without_a_safe_environment_file_naming_it(
     assert proc.returncode == 1 and out == ""
     assert err.startswith(f"❌ orchestrator: {file}") and "./install.sh" in err
     assert not (short_tmp / delegation.SERVICE).exists()
+
+
+def test_a_read_says_the_status_its_events_were_in_though_the_session_asks_its_question_during_it(world, monkeypatch):
+    """Issue #331: the read finds the session in the daemon's list while it still starts, and takes
+    its snapshot only once it has asked its question. What it says of it is of that one moment."""
+    (world.tmp / "hold").touch()  # the stand-in's boot waits on it: the session starts until it goes
+    started, _ = world.tool("start_session", project="app", role="coder", task="ask which database")
+    snapshot = world.held.snapshot
+
+    def once_asked(sid):  # the session moves on between the read's list and its snapshot
+        (world.tmp / "hold").unlink(missing_ok=True)
+        for _ in range(750):
+            shot = snapshot(sid)
+            if shot["session"]["status"] == "question":
+                return shot
+            time.sleep(0.02)
+        raise AssertionError(f"never asked: {shot['session']}")
+    monkeypatch.setattr(world.held, "snapshot", once_asked)
+    read, _ = world.tool("read_session", id=started["id"])
+    assert read["question"] and read["session"]["status"] == "question"

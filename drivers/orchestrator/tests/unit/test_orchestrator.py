@@ -38,7 +38,7 @@ class Held:
 
     def snapshot(self, sid):
         s = self.get(sid)
-        return {"events": self.events.get(sid, []), "status": s["status"]}
+        return {"events": self.events.get(sid, []), "status": s["status"], "session": dict(s)}
 
     def run(self, project, kind, run_id, **kw):
         self.asked.append(("run", project, kind, run_id, kw))
@@ -273,6 +273,23 @@ def test_while_it_works_the_last_event_comes_again_as_it_may_still_grow(orch):
     assert first["next"] == 1
     orch.held.events["s1"][1]["text"] = "Working on it."
     assert ask(orch, "read", id="s1", after=first["next"])["events"] == [{"type": "agent", "text": "Working on it."}]
+
+
+def test_a_read_is_of_one_moment_though_the_session_moves_on_between_its_asks_of_the_daemon(orch):
+    """Issue #331: the session asks its question after the driver found it in the daemon's list and
+    before it took its snapshot. The read says what the snapshot does, status and events alike."""
+    orch.held.add("s1", "111111", status="working")
+    asked = {"type": "ask", "id": "q1", "questions": [{"question": "Which?", "options": [{"label": "A"}]}]}
+    snapshot = orch.held.snapshot
+
+    def moved_on(sid):  # the agent asks between the list and the snapshot
+        orch.held.sessions["s1"] = {**orch.held.sessions["s1"], "status": "question"}  # the daemon's answers are copies
+        orch.held.events["s1"] = [asked]
+        return snapshot(sid)
+    orch.held.snapshot = moved_on
+    read = ask(orch, "read", id="s1")
+    assert read["question"]["id"] == "q1" and read["session"]["status"] == "question"
+    assert read["next"] == 1  # nothing streams while it waits on an answer
 
 
 def test_messages_answers_interrupts_and_stops_go_to_its_session(orch):

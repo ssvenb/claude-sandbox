@@ -151,6 +151,8 @@ class Orchestrator:
     def read(self, id, after=None):
         s = self._own(id)
         shot = self.held.snapshot(s["id"])
+        # The session as the snapshot has it, with its events: it may have moved on since the list (issue #331).
+        s = shot.get("session") or s
         events = shot.get("events") or []
         after = min(after or 0, len(events))
         # A block still streaming grows: while it works, the last one comes again next time.

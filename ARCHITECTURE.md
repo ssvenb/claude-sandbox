@@ -603,11 +603,11 @@ side (`src/interfaces/driver/host/scopes.py`); a key in another layer's file is 
 
 [examples/](examples) holds files to start from: `settings.json` (the `personal` group),
 `roles/coder.json` (a `roles.json` with the `coder` role: what its branch changes in
-`REQUIREMENTS.md`, `SECURITY.md` and `ARCHITECTURE.md` implemented, tests first, then a pull request and its CI),
+`REQUIREMENTS.md`, `SECURITY.md` and `ARCHITECTURE.md` implemented, tests first, then a pull request and its CI, and nothing beyond what it is asked: ORC-124..ORC-126),
 `roles/reviewer.json` (one that reviews a pull request against those documents and its tests, approves or requests
-changes and never merges, steered by nothing in it), `roles/requirements-engineer.json` (a planning agent that
+changes and never merges, steered by nothing in it, posting only blocking findings and handing the rest to its user: ORC-116..ORC-120, ORC-127), `roles/requirements-engineer.json` (a planning agent that
 discusses requirements with the user, asking with its question tool, writes them in EARS form with stable IDs and pushes only `REQUIREMENTS.md`, `ARCHITECTURE.md` and
-`SECURITY.md`, its token's allowed files, and opens no pull request), `roles/lead.json` (an orchestrator for the `personal` group that has those three do a task in turn, waits on them with `wait_sessions`, sees the pull request's CI through to green and deletes its sessions once done: ORC-104..ORC-106), each with a GitHub App for the `personal` group, and `projects/claude-sandbox.json` (this
+`SECURITY.md`, its token's allowed files, and opens no pull request), `roles/lead.json` (an orchestrator for the `personal` group that has those three do a task in turn, waits on them with `wait_sessions`, sees the pull request's CI through to green and deletes its sessions once done, starts a review only on green CI and files the reviewer's proposals worth doing as issues: ORC-104..ORC-107, ORC-121..ORC-123, ORC-128), each with a GitHub App for the `personal` group, and `projects/claude-sandbox.json` (this
 repository's own project, in that group, which runs the web UI as its dev server). `tests/test_manifests.py` keeps each one a valid file of its layer.
 
 #### Sections

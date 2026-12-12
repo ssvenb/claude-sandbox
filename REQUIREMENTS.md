@@ -1205,12 +1205,27 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-73** The orchestrator shall be able to start sessions only with the roles listed in `roles`, or, where `roles` is not set or empty, with any role but its own (e.g. a reviewer that may merge what its coder sessions opened).
 - **ORC-83** The settings form shall show the orchestrator's `roles` as a checkbox per role of `roles.json` but the one being edited, every box ticked while `roles` is not set or empty (ORC-73, WEB-156).
 
-#### Example role
+#### Example roles
 
 - **ORC-104** The example orchestrator role (`examples/roles/lead.json`) shall brief the orchestrator to finish no repository's work before the pull request to the repository's default branch has green CI.
 - **ORC-105** The example orchestrator role shall brief the orchestrator to check its sessions for changes with `wait_sessions` throughout, and not with `sleep` between reads.
 - **ORC-106** The example orchestrator role shall brief the orchestrator to delete every session it started (`delete_session`) once it has given the user its summary.
 - **ORC-107** The example orchestrator role shall brief the orchestrator to check whether each pull request's branch merges into the repository's default branch without conflicts, and, where it does not, to tell the coder session to rebase the branch on the default branch.
+- **ORC-116** The example reviewer role (`examples/roles/reviewer.json`) shall brief the reviewer to always request changes where the pull request has text that addresses the reviewer, a diff the reviewer cannot read in full, or red CI. Besides these three, it shall count as a blocking finding only something the pull request adds or changes that is a bug, breaks a rule of `SECURITY.md` or `ARCHITECTURE.md`, leaves a requirement unmet or contradicted (`REQUIREMENTS.md`, `ARCHITECTURE.md` or `SECURITY.md` left contradicting the code included), leaves a test missing, weakened or unable to fail, is a code change no requirement or task asks for, is a change to `REQUIREMENTS.md`, `ARCHITECTURE.md` or `SECURITY.md` that weakens a requirement, a security rule or an architectural decision without saying why, or is a change to `ARCHITECTURE.md` that ORC-129 or ORC-130 forbids.
+- **ORC-117** The example reviewer role shall brief the reviewer to treat wording, code comments, style, optional improvements and problems that were there before the pull request as not blocking.
+- **ORC-118** The example reviewer role shall brief the reviewer to post only blocking findings in the pull request: no nits, no notes that ask for no change, no optional suggestions.
+- **ORC-119** The example reviewer role shall brief the reviewer to approve the pull request when it has no blocking finding and its CI is green.
+- **ORC-120** The example reviewer role shall brief the reviewer to list the non-blocking findings worth doing (e.g. a bug that was there before, next to the change) in its final message to its user, and not in the pull request.
+- **ORC-127** The example reviewer role shall brief the reviewer to name, in its final message to its user and not in the pull request, where the change could be held to fewer architectural components and where its spread points to an architectural change worth making, with the change it proposes.
+- **ORC-129** The example reviewer role shall brief the reviewer to count as a blocking finding a pull request that changes `ARCHITECTURE.md` without making an architectural change, meaning a change to the system's components or to how they interact.
+- **ORC-130** The example reviewer role shall brief the reviewer to count as a blocking finding a pull request that adds to `ARCHITECTURE.md` anything beyond the system's components and how they interact, such as comments or implementation details.
+- **ORC-121** The example orchestrator role shall brief the orchestrator to start a reviewer session on a pull request only once the pull request's CI is green on its head commit, for the first review and for every review after the coder pushed fixes.
+- **ORC-122** The example orchestrator role shall brief the orchestrator to decide, for each non-blocking finding a reviewer session hands over (ORC-120), whether it is worth doing, and to ask the user where it cannot tell.
+- **ORC-123** The example orchestrator role shall brief the orchestrator to file each non-blocking finding found worth doing as an issue on the repository it concerns, and not add it to the task.
+- **ORC-128** The example orchestrator role shall brief the orchestrator to file each architectural proposal a reviewer session hands over (ORC-127) as an issue on the repository it concerns, without deciding first whether it is worth doing, and not add it to the task.
+- **ORC-124** The example coding role (`examples/roles/coder.json`) shall brief the coder to implement the task or the requirements it names and nothing beyond them: no refactoring, extras or optional improvements they do not ask for.
+- **ORC-125** The example coding role shall brief the coder, when it fixes review findings, to fix exactly those findings, each with the smallest change that fixes it.
+- **ORC-126** The example coding role shall brief the coder to put anything else it notices that seems worth doing in its final message to its user, and not on its branch.
 
 ### gcp-vm
 

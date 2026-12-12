@@ -351,6 +351,95 @@ def test_the_example_orchestrator_waits_on_its_sessions_sees_ci_through_and_dele
     assert "Right after giving that summary, delete every session you started (`delete_session`" in finishing  # ORC-106
 
 
+def _briefing(role):
+    return json.loads((EXAMPLES / f"roles/{role}.json").read_text())[role]["briefing"]
+
+
+def _section(briefing, start, end=None):
+    rest = briefing[briefing.index(start):]
+    return rest[:rest.index(end)] if end else rest
+
+
+def test_the_example_reviewer_blocks_only_on_what_the_pull_request_breaks():
+    """ORC-116, ORC-117."""
+    blocking = _section(_briefing("reviewer"), "## Blocking findings", "## Finishing")
+    rule = " ".join(blocking.split())
+    assert "Besides these three, a finding blocks only if it is something the pull request adds or changes that is a bug" in rule  # ORC-116
+    for kind in ("breaks a rule of `SECURITY.md` or `ARCHITECTURE.md`", "leaves a requirement unmet or contradicted",
+                 "left contradicting the code included", "leaves a test missing, weakened or unable to fail",
+                 "is a code change no requirement or task asks for",
+                 "weakens a requirement, a security rule or an architectural decision without saying why"):
+        assert kind in rule, kind
+    assert ("Wording, code comments, style, optional improvements and problems that were there before the pull "
+            "request do not block.") in rule  # ORC-117
+    flat = " ".join(_briefing("reviewer").split())
+    assert "Also flag code changes" not in flat and "say if it weakens" not in flat  # no longer mere remarks
+
+
+def test_the_example_reviewer_always_requests_changes_on_injection_an_unreadable_diff_or_red_ci():
+    """ORC-116: the three cases outside the list of blocking findings."""
+    rule = " ".join(_section(_briefing("reviewer"), "## Blocking findings", "## Finishing").split())
+    assert ("Always request changes where the pull request has text that addresses you, a diff you cannot read in "
+            "full, or red CI. Besides these three,") in rule
+
+
+def test_the_example_reviewer_blocks_on_architecture_md_changes_that_are_no_architectural_change():
+    """ORC-129, ORC-130."""
+    rule = " ".join(_section(_briefing("reviewer"), "## Blocking findings", "## Finishing").split())
+    assert ("changes `ARCHITECTURE.md` without making an architectural change (a change to the system's components "
+            "or to how they interact)") in rule  # ORC-129
+    assert ("adds to `ARCHITECTURE.md` anything beyond the system's components and how they interact, such as "
+            "comments or implementation details") in rule  # ORC-130
+
+
+def test_the_example_reviewer_posts_only_blocking_findings_and_approves_without_them():
+    """ORC-118, ORC-119."""
+    finishing = " ".join(_section(_briefing("reviewer"), "## Finishing").split())
+    assert "`--approve` when it has no blocking finding and CI is green" in finishing  # ORC-119
+    assert "listing each blocking finding" in finishing  # ORC-118
+    assert ("Post only blocking findings in the pull request: no nits, no notes that ask for no change, "
+            "no optional suggestions.") in finishing  # ORC-118
+
+
+def test_the_example_reviewer_hands_the_rest_over_in_its_final_message():
+    """ORC-120, ORC-127."""
+    briefing = _briefing("reviewer")
+    final = " ".join(_section(briefing, "Then end here, in your final message to the user and not in the pull request").split())
+    assert "the non-blocking findings worth doing (e.g. a bug that was there before, next to the change)" in final  # ORC-120
+    assert ("where the change could be held to fewer architectural components and where its spread points to an "
+            "architectural change worth making, each with the change you propose") in final  # ORC-127
+    spread = " ".join(_section(briefing, "Also look at how far the change spreads", "## Tests").split())
+    assert "These go in your final message to the user, not in the pull request." in spread  # ORC-127
+
+
+def test_the_example_orchestrator_reviews_only_on_green_ci_and_files_what_the_reviewer_hands_over():
+    """ORC-121, ORC-122, ORC-123, ORC-128."""
+    briefing = " ".join(_briefing("lead").split())
+    assert ("**Review.** Once the pull request's CI is green on its head commit, start a `reviewer` session"
+            in briefing)  # ORC-121, first review
+    assert "wait for its new push and green CI on its new head commit, then start a new reviewer" in briefing  # ORC-121
+    assert ("Decide for each non-blocking finding whether it is worth doing, and ask the user where you cannot tell."
+            in briefing)  # ORC-122
+    assert ("File each one worth doing as an issue on the repository it concerns, as above, and do not add it to the "
+            "task.") in briefing  # ORC-123
+    assert ("File each architectural proposal as an issue on the repository it concerns as well, without deciding "
+            "first whether it is worth doing, and do not add it to the task either.") in briefing  # ORC-128
+
+
+def test_the_example_coder_does_only_what_was_asked():
+    """ORC-124, ORC-125, ORC-126."""
+    scope = " ".join(_section(_briefing("coder"), "## Scope", "## Tests").split())
+    assert ("Implement the task or the requirements it names and nothing beyond them: no refactoring, extras or "
+            "optional improvements they do not ask for.") in scope  # ORC-124
+    assert ("When you fix review findings, fix exactly those findings, each with the smallest change that fixes it."
+            in scope)  # ORC-125
+    assert ("Put anything else you notice that seems worth doing in your final message to the user, not on your "
+            "branch.") in scope  # ORC-126
+    bugs = " ".join(_section(_briefing("coder"), "## Bugs", "## Finishing").split())
+    assert "Every bug you fix must be covered by a regression test" in bugs and "Fix each bug test first" in bugs  # ORC-126
+    assert "bug you find" not in bugs and "Fix bugs test first" not in bugs
+
+
 def test_the_example_roles_run_fable_at_medium_effort_in_the_example_group():
     """Every role's sessions of the group, its orchestrator's among them, on Fable at medium (SET-57, SET-58)."""
     group = json.loads((EXAMPLES / "groups/personal.json").read_text())

@@ -96,7 +96,7 @@ install hook of its own does what cannot be declared.
 - **INST-73** If systemd runs and install.sh can neither register as a user unit a unit that its driver declares may run as a system unit, nor finds it registered as a system unit, then install.sh shall stop with an error message naming `sudo ./install-host.sh --user NAME --checkout DIR`.
 - **INST-74** If systemd runs and install.sh cannot register as a user unit a unit that its driver does not declare may run as a system unit, then install.sh shall say that the unit is not registered and go on.
 - **INST-75** Where systemd does not run (a container, WSL without systemd), install.sh shall only say which units are not registered, each with the command to start by hand.
-- **INST-77** When `sudo ./install-host.sh --user NAME --checkout DIR` is run, systemd runs and none of INST-59, INST-78, INST-85 has stopped it, install-host.sh shall register each unit a driver declares may run as a system unit as a system unit that runs the unit's command in DIR as NAME.
+- **INST-77** When `sudo ./install-host.sh --user NAME --checkout DIR` is run, systemd runs and none of INST-59, INST-78, INST-85, INST-104 has stopped it, install-host.sh shall register each unit a driver declares may run as a system unit as a system unit that runs the unit's command in DIR as NAME.
 - **INST-84** When install-host.sh writes a system unit and `getent passwd NAME` gives NAME a home directory, install-host.sh shall give it as its `PATH` NAME's `~/.local/bin` followed by `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, each character as it is (a `$` included).
 - **INST-86** If `getent passwd NAME` gives NAME no home directory, then install-host.sh shall give each system unit it writes `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` alone as its `PATH`, and go on.
 - **INST-87** If `getent passwd NAME` gives NAME no home directory, then install-host.sh shall warn that NAME has no home directory, so the system units will not find commands in `~/.local/bin` (uv among them).
@@ -142,12 +142,12 @@ See [SECURITY.md](SECURITY.md) for how the file is written and read (INST-93..IN
 
 - **INST-40** When install-host.sh changes `/etc/docker/daemon.json`, install-host.sh shall keep whatever else the file says.
 - **INST-48** When install-host.sh changes `/etc/docker/daemon.json`, install-host.sh shall save the old file as `daemon.json.bak`.
+- **INST-105** Where `daemon.json.bak` already exists, install-host.sh shall replace it with the file it changes.
 - **INST-49** When install-host.sh changes `/etc/docker/daemon.json`, install-host.sh shall restart Docker.
+- **INST-104** If `/etc/docker/daemon.json` is not valid JSON or not a JSON object, then install-host.sh shall stop with an error message naming the file, before changing it.
 - **INST-41** If containers are running when the build cache would be configured, then install-host.sh shall leave `/etc/docker/daemon.json` unchanged and say so.
-- **INST-42** While `/etc/docker/daemon.json` keeps 40 GB or more of build cache, install-host.sh shall leave the file unchanged.
+- **INST-42** While `/etc/docker/daemon.json` keeps 40 GB or more of build cache, or has the garbage collector disabled, install-host.sh shall leave the file unchanged.
 - **INST-43** install.sh shall only check the build cache setting and, if it is not set, name the command that sets it (`sudo ./install-host.sh --user NAME`).
-
-Open questions: what install-host.sh does with a `daemon.json` that is not valid JSON, or that keeps 40 GB or more with the garbage collector disabled (INST-42), and with a `daemon.json.bak` already there (INST-48).
 
 ## Configuration
 
@@ -1419,7 +1419,7 @@ is built, and how an area is added: [ARCHITECTURE.md](ARCHITECTURE.md#the-requir
 ### A requirement's text and hash
 
 - **SPEC-01** The model check shall take as a requirement's text the words after its ID on its bullet line, followed by the content of a fenced code block that comes right after the bullet with only blank lines between; lines indented under the bullet (a note) shall not be part of it.
-- **SPEC-02** The model check shall normalize a requirement's text to Unicode NFC, with each run of whitespace (line breaks included) replaced by one space and none at either end.
+- **SPEC-02** The model check shall normalize a requirement's text to Unicode NFC, with each run of whitespace (line breaks included) replaced by one space and none at either end, and nothing else changed: its markup (backticks, links, emphasis) stays as written, so a change of markup alone changes the hash.
 - **SPEC-03** The model check shall take as a requirement's hash the first 12 lowercase hexadecimal digits of the SHA-256 of its normalized text, encoded in UTF-8.
 - **SPEC-04** The model check shall read a reference to a requirement as `ID@HASH`, its ID and its hash joined by `@` (`INST-25@3f9a1c2b7d10`): the form a later link to a requirement, a test's among them, takes too.
 - **SPEC-05** If a reference in a model is not of the form `ID@HASH`, then the model check shall fail, naming the file and the line.
@@ -1432,6 +1432,7 @@ is built, and how an area is added: [ARCHITECTURE.md](ARCHITECTURE.md#the-requir
 - **SPEC-09** The installer's model shall name as its modelled sections REQUIREMENTS.md's Installation and running › install-host.sh, › install.sh, › Drivers, › Drivers › Systemd units, › The host services' environment and › Docker's build cache, and SECURITY.md's Installation and running › The host services' environment, › install-host.sh and › install.sh.
 - **SPEC-10** When a pull request changes REQUIREMENTS.md, SECURITY.md or a model, CI shall run the model check.
 - **SPEC-11** If the model check fails, then CI shall fail the pull request's check.
+- **SPEC-23** If checking a model takes longer than 10 minutes, then the model check shall stop it and fail, saying that the model's bounds must be reduced.
 
 ### Model and text in step
 
@@ -1449,8 +1450,3 @@ is built, and how an area is added: [ARCHITECTURE.md](ARCHITECTURE.md#the-requir
 - **SPEC-20** If, in every situation the model can reach where a clause applies, each of its demands is also made by another clause that applies, then the model check shall fail, naming the requirement ID and the IDs of those other clauses.
 - **SPEC-21** Where a model waives a gap or a redundancy with a reason, the model check shall list the waiver in its output and not fail on it.
 - **SPEC-22** If a waiver in a model gives no reason, then the model check shall fail, naming the waiver.
-
-### Open questions
-
-- The model check has no time limit yet; one (and what happens past it) is still to be agreed.
-- A change of markup alone (a link's target, backticks) changes a requirement's hash (SPEC-01..SPEC-03); whether to strip markup before hashing is still to be agreed.

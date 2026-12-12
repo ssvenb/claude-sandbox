@@ -366,7 +366,7 @@ Resources are `state`, `projects`, `sessions` (with `events`, `messages`, `model
 ## The requirements' formal model
 
 What the requirements in REQUIREMENTS.md and SECURITY.md say, for selected areas, as a model that
-TLC checks for contradictions, unreachable triggers, gaps and redundancy (SPEC-01..SPEC-22). It
+TLC checks for contradictions, unreachable triggers, gaps and redundancy (SPEC-01..SPEC-23). It
 represents the specification, not the system: it tests no code. The markdown stays the source of
 truth; the model follows it.
 
@@ -384,7 +384,7 @@ truth; the model follows it.
 | `spec/<area>/<Module>.tla` | an area's model: the sections it covers, a clause per requirement, the outcomes, the domain's assumptions, the steps |
 | `spec/<area>/<Module>.cfg` | TLC's configuration: the constants that bound the model |
 | `spec/requirements.py` | reads the markdown: each requirement's ID, text, normalized text and hash (SPEC-01..SPEC-03); step 2's test links reuse it |
-| `spec/test_spec.py` | the glue: holds each model to the text (SPEC-05, SPEC-08, SPEC-12..SPEC-16, SPEC-22), runs TLC and names its findings by ID (SPEC-17..SPEC-21) |
+| `spec/test_spec.py` | the glue: holds each model to the text (SPEC-05, SPEC-08, SPEC-12..SPEC-16, SPEC-22), runs TLC within its time limit (SPEC-23) and names its findings by ID (SPEC-17..SPEC-21) |
 
 The installer's model, the pilot, is `spec/installer/Installer.tla` (SPEC-09).
 
@@ -393,8 +393,8 @@ The installer's model, the pilot, is `spec/installer/Installer.tla` (SPEC-09).
 A requirement's text is the words after its ID on its bullet line, plus the content of a fenced code
 block right after it (INST-39's JSON); an indented note under the bullet is not part of it. The
 text is put in Unicode NFC, each run of whitespace becomes one space, none is left at either end, and
-the hash is the first 12 lowercase hex digits of the SHA-256 of that, in UTF-8. Markup is kept: a
-changed link or backtick changes the hash. A reference is `ID@HASH` (`INST-25@3f9a1c2b7d10`).
+the hash is the first 12 lowercase hex digits of the SHA-256 of that, in UTF-8. Nothing else is
+normalized: markup stays as written, so a changed link or backtick changes the hash (SPEC-02). A reference is `ID@HASH` (`INST-25@3f9a1c2b7d10`).
 
 The definition is language-neutral on purpose: step 2 links tests to requirements the same way
 (`@pytest.mark.req("INST-25@3f9a1c2b7d10")`, and a vitest helper taking the same string), and a link
@@ -448,7 +448,8 @@ outcome and the values first, then TLC's trace: the situation and the steps that
 The `spec` job of `.github/workflows/tests.yml` runs when REQUIREMENTS.md, SECURITY.md, `spec/**` or
 the workflow changes (SPEC-10). It sets up Java, downloads `tla2tools.jar` of a pinned TLC release,
 checks it against the SHA-256 pinned beside the version in the workflow, and runs
-`uv run pytest -q -rs spec` with `TLA2TOOLS_JAR` pointing at it. Without the jar the TLC tests fail
+`uv run pytest -q -rs spec` with `TLA2TOOLS_JAR` pointing at it. The glue stops TLC after 10 minutes
+and fails, asking for smaller bounds (SPEC-23). Without the jar the TLC tests fail
 rather than skip, so the job cannot pass without checking. `spec/test_spec.py` is written like
 `tests/test_architecture.py`: its docstring states the rules, each test names one in a sentence, and
 a test shows that a break of each rule (a stale hash, an unknown ID, a missing clause, a seeded

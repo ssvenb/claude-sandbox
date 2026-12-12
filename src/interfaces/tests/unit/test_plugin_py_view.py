@@ -286,15 +286,15 @@ def test_a_process_reaped_between_gone_opening_its_stat_and_reading_it_is_gone(m
     """#338: /proc/PID/stat opened while the process lives and read once it is reaped fails with
     ESRCH (ProcessLookupError), not FileNotFoundError: that, too, is a process gone."""
     child = subprocess.Popen(["sleep", "60"])
-    assert not _gone(child.pid)
-
-    def opened_then_reaped(path, *args, **kwargs):
-        f = builtins.open(path, *args, **kwargs)
-        child.kill()
-        child.wait()
-        return f
-    monkeypatch.setitem(globals(), "open", opened_then_reaped)
     try:
+        assert not _gone(child.pid)
+
+        def opened_then_reaped(path, *args, **kwargs):
+            f = builtins.open(path, *args, **kwargs)
+            child.kill()
+            child.wait()
+            return f
+        monkeypatch.setitem(globals(), "open", opened_then_reaped)
         assert _gone(child.pid)
     finally:
         child.kill()

@@ -52,7 +52,6 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md); the security requirements a
 - **INST-19** When `./install.sh` is run as NAME without root and without `--help`, install.sh shall install the tools the sandbox needs and every [driver](#drivers) under `drivers/` but those skipped (INST-26), up to the first error that stops it.
 - **INST-20** install.sh shall never install anything machine-wide.
 - **INST-21** If the host lacks git, jq, curl, docker or python3, then install.sh shall stop with an error message naming them and exit status 1, with `run: sudo ./install-host.sh --user NAME`.
-- **INST-22** If the host lacks a tool install.sh cannot install itself and install-host.sh does not provide, then install.sh shall stop with an error.
 - **INST-25** When install.sh is run again with the same arguments, from the same checkout with unchanged content and with the same environment, on a host unchanged since a run that exited with status 0, install.sh shall change nothing that run set up.
 - **INST-107** When install.sh is run again as INST-25 says, install.sh shall exit with status 0.
 - **INST-26** Where `--skip DRIVER` is given (repeatable; DRIVER a directory name under `drivers/`), install.sh shall install nothing of that driver.
@@ -96,9 +95,9 @@ install hook of its own does what cannot be declared.
 - **INST-70** Where systemctl is installed, no system unit of that name is registered, and a driver install.sh installs has a user unit file whose command runs in another checkout, install.sh shall point it at this checkout's.
 - **INST-71** When install.sh changes the command of a unit, install.sh shall restart the unit, unless install.sh itself runs in that unit (the web UI's **Update and restart**, WEB-64, restarts it itself).
 - **INST-72** Where a unit of a driver install.sh installs is registered as a system unit, install.sh shall leave the system unit as it is, and disable and remove a user unit of it beside it, saying so.
-- **INST-73** If systemd runs and install.sh can neither register as a user unit a unit that its driver declares may run as a system unit, nor finds it registered as a system unit, then install.sh shall stop with an error message naming `sudo ./install-host.sh --user NAME --checkout DIR`.
+- **INST-73** If systemd runs and install.sh can neither register as a user unit a unit of a driver it installs that its driver declares may run as a system unit, nor finds it registered as a system unit, then install.sh shall stop with an error message naming `sudo ./install-host.sh --user NAME --checkout DIR`.
 - **INST-74** If systemd runs and install.sh cannot register as a user unit a unit that its driver does not declare may run as a system unit, then install.sh shall say that the unit is not registered and go on.
-- **INST-75** Where systemd does not run (a container, WSL without systemd), install.sh shall, for each unit that has no user unit file, only say that it is not registered, with the command to start it by hand.
+- **INST-75** Where systemd does not run (a container, WSL without systemd), install.sh shall, for each unit of a driver it installs that INST-70 does not repoint, only say that it is not registered, with the command to start it by hand, and leave any user unit file of it as it is.
 - **INST-77** When `sudo ./install-host.sh --user NAME --checkout DIR` is run, systemd runs and none of INST-59, INST-78, INST-85, INST-104 has stopped it, install-host.sh shall register each unit a driver declares may run as a system unit as a system unit that runs the unit's command in DIR as NAME.
 - **INST-84** When install-host.sh writes a system unit and `getent passwd NAME` gives NAME a home directory, install-host.sh shall give it as its `PATH` NAME's `~/.local/bin` followed by `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, each character as it is (a `$` included).
 - **INST-86** If `getent passwd NAME` gives NAME no home directory, then install-host.sh shall give each system unit it writes `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` alone as its `PATH`, and go on.
@@ -114,7 +113,7 @@ install hook of its own does what cannot be declared.
 The host services (the web UI server, the delegation service, the session daemon and the polling
 service) all run with one environment, which install.sh writes.
 
-- **INST-88** When install.sh runs without `--help` and none of INST-21, INST-22, INST-51, INST-53, INST-59, INST-60, INST-61 has stopped it, install.sh shall write `~/.config/claude-sandbox/environment` with `PATH` and, where its own environment sets them, `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` and `SANDBOX_DELEGATION_DIR`, one `NAME=VALUE` line each, each character as it is.
+- **INST-88** When install.sh runs without `--help` and none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61 has stopped it, install.sh shall write `~/.config/claude-sandbox/environment` with `PATH` and, where its own environment sets them, `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` and `SANDBOX_DELEGATION_DIR`, one `NAME=VALUE` line each, each character as it is.
 - **INST-89** When install.sh writes the environment file, install.sh shall keep no line of the file it replaces.
 - **INST-90** When the web UI server, the delegation service, the session daemon or the polling service starts, it shall take `PATH`, `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` and `SANDBOX_DELEGATION_DIR` from the environment file over those it inherited, and leave unset each of the last three the file lacks.
 - **INST-91** If the environment file is missing, then the web UI server, the delegation service, the session daemon and the polling service shall each refuse to start, naming the file and `./install.sh`.

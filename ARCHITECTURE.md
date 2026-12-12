@@ -310,7 +310,7 @@ An item is `{title, url, ref?, note?, status?, status_text?, icon?, start?, on_d
 
 | Path in `drivers/<name>/` | Runs as | When |
 |---|---|---|
-| `driver.json` | — | read by the installers: `launchers`, `units`, `flags` (`unitArgs`), `skipFlag` |
+| `driver.json` | — | read by the installers: `launchers`, `units`, `flags` (`unitArgs`) |
 | `setup.sh` | you | `install.sh`'s install hook, for what a manifest cannot declare |
 
 ## The credential proxy

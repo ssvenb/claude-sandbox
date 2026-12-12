@@ -181,7 +181,10 @@ trap stage_run_exit_hooks EXIT
 # talk with stage.py: never with part of one of its records read, or what is left of it would be
 # taken for the next (#332). Left to itself, bash acts on such a signal between any two bytes it
 # reads; trapped, it waits for the end of the record (stage.py is sending the rest, or is gone),
-# and then the stage dies of it as it would have.
+# and then the stage dies of it. Not in POSIX mode (POSIXLY_CORRECT in the user's environment):
+# there a trapped signal ends a `read`, and what it read of the record is lost all the same. So the
+# stage leaves it, which unsets POSIXLY_CORRECT for what it runs too.
+set +o posix
 _STAGE_RECORD=""  # the first byte of a record of stage.py's, while the rest is still to come
 _STAGE_SIGNAL=""  # a signal that came meanwhile
 _stage_signalled() {

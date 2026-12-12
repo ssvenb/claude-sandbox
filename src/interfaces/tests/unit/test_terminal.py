@@ -173,14 +173,15 @@ def test_a_daemon_that_went_meanwhile_is_attached_to_anew_without_a_word(held, t
 class Daemons:
     """The daemon's client, as attach() uses it, of daemons that go when the test says: each
     attachment is a new one (`next()`), and those numbered in `gone` (from 0) are to one that
-    went as it was attached to."""
+    went as it was attached to; those in `ended` (number: exit status) to a session that has
+    ended (the daemon's answer, then its end)."""
     Failed, Conflict = sessions.Failed, sessions.Conflict
 
-    def __init__(self, gone=()):
-        self.attachments, self.gone, self.made = queue.Queue(), gone, 0
+    def __init__(self, gone=(), ended=None):
+        self.attachments, self.gone, self.ended, self.made = queue.Queue(), gone, ended or {}, 0
 
     def attach(self, sid, **from_):
-        attachment = Attachment()
+        attachment = Attachment(self.ended.get(self.made))
         attachment.gone, self.made = self.made in self.gone, self.made + 1
         self.attachments.put(attachment)
         return attachment
@@ -194,9 +195,11 @@ class Attachment:
     send() says so), and what it prints ends only once it is closed: who reads it has not heard
     of its end yet."""
 
-    def __init__(self):
-        self.gone, self.tried = False, threading.Event()
+    def __init__(self, exit=None):
+        self.gone, self.tried, self.exit = False, threading.Event(), exit
         self.typed, self.printed = b"", queue.Queue()
+        if exit is not None:
+            self.printed.put({"end": True})
 
     def send(self, message):
         if "in" in message:
@@ -213,12 +216,14 @@ class Attachment:
         return self.typed
 
     def __iter__(self):
-        yield {"ok": {"type": "terminal", "printed": "", "offset": 0, "session": {"exit": None}}}
+        yield {"ok": {"type": "terminal", "printed": "", "offset": 0, "session": {"exit": self.exit}}}
         while True:
             message = self.printed.get()
             if message is None:
                 return
             yield message
+            if "end" in message:
+                return
 
     def close(self):
         self.printed.put(None)
@@ -243,6 +248,31 @@ def test_what_is_typed_as_the_daemon_goes_is_typed_once_attached_anew():
     assert first.typed == second.typed == b""
     os.write(mine.ours, b"\x10\x11")
     assert mine.ended() == ("detached", None)
+
+
+def test_what_is_typed_as_the_session_ends_is_not_typed_and_it_ended():
+    """What did not go because the session ended (not the daemon): its end, not attaching anew."""
+    daemons = Daemons()
+    mine = Mine().attach(daemons, "s")
+    first = daemons.next()
+    first.gone = True  # the session ended, and the daemon hung up
+    os.write(mine.ours, b"x")
+    assert first.tried.wait(10)
+    first.printed.put({"event": {"type": "exit", "code": 5}})
+    first.printed.put({"end": True})
+    assert mine.ended() == ("ended", 5) and daemons.attachments.empty()
+
+
+def test_what_did_not_go_as_the_daemon_went_is_not_typed_to_a_session_that_ended_meanwhile():
+    daemons = Daemons(gone={1}, ended={1: 5})
+    mine = Mine().attach(daemons, "s")
+    first = daemons.next()
+    first.gone = True
+    os.write(mine.ours, b"x")
+    assert first.tried.wait(10)
+    first.close()  # the daemon went, and the session ended meanwhile
+    second = daemons.next()
+    assert mine.ended() == ("ended", 5) and not second.tried.is_set() and daemons.attachments.empty()
 
 
 @pytest.mark.parametrize("after, typed, how", [

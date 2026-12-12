@@ -77,7 +77,8 @@ def _attached(held, sid, stdin, stdout, most, redraw, seen, keys):
     """One attachment: how it ended, None when the daemon went (to attach anew, from the byte
     this terminal was shown last: what the session printed meanwhile is its holder's to keep).
     What was typed and did not go (to a daemon that went as it was typed: its stream had not
-    ended yet) is in `keys`, to send first next time; so is a Ctrl-P held back."""
+    ended yet) is in `keys`, to send first next time; so is a Ctrl-P held back. What did not go
+    because the session ended is not typed anywhere: it ended."""
     stream = held.attach(sid, **({"since": seen["offset"]} if "offset" in seen else {"most": most}))
     messages = iter(stream)
     first = next(messages)["ok"]
@@ -106,6 +107,11 @@ def _attached(held, sid, stdin, stdout, most, redraw, seen, keys):
     printer = threading.Thread(target=printing, daemon=True)
     printer.start()
 
+    def over():  # once the stream has ended: how the session did, None when the daemon went
+        os.read(wake, 1)
+        printer.join()
+        return ("ended", ended["code"]) if "code" in ended else None
+
     def resized(*_):
         size = size_of(stdout)
         if size:
@@ -119,17 +125,19 @@ def _attached(held, sid, stdin, stdout, most, redraw, seen, keys):
     resized()
     try:
         sending, detach = keys.pop("sending", b""), keys.pop("detach", False)
+        if first["session"]["exit"] is not None:  # it ended meanwhile: nothing to type to
+            sending, detach = b"", False
         while True:
             if sending and not stream.send({"in": base64.b64encode(sending).decode()}):
-                keys["sending"], keys["detach"] = sending, detach
-                return None
+                how = over()  # it hung up, as the session ended (then what was typed is for no one)
+                if how is None:  # or as the daemon went: for the next one
+                    keys["sending"], keys["detach"] = sending, detach
+                return how
             if detach:
                 return "detached", None
             ready, _, _ = select.select([stdin, wake], [], [])
             if wake in ready:
-                os.read(wake, 1)
-                printer.join()
-                return ("ended", ended["code"]) if "code" in ended else None
+                return over()
             try:
                 data = os.read(stdin, 4096)
             except OSError:

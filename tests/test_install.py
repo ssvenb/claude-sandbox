@@ -491,19 +491,47 @@ def node(host):
     host.stub("systemctl", 'case "$*" in *cat*) exit 1 ;; esac\n')
 
 
-def test_bind_has_the_web_service_listen_there_without_a_login_and_later_runs_keep_it(host):
-    """INST-29, INST-30, INST-56: the web driver's flag, whose arguments the core puts in a drop-in."""
+def bind(host, *args):
+    """install.sh over this checkout's drivers, with Node and a systemd user session."""
     node(host)
-    done = host.run(REPO / "install.sh", "--yes", "--no-launchers", "--bind", "box.vpn.example")
+    return host.run(REPO / "install.sh", "--yes", "--no-launchers", *args)
+
+
+BIND_DROPIN = "claude-sandbox-web.service.d/bind.conf"
+
+
+def test_bind_has_the_web_service_listen_there_without_a_login(host):
+    """INST-29, INST-30: the web driver's flag, whose arguments the core puts in a drop-in."""
+    done = bind(host, "--bind", "box.vpn.example")
     assert done.returncode == 0, done.stdout + done.stderr
-    dropin = host.user_units() / "claude-sandbox-web.service.d/bind.conf"
+    dropin = host.user_units() / BIND_DROPIN
     # main.py refuses an address off loopback without it: serve-oauth.sh is the way with a login.
     assert dropin.read_text().splitlines()[-1] == f"ExecStart={REPO}/drivers/web/serve.sh --bind box.vpn.example --insecure-no-login"
     assert "systemctl --user restart claude-sandbox-web.service" in done.log
-    before = dropin.read_text()
-    again = host.run(REPO / "install.sh", "--yes", "--no-launchers")
+
+
+def test_a_run_without_bind_puts_the_web_service_back_on_loopback_with_the_login(host):
+    """INST-101, INST-102: no --bind, no drop-in: the unit's own command (loopback, the login on),
+    restarted onto it; a further run without it changes nothing."""
+    assert bind(host, "--bind", "box.vpn.example").returncode == 0
+    done = bind(host)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not (host.user_units() / BIND_DROPIN).exists()
+    assert calls(done, "systemctl --user daemon-reload", "systemctl --user restart")[-2:] == [
+        "systemctl --user daemon-reload", "systemctl --user restart claude-sandbox-web.service"]
+    again = bind(host)
     assert again.returncode == 0, again.stdout + again.stderr
-    assert dropin.read_text() == before and calls(again, "systemctl --user restart") == []
+    assert calls(again, "systemctl --user restart") == []
+
+
+def test_a_run_skipping_the_web_driver_keeps_its_bind(host):
+    """INST-54: a skipped driver's drop-in stays as an earlier run left it, the unit unrestarted."""
+    assert bind(host, "--bind", "box.vpn.example").returncode == 0
+    before = (host.user_units() / BIND_DROPIN).read_text()
+    done = bind(host, "--skip", "web")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (host.user_units() / BIND_DROPIN).read_text() == before
+    assert [c for c in done.log if "claude-sandbox-web" in c] == []
 
 
 def test_the_orchestrator_service_is_a_user_service_of_this_checkout_web_ui_or_not(host):
@@ -809,13 +837,16 @@ def other_checkouts(host):
 
 
 def test_a_unit_of_another_checkout_is_pointed_at_this_one_and_restarted(host):
-    """INST-70, INST-71: its drop-in, which sets its whole command, with it."""
+    """INST-70, INST-71: its drop-ins, which set its whole command, with it: its flag's, and one of
+    the user's own."""
     unit, dropin = other_checkouts(host)
+    (mine := dropin.with_name("mine.conf")).write_text("[Service]\nExecStart=\nExecStart=/elsewhere/drivers/a/serve.sh --mine\n")
     root = drivers(host)
-    done = host.run(root / "install.sh", "--yes")
+    done = host.run(root / "install.sh", "--yes", "--a-opt", "v")
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"ExecStart={root}/drivers/a/serve.sh" in unit.read_text().splitlines()
     assert dropin.read_text().splitlines()[-1] == f"ExecStart={root}/drivers/a/serve.sh --opt v"
+    assert mine.read_text().splitlines()[-1] == f"ExecStart={root}/drivers/a/serve.sh --mine"
     assert "systemctl --user restart a.service" in done.log and f"a.service (now runs {root}/drivers/a/serve.sh)" in done.stdout
 
 
@@ -830,6 +861,36 @@ def test_a_unit_install_sh_runs_in_is_not_restarted_by_it(host):
     assert f"ExecStart={root}/drivers/a/serve.sh" in unit.read_text().splitlines()
     assert calls(done, "systemctl --user restart") == []
     assert "systemctl --user restart b.service" not in done.log
+
+
+def test_a_flag_not_given_has_its_drop_in_removed_and_its_unit_restarted(host):
+    """INST-101, INST-102, for any driver's flag with unitArgs: a run without it takes its drop-in
+    away and restarts the unit; one with the driver skipped leaves it (INST-54)."""
+    session(host)
+    root = drivers(host)
+    assert host.run(root / "install.sh", "--yes", "--a-opt", "v").returncode == 0
+    dropin = host.user_units() / "a.service.d/a-opt.conf"
+    assert dropin.read_text().splitlines()[-1] == f"ExecStart={root}/drivers/a/serve.sh --opt v"
+    skipped = host.run(root / "install.sh", "--yes", "--skip", "a")
+    assert skipped.returncode == 0 and dropin.is_file() and [c for c in skipped.log if "a.service" in c] == []
+    done = host.run(root / "install.sh", "--yes")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not dropin.exists() and (host.user_units() / "a.service").is_file()
+    assert calls(done, "systemctl --user restart") == ["systemctl --user restart a.service"]
+    assert done.log.index("systemctl --user restart a.service") > max(
+        i for i, c in enumerate(done.log) if c == "systemctl --user daemon-reload")
+
+
+def test_a_drop_in_removed_from_the_unit_install_sh_runs_in_does_not_restart_it(host):
+    """INST-71, INST-101: the web UI's Update and restart restarts its unit itself."""
+    _, dropin = other_checkouts(host)
+    host.stub("systemctl", 'case "$*" in "cat "*) exit 1 ;; esac\n')
+    (cgroup := host.tmp / "cgroup").write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/a.service\n")
+    root = drivers(host)
+    done = host.run(root / "install.sh", "--yes", env={"CLAUDE_SANDBOX_CGROUP": str(cgroup)})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not dropin.exists() and calls(done, "systemctl --user restart") == []
+    assert "a.service: restarted by what runs this install, in it" in done.stdout
 
 
 def test_without_a_user_session_a_unit_that_may_not_be_a_system_one_is_said_and_the_install_goes_on(host):

@@ -484,10 +484,15 @@ class Install:
         step("Services (systemd)")
         for d, u in units:
             self.register(d, u)
+        # Each flag with unitArgs of a driver installed: its drop-in where it is given, none where
+        # not. A skipped driver's are not among them, so they stay (INST-54).
         for d in self.drivers:
+            given = self.args.flags.get(d.name, {})
             for f in d.get("flags"):
-                if f["unitArgs"] and f["name"] in self.args.flags.get(d.name, {}):
-                    self.unit_args(d, f, self.args.flags[d.name][f["name"]])
+                if f["unitArgs"] and f["name"] in given:
+                    self.unit_args(d, f, given[f["name"]])
+                elif f["unitArgs"]:
+                    self.no_unit_args(f)
 
     def register(self, d: Driver, u: dict):
         """One unit, as a user unit of this checkout, or left as the system unit it is (INST-68..75)."""
@@ -540,19 +545,34 @@ class Install:
             text = dropin.read_text().splitlines()
             write(dropin, "\n".join(start + it[len(old):] if it.startswith(old + " ") or it == old else it for it in text) + "\n")
 
+    def dropin(self, f: dict) -> Path:
+        return self.units / f"{f['unitArgs']['unit']}.d" / f"{f['name'][2:]}.conf"
+
     def unit_args(self, d: Driver, f: dict, value: str):
-        """A flag's arguments to its unit's command, in a drop-in later runs keep (INST-29, INST-56)."""
+        """A flag's arguments to its unit's command, in a drop-in of this run's (INST-29, INST-30)."""
         u = d.unit(f["unitArgs"]["unit"])
         name, file = u["name"], self.units / u["name"]
         if not file.is_file():
             warn(f"{f['name']} not applied: {name} is no user unit here.")
             return
         args = [a.replace("{value}", value) for a in f["unitArgs"]["args"]]
-        dropin = self.units / f"{name}.d" / f"{f['name'][2:]}.conf"
+        dropin = self.dropin(f)
         if write(dropin, f"[Service]\nExecStart=\n{exec_start(self.command(d, u['command']), args)}\n"):
             systemctl("--user", "daemon-reload")
             restart(name)
         ok(f"{name}: {f['name']}{' ' + value if f['value'] else ''} ({dropin})")
+
+    def no_unit_args(self, f: dict):
+        """A flag not given: the drop-in an earlier run wrote for it removed, and the unit restarted on
+        its own command (INST-101, INST-102), unless this runs in it (INST-71)."""
+        name, dropin = f["unitArgs"]["unit"], self.dropin(f)
+        if not (dropin.exists() or dropin.is_symlink()):
+            return
+        dropin.unlink()
+        systemctl("--user", "daemon-reload")
+        if (self.units / name).is_file():
+            restart(name)
+        ok(f"{name}: without {f['name']} ({dropin} removed)")
 
 
 # --- install-host.sh ----------------------------------------------------------------------------------

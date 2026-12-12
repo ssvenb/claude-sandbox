@@ -54,7 +54,7 @@ The host needs Docker (with [Sysbox](https://github.com/nestybox/sysbox) for the
 plugin's `docker` option), `git`, `jq`, `curl`, [uv](https://docs.astral.sh/uv/) and Node 20.19+.
 `sudo ./install-host.sh --user NAME` sets up the machine, `./install.sh` (as NAME) the rest:
 every driver under `drivers/` (`--skip DRIVER` leaves one out, `--skip web` the web UI's; `--bind HOST`
-has the web UI's service listen on HOST without a login, and later runs keep it). Where NAME has no
+has the web UI's service listen on HOST without a login, for as long as the last run was given it). Where NAME has no
 systemd user session (the web UI a system service, say), add `--checkout DIR` (NAME's checkout):
 it registers as system units run as NAME the units the drivers declare may run as one (the
 orchestrator service), which `install.sh` cannot.

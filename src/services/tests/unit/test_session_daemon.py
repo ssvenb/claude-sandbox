@@ -310,3 +310,59 @@ def test_a_daemon_that_gives_up_at_its_start_is_a_failure_saying_what_it_said_at
         GivesUp(tmp_path / "sessions").list()
     assert str(failed.value) == f"the session daemon did not start: ❌ session daemon: it will not (see {tmp_path / 'sessions/daemon.log'})"
     assert time.monotonic() - began < client.STARTING  # not the whole wait
+
+
+def gated(monkeypatch):
+    """Sessions whose first key is held up until `go`: what was typed after it stays unread in the
+    daemon's end of the stream's socket meanwhile. `typing` is set once the first is being typed."""
+    go, typing = threading.Event(), threading.Event()
+
+    def ctl(self, message):
+        if "in" in message and not typing.is_set():
+            typing.set()
+            assert go.wait(5)
+        self.__dict__.setdefault("ctl", []).append(message)
+    monkeypatch.setattr(sessions.Session, "_ctl", ctl)
+    return go, typing
+
+
+def key(data):
+    return {"in": base64.b64encode(data).decode()}
+
+
+def test_a_daemon_that_closes_hands_on_the_keys_its_client_already_sent(served, monkeypatch):
+    """Regression (#316): a key whose send() went, but which the daemon had not read yet as it
+    closed, was lost with the daemon's process: its client could not know to send it again."""
+    go, typing = gated(monkeypatch)
+    _, s = started(served, ui="terminal")
+    stream = served.client.attach(s.id)
+    messages = iter(stream)
+    next(messages)
+    assert stream.send(key(b"a")) and stream.send(key(b"b")) and stream.send({"size": [40, 120]}) and stream.send(key(b"c"))
+    assert typing.wait(5)  # "a" is being typed, the rest unread
+    threading.Timer(0.2, go.set).start()
+    served.close()
+    assert s.ctl == [key(b"a"), key(b"b"), {"size": [40, 120]}, key(b"c")]  # all of it, in order, once, before it closed
+    assert list(messages) == []  # and its client is hung up on, to attach to the next daemon
+
+
+def test_what_a_client_sends_once_the_daemon_is_closing_fails_to_be_sent_again(served, monkeypatch):
+    """A key sent as the daemon drains its streams either went, and is typed, or fails, for the
+    client to send it to the next daemon (terminal.py): never both, never neither."""
+    go, typing = gated(monkeypatch)
+    _, s = started(served, ui="terminal")
+    stream = served.client.attach(s.id)
+    next(iter(stream))
+    assert stream.send(key(b"a"))
+    assert typing.wait(5)
+    closing = threading.Thread(target=served.close)
+    closing.start()
+    went = 0
+    while stream.send(key(b"z")):  # until the daemon takes no more, while it still drains what it has
+        went += 1
+        assert went < 10000 and closing.is_alive()
+    assert closing.is_alive() and not served.closed.is_set()  # it failed while the connection was still open
+    go.set()
+    closing.join(5)
+    assert s.ctl == [key(b"a")] + [key(b"z")] * went
+    stream.close()

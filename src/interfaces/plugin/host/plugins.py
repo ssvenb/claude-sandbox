@@ -32,11 +32,12 @@ class Plugin:
     settings: list = field(default_factory=list)  # as declared: its "auth" ones name authentications (auth.py)
     demo: list = field(default_factory=list)      # the settings that, all on, give a run whose role has `demo` on its demo (DEV-74)
     python: bool = False                          # it has a host side: a plugin.py
+    sibling: bool = False                         # what it hands the sandbox fits a container beside it too (plugin_siblings)
 
 
 def workspace_mirrors(env: dict) -> str:
     """Where every run's mirror of /workspace is on this machine (no setting): the stages have it as
-    WORKSPACE_MIRRORS (plugins.sh's workspace_mirror makes a run's there), the view as its checkout."""
+    WORKSPACE_MIRRORS (mirror.py's workspace_mirror makes a run's there), the view as its checkout."""
     return str(Path(env.get("HOME") or Path.home()) / ".agent-workspaces")
 
 
@@ -66,7 +67,7 @@ def discover(root: Path) -> list[Plugin]:
                                 m.get("requiredAgent") or "", enabled_by,
                                 list(m.get("requiredEnv") or []),
                                 [s for s in m.get("settings") or [] if isinstance(s, dict)], demo,
-                                (path.parent / PLUGIN_PY).is_file()))
+                                (path.parent / PLUGIN_PY).is_file(), m.get("sibling") is True))
         except (TypeError, ValueError):
             raise Die(f"Malformed manifest: {path}") from None
     return sorted(found, key=lambda p: (p.priority, p.name))

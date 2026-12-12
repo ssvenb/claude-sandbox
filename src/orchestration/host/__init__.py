@@ -2,7 +2,7 @@
 
     sandbox_docker.py  the host's Docker as claude-sandbox uses it: the broker where there is one,
                        `docker` itself otherwise. Imported flat (`import sandbox_docker`), and run as
-                       a command by the sandbox service's shell side (spec.sh's `sandbox_docker`)
+                       a command by the sandbox service's stage helpers (spec.py's `sandbox_docker`)
     image.py           the image: its tag per variant, whether it needs building, one build at a time
 
 It knows no plugin, agent or service, and only the services (layer 3) use it: what a plugin, an

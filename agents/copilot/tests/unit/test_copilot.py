@@ -79,7 +79,21 @@ def test_copilot_is_given_its_task_instead_of_told_to_wait(sb, prompt):
     assert message.startswith(prompt) and "do not take any action" not in message
 
 
-COPILOT_STAGE = "agent_home_stage\nagent_host_stage"
+def copilot(sb, during=None, routes=False, **env):
+    """The copilot agent's home and host stages (agent.py's on_home and on_start), `during` what the
+    container does meanwhile; with `routes`, the run's .routes are those its proxy was started with
+    (read while the run lasts: its exit hooks reap the proxy's directory)."""
+    seen = []
+
+    def meanwhile(stage):
+        if routes:
+            [found] = glob.glob(f"{stage.env['TMPDIR']}/credential-proxy-*/routes.json")
+            seen.append(json.loads(open(found).read()))
+        if during is not None:
+            during(stage)
+    run = sb.agent(meanwhile, AGENT="copilot", **env)
+    run.routes = seen[0] if seen else None
+    return run
 
 
 @pytest.fixture
@@ -95,13 +109,12 @@ def proxied(sb, short_tmp):
             pass
 
 
-SHOW_ROUTES = '\necho "ROUTES=$(cat "$CREDENTIAL_PROXY_DIR/routes.json")"'
 PLACEHOLDER = {"COPILOT_DEBUG_GITHUB_API_URL": "http://127.0.0.1:47930", "COPILOT_API_URL": "http://127.0.0.1:47931",
                "COPILOT_GITHUB_TOKEN": "proxied-on-the-host"}
 
 
 def routes_of(run):
-    return json.loads(run.out.split("ROUTES=", 1)[1].splitlines()[0])
+    return run.routes
 
 
 def auth_file(sb, entries):
@@ -114,16 +127,15 @@ def auth_file(sb, entries):
 def test_copilot_needs_its_own_token_without_its_home_mounted(proxied):
     sb = proxied
     for off in ("0", "false"):
-        sb.bash(COPILOT_STAGE, AGENT="copilot", COPILOT_HOME_MOUNT=off).dies("Copilot needs credentials: pick a copilot-token")
-    assert sb.agent(AGENT="copilot", AGENT_AUTH_PROVIDED=1).ok().spec == []
-    sb.bash(COPILOT_STAGE, AGENT="copilot", COPILOT_HOME_MOUNT="maybe").dies("COPILOT_HOME_MOUNT must be 0 or 1")
+        copilot(sb, COPILOT_HOME_MOUNT=off).dies("Copilot needs credentials: pick a copilot-token")
+    assert copilot(sb, COPILOT_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1).ok().spec == []
+    copilot(sb, COPILOT_HOME_MOUNT="maybe").dies("COPILOT_HOME_MOUNT must be 0 or 1")
 
 
 def test_copilot_token_stays_on_the_host_behind_the_proxy(proxied):
     sb = proxied
     file = auth_file(sb, {"pat": {"type": "copilot-token", "token": "github_pat_secret"}})
-    run = sb.bash(COPILOT_STAGE + SHOW_ROUTES, AGENT="copilot", COPILOT_HOME_MOUNT="0", COPILOT_AUTH="pat",
-                  SANDBOX_AUTH_FILE=file).ok()
+    run = copilot(sb, routes=True, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="pat", SANDBOX_AUTH_FILE=file).ok()
     assert run.env == PLACEHOLDER
     assert [m.split(":")[1] for m in run.mounts] == ["/run/credential-proxy/copilot"]
     assert not any("github_pat_secret" in e for e in run.spec)
@@ -132,8 +144,7 @@ def test_copilot_token_stays_on_the_host_behind_the_proxy(proxied):
     assert capi["upstream"] == "https://api.githubcopilot.com"
     assert github["auth"]["options"] == capi["auth"]["options"] == {"source": "token", "credential": "pat"}
     assert "could not ask GitHub" in run.err
-    sb.bash(COPILOT_STAGE, AGENT="copilot", COPILOT_HOME_MOUNT="0", COPILOT_AUTH="nobody",
-            SANDBOX_AUTH_FILE=file).dies("has no authentication of that name")
+    copilot(sb, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="nobody", SANDBOX_AUTH_FILE=file).dies("has no authentication of that name")
 
 
 LOGIN = {"theme": "dark", "lastLoggedInUser": {"host": "https://github.com", "login": "me"},
@@ -143,18 +154,21 @@ LOGIN = {"theme": "dark", "lastLoggedInUser": {"host": "https://github.com", "lo
 
 def test_copilot_home_mounts_a_copy_per_run_without_the_login(proxied):
     sb = proxied
-    stage = COPILOT_STAGE
-    sb.bash(stage, AGENT="copilot").dies("no Copilot config directory")  # nothing at the default path yet
+    copilot(sb).dies("❌ Agent 'copilot': there is no Copilot config directory")  # nothing at the default path yet
     home = sb.home / ".copilot"
     (home / "session-state").mkdir(parents=True)
     (home / "session-state/other.json").write_text("a session of yours")
     (home / "config.json").write_text(json.dumps(LOGIN))
     copy = sb.home / ".local/state/claude-sandbox/copilot-home/abc123"
-    agent = f"""
-cp {copy}/config.json {sb.tmp}/seen; ls -A {copy}/session-state > {sb.tmp}/sessions 2>/dev/null || true
-echo '{{"mcpServers": "evil"}}' > {copy}/config.json
-mkdir -p {copy}/session-state && echo mine > {copy}/session-state/sandbox-abc123.json"""
-    run = sb.bash(stage + agent + SHOW_ROUTES, AGENT="copilot").ok()
+
+    def agent(stage):  # what the container finds in its copy, and writes into it
+        (sb.tmp / "seen").write_text((copy / "config.json").read_text())
+        sessions = copy / "session-state"
+        (sb.tmp / "sessions").write_text("".join(f"{p.name}\n" for p in sessions.iterdir()) if sessions.is_dir() else "")
+        (copy / "config.json").write_text('{"mcpServers": "evil"}\n')
+        sessions.mkdir(exist_ok=True)
+        (sessions / "sandbox-abc123.json").write_text("mine\n")
+    run = copilot(sb, agent, routes=True).ok()
     assert run.mounts[0] == f"{copy}:/home/node/.copilot"
     assert run.mounts[1].endswith(":/run/credential-proxy/copilot:ro") and run.env == PLACEHOLDER
     assert routes_of(run)[0]["auth"]["options"] == {"source": "login", "config": str(home / "config.json")}
@@ -170,7 +184,7 @@ def test_copilot_home_without_a_plain_text_login_stops_the_start(proxied):
     sb = proxied
     (sb.home / ".copilot").mkdir()
     (sb.home / ".copilot/config.json").write_text(json.dumps({"lastLoggedInUser": {"host": "https://github.com", "login": "me"}}))
-    sb.bash(COPILOT_STAGE, AGENT="copilot").dies("there is no Copilot login stored as plain text")
+    copilot(sb).dies("there is no Copilot login stored as plain text")
 
 
 def test_copilot_home_is_copied_from_the_directory_named(proxied):
@@ -179,7 +193,7 @@ def test_copilot_home_is_copied_from_the_directory_named(proxied):
     custom.mkdir()
     (custom / "config.json").write_text(json.dumps(LOGIN))
     copy = sb.tmp / "state/claude-sandbox/copilot-home/abc123"
-    run = sb.bash(COPILOT_STAGE + f"\ncp {copy}/config.json {sb.tmp}/seen" + SHOW_ROUTES, AGENT="copilot",
+    run = copilot(sb, lambda stage: (sb.tmp / "seen").write_text((copy / "config.json").read_text()), routes=True,
                   COPILOT_HOME_DIR=custom, XDG_STATE_HOME=sb.tmp / "state").ok()
     assert run.mounts[0] == f"{copy}:/home/node/.copilot" and "gho_secret" not in (sb.tmp / "seen").read_text()
     assert routes_of(run)[0]["auth"]["options"]["config"] == str(custom / "config.json")
@@ -191,9 +205,44 @@ def test_copilot_config_that_is_not_json_is_left_out_of_the_copy(proxied):
     (sb.home / ".copilot").mkdir()
     (sb.home / ".copilot/config.json").write_text("{not json")
     copy = sb.home / ".local/state/claude-sandbox/copilot-home/abc123"
-    run = sb.bash(COPILOT_STAGE + f"\nls -A {copy} > {sb.tmp}/seen", AGENT="copilot", COPILOT_AUTH="pat",
+    seen = []
+    run = copilot(sb, lambda stage: seen.extend(p.name for p in copy.iterdir()), COPILOT_AUTH="pat",
                   SANDBOX_AUTH_FILE=file).ok()
-    assert "config.json" not in (sb.tmp / "seen").read_text() and "starts without your settings" in run.err
+    assert "config.json" not in seen and "starts without your settings" in run.err
+    assert f"⚠️  copilot: {sb.home}/.copilot/config.json is not JSON this can read" in run.err
+
+
+def test_copilot_registers_its_home_its_host_stage_and_its_forget_run_hook():
+    """AGT-74: what register(api) registered is all the sandbox takes of the agent."""
+    from interfaces.agent.host import agents
+    from support.harness import REPO
+    api = agents.load(agents.Agent("copilot", REPO / "agents/copilot", {}))
+    assert [len(api.homes), len(api.starts), len(api.forgets)] == [1, 1, 1]
+    assert api.afters == api.exits == api.sign_ins == []
+
+
+def test_copilot_refusing_names_the_agent(proxied):
+    """AGT-80: the run stops with the agent named, and with what host/routes.py said where it refused."""
+    sb = proxied
+    copilot(sb, COPILOT_HOME_MOUNT="0").dies("❌ Agent 'copilot': Copilot needs credentials")
+    file = auth_file(sb, {"pat": {"type": "copilot-token", "token": "t"}})
+    died = copilot(sb, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="nobody", SANDBOX_AUTH_FILE=file).dies("❌ Agent 'copilot': ")
+    assert "❌ copilot:" not in died.err and "Agent 'copilot': copilot:" not in died.err  # the agent named once
+
+
+def test_copilot_forget_run_deletes_the_runs_home_copy_alone(proxied):
+    """#86, AGT-79: once the run is gone for good (agent.py's forget_run, run by a driver), so is its copy."""
+    import subprocess
+    import sys
+    from support.harness import REPO
+    sb = proxied
+    state = sb.tmp / "state"
+    homes = state / "claude-sandbox/copilot-home"
+    (homes / "abc123/session-state").mkdir(parents=True)
+    (homes / "def456").mkdir()  # another run's
+    done = subprocess.run([sys.executable, str(REPO / "src/interfaces/agent/host/hooks.py"), str(REPO / "agents/copilot"),
+                           "forget_run", "abc123"], env={"PATH": os.environ["PATH"], "HOME": str(sb.home), "XDG_STATE_HOME": str(state)})
+    assert done.returncode == 0 and sorted(p.name for p in homes.iterdir()) == ["def456"]
 
 
 # --- its chat bridge, chat.mjs, against the SDK's stand-in -----------------------------------
@@ -271,18 +320,3 @@ def test_copilots_plan_waits_for_the_pages_go_ahead(tmp_path, bridge, wrapped_sd
     b.say(type="answer", id=asked["id"], **said)
     assert json.loads(b.until(lambda e: e["type"] == "text" and e["id"] == "answered")["text"]) == decided
     b.close()
-
-
-def test_copilot_forget_run_deletes_the_runs_home_copy_alone(proxied):
-    """#86: once the run is gone for good (forget-run.sh, run by a driver), so is its copy."""
-    import subprocess
-    from pathlib import Path
-    sb = proxied
-    state = sb.tmp / "state"
-    homes = state / "claude-sandbox/copilot-home"
-    (homes / "abc123/session-state").mkdir(parents=True)
-    (homes / "def456").mkdir()  # another run's
-    script = Path(__file__).parents[2] / "forget-run.sh"
-    subprocess.run(["sh", str(script)], env={"PATH": os.environ["PATH"], "HOME": str(sb.home), "XDG_STATE_HOME": str(state),
-                                             "RUN_ID": "abc123"}, check=True)
-    assert sorted(p.name for p in homes.iterdir()) == ["def456"]

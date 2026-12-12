@@ -1,9 +1,9 @@
-"""Shared harness: run the host-side bash libraries, plugin stages and Python helpers in isolation.
+"""Shared harness: run the host stage, plugin stages and Python helpers in isolation.
 
-Host stages are sourced into a fresh `bash` with the stage's libraries loaded and `set -euo
-pipefail`, exactly as src/interfaces/driver/host/stage.sh sources them; the SANDBOX_SPEC entries and build
-args they contribute are read back afterwards. What the driver interface resolves before a stage (the
-project's config and settings) is done by that Python, in-process (Sandbox.staged). Container
+A host stage runs as runs.py runs it, in this process (support/stages.py): the agent's home and host
+hooks, the plugins' host stages, what they left for after, its exit hooks; the spec entries and
+build args they hand the sandbox are read back afterwards. What the driver interface resolves before
+a stage (the project's config and settings) is done by that Python too (Sandbox.staged). Container
 stages are sourced into `sh` the same way the boot's agent stage does, with the frameworks pointed
 at this checkout instead of the image's paths.
 """
@@ -27,10 +27,6 @@ import fake_engine  # noqa: E402
 from interfaces.driver.host import config as host_config, scopes  # noqa: E402
 from interfaces.plugin.host import plugins  # noqa: E402
 
-# What stage.sh sources: the sandbox service's stage helpers, then the plugin and agent interfaces,
-# which bring the services with them.
-HOST_LIBS = "\n".join(f". src/{lib}.sh" for lib in (
-    "services/sandbox/host/spec", "interfaces/plugin/host/plugins", "interfaces/agent/host/agents"))
 
 
 def load(rel: str):
@@ -97,13 +93,6 @@ def host_environment(home, env) -> Path:
     file.write_text("".join(f"{n}={env[n]}\n" for n in names if n in env))
     file.chmod(0o600)
     return file
-
-
-def _nul_list(path: Path) -> list[str]:
-    if not path.exists():
-        return []
-    data = path.read_text()
-    return data.split("\0")[:-1] if data else []
 
 
 class Sandbox:
@@ -202,26 +191,17 @@ class Sandbox:
         merged = {**self.env, **env}
         return {k: str(v) for k, v in merged.items() if v is not None}
 
-    def bash(self, snippet: str, timeout: float = 30, **env) -> Run:
-        """Source stage.sh's libraries, then run snippet; read back SANDBOX_SPEC and BUILD_ARGS."""
-        dump = self.tmp / "dump"
-        script = f"""set -euo pipefail
-cd "{REPO}"
-{HOST_LIBS}
-{snippet}
-{{ [ ${{#SANDBOX_SPEC[@]}} -eq 0 ] || printf '%s\\0' "${{SANDBOX_SPEC[@]}}"; }} >"{dump}.spec"
-{{ [ ${{#BUILD_ARGS[@]}} -eq 0 ] || printf '%s\\0' "${{BUILD_ARGS[@]}}"; }} >"{dump}.build"
-"""
-        for suffix in (".spec", ".build"):
-            Path(f"{dump}{suffix}").unlink(missing_ok=True)
-        done = subprocess.run(["bash", "-c", script], env=self._env(env), capture_output=True,
-                              text=True, timeout=timeout)
-        return Run(done.returncode, done.stdout, done.stderr,
-                   _nul_list(Path(f"{dump}.spec")), _nul_list(Path(f"{dump}.build")))
+    def stage(self, during=None, *, plugins="", home=False, host=False, **env) -> Run:
+        """A run's host stage, in this process, with the sandbox's environment and `env`: the agent's
+        home hooks (`home`), the plugins named (`plugins`, space-separated, in that order), the
+        agent's host hooks (`host`), what they left for after, then `during(stage)` (what the
+        container does meanwhile: it may look at stage.spec), then its exit hooks."""
+        from support import stages
+        return stages.run(self._env(env), plugin_names=plugins.split(), home=home, host=host, during=during)
 
-    def staged(self, snippet: str, **env) -> Run:
-        """snippet in a stage's shell: the project's config loaded and its settings applied by
-        the driver interface first, as run.sh does (a refusal there fails the Run)."""
+    def staged(self, during=None, *, plugins="", home=False, host=False, **env) -> Run:
+        """The same, the project's config loaded and its settings applied by the driver interface
+        first, as run.sh does (a refusal there fails the Run)."""
         merged = self._env(env)
         try:
             project = host_config.load_project(merged)
@@ -229,16 +209,17 @@ cd "{REPO}"
         except driver.Die as e:
             return Run(1, "", f"❌ {e}\n")
         config = json.dumps(project.config) if project.config is not None else ""
-        # Under stage.py, as a run's host stage is: a plugin.py's hooks run in their plugin's turn.
         from support import stages
-        return stages.run(self, snippet, {**merged, "PROJECT_CONFIG_JSON": config})
+        return stages.run({**merged, "PROJECT_CONFIG_JSON": config}, plugin_names=plugins.split(), home=home,
+                          host=host, during=during)
 
-    def plugin(self, name: str, **env) -> Run:
+    def plugin(self, name: str, during=None, **env) -> Run:
         """One plugin's host stage, after the project's config was loaded."""
-        return self.staged(f"ENABLED_PLUGINS={name}\nplugins_host_stage", **env)
+        return self.staged(during, plugins=name, **env)
 
-    def agent(self, **env) -> Run:
-        return self.bash("agent_host_stage", **env)
+    def agent(self, during=None, **env) -> Run:
+        """The agent's home and host stages (its agent.py's on_home and on_start hooks)."""
+        return self.stage(during, home=True, host=True, **env)
 
     def sh(self, snippet: str, **env) -> Run:
         """A container stage: sourced by `sh` with the plugin and agent interfaces (and the services

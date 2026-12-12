@@ -3,11 +3,19 @@ drivers declare (install.sh restarts a user unit only when its command changes, 
 server."""
 import os
 import subprocess
+import sys
 
 from infra import paths
 from interfaces.driver.host import installer
 
 RESTART_TIMEOUT = 120  # seconds a unit's restart may take before it counts as failed
+# A command run a moment late, by this Python (no shell, INST-99): its argv after the script's.
+LATER = "import subprocess, sys, time; time.sleep(1); sys.exit(subprocess.call(sys.argv[1:]))"
+
+
+def later(*command: str) -> list[str]:
+    """The argv of a process that runs `command` a second from now."""
+    return [sys.executable, "-c", LATER, *command]
 
 
 def sync(bind="127.0.0.1"):
@@ -39,8 +47,7 @@ def sync(bind="127.0.0.1"):
     unit, where = mine
     # Detached and a moment late, so this reply gets out before the restart takes the server down
     # (also after a driver's unit failed to restart, WEB-239).
-    subprocess.Popen(["sh", "-c", "sleep 1; " + " ".join(["systemctl", *where, "restart", unit])],
-                     start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.Popen(later("systemctl", *where, "restart", unit), start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return {"restarting": True, "failed": failed}
 
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The status command plugin.py declares (on_status): on this machine, the web server runs it each time a session's
-status changes as its page shows it, with the change as JSON on stdin (src/interfaces/plugin/host/plugins.sh).
+status changes as its page shows it, with the change as JSON on stdin (src/interfaces/plugin/host/api.py's on_status).
 It POSTs to the webhook when the session turns idle or needs you, but not for the boot that ends in
 idle. The server only says idle when nothing runs in the background any more.
 

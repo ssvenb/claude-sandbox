@@ -1,11 +1,14 @@
 """src/services/agent: how plugins and the agent reach each other without knowing each other. The
 container's half (the briefing, the managed policy, the launch command, who the agent is) is
-sourced by `sh`, the host's (the agent's home, credentials a plugin brings) by `bash`."""
+sourced by `sh`; the host's (the agent's home, credentials a plugin brings) is host/service.py."""
 import json
 import subprocess
 
 import pytest
 from support.harness import REPO
+
+from services.agent.host import service
+from services.sandbox.host.spec import Helpers, Spec
 
 SERVICE = REPO / "src/services/agent/container/agent-service.sh"
 
@@ -88,17 +91,36 @@ def test_sourcing_it_twice_keeps_what_was_said(tmp_path):
 
 # --- the host's half -----------------------------------------------------------------------------
 
-def test_the_agents_home_is_kept_for_a_plugin_to_take(sb):
-    run = sb.bash('echo "[${AGENT_HOME_SPEC[*]}]"\nagent_home_handed "mount:rw:/home/node:/h" "env:X=a b"\n'
-                  'printf "%s\\n" "${AGENT_HOME_SPEC[@]}"\nagent_home_handed\necho "[${AGENT_HOME_SPEC[*]}]"').ok()
-    assert run.out == "[]\nmount:rw:/home/node:/h\nenv:X=a b\n[]\n" and run.spec == []
+def helpers(env=None):
+    return Helpers(Spec(), "Plugin 'demo'", env or {})
 
 
-def test_a_plugin_may_bring_the_agents_credentials(sb):
-    """What an agent's host.sh asks before it demands credentials of its own."""
-    ask = 'agent_auth_provided && echo provided || echo "not provided"'
-    assert sb.bash(f"{ask}\nagent_auth_provide\n{ask}").ok().out == "not provided\nprovided\n"
-    assert sb.bash(ask, AGENT_AUTH_PROVIDED="1").ok().out == "provided\n"  # or the stage's environment says so
+def test_the_agents_home_is_kept_for_a_plugin_to_take():
+    h = helpers()
+    assert service.agent_home_spec(h) == []
+    service.agent_home_handed(h, ["mount:rw:/home/node:/h", "env:X=a b"])
+    taken = service.agent_home_spec(h)
+    assert taken == ["mount:rw:/home/node:/h", "env:X=a b"]
+    taken.append("env:PLANTED=1")  # a copy: what a plugin does with it is not the agent's home
+    assert service.agent_home_spec(h) == ["mount:rw:/home/node:/h", "env:X=a b"]
+    service.agent_home_handed(h, [])
+    assert service.agent_home_spec(h) == [] and h.spec.entries == []
+
+
+def test_the_agents_home_is_the_runs_own():
+    one, other = helpers(), helpers()
+    service.agent_home_handed(one, ["env:X=1"])
+    assert service.agent_home_spec(other) == []
+
+
+def test_a_plugin_may_bring_the_agents_credentials():
+    """What an agent's agent.py asks before it demands credentials of its own (AGT-50)."""
+    h = helpers()
+    assert not service.agent_auth_provided(h)
+    service.agent_auth_provide(h)
+    assert service.agent_auth_provided(h)
+    assert service.agent_auth_provided(helpers({"AGENT_AUTH_PROVIDED": "1"}))  # or the stage's environment says so
+    assert not service.agent_auth_provided(helpers({"AGENT_AUTH_PROVIDED": "0"}))
 
 
 # --- the tools it is given -----------------------------------------------------------------------

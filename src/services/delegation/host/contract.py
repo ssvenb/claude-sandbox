@@ -4,9 +4,9 @@ starts sessions on the projects of its project group and talks to them.
 
 What serves it is one long-running service of this user's (whichever it is: a process listening on
 service_socket(), started by hand or by a systemd unit, never by a run). A run's host stage asks
-it for a socket of the run's own (delegation.sh beside this file: `delegation_serve`, which runs this
-file's command line), and mounts the directory it answers with read-only at /run/delegation in the
-container; it asks it to close that socket once the run is over.
+it for a socket of the run's own (serve.py beside this file: `delegation_serve`), and mounts the
+directory it answers with read-only at /run/delegation in the container; it asks it to close that
+socket once the run is over.
 
 The service, on service_socket(): one request a connection, a JSON line {"v": 1, "op": …, "args": …},
 one answer, a JSON line {"ok": …} or {"error": {"kind": …, "message": …}}:
@@ -55,7 +55,7 @@ starting, working, idle, question, ended.
 
     contract.py open --run-id ID --group G --role R --owner-pid PID --max-sessions N --roles a,b --env-file F
     contract.py close --run-id ID
-                                            what delegation.sh runs: open prints the run's directory
+                                            the same by hand: open prints the run's directory
 """
 from __future__ import annotations
 

@@ -13,7 +13,7 @@ drivers/cli, the web UI's server in drivers/web) uses, and where a run is put to
     sessions.py the runs held on this machine, whoever started them: a run as a session of the session daemon
     terminal.py a terminal attached to a session that runs in one
     views.py    the projects' views, as the polling service keeps them, and the jobs it runs on the plugins
-    stage.sh    the host stages of a run, in order (bash: the plugins' and agents' scripts stay shell)
+    stages.py   the host stages of a run, in order, in the run's own process (no shell)
 
 It uses the plugin and agent interfaces (layer 4) to learn which plugins and which agent there
 are, and the sandbox service (layer 3) to hold the host stage, build the image and start the

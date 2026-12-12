@@ -3,8 +3,8 @@ page ends on, its own follow-up), whether it is signed in, what it suggests for 
 models its API lists for a project group, and what it drops of a run that is gone.
 
 Each is something the agent declares (a command in its manifest: `signIn`, `signedIn`, `suggest`,
-`models`;
-a script beside it: after-sign-in.sh, forget-run.sh). A driver names the agent and gets the result; where the
+`models`; a hook its agent.py registers: after_sign_in, forget_run, which the agent interface's
+hooks.py runs in a process of its own). A driver names the agent and gets the result; where the
 agent is and how its hooks are laid out stay here, so a second driver (a bot, a scheduler) uses
 the same code rather than a copy of it.
 
@@ -19,9 +19,11 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
+from interfaces.agent.host import hooks
 from interfaces.agent.host.agents import agent_root
 
 from . import Die, auth, config, scopes
@@ -120,18 +122,25 @@ def sign_in_code(name: str, code: str, env=None) -> None:
 
 
 def after_sign_in(name: str, env=None) -> bool:
-    """The agent's own follow-up to a sign-in, its after-sign-in.sh (e.g. the new login for the runs
-    still going), if it has one. Whether it ran and succeeded; signed in all the same either way."""
+    """The agent's own follow-up to a sign-in, its agent.py's after_sign_in hooks (e.g. the new login
+    for the runs still going), if it registered any. Whether they ran and succeeded; signed in all the
+    same either way (AGT-81)."""
     env = dict(os.environ if env is None else env)
     found = _manifest(name, env)
-    script = found[0] / "after-sign-in.sh" if found else None
-    if script is None or not script.is_file():
+    if found is None:
         return False
+    return _hook(found[0], env, "after_sign_in")[0] == 0
+
+
+def _hook(directory: Path, env: dict, hook: str, *args: str) -> tuple[int, str]:
+    """One of the agent's hooks that run outside a run (hooks.py, in a process of its own, `env` its
+    environment): its exit status (hooks.NONE: it has none), and why it failed."""
     try:
-        return subprocess.run(["sh", str(script)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=TIMEOUT, check=False).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+        done = subprocess.run([sys.executable, hooks.__file__, str(directory), hook, *args], env=env,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, str(e)
+    return done.returncode, done.stderr.strip()
 
 
 def suggest(name: str, env=None) -> dict:
@@ -195,24 +204,21 @@ def models(group: str, env=None) -> dict:
 
 
 def forget_run(run_id: str, env=None) -> list[str]:
-    """A run that is gone for good (its last session deleted): each agent's forget-run.sh, if it has
-    one, run with RUN_ID to delete what it keeps of the run on this machine (its copy of the agent's
-    home, with the run's conversations). Every agent's, whichever ran it: one that did not keeps
-    nothing. And the agent and profile the run kept for its resumption. What failed, as "<agent>: why"."""
+    """A run that is gone for good (its last session deleted): each agent's forget_run hooks, if its
+    agent.py registered any, run with RUN_ID to delete what it keeps of the run on this machine (its
+    copy of the agent's home, with the run's conversations). Every agent's, whichever ran it: one that
+    did not keeps nothing. And the agent and profile the run kept for its resumption. What failed, as
+    "<agent>: why" (AGT-81)."""
     if not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{6}", run_id):
         raise HookFailed(f"not a run id: {run_id!r}")
     env = dict(os.environ if env is None else env)
     config.pinned_file(env, run_id).unlink(missing_ok=True)
     failed = []
-    for script in sorted(agent_root(env).glob("*/forget-run.sh")):
-        name = script.parent.name
+    for manifest in sorted(agent_root(env).glob("*/agent.json")):
+        name = manifest.parent.name
         if _manifest(name, env) is None:
             continue
-        try:
-            done = subprocess.run(["sh", str(script)], env={**env, "RUN_ID": run_id}, stdin=subprocess.DEVNULL,
-                                  capture_output=True, text=True, timeout=TIMEOUT)
-            if done.returncode:
-                failed.append(f"{name}: " + ((done.stderr.strip().splitlines() or ["could not drop the run's files"])[-1]))
-        except (OSError, subprocess.TimeoutExpired) as e:
-            failed.append(f"{name}: {e}")
+        code, why = _hook(manifest.parent, env, "forget_run", run_id)
+        if code not in (0, hooks.NONE):
+            failed.append(f"{name}: " + ((why.splitlines() or ["could not drop the run's files"])[-1]))
     return failed

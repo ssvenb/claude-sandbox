@@ -27,7 +27,7 @@ ever runs on the host, has no such split (HOST_ONLY).
 component's files (sourced, run or read), and a call of a shell function another component defines.
 Comments and docstrings may name anything.
 
-Plugins and the agent share one shell on the host and the container's environment, so they could
+Plugins and the agent share one process on the host and the container's environment, so they could
 also talk through variables. They may not: a plugin or an agent reads only variables of its own (it
 sets them, or its manifest declares them), what the core hands every stage (STAGE_ENV), and the
 host's or the container's own environment. A variable another plugin or agent sets or declares is
@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import ast
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -55,7 +56,7 @@ COMMON = "common"
 # The sandbox service's stage helpers, by file; the rest of it is the sandbox itself (SANDBOX_API).
 SANDBOX_SERVICE = "services/sandbox"
 SANDBOX_API = "services/sandbox:sandbox"
-HELPERS = {"src/services/sandbox/host/spec.sh", "src/services/sandbox/host/spec.py", "src/services/sandbox/host/docker.py",
+HELPERS = {"src/services/sandbox/host/spec.py", "src/services/sandbox/host/docker.py",
            "src/services/sandbox/container/chat-wire.mjs"}  # the last: what every agent's chat bridge speaks
 CODE = {".py", ".sh", ".mjs", ""}  # "" : a script without an extension (bin/)
 # Components that only ever run on the host: no host/ and container/ in them, and none in the image.
@@ -627,14 +628,14 @@ def test_what_may_use_what(user, used, ok):
     ("plugins/git-workspace/agent-init.sh", '. "$PLUGIN_ROOT/token-auth/agent-init.sh"\n', {"plugins/token-auth": "names the path $PLUGIN_ROOT/token-auth"}),
     ("plugins/git-workspace/agent-init.sh", 'jq .git /opt/agents/claude/agent.json\n', {"agents/claude": "names the path agents/claude"}),
     ("plugins/git-workspace/agent-init.sh", '. "$PLUGIN_ROOT/$name/agent-init.sh"; ls "$PLUGIN_DIR/host"\n', {}),
-    ("agents/claude/host.sh", 'workspace_mirror\n', {"interfaces/plugin": "calls workspace_mirror"}),
+    ("agents/claude/agent.py", "from interfaces.plugin.host import mirror\n", {"interfaces/plugin": "imports interfaces.plugin.host"}),
     ("src/orchestration/container/entrypoint.sh", '. "$SANDBOX_LIB/interfaces/driver/container/root-stage.sh"\n',
      {"interfaces/driver": "names the path interfaces/driver/container"}),
     ("src/interfaces/driver/container/agent-stage.sh", "credential_proxy_forward\n", {"services/credproxy": "calls credential_proxy_forward"}),
     ("agents/claude/chat.mjs", "// plugins/token-auth\nimport(`${lib}/services/agent/container/chat-bridge.mjs`)\n",
      {"services/agent": "names the path services/agent/container"}),
     # The sandbox service, by the file used: a stage helper, or the sandbox itself.
-    ("agents/claude/host.sh", 'pass_mount "$dir" /workspace\n', {SANDBOX_SERVICE: "calls pass_mount"}),
+    ("agents/claude/host/x.py", "from services.sandbox.host.spec import Helpers\n", {SANDBOX_SERVICE: "imports services.sandbox.host.spec"}),
     ("plugins/git-workspace/host/x.py", "from services.sandbox.host import docker\n", {SANDBOX_SERVICE: "imports services.sandbox.host.docker"}),
     ("plugins/git-workspace/host/x.py", "from services.sandbox.host.docker import connect\n", {SANDBOX_SERVICE: "imports services.sandbox.host.docker"}),
     ("plugins/git-workspace/host/x.py", "from services.sandbox.host import sandbox\n", {SANDBOX_API: "imports services.sandbox.host.sandbox"}),
@@ -642,8 +643,8 @@ def test_what_may_use_what(user, used, ok):
     ("plugins/git-workspace/host/x.py", "import services.sandbox.host\n", {SANDBOX_API: "imports services.sandbox.host"}),
     ("plugins/git-workspace/host/x.py", "from services.sandbox.host import docker, sandbox\n",
      {SANDBOX_SERVICE: "imports services.sandbox.host.docker", SANDBOX_API: "imports services.sandbox.host.sandbox"}),
-    ("src/services/credentials/host/credentials.sh", '. "$here/../../../services/sandbox/host/spec.sh"\n',
-     {SANDBOX_SERVICE: "names the path services/sandbox/host/spec.sh"}),
+    ("src/services/credentials/host/x.py", 'SPEC = "src/services/sandbox/host/spec.py"\n',
+     {SANDBOX_SERVICE: "names the path src/services/sandbox/host/spec.py"}),
     ("src/services/credentials/host/credentials.sh", 'python3 "$here/../../../services/sandbox/host/sandbox.py"\n',
      {SANDBOX_API: "names the path services/sandbox/host/sandbox.py"}),
     ("agents/claude/host.sh", 'ls "$SANDBOX/src/services/sandbox"\n', {SANDBOX_API: "names the path src/services/sandbox"}),
@@ -689,13 +690,115 @@ def test_every_plugins_host_side_is_its_plugin_py_alone():
     assert bash == []
 
 
+def test_every_agents_host_side_is_its_agent_py_alone():
+    """AGT-82, rule 21: no agent under agents/ has a home.sh, a host.sh, an after-sign-in.sh or a
+    forget-run.sh; each has its agent.py."""
+    from interfaces.agent.host.agents import BASH_HOST_SIDE
+    bash = sorted(str(p.relative_to(REPO)) for name in BASH_HOST_SIDE for p in (REPO / "agents").glob(f"*/{name}"))
+    assert bash == []
+    assert sorted(p.parent.name for p in (REPO / "agents").glob("*/agent.json")) == \
+        sorted(p.parent.name for p in (REPO / "agents").glob("*/agent.py"))
+
+
+# --- the host is Python; only the installation is bash (rule 32) ------------------------------------
+
+# The installation (INST-100): the installers and what they run.
+INSTALLATION = {"install.sh", "install-host.sh", "src/orchestration/host/configure-build-cache.sh"}
+# The launchers (INST-101): POSIX sh that starts Python, and nothing else. run.sh at the top is a link to the cli's.
+LAUNCHERS = {"run.sh", "drivers/cli/run.sh", "drivers/web/serve.sh", "drivers/orchestrator/serve.sh"}
+# What runs in the container (the image's): a container side, a plugin's or an agent's container stages.
+CONTAINER_STAGES = {"install.sh", "root-init.sh", "agent-init.sh", "launch.sh"}
+
+
+def runs_in_the_container(path: str) -> bool:
+    parts = path.split("/")
+    if "container" in parts or "tests" in parts or parts[0] in ("tests", "web", "examples"):
+        return True
+    if parts[0] in ("plugins", "agents"):
+        return parts[-1] in CONTAINER_STAGES or (len(parts) > 2 and parts[2] == "bin")
+    return False
+
+
+def is_shell(path: str) -> bool:
+    if path.endswith(".sh"):
+        return True
+    try:
+        first = (REPO / path).read_text(errors="replace").split("\n", 1)[0]
+    except (OSError, UnicodeDecodeError):
+        return False
+    return bool(re.match(r"#!\s*(?:/usr/bin/env\s+)?(?:/bin/|/usr/bin/)?(?:ba|da|z|k)?sh\b", first))
+
+
+def host_shell_scripts(paths) -> list[str]:
+    """The shell scripts of `paths` that would run on the host but for the installation and the launchers."""
+    return sorted(p for p in paths if is_shell(p) and not runs_in_the_container(p)
+                  and p not in INSTALLATION | LAUNCHERS and not re.fullmatch(r"drivers/[^/]+/setup\.sh", p))
+
+
+def test_nothing_on_the_host_is_a_shell_script_but_the_installation_and_the_launchers():
+    """INST-100, rule 32: everything else that runs on the host is Python."""
+    assert host_shell_scripts(tracked()) == []
+
+
+@pytest.mark.parametrize("paths, found", [
+    (["src/services/x/host/stage.sh"], ["src/services/x/host/stage.sh"]),
+    (["agents/claude/home.sh", "agents/claude/launch.sh"], ["agents/claude/home.sh"]),
+    (["plugins/a/host.sh", "plugins/a/agent-init.sh", "src/services/x/container/x.sh"], ["plugins/a/host.sh"]),
+    (["install.sh", "drivers/web/setup.sh", "drivers/web/serve.sh"], []),
+    (["drivers/web/serve-oauth.sh"], ["drivers/web/serve-oauth.sh"]),
+])
+def test_a_host_shell_script_is_seen(paths, found):
+    assert host_shell_scripts(paths) == found
+
+
+def test_the_launchers_are_posix_sh_that_start_python_and_nothing_else():
+    """INST-101: #!/bin/sh, read by a POSIX shell (dash, where there is one), and their last word
+    the exec of the program in the sandbox's Python environment."""
+    for path in LAUNCHERS:
+        text = (REPO / path).read_text()
+        assert text.startswith("#!/bin/sh\n"), path
+        lines = [line for line in code_of(path, text).splitlines() if line.strip()]
+        assert re.match(r'(?:\w+=\S+ )?exec "\$here/\.venv/bin/python" "\$here/drivers/[a-z]+/main\.py" "\$@"$', lines[-1].strip()), path
+        if shutil.which("dash"):
+            assert subprocess.run(["dash", "-n", str(REPO / path)], capture_output=True).returncode == 0, path
+
+
+# A host Python file that starts a shell, by its argv's first word. One that runs in a container (a
+# `docker exec` into it) is the container side's business: those are named here, each with why.
+SHELL_WORDS = {"sh", "bash", "/bin/sh", "/bin/bash", "dash", "zsh"}
+IN_A_CONTAINER = {"plugins/git-workspace/host/changes.py"}  # its `sh -c` runs in the run's container (docker exec)
+
+
+def shells_started(text: str) -> list[int]:
+    """The lines of a Python file where a list or tuple begins with a shell's name: an argv that starts one."""
+    return sorted(n.lineno for n in ast.walk(ast.parse(text)) if isinstance(n, (ast.List, ast.Tuple)) and n.elts
+                  and isinstance(n.elts[0], ast.Constant) and n.elts[0].value in SHELL_WORDS)
+
+
+def test_no_host_python_starts_a_shell():
+    """INST-99: what runs on the host starts no bash (nor sh): neither a stage, nor a hook, nor a service."""
+    wrong = {p: lines for p in tracked() if p.endswith(".py") and not runs_in_the_container(p)
+             and p not in IN_A_CONTAINER and (lines := shells_started((REPO / p).read_text()))}
+    assert not wrong, wrong
+
+
+@pytest.mark.parametrize("text, lines", [
+    ('subprocess.run(["bash", str(script)])\n', [1]),
+    ('subprocess.Popen(("sh", "-c", "sleep 1"))\n', [1]),
+    ('x = ["python3", "sh"]\n# ["sh"]\n', []),
+])
+def test_a_shell_started_is_seen(text, lines):
+    assert shells_started(text) == lines
+
+
 # --- a plugin.py and the run it is handed ---------------------------------------------------------
 
 # Public of Run, but not the plugin API: what its docstring (api.py's, spec.py's) does not hand a
-# plugin. `stage` is spec.sh's conversation the helpers speak through (ARCHITECTURE.md: never
-# run.stage); `tokens` the token interface behind `token` and `has_token`; `who` the name the
-# helpers refuse with. Run's methods are its API; of its instance attributes, these are not.
-NOT_THE_PLUGIN_API = {"stage", "tokens", "who"}
+# plugin. `spec` is the run's spec the helpers add to (never run.spec: what a plugin hands goes
+# through the helpers); `tokens` the token interface behind `token` and `has_token`; `who` the name
+# the helpers refuse with; `plugins` the run's enabled plugins behind plugin_siblings. Run's methods
+# are its API; of its instance attributes, these are not.
+NOT_THE_PLUGIN_API = {"spec", "tokens", "who", "plugins"}
 DOCUMENTED_ATTRIBUTES = {"env", "name", "dir"}  # Run's docstring: the stage's environment, the plugin's name and dir
 HOOKS = {"on_start", "after_host_stages", "on_exit"}  # what register(api) hands a function the run with
 

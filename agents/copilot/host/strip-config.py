@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copilot CLI's config.json without its credentials, for the run's copy of ~/.copilot (home.sh):
+"""Copilot CLI's config.json without its credentials, for the run's copy of ~/.copilot (agent.py's home):
 
     strip-config.py ~/.copilot/config.json RUN_COPY/config.json
 

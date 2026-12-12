@@ -1,4 +1,4 @@
-// Claude's part of the web UI: signing the server's claude (its ~/.claude, which home.sh hands
+// Claude's part of the web UI: signing the server's claude (its ~/.claude, which agent.py hands
 // sessions) in again, from its row in the Agents settings: `signIn` in ../agent.json is what the server runs.
 import { SignIn, SignInRow } from '@ui/components/common/SignInButton';
 import type { AgentUI } from '@ui/plugins';

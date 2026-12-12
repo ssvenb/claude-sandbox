@@ -73,7 +73,9 @@ def test_agent_without_npm_package_skips_version_lookup(sb, registry, capsys):
     registry("9.9.9")
     assert agents.resolve_version(agent(sb, AGENT="plain", AGENT_ROOT=sb.tmp / "agents"), {}) == ""
     assert registry.asked == [] and capsys.readouterr().out == ""
-    assert sb.bash("agent_host_stage", AGENT="plain", AGENT_ROOT=sb.tmp / "agents").ok().out == ""
+    # No agent.py: no host hooks, nothing handed the sandbox, nothing said (AGT-74).
+    run = sb.agent(AGENT="plain", AGENT_ROOT=sb.tmp / "agents").ok()
+    assert (run.out, run.spec) == ("", [])
 
 
 def test_the_latest_version_is_asked_of_the_registry_and_nothing_on_any_failure(monkeypatch):

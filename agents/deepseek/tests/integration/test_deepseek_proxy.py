@@ -1,5 +1,5 @@
 """The deepseek agent's route running: the core proxy (src/services/credproxy/host/proxy.py) started
-with what host.sh plans, a fake DeepSeek API behind it. The container's side is a plain HTTP client
+with what agent.py plans, a fake DeepSeek API behind it. The container's side is a plain HTTP client
 on the route's socket, as dsh's requests come (DEEPSEEK_BASE_URL, DEEPSEEK_API_KEY the placeholder)."""
 import http.client
 import json
@@ -12,6 +12,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from support.harness import REPO
+
+from interfaces.plugin.host import api
 
 
 class Upstream(ThreadingHTTPServer):
@@ -48,14 +50,17 @@ def request(sock, method, path):
     return resp.status
 
 
-def test_dsh_requests_get_your_key_on_the_host(sb, short_tmp):
+def test_dsh_requests_get_your_key_on_the_host(sb, short_tmp, monkeypatch):
     auth = sb.tmp / "auth.json"
     auth.write_text(json.dumps({"ds": {"type": "api-key", "key": "sk-real"}}))
     auth.chmod(0o600)
-    # What host.sh plans: its routes, as credential_proxy_serve is handed them.
-    # not run: this test starts the proxy itself
-    sb.bash(f'credential_proxy_serve() {{ printf "%s" "$2" > "{short_tmp}/routes.json"; }}\nagent_host_stage',
-                  AGENT="deepseek", DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=auth, XDG_STATE_HOME=sb.tmp / "state").ok()
+    # What agent.py plans: its routes, as credential_proxy_serve is handed them (not run: this test
+    # starts the proxy itself).
+    def serve(helpers, instance, routes):
+        (short_tmp / "routes.json").write_text(routes if isinstance(routes, str) else json.dumps(routes))
+        return str(short_tmp)
+    monkeypatch.setattr(api.credproxy, "credential_proxy_serve", serve)
+    sb.agent(AGENT="deepseek", DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=auth, XDG_STATE_HOME=sb.tmp / "state").ok()
     up = Upstream()
     threading.Thread(target=up.serve_forever, daemon=True).start()
     planned = json.loads((short_tmp / "routes.json").read_text())

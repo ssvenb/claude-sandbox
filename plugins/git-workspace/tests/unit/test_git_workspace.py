@@ -16,7 +16,7 @@ def passed(hosted):
     """`passed(**env)`: git-workspace's host stage (plugin.py) in a run's: what it hands the container's
     environment."""
     def run(**env):
-        return dict(e[len("env:"):].split("=", 1) for e in hosted("git-workspace", **env).report.spec if e.startswith("env:"))
+        return dict(e[len("env:"):].split("=", 1) for e in hosted("git-workspace", **env).spec.entries if e.startswith("env:"))
     return run
 
 

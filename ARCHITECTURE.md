@@ -37,7 +37,7 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
 
 **Plugins and agents**
 
-21. **A plugin's host side is `plugin.py` alone.** A plugin with `host.sh` or `web.sh` is refused.
+21. **A plugin's host side is `plugin.py` alone, an agent's `agent.py` alone.** A plugin with `host.sh` or `web.sh`, or an agent with `home.sh`, `host.sh`, `after-sign-in.sh` or `forget-run.sh`, is refused.
 22. **What a plugin has for the agent goes through the agent service** (`src/services/agent`).
 23. **Long-lived credentials never enter the container.** Short-lived tokens are minted on the host and mounted read-only (`/run/credentials`).
 24. **A plugin gets another's tokens only through the token interface**, which names neither plugin; with no provider it goes on without.
@@ -51,6 +51,7 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
 29. **Secrets never appear on a command line.** Container env goes in the API body or on stdin.
 30. **The web server has its own three layers** (`drivers/web`: `api/` → `domain/` → `infra/`). Modules are referenced by module name, and `async` stays at the edge.
 31. **Container scripts use the standard library only.** Host code runs in the uv environment (`pyproject.toml`, `uv.lock`).
+32. **The host is Python; only the installation is bash.** `install.sh`, `install-host.sh` and what they run (a driver's `setup.sh`, `configure-build-cache.sh`) are bash; the launchers `run.sh`, `drivers/web/serve.sh` and `drivers/orchestrator/serve.sh` are POSIX `sh` that start Python; nothing else on the host is a shell script. The container side may be either.
 
 ## Layers
 
@@ -79,8 +80,8 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
  ║   · declarations) · container/: shell     ║  ║  ┌─────────────────────────────┐  ║     │
  ║                                           ║  ║  │ agents/claude agents/copilot│  ║     │
  ║  ┌─────────────────────────────────────┐  ║  ║  │  agents/deepseek            │  ║     │
- ║  │ plugins/*                           │  ║  ║  │  host/routes.py             │  ║     │
- ║  │  token-auth → provides tokens       │  ║  ║  │  host/credentials.py        │  ║     │
+ ║  │ plugins/*                           │  ║  ║  │  agent.py: register(api)    │  ║     │
+ ║  │  token-auth → provides tokens       │  ║  ║  │  host/routes.py, credentials│  ║     │
  ║  │  github → gh, git; PRs, issues, CI  │  ║  ║  └─────────────────────────────┘  ║     │
  ║  │  upstream-proxy → routes   …        │  ║  ║                                   ║     │
  ║  └─────────────────────────────────────┘  ║  ║                                   ║     │
@@ -92,12 +93,12 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
  ║ ┌─────────────────────────────────────────────────────────────────────────────────────────────────────┐ ║
  ║ │ sandbox                                                                                             │ ║
  ║ │  stage helpers (for layers 4 and 5 and the services below)                                          │ ║
- ║ │    spec.sh, spec.py: pass_* · sibling_pass · on_exit · after_host_stages · die                      │ ║
+ ║ │    spec.py: pass_* · sibling_pass · on_exit · after_host_stages · die                               │ ║
  ║ │    sandbox_docker, docker.py: the host's Docker for a plugin's own script                           │ ║
  ║ │    container/chat-wire.mjs: the chat events every agent's bridge speaks                             │ ║
  ║ │  the sandbox itself (for layer 5 alone)                                                             │ ║
- ║ │    stage.py: a run's host stage as a process, alive while the run is (plugin.py hooks in it,        │ ║
- ║ │      the agent's bash in its one shell)                                                             │ ║
+ ║ │    stage.py: a run's host stage as one Python process, alive while the run is (the agent.py and     │ ║
+ ║ │      plugin.py hooks in it; no shell)                                                               │ ║
  ║ │    sandbox.py: the run's image and container, built · started · removed                             │ ║
  ║ │    the session daemon (daemon.py · sessions.py · client.py · holder.py): one process per user,      │ ║
  ║ │      every held run and its conversation, for whichever driver asks                                 │ ║
@@ -191,10 +192,10 @@ There are two kinds of session: a *chat* (on pipes, conversation understood) and
 ```
 run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/runs.py, Python)
   ├─ loads the project's file, resolves the agent and the enabled plugins, validates config + capabilities
-  ├─ the host stage (the sandbox service's stage.py: one process, with stage.sh as its one bash, alive until the
-  │  container is gone; the on_exit hooks, Python and bash, run then)
-  │    ├─ the agent's home.sh, each enabled plugin's host stage in priority order (its plugin.py's on_start hooks, in
-  │    │  this process), then the agent's host.sh, add to the sandbox's spec
+  ├─ the host stage (the sandbox service's stage.py: one Python process, no shell, alive until the container is
+  │  gone; the on_exit hooks run then, or within 5 s of a HUP/INT/TERM, PLG-41)
+  │    ├─ the agent's agent.py on_home hooks, each enabled plugin's host stage in priority order (its plugin.py's
+  │    │  on_start hooks), then the agent's agent.py on_start hooks, all in this process, add to the sandbox's spec
   │    ├─ runs what they left for after (after_host_stages), in the order registered
   │    └─ mints the credentials they registered (asking the token interface's providers where a
   │       plugin registered a token another provides), mounts them at /run/credentials (ro), refreshes them
@@ -219,11 +220,11 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 | Path in `agents/<name>/` | Runs as | When |
 |------|---------|------|
 | `agent.json` | — | the manifest: `managedSettings`, `authTypes`, `git`, `settings`, `signIn`, `signedIn`, `suggest`, `takes`, `models` |
+| `agent.py` | you | host: `register(api)` |
 | `install.sh` | root | image build |
-| `home.sh`, `host.sh` | you | host, before / after every plugin's host stage |
 | `agent-init.sh`, `launch.sh` | `node` | container, before the plugins' agent stage / last |
 | `chat.mjs` | `node` | the chat bridge, speaking `chat-wire.mjs` |
-| `after-sign-in.sh`, `forget-run.sh` | you | after a sign-in / once a run is deleted |
+| `host/*.py` | you | the host helpers `agent.py` uses (`routes.py`, `credentials.py`) |
 | `web/index.tsx` | browser | its part of the web UI |
 
 ## The plugin interface
@@ -253,6 +254,18 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 `view` offers `config`, `env`, `repo`, `token` and `note`.
 
 The agent stage adds the agent-service helpers `agent_brief`, `agent_mcp_server`, `agent_mcp_tool_limit`, `agent_launch_wrap` and `agent_identity`.
+
+### `agent.py` — `register(api)`
+
+| Registration | Runs |
+|---|---|
+| `on_home` | in the run's host stage, before every plugin's host stage; handed `run` |
+| `on_start` | in the run's host stage, after every plugin's host stage; handed `run` |
+| `after_host_stages`, `on_exit` | as a `plugin.py`'s |
+| `after_sign_in` | by the driver interface (`agents.py`), after a sign-in on the dashboard |
+| `forget_run` | by the driver interface, once a run is deleted; handed its RUN_ID |
+
+`run` is a `plugin.py`'s, plus `agent_auth_provided`. `home.sh`, `host.sh`, `after-sign-in.sh` and `forget-run.sh` are refused.
 
 ### The token interface
 
@@ -365,7 +378,7 @@ Resources are `state`, `projects`, `sessions` (with `events`, `messages`, `model
 | Agent user takes the host uid | `entrypoint.sh` (`HOST_UID`) |
 | Chat bridge per agent, one event set | `agents/<name>/chat.mjs` → `chat-wire.mjs` |
 | Claude retries a failed turn (AGT-67..73) | `agents/claude/chat.mjs` |
-| Agent home copies without credentials | `agents/{claude,copilot}/home.sh` |
+| Agent home copies without credentials | `agents/{claude,copilot}/agent.py` (`on_home`) |
 | Agent credential-proxy routes | `agents/<name>/host/routes.py`, `host/credentials.py` |
 | Plugin build selection | `ENABLED_PLUGINS` build arg |
 | token-auth kinds | `plugins/token-auth/<kind>/` (`mint.py`, container side) |

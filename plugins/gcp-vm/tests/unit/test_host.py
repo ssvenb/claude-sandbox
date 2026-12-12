@@ -9,7 +9,7 @@ import sys
 import time
 
 import pytest
-from services.sandbox.host.stage import StageFailed
+from common.host import Die
 from interfaces.driver.host import auth as host_auth
 from support.harness import REPO, load
 
@@ -47,7 +47,7 @@ def run_dir(sb):
 
 def passed(stage) -> dict:
     """What a host stage (the hosted fixture's) hands the container's environment."""
-    return dict(e[len("env:"):].split("=", 1) for e in stage.report.spec if e.startswith("env:"))
+    return dict(e[len("env:"):].split("=", 1) for e in stage.spec.entries if e.startswith("env:"))
 
 
 def broker_argv(sb) -> str:
@@ -67,9 +67,9 @@ def gone(pid: int) -> bool:
 def test_starts_the_runs_broker_and_hands_over_its_socket_alone(vm_sb, hosted, capfd):
     s = hosted("gcp-vm", **settings())
     assert f"--owner-pid {os.getpid()} " in broker_argv(vm_sb) + " "  # the run's process: here, the hosted stage's
-    assert [e for e in s.report.spec if e.startswith("mount:")] == [f"mount:ro:/run/gcp-vm:{run_dir(vm_sb)}/sandbox"]
+    assert [e for e in s.spec.entries if e.startswith("mount:")] == [f"mount:ro:/run/gcp-vm:{run_dir(vm_sb)}/sandbox"]
     assert passed(s) == {"GCP_VM_MACHINE_TYPE": "n2-standard-4"}
-    assert not any(SA in entry or "ed25519" in entry for entry in s.report.spec)
+    assert not any(SA in entry or "ed25519" in entry for entry in s.spec.entries)
     assert os.listdir(f"{run_dir(vm_sb)}/sandbox") == ["vm.sock"]
     assert oct(os.stat(os.path.dirname(run_dir(vm_sb))).st_mode)[-3:] == "700"
     assert "one n2-standard-4 VM on demand in p/europe-west4" in capfd.readouterr().out
@@ -121,7 +121,7 @@ def test_the_vms_own_service_account_goes_to_the_broker(vm_sb, hosted):
     ({"GCP_VM_CREDENTIAL_FILE": "/nonexistent"}, "credentialFile of authentication 'vms' is not readable"),
 ])
 def test_refuses_what_it_cannot_run_with(vm_sb, hosted, capfd, env, message):
-    with pytest.raises(StageFailed):
+    with pytest.raises(Die):
         hosted("gcp-vm", **{**settings(), **env})
     err = capfd.readouterr().err
     assert "Plugin 'gcp-vm': " in err and message in err
@@ -131,7 +131,7 @@ def test_refuses_a_directory_for_the_runs_that_is_not_its_own(vm_sb, hosted, cap
     """The runs' keys go in a directory no one else can enter: a link planted in its place is refused."""
     (tmp_path / "elsewhere").mkdir()
     os.symlink(tmp_path / "elsewhere", os.path.dirname(run_dir(vm_sb)))
-    with pytest.raises(StageFailed):
+    with pytest.raises(Die):
         hosted("gcp-vm", **settings())
     assert "is not yours; remove it and run again" in capfd.readouterr().err
     assert os.listdir(tmp_path / "elsewhere") == []
@@ -144,14 +144,14 @@ def test_needs_ssh_on_this_machine(vm_sb, hosted, capfd, tmp_path):
         for tool in os.scandir(d) if os.path.isdir(d) else []:
             if tool.name != "ssh" and not os.path.lexists(bare / tool.name):
                 os.symlink(tool.path, bare / tool.name)
-    with pytest.raises(StageFailed):
+    with pytest.raises(Die):
         hosted("gcp-vm", **settings(PATH=f"{os.path.dirname(sys.executable)}:{bare}"))
     assert "the broker needs ssh (openssh-client) on this machine" in capfd.readouterr().err
 
 
 def test_a_broker_that_cannot_reach_compute_engine_fails_the_start_with_its_log(vm_sb, hosted, capfd):
     vm_sb.env["GCP_VM_API"] = "http://127.0.0.1:9/compute/v1"
-    with pytest.raises(StageFailed):
+    with pytest.raises(Die):
         hosted("gcp-vm", **settings())
     err = capfd.readouterr().err
     assert "the broker exited during startup" in err
@@ -179,7 +179,7 @@ def test_a_broker_the_run_left_running_is_stopped_before_its_new_one_starts(vm_s
 
 
 # A run's host stage over gcp-vm, in a process of its own (the run's), which then waits: what the
-# run's process is to the broker. It prints its stage shell's pid ("stage shell <pid>").
+# run's process is to the broker. It says when its host stage is done ("staged").
 RUN = """
 import os, sys, time
 from pathlib import Path
@@ -194,25 +194,26 @@ root = Path(env["PLUGIN_ROOT"])
 enabled = [p for p in plugins.discover(root) if p.name == "gcp-vm"]
 stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=sys.argv[2], enabled=["gcp-vm"], resume="0")
 loaded = {p.name: api.load(p, root) for p in enabled}
-stage = Stage(runs.STAGE_SH, "host", env=stage_env, callbacks=api.host_callbacks(loaded, root, stage_env))
-print("stage shell", stage.proc.pid, flush=True)
+stage = Stage(stage_env)
+api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env, api.tokens_of(loaded, root, stage.env, without_role=False))
+stage.after_host_stages()
+print("staged", flush=True)
 time.sleep(600)
 """
 
 
-def test_the_broker_ends_with_the_runs_process_not_with_its_stage_shell(vm_sb):
-    """Its --owner-pid is the run's process, whose death skips the Python exit hooks (stage.py): the
-    broker outlives the stage's shell, and goes (its VM with it) once the run's process is gone."""
+def test_the_broker_ends_with_the_runs_process(vm_sb):
+    """Its --owner-pid is the run's process, whose death (a SIGKILL: no exit hook runs, stage.py)
+    the broker watches: it goes, its VM with it, once the run's process is gone, and not before."""
     script, agent = vm_sb.tmp / "run.py", vm_sb.tmp / "agent"
     script.write_text(RUN)
     agent.mkdir()
     run = subprocess.Popen([sys.executable, str(script), str(REPO / "src"), str(agent)], stdout=subprocess.PIPE, text=True,
                            env=vm_sb._env({"PLUGIN_ROOT": REPO / "plugins", **settings()}))
     try:
-        shell = int(next(line for line in run.stdout if line.startswith("stage shell ")).split()[-1])
+        next(line for line in run.stdout if line.startswith("staged"))
         assert f"--owner-pid {run.pid} " in broker_argv(vm_sb) + " "
         broker = int(open(f"{run_dir(vm_sb)}/broker.pid").read())
-        os.kill(shell, signal.SIGKILL)
         time.sleep(12)  # past the broker's beat (its TICK, 10 s)
         assert not gone(broker)
         run.kill()

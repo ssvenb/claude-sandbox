@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The claude agent's routes through the core credential proxy, and the MCP servers its run is
-configured with: run by host.sh on the HOST, it prints
+configured with: run by agent.py on the HOST, it prints
 
     {"routes": [...], "mcpServers": {...}}
 

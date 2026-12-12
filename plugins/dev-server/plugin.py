@@ -117,7 +117,7 @@ def start(run):
 
     # Where the web UI listens (drivers/web/main.py exports it for every run it starts), so the link
     # works from wherever the page was opened: {host} is the name the page was opened by. Behind
-    # drivers/web/serve-oauth.sh's sign-in (SANDBOX_WEB_SUBDOMAINS) the port listens on loopback
+    # drivers/web/serve-oauth.py's sign-in (SANDBOX_WEB_SUBDOMAINS) the port listens on loopback
     # alone, anywhere else it would skip the sign-in, and the link is the web UI's subdomain
     # <RUN_ID>-<port>.<its host>, which its server relays to the item's `upstream`.
     via_web = run.env.get("SANDBOX_WEB_SUBDOMAINS") or ""

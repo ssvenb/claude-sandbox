@@ -14,6 +14,11 @@ def owners(sb):
     return config.declared(sb.env)
 
 
+def said(*names):
+    """What the host stage's environment holds of those variables, printed in a line (unset: "unset")."""
+    return lambda stage: print(*(stage.env.get(n, "unset") for n in names))
+
+
 def test_each_setting_has_the_scope_its_manifest_declares(owners):
     at = lambda *path: scopes.scope_at(path, owners)  # noqa: E731
     assert at("group") == at("plugins", "git-workspace", "repo") == "project"
@@ -164,7 +169,7 @@ def git(**settings):
 
 def passed(stage) -> dict:
     """What a host stage (the hosted fixture's) hands the container's environment."""
-    return dict(e[len("env:"):].split("=", 1) for e in stage.report.spec if e.startswith("env:"))
+    return dict(e[len("env:"):].split("=", 1) for e in stage.spec.entries if e.startswith("env:"))
 
 
 def test_the_run_takes_the_first_role_its_auth_for_the_projects_group_the_groups_and_the_systems_settings(sb, hosted):
@@ -181,7 +186,7 @@ def test_the_run_takes_the_first_role_its_auth_for_the_projects_group_the_groups
     assert (reviewer.role, reviewer.briefing) == ("reviewer", "")
     assert "token-auth" not in reviewer.config["plugins"]  # it has none for this group
     assert reviewer.config["plugins"]["git-workspace"] == {"baseBranch": "trunk", "branchPrefix": "coder"}  # the group's, whatever the role
-    run = sb.staged('echo "$GH_AUTH $BASE_BRANCH $CA_CERTS_DIR"', SANDBOX_ROLE="coder").ok()
+    run = sb.staged(said("GH_AUTH", "BASE_BRANCH", "CA_CERTS_DIR"), SANDBOX_ROLE="coder").ok()
     assert run.out.endswith("w trunk /certs\n")
     for role in ("coder", "reviewer"):
         assert passed(hosted("git-workspace", SANDBOX_ROLE=role))["BRANCH_PREFIX"] == "coder"
@@ -193,7 +198,7 @@ def test_a_roles_target_branch_for_the_projects_group_reaches_the_stages(sb):
     files(sb, {"group": "work", "plugins": {"git-workspace": {"baseBranch": "trunk"}}},
           {"coder": {"groupSettings": {"work": {"targetBranch": "develop"}, "home": {"targetBranch": "next"}}},
            "hotfix": {"groupSettings": {"work": {"targetBranch": "release"}}}}, WORK)
-    staged = lambda role: sb.staged('echo "$BASE_BRANCH $TARGET_BRANCH"', SANDBOX_ROLE=role).ok().out  # noqa: E731
+    staged = lambda role: sb.staged(said("BASE_BRANCH", "TARGET_BRANCH"), SANDBOX_ROLE=role).ok().out  # noqa: E731
     assert staged("coder").endswith("trunk develop\n")
     assert staged("hotfix").endswith("trunk release\n")
 
@@ -210,12 +215,12 @@ def test_a_project_can_keep_its_default_branch_whatever_its_groups_role_target(s
     assert env["TARGET_BRANCH"] == "develop"
     files(sb, {"group": "work", "roleTargetBranch": True},
           {"coder": {"groupSettings": {"work": {"targetBranch": "integration/{branch}"}}}}, WORK)
-    assert sb.staged('echo "$TARGET_BRANCH"', SANDBOX_ROLE="coder").ok().out.endswith("integration/{branch}\n")
+    assert sb.staged(said("TARGET_BRANCH"), SANDBOX_ROLE="coder").ok().out.endswith("integration/{branch}\n")
 
 
 def test_a_target_branch_is_refused_in_a_groups_file(sb):
     files(sb, {"group": "work"}, {}, WORK, {"work": {"targetBranch": "develop"}})
-    sb.staged("true").dies("targetBranch belongs in a role")
+    sb.staged().dies("targetBranch belongs in a role")
 
 
 def test_another_group_takes_the_roles_settings_and_its_own(sb, hosted):

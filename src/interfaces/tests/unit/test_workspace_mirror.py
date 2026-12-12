@@ -1,14 +1,32 @@
-"""The plugin interface's workspace_mirror: a run's /workspace on this machine, the core's, for any
-plugin's host stage that asks for it, made once and removed with the run."""
+"""The plugin interface's workspace_mirror (mirror.py): a run's /workspace on this machine, the
+core's, for any plugin's host stage that asks for it, made once and removed with the run."""
+import json
 
 
-def mirror(sb, **env):
+def askers(sb, ask=True):
+    """Two plugins whose host stages ask for the mirror (or, `ask` false, only say what their run's
+    env has of it), each saying what it got: their PLUGIN_ROOT."""
+    root = sb.tmp / "plugins"
+    for name in ("one", "two"):
+        (root / name).mkdir(parents=True, exist_ok=True)
+        (root / name / "plugin.json").write_text(json.dumps({}))
+        got = "run.workspace_mirror()" if ask else "repr(run.env['WORKSPACE_MIRROR'])"
+        (root / name / "plugin.py").write_text(f"def register(api):\n    api.on_start(lambda run: print('mirror', {got}))\n")
+    return root
+
+
+def mirror(sb, during=None, **env):
     """A host stage that asks for the mirror twice (two plugins): the same one, mounted once."""
-    return sb.staged('workspace_mirror\nfirst=$WORKSPACE_MIRROR\nworkspace_mirror\n[ "$first" = "$WORKSPACE_MIRROR" ]', **env)
+    run = sb.staged(during, plugins="one two", PLUGIN_ROOT=askers(sb), **env)
+    if run.code == 0:
+        said = [line for line in run.out.splitlines() if line.startswith("mirror ")]
+        assert len(said) == 2 and said[0] == said[1], run.out
+    return run
 
 
 def test_workspace_mirror_is_nothing_until_asked_for(sb):
-    run = sb.staged('[ -z "$WORKSPACE_MIRROR" ]').ok()
+    run = sb.staged(plugins="one two", PLUGIN_ROOT=askers(sb, ask=False)).ok()
+    assert "mirror ''\nmirror ''\n" in run.out
     assert run.mounts == [] and not (sb.home / ".agent-workspaces").exists()
 
 
@@ -74,10 +92,11 @@ def test_workspace_mirror_resume_reuses_and_empties_the_runs_dir(sb):
     (old / ".git").mkdir()
     (old / ".git/config").write_text("x")
     # What the container gets is looked at once the stage is done, before the exit hooks remove the mirror.
-    run = sb.staged(f"workspace_mirror\nls -A {old} > {sb.tmp}/mounted", RESUME=1).ok()
+    seen = []
+    run = mirror(sb, lambda stage: seen.extend(old.iterdir()), RESUME=1).ok()
     assert run.mounts == [f"{old}:/workspace"]
     assert "Clearing" in run.out
-    assert (sb.tmp / "mounted").read_text() == ""  # emptied: git clone needs it so
+    assert seen == []  # emptied: git clone needs it so
     assert not old.exists()  # and removed on exit, as every run's
 
 

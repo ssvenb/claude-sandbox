@@ -54,7 +54,7 @@ class Host:
     def run(self, run_id: str, *, variant: str, build_args: list[str], spec: list[str], env: dict, tty: bool) -> int:
         """The run's container, from the image of `variant` (its tag's: the driver names it) built
         with `build_args` (`--build-arg NAME=VALUE` pairs): with what
-        `spec` hands it (spec.sh's entries) over `env`, its own. Its exit status, or the build's
+        `spec` hands it (spec.py's entries) over `env`, its own. Its exit status, or the build's
         when that failed. A refusal of Docker's is a Die."""
         docker = self.docker
         image = image_tag(variant)

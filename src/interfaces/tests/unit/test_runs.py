@@ -12,6 +12,7 @@ from support.harness import REPO, git
 
 from interfaces.driver.host import config, runs
 from services.sandbox.host import sandbox, stage
+from services.sandbox.host.spec import Refused
 import sandbox_docker  # noqa: E402  (the sandbox service put layer 2's flat module on the path)
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"auth": "tok"}}, "plugins": {"demo": {"enabled": True}}}
@@ -20,8 +21,9 @@ NEEDY = {**BASE, "plugins": {"demo": {"enabled": True}, "needy": {"enabled": Tru
 
 @pytest.fixture
 def orchestrate(sb, monkeypatch):
-    """main() in-process over the sandbox's environment, with the stage and `docker` stood in for.
-    Read back .stages (mode, env, args, stdout, finished), .calls (each docker command line, its env)."""
+    """main() in-process over the sandbox's environment, with the host stages and `docker` stood in
+    for. Read back .stages (env, finished, spec, host: what the host stages were handed), .calls (each
+    docker command line, its env). Set .refuse to a message: the host stages refuse with it."""
     auth = sb.tmp / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
@@ -31,21 +33,25 @@ def orchestrate(sb, monkeypatch):
     monkeypatch.chdir(sb.cwd)
     handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGHUP, signal.SIGTERM)}
 
-    class Stage:
-        def __init__(self, script, mode, *args, env, stdout=None, stderr=None, callbacks=None):
-            assert script == runs.STAGE_SH  # the driver interface's own stages
-            if run.refuse:
-                raise stage.StageFailed(run.refuse)
-            self.record = types.SimpleNamespace(mode=mode, env=env, args=args, stdout=stdout, finished=False,
-                                                callbacks=callbacks)
+    class Stage(stage.Stage):
+        """The run's stage, recorded: its environment, and whether it was finished."""
+
+        def __init__(self, env):
+            super().__init__(env)
+            self.record = types.SimpleNamespace(env=self.env, finished=False, spec=self.spec)
             run.stages.append(self.record)
-            nul = lambda items: "".join(f"{i}\0" for i in items).encode()  # noqa: E731
-            self.report = stage.Report({"spec": nul(["env:FROM_STAGE=1"]), "build": nul(["--build-arg", "B=1"]),
-                                        "env": nul(f"{k}={v}" for k, v in {**env, "EXPORTED": "1"}.items())})
 
         def finish(self):
             self.record.finished = True
-            return 0
+            super().finish()
+
+    def host_stages(st, agent, agent_api, enabled, loaded, root):
+        """The host stages stood in for: they hand the sandbox an entry and a build arg, or refuse."""
+        st.record.host = types.SimpleNamespace(agent=agent, agent_api=agent_api, enabled=enabled, loaded=loaded, root=root)
+        if run.refuse:
+            raise Refused(run.refuse)
+        st.spec.entries.append("env:FROM_STAGE=1")
+        st.spec.build += ["--build-arg", "B=1"]
 
     class Docker(sandbox_docker.LocalDocker):
         """This user's own Docker (what it sends is the broker's too), docker itself stood in for:
@@ -73,6 +79,7 @@ def orchestrate(sb, monkeypatch):
             return run.codes["build" if argv[0] == "build" else "run"]
 
     monkeypatch.setattr(runs, "Stage", Stage)
+    monkeypatch.setattr(runs.stages, "host_stages", host_stages)
     monkeypatch.setattr(sandbox, "connect", lambda env: Docker(env))
     monkeypatch.setattr(runs, "resolve_version", lambda agent, env: env.get("AGENT_VERSION", ""))
 
@@ -87,7 +94,7 @@ def orchestrate(sb, monkeypatch):
         code = runs.main(list(argv), prog=prog)
         os.chdir(sb.cwd)
         return code
-    run.refuse, run.codes, run.label = 0, {"build": 0, "run": 0}, ""
+    run.refuse, run.codes, run.label = "", {"build": 0, "run": 0}, ""
     yield run
     for sig, handler in handlers.items():
         signal.signal(sig, handler)
@@ -189,9 +196,11 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
     assert body["HostConfig"]["ExtraHosts"] == ["host.docker.internal:host-gateway"]
     assert body["Image"] == image and "Cmd" not in body
     assert start == ["start", "--attach", "--interactive", "c" * 64]
-    assert build_env is run_env and run_env["EXPORTED"] == "1"  # the stage's environment, exports and all
+    # The stage's environment, but what the stages alone are handed (stages.STAGE_ONLY).
+    assert build_env is run_env and run_env["SANDBOX_GROUP"] == "test"
+    assert not {"PROJECT_CONFIG_JSON", "AGENT_DIR", "RESUME", "WORKSPACE_MIRRORS"} & set(run_env)
     [host] = orchestrate.stages
-    assert (host.mode, host.args, host.finished) == ("host", (), True)
+    assert host.finished and host.host.agent.name == "claude" and [p.name for p in host.host.enabled] == ["demo"]
     assert (host.env["RUN_ID"], host.env["AGENT"], host.env["ENABLED_PLUGINS"],
             host.env["RESUME"], host.env["AGENT_DIR"]) == (run_id, "claude", "demo", "0", str(REPO / "agents/claude"))
     assert "HOST_CWD" not in host.env  # the directory run.sh was started in is nothing to a run (CFG-20)
@@ -399,10 +408,45 @@ def test_an_unset_required_setting_stops_the_run_before_its_stage(sb, orchestrat
     assert "Plugin 'needy' requires its NEEDY_KEY" in capsys.readouterr().err and orchestrate.stages == []
 
 
-def test_a_refusing_stage_is_the_runs_exit_status_and_says_nothing_more(orchestrate, capsys):
-    orchestrate.refuse = 1
+def test_a_refusing_stage_says_why_once_and_its_exit_hooks_run(orchestrate, capsys):
+    """A hook's refusal (its die, PLG-22, AGT-80) is said as run.sh says any: once, exit status 1;
+    nothing is built, and the stage is finished all the same (its exit hooks run)."""
+    orchestrate.refuse = "Plugin 'demo': no routes"
     assert orchestrate() == 1
-    assert capsys.readouterr().err == "" and orchestrate.calls == []
+    assert capsys.readouterr().err == "❌ Plugin 'demo': no routes\n" and orchestrate.calls == []
+    assert orchestrate.stages[0].finished
+
+
+def test_an_agents_bash_host_side_is_refused_before_its_stage(sb, orchestrate, capsys):
+    """AGT-83: an agent with a home.sh, host.sh, after-sign-in.sh or forget-run.sh starts nothing."""
+    old = sb.tmp / "agents/old"
+    old.mkdir(parents=True)
+    (old / "agent.json").write_text("{}")
+    (old / "host.sh").write_text("touch ran\n")
+    assert orchestrate(AGENT_ROOT=sb.tmp / "agents", config={"agent": "old"}) == 1
+    assert ("Agent 'old' has a host.sh (agents/old/host.sh), which the sandbox does not run: "
+            "an agent's host side is its agent.py.") in capsys.readouterr().err
+    assert (orchestrate.stages, orchestrate.calls) == ([], [])
+
+
+def test_an_agent_py_whose_register_fails_stops_the_run_before_its_stage(sb, orchestrate, capsys):
+    """AGT-80: before anything of the run is done, the agent and the exception named."""
+    broken = sb.tmp / "agents/broken"
+    broken.mkdir(parents=True)
+    (broken / "agent.json").write_text("{}")
+    (broken / "agent.py").write_text("def register(api):\n    raise RuntimeError('no CLI')\n")
+    assert orchestrate(AGENT_ROOT=sb.tmp / "agents", config={"agent": "broken"}) == 1
+    assert "❌ Agent 'broken': register(api) failed: no CLI" in capsys.readouterr().err
+    assert (orchestrate.stages, orchestrate.calls) == ([], [])
+
+
+def test_the_stages_are_handed_the_agents_registrations_and_the_loaded_plugins(sb, orchestrate):
+    """AGT-74: the agent's agent.py is loaded (its registrations), and every enabled plugin.py."""
+    (sb.tmp / "plugins/demo/plugin.py").write_text("def register(api):\n    api.on_start(lambda run: None)\n")
+    assert orchestrate() == 0
+    host = orchestrate.stages[0].host
+    assert host.agent_api.name == "claude" and host.agent_api.homes and host.agent_api.starts
+    assert list(host.loaded) == ["demo"] and host.root == sb.tmp / "plugins"
 
 
 def test_a_chat_needs_the_agents_bridge(sb, orchestrate, capsys):
@@ -515,10 +559,10 @@ def test_the_stages_have_the_runs_starters_environment_in_a_file_for_the_runs_ow
     seen = {}
     real = runs.Stage
 
-    def look(script, mode, *args, env, stdout=None, callbacks=None):
+    def look(env):
         path = runs.Path(env["SANDBOX_STARTER_ENV"])
         seen.update(json.loads(path.read_text()), mode=oct(path.stat().st_mode & 0o777), path=str(path))
-        return real(script, mode, *args, env=env, stdout=stdout, callbacks=callbacks)
+        return real(env)
     runs.Stage = look
     try:
         assert orchestrate("--group", "test", AGENT_EFFORT="max", SOMETHING_OF_YOURS="kept",
@@ -536,8 +580,8 @@ def test_the_stages_have_the_runs_starters_environment_in_a_file_for_the_runs_ow
 
 def test_a_refusing_stage_leaves_no_starters_environment_behind(orchestrate, tmp_path, monkeypatch):
     monkeypatch.setattr(runs.tempfile, "tempdir", str(tmp_path))
-    orchestrate.refuse = 3
-    assert orchestrate() == 3
+    orchestrate.refuse = "no"
+    assert orchestrate() == 1
     assert list(tmp_path.glob("claude-sandbox-starter-*")) == []
 
 

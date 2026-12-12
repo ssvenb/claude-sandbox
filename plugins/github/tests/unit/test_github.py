@@ -110,15 +110,15 @@ def test_a_run_gets_its_roles_three_tokens_mounted_from_whichever_plugin_provide
     s = hosted("token-auth github", GH_APP_ID="7", GH_PRIVATE_KEY_FILE=github.key, REPO_URL="https://github.com/o/r")
     assert credentials_of(s) == {"github-token": "ghs-review", "github-token-all": "ghs --all-review",
                                  "github-permissions": "ghs --granted-review"}
-    assert not any("secret" in e or str(github.key) in e for e in s.report.spec)  # TOK-59
-    assert "env:GITHUB_HOST=github.com" in s.report.spec
+    assert not any("secret" in e or str(github.key) in e for e in s.spec.entries)  # TOK-59
+    assert "env:GITHUB_HOST=github.com" in s.spec.entries
 
 
 def test_a_groups_run_on_an_enterprise_server_logs_gh_in_to_the_host_its_tokens_are_for(sb, hosted, github, relocated, creds):
     """#274 review: a project group's run has no repo to tell the host; its tokens' host is the one."""
     sb.config({"plugins": {"github": {"enabled": True}, "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}})
     s = hosted("token-auth github", GH_APP_ID="7", GH_PRIVATE_KEY_FILE=github.key, GH_HOST="ghe.example.com")
-    assert "env:GITHUB_HOST=ghe.example.com" in s.report.spec
+    assert "env:GITHUB_HOST=ghe.example.com" in s.spec.entries
     sb.stub("sleep", "exit 1")
     relocated("github", {"/run/credentials": creds}, REPO_URL="", GITHUB_HOST="ghe.example.com").ok()
     assert gh_calls(sb)[0] == "auth login --hostname ghe.example.com --with-token"
@@ -140,10 +140,10 @@ def test_a_run_without_a_github_token_registers_none_and_goes_on(sb, hosted, git
 
 def test_a_runs_token_that_cannot_be_minted_stops_it_naming_github_and_what_the_minter_said(sb, hosted, github, capfd):
     """TOK-11, PLG-36."""
-    from services.sandbox.host.stage import StageFailed
+    from common.host import Die
     github.mint.write_text('#!/bin/sh\necho "mint-gh-token: HTTP 401" >&2\necho "check the App ID" >&2\nexit 1\n')
     sb.config({"plugins": {"github": {"enabled": True}, "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}})
-    with pytest.raises(StageFailed):
+    with pytest.raises(Die):
         hosted("token-auth github", GH_APP_ID="7", GH_PRIVATE_KEY_FILE=github.key)
     assert "Plugin 'github': Could not mint credential 'github-token':\nmint-gh-token: HTTP 401\ncheck the App ID" in capfd.readouterr().err
 

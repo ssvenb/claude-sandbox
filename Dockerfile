@@ -63,7 +63,7 @@ ENV SANDBOX_NODE=/opt/sandbox-node/bin/node \
 # rebuild only the small layers after the one they belong to, and most projects share the big one.
 #
 # 1. project-setup's recipes ($BUILD_TOOLS: Chromium, Playwright, Terraform...), keyed on them and
-#    its install.sh alone. Empty is none: its host.sh passes the list (every recipe when its config
+#    its install.sh alone. Empty is none: its plugin.py passes the list (every recipe when its config
 #    names none), so the layer is a no-op when project-setup is off.
 ARG BUILD_TOOLS=
 RUN --mount=type=bind,from=installers,source=/i/plugins/project-setup,target=/tmp/project-setup \
@@ -74,7 +74,7 @@ RUN --mount=type=bind,from=installers,source=/i/plugins/project-setup,target=/tm
 # kinds of token whose tools it installs; the default is every kind). PERMISSIONS_TOOLS is
 # permissions' (the tools it may sudo). VIRTUALIZATION_DOCKER and VIRTUALIZATION_KVM are
 # virtualization's switches for Docker Engine and QEMU (1: install; the default is both, as for
-# every plugin, and its host.sh always says which).
+# every plugin, and its plugin.py always says which).
 ARG ENABLED_PLUGINS=
 ARG TOKEN_AUTH_KINDS="github-app gcp-service-account"
 ARG PERMISSIONS_TOOLS=

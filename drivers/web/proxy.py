@@ -107,4 +107,4 @@ async def _relay_ws(scope, receive, send, open_socket, host, headers):
             t.cancel()
 
 
-AUTH_COOKIE = "_oauth2_proxy"  # serve-oauth.sh's sign-in (and its _N, _csrf parts): never for a demo
+AUTH_COOKIE = "_oauth2_proxy"  # serve-oauth.py's sign-in (and its _N, _csrf parts): never for a demo

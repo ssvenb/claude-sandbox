@@ -16,7 +16,7 @@ machine: every session is a sandbox, and every session is a chat.
     drivers/web/main.py [--port 8787] [--bind 127.0.0.1 [--insecure-no-login]] [--allow-host NAME]... [--projects DIR]
 
 There is no login: it listens on loopback only, unless --insecure-no-login. The way off loopback is
-serve-oauth.sh, which puts a Google sign-in in front of it.
+serve-oauth.py, which puts a Google sign-in in front of it.
 
 DIR holds a <name>.json per project (default ~/.config/claude-sandbox/projects), its settings and
 the repo it works on, and is re-read on every request. The projects' views come from the polling
@@ -91,7 +91,7 @@ class Server:
         self.hosts = local_names(bind) | set(allow_hosts)
         self.projects_file, self.bind = projects_file, bind
         os.environ["SANDBOX_PROJECTS_DIR"] = str(projects_file)  # for read_config, and every run.sh it starts
-        c = Conf(self.hosts, bool(os.environ.get("SANDBOX_WEB_SUBDOMAINS")), projects_file, bind)  # serve-oauth.sh's: it relays demos
+        c = Conf(self.hosts, bool(os.environ.get("SANDBOX_WEB_SUBDOMAINS")), projects_file, bind)  # serve-oauth.py's: it relays demos
         # A page's open event stream holds a shutdown up no longer than this.
         self.uvicorn = uvicorn.Server(uvicorn.Config(Front(app, c), log_level="warning", lifespan="off",
                                                      timeout_graceful_shutdown=1, ws="websockets-sansio"))
@@ -129,7 +129,7 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if not args.insecure_no_login and not loopback(args.bind):
         parser.error(f"--bind {args.bind!r} is off loopback, and there is no login: anyone who can reach it could "
-                     "start sandboxes as you. Put a sign-in in front with drivers/web/serve-oauth.sh, or, on a network "
+                     "start sandboxes as you. Put a sign-in in front with drivers/web/serve-oauth.py, or, on a network "
                      "only you reach, add --insecure-no-login.")
     theirs = Path(views.identity(os.environ)["projects_dir"])  # the polling service's: the environment file's (INST-90)
     if args.projects.resolve() != theirs:

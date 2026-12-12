@@ -14,7 +14,7 @@ from support.harness import REPO
 def test_vs_code_has_the_core_mirror_the_runs_workspace(sb, hosted):
     sb.config({"plugins": {"vs-code": {"enabled": True}}})
     s = hosted("vs-code")
-    assert [e for e in s.report.spec if e.startswith("mount:")] == [
+    assert [e for e in s.spec.entries if e.startswith("mount:")] == [
         f"mount:rw:/workspace:{sb.home}/.agent-workspaces/repo-20260102-abc123"]
     assert "settings" not in json.loads((REPO / "plugins/vs-code/plugin.json").read_text())
 

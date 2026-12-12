@@ -77,7 +77,7 @@ def test_the_server_serves_the_api_behind_front_on_its_socket(uvicorn, tmp_path,
         assert server.uvicorn.should_exit
     finally:
         server.server_close()
-    monkeypatch.setenv("SANDBOX_WEB_SUBDOMAINS", "1")  # as serve-oauth.sh starts it: it relays demos
+    monkeypatch.setenv("SANDBOX_WEB_SUBDOMAINS", "1")  # as serve-oauth.py starts it: it relays demos
     server = main.serve(0, tmp_path / "projects")
     server.server_close()
     assert server.uvicorn.config.app.c.subdomains is True
@@ -112,6 +112,6 @@ def test_projects_the_polling_service_does_not_serve_are_refused(tmp_path, monke
 def test_a_bind_off_loopback_is_refused_without_insecure_no_login(capsys):
     with pytest.raises(SystemExit) as refused:
         main.parse_args(["--bind", "0.0.0.0"])
-    assert refused.value.code == 2 and "serve-oauth.sh" in capsys.readouterr().err
+    assert refused.value.code == 2 and "serve-oauth.py" in capsys.readouterr().err
     assert main.parse_args(["--bind", "0.0.0.0", "--insecure-no-login"]).bind == "0.0.0.0"
     assert main.parse_args([]).bind == "127.0.0.1" and main.parse_args(["--bind", "localhost"]).bind == "localhost"

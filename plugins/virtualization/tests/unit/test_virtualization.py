@@ -20,7 +20,7 @@ def test_virtualization_is_the_projects_setting(sb):
     sb.docker(runtimes="sysbox-runc")
     path = sb.config({"plugins": {"virtualization": {"enabled": True, "docker": True}}})
     assert __import__("json").loads(path.read_text())["plugins"]["virtualization"] == {"enabled": True, "docker": True}
-    assert sb.staged("ENABLED_PLUGINS=virtualization\nplugins_host_stage").ok().env == {"VIRTUALIZATION_DOCKER": "1"}
+    assert sb.plugin("virtualization").ok().env == {"VIRTUALIZATION_DOCKER": "1"}
 
 
 def test_virtualization_docker_runs_the_sandbox_under_sysbox_without_the_host_socket(sb):

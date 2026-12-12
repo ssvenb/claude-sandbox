@@ -12,7 +12,9 @@ the run's own process (SEC-29).
 For a run, that bash outlives the stage: what was registered with `on_exit` (and whatever a stage
 left running: a credentials refresher, a proxy) must last as long as the container does. It does
 what this side asks until finish(), which has it run the exit hooks (their Python ones here) and
-go; this process dying, for any reason, lets it run them too, all but the Python ones.
+go; this process dying, for any reason, lets it run them too, all but the Python ones: on a
+SIGKILL of this process no Python exit hook runs, so a plugin's is best-effort and what it would
+clean up must be bounded or expire by itself (PLG-20's note).
 """
 from __future__ import annotations
 

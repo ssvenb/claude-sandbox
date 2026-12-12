@@ -719,7 +719,11 @@ callback, so they run in the order they were registered (PLG-19, PLG-20); a Pyth
 was killed) `stage.py` runs itself. The reverse does not hold: a Python exit hook runs in the run's
 process, so it runs when the run ends, fails or is interrupted (SIGINT, SIGTERM, SIGHUP, on which
 `runs.py` lets the stage finish), but not where that process is killed with SIGKILL, which nothing
-catches (netbird's teardown, NB-05). An exception or `die` in a hook stops the run, naming the plugin
+catches. Then no Python exit hook runs and the run's container keeps running (the Docker client only
+detaches) until the session is stopped (the session daemon removes it) or it is removed by hand; the
+bash's exit hooks (the agents' `home.sh` prune) still run, as the bash outlives the process. A
+plugin's exit hook is best-effort: what it would clean up must be bounded or expire by itself where
+it does not run (PLG-20; netbird's key and peer, NB-05; dev-server's demo container, DEV-61). An exception or `die` in a hook stops the run, naming the plugin
 (PLG-22). A run's plugins share that process (SEC-29): no boundary between them, and none between
 runs, which never share it.
 
@@ -1528,11 +1532,11 @@ From `plugins/*/plugin.json` (priority orders the plugins; github's 12 puts its 
 
 - token-auth: `plugin.py` (its host hooks: the kinds' checks, `PUSH_PATHS`, the gcp-service-account credentials; its token providers for `github-app` and `gcp-service-account`), each kind's minter; tokens registered with the credentials service are minted and refreshed by it.
 - github: `plugin.py` (registers the run's `github-token`, `github-token-all` and `github-permissions`, asked of the token interface; its sources `pulls`, `issues`, `branches` every 60 s; its action `close-pr`), `github.py` (GitHub's API through `requests`, with the token the view was given), `install.sh` (`gh`), `agent-init.sh` (`gh` logged in, git's credentials through `gh`, the briefing), the `gh` wrapper `bin/gh` (`--base`, the token by repo).
-- dev-server: `plugin.py` (`DEV_SERVER_COMMAND`; the demo container, started from its host stage in the background once the run's container runs, removed by its exit hook; its source `demos` every 2 s, the runs' demos as `live` items), its MCP tools, `bin/mcp-server`, over `bin/sandbox-server`.
+- dev-server: `plugin.py` (`DEV_SERVER_COMMAND`; the demo container, started from its host stage in the background once the run's container runs, removed by its exit hook, or, where the run's process was SIGKILLed and the hook did not run, once the run's container is gone, by any run's next demo start, which sweeps every demo whose run's container no longer runs (DEV-61, DEV-92); its source `demos` every 2 s, the runs' demos as `live` items), its MCP tools, `bin/mcp-server`, over `bin/sandbox-server`.
 - vs-code: `plugin.py` (the run's mirror, `workspace_mirror`; its server `host/vscode.py`, VS Code in the browser).
 - git-workspace: `plugin.py` (the repo coordinates for `agent-init.sh`; its tie of a run's branch to its run; its commands `changes` and `diff`, `host/changes.py`).
 - agent-status: `plugin.py` (its source `webhook`, which declares `host/notify.py` its status command where the project names a webhook).
-- netbird: `plugin.py` (the `tun` feature; the `NB_AUTH` entry, read from the authentication file; with a netbird-pat, the run's setup key minted through the NetBird API in the run's process, so the PAT never reaches the stage's bash or a command line, and an `on_exit` teardown that deletes the key and the run's peer). The teardown runs when the run ends, fails or is interrupted (SIGINT, SIGTERM, SIGHUP), but not where the run's own process is killed with SIGKILL (NB-05): what is left then is bounded, a single-use key that expires after `keyExpiry` and an ephemeral peer, which NetBird removes once it is offline.
+- netbird: `plugin.py` (the `tun` feature; the `NB_AUTH` entry, read from the authentication file; with a netbird-pat, the run's setup key minted through the NetBird API in the run's process, so the PAT never reaches the stage's bash or a command line, and an `on_exit` teardown that deletes the key and the run's peer). The teardown runs when the run ends, fails or is interrupted (SIGINT, SIGTERM, SIGHUP), but not where the run's own process is killed with SIGKILL (PLG-20, NB-05): what is left then is bounded, a single-use key that expires after `keyExpiry` and an ephemeral peer, which NetBird removes once it is offline.
 - orchestrator: its MCP server `bin/orchestrator-mcp`; the user's orchestrator service on the HOST (`drivers/orchestrator`) opens the run's socket for it (`delegation_serve`).
 - gcp-vm: `plugin.py` (starts the broker; its source `vms` every 2 s, the runs' VMs as `live` items), a broker on the HOST (`host/broker.py`, one per run); its `start` tool is `bin/mcp-server`, over `vm up`.
 - project-setup: the sandbox's own Node.js is copied from the official `node` image into `/opt/sandbox-node`.

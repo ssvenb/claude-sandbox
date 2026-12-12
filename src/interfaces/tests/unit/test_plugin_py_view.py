@@ -397,6 +397,133 @@ def test_a_failure_without_a_message_names_its_kind():
     assert (api._why(KeyError()), api._why(KeyboardInterrupt()), api._why(ValueError("v"))) == ("KeyError", "KeyboardInterrupt", "v")
 
 
+# --- a call forked from a process with threads (#310): a fork copies the forking thread alone, so a
+# lock another thread holds then stays held in the child for good ---------------------------------
+
+SRC = Path(api.__file__).resolve().parents[3]
+
+
+def _python(script: str) -> str:
+    """What `script` prints, run by a Python of its own (one that has imported nothing yet), with
+    the core's packages on its path."""
+    import subprocess
+    import sys
+    done = subprocess.run([sys.executable, "-I", "-W", "ignore", "-c", textwrap.dedent(script), str(SRC)],
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def test_a_call_answers_though_another_thread_was_importing_what_its_supervisor_needs_at_the_fork():
+    """The supervisor's prctl(2) came by importing ctypes in the supervisor: a thread of the caller
+    importing ctypes at the fork held its import lock, and the supervisor waited for it forever
+    (the call: no answer, killed GRACE after its deadline)."""
+    said = _python("""
+        import os, sys, threading
+        sys.path.insert(0, sys.argv[1])
+        from interfaces.plugin.host import api
+        assert "ctypes" not in sys.modules
+        api.GRACE = 1
+        importing, ended = threading.Event(), threading.Event()
+
+        def trace(frame, event, arg):  # stops the import in ctypes' module code, its lock held, for 3 s
+            if (event, frame.f_code.co_name) == ("call", "<module>") and not importing.is_set() \
+                    and frame.f_code.co_filename.endswith(os.path.join("ctypes", "__init__.py")):
+                importing.set()
+                ended.wait(3)
+
+        def imports():
+            sys.settrace(trace)
+            import ctypes
+        threading.Thread(target=imports, daemon=True).start()
+        assert importing.wait(10)
+        try:
+            print(api.in_process(lambda: {"notes": ["answered"]}, 2))
+        except Exception as e:
+            print(repr(e))
+        ended.set()
+    """)
+    assert said == "{'notes': ['answered']}\n"
+
+
+def test_neither_the_supervisor_nor_the_worker_imports_or_loads_anything():
+    """What the supervisor and the worker need is resolved before the fork: neither imports a module
+    or opens or looks into a shared library (no import lock, no lock of the dynamic loader's), on
+    any way a call goes, but what the call itself does."""
+    said = _python("""
+        import os, sys, time
+        sys.path.insert(0, sys.argv[1])
+        from interfaces.plugin.host import api
+        here, r, w = os.getpid(), *os.pipe()
+
+        def heard(event, args):
+            if os.getpid() != here and (event == "import" or event.startswith("ctypes.dl")):
+                os.write(w, f"{event} {args[0]!r}\\n".encode())
+        sys.addaudithook(heard)
+        for fn, timeout in [(lambda: {"notes": []}, 5), (lambda: {}["k"], 5), (lambda: object(), 5),
+                            (lambda: os._exit(3), 5), (lambda: time.sleep(5), 0.5)]:
+            try:
+                api.in_process(fn, timeout)
+            except Exception:
+                pass
+        os.close(w)
+        print(os.read(r, 1 << 16).decode(), end="")
+    """)
+    assert said == ""
+
+
+def test_a_call_prints_though_another_thread_was_printing_at_the_fork(monkeypatch, capfd):
+    """The worker's sys.stdout was sys.stderr, whose lock a thread of the caller writing to it at the
+    fork held: what the call printed waited for it forever (the call: timed out)."""
+    import fcntl
+    import termios
+    import threading
+    r, w = os.pipe()  # a stderr no one reads (yet): a write to it blocks, the stream's lock held
+    stderr = open(w, "w", buffering=1)  # line buffered, as sys.stderr is
+    monkeypatch.setattr("sys.stderr", stderr)
+    here, real = os.getpid(), os.fork
+    writer = threading.Thread(target=lambda: (stderr.write("x" * (1 << 20)), stderr.flush()), daemon=True)
+
+    def fork():
+        if os.getpid() == here:  # the supervisor's: once the writer holds the lock
+            writer.start()
+            full = fcntl.fcntl(w, 1032)  # F_GETPIPE_SZ
+            while int.from_bytes(fcntl.ioctl(r, termios.FIONREAD, b"\0" * 4), "little") < full:
+                time.sleep(0.01)
+        return real()
+    monkeypatch.setattr(os, "fork", fork)
+    try:
+        assert api.in_process(lambda: print("chatter") or {"notes": ["n"]}, 5) == {"notes": ["n"]}
+    finally:
+        drain = threading.Thread(target=lambda: [None for _ in iter(lambda: os.read(r, 1 << 16), b"")], daemon=True)
+        drain.start()
+        writer.join(10)
+        stderr.close()
+        drain.join(10)
+        os.close(r)
+    assert "chatter" in capfd.readouterr().err
+
+
+def test_prctl_is_the_c_librarys_resolved_once_and_nothing_where_there_is_none(monkeypatch):
+    import ctypes
+    calls = []
+
+    class Libc:
+        def __init__(self, name):
+            assert name is None  # the process's own: the C library it runs on
+            self.prctl = lambda *args: calls.append(args)
+    monkeypatch.setattr(ctypes, "CDLL", Libc)
+    prctl = api._prctl.__wrapped__()
+    prctl(api.PR_SET_CHILD_SUBREAPER, 1)
+    assert calls == [(36, 1, 0, 0, 0)]
+    for missing in (OSError("no C library"), AttributeError("prctl")):
+        def none(name, missing=missing):
+            raise missing
+        monkeypatch.setattr(ctypes, "CDLL", none)
+        assert api._prctl.__wrapped__()(api.PR_SET_PDEATHSIG, 9) is None
+    assert api._prctl() is api._prctl()  # once a process: what its forks inherit
+
+
 # --- the token interface: the view's -------------------------------------------------------------
 
 def test_a_sources_view_token_is_the_projects_without_a_role_from_an_enabled_provider(loaded, sb):

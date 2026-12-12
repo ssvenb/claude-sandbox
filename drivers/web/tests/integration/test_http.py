@@ -1,5 +1,5 @@
 """The web server's HTTP, its parts run together: the API's routes (drivers/web/api) on a real server,
-the guard, plugin tunnels (front.py, proxy.py), the pages, serve-oauth.sh."""
+the guard, plugin tunnels (front.py, proxy.py), the pages, serve-oauth.py."""
 import json
 import os
 import re
@@ -461,7 +461,7 @@ def test_serve_oauth_runs_the_server_behind_the_proxy_and_ends_with_it(tmp_path)
            "OAUTH2_PROXY_CLIENT_ID": "x", "OAUTH2_PROXY_CLIENT_SECRET": "s", "OAUTH2_PROXY_COOKIE_SECRET": "c" * 32,
            "HOME": str(tmp_path)}
     host_environment(tmp_path, env)
-    script = [str(REPO / "drivers/web/serve-oauth.sh"), "--host", "box.example.com"]
+    script = [str(REPO / "drivers/web/serve-oauth.py"), "--host", "box.example.com"]
     missing = {k: v for k, v in env.items() if k != "OAUTH2_PROXY_COOKIE_SECRET"}
     assert subprocess.run(script, env=missing, capture_output=True).returncode == 2
     p = subprocess.Popen([*script, "--", "--extra"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -534,7 +534,7 @@ def test_the_server_refuses_to_listen_off_loopback_without_a_login(tmp_path):
     env = {**os.environ, "HOME": str(tmp_path), "SANDBOX_PROJECTS_DIR": str(tmp_path)}
     host_environment(tmp_path, env)
     done = subprocess.run(cmd, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL, env=env)
-    assert done.returncode == 2 and "serve-oauth.sh" in done.stderr and "--insecure-no-login" in done.stderr
+    assert done.returncode == 2 and "serve-oauth.py" in done.stderr and "--insecure-no-login" in done.stderr
     proc = subprocess.Popen([*cmd, "--insecure-no-login"], stdout=subprocess.PIPE, text=True, env=env)
     try:
         assert proc.stdout.readline().startswith("Sandboxes: http://127.0.0.1:")  # it starts

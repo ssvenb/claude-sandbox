@@ -15,8 +15,8 @@ context's), so the container's env is on no command line (#84).
 This is layer 2's, and the only client the broker has. Only the services use it: the sandbox
 service (src/services/sandbox) imports it (flat: `import sandbox_docker`, with this directory on
 sys.path) for the driver interface's runs, and hands it on to the plugins: their Python as its
-docker.py, a host stage's shell as `sandbox_docker OP [JSON]` (its spec.sh), which prints an op's result as
-JSON, or streams it.
+docker.py, a host stage's hooks as `sandbox_docker OP [JSON]` (its spec.py's helper runs this file),
+which prints an op's result as JSON, or streams it.
 """
 from __future__ import annotations
 

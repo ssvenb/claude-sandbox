@@ -1,18 +1,30 @@
-"""src/services/credproxy/host/credential-proxy.sh: credential_proxy_serve, the core credential proxy any agent's
-or plugin's host stage declares routes with. upstream-proxy's tests (plugins/upstream-proxy) cover
+"""src/services/credproxy/host/serve.py: credential_proxy_serve, the core credential proxy any agent's
+or plugin's host hook declares routes with. upstream-proxy's tests (plugins/upstream-proxy) cover
 what a plugin's routes get; these, what is the core's own."""
 import glob
 import json
 import os
 import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
 
 import pytest
 
+from services.credproxy.host import serve
+from services.sandbox.host.spec import Helpers, Refused
+from services.sandbox.host.stage import Stage
+
+ROUTE = {"name": "api", "port": 18080, "upstream": "http://127.0.0.1:9", "containers": "sandbox"}
+
 
 @pytest.fixture
-def proxy_sb(sb, short_tmp):
-    sb.env["TMPDIR"] = str(short_tmp)
-    yield sb
+def stage(short_tmp):
+    """A run's stage, its TMPDIR a short one (socket paths); its exit hooks run, its proxies killed after."""
+    s = Stage({"PATH": os.environ["PATH"], "TMPDIR": str(short_tmp), "HOME": str(short_tmp)})
+    yield s
+    s.finish()
     for pid_file in glob.glob(f"{short_tmp}/credential-proxy-*/proxy.pid"):
         try:
             os.kill(int(open(pid_file).read()), signal.SIGKILL)
@@ -20,33 +32,65 @@ def proxy_sb(sb, short_tmp):
             pass
 
 
-def dirs(sb):
-    return sorted(glob.glob(f"{sb.env['TMPDIR']}/credential-proxy-{os.getuid()}-*"))
+def gone(pid) -> bool:
+    """Whether the proxy ended, given the moment its SIGTERM takes."""
+    for _ in range(100):
+        if not serve._alive(pid):
+            return True
+        time.sleep(0.05)
+    return False
 
 
-def serve(instance, routes):
-    return f"credential_proxy_serve {instance} '{json.dumps(routes)}'"
+def dirs(stage):
+    return sorted(glob.glob(f"{stage.env['TMPDIR']}/credential-proxy-{os.getuid()}-*"))
 
 
-ROUTE = {"name": "api", "port": 18080, "upstream": "http://127.0.0.1:9", "containers": "sandbox"}
+def agent(stage):
+    """The agent's owner: no say over the run's other containers."""
+    return stage.spec.own("claude", "Agent 'claude'", siblings=False), Helpers(stage.spec, "Agent 'claude'", stage.env)
 
 
-def test_an_agents_routes_reach_the_sandbox_with_placeholders_for_their_credentials(proxy_sb):
-    run = proxy_sb.bash(serve("claude", [{**ROUTE, "containerEnv": {"BASE": "http://127.0.0.1:18080"},
-                                          "credentialEnv": ["TOKEN"]}]) + "\necho \"dir=$CREDENTIAL_PROXY_DIR\"").ok()
-    [proxy_dir] = dirs(proxy_sb)
-    assert f"dir={proxy_dir}" in run.out and "🔒 claude: api (sandbox) proxied from the host" in run.out
-    assert run.mounts == [f"{proxy_dir}/sockets/sandbox:/run/credential-proxy/claude:ro"]
-    assert run.env == {"BASE": "http://127.0.0.1:18080", "TOKEN": "proxied-on-the-host"}
+def plugin(stage, name="upstream-proxy"):
+    return stage.spec.own(name, f"Plugin '{name}'"), Helpers(stage.spec, f"Plugin '{name}'", stage.env)
+
+
+def test_an_agents_routes_reach_the_sandbox_with_placeholders_for_their_credentials(stage, capsys):
+    owner, h = agent(stage)
+    with owner:
+        directory = serve.credential_proxy_serve(h, "claude", [{**ROUTE, "containerEnv": {"BASE": "http://127.0.0.1:18080"},
+                                                                "credentialEnv": ["TOKEN"]}])
+    [proxy_dir] = dirs(stage)
+    assert directory == proxy_dir and "🔒 claude: api (sandbox) proxied from the host" in capsys.readouterr().out
+    assert stage.spec.entries == [f"mount:ro:/run/credential-proxy/claude:{proxy_dir}/sockets/sandbox",
+                                  "env:BASE=http://127.0.0.1:18080", "env:TOKEN=proxied-on-the-host"]
+    assert json.loads(open(f"{proxy_dir}/routes.json").read())[0]["name"] == "api"
+    assert os.listdir(f"{proxy_dir}/users") == [str(os.getpid())]  # this run uses it
+    stage.finish()
     assert os.listdir(proxy_dir) == ["lock"]  # the stage's exit stopped it
 
 
-def test_an_agents_routes_reach_no_other_container(proxy_sb):
+def test_a_plugins_routes_reach_a_sibling_on_their_own_not_as_a_copy(stage):
+    owner, h = plugin(stage)
+    routes = [{**ROUTE, "containers": "both", "containerEnv": {"URL": "http://127.0.0.1:${PORT_OF}"}},
+              {**ROUTE, "name": "demo", "port": 18082, "containers": "siblings", "credentialEnv": ["KEY"]}]
+    with owner:
+        h.env["PORT_OF"] = "18080"
+        directory = serve.credential_proxy_serve(h, "upstream-proxy", json.dumps(routes))
+    assert stage.spec.entries == [f"mount:ro:/run/credential-proxy/upstream-proxy:{directory}/sockets/sandbox",
+                                  "env:URL=http://127.0.0.1:18080"]
+    assert stage.spec.spec_of("upstream-proxy") == [
+        f"mount:ro:/run/credential-proxy/upstream-proxy:{directory}/sockets/siblings",
+        "env:URL=http://127.0.0.1:18080", "env:KEY=proxied-on-the-host"]
+
+
+def test_an_agents_routes_reach_no_other_container(stage):
     """Siblings take a plugin's routes through sibling_pass; an agent's host stage has none."""
     for containers in ("both", "siblings", None):
         route = {**ROUTE, "containers": containers} if containers else {k: v for k, v in ROUTE.items() if k != "containers"}
-        proxy_sb.bash(serve("claude", [route])).dies("only a plugin's routes reach the run's other containers")
-    assert dirs(proxy_sb) == []
+        owner, h = agent(stage)
+        with owner, pytest.raises(Refused, match="Agent 'claude': only a plugin's routes reach the run's other containers"):
+            serve.credential_proxy_serve(h, "claude", [route])
+    assert dirs(stage) == []
 
 
 @pytest.mark.parametrize("instance, routes, message", [
@@ -54,23 +98,98 @@ def test_an_agents_routes_reach_no_other_container(proxy_sb):
     ("../x", [ROUTE], "is not a credential proxy's name"),
     ("claude", [], "takes a non-empty JSON array of routes"),
     ("claude", {"name": "api"}, "takes a non-empty JSON array of routes"),
+    ("claude", "not json", "takes a non-empty JSON array of routes"),
+    ("claude", ["api"], "takes a non-empty JSON array of routes"),
 ])
-def test_what_is_not_a_proxy_is_refused(proxy_sb, instance, routes, message):
-    proxy_sb.bash(serve(instance, routes)).dies(message)
-    assert dirs(proxy_sb) == []
+def test_what_is_not_a_proxy_is_refused(stage, instance, routes, message):
+    owner, h = plugin(stage)
+    with owner, pytest.raises(Refused, match=message):
+        serve.credential_proxy_serve(h, instance, routes)
+    assert dirs(stage) == []
 
 
-def test_two_proxies_of_one_stage_are_each_their_own(proxy_sb):
+def test_two_proxies_of_one_stage_are_each_their_own(stage):
     """upstream-proxy's and the agent's: a directory, a socket mount and a process each, neither
     swept by the other, both stopped once the run is."""
-    other = {**ROUTE, "name": "anthropic", "port": 18081}
-    run = proxy_sb.bash(serve("claude", [ROUTE]) + "\n" + serve("upstream-proxy", [other]) + "\n"
-                        'for d in "$TMPDIR"/credential-proxy-*; do kill -0 "$(cat "$d/proxy.pid")" && echo alive; done').ok()
-    assert run.out.count("alive") == 2
-    assert sorted(m.split(":")[1] for m in run.mounts) == ["/run/credential-proxy/claude", "/run/credential-proxy/upstream-proxy"]
-    assert [os.listdir(d) for d in dirs(proxy_sb)] == [["lock"], ["lock"]]
+    owner, h = agent(stage)
+    with owner:
+        serve.credential_proxy_serve(h, "claude", [ROUTE])
+    owner, h = plugin(stage)
+    with owner:
+        serve.credential_proxy_serve(h, "upstream-proxy", [{**ROUTE, "name": "anthropic", "port": 18081}])
+    assert [serve._alive(serve._pid(Path(d))) for d in dirs(stage)] == [True, True]
+    assert sorted(m.split(":")[2] for m in stage.spec.entries) == ["/run/credential-proxy/claude", "/run/credential-proxy/upstream-proxy"]
+    stage.finish()
+    assert [os.listdir(d) for d in dirs(stage)] == [["lock"], ["lock"]]
 
 
-def test_a_proxy_that_cannot_start_says_why(proxy_sb):
-    proxy_sb.bash(serve("claude", [{**ROUTE, "auth": {"provider": "/etc/passwd"}}])) \
-        .dies("claude: the proxy exited during startup")
+def test_runs_of_the_same_routes_share_one_proxy_and_the_last_stops_it(stage, short_tmp, capsys):
+    """One proxy per project and routes: a second run finds it and says so; the first to end leaves it to the other."""
+    owner, h = plugin(stage)
+    with owner:
+        directory = serve.credential_proxy_serve(h, "upstream-proxy", [ROUTE])
+    pid = serve._pid(Path(directory))
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])  # another run's process
+    try:
+        open(f"{directory}/users/{other.pid}", "w").close()
+        second = Stage(stage.env)
+        with second.spec.own("upstream-proxy", "Plugin 'upstream-proxy'"):
+            assert serve.credential_proxy_serve(Helpers(second.spec, "Plugin 'upstream-proxy'", second.env),
+                                                "upstream-proxy", [ROUTE]) == directory
+        assert "♻️  upstream-proxy: sharing the proxy" in capsys.readouterr().out
+        assert serve._pid(Path(directory)) == pid
+        second.finish()
+        assert serve._alive(pid)  # the other run still uses it
+    finally:
+        other.kill()
+        other.wait()
+    stage.finish()  # the last: gone with its dead neighbour's file
+    assert os.listdir(directory) == ["lock"] and gone(pid)
+
+
+def test_a_proxy_a_killed_run_left_under_another_config_is_swept(stage):
+    owner, h = plugin(stage)
+    with owner:
+        old = serve.credential_proxy_serve(h, "upstream-proxy", [ROUTE])
+    old_pid = serve._pid(Path(old))
+    for user in os.listdir(f"{old}/users"):  # its run killed: no exit hook, a dead pid's file
+        os.rename(f"{old}/users/{user}", f"{old}/users/999999999")
+    stage.spec.exits.clear()
+    owner, h = plugin(stage)
+    with owner:
+        serve.credential_proxy_serve(h, "upstream-proxy", [{**ROUTE, "port": 18090}])
+    assert os.listdir(old) == ["lock"] and gone(old_pid)
+
+
+def test_a_directory_that_is_not_yours_is_refused(stage, short_tmp):
+    owner, h = plugin(stage)
+    with owner:
+        key = serve.credential_proxy_serve(h, "upstream-proxy", [ROUTE])
+    stage.finish()
+    target = short_tmp / "elsewhere"
+    target.mkdir()
+    for entry in os.listdir(key):
+        os.unlink(f"{key}/{entry}")
+    os.rmdir(key)
+    os.symlink(target, key)
+    second = Stage(stage.env)
+    with second.spec.own("upstream-proxy", "Plugin 'upstream-proxy'"), pytest.raises(Refused, match="is not yours; remove it and run again"):
+        serve.credential_proxy_serve(Helpers(second.spec, "Plugin 'upstream-proxy'", second.env), "upstream-proxy", [ROUTE])
+    second.finish()
+
+
+def test_a_proxy_that_cannot_start_says_why(stage):
+    owner, h = agent(stage)
+    with owner, pytest.raises(Refused, match="Agent 'claude': claude: the proxy exited during startup"):
+        serve.credential_proxy_serve(h, "claude", [{**ROUTE, "auth": {"provider": "/etc/passwd"}}])
+
+
+@pytest.mark.parametrize("value, expanded", [
+    ("http://${HOST}:${PORT}/x", "http://h:1/x"),
+    ("${UNSET}-x", "-x"),
+    ("plain", "plain"),
+    ("open ${HOST", "open HOST"),  # no `}`: kept, but its `${`
+    ("$HOST {HOST}", "$HOST {HOST}"),
+])
+def test_a_container_env_value_takes_the_runs_variables(value, expanded):
+    assert serve.expand(value, {"HOST": "h", "PORT": "1"}) == expanded

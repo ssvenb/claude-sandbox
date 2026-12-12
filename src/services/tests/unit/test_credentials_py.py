@@ -1,5 +1,5 @@
-"""src/services/credentials/host/credentials.py: a plugin.py's credentials, refreshed for the life of
-the run (minting them in the run's host stage is the plugin interface's tests')."""
+"""src/services/credentials/host/credentials.py: a run's credentials, refreshed for the life of the
+run: its rounds, on the wall clock (registering and the first minting: test_credentials.py)."""
 import threading
 
 import pytest
@@ -60,3 +60,33 @@ def test_the_refresher_stops_with_the_run_or_its_directory(run, monkeypatch):
     run.directory.rmdir()
     thread.join(5)
     assert not thread.is_alive()
+
+
+def test_the_refresher_follows_the_wall_clock(run, monkeypatch):
+    """A host suspended between two looks (the clock jumps past the deadline): each look finds the
+    credential due, a failed mint is tried again at the next."""
+    monkeypatch.setattr(credentials, "TICK", 0.01)
+    now = [1000.0]
+
+    def clock():
+        now[0] += 61
+        return now[0]
+    minted = iter(["one", RuntimeError("flaky"), "two", "three"])
+
+    def mint():
+        value = next(minted, "three")
+        if isinstance(value, Exception):
+            raise value
+        return value
+    run.entries = [("tok", 60, mint, "P")]
+    thread = threading.Thread(target=run.refresh, args=(clock,), daemon=True)
+    thread.start()
+    for _ in range(500):
+        if (run.directory / "tok").exists() and (run.directory / "tok").read_text() == "three":
+            break
+        threading.Event().wait(0.01)
+    run.stopped.set()
+    thread.join(5)
+    log = run.log.read_text()
+    assert (run.directory / "tok").read_text() == "three"
+    assert "refreshed tok" in log and "could not refresh tok; retrying in a minute (flaky)" in log

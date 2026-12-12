@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The core credential proxy: credential-injecting reverse proxies, one per route, each on its own
-unix socket. Any agent or plugin declares routes for it (src/services/credproxy/host/credential-proxy.sh's
+unix socket. Any agent or plugin declares routes for it (src/services/credproxy/host/serve.py's
 credential_proxy_serve): upstream-proxy the project's, the claude agent Anthropic's.
 
 Runs on the HOST, where the long-lived secrets live. The container gets only the sockets, so the

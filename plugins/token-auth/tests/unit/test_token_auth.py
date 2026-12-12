@@ -13,7 +13,7 @@ from support.plugins import credentials_of
 
 from interfaces.plugin.host import api, plugins
 from services.credentials.host.tokens import TokenError
-from services.sandbox.host.stage import StageFailed
+from common.host import Die
 
 
 def test_token_auth_sets_up_only_the_kinds_it_minted_for(sb):
@@ -72,25 +72,25 @@ def key(sb):
 def test_token_auth_without_tokens_installs_and_mints_nothing(hosted, root):
     """TOK-06."""
     s = hosted("token-auth")
-    assert s.report.build == ["--build-arg", "TOKEN_AUTH_KINDS="] and s.report.spec == []
+    assert s.spec.build == ["--build-arg", "TOKEN_AUTH_KINDS="] and s.spec.entries == []
 
 
 def test_token_auth_builds_in_and_sets_up_only_the_configured_kinds(hosted, root, key):
     """TOK-05: the kinds' tools; github-app's container side is none of token-auth's (it mints
     nothing for the run itself: whoever asks the token interface registers it)."""
     s = hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key, GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA)
-    assert s.report.build == ["--build-arg", "TOKEN_AUTH_KINDS=github-app gcp-service-account"]
-    assert [e for e in s.report.spec if e.startswith("env:")] == [
+    assert s.spec.build == ["--build-arg", "TOKEN_AUTH_KINDS=github-app gcp-service-account"]
+    assert [e for e in s.spec.entries if e.startswith("env:")] == [
         "env:TOKEN_AUTH_KINDS=github-app gcp-service-account", f"env:GCP_SERVICE_ACCOUNT={SA}", "env:GCP_PROJECT=my-proj"]
     assert credentials_of(s) == {"gcp-token": f"ya29 {SA} none"}
     s = hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key)
-    assert s.report.build == ["--build-arg", "TOKEN_AUTH_KINDS=github-app"] and credentials_of(s) == {}
+    assert s.spec.build == ["--build-arg", "TOKEN_AUTH_KINDS=github-app"] and credentials_of(s) == {}
 
 
 def test_github_app_never_passes_the_key(hosted, root, key):
     """TOK-59: nothing of the App's authentication reaches the container."""
     s = hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key, GH_HOST="ghe.example.com")
-    assert s.report.spec == ["env:TOKEN_AUTH_KINDS=github-app"]
+    assert s.spec.entries == ["env:TOKEN_AUTH_KINDS=github-app"]
 
 
 def test_a_github_app_entrys_old_username_is_no_field_and_fills_nothing(sb):
@@ -109,7 +109,7 @@ def test_a_github_app_entrys_old_username_is_no_field_and_fills_nothing(sb):
 
 
 def test_github_app_needs_the_key_file(hosted, root, sb, capfd):
-    with pytest.raises(StageFailed):
+    with pytest.raises(Die):
         hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=sb.tmp / "none.pem")
     assert "Plugin 'token-auth': github-app authentication 'coder' has no private key yet: upload it in the sandbox settings." \
         in capfd.readouterr().err
@@ -118,7 +118,7 @@ def test_github_app_needs_the_key_file(hosted, root, sb, capfd):
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
 def test_github_app_needs_a_key_file_its_user_can_read(hosted, root, key, capfd):
     key.chmod(0)
-    with pytest.raises(StageFailed):
+    with pytest.raises(Die):
         hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key)
     assert "is not readable by" in capfd.readouterr().err
 
@@ -136,7 +136,7 @@ def entry_run(sb, hosted, key, **entry):
 ])
 def test_github_app_entries_that_are_none_are_refused(sb, hosted, root, key, capfd, entry, wrong):
     """TOK-38: only an access it knows, only repository permissions, read or write."""
-    with pytest.raises(StageFailed):
+    with pytest.raises(Die):
         entry_run(sb, hosted, key, **entry)
     assert wrong in capfd.readouterr().err
 
@@ -151,7 +151,7 @@ def test_github_app_entries_that_are_none_are_refused(sb, hosted, root, key, cap
 ])
 def test_github_app_hands_on_allowed_paths_only_with_contents_write(sb, hosted, root, key, entry, paths):
     """TOK-40: PUSH_PATHS, the core's, only where the token writes contents."""
-    env = dict(e.removeprefix("env:").split("=", 1) for e in entry_run(sb, hosted, key, **entry).report.spec if e.startswith("env:"))
+    env = dict(e.removeprefix("env:").split("=", 1) for e in entry_run(sb, hosted, key, **entry).spec.entries if e.startswith("env:"))
     assert env.get("PUSH_PATHS") == paths
 
 
@@ -160,11 +160,11 @@ def test_gcp_service_account_hands_the_credential_file_to_the_minter(hosted, roo
     cred.write_text("{}")
     s = hosted("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA, GCP_CREDENTIAL_FILE=str(cred))
     assert credentials_of(s) == {"gcp-token": f"ya29 {SA} {cred}"}
-    assert not any("GCP_CREDENTIAL_FILE" in e for e in s.report.spec)
+    assert not any("GCP_CREDENTIAL_FILE" in e for e in s.spec.entries)
 
 
 def test_gcp_service_account_unreadable_credential_file_fails(hosted, root, capfd):
-    with pytest.raises(StageFailed):
+    with pytest.raises(Die):
         hosted("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA, GCP_CREDENTIAL_FILE="/nope.json")
     assert "is not readable" in capfd.readouterr().err
 
@@ -178,9 +178,9 @@ def test_gcp_service_account_unreadable_credential_file_fails(hosted, root, capf
 def test_gcp_service_account_account_and_project(hosted, root, capfd, account, project, outcome):
     if outcome in ("explicit", "override"):
         s = hosted("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=account, GCP_PROJECT=project)
-        assert f"env:GCP_PROJECT={outcome}" in s.report.spec
+        assert f"env:GCP_PROJECT={outcome}" in s.spec.entries
     else:
-        with pytest.raises(StageFailed):
+        with pytest.raises(Die):
             hosted("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=account, GCP_PROJECT=project)
         assert outcome in capfd.readouterr().err
 
@@ -188,7 +188,7 @@ def test_gcp_service_account_account_and_project(hosted, root, capfd, account, p
 def test_a_failing_gcp_mint_stops_the_run_with_what_the_minter_said(hosted, root, capfd):
     """TOK-11."""
     (root / "token-auth/gcp-service-account/mint.py").write_text('#!/bin/sh\necho "mint-gcp-token: no Google login" >&2\nexit 1\n')
-    with pytest.raises(StageFailed):
+    with pytest.raises(Die):
         hosted("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA)
     assert "Could not mint credential 'gcp-token':\nmint-gcp-token: no Google login" in capfd.readouterr().err
 

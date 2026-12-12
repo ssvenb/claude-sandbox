@@ -24,7 +24,7 @@ def test_claude_config_is_seeded_for_an_unattended_boot(sb):
 
 
 def test_claude_config_holds_only_the_mcp_servers_the_host_allowed(sb):
-    """CLAUDE_MCP_SERVERS (host.sh): written as the run's servers beside Playwright's, and whatever
+    """CLAUDE_MCP_SERVERS (agent.py's host stage): written as the run's servers beside Playwright's, and whatever
     else a config held goes; claude.ai's connectors are not looked up in the container."""
     (sb.home / ".claude.json").write_text(json.dumps({"mcpServers": {"planted": {"command": "x"}}}))
     allowed = {"linear": {"type": "http", "url": "http://127.0.0.1:47922/mcp"}}
@@ -114,13 +114,21 @@ def proxied(sb, short_tmp):
             pass
 
 
+class Routes:
+    """A `during` that keeps the routes the agent's host stage served, as the proxy was started with
+    them (read while the run lasts: its exit hooks reap the proxy's directory)."""
+
+    def __init__(self):
+        self.routes = None
+
+    def __call__(self, stage):
+        [found] = glob.glob(f"{stage.env['TMPDIR']}/credential-proxy-*/routes.json")
+        self.routes = json.loads(open(found).read())
+
+
 def proxy_routes(sb, run):
-    """The routes the agent's host stage served, as the proxy was started with them."""
-    out = run.out.split("ROUTES=", 1)[1].splitlines()[0]
-    return json.loads(out)
-
-
-SHOW_ROUTES = '\necho "ROUTES=$(cat "$CREDENTIAL_PROXY_DIR/routes.json")"'
+    """The routes `run` (an Routes-watched one) served."""
+    return run.routes
 PLACEHOLDER = {"ANTHROPIC_BASE_URL": "http://127.0.0.1:47920", "CLAUDE_CODE_OAUTH_TOKEN": "proxied-on-the-host"}
 
 
@@ -134,8 +142,8 @@ def auth_file(sb, entries):
 def test_claude_needs_a_token_without_its_home_mounted(proxied):
     sb = proxied
     for off in ("0", "false"):
-        sb.bash(CLAUDE_STAGE, CLAUDE_HOME_MOUNT=off).dies("Claude Code needs credentials: pick a claude-token")
-    sb.bash(CLAUDE_STAGE, CLAUDE_HOME_MOUNT="maybe").dies("CLAUDE_HOME_MOUNT must be 0 or 1")
+        claude(sb, CLAUDE_HOME_MOUNT=off).dies("Claude Code needs credentials: pick a claude-token")
+    claude(sb, CLAUDE_HOME_MOUNT="maybe").dies("CLAUDE_HOME_MOUNT must be 0 or 1")
 
 
 def test_claude_token_stays_on_the_host_behind_the_proxy(proxied):
@@ -143,7 +151,7 @@ def test_claude_token_stays_on_the_host_behind_the_proxy(proxied):
     proxy's address."""
     sb = proxied
     file = auth_file(sb, {"max": {"type": "claude-token", "token": "oat-secret"}})
-    run = sb.bash(CLAUDE_STAGE + SHOW_ROUTES, CLAUDE_HOME_MOUNT="0", CLAUDE_AUTH="max", SANDBOX_AUTH_FILE=file).ok()
+    run = claude(sb, routes=True, CLAUDE_HOME_MOUNT="0", CLAUDE_AUTH="max", SANDBOX_AUTH_FILE=file).ok()
     assert run.env == PLACEHOLDER
     assert [m.split(":")[1] for m in run.mounts] == ["/run/credential-proxy/claude"]
     assert not any("oat-secret" in e for e in run.spec)
@@ -153,7 +161,7 @@ def test_claude_token_stays_on_the_host_behind_the_proxy(proxied):
     assert anthropic["allowPaths"] == ["/v1/messages", "/v1/models"] and not anthropic["rewriteUrls"]
     assert anthropic["stream"] and not anthropic["brief"]
     # An entry that is not there stops the start, saying so.
-    died = sb.bash(CLAUDE_STAGE, CLAUDE_HOME_MOUNT="0", CLAUDE_AUTH="nobody", SANDBOX_AUTH_FILE=file) \
+    died = claude(sb, CLAUDE_HOME_MOUNT="0", CLAUDE_AUTH="nobody", SANDBOX_AUTH_FILE=file) \
         .dies("claude: the proxy exited during startup")
     assert "has no authentication of that name" in died.err
 
@@ -219,7 +227,19 @@ def test_claude_effort_is_validated(sb):
         "reasoning effort must be one of: low, medium, high, xhigh, max")
 
 
-CLAUDE_STAGE = "agent_home_stage\nagent_host_stage"
+def claude(sb, during=None, routes=False, **env):
+    """The claude agent's home and host stages (agent.py's on_home and on_start), `during` what the
+    container does meanwhile; with `routes`, the run's .routes are those its proxy was started with."""
+    seen = Routes()
+
+    def meanwhile(stage):
+        if routes:
+            seen(stage)
+        if during is not None:
+            during(stage)
+    run = sb.agent(meanwhile, **env)
+    run.routes = seen.routes
+    return run
 
 
 def login(expires, token="t"):
@@ -240,8 +260,8 @@ def claude_home(sb, proxied):
 
 
 def test_claude_home_mounts_a_copy_per_run_not_the_host_config(sb, claude_home):
-    sb.bash(CLAUDE_STAGE, HOME=sb.tmp / "nobody").dies("no Claude config directory")
-    run = sb.bash(CLAUDE_STAGE + SHOW_ROUTES).ok()
+    claude(sb, HOME=sb.tmp / "nobody").dies("no Claude config directory")
+    run = claude(sb, routes=True).ok()
     copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
     assert run.mounts[0] == f"{copy}:/home/node/.claude"
     assert run.mounts[1].endswith("/sockets/sandbox:/run/credential-proxy/claude:ro")
@@ -250,27 +270,28 @@ def test_claude_home_mounts_a_copy_per_run_not_the_host_config(sb, claude_home):
     assert anthropic["auth"]["options"] == {"source": "login", "credentials": str(claude_home / ".credentials.json")}
     custom = sb.tmp / "elsewhere"
     shutil.copytree(claude_home, custom)
-    run = sb.bash(CLAUDE_STAGE + SHOW_ROUTES, CLAUDE_HOME_DIR=custom, XDG_STATE_HOME=sb.tmp / "state").ok()
+    run = claude(sb, routes=True, CLAUDE_HOME_DIR=custom, XDG_STATE_HOME=sb.tmp / "state").ok()
     assert run.mounts[0] == f"{sb.tmp}/state/claude-sandbox/claude-home/abc123:/home/node/.claude"
     assert proxy_routes(sb, run)[0]["auth"]["options"]["credentials"] == str(custom / ".credentials.json")
 
 
 def test_claude_home_without_a_login_stops_the_start(sb, claude_home):
     (claude_home / ".credentials.json").write_text(json.dumps({"mcpOAuth": {}}))
-    died = sb.bash(CLAUDE_STAGE).dies("claude: the proxy exited during startup")
+    died = claude(sb).dies("claude: the proxy exited during startup")
     assert "there is no Claude login in" in died.err
 
 
 def test_claude_token_wins_over_the_login_of_the_home_mounted(sb, claude_home):
     file = auth_file(sb, {"max": {"type": "claude-token", "token": "oat"}})
-    run = sb.bash(CLAUDE_STAGE + SHOW_ROUTES, CLAUDE_AUTH="max", SANDBOX_AUTH_FILE=file).ok()
+    run = claude(sb, routes=True, CLAUDE_AUTH="max", SANDBOX_AUTH_FILE=file).ok()
     assert proxy_routes(sb, run)[0]["auth"]["options"] == {"source": "token", "credential": "max"}
 
 
 def test_claude_home_copy_holds_the_config_not_your_other_conversations(sb, claude_home):
     copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
-    sb.bash(CLAUDE_STAGE + f"\nfind {copy} -type f | sort > {sb.tmp}/seen").ok()
-    seen = [p.removeprefix(f"{copy}/") for p in (sb.tmp / "seen").read_text().split()]
+    found = []
+    claude(sb, lambda stage: found.extend(sorted(str(p.relative_to(copy)) for p in copy.rglob("*") if p.is_file()))).ok()
+    seen = found
     assert seen == ["projects/-workspace/memory/MEMORY.md", "settings.json"]  # no credentials, no MCP config
     assert oct(copy.stat().st_mode & 0o777) == "0o700"
 
@@ -278,12 +299,13 @@ def test_claude_home_copy_holds_the_config_not_your_other_conversations(sb, clau
 def test_claude_home_exit_keeps_only_the_runs_conversation(sb, claude_home):
     copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
     before = (claude_home / ".credentials.json").read_text()
-    agent = f"""
-echo '{{"hooks": "evil"}}' > {copy}/settings.json
-echo planted > {copy}/projects/-workspace/memory/MEMORY.md
-echo talk > {copy}/projects/-workspace/abc.jsonl
-echo '{json.dumps(login(200, "new"))}' > {copy}/.credentials.json"""
-    sb.bash(CLAUDE_STAGE + agent).ok()
+
+    def agent(stage):  # what the container writes into its copy
+        (copy / "settings.json").write_text('{"hooks": "evil"}\n')
+        (copy / "projects/-workspace/memory/MEMORY.md").write_text("planted\n")
+        (copy / "projects/-workspace/abc.jsonl").write_text("talk\n")
+        (copy / ".credentials.json").write_text(json.dumps(login(200, "new")) + "\n")
+    claude(sb, agent).ok()
     assert sorted(p.name for p in copy.iterdir()) == ["projects"]
     assert (copy / "projects/-workspace/abc.jsonl").read_text() == "talk\n"
     assert (claude_home / "settings.json").read_text() == "{}"
@@ -292,8 +314,9 @@ echo '{json.dumps(login(200, "new"))}' > {copy}/.credentials.json"""
     assert (claude_home / ".credentials.json").read_text() == before
 
     # Resumed: the conversation stays, the rest comes afresh, the memory again from yours.
-    sb.bash(CLAUDE_STAGE + f"\ncp {copy}/settings.json {sb.tmp}/resumed", RESUME=1).ok()
-    assert (copy / "projects/-workspace/abc.jsonl").exists() and (sb.tmp / "resumed").read_text() == "{}"
+    resumed = []
+    claude(sb, lambda stage: resumed.append((copy / "settings.json").read_text()), RESUME=1).ok()
+    assert (copy / "projects/-workspace/abc.jsonl").exists() and resumed == ["{}"]
 
 
 def test_claude_home_drops_a_login_an_earlier_container_left(sb, claude_home):
@@ -301,8 +324,9 @@ def test_claude_home_drops_a_login_an_earlier_container_left(sb, claude_home):
     copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
     copy.mkdir(parents=True)
     (copy / ".credentials.json").write_text(json.dumps(login(100)))
-    sb.bash(CLAUDE_STAGE + f"\nls -A {copy} > {sb.tmp}/seen", RESUME=1).ok()
-    assert ".credentials.json" not in (sb.tmp / "seen").read_text().split()
+    seen = []
+    claude(sb, lambda stage: seen.extend(p.name for p in copy.iterdir()), RESUME=1).ok()
+    assert seen and ".credentials.json" not in seen
 
 
 def test_claude_home_resume_does_not_write_through_what_the_agent_planted(sb, claude_home):
@@ -311,7 +335,7 @@ def test_claude_home_resume_does_not_write_through_what_the_agent_planted(sb, cl
     outside.mkdir()
     (copy / "projects").mkdir(parents=True)
     (copy / "projects/-workspace").symlink_to(outside)  # left by a previous container of the run
-    sb.bash(CLAUDE_STAGE, RESUME=1).ok()
+    claude(sb, RESUME=1).ok()
     assert list(outside.iterdir()) == []
     assert (copy / "projects/-workspace/memory/MEMORY.md").read_text() == "- a fact"
 
@@ -407,18 +431,53 @@ def test_claudes_plan_waits_for_the_pages_go_ahead(tmp_path, bridge, wrapped_sdk
 
 
 
-def test_claude_forget_run_deletes_the_runs_home_copy_alone(sb, claude_home):
-    """#86: once the run is gone for good (forget-run.sh, run by a driver), so is its copy."""
+def forget_run(env, *args):
+    """The agent's forget_run hooks, as the driver interface runs them (the agent interface's hooks.py)."""
     import subprocess
-    from pathlib import Path
+    import sys
+    from support.harness import REPO
+    return subprocess.run([sys.executable, str(REPO / "src/interfaces/agent/host/hooks.py"), str(REPO / "agents/claude"),
+                           "forget_run", *args], env=env, capture_output=True, text=True)
+
+
+def test_claude_forget_run_deletes_the_runs_home_copy_alone(sb, claude_home):
+    """#86, AGT-79: once the run is gone for good (agent.py's forget_run, run by a driver), so is its copy."""
     homes = sb.home / ".local/state/claude-sandbox/claude-home"
-    sb.bash(CLAUDE_STAGE).ok()
+    claude(sb).ok()
     (homes / "def456").mkdir()  # another run's
     assert (homes / "abc123/projects").is_dir()
-    script = Path(__file__).parents[2] / "forget-run.sh"
-    subprocess.run(["sh", str(script)], env={"PATH": os.environ["PATH"], "HOME": str(sb.home), "RUN_ID": "abc123"}, check=True)
+    env = {"PATH": os.environ["PATH"], "HOME": str(sb.home)}
+    assert forget_run(env, "abc123").returncode == 0
     assert sorted(p.name for p in homes.iterdir()) == ["def456"] and claude_home.is_dir()
     # No RUN_ID: it deletes nothing (rather than every run's).
-    assert subprocess.run(["sh", str(script)], env={"PATH": os.environ["PATH"], "HOME": str(sb.home)},
-                          capture_output=True).returncode != 0
+    assert forget_run(env).returncode != 0
     assert (homes / "def456").is_dir()
+
+
+def test_claude_registers_its_home_its_host_stage_and_its_forget_run_hook():
+    """AGT-74: what register(api) registered is all the sandbox takes of the agent."""
+    from interfaces.agent.host import agents
+    from support.harness import REPO
+    api = agents.load(agents.Agent("claude", REPO / "agents/claude", {}))
+    assert [len(api.homes), len(api.starts), len(api.forgets)] == [1, 1, 1]
+    assert api.afters == api.exits == api.sign_ins == []
+
+
+def test_claude_refusing_names_the_agent(sb):
+    """AGT-80: what a hook of agent.py says when it stops the run is the agent's."""
+    sb.agent(CLAUDE_HOME_MOUNT="0").dies("❌ Agent 'claude': Claude Code needs credentials")
+    sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, AGENT_EFFORT="turbo").dies("❌ Agent 'claude': The claude agent's")
+
+
+def test_claude_stops_with_what_its_routes_say_where_they_cannot_be_planned(sb, claude_home):
+    """host/routes.py refusing (an mcp setting that is no JSON) stops the run with its message, the agent named."""
+    died = claude(sb, CLAUDE_MCP="{not json").dies("❌ Agent 'claude': claude: ")
+    assert "❌ claude:" not in died.err
+
+
+def test_claude_environment_variables_are_strings_as_jq_compacts_them(sb):
+    """SET-55: a value that is not a string is its JSON text, the object written compact."""
+    env = {"B": True, "A": 1.5, "C": None, "D": {"x": [1, "é"]}, "E": "é s"}
+    run = sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, CLAUDE_ENV=json.dumps(env)).ok()
+    assert run.env["CLAUDE_ENV"] == '{"B":"true","A":"1.5","C":"null","D":"{\\"x\\":[1,\\"é\\"]}","E":"é s"}'
+    assert json.loads(run.env["CLAUDE_ENV"])["D"] == '{"x":[1,"é"]}'

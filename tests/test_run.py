@@ -412,6 +412,107 @@ def test_a_hangup_runs_a_plugin_pys_exit_hooks(sb, short_tmp):
         err.close()
 
 
+HUNG = """
+import os, subprocess, time
+def start(run):
+    open(run.env["LOG"], "a").write("started\\n")
+    BLOCK
+def tidy(run):
+    open(run.env["LOG"], "a").write(f"exit {time.time()}\\n")
+    time.sleep(1)
+    open(run.env["LOG"], "a").write(f"exited {time.time()}\\n")
+def register(api):
+    api.on_start(start)
+    api.on_exit(tidy)
+"""
+BLOCKS = {"in a hook": "time.sleep(600)", "in what a hook started": "subprocess.run(['sleep', '600'])",
+          "waiting for the container": "pass"}
+
+
+@pytest.mark.parametrize("sig", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM], ids=["HUP", "INT", "TERM"])
+@pytest.mark.parametrize("block", BLOCKS)
+def test_a_signal_runs_the_exit_hooks_within_5_s_whatever_the_stage_does_and_the_run_ends_5_s_after(sb, short_tmp, sig, block):
+    """PLG-41, PLG-42 (#339: a signal never waits for an unfinished step): the run's process, told
+    to go in a plugin.py's hook, in what that hook started, or while it waits for the container,
+    starts its exit hooks at once, and ends once the last has returned."""
+    log, started = sb.tmp / "log", sb.tmp / "started"
+    sb.docker(on_start=f'trap "" HUP INT TERM; echo $$ >"{started}"; sleep 30\n')
+    root = python_plugins(sb, **{"hung": {"plugin.py": HUNG.replace("BLOCK", BLOCKS[block])}})
+    config = json.loads(json.dumps(BASE))
+    config["plugins"]["hung"] = {"enabled": True}
+    sb.config(config)
+    auth = sb.tmp / "auth.json"
+    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    auth.chmod(0o600)
+    env = sb._env({"TMPDIR": str(short_tmp), "PLUGIN_ROOT": str(root), "LOG": str(log), "SANDBOX_AUTH_FILE": str(auth)})
+    out, err = open(sb.tmp / "out", "w"), open(sb.tmp / "err", "w")
+    proc = subprocess.Popen([*runs.command(), "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
+                            stdin=subprocess.PIPE, stdout=out, stderr=err, start_new_session=True)
+    try:
+        ready = (lambda: started.exists() and started.read_text().strip()) if block == "waiting for the container" \
+            else (lambda: log.exists() and "started" in log.read_text())
+        for _ in range(300):
+            if ready():
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError((sb.tmp / "err").read_text())
+        time.sleep(0.5)  # into the block
+        sent = time.time()
+        os.kill(proc.pid, sig)  # the run's process alone: what it started is not told
+        code = proc.wait(timeout=30)
+        gone = time.time()
+        said = dict(line.split() for line in log.read_text().splitlines()[1:])
+        assert float(said["exit"]) - sent < 5, (block, float(said["exit"]) - sent)  # PLG-41
+        assert gone - float(said["exited"]) < 5  # PLG-42
+        assert code == (130 if sig == signal.SIGINT else 128 + sig), (sb.tmp / "err").read_text()
+    finally:
+        if started.exists() and started.read_text().strip():
+            try:
+                os.kill(int(started.read_text()), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+        subprocess.run(["pkill", "-KILL", "-f", "sleep 600"], check=False)  # what the hook started, left to itself
+        out.close()
+        err.close()
+
+
+AGENT_PY = """
+def register(api):
+    api.on_home(lambda run: open(run.env["LOG"], "a").write(f"home {run.agent_auth_provided()}\\n"))
+    api.on_start(start)
+    api.after_host_stages(lambda run: open(run.env["LOG"], "a").write("after\\n"))
+    api.on_exit(lambda run: open(run.env["LOG"], "a").write("exit\\n"))
+def start(run):
+    open(run.env["LOG"], "a").write("start\\n")
+    run.pass_value("FROM_AGENT", "a b")
+"""
+
+
+def test_an_agent_py_runs_in_the_host_stage_around_the_plugins(sb, run_sh):
+    """AGT-74..AGT-77 end to end: an agent's agent.py, its home hooks before every plugin's host stage,
+    its host hooks after, what they hand the sandbox in its create, its exit hook once the container
+    is gone."""
+    log = sb.tmp / "log"
+    sb.docker(on_start=f'echo container >>"{log}"\n')
+    agents = sb.tmp / "agents"
+    shutil.copytree(REPO / "agents/claude", agents / "mine", ignore=shutil.ignore_patterns("tests", "agent.py"))
+    (agents / "mine/agent.py").write_text(AGENT_PY)
+    sb.env["AGENT_ROOT"] = str(agents)
+    root = python_plugins(sb, **{"py-demo": {"plugin.py": PY_PLUGIN}})
+    config = json.loads(json.dumps(BASE))
+    config["agent"] = "mine"
+    config["agents"] = {"mine": {"homeMount": False}}
+    config["plugins"]["py-demo"] = {"enabled": True, "greeting": "hi"}
+    done = run_sh(config=config, PLUGIN_ROOT=root, LOG=log)
+    assert done.returncode == 0, done.stderr
+    assert log.read_text().splitlines() == ["home False", "py-start", "start", "after", "container", "exit", "py-exit"]
+    [create] = calls(done, "run")
+    assert env_of(create)["FROM_AGENT"] == "a b"
+
+
 AFTER = """
 def listed(view):
     return {"lists": [{"title": "After", "items": [{"title": "a", "url": "ua"}]}]}

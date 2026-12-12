@@ -1,0 +1,211 @@
+"""src/interfaces/driver/host/stages.py: the host stages of a run, in the run's own process, over
+stand-in plugins and a stand-in agent (its agent.py); and the environment runs.py starts them in."""
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from common.host import Die
+from interfaces.agent.host import agents
+from interfaces.driver.host import runs, stages
+from interfaces.plugin.host import api, plugins as plugin_interface
+from services.sandbox.host.stage import Stage
+
+
+def test_the_environ_is_everything_resolved_with_this_python_first_on_path(tmp_path):
+    env = runs.environ({"PATH": "/bin", "X": "1", "HOME": "/h"}, config={"plugins": {"a": {}}}, agent_dir=tmp_path,
+                       enabled=["a", "b"], resume="1")
+    assert env == {"PATH": f"{Path(sys.executable).parent}:/bin", "X": "1", "HOME": "/h", "PROJECT_CONFIG_JSON": '{"plugins":{"a":{}}}',
+                   "AGENT_DIR": str(tmp_path), "ENABLED_PLUGINS": "a b", "RESUME": "1",
+                   "WORKSPACE_MIRRORS": "/h/.agent-workspaces"}  # the one place it is said (plugins.py)
+    assert runs.environ({}, config=None, agent_dir=tmp_path, enabled=[], resume="0")["PROJECT_CONFIG_JSON"] == ""
+
+
+def test_the_environ_says_where_the_mirrors_are_whatever_the_shell_exports(tmp_path):
+    """MIR-06 (#271 review 2): no setting; a shell's WORKSPACE_MIRRORS is dropped, not merged."""
+    env = runs.environ({"HOME": "/h", "WORKSPACE_MIRRORS": "/elsewhere", "RESUME": "1"}, config=None, agent_dir=tmp_path,
+                       enabled=[], resume="0")
+    assert (env["WORKSPACE_MIRRORS"], env["RESUME"]) == ("/h/.agent-workspaces", "0")
+    assert env["WORKSPACE_MIRRORS"] == runs.workspace_mirrors({"HOME": "/h"})
+
+
+def test_what_the_run_goes_on_with_is_the_stages_environment_but_what_the_stages_alone_are_handed():
+    env = {"RUN_ID": "abc123", "PATH": "/bin", "PROJECT_CONFIG_JSON": "{}", "AGENT_DIR": "/a", "ENABLED_PLUGINS": "x",
+           "RESUME": "0", "WORKSPACE_MIRRORS": "/m"}
+    assert stages.stage_env_after(env) == {"RUN_ID": "abc123", "PATH": "/bin"}
+
+
+@pytest.fixture
+def staged(sb):
+    """`staged(agent_py, plugins={name: plugin.py}, enabled="a b", **env)`: the run's host stages as
+    runs.py runs them (stages.host_stages), over plugins and an agent ("a", in sb.tmp/agents) made of
+    those files, the plugin.py ones loaded; its Stage, not yet finished (finished after the test)."""
+    root, made = sb.tmp / "plugins", []
+
+    def run(agent_py=None, plugins=None, enabled="", files=None, **env):
+        for name, source in (plugins or {}).items():
+            (root / name).mkdir(parents=True, exist_ok=True)
+            (root / name / "plugin.json").write_text("{}")
+            (root / name / "plugin.py").write_text(source)
+        directory = sb.tmp / "agents/a"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "agent.json").write_text("{}")
+        if agent_py is not None:
+            (directory / "agent.py").write_text(agent_py)
+        for name, body in (files or {}).items():
+            (directory / name).write_text(body)
+        found = {p.name: p for p in plugin_interface.discover(root)} if root.is_dir() else {}
+        on = [found[n] for n in enabled.split()]
+        resolved = runs.environ(sb._env({"PLUGIN_ROOT": root, "AGENT": "a", "AGENT_ROOT": sb.tmp / "agents", **env}),
+                                config={"plugins": {}}, agent_dir=directory, enabled=enabled.split(), resume="0")
+        agent = agents.resolve_agent(resolved)
+        agent_api = agents.load(agent)
+        loaded = {p.name: api.load(p, root) for p in on if p.python}
+        stage = Stage(resolved)
+        made.append(stage)
+        try:
+            stages.host_stages(stage, agent, agent_api, on, loaded, root)
+        except BaseException:
+            stage.finish()
+            raise
+        return stage
+    yield run
+    for stage in made:
+        stage.finish()
+
+
+def logging(log, what: str) -> str:
+    """Python that appends `what` (an expression) and a newline to `log`."""
+    return f"open({str(log)!r}, 'a').write(str({what}) + '\\n')"
+
+
+def test_a_host_stage_runs_the_agents_home_the_plugins_then_the_agents_host_and_what_they_left_for_after(sb, staged):
+    """AGT-75, PLG-18, AGT-76, PLG-19: the agent's on_home before every plugin's host stage, the
+    plugins in their order, the agent's on_start once every plugin's is done, then every
+    after_host_stages function in the order registered (the agent's with the plugins'); the exit
+    hooks once the stage finishes, in the order registered too."""
+    log = sb.tmp / "log"
+    agent_py = f"""
+def register(api):
+    api.on_home(lambda run: ({logging(log, "'home'")}, run.pass_feature("tun")))
+    api.on_start(lambda run: {logging(log, "'agent start'")})
+    api.after_host_stages(lambda run: {logging(log, "'agent after'")})
+    api.on_exit(lambda run: {logging(log, "'agent exit'")})
+"""
+    plugin = f"""
+def register(api):
+    api.on_start(lambda run: ({logging(log, "run.name")}, run.pass_build_arg("B", "1")))
+    api.after_host_stages(lambda run: {logging(log, "run.name + ' after'")})
+    api.on_exit(lambda run: {logging(log, "run.name + ' exit'")})
+"""
+    stage = staged(agent_py, {"one": plugin, "two": plugin + "    api.on_start(lambda run: run.pass_value('V', 'x y'))\n"},
+                   enabled="one two")
+    assert log.read_text().splitlines() == ["home", "one", "two", "agent start", "agent after", "one after", "two after"]
+    assert (stage.spec.entries, stage.spec.build) == (["feature:tun", "env:V=x y"], ["--build-arg", "B=1", "--build-arg", "B=1"])
+    stage.finish()
+    assert log.read_text().splitlines()[-3:] == ["agent exit", "one exit", "two exit"]
+
+
+def test_an_agent_without_an_agent_py_has_no_host_hooks(sb, staged):
+    """AGT-74: the agent's host hooks are what its register(api) registered, and nothing else."""
+    assert staged().spec.entries == []
+    bare = agents.load(agents.resolve_agent({"AGENT": "a", "AGENT_ROOT": str(sb.tmp / "agents")}))
+    assert (bare.homes, bare.starts, bare.afters, bare.exits, bare.sign_ins, bare.forgets) == ([],) * 6
+    (sb.tmp / "agents/a/agent.py").write_text("def home(run):\n    run.die('never registered')\n"
+                                              "def register(api):\n    api.on_start(lambda run: None)\n")
+    loaded = agents.load(agents.resolve_agent({"AGENT": "a", "AGENT_ROOT": str(sb.tmp / "agents")}))
+    assert (len(loaded.homes), len(loaded.starts)) == (0, 1)
+
+
+def test_the_agents_run_is_a_plugins_with_whether_a_plugin_brings_its_credentials(sb, staged):
+    """AGT-77: the agent's hooks are handed the run a plugin.py's are (its helpers, with the same
+    effect), plus agent_auth_provided: whether a plugin called agent_auth_provide in this run."""
+    log = sb.tmp / "log"
+    agent_py = f"""
+def start(run):
+    {logging(log, "run.agent_auth_provided()")}
+    run.pass_env("FROM_ENV")
+    run.pass_value("V", "1")
+    run.pass_mount(run.env["HOME"], "/h", "ro")
+    run.pass_port(80)
+    run.pass_build_arg("A", "2")
+    {logging(log, "run.plugin_siblings()")}
+    {logging(log, "run.name + ' ' + str(run.dir) + ' ' + run.who")}
+def register(api):
+    api.on_start(start)
+"""
+    provider = "def register(api):\n    api.on_start(lambda run: run.agent_auth_provide())\n"
+    staged(agent_py, FROM_ENV="e")
+    staged(agent_py, {"brings": provider}, enabled="brings")
+    assert log.read_text().splitlines()[0::3] == ["False", "True"]
+    stage = staged(agent_py, FROM_ENV="e")
+    assert stage.spec.entries == ["env:FROM_ENV=e", "env:V=1", f"mount:ro:/h:{sb.home}", "port:80::127.0.0.1"]
+    assert stage.spec.build == ["--build-arg", "A=2"]
+    assert log.read_text().splitlines()[1:3] == ["[]", f"a {sb.tmp / 'agents/a'} Agent 'a'"]
+    # Every helper of a plugin's run (its token interface among them) is the agent's too.
+    assert issubclass(stages.AgentRun, api.Run)
+
+
+def test_the_agents_run_says_when_auth_is_provided_in_the_stages_environment(sb, staged):
+    log = sb.tmp / "log"
+    staged(f"def register(api):\n    api.on_start(lambda run: {logging(log, 'run.agent_auth_provided()')})\n",
+           AGENT_AUTH_PROVIDED="1")
+    assert log.read_text() == "True\n"
+
+
+@pytest.mark.parametrize("agent_py, message", [
+    ("def register(api):\n    raise RuntimeError('no CLI here')\n", "Agent 'a': register(api) failed: no CLI here"),
+    ("x = 1\n", "Agent 'a': its agent.py has no register(api)."),
+    ("def register(api):\n    api.on_home(lambda run: run.die('no config'))\n", "Agent 'a': no config"),
+    ("def register(api):\n    api.on_start(lambda run: [][1])\n", "Agent 'a': list index out of range"),
+    ("def register(api):\n    api.on_start(lambda run: run.pass_feature('gpu'))\n", "Agent 'a' wants the feature 'gpu'"),
+    ("def register(api):\n    api.after_host_stages(lambda run: run.die('late'))\n", "Agent 'a': late"),
+    ("def register(api):\n    api.on_home(42)\n", "Agent 'a': on_home takes a function"),
+])
+def test_an_agent_py_that_fails_stops_the_run_naming_the_agent_and_why(sb, staged, agent_py, message):
+    """AGT-80."""
+    with pytest.raises(Die) as e:
+        staged(agent_py)
+    assert message in str(e.value)
+
+
+def test_an_agent_hook_that_fails_still_has_the_exit_hooks_run(sb, staged):
+    log = sb.tmp / "log"
+    plugin = f"def register(api):\n    api.on_exit(lambda run: {logging(log, 'run.name')})\n"
+    with pytest.raises(Die, match="Agent 'a': no key"):
+        staged("def register(api):\n    api.on_start(lambda run: run.die('no key'))\n", {"p": plugin}, enabled="p")
+    assert log.read_text() == "p\n"
+
+
+@pytest.mark.parametrize("bash", ["home.sh", "host.sh", "after-sign-in.sh", "forget-run.sh"])
+@pytest.mark.parametrize("agent_py", [True, False])
+def test_an_agent_with_a_bash_host_side_is_refused_naming_the_file(sb, staged, bash, agent_py):
+    """AGT-83: refused before anything of it runs, the file never sourced."""
+    ran = sb.tmp / "ran"
+    with pytest.raises(Die) as e:
+        staged("def register(api):\n    api.on_home(lambda run: open('/dev/null'))\n" if agent_py else None,
+               files={bash: f'touch "{ran}"\n'})
+    assert str(e.value) == (f"Agent 'a' has a {bash} (agents/a/{bash}), which the sandbox does not run: "
+                            "an agent's host side is its agent.py.")
+    assert not ran.exists()
+
+
+def test_every_agent_shipped_has_its_host_side_in_its_agent_py_alone(sb):
+    """AGT-82: none of the checkout's agents has a bash host side, and each one's agent.py loads."""
+    from support.harness import REPO
+    for directory in sorted((REPO / "agents").glob("*/agent.json")):
+        agent = agents.resolve_agent({"AGENT": directory.parent.name})
+        assert not [n for n in agents.BASH_HOST_SIDE if (agent.dir / n).exists()], agent.name
+        assert (agent.dir / "agent.py").is_file() and agents.load(agent).name == agent.name
+
+
+def test_every_hook_of_a_run_runs_in_the_runs_own_process(sb, staged):
+    """SEC-29: the agent's and every plugin's hooks, together, in this process."""
+    log = sb.tmp / "log"
+    hooks = f"lambda run: {logging(log, 'os.getpid()')}"
+    agent_py = f"import os\ndef register(api):\n    api.on_home({hooks})\n    api.on_start({hooks})\n    api.on_exit({hooks})\n"
+    plugin = f"import os\ndef register(api):\n    api.on_start({hooks})\n    api.after_host_stages({hooks})\n    api.on_exit({hooks})\n"
+    staged(agent_py, {"one": plugin, "two": plugin}, enabled="one two").finish()
+    pids = log.read_text().split()
+    assert len(pids) == 9 and set(pids) == {str(os.getpid())}

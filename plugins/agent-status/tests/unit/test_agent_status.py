@@ -23,7 +23,7 @@ def test_agent_status_hands_its_webhook_to_the_web_server(sb, viewed, hosted):
     assert viewed()["on_status"] == {"agent-status": [notify, "https://chat.example/hook?key=k", "generic"]}
     sb.config({"plugins": {"agent-status": {"enabled": True, "webhook": "https://chat.example/h", "webhookType": "google-chat"}}})
     assert viewed()["on_status"] == {"agent-status": [notify, "https://chat.example/h", "google-chat"]}
-    assert "chat.example" not in str(hosted("agent-status").report.spec)  # the sandbox is told nothing of it
+    assert "chat.example" not in str(hosted("agent-status").spec.entries)  # the sandbox is told nothing of it
 
 
 def test_agent_status_declares_its_status_command_only_with_a_webhook():

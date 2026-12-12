@@ -33,9 +33,8 @@ plugin (PLG-14):
 
 A plugin.py is loaded (load) when a run starts, from the checkout's plugins alone (SEC-28); its
 hooks run in the run's host stage, in the run's own process, beside every other plugin.py of the
-run (SEC-29): the driver interface hands the host stage the callbacks host_callbacks() makes, and
-plugins.sh's plugins_host_stage asks for each in its plugin's turn. What a hook raises, or a
-`run.die`, stops the run, the plugin named (PLG-16, PLG-22).
+run and its agent.py (SEC-29): the driver interface has plugins_host_stage() run each in its
+plugin's turn. What a hook raises, or a `run.die`, stops the run, the plugin named (PLG-16, PLG-22).
 
 A source or an action is called only in the polling service's jobs (the driver interface's
 views.py: SEC-30), each in a process of its own (in_process), killed past its timeout, with the
@@ -44,7 +43,7 @@ the polling service's composer (PLG-23).
 
 A plugin's token providers (provide_token) answer `run.token` and `view.token` through the
 credentials service's token interface (tokens.py), in the configuration they are asked in: the
-run's (host_callbacks) or the project's without a role (tokens_of(..., without_role=True)), only
+run's (plugins_host_stage) or the project's without a role (tokens_of(..., without_role=True)), only
 the enabled plugins' of it (PLG-33, PLG-34).
 """
 from __future__ import annotations
@@ -62,10 +61,14 @@ from functools import cache, partial
 from pathlib import Path
 
 from common.host import Die
+from services.agent.host import service as agent_service
 from services.credentials.host import credentials
 from services.credentials.host.tokens import WHICH, Request, TokenError, Tokens
+from services.credproxy.host import serve as credproxy
+from services.delegation.host import serve as delegation
 from services.sandbox.host.spec import Helpers, Refused
 
+from . import mirror
 from .plugins import PLUGIN_PY, Plugin
 
 
@@ -99,7 +102,7 @@ class Api:
 
     def after_host_stages(self, fn):
         """`fn(run)` once every host stage is done, before the image is built, in the order every
-        such function was registered in, the agent's host.sh's too (PLG-19)."""
+        such function was registered in, the agent's agent.py's too (PLG-19)."""
         self.afters.append(_function(self.name, "after_host_stages", fn))
         return fn
 
@@ -256,12 +259,17 @@ def load(plugin: Plugin, root: Path) -> Api:
     return api
 
 
-def host_callbacks(loaded: dict, root: Path, env: dict) -> dict:
-    """What a run's host stage asks for (plugins.sh's "host:<plugin>"): for each plugin.py loaded
-    (`loaded`: {name: its Api}, the run's enabled ones in priority order), its host stage, with the
-    stage's environment `env`; their token providers answer the run's requests."""
-    tokens = tokens_of(loaded, root, env, without_role=False)
-    return {f"host:{name}": partial(_host_stage, api, root / name, env, tokens) for name, api in loaded.items()}
+def plugins_host_stage(spec, enabled: list[Plugin], loaded: dict, root: Path, env: dict, tokens: Tokens) -> None:
+    """Each enabled plugin's host stage (`enabled`: the run's, in priority order, ties by name), in
+    the run's spec `spec`: its plugin.py's (`loaded`: {name: its Api}) later hooks registered, then
+    its on_start hooks run, all in this process (SEC-29), with the stage's environment `env`; the
+    run's token interface `tokens` (tokens_of) answers them. Which entries each one added is the spec's
+    to keep, for plugin_spec. A plugin without a plugin.py hands nothing, but has its turn all the
+    same: a sibling still takes its container stages (plugin_siblings)."""
+    for plugin in enabled:
+        with spec.own(plugin.name, f"Plugin '{plugin.name}'"):
+            if plugin.name in loaded:
+                _host_stage(loaded[plugin.name], root / plugin.name, env, tokens, spec, enabled)
 
 
 def tokens_of(loaded: dict, root: Path, env: dict, without_role: bool) -> Tokens:
@@ -284,13 +292,10 @@ def tokens_of(loaded: dict, root: Path, env: dict, without_role: bool) -> Tokens
     return tokens
 
 
-def _host_stage(api: Api, directory: Path, env: dict, tokens: Tokens, stage) -> None:
-    """One plugin.py's turn in the host stage (the stage has it as the spec's owner meanwhile): its
-    later hooks registered with the stage, in their order among everybody's, then its on_start ones."""
-    mirror = stage.get("WORKSPACE_MIRROR")
-    run = Run(stage, api.name, directory, {**env, "PLUGIN_NAME": api.name, "PLUGIN_DIR": str(directory),
-                                           "WORKSPACE_MIRRORS": "".join(stage.get("WORKSPACE_MIRRORS")),
-                                           "WORKSPACE_MIRROR": "".join(mirror)}, tokens)
+def _host_stage(api: Api, directory: Path, env: dict, tokens: Tokens, spec, enabled: list) -> None:
+    """One plugin.py's turn in the host stage (it owns the spec meanwhile): its later hooks
+    registered, in their order among everybody's, then its on_start ones."""
+    run = Run(spec, api.name, directory, {**env, "PLUGIN_NAME": api.name, "PLUGIN_DIR": str(directory)}, tokens, enabled)
     for fn in api.afters:
         run.after_host_stages(partial(fn, run))
     for fn in api.exits:
@@ -312,11 +317,13 @@ class Run(Helpers):
     on_exit (`fn()`) and die are the sandbox service's (spec.py); a later hook sees `env` as it is
     then. `token` and `has_token` ask the token interface, in the run's configuration."""
 
-    def __init__(self, stage, name: str, directory: Path, env: dict, tokens: Tokens):
-        super().__init__(stage, f"Plugin '{name}'", env)
+    def __init__(self, spec, name: str, directory: Path, env: dict, tokens: Tokens, plugins=(), who: str = ""):
+        super().__init__(spec, who or f"Plugin '{name}'", env)
         self.name = name
         self.dir = Path(directory)
         self.tokens = _tokens(tokens, without_role=False)
+        self.plugins = list(plugins)  # the run's enabled plugins, in priority order
+        self.env["WORKSPACE_MIRROR"] = mirror.current(self)
 
     def token(self, kind: str, which: str = "repo") -> str | None:
         """A token of the authentication type `kind` for the run (`which`: "repo", "all",
@@ -354,33 +361,33 @@ class Run(Helpers):
         """`fn`, with what of `env` a later stage may have changed (WORKSPACE_MIRROR: the mirror a
         later plugin asked for) as it is when `fn` runs, not as it was in the plugin's turn."""
         def current():
-            try:
-                self.env["WORKSPACE_MIRROR"] = "".join(self.stage.get("WORKSPACE_MIRROR"))
-            except Die:  # the stage is gone (killed, or let go): the last value this side knew
-                pass
+            self.env["WORKSPACE_MIRROR"] = mirror.current(self)
             fn()
         return current
 
     def plugin_siblings(self) -> list[str]:
         """The enabled plugins that declare "sibling": true and whose host stage ran already."""
-        return self.stage.out("plugin_siblings")
+        return [p.name for p in self.plugins if p.sibling and self.spec.staged(p.name)]
 
     def plugin_spec(self, *names: str) -> list[str]:
-        """What those plugins' host stages hand a sibling (each must have run already)."""
-        self.stage.call("plugin_spec", *names)
-        return self.stage.get("PLUGIN_SPEC")
+        """What those plugins' host stages hand a sibling: the entries they passed through
+        sibling_pass, or, a plugin that never called it, those it handed the sandbox. Only a plugin
+        whose host stage ran already (an enabled one of a lower priority)."""
+        for name in names:
+            if not self.spec.staged(name):
+                raise Refused(f"{self.who} wants what '{name}' hands the sandbox, but '{name}' is not enabled or comes after it.")
+        return self.spec.spec_of(*names)
 
     def agent_home_spec(self) -> list[str]:
-        """What the agent's home stage handed the sandbox (the agent service's AGENT_HOME_SPEC: its
-        home, never its login), for a container of the run's beside it to take too, as plugin_spec
-        gives a sibling plugin's (dev-server's demo with agentHome, DEV-66)."""
-        return self.stage.get("AGENT_HOME_SPEC")
+        """What the agent's home stage handed the sandbox (the agent service's: its home, never its
+        login), for a container of the run's beside it to take too, as plugin_spec gives a sibling
+        plugin's (dev-server's demo with agentHome, DEV-66)."""
+        return agent_service.agent_home_spec(self)
 
     def workspace_mirror(self) -> str:
         """The run's mirror of /workspace on this machine, made (and mounted) by the first that asks:
         its path, in env["WORKSPACE_MIRROR"] too."""
-        self.stage.call("workspace_mirror")
-        self.env["WORKSPACE_MIRROR"] = "".join(self.stage.get("WORKSPACE_MIRROR"))
+        self.env["WORKSPACE_MIRROR"] = mirror.workspace_mirror(self)
         return self.env["WORKSPACE_MIRROR"]
 
     def register_credential(self, name: str, interval: int, mint) -> None:
@@ -390,23 +397,15 @@ class Run(Helpers):
 
     def credential_proxy_serve(self, instance: str, routes) -> str:
         """The core credential proxy for these routes (a list, or its JSON): its directory."""
-        self.stage.call("credential_proxy_serve", instance, routes if isinstance(routes, str) else json.dumps(routes))
-        return "".join(self.stage.get("CREDENTIAL_PROXY_DIR"))
+        return credproxy.credential_proxy_serve(self, instance, routes)
 
     def delegation_serve(self, max_sessions=None, roles=None, how_to_start=None) -> None:
         """The delegation contract for the run's agent (the delegation service's)."""
-        args = []
-        if max_sessions is not None:
-            args += ["--max-sessions", max_sessions]
-        if roles is not None:
-            args += ["--roles", roles if isinstance(roles, str) else ",".join(roles)]
-        if how_to_start is not None:
-            args += ["--how-to-start", how_to_start]
-        self.stage.call("delegation_serve", *args)
+        delegation.delegation_serve(self, max_sessions, roles, how_to_start)
 
     def agent_auth_provide(self) -> None:
         """Says the plugin brings the agent's credentials: the agent's own host stage asks for none."""
-        self.stage.call("agent_auth_provide")
+        agent_service.agent_auth_provide(self)
 
 
 def plugin_config(env: dict, name: str, filter: str = ".", default=None):

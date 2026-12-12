@@ -4,16 +4,19 @@ import http.server
 import json
 import shutil
 import subprocess
+import sys
 import threading
 import types
 from pathlib import Path
 
 import pytest
 from services.poll.host import compose
+from common.host import Die
 from services.sandbox.host.stage import Stage
 from support.harness import REPO, host_config
 
-from interfaces.driver.host import runs, views
+from interfaces.agent.host import agents
+from interfaces.driver.host import runs, stages as driver_stages, views
 from interfaces.plugin.host import api, plugins as plugin_interface
 from services.poll.host import daemon
 
@@ -138,10 +141,11 @@ def hosted(sb):
     """`hosted(names, **env)`: the run's host stage over those plugins (each enabled, from PLUGIN_ROOT,
     else the checkout's), the project's configuration loaded and its settings applied as run.sh
     does first (run.sh's authentications: pass their variables): its Stage, every host stage and
-    the first mint done. A refusing stage raises StageFailed, what it said on stderr."""
+    the first mint done. A refusing stage raises Die, its exit hooks run, what it said on stderr as
+    run.sh says it. `agent_home=True`: the run's agent's home stage first (its agent.py's on_home)."""
     stages = []
 
-    def run(names, **env):
+    def run(names, agent_home=False, **env):
         env = sb._env(env)
         root = Path(env.get("PLUGIN_ROOT") or REPO / "plugins")
         project = host_config.load_project(env)
@@ -152,8 +156,19 @@ def hosted(sb):
         stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=agent,
                                  enabled=[p.name for p in enabled], resume="0")
         loaded = {p.name: api.load(p, root) for p in enabled if p.python}
-        s = Stage(runs.STAGE_SH, "host", env=stage_env, callbacks=api.host_callbacks(loaded, root, stage_env))
+        s = Stage(stage_env)
         stages.append(s)
+        tokens = api.tokens_of(loaded, root, s.env, without_role=False)
+        try:
+            if agent_home:
+                real = agents.resolve_agent(env)
+                agents.home_stage(agents.load(real), s.spec, driver_stages.AgentRun(s.spec, real, dict(s.env), tokens, enabled))
+            api.plugins_host_stage(s.spec, enabled, loaded, root, s.env, tokens)
+            s.after_host_stages()
+        except Die as e:
+            print(f"❌ {e}", file=sys.stderr, flush=True)
+            s.finish()
+            raise
         return s
     yield run
     for s in stages:
@@ -165,7 +180,7 @@ def hosted(sb):
 
 def credentials_of(stage) -> dict:
     """The run's credentials (/run/credentials) as its stage minted them: {name: content}."""
-    mounts = [e.rsplit(":", 1)[1] for e in stage.report.spec if e.startswith("mount:ro:/run/credentials:")]
+    mounts = [e.rsplit(":", 1)[1] for e in stage.spec.entries if e.startswith("mount:ro:/run/credentials:")]
     return {f.name: f.read_text() for m in mounts for f in Path(m).iterdir()}
 
 

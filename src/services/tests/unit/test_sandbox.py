@@ -1,5 +1,7 @@
 """src/services/sandbox/host: a run's image and container (sandbox.py), around a stand-in for the
 host's Docker, and the Docker a plugin's own host script gets (docker.py)."""
+import json
+import os
 import signal
 
 import pytest
@@ -187,10 +189,10 @@ def test_a_plugins_script_gets_layer_twos_docker_through_the_service():
         (sandbox_docker.Refused, sandbox_docker.DockerFailed, sandbox_docker.NoSuchContainer)
 
 
-def test_the_shell_helper_runs_layer_twos_docker_from_where_the_service_is(sb):
-    """Regression: spec.sh moved out of layer 2, and `sandbox_docker` must still find the client
-    there, not beside itself."""
-    done = sb.bash('echo "$_SANDBOX_DOCKER"; sandbox_docker spec env:A=1').ok()
-    path, spec = done.out.splitlines()[:2]
-    assert path == str(REPO / "src/orchestration/host/sandbox_docker.py")
-    assert '"A": "1"' in spec
+def test_the_stage_helper_runs_layer_twos_docker_from_where_the_service_is():
+    """Regression: the stage helpers moved out of layer 2, and `sandbox_docker` must still find the
+    client there, not beside itself."""
+    from services.sandbox.host import spec
+    assert spec._SANDBOX_DOCKER == REPO / "src/orchestration/host/sandbox_docker.py"
+    h = spec.Helpers(spec.Spec(), "Plugin 'demo'", {"PATH": os.environ["PATH"]})
+    assert json.loads(h.sandbox_docker("spec", ["env:A=1"]))["env"] == {"A": "1"}

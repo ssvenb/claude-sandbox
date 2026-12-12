@@ -19,7 +19,7 @@ def guard(c, headers):
     server on another, and the name is what rebinding forges."""
     host = headers.get("host", "")
     origin = headers.get("origin")
-    # https too: behind a TLS proxy (serve-oauth.sh) the page is https://<Host>, the same site.
+    # https too: behind a TLS proxy (serve-oauth.py) the page is https://<Host>, the same site.
     if allowed(c.hosts, host.rsplit(":", 1)[0]) and origin in (None, f"http://{host}", f"https://{host}"):
         state.page_origin = origin or f"{headers.get('x-forwarded-proto', 'http')}://{host}"
         return True
@@ -28,7 +28,7 @@ def guard(c, headers):
 
 class Front:
     """What comes before the API, as ASGI: a demo subdomain relayed (behind whatever sign-in is in
-    front of us, serve-oauth.sh, not our guard: the page is the sandbox's, on an origin of its own),
+    front of us, serve-oauth.py, not our guard: the page is the sandbox's, on an origin of its own),
     then our guard, a plugin's server for a run under /plugins/<name>/<run id>/, and what a page loads."""
 
     def __init__(self, app, c):
@@ -39,7 +39,7 @@ class Front:
             return await self.app(scope, receive, send)
         scope["sandbox"] = self.c
         h = Headers(scope=scope)
-        # Only the server serve-oauth.sh starts relays subdomains: any other (this server as a run's
+        # Only the server serve-oauth.py starts relays subdomains: any other (this server as a run's
         # demo, behind that one's relay, which passes the Host header through) serves them itself.
         if self.c.subdomains and (sub := PORT_HOST.fullmatch(h.get("host", "").rsplit(":", 1)[0])) and sub[3] in self.c.hosts:
             def open_port(ws=False, run_id=sub[1], port=int(sub[2])):

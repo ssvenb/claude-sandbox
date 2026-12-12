@@ -497,7 +497,7 @@ def test_bind_has_the_web_service_listen_there_without_a_login_and_later_runs_ke
     done = host.run(REPO / "install.sh", "--yes", "--no-launchers", "--bind", "box.vpn.example")
     assert done.returncode == 0, done.stdout + done.stderr
     dropin = host.user_units() / "claude-sandbox-web.service.d/bind.conf"
-    # main.py refuses an address off loopback without it: serve-oauth.sh is the way with a login.
+    # main.py refuses an address off loopback without it: serve-oauth.py is the way with a login.
     assert dropin.read_text().splitlines()[-1] == f"ExecStart={REPO}/drivers/web/serve.sh --bind box.vpn.example --insecure-no-login"
     assert "systemctl --user restart claude-sandbox-web.service" in done.log
     before = dropin.read_text()

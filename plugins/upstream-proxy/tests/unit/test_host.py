@@ -1,5 +1,5 @@
 """plugins/upstream-proxy/plugin.py: the project's routes, served by the core credential proxy
-(src/services/credproxy/host/credential-proxy.sh): the proxy it starts, shares and sweeps, and what it hands the sandbox."""
+(src/services/credproxy/host/serve.py): the proxy it starts, shares and sweeps, and what it hands the sandbox."""
 import glob
 import importlib.util
 import json
@@ -78,16 +78,25 @@ def test_upstream_proxy_reads_a_routes_named_credential_itself(proxy_sb):
 
 def test_upstream_proxy_is_shared_while_another_run_uses_it(proxy_sb):
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes()}}})
-    # A second, still-running run.sh of the project: this test process stands in for it.
-    run = proxy_sb.staged(f"ENABLED_PLUGINS=upstream-proxy\nplugins_host_stage\n"
-                        f': >"$CREDENTIAL_PROXY_DIR/users/{os.getpid()}"').ok()
-    [proxy_dir] = proxy_dirs(proxy_sb)
-    pid = int(open(f"{proxy_dir}/proxy.pid").read())
-    os.kill(pid, 0)  # still running
-    again = proxy_sb.plugin("upstream-proxy").ok()
-    assert "sharing the proxy" in again.out
-    assert again.mounts == run.mounts
-    assert int(open(f"{proxy_dir}/proxy.pid").read()) == pid
+    # A second, still-running run of the project: a process of the test's stands in for it (the stage
+    # runs in this one).
+    other = subprocess.Popen(["sleep", "60"])
+
+    def another_run(stage):
+        [proxy_dir] = proxy_dirs(proxy_sb)
+        open(f"{proxy_dir}/users/{other.pid}", "w").close()
+    try:
+        run = proxy_sb.plugin("upstream-proxy", during=another_run).ok()
+        [proxy_dir] = proxy_dirs(proxy_sb)
+        pid = int(open(f"{proxy_dir}/proxy.pid").read())
+        os.kill(pid, 0)  # still running
+        again = proxy_sb.plugin("upstream-proxy").ok()
+        assert "sharing the proxy" in again.out
+        assert again.mounts == run.mounts
+        assert int(open(f"{proxy_dir}/proxy.pid").read()) == pid
+    finally:
+        other.kill()
+        other.wait()
 
 
 def test_upstream_proxy_sweeps_orphans_of_other_configs(proxy_sb):
@@ -116,8 +125,7 @@ def test_upstream_proxy_hands_each_container_only_its_own_routes(proxy_sb):
          "containerEnv": {"API_URL": "agent"}, "credentialEnv": ["AGENT_KEY"]},
         {"name": "demo", "port": 18080, "upstream": "http://127.0.0.1:9", "containers": "siblings",
          "containerEnv": {"API_URL": "demo"}, "credentialEnv": ["DEMO_KEY"]}]}}})
-    run = proxy_sb.staged("ENABLED_PLUGINS=upstream-proxy\nplugins_host_stage\n"
-                          'plugin_spec upstream-proxy\nprintf "%s\\n" "${PLUGIN_SPEC[@]}"').ok()
+    run = proxy_sb.plugin("upstream-proxy", during=lambda stage: print(*stage.spec.spec_of("upstream-proxy"), sep="\n")).ok()
     [proxy_dir] = proxy_dirs(proxy_sb)
     assert run.mounts == [f"{proxy_dir}/sockets/sandbox:/run/credential-proxy/upstream-proxy:ro"]
     assert run.env == {"S": "1", "API_URL": "agent",
@@ -128,14 +136,17 @@ def test_upstream_proxy_hands_each_container_only_its_own_routes(proxy_sb):
         "env:DEMO_KEY=proxied-on-the-host"]
 
 
+def took(stage):
+    """What a sibling takes of upstream-proxy (plugin_spec), counted."""
+    print(f"took {len(stage.spec.spec_of('upstream-proxy'))}")
+
+
 def test_upstream_proxy_without_routes_for_a_container_hands_it_nothing(proxy_sb):
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes(containers="siblings")}}})
-    run = proxy_sb.staged("ENABLED_PLUGINS=upstream-proxy\nplugins_host_stage\n"
-                          'plugin_spec upstream-proxy\necho "took ${#PLUGIN_SPEC[@]}"').ok()
+    run = proxy_sb.plugin("upstream-proxy", during=took).ok()
     assert run.spec == [] and "took 1" in run.out
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes(containers="sandbox")}}})
-    run = proxy_sb.staged("ENABLED_PLUGINS=upstream-proxy\nplugins_host_stage\n"
-                          'plugin_spec upstream-proxy\necho "took ${#PLUGIN_SPEC[@]}"').ok()
+    run = proxy_sb.plugin("upstream-proxy", during=took).ok()
     assert len(run.spec) == 1 and "took 0" in run.out
 
 
@@ -147,8 +158,8 @@ def test_upstream_proxy_takes_a_routes_credential_methods_and_paths(proxy_sb):
     file.chmod(0o600)
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes(
         auth={"credential": "api", "header": "x-api-key"}, allowMethods=["GET"], allowPaths=["/v1/"])}}})
-    run = proxy_sb.staged("ENABLED_PLUGINS=upstream-proxy\nplugins_host_stage\n"
-                          'cat "$CREDENTIAL_PROXY_DIR/routes.json"', SANDBOX_AUTH_FILE=file).ok()
+    run = proxy_sb.plugin("upstream-proxy", during=lambda stage: print(open(f"{proxy_dirs(proxy_sb)[0]}/routes.json").read()),
+                          SANDBOX_AUTH_FILE=file).ok()
     assert json.loads(run.out.splitlines()[-1]) == [{"name": "api", "port": 18080, "upstream": "http://127.0.0.1:9",
                                                      "auth": {"credential": "api", "header": "x-api-key"},
                                                      "allowMethods": ["GET"], "allowPaths": ["/v1/"]}]

@@ -20,7 +20,7 @@ const acp = await sdk('@agentclientprotocol/sdk');
 
 const cwd = process.cwd();
 const home = process.env.DSH_HOME || `${process.env.HOME}/.dsh`;
-const saved = `${home}/sandbox-session`;  // the run's conversation, for a resumed run (host.sh keeps ~/.dsh)
+const saved = `${home}/sandbox-session`;  // the run's conversation, for a resumed run (agent.py keeps ~/.dsh)
 const wanted = process.env.DEEPSEEK_MODEL || 'deepseek-v4-pro';
 
 // The plugins' MCP servers, as ACP takes them: dsh wants each command as an absolute path.

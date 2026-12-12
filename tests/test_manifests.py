@@ -262,7 +262,7 @@ def test_scripts_run_directly_are_executable_in_git():
     modes = {line.split("\t")[1]: line.split()[0] for line in listed.splitlines()}
     direct = ["run.sh", "drivers/cli/run.sh", "install.sh", "drivers/web/serve.sh", "drivers/web/main.py", "src/services/sandbox/host/holder.py", "src/services/sandbox/host/daemon.py",
               "src/orchestration/container/agent-setup.sh", "src/orchestration/host/configure-build-cache.sh",
-              "src/interfaces/driver/host/stage.sh", "src/services/credproxy/host/proxy.py", "src/services/credproxy/container/forward.py"] + [
+              "src/interfaces/agent/host/hooks.py", "drivers/web/serve-oauth.py", "src/services/credproxy/host/proxy.py", "src/services/credproxy/container/forward.py"] + [
         path for path in modes if re.match(r"plugins/.+/(host|root|bin)/", path) and not path.endswith(".sh")
         or re.match(r"plugins/.+/mint\.py$", path)]  # a host/*.sh would be sourced, not run
     for path in direct:  # a symlink runs its target, which is listed too
@@ -272,7 +272,7 @@ def test_scripts_run_directly_are_executable_in_git():
 def test_example_project_config_is_accepted(sb):
     """.claude-sandbox.example.json is documentation, so it must at least load and validate."""
     sb.config(json.loads((REPO / ".claude-sandbox.example.json").read_text()))  # each key where it belongs
-    sb.staged("").ok()
+    sb.staged().ok()
 
 
 # --- examples/: a role and a project, as the files they are copied into hold them --------------

@@ -1,72 +1,82 @@
-"""A host stage's snippet run as a run's host stage is: one bash held by the sandbox service's
-stage.py (Stage), so that a plugin.py's hooks run when plugins_host_stage comes to its plugin, in
-this process (SEC-29). What Sandbox.staged (and so Sandbox.plugin)
-runs a snippet with: the same Run back as Sandbox.bash gives, its spec and build args as the
-snippet left them, its exit hooks run once it is done (stdout and stderr theirs too)."""
+"""A run's host stage, as runs.py runs it, in this process: the sandbox service's Stage, the driver
+interface's stages (the agent's home hooks, the plugins' host stages, the agent's host hooks, what
+they left for after), its exit hooks once it is done. What Sandbox.stage (and so Sandbox.staged,
+Sandbox.plugin and Sandbox.agent) runs: the harness's Run of it, its stdout and stderr (this
+process's and what its hooks start, fd and all), the spec and build args."""
 from __future__ import annotations
 
 import contextlib
 import os
-import signal
+import sys
 import tempfile
-import threading
 from pathlib import Path
 
+from interfaces.agent.host import agents
+from interfaces.driver.host import stages
 from interfaces.plugin.host import api, plugins
-from services.sandbox.host.stage import Stage, StageFailed
+from common.host import Die
+from services.sandbox.host.stage import Stage
 
 
-def python_plugins(root: Path) -> dict:
-    """Every plugin under `root` whose host side is a plugin.py, loaded (register(api)): what the
-    stage may ask for, as plugins_host_stage comes to one of them ("host:<name>")."""
-    return {p.name: api.load(p, root) for p in plugins.discover(root) if p.python}
+def run(env: dict, *, plugin_names=(), home=False, host=False, during=None):
+    """The host stage with `env`: the agent's home hooks (`home`), the named plugins' host stages in
+    the order named, the agent's host hooks (`host`), what they left for after, then `during(stage)`
+    (what the container would do meanwhile), then its exit hooks. A refusal is said as run.sh says it."""
+    from support.harness import REPO, Run
 
-
-def run(sb, snippet: str, env: dict, timeout: float = 30):
-    """`snippet` in a host stage's shell with stage.sh's libraries (HOST_LIBS), under stage.py, with
-    `env`; the harness's Run of it: exit status, stdout, stderr, the spec and build args."""
-    from support.harness import HOST_LIBS, REPO, Run, _nul_list
-
-    dump = sb.tmp / "dump"
-    for suffix in (".spec", ".build"):
-        Path(f"{dump}{suffix}").unlink(missing_ok=True)
-    script = sb.tmp / "stage-snippet.sh"
-    pid = sb.tmp / "stage-snippet.pid"
-    pid.unlink(missing_ok=True)
-    script.write_text(f"""set -euo pipefail
-echo $$ >"{pid}"
-cd "{REPO}"
-{HOST_LIBS}
-{snippet}
-{{ [ ${{#SANDBOX_SPEC[@]}} -eq 0 ] || printf '%s\\0' "${{SANDBOX_SPEC[@]}}"; }} >"{dump}.spec"
-{{ [ ${{#BUILD_ARGS[@]}} -eq 0 ] || printf '%s\\0' "${{BUILD_ARGS[@]}}"; }} >"{dump}.build"
-stage_reported
-stage_serve
-""")
     root = Path(env.get("PLUGIN_ROOT") or REPO / "plugins")
-    callbacks = api.host_callbacks(python_plugins(root), root, env)
-    # Appended to by both sides: what the bash says, and what a plugin.py's hooks print here (as in
-    # a run, where both are the run's stdout and stderr).
-    with tempfile.TemporaryFile("a+") as out, tempfile.TemporaryFile("a+") as err, \
-            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        timer = threading.Timer(timeout, _kill, [pid])  # as subprocess.run's timeout: a hang fails the test
-        timer.start()
+    found = {p.name: p for p in plugins.discover(root)}
+    with captured() as (out, err):
+        stage = Stage(env)
+        code = 0
         try:
-            stage = Stage(script, env=env, stdout=out, stderr=err, callbacks=callbacks)
-            code = stage.finish()  # its exit hooks, then it goes
-        except StageFailed as e:  # it refused (die), having said why
-            code = e.code
-        finally:
-            timer.cancel()
-            out.flush()
-            err.flush()
-        out.seek(0)
-        err.seek(0)
-        return Run(code, out.read(), err.read(), _nul_list(Path(f"{dump}.spec")), _nul_list(Path(f"{dump}.build")))
+            try:
+                enabled = [found[name] for name in plugin_names]
+                agent = agents.resolve_agent(env)
+                agent_api = agents.load(agent) if (home or host) else agents.AgentApi(agent.name, agent.dir)
+                loaded = {p.name: api.load(p, root) for p in enabled if p.python}
+                tokens = api.tokens_of(loaded, root, stage.env, without_role=False)
+                agent_run = stages.AgentRun(stage.spec, agent, dict(stage.env), tokens, enabled)
+                if home:
+                    agents.home_stage(agent_api, stage.spec, agent_run)
+                api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env, tokens)
+                if host:
+                    agents.host_stage(agent_api, stage.spec, agent_run)
+                stage.after_host_stages()
+                if during is not None:
+                    during(stage)
+            finally:
+                stage.finish()
+        except Die as e:
+            print(f"❌ {e}", file=sys.stderr, flush=True)
+            code = 1
+    return Run(code, out.text, err.text, list(stage.spec.entries), list(stage.spec.build))
 
 
-def _kill(pid: Path) -> None:
+class _Captured:
+    def __init__(self):
+        self.file = tempfile.TemporaryFile("a+", encoding="utf-8", errors="replace")
+        self.text = ""
+
+
+@contextlib.contextmanager
+def captured():
+    """What this process says on stdout and stderr, and what it starts says there too, into files
+    of their own meanwhile: their text once the block is done."""
+    out, err = _Captured(), _Captured()
+    for stream in (sys.stdout, sys.stderr):
+        stream.flush()
+    saved = os.dup(1), os.dup(2)
     try:
-        os.kill(int(pid.read_text()), signal.SIGKILL)
-    except (OSError, ValueError):
-        pass
+        os.dup2(out.file.fileno(), 1)
+        os.dup2(err.file.fileno(), 2)
+        with contextlib.redirect_stdout(out.file), contextlib.redirect_stderr(err.file):
+            yield out, err
+    finally:
+        for captured_, fd in ((out, 1), (err, 2)):
+            captured_.file.flush()
+            os.dup2(saved[fd - 1], fd)
+            os.close(saved[fd - 1])
+            captured_.file.seek(0)
+            captured_.text = captured_.file.read()
+            captured_.file.close()

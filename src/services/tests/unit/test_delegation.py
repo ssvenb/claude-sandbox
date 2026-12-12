@@ -1,5 +1,5 @@
 """src/services/delegation: the contract between an orchestrator's container and what serves it on the
-host (host/contract.py), the stage helper that starts its server for a run (host/delegation.sh) and
+host (host/contract.py), the stage helper that asks its server for a run's socket (host/serve.py) and
 the container's client of it (container/delegation.py)."""
 import json
 import os
@@ -11,9 +11,9 @@ import threading
 import pytest
 from support.harness import REPO, load
 
-from services.delegation.host import contract
-
-DELEGATION = ". src/services/delegation/host/delegation.sh\n"
+from services.delegation.host import contract, serve
+from services.sandbox.host.spec import Helpers, Refused
+from services.sandbox.host.stage import Stage
 
 
 def line(op, **args):
@@ -293,43 +293,89 @@ def starter(sb):
     return path
 
 
-def test_delegation_serve_opens_the_runs_socket_with_its_starters_environment_and_closes_it_with_the_run(sb, service, starter):
-    run = sb.bash(DELEGATION + 'delegation_serve --max-sessions 2 --roles coder,reviewer\nstage_run_exit_hooks',
-                  SANDBOX_DELEGATION_DIR=str(service.root), SANDBOX_GROUP="work", SANDBOX_ROLE="lead",
-                  SANDBOX_STARTER_ENV=str(starter)).ok()
-    assert run.mounts == [f"{service.root}/abc123:/run/delegation:ro"]
+def serving(env, **kwargs):
+    """delegation_serve in a run's stage with `env`, as a plugin's hook calls it, its exit hooks run
+    after: the spec it left."""
+    stage = Stage({"RUN_ID": "abc123", **env})
+    try:
+        with stage.spec.own("demo", "Plugin 'demo'"):
+            serve.delegation_serve(Helpers(stage.spec, "Plugin 'demo'", stage.env), **kwargs)
+    finally:
+        stage.finish()
+    return stage.spec
+
+
+def test_delegation_serve_opens_the_runs_socket_with_its_starters_environment_and_closes_it_with_the_run(service, starter):
+    spec = serving({"SANDBOX_DELEGATION_DIR": str(service.root), "SANDBOX_GROUP": "work", "SANDBOX_ROLE": "lead",
+                    "SANDBOX_STARTER_ENV": str(starter)}, max_sessions=2, roles="coder,reviewer")
+    assert spec.entries == [f"mount:ro:/run/delegation:{service.root}/abc123"]
     [opened, closed] = service.asked
     assert opened["op"] == "open" and closed == {"v": 1, "op": "close", "args": {"run_id": "abc123"}}
     args = opened["args"]
-    assert {k: v for k, v in args.items() if k != "owner_pid"} == {
-        "run_id": "abc123", "group": "work", "role": "lead", "max_sessions": 2, "roles": ["coder", "reviewer"],
-        "env": {"HOME": "/h", "PATH": "/bin"}}
-    assert args["owner_pid"] > 1  # the stage's bash: its socket goes when it does, however it goes
+    assert args == {"run_id": "abc123", "group": "work", "role": "lead", "max_sessions": 2, "roles": ["coder", "reviewer"],
+                    "env": {"HOME": "/h", "PATH": "/bin"}, "owner_pid": os.getpid()}  # the run's process: its socket goes with it
 
 
-@pytest.mark.parametrize("env, message", [
-    ({"SANDBOX_GROUP": ""}, "the run has no project group"),
-    ({"SANDBOX_STARTER_ENV": None}, "the run's starter environment is not there"),
+def test_delegation_serve_takes_its_roles_as_a_list_and_three_sessions_by_default(service, starter):
+    serving({"SANDBOX_DELEGATION_DIR": str(service.root), "SANDBOX_GROUP": "work", "SANDBOX_STARTER_ENV": str(starter)},
+            roles=["coder"])
+    assert {k: service.asked[0]["args"][k] for k in ("role", "max_sessions", "roles")} == {"role": "", "max_sessions": 3, "roles": ["coder"]}
+
+
+@pytest.mark.parametrize("env, kwargs, message", [
+    ({"SANDBOX_GROUP": ""}, {}, "Plugin 'demo': the run has no project group to delegate in."),
+    ({"SANDBOX_STARTER_ENV": None}, {}, "Plugin 'demo': the run's starter environment is not there (SANDBOX_STARTER_ENV)."),
+    ({}, {"max_sessions": "many"}, "Plugin 'demo': delegation: max_sessions: a number from 1 on"),
+    ({}, {"max_sessions": 0}, "Plugin 'demo': delegation: max_sessions: a number from 1 on"),
 ])
-def test_delegation_serve_refuses_without_a_group_or_the_starters_environment(sb, service, starter, env, message):
+def test_delegation_serve_refuses_without_a_group_or_the_starters_environment(service, starter, env, kwargs, message):
     env = {"SANDBOX_DELEGATION_DIR": str(service.root), "SANDBOX_GROUP": "work", "SANDBOX_STARTER_ENV": str(starter), **env}
-    sb.bash(DELEGATION + "spec_owner demo \"Plugin 'demo'\"\ndelegation_serve", **env).dies(message)
+    with pytest.raises(Refused) as refused:
+        serving({k: v for k, v in env.items() if v is not None}, **kwargs)
+    assert message in str(refused.value)
     assert service.asked == []
 
 
-def test_without_the_service_the_run_is_refused_saying_how_to_start_it(sb, starter, tmp_path):
-    sb.bash(DELEGATION + "delegation_serve", SANDBOX_DELEGATION_DIR=str(tmp_path), SANDBOX_GROUP="work",
-            SANDBOX_STARTER_ENV=str(starter)).dies("delegation: the delegation service does not answer")
-    run = sb.bash(DELEGATION + 'delegation_serve --how-to-start "start it: run serve.sh"', SANDBOX_DELEGATION_DIR=str(tmp_path),
-                  SANDBOX_GROUP="work", SANDBOX_STARTER_ENV=str(starter))
-    run.dies("delegation: the delegation service does not answer")
-    run.dies("start it: run serve.sh")
+def test_a_run_opens_its_socket_once(service, starter):
+    stage = Stage({"RUN_ID": "abc123", "SANDBOX_DELEGATION_DIR": str(service.root), "SANDBOX_GROUP": "work",
+                   "SANDBOX_STARTER_ENV": str(starter)})
+    h = Helpers(stage.spec, "Plugin 'demo'", stage.env)
+    try:
+        serve.delegation_serve(h)
+        with pytest.raises(Refused, match="the run's delegation socket is open already"):
+            serve.delegation_serve(h)
+    finally:
+        stage.finish()
+    assert [a["op"] for a in service.asked] == ["open", "close"]
 
 
-def test_what_the_service_refuses_refuses_the_run(sb, service, starter):
+def test_a_starters_environment_that_cannot_be_read_refuses_the_run(service, tmp_path):
+    (tmp_path / "starter.json").write_text("not json")
+    with pytest.raises(Refused, match="delegation: the starter's environment .* cannot be read"):
+        serving({"SANDBOX_DELEGATION_DIR": str(service.root), "SANDBOX_GROUP": "work",
+                 "SANDBOX_STARTER_ENV": str(tmp_path / "starter.json")})
+
+
+def test_without_the_service_the_run_is_refused_saying_how_to_start_it(starter, tmp_path):
+    env = {"SANDBOX_DELEGATION_DIR": str(tmp_path), "SANDBOX_GROUP": "work", "SANDBOX_STARTER_ENV": str(starter)}
+    with pytest.raises(Refused, match="delegation: the delegation service does not answer.*: start the delegation service$"):
+        serving(env)
+    with pytest.raises(Refused, match="delegation: the delegation service does not answer.*: start it: run serve.sh$"):
+        serving(env, how_to_start="start it: run serve.sh")
+
+
+def test_what_the_service_refuses_refuses_the_run(service, starter):
     service.answer = lambda r: {"error": {"kind": "invalid", "message": "group: a name"}}
-    sb.bash(DELEGATION + "delegation_serve", SANDBOX_DELEGATION_DIR=str(service.root), SANDBOX_GROUP="work",
-            SANDBOX_STARTER_ENV=str(starter)).dies("delegation: group: a name")
+    with pytest.raises(Refused, match="delegation: group: a name"):
+        serving({"SANDBOX_DELEGATION_DIR": str(service.root), "SANDBOX_GROUP": "work", "SANDBOX_STARTER_ENV": str(starter)})
+
+
+def test_a_close_the_service_refuses_is_no_failure_of_the_run(service, starter):
+    (service.root / "abc123").mkdir()
+    answers = iter([{"ok": {"dir": str(service.root / "abc123")}}, {"error": {"kind": "gone", "message": "no such run"}}])
+    service.answer = lambda r: next(answers)
+    serving({"SANDBOX_DELEGATION_DIR": str(service.root), "SANDBOX_GROUP": "work", "SANDBOX_STARTER_ENV": str(starter)})
+    assert [a["op"] for a in service.asked] == ["open", "close"]
 
 
 def test_its_command_line_refuses_an_unreadable_environment(tmp_path, capsys):
@@ -337,9 +383,10 @@ def test_its_command_line_refuses_an_unreadable_environment(tmp_path, capsys):
     assert "cannot be read" in capsys.readouterr().err
     done = subprocess.run([sys.executable, str(REPO / "src/services/delegation/host/contract.py"), "close", "--run-id", "abc123"],
                           env={"SANDBOX_DELEGATION_DIR": str(tmp_path), "PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
-    assert done.returncode == 1 and "does not answer" in done.stderr  # it runs on its own, as delegation.sh runs it
+    assert done.returncode == 1 and "does not answer" in done.stderr  # it runs on its own
 
 
-def test_the_plugin_interface_brings_it_to_every_host_stage(sb):
-    assert sb.bash("declare -F delegation_serve").ok().out.strip() == "delegation_serve"
+def test_the_plugin_interface_brings_it_to_every_host_stage():
+    from interfaces.plugin.host.api import Run
+    assert callable(Run.delegation_serve)
     assert (REPO / "src/services/delegation/container/delegation.py").is_file()

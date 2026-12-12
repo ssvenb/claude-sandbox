@@ -8,7 +8,7 @@ import subprocess
 import time
 
 import pytest
-from services.sandbox.host.stage import StageFailed
+from common.host import Die
 from support.harness import REPO, load
 
 @pytest.fixture(autouse=True)
@@ -19,11 +19,11 @@ def demo_role(sb):
 
 def passed(stage) -> dict:
     """What a host stage (the hosted fixture's) hands the container's environment."""
-    return dict(e[len("env:"):].split("=", 1) for e in stage.report.spec if e.startswith("env:"))
+    return dict(e[len("env:"):].split("=", 1) for e in stage.spec.entries if e.startswith("env:"))
 
 
 def mounts(stage) -> list:
-    return [e for e in stage.report.spec if e.startswith("mount:")]
+    return [e for e in stage.spec.entries if e.startswith("mount:")]
 
 
 def until(done, what: str, seconds: float = 20):
@@ -46,7 +46,7 @@ def published(sb) -> bool:
 # --- dev-server ------------------------------------------------------
 
 def test_dev_server_passes_its_command_only_when_configured(sb, hosted):
-    assert hosted("dev-server").report.spec == []
+    assert hosted("dev-server").spec.entries == []
     sb.config({"plugins": {"dev-server": {"command": "pnpm dev --port 3000"}}})
     assert passed(hosted("dev-server")) == {"DEV_SERVER_COMMAND": "pnpm dev --port 3000"}
 
@@ -58,7 +58,7 @@ def test_dev_server_is_not_run_by_a_project_that_says_so(sb, hosted, capfd):
     docker.running("sandbox-abc123")
     sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "run": False}}})
     s = hosted("dev-server")
-    assert s.report.spec == [] and "the project's server is not run" in capfd.readouterr().out
+    assert s.spec.entries == [] and "the project's server is not run" in capfd.readouterr().out
     assert docker.created() == [] and docker.calls("ps") == []
 
 
@@ -70,7 +70,7 @@ def test_dev_server_refuses_a_run_setting_that_is_not_true_or_false(sb, hosted, 
 
 
 def dies(hosted, capfd, message, **env):
-    with pytest.raises(StageFailed):
+    with pytest.raises(Die):
         hosted("dev-server", **env)
     err = capfd.readouterr().err
     assert "Plugin 'dev-server': " in err and message in err, err
@@ -160,11 +160,11 @@ def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb, hos
     (sb.home / ".claude").mkdir()
     sb.config(DEMO)
 
-    def demo_run(plugins):
+    def demo_run(plugins, agent_home=False):
         docker = sb.docker(runtimes="runc sysbox-runc", ports=PORTS)
         docker.running("sandbox-abc123")
         items_of(sb).unlink(missing_ok=True)
-        s = hosted(plugins, VIRTUALIZATION_DOCKER="1")
+        s = hosted(plugins, agent_home=agent_home, VIRTUALIZATION_DOCKER="1")
         until(lambda: published(sb), "the demo")
         s.finish()
         [create] = docker.created()
@@ -176,11 +176,8 @@ def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb, hos
     assert not any(".claude" in a for a in binds(both))  # the agent's home only with .agentHome
     sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "agentHome": True}}})
     copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
-    home = sb.tmp / "agent/home.sh"  # the agent's home stage (the hosted fixture's agent has none)
-    home.parent.mkdir(exist_ok=True)
-    home.symlink_to(REPO / "agents/claude/home.sh")
-    assert f"{copy}:/home/node/.claude:rw" in binds(demo_run("dev-server"))  # the run's copy, never ~/.claude
-    home.unlink()
+    # The agent's home stage (claude's agent.py on_home) before the plugins'.
+    assert f"{copy}:/home/node/.claude:rw" in binds(demo_run("dev-server", agent_home=True))  # the run's copy, never ~/.claude
     sb.config(DEMO)
     alone = demo_run("dev-server")  # what the sandbox has not, the demo has not either
     assert "Runtime" not in alone["HostConfig"] and not any(".claude" in a for a in binds(alone))
@@ -246,13 +243,14 @@ def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, hosted, 
     [create] = docker.created()
     assert env_of(create)["API_KEY"] == "s3cret-value"  # it got there
     assert any("sandbox_docker.py run" in a for a in seen)  # the log saw the calls
-    assert "s3cret-value" not in argv_log.read_text() + "\n".join(seen)
+    logged = argv_log.read_text() if argv_log.exists() else ""  # the stage itself starts neither any more
+    assert "s3cret-value" not in logged + "\n".join(seen)
 
 
 @pytest.mark.parametrize("bind, name, via_web, url", [
     (None, None, None, "http://{host}:49153/"),
     ("100.64.0.1", "box.vpn", None, "http://box.vpn:49153/"),
-    # Behind serve-oauth.sh's sign-in: on loopback alone, linked as the web UI's subdomain it relays.
+    # Behind serve-oauth.py's sign-in: on loopback alone, linked as the web UI's subdomain it relays.
     ("0.0.0.0", None, "1", "//abc123-5173.{hostport}/")])
 def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(sb, hosted, bind, name, via_web, url):
     mirror = sb.home / ".agent-workspaces/repo-20260102-abc123"  # made by the core, for this plugin alone

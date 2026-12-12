@@ -1,0 +1,104 @@
+"""Layer 4, the plugin interface, host side: the workspace mirror. A plugin that needs the container's
+/workspace on this machine (to open it in an editor, to serve it from a container beside the
+sandbox) asks for it (run.workspace_mirror()): one directory per run under WORKSPACE_MIRRORS, made and
+mounted by the first that asks, the same for every later one: the core's, so that no plugin needs
+another for it. It only supplies the storage: what fills /workspace is up to the plugins.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+from common.host import Die
+
+STATE = "workspace-mirror"  # the run's mirror, in its spec's state
+
+
+def current(helpers) -> str:
+    """The run's mirror, "" while nobody asked for one."""
+    return helpers.spec.state.get(STATE, "")
+
+
+def workspace_mirror(helpers) -> str:
+    """The run's mirror of /workspace on this machine, made, mounted and dropped once the run is over
+    by the first that asks: its path."""
+    if current(helpers):
+        return current(helpers)
+    env = helpers.env
+    mirrors = env["WORKSPACE_MIRRORS"]
+    # Named after the repo in the project's URL.
+    repo = (env.get("REPO_URL") or "repo").rstrip("/")
+    repo = repo.rsplit("/", 1)[-1] or "repo"
+    if repo.endswith(".git") and repo != ".git":
+        repo = repo[:-len(".git")]
+    mirror = f"{mirrors}/{repo.rsplit(':', 1)[-1]}-{env.get('RUN_DATE', '')}-{env.get('RUN_ID', '')}"
+    # On --resume the date segment is the day the run was created, not today: reuse the directory
+    # that already carries this RUN_ID rather than opening a second one for the same run.
+    if env.get("RESUME") == "1":
+        existing = sorted(str(p) for p in Path(mirrors).glob(f"*-{env.get('RUN_ID', '')}") if p.is_dir())
+        if existing:
+            mirror = existing[0]
+    # A clone refuses a non-empty target, so the mirror has to start empty. Only reachable on
+    # --resume: all that is lost is what the previous container never pushed, which a run without a
+    # mirror loses anyway.
+    if Path(mirror).is_dir() and any(Path(mirror).iterdir()):
+        print(f"⚠️  Clearing {mirror} so the run can populate /workspace from scratch.", flush=True)
+        if not remove(helpers, mirror):
+            helpers.die(f"{mirror} has to be empty for the run to start")
+    try:
+        Path(mirror).mkdir(parents=True, exist_ok=True)
+    except OSError:
+        helpers.die(f"cannot create {mirror} in {mirrors}")
+    mirror = os.path.abspath(mirror)
+    helpers.pass_mount(mirror, "/workspace")
+    helpers.spec.state[STATE] = mirror
+    print(f"📂 /workspace is mirrored to {mirror} on this machine", flush=True)
+
+    # Dropped once the container is gone (normal exit, failure or Ctrl-C alike), so mirrors don't
+    # pile up on this machine: anything the agent did not push goes with it. Always: kept, they
+    # would grow without limit, run after run (#86).
+    def drop():
+        print(f"🧹 Removing {mirror}", flush=True)
+        remove(helpers, mirror)
+    helpers.on_exit(drop)
+    return mirror
+
+
+def remove(helpers, directory: str) -> bool:
+    """Deletes a run's mirror; whether all of it went. What the agent's own containers wrote into it
+    (a database under a Docker daemon of the sandbox's own) belongs to a user of theirs, mapped by
+    Sysbox to a uid that is not yours, so you cannot delete it: what is left is deleted by root in a
+    throwaway container of the sandbox's image (no network, nothing else mounted), the directory by you."""
+    if _rm(directory):
+        return True
+    # Any of the sandbox's images (each variant has its tag): a run's mirror means one was built.
+    try:
+        images = json.loads(helpers.sandbox_docker("image.list", {"reference": "claude-agent"}) or "[]")
+        image = images[0]["id"] if images else ""
+        if image:
+            helpers.sandbox_docker("run", {"name": f"sandbox-cleanup-{helpers.env.get('RUN_ID', '')}", "image": image,
+                                           "mounts": [{"source": directory, "target": "/mirror"}], "network": "none",
+                                           "user": "0", "entrypoint": "find",
+                                           "command": ["/mirror", "-mindepth", "1", "-delete"], "remove": True})
+    except (Die, ValueError, LookupError, TypeError):
+        pass
+    if _rm(directory):
+        return True
+    print(f"⚠️  could not remove everything in {directory} (files owned by another user, from the agent's "
+          f"containers); remove it with: sudo rm -rf '{directory}'", file=sys.stderr, flush=True)
+    return False
+
+
+def _rm(directory: str) -> bool:
+    path = Path(directory)
+    try:
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.exists():
+            shutil.rmtree(path)
+    except OSError:
+        return False
+    return not os.path.lexists(path)

@@ -1,5 +1,6 @@
 """src/interfaces/driver/host/agents.py: an agent's hooks, run for a driver: its CLI signed in on
-this machine through the link it prints and the code, its follow-up, its suggestions."""
+this machine through the link it prints and the code, its follow-up (its agent.py's after_sign_in),
+its suggestions, what it drops of a run gone for good (its forget_run)."""
 import json
 import os
 import subprocess
@@ -77,21 +78,34 @@ def test_a_sign_in_that_cannot_run_says_why(agent, monkeypatch):
         signin.sign_in("a")
 
 
-def test_an_agents_sign_in_runs_its_after_sign_in_sh_once_signed_in(agent, tmp_path):
-    (tmp_path / "agents/a/after-sign-in.sh").write_text('echo "$0" >> "${0%/*}/ran"\n')
+def agent_py(tmp_path, name, body):
+    """Agent `name`'s agent.py: `body`, the lines of its register(api); `here(f)` a file beside it."""
+    lines = "\n".join(f"    {line}" for line in body.splitlines())
+    (tmp_path / f"agents/{name}/agent.py").write_text(
+        f"import os\ndef here(f):\n    return os.path.join(os.path.dirname(__file__), f)\ndef register(api):\n{lines}\n")
+
+
+RAN = "api.after_sign_in(lambda: open(here('ran'), 'a').write(os.environ.get('WHO', 'ran') + '\\n'))"
+
+
+def test_an_agents_sign_in_runs_its_after_sign_in_hooks_once_signed_in(agent, tmp_path):
+    """AGT-78: once the sign-in succeeded, not before."""
+    agent_py(tmp_path, "a", RAN)
     signin.sign_in("a")
     with pytest.raises(signin.HookFailed, match="Bad code"):
         signin.sign_in_code("a", "bad")
     assert not (tmp_path / "agents/a/ran").exists()
     signin.sign_in("a")
     signin.sign_in_code("a", "good")
-    assert (tmp_path / "agents/a/ran").read_text() == f"{tmp_path}/agents/a/after-sign-in.sh\n"
+    assert (tmp_path / "agents/a/ran").read_text() == "ran\n"
 
 
-def test_an_after_sign_in_sh_that_fails_leaves_the_agent_signed_in(agent, tmp_path):
-    (tmp_path / "agents/a/after-sign-in.sh").write_text("exit 1\n")
+def test_an_after_sign_in_hook_that_fails_leaves_the_agent_signed_in(agent, tmp_path):
+    """AGT-81: reported as failed (after_sign_in: False), the sign-in done all the same."""
+    agent_py(tmp_path, "a", "api.after_sign_in(lambda: 1 / 0)")
     signin.sign_in("a")
     signin.sign_in_code("a", "good")
+    assert signin.after_sign_in("a") is False
 
 
 def test_an_agents_sign_in_check_is_its_signed_in_command_exiting_0(agent, tmp_path, monkeypatch):
@@ -155,13 +169,28 @@ def test_an_agent_without_suggestions_says_so(agent):
 
 
 def test_the_follow_up_runs_alone_and_says_whether_it_did(agent, tmp_path):
-    """after_sign_in, for a driver that signed in some other way: the agent's after-sign-in.sh, if any."""
-    assert signin.after_sign_in("a") is False  # none
-    (tmp_path / "agents/a/after-sign-in.sh").write_text('echo ran > "${0%/*}/ran"\n')
-    assert signin.after_sign_in("a") is True and (tmp_path / "agents/a/ran").read_text() == "ran\n"
-    (tmp_path / "agents/a/after-sign-in.sh").write_text("exit 3\n")
+    """after_sign_in, for a driver that signed in some other way: the agent's after_sign_in hooks, if
+    any (AGT-78), each in its order, in a process of their own with the environment given; whether
+    they ran and succeeded (AGT-81)."""
+    assert signin.after_sign_in("a") is False  # no agent.py
+    agent_py(tmp_path, "a", "api.on_start(lambda run: None)")
+    assert signin.after_sign_in("a") is False  # none registered
+    agent_py(tmp_path, "a", f"{RAN}\napi.after_sign_in(lambda: open(here('ran'), 'a').write(str(os.getpid()) + '\\n'))")
+    assert signin.after_sign_in("a", {**os.environ, "WHO": "scheduler"}) is True
+    first, pid = (tmp_path / "agents/a/ran").read_text().splitlines()
+    assert first == "scheduler" and int(pid) != os.getpid()
+    agent_py(tmp_path, "a", "api.after_sign_in(lambda: (_ for _ in ()).throw(RuntimeError('no login')))")
     assert signin.after_sign_in("a") is False
     assert signin.after_sign_in("nope") is False and signin.after_sign_in("../agents/a") is False
+
+
+@pytest.mark.parametrize("bash", ["after-sign-in.sh", "home.sh"])
+def test_an_agent_with_a_bash_host_side_runs_no_follow_up(agent, tmp_path, bash):
+    """AGT-83: the agent is refused, its file never run, and the follow-up reported as failed."""
+    (tmp_path / f"agents/a/{bash}").write_text('touch "${0%/*}/ran"\n')
+    agent_py(tmp_path, "a", RAN)
+    assert signin.after_sign_in("a") is False
+    assert not (tmp_path / "agents/a/ran").exists()
 
 
 def test_a_hook_runs_in_the_environment_it_is_given(agent, tmp_path):
@@ -180,31 +209,50 @@ def test_a_refusal_is_the_interfaces_own():
 
 # --- a run gone for good ------------------------------------------------------------------------------
 
-def test_a_run_gone_for_good_runs_each_agents_forget_run_sh_with_its_id(agent, tmp_path):
-    """#86: what an agent keeps of a run on this machine (its home copy) goes once the run does."""
-    (tmp_path / "agents/a/forget-run.sh").write_text('echo "$RUN_ID" > "${0%/*}/forgot"\n')
-    (tmp_path / "agents/b/forget-run.sh").write_text('echo "$RUN_ID" > "${0%/*}/forgot"\n')
+FORGOT = "api.forget_run(lambda run_id: open(here('forgot'), 'w').write(run_id + ' ' + os.environ['HOME'] + '\\n'))"
+
+
+def test_a_run_gone_for_good_runs_each_agents_forget_run_hooks_with_its_id(agent, tmp_path):
+    """#86, AGT-79: what an agent keeps of a run on this machine (its home copy) goes once the run
+    does: every agent's forget_run hooks, handed the RUN_ID, in the environment given."""
+    agent_py(tmp_path, "a", FORGOT)
+    agent_py(tmp_path, "b", FORGOT)
     (tmp_path / "agents/c").mkdir()  # no manifest: no agent
-    (tmp_path / "agents/c/forget-run.sh").write_text('echo "$RUN_ID" > "${0%/*}/forgot"\n')
+    agent_py(tmp_path, "c", FORGOT)
+    (tmp_path / "agents/d").mkdir()  # an agent that keeps nothing of a run: no hook
+    (tmp_path / "agents/d/agent.json").write_text("{}")
+    agent_py(tmp_path, "d", "api.on_start(lambda run: None)")
     pinned = tmp_path / "home/.local/state/claude-sandbox/runs/0a1b2c.json"  # the agent and profile it started with (SET-54)
     pinned.parent.mkdir(parents=True)
     pinned.write_text("{}")
-    assert signin.forget_run("0a1b2c", {**os.environ, "HOME": str(tmp_path / "home")}) == []
-    assert [(tmp_path / f"agents/{n}/forgot").read_text() for n in "ab"] == ["0a1b2c\n"] * 2
+    home = str(tmp_path / "home")
+    assert signin.forget_run("0a1b2c", {**os.environ, "HOME": home}) == []
+    assert [(tmp_path / f"agents/{n}/forgot").read_text() for n in "ab"] == [f"0a1b2c {home}\n"] * 2
     assert not (tmp_path / "agents/c/forgot").exists() and not pinned.exists()
 
 
-def test_a_forget_run_sh_that_fails_says_why_and_the_others_still_run(agent, tmp_path):
-    (tmp_path / "agents/a/forget-run.sh").write_text("echo 'files owned by root' >&2; exit 1\n")
-    (tmp_path / "agents/b/forget-run.sh").write_text('touch "${0%/*}/forgot"\n')
+def test_a_forget_run_hook_that_fails_says_why_and_the_others_still_run(agent, tmp_path):
+    """AGT-81: "<agent>: why", the run deleted all the same."""
+    agent_py(tmp_path, "a", "def fail(run_id):\n    raise OSError('files owned by root')\napi.forget_run(fail)")
+    agent_py(tmp_path, "b", FORGOT)
     assert signin.forget_run("0a1b2c") == ["a: files owned by root"]
     assert (tmp_path / "agents/b/forgot").exists()
+
+
+def test_an_agent_with_a_bash_forget_run_is_refused_and_the_others_still_run(agent, tmp_path):
+    """AGT-83: its forget-run.sh never runs; the failure names the file."""
+    (tmp_path / "agents/a/forget-run.sh").write_text('touch "${0%/*}/ran"\n')
+    agent_py(tmp_path, "b", FORGOT)
+    assert signin.forget_run("0a1b2c") == [
+        "a: Agent 'a' has a forget-run.sh (agents/a/forget-run.sh), which the sandbox does not run: "
+        "an agent's host side is its agent.py."]
+    assert not (tmp_path / "agents/a/ran").exists() and (tmp_path / "agents/b/forgot").exists()
 
 
 @pytest.mark.parametrize("run_id", ["", "../x", "0A1B2C", "0a1b2c/..", None, "0a1b2"])
 def test_only_a_run_id_is_forgotten(agent, tmp_path, run_id):
     """It ends up in a path the hooks delete."""
-    (tmp_path / "agents/a/forget-run.sh").write_text('touch "${0%/*}/forgot"\n')
+    agent_py(tmp_path, "a", FORGOT)
     with pytest.raises(signin.HookFailed, match="not a run id"):
         signin.forget_run(run_id)
     assert not (tmp_path / "agents/a/forgot").exists()

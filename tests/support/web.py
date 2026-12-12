@@ -47,7 +47,7 @@ def configured(tmp_path, monkeypatch, name="proj", repo=None):
     listing.mkdir(exist_ok=True)
     (listing / f"{name}.json").write_text(json.dumps({"plugins": {"git-workspace": {"repo": repo or f"https://github.com/o/{name}.git"}}}))
     monkeypatch.setenv("SANDBOX_PROJECTS_DIR", str(listing))
-    # A deleted run's agent home copies go (forget-run.sh): this test's, never yours.
+    # A deleted run's agent home copies go (their agent.py's forget_run): this test's, never yours.
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     return listing
 

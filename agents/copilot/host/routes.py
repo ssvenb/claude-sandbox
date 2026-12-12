@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The copilot agent's routes through the core credential proxy: run by host.sh on the HOST, it
+"""The copilot agent's routes through the core credential proxy: run by agent.py on the HOST, it
 prints the JSON array credential_proxy_serve takes.
 
     routes.py --port N (--token NAME | --login CONFIG)

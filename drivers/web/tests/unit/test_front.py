@@ -21,7 +21,7 @@ HOSTS = {"127.0.0.1", "localhost", "box.vpn.example"}
 @pytest.mark.parametrize("host, origin, through", [
     ("127.0.0.1:8787", None, True),
     ("127.0.0.1:8787", "http://127.0.0.1:8787", True),
-    ("127.0.0.1", "https://127.0.0.1", True),                 # behind a TLS proxy (serve-oauth.sh)
+    ("127.0.0.1", "https://127.0.0.1", True),                 # behind a TLS proxy (serve-oauth.py)
     ("127.0.0.1:45319", None, True),                          # a proxy may put the page on another port
     ("box.vpn.example", "http://box.vpn.example", True),
     ("evil.example", None, False),                            # DNS rebinding

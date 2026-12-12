@@ -1,6 +1,6 @@
 """What authenticates Claude Code's requests, for the core credential proxy (src/services/credproxy/host/proxy.py):
 a provider, loaded by the proxy on the HOST, so no login, token or MCP server's OAuth token of yours
-enters the container. host.sh declares the routes (host/routes.py) that name it:
+enters the container. agent.py declares the routes (host/routes.py) that name it:
 
     {"provider": ".../agents/claude/host/credentials.py", "options": {"source": …}}
 

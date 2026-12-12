@@ -6,9 +6,10 @@ import os
 import shutil
 import signal
 import subprocess
-from pathlib import Path
+import sys
 
 import pytest
+from support.harness import REPO
 
 V4_PRO = '["deepseek-official","deepseek-v4-pro"]'
 FLASH = '["deepseek-official","deepseek-v4-flash"]'
@@ -39,8 +40,19 @@ def test_deepseeks_briefing_is_its_user_global_instructions(sb):
     assert (sb.home / ".agents/AGENTS.md").read_text() == "Context.\n"
 
 
-STAGE = "agent_home_stage\nagent_host_stage"
-SHOW_ROUTES = '\necho "ROUTES=$(cat "$CREDENTIAL_PROXY_DIR/routes.json")"'
+def deepseek(sb, routes=False, **env):
+    """The deepseek agent's host stage (agent.py's on_start); with `routes`, the run's .routes are
+    those its proxy was started with (read while the run lasts: its exit hooks reap the proxy's
+    directory)."""
+    seen = []
+
+    def meanwhile(stage):
+        if routes:
+            [found] = glob.glob(f"{stage.env['TMPDIR']}/credential-proxy-*/routes.json")
+            seen.append(json.loads(open(found).read()))
+    run = sb.agent(meanwhile, AGENT="deepseek", **env)
+    run.routes = seen[0] if seen else None
+    return run
 
 
 @pytest.fixture
@@ -64,48 +76,64 @@ def auth_file(sb, entries):
 
 def test_deepseek_needs_an_api_key(proxied):
     sb = proxied
-    sb.bash(STAGE, AGENT="deepseek").dies("DeepSeek needs an API key")
-    assert not any(":/run/credential-proxy" in m for m in sb.agent(AGENT="deepseek", AGENT_AUTH_PROVIDED=1).ok().mounts)
+    deepseek(sb).dies("DeepSeek needs an API key")
+    assert not any(":/run/credential-proxy" in m for m in deepseek(sb, AGENT_AUTH_PROVIDED=1).ok().mounts)
 
 
 def test_deepseeks_key_stays_on_the_host_behind_the_proxy(proxied):
     sb = proxied
     file = auth_file(sb, {"ds": {"type": "api-key", "key": "sk-secret"}})
-    run = sb.bash(STAGE + SHOW_ROUTES, AGENT="deepseek", DEEPSEEK_AUTH="ds", AGENT_MODEL="deepseek-flash",
-                  SANDBOX_AUTH_FILE=file).ok()
+    run = deepseek(sb, routes=True, DEEPSEEK_AUTH="ds", AGENT_MODEL="deepseek-flash", SANDBOX_AUTH_FILE=file).ok()
     assert run.env == {"DEEPSEEK_BASE_URL": "http://127.0.0.1:47940/anthropic", "DEEPSEEK_API_KEY": "proxied-on-the-host",
                        "DEEPSEEK_MODEL": "deepseek-flash"}
     assert not any("sk-secret" in e for e in run.spec)
-    [route] = json.loads(run.out.split("ROUTES=", 1)[1].splitlines()[0])
+    [route] = run.routes
     assert (route["upstream"], route["auth"]) == ("https://api.deepseek.com", {"credential": "ds", "header": "x-api-key"})
     assert route["allowPaths"] == ["/anthropic/", "/models", "/v1/tools/"]
-    sb.bash(STAGE, AGENT="deepseek", DEEPSEEK_AUTH="nobody", SANDBOX_AUTH_FILE=file).dies("has no authentication of that name")
+    deepseek(sb, DEEPSEEK_AUTH="nobody", SANDBOX_AUTH_FILE=file).dies("has no authentication of that name")
 
 
 def test_deepseeks_api_url_is_configurable(proxied):
     """A gateway or a regional endpoint, path prefix and all; an http(s) URL alone."""
     sb = proxied
     file = auth_file(sb, {"ds": {"type": "api-key", "key": "k"}})
-    run = sb.bash(STAGE + SHOW_ROUTES, AGENT="deepseek", DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=file,
-                  DEEPSEEK_API_URL="https://gateway.example/deepseek/").ok()
-    [route] = json.loads(run.out.split("ROUTES=", 1)[1].splitlines()[0])
+    run = deepseek(sb, routes=True, DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=file,
+                   DEEPSEEK_API_URL="https://gateway.example/deepseek/").ok()
+    [route] = run.routes
     assert route["upstream"] == "https://gateway.example/deepseek"
     for bad in ("api.deepseek.com", "ftp://x", "https://x y"):
-        sb.bash(STAGE, AGENT="deepseek", DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=file,
-                DEEPSEEK_API_URL=bad).dies("DEEPSEEK_API_URL must be an http(s) URL")
+        deepseek(sb, DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=file,
+                 DEEPSEEK_API_URL=bad).dies("❌ Agent 'deepseek': deepseek: DEEPSEEK_API_URL must be an http(s) URL")
+    # One slash off the end alone; a URL without one is kept whole.
+    run = deepseek(sb, routes=True, DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=file, DEEPSEEK_API_URL="http://gw:8080/p").ok()
+    assert run.routes[0]["upstream"] == "http://gw:8080/p"
 
 
 def test_deepseeks_home_is_kept_per_run_and_forgotten_with_it(proxied):
     sb = proxied
     file = auth_file(sb, {"ds": {"type": "api-key", "key": "k"}})
     state = sb.tmp / "state"
-    run = sb.bash(STAGE, AGENT="deepseek", DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=file, XDG_STATE_HOME=state).ok()
+    run = deepseek(sb, DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=file, XDG_STATE_HOME=state).ok()
     homes = state / "claude-sandbox/deepseek-home"
     assert f"{homes}/abc123:/home/node/.dsh" in run.mounts
     (homes / "def456").mkdir()  # another run's
-    subprocess.run(["sh", str(Path(__file__).parents[2] / "forget-run.sh")], check=True,
-                   env={"PATH": os.environ["PATH"], "HOME": str(sb.home), "XDG_STATE_HOME": str(state), "RUN_ID": "abc123"})
+    # AGT-79: agent.py's forget_run, as the driver interface runs it (the agent interface's hooks.py).
+    subprocess.run([sys.executable, str(REPO / "src/interfaces/agent/host/hooks.py"), str(REPO / "agents/deepseek"),
+                    "forget_run", "abc123"], check=True,
+                   env={"PATH": os.environ["PATH"], "HOME": str(sb.home), "XDG_STATE_HOME": str(state)})
     assert sorted(p.name for p in homes.iterdir()) == ["def456"]
+
+
+def test_deepseek_registers_its_host_stage_and_its_forget_run_hook():
+    """AGT-74: what register(api) registered is all the sandbox takes of the agent: no home of its own."""
+    from interfaces.agent.host import agents
+    api = agents.load(agents.Agent("deepseek", REPO / "agents/deepseek", {}))
+    assert [len(api.homes), len(api.starts), len(api.forgets)] == [0, 1, 1]
+
+
+def test_deepseek_refusing_names_the_agent(proxied):
+    """AGT-80."""
+    deepseek(proxied).dies("❌ Agent 'deepseek': DeepSeek needs an API key")
 
 
 # --- its chat bridge, chat.mjs, against the SDK's stand-in -----------------------------------
@@ -137,7 +165,7 @@ def test_deepseek_starts_on_v4_pro(tmp_path, bridge):
 
 @needs_node
 def test_deepseek_model_named_or_unknown(tmp_path, bridge):
-    """AGT-56, AGT-57: the role's model (as host.sh hands it on), or a warning on dsh's default."""
+    """AGT-56, AGT-57: the role's model (as agent.py hands it on), or a warning on dsh's default."""
     b = started(bridge, tmp_path, [], DEEPSEEK_MODEL="deepseek-v4-flash")
     assert b.events[-1]["model"] == FLASH and not any("set" in c for c in b.calls())
     b.close()

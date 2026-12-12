@@ -8,7 +8,7 @@ sandbox's own directory.
 
 This is where the layers are put together: the project's configuration (config.py, scopes.py,
 auth.py), which agent and plugins run (the agent and plugin interfaces), their host stages
-(stage.sh, held by the sandbox service's stage.py), and the image and container (the sandbox
+(stages.py, in the sandbox service's Stage: this process), and the image and container (the sandbox
 service's too: layer 3, the only one to use layer 2).
 
 A driver uses it in one of two ways:
@@ -33,20 +33,20 @@ import sys
 import tempfile
 from pathlib import Path
 
+from interfaces.agent.host import agents
 from interfaces.agent.host.agents import resolve_agent, resolve_version
-from interfaces.plugin.host.api import host_callbacks, load, tokens_of
+from interfaces.plugin.host.api import load, tokens_of
 from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate, workspace_mirrors
 from common.host import SANDBOX, Die, say
 from services.sandbox.host import sandbox
-from services.sandbox.host.stage import Stage, StageFailed, with_python
+from services.sandbox.host.stage import Stage, with_python
 
-from . import BRANCH, RUN_ID
+from . import BRANCH, RUN_ID, stages
 from .auth import apply_auth, auth_file
 from .config import apply_settings, declared, load_project, check_repo, pin, project_file, read_pinned, without_settings
 from .scopes import ROLE_NAME
 
 HERE = Path(__file__).resolve().parent
-STAGE_SH = HERE / "stage.sh"  # the host stages: which run, and in which order
 
 USAGE = ("Usage: {} [--project NAME | --group NAME] [--role ROLE] [--resume <RUN_ID> | --run-id <RUN_ID>] "
          "[--branch BRANCH] [--task TEXT] [--chat] [--parent <RUN_ID>] [--set NAME=VALUE]…   (RUN_ID is 6 hex chars)")
@@ -140,10 +140,10 @@ def parse(argv: list[str]) -> dict:
 
 
 def environ(env: dict, *, config, agent_dir, enabled, resume) -> dict:
-    """The stages' environment: everything resolved so far, for the host stages to read. The
-    ones run.sh never exported are unexported again by the stage (stage.sh). What it says itself is
-    its own alone: whatever `env` held under those names (a shell's WORKSPACE_MIRRORS) is dropped
-    first, never merged (MIR-06)."""
+    """The stages' environment: everything resolved so far, for the host stages to read. What the
+    stages alone are handed is left out of what the run goes on with (stages.stage_env_after). What
+    it says itself is its own alone: whatever `env` held under those names (a shell's
+    WORKSPACE_MIRRORS) is dropped first, never merged (MIR-06)."""
     context = {"PROJECT_CONFIG_JSON": json.dumps(config, separators=(",", ":")) if config is not None else "",
                "AGENT_DIR": str(agent_dir), "ENABLED_PLUGINS": " ".join(enabled), "RESUME": resume,
                "WORKSPACE_MIRRORS": workspace_mirrors(env)}
@@ -278,22 +278,20 @@ def run(opts: dict) -> int:
     if opts["chat"] and not (agent.dir / "chat.mjs").is_file():
         raise Die(f"The {agent.name} agent has no chat bridge (agents/{agent.name}/chat.mjs): start it without --chat.")
     validate(enabled, env)
-    # Each plugin.py's register(api), before anything of the run is done: one that fails stops it.
+    # The agent's agent.py and each plugin.py's register(api), before anything of the run is done:
+    # one that fails stops it (AGT-80, PLG-16), as an agent with a bash host side does (AGT-83).
+    agent_api = agents.load(agent)
     loaded = {p.name: load(p, plugin_root(env)) for p in enabled if p.python}
 
-    # The agent's host stage comes last, so a plugin bringing credentials of its own
-    # (the agent service's agent_auth_provide) is already accounted for.
     if not opts["resume"]:
         pin(env, env["RUN_ID"], project)
     stage_env["SANDBOX_STARTER_ENV"] = starter_file(starter)
+    # The host stages, in this process: the agent's and every plugin's hooks (SEC-29). Their exit
+    # hooks run once the container is gone, however the run ends (a refusal, a signal: PLG-41).
+    stage = Stage(stage_env)
     try:
-        # The host stages, in one bash; a plugin.py's hooks in this process, which the stage asks.
-        stage = Stage(STAGE_SH, "host", env=stage_env, callbacks=host_callbacks(loaded, plugin_root(env), stage_env))
-    except BaseException:  # a refusing stage: nothing of the run is left behind
-        Path(stage_env["SANDBOX_STARTER_ENV"]).unlink(missing_ok=True)
-        raise
-    try:
-        env = stage.report.env
+        stages.host_stages(stage, agent, agent_api, enabled, loaded, plugin_root(env))
+        env = stages.stage_env_after(stage.env)
         # The host's Docker: install-host.sh's broker where there is one, this user's own otherwise.
         host = sandbox.Host(env)
         say(f"🐳 Docker: {host.describe()}")
@@ -304,7 +302,7 @@ def run(opts: dict) -> int:
         # one of them changes and is fully cached otherwise. Each variant has a tag of its own.
         version = resolve_version(agent, env)
         build_args = ["--build-arg", f"AGENT={agent.name}", "--build-arg", f"AGENT_VERSION={version}",
-                      "--build-arg", f"ENABLED_PLUGINS={' '.join(names)}", *stage.report.build]
+                      "--build-arg", f"ENABLED_PLUGINS={' '.join(names)}", *stage.spec.build]
         core = {"RUN_ID": env["RUN_ID"], "RUN_DATE": env["RUN_DATE"], "RESUME": "1" if opts["resume"] else "0",
                 "AGENT": agent.name,
                 # Whose the host's mounts are (Claude's ~/.claude): the agent's user takes that uid.
@@ -333,7 +331,7 @@ def run(opts: dict) -> int:
         # One image per agent and project (a group's run its own): a rebuild replaces that project's
         # image, never another's.
         owner = f"group-{project.group}" if opts["group"] else opts["project"] or Path(project.config_file).stem
-        return host.run(env["RUN_ID"], variant=f"{agent.name}-{owner}", build_args=build_args, spec=stage.report.spec,
+        return host.run(env["RUN_ID"], variant=f"{agent.name}-{owner}", build_args=build_args, spec=list(stage.spec.entries),
                         env=core, tty=not opts["chat"])
     finally:
         stage.finish()
@@ -372,15 +370,14 @@ def main(argv=None, prog="run.sh") -> int:
             print(str(e), file=sys.stderr)
         print(USAGE.format(prog), file=sys.stderr)
         return e.code
-    # Cleanup (the stage's exit hooks) on the way out however this ends:
-    # the web UI stops a session with a SIGHUP to its process group. A SIGKILL is not caught:
-    # then the stage's bash still runs its bash exit hooks, but no Python one runs (PLG-20's note).
+    # Cleanup (the stage's exit hooks) on the way out however this ends: the web UI stops a session
+    # with a SIGHUP to its process group. Such a signal raises where the run is (SIGINT: Python's
+    # KeyboardInterrupt), so the exit hooks start at once (PLG-41). A SIGKILL is not caught: then no
+    # exit hook runs (PLG-20's note).
     for sig in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(sig, _terminate)
     try:
         return run(opts)
-    except StageFailed as e:
-        return e.code  # the stage said why
     except Die as e:
         print(f"❌ {e}", file=sys.stderr, flush=True)
         return 1

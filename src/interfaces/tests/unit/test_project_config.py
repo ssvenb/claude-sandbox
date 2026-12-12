@@ -13,6 +13,11 @@ from interfaces.plugin.host import plugins
 
 # --- the project's file -------------------------------------------------------------------
 
+def said(*names):
+    """What the host stage's environment holds of those variables, printed in a line (unset: "unset")."""
+    return lambda stage: print(*(stage.env.get(n, "unset") for n in names))
+
+
 @pytest.mark.parametrize("content, message", [
     ("[]", "must be a JSON object"),
     ("not json", "must be a JSON object"),
@@ -21,7 +26,7 @@ from interfaces.plugin.host import plugins
 ])
 def test_malformed_project_config_fails(sb, content, message):
     sb.config({}).write_text(content)
-    sb.staged("").dies(message)
+    sb.staged().dies(message)
 
 
 def test_project_config_file_location_can_be_overridden(sb):
@@ -40,7 +45,7 @@ def test_the_file_sets_each_setting_under_its_owners_key(sb):
     version) is laid in where each of its settings is declared; the role's effort for the group too."""
     sb.config({"agent": "claude", "agentVersion": 1.5, "effort": "max", "agents": {"claude": {"homeMount": False}},
                "plugins": {"git-workspace": {"baseBranch": "trunk"}, "permissions": {"sudo": True}}})
-    run = sb.staged('echo "$AGENT $AGENT_VERSION $AGENT_EFFORT $CLAUDE_HOME_MOUNT $BASE_BRANCH $PERMISSIONS_SUDO"', AGENT=None).ok()
+    run = sb.staged(said("AGENT", "AGENT_VERSION", "AGENT_EFFORT", "CLAUDE_HOME_MOUNT", "BASE_BRANCH", "PERMISSIONS_SUDO"), AGENT=None).ok()
     assert run.out.endswith("claude 1.5 max 0 trunk 1\n")
     env = sb._env({})
     assert config.apply_settings(env, config.load_project(env), {"AGENT_EFFORT": "high"}) == [
@@ -48,7 +53,7 @@ def test_the_file_sets_each_setting_under_its_owners_key(sb):
         "plugins.git-workspace.baseBranch", "plugins.permissions.sudo"]
     assert env["AGENT_EFFORT"] == "high"  # --set: this run alone
     sb.config({"agent": "copilot", "agents": {"claude": {"env": {"A": "1"}}}})  # another agent's profile: not this run's
-    assert sb.staged('echo "$AGENT ${CLAUDE_ENV-unset}"', AGENT=None).ok().out.endswith("copilot unset\n")
+    assert sb.staged(said("AGENT", "CLAUDE_ENV"), AGENT=None).ok().out.endswith("copilot unset\n")
 
 
 def test_set_takes_only_the_names_settings_are_read_from(sb):
@@ -64,8 +69,8 @@ def test_your_environment_sets_nothing(sb):
     environ = {"AGENT_EFFORT": "high", "GH_APP_ID": "99", "GH_AUTH": "coder", "HOME": "/h", "PATH": "/bin"}
     assert config.without_settings(environ, owners) == {"HOME": "/h", "PATH": "/bin"}
     sb.dotenv("SECRET_API_KEY=hunter2\nAGENT_EFFORT=high\n")
-    run = sb.staged('echo "effort=${AGENT_EFFORT-unset}"; env | grep -c hunter2 || true').ok()
-    assert "effort=unset" in run.out and run.out.endswith("0\n")
+    run = sb.staged(lambda stage: print(stage.env.get("AGENT_EFFORT", "unset"), sum("hunter2" in v for v in stage.env.values()))).ok()
+    assert run.out.endswith("unset 0\n")
 
 
 # --- src/interfaces/driver/host/auth.py: authentications ------------------------------------------------

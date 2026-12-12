@@ -1414,7 +1414,7 @@ resource.name.extract("/disks/{name}").startsWith("sandbox-vm-")
 A formal model, in TLA+, sits beside the text for selected areas: it is an abstract representation of
 what the requirements say, not a test of the system, and the markdown stays the source of truth. The
 model check is the CI check that holds a model to the text and runs the model checker on it. How it
-is built, and how an area is added: [ARCHITECTURE.md](ARCHITECTURE.md#the-requirements-formal-model).
+is built, and how an area is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 
 ### A requirement's text and hash
 

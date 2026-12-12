@@ -339,6 +339,17 @@ def test_the_example_coder_has_a_demo_and_the_other_example_roles_leave_it_unset
     assert [name for name, role in roles.items() if "demo" in role] == ["coder"]
 
 
+def test_the_example_requirements_engineer_and_orchestrator_change_the_architecture_only_when_the_user_says_so():
+    """ARCHITECTURE.md is the user's to change: neither edits it, nor has it edited, on its own."""
+    engineer = json.loads((EXAMPLES / "roles/requirements-engineer.json").read_text())["requirements-engineer"]
+    flat = " ".join(engineer["briefing"].split())
+    assert "`ARCHITECTURE.md` only when the user explicitly tells you to" in flat
+    assert "Change `ARCHITECTURE.md` only when the user explicitly tells you to, never on your own" in flat
+    assert "Bring `ARCHITECTURE.md`" not in flat and "where the user explicitly says so, ARCHITECTURE.md" in engineer["description"]
+    lead = " ".join(json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]["briefing"].split())
+    assert "`ARCHITECTURE.md` is changed only when the user explicitly tells you to" in lead
+
+
 def test_the_example_orchestrator_waits_on_its_sessions_sees_ci_through_and_deletes_them_once_done():
     """ORC-104..ORC-107."""
     briefing = json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]["briefing"]

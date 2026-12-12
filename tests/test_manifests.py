@@ -429,8 +429,8 @@ def test_the_example_orchestrator_reviews_only_on_green_ci_and_files_what_the_re
 def test_the_example_coder_does_only_what_was_asked():
     """ORC-124, ORC-125, ORC-126."""
     scope = " ".join(_section(_briefing("coder"), "## Scope", "## Tests").split())
-    assert ("Implement the task or the requirements it names and nothing beyond them: no refactoring, extras or "
-            "optional improvements they do not ask for.") in scope  # ORC-124
+    assert ("Implement the changes to those documents that \"Before you start\" names and the task, and nothing "
+            "beyond them: no refactoring, extras or optional improvements they do not ask for.") in scope  # ORC-124
     assert ("When you fix review findings, fix exactly those findings, each with the smallest change that fixes it."
             in scope)  # ORC-125
     assert ("Put anything else you notice that seems worth doing in your final message to the user, not on your "
@@ -438,6 +438,23 @@ def test_the_example_coder_does_only_what_was_asked():
     bugs = " ".join(_section(_briefing("coder"), "## Bugs", "## Finishing").split())
     assert "Every bug you fix must be covered by a regression test" in bugs and "Fix each bug test first" in bugs  # ORC-126
     assert "bug you find" not in bugs and "Fix bugs test first" not in bugs
+
+
+def test_the_example_coder_implements_its_branch_document_changes_before_the_task():
+    """ORC-131."""
+    before = " ".join(_section(_briefing("coder"), "## Before you start", "## Scope").split())
+    assert "`git diff origin/HEAD...HEAD -- REQUIREMENTS.md SECURITY.md ARCHITECTURE.md`" in before
+    assert "uncommitted changes to them too" in before
+    assert ("If there are any, implement them first, and only then the task's message: every added or changed "
+            "requirement, security rule or architectural decision") in before
+
+
+def test_the_example_orchestrator_does_not_name_requirement_ids_the_branch_holds():
+    """ORC-132."""
+    briefing = " ".join(_briefing("lead").split())
+    assert ("Do not name in its task the requirement IDs the requirements file on that branch already holds: "
+            "the coder finds them itself.") in briefing
+    assert "naming the requirement IDs to implement" not in briefing
 
 
 def test_the_example_roles_run_fable_at_medium_effort_in_the_example_group():

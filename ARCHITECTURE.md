@@ -309,7 +309,9 @@ closed terminal ends anything.
   nothing of them understood, what it printed kept by its holder alone. Whoever attaches
   ([terminal.py](src/interfaces/driver/host/terminal.py)) is shown the last of that, then what
   comes, types into it, and has its terminal's size taken over; a daemon that went meanwhile is
-  attached to anew from the last byte shown, without a word. The web UI lists a terminal session
+  attached to anew from the last byte shown, without a word. No key is lost or typed twice as a
+  daemon goes: before it exits it shuts each stream for reading and types what was already sent
+  (two seconds at most), so what its client sends after that fails, and is sent to the next. The web UI lists a terminal session
   with its project's (it works until it ends, and is stopped and deleted there like any), and its
   page says where to attach.
 

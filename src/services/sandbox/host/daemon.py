@@ -46,6 +46,7 @@ VERSION = 1
 SOCKET = "daemon.sock"
 PING = 15  # seconds of silence on a stream before a ping
 HANGUP = object()  # on a stream's queue: its client hung up
+DRAIN = 2.0  # seconds a daemon that closes waits, at most, for what its streams' clients sent before
 SETTLE = 0.2  # seconds a watcher's changes are gathered for: streamed text changes a summary with every word
 HERE = Path(__file__).resolve().parent
 
@@ -65,6 +66,7 @@ class Daemon:
         self.idle = idle
         self.clients, self.last, self.lock = 0, time.monotonic(), threading.Lock()
         self.closing, self.closed = threading.Event(), threading.Event()
+        self.streams = {}  # a stream's connection: set once what its client sent has all been read
         self.dir.mkdir(parents=True, exist_ok=True)
         self.server = socket.socket(socket.AF_UNIX)
         # A socket's path is at most 108 bytes: bound by its name alone, through its folder's descriptor.
@@ -94,9 +96,12 @@ class Daemon:
             threading.Thread(target=self._client, args=(conn,), daemon=True).start()
 
     def close(self):
-        """No more requests. The sessions run on; what is known of them is saved for the next daemon."""
+        """No more requests. The sessions run on; what is known of them is saved for the next daemon.
+        What a stream's client already sent is read and handed on first (keys typed as it goes), and
+        its client can send nothing more: that fails, so it sends it again to the next daemon."""
         with self.lock:
             first, _ = not self.closing.is_set(), self.closing.set()
+            streams = dict(self.streams)
         if not first:  # another thread closes it: done once that has
             self.closed.wait()
             return
@@ -109,8 +114,23 @@ class Daemon:
         except OSError:
             pass
         self.server.close()
+        self._drain(streams)
         self.sessions.save()
         self.closed.set()
+
+    @staticmethod
+    def _drain(streams):
+        """Shuts each stream's connection for reading: its client's later sends fail, what it sent
+        before stays to be read, by the stream's own reader (_hangup), so in order and once; it is
+        waited for, DRAIN seconds at most in all."""
+        for conn in streams:
+            try:
+                conn.shutdown(socket.SHUT_RD)
+            except OSError:
+                pass
+        deadline = time.monotonic() + DRAIN
+        for read in streams.values():
+            read.wait(max(0.0, deadline - time.monotonic()))
 
     def _leave_when_idle(self):
         while not self.closing.wait(min(1.0, self.idle)):
@@ -140,7 +160,7 @@ class Daemon:
                     raise ValueError("a request's args are an object")
                 stream = STREAMS.get(op)
                 if stream:
-                    return stream(self, args, send, lambda q, said=None: self._hangup(reader, q, said))
+                    return self._stream(stream, conn, reader, args, send)
                 handler = OPS.get(op)
                 if handler is None:
                     raise ValueError(f"no such op: {op!r}")
@@ -168,11 +188,31 @@ class Daemon:
 
     # --- what goes on after its answer ---------------------------------------------------------------
 
+    def _stream(self, stream, conn, reader, args, send):
+        """An op that goes on, known to close() until all its client sent is read (see _drain)."""
+        read, reading = threading.Event(), []
+        with self.lock:
+            if self.closing.is_set():  # unanswered: its client asks the next daemon
+                return
+            self.streams[conn] = read
+
+        def hangup(q, said=None):
+            reading.append(True)
+            self._hangup(reader, q, said, read)
+        try:
+            return stream(self, args, send, hangup)
+        finally:
+            if not reading:  # nobody reads what it sends: nothing to wait for
+                read.set()
+            with self.lock:
+                self.streams.pop(conn, None)
+
     @staticmethod
-    def _hangup(reader, q, said=None):
+    def _hangup(reader, q, said=None, read=None):
         """Puts HANGUP on `q` once the client has hung up (a closed tab, a terminal that went).
         Until then, each line it sends after its request goes to `said` (what someone attached to
-        a terminal session types); a stream that takes none just waits for the end."""
+        a terminal session types); a stream that takes none just waits for the end. `read` is set
+        once there is nothing more to read."""
         def wait():
             try:
                 for line in reader:
@@ -183,6 +223,9 @@ class Daemon:
                             pass
             except OSError:
                 pass
+            finally:
+                if read:
+                    read.set()
             q.put(HANGUP)
         threading.Thread(target=wait, daemon=True).start()
 

@@ -32,42 +32,39 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md); the security requirements a
 ### Host prerequisites
 
 - **INST-08** The sandbox shall require on the host only Docker and the common tools that `install-host.sh` and `install.sh` set up.
-- **INST-99** The sandbox shall need no bash on the host to start, resume, attach to or stop a session, or to run the web UI server, the delegation service, the session daemon or the polling service: bash is needed only by the installation (INST-100).
-- **INST-100** The host side of the sandbox shall contain no shell script other than the installation's (`install.sh`, `install-host.sh`, a driver's install hook such as `drivers/web/setup.sh`, and `src/orchestration/host/configure-build-cache.sh`) and the launchers `run.sh` (`drivers/cli/run.sh`), `drivers/web/serve.sh` and `drivers/orchestrator/serve.sh`: everything else that runs on the host is Python.
-- **INST-101** The launchers `drivers/cli/run.sh`, `drivers/web/serve.sh` and `drivers/orchestrator/serve.sh` shall run under POSIX `sh` (no bash) and do nothing but start their program in the sandbox's Python environment.
 - **INST-09** Where the `permissions` plugin's `docker` option is on (off by default), the sandbox shall require Docker's [Sysbox](https://github.com/nestybox/sysbox) runtime on the host.
 
 ### install-host.sh
 
 - **INST-10** If `install-host.sh` is not run as root, then install-host.sh shall refuse to run.
-- **INST-11** When `sudo ./install-host.sh --user NAME` is run, install-host.sh shall install and set up the system-wide tools the sandbox needs, for user NAME, who runs the sandboxes.
-- **INST-12** Where `--sysbox-version VERSION --sysbox-sha256 HASH` are given (e.g. `--sysbox-version 0.6.7`), install-host.sh shall install that pinned Sysbox version, verified against HASH.
-- **INST-15** install-host.sh shall never restart Docker while containers are running.
+- **INST-11** When `sudo ./install-host.sh --user NAME` is run, install-host.sh shall install and set up the system-wide tools the sandbox needs, for user NAME, who runs the sandboxes, but what containers running hold back (INST-41, INST-100), up to the first error that stops it.
+- **INST-12** Where `--sysbox-version VERSION --sysbox-sha256 HASH` are given (e.g. `--sysbox-version 0.6.7`), install-host.sh shall install that pinned Sysbox version, verified against HASH, unless containers are running (INST-100).
+- **INST-15** install-host.sh shall restart Docker only right after finding no container running.
 - **INST-16** install-host.sh shall touch no home directory.
-- **INST-18** When install-host.sh is run a second time, install-host.sh shall change nothing.
+- **INST-100** If containers are running when Sysbox would be installed, then install-host.sh shall leave Sysbox as it is, say so, and go on.
+- **INST-18** When install-host.sh is run again with the same arguments, on a host unchanged since a run that exited with status 0, install-host.sh shall change nothing.
 
 ### install.sh
 
-- **INST-19** When `./install.sh` is run as NAME without root, install.sh shall install the tools the sandbox needs and every [driver](#drivers) under `drivers/` but those skipped (INST-26).
+- **INST-19** When `./install.sh` is run as NAME without root and without `--help`, install.sh shall install the tools the sandbox needs and every [driver](#drivers) under `drivers/` but those skipped (INST-26), up to the first error that stops it.
 - **INST-20** install.sh shall never install anything machine-wide.
-- **INST-21** If the host lacks something install-host.sh provides, then install.sh shall name it, with `run: sudo ./install-host.sh --user NAME`.
+- **INST-21** If the host lacks something install-host.sh provides, then install.sh shall stop with an error message naming it, with `run: sudo ./install-host.sh --user NAME`.
 - **INST-22** If the host lacks a tool install.sh cannot install itself, then install.sh shall stop with an error.
-- **INST-23** Where sudo works without a password, install.sh shall offer to run `sudo ./install-host.sh --user NAME` first.
-- **INST-24** Where sudo works without a password and `--yes` is given, install.sh shall run `sudo ./install-host.sh --user NAME` without asking, so that a single `./install.sh --yes` sets everything up.
-- **INST-25** When install.sh is run again, install.sh shall exit with status 0 and leave what the first run set up as it was.
+- **INST-25** When install.sh is run again with the same arguments, from the same checkout with unchanged content and with the same environment, on a host unchanged since a run that exited with status 0, install.sh shall change nothing that run set up.
+- **INST-99** When install.sh is run again as INST-25 says, install.sh shall exit with status 0.
 - **INST-26** Where `--skip DRIVER` is given (repeatable; DRIVER a directory name under `drivers/`), install.sh shall install nothing of that driver.
-- **INST-52** Where a driver declares a flag that skips it (the web driver's `--no-web`, WEB-211), install.sh shall treat that flag as `--skip` with that driver.
 - **INST-53** If `--skip` names no driver under `drivers/`, then install.sh shall stop with an error message naming the drivers there, before changing anything.
 - **INST-54** Where a driver is skipped, install.sh shall leave what an earlier run installed of it (its launchers, its units) as it was.
 - **INST-55** If a flag that a skipped driver declares is given, then install.sh shall ignore the flag and say so.
 - **INST-27** Where `--dev` is given, install.sh shall also install the test tools.
-- **INST-28** Where `--project DIR --group NAME` is given, install.sh shall configure DIR's repo (its `origin`) as a project of the project group NAME, writing `<its name>.json`.
+- **INST-28** Where `--project DIR --group NAME` is given and `<its name>.json` does not exist, install.sh shall configure DIR's repo (its `origin`) as a project of the project group NAME, writing `<its name>.json`.
 - **INST-50** Where `--group NAME` names a group not among the system's `groups`, install.sh shall add it to them.
 - **INST-51** If `--project DIR` is given without `--group NAME`, then install.sh shall stop with an error message before changing anything.
 - **INST-45** Where `--project DIR` is given and `<its name>.json` already exists, install.sh shall leave that file unchanged.
-- **INST-29** Where `--bind HOST` is given to install.sh, the web driver shall have its service (WEB-210) listen on HOST (a VPN name, say) rather than loopback.
-- **INST-30** Where `--bind HOST` is given to install.sh, the web driver shall run its service without a login (the server's `--insecure-no-login`, WEB-14).
-- **INST-56** When install.sh is run without `--bind` after a run with it, the web driver shall keep its service listening on the HOST the last `--bind` gave.
+- **INST-29** Where `--bind HOST` is given to install.sh and the web driver is not skipped, the web driver shall have its service (WEB-210) listen on HOST (a VPN name, say) rather than loopback.
+- **INST-101** Where `--bind` is not given to install.sh and the web driver is not skipped, the web driver shall have its service listen on loopback.
+
+Whether the web service runs without a login is in [SECURITY.md](SECURITY.md) (INST-30, INST-102): only while the run that set it up was given `--bind`.
 
 ### Drivers
 
@@ -81,7 +78,8 @@ install hook of its own does what cannot be declared.
 - **INST-60** If two drivers declare the same launcher, unit or flag, or a driver declares a flag that is one of install.sh's own, then install.sh shall stop with an error message naming both, before changing anything.
 - **INST-61** If an argument is neither one of install.sh's own nor a flag a driver declares, then install.sh shall stop with an error message and exit status 1, before changing anything.
 - **INST-62** When `./install.sh --help` is run, install.sh shall list every flag the drivers declare, each with its driver's name and the help its manifest gives.
-- **INST-63** When install.sh installs a driver, install.sh shall link each launcher the driver declares into `~/.local/bin` under the launcher's name, pointing at the launcher's command in this checkout.
+- **INST-103** When `./install.sh --help` is run, install.sh shall change nothing.
+- **INST-63** When install.sh installs a driver and `--no-launchers` is not given, install.sh shall link each launcher the driver declares into `~/.local/bin` under the launcher's name, pointing at the launcher's command in this checkout.
 - **INST-64** Where `--no-launchers` is given, install.sh shall link no launcher.
 - **INST-65** Where a driver has an install hook, install.sh shall run the hook as NAME after the Python environment is set up and before it links the driver's launchers and registers its units.
 - **INST-66** install.sh shall hand a driver's install hook the checkout's path, whether `--yes` and `--dev` were given, and the values of the flags that driver declares, and no other driver's flags.
@@ -90,15 +88,15 @@ install hook of its own does what cannot be declared.
 
 #### Systemd units
 
-- **INST-68** Where NAME has a systemd user session, install.sh shall register each unit a driver declares as a systemd user unit, enabled and started, that runs the unit's command in this checkout.
+- **INST-68** Where NAME has a systemd user session, install.sh shall register each unit of a driver it installs, but one registered as a system unit (INST-72), as a systemd user unit, enabled and started, that runs the unit's command in this checkout, unless systemd refuses it (INST-73, INST-74).
 - **INST-69** When install.sh writes a user unit, install.sh shall give it the `PATH` install.sh runs with, each character as it is (a `$` included): systemd expands no `$` in `Environment=`.
-- **INST-70** Where a driver's user unit runs its command in another checkout, install.sh shall point it at this checkout's.
+- **INST-70** Where a driver install.sh installs has a user unit that runs its command in another checkout, install.sh shall point it at this checkout's.
 - **INST-71** When install.sh changes the command of a unit, install.sh shall restart the unit, unless install.sh itself runs in that unit (the web UI's **Update and restart**, WEB-64, restarts it itself).
-- **INST-72** Where a driver's unit is registered as a system unit, install.sh shall leave the system unit as it is, and disable and remove a user unit of it beside it, saying so.
+- **INST-72** Where a unit of a driver install.sh installs is registered as a system unit, install.sh shall leave the system unit as it is, and disable and remove a user unit of it beside it, saying so.
 - **INST-73** If systemd runs and install.sh can neither register as a user unit a unit that its driver declares may run as a system unit, nor finds it registered as a system unit, then install.sh shall stop with an error message naming `sudo ./install-host.sh --user NAME --checkout DIR`.
 - **INST-74** If systemd runs and install.sh cannot register as a user unit a unit that its driver does not declare may run as a system unit, then install.sh shall say that the unit is not registered and go on.
 - **INST-75** Where systemd does not run (a container, WSL without systemd), install.sh shall only say which units are not registered, each with the command to start by hand.
-- **INST-77** When `sudo ./install-host.sh --user NAME --checkout DIR` is run, install-host.sh shall register each unit a driver declares may run as a system unit as a system unit that runs the unit's command in DIR as NAME.
+- **INST-77** When `sudo ./install-host.sh --user NAME --checkout DIR` is run, systemd runs and none of INST-59, INST-78, INST-85, INST-104 has stopped it, install-host.sh shall register each unit a driver declares may run as a system unit as a system unit that runs the unit's command in DIR as NAME.
 - **INST-84** When install-host.sh writes a system unit and `getent passwd NAME` gives NAME a home directory, install-host.sh shall give it as its `PATH` NAME's `~/.local/bin` followed by `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, each character as it is (a `$` included).
 - **INST-86** If `getent passwd NAME` gives NAME no home directory, then install-host.sh shall give each system unit it writes `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` alone as its `PATH`, and go on.
 - **INST-87** If `getent passwd NAME` gives NAME no home directory, then install-host.sh shall warn that NAME has no home directory, so the system units will not find commands in `~/.local/bin` (uv among them).
@@ -113,8 +111,8 @@ install hook of its own does what cannot be declared.
 The host services (the web UI server, the delegation service, the session daemon and the polling
 service) all run with one environment, which install.sh writes.
 
-- **INST-88** When install.sh runs, install.sh shall write `~/.config/claude-sandbox/environment` with `PATH` and, where its own environment sets them, `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` and `SANDBOX_DELEGATION_DIR`, one `NAME=VALUE` line each, each character as it is.
-- **INST-89** When install.sh runs again, install.sh shall write the environment file anew from its own environment.
+- **INST-88** When install.sh runs without `--help` and none of INST-21, INST-22, INST-51, INST-53, INST-59, INST-60, INST-61 has stopped it, install.sh shall write `~/.config/claude-sandbox/environment` with `PATH` and, where its own environment sets them, `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` and `SANDBOX_DELEGATION_DIR`, one `NAME=VALUE` line each, each character as it is.
+- **INST-89** When install.sh writes the environment file, install.sh shall keep no line of the file it replaces.
 - **INST-90** When the web UI server, the delegation service, the session daemon or the polling service starts, it shall take `PATH`, `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` and `SANDBOX_DELEGATION_DIR` from the environment file over those it inherited, and leave unset each of the last three the file lacks.
 - **INST-91** If the environment file is missing, then the web UI server, the delegation service, the session daemon and the polling service shall each refuse to start, naming the file and `./install.sh`.
 - **INST-92** run.sh shall not read the environment file: a run started in a terminal takes its shell's environment.
@@ -144,9 +142,11 @@ See [SECURITY.md](SECURITY.md) for how the file is written and read (INST-93..IN
 
 - **INST-40** When install-host.sh changes `/etc/docker/daemon.json`, install-host.sh shall keep whatever else the file says.
 - **INST-48** When install-host.sh changes `/etc/docker/daemon.json`, install-host.sh shall save the old file as `daemon.json.bak`.
+- **INST-105** Where `daemon.json.bak` already exists, install-host.sh shall replace it with the file it changes.
 - **INST-49** When install-host.sh changes `/etc/docker/daemon.json`, install-host.sh shall restart Docker.
-- **INST-41** If containers are running when the build cache would be configured, then install-host.sh shall change nothing and say so.
-- **INST-42** When the build cache setting is already in place, install-host.sh shall leave it unchanged.
+- **INST-104** If `/etc/docker/daemon.json` is not valid JSON or not a JSON object, then install-host.sh shall stop with an error message naming the file, before changing it.
+- **INST-41** If containers are running when the build cache would be configured, then install-host.sh shall leave `/etc/docker/daemon.json` unchanged and say so.
+- **INST-42** While `/etc/docker/daemon.json` keeps 40 GB or more of build cache, or has the garbage collector disabled, install-host.sh shall leave the file unchanged.
 - **INST-43** install.sh shall only check the build cache setting and, if it is not set, name the command that sets it (`sudo ./install-host.sh --user NAME`).
 
 ## Configuration
@@ -356,8 +356,8 @@ prefix = run.config(".branchPrefix", "")
 - **SET-31** The sandbox shall take from the environment only where its files are: `SANDBOX_PROJECTS_DIR` (default `~/.config/claude-sandbox/projects`) and `SANDBOX_AUTH_FILE` (default `~/.config/claude-sandbox/auth.json`, see [Authentications](#authentications)).
 - **SET-32** When the web UI starts `run.sh`, the web UI shall set `SANDBOX_WEB_BIND` (the address it listens on) and `SANDBOX_WEB_NAME` (the host name its `--bind` gave for it).
 - **SET-33** Plugins that publish what a session serves shall default to the host name in `SANDBOX_WEB_NAME`.
-- **SET-34** Where the web UI is served through `serve-oauth.py`, the web UI shall set `SANDBOX_WEB_SUBDOMAINS=1`.
-- **SET-40** Where the web UI is served through `serve-oauth.py`, the web UI shall serve what a session serves through its subdomains, behind its sign-in.
+- **SET-34** Where the web UI is served through `serve-oauth.sh`, the web UI shall set `SANDBOX_WEB_SUBDOMAINS=1`.
+- **SET-40** Where the web UI is served through `serve-oauth.sh`, the web UI shall serve what a session serves through its subdomains, behind its sign-in.
 
 ### Mounts and ownership
 
@@ -377,7 +377,6 @@ claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR: th
 
 - **WEB-209** The web driver shall declare the launcher `claude-sandbox-web`, which runs `drivers/web/serve.sh`.
 - **WEB-210** The web driver shall declare the unit `claude-sandbox-web.service`, which runs `drivers/web/serve.sh` and may not run as a system unit.
-- **WEB-211** The web driver shall declare `--no-web` as the flag of install.sh that skips it (INST-52).
 - **WEB-212** The web driver's install hook shall build the web pages (WEB-10).
 - **WEB-02** When `claude-sandbox-web` is run, the web UI server shall serve the web UI on `http://127.0.0.1:8787` by default.
 - **WEB-03** Where `--port N` is given, the web UI server shall listen on port `N`.
@@ -393,24 +392,24 @@ claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR: th
 
 ### Google sign-in
 
-- **WEB-15** When `drivers/web/serve-oauth.py` is run, it shall run the web UI server on `127.0.0.1:8786` (overridable by `SANDBOX_WEB_UPSTREAM_PORT`) and [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) (installed separately) on `0.0.0.0:4180` in front of it with Google sign-in.
+- **WEB-15** When `drivers/web/serve-oauth.sh` is run, it shall run the web UI server on `127.0.0.1:8786` (overridable by `SANDBOX_WEB_UPSTREAM_PORT`) and [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) (installed separately) on `0.0.0.0:4180` in front of it with Google sign-in.
 
 ```bash
 export OAUTH2_PROXY_CLIENT_ID=... OAUTH2_PROXY_CLIENT_SECRET=... \
        OAUTH2_PROXY_COOKIE_SECRET=$(openssl rand -hex 16)
-drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levatioai.com] [-- oauth2-proxy flag...]
+drivers/web/serve-oauth.sh --host box.example.com [--port 4180] [--domain levatioai.com] [-- oauth2-proxy flag...]
 ```
 
-- **WEB-16** `serve-oauth.py` shall take the OAuth client from `OAUTH2_PROXY_CLIENT_ID`, `OAUTH2_PROXY_CLIENT_SECRET` and `OAUTH2_PROXY_COOKIE_SECRET`, the public host name from `--host`, the proxy port from `--port` (default `4180`), the permitted email domain from `--domain` (default `levatioai.com`).
-- **WEB-120** `serve-oauth.py` shall pass any arguments after `--` on to oauth2-proxy.
-- **WEB-17** While behind `serve-oauth.py`, the web UI shall let through only accounts of the one configured email domain.
+- **WEB-16** `serve-oauth.sh` shall take the OAuth client from `OAUTH2_PROXY_CLIENT_ID`, `OAUTH2_PROXY_CLIENT_SECRET` and `OAUTH2_PROXY_COOKIE_SECRET`, the public host name from `--host`, the proxy port from `--port` (default `4180`), the permitted email domain from `--domain` (default `levatioai.com`).
+- **WEB-120** `serve-oauth.sh` shall pass any arguments after `--` on to oauth2-proxy.
+- **WEB-17** While behind `serve-oauth.sh`, the web UI shall let through only accounts of the one configured email domain.
 - **WEB-18** The OAuth client shall be a Google Cloud *Web application* client with the redirect URI `https://<host>/oauth2/callback`, created in the Console (Google Auth Platform → Clients), since Google has no API, and so no Terraform resource, for these clients.
 - **WEB-121** Where the OAuth client's consent screen is of type **Internal**, Google's sign-in shall keep out every account outside the Workspace.
 - **WEB-19** Since oauth2-proxy sets its cookie `Secure`, the signed-in web UI shall be served over HTTPS, either behind a TLS proxy or by passing `-- --https-address=:443 --tls-cert-file=... --tls-key-file=...`.
 
 ### Demo servers behind sign-in
 
-- **WEB-20** While behind `serve-oauth.py`, the web UI shall serve each session's demo server (see [Dev server](#dev-server)) behind the same sign-in on its own subdomain `https://<RUN_ID>-<port>.<host>/`, which requires a DNS record and TLS certificate for `*.<host>` (over NetBird: a wildcard DNS record for the peer's address).
+- **WEB-20** While behind `serve-oauth.sh`, the web UI shall serve each session's demo server (see [Dev server](#dev-server)) behind the same sign-in on its own subdomain `https://<RUN_ID>-<port>.<host>/`, which requires a DNS record and TLS certificate for `*.<host>` (over NetBird: a wildcard DNS record for the peer's address).
 - **WEB-21** The sign-in proxy shall set its cookie for the whole domain, keeping the name `_oauth2_proxy`.
 - **WEB-23** The demo servers shall listen on `127.0.0.1` only, whatever address the web UI server has.
 - **WEB-24** The web UI server shall pass the Host header through to the demo unchanged, so a demo that checks it must accept the subdomain.
@@ -443,7 +442,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-32** Each running session's window shall say what it was asked and what it is doing right now and, top right, its stop button.
 - **WEB-163** Where a running session's branch has an open pull request, the dashboard shall show the pull request, with its CI status as the project's view last had it (POLL-13), on that branch's heading in running now.
 - **WEB-229** Where a running session has a demo (DEV-74), the dashboard shall show a **demo** tag on the heading of the session's branch in running now, beside the pull request's (WEB-163).
-- **WEB-230** When the user clicks a branch's **demo** tag, the web UI shall open the demo at the address the demo button in the session's chat opens (behind `serve-oauth.py`, the demo's subdomain, WEB-20).
+- **WEB-230** When the user clicks a branch's **demo** tag, the web UI shall open the demo at the address the demo button in the session's chat opens (behind `serve-oauth.sh`, the demo's subdomain, WEB-20).
 - **WEB-231** While a running session with a demo has no branch known (WEB-166), the dashboard shall show no **demo** tag for it, neither on a heading nor in the session's window, until its branch is known: the demo button in the session's chat (DEV-60) reaches the demo meanwhile.
 - **WEB-164** The dashboard shall list a project's branches in running now by the latest start of their running sessions, newest first.
 - **WEB-165** The dashboard shall list a branch's running sessions with those waiting on the user's answer first, then working, starting and idle ones, the newer first within each.
@@ -541,6 +540,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-62** The **General** sheet shall hold this machine's settings: the user's [authentications](#authentications), an entry each with the fields of its type, saved readable by the user alone, and the rest of this machine's settings (`settings.json`: its CA certificates…).
 - **WEB-63** The **General** sheet's JSON view shall hold both files, under `auth` and `machine`.
 - **WEB-64** When the user clicks **Update and restart** under **Server**, the web UI server shall pull main, run `install.sh`, restart the drivers' units (WEB-236) and restart the server.
+- **WEB-241** When **Update and restart** runs `install.sh` while the web UI server listens off loopback, the web UI server shall give install.sh `--bind` with the address it listens on (INST-29).
 - **WEB-236** While the web UI server runs under systemd, when **Update and restart** has pulled main and run `install.sh` without error, the web UI server shall restart each running unit a driver declares, other than the server's own, whether it runs as a user unit or as a system unit, before it answers and before it restarts itself.
 - **WEB-237** Where a unit a driver declares, other than the server's own, is not running (stopped, not registered, or systemd not running), **Update and restart** shall leave it as it is and report no failure for it.
 - **WEB-238** If restarting a unit under WEB-236 is refused or fails, then the web UI shall show that the update was not applied in full, naming each such unit and the message systemd gave, and not report the update as done.
@@ -663,23 +663,6 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **AGT-03** The sandbox shall support the agents `claude` (Claude Code, `@anthropic-ai/claude-code`, npm), `copilot` (GitHub Copilot CLI, `@github/copilot`, npm) and `deepseek` (DeepSeek Harness, `@deepseek-ai/dsh`, npm).
 - **AGT-04** When the image is built, the sandbox shall ship every agent's files in the image but run only the selected agent's `install.sh`, so that an unused agent's binaries stay out of the image.
 - **AGT-05** The sandbox shall tag the image per agent, so that switching between agents does not rebuild the image.
-
-### The agent interface
-
-An agent's host side is Python: its `agent.py`, whose `register(api)` declares its host hooks, as a
-plugin's `plugin.py` does. Its container side stays shell (`install.sh`, `agent-init.sh`, `launch.sh`).
-See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
-
-- **AGT-74** The sandbox shall call the running agent's `agent.py` `register(api)` and take the agent's host hooks from what `register` registered alone.
-- **AGT-75** When a run starts, the sandbox shall run the agent's home hooks (`api.on_home`) before any plugin's host stage.
-- **AGT-76** When every enabled plugin's host stage is done, the sandbox shall run the agent's host hooks (`api.on_start`), before the functions registered with `after_host_stages` (PLG-19).
-- **AGT-77** The sandbox shall give the agent's home and host hooks the same `run` it gives a `plugin.py`'s host hooks (PLG-21: `pass_env`, `pass_value`, `pass_mount`, `on_exit`, `after_host_stages`, `credential_proxy_serve`, `die` and the rest), each with the same effect, plus `agent_auth_provided` (whether a plugin called `agent_auth_provide` in this run).
-- **AGT-78** When a sign-in of the agent on the dashboard has succeeded, the sandbox shall run the agent's after-sign-in hooks (`api.after_sign_in`), if it registered any.
-- **AGT-79** When a run is deleted for good (its last session deleted in the web UI), the sandbox shall run the agent's forget-run hooks (`api.forget_run`) with the run's RUN_ID, if it registered any.
-- **AGT-80** If the agent's `register(api)` or one of its home or host hooks raises an exception or calls `die`, then run.sh shall stop the run with an error message naming the agent and the exception's message.
-- **AGT-81** If an agent's after-sign-in or forget-run hook raises an exception, then the sandbox shall report the hook as failed, leaving the sign-in signed in and the run deleted.
-- **AGT-82** Every agent under `agents/` shall have its host side in its `agent.py` alone: none shall have a `home.sh`, `host.sh`, `after-sign-in.sh` or `forget-run.sh`.
-- **AGT-83** If an agent has a `home.sh`, `host.sh`, `after-sign-in.sh` or `forget-run.sh`, then the sandbox shall refuse to load it, naming the file and saying that an agent's host side is its `agent.py`.
 
 ### claude
 
@@ -832,28 +815,25 @@ about, and keeps each project's **view**: what the dashboard draws beyond the se
 A plugin's host side is Python: its `plugin.py`, whose `register(api)` declares what the plugin does
 on the host (its host hooks, its sources and actions for the project's view). Its container side
 stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
-[ARCHITECTURE.md](ARCHITECTURE.md#pluginpy--registerapi).
+[ARCHITECTURE.md](ARCHITECTURE.md#pluginpy--the-host-side-in-python).
 
 - **PLG-14** Where a plugin has a `plugin.py`, the sandbox shall call its `register(api)` and take the plugin's host hooks, sources, actions, tie and map filters and declarations from what `register` registered alone.
 - **PLG-16** If a plugin's `register(api)` raises an exception while a run starts, then run.sh shall stop the run with an error message naming the plugin and the exception's message.
 - **PLG-17** If a plugin's `register(api)` raises an exception while the polling service describes a project, then the project's view shall carry a note naming the plugin and the exception's message, and the other plugins' parts shall be shown.
 - **PLG-18** The sandbox shall run every enabled plugin's host stage (its `plugin.py`'s `on_start` hooks) in priority order (lower first, ties by name).
-- **PLG-19** When every host stage is done, the sandbox shall run the functions registered with `after_host_stages` (by a `plugin.py` or an agent's `agent.py`) in the order they were registered, before the image is built.
+- **PLG-19** When every host stage is done, the sandbox shall run the functions registered with `after_host_stages` (by a `plugin.py` or an agent's `host.sh`) in the order they were registered, before the image is built.
 - **PLG-20** When the run's container is gone, the sandbox shall run the functions registered with `on_exit`, whether the run ended, failed or was interrupted.
 
-  Note: every `on_exit` hook, a `plugin.py`'s or an `agent.py`'s, runs in the run's own process: there is no
-  bash stage beside it. They run when the run ends, fails or is interrupted (SIGINT, SIGTERM, SIGHUP; PLG-41,
-  PLG-42), but not when that process is killed with SIGKILL: then no exit hook runs (the claude and copilot agents'
-  prune of the run's home copy included, which the next start or forget-run makes up for), and the run's container
-  keeps running (the Docker client only detaches) until the session is stopped (the session daemon removes it) or
-  it is removed by hand. An exit hook is therefore best-effort: a plugin or agent shall leave only bounded or
-  self-expiring leftovers where it does not run (netbird NB-05, dev-server DEV-61; gcp-vm's broker watches the
-  run's process instead, VM-81).
-- **PLG-41** When the run's host stage receives SIGHUP, SIGINT or SIGTERM, the sandbox shall start running the `on_exit` hooks within 5 s, whatever the stage was doing (a hook, a write to the stage's spec, the wait for the container): no signal waits for an unfinished step.
-- **PLG-42** When the run's last `on_exit` hook after a SIGHUP, SIGINT or SIGTERM has returned, the sandbox shall end the run's host-stage process within 5 s.
-- **PLG-21** The sandbox shall give a `plugin.py`'s host hooks the host stage's helpers (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `plugin_config`, `die`), each with the effect [ARCHITECTURE.md](ARCHITECTURE.md#pluginpy--registerapi) gives it.
+  Note: a `plugin.py`'s `on_exit` hooks run in the run's own process. They run when the run ends, fails or is
+  interrupted (SIGINT, SIGTERM, SIGHUP), but not when that process is killed with SIGKILL: then the Python exit hooks
+  do not run, and the run's container keeps running (the Docker client only detaches) until the session is stopped
+  (the session daemon removes it) or it is removed by hand. Bash `on_exit` hooks (e.g. the agents'
+  `home.sh` prune) still run, because the stage's bash outlives that process. An exit hook is therefore best-effort:
+  a plugin shall leave only bounded or self-expiring leftovers where it does not run (netbird NB-05, dev-server
+  DEV-61; gcp-vm's broker watches the run's process instead, VM-81).
+- **PLG-21** The sandbox shall give a `plugin.py`'s host hooks the host stage's helpers (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `plugin_config`, `die`), each with the effect [ARCHITECTURE.md](ARCHITECTURE.md#the-host-stage-your-user) gives it.
 - **PLG-22** If a `plugin.py`'s host hook raises an exception or calls `die`, then run.sh shall stop the run with an error message naming the plugin.
-- **PLG-23** A plugin's source (`api.source(name, seconds, fn)`) shall give its part of the project's view: sections of items, run items, session items, live items, the repo's branches or why they could not be listed, and notes, and its own plugin's status command (`on_status`), by that plugin's name alone, each with the meaning [ARCHITECTURE.md](ARCHITECTURE.md#the-projects-view) gives it.
+- **PLG-23** A plugin's source (`api.source(name, seconds, fn)`) shall give its part of the project's view: sections of items, run items, session items, live items, the repo's branches or why they could not be listed, and notes, and its own plugin's status command (`on_status`), by that plugin's name alone, each with the meaning [ARCHITECTURE.md](ARCHITECTURE.md#the-projects-view-your-user) gives it.
 - **PLG-24** If a source's interval is not a whole number of seconds from 2 to 3600, then the sandbox shall refuse to load the plugin, naming the source.
 - **PLG-25** Where a source declares a timeout, the sandbox shall give each of its calls that long; otherwise 30 s.
 - **PLG-26** If a source's timeout is not a whole number of seconds from 1 to 120, then the sandbox shall refuse to load the plugin, naming the source.
@@ -862,7 +842,7 @@ stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
 - **PLG-29** The sandbox shall apply a plugin's tie filter (`api.tie(jq filter)`) to the items and branches of every plugin of a lower priority, handing each to the run the filter names, as WEB-161..WEB-163 show them.
 - **PLG-30** The sandbox shall apply a plugin's map filter (`api.map(jq filter)`) to every item of the plugins of a lower priority.
 - **PLG-31** The sandbox shall apply the tie and map filters in plugin priority order once every source's last result is in.
-- **PLG-32** The sandbox shall run a `plugin.py`'s declared page commands (`api.command(name, argv)`), servers (`api.server(argv)`) and status commands (`api.on_status(argv)`) as [ARCHITECTURE.md](ARCHITECTURE.md#the-projects-view) says.
+- **PLG-32** The sandbox shall run a `plugin.py`'s declared page commands (`api.command(name, argv)`), servers (`api.server(argv)`) and status commands (`api.on_status(argv)`) as [ARCHITECTURE.md](ARCHITECTURE.md#the-projects-view-your-user) says.
 - **PLG-40** If a plugin declares a status command with `api.on_status` and a source of it returns one too, then the sandbox shall keep the declared one and leave the source's out of the view, with a note naming the plugin and the source.
 
 #### The token interface
@@ -1115,7 +1095,7 @@ The plugin runs the project's server (`.plugins["dev-server"].command`) in the s
 - **DEV-56** The dev-server plugin shall run in the demo container the same `command` as in the sandbox.
 - **DEV-57** When a file the agent edits changes, the dev-server plugin shall restart the demo server, except for changes under `.git`, `node_modules`, `.venv`, `__pycache__` or `dist`.
 - **DEV-58** While the demo server is not running, the dev-server plugin shall try to start it again every 10 seconds.
-- **DEV-59** The dev-server plugin shall publish the demo container's `port` on the host at a free port, on the address the web UI listens on (`SANDBOX_WEB_BIND`; `127.0.0.1` for a run started from a terminal; `127.0.0.1` under `serve-oauth.py`, whose links are the web UI's subdomains, see [Web UI](#web-ui)).
+- **DEV-59** The dev-server plugin shall publish the demo container's `port` on the host at a free port, on the address the web UI listens on (`SANDBOX_WEB_BIND`; `127.0.0.1` for a run started from a terminal; `127.0.0.1` under `serve-oauth.sh`, whose links are the web UI's subdomains, see [Web UI](#web-ui)).
 - **DEV-60** The dev-server plugin shall show the published demo port as a button in the run's chat, and on the dashboard as a **demo** tag on the heading of the run's branch (WEB-229).
 - **DEV-61** When the run ends, the dev-server plugin shall remove the demo container with it.
 
@@ -1428,3 +1408,45 @@ resource.name.extract("/disks/{name}").startsWith("sandbox-vm-")
 - **VIRT-05** Where `kvm` is on (default off), the virtualization plugin shall pass the host's `/dev/kvm` through.
 - **VIRT-07** Where `kvm` is on, the virtualization plugin shall ship QEMU.
 - **VIRT-06** If `kvm` is on and the host lacks `/dev/kvm`, then the sandbox shall refuse to start.
+
+## The requirements' formal model
+
+A formal model, in TLA+, sits beside the text for selected areas: it is an abstract representation of
+what the requirements say, not a test of the system, and the markdown stays the source of truth. The
+model check is the CI check that holds a model to the text and runs the model checker on it. How it
+is built, and how an area is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
+
+### A requirement's text and hash
+
+- **SPEC-01** The model check shall take as a requirement's text the words after its ID on its bullet line, followed by the content of a fenced code block that comes right after the bullet with only blank lines between; lines indented under the bullet (a note) shall not be part of it.
+- **SPEC-02** The model check shall normalize a requirement's text to Unicode NFC, with each run of whitespace (line breaks included) replaced by one space and none at either end, and nothing else changed: its markup (backticks, links, emphasis) stays as written, so a change of markup alone changes the hash.
+- **SPEC-03** The model check shall take as a requirement's hash the first 12 lowercase hexadecimal digits of the SHA-256 of its normalized text, encoded in UTF-8.
+- **SPEC-04** The model check shall read a reference to a requirement as `ID@HASH`, its ID and its hash joined by `@` (`INST-25@3f9a1c2b7d10`): the form a later link to a requirement, a test's among them, takes too.
+- **SPEC-05** If a reference in a model is not of the form `ID@HASH`, then the model check shall fail, naming the file and the line.
+
+### Models and their sections
+
+- **SPEC-06** The model check shall check each area's model, written in TLA+, with the TLC model checker, over every situation the model can reach within the bounds the model declares.
+- **SPEC-07** The model check shall take as a model's modelled sections the headings the model names, each by its file and its heading path (`SECURITY.md: Installation and running › install.sh`).
+- **SPEC-08** If a model names a heading its file does not have, then the model check shall fail, naming the heading.
+- **SPEC-09** The installer's model shall name as its modelled sections REQUIREMENTS.md's Installation and running › install-host.sh, › install.sh, › Drivers, › Drivers › Systemd units, › The host services' environment and › Docker's build cache, and SECURITY.md's Installation and running › The host services' environment, › install-host.sh and › install.sh.
+- **SPEC-10** When a pull request changes REQUIREMENTS.md, SECURITY.md or a model, CI shall run the model check.
+- **SPEC-11** If the model check fails, then CI shall fail the pull request's check.
+- **SPEC-23** If checking a model takes longer than 10 minutes, then the model check shall stop it and fail, saying that the model's bounds must be reduced.
+
+### Model and text in step
+
+- **SPEC-12** If a reference in a model names an ID that no requirement in REQUIREMENTS.md or SECURITY.md has, then the model check shall fail, naming the reference.
+- **SPEC-13** If a reference's hash is not the hash of its requirement's current text, then the model check shall fail, naming the ID, the reference's hash and the current one.
+- **SPEC-14** If a requirement in a modelled section has neither a clause in the model nor a mark that leaves it out of the model, then the model check shall fail, naming the ID.
+- **SPEC-15** If a mark that leaves a requirement out of the model gives no reason (such as "a standalone fact, cannot conflict"), then the model check shall fail, naming the ID.
+- **SPEC-16** If a requirement has both a clause in the model and a mark that leaves it out of it, then the model check shall fail, naming the ID.
+
+### What the model check finds
+
+- **SPEC-17** If, in a situation the model can reach, two clauses that apply demand different values of one outcome, then the model check shall fail, naming both requirement IDs, the outcome and the two values, and printing the steps that reach the situation.
+- **SPEC-18** If a clause's trigger, state, feature or condition holds in no situation the model can reach, then the model check shall fail, naming the requirement ID.
+- **SPEC-19** If, in a situation the model can reach, an outcome the model declares must be decided there is demanded by no clause that applies, then the model check shall fail, naming the outcome and printing the steps that reach the situation.
+- **SPEC-20** If, in every situation the model can reach where a clause applies, each of its demands is also made by another clause that applies, then the model check shall fail, naming the requirement ID and the IDs of those other clauses.
+- **SPEC-21** Where a model waives a gap or a redundancy with a reason, the model check shall list the waiver in its output and not fail on it.
+- **SPEC-22** If a waiver in a model gives no reason, then the model check shall fail, naming the waiver.

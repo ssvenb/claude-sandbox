@@ -36,7 +36,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **SEC-19** While `data-mounts` is not switched on, the sandbox shall mount no data directory.
 - **SEC-20** The sandbox shall document that `data-mounts` gives the agent exactly that part of the host by design, and that it should be switched on only for what the user would let the agent run on their machine.
 - **SEC-28** The sandbox shall run plugin code on the host (a `plugin.py`) only from the plugins of the checkout it runs from, as the user: a plugin is trusted as the sandbox itself is, and never anything the container wrote or names (SEC-11).
-- **SEC-29** The sandbox shall run a run's `plugin.py` and `agent.py` host hooks in that run's host-stage process, all the run's plugins and its agent together, so that they share one process with no boundary between them, and no plugin or agent hook of one run shares a process with another run's.
+- **SEC-29** The sandbox shall run a run's `plugin.py` host hooks in that run's host-stage process, all the run's plugins together, so that a run's plugins share one process with no boundary between them, and no plugin of one run shares a process with another run's.
 - **SEC-30** The polling service shall import no plugin code itself: each source and action call shall run in a process of its own (POLL-10), killed at its timeout, so that a plugin's call can neither hold the service nor read another project's view or tokens from its memory.
 
 ## Installation and running › The host services' environment
@@ -55,6 +55,11 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **INST-83** install-host.sh shall write each system unit of a driver to run as NAME (`User=NAME`), taking nothing from the driver's manifest but the unit's name, description, command (a path inside the driver's directory) and the units it starts after.
 - **INST-85** If the checkout directory install-host.sh builds a system unit's command from is not an absolute path, then install-host.sh shall stop with an error message before writing any unit, checked where the unit's command is built and not only where `--checkout DIR` is read: an absolute command keeps systemd's prefixes (`+`, `!`, …) out of `ExecStart=`.
 - **INST-97** The polkit rule install-host.sh writes (INST-96) shall grant NAME only the verb `restart` of `org.freedesktop.systemd1.manage-units`, only for the system units its own copy's manifests mark `system`, which already run as NAME: not start, stop, enable or any other unit, and with the user and units JSON-quoted.
+
+## Installation and running › install.sh
+
+- **INST-30** Where `--bind HOST` is given to install.sh and the web driver is not skipped, the web driver shall run its service without a login (the server's `--insecure-no-login`, WEB-14).
+- **INST-102** Where `--bind` is not given to install.sh and the web driver is not skipped, the web driver shall run its service with the login on, whatever an earlier run was given: the web UI is off loopback without a login only while the last run of install.sh was given `--bind`.
 
 ## Authentications › The authentication file
 

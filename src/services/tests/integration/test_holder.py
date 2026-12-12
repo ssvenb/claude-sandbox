@@ -3,10 +3,12 @@ terminal of its own, what it prints kept and replayed, what it is sent handed on
 import base64
 import json
 import os
+import platform
 import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from support.harness import REPO
@@ -28,15 +30,17 @@ def holder(tmp_path):
         python = [sys.executable, *(["-c", f"{prelude}\n{then}"] if prelude else [])]
         proc = subprocess.Popen([*python, HOLDER, folder, *(["--pty", pty] if pty else []), "--", *argv], cwd=tmp_path)
         started.append(proc)
-        for _ in range(200):
-            if (folder / "sock").exists() and (folder / "pid").exists():
-                break
-            time.sleep(0.02)
         conn = socket.socket(socket.AF_UNIX)
-        here = os.getcwd()
+        here, end = os.getcwd(), time.monotonic() + 10
         os.chdir(folder)  # a socket's path is at most 108 bytes
         try:
-            conn.connect("sock")
+            while True:  # there a moment before it listens on it, as sessions.py knows
+                try:
+                    conn.connect("sock")
+                    break
+                except (FileNotFoundError, ConnectionRefusedError):
+                    assert time.monotonic() < end and proc.poll() is None, "the holder never listened"
+                    time.sleep(0.02)
         finally:
             os.chdir(here)
         conn.sendall(json.dumps({"from": start}).encode() + b"\n")
@@ -113,13 +117,59 @@ def test_a_process_on_a_terminal_that_ends_at_once_is_still_the_holders_to_say_h
     assert (h.folder / "exit").read_text() == "3"
 
 
+# The holder, slow to listen on its socket once it is there: bound (its file made), not listening yet.
+SLOW_TO_LISTEN = """
+import socket, time
+listen = socket.socket.listen
+socket.socket.listen = lambda self, *args: (time.sleep(0.5), listen(self, *args))[1]
+"""
+
+
+def test_a_holder_is_attached_to_once_it_listens_not_once_its_socket_is_there(holder):
+    """#319: attached to as its socket appeared, a holder that had not listened yet refused it (as
+    sessions.py knows, which tries again)."""
+    h = holder("sh", "-c", "echo up", prelude=SLOW_TO_LISTEN)
+    assert "up" in h.until("up") and h.exit() == 0
+
+
+def interruptible(first=""):
+    """What runs on the terminal there: once it has done `first`, it says `waiting`, and on SIGINT
+    `interrupted`, and ends with 9. It takes the signal from the queue, blocked before it says it waits,
+    not with a handler, which went wrong twice under load (#319): run inside the program's own print(),
+    it re-entered stdout's buffer, and come just before time.sleep() had started, it was not run
+    until that had ended."""
+    return ("import signal, sys\nsignal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})\n" + first +
+            "print('waiting', flush=True)\nif signal.sigtimedwait({signal.SIGINT}, 30):\n"
+            "    print('interrupted', flush=True)\n    sys.exit(9)\n")
+
+
 def test_what_is_typed_on_a_terminal_reaches_what_runs_in_it_as_keys(holder):
     """Ctrl-C is a key there, and the terminal is the process's own: it controls it."""
-    h = holder(sys.executable, "-c",
-               "import signal, sys, time\n"
-               "signal.signal(signal.SIGINT, lambda *_: (print('interrupted', flush=True), sys.exit(9)))\n"
-               "print('waiting', flush=True)\ntime.sleep(30)", pty="24x80")
+    h = holder(sys.executable, "-c", interruptible(), pty="24x80")
     h.until("waiting")
+    h.send({"in": base64.b64encode(b"\x03").decode()})
+    assert "interrupted" in h.until("interrupted") and h.exit() == 9
+
+
+WRITE = {"x86_64": 1, "aarch64": 64}.get(platform.machine())  # write(2)'s number, in /proc/PID/syscall
+
+
+@pytest.mark.skipif(WRITE is None, reason=f"write(2)'s number on {platform.machine()} not known")
+def test_a_key_typed_while_what_runs_on_a_terminal_writes_to_it_still_reaches_it(holder):
+    """#319: the Ctrl-C landed while the program was still in its print('waiting'), where a handler's
+    own print() re-entered stdout's buffer (a traceback, and 1). Here it lands there every time: ^S
+    stops the terminal's output, so that print blocks in write(2), and ^C goes then. Its `ready` goes
+    to stderr: a write to stdout is that print's alone (a ^C before input() has its line discards it)."""
+    h = holder(sys.executable, "-c", interruptible("print('ready', file=sys.stderr, flush=True)\ninput()\n"),
+               pty="24x80")
+    h.until("ready\r\n")  # all of it: a ^S between `ready` and its newline would stop the latter
+    pid = (h.folder / "pid").read_text()
+    h.send({"in": base64.b64encode(b"\x13go\n").decode()})
+    end = time.monotonic() + 10
+    while Path("/proc", pid, "syscall").read_text().split()[:2] != [str(WRITE), "0x1"]:  # write(1, …)
+        if time.monotonic() > end:
+            pytest.skip("its print() was not seen blocked: the ^C would not land in it")
+        time.sleep(0.01)
     h.send({"in": base64.b64encode(b"\x03").decode()})
     assert "interrupted" in h.until("interrupted") and h.exit() == 9
 

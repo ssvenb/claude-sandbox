@@ -201,7 +201,8 @@ def remove(run, name: str) -> bool:
 def leftovers(run, say) -> None:
     """Removes every demo container whose run has no running session left (DEV-92): whose run's own
     container (sandbox-<RUN_ID>) is not running. A demo container starts only once its run's runs,
-    and goes with it (the exit hook); one left behind lost its run to a crash or a reboot, and this
+    and goes with it (the exit hook); one left behind lost its run to a crash, a reboot or a SIGKILL of its run's process, where the
+    Python exit hook does not run (DEV-61's note), and this
     run's own, one a resumed run left, would keep its new one from starting. "Its run's container is
     not running" stands for "its run has no running session", which only the session daemon knows
     and no plugin asks."""

@@ -373,7 +373,8 @@ def main(argv=None, prog="run.sh") -> int:
         print(USAGE.format(prog), file=sys.stderr)
         return e.code
     # Cleanup (the stage's exit hooks) on the way out however this ends:
-    # the web UI stops a session with a SIGHUP to its process group.
+    # the web UI stops a session with a SIGHUP to its process group. A SIGKILL is not caught:
+    # then the stage's bash still runs its bash exit hooks, but no Python one runs (PLG-20's note).
     for sig in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(sig, _terminate)
     try:

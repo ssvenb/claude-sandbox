@@ -14,7 +14,7 @@ process: never in the stage's environment, never on a command line, never passed
 what fails (and why) rather than failing, and goes on to the peer whatever failed before. As the
 PAT's, it runs in the run's process: on the run's end, failure or interrupt (SIGINT, SIGTERM,
 SIGHUP), not on a SIGKILL of that process, which leaves the single-use, expiring key and the
-ephemeral peer (NB-05).
+ephemeral peer (NB-05; PLG-20's note).
 """
 import http.client
 import json

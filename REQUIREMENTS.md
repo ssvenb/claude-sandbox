@@ -820,6 +820,14 @@ stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
 - **PLG-18** The sandbox shall run every enabled plugin's host stage (its `plugin.py`'s `on_start` hooks) in priority order (lower first, ties by name).
 - **PLG-19** When every host stage is done, the sandbox shall run the functions registered with `after_host_stages` (by a `plugin.py` or an agent's `host.sh`) in the order they were registered, before the image is built.
 - **PLG-20** When the run's container is gone, the sandbox shall run the functions registered with `on_exit`, whether the run ended, failed or was interrupted.
+
+  Note: a `plugin.py`'s `on_exit` hooks run in the run's own process. They run when the run ends, fails or is
+  interrupted (SIGINT, SIGTERM, SIGHUP), but not when that process is killed with SIGKILL: then the Python exit hooks
+  do not run, and the run's container keeps running (the Docker client only detaches) until it is removed, by the
+  session daemon's stop, by a later start of the same run, or by hand. Bash `on_exit` hooks (e.g. the agents'
+  `home.sh` prune) still run, because the stage's bash outlives that process. An exit hook is therefore best-effort:
+  a plugin shall leave only bounded or self-expiring leftovers where it does not run (netbird NB-05, dev-server
+  DEV-61; gcp-vm's broker watches the run's process instead, VM-81).
 - **PLG-21** The sandbox shall give a `plugin.py`'s host hooks the host stage's helpers (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `plugin_config`, `die`), each with the effect [ARCHITECTURE.md](ARCHITECTURE.md#the-host-stage-your-user) gives it.
 - **PLG-22** If a `plugin.py`'s host hook raises an exception or calls `die`, then run.sh shall stop the run with an error message naming the plugin.
 - **PLG-23** A plugin's source (`api.source(name, seconds, fn)`) shall give its part of the project's view: sections of items, run items, session items, live items, the repo's branches or why they could not be listed, and notes, and its own plugin's status command (`on_status`), by that plugin's name alone, each with the meaning [ARCHITECTURE.md](ARCHITECTURE.md#the-projects-view-your-user) gives it.
@@ -863,8 +871,8 @@ A plugin's host side is its `plugin.py` alone: the sandbox runs no plugin's `hos
 - **NB-04** Where the netbird plugin uses a `netbird-pat` authentication, the PAT shall never enter the container.
 - **NB-05** When a run using a `netbird-pat` authentication ends, fails or is interrupted (SIGINT, SIGTERM, SIGHUP), the host shall delete the run's setup key and the run's peer.
 
-  Note: the teardown runs in the run's own process, the only one that holds the PAT (NB-04), so it does not run where
-  that process is killed with SIGKILL. What is left then is bounded: the setup key is single-use and expires after
+  Note: the teardown is a Python exit hook in the run's own process, the only one that holds the PAT (NB-04), so like
+  every such hook it does not run where that process is killed with SIGKILL (PLG-20's note). What is left then is bounded: the setup key is single-use and expires after
   `keyExpiry` seconds (NB-03), and the peer is ephemeral, which NetBird removes once it is offline.
 - **NB-06** Where the netbird plugin uses a `netbird-setup-key` authentication (the weaker fallback), the plugin shall pass the key into the container as is, where it is readable and reusable by the agent while valid.
 
@@ -1087,6 +1095,9 @@ The plugin runs the project's server (`.plugins["dev-server"].command`) in the s
 - **DEV-59** The dev-server plugin shall publish the demo container's `port` on the host at a free port, on the address the web UI listens on (`SANDBOX_WEB_BIND`; `127.0.0.1` for a run started from a terminal; `127.0.0.1` under `serve-oauth.sh`, whose links are the web UI's subdomains, see [Web UI](#web-ui)).
 - **DEV-60** The dev-server plugin shall show the published demo port as a button in the run's chat, and on the dashboard as a **demo** tag on the heading of the run's branch (WEB-229).
 - **DEV-61** When the run ends, the dev-server plugin shall remove the demo container with it.
+
+  Note: the removal is a Python exit hook, so it does not run where the run's process is killed with SIGKILL (PLG-20's
+  note): the demo container then stays up until the next demo start for the run removes it, or it is removed by hand.
 - **DEV-62** The demo container's output shall be available through `docker logs sandbox-demo-<RUN_ID>`.
 - **DEV-63** The demo server command shall listen on all addresses in the demo container (e.g. `--host 0.0.0.0`) to be reachable.
 - **DEV-64** The dev-server plugin shall run the agent's code only in the demo container, never on the host.

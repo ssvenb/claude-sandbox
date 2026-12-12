@@ -44,16 +44,19 @@ def attach(held, sid, stdin=0, stdout=1, most=None, redraw=False):
     """Attaches the terminal on `stdin`/`stdout` to the terminal session `sid` until it ends or
     the terminal detaches (the detach keys, or its end: a closed window). `most` bytes of what
     the session printed before come first (all of it with None). With `redraw`, what runs in it
-    is made to draw itself again: a screen attached to in the middle is not what was printed last."""
+    is made to draw itself again: a screen attached to in the middle is not what was printed last.
+    What is typed as the daemon goes (an update of it) is typed once attached anew, and so are
+    the detach keys: none of it is lost on the way."""
     raw = None
     if os.isatty(stdin):
         raw = termios.tcgetattr(stdin)
         tty.setraw(stdin)
     try:
         seen = {}  # "offset": how many of the session's bytes this terminal was shown
+        keys = {"held": b""}  # a Ctrl-P held back; "sending", "detach": what a daemon that went did not take
         for attempt in range(AGAIN):
             try:
-                how = _attached(held, sid, stdin, stdout, most, redraw, seen)
+                how = _attached(held, sid, stdin, stdout, most, redraw, seen, keys)
             except held.Failed:
                 if not seen:  # never attached: there is nothing to come back to
                     raise
@@ -70,9 +73,11 @@ def attach(held, sid, stdin=0, stdout=1, most=None, redraw=False):
                 pass
 
 
-def _attached(held, sid, stdin, stdout, most, redraw, seen):
+def _attached(held, sid, stdin, stdout, most, redraw, seen, keys):
     """One attachment: how it ended, None when the daemon went (to attach anew, from the byte
-    this terminal was shown last: what the session printed meanwhile is its holder's to keep)."""
+    this terminal was shown last: what the session printed meanwhile is its holder's to keep).
+    What was typed and did not go (to a daemon that went as it was typed: its stream had not
+    ended yet) is in `keys`, to send first next time; so is a Ctrl-P held back."""
     stream = held.attach(sid, **({"since": seen["offset"]} if "offset" in seen else {"most": most}))
     messages = iter(stream)
     first = next(messages)["ok"]
@@ -112,9 +117,14 @@ def _attached(held, sid, stdin, stdout, most, redraw, seen):
     if size and redraw:  # a size it is not, then the one it is: what runs there hears of both
         stream.send({"size": [size[0], max(1, size[1] - 1)]})
     resized()
-    held_back = b""
     try:
+        sending, detach = keys.pop("sending", b""), keys.pop("detach", False)
         while True:
+            if sending and not stream.send({"in": base64.b64encode(sending).decode()}):
+                keys["sending"], keys["detach"] = sending, detach
+                return None
+            if detach:
+                return "detached", None
             ready, _, _ = select.select([stdin, wake], [], [])
             if wake in ready:
                 os.read(wake, 1)
@@ -126,11 +136,7 @@ def _attached(held, sid, stdin, stdout, most, redraw, seen):
                 data = b""
             if not data:  # the terminal is gone: the session runs on
                 return "detached", None
-            data, held_back, detach = typed(data, held_back)
-            if data:
-                stream.send({"in": base64.b64encode(data).decode()})
-            if detach:
-                return "detached", None
+            sending, keys["held"], detach = typed(data, keys["held"])
     finally:
         if before is not None:
             signal.signal(signal.SIGWINCH, before)

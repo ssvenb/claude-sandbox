@@ -154,7 +154,7 @@ LOGIN = {"theme": "dark", "lastLoggedInUser": {"host": "https://github.com", "lo
 
 def test_copilot_home_mounts_a_copy_per_run_without_the_login(proxied):
     sb = proxied
-    copilot(sb).dies("no Copilot config directory")  # nothing at the default path yet
+    copilot(sb).dies("❌ Agent 'copilot': there is no Copilot config directory")  # nothing at the default path yet
     home = sb.home / ".copilot"
     (home / "session-state").mkdir(parents=True)
     (home / "session-state/other.json").write_text("a session of yours")
@@ -226,8 +226,8 @@ def test_copilot_refusing_names_the_agent(proxied):
     sb = proxied
     copilot(sb, COPILOT_HOME_MOUNT="0").dies("❌ Agent 'copilot': Copilot needs credentials")
     file = auth_file(sb, {"pat": {"type": "copilot-token", "token": "t"}})
-    died = copilot(sb, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="nobody", SANDBOX_AUTH_FILE=file).dies("❌ Agent 'copilot': copilot: ")
-    assert "❌ copilot:" not in died.err
+    died = copilot(sb, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="nobody", SANDBOX_AUTH_FILE=file).dies("❌ Agent 'copilot': ")
+    assert "❌ copilot:" not in died.err and "Agent 'copilot': copilot:" not in died.err  # the agent named once
 
 
 def test_copilot_forget_run_deletes_the_runs_home_copy_alone(proxied):

@@ -404,7 +404,8 @@ def register(api):
 @pytest.mark.parametrize("hook", ["on_start", "after_host_stages"])
 def test_a_signal_during_a_plugin_pys_hook_still_runs_every_exit_hook(host, sb, sig, hook):
     """PLG-20, PLG-41: the hook is cut short at once, and every exit hook runs, the agent's too."""
-    before = {each: signal.signal(each, runs._terminate) for each in (signal.SIGHUP, signal.SIGTERM)}  # as runs.main has them
+    before = {each: signal.getsignal(each) for each in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)}
+    runs.take_signals()  # as runs.main has them
     try:
         exit_py = 'def register(api):\n    api.on_exit(lambda run: open(run.env["LOG"], "a").write("py-exit-" + run.name + "\\n"))\n'
         with pytest.raises((KeyboardInterrupt, SystemExit)):

@@ -71,7 +71,7 @@ def home(run):
         return
     source = _config_dir(run.env)
     if not source.is_dir():
-        run.die(f"claude: there is no Claude config directory at {source} (CLAUDE_HOME_DIR), or turn CLAUDE_HOME_MOUNT off.")
+        run.die(f"there is no Claude config directory at {source} (CLAUDE_HOME_DIR), or turn CLAUDE_HOME_MOUNT off.")
     copy = _copies(run.env) / run.env["RUN_ID"]
 
     # Every start: your current settings, none of what a previous container of this run left beside
@@ -86,7 +86,7 @@ def home(run):
             if entry.name not in KEPT_OUT:
                 _copy(entry, copy / entry.name)
     except OSError:
-        run.die(f"claude: could not copy {source} to {copy}")
+        run.die(f"could not copy {source} to {copy}")
     _real_dir(copy / "projects")
     _real_dir(copy / "projects/-workspace")
     _remove(copy / "projects/-workspace/memory")
@@ -186,7 +186,9 @@ def _routes(run, args) -> str:
     done = subprocess.run([sys.executable, str(HERE / "host/routes.py"), *args], env=run.env, stdin=subprocess.DEVNULL,
                           capture_output=True, text=True, check=False)
     if done.returncode:
-        run.die(done.stderr.strip().removeprefix("❌").strip() or f"host/routes.py failed (exit status {done.returncode})")
+        # Its refusal (❌ claude: …) said once, the agent named by the stage (AGT-80).
+        run.die(done.stderr.strip().removeprefix("❌").strip().removeprefix("claude:").strip()
+                or f"host/routes.py failed (exit status {done.returncode})")
     if done.stderr:
         print(done.stderr, end="", file=sys.stderr, flush=True)
     return done.stdout

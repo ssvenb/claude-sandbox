@@ -39,7 +39,7 @@ from interfaces.plugin.host.api import load, tokens_of
 from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate, workspace_mirrors
 from common.host import SANDBOX, Die, say
 from services.sandbox.host import sandbox
-from services.sandbox.host.stage import Stage, with_python
+from services.sandbox.host.stage import ENDING, Stage, with_python
 
 from . import BRANCH, RUN_ID, stages
 from .auth import apply_auth, auth_file
@@ -285,7 +285,17 @@ def run(opts: dict) -> int:
 
     if not opts["resume"]:
         pin(env, env["RUN_ID"], project)
-    stage_env["SANDBOX_STARTER_ENV"] = starter_file(starter)
+    made = []  # the run's files of its own on this machine, gone with it however it ends
+    try:
+        stage_env["SANDBOX_STARTER_ENV"] = starter_file(starter, made)
+        return _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, stage_env)
+    finally:
+        for path in made:
+            Path(path).unlink(missing_ok=True)
+
+
+def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, stage_env) -> int:
+    """The run once its configuration is resolved: its host stages, its image, its container."""
     # The host stages, in this process: the agent's and every plugin's hooks (SEC-29). Their exit
     # hooks run once the container is gone, however the run ends (a refusal, a signal: PLG-41).
     stage = Stage(stage_env)
@@ -335,13 +345,18 @@ def run(opts: dict) -> int:
                         env=core, tty=not opts["chat"])
     finally:
         stage.finish()
-        Path(stage_env["SANDBOX_STARTER_ENV"]).unlink(missing_ok=True)
 
 
-def starter_file(starter: dict) -> str:
+def starter_file(starter: dict, made: list) -> str:
     """The run's starter's environment in a file of its own, yours alone, for as long as the run is:
-    its path. A file rather than a variable: the stages and what they start would all carry it."""
-    fd, path = tempfile.mkstemp(prefix="claude-sandbox-starter-", suffix=".json")
+    its path, which `made` has from the moment the file is there (whoever removes it then finds it,
+    a signal or not). A file rather than a variable: the stages and what they start would all carry it."""
+    signal.pthread_sigmask(signal.SIG_BLOCK, ENDING)  # made, and in `made`, in one step
+    try:
+        fd, path = tempfile.mkstemp(prefix="claude-sandbox-starter-", suffix=".json")
+        made.append(path)
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, ENDING)
     with os.fdopen(fd, "w") as f:
         json.dump(starter, f)
     return path
@@ -360,6 +375,28 @@ def _terminate(signum, _frame):
     raise SystemExit(128 + signum)
 
 
+def take_signals() -> None:
+    """A run's process acts on SIGHUP, SIGINT and SIGTERM, whatever it inherited (a background job of
+    a shell starts with SIGINT ignored): each raises where the run is (SystemExit(128 + n); SIGINT
+    Python's KeyboardInterrupt), so the stage's exit hooks start at once (PLG-41). The web UI stops a
+    session with a SIGHUP to its process group. A SIGKILL is not caught: then no exit hook runs
+    (PLG-20's note)."""
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, _terminate)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+
+
+def guarded(fn) -> int:
+    """`fn()`'s exit status, as a run's process ends: a refusal said (1), an interrupt 130."""
+    try:
+        return fn()
+    except Die as e:
+        print(f"❌ {e}", file=sys.stderr, flush=True)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
 def main(argv=None, prog="run.sh") -> int:
     """A run as a process: its arguments parsed, its refusals said, its exit status. `prog` is
     what the usage names."""
@@ -370,17 +407,7 @@ def main(argv=None, prog="run.sh") -> int:
             print(str(e), file=sys.stderr)
         print(USAGE.format(prog), file=sys.stderr)
         return e.code
-    # Cleanup (the stage's exit hooks) on the way out however this ends: the web UI stops a session
-    # with a SIGHUP to its process group. Such a signal raises where the run is (SIGINT: Python's
-    # KeyboardInterrupt), so the exit hooks start at once (PLG-41). A SIGKILL is not caught: then no
-    # exit hook runs (PLG-20's note).
-    for sig in (signal.SIGHUP, signal.SIGTERM):
-        signal.signal(sig, _terminate)
-    try:
-        return run(opts)
-    except Die as e:
-        print(f"❌ {e}", file=sys.stderr, flush=True)
-        return 1
-    except KeyboardInterrupt:
-        return 130
+    # Cleanup (the stage's exit hooks) on the way out however this ends.
+    take_signals()
+    return guarded(lambda: run(opts))
 

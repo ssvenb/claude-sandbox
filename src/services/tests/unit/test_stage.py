@@ -100,19 +100,17 @@ def test_no_signal_no_raise_and_the_handlers_are_as_they_were():
 
 # --- PLG-41, PLG-42: a signal ends the run at once, whatever the stage was doing ----------------------
 
-# A run's process as runs.main makes it: HUP and TERM raise SystemExit(128 + n), INT is Python's
-# KeyboardInterrupt (130). It builds a Stage whose exit hook writes `exited`, says `ready`, then blocks
-# in what argv[3] says; its exit status is the run's.
+# A run's process as runs.main makes it, with its own signal handling (runs.take_signals) and exit
+# status (runs.guarded: HUP and TERM 128 + n, INT 130). It builds a Stage whose exit hook writes
+# `exited`, says `ready`, then blocks in what argv[3] says, its stage finished on the way out.
 RUN = """
 import os, select, signal, subprocess, sys, time
 sys.path.insert(0, sys.argv[1])
+from interfaces.driver.host import runs
 from services.sandbox.host.stage import Stage
 from services.sandbox.host.spec import Helpers
 out, how = sys.argv[2], sys.argv[3]
-def terminate(n, _f):
-    raise SystemExit(128 + n)
-for sig in (signal.SIGHUP, signal.SIGTERM):
-    signal.signal(sig, terminate)
+runs.take_signals()
 def mark(name):
     with open(os.path.join(out, name), "a") as f:
         f.write(f"{time.time()}\\n")
@@ -128,38 +126,41 @@ def block():
     elif how == "loop":
         while True:
             pass
-stage = Stage(dict(os.environ))
-h = Helpers(stage.spec, "Plugin 'p'", stage.env)
-if how == "exit-hook":
-    def slow():
-        mark("ready")
-        time.sleep(1)  # the signal comes meanwhile: it waits
-        mark("first")
-    h.on_exit(slow)
-    h.on_exit(lambda: mark("exited"))
-    try:
+def run():
+    stage = Stage(dict(os.environ))
+    h = Helpers(stage.spec, "Plugin 'p'", stage.env)
+    if how == "exit-hook":
+        def slow():
+            mark("ready")
+            time.sleep(1)  # the signal comes meanwhile: it waits
+            mark("first")
+        h.on_exit(slow)
+        h.on_exit(lambda: mark("exited"))
         stage.finish()
-    except KeyboardInterrupt:
-        sys.exit(130)
-    mark("after")  # never: the signal acts once the hooks are done
-else:
+        mark("after")  # never: the signal acts once the hooks are done
+        return 0
     h.on_exit(lambda: mark("exited"))
     try:
         block()
-    except KeyboardInterrupt:
-        stage.finish()
-        sys.exit(130)
     finally:
         stage.finish()
+sys.exit(runs.guarded(run))
 """
 CODE = {signal.SIGHUP: 128 + signal.SIGHUP, signal.SIGTERM: 128 + signal.SIGTERM, signal.SIGINT: 130}
 
 
-def start(tmp_path, how):
+def ignoring():
+    """As a background job of a non-interactive shell starts: SIGINT (and here HUP and TERM too) ignored."""
+    for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, signal.SIG_IGN)
+
+
+def start(tmp_path, how, inherited="default"):
     script = tmp_path / "run.py"
     script.write_text(RUN)
     proc = subprocess.Popen([sys.executable, str(script), str(REPO / "src"), str(tmp_path), how],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+                            preexec_fn=ignoring if inherited == "ignored" else None)
     for _ in range(300):
         if (tmp_path / "ready").exists():
             return proc
@@ -174,12 +175,15 @@ def stamp(path: Path) -> float:
     return float(path.read_text().split()[0])
 
 
+@pytest.mark.parametrize("inherited", ["default", "ignored"])
 @pytest.mark.parametrize("sig", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM], ids=["HUP", "INT", "TERM"])
 @pytest.mark.parametrize("how", ["sleep", "subprocess", "select", "loop"])
-def test_a_signal_starts_the_exit_hooks_within_5_s_whatever_the_stage_does(tmp_path, sig, how):
+def test_a_signal_starts_the_exit_hooks_within_5_s_whatever_the_stage_does(tmp_path, sig, how, inherited):
     """PLG-41: no step holds the signal up (a hook asleep, one waiting for a command or a pipe, one
-    busy); PLG-42: the process ends once the last exit hook has returned, with the signal's status."""
-    proc = start(tmp_path, how)
+    busy), whatever the run inherited (a background job of a shell has SIGINT ignored: runs.py's
+    take_signals acts on it all the same); PLG-42: the process ends once the last exit hook has
+    returned, with the signal's status."""
+    proc = start(tmp_path, how, inherited)
     try:
         sent = time.time()
         os.kill(proc.pid, sig)
@@ -227,3 +231,36 @@ def test_the_process_ends_once_its_run_is_done_whatever_its_hooks_left_behind(tm
     began = time.time()
     done = subprocess.run([sys.executable, str(script)], timeout=30)
     assert done.returncode == 0 and time.time() - began < 5
+
+
+@pytest.mark.parametrize("sig", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM], ids=["HUP", "INT", "TERM"])
+def test_a_signal_as_finish_begins_still_runs_every_exit_hook_then_acts(monkeypatch, sig):
+    """PLG-41, review of #344: a signal that comes as finish() begins, before it holds signals,
+    neither leaves it before any exit hook ran nor keeps a later finish() from running them: they
+    all run, then the signal goes on, once."""
+    from interfaces.driver.host import runs
+    previous = {s: signal.getsignal(s) for s in stage.ENDING}
+    runs.take_signals()
+    real, entered = stage.signals_deferred, []
+
+    def early():  # the signal lands just before the deferral is in place, the first time
+        entered.append(1)
+        if len(entered) == 1:
+            signal.raise_signal(sig)
+        return real()
+    monkeypatch.setattr(stage, "signals_deferred", early)
+    ran = []
+    s = stage.Stage({})
+    h = Helpers(s.spec, "Plugin 'p'", {})
+    h.on_exit(lambda: ran.append("first"))
+    h.on_exit(lambda: ran.append("second"))
+    try:
+        with pytest.raises(KeyboardInterrupt if sig == signal.SIGINT else SystemExit) as raised:
+            s.finish()
+        assert ran == ["first", "second"] and len(entered) == 2
+        assert sig == signal.SIGINT or raised.value.code == 128 + sig
+        s.finish()  # done: nothing runs twice
+        assert ran == ["first", "second"]
+    finally:
+        for each, handler in previous.items():
+            signal.signal(each, handler)

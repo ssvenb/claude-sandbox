@@ -180,7 +180,7 @@ def test_a_directory_that_is_not_yours_is_refused(stage, short_tmp):
 
 def test_a_proxy_that_cannot_start_says_why(stage):
     owner, h = agent(stage)
-    with owner, pytest.raises(Refused, match="Agent 'claude': claude: the proxy exited during startup"):
+    with owner, pytest.raises(Refused, match="Agent 'claude': the proxy exited during startup"):
         serve.credential_proxy_serve(h, "claude", [{**ROUTE, "auth": {"provider": "/etc/passwd"}}])
 
 

@@ -434,7 +434,8 @@ BLOCKS = {"in a hook": "time.sleep(600)", "in what a hook started": "subprocess.
 def test_a_signal_runs_the_exit_hooks_within_5_s_whatever_the_stage_does_and_the_run_ends_5_s_after(sb, short_tmp, sig, block):
     """PLG-41, PLG-42 (#339: a signal never waits for an unfinished step): the run's process, told
     to go in a plugin.py's hook, in what that hook started, or while it waits for the container,
-    starts its exit hooks at once, and ends once the last has returned."""
+    starts its exit hooks at once, and ends once the last has returned, the second signal that came
+    meanwhile with it; the starter's environment it kept in a file is gone then too."""
     log, started = sb.tmp / "log", sb.tmp / "started"
     sb.docker(on_start=f'trap "" HUP INT TERM; echo $$ >"{started}"; sleep 30\n')
     root = python_plugins(sb, **{"hung": {"plugin.py": HUNG.replace("BLOCK", BLOCKS[block])}})
@@ -460,12 +461,19 @@ def test_a_signal_runs_the_exit_hooks_within_5_s_whatever_the_stage_does_and_the
         time.sleep(0.5)  # into the block
         sent = time.time()
         os.kill(proc.pid, sig)  # the run's process alone: what it started is not told
+        for _ in range(100):  # and again while its exit hook runs (a stop after a hang-up): it waits for them
+            if "exit " in log.read_text():
+                os.kill(proc.pid, sig)
+                break
+            time.sleep(0.05)
         code = proc.wait(timeout=30)
         gone = time.time()
         said = dict(line.split() for line in log.read_text().splitlines()[1:])
         assert float(said["exit"]) - sent < 5, (block, float(said["exit"]) - sent)  # PLG-41
         assert gone - float(said["exited"]) < 5  # PLG-42
         assert code == (130 if sig == signal.SIGINT else 128 + sig), (sb.tmp / "err").read_text()
+        # The run's starter's environment is gone with it, a signal or not (it is in TMPDIR).
+        assert not glob.glob(f"{short_tmp}/claude-sandbox-starter-*"), "the starter's environment was left behind"
     finally:
         if started.exists() and started.read_text().strip():
             try:

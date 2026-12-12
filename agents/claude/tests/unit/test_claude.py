@@ -162,7 +162,7 @@ def test_claude_token_stays_on_the_host_behind_the_proxy(proxied):
     assert anthropic["stream"] and not anthropic["brief"]
     # An entry that is not there stops the start, saying so.
     died = claude(sb, CLAUDE_HOME_MOUNT="0", CLAUDE_AUTH="nobody", SANDBOX_AUTH_FILE=file) \
-        .dies("claude: the proxy exited during startup")
+        .dies("❌ Agent 'claude': the proxy exited during startup")
     assert "has no authentication of that name" in died.err
 
 
@@ -260,7 +260,7 @@ def claude_home(sb, proxied):
 
 
 def test_claude_home_mounts_a_copy_per_run_not_the_host_config(sb, claude_home):
-    claude(sb, HOME=sb.tmp / "nobody").dies("no Claude config directory")
+    claude(sb, HOME=sb.tmp / "nobody").dies("❌ Agent 'claude': there is no Claude config directory")  # the agent named once (AGT-80)
     run = claude(sb, routes=True).ok()
     copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
     assert run.mounts[0] == f"{copy}:/home/node/.claude"
@@ -277,7 +277,7 @@ def test_claude_home_mounts_a_copy_per_run_not_the_host_config(sb, claude_home):
 
 def test_claude_home_without_a_login_stops_the_start(sb, claude_home):
     (claude_home / ".credentials.json").write_text(json.dumps({"mcpOAuth": {}}))
-    died = claude(sb).dies("claude: the proxy exited during startup")
+    died = claude(sb).dies("❌ Agent 'claude': the proxy exited during startup")
     assert "there is no Claude login in" in died.err
 
 
@@ -471,8 +471,8 @@ def test_claude_refusing_names_the_agent(sb):
 
 def test_claude_stops_with_what_its_routes_say_where_they_cannot_be_planned(sb, claude_home):
     """host/routes.py refusing (an mcp setting that is no JSON) stops the run with its message, the agent named."""
-    died = claude(sb, CLAUDE_MCP="{not json").dies("❌ Agent 'claude': claude: ")
-    assert "❌ claude:" not in died.err
+    died = claude(sb, CLAUDE_MCP="{not json").dies("❌ Agent 'claude': ")
+    assert "❌ claude:" not in died.err and "Agent 'claude': claude:" not in died.err  # the agent named once
 
 
 def test_claude_environment_variables_are_strings_as_jq_compacts_them(sb):

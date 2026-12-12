@@ -63,7 +63,7 @@ def home(run):
         return
     source = _config_dir(run.env)
     if not source.is_dir():
-        run.die(f"copilot: there is no Copilot config directory at {source} (COPILOT_HOME_DIR), or turn COPILOT_HOME_MOUNT off.")
+        run.die(f"there is no Copilot config directory at {source} (COPILOT_HOME_DIR), or turn COPILOT_HOME_MOUNT off.")
     copy = _copies(run.env) / run.env["RUN_ID"]
 
     copy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -77,7 +77,7 @@ def home(run):
             if entry.name not in KEPT_OUT:
                 _copy(entry, copy / entry.name)
     except OSError:
-        run.die(f"copilot: could not copy {source} to {copy}")
+        run.die(f"could not copy {source} to {copy}")
     # Your settings, without the tokens a plain-text login keeps in them. One that cannot be read as
     # JSON is left out rather than copied whole.
     config = source / "config.json"
@@ -130,7 +130,9 @@ def start(run):
     done = subprocess.run([sys.executable, str(HERE / "host/routes.py"), "--port", str(PROXY_PORT), *args], env=env,
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
     if done.returncode:
-        run.die(done.stderr.strip().removeprefix("❌").strip() or f"host/routes.py failed (exit status {done.returncode})")
+        # Its refusal (❌ copilot: …) said once, the agent named by the stage (AGT-80).
+        run.die(done.stderr.strip().removeprefix("❌").strip().removeprefix("copilot:").strip()
+                or f"host/routes.py failed (exit status {done.returncode})")
     if done.stderr:
         print(done.stderr, end="", file=sys.stderr, flush=True)
     run.credential_proxy_serve("copilot", json.loads(done.stdout))

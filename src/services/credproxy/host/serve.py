@@ -80,7 +80,7 @@ def credential_proxy_serve(helpers, instance: str, routes) -> str:
     directory = tmp / f"{prefix}{key}"
     directory.mkdir(mode=0o755, parents=True, exist_ok=True)
     if not _mine(directory):
-        helpers.die(f"{instance}: '{directory}' is not yours; remove it and run again.")
+        helpers.die(f"{_which(helpers, instance)}'{directory}' is not yours; remove it and run again.")
 
     # A killed run under another config (an edited route, a different checkout) leaves its proxy
     # orphaned in a dir no later run of that key visits. Sweep them all; a dir whose lock is busy
@@ -120,10 +120,10 @@ def credential_proxy_serve(helpers, instance: str, routes) -> str:
         if all((directory / "sockets" / s).is_socket() for s in sockets):
             break
         if not _alive(pid):
-            helpers.die(f"{instance}: the proxy exited during startup.\n{_log(directory)}")
+            helpers.die(f"{_which(helpers, instance)}the proxy exited during startup.\n{_log(directory)}")
         time.sleep(TICK)
     else:
-        helpers.die(f"{instance}: sockets did not appear in {directory}/sockets.\n{_log(directory)}")
+        helpers.die(f"{_which(helpers, instance)}sockets did not appear in {directory}/sockets.\n{_log(directory)}")
 
     _hand(helpers, "sandbox", instance, directory, parsed, False)
     if siblings:
@@ -134,6 +134,13 @@ def credential_proxy_serve(helpers, instance: str, routes) -> str:
     names = [r.get("name") + ("" if _containers(r) == "both" else f" ({_containers(r)})") for r in parsed]
     print(f"🔒 {instance}: {', '.join(names)} proxied from the host", flush=True)
     return str(directory)
+
+
+def _which(helpers, instance: str) -> str:
+    """Which proxy a refusal is of: its instance, but where it is its owner's own name, which the
+    refusal names already ("Agent 'claude': …")."""
+    owner = helpers.spec.owner
+    return "" if owner is not None and owner.key == instance else f"{instance}: "
 
 
 def _containers(route: dict) -> str:

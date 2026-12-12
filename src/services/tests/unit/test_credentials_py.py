@@ -90,3 +90,27 @@ def test_the_refresher_follows_the_wall_clock(run, monkeypatch):
     log = run.log.read_text()
     assert (run.directory / "tok").read_text() == "three"
     assert "refreshed tok" in log and "could not refresh tok; retrying in a minute (flaky)" in log
+
+
+WARNS = '''
+import sys
+def mint():
+    print("⚠️  lacks checks: read", file=sys.stderr, flush=True)  # as token-auth says what its minter warned of
+    return "t"
+def register(api):
+    api.on_start(lambda run: (run.register_credential("tok", 60, mint), run.register_credential("other", 60, lambda: "t")))
+'''
+
+
+def test_what_a_successful_mint_says_is_shown_at_startup(sb):
+    """#166: what a first mint says besides its credential (mint.py's warning that the App lacks
+    permissions) reaches the user at startup, once, and not only the refresh log."""
+    root = sb.tmp / "plugins"
+    (root / "warns").mkdir(parents=True)
+    (root / "warns/plugin.json").write_text('{"title": "warns"}')
+    (root / "warns/plugin.py").write_text(WARNS)
+    seen = []
+    run = sb.stage(lambda stage: seen.append(sorted(p.name for p in stage.spec.state[credentials.DIRECTORY][0].iterdir())),
+                   plugins="warns", PLUGIN_ROOT=root).ok()
+    assert run.err.count("⚠️  lacks checks: read") == 1
+    assert seen == [["other", "tok"]]  # both minted by then: before the container (and its TUI) starts

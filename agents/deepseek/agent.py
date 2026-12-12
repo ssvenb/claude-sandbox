@@ -37,7 +37,7 @@ def start(run):
     env = run.env
     url = env.get("DEEPSEEK_API_URL") or API_URL
     if not URL.fullmatch(url):
-        run.die(f"deepseek: DEEPSEEK_API_URL must be an http(s) URL (got: {url})")
+        run.die(f"DEEPSEEK_API_URL must be an http(s) URL (got: {url})")
     if env.get("DEEPSEEK_AUTH"):
         run.credential_proxy_serve("deepseek", [{
             "name": "deepseek", "port": PROXY_PORT, "upstream": url[:-1] if url.endswith("/") else url, "containers": "sandbox",

@@ -185,6 +185,15 @@ def test_gcp_service_account_account_and_project(hosted, root, capfd, account, p
         assert outcome in capfd.readouterr().err
 
 
+def test_what_a_minter_warns_of_is_shown_at_startup(hosted, root, sb, capfd):
+    """#166, TOK-12: a minter that mints and says something besides (the App lacks a permission)
+    is heard once, as the run starts, its credential minted all the same."""
+    (root / "token-auth/gcp-service-account/mint.py").write_text('#!/bin/sh\necho "lacks checks: read" >&2\necho ya29\n')
+    s = hosted("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA)
+    assert credentials_of(s) == {"gcp-token": "ya29"}
+    assert capfd.readouterr().err.count("⚠️  lacks checks: read") == 1
+
+
 def test_a_failing_gcp_mint_stops_the_run_with_what_the_minter_said(hosted, root, capfd):
     """TOK-11."""
     (root / "token-auth/gcp-service-account/mint.py").write_text('#!/bin/sh\necho "mint-gcp-token: no Google login" >&2\nexit 1\n')

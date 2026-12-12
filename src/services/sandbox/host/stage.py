@@ -12,11 +12,15 @@ what they left for after every host stage (after_host_stages), and once the run'
     finally:
         stage.finish()
 
-A SIGHUP, SIGINT or SIGTERM is acted on at once, whatever the stage is doing (a hook, the wait for
-the container): the process's handler raises (runs.py's: SystemExit, Python's own for SIGINT), which
-brings it to finish() (PLG-41). While the exit hooks run, such a signal waits for them: once the last
-has returned, it acts, and the process ends (PLG-42). On a SIGKILL no exit hook runs, so an exit hook
-is best-effort, and what it would clean up must be bounded or expire by itself (PLG-20's note).
+A SIGHUP, SIGINT or SIGTERM is acted on at once, whatever the stage is doing (a hook, what a hook
+started): the process's handler raises (runs.py's take_signals: SystemExit, KeyboardInterrupt for
+SIGINT), which brings it to finish() (PLG-41). While the run waits for its container the Docker
+client relays such a signal to the container (sandbox_docker.py), and the run goes on to finish()
+once the container is gone. While the exit hooks run, such a signal waits for them: once the last has
+returned, it acts, and the process ends (PLG-42). One that comes as finish() begins, before it holds
+signals, does not keep the exit hooks from running: they run, then it acts. On a SIGKILL no exit
+hook runs, so an exit hook is best-effort, and what it would clean up must be bounded or expire by
+itself (PLG-20's note).
 """
 from __future__ import annotations
 
@@ -57,13 +61,21 @@ class Stage:
 
     def finish(self) -> None:
         """The exit hooks, each once, in the order registered (those one adds meanwhile too): the run
-        is over. A signal meanwhile waits for them, then acts."""
-        if self._finished:
-            return
-        self._finished = True
-        with signals_deferred():
-            while self.spec.exits:
-                self.spec.exits.pop(0)()
+        is over. A signal meanwhile waits for them, then acts; one that came before signals were held
+        (as finish() began) is raised once they are done."""
+        early = None
+        while not self._finished:
+            try:
+                with signals_deferred():
+                    self._finished = True  # only once signals are held: until then, a signal brings it back here
+                    while self.spec.exits:
+                        self.spec.exits.pop(0)()
+            except BaseException as e:
+                if self._finished:
+                    raise
+                early = early or e  # the exit hooks have not begun: they run all the same, then it goes on
+        if early is not None:
+            raise early
 
 
 @contextlib.contextmanager
@@ -76,9 +88,15 @@ def signals_deferred():
     heard = []
     previous = {}
     try:
-        for sig in ENDING:
-            previous[sig] = signal.getsignal(sig)
-            signal.signal(sig, lambda signum, _frame: heard.append(signum))
+        # Held while the handlers are swapped: none comes to a handler half of them replaced. Not while
+        # the block runs: what it starts would inherit the mask.
+        signal.pthread_sigmask(signal.SIG_BLOCK, ENDING)
+        try:
+            for sig in ENDING:
+                previous[sig] = signal.getsignal(sig)
+                signal.signal(sig, lambda signum, _frame: heard.append(signum))
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, ENDING)
         yield
     finally:
         for sig, handler in previous.items():

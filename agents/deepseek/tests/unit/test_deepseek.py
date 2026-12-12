@@ -103,7 +103,7 @@ def test_deepseeks_api_url_is_configurable(proxied):
     assert route["upstream"] == "https://gateway.example/deepseek"
     for bad in ("api.deepseek.com", "ftp://x", "https://x y"):
         deepseek(sb, DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=file,
-                 DEEPSEEK_API_URL=bad).dies("❌ Agent 'deepseek': deepseek: DEEPSEEK_API_URL must be an http(s) URL")
+                 DEEPSEEK_API_URL=bad).dies("❌ Agent 'deepseek': DEEPSEEK_API_URL must be an http(s) URL")
     # One slash off the end alone; a URL without one is kept whole.
     run = deepseek(sb, routes=True, DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=file, DEEPSEEK_API_URL="http://gw:8080/p").ok()
     assert run.routes[0]["upstream"] == "http://gw:8080/p"

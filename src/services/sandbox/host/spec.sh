@@ -184,11 +184,20 @@ trap stage_run_exit_hooks EXIT
 # and then the stage dies of it. Not in POSIX mode (POSIXLY_CORRECT in the user's environment):
 # there a trapped signal ends a `read`, and what it read of the record is lost all the same. So the
 # stage leaves it, which unsets POSIXLY_CORRECT for what it runs too.
+# A signal waits so for STAGE_SIGNAL_WAIT seconds at most (#339): stage.py writes a record in one
+# go, so its rest lags by no more than the time a pipe takes to drain, a few milliseconds even under
+# load; a rest that has not come by then never will (stage.py stopped writing it and waits for this
+# side), and the signal acts. A few seconds: far longer than any lag, short enough for a hang-up or a
+# Ctrl-C. The stage then takes stage.py for gone (_STAGE_CUT): what is left of the record is no one's.
 set +o posix
-_STAGE_RECORD=""  # the first byte of a record of stage.py's, while the rest is still to come
-_STAGE_SIGNAL=""  # a signal that came meanwhile
+STAGE_SIGNAL_WAIT=5
+_STAGE_RECORD=""     # the first byte of a record of stage.py's, while the rest is still to come
+_STAGE_SIGNAL=""     # a signal that came meanwhile
+_STAGE_SIGNAL_AT=""  # when it came (EPOCHREALTIME, in microseconds)
+_STAGE_CUT=""        # the stage gave up on a record's rest: it reads nothing more of stage.py's
 _stage_signalled() {
   if [ -n "$_STAGE_RECORD" ]; then
+    [ -n "$_STAGE_SIGNAL" ] || _STAGE_SIGNAL_AT=${EPOCHREALTIME//[!0-9]/}
     _STAGE_SIGNAL=$1
     return 0
   fi
@@ -226,16 +235,37 @@ _stage_send() {
 _stage_receive() {
   local _stage_fd=${SANDBOX_STAGE_COMMAND_FD:?a stage is started by stage.py} _stage_n _stage_i _stage_field
   _STAGE_RECORD=""
+  [ -z "$_STAGE_CUT" ] || return 1
   IFS= read -r -n 1 -d '' -u "$_stage_fd" _STAGE_RECORD || { _stage_received; return 1; }
-  IFS= read -r -d '' -u "$_stage_fd" _stage_n || { _stage_received; return 1; }
+  _stage_field_of_record _stage_n || { _stage_received; return 1; }
   _stage_n=$_STAGE_RECORD$_stage_n
   [[ $_stage_n =~ ^[0-9]+$ ]] || { _stage_received; die "stage.py sent a record of '$_stage_n' fields."; }
   STAGE_RECEIVED=()
   for ((_stage_i = 0; _stage_i < _stage_n; _stage_i++)); do
-    IFS= read -r -d '' -u "$_stage_fd" _stage_field || { _stage_received; return 1; }
+    _stage_field_of_record _stage_field || { _stage_received; return 1; }
     STAGE_RECEIVED+=("$_stage_field")
   done
   _stage_received
+}
+# _stage_field_of_record <variable>: the next field of the record begun, read in slices of half a
+# second (a timed-out `read` keeps what it read), so that a signal waiting for it is not kept
+# beyond STAGE_SIGNAL_WAIT. Fails once stage.py is gone, or the signal waited long enough.
+_stage_field_of_record() {
+  local -n _stage_into=$1
+  local _stage_part _stage_status
+  _stage_into=""
+  while :; do
+    if [ -n "$_STAGE_SIGNAL" ] &&
+      ((${EPOCHREALTIME//[!0-9]/} - _STAGE_SIGNAL_AT >= STAGE_SIGNAL_WAIT * 1000000)); then
+      _STAGE_CUT=1
+      return 1
+    fi
+    _stage_status=0
+    IFS= read -r -d '' -t 0.5 -u "$_stage_fd" _stage_part || _stage_status=$?
+    _stage_into+=$_stage_part
+    [ "$_stage_status" -ne 0 ] || return 0
+    [ "$_stage_status" -gt 128 ] || return 1  # not a timeout: stage.py is gone
+  done
 }
 # _stage_received: the record is read (or stage.py is gone): a signal that came meanwhile acts now.
 _stage_received() {

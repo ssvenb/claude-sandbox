@@ -1097,7 +1097,8 @@ The plugin runs the project's server (`.plugins["dev-server"].command`) in the s
 - **DEV-61** When the run ends, the dev-server plugin shall remove the demo container with it.
 
   Note: the removal is a Python exit hook, so it does not run where the run's process is killed with SIGKILL (PLG-20's
-  note): the demo container then stays up until the next demo start for the run removes it, or it is removed by hand.
+  note): the run's container keeps running, so the demo container stays up at least until that container is removed,
+  and then until any run's next demo start sweeps it (DEV-92), or until it is removed by hand.
 - **DEV-62** The demo container's output shall be available through `docker logs sandbox-demo-<RUN_ID>`.
 - **DEV-63** The demo server command shall listen on all addresses in the demo container (e.g. `--host 0.0.0.0`) to be reachable.
 - **DEV-64** The dev-server plugin shall run the agent's code only in the demo container, never on the host.

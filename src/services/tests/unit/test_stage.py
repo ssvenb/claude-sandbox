@@ -6,6 +6,7 @@ import signal
 import struct
 import sys
 import termios
+import threading
 import time
 from pathlib import Path
 
@@ -323,6 +324,111 @@ def test_a_signal_once_stage_py_is_gone_in_the_middle_of_a_record_is_not_held_up
     os.kill(s.proc.pid, signal.SIGTERM)
     assert s.proc.wait() == -signal.SIGTERM
     s.finish()
+
+
+def test_the_rest_of_a_record_a_signal_waits_for_may_come_in_pieces(script, tmp_path, signals_heard, watchdog):
+    """The stage reads the rest of a record in timed slices (#339): a field that comes in two parts,
+    with a pause longer than a slice between them, is still taken whole, what came before the pause
+    kept (its answer says so), and so before a signal acts."""
+    log = tmp_path / "log"
+    script('stage_callback host\nstage_reported\nstage_serve\n')
+    s = script.run("host", callbacks={"host": _hooks(log)})
+    os.write(s._out, b"2\0get\0STAGE_")
+    time.sleep(0.8)
+    os.write(s._out, b"REQUESTS\0")
+    assert s._serve() == ["1"]
+    _signal_mid_record(s, signal.SIGHUP)
+    os.write(s._out, b"STAGE_")
+    time.sleep(0.8)
+    os.write(s._out, b"REQUESTS\0")
+    with pytest.raises(stage.StageFailed):
+        s._serve()
+    assert s.finish() == -signal.SIGHUP
+    assert log.read_text() == "py-exit\nsh-exit\n"
+
+
+@pytest.mark.parametrize("sig", ENDING)
+def test_a_signal_waits_no_longer_than_its_bound_for_a_rest_that_never_comes(script, tmp_path, sig, signals_heard, watchdog):
+    """Regression (#339): a signal waited for the rest of a record with no time limit. stage.py alive
+    and not sending it (it stopped writing it, and waits for the stage), the stage waited too, and
+    only SIGKILL ended it. Now the signal acts after STAGE_SIGNAL_WAIT, the stage takes stage.py
+    for gone (this side's exit hooks left to finish()) and dies of it."""
+    log = tmp_path / "log"
+    script('STAGE_SIGNAL_WAIT=1\nstage_callback host\nstage_reported\nstage_serve\n')
+    s = script.run("host", callbacks={"host": _hooks(log)})
+    try:
+        _signal_mid_record(s, sig)
+        signalled = time.monotonic()
+        assert s.proc.wait() == -sig and log.read_text() == "sh-exit\n"
+        assert time.monotonic() - signalled >= 0.9  # it did wait for the rest, as long as it may
+    finally:
+        s.proc.kill()
+    assert s.finish() == -sig and log.read_text() == "sh-exit\npy-exit\n"
+
+
+def test_stage_py_interrupted_in_the_middle_of_a_record_lets_a_signal_end_the_stage(script, tmp_path, signals_heard, watchdog):
+    """Regression (#339): stage.py interrupted (Ctrl-C) while it wrote a record larger than the pipe
+    holds left it half-written, then waited on the stage (finish()) while the stage, a signal of its
+    own deferred, waited for the rest. Now stage.py lets the stage go (its end of the pipe closed):
+    the signal acts at once, not after STAGE_SIGNAL_WAIT (out of reach here), and what is asked of
+    the stage afterwards fails as for a stage gone. Forced: the stage stopped once it has read part of
+    the record, its signal sent meanwhile, stage.py interrupted with the pipe full."""
+    log = tmp_path / "log"
+    script('STAGE_SIGNAL_WAIT=3600\nnoop() { :; }\nstage_callback host\nstage_reported\nstage_serve\n')
+    s = script.run("host", callbacks={"host": _hooks(log)})
+    pid = s.proc.pid
+
+    def read_so_far():
+        return int(next(line for line in Path(f"/proc/{pid}/io").read_text().splitlines() if line.startswith("rchar:")).split()[1])
+
+    def unread():
+        return struct.unpack("i", fcntl.ioctl(s._out, termios.FIONREAD, b"\0" * 4))[0]
+    def state(proc):
+        return Path(f"{proc}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    before = read_so_far()
+    main, main_tid = threading.get_ident(), threading.get_native_id()
+
+    def interrupt():
+        _until(lambda: read_so_far() > before + 1000, "the stage read part of the record")
+        os.kill(pid, signal.SIGSTOP)
+        _until(lambda: state(f"/proc/{pid}") == "T", "the stage stopped")
+        _until(lambda: unread() > 0 and state(f"/proc/self/task/{main_tid}") == "S", "stage.py waits for room in the pipe")
+        os.kill(pid, signal.SIGHUP)
+        signal.pthread_kill(main, signal.SIGUSR1)
+
+    def ctrl_c(*_):
+        raise KeyboardInterrupt
+    old = signal.signal(signal.SIGUSR1, ctrl_c)
+    interrupter = threading.Thread(target=interrupt)
+    interrupter.start()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            s.call("noop", "x" * (8 << 20), "1", "2", "3")
+        interrupter.join()
+        os.kill(pid, signal.SIGCONT)
+        with pytest.raises(stage.StageFailed):
+            s.get("STAGE_REQUESTS")
+        assert s.finish() == -signal.SIGHUP
+    finally:
+        interrupter.join()  # not to signal this process once its handler is gone
+        signal.signal(signal.SIGUSR1, old)
+        s.proc.kill()
+    assert log.read_text() == "sh-exit\npy-exit\n"
+
+
+def test_stage_py_interrupted_before_a_record_went_out_goes_on_with_the_stage(script, monkeypatch, watchdog):
+    """Nothing of the record went out: the stage is not cut off, and is asked what follows as before."""
+    real = os.write
+
+    def interrupted(fd, data):
+        monkeypatch.setattr(stage.os, "write", real)
+        raise KeyboardInterrupt
+    script('X=1\nstage_reported\nstage_serve\n')
+    s = script.run("host")
+    monkeypatch.setattr(stage.os, "write", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        s.call("pass_value", "A", "1")
+    assert s.get("X") == ["1"] and s.finish() == 0
 
 
 def test_a_callback_interrupted_while_the_stage_runs_its_exit_hooks_is_answered_and_the_stage_ends(script, tmp_path, watchdog):

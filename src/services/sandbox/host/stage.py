@@ -79,6 +79,7 @@ class Stage:
         self._buffer = b""
         self._finished = False
         self._closed = False  # finish() closed the pipes: their fd numbers may be another file's now
+        self._cut = False  # a record was cut short: the pipe the stage is written on is closed
         self._dir = tempfile.mkdtemp(prefix="sandbox-stage-")
         command_r, command_w = os.pipe()
         report_r, report_w = os.pipe()
@@ -97,6 +98,7 @@ class Stage:
         finally:
             os.close(report_w)
         os.close(command_r)
+        os.set_blocking(command_w, False)  # see _send
         self._in, self._out = report_r, command_w
         try:
             self._serve()
@@ -142,21 +144,48 @@ class Stage:
 
     def _gone(self) -> None:
         """Refuses I/O once finish() closed the pipes: the stage is gone, and what reuses their fd
-        numbers (a file an exit hook opened) is no one's to write to or read from."""
-        if self._closed:
+        numbers (a file an exit hook opened) is no one's to write to or read from. Nor once a record
+        was cut short (_send): the stage was let go."""
+        if self._closed or self._cut:
             raise StageFailed(self.proc.returncode or 1)
 
     def _send(self, *fields) -> None:
+        """One record to the stage, whole. A record larger than the pipe holds goes out in parts,
+        the stage reading between them. Where that is cut short (a signal: Ctrl-C, runs.py's
+        SystemExit) after part of it went out, the rest never will: the stage, which waits for it
+        (a signal of its own deferred meanwhile, spec.sh), is let go rather than left waiting while
+        this side waits on it (#339). Its end of file is stage.py gone: it stops, its exit hooks run;
+        what is asked of it afterwards fails (StageFailed), and finish() waits for it. The pipe is
+        written without blocking, and waited on for room in select(): a signal comes there, where
+        what went out is known. Not one that comes just as the first write returns (Python acts on
+        it before what that wrote is counted): that is taken for nothing sent, and the stage is not
+        let go. Where the stage got the signal too (Ctrl-C, the web UI's hang-up to the process
+        group), spec.sh bounds how long it waits for the record's rest, and it ends; where only this
+        process did (a TERM to it alone), the stage may take what is sent next (finish) for that
+        rest, as it could before #339, in a window of a single write's return."""
         self._gone()
         data = [str(f) for f in fields]
         if any("\0" in f for f in data):
             raise Die("A stage takes no NUL in what it is handed.")
         record = memoryview("".join(f + "\0" for f in [str(len(data)), *data]).encode("utf-8", "surrogateescape"))
+        whole = len(record)
         try:
             while record:
-                record = record[os.write(self._out, record):]
+                try:
+                    record = record[os.write(self._out, record):]
+                except BlockingIOError:
+                    select.select([], [self._out], [])
         except OSError:  # the stage is gone
             raise StageFailed(self.proc.wait() or 1) from None
+        except BaseException:
+            if 0 < len(record) < whole:
+                # Closed, then marked in a finally: a second signal as the close returns still marks
+                # it, and finish() does not close its number again (another file's by then).
+                try:
+                    os.close(self._out)
+                finally:
+                    self._cut = True
+            raise
 
     def _serve(self) -> list[str]:
         """Answers the stage's callbacks until it says `ok`: what follows it."""
@@ -247,7 +276,8 @@ class Stage:
                         pass  # it was ending already (a signal): its exit hooks ran on the way
             finally:
                 self._closed = True
-                os.close(self._out)
+                if not self._cut:
+                    os.close(self._out)
                 code = self.proc.wait()
                 os.close(self._in)
                 shutil.rmtree(self._dir, ignore_errors=True)

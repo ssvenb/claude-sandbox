@@ -328,10 +328,15 @@ def test_a_signal_once_stage_py_is_gone_in_the_middle_of_a_record_is_not_held_up
 
 def test_the_rest_of_a_record_a_signal_waits_for_may_come_in_pieces(script, tmp_path, signals_heard, watchdog):
     """The stage reads the rest of a record in timed slices (#339): a field that comes in two parts,
-    with a pause longer than a slice between them, is still taken whole before the signal acts."""
+    with a pause longer than a slice between them, is still taken whole, what came before the pause
+    kept (its answer says so), and so before a signal acts."""
     log = tmp_path / "log"
     script('stage_callback host\nstage_reported\nstage_serve\n')
     s = script.run("host", callbacks={"host": _hooks(log)})
+    os.write(s._out, b"2\0get\0STAGE_")
+    time.sleep(0.8)
+    os.write(s._out, b"REQUESTS\0")
+    assert s._serve() == ["1"]
     _signal_mid_record(s, signal.SIGHUP)
     os.write(s._out, b"STAGE_")
     time.sleep(0.8)
@@ -395,8 +400,8 @@ def test_stage_py_interrupted_in_the_middle_of_a_record_lets_a_signal_end_the_st
         raise KeyboardInterrupt
     old = signal.signal(signal.SIGUSR1, ctrl_c)
     interrupter = threading.Thread(target=interrupt)
+    interrupter.start()
     try:
-        interrupter.start()
         with pytest.raises(KeyboardInterrupt):
             s.call("noop", "x" * (8 << 20), "1", "2", "3")
         interrupter.join()
@@ -405,6 +410,7 @@ def test_stage_py_interrupted_in_the_middle_of_a_record_lets_a_signal_end_the_st
             s.get("STAGE_REQUESTS")
         assert s.finish() == -signal.SIGHUP
     finally:
+        interrupter.join()  # not to signal this process once its handler is gone
         signal.signal(signal.SIGUSR1, old)
         s.proc.kill()
     assert log.read_text() == "sh-exit\npy-exit\n"

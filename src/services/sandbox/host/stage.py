@@ -157,8 +157,12 @@ class Stage:
         this side waits on it (#339). Its end of file is stage.py gone: it stops, its exit hooks run;
         what is asked of it afterwards fails (StageFailed), and finish() waits for it. The pipe is
         written without blocking, and waited on for room in select(): a signal comes there, where
-        what went out is known. One that comes as the first write returns is taken for nothing
-        sent; for that, the stage bounds how long a signal waits for a record's rest (spec.sh)."""
+        what went out is known. Not one that comes just as the first write returns (Python acts on
+        it before what that wrote is counted): that is taken for nothing sent, and the stage is not
+        let go. Where the stage got the signal too (Ctrl-C, the web UI's hang-up to the process
+        group), spec.sh bounds how long it waits for the record's rest, and it ends; where only this
+        process did (a TERM to it alone), the stage may take what is sent next (finish) for that
+        rest, as it could before #339, in a window of a single write's return."""
         self._gone()
         data = [str(f) for f in fields]
         if any("\0" in f for f in data):
@@ -175,8 +179,12 @@ class Stage:
             raise StageFailed(self.proc.wait() or 1) from None
         except BaseException:
             if 0 < len(record) < whole:
-                self._cut = True
-                os.close(self._out)
+                # Closed, then marked in a finally: a second signal as the close returns still marks
+                # it, and finish() does not close its number again (another file's by then).
+                try:
+                    os.close(self._out)
+                finally:
+                    self._cut = True
             raise
 
     def _serve(self) -> list[str]:

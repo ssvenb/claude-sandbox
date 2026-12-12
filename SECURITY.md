@@ -80,7 +80,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Web UI › Settings menu › Roles
 
-- **WEB-188** The web UI server shall list a project group's agent's models (WEB-187) with the credential the group's runs use, its `agentProfile`'s `auth`, else this machine's login (SET-52), sending it only to the agent's API's model list (Anthropic's `/v1/models`; `/models` under the profile's `apiUrl` for deepseek) and never to the page.
+- **WEB-188** The web UI server shall list a project group's agent's models (WEB-187) with the credential the group's runs use, its `agentProfile`'s `auth`, else this machine's login (SET-52), sending it only to the agent's API's model list (Anthropic's `/v1/models`; `/models` under the profile's `apiUrl` for deepseek), following no redirect from it (a 3xx answer is reported as the list's error, its `Location` never asked), and never to the page.
 
 ## Web UI › Demo servers behind sign-in
 

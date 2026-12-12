@@ -167,7 +167,7 @@ const effortsOf = id => listed.find(m => m.id === id)?.supportedReasoningEfforts
 async function describe() {
   const [status, models, list, current] = await Promise.all([
     client.getStatus().catch(() => ({})),
-    client.listModels().catch(() => []),
+    client.listModels().catch(e => (emit({ type: 'notice', level: 'warning', text: `Could not list Copilot's models: ${e.message}` }), [])),
     session.rpc.commands.list({ includeBuiltins: true, includeSkills: true }).catch(() => ({ commands: [] })),
     session.rpc.model.getCurrent().catch(() => ({})),
   ]);

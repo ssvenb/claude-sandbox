@@ -1001,6 +1001,50 @@ def test_a_roles_form_offers_the_effort_and_the_listed_models_where_the_groups_a
     assert json.loads(roles.read_text())["coder"] == {"groupSettings": {"work": {"model": "claude-fable-5-2", "effort": "high"}}}
 
 
+def test_saving_a_role_whose_model_is_no_longer_listed_removes_it_from_roles_json(board):
+    """WEB-190, WEB-191: group home runs deepseek, whose API (its profile's apiUrl, a local stand-in)
+    no longer lists the role's model; the form shows none picked, and saving it removes the model."""
+    import http.server
+    import threading
+
+    class Api(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            body = json.dumps({"object": "list", "data": [{"id": "deepseek-v4-pro"}, {"id": "deepseek-v4-flash"}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+    server = http.server.HTTPServer(("127.0.0.1", 0), Api)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        home = board.project.parent / ".config/claude-sandbox"
+        (home / "auth.json").write_text(json.dumps({"ds": {"type": "api-key", "key": "sk-ds-secret"}}))
+        (home / "auth.json").chmod(0o600)
+        (home / "settings.json").write_text(json.dumps({"groups": ["work", "home"], "agents": {"deepseek": {"profiles": [
+            {"name": "p", "auth": "ds", "apiUrl": f"http://127.0.0.1:{server.server_port}"}]}}}))
+        (home / "groups").mkdir(exist_ok=True)
+        (home / "groups/home.json").write_text(json.dumps({"agent": "deepseek", "agentProfile": "p"}))
+        roles = home / "roles.json"
+        roles.write_text(json.dumps({"coder": {"groupSettings": {"home": {"model": "deepseek-v3-retired"}, "work": {"effort": "high"}}}}))
+        board.click("button[aria-label='Roles']")
+        board.click("button[aria-label='Edit role coder']")
+        board.wait_for_selector("dialog[open] form h2:text-is('coder')")
+        board.click("[data-nav='group-home']")
+        model = "select[name='groupSettings.home.model']"
+        board.wait_for_selector(model + ":not([disabled]) option[value='deepseek-v4-flash']", state="attached")  # listed
+        assert board.input_value(model) == ""  # the saved one is not among them: none picked
+        board.click("dialog button[type=submit]")
+        board.wait_for_selector("dialog[open]", state="detached")
+    finally:
+        server.shutdown()
+    coder = json.loads(roles.read_text())["coder"]
+    assert "model" not in coder["groupSettings"].get("home", {})  # its runs start on the agent's default
+    assert coder["groupSettings"]["work"] == {"effort": "high"}  # the rest of the role as it was
+
+
 def test_the_menus_roles_are_made_and_edited_and_a_session_picks_one(board):
     """A role is a briefing and, for each project group, its settings there: its authentication
     methods, picked from those of their type by name; every project can be started as every role."""

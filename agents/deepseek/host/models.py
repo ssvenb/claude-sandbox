@@ -42,7 +42,8 @@ def key(env: dict, core=None) -> str:
 def fetch(url: str, secret: str) -> dict:
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {secret}", "x-api-key": secret,
                                                "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+    # The credential proxy's opener: a 3xx comes back as an HTTPError, its Location never asked (WEB-188).
+    with load_core(None)._open(req, timeout=TIMEOUT) as resp:
         body = json.load(resp)
     if not isinstance(body, dict):
         raise ValueError(f"{url} answered no object")

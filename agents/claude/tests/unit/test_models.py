@@ -1,12 +1,54 @@
 """agents/claude/host/models.py: the models Anthropic's API lists, for a role's model (WEB-187),
 asked with the credential the group's runs use, which never comes out of it (WEB-188)."""
+import contextlib
+import http.server
 import json
 import os
+import threading
 import time
 
 from support.harness import load
 
 models = load("agents/claude/host/models.py")
+
+
+@contextlib.contextmanager
+def redirecting():
+    """A server that answers 302 to a second one, and what each was asked: (first's URL, asked)."""
+    asked = {"first": [], "second": []}
+
+    def handler(name, answer):
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked[name].append((self.path, {k.lower(): v for k, v in self.headers.items()}))
+                answer(self)
+
+            def log_message(self, *args):
+                pass
+        return H
+
+    def ok(h):
+        h.send_response(200)
+        h.send_header("Content-Type", "application/json")
+        h.end_headers()
+        h.wfile.write(b'{"data": [{"id": "elsewhere"}]}')
+
+    second = http.server.HTTPServer(("127.0.0.1", 0), handler("second", ok))
+
+    def moved(h):
+        h.send_response(302)
+        h.send_header("Location", f"http://127.0.0.1:{second.server_port}/models")
+        h.end_headers()
+
+    first = http.server.HTTPServer(("127.0.0.1", 0), handler("first", moved))
+    for server in (first, second):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{first.server_port}", asked
+    finally:
+        for server in (first, second):
+            server.shutdown()
+            server.server_close()
 
 
 def answering(*pages, fail=None):
@@ -62,3 +104,15 @@ def test_no_credential_no_answer_or_an_error_is_said_without_the_secret(tmp_path
     out = models.main(env, answering(fail=OSError("HTTP Error 401: Unauthorized")))
     assert out == {"error": "could not list Anthropic's models: HTTP Error 401: Unauthorized"}
     assert "has no authentication of that name" in models.main({**env, "CLAUDE_AUTH": "gone"}, get)["error"]
+
+
+def test_a_redirect_is_the_lists_error_and_never_followed(tmp_path, monkeypatch):
+    """WEB-188: the credential goes to Anthropic's /v1/models alone, not to where a 3xx points."""
+    env = {"CLAUDE_AUTH": "team", "SANDBOX_AUTH_FILE": auth_file(tmp_path, {"team": {"type": "claude-token", "token": "sk-ant-oat-secret"}})}
+    with redirecting() as (url, asked):
+        monkeypatch.setattr(models.routes, "API", url)
+        out = models.main(env)
+    assert out == {"error": "could not list Anthropic's models: HTTP Error 302: Found"}
+    assert [path for path, _ in asked["first"]] == ["/v1/models?limit=1000"]
+    assert asked["first"][0][1]["authorization"] == "Bearer sk-ant-oat-secret"  # the first was asked with it
+    assert asked["second"] == []

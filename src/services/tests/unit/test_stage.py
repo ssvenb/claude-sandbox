@@ -249,8 +249,8 @@ def _signal_mid_record(s, sig):
     def unread():
         return struct.unpack("i", fcntl.ioctl(s._out, termios.FIONREAD, b"\0" * 4))[0]
 
-    def waiting():
-        return Path(f"/proc/{s.proc.pid}/wchan").read_text() == "pipe_read"
+    def waiting():  # asleep: in its `read`, all it does in the middle of a record (no command, no fork)
+        return Path(f"/proc/{s.proc.pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "S"
 
     def pending():
         status = Path(f"/proc/{s.proc.pid}/status").read_text().splitlines()

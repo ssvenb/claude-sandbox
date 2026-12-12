@@ -56,6 +56,11 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **INST-85** If the checkout directory install-host.sh builds a system unit's command from is not an absolute path, then install-host.sh shall stop with an error message before writing any unit, checked where the unit's command is built and not only where `--checkout DIR` is read: an absolute command keeps systemd's prefixes (`+`, `!`, …) out of `ExecStart=`.
 - **INST-97** The polkit rule install-host.sh writes (INST-96) shall grant NAME only the verb `restart` of `org.freedesktop.systemd1.manage-units`, only for the system units its own copy's manifests mark `system`, which already run as NAME: not start, stop, enable or any other unit, and with the user and units JSON-quoted.
 
+## Installation and running › install.sh
+
+- **INST-30** Where `--bind HOST` is given to install.sh and the web driver is not skipped, the web driver shall run its service without a login (the server's `--insecure-no-login`, WEB-14).
+- **INST-102** Where `--bind` is not given to install.sh and the web driver is not skipped, the web driver shall run its service with the login on, whatever an earlier run was given: the web UI is off loopback without a login only while the last run of install.sh was given `--bind`.
+
 ## Authentications › The authentication file
 
 - **AUTH-05** If the authentication file is not readable by the user alone (`chmod 600`), then the sandbox shall not use it.

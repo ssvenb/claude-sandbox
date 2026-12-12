@@ -487,8 +487,10 @@ def test_a_call_prints_though_another_thread_was_printing_at_the_fork(monkeypatc
     def fork():
         if os.getpid() == here:  # the supervisor's: once the writer holds the lock
             writer.start()
-            full = fcntl.fcntl(w, 1032)  # F_GETPIPE_SZ
+            full, deadline = fcntl.fcntl(w, 1032), time.monotonic() + 10  # F_GETPIPE_SZ
             while int.from_bytes(fcntl.ioctl(r, termios.FIONREAD, b"\0" * 4), "little") < full:
+                if time.monotonic() > deadline:
+                    pytest.fail("the writer never filled the pipe (so never held the stream's lock)")
                 time.sleep(0.01)
         return real()
     monkeypatch.setattr(os, "fork", fork)
@@ -504,24 +506,39 @@ def test_a_call_prints_though_another_thread_was_printing_at_the_fork(monkeypatc
     assert "chatter" in capfd.readouterr().err
 
 
-def test_prctl_is_the_c_librarys_resolved_once_and_nothing_where_there_is_none(monkeypatch):
+@pytest.fixture
+def fake_libc(monkeypatch):
+    """`fake_libc(libc)`: ctypes.CDLL is `libc` for _prctl() to resolve, which resolves anew. After
+    the test the real C library is back and _prctl() resolves it anew too: what a fake resolved is
+    never what a later call's supervisor and worker get."""
     import ctypes
-    calls = []
+    api._prctl.cache_clear()
+    yield lambda libc: monkeypatch.setattr(ctypes, "CDLL", libc)
+    monkeypatch.undo()
+    api._prctl.cache_clear()
+
+
+def test_prctl_is_the_c_librarys_resolved_once(fake_libc):
+    opened, calls = [], []
 
     class Libc:
         def __init__(self, name):
             assert name is None  # the process's own: the C library it runs on
+            opened.append(name)
             self.prctl = lambda *args: calls.append(args)
-    monkeypatch.setattr(ctypes, "CDLL", Libc)
-    prctl = api._prctl.__wrapped__()
+    fake_libc(Libc)
+    prctl = api._prctl()
     prctl(api.PR_SET_CHILD_SUBREAPER, 1)
     assert calls == [(36, 1, 0, 0, 0)]
-    for missing in (OSError("no C library"), AttributeError("prctl")):
-        def none(name, missing=missing):
-            raise missing
-        monkeypatch.setattr(ctypes, "CDLL", none)
-        assert api._prctl.__wrapped__()(api.PR_SET_PDEATHSIG, 9) is None
-    assert api._prctl() is api._prctl()  # once a process: what its forks inherit
+    assert api._prctl() is prctl and len(opened) == 1  # once a process: what its forks inherit
+
+
+@pytest.mark.parametrize("missing", [OSError("no C library"), AttributeError("prctl")])
+def test_prctl_is_nothing_where_there_is_none(fake_libc, missing):
+    def none(name):
+        raise missing
+    fake_libc(none)
+    assert api._prctl()(api.PR_SET_PDEATHSIG, 9) is None
 
 
 # --- the token interface: the view's -------------------------------------------------------------

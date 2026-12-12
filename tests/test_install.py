@@ -1,5 +1,5 @@
 """install-host.sh and install.sh (#151): the machine-wide setup as root, and the per-user install
-without root, which never calls sudo but to run install-host.sh where sudo works without asking.
+without root, which never calls sudo nor runs install-host.sh.
 Every command either touches is stood in for, so nothing here changes the machine."""
 import json
 import os
@@ -90,11 +90,14 @@ class Host:
         done = subprocess.run(["bash", *map(str, args)], env=env, capture_output=True, text=True, timeout=120,
                               check=False, stdin=subprocess.DEVNULL)
         done.log = self.logfile.read_text().splitlines()
-        done.keep = json.loads(self.daemon.read_text())["builder"]["gc"]["defaultKeepStorage"]
+        try:
+            done.keep = json.loads(self.daemon.read_text())["builder"]["gc"]["defaultKeepStorage"]
+        except (ValueError, KeyError, TypeError):  # no JSON object, or no size in it
+            done.keep = None
         return done
 
     def install(self, *args, missing=()):
-        return self.run(REPO / "install.sh", "--yes", "--no-web", "--no-launchers", *args, missing=missing)
+        return self.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", *args, missing=missing)
 
     def install_host(self, *args, root=REPO):
         return self.run(root / "install-host.sh", "--user", "svc", *args)
@@ -332,6 +335,7 @@ def test_install_host_without_systemd_registers_no_unit_and_names_its_command(ho
 
 
 def test_install_host_never_restarts_docker_under_running_containers(host):
+    """INST-15, INST-41."""
     host.root()
     host.cache("2GB")
     host.docker(running="abc123")
@@ -339,6 +343,68 @@ def test_install_host_never_restarts_docker_under_running_containers(host):
     assert done.returncode == 0
     assert "containers are running" in done.stderr and "Docker's build cache is not set" in done.stderr
     assert done.keep == "2GB" and calls(done, "systemctl restart", "service") == []
+
+
+def test_install_host_says_the_build_cache_is_set_where_it_finds_no_way_to_restart_docker(host):
+    """INST-39, INST-49 regression: daemon.json was written, but with no way to restart Docker found
+    install-host.sh said the build cache "is not set"; it is, and Docker is what was not restarted."""
+    host.root()
+    host.cache("2GB")
+    # systemd without a docker.service, and no `service`.
+    host.stub("systemctl", 'case "$1" in cat) exit 1 ;; esac\n')
+    done = host.install_host()
+    assert done.keep == "40GB"
+    assert "Docker's build cache is not set" not in done.stderr
+    assert "Docker's build cache is set" in done.stderr and "Docker was not restarted" in done.stderr
+
+
+def test_a_missing_sysbox_under_running_containers_is_left_said_and_the_run_goes_on(host):
+    """INST-108, INST-15: unpinned too; the run goes on to what follows (the broker)."""
+    host.root()
+    (host.stubs / "sysbox-runc").unlink()
+    host.stub("curl", '[ "$1" = -fsSLo ] && echo deb >"$2"\n'
+                      '[ "$2" = https://api.github.com/repos/nestybox/sysbox/releases/latest ] && '
+                      'echo \'{"assets": [{"browser_download_url": "https://x/sysbox-ce_0.7.1.linux_amd64.deb"}]}\'\nexit 0\n')
+    host.stub("jq", 'exec /usr/bin/jq "$@"\n')
+    host.docker(running="abc123")
+    done = host.install_host()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "sysbox-runc is missing, and installing it restarts Docker: containers are running, so Sysbox is left as it is" in done.stderr
+    assert calls(done, "apt-get remove", "apt-get install") == [] and "systemctl restart docker" not in done.log
+    assert (host.broker / "broker.py").exists() and "Set up, but for what is said above" in done.stdout
+
+
+@pytest.mark.parametrize("content", ["{not json", "[1, 2]", '"40GB"'])
+def test_a_daemon_json_that_is_no_json_object_stops_install_host_naming_it_before_changing_it(host, content):
+    """INST-104: nothing written over it, no .bak, no restart, and nothing after (the broker)."""
+    host.root()
+    host.daemon.write_text(content)
+    done = host.install_host()
+    assert done.returncode == 1 and f"{host.daemon} is not valid JSON or not a JSON object" in done.stderr
+    assert host.daemon.read_text() == content and not host.daemon.with_name("daemon.json.bak").exists()
+    assert calls(done, "systemctl") == [] and not host.broker.exists()
+
+
+def test_a_build_cache_with_its_garbage_collector_off_is_left_alone(host):
+    """INST-42."""
+    host.root()
+    host.daemon.write_text(text := '{"builder": {"gc": {"enabled": false}}}')
+    done = host.install_host()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert host.daemon.read_text() == text and not host.daemon.with_name("daemon.json.bak").exists()
+    assert calls(done, "systemctl restart") == []
+
+
+def test_setting_the_build_cache_keeps_the_old_file_replacing_an_older_bak(host):
+    """INST-40, INST-48, INST-49."""
+    host.root()
+    host.daemon.write_text(old := '{"builder": {"gc": {"defaultKeepStorage": "2GB"}}, "log-driver": "local"}')
+    host.daemon.with_name("daemon.json.bak").write_text("an older backup\n")
+    done = host.install_host()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert host.daemon.with_name("daemon.json.bak").read_text() == old
+    assert done.keep == "40GB" and json.loads(host.daemon.read_text())["log-driver"] == "local"
+    assert calls(done, "systemctl restart") == ["systemctl restart docker"]
 
 
 def test_install_host_installs_a_pinned_sysbox_only_with_its_checksum(host):
@@ -368,18 +434,27 @@ def test_a_pinned_sysbox_that_does_not_download_fails_the_run(host):
 
 
 def test_a_pinned_sysbox_replaces_another_version_but_never_under_running_containers(host):
+    """INST-12, INST-108: under running containers the installed one is left as it is, said, and the
+    run goes on; INST-15: whether containers run is asked right before the package is replaced."""
     host.root()
     host.sysbox.write_text("0.6.7.linux")
     host.stub("curl", '[ "$1" = -fsSLo ] && echo deb >"$2"\nexit 0\n')
     host.docker(running="abc123")
     done = host.install_host("--sysbox-version", "0.7.1")
+    assert done.returncode == 0, done.stdout + done.stderr
     assert "Sysbox 0.6.7.linux is installed, not the pinned 0.7.1" in done.stderr
+    assert "containers are running, so Sysbox is left as it is" in done.stderr
     assert calls(done, "apt-get remove", "apt-get install") == []
+    assert "systemctl enable --now claude-sandbox-broker.socket" in done.log  # gone on
     host.docker()
     done = host.install_host("--sysbox-version", "0.7.1")
     assert done.returncode == 0, done.stdout + done.stderr
     sysbox = [c for c in calls(done, "apt-get remove", "apt-get install") if "sysbox" in c]
     assert sysbox[0] == "apt-get remove -y sysbox-ce" and sysbox[1].endswith("/sysbox.deb") and len(sysbox) == 2
+    # Asked after the download, and nothing but the package's own steps between it and the remove.
+    at = done.log.index("apt-get remove -y sysbox-ce")
+    assert done.log[at - 1] == "docker ps -q" and done.log.index("docker ps -q") > max(
+        i for i, c in enumerate(done.log) if c.startswith("curl -fsSLo"))
     # The pinned one installed, nothing changes.
     host.sysbox.write_text("0.7.1.linux")
     done = host.install_host("--sysbox-version", "0.7.1")
@@ -422,7 +497,7 @@ def environment_file(host):
 
 
 def test_it_writes_the_environment_file_for_the_user_alone_with_path_and_the_sandboxs_settings_as_they_are(host):
-    done = host.run(REPO / "install.sh", "--yes", "--no-web", "--no-launchers",
+    done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers",
                     env={"SANDBOX_PROJECTS_DIR": "/p a/b=c $HOME 'q'", "SANDBOX_AUTH_FILE": "/auth.json",
                          "SANDBOX_DELEGATION_DIR": "", "SANDBOX_ROLES_FILE": "/not/this"})
     assert done.returncode == 0, done.stdout + done.stderr
@@ -434,7 +509,7 @@ def test_it_writes_the_environment_file_for_the_user_alone_with_path_and_the_san
 
 
 def test_a_second_run_writes_the_environment_file_anew_from_its_own_environment(host):
-    first = host.run(REPO / "install.sh", "--yes", "--no-web", "--no-launchers", env={"SANDBOX_AUTH_FILE": "/auth.json"})
+    first = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", env={"SANDBOX_AUTH_FILE": "/auth.json"})
     assert first.returncode == 0, first.stdout + first.stderr
     environment_file(host).chmod(0o666)
     again = host.install()
@@ -455,33 +530,71 @@ def test_a_link_at_the_environment_file_is_replaced_never_written_through(host):
 
 
 def test_what_is_missing_is_named_with_the_install_host_command(host):
+    """INST-21."""
     done = host.install(missing=("jq", "docker"))
     assert done.returncode == 1
     assert "jq is missing" in done.stderr and "docker is missing" in done.stderr
     assert "Missing: jq docker" in done.stderr and f"run: sudo {HOST_CMD}" in done.stderr
-    # Nothing tried: sudo only asked whether it works, no package manager, not halfway into the install.
-    assert calls(done, "sudo", "apt-get", "usermod", "uv") == ["sudo -n true"]
+    # Nothing tried: no sudo, no package manager, not halfway into the install.
+    assert calls(done, "sudo", "apt-get", "usermod", "uv") == []
     assert "Python environment" not in done.stdout
 
 
+@pytest.mark.parametrize("missing", ["git", "jq", "curl", "docker", "python3"])
+@pytest.mark.parametrize("system", ["Linux", "Darwin"])
+def test_each_tool_install_host_provides_that_is_missing_stops_install_sh_naming_it(host, missing, system):
+    """INST-21: git, jq, curl, docker or python3 missing, on Linux or not: exit status 1, each named,
+    with the install-host.sh command."""
+    host.stub("uname", f'echo {system}\n')
+    if missing == "python3":
+        without_python3(host)
+        done = host.install(missing=("curl",))
+        named = "Missing: curl python3"
+    else:
+        done = host.install(missing=(missing,))
+        named = f"Missing: {missing}."
+    assert done.returncode == 1 and named in done.stderr and f"run: sudo {HOST_CMD}" in done.stderr
+    assert calls(done, "sudo", "apt-get", "uv") == [] and "Python environment" not in done.stdout
+
+
 def test_a_small_build_cache_is_said_with_the_install_host_command_and_left_alone(host):
+    """INST-43."""
     host.cache("2GB")
     done = host.install()
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Docker's build cache is not set up" in done.stderr and f"run: sudo {HOST_CMD}" in done.stderr
-    assert done.keep == "2GB" and [c for c in calls(done, "sudo", "systemctl") if not c.startswith(("systemctl --user", "systemctl cat "))] == ["sudo -n true"]
+    assert done.keep == "2GB" and [c for c in calls(done, "sudo", "systemctl") if not c.startswith(("systemctl --user", "systemctl cat "))] == []
 
 
-def test_with_yes_and_working_sudo_it_runs_install_host_for_this_user_first(host):
+def test_a_missing_sysbox_is_only_said_with_the_install_host_command(host):
+    """INST-43: only checked, and named with the command."""
+    (host.stubs / "sysbox-runc").unlink()
+    done = host.install()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "sysbox-runc is not set up" in done.stderr and f"run: sudo {HOST_CMD}" in done.stderr
+    assert calls(done, "sudo", "apt-get", "dpkg", "curl") == []
+
+
+@pytest.mark.parametrize("missing", [("jq",), ()], ids=["a tool missing", "the build cache small"])
+def test_install_sh_never_runs_install_host_even_with_yes_and_sudo_that_does_not_ask(host, missing):
+    """INST-21, INST-43: what install-host.sh does is named, never run, whatever --yes and sudo allow."""
     host.cache("2GB")
-    # sudo that works without asking; "running" install-host.sh sets the host up.
+    # sudo that works without asking; were install-host.sh run through it, it would set the host up.
     host.stub("sudo", f'[ "$1" = -n ] && exit 0\ncp "{host.stubs}/git" "{host.stubs}/jq"\n'
                       f'echo \'{{"builder": {{"gc": {{"defaultKeepStorage": "40GB"}}}}}}\' >"{host.daemon}"\n')
-    done = host.install(missing=("jq",))
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert calls(done, "sudo") == ["sudo -n true", f"sudo {HOST_CMD}"]
-    assert done.log.index(f"sudo {HOST_CMD}") < next(i for i, c in enumerate(done.log) if c.startswith("uv sync"))
-    assert "is missing" not in done.stderr and "not set up" not in done.stderr
+    done = host.install(missing=missing)
+    assert calls(done, "sudo") == [] and done.keep == "2GB"
+    assert f"run: sudo {HOST_CMD}" in done.stderr
+    assert done.returncode == (1 if missing else 0), done.stdout + done.stderr
+
+
+def test_help_changes_nothing(host):
+    """INST-103: with every argument that would change something besides."""
+    host.cache("2GB")
+    (checkout := host.tmp / "app").mkdir()
+    done = host.run(REPO / "install.sh", "--help", "--yes", "--dev", "--bind", "h", "--group", "g", "--project", checkout)
+    assert done.returncode == 0 and "--skip DRIVER" in done.stdout and "--bind HOST" in done.stdout
+    assert done.log == [] and not (host.tmp / "home").exists() and done.keep == "2GB"
 
 
 def node(host):
@@ -491,8 +604,9 @@ def node(host):
     host.stub("systemctl", 'case "$*" in *cat*) exit 1 ;; esac\n')
 
 
-def test_bind_has_the_web_service_listen_there_without_a_login_and_later_runs_keep_it(host):
-    """INST-29, INST-30, INST-56: the web driver's flag, whose arguments the core puts in a drop-in."""
+def test_bind_has_the_web_service_listen_there_without_a_login_until_a_run_without_it(host):
+    """INST-29, INST-30, INST-102, INST-109: the web driver's flag, whose arguments the core puts in a
+    drop-in of that run's; a run without it removes it, and the service is back on loopback, with its login."""
     node(host)
     done = host.run(REPO / "install.sh", "--yes", "--no-launchers", "--bind", "box.vpn.example")
     assert done.returncode == 0, done.stdout + done.stderr
@@ -500,17 +614,52 @@ def test_bind_has_the_web_service_listen_there_without_a_login_and_later_runs_ke
     # main.py refuses an address off loopback without it: serve-oauth.py is the way with a login.
     assert dropin.read_text().splitlines()[-1] == f"ExecStart={REPO}/drivers/web/serve.sh --bind box.vpn.example --insecure-no-login"
     assert "systemctl --user restart claude-sandbox-web.service" in done.log
-    before = dropin.read_text()
+    same = host.run(REPO / "install.sh", "--yes", "--no-launchers", "--bind", "box.vpn.example")
+    assert same.returncode == 0 and calls(same, "systemctl --user restart") == []  # INST-25
     again = host.run(REPO / "install.sh", "--yes", "--no-launchers")
     assert again.returncode == 0, again.stdout + again.stderr
-    assert dropin.read_text() == before and calls(again, "systemctl --user restart") == []
+    assert not dropin.exists()
+    assert f"ExecStart={REPO}/drivers/web/serve.sh" in (host.user_units() / "claude-sandbox-web.service").read_text().splitlines()
+    assert calls(again, "systemctl --user daemon-reload", "systemctl --user restart")[-2:] == [
+        "systemctl --user daemon-reload", "systemctl --user restart claude-sandbox-web.service"]
+    assert calls(again, "systemctl --user restart") == ["systemctl --user restart claude-sandbox-web.service"]
+    assert f"claude-sandbox-web.service: without --bind (its drop-in {dropin} removed)" in again.stdout
+    last = host.run(REPO / "install.sh", "--yes", "--no-launchers")
+    assert last.returncode == 0 and calls(last, "systemctl --user restart") == []  # INST-25: nothing to remove
+
+
+def test_a_flag_not_given_removes_its_drop_in_but_does_not_restart_the_unit_install_sh_runs_in(host):
+    """INST-102, INST-109, INST-71: the web UI's Update and restart runs install.sh in its unit and
+    restarts it itself."""
+    session(host)
+    root = drivers(host)
+    assert host.run(root / "install.sh", "--yes", "--a-opt", "v").returncode == 0
+    dropin = host.user_units() / "a.service.d/a-opt.conf"
+    assert dropin.exists()
+    (cgroup := host.tmp / "cgroup").write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/a.service\n")
+    done = host.run(root / "install.sh", "--yes", env={"INVOCATION_ID": "inv-1", "CLAUDE_SANDBOX_CGROUP": str(cgroup)})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not dropin.exists() and calls(done, "systemctl --user restart") == []
+    assert "a.service: restarted by what runs this install, in it" in done.stdout
+
+
+def test_bind_with_the_web_unit_a_system_unit_is_said_not_applied_and_the_install_goes_on(host):
+    """INST-106: install-host.sh's system unit is left as it is (INST-72), --bind with it."""
+    node(host)
+    host.stub("systemctl", 'case "$1 $2" in "cat claude-sandbox-web.service") exit 0 ;; "--user cat"|cat*) exit 1 ;; esac\n')
+    done = host.run(REPO / "install.sh", "--yes", "--no-launchers", "--bind", "box.vpn.example")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "--bind not applied: claude-sandbox-web.service is a system unit" in done.stderr
+    assert not (host.user_units() / "claude-sandbox-web.service.d").exists()
+    assert not (host.user_units() / "claude-sandbox-web.service").exists()
+    assert calls(done, "systemctl --user restart claude-sandbox-web") == [] and "Done" in done.stdout
 
 
 def test_the_orchestrator_service_is_a_user_service_of_this_checkout_web_ui_or_not(host):
     """One per user: what serves the orchestrator runs' sockets, run.sh's as the web UI's (ORC-76,
-    INST-68); --no-web skips the web driver alone (INST-52, WEB-211)."""
+    INST-68); --skip web skips the web driver alone (INST-26)."""
     host.stub("systemctl", 'case "$*" in *cat*) exit 1 ;; esac\n')
-    done = host.run(REPO / "install.sh", "--yes", "--no-launchers", "--no-web")
+    done = host.run(REPO / "install.sh", "--yes", "--no-launchers", "--skip", "web")
     assert done.returncode == 0, done.stdout + done.stderr
     unit = (host.tmp / "home/.config/systemd/user/claude-sandbox-orchestrator.service").read_text()
     assert f"ExecStart={REPO}/drivers/orchestrator/serve.sh" in unit.splitlines() and "Restart=on-failure" in unit
@@ -598,10 +747,10 @@ def test_a_project_without_a_group_stops_before_anything_changes(host):
     assert done.log == [] and not (host.tmp / "home").exists()
 
 
-# --- the drivers: what each declares in its driver.json, installed in one place (INST-52..83) ----------
+# --- the drivers: what each declares in its driver.json, installed in one place (INST-53..83) ----------
 
 def test_the_drivers_here_declare_what_they_want_installed():
-    """INST-76, WEB-209, WEB-210, WEB-211, ORC-76: the manifests as the installers read them."""
+    """INST-76, WEB-209, WEB-210, ORC-76: the manifests as the installers read them."""
     drivers = {d.name: d for d in installer.load(REPO)}
     assert sorted(drivers) == ["cli", "orchestrator", "web"]
     cli, orchestrator, web = drivers["cli"], drivers["orchestrator"], drivers["web"]
@@ -612,7 +761,7 @@ def test_the_drivers_here_declare_what_they_want_installed():
         ("claude-sandbox-orchestrator.service", "serve.sh", True)]
     assert [(it["name"], it["command"]) for it in web.get("launchers")] == [("claude-sandbox-web", "serve.sh")]
     assert [(u["name"], u["command"], u["system"]) for u in web.get("units")] == [("claude-sandbox-web.service", "serve.sh", False)]
-    assert web.manifest["skipFlag"] == "--no-web"
+    assert "skipFlag" not in json.loads((REPO / "drivers/web/driver.json").read_text())  # --skip web skips it
     [bind] = web.get("flags")
     assert bind["name"] == "--bind" and bind["unitArgs"] == {
         "unit": "claude-sandbox-web.service", "args": ["--bind", "{value}", "--insecure-no-login"]}
@@ -636,9 +785,9 @@ def test_a_plain_install_installs_every_driver_here(host):
     assert f"npm in {REPO}/web" in done.log and "npm run build" in done.log
 
 
-# Two drivers of a checkout of their own: `a` with a hook, a flag to its unit and a flag that skips
-# it; `b` with a unit that may run as a system unit; `c` without a manifest.
-A = {"name": "a", "skipFlag": "--no-a",
+# Two drivers of a checkout of their own: `a` with a hook and a flag to its unit; `b` with a unit
+# that may run as a system unit; `c` without a manifest.
+A = {"name": "a",
      "flags": [{"name": "--a-opt", "value": "V", "help": "a's option",
                 "unitArgs": {"unit": "a.service", "args": ["--opt", "{value}"]}}],
      "launchers": [{"name": "a-cmd", "command": "run.sh"}],
@@ -727,11 +876,11 @@ def test_a_skipped_driver_gets_nothing_and_keeps_what_an_earlier_run_installed(h
     assert calls(done, "hook b")
 
 
-def test_a_drivers_skip_flag_skips_it_and_a_flag_of_a_skipped_driver_is_ignored_and_said(host):
-    """INST-52, INST-55."""
+def test_a_flag_of_a_skipped_driver_is_ignored_and_said(host):
+    """INST-26, INST-55."""
     session(host)
     root = drivers(host)
-    done = host.run(root / "install.sh", "--yes", "--no-a", "--a-opt", "v")
+    done = host.run(root / "install.sh", "--yes", "--skip", "a", "--a-opt", "v")
     assert done.returncode == 0, done.stdout + done.stderr
     assert "--a-opt is the a driver's, which is skipped: ignored." in done.stderr
     assert calls(done, "hook a") == [] and not (host.user_units() / "a.service").exists()
@@ -753,6 +902,7 @@ def test_what_install_sh_does_not_take_stops_it_before_anything_changes(host, ar
 
 @pytest.mark.parametrize("a, b, says", [
     ("{not json", B, "drivers/a/driver.json: not valid JSON"),  # INST-59
+    ({**A, "skipFlag": "--no-a"}, B, "drivers/a/driver.json: the manifest has no key skipFlag"),  # --skip a alone skips it
     ({**A, "units": [{"name": "a.service", "command": "serve.sh", "user": "root"}]}, B, "drivers/a/driver.json: units[0] has no key user"),
     ({**A, "launchers": [{"name": "b-cmd", "command": "run.sh"}]}, B,
      "drivers/a/driver.json and drivers/b/driver.json both declare the launcher b-cmd"),  # INST-60
@@ -777,7 +927,7 @@ def test_help_lists_the_drivers_flags_with_their_driver_and_help(host):
     lines = done.stdout.splitlines()
     assert any(it.split()[:3] == ["--a-opt", "V", "[a]"] and it.endswith("a's option") for it in lines)
     assert any(it.split()[:2] == ["--b-switch", "[b]"] and it.endswith("b's switch") for it in lines)
-    assert any(it.split()[:2] == ["--no-a", "[a]"] for it in lines) and "--skip DRIVER" in done.stdout
+    assert "--skip DRIVER" in done.stdout and "--no-a" not in done.stdout
 
 
 def test_a_user_unit_runs_with_install_sh_s_path(host):
@@ -803,7 +953,7 @@ def test_a_unit_of_another_checkout_is_pointed_at_this_one_and_restarted(host):
     """INST-70, INST-71: its drop-in, which sets its whole command, with it."""
     unit, dropin = other_checkouts(host)
     root = drivers(host)
-    done = host.run(root / "install.sh", "--yes")
+    done = host.run(root / "install.sh", "--yes", "--a-opt", "v")
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"ExecStart={root}/drivers/a/serve.sh" in unit.read_text().splitlines()
     assert dropin.read_text().splitlines()[-1] == f"ExecStart={root}/drivers/a/serve.sh --opt v"
@@ -891,7 +1041,7 @@ def test_install_sh_without_python3_stops_naming_install_host_before_anything_ch
     without_python3(host)
     done = host.install()
     assert done.returncode == 1
-    assert "python3 is missing" in done.stderr and f"run: sudo {HOST_CMD}" in done.stderr
+    assert "Missing: python3." in done.stderr and f"run: sudo {HOST_CMD}" in done.stderr
     assert done.log == [] and not (host.tmp / "home").exists()
 
 

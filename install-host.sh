@@ -10,22 +10,24 @@
 #                         letting NAME restart them (the web UI's Update and restart)
 #   --remove-from-docker-group  take NAME out of the docker group (root on this host): the broker does without it
 #   --sysbox-version V    install Sysbox V (e.g. 0.7.1), not its latest, in place of another; fails if it does not
+#                         (running containers leave Sysbox as it is, and that is said)
 #   --sysbox-sha256 HASH  the .deb's sha256: refused when it differs (needs --sysbox-version)
 #
 # It installs git, jq, curl and python3 with the system's package manager, Docker Engine with
 # Docker's script (https://get.docker.com), Sysbox (.deb hosts) from its GitHub releases, gives
 # Docker's build cache 40GB (/etc/docker/daemon.json), and sets up claude-sandbox's Docker broker
 # (src/broker/broker.py and sandbox_api.py, copied to a root-owned directory, on a systemd socket only NAME may open):
-# NAME runs sandboxes through it rather than the docker group. It never restarts Docker under
-# running containers. It touches no home directory and needs nothing from ./install.sh (no venv),
-# so root can run it from a copy it owns rather than from the service user's checkout. Safe to run
-# again: a second run changes nothing.
+# NAME runs sandboxes through it rather than the docker group. It restarts Docker only right after
+# finding no container running: with some, Sysbox and the build cache are left as they are, and said.
+# A daemon.json that is no JSON object stops it, unchanged. It touches no home directory and needs
+# nothing from ./install.sh (no venv), so root can run it from a copy it owns rather than from the
+# service user's checkout. Safe to run again: a second run with the same arguments changes nothing.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 USER_NAME="" CHECKOUT="" SYSBOX_VERSION="" SYSBOX_SHA256="" REMOVE_FROM_DOCKER_GROUP=0
 
-usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --user) [ $# -ge 2 ] || { echo "--user needs a name." >&2; usage 1 >&2; }
@@ -120,9 +122,6 @@ else
   else why="sysbox-runc is missing"; fi
   if ! have dpkg; then
     warn "$why, and this is no .deb host: install Sysbox (https://github.com/nestybox/sysbox/blob/master/docs/user-guide/install-package.md), or switch the permissions plugin's docker option off in your projects."
-  # Its package restarts Docker: never under running containers.
-  elif [ -n "$(docker ps -q 2>/dev/null)" ]; then
-    warn "$why, and installing it restarts Docker: stop the running containers (docker ps) and run this again."
   else
     arch=$(dpkg --print-architecture)
     if [ -n "$SYSBOX_VERSION" ]; then
@@ -141,7 +140,12 @@ else
       actual=$(sha256sum "$tmp/sysbox.deb" | cut -d' ' -f1)
       rm -rf "$tmp"
       die "Sysbox $SYSBOX_VERSION's .deb does not match --sysbox-sha256 $SYSBOX_SHA256 (it is $actual): not installed."
-    # Sysbox upgrades by removing the old package first (its install-package.md); no container runs, checked above.
+    # Its package restarts Docker: only right after finding no container running (INST-15); with
+    # some, Sysbox is left as it is, and said (INST-108), pinned or not.
+    elif [ -n "$(docker ps -q 2>/dev/null)" ]; then
+      rm -rf "$tmp"
+      warn "$why, and installing it restarts Docker: containers are running, so Sysbox is left as it is; stop them (docker ps) and run this again."
+    # Sysbox upgrades by removing the old package first (its install-package.md).
     elif chmod 644 "$tmp/sysbox.deb" && { [ -z "$sysbox_installed" ] || apt-get remove -y sysbox-ce; } \
         && apt-get install -y "$tmp/sysbox.deb" && sysbox_registered; then
       rm -rf "$tmp"
@@ -156,11 +160,16 @@ fi
 # Docker's build cache must hold the image's layers (~3.5 GB, a few projects' variants), or
 # BuildKit's garbage collector evicts them and nearly every session start rebuilds from scratch.
 step "Docker's build cache"
-if done_msg=$("$here/src/orchestration/host/configure-build-cache.sh" python3 "${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"); then
-  ok "$done_msg"
-else
-  warn "Docker's build cache is not set (see above): the image may be rebuilt from scratch on most session starts."
-fi
+daemon_json=${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}
+status=0
+done_msg=$("$here/src/orchestration/host/configure-build-cache.sh" python3 "$daemon_json") || status=$?
+case $status in
+  0) ok "$done_msg" ;;
+  # Not JSON, or no object: stopped before changing it (INST-104).
+  2) die "$daemon_json is not valid JSON or not a JSON object (see above): left unchanged; fix it and run this again." ;;
+  3) warn "Docker's build cache is set ($daemon_json), but Docker was not restarted (see above): it takes the setting once restarted." ;;
+  *) warn "Docker's build cache is not set (see above): the image may be rebuilt from scratch on most session starts." ;;
+esac
 
 # The docker group is root on this host (`docker run --privileged -v /:/host …`): NAME goes through
 # the broker instead, a root service that runs only what claude-sandbox needs (src/broker/broker.py).

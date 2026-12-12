@@ -78,9 +78,9 @@ def test_the_configured_file_keeps_what_else_it_says(tmp_path, gc, configured):
 SCRIPT = REPO / "src/orchestration/host/configure-build-cache.sh"
 
 
-def _configure(tmp_path, content, systemd=True, running=""):
+def _configure(tmp_path, content, systemd=True, running="", service=True):
     """The script over a daemon.json in tmp_path, with Docker (`running`: what `docker ps -q` says)
-    and its restart stood in for."""
+    and its restart stood in for (`service`: whether there is one)."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     log = tmp_path / "restarts"
@@ -89,6 +89,8 @@ def _configure(tmp_path, content, systemd=True, running=""):
     (bin_dir / "docker").write_text(f'#!/bin/sh\n[ "$1 $2" = "ps -q" ] && printf "%s" "{running}"\nexit 0\n')
     for stub in ("systemctl", "service", "docker"):
         (bin_dir / stub).chmod(0o755)
+    if not service:
+        (bin_dir / "service").unlink()
     path = tmp_path / "etc/docker/daemon.json"
     if content is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -119,14 +121,24 @@ def test_no_daemon_json_is_created_and_docker_restarted_without_systemd(tmp_path
     assert not (done.path.parent / "daemon.json.bak").exists() and done.restarts == ["service docker restart"]
 
 
-def test_a_daemon_json_it_cannot_read_is_left_alone(tmp_path):
-    done = _configure(tmp_path, "{not json")
-    assert done.returncode == 1 and "could not be read" in done.stderr
-    assert done.path.read_text() == "{not json" and done.restarts == []
+@pytest.mark.parametrize("content", ["{not json", "[1]"])
+def test_a_daemon_json_it_cannot_read_is_left_alone_with_a_status_of_its_own(tmp_path, content):
+    """INST-104: status 2, which install-host.sh stops on, naming the file."""
+    done = _configure(tmp_path, content)
+    assert done.returncode == 2 and "could not be read" in done.stderr and str(done.path) in done.stderr
+    assert done.path.read_text() == content and done.restarts == []
+    assert not (done.path.parent / "daemon.json.bak").exists()
+
+
+def test_with_no_way_to_restart_docker_the_file_is_set_with_a_status_of_its_own(tmp_path):
+    """INST-49 regression: status 3, set but not restarted, which install-host.sh says as such."""
+    done = _configure(tmp_path, '{"builder": {"gc": {"defaultKeepStorage": "2GB"}}}', systemd=False, service=False)
+    assert done.returncode == 3 and "found no way to restart Docker" in done.stderr
+    assert json.loads(done.path.read_text())["builder"]["gc"]["defaultKeepStorage"] == "40GB"
 
 
 def test_under_running_containers_it_changes_nothing(tmp_path):
-    """Its restart would stop them: it says so, and the next run (with none running) sets it."""
+    """INST-15, INST-41: its restart would stop them: it says so, and the next run (with none running) sets it."""
     old = '{"builder": {"gc": {"defaultKeepStorage": "2GB"}}}'
     done = _configure(tmp_path, old, running="abc123")
     assert done.returncode == 1 and "containers are running" in done.stderr

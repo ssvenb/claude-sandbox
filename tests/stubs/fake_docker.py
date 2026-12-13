@@ -101,7 +101,7 @@ elif verb == "images":
     filters = [f.split("=", 1) for f in values("--filter")]
 
     def wanted(i):
-        labels = i["Config"]["Labels"]
+        labels = i.get("Config", {}).get("Labels") or {}
         for key, value in filters:
             if key == "label" and not (value in labels or "=" in value and labels.get(value.split("=", 1)[0]) == value.split("=", 1)[1]):
                 return False

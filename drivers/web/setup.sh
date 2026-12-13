@@ -46,7 +46,7 @@ if ! have npm || [ "$node_ok" != 1 ]; then
   # Distribution packages are often older than that, so say where a current one comes from.
   die "$found: building the web UI needs Node $NODE_MIN or later, with npm.
    Install it (https://nodejs.org/en/download, or your package manager's nodejs + npm if recent enough)
-   and run ./install.sh again — or pass --no-web (--skip web) to install without the web UI."
+   and run ./install.sh again — or pass --skip web to install without the web UI."
 fi
 ok "node $(node --version), npm $(npm --version)"
 (cd "$here/web" && npm ci --no-audit --no-fund && npm run build)

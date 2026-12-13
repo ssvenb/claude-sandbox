@@ -3,14 +3,13 @@
 # creates the Python environment (uv), and installs every driver under drivers/ (but those skipped)
 # as its driver.json declares: its install hook (setup.sh), its commands in ~/.local/bin, its systemd
 # units. What the host needs machine-wide (packages, Docker, Sysbox, Docker's build cache) is
-# install-host.sh's, run as root: this names what is missing and the command, and never calls sudo
-# but to offer that command where sudo works without a password.
+# install-host.sh's, run as root: this names what is missing and the command, and never runs it
+# nor calls sudo.
 #
 #   ./install.sh [--yes] [--dev] [--skip DRIVER]... [--no-launchers] [--group NAME [--project DIR]...] [DRIVER FLAGS]
 #
 #   --yes           install what is missing without asking: uv (and what a driver's hook installs,
-#                   such as Node) into your home; where sudo works without a password, the host's
-#                   part first (sudo ./install-host.sh --user you)
+#                   such as Node) into your home
 #   --dev           also what the tests need: pytest, Playwright and its Chromium
 #   --skip DRIVER   install nothing of the driver drivers/DRIVER (repeatable); what an earlier run
 #                   installed of it stays as it is
@@ -28,13 +27,21 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 installer="$here/src/interfaces/driver/host/installer.py"
 
 usage() {
-  sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   local flags
   flags=$(python3 -I "$installer" help "$here" 2>/dev/null) && [ -n "$flags" ] && printf '\n%s\n' "$flags"
   exit "${1:-0}"
 }
-command -v python3 >/dev/null 2>&1 ||
-  { printf '❌ python3 is missing: have it installed as root, then run ./install.sh again:\n   run: sudo %s/install-host.sh --user %s\n' "$here" "$(id -un)" >&2; exit 1; }
+# What install-host.sh provides and install.sh cannot do without (INST-21): with no python3, named
+# here, with whatever else of them is missing, before anything is read.
+TOOLS="git jq curl docker python3"
+missing_tools() { local cmd; for cmd in $TOOLS; do command -v "$cmd" >/dev/null 2>&1 || printf '%s ' "$cmd"; done; }
+missing_said() {
+  printf '❌ Missing: %s. Have them installed as root, then run ./install.sh again:\n   run: sudo %s/install-host.sh --user %s\n' \
+    "$1" "$here" "$(id -un)" >&2
+  exit 1
+}
+command -v python3 >/dev/null 2>&1 || { gaps=$(missing_tools); missing_said "${gaps% }"; }
 status=0
 plan=$(python3 -I "$installer" args "$here" "$@") || status=$?
 case $status in
@@ -66,25 +73,23 @@ confirm() {
   case "$answer" in y|Y|yes|Yes) return 0 ;; *) return 1 ;; esac
 }
 
-# What install-host.sh provides, machine-wide and as root. This script never installs it itself: it
-# names what is missing with the command that does. With sudo that works without asking (a personal
-# machine), it offers to run that command first, and with --yes runs it.
-host_cmd=("$here/install-host.sh" --user "$(id -un)")
-host_hint="sudo ${host_cmd[*]}"
+# What install-host.sh provides, machine-wide and as root. This script never installs it nor runs
+# install-host.sh: it names what is missing with the command that does (INST-21, INST-43).
+host_hint="sudo $here/install-host.sh --user $(id -un)"
 daemon_json=${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}
 # Docker as the sandboxes reach it: through install-host.sh's broker where it is set up (#156).
 host_info() { python3 "$here/src/orchestration/host/sandbox_docker.py" host.info 2>/dev/null; }
 sysbox_registered() { host_info | grep -q '"sysbox-runc"'; }
 
-# check_host [quiet]: MISSING, what this cannot do without; LACKING, what it can, worse.
+# check_host: MISSING, what this cannot do without (INST-21); LACKING, what it can, worse, only said (INST-43).
 check_host() {
   MISSING=() LACKING=()
   local cmd
-  for cmd in git jq curl docker; do have "$cmd" || MISSING+=("$cmd"); done
+  for cmd in $TOOLS; do have "$cmd" || MISSING+=("$cmd"); done
   [ "$(uname -s)" = Linux ] || return 0
   have sysbox-runc || LACKING+=(sysbox-runc)
   # The check image.py does for install-host.sh, read-only: empty when the cache is big enough.
-  if have python3 && [ -n "$(python3 -I "$here/src/orchestration/host/image.py" configure-cache "$daemon_json" 2>/dev/null)" ]; then
+  if [ -n "$(python3 -I "$here/src/orchestration/host/image.py" configure-cache "$daemon_json" 2>/dev/null)" ]; then
     LACKING+=("Docker's build cache")
   fi
 }
@@ -94,6 +99,7 @@ why() {
     jq) echo "the plugins' host stages read their settings with it" ;;
     curl) echo "downloading uv (and what a driver's install hook downloads) when missing" ;;
     docker) echo "sandboxes are containers" ;;
+    python3) echo "install.sh and the host services run on it" ;;
     sysbox-runc) echo "the permissions plugin's docker option runs sandboxes under it" ;;
     *) echo "below 40GB (in $daemon_json), nearly every session start rebuilds the image from scratch" ;;
   esac
@@ -102,18 +108,7 @@ why() {
 step "Checking what the host needs"
 [ "$(uname -s)" = Linux ] || warn "Only Linux hosts are tested; on $(uname -s) some plugins' host stages may not work."
 check_host
-if [ "$(uname -s)" = Linux ] && [ $((${#MISSING[@]} + ${#LACKING[@]})) -gt 0 ]; then
-  gaps=$(printf '%s, ' ${MISSING[@]+"${MISSING[@]}"} ${LACKING[@]+"${LACKING[@]}"}); gaps=${gaps%, }
-  if [ "$(id -u)" = 0 ]; then run_host=("${host_cmd[@]}")
-  elif have sudo && sudo -n true 2>/dev/null; then run_host=(sudo "${host_cmd[@]}")
-  else run_host=()
-  fi
-  if [ ${#run_host[@]} -gt 0 ] && confirm "The host lacks $gaps. Set it up with: $host_hint ?"; then
-    "${run_host[@]}" || die "install-host.sh failed: see the error above."
-    check_host
-  fi
-fi
-for cmd in git jq curl docker; do have "$cmd" && ok "$cmd"; done
+for cmd in $TOOLS; do have "$cmd" && ok "$cmd"; done
 for gap in ${MISSING[@]+"${MISSING[@]}"}; do warn "$gap is missing: $(why "$gap")."; done
 for gap in ${LACKING[@]+"${LACKING[@]}"}; do warn "$gap is not set up: $(why "$gap")."; done
 if have sysbox-runc && have docker && ! sysbox_registered; then
@@ -123,13 +118,7 @@ if have docker && have python3 && ! host_info >/dev/null; then
   warn "docker is installed but its daemon does not answer: start it, and run $host_hint (it sets up claude-sandbox's Docker broker for you)."
 fi
 have flock || warn "flock (util-linux) is missing: the credential proxy (upstream-proxy, the claude agent) needs it."
-if [ ${#MISSING[@]} -gt 0 ]; then
-  if [ "$(uname -s)" = Linux ]; then
-    die "Missing: ${MISSING[*]}. Have them installed as root, then run ./install.sh again:
-   run: $host_hint"
-  fi
-  die "Missing: ${MISSING[*]}. Install them and run ./install.sh again."
-fi
+[ ${#MISSING[@]} = 0 ] || missing_said "${MISSING[*]}"
 if [ ${#LACKING[@]} -gt 0 ]; then
   warn "To set up ${LACKING[*]}, run: $host_hint"
 fi

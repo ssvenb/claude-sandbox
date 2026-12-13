@@ -41,7 +41,7 @@ UNIT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.service")
 AFTER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@:-]*")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
-TOP_KEYS = {"name", "description", "skipFlag", "flags", "launchers", "units"}
+TOP_KEYS = {"name", "description", "flags", "launchers", "units"}
 LAUNCHER_KEYS = {"name", "command"}
 UNIT_KEYS = {"name", "description", "command", "after", "system"}
 FLAG_KEYS = {"name", "value", "help", "unitArgs"}
@@ -126,8 +126,6 @@ def check(path: str, data) -> dict:
     for key in ("name", "description"):
         if key in data:
             _text(path, key, data[key], multiline=True)
-    if "skipFlag" in data:
-        _match(path, "skipFlag", data["skipFlag"], FLAG, "a flag (--name)")
     launchers, units, flags = [], [], []
     for i, la in enumerate(_list(path, "launchers", data.get("launchers", []))):
         where = f"launchers[{i}]"
@@ -165,12 +163,11 @@ def check(path: str, data) -> dict:
             flag["unitArgs"] = {"unit": ua["unit"], "args": args}
         flags.append(flag)
     for what, names in (("launcher", [it["name"] for it in launchers]), ("unit", unit_names),
-                        ("flag", [f["name"] for f in flags] + ([data["skipFlag"]] if "skipFlag" in data else []))):
+                        ("flag", [f["name"] for f in flags])):
         twice = sorted({n for n in names if names.count(n) > 1})
         if twice:
             raise Refused(f"{path}: the {what} {twice[0]} is declared twice")
-    return {"name": data.get("name", ""), "description": data.get("description", ""), "skipFlag": data.get("skipFlag"),
-            "launchers": launchers, "units": units, "flags": flags}
+    return {"name": data.get("name", ""), "description": data.get("description", ""), "launchers": launchers, "units": units, "flags": flags}
 
 
 def load(root: Path) -> list[Driver]:
@@ -192,8 +189,6 @@ def load(root: Path) -> list[Driver]:
     for d in drivers:
         declared = [("launcher", it["name"]) for it in d.get("launchers")] + [("unit", u["name"]) for u in d.get("units")]
         declared += [("flag", f["name"]) for f in d.get("flags")]
-        if d.manifest and d.manifest["skipFlag"]:
-            declared.append(("flag", d.manifest["skipFlag"]))
         for what, name in declared:
             if what == "flag" and name in OWN_FLAGS:
                 raise Refused(f"{d.path} declares the flag {name}, which is install.sh's own")
@@ -223,8 +218,6 @@ def parse(drivers: list[Driver], argv: list[str]) -> Args:
     for d in drivers:
         for f in d.get("flags"):
             by_flag[f["name"]] = (d, f)
-        if d.manifest and d.manifest["skipFlag"]:
-            by_flag[d.manifest["skipFlag"]] = (d, None)
     given: list[tuple[Driver, dict, str]] = []
     i = 0
     while i < len(argv):
@@ -253,9 +246,7 @@ def parse(drivers: list[Driver], argv: list[str]) -> Args:
             i += 1
         elif arg in by_flag:
             d, f = by_flag[arg]
-            if f is None:  # its driver's skip flag (INST-52)
-                a.skip.append(d.name)
-            elif f["value"] is not None:
+            if f["value"] is not None:
                 given.append((d, f, value(f["value"])))
                 i += 1
             else:
@@ -287,8 +278,6 @@ def flags_help(drivers: list[Driver]) -> str:
     """The flags the drivers declare, each with its driver's name and its help (INST-62)."""
     rows = []
     for d in drivers:
-        if d.manifest and d.manifest["skipFlag"]:
-            rows.append((d.manifest["skipFlag"], f"[{d.name}] skip the {d.name} driver: --skip {d.name}"))
         for f in d.get("flags"):
             rows.append((f["name"] + (f" {f['value']}" if f["value"] else ""), f"[{d.name}] {f['help']}".rstrip()))
     if not rows:
@@ -495,9 +484,12 @@ class Install:
         for d, u in units:
             self.register(d, u)
         for d in self.drivers:
+            given = self.args.flags.get(d.name, {})
             for f in d.get("flags"):
-                if f["unitArgs"] and f["name"] in self.args.flags.get(d.name, {}):
-                    self.unit_args(d, f, self.args.flags[d.name][f["name"]])
+                if f["unitArgs"] and f["name"] in given:
+                    self.unit_args(d, f, given[f["name"]])
+                elif f["unitArgs"]:
+                    self.no_unit_args(f)
 
     def register(self, d: Driver, u: dict):
         """One unit, as a user unit of this checkout, or left as the system unit it is (INST-68..75)."""
@@ -550,19 +542,38 @@ class Install:
             text = dropin.read_text().splitlines()
             write(dropin, "\n".join(start + it[len(old):] if it.startswith(old + " ") or it == old else it for it in text) + "\n")
 
+    def dropin(self, f: dict) -> Path:
+        return self.units / f"{f['unitArgs']['unit']}.d" / f"{f['name'][2:]}.conf"
+
     def unit_args(self, d: Driver, f: dict, value: str):
-        """A flag's arguments to its unit's command, in a drop-in later runs keep (INST-29, INST-56)."""
+        """A flag's arguments to its unit's command, in a drop-in of this run's (INST-29): a user unit's
+        alone; a system unit is left as it is, and said (INST-106)."""
         u = d.unit(f["unitArgs"]["unit"])
         name, file = u["name"], self.units / u["name"]
+        if self.has_systemctl and systemctl("cat", name):
+            warn(f"{f['name']} not applied: {name} is a system unit (install-host.sh's), which install.sh leaves as it is.")
+            return
         if not file.is_file():
             warn(f"{f['name']} not applied: {name} is no user unit here.")
             return
         args = [a.replace("{value}", value) for a in f["unitArgs"]["args"]]
-        dropin = self.units / f"{name}.d" / f"{f['name'][2:]}.conf"
+        dropin = self.dropin(f)
         if write(dropin, f"[Service]\nExecStart=\n{exec_start(self.command(d, u['command']), args)}\n"):
             systemctl("--user", "daemon-reload")
             restart(name)
         ok(f"{name}: {f['name']}{' ' + value if f['value'] else ''} ({dropin})")
+
+    def no_unit_args(self, f: dict):
+        """A flag not given this run: the drop-in an earlier run wrote for it removed, and its unit
+        restarted on its own command (INST-102, INST-109)."""
+        name, dropin = f["unitArgs"]["unit"], self.dropin(f)
+        if not (dropin.is_symlink() or dropin.exists()):
+            return
+        dropin.unlink()
+        if (self.units / name).is_file():
+            systemctl("--user", "daemon-reload")
+            restart(name)
+        ok(f"{name}: without {f['name']} (its drop-in {dropin} removed)")
 
 
 # --- install-host.sh ----------------------------------------------------------------------------------

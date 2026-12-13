@@ -10,7 +10,7 @@ import pytest
 from interfaces.driver.host import installer
 
 WEB_LIKE = {
-    "name": "w", "description": "a server", "skipFlag": "--no-w",
+    "name": "w", "description": "a server",
     "flags": [{"name": "--bind", "value": "HOST", "help": "listen on HOST",
                "unitArgs": {"unit": "w.service", "args": ["--bind", "{value}"]}},
               {"name": "--fast", "help": "a switch"}],
@@ -33,7 +33,7 @@ def drivers(tmp_path, **manifests):
 
 def test_a_manifest_is_taken_with_its_defaults():
     m = installer.check("d.json", {"units": [{"name": "u.service", "command": "serve.sh"}]})
-    assert m["launchers"] == [] and m["flags"] == [] and m["skipFlag"] is None
+    assert m["launchers"] == [] and m["flags"] == []
     assert m["units"] == [{"name": "u.service", "description": "u.service", "command": "serve.sh", "after": [], "system": False}]
     assert installer.check("d.json", WEB_LIKE)["flags"][1] == {"name": "--fast", "value": None, "help": "a switch", "unitArgs": None}
 
@@ -54,7 +54,7 @@ def test_a_manifest_is_taken_with_its_defaults():
     ({"flags": [{"name": "bind"}]}, "flags[0].name is not a flag"),
     ({"flags": [{"name": "--b", "value": ""}]}, "flags[0].value is empty"),
     ({"flags": [{"name": "--b", "unitArgs": {"unit": "other.service", "args": []}}]}, "none of this driver's units"),
-    ({"skipFlag": "no-x"}, "skipFlag is not a flag"),
+    ({"skipFlag": "--no-x"}, "the manifest has no key skipFlag"),  # no flag of its own skips a driver: --skip does
     ({"launchers": [{"name": "x", "command": "a"}, {"name": "x", "command": "b"}]}, "the launcher x is declared twice"),
     ({"units": [{"name": "u.service", "command": "a"}],
       "flags": [{"name": "--a", "unitArgs": {"unit": "u.service", "args": []}},
@@ -82,7 +82,6 @@ def test_a_driver_without_a_manifest_is_one_that_gets_nothing(tmp_path):
     ({"launchers": [{"name": "x", "command": "a"}]}, {"launchers": [{"name": "x", "command": "b"}]}, "the launcher x"),
     ({"units": [{"name": "u.service", "command": "a"}]}, {"units": [{"name": "u.service", "command": "b"}]}, "the unit u.service"),
     ({"flags": [{"name": "--x"}]}, {"flags": [{"name": "--x"}]}, "the flag --x"),
-    ({"skipFlag": "--x"}, {"flags": [{"name": "--x"}]}, "the flag --x"),
 ])
 def test_what_two_drivers_declare_both_is_refused_naming_both(tmp_path, a, b, says):
     """INST-60."""
@@ -97,7 +96,7 @@ def test_a_driver_may_not_declare_one_of_install_sh_s_own_flags(tmp_path, flag):
         drivers(tmp_path, a={"flags": [{"name": flag}]})
 
 
-# --- install.sh's arguments (INST-26, INST-52, INST-53, INST-55, INST-61, INST-62) ----------------------
+# --- install.sh's arguments (INST-26, INST-53, INST-55, INST-61, INST-62) ----------------------------
 
 @pytest.fixture
 def two(tmp_path):
@@ -113,10 +112,9 @@ def test_install_sh_s_own_arguments_and_the_drivers_flags(two):
     assert "YES=1 DEV=1 LAUNCHERS=0 HELP=0 GROUP=g" in plan and "PROJECTS=(p1 p2)" in plan
 
 
-def test_skip_names_a_driver_and_a_skip_flag_is_skip_with_its_driver(two):
-    """INST-26, INST-52."""
+def test_skip_names_a_driver(two):
+    """INST-26."""
     assert installer.parse(two, ["--skip", "o", "--skip", "bare"]).skip == ["o", "bare"]
-    assert installer.parse(two, ["--no-w"]).skip == ["w"]
 
 
 def test_skip_with_a_driver_that_is_not_there_is_refused_naming_those_there(two):
@@ -127,14 +125,15 @@ def test_skip_with_a_driver_that_is_not_there_is_refused_naming_those_there(two)
 
 def test_a_skipped_drivers_flag_is_ignored_and_said(two):
     """INST-55."""
-    a = installer.parse(two, ["--bind", "h", "--no-w", "--other", "o"])
+    a = installer.parse(two, ["--bind", "h", "--skip", "w", "--other", "o"])
     assert a.flags == {"o": {"--other": "o"}}
     assert a.ignored == ["--bind is the w driver's, which is skipped: ignored."]
 
 
 @pytest.mark.parametrize("argv, says", [
     (["--nope"], "Unknown argument: --nope"),
-    (["--no-web"], "Unknown argument: --no-web"),  # no driver here declares it
+    (["--no-web"], "Unknown argument: --no-web"),  # no driver declares a flag that skips it
+    (["--no-w"], "Unknown argument: --no-w"),
     (["--bind"], "--bind needs HOST."),
     (["--skip"], "--skip needs a driver's name."),
     (["--group"], "--group needs a project group's name."),
@@ -148,7 +147,6 @@ def test_an_argument_that_is_nobodys_is_a_usage_error(two, argv, says):
 def test_help_lists_every_drivers_flag_with_its_driver_and_help(two):
     """INST-62."""
     text = installer.flags_help(two)
-    assert "  --no-w" in text and "[w] skip the w driver: --skip w" in text
     assert "--bind HOST" in text and "[w] listen on HOST" in text and "[w] a switch" in text
     assert "--other X" in text and "[o]" in text
 

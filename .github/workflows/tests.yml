@@ -23,6 +23,7 @@ jobs:
       page: ${{ steps.filter.outputs.page }}
       browser: ${{ steps.filter.outputs.browser }}
       image: ${{ steps.filter.outputs.image }}
+      spec: ${{ steps.filter.outputs.spec }}
     steps:
       - uses: actions/checkout@v5
       - uses: dorny/paths-filter@v3
@@ -110,6 +111,13 @@ jobs:
               - src/interfaces/*/container/**
               - plugins/**
               - agents/**
+            # The requirements' model check (SPEC-10): the requirements, the models, the check's own
+            # code (spec/), and this workflow; on no other pull request.
+            spec:
+              - spec/REQUIREMENTS.md
+              - spec/SECURITY.md
+              - spec/**
+              - .github/workflows/tests.yml
 
   lint:
     name: Lint (ruff)
@@ -244,3 +252,20 @@ jobs:
         env:
           SANDBOX_E2E_IMAGE: claude-agent:${{ matrix.agent }}
           SANDBOX_E2E_AGENT: ${{ matrix.agent }}
+
+  # The requirements' model check (REQUIREMENTS.md, "The requirements' formal model"; FORMAL_MODEL.md):
+  # the check's own tests, then each model under spec/models against the requirements, with the Z3
+  # the spec group pins (pyproject.toml, its checksum in uv.lock). Ten minutes at most (SPEC-25).
+  spec:
+    name: Requirements' model check (Z3)
+    needs: changes
+    if: needs.changes.outputs.spec == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv run --frozen --group spec pytest -q -rs spec
+      - run: uv run --frozen --only-group spec python -I spec/check.py

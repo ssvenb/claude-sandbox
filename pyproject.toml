@@ -20,6 +20,9 @@ dev = [
     "playwright>=1.45",  # web/tests/e2e/test_ui.py; then `uv run playwright install chromium`
     "ruff==0.17.7",  # CI lints with it (the lint job)
 ]
+# The requirements' model check (spec/, FORMAL_MODEL.md): the Z3 solver, its version pinned here and its
+# checksum in uv.lock; the check runs the wheel's z3 binary on SMT-LIB text alone.
+spec = ["z3-solver==4.15.4.0"]
 
 [tool.uv]
 package = false  # an application run from its checkout (run.sh, drivers/web/main.py), not a library

@@ -443,7 +443,7 @@ def test_the_example_coder_does_only_what_was_asked():
 def test_the_example_coder_implements_its_branch_document_changes_before_the_task():
     """ORC-131."""
     before = " ".join(_section(_briefing("coder"), "## Before you start", "## Scope").split())
-    assert "`git diff origin/HEAD...HEAD -- REQUIREMENTS.md SECURITY.md ARCHITECTURE.md`" in before
+    assert "`git diff origin/HEAD...HEAD -- spec/REQUIREMENTS.md spec/SECURITY.md spec/ARCHITECTURE.md`" in before
     assert "uncommitted changes to them too" in before
     assert ("If there are any, implement them first, and only then the task's message: every added or changed "
             "requirement, security rule or architectural decision") in before
@@ -510,3 +510,14 @@ def test_the_example_orchestrator_starts_every_session_at_low_effort():
     assert "Start every session at `low` effort: always set `start_session`'s `effort`" in effort
     assert "Pick `medium` for a larger bug fix or a smaller feature, `high` only for a large refactor" in effort
     assert "anything but low, and why" in effort and "leave `effort` out" not in briefing
+
+
+def test_the_example_orchestrator_and_requirements_engineer_change_architecture_md_only_on_the_users_word():
+    """ARCHITECTURE.md changes only when the user explicitly says so: the requirements engineer asks rather
+    than changing it, and the orchestrator tells its sessions so and agrees to no change of it for the user."""
+    engineer = " ".join(_briefing("requirements-engineer").split())
+    assert "Change `ARCHITECTURE.md` only when the user explicitly says so: where the requirements leave it stale, name what and ask." in engineer
+    assert "Bring `ARCHITECTURE.md` and `SECURITY.md` in line" not in engineer
+    lead = " ".join(_briefing("lead").split())
+    assert ("`ARCHITECTURE.md` is changed only when the user explicitly says so: tell every session that, and never agree "
+            "to a change of it on the user's behalf.") in lead

@@ -48,13 +48,19 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 ## Installation and running › install-host.sh
 
 - **INST-13** The sandbox shall not require user NAME to be in the `docker` group.
-- **INST-14** Where `--remove-from-docker-group` is given, install-host.sh shall remove user NAME from the `docker` group.
+- **INST-14** Where `--remove-from-docker-group` is given, install-host.sh shall, in a run as root that none of INST-10, INST-59, INST-78 has stopped, remove user NAME from the `docker` group.
 - **INST-17** install-host.sh shall need nothing from the checkout's environment (only the system's `python3 -I`), so that root can run it from a copy it owns, a release or a pinned ref rather than from a checkout NAME can write.
 - **INST-81** install-host.sh shall run no driver's code as root: drivers have no hook of their own in it.
 - **INST-82** install-host.sh shall take the units it registers from the driver manifests of the copy it runs from, never from `--checkout DIR`, which NAME can write.
 - **INST-83** install-host.sh shall write each system unit of a driver to run as NAME (`User=NAME`), taking nothing from the driver's manifest but the unit's name, description, command (a path inside the driver's directory) and the units it starts after.
 - **INST-85** If the checkout directory install-host.sh builds a system unit's command from is not an absolute path, then install-host.sh shall stop with an error message before writing any unit, checked where the unit's command is built and not only where `--checkout DIR` is read: an absolute command keeps systemd's prefixes (`+`, `!`, …) out of `ExecStart=`.
 - **INST-97** The polkit rule install-host.sh writes (INST-96) shall grant NAME only the verb `restart` of `org.freedesktop.systemd1.manage-units`, only for the system units its own copy's manifests mark `system`, which already run as NAME: not start, stop, enable or any other unit, and with the user and units JSON-quoted.
+
+## Installation and running › install.sh
+
+- **INST-30** Where `--bind HOST` is given to install.sh and the web driver is not skipped and its unit is a user unit, the web driver shall, in a run without `--help` that none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61 has stopped, run its service without a login (the server's `--insecure-no-login`, WEB-14).
+- **INST-106** Where `--bind` is given to install.sh, the web driver is not skipped and its unit is a system unit, install.sh shall say that `--bind` is not applied and go on.
+- **INST-102** Where `--bind` is not given to install.sh and the web driver is not skipped and its unit is a user unit, the web driver shall, in a run without `--help` that none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61 has stopped, run its service with the login on, whatever an earlier run was given: the web UI is off loopback without a login only while the last run of install.sh that passed its checks was given `--bind`.
 
 ## Authentications › The authentication file
 

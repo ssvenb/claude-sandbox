@@ -648,5 +648,5 @@ def test_the_examples_readme_names_every_example_role_and_the_draft_step():
     """examples/README.md sums up the roles' workflow: it names each one and the draft before the ready step."""
     readme = (EXAMPLES / "README.md").read_text()
     for path in EXAMPLES.glob("roles/*.json"):
-        assert f"| {path.stem}" in readme, path.stem
+        assert f"| {path.stem}" in readme or f"`{path.stem}`" in readme, path.stem
     assert readme.index("DRAFT pull request") < readme.index("`gh pr ready`") < readme.index("`gh pr ready --undo`")

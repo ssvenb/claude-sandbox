@@ -83,7 +83,7 @@ class Host:
         for tool in missing:
             (self.stubs / tool).unlink()
         self.logfile.write_text("")
-        env = {**(env or {}), "HOME": str(self.tmp / "home"), "PATH": f"{self.stubs}:{self.system}",
+        env = {**(env or {}), "HOME": str(self.tmp / "home"), "PATH": (env or {}).get("PATH", f"{self.stubs}:{self.system}"),
                "DOCKER_DAEMON_JSON": str(self.daemon), "LANG": "C.UTF-8", "CLAUDE_SANDBOX_BROKER": "",
                "SYSTEMD_RUNTIME_DIR": str(self.systemd), "SYSTEMD_UNIT_DIR": str(self.units),
                "SANDBOX_BROKER_DIR": str(self.broker), "POLKIT_RULES_DIR": str(self.polkit)}
@@ -497,6 +497,7 @@ def environment_file(host):
 
 
 def test_it_writes_the_environment_file_for_the_user_alone_with_path_and_the_sandboxs_settings_as_they_are(host):
+    """Values without a line break, spaces and all, are written as they are (INST-140)."""
     done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers",
                     env={"SANDBOX_PROJECTS_DIR": "/p a/b=c $HOME 'q'", "SANDBOX_AUTH_FILE": "/auth.json",
                          "SANDBOX_DELEGATION_DIR": "", "SANDBOX_ROLES_FILE": "/not/this"})
@@ -506,6 +507,18 @@ def test_it_writes_the_environment_file_for_the_user_alone_with_path_and_the_san
                                              "SANDBOX_AUTH_FILE=/auth.json", "SANDBOX_DELEGATION_DIR="]
     assert oct(file.stat().st_mode & 0o777) == "0o600"
     assert not list(file.parent.glob(".environment.*"))  # nothing left of its writing
+
+
+@pytest.mark.parametrize("name", ["PATH", "SANDBOX_PROJECTS_DIR", "SANDBOX_AUTH_FILE", "SANDBOX_DELEGATION_DIR"])
+@pytest.mark.parametrize("brk", ["\n", "\r"])
+def test_a_value_with_a_line_break_stops_install_sh_naming_it_and_leaves_the_environment_file(host, name, brk):
+    """INST-140: no value may add a line to the environment file."""
+    environment_file(host).parent.mkdir(parents=True)
+    environment_file(host).write_text("PATH=/kept\n")
+    value = f"{host.stubs}:{host.system}:/odd{brk}PATH=/evil" if name == "PATH" else f"/x{brk}PATH=/evil"
+    done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", env={name: value})
+    assert done.returncode == 1 and name in done.stderr, done.stdout + done.stderr
+    assert environment_file(host).read_text() == "PATH=/kept\n"
 
 
 def test_a_second_run_writes_the_environment_file_anew_from_its_own_environment(host):

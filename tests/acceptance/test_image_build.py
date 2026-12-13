@@ -99,16 +99,20 @@ class Session:
     def __init__(self, sb, docker: Docker, projects: Path):
         self.sb, self.docker, self.projects = sb, docker, projects
         self.checkout = REPO
+        self.group_names = ()
 
     def project(self, name: str, config=None) -> Path:
         """A project's file, in the projects' directory, `config` (BASE) its configuration."""
         self.sb.config(config or BASE)
         path = self.projects / f"{name}.json"
         shutil.copy(self.sb.tmp / "project.json", path)
+        if self.group_names:  # the configuration written again names the groups there were
+            self.groups(*self.group_names)
         return path
 
     def groups(self, *names: str) -> None:
         """The project groups the sandbox's settings name (each with the group's settings of BASE)."""
+        self.group_names = names
         settings = self.sb.tmp / "settings.json"
         data = json.loads(settings.read_text())
         data["groups"] = sorted(names)

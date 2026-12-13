@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 DOCS = ("REQUIREMENTS.md", "SECURITY.md")
+DOCS_DIR = "spec"  # where DOCS live, under the root
 QUERY_SECONDS = 60  # SPEC-23
 TOTAL_SECONDS = 600  # SPEC-25
 ID = re.compile(r"[A-Z]+-\d+")
@@ -398,7 +399,7 @@ def main(argv=None) -> int:
     solver = Solver(a.z3, a.query_seconds, a.total_seconds)
     reqs, headings, failures = {}, {}, []
     for doc in DOCS:
-        found, headings[doc] = requirements(doc, (a.root / doc).read_text())
+        found, headings[doc] = requirements(doc, (a.root / DOCS_DIR / doc).read_text())
         for r in found:
             if r.id in reqs:
                 failures.append(f"{doc}: {r.id} is the ID of more than one requirement")

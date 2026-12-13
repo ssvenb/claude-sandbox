@@ -443,7 +443,7 @@ def test_the_example_coder_does_only_what_was_asked():
 def test_the_example_coder_implements_its_branch_document_changes_before_the_task():
     """ORC-131."""
     before = " ".join(_section(_briefing("coder"), "## Before you start", "## Scope").split())
-    assert "`git diff origin/HEAD...HEAD -- REQUIREMENTS.md SECURITY.md ARCHITECTURE.md`" in before
+    assert "`git diff origin/HEAD...HEAD -- spec/REQUIREMENTS.md spec/SECURITY.md spec/ARCHITECTURE.md`" in before
     assert "uncommitted changes to them too" in before
     assert ("If there are any, implement them first, and only then the task's message: every added or changed "
             "requirement, security rule or architectural decision") in before

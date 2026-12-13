@@ -167,7 +167,7 @@ See [SECURITY.md](SECURITY.md) for how the file is written and read (INST-93..IN
 - **CFG-11** Where `PROJECT_CONFIG_FILE` is set, run.sh shall use the file it names as the project file.
 - **CFG-12** The sandbox shall treat every key of the project file but `group` as optional.
 - **CFG-17** A plugin that reads config shall work without a project file.
-- **CFG-13** The sandbox shall pass nothing in the project file to the container by itself; only what a plugin hands over via `pass_*` shall cross over. See [.claude-sandbox.example.json](.claude-sandbox.example.json).
+- **CFG-13** The sandbox shall pass nothing in the project file to the container by itself; only what a plugin hands over via `pass_*` shall cross over. See [.claude-sandbox.example.json](../.claude-sandbox.example.json).
 - **CFG-18** If a project file sets `agent`, `agentVersion` or a profile setting (SET-46), or `settings.json` sets a profile setting outside a profile, then the sandbox shall refuse the file, naming the key.
 - **CFG-19** If a project file names no `group`, or a group not among the system's `groups`, then run.sh shall refuse the run and the web UI server shall refuse to save the file.
 

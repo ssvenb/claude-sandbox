@@ -41,7 +41,7 @@ DOC = """# Requirements
 def ref(rid, root):
     reqs = {}
     for doc in check.DOCS:
-        for r in check.requirements(doc, (root / doc).read_text())[0]:
+        for r in check.requirements(doc, (root / check.DOCS_DIR / doc).read_text())[0]:
             reqs[r.id] = r
     return f"{rid}@{reqs[rid].hash}"
 
@@ -49,8 +49,9 @@ def ref(rid, root):
 def run(tmp_path, capsys, model, doc=DOC, *args):
     """The check on a model of DOC's Area › Part: its status, stdout and stderr. In the model,
     {AA-01} stands for AA-01's reference."""
-    (tmp_path / "REQUIREMENTS.md").write_text(doc)
-    (tmp_path / "SECURITY.md").write_text("# Security\n")
+    (tmp_path / "spec").mkdir(exist_ok=True)
+    (tmp_path / "spec/REQUIREMENTS.md").write_text(doc)
+    (tmp_path / "spec/SECURITY.md").write_text("# Security\n")
     model = re.sub(r"\{([A-Z]+-\d+)\}", lambda m: ref(m.group(1), tmp_path), model)
     (tmp_path / "m.smt2").write_text(model)
     status = check.main(["--root", str(tmp_path), "--z3", Z3, *args, str(tmp_path / "m.smt2")])
@@ -101,8 +102,9 @@ def test_spec_05_a_reference_not_of_the_form_id_at_hash_fails_naming_file_and_li
 
 
 def test_spec_04_the_hash_command_gives_each_requirements_reference(tmp_path, capsys):
-    (tmp_path / "REQUIREMENTS.md").write_text(DOC)
-    (tmp_path / "SECURITY.md").write_text("")
+    (tmp_path / "spec").mkdir(exist_ok=True)
+    (tmp_path / "spec/REQUIREMENTS.md").write_text(DOC)
+    (tmp_path / "spec/SECURITY.md").write_text("")
     assert check.main(["--root", str(tmp_path), "--hash", "AA-01"]) == 0
     assert capsys.readouterr().out.strip() == f"AA-01@{check.digest('When `a`, the thing shall do x.')}"
 
@@ -142,7 +144,7 @@ def test_spec_10_11_ci_runs_the_check_on_exactly_the_requirements_the_models_its
     workflow = (REPO / ".github/workflows/tests.yml").read_text()
     spec = workflow[workflow.index("            spec:\n"):]
     spec = spec[:spec.index("\n            #")] if "\n            #" in spec else spec[:spec.index("\n\n")]
-    assert re.findall(r"- (\S+)", spec) == ["REQUIREMENTS.md", "SECURITY.md", "spec/**", ".github/workflows/tests.yml"]
+    assert re.findall(r"- (\S+)", spec) == ["spec/REQUIREMENTS.md", "spec/SECURITY.md", "spec/**", ".github/workflows/tests.yml"]
     job = workflow[workflow.index("\n  spec:\n"):]
     job = job[:job.index("\n\n  ", 1)] if "\n\n  " in job[1:] else job
     assert "needs: changes" in job and "if: needs.changes.outputs.spec == 'true'" in job
@@ -289,9 +291,9 @@ def test_the_installers_model_passes_on_the_repositorys_requirements(capsys):
 
 
 def copy_repo(tmp_path):
-    for doc in check.DOCS:
-        shutil.copy(REPO / doc, tmp_path / doc)
     (tmp_path / "spec/models").mkdir(parents=True)
+    for doc in check.DOCS:
+        shutil.copy(SPEC / doc, tmp_path / "spec" / doc)
     shutil.copy(SPEC / "models/installer.smt2", tmp_path / "spec/models/installer.smt2")
     return tmp_path
 
@@ -302,9 +304,9 @@ def test_restoring_an_old_contradictory_wording_fails_with_the_ids_and_a_situati
     root = copy_repo(tmp_path)
     old = ("When install.sh is run without `--bind` after a run with it, the web driver shall keep its service "
            "listening on the HOST the last `--bind` gave.")
-    text = (root / "REQUIREMENTS.md").read_text()
+    text = (root / "spec/REQUIREMENTS.md").read_text()
     anchor = text.index("- **INST-109**")
-    (root / "REQUIREMENTS.md").write_text(text[:anchor] + f"- **INST-56** {old}\n" + text[anchor:])
+    (root / "spec/REQUIREMENTS.md").write_text(text[:anchor] + f"- **INST-56** {old}\n" + text[anchor:])
     with open(root / "spec/models/installer.smt2", "a") as model:
         model.write(f"(clause INST-56@{check.digest(old)} (and web-applies (not bind) prev-bind) (listen host))\n")
     assert check.main(["--root", str(root), "--z3", Z3]) == 1
@@ -319,8 +321,8 @@ def test_restoring_an_old_contradictory_wording_fails_with_the_ids_and_a_situati
 
 def test_changing_a_modelled_requirement_fails_until_its_clause_is_checked(tmp_path, capsys):
     root = copy_repo(tmp_path)
-    text = (root / "REQUIREMENTS.md").read_text()
-    (root / "REQUIREMENTS.md").write_text(text.replace("shall restart Docker only right after finding no container running",
+    text = (root / "spec/REQUIREMENTS.md").read_text()
+    (root / "spec/REQUIREMENTS.md").write_text(text.replace("shall restart Docker only right after finding no container running",
                                                        "shall restart Docker only after finding no container running"))
     assert check.main(["--root", str(root), "--z3", Z3]) == 1
     assert re.search(r"INST-15: the reference's hash \w{12} is not its text's \w{12} \(SPEC-13\)", capsys.readouterr().err)

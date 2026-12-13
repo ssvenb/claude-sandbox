@@ -114,8 +114,8 @@ jobs:
             # The requirements' model check (SPEC-10): the requirements, the models, the check's own
             # code (spec/), and this workflow; on no other pull request.
             spec:
-              - REQUIREMENTS.md
-              - SECURITY.md
+              - spec/REQUIREMENTS.md
+              - spec/SECURITY.md
               - spec/**
               - .github/workflows/tests.yml
 

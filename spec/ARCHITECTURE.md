@@ -1,7 +1,7 @@
 # Architecture of claude-sandbox
 
-How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.md); how to start, in [README.md](README.md).
-[tests/test_architecture.py](tests/test_architecture.py) and [tests/test_manifests.py](tests/test_manifests.py) hold the code to these rules.
+How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.md); how to start, in [README.md](../README.md).
+[tests/test_architecture.py](../tests/test_architecture.py) and [tests/test_manifests.py](../tests/test_manifests.py) hold the code to these rules.
 
 ## Rules
 

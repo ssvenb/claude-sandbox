@@ -9,7 +9,7 @@ the agent to a branch, mounting your `~/.claude` — lives in **plugins** that c
 individually. With the defaults, the GitHub App private key never leaves your machine — tokens are
 minted and refreshed on the host, and the container only sees the current short-lived installation
 token — and each run works on its own
-`<prefix>/<yyyymmdd>-<RUN_ID>` branch, the only one its git pushes — a guardrail: everything inside the container is the agent's, and only what crosses to the host is a boundary (see [Security model](SECURITY.md#security-model)).
+`<prefix>/<yyyymmdd>-<RUN_ID>` branch, the only one its git pushes — a guardrail: everything inside the container is the agent's, and only what crosses to the host is a boundary (see [Security model](spec/SECURITY.md#security-model)).
 
 ## Quick start
 
@@ -68,4 +68,4 @@ whoever starts them, and refuse to start without it: run `./install.sh` again af
 `run.sh` in a terminal reads no such file: its runs take that terminal's environment.
 
 How it works, how to configure it, its plugins, agents, web UI and security model:
-[ARCHITECTURE.md](ARCHITECTURE.md).
+[ARCHITECTURE.md](spec/ARCHITECTURE.md).

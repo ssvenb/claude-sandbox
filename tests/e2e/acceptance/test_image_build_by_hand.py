@@ -36,7 +36,15 @@ def has(image: str, recipe: str) -> bool:
 
 
 @pytest.fixture(scope="module")
-def by_hand():
+def job_image():
+    """The job's image (SANDBOX_E2E_IMAGE) by its id, taken before a build by hand moves its tag."""
+    image_id = docker("image", "inspect", "--format", "{{.Id}}", BASE).stdout.strip()
+    assert image_id, f"no image {BASE}"
+    return image_id
+
+
+@pytest.fixture(scope="module")
+def by_hand(job_image):
     """INST-37's command, word for word. It names claude-agent:claude, which may be the job's own
     image (SANDBOX_E2E_IMAGE): that tag goes back where it was afterwards."""
     before = docker("image", "inspect", "--format", "{{.Id}}", "claude-agent:claude").stdout.strip()
@@ -82,9 +90,9 @@ def test_inst38_an_empty_build_tools_installs_no_recipe_tool():
         docker("rmi", tag)
 
 
-def test_inst47_every_recipe_named_is_installed():
+def test_inst47_every_recipe_named_is_installed(job_image):
     """INST-47: BUILD_TOOLS naming every recipe (the job's image): each one's tools are in it."""
-    missing = [r for r in RECIPES if not has(BASE, r)]
+    missing = [r for r in RECIPES if not has(job_image, r)]
     assert missing == [], f"named in BUILD_TOOLS but not installed: {missing}"
 
 

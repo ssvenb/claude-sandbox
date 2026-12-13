@@ -1,0 +1,127 @@
+"""Fixtures of the command line driver's acceptance tests: run.sh itself, in terminals of the test's
+own (a pty) or from a script, against a stand-in docker and a session daemon of the test's own."""
+import fcntl
+import json
+import os
+import pty
+import select
+import struct
+import subprocess
+import termios
+import time
+
+import pytest
+from support.harness import REPO, host_environment
+
+from interfaces.driver.host import sessions
+
+# The agent in its container, stood in for: it says it is up, says back what it is told, and leaves
+# with status 5 when told "bye".
+AGENT = 'echo "agent up"; while read -r line; do echo "you said: $line"; [ "$line" != bye ] || exit 5; done'
+BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
+
+
+class Terminal:
+    """`argv` running in a terminal of the test's own: what it shows, what is typed, its end."""
+
+    def __init__(self, argv, env, cwd):
+        self.ours, theirs = pty.openpty()
+        fcntl.ioctl(self.ours, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+        self.proc = subprocess.Popen([str(a) for a in argv], stdin=theirs, stdout=theirs, stderr=theirs, env=env, cwd=cwd,
+                                     start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+        os.close(theirs)
+        self.shown = ""
+
+    def until(self, text, within=30):
+        end = time.monotonic() + within
+        while text not in self.shown:
+            ready, _, _ = select.select([self.ours], [], [], max(0, end - time.monotonic()))
+            if not ready:
+                raise AssertionError(f"no {text!r} in what the terminal shows:\n{self.shown}")
+            try:
+                data = os.read(self.ours, 65536)
+            except OSError:
+                data = b""
+            if not data:
+                raise AssertionError(f"it ended without {text!r}:\n{self.shown}")
+            self.shown += data.decode(errors="replace")
+        return self.shown
+
+    def type(self, data):
+        os.write(self.ours, data)
+
+    def ended(self, within=30):
+        end = time.monotonic() + within
+        while self.proc.poll() is None and time.monotonic() < end:
+            if select.select([self.ours], [], [], 0.05)[0]:
+                try:
+                    self.shown += os.read(self.ours, 65536).decode(errors="replace")
+                except OSError:
+                    pass
+        return self.proc.wait(1)
+
+    def close(self):
+        os.close(self.ours)
+        self.ours = None
+        return self.proc.wait(30)
+
+
+@pytest.fixture
+def state(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "daemon-home"))
+    host_environment(tmp_path / "daemon-home", os.environ)
+    yield tmp_path / "state"
+    quiet = sessions.connect(tmp_path / "state/claude-sandbox/sessions")
+    quiet.spawn = False
+    for s in quiet.list() if (quiet.dir / "daemon.sock").exists() else []:
+        quiet.remove(s["id"])
+    quiet.shutdown()
+
+
+@pytest.fixture
+def cli(sb, state):
+    """`cli.terminal(*args)`: run.sh in a new terminal; `cli.script(*args)`: run.sh from a script;
+    `cli.listed()`: the rows of `run.sh --list`; `cli.held`: the session daemon's client."""
+    fake = sb.docker(on_start=AGENT)
+    auth = sb.tmp / "auth.json"
+    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    auth.chmod(0o600)
+    sb.env.update(SANDBOX_AUTH_FILE=str(auth), XDG_STATE_HOME=str(state), SANDBOX_SESSIONS_IDLE="30", TERM="xterm")
+    host_environment(sb.home, sb.env)
+    sb.config(BASE)
+    opened = []
+
+    class Cli:
+        held = sessions.connect(state / "claude-sandbox/sessions")
+        docker = fake
+        cwd = sb.cwd
+
+        @staticmethod
+        def env(**more):
+            return sb._env(more)
+
+        @staticmethod
+        def terminal(*args, cwd=None, **env):
+            opened.append(Terminal([REPO / "run.sh", *args], sb._env(env), cwd or sb.cwd))
+            return opened[-1]
+
+        @staticmethod
+        def script(*args, input="", **env):
+            return subprocess.run([REPO / "run.sh", *args], env=sb._env(env), cwd=sb.cwd, input=input,
+                                  capture_output=True, text=True, timeout=90)
+
+        @staticmethod
+        def listed():
+            done = Cli.script("--list")
+            assert done.returncode == 0, done.stderr
+            return [line.split() for line in done.stdout.splitlines()[1:]]
+
+        @staticmethod
+        def starts():
+            return [c[0] for c in fake.calls()].count("start")
+    yield Cli
+    for t in opened:
+        if t.proc.poll() is None:
+            t.proc.kill()
+        if t.ours is not None:
+            os.close(t.ours)

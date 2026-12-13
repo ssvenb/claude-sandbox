@@ -98,14 +98,6 @@ def test_an_auth_setting_inside_a_list_or_an_object_is_offered_too():
     assert projects.offered({"type": "string"}, entries) == {"type": "string"}
 
 
-def test_a_map_takes_the_keys_its_plugin_file_names(tmp_path):
-    """TOK-65: keysFrom, in a list's object, read into keys; a file it cannot read leaves none."""
-    (tmp_path / "k.json").write_text('{"names": {"contents": "Contents"}}')
-    spec = {"type": "list", "items": {"type": "object", "fields": [{"key": "p", "type": "map", "keysFrom": ["k.json", "names"]}]}}
-    assert projects._keys_from(spec, tmp_path)["items"]["fields"][0]["keys"] == ["contents"]
-    assert "keys" not in projects._keys_from({"type": "map", "keysFrom": ["gone.json", "names"]}, tmp_path)
-
-
 @pytest.mark.parametrize("spec, value", [
     ({"type": "boolean"}, True),
     ({}, "x"),

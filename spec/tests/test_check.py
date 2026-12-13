@@ -356,3 +356,18 @@ def test_the_pinned_solver_is_the_one_pyproject_names():
     pinned = re.search(r'z3-solver==([\d.]+)', (REPO / "pyproject.toml").read_text()).group(1)
     said = subprocess.run([Z3, "--version"], capture_output=True, text=True).stdout
     assert said.startswith(f"Z3 version {'.'.join(pinned.split('.')[:3])}")
+
+
+def test_only_spec_models_area_area_smt2_is_checked_and_stray_smt2_files_are_ignored(tmp_path, capsys):
+    (tmp_path / "spec").mkdir()
+    (tmp_path / "spec/REQUIREMENTS.md").write_text(DOC)
+    (tmp_path / "spec/SECURITY.md").write_text("# Security\n")
+    models = tmp_path / "spec/models"
+    for rel in ["area/area.smt2", "foo.smt2", "area/extra.smt2", "area/deep/deep.smt2", "a/b/b.smt2"]:
+        (models / rel).parent.mkdir(parents=True, exist_ok=True)
+        (models / rel).write_text("(oops")
+    assert check.main(["--root", str(tmp_path), "--z3", Z3]) == 1
+    err = capsys.readouterr().err
+    assert "spec/models/area/area.smt2" in err
+    for stray in ["foo.smt2", "extra.smt2", "deep.smt2", "b.smt2"]:
+        assert stray not in err

@@ -44,6 +44,28 @@ def ready() -> bool:
         return False
 
 
+def pairs(build_args: list[str]) -> list[tuple[str, str]]:
+    """`--build-arg NAME=VALUE` pairs as (NAME, VALUE)."""
+    return [tuple(a.split("=", 1)) for a in build_args[1::2]]
+
+
+def arg_label(arg: str) -> str:
+    """The label an image records a kept build arg's value under."""
+    return f"claude-sandbox.arg.{arg.lower()}"
+
+
+def kept(build_args: list[str], keep, images: list) -> list[str]:
+    """`build_args`, each one in `keep` that is empty taking the value `images` (the image under its
+    tag) was built with, where it records one."""
+    recorded = next((i["labels"] for i in images), {})
+    out = []
+    for k, v in pairs(build_args):
+        if k in keep and not v:
+            v = recorded.get(arg_label(k), "")
+        out += ["--build-arg", f"{k}={v}"]
+    return out
+
+
 class Host:
     """The host's Docker for one run: install-host.sh's broker where there is one, this user's own
     otherwise, as `env` (the host stage's) says."""
@@ -56,32 +78,37 @@ class Host:
         return self.docker.describe()
 
     def run(self, run_id: str, *, agent: str, kind: str, name: str, current, build_args: list[str], spec: list[str],
-            env: dict, tty: bool, file: str = "") -> int:
+            env: dict, tty: bool, file: str = "", keep: tuple = ()) -> int:
         """The run's container, from the image of `agent` and the project (`kind` "project") or
         project group ("group") `name`, built with `build_args` (`--build-arg NAME=VALUE` pairs):
         with what `spec` hands it (spec.py's entries) over `env`, its own. Its exit status, or the
         build's when that failed. `file`: a project's file, which its image's labels name.
         `current(kind, name, file)`: whether a project (its name, and its file where the image names
-        one) or project group is still there (its images are old images once it is not). A refusal
-        of Docker's is a Die."""
+        one) or project group is still there (its images are old images once it is not). `keep`:
+        the build args whose empty value means the value the image under its tag was built with
+        (labelled so), such as a CLI version the registry did not name (SET-72). A refusal of
+        Docker's is a Die."""
         docker = self.docker
         image = image_tag(agent, kind, name)
-        # Nothing it is built from changed since it was: no build at all, which on a slow disk spares
-        # minutes of context transfer and cache checks. Asked under the lock, as another session
-        # may just have built it.
-        digest = image_inputs(SANDBOX, build_args)
         try:
             with build_lock(lock_file(self.env), say=say):
                 try:
-                    if any(i["labels"].get(INPUTS_LABEL) == digest for i in docker.images(image) if image in i["tags"]):
+                    # Nothing it is built from changed since it was: no build at all, which on a slow
+                    # disk spares minutes of context transfer and cache checks. Asked under the lock,
+                    # as another session may just have built it.
+                    current_images = [i for i in docker.images(image) if image in i["tags"]]
+                    build_args = kept(build_args, keep, current_images)
+                    digest = image_inputs(SANDBOX, build_args)
+                    if any(i["labels"].get(INPUTS_LABEL) == digest for i in current_images):
                         say(f"🧱 Image up to date: {image}")
                     else:
                         # On the newest base images (INST-133); labelled whose it is, to find it
                         # once that project or group is gone (INST-138).
                         built = docker.build(image, context=str(SANDBOX), pull=True,
                                              labels={INPUTS_LABEL: digest, AGENT_LABEL: agent, KIND_LABEL: kind,
-                                                     NAME_LABEL: name, **({FILE_LABEL: file} if file else {})},
-                                             build_args=dict(a.split("=", 1) for a in build_args[1::2]))
+                                                     NAME_LABEL: name, **({FILE_LABEL: file} if file else {}),
+                                                     **{arg_label(k): v for k, v in pairs(build_args) if k in keep}},
+                                             build_args=dict(pairs(build_args)))
                         if built:
                             return built
                 finally:

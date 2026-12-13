@@ -21,7 +21,7 @@ def test_agent_defaults_to_claude(sb):
 
 
 @pytest.mark.parametrize("name, message", [
-    ("Bad_Name", "Invalid AGENT 'Bad_Name'"),
+    ("Bad_Name", "Invalid AGENT 'Bad_Name' (expected lowercase letters, digits and dashes). Available: claude copilot"),
     ("nope", "Unknown agent 'nope'. Available: claude copilot"),
 ])
 def test_agent_must_exist(sb, name, message):

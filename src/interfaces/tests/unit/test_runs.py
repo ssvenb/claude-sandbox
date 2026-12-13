@@ -192,6 +192,7 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
                      "--label", f"claude-sandbox.inputs={sandbox.image_inputs(REPO, args)}",
                      "--label", "claude-sandbox.agent=claude", "--label", "claude-sandbox.kind=project",
                      "--label", "claude-sandbox.name=project", "--label", f"claude-sandbox.file={sb.tmp / 'project.json'}",
+                     "--label", "claude-sandbox.arg.agent_version=1.2.3",  # kept for a run the registry names none (SET-72)
                      "--label", f"claude-sandbox.owner={os.getuid()}",
                      *args, "-"]  # its context, this checkout, packed on stdin
     env = env_of(create)

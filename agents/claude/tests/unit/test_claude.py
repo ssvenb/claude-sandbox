@@ -142,7 +142,8 @@ def auth_file(sb, entries):
 def test_claude_needs_a_token_without_its_home_mounted(proxied):
     sb = proxied
     for off in ("0", "false"):
-        claude(sb, CLAUDE_HOME_MOUNT=off).dies("Claude Code needs credentials: pick a claude-token")
+        claude(sb, CLAUDE_HOME_MOUNT=off).dies("Claude Code needs credentials: pick a claude-token")\
+            .dies("for the claude agent's profile (its auth), or switch its homeMount")
     claude(sb, CLAUDE_HOME_MOUNT="maybe").dies("CLAUDE_HOME_MOUNT must be 0 or 1")
 
 

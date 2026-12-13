@@ -132,7 +132,7 @@ let queue = Promise.resolve();
 const set = (configId, value) => conn.setSessionConfigOption({ sessionId, configId, value }).then(r => describe(r.configOptions));
 
 // A model or an effort: a pick in the composer, start_session's effort, or what a resumed run last
-// ran with (WEB-216, SET-54). One it no longer offers leaves it on the model it started on (WEB-219).
+// ran with (WEB-216, SET-75). One it no longer offers leaves it on the model it started on (WEB-219).
 let picks = Promise.resolve();
 async function pick(c) {
   if (c.type === 'model' && typeof c.id === 'string') {

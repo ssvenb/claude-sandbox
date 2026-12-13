@@ -58,12 +58,13 @@ def agent_root(env: dict) -> Path:
 
 def resolve_agent(env: dict) -> Agent:
     name = env.get("AGENT") or "claude"
-    if not re.fullmatch(r"[a-z0-9-]+", name):
-        raise Die(f"Invalid AGENT '{name}' (expected lowercase letters, digits and dashes).")
     root = agent_root(env)
+    # Refused naming the agents shipped, whatever the name is (SET-69).
+    available = " ".join(sorted(p.parent.name for p in root.glob("*/agent.json")))
+    if not re.fullmatch(r"[a-z0-9-]+", name):
+        raise Die(f"Invalid AGENT '{name}' (expected lowercase letters, digits and dashes). Available: {available}")
     path = root / name / "agent.json"
     if not path.is_file():
-        available = " ".join(sorted(p.parent.name for p in root.glob("*/agent.json")))
         raise Die(f"Unknown agent '{name}'. Available: {available}")
     try:
         manifest = json.loads(path.read_text())

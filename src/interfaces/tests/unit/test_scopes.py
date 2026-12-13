@@ -366,7 +366,7 @@ def test_a_resumed_run_keeps_the_agent_and_profile_it_started_with(sb):
     assert config.pinned_file(env, "abc123") == sb.home / ".local/state/claude-sandbox/runs/abc123.json"
 
 
-# --- the role's model and reasoning effort (SET-54, SET-57..SET-64) ---------------------------------
+# --- the role's model and reasoning effort (SET-75, SET-57..SET-64) ---------------------------------
 
 def role_sets(group="work", **part):
     """roles.json with one role, "coder", setting `part` for `group`."""
@@ -440,7 +440,7 @@ def test_a_model_name_that_is_no_name_is_refused(sb):
 
 
 def test_a_resumed_run_keeps_the_model_and_effort_it_started_with(sb):
-    """SET-54: whatever the role sets by then; one started on none stays on none (the agent's defaults)."""
+    """SET-75: whatever the role sets by then; one started on none stays on none (the agent's defaults)."""
     files(sb, {"group": "work"}, role_sets(model="claude-fable-5-2", effort="high"), {"groups": ["work"]})
     env = sb._env({})
     started = config.load_project(env)
@@ -457,7 +457,7 @@ def test_a_resumed_run_keeps_the_model_and_effort_it_started_with(sb):
 
 
 def test_a_resumed_chat_starts_on_its_roles_current_model_and_is_told_the_one_it_started_on(sb):
-    """SET-54, WEB-219: behind the chat bridge the model it started on is a command (last_model), so a
+    """SET-75, WEB-219: behind the chat bridge the model it started on is a command (last_model), so a
     model no longer offered is a warning and the agent stays on the role's current one, else its
     default; the effort it started with is laid in as before."""
     files(sb, {"group": "work"}, role_sets(model="haiku", effort="low"), {"groups": ["work"]})
@@ -472,7 +472,7 @@ def test_a_resumed_chat_starts_on_its_roles_current_model_and_is_told_the_one_it
 
 
 def test_a_pick_in_the_composer_is_kept_with_the_run_and_its_start_pin_keeps_it(sb):
-    """WEB-216, WEB-217, SET-54: beside what the run started with, the last pick of each winning;
+    """WEB-216, WEB-217, SET-75: beside what the run started with, the last pick of each winning;
     never in roles.json."""
     files(sb, {"group": "work"}, role_sets(model="claude-fable-5-2"), {"groups": ["work"]})
     env = sb._env({})
@@ -493,6 +493,20 @@ def test_a_pick_in_the_composer_is_kept_with_the_run_and_its_start_pin_keeps_it(
             config.pick(env, "abc123", key, value)
     assert config.read_picked(env, "abc123") == {"effort": "low", "model": "haiku"}
     assert (sb.tmp / "roles.json").read_text() == roles  # WEB-217: no pick reaches roles.json
+
+
+def test_a_resumed_run_that_kept_no_agent_runs_on_what_its_composer_picked(sb):
+    """SET-75 (with SET-73): no agent and no profile kept, a model and an effort picked since: on a
+    terminal it runs on them over the role's; behind the chat bridge they reach the agent from
+    sessions.py, so the role's stay laid in; nothing picked: the role's."""
+    files(sb, {"group": "work"}, role_sets(model="haiku", effort="low"), {"groups": ["work"]})
+    picked = {"model": "opus", "effort": "max"}
+    terminal = config.load_project(sb._env({}), chat=False, picked=picked)
+    assert (terminal.config["model"], terminal.config["effort"]) == ("opus", "max")
+    chat = config.load_project(sb._env({}), picked=picked)
+    assert (chat.config["model"], chat.config["effort"]) == ("haiku", "low")
+    none = config.load_project(sb._env({}), chat=False, picked={})
+    assert (none.config["model"], none.config["effort"]) == ("haiku", "low")
 
 
 def test_a_resumed_chat_whose_model_was_picked_starts_on_its_roles_current_one(sb):

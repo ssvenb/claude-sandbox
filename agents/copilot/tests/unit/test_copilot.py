@@ -127,7 +127,8 @@ def auth_file(sb, entries):
 def test_copilot_needs_its_own_token_without_its_home_mounted(proxied):
     sb = proxied
     for off in ("0", "false"):
-        copilot(sb, COPILOT_HOME_MOUNT=off).dies("Copilot needs credentials: pick a copilot-token")
+        copilot(sb, COPILOT_HOME_MOUNT=off).dies("Copilot needs credentials: pick a copilot-token")\
+            .dies("for the copilot agent's profile (its auth), or switch its homeMount")
     assert copilot(sb, COPILOT_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1).ok().spec == []
     copilot(sb, COPILOT_HOME_MOUNT="maybe").dies("COPILOT_HOME_MOUNT must be 0 or 1")
 

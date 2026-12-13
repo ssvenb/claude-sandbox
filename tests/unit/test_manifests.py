@@ -343,11 +343,12 @@ def test_the_example_coder_has_a_demo_and_the_other_example_roles_leave_it_unset
 def test_the_example_orchestrator_waits_on_its_sessions_sees_ci_through_and_deletes_them_once_done():
     """ORC-104..ORC-107."""
     briefing = json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]["briefing"]
-    steer = briefing[briefing.index("## Steer your sessions"):briefing.index("## Finishing")]
+    steer = " ".join(briefing[briefing.index("## Steer your sessions"):briefing.index("## Issues")].split())
     assert "`wait_sessions`" in steer and "very regular intervals" in steer  # ORC-105
-    assert "Do not wait with\n`sleep` between reads" in steer and "; `sleep` between" not in briefing
-    assert "not done until the pull request into its default branch has green CI" in briefing  # ORC-104
-    assert "mergeable,mergeStateStatus" in briefing and "rebase the branch on\nthe default branch" in briefing  # ORC-107
+    assert "Do not wait with `sleep` between reads" in steer and "; `sleep` between" not in briefing
+    flat = " ".join(briefing.split())
+    assert "not done until the pull request into its default branch has green CI" in flat  # ORC-104
+    assert "mergeable,mergeStateStatus" in flat and "have the coder rebase the branch on the default branch" in flat  # ORC-107
     finishing = briefing[briefing.index("## Finishing"):]
     assert "Right after giving that summary, delete every session you started (`delete_session`" in finishing  # ORC-106
 
@@ -421,12 +422,12 @@ def test_the_example_orchestrator_reviews_only_on_green_ci_and_files_what_the_re
     assert ("**Review.** Once the draft pull request's CI is green on its head commit, start a `reviewer` session"
             in briefing)  # ORC-121, first review
     assert "wait for its new push and green CI on its new head commit, then start a new reviewer" in briefing  # ORC-121
-    assert ("Decide for each non-blocking finding whether it is worth doing, and ask the user where you cannot tell."
-            in briefing)  # ORC-122
-    assert ("File each one worth doing as an issue on the repository it concerns, as above, and do not add it to the "
-            "task.") in briefing  # ORC-123
-    assert ("File each architectural proposal as an issue on the repository it concerns as well, without deciding "
-            "first whether it is worth doing, and do not add it to the task either.") in briefing  # ORC-128
+    assert "decide for each whether it is worth doing, and ask the user where you cannot tell" in briefing  # ORC-122
+    issues = " ".join(_section(_briefing("lead"), "## Issues", "## Finishing").split())
+    assert "File an issue on the repository it concerns" in issues and "Add none of them to the task." in issues
+    assert "each non-blocking finding a reviewer hands over that is worth doing" in issues  # ORC-123
+    assert ("each architectural proposal a reviewer hands over, without deciding first whether it is worth doing"
+            in issues)  # ORC-128
 
 
 def test_the_example_coder_does_only_what_was_asked():
@@ -458,6 +459,14 @@ def test_the_example_orchestrator_does_not_name_requirement_ids_the_branch_holds
     assert ("Do not name in its task the requirement IDs the requirements file on that branch already holds: "
             "the coder finds them itself.") in briefing
     assert "naming the requirement IDs to implement" not in briefing
+
+
+def test_the_example_orchestrator_skips_the_requirements_and_quality_engineers_where_no_requirement_changes():
+    """ORC-149: a bug fix goes straight to the coder, on a branch of its own."""
+    workflow = " ".join(_section(_briefing("lead"), "## The workflow, per repository", "## Steer your sessions").split())
+    assert ("Skip steps 1 and 2 where the task changes no requirement (a bug fix, a change the requirements already "
+            "cover)") in workflow
+    assert "the coder then works on a branch of its own, from the task" in workflow
 
 
 def test_the_example_roles_run_fable_at_medium_effort_in_the_example_group():
@@ -507,12 +516,14 @@ def test_a_plugins_suggest_is_a_program_of_its_own(plugin):
 
 
 def test_the_example_orchestrator_starts_every_session_at_low_effort():
-    """It always names an effort, low unless the task is larger, as a session naming none runs at its role's."""
+    """ORC-150: it always names an effort, low unless the task is complex, higher only with the user's word."""
     briefing = json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]["briefing"]
-    effort = briefing[briefing.index("## Effort"):briefing.index("## Steer your sessions")]
-    assert "Start every session at `low` effort: always set `start_session`'s `effort`" in effort
-    assert "Pick `medium` for a larger bug fix or a smaller feature, `high` only for a large refactor" in effort
-    assert "anything but low, and why" in effort and "leave `effort` out" not in briefing
+    steer = " ".join(_section(briefing, "## Steer your sessions", "## Issues").split())
+    assert "Always set `start_session`'s `effort`: a session that names none runs at its role's" in steer
+    assert "Start at `low`; pick `medium` for a complex task." in steer  # ORC-150
+    assert ("Pick a higher effort only for a very complex task (such as a large refactor), and only once the user "
+            "has agreed to it.") in steer  # ORC-150
+    assert "leave `effort` out" not in briefing
 
 
 def test_the_example_orchestrator_and_requirements_engineer_change_architecture_md_only_on_the_users_word():
@@ -593,7 +604,8 @@ def test_the_example_orchestrator_has_the_draft_marked_ready_after_the_review_an
     """ORC-147."""
     flat = " ".join(_briefing("lead").split())
     assert "When a reviewer finds no blocking finding on the draft, tell the coder to mark it ready for review" in flat
-    assert "Once its CI is green, have that reviewer approve it (`send_message`, or `resume_session` if it ended)" in flat
+    assert "Once its CI is green, have that reviewer approve it." in flat
+    assert "Reach a session with `send_message`, or `resume_session` if it ended." in flat
     assert ("Where that CI fails, have the coder fix it on a draft again and start the review over; that counts as a "
             "round of requested changes") in flat
 
@@ -608,9 +620,9 @@ def test_the_example_orchestrator_runs_the_quality_engineer_before_the_coder_and
     """ORC-139, ORC-140."""
     flat = " ".join(_briefing("lead").split())
     step = flat[flat.index("**Acceptance tests.**"):flat.index("**Code.**")]
-    assert "Start a `quality-engineer` session" in step and "the requirements engineer's branch" in step  # ORC-139
+    assert "A `quality-engineer` session" in step and "the requirements engineer's branch" in step  # ORC-139
     assert "head commit, its CI run and the tests that failed in it" in flat  # ORC-139: handed on
-    assert "When a coder asks about an acceptance test or a CI workflow, hand the question to the quality engineer" in flat  # ORC-140
+    assert "A coder's question about an acceptance test or a CI workflow goes to the quality engineer" in flat  # ORC-140
     assert "its new head commit" in flat  # ORC-140
 
 

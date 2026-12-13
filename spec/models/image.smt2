@@ -20,6 +20,7 @@
 (declare-const other-build Bool)     ; another session of the user checks, builds or prunes its image
 (declare-const old-in-use Bool)      ; a container, running or stopped, uses the image the tag names
 (declare-const newer-base Bool)      ; a newer base image was published since the tag's image was built
+                                     ; (a build that cannot fetch the newest, INST-133, fails: build-fails)
 (declare-const build-fails Bool)     ; the build, where one runs, fails
 
 ; BUILD_TOOLS: not given, empty, naming recipes only, or naming a tool that is no recipe.
@@ -54,14 +55,15 @@
 (clause INST-31@9278ce7bbd28 rebuilds (docker-build runs))
 (clause INST-31@9278ce7bbd28 built (container started))
 (clause INST-32@aa4b07d421e6 (and runsh other-build) (waits yes))
-(clause INST-33@4d4995d95e5b (and runsh (not group-run)) (tag-name per-project))
-(clause INST-33@4d4995d95e5b (and runsh group-run) (tag-name per-group))
+(clause INST-33@2ee5b96c7799 (and runsh (not group-run)) (tag-name per-project))
+(clause INST-33@2ee5b96c7799 (and runsh group-run) (tag-name per-group))
+(not-modelled INST-132@d26a54f0b47b "a fact across sessions (two tags differ): the model's situation is one session's")
 (clause INST-34@c30c4d2e4890 built (tag moved))
 (clause INST-46@6d13acaae683 (and built image-exists (not old-in-use)) (old-image removed))
 (clause INST-46@6d13acaae683 (and built image-exists old-in-use) (old-image kept))
 (clause INST-35@00aeb1859b34 (and runsh up-to-date) (docker-build skipped) (container started))
-(clause INST-36@aeffe4d977cf (and runsh up-to-date newer-base) (base earlier))
-(clause INST-36@aeffe4d977cf (and built newer-base) (base newest))
+(clause INST-36@a16e0be12fee (and runsh up-to-date newer-base) (base earlier))
+(clause INST-133@d10a6aa149e2 built (base newest))
 (clause INST-37@670362928382 manual (docker-build runs))
 (clause INST-38@5572a27aa1f7 (and builds (or (= tools absent) (= tools empty))) (recipe-tools none))
 (clause INST-47@55910c5521a7 (and builds (= tools recipes)) (recipe-tools named))

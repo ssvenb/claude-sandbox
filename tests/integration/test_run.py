@@ -702,3 +702,13 @@ def test_a_run_removes_the_old_images_and_keeps_the_others(sb, run_sh):
     assert ["rmi", current] in calls(newer, "rmi")
     ids = {i["Id"]: i["RepoTags"] for i in json.loads((fake.dir / "images.json").read_text())}
     assert current not in ids and any(build[3] in tags for tags in ids.values())
+
+
+def test_the_stand_in_docker_never_hands_out_an_image_id_still_in_use(sb, run_sh):
+    """Regression (#359's review): a new image's Id came from the list's length, which shrinks
+    once old images are removed, so a third build got the Id of the image still there."""
+    for version in ("1.0.0", "1.0.1", "1.0.2"):
+        done = run_sh(config={**BASE, "agentVersion": version})
+        assert done.returncode == 0, done.stderr
+    [current] = json.loads((sb.tmp / "fake-docker" / "images.json").read_text())
+    assert ["rmi", current["Id"]] not in calls(done, "rmi")  # only the old one's, a different Id

@@ -135,7 +135,7 @@ elif verb == "build":
         tag = values("--tag")[0]
         for i in images:  # the image the tag named before keeps no tag, as Docker leaves it
             i["RepoTags"] = [t for t in i.get("RepoTags", []) if t != tag]
-        images.append({"Id": f"sha256:{len(images) + 1:064x}", "RepoTags": [tag],
+        images.append({"Id": f"sha256:{max((int(i['Id'].split(':')[-1], 16) for i in images), default=0) + 1:064x}", "RepoTags": [tag],
                        "Config": {"Labels": dict(v.split("=", 1) for v in values("--label"))}})
         with open(path("images.json"), "w") as f:
             json.dump(images, f)

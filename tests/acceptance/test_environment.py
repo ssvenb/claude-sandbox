@@ -133,9 +133,9 @@ def start(service: str, home: Path, inherited: dict, greet=None) -> dict:
     the delegation service), "env" is what they say they serve, and their environment as it was
     exec'd (what they took from the file is not in /proc's copy); `greet` is the polling service's
     client's settings."""
-    # Started as from a terminal: under a systemd unit (INVOCATION_ID, CI's runner) the driver interface
-    # starts the services in a scope of the user's manager, whose environment is not this test's HOME.
-    env = {k: v for k, v in os.environ.items() if k != "INVOCATION_ID"}
+    # Started as from a terminal (no INVOCATION_ID: not in a systemd unit, as CI's runner is), with
+    # HOME's own config directory (no XDG_CONFIG_HOME, which CI's runner sets to its own).
+    env = {k: v for k, v in os.environ.items() if k not in ("INVOCATION_ID", "XDG_CONFIG_HOME")}
     env.update({"HOME": str(home), "XDG_STATE_HOME": str(home / "state"), "CLAUDE_SANDBOX_BROKER": "", **inherited})
     if service in ("web UI server", "delegation service"):
         script = {"web UI server": [REPO / "drivers/web/main.py", "--port", "0"],

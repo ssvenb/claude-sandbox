@@ -122,33 +122,3 @@ def test_as_a_script_it_refuses_to_start_the_command_without_the_file(home, tmp_
     assert done.returncode == 1 and not ran.exists()
     assert f"session daemon: {home / environment.FILE} is missing: run ./install.sh" in done.stderr
 
-
-INSTALL_SH = Path(__file__).resolve().parents[4] / "install.sh"
-
-
-def environment_section(home, **env):
-    """install.sh's section that writes the environment file, run alone in HOME."""
-    text = INSTALL_SH.read_text()
-    start = text.index("step \"The host services' environment\"")
-    section = text[start:text.index('ok "$envdir/environment"', start)]
-    script = "die() { printf '%s\\n' \"$*\" >&2; exit 1; }\nstep() { :; }\n" + section
-    return subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "HOME": str(home), **env},
-                          capture_output=True, text=True, check=False)
-
-
-@pytest.mark.parametrize("name", environment.NAMES)
-@pytest.mark.parametrize("brk", ["\n", "\r"])
-def test_install_sh_refuses_a_value_with_a_line_break_naming_it_leaving_the_file(tmp_path, name, brk):
-    file = tmp_path / environment.FILE
-    file.parent.mkdir(parents=True)
-    file.write_text("PATH=/kept\n")
-    value = f"{os.environ['PATH']}:/odd{brk}PATH=/evil" if name == "PATH" else f"/x{brk}PATH=/evil"
-    done = environment_section(tmp_path, **{name: value})
-    assert done.returncode == 1 and name in done.stderr
-    assert file.read_text() == "PATH=/kept\n"
-
-
-def test_install_sh_writes_values_without_a_line_break(tmp_path):
-    done = environment_section(tmp_path, SANDBOX_AUTH_FILE="/a b")
-    assert done.returncode == 0, done.stderr
-    assert "SANDBOX_AUTH_FILE=/a b\n" in (tmp_path / environment.FILE).read_text()

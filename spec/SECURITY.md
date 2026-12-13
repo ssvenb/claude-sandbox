@@ -74,10 +74,10 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Settings › Sandbox and agent settings
 
-- **SET-07** While `.agents["claude"].homeMount` is `true` (default), the claude agent shall mount a per-run copy of `~/.claude` without its credentials; where it is `false`, it shall leave it out.
-- **SET-43** While `.agents["claude"].homeMount` is `true`, the claude agent shall run Claude Code on the user's login through the credential proxy.
-- **SET-11** While `.agents["copilot"].homeMount` is `true` (default), the copilot agent shall mount a per-run copy of `~/.copilot` without its login; where it is `false`, it shall leave it out.
-- **SET-44** While `.agents["copilot"].homeMount` is `true`, the copilot agent shall run Copilot on the user's login through the credential proxy.
+- **SET-07** While `.agents["claude"].homeMount` is `true` (default) and its `homeDir` is a directory, the claude agent shall mount a per-run copy of `~/.claude` without its credentials; where it is `false`, it shall leave it out.
+- **SET-43** While `.agents["claude"].homeMount` is `true` and the run has no profile or its profile sets no `auth`, the claude agent shall run Claude Code on the user's login through the credential proxy.
+- **SET-11** While `.agents["copilot"].homeMount` is `true` (default) and its `homeDir` is a directory, the copilot agent shall mount a per-run copy of `~/.copilot` without its login; where it is `false`, it shall leave it out.
+- **SET-44** While `.agents["copilot"].homeMount` is `true` and the run has no profile or its profile sets no `auth`, the copilot agent shall run Copilot on the user's login through the credential proxy.
 
 ## Web UI › Network exposure
 

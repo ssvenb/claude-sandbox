@@ -75,7 +75,7 @@ def github_app_start(run):
     if not os.access(key, os.R_OK):  # read by your own user (run.sh, the refresher), not by root
         run.die(f"the private key of authentication '{name}' is not readable by {_user()}: upload it in the sandbox settings again.")
     try:
-        access, permissions = entry_permissions(entry(run.config, without_role=False))
+        access, permissions = named_entry_permissions(run.config, without_role=False)
     except ValueError as e:
         run.die(str(e))
     contents = (permissions if permissions is not None else KNOWN["access"][access]).get("contents")
@@ -128,6 +128,20 @@ def entry(config, without_role: bool):
     return config(f'[.{key}[]? | select(.kind == "github-app")][0]', None)
 
 
+def named_entry_permissions(config, without_role: bool) -> tuple:
+    """entry_permissions of the configuration's github-app entry; its ValueError names the entry
+    (`pollTokens[i]`, `tokens[i]`: TOK-63), as does one for an entry without an authentication."""
+    key = "pollTokens" if without_role else "tokens"
+    index = config(f'[.{key}[]? | type == "object" and .kind == "github-app"] | index(true)', None)
+    found = entry(config, without_role)
+    try:
+        if isinstance(found, dict) and not (isinstance(found.get("auth"), str) and found["auth"]):
+            raise ValueError("a github-app token needs one of your github-app authentications (auth).")
+        return entry_permissions(found)
+    except ValueError as e:
+        raise ValueError(f"{key}[{index}]: {e}" if index is not None else str(e)) from None
+
+
 def entry_permissions(found) -> tuple:
     """An entry's (access, permissions): what its token may do, `permissions` (a map of repository
     permission to read or write, which wins) or else `access` (default write). ValueError naming
@@ -155,13 +169,15 @@ def github_app(request):
     asks for (TOK-21, TOK-56), every repo's (TOK-33), or what the repo's is granted (TOK-60). None
     where the configuration has no github-app entry."""
     env = request.env
+    if request.without_role and request.which != "host":
+        named_entry_permissions(request.config, True)  # a malformed entry mints nothing; the view says so (TOK-63)
     if not env.get("GH_AUTH"):
         return None
     if request.which == "host":  # where its tokens are for: the authentication's host, minting nothing
         return env.get("GH_HOST") or "github.com"
     if not env.get("GH_APP_ID") or not env.get("GH_PRIVATE_KEY_FILE"):
         raise RuntimeError(f"token-auth: github-app authentication '{env['GH_AUTH']}' is not complete (its appId, its private key).")
-    access, permissions = entry_permissions(entry(request.config, request.without_role))
+    access, permissions = named_entry_permissions(request.config, request.without_role)
     mint_env = {**_host_env(env), "GH_APP_ID": env["GH_APP_ID"], "GH_PRIVATE_KEY_FILE": env["GH_PRIVATE_KEY_FILE"],
                 "GH_HOST": env.get("GH_HOST") or "github.com", "GH_ACCESS": access,
                 "GH_PERMISSIONS": json.dumps(permissions) if permissions is not None else "", "REPO_URL": request.repo}

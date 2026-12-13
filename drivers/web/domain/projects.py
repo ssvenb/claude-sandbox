@@ -10,6 +10,7 @@ from infra import paths, storage
 
 from interfaces.driver.host import Die, auth, catalog, scopes, suggest
 from interfaces.driver.host import config as project_config
+from interfaces.plugin.host.plugins import plugin_root
 
 
 def projects(directory):
@@ -19,6 +20,25 @@ def projects(directory):
 
 def config_file(project):
     return project_config.projects_dir(os.environ) / f"{project}.json"
+
+
+def _keys_from(spec, directory):
+    """A setting with its maps' `keysFrom` ([a JSON file of the plugin's, an object in it]) read
+    into `keys`: the keys a map's value may have (token-auth's repository permissions: TOK-65)."""
+    if not isinstance(spec, dict):
+        return spec
+    spec = dict(spec)
+    if isinstance(spec.get("items"), dict):
+        spec["items"] = _keys_from(spec["items"], directory)
+    if isinstance(spec.get("fields"), list):
+        spec["fields"] = [_keys_from(f, directory) for f in spec["fields"]]
+    if isinstance(spec.get("keysFrom"), list) and len(spec["keysFrom"]) == 2:
+        file, key = spec["keysFrom"]
+        try:
+            spec["keys"] = list(json.loads((directory / file).read_text())[key])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return spec
 
 
 def _manifest(found):
@@ -75,6 +95,7 @@ def plugin_manifests():
     found = []
     for name, manifest in catalog.plugins():
         meta = _manifest(manifest)
+        meta["settings"] = [_keys_from(s, plugin_root(os.environ) / name) for s in meta["settings"]]
         found.append({"name": name, "description": meta.get("description", ""), "scope": meta["scope"],
                       "enabledBy": "settings" if meta.get("enabledBy") == "settings" else "switch",
                       "requiredAgent": meta.get("requiredAgent"), "example": example.get(name),
@@ -272,6 +293,8 @@ def check_setting(spec, value, where, listed=False):
     elif kind == "map":
         ok = isinstance(value, dict) and all(isinstance(v, (str, int, float)) and not isinstance(v, bool)
                                              and (not spec.get("choices") or v in spec["choices"]) for v in value.values())
+        if ok and "keys" in spec and (unknown := [k for k in value if k not in spec["keys"]]):
+            raise ValueError(f"{where}: no such key: {', '.join(unknown)}")
     elif kind == "role":  # a role's name: one roles.json holds (WEB-185); in a list, whether there is one the run that names it checks
         ok = isinstance(value, str) and bool(scopes.ROLE_NAME.fullmatch(value))
         if ok and not listed and value not in (there := list(_roles())):

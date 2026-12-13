@@ -89,6 +89,7 @@
               "write"
             ],
             "control": "github-permissions",
+            "keysFrom": ["github-app/permissions.json", "names"],
             "label": "Permissions",
             "description": "The token's permissions for the run's repository, one by one (a repository permission: read or write); set, they win over its access. metadata: read always. Capped at what the App's installation has accepted, which the form lists for the group's repos.",
             "when": {
@@ -209,6 +210,7 @@
               "write"
             ],
             "control": "github-permissions",
+            "keysFrom": ["github-app/permissions.json", "names"],
             "label": "Permissions",
             "description": "The token's permissions for the run's repository, one by one (a repository permission: read or write); set, they win over its access. metadata: read always. Capped at what the App's installation has accepted, which the form lists for the group's repos.",
             "when": {

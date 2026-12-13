@@ -217,6 +217,9 @@ jobs:
         with:
           node-version: "22"
       - run: uv sync --frozen
+      # libfaketime: token-auth's acceptance tests move a run's clock forward, as a host that slept
+      # finds it, to see its tokens refreshed every 40 minutes (TOK-14..TOK-16).
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq faketime
       # On a push its acceptance folders (CI-04); on a pull request its integration and acceptance tests (CI-05).
       - env:
           ACCEPTANCE: ${{ needs.changes.outputs.plugins_acceptance }}

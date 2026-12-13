@@ -71,7 +71,10 @@ def attached(held, s, prog, **how):
     if how == "detached":
         say(f"\r\n⏏  Detached: session {s['id']} runs on.  {prog} --attach {s['id']}   {prog} --stop {s['id']}")
         return 0
-    held.remove(s["id"])
+    try:
+        held.remove(s["id"])
+    except sessions.NotFound:
+        pass  # another terminal attached to it forgot it first
     return code if code >= 0 else 128 - code
 
 

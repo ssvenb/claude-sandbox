@@ -1,5 +1,5 @@
-"""The requirements' model check (spec/check.py): SPEC-01..SPEC-25, on small models of their own, and the
-installer's model on the repository's REQUIREMENTS.md and SECURITY.md."""
+"""The requirements' model check (spec/check.py): SPEC-01..SPEC-26, on small models of their own, and the
+installer's and sessions' models on the repository's REQUIREMENTS.md and SECURITY.md."""
 import importlib.util
 import os
 import re
@@ -137,6 +137,15 @@ def test_spec_09_the_installers_model_names_the_installer_sections():
         "SECURITY.md: Installation and running › The host services' environment",
         "SECURITY.md: Installation and running › install-host.sh",
         "SECURITY.md: Installation and running › install.sh",
+    ]
+
+
+def test_spec_26_the_sessions_model_names_the_sessions_and_host_prerequisites_sections():
+    m, errors = check.read_model(SPEC / "models/sessions/sessions.smt2", "sessions.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == [
+        "REQUIREMENTS.md: Installation and running › Sessions",
+        "REQUIREMENTS.md: Installation and running › Host prerequisites",
     ]
 
 
@@ -287,7 +296,8 @@ def test_a_directive_of_no_known_form_fails(tmp_path, capsys):
 
 def test_the_installers_model_passes_on_the_repositorys_requirements(capsys):
     assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
-    assert "spec/models/installer/installer.smt2" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "spec/models/installer/installer.smt2" in out and "spec/models/sessions/sessions.smt2: " in out and "passed" in out
 
 
 def copy_repo(tmp_path):

@@ -1,0 +1,88 @@
+; The sessions' model (SPEC-26): run.sh and the sessions of the session daemon it starts, attaches to,
+; stops and lists, one call of run.sh, as clauses "condition over situation variables → outcome values".
+; FORMAL_MODEL.md says how it is read.
+;
+; A situation is one call: what run.sh is asked (its mode), whether it is in a terminal, which sessions
+; the session daemon holds, and, where run.sh attaches its terminal to a session, what ends that.
+; A run's arguments are taken as valid: their own refusals (a usage error, CFG-20, VIRT-03, …) belong to
+; other sections, and happen in the run, so in its session; such a run ends (end = run-ends).
+; "Stop with an error message" is a stop: run.sh starts no session and attaches to none after it.
+
+(sections
+  "REQUIREMENTS.md: Installation and running › Sessions"
+  "REQUIREMENTS.md: Installation and running › Host prerequisites")
+
+; --- the situation ---------------------------------------------------------------------------------------
+
+; What run.sh is given: a run's arguments without --chat, with --chat, --attach <id>, --stop <id>, --list.
+(declare-datatype Mode ((m-run) (m-chat) (m-attach) (m-stop) (m-list)))
+(declare-const mode Mode)
+(define-fun runs-a-run () Bool (= mode m-run))
+(define-fun attach () Bool (= mode m-attach))
+(define-fun stop () Bool (= mode m-stop))
+
+(declare-const tty Bool)        ; standard input and standard output are both a terminal
+(declare-const known Bool)      ; --attach/--stop: <id> is a session the daemon holds, or its run's id
+(declare-const live Bool)       ; a run's arguments: a session of that run is running
+(declare-const web-session Bool) ; that session (the live one, or the one <id> names) was started from the web UI
+(declare-const ended Bool)      ; --attach: the session <id> names has ended already
+
+; What ends the attachment of run.sh's terminal to a session: the session's run ends (its agent ended, or
+; the run stopped before its agent started), the terminal is closed, the user detaches (Ctrl-P Ctrl-Q);
+; none where run.sh attaches to no session.
+(declare-datatype End ((run-ends) (closes) (detaches) (none)))
+(declare-const end End)
+
+(assert (=> (not (or attach stop)) (not known)))
+(assert (=> (not runs-a-run) (not live)))
+(assert (=> (not (or known live)) (not web-session)))
+(assert (=> (not (and attach known)) (not ended)))
+
+; Where run.sh attaches its terminal to a session: INST-01, INST-116 and INST-03's conditions, past the
+; refusals of INST-07, INST-112 and INST-113.
+(define-fun attached () Bool
+  (and tty (not web-session) (or runs-a-run (and attach known))))
+(assert (= attached (not (= end none))))
+; A session that has ended already ends the attachment at once (INST-44's "has ended already").
+(assert (=> ended (= end run-ends)))
+
+; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
+
+(outcome starts (yes no) runs-a-run)                       ; run.sh starts a new session
+(outcome attaches (yes no) (or runs-a-run attach))         ; run.sh attaches its terminal to a session
+(outcome session (runs ends) (or attached (and stop known))) ; what becomes of that session
+(outcome removed (yes) false)                              ; run.sh removes the session from those the daemon holds
+(outcome lists (yes) false)                                ; run.sh prints the sessions the daemon holds
+(outcome said (attach-again opens-in-web) false)           ; what run.sh says as it ends
+(outcome error (yes) false)                                ; run.sh stops with an error message
+; run.sh's exit status: 0, 1, the session's, the run's. A closed terminal may take run.sh with it (a
+; SIGHUP), and the requirements say nothing of its exit status there.
+(outcome status (zero one of-session of-run) (not (= end closes)))
+
+; --- Sessions --------------------------------------------------------------------------------------------
+
+(clause INST-01@6fc969d65ca4 (and runs-a-run tty (not live)) (starts yes) (attaches yes))
+(clause INST-116@7cbf9815acc7 (and runs-a-run tty live (not web-session)) (starts no) (attaches yes))
+(clause INST-02@b92355a70e3b (and attached (or (= end closes) (= end detaches))) (session runs))
+(clause INST-115@a8dc326745ad (and attached (= end detaches)) (said attach-again) (status zero))
+(clause INST-03@f2e1019a3134 (and attach tty known (not web-session)) (attaches yes))
+(not-modelled INST-04@b163642ab93f "what the web UI lists, not what run.sh or the session daemon does: no other requirement here speaks of it")
+(clause INST-05@6708ece246ac (= end run-ends) (session ends))
+(clause INST-44@6d309998efe9 (and attached (= end run-ends)) (status of-session))
+(clause INST-114@7bf53520d3e5 (and attached (= end run-ends)) (removed yes))
+(clause INST-06@e29328ba8f25 (and stop known) (session ends) (removed yes) (status zero))
+(clause INST-110@1a7d8dcc2c42 (= mode m-list) (lists yes) (status zero))
+(clause INST-111@3c0d414fefc7 (= mode m-chat) (status of-run))
+(clause INST-07@737805307d37 (and (or runs-a-run attach) (not tty))
+  (starts no) (attaches no) (error yes) (status one))
+(clause INST-112@f18c2ea3b302 (and (or attach stop) (not known)) (attaches no) (error yes) (status one))
+(clause INST-113@67e82dd246e3 (and tty web-session (or runs-a-run attach))
+  (starts no) (attaches no) (said opens-in-web) (error yes) (status one))
+
+; --- Host prerequisites ----------------------------------------------------------------------------------
+
+(not-modelled INST-08@bf47f58966c4 "a standalone fact (what the host needs): no outcome of a run.sh call")
+(not-modelled INST-99@5b8ecd8bda8e "a standalone fact (no bash needed): what the host side is written in, not what a call does")
+(not-modelled INST-100@e437e91b7613 "a standalone fact (which shell scripts the host side has), not what a call does")
+(not-modelled INST-101@e62c33ea564e "a standalone fact (what the launchers run under and do), not what a call does")
+(not-modelled INST-09@c85521ed2a48 "a host prerequisite of an option; the refusal without Sysbox is VIRT-03's, outside the modelled sections")

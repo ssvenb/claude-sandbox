@@ -20,22 +20,31 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md); the security requirements a
 
 ### Sessions
 
-- **INST-01** When `run.sh` is started in a terminal, run.sh shall run the session as a session of the [session daemon](ARCHITECTURE.md#the-session-daemon), with the terminal attached to it.
-- **INST-02** When the terminal of a session is closed, or the user detaches with **Ctrl-P Ctrl-Q**, the sandbox shall keep the session running.
-- **INST-03** When `run.sh --attach` is given, run.sh shall reattach to a running session, from the same terminal or over another SSH connection.
+A run's arguments are those `run.sh` takes to start or resume a run (`--project`, `--resume`, `--task`, …); `run.sh` is in a terminal when its standard input and its standard output are both a terminal.
+
+- **INST-01** When `run.sh` is given a run's arguments without `--chat` in a terminal, and no session of that run (the same run id, and the same project, project group or, without either, directory) is running, run.sh shall start the run as a new session of the [session daemon](ARCHITECTURE.md#the-session-daemon) and attach the terminal to it.
+- **INST-116** When `run.sh` is given a run's arguments without `--chat` in a terminal, and a session of that run started from a terminal is running, run.sh shall attach the terminal to that session, saying so, and start no second one.
+- **INST-02** When the terminal attached to a session by run.sh is closed, or the user detaches it with **Ctrl-P Ctrl-Q**, the session daemon shall keep the session running.
+- **INST-115** When the user detaches run.sh's terminal from a session with **Ctrl-P Ctrl-Q**, run.sh shall print the `run.sh --attach` and `run.sh --stop` commands for that session and exit with status 0.
+- **INST-03** When `run.sh --attach <id>` is given in a terminal, with `<id>` the id of a session started from a terminal or its run's id, run.sh shall attach the terminal to that session, from any terminal of the user on the host (the one it was started in, or one over another SSH connection).
 - **INST-04** The web UI shall list a terminal-started session among its project's sessions.
-- **INST-05** When a session's agent ends, the sandbox shall end the session.
-- **INST-44** When a session's agent ends, run.sh shall exit with the session's exit status.
-- **INST-06** When `run.sh --stop` is given, run.sh shall end the session.
-- **INST-07** If `run.sh` is started without a terminal (a pipe, a script), then run.sh shall stop with an error message.
+- **INST-05** When a session's run ends (its agent ended, or the run stopped before its agent started), the session daemon shall end the session, with the run's exit status as the session's.
+- **INST-44** When the session run.sh has attached a terminal to ends, or has ended already when `run.sh --attach` attaches to it, run.sh shall exit with the session's exit status (128 + N where the run was ended by signal N).
+- **INST-114** When the session run.sh has attached a terminal to ends, or has ended already when `run.sh --attach` attaches to it, run.sh shall remove the session from those the session daemon holds.
+- **INST-06** When `run.sh --stop <id>` is given, with `<id>` the id of a session the session daemon holds or its run's id, run.sh shall, with or without a terminal, end the session and its container, remove it from those the session daemon holds and exit with status 0.
+- **INST-110** When `run.sh --list` is given, run.sh shall, with or without a terminal, print every session the session daemon holds, whoever started it, a line each with its session id, project, run id, role, parent run, status, start time and title (`No sessions.` when there is none), and exit with status 0.
+- **INST-111** When `run.sh` is given a run's arguments with `--chat` (how the session daemon runs a session started from the web UI), run.sh shall, with or without a terminal, run the run in its own process and exit with the run's exit status.
+- **INST-07** If `run.sh` is given a run's arguments without `--chat`, or `--attach <id>`, and it is not in a terminal (a pipe, a script), then run.sh shall stop with an error message and exit status 1.
+- **INST-112** If `run.sh --attach <id>` or `run.sh --stop <id>` is given an `<id>` that is neither the id of a session the session daemon holds nor its run's id, then run.sh shall stop with an error message and exit status 1.
+- **INST-113** If `run.sh`, in a terminal, would attach the terminal to a session started from the web UI (named by `--attach <id>`, or a running session of the run its arguments name), then run.sh shall stop with an error message saying to open the session in the web UI, and exit status 1.
 
 ### Host prerequisites
 
-- **INST-08** The sandbox shall require on the host only Docker and the common tools that `install-host.sh` and `install.sh` set up.
+- **INST-08** The sandbox shall need on the host no program but: Docker, git, jq, curl and python3 (which `install-host.sh` installs, INST-11); uv (which `install.sh` installs for its user, INST-19) and Node (which the web driver's install hook installs for its user); bash and a POSIX `sh`; GNU coreutils (`readlink`, `dirname`, `id`, `uname`, `mktemp`, `sha256sum`, `cut`, `tr`, `wc`, `tail` among them), `sed`, `grep`, `find`, `tar`, `getent`, `gpasswd` and `hostname`; the system's package manager (`apt-get`, `dnf`, `pacman` or `zypper`) for `install-host.sh`; `systemctl` and `systemd-run` where systemd runs; and, only where what needs it is on: Docker's Sysbox runtime for the virtualization plugin's `docker` option (INST-09), `openssl` for the ca-certs plugin, `ssh` for the gcp-vm plugin and oauth2-proxy for the web UI's Google sign-in (WEB-15).
 - **INST-99** The sandbox shall need no bash on the host to start, resume, attach to or stop a session, or to run the web UI server, the delegation service, the session daemon or the polling service: bash is needed only by the installation (INST-100).
 - **INST-100** The host side of the sandbox shall contain no shell script other than the installation's (`install.sh`, `install-host.sh`, a driver's install hook such as `drivers/web/setup.sh`, and `src/orchestration/host/configure-build-cache.sh`) and the launchers `run.sh` (`drivers/cli/run.sh`), `drivers/web/serve.sh` and `drivers/orchestrator/serve.sh`: everything else that runs on the host is Python.
 - **INST-101** The launchers `drivers/cli/run.sh`, `drivers/web/serve.sh` and `drivers/orchestrator/serve.sh` shall run under POSIX `sh` (no bash) and do nothing but start their program in the sandbox's Python environment.
-- **INST-09** Where the `permissions` plugin's `docker` option is on (off by default), the sandbox shall require Docker's [Sysbox](https://github.com/nestybox/sysbox) runtime on the host.
+- **INST-09** Where the virtualization plugin's `docker` option is on (off by default), the sandbox shall need Docker's [Sysbox](https://github.com/nestybox/sysbox) runtime (`sysbox-runc`) on the host, listed among the runtimes of the host's Docker (VIRT-03 refuses a run without it).
 
 ### install-host.sh
 
@@ -1478,6 +1487,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-07** The model check shall take as a model's modelled sections the headings the model names, each by its file and its heading path (`SECURITY.md: Installation and running › install.sh`).
 - **SPEC-08** If a model names a heading its file does not have, then the model check shall fail, naming the heading.
 - **SPEC-09** The installer's model shall name as its modelled sections REQUIREMENTS.md's Installation and running › install-host.sh, › install.sh, › Drivers, › Drivers › Systemd units, › The host services' environment and › Docker's build cache, and SECURITY.md's Installation and running › The host services' environment, › install-host.sh and › install.sh.
+- **SPEC-26** The sessions' model shall name as its modelled sections REQUIREMENTS.md's Installation and running › Sessions and › Host prerequisites.
 - **SPEC-10** When a pull request changes REQUIREMENTS.md, SECURITY.md, a model, the model check's code or its workflow, CI shall run the model check, and on no other pull request.
 - **SPEC-11** If the model check fails, then CI shall fail the pull request's check.
 - **SPEC-23** If the solver has not answered a query within 60 seconds, then the model check shall stop it and fail, naming the query's requirement IDs.

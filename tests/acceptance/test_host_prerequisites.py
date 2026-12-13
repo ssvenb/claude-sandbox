@@ -1,0 +1,70 @@
+"""Acceptance tests of REQUIREMENTS.md › Installation and running › Host prerequisites, through run.sh
+(a session's own process, --chat: INST-111) against a stand-in docker."""
+import json
+import os
+import shutil
+import subprocess
+
+from support.harness import REPO
+
+BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
+# INST-08: what the host may need, the options that need more being off; docker is the stand-in.
+ALLOWED = ("git", "jq", "curl", "python3", "uv", "node", "bash", "sh",
+           "sed", "grep", "find", "tar", "getent", "gpasswd", "hostname", "systemctl", "systemd-run")
+# GNU coreutils: all of them may be on the PATH (INST-08 names readlink, dirname, id, uname, mktemp,
+# sha256sum, cut, tr, wc, tail among them).
+COREUTILS = ("arch", "base64", "basename", "cat", "chgrp", "chmod", "chown", "cp", "cut", "date", "dd", "df", "dirname",
+             "du", "echo", "env", "expr", "false", "head", "id", "install", "ln", "ls", "md5sum", "mkdir", "mktemp", "mv",
+             "nproc", "printf", "pwd", "readlink", "realpath", "rm", "rmdir", "sha256sum", "sleep", "sort", "stat", "stty",
+             "tail", "tee", "test", "timeout", "touch", "tr", "true", "uname", "uniq", "wc", "whoami", "yes")
+
+
+def setup(sb, config, runtimes="runc"):
+    sb.docker(on_start="echo agent up; exit 5", runtimes=runtimes)
+    auth = sb.tmp / "auth.json"
+    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    auth.chmod(0o600)
+    sb.env["SANDBOX_AUTH_FILE"] = str(auth)
+    sb.config(config)
+
+
+def chat(sb, path=None):
+    env = sb._env({"PATH": path} if path else {})
+    return subprocess.run([REPO / "run.sh", "--run-id", "0a1b2c", "--chat"], env=env, cwd=sb.cwd, input="",
+                          capture_output=True, text=True, timeout=120)
+
+
+def test_INST_08_a_run_needs_no_program_on_the_host_but_docker_and_the_listed_ones(sb):
+    """INST-08: run.sh starts and runs a run with nothing on PATH but docker, git, jq, curl, python3,
+    bash, sh, uv, node, GNU
+    coreutils, sed, grep, find, tar, getent, gpasswd, hostname and systemd's tools."""
+    setup(sb, BASE)
+    only = sb.tmp / "only-bin"
+    only.mkdir()
+    for name in ALLOWED + COREUTILS:
+        found = shutil.which(name)
+        if found:
+            os.symlink(found, only / name)
+    os.symlink(sb.bin / "docker", only / "docker")
+    done = chat(sb, path=str(only))
+    assert done.returncode == 5, done.stdout + done.stderr  # the run went through, to its agent's own status
+    assert "agent up" in done.stdout
+
+
+def test_INST_09_the_virtualization_docker_option_needs_sysbox_listed_among_dockers_runtimes(sb):
+    """INST-09: with the option on, a host whose Docker lists no sysbox-runc is refused (VIRT-03)."""
+    config = {**BASE, "plugins": {"virtualization": {"docker": True}}}
+    setup(sb, config, runtimes="io.containerd.runc.v2 runc")
+    refused = chat(sb)
+    assert refused.returncode != 0 and "agent up" not in refused.stdout
+    assert "Sysbox" in refused.stdout + refused.stderr
+    setup(sb, config, runtimes="io.containerd.runc.v2 runc sysbox-runc")
+    ran = chat(sb)
+    assert ran.returncode == 5, ran.stdout + ran.stderr
+
+
+def test_INST_09_off_by_default_needs_no_sysbox(sb):
+    """INST-09: off by default, a Docker without Sysbox runs the run."""
+    setup(sb, {**BASE, "plugins": {"virtualization": {"kvm": False}}}, runtimes="runc")
+    done = chat(sb)
+    assert done.returncode == 5, done.stdout + done.stderr

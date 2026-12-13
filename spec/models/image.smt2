@@ -1,10 +1,10 @@
-; The image build's model (SPEC-27): one session's image, as run.sh checks and builds it, or one
+; The image build's model (SPEC-27): one session's image, as the sandbox's run checks and builds it, or one
 ; build by hand (INST-37), as clauses "condition over situation variables → outcome values".
 ; FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is one session's start (or one `docker build` by hand): the image its tag names
 ; (whether there is one, whether it was built from the session's build inputs), what else runs on
-; the host, the build args, and whether the build, where one runs, fails. "Up to date" is as run.sh
+; the host, the build args, and whether the build, where one runs, fails. "Up to date" is as the run
 ; finds it once it may check (INST-32): another session may just have built the same image.
 
 (sections
@@ -12,9 +12,9 @@
 
 ; --- the situation ---------------------------------------------------------------------------------------
 
-(declare-const manual Bool)          ; built by hand with `docker build` (INST-37), not by run.sh
-(define-fun runsh () Bool (not manual))
-(declare-const group-run Bool)       ; a project group's run (run.sh's)
+(declare-const manual Bool)          ; built by hand with `docker build` (INST-37), not by the sandbox's run
+(define-fun runsh () Bool (not manual))   ; the sandbox's run, whichever driver started it
+(declare-const group-run Bool)       ; a project group's run (the sandbox's run's)
 (declare-const image-exists Bool)    ; an image has the session's tag
 (declare-const up-to-date Bool)      ; that image was built from the session's build inputs
 (declare-const other-build Bool)     ; another session of the user checks, builds or prunes its image
@@ -30,10 +30,10 @@
 
 (assert (=> up-to-date image-exists))
 (assert (=> (not image-exists) (not old-in-use)))
-(assert (=> manual (and (not group-run) (not other-build) (not other-build-at-end))))  ; run.sh's alone
+(assert (=> manual (and (not group-run) (not other-build) (not other-build-at-end))))  ; the sandbox's run's alone
 (assert (=> (= tools unknown) build-fails))                    ; INST-131's failure is a failing build
 
-; Where a build runs: by hand always, by run.sh where the image is not up to date (INST-31, INST-35).
+; Where a build runs: by hand always, by the sandbox's run where the image is not up to date (INST-31, INST-35).
 (define-fun rebuilds () Bool (and runsh (not up-to-date)))
 (define-fun builds () Bool (or manual rebuilds))
 (define-fun built () Bool (and rebuilds (not build-fails)))
@@ -57,26 +57,27 @@
 
 ; --- Image build -----------------------------------------------------------------------------------------
 
-(clause INST-31@9278ce7bbd28 rebuilds (docker-build runs))
-(clause INST-31@9278ce7bbd28 built (container started))
-(clause INST-32@8adb6a036d9d (and runsh other-build) (waits yes))
-(clause INST-33@2ee5b96c7799 (and runsh (not group-run)) (tag-name per-project))
-(clause INST-33@2ee5b96c7799 (and runsh group-run) (tag-name per-group))
-(not-modelled INST-132@d26a54f0b47b "a fact across sessions (two tags differ): the model's situation is one session's")
-(clause INST-34@c30c4d2e4890 built (tag moved))
-(clause INST-46@77a6dd25ebd7 runsh (start-removal yes))
-(clause INST-46@77a6dd25ebd7 (and built image-exists (not old-in-use)) (old-image removed))
-(clause INST-46@77a6dd25ebd7 (and built image-exists old-in-use) (old-image kept))
-(not-modelled INST-136@9b6f77ed9485 "which images are old, not when they are removed (INST-46, INST-137 are)")
-(clause INST-137@abc878bd676f (and starts (not other-build-at-end)) (end-removal yes))
-(clause INST-137@abc878bd676f (and starts other-build-at-end) (end-removal deferred))
-(not-modelled INST-135@e279a952d203 "programs other than a session's run, and which images it may remove, are not the model's situation (one session's start)")
-(not-modelled INST-134@076b65b5d4fd "what the build inputs are, not whether they changed (the situation's up-to-date)")
-(clause INST-35@00aeb1859b34 (and runsh up-to-date) (docker-build skipped) (container started))
-(clause INST-36@a16e0be12fee (and runsh up-to-date newer-base) (base earlier))
-(clause INST-133@d10a6aa149e2 built (base newest))
-(clause INST-37@670362928382 manual (docker-build runs))
+(clause INST-31@07d5c8c051a1 rebuilds (docker-build runs))
+(clause INST-31@07d5c8c051a1 built (container started))
+(clause INST-32@34a8d2380634 (and runsh other-build) (waits yes))
+(clause INST-33@5d4ee1b7c8c7 (and runsh (not group-run)) (tag-name per-project))
+(clause INST-33@5d4ee1b7c8c7 (and runsh group-run) (tag-name per-group))
+(not-modelled INST-132@4bb316855401 "a fact across sessions (two tags differ): the model's situation is one session's")
+(clause INST-34@475d634d5127 built (tag moved))
+(clause INST-46@d7e1f400f5c7 runsh (start-removal yes))
+(clause INST-46@d7e1f400f5c7 (and built image-exists (not old-in-use)) (old-image removed))
+(clause INST-46@d7e1f400f5c7 (and built image-exists old-in-use) (old-image kept))
+(not-modelled INST-136@6c7aa64652ce "which images are old, not when they are removed (INST-46, INST-137 are)")
+(clause INST-137@03c5baa1482e (and starts (not other-build-at-end)) (end-removal yes))
+(clause INST-137@03c5baa1482e (and starts other-build-at-end) (end-removal deferred))
+(not-modelled INST-135@a42bac95340c "programs other than a session's run, and which images it may remove, are not the model's situation (one session's start)")
+(not-modelled INST-138@ec8c97bd5164 "which images go (INST-136's old ones), not when: INST-46 and INST-137 decide that")
+(not-modelled INST-134@96ce7d312b4a "what the build inputs are, not whether they changed (the situation's up-to-date)")
+(clause INST-35@841e9fdf90cc (and runsh up-to-date) (docker-build skipped) (container started))
+(clause INST-36@47aaf0871031 (and runsh up-to-date newer-base) (base earlier))
+(clause INST-133@bb301415b7a3 built (base newest))
+(clause INST-37@1fdcf1f6e532 manual (docker-build runs))
 (clause INST-38@5572a27aa1f7 (and builds (or (= tools absent) (= tools empty))) (recipe-tools none))
 (clause INST-47@55910c5521a7 (and builds (= tools recipes)) (recipe-tools named))
-(clause INST-130@d5b9379c2a09 (and rebuilds build-fails) (container none) (tag kept) (exit-status build-status))
+(clause INST-130@5859228b94ac (and rebuilds build-fails) (container none) (tag kept) (exit-status build-status))
 (clause INST-131@f6f775107956 (and builds (= tools unknown)) (build-result failed))

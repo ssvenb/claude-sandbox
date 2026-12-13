@@ -396,7 +396,8 @@ def test_the_example_reviewer_blocks_on_architecture_md_changes_that_are_no_arch
 def test_the_example_reviewer_posts_only_blocking_findings_and_approves_without_them():
     """ORC-118, ORC-119."""
     finishing = " ".join(_section(_briefing("reviewer"), "## Finishing").split())
-    assert "`--approve` when it has no blocking finding and CI is green" in finishing  # ORC-119
+    assert "`--approve` when it is not a draft, has no blocking finding and CI is green" in finishing  # ORC-119
+    assert "On a draft without a blocking finding, say so with `--comment` instead of approving" in finishing  # ORC-119
     assert "listing each blocking finding" in finishing  # ORC-118
     assert ("Post only blocking findings in the pull request: no nits, no notes that ask for no change, "
             "no optional suggestions.") in finishing  # ORC-118
@@ -416,7 +417,7 @@ def test_the_example_reviewer_hands_the_rest_over_in_its_final_message():
 def test_the_example_orchestrator_reviews_only_on_green_ci_and_files_what_the_reviewer_hands_over():
     """ORC-121, ORC-122, ORC-123, ORC-128."""
     briefing = " ".join(_briefing("lead").split())
-    assert ("**Review.** Once the pull request's CI is green on its head commit, start a `reviewer` session"
+    assert ("**Review.** Once the draft pull request's CI is green on its head commit, start a `reviewer` session"
             in briefing)  # ORC-121, first review
     assert "wait for its new push and green CI on its new head commit, then start a new reviewer" in briefing  # ORC-121
     assert ("Decide for each non-blocking finding whether it is worth doing, and ask the user where you cannot tell."
@@ -536,9 +537,10 @@ def test_the_example_roles_follow_the_briefing_rules():
     for path in EXAMPLES.glob("roles/*.json"):
         [role] = json.loads(path.read_text()).values()
         assert role["briefing"].startswith("## You are a"), path
-    briefing = _briefing("quality-engineer")
-    assert briefing.startswith("## You are a quality engineer: ")
-    assert briefing.rstrip().endswith("This is informational context, not a task: wait for the user's.")
+    for name, kind in (("quality-engineer", "quality engineer"), ("coder", "coder")):
+        briefing = _briefing(name)
+        assert briefing.startswith(f"## You are a {kind}: "), name
+        assert briefing.rstrip().endswith("This is informational context, not a task: wait for the user's."), name
 
 
 def test_the_example_quality_engineer_writes_failing_acceptance_tests_through_the_requirements_interface():
@@ -569,9 +571,36 @@ def test_the_example_quality_engineer_pushes_only_acceptance_tests_and_reports_i
 
 def test_the_example_coder_changes_no_acceptance_test_and_asks_instead():
     """ORC-138."""
-    assert _token("coder")["deniedPaths"] == ["**/acceptance/**", ".github/workflows/**"]
+    assert _token("coder")["deniedPaths"] == ["**/acceptance/**", ".github/**"]
     tests = " ".join(_section(_briefing("coder"), "## Tests", "## Bugs").split())
-    assert "change none of them nor any workflow" in tests and "ask your user, naming the file and why" in tests
+    assert "change none of them nor any workflow nor any other file under `.github/`" in tests
+    assert "ask your user, naming the file and why" in tests
+    assert ".github/pr-screenshots" not in _briefing("coder")  # a push there would be refused
+
+
+def test_the_example_coder_opens_a_draft_and_marks_it_ready_only_after_the_review():
+    """ORC-145, ORC-146."""
+    finishing = " ".join(_section(_briefing("coder"), "## Finishing").split())
+    assert "`gh pr create --draft`" in finishing  # ORC-145
+    assert ("Mark it ready for review (`gh pr ready`) only once your user says the review found no blocking "
+            "finding") in finishing  # ORC-145
+    assert "turn it back into a draft (`gh pr ready --undo`) before you push a fix" in finishing  # ORC-146
+    assert "tell your user that the fix needs a new review" in finishing  # ORC-146
+
+
+def test_the_example_orchestrator_has_the_draft_marked_ready_after_the_review_and_restarts_it_on_red_ci():
+    """ORC-147."""
+    flat = " ".join(_briefing("lead").split())
+    assert "When a reviewer finds no blocking finding on the draft, tell the coder to mark it ready for review" in flat
+    assert "Once its CI is green, have that reviewer approve it (`send_message`, or `resume_session` if it ended)" in flat
+    assert ("Where that CI fails, have the coder fix it on a draft again and start the review over; that counts as a "
+            "round of requested changes") in flat
+
+
+def test_the_example_reviewer_checks_the_acceptance_tests_pass_once_the_pull_request_is_ready():
+    """ORC-142: a draft runs no acceptance tests (CI-05)."""
+    tests = " ".join(_section(_briefing("reviewer"), "## Tests", "## Blocking findings").split())
+    assert "once the pull request is marked ready for review, pass on the head commit" in tests
 
 
 def test_the_example_orchestrator_runs_the_quality_engineer_before_the_coder_and_relays_its_answers():
@@ -613,3 +642,11 @@ def test_the_example_quality_engineer_runs_locally_only_what_covers_its_changes(
     """ORC-144."""
     flat = " ".join(_briefing("quality-engineer").split())
     assert "Locally, run only the tests that cover your changes; leave whole test suites to CI." in flat
+
+
+def test_the_examples_readme_names_every_example_role_and_the_draft_step():
+    """examples/README.md sums up the roles' workflow: it names each one and the draft before the ready step."""
+    readme = (EXAMPLES / "README.md").read_text()
+    for path in EXAMPLES.glob("roles/*.json"):
+        assert f"| {path.stem}" in readme or f"`{path.stem}`" in readme, path.stem
+    assert readme.index("DRAFT pull request") < readme.index("`gh pr ready`") < readme.index("`gh pr ready --undo`")

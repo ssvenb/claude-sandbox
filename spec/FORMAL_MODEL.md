@@ -107,7 +107,7 @@ that misread it), never waived.
 ## CI
 
 The `spec` job of `.github/workflows/tests.yml` runs the check's tests and then the check. The `changes`
-job (dorny/paths-filter) gates it on a pull request that changes `REQUIREMENTS.md`, `SECURITY.md`,
+job (dorny/paths-filter) gates it on a pull request, draft or not, that changes `REQUIREMENTS.md`, `SECURITY.md`,
 `spec/**` (the models and the check's code) or the workflow itself, and on no other (SPEC-10). A job
 skipped that way counts as passed. A failing check fails the job, and with it the pull request's checks
 (SPEC-11).

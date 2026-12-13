@@ -1,11 +1,13 @@
 name: tests
 
 # Two stages (REQUIREMENTS.md, "Tests in CI"). Every push, pull request or not: the unit tests of each
-# component it changes (CI-03) and the acceptance folders it changes (CI-04). A pull request, this
-# repository's integration stage: the integration and acceptance tests of the components it changes
-# and of those depending on them (CI-05), no unit tests.
+# component it changes (CI-03) and the acceptance folders it changes (CI-04). A pull request that is
+# not a draft, this repository's integration stage: the integration and acceptance tests of the
+# components it changes and of those depending on them (CI-05), no unit tests; a draft runs none of
+# them until it is marked ready for review.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
 
 permissions:
@@ -23,12 +25,13 @@ jobs:
     name: What changed
     runs-on: ubuntu-latest
     outputs:
-      core: ${{ steps.filter.outputs.core }}
-      plugins: ${{ steps.filter.outputs.plugins }}
-      cross: ${{ steps.filter.outputs.cross }}
-      server: ${{ steps.filter.outputs.server }}
-      browser: ${{ steps.filter.outputs.browser }}
-      image: ${{ steps.filter.outputs.image }}
+      # A draft pull request runs no integration stage (CI-05); the model check it does (SPEC-10).
+      core: ${{ !github.event.pull_request.draft && steps.filter.outputs.core || '' }}
+      plugins: ${{ !github.event.pull_request.draft && steps.filter.outputs.plugins || '' }}
+      cross: ${{ !github.event.pull_request.draft && steps.filter.outputs.cross || '' }}
+      server: ${{ !github.event.pull_request.draft && steps.filter.outputs.server || '' }}
+      browser: ${{ !github.event.pull_request.draft && steps.filter.outputs.browser || '' }}
+      image: ${{ !github.event.pull_request.draft && steps.filter.outputs.image || '' }}
       spec: ${{ steps.filter.outputs.spec }}
       # On a push: the unit folders (pytest's, the page test runner's) and each job's acceptance/
       # folders, space-separated; empty on a pull request.

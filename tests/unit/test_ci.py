@@ -119,7 +119,19 @@ def test_the_script_writes_github_outputs(tmp_path):
 def test_ci_runs_on_every_push_and_on_pull_requests():
     """CI-03, CI-04, CI-05: no paths filter on the push."""
     on = WORKFLOW[WORKFLOW.index("\non:\n"):WORKFLOW.index("\npermissions:")]
-    assert on.split("\n", 2)[2].rstrip() == "  pull_request:\n  push:"
+    assert on.split("\n", 2)[2].rstrip() == ("  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]"
+                                             "\n  push:")
+
+
+def test_a_draft_pull_request_runs_no_integration_stage():
+    """CI-05: on a draft the integration jobs' outputs say nothing, so each of them skips; marking it
+    ready for review (`ready_for_review`) runs the stage. SPEC-10: the model check still runs."""
+    changes = job_text("changes")
+    for name in ci.NAMES:
+        assert f"{name}: ${{{{ !github.event.pull_request.draft && steps.filter.outputs.{name} || '' }}}}" in changes, name
+    assert "spec: ${{ steps.filter.outputs.spec }}" in changes
+    for key in ("core", "plugins-agents", "cross", "web", "image"):
+        assert re.search(r"needs\.changes\.outputs\.\w+ == 'true'", job_text(key)), key
 
 
 def test_a_push_takes_its_changes_against_the_default_branch():

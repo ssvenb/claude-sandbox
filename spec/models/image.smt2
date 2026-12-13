@@ -1,0 +1,69 @@
+; The image build's model (SPEC-27): one session's image, as run.sh checks and builds it, or one
+; build by hand (INST-37), as clauses "condition over situation variables → outcome values".
+; FORMAL_MODEL.md says how it is read.
+;
+; A situation is one session's start (or one `docker build` by hand): the image its tag names
+; (whether there is one, whether it was built from the session's build inputs), what else runs on
+; the host, the build args, and whether the build, where one runs, fails. "Up to date" is as run.sh
+; finds it once it may check (INST-32): another session may just have built the same image.
+
+(sections
+  "REQUIREMENTS.md: Installation and running › Image build")
+
+; --- the situation ---------------------------------------------------------------------------------------
+
+(declare-const manual Bool)          ; built by hand with `docker build` (INST-37), not by run.sh
+(define-fun runsh () Bool (not manual))
+(declare-const group-run Bool)       ; a project group's run (run.sh's)
+(declare-const image-exists Bool)    ; an image has the session's tag
+(declare-const up-to-date Bool)      ; that image was built from the session's build inputs
+(declare-const other-build Bool)     ; another session of the user checks, builds or prunes its image
+(declare-const old-in-use Bool)      ; a container, running or stopped, uses the image the tag names
+(declare-const newer-base Bool)      ; a newer base image was published since the tag's image was built
+(declare-const build-fails Bool)     ; the build, where one runs, fails
+
+; BUILD_TOOLS: not given, empty, naming recipes only, or naming a tool that is no recipe.
+(declare-datatype Tools ((absent) (empty) (recipes) (unknown)))
+(declare-const tools Tools)
+
+(assert (=> up-to-date image-exists))
+(assert (=> (not image-exists) (not old-in-use)))
+(assert (=> manual (and (not group-run) (not other-build))))  ; run.sh's alone
+(assert (=> (= tools unknown) build-fails))                    ; INST-131's failure is a failing build
+
+; Where a build runs: by hand always, by run.sh where the image is not up to date (INST-31, INST-35).
+(define-fun rebuilds () Bool (and runsh (not up-to-date)))
+(define-fun builds () Bool (or manual rebuilds))
+(define-fun built () Bool (and rebuilds (not build-fails)))
+
+; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
+
+(outcome docker-build (runs skipped) true)
+(outcome waits (yes) false)
+(outcome container (started none) runsh)
+(outcome tag-name (per-project per-group) runsh)
+(outcome tag (moved kept) rebuilds)
+(outcome old-image (removed kept) (and built image-exists))
+(outcome base (earlier newest) (and runsh newer-base (or up-to-date (not build-fails))))
+(outcome recipe-tools (none named) (and builds (not build-fails)))
+(outcome build-result (failed) false)
+(outcome exit-status (build-status) false)
+
+; --- Image build -----------------------------------------------------------------------------------------
+
+(clause INST-31@9278ce7bbd28 rebuilds (docker-build runs))
+(clause INST-31@9278ce7bbd28 built (container started))
+(clause INST-32@aa4b07d421e6 (and runsh other-build) (waits yes))
+(clause INST-33@4d4995d95e5b (and runsh (not group-run)) (tag-name per-project))
+(clause INST-33@4d4995d95e5b (and runsh group-run) (tag-name per-group))
+(clause INST-34@c30c4d2e4890 built (tag moved))
+(clause INST-46@6d13acaae683 (and built image-exists (not old-in-use)) (old-image removed))
+(clause INST-46@6d13acaae683 (and built image-exists old-in-use) (old-image kept))
+(clause INST-35@00aeb1859b34 (and runsh up-to-date) (docker-build skipped) (container started))
+(clause INST-36@aeffe4d977cf (and runsh up-to-date newer-base) (base earlier))
+(clause INST-36@aeffe4d977cf (and built newer-base) (base newest))
+(clause INST-37@670362928382 manual (docker-build runs))
+(clause INST-38@5572a27aa1f7 (and builds (or (= tools absent) (= tools empty))) (recipe-tools none))
+(clause INST-47@55910c5521a7 (and builds (= tools recipes)) (recipe-tools named))
+(clause INST-130@d5b9379c2a09 (and rebuilds build-fails) (container none) (tag kept) (exit-status build-status))
+(clause INST-131@f6f775107956 (and builds (= tools unknown)) (build-result failed))

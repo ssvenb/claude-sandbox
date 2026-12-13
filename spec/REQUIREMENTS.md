@@ -132,16 +132,22 @@ See [SECURITY.md](SECURITY.md) for how the file is written and read (INST-93..IN
 
 ### Image build
 
-- **INST-31** run.sh shall build the agent image itself.
-- **INST-32** run.sh shall run one image build at a time on the host; while one session's build runs, a second session starting shall wait for it.
-- **INST-33** run.sh shall tag each agent's and project's image on its own: `claude-agent:$AGENT-<project>` and `claude-agent:$AGENT-group-<group>` for a project group's run.
-- **INST-34** When the image is rebuilt, run.sh shall move the tag to the new image.
-- **INST-46** When the image is rebuilt, run.sh shall prune the sandbox's images it left untagged (the project's old one among them), except an image a running container still uses.
-- **INST-35** When nothing a build reads (the Dockerfile, the files it copies, the build args) has changed since the image was built, run.sh shall not run `docker build` at all.
-- **INST-36** While the build inputs are unchanged, the sandbox shall not pick up a newer base image until the next build that does run (a new CLI release, say).
-- **INST-37** The sandbox shall support building the image without running, manually: `docker build -t claude-agent:claude --build-arg AGENT=claude .`.
-- **INST-38** The Dockerfile shall leave project-setup's recipe tools out by default.
-- **INST-47** Where `--build-arg "BUILD_TOOLS=python-pip terraform ruff chromium playwright"` is given, the image build shall include those recipe tools.
+A session's build inputs are what a build of its image reads: the Dockerfile, the files it copies
+(with their modes, less what `.dockerignore` leaves out) and the build args, the agent CLI's version
+among them. Its tag is the one INST-33 gives it.
+
+- **INST-31** When a session starts and the image its tag names was not built from the session's build inputs, or no image has that tag, run.sh shall build the image itself and, once the build has succeeded, start the session's container on it.
+- **INST-32** While another session of the same user checks, builds or prunes its image, when a session starts, run.sh shall say that it waits and wait for that session to finish before it checks its own image, so that one image build at a time runs.
+- **INST-33** run.sh shall tag a session's image `claude-agent:<agent>-<project>`, or `claude-agent:<agent>-group-<group>` for a project group's run, whatever its other build args, with each character other than a letter, a digit, `_`, `.` and `-` replaced by `-` and the tag cut to 128 characters after `claude-agent:`.
+- **INST-34** When run.sh has built a session's image, run.sh shall move the session's tag to the new image.
+- **INST-46** When run.sh has built a session's image, run.sh shall remove every untagged image run.sh built (any session's, the image the tag named before among them) that no container, running or stopped, uses, and no other image.
+- **INST-35** When a session starts and the image its tag names was built from the session's build inputs, run.sh shall not run `docker build` and shall start the session's container on that image.
+- **INST-36** While the image a session's tag names was built from the session's build inputs, run.sh shall start the session's container on the base image that image was built from, even where a newer one has been published since, until a build that runs (after a new CLI release, say) takes the newest.
+- **INST-37** The image shall build by hand from the checkout, without run.sh and with every build arg but `AGENT` at its default: `docker build -t claude-agent:claude --build-arg AGENT=claude .`.
+- **INST-38** Where the image is built without a `BUILD_TOOLS` build arg or with an empty one, the image build shall install none of project-setup's recipe tools.
+- **INST-47** Where the `BUILD_TOOLS` build arg names project-setup's recipes (`--build-arg "BUILD_TOOLS=python-pip terraform ruff chromium playwright"`), the image build shall install the recipe tools it names and no other recipe's.
+- **INST-130** If run.sh's image build fails, then run.sh shall start no container, leave the session's tag on the image it named before, and exit with the build's exit status.
+- **INST-131** If the `BUILD_TOOLS` build arg names a tool that is none of project-setup's recipes, then the image build shall fail, naming the tool.
 
 ### Docker's build cache
 
@@ -1488,6 +1494,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-08** If a model names a heading its file does not have, then the model check shall fail, naming the heading.
 - **SPEC-09** The installer's model shall name as its modelled sections REQUIREMENTS.md's Installation and running › install-host.sh, › install.sh, › Drivers, › Drivers › Systemd units, › The host services' environment and › Docker's build cache, and SECURITY.md's Installation and running › The host services' environment, › install-host.sh and › install.sh.
 - **SPEC-26** The sessions' model shall name as its modelled sections REQUIREMENTS.md's Installation and running › Sessions and › Host prerequisites.
+- **SPEC-27** The image build's model shall name as its modelled section REQUIREMENTS.md's Installation and running › Image build.
 - **SPEC-10** When a pull request changes REQUIREMENTS.md, SECURITY.md, a model, the model check's code or its workflow, CI shall run the model check, and on no other pull request.
 - **SPEC-11** If the model check fails, then CI shall fail the pull request's check.
 - **SPEC-23** If the solver has not answered a query within 60 seconds, then the model check shall stop it and fail, naming the query's requirement IDs.

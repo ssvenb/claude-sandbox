@@ -30,8 +30,12 @@ def docker(*args, timeout=3600):
     return subprocess.run(["docker", *args], cwd=REPO, capture_output=True, text=True, timeout=timeout)
 
 
+PROBES = []  # what each probe said, for a failure's message
+
+
 def has(image: str, recipe: str) -> bool:
     done = docker("run", "--rm", "--entrypoint", "sh", image, "-c", RECIPES[recipe], timeout=300)
+    PROBES.append(f"{image} {recipe}: exit {done.returncode} {done.stdout[-300:]} {done.stderr[-300:]}")
     return done.returncode == 0
 
 
@@ -43,17 +47,27 @@ def job_image():
     return image_id
 
 
+def test_inst47_every_recipe_named_is_installed(job_image):
+    """INST-47: BUILD_TOOLS naming every recipe (the job's image; before the build by hand below moves its tag): each one's tools are in it."""
+    missing = [r for r in RECIPES if not has(job_image, r)]
+    assert missing == [], f"named in BUILD_TOOLS but not installed: {missing}\n" + "\n".join(PROBES)
+
+
 @pytest.fixture(scope="module")
 def by_hand(job_image):
     """INST-37's command, word for word. It names claude-agent:claude, which may be the job's own
-    image (SANDBOX_E2E_IMAGE): that tag goes back where it was afterwards."""
+    image (SANDBOX_E2E_IMAGE): kept under a spare tag meanwhile, that tag goes back to it afterwards."""
+    spare = "claude-agent:acceptance-job-image"
     before = docker("image", "inspect", "--format", "{{.Id}}", "claude-agent:claude").stdout.strip()
+    if before:
+        docker("tag", "claude-agent:claude", spare)
     done = subprocess.run("docker build -t claude-agent:claude --build-arg AGENT=claude .", shell=True, cwd=REPO,
                           capture_output=True, text=True, timeout=3600)
     built = docker("image", "inspect", "--format", "{{.Id}}", "claude-agent:claude").stdout.strip()
-    yield done, built
+    yield done, "claude-agent:claude"
     if before:
-        docker("tag", before, "claude-agent:claude")
+        docker("tag", spare, "claude-agent:claude")
+        docker("rmi", spare)
     if built and built != before:
         docker("rmi", built)
 
@@ -62,17 +76,17 @@ def by_hand(job_image):
 def test_inst37_the_image_builds_by_hand_from_the_checkout(by_hand):
     """INST-37: `docker build -t claude-agent:claude --build-arg AGENT=claude .` in the checkout,
     without the sandbox's run, every other build arg at its default: it builds."""
-    done, built = by_hand
+    done, tag = by_hand
     assert done.returncode == 0, done.stdout[-4000:] + done.stderr[-4000:]
-    assert built
+    assert docker("image", "inspect", tag).returncode == 0
 
 
 @builds_here
 def test_inst38_without_build_tools_no_recipe_tool_is_installed(by_hand):
     """INST-38: built without a BUILD_TOOLS build arg: none of project-setup's recipe tools."""
-    done, built = by_hand
+    done, tag = by_hand
     assert done.returncode == 0, done.stderr[-4000:]
-    installed = [r for r in RECIPES if has(built, r)]
+    installed = [r for r in RECIPES if has(tag, r)]
     assert installed == [], f"recipe tools in an image built without BUILD_TOOLS: {installed}"
 
 
@@ -88,12 +102,6 @@ def test_inst38_an_empty_build_tools_installs_no_recipe_tool():
         assert installed == [], f"recipe tools in an image built with BUILD_TOOLS empty: {installed}"
     finally:
         docker("rmi", tag)
-
-
-def test_inst47_every_recipe_named_is_installed(job_image):
-    """INST-47: BUILD_TOOLS naming every recipe (the job's image): each one's tools are in it."""
-    missing = [r for r in RECIPES if not has(job_image, r)]
-    assert missing == [], f"named in BUILD_TOOLS but not installed: {missing}"
 
 
 @builds_here

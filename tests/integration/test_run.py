@@ -2,6 +2,7 @@
 pipeline; run.sh itself refuses a run without a terminal, see test_cli.py), with `docker` replaced by a stand-in that records its command lines
 (tests/stubs/fake_docker.py, as LocalDocker calls it: the argv the broker builds too)."""
 import glob
+import hashlib
 import json
 import os
 import re
@@ -64,13 +65,16 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     assert done.returncode == 0, done.stderr
     [build], [run] = calls(done, "build"), calls(done, "run")
     plugins = "dev-server agent-status"  # project-setup and the proxy: nothing of theirs set, so off
-    image = build[2]
-    assert image == "claude-agent:claude-project"  # the agent's and the project's (the directory launched from)
-    assert calls(done, "image") == [["image", "prune", "--force", "--filter", "label=claude-sandbox.inputs"]]  # the one it replaced
-    assert build[3] == "--label" and re.fullmatch(r"claude-sandbox\.inputs=[0-9a-f]{64}", build[4])
-    assert build[:3] + build[5:] == ["build", "--tag", image, "--build-arg", "AGENT=claude",
+    image = build[3]
+    # The agent's and the project's (its file's name), and their hash (INST-33).
+    assert image == "claude-agent:claude-project-" + hashlib.sha256(b"claude:project:project").hexdigest()[:12]
+    assert build[4] == "--label" and re.fullmatch(r"claude-sandbox\.inputs=[0-9a-f]{64}", build[5])
+    assert build[:4] + build[6:] == ["build", "--pull", "--tag", image, "--label", "claude-sandbox.agent=claude",
+                                     "--label", "claude-sandbox.kind=project", "--label", "claude-sandbox.name=project",
+                                     "--label", f"claude-sandbox.owner={os.getuid()}", "--build-arg", "AGENT=claude",
                                      "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", f"ENABLED_PLUGINS={plugins}", "-"]
-    assert calls(done, "images") == [["images", "--quiet", "--no-trunc", image]]
+    built = ["images", "--quiet", "--no-trunc", "--filter", "label=claude-sandbox.inputs"]  # for old images
+    assert calls(done, "images") == [["images", "--quiet", "--no-trunc", image], built, built]
     env = env_of(run)
     assert re.fullmatch(r"[0-9a-f]{6}", env["RUN_ID"]) and env["ENABLED_PLUGINS"] == plugins
     assert run["Image"] == image and "Cmd" not in run
@@ -170,8 +174,8 @@ def test_an_image_nothing_changed_for_is_not_built_again(sb, run_sh):
     [build] = calls(first, "build")
     again = run_sh()
     assert again.returncode == 0 and calls(again, "build") == [build]  # no second build
-    assert f"🧱 Image up to date: {build[2]}" in again.stdout
-    assert calls(again, "run")[-1]["Image"] == build[2]
+    assert f"🧱 Image up to date: {build[3]}" in again.stdout
+    assert calls(again, "run")[-1]["Image"] == build[3]
     newer = run_sh(config={**BASE, "agentVersion": "1.2.4"})  # a new CLI release: built again
     assert len(calls(newer, "build")) == 2
 

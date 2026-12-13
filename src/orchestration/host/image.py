@@ -19,17 +19,21 @@ from pathlib import Path
 REPOSITORY = "claude-agent"
 
 
-def tag(variant: str) -> str:
-    """The image's tag: one per variant, `claude-agent:<variant>` (the driver's: an agent and a
-    project, `claude-my-app`), whatever its build args. So two projects building at once never tag
-    over each other's image, and a rebuild moves the tag on, leaving the variant's old image
-    untagged for the build to prune rather than piling up under a tag of its own."""
-    return f"{REPOSITORY}:{re.sub(r'[^A-Za-z0-9_.-]', '-', variant)[:128]}"
+def tag(agent: str, kind: str, name: str) -> str:
+    """A session's image's tag (INST-33): `claude-agent:<agent>-<name>-<hash>` for a project's
+    (`kind` "project"), `claude-agent:<agent>-group-<name>-<hash>` for a project group's ("group"),
+    whatever its other build args. `<hash>` (the first 12 hex digits of the SHA-256 of
+    `<agent>:<kind>:<name>`) keeps apart what the readable part, with what a tag may not hold
+    replaced and cut to fit 128 characters, would not (`a b` and `a-b`, INST-132). A rebuild moves
+    the tag on, leaving the old image untagged, an old image (remove_old)."""
+    digest = hashlib.sha256(f"{agent}:{kind}:{name}".encode()).hexdigest()[:12]
+    part = re.sub(r"[^A-Za-z0-9_.-]", "-", f"{agent}-group-{name}" if kind == "group" else f"{agent}-{name}")
+    return f"{REPOSITORY}:{part[:128 - len(digest) - 1]}-{digest}"
 
 
 LABEL = "claude-sandbox.inputs"
-# What .dockerignore keeps out of the build context, so never in the image either.
-_IGNORED = re.compile(r"(^|/)(__pycache__|\.env[^/]*|[^/]*\.private-key\.pem)(/|$)")
+# Whose a session's image is (INST-136, INST-138): its agent, "project" or "group", and the name.
+AGENT_LABEL, KIND_LABEL, NAME_LABEL = "claude-sandbox.agent", "claude-sandbox.kind", "claude-sandbox.name"
 
 
 def copied(dockerfile: Path) -> list[str]:
@@ -45,8 +49,12 @@ def copied(dockerfile: Path) -> list[str]:
 
 def inputs(sandbox: Path, build_args: list[str]) -> str:
     """A digest of everything a build of the image reads: the Dockerfile, the files it copies and
-    the build args (the CLI's version too). The same digest means the same image, so its build can
-    be skipped (base images aside: they are only looked up again by the next build that runs)."""
+    the build args (the CLI's version too), less what .dockerignore leaves out of the build context
+    (INST-134). The same digest means the same image, so its build can be skipped (base images
+    aside: they are only looked up again by the next build that runs)."""
+    from sandbox_docker import ignore_rules, ignored  # beside this file: how the context is packed
+    dockerignore = sandbox / ".dockerignore"
+    rules = ignore_rules(dockerignore.read_text()) if dockerignore.is_file() else []
     h = hashlib.sha256()
     for arg in build_args:
         h.update(b"arg\0" + arg.encode() + b"\0")
@@ -57,7 +65,7 @@ def inputs(sandbox: Path, build_args: list[str]) -> str:
         files |= {p for p in path.rglob("*") if p.is_file()} if path.is_dir() else {path}
     for path in sorted(files):
         rel = path.relative_to(sandbox).as_posix()
-        if _IGNORED.search(rel):
+        if ignored(rel, rules):
             continue
         h.update(b"file\0" + rel.encode() + b"\0" + oct(path.stat().st_mode & 0o777).encode() + b"\0")
         h.update(hashlib.sha256(path.read_bytes()).digest())
@@ -70,19 +78,24 @@ def lock_file(env: dict) -> Path:
 
 
 @contextlib.contextmanager
-def build_lock(path: Path, say=print):
-    """One image build at a time on this host: two cold builds at once starve each other and every
-    running sandbox, and the second could mostly have reused the first one's layers. Held for as
-    long as the block runs; the kernel lets go of it however this process ends."""
+def build_lock(path: Path, say=print, wait: bool = True):
+    """One image build (and removal of old images) at a time on this host: two cold builds at once
+    starve each other and every running sandbox, and the second could mostly have reused the first
+    one's layers. Held for as long as the block runs, which it is handed whether it holds it: with
+    `wait` False, it is not waited for (False when another session holds it). The kernel lets go of
+    it however this process ends."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            if not wait:
+                yield False
+                return
             say("⏳ Waiting for another session's image build to finish")
             fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        yield True
     finally:
         os.close(fd)
 

@@ -1,6 +1,7 @@
 """src/broker/sandbox_api.py (#156): the typed requests the broker and LocalDocker take, and the
 Docker request both build from them: sandbox.create's body for Docker's API, the other ops' argv."""
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -70,7 +71,9 @@ def test_unknown_ops_versions_and_fields_are_refused():
                       ({"v": 1, "op": "image.build", "args": {"tag": "nginx"}}, "image tag 'nginx'"),
                       ({"v": 1, "op": "image.build", "args": {"tag": "claude-agent:x", "allow": ["security.insecure"]}},
                        "unknown field 'allow'"),
-                      ({"v": 1, "op": "image.prune", "args": {"all": True}}, "unknown field")]:
+                      ({"v": 1, "op": "image.prune", "args": {}}, "no operation"),  # image.remove's, of old images alone
+                      ({"v": 1, "op": "image.remove", "args": {"ids": ["claude-agent:x"]}}, "image id"),
+                      ({"v": 1, "op": "image.remove", "args": {"ids": ["a" * 12], "force": True}}, "unknown field")]:
         with pytest.raises(api.Refused, match=why):
             api.parse_request(data)
 
@@ -178,7 +181,8 @@ def test_the_other_ops_argv_carry_only_flags_of_the_fixed_list():
              api.remove_argv(api.check("sandbox.remove", {"id": "x", "force": True}), "c"),
              api.logs_argv(api.check("sandbox.logs", {"id": "x", "follow": True, "tail": 5}), "c"),
              api.build_argv(api.check("image.build", {"tag": "claude-agent:x", "build_args": {"A": "1"}, "quiet": True,
-                                                      "labels": {"claude-sandbox.i": "d"}, "target": "t"})),
+                                                      "labels": {"claude-sandbox.i": "d"}, "target": "t", "pull": True}), 7),
+             api.images_argv(api.check("image.list", {"built": True})),
              api.list_argv(7, api.check("sandbox.list", {"labels": {"claude-sandbox.run": "r"}})),
              api.images_argv(api.check("image.list", {"reference": "claude-agent"}))]
     for argv in argvs:
@@ -195,6 +199,11 @@ def test_the_other_ops_argv():
     assert api.build_argv(api.check("image.build", {"tag": "claude-agent:x", "build_args": {"A": "1"},
                                                     "labels": {"claude-sandbox.inputs": "d"}})) == [
         "build", "--tag", "claude-agent:x", "--label", "claude-sandbox.inputs=d", "--build-arg", "A=1", "-"]
+    # INST-133: on the newest base images; the builder's uid its owner, as a container's.
+    assert api.build_argv(api.check("image.build", {"tag": "claude-agent:x", "pull": True}), 7) == [
+        "build", "--pull", "--tag", "claude-agent:x", "--label", "claude-sandbox.owner=7", "-"]
+    assert api.images_argv(api.check("image.list", {"built": True})) == [
+        "images", "--quiet", "--no-trunc", "--filter", "label=claude-sandbox.inputs"]
     assert api.list_argv(7, api.check("sandbox.list", {}))[-2:] == ["--filter", "label=claude-sandbox.owner=7"]
 
 
@@ -208,3 +217,32 @@ def test_dockers_json_is_cut_down_to_the_api():
                  "ports": [{"container": 5173, "proto": "tcp", "host_ip": "127.0.0.1", "host_port": 49153}]}
     assert api.info({"Runtimes": {"runc": {}, "sysbox-runc": {}}, "ServerVersion": "27"}) == {
         "runtimes": ["runc", "sysbox-runc"], "version": "27"}
+
+
+def test_image_remove_removes_only_images_the_sandboxs_run_built_the_callers_or_no_ones():
+    """INST-135, INST-136: never one built by hand or another user's; never forced, so never one a
+    container uses (docker refuses it); one that fails stops none of the others."""
+    def img(n, **labels):
+        return {"Id": f"sha256:{n * 64}", "Config": {"Labels": labels}}
+    images = {"a" * 12: img("a", **{api.INPUTS: "d", api.OWNER: "7"}),          # the caller's
+              "b" * 12: img("b", **{api.INPUTS: "d"}),                          # no one's: an earlier build's
+              "c" * 12: img("c", **{api.INPUTS: "d", api.OWNER: "8"}),          # another user's
+              "d" * 12: img("d"),                                               # built by hand
+              "e" * 12: img("e", **{api.INPUTS: "d", api.OWNER: "7"})}          # a container uses it
+
+    class Recorded(api.Executor):
+        owner, calls = 7, []
+
+        def run(self, argv):
+            self.calls.append(argv)
+            if argv[:2] == ["image", "inspect"]:
+                if argv[2] not in images:
+                    raise api.DockerFailed("No such image")
+                return json.dumps([images[argv[2]]])
+            if argv == ["rmi", "sha256:" + "e" * 64]:
+                raise api.DockerFailed("conflict: image is being used by stopped container")
+            return ""
+    r = Recorded()
+    assert r.execute("image.remove", {"ids": ["a" * 12, "b" * 12, "c" * 12, "d" * 12, "e" * 12, "f" * 12]}) == {
+        "removed": ["sha256:" + "a" * 64, "sha256:" + "b" * 64]}
+    assert [c for c in r.calls if c[0] == "rmi"] == [["rmi", "sha256:" + n * 64] for n in "abe"]

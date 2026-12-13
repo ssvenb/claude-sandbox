@@ -59,6 +59,9 @@ def orchestrate(sb, monkeypatch):
         looks up in .inspected."""
 
         def run(self, argv):
+            if argv[0] == "images" and "--filter" in argv:  # the images the sandbox's run built, for old ones
+                run.listed.append(argv)
+                return ""
             if argv[0] == "images":  # the image, labelled with run.label
                 run.inspected.append(argv)
                 return "1" * 64 + "\n" if run.label else ""
@@ -84,7 +87,7 @@ def orchestrate(sb, monkeypatch):
     monkeypatch.setattr(runs, "resolve_version", lambda agent, env: env.get("AGENT_VERSION", ""))
 
     def run(*argv, config=BASE, prog="run.sh", **env):
-        run.stages, run.calls, run.inspected = [], [], []
+        run.stages, run.calls, run.inspected, run.listed = [], [], [], []
         if config is not None:
             sb.config(config)
         for k in list(os.environ):
@@ -176,13 +179,17 @@ def test_help_is_the_usage_and_success(orchestrate, capsys):
 
 def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_over(sb, orchestrate, capsys):
     assert orchestrate() == 0
-    [(build, build_env), (prune, _), (create, run_env), (start, _)] = orchestrate.calls
-    image = build[2]
-    assert image == sandbox.image_tag("claude-project")  # the agent's and the directory's it was launched from
-    assert prune == ["image", "prune", "--force", "--filter", "label=claude-sandbox.inputs"]  # the one it replaced
+    [(build, build_env), (create, run_env), (start, _)] = orchestrate.calls
+    image = build[3]
+    assert image == sandbox.image_tag("claude", "project", "project")  # the agent's and the project file's name
+    # Old images looked for after the build and once the container ended (INST-46, INST-137).
+    assert orchestrate.listed == [["images", "--quiet", "--no-trunc", "--filter", "label=claude-sandbox.inputs"]] * 2
     args = ["--build-arg", "AGENT=claude", "--build-arg", "AGENT_VERSION=1.2.3", "--build-arg", "ENABLED_PLUGINS=demo",
             "--build-arg", "B=1"]
-    assert build == ["build", "--tag", image, "--label", f"claude-sandbox.inputs={sandbox.image_inputs(REPO, args)}",
+    assert build == ["build", "--pull", "--tag", image,
+                     "--label", f"claude-sandbox.inputs={sandbox.image_inputs(REPO, args)}",
+                     "--label", "claude-sandbox.agent=claude", "--label", "claude-sandbox.kind=project",
+                     "--label", "claude-sandbox.name=project", "--label", f"claude-sandbox.owner={os.getuid()}",
                      *args, "-"]  # its context, this checkout, packed on stdin
     env = env_of(create)
     run_id = env["RUN_ID"]
@@ -216,27 +223,44 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
 def test_the_image_is_the_projects_agents(sb, orchestrate):
     assert orchestrate(config={"agent": "copilot"}) == 0
     [build], [create] = docker(orchestrate, "build"), docker(orchestrate, "create")
-    assert build[2].startswith("claude-agent:copilot-") and build[5:7] == ["--build-arg", "AGENT=copilot"]
-    assert env_of(create)["AGENT"] == "copilot" and create[2]["Image"] == build[2]
+    assert build[3] == sandbox.image_tag("copilot", "project", "project") and "AGENT=copilot" in build
+    assert env_of(create)["AGENT"] == "copilot" and create[2]["Image"] == build[3]
     assert orchestrate.stages[0].env["AGENT_DIR"] == str(REPO / "agents/copilot")
 
 
 def test_each_project_has_an_image_of_its_own(orchestrate, projects):
     """Regression (#146): every project built to claude-agent:<agent>, so of two sessions starting
     at once, one could run the image the other had just built (its plugins, its tools). Each agent
-    and project has its own tag now, which a rebuild moves on, its old image pruned."""
+    and project has its own tag now, which a rebuild moves on, its old image removed."""
     def image(*argv, **kw):
         assert orchestrate(*argv, **kw) == 0
         [build], [create] = docker(orchestrate, "build"), docker(orchestrate, "create")
-        assert create[2]["Image"] == build[2] and docker(orchestrate, "image")  # pruned after the build
-        return build[2]
+        assert create[2]["Image"] == build[3] and orchestrate.listed  # old images looked for after the build
+        return build[3]
     here = image()
-    assert here == sandbox.image_tag("claude-project")  # PROJECT_CONFIG_FILE: its name (project.json)
+    assert here == sandbox.image_tag("claude", "project", "project")  # PROJECT_CONFIG_FILE: its name (project.json)
     assert image(config={**BASE, "plugins": {"demo": {"enabled": False}}}) == here  # another plugin mix: replaced
     assert image(config={**BASE, "agentVersion": "1.2.4"}) == here  # a new CLI too
     projects(None)
-    assert image("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == sandbox.image_tag("claude-app")
-    assert image("--group", "test") == sandbox.image_tag("claude-group-test")
+    assert image("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == sandbox.image_tag("claude", "project", "app")
+    assert image("--group", "test") == sandbox.image_tag("claude", "group", "test")
+
+
+def test_old_images_are_those_of_a_project_or_group_no_longer_there_but_never_the_runs_own(sb, orchestrate, monkeypatch, projects):
+    """INST-138: a project whose file is gone, a group taken out of the project groups; the run's own
+    project (here PROJECT_CONFIG_FILE's, in no projects' directory) is there for as long as it runs."""
+    handed = []
+    monkeypatch.setattr(sandbox.Host, "run", lambda self, run_id, **kw: handed.append(kw) or 0)
+    assert orchestrate() == 0
+    [kw] = handed
+    assert (kw["agent"], kw["kind"], kw["name"]) == ("claude", "project", "project")
+    current = kw["current"]
+    assert current("project", "project")  # its own
+    projects(None)  # app.json in the projects' directory
+    assert current("project", "app") and not current("project", "gone") and not current("project", "../app")
+    assert current("group", "test") and not current("group", "team")
+    (sb.tmp / "settings.json").write_text("[]")  # settings that cannot be read: no group is taken for gone
+    assert current("group", "team")
 
 
 def test_the_image_builds_under_the_hosts_build_lock(sb, orchestrate, monkeypatch):
@@ -244,18 +268,21 @@ def test_the_image_builds_under_the_hosts_build_lock(sb, orchestrate, monkeypatc
     held = []
 
     class Lock:
-        def __init__(self, path, say):
-            self.path = path
+        def __init__(self, path, say=None, wait=True):
+            self.path, self.wait = path, wait
 
         def __enter__(self):
-            held.append(("taken", str(self.path), len(orchestrate.calls)))
+            held.append(("taken", str(self.path), self.wait, len(orchestrate.calls)))
+            return True
 
         def __exit__(self, *exc):
             held.append(("released", len(orchestrate.calls)))
     monkeypatch.setattr(sandbox, "build_lock", Lock)
     assert orchestrate() == 0
-    # Around the build alone: taken before it, let go before the container starts.
-    assert held == [("taken", str(sb.home / ".local/state/claude-sandbox/build.lock"), 0), ("released", 2)]  # build, prune
+    # Around the build (and the removal of old images): taken before it, let go before the container
+    # starts; once it ended, tried again for the removal alone (INST-137).
+    path = str(sb.home / ".local/state/claude-sandbox/build.lock")
+    assert held == [("taken", path, True, 0), ("released", 1), ("taken", path, False, 3), ("released", 3)]
     assert docker(orchestrate, "build") == [orchestrate.calls[0][0]]
 
 
@@ -263,7 +290,7 @@ def test_an_image_whose_label_is_its_inputs_digest_is_not_built_again(orchestrat
     """Regression (#146): every session start ran `docker build`, though nothing it reads had changed."""
     assert orchestrate() == 0
     [build] = docker(orchestrate, "build")
-    image, label = build[2], build[4].removeprefix("claude-sandbox.inputs=")
+    image, label = build[3], build[5].removeprefix("claude-sandbox.inputs=")
     assert orchestrate.inspected == [["images", "--quiet", "--no-trunc", image]]
     orchestrate.label = label
     assert orchestrate() == 0
@@ -357,7 +384,7 @@ def test_your_environment_carries_no_setting_and_set_does_for_this_run_alone(orc
 def test_the_exit_status_is_the_builds_or_the_containers_and_the_stage_is_let_go(orchestrate, build, run, code):
     orchestrate.codes.update(build=build, run=run)
     assert orchestrate() == code
-    assert len(orchestrate.calls) == (1 if build else 4) and orchestrate.stages[0].finished
+    assert len(orchestrate.calls) == (1 if build else 3) and orchestrate.stages[0].finished
 
 
 def test_the_stage_is_let_go_however_the_run_ends(orchestrate, monkeypatch):
@@ -604,7 +631,7 @@ def test_the_run_uses_the_broker_where_there_is_one_and_says_which_docker(orches
         def describe(self):
             return "the broker at /run/claude-sandbox/broker.sock"
 
-        def images(self, image):
+        def images(self, reference=None, built=False):
             raise sandbox_docker.Refused("nothing more")
     monkeypatch.setattr(sandbox, "connect", lambda env: asked.append(env.get("CLAUDE_SANDBOX_BROKER")) or Broker())
     assert orchestrate(CLAUDE_SANDBOX_BROKER="/x.sock") == 1

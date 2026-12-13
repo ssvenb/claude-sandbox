@@ -37,7 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "broker"))  # layer 1: the API both speak
 import sandbox_api as api  # noqa: E402
-from sandbox_api import DockerFailed, NoSuchContainer, Refused  # noqa: E402,F401
+from sandbox_api import OWNER, DockerFailed, NoSuchContainer, Refused  # noqa: E402,F401
 
 DEFAULT_SOCKET = "/run/claude-sandbox/broker.sock"
 INHERIT = "inherit"  # a stream's stdin: this process's own
@@ -109,17 +109,22 @@ class Docker:
         return self.op("sandbox.logs", {"id": id, "follow": follow, "tail": tail}, **io)
 
     # images
-    def build(self, tag, context=None, dockerfile=None, build_args=None, labels=None, target=None, quiet=False, **io):
-        """From a context directory (packed here, as you, as its .dockerignore says) or a Dockerfile's text."""
+    def build(self, tag, context=None, dockerfile=None, build_args=None, labels=None, target=None, quiet=False,
+              pull=False, **io):
+        """From a context directory (packed here, as you, as its .dockerignore says) or a Dockerfile's
+        text; `pull`: on the newest base images, fetched for this build."""
         source = (lambda f: pack(context, f)) if context is not None else (lambda f: pack_dockerfile(dockerfile, f))
         return self.op("image.build", {"tag": tag, "build_args": build_args or {}, "labels": labels or {},
-                                       "target": target, "quiet": quiet}, **({"stdin": source} | io))
+                                       "target": target, "quiet": quiet, "pull": pull}, **({"stdin": source} | io))
 
-    def images(self, reference=None):
-        return self.op("image.list", {"reference": reference})
+    def images(self, reference=None, built=False):
+        """`built`: only the images the sandbox's run built."""
+        return self.op("image.list", {"reference": reference, "built": built})
 
-    def prune(self):
-        self.op("image.prune", {})
+    def remove_images(self, ids):
+        """Removes those of the images (by id) the sandbox's run built that are yours (or no one's)
+        and no container uses: the ids removed."""
+        return self.op("image.remove", {"ids": list(ids)})["removed"]
 
     def info(self):
         return self.op("host.info", {})

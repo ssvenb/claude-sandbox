@@ -175,13 +175,19 @@ def github_api(sb):
 
         do_GET = do_POST = handle_one
 
+        def setup(self):
+            self.request.settimeout(30)  # a client that stalls ends its own request alone
+            super().setup()
+
         def log_message(self, *a):
             pass
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
-    server.socket = context.wrap_socket(server.socket, server_side=True)
+    # Each connection's handshake in its own request thread, never in the accept loop: one client
+    # stalled there would hold up every other.
+    server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     api.host = f"localhost:{server.server_port}"
 
@@ -342,7 +348,9 @@ def copy_plugin(root, name):
 @pytest.fixture
 def faketime(sb):
     """The environment that has a process run under libfaketime (multi-threaded: FAKETIME_LIB, else
-    where Debian and Ubuntu put it), its clock offset by what `faketime.set("+41m")` last wrote. CI
+    where Debian and Ubuntu put it), its clock offset by what `faketime.set("+41m")` last wrote, read
+    again at most once a second (not on every clock call: a multi-threaded run's minters would contend
+    for libfaketime's lock on the file). CI
     installs it, and there it is a failure to lack it; elsewhere the test is skipped."""
     lib = next((p for p in (os.environ.get("FAKETIME_LIB"), "/usr/lib/x86_64-linux-gnu/faketime/libfaketimeMT.so.1",
                             "/usr/lib/aarch64-linux-gnu/faketime/libfaketimeMT.so.1") if p and os.path.exists(p)), None)
@@ -352,6 +360,6 @@ def faketime(sb):
         pytest.skip("no libfaketime: apt-get install faketime, or name it in FAKETIME_LIB")
     file = sb.tmp / "faketime"
     file.write_text("+0\n")
-    env = types.SimpleNamespace(env={"LD_PRELOAD": lib, "FAKETIME_TIMESTAMP_FILE": str(file), "FAKETIME_NO_CACHE": "1"})
+    env = types.SimpleNamespace(env={"LD_PRELOAD": lib, "FAKETIME_TIMESTAMP_FILE": str(file), "FAKETIME_CACHE_DURATION": "1"})
     env.set = lambda offset: file.write_text(offset + "\n")
     return env

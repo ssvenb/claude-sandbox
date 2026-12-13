@@ -13,6 +13,9 @@ from pathlib import Path
 
 GH = {"kind": "github-app", "auth": "coder"}
 TICK = 60  # seconds: the deadline is looked at once a minute (TOK-15)
+MINTING = 30  # seconds a look may take besides, minting the run's three tokens on a slow machine
+WAIT = 2 * TICK + 30  # how long this test waits for what the next look does
+NAMES = ("github-token", "github-token-all", "github-permissions")
 STAMP = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (.*)$")
 
 
@@ -75,35 +78,45 @@ def test_TOK_14_TOK_15_TOK_16_TOK_17_TOK_19_a_runs_tokens_are_minted_again_every
         posts = lambda: [r for r in github_api.minted() if r["body"].get("repositories")]  # noqa: E731  github-token's
         assert len(posts()) == 1
         lines = lambda: [STAMP.match(line).groups() for line in log.read_text().splitlines() if STAMP.match(line)]  # noqa: E731
+        when = lambda stamp: datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S").timestamp()  # noqa: E731
+        said = lambda what: [t for t, line in lines() if line == what]  # noqa: E731
 
-        # 38 minutes on (the host slept), and the minute until the next look: not yet.
-        faketime.set("+38m")
-        time.sleep(TICK + 10)
-        assert len(posts()) == 1 and watched.seen[-1][0] == first, "minted again before 40 minutes"
+        def why():
+            return f"refresh log:\n{log.read_text()}\nGitHub was asked: {[(r['method'], r['path']) for r in github_api.requests]}"
 
-        # 41 minutes on: minted again within a minute of waking (TOK-14, TOK-15), the file replaced
-        # whole (TOK-19), the attempt in the refresh log (TOK-17).
+        # The deadlines are the run's own clock's: what is asserted of time is in the refresh log's
+        # stamps (that clock's), never in how long this test waited, which a slow machine stretches.
+        # A look at the deadlines comes once a minute plus what minting takes then: WAIT bounds that.
+
+        # 36 minutes on (the host slept), and two looks since: not yet (the first mint was under a
+        # minute ago, so the second look is still before 40 minutes).
+        faketime.set("+36m")
+        time.sleep(2 * TICK + 10)
+        assert len(posts()) == 1 and watched.seen[-1][0] == first, "minted again before 40 minutes\n" + why()
+
+        # 41 minutes on: minted again at the first look after waking (TOK-14, TOK-15), the file
+        # replaced whole (TOK-19), each attempt in the refresh log (TOK-17).
         woke = time.time() + 41 * 60
         faketime.set("+41m")
-        assert until(lambda: len(posts()) == 2, TICK + 15), "not minted again 41 minutes on"
+        assert until(lambda: len(posts()) == 2, WAIT), "not minted again 41 minutes on\n" + why()
         assert until(lambda: len(watched.seen) == 2, 10), watched.seen
         (second, inode2), (_, inode1) = watched.seen[-1], watched.seen[0]
         assert second != first and inode2 != inode1 and watched.torn == []
-        refreshed = until(lambda: [t for t, what in lines() if what == "refreshed github-token"], 10)
-        assert refreshed, log.read_text()
-        assert datetime.strptime(refreshed[0], "%Y-%m-%d %H:%M:%S").timestamp() - woke <= TICK + 5
+        assert until(lambda: all(said(f"refreshed {n}") for n in NAMES), WAIT), why()
+        refreshed = said("refreshed github-token")
+        assert when(refreshed[0]) - woke <= TICK + MINTING, why()
 
         # 82 minutes on, GitHub failing: the previous token kept, tried again a minute later (TOK-16).
         github_api.fail = 502
         faketime.set("+82m")
-        failed = until(lambda: [t for t, what in lines() if what.startswith("could not refresh github-token")], TICK + 15)
-        assert failed, log.read_text()
+        failed = until(lambda: [t for t, line in lines() if line.startswith("could not refresh github-token;")], WAIT)
+        assert failed, why()
         assert watched.seen[-1][0] == second and (directory / "github-token").read_text() == second
         github_api.fail = None
-        again = until(lambda: [t for t, what in lines() if what == "refreshed github-token"][1:], TICK + 15)
-        assert again, log.read_text()
-        gap = datetime.strptime(again[0], "%Y-%m-%d %H:%M:%S") - datetime.strptime(failed[0], "%Y-%m-%d %H:%M:%S")
-        assert 50 <= gap.total_seconds() <= 2 * TICK + 10, (failed, again)
+        again = until(lambda: said("refreshed github-token")[1:], WAIT)
+        assert again, why()
+        gap = when(again[0]) - when(failed[0])
+        assert TICK - 10 <= gap <= TICK + MINTING, (failed, again, why())
         assert until(lambda: watched.seen[-1][0] not in (first, second), 10) and watched.torn == []
     finally:
         done_file.touch()

@@ -6,15 +6,19 @@ own environment. Nothing here knows an agent, a plugin or a project.
     host = Host(env)            the host's Docker, chosen once from the stage's environment
     host.describe()             which one it is, to say
     host.run(run_id, …)         the image, built unless it is up to date, then the container,
-                                attached to this process's terminal or pipes: its exit status
+                                attached to this process's terminal or pipes: its exit status;
+                                old images removed after the check and once the container ends
     remove(run_id), ready()     without a run: its container gone, whether Docker answers
 """
 from __future__ import annotations
 
+import os
+
 import orchestration.host  # noqa: F401  puts layer 2's flat module on the path
 from common.host import SANDBOX, Die, say
-from orchestration.host.image import LABEL as INPUTS_LABEL, build_lock, inputs as image_inputs, lock_file, tag as image_tag
-from sandbox_docker import DockerFailed, Refused, connect, spec as sandbox_spec  # noqa: E402
+from orchestration.host.image import (AGENT_LABEL, FILE_LABEL, KIND_LABEL, LABEL as INPUTS_LABEL, NAME_LABEL, build_lock,
+                                      inputs as image_inputs, lock_file, tag as image_tag)
+from sandbox_docker import OWNER, DockerFailed, Refused, connect, spec as sandbox_spec  # noqa: E402
 
 
 def container_name(run_id: str) -> str:
@@ -51,31 +55,38 @@ class Host:
     def describe(self) -> str:
         return self.docker.describe()
 
-    def run(self, run_id: str, *, variant: str, build_args: list[str], spec: list[str], env: dict, tty: bool) -> int:
-        """The run's container, from the image of `variant` (its tag's: the driver names it) built
-        with `build_args` (`--build-arg NAME=VALUE` pairs): with what
-        `spec` hands it (spec.py's entries) over `env`, its own. Its exit status, or the build's
-        when that failed. A refusal of Docker's is a Die."""
+    def run(self, run_id: str, *, agent: str, kind: str, name: str, current, build_args: list[str], spec: list[str],
+            env: dict, tty: bool, file: str = "") -> int:
+        """The run's container, from the image of `agent` and the project (`kind` "project") or
+        project group ("group") `name`, built with `build_args` (`--build-arg NAME=VALUE` pairs):
+        with what `spec` hands it (spec.py's entries) over `env`, its own. Its exit status, or the
+        build's when that failed. `file`: a project's file, which its image's labels name.
+        `current(kind, name, file)`: whether a project (its name, and its file where the image names
+        one) or project group is still there (its images are old images once it is not). A refusal
+        of Docker's is a Die."""
         docker = self.docker
-        image = image_tag(variant)
+        image = image_tag(agent, kind, name)
         # Nothing it is built from changed since it was: no build at all, which on a slow disk spares
         # minutes of context transfer and cache checks. Asked under the lock, as another session
         # may just have built it.
         digest = image_inputs(SANDBOX, build_args)
         try:
             with build_lock(lock_file(self.env), say=say):
-                if any(i["labels"].get(INPUTS_LABEL) == digest for i in docker.images(image) if image in i["tags"]):
-                    say(f"🧱 Image up to date: {image}")
-                else:
-                    built = docker.build(image, context=str(SANDBOX), labels={INPUTS_LABEL: digest},
-                                         build_args=dict(a.split("=", 1) for a in build_args[1::2]))
-                    if built:
-                        return built
-                    # The image the tag named before is untagged now: gone, unless a container still runs it.
-                    try:
-                        docker.prune()
-                    except (Refused, DockerFailed) as e:
-                        say(f"⚠️  Old sandbox images not pruned: {e}")
+                try:
+                    if any(i["labels"].get(INPUTS_LABEL) == digest for i in docker.images(image) if image in i["tags"]):
+                        say(f"🧱 Image up to date: {image}")
+                    else:
+                        # On the newest base images (INST-133); labelled whose it is, to find it
+                        # once that project or group is gone (INST-138).
+                        built = docker.build(image, context=str(SANDBOX), pull=True,
+                                             labels={INPUTS_LABEL: digest, AGENT_LABEL: agent, KIND_LABEL: kind,
+                                                     NAME_LABEL: name, **({FILE_LABEL: file} if file else {})},
+                                             build_args=dict(a.split("=", 1) for a in build_args[1::2]))
+                        if built:
+                            return built
+                finally:
+                    # Built or not, before another session checks its own (INST-46).
+                    self.remove_old(current)
 
             # What the plugins handed the sandbox (env, mounts, features), and the host's own
             # services at host.docker.internal from inside: the container has a network of its
@@ -85,7 +96,35 @@ class Host:
                                 mounts=handed["mounts"], features=handed["features"], ports=handed["ports"],
                                 interactive=True, tty=tty, remove=True, host_gateway=True)
             # The web UI removes the container by name to stop a session.
-            code = docker.start(cid, attach=True, interactive=True)
+            try:
+                code = docker.start(cid, attach=True, interactive=True)
+            finally:
+                # The container has ended: old images go, unless another session checks, builds or
+                # removes them right now, whose removal follows (INST-137).
+                with build_lock(lock_file(self.env), wait=False) as held:
+                    if held:
+                        self.remove_old(current)
         except (Refused, DockerFailed) as e:
             raise Die(f"Docker: {e}") from None
         return code if code >= 0 else 128 - code
+
+    def remove_old(self, current) -> None:
+        """Removes this user's old images (INST-136): those the sandbox's run built that no tag of
+        its own names (untagged, or tagged under an earlier scheme), or whose project or project
+        group is gone (`current`), but none a container uses (Docker refuses that). Under the build
+        lock; a failure is said, and stops nothing."""
+        mine = str(os.getuid())
+        try:
+            old = []
+            for i in self.docker.images(built=True):
+                labels = i["labels"]
+                if labels.get(OWNER, mine) != mine:
+                    continue  # another user's
+                owner = (labels.get(AGENT_LABEL), labels.get(KIND_LABEL), labels.get(NAME_LABEL))
+                if None in owner or image_tag(*owner) not in i["tags"] or \
+                        not current(owner[1], owner[2], labels.get(FILE_LABEL, "")):
+                    old.append(i["id"])
+            if old:
+                self.docker.remove_images(old)
+        except (Refused, DockerFailed) as e:
+            say(f"⚠️  Old sandbox images not removed: {e}")

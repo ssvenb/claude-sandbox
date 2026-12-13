@@ -41,8 +41,10 @@ images = load("images.json", [])
 
 
 def save():
-    with open(path("containers.json"), "w") as f:
+    tmp = path(f"containers.json.{os.getpid()}.tmp")
+    with open(tmp, "w") as f:  # whole, or not at all: another session's docker may read it now
         json.dump(containers, f)
+    os.replace(tmp, path("containers.json"))
 
 
 def values(flag):

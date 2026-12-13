@@ -43,7 +43,9 @@ from services.sandbox.host.stage import ENDING, Stage, with_python
 
 from . import BRANCH, RUN_ID, stages
 from .auth import apply_auth, auth_file
-from .config import apply_settings, declared, load_project, check_repo, pin, project_file, read_pinned, without_settings
+from . import scopes
+from .config import (apply_settings, declared, load_project, check_repo, pin, project_file, projects_dir, read_pinned,
+                     without_settings)
 from .scopes import ROLE_NAME
 
 HERE = Path(__file__).resolve().parent
@@ -340,12 +342,30 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
         # The image and the container are the sandbox service's: built unless it is up to date,
         # then run with what the plugins handed it (the stage's spec) over the core's own.
         # One image per agent and project (a group's run its own): a rebuild replaces that project's
-        # image, never another's.
-        owner = f"group-{project.group}" if opts["group"] else opts["project"] or Path(project.config_file).stem
-        return host.run(env["RUN_ID"], variant=f"{agent.name}-{owner}", build_args=build_args, spec=list(stage.spec.entries),
-                        env=core, tty=not opts["chat"])
+        # image, never another's. Those of a project or group no longer there are old images (INST-138).
+        kind = "group" if opts["group"] else "project"
+        name = project.group if opts["group"] else opts["project"] or Path(project.config_file).stem
+        # A project's file may be anywhere (PROJECT_CONFIG_FILE): its image names it, to ask whether it is still there.
+        file = "" if opts["group"] else str(Path(project.config_file).resolve())
+        return host.run(env["RUN_ID"], agent=agent.name, kind=kind, name=name, file=file,
+                        current=lambda k, n, f="": (k, n) == (kind, name) or still_there(env, k, n, f),
+                        build_args=build_args, spec=list(stage.spec.entries), env=core, tty=not opts["chat"])
     finally:
         stage.finish()
+
+
+def still_there(env: dict, kind: str, name: str, file: str = "") -> bool:
+    """Whether a project's file (`kind` "project") is there: `file`, wherever it is, where its image
+    names one, else `name` in the projects' directory; or a project group ("group") is among the
+    project groups, as they are now: one whose settings cannot be read is."""
+    if kind == "project" and file:
+        return Path(file).is_file()
+    if kind == "project":
+        return bool(name) and "/" not in name and not name.startswith(".") and (projects_dir(env) / f"{name}.json").is_file()
+    try:
+        return name in scopes.groups(scopes.load_system(env))
+    except Die:
+        return True
 
 
 def starter_file(starter: dict, made: list) -> str:

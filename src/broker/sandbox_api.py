@@ -22,7 +22,8 @@ import socket
 import urllib.parse
 
 VERSION = 1
-OWNER = "claude-sandbox.owner"  # set by whoever creates a container: whose it is (the caller's uid)
+OWNER = "claude-sandbox.owner"  # set by whoever creates a container or builds an image: whose it is (the caller's uid)
+INPUTS = "claude-sandbox.inputs"  # what every image the sandbox's run builds carries: an image it built
 LABEL_PREFIX = "claude-sandbox."  # the only labels a request may set
 IMAGE_TAG = re.compile(r"(claude-agent|claude-sandbox-[a-z0-9._-]+)(:[A-Za-z0-9_.-]{1,128})?\Z")
 IMAGE_ID = re.compile(r"(sha256:)?[0-9a-f]{12,64}\Z")
@@ -44,6 +45,7 @@ FEATURES = {
 FLAGS = {
     "--interactive", "--tty", "--user", "--workdir", "--attach", "--force", "--time", "--follow", "--tail",
     "--quiet", "--tag", "--label", "--build-arg", "--target", "--type", "--format", "--no-trunc", "--all", "--filter",
+    "--pull",
 }
 # Docker's Engine API, as sandbox.create speaks it (20.10 and later: host-gateway).
 ENGINE = "/v1.41"
@@ -201,9 +203,13 @@ OPS = {
     "sandbox.logs": {"id": ID, "follow": (_bool, False), "tail": (_optional(_int(0, 1 << 20, "tail")), None)},
     "image.build": {"tag": (_str(IMAGE_TAG, "image tag"), REQUIRED), "build_args": (_env, dict),
                     "labels": (_labels, dict), "target": (_optional(_str(NAME, "target")), None),
-                    "quiet": (_bool, False)},
-    "image.list": {"reference": (_optional(_str(IMAGE_TAG, "image")), None)},
-    "image.prune": {},
+                    "quiet": (_bool, False),
+                    "pull": (_bool, False)},  # the newest base images, fetched for this build (INST-133)
+    # `built`: only the images the sandbox's run built (labelled INPUTS).
+    "image.list": {"reference": (_optional(_str(IMAGE_TAG, "image")), None), "built": (_bool, False)},
+    # Images the sandbox's run built (INST-135, INST-136): each one the caller's or no one's, and
+    # never one a container, running or stopped, uses (docker refuses that removal).
+    "image.remove": {"ids": (_list(_str(IMAGE_ID, "image id")), REQUIRED)},
     "host.info": {},
 }
 # The ops that stream: the caller's input in, the output out, then an exit status.
@@ -350,9 +356,11 @@ def logs_argv(a, cid):
     return ["logs", *(["--follow"] if a["follow"] else []), *(["--tail", str(a["tail"])] if a["tail"] is not None else []), cid]
 
 
-def build_argv(a):
-    argv = ["build", *(["--quiet"] if a["quiet"] else []), "--tag", a["tag"]]
-    for k, v in a["labels"].items():
+def build_argv(a, owner=None):
+    """`owner`: whose the image is (its OWNER label), as the caller's containers are."""
+    argv = ["build", *(["--quiet"] if a["quiet"] else []), *(["--pull"] if a["pull"] else []), "--tag", a["tag"]]
+    labels = {**a["labels"], **({OWNER: str(owner)} if owner is not None else {})}
+    for k, v in labels.items():
         argv += ["--label", f"{k}={v}"]
     for k, v in a["build_args"].items():
         argv += ["--build-arg", f"{k}={v}"]
@@ -371,11 +379,16 @@ def list_argv(owner, a):
 INSPECT_CONTAINERS = ["inspect", "--type", "container"]
 INSPECT_IMAGES = ["image", "inspect"]
 INFO = ["info", "--format", "{{json .}}"]
-PRUNE = ["image", "prune", "--force", "--filter", "label=claude-sandbox.inputs"]  # the sandbox's untagged images alone
-
-
 def images_argv(a):
-    return ["images", "--quiet", "--no-trunc", *([a["reference"]] if a["reference"] else [])]
+    return ["images", "--quiet", "--no-trunc", *(["--filter", f"label={INPUTS}"] if a["built"] else []),
+            *([a["reference"]] if a["reference"] else [])]
+
+
+def removable(i, owner):
+    """Whether image.remove may remove an image (`docker image inspect`'s JSON): one the sandbox's
+    run built, the caller's (`owner`) or no one's (built before images had owners)."""
+    labels = (i.get("Config") or {}).get("Labels") or {}
+    return INPUTS in labels and labels.get(OWNER, str(owner)) == str(owner)
 
 
 # --- what comes back: Docker's JSON, cut down to what the API says -------------------------------
@@ -523,13 +536,21 @@ class Executor:
             found = [container(c) for c in json.loads(self.run([*INSPECT_CONTAINERS, *ids]))] if ids else []
             return [c for c in found if a["name"] is None or c["name"] == a["name"]]
         if op == "image.build":
-            return self.stream(build_argv(a), False, True)
+            return self.stream(build_argv(a, self.owner), False, True)
         if op == "image.list":
             ids = list(dict.fromkeys(self.run(images_argv(a)).split()))
             return [image(i) for i in json.loads(self.run([*INSPECT_IMAGES, *ids]))] if ids else []
-        if op == "image.prune":
-            self.run(PRUNE)
-            return {}
+        if op == "image.remove":
+            removed = []
+            for iid in dict.fromkeys(a["ids"]):
+                try:  # one at a time: one in use (or gone) stops none of the others
+                    found = json.loads(self.run([*INSPECT_IMAGES, iid]))[0]
+                    if removable(found, self.owner):
+                        self.run(["rmi", found["Id"]])
+                        removed.append(found["Id"])
+                except DockerFailed:
+                    continue
+            return {"removed": removed}
         if op == "host.info":
             return info(json.loads(self.run(INFO)))
         raise Refused(f"no operation {op!r}")

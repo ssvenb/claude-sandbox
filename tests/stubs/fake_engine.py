@@ -69,6 +69,7 @@ def fake_docker_create(directory, name, body):
     kept.append({"Id": cid, "Name": "/" + name, "Image": body["Image"], "create": body,
                  "Config": {"Tty": body["Tty"], "Labels": body["Labels"]}, "State": {"Status": "created"},
                  "NetworkSettings": {"Ports": {}}})
-    with open(state, "w") as f:
+    with open(state + f".{os.getpid()}-{threading.get_ident()}.tmp", "w") as f:  # whole, or not at all: another session may read it now
         json.dump(kept, f)
+    os.replace(state + f".{os.getpid()}-{threading.get_ident()}.tmp", state)
     return cid

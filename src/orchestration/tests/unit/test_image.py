@@ -153,11 +153,29 @@ def test_install_host_sh_configures_the_build_cache_with_the_systems_python():
     assert "configure-build-cache" not in (REPO / "install.sh").read_text()
 
 
-def test_a_variants_tag_is_its_name_whatever_it_is_built_with():
-    """One tag per agent and project: a rebuild moves it on, and the old image is pruned."""
-    assert image.tag("claude-my-app") == "claude-agent:claude-my-app"
-    assert image.tag("claude-Mein Projekt/ü") == "claude-agent:claude-Mein-Projekt--"  # what a tag may hold
-    assert len(image.tag("claude-" + "x" * 200)) == len("claude-agent:") + 128
+def _hash(text):
+    import hashlib
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def test_a_sessions_tag_is_its_agent_its_project_or_group_and_their_hash():
+    """INST-33: claude-agent:<agent>-<project>-<hash>, claude-agent:<agent>-group-<group>-<hash>."""
+    assert image.tag("claude", "project", "my-app") == f"claude-agent:claude-my-app-{_hash('claude:project:my-app')}"
+    assert image.tag("claude", "group", "team") == f"claude-agent:claude-group-team-{_hash('claude:group:team')}"
+    # What a tag may not hold is a -; the part before the hash cut to fit 128 characters.
+    assert image.tag("claude", "project", "Mein Projekt/ü") == \
+        f"claude-agent:claude-Mein-Projekt---{_hash('claude:project:Mein Projekt/ü')}"
+    long = image.tag("claude", "project", "x" * 200)
+    assert len(long) == len("claude-agent:") + 128 and long.endswith("x-" + _hash("claude:project:" + "x" * 200))
+
+
+@pytest.mark.parametrize("first, second", [(("project", "a b"), ("project", "a-b")),
+                                           (("project", "x" * 200 + "1"), ("project", "x" * 200 + "2")),
+                                           (("project", "group-team"), ("group", "team")),
+                                           (("project", "test"), ("group", "test"))])
+def test_two_projects_or_groups_never_share_a_tag(first, second):
+    """INST-132: whatever their names."""
+    assert image.tag("claude", *first) != image.tag("claude", *second)
 
 
 def test_the_build_lock_lives_in_the_state_dir(tmp_path):
@@ -165,12 +183,22 @@ def test_the_build_lock_lives_in_the_state_dir(tmp_path):
     assert image.lock_file({"HOME": "/x", "XDG_STATE_HOME": str(tmp_path)}) == tmp_path / "claude-sandbox/build.lock"
 
 
+def test_the_build_lock_untried_is_not_waited_for(tmp_path):
+    """INST-137: a container that ends removes old images only where no other session holds the lock."""
+    path = tmp_path / "state/build.lock"
+    with image.build_lock(path, say=print) as first:
+        with image.build_lock(path, wait=False) as second:
+            assert first is True and second is False
+    with image.build_lock(path, wait=False) as free:
+        assert free is True
+
+
 def test_the_build_lock_waits_for_the_build_holding_it(tmp_path):
     import threading
     path, said, order = tmp_path / "state/build.lock", [], []
     with image.build_lock(path, say=said.append):
         assert said == []  # free: taken at once, nothing said
-        second = threading.Thread(target=lambda: image.build_lock(path, say=said.append).__enter__() or order.append("second"))
+        second = threading.Thread(target=lambda: (image.build_lock(path, say=said.append).__enter__(), order.append("second")))
         second.start()
         second.join(0.5)
         assert second.is_alive() and said == ["⏳ Waiting for another session's image build to finish"]
@@ -213,6 +241,9 @@ def _sandbox(tmp_path):
     (tmp_path / "plugins/p/install.sh").write_text("echo hi")
     (tmp_path / "plugins/p/__pycache__").mkdir()
     (tmp_path / "plugins/p/__pycache__/x.pyc").write_text("1")
+    (tmp_path / "plugins/p/tests").mkdir()
+    (tmp_path / "plugins/p/tests/test_p.py").write_text("1")
+    (tmp_path / ".dockerignore").write_text("**/__pycache__/\n**/*.private-key.pem\nplugins/*/tests/\n")
     (tmp_path / "src").mkdir()
     (tmp_path / "src/boot.sh").write_text("boot")
     (tmp_path / "src/other.py").write_text("not copied")
@@ -234,6 +265,7 @@ def test_a_builds_inputs_are_the_dockerfile_the_files_it_copies_and_the_build_ar
     (sandbox / "src/other.py").write_text("changed")                     # not in the image
     (sandbox / "plugins/p/__pycache__/x.pyc").write_text("2")            # .dockerignore'd
     (sandbox / "plugins/p/k.private-key.pem").write_text("secret")
+    (sandbox / "plugins/p/tests/test_p.py").write_text("2")              # .dockerignore'd, a pattern of its own
     assert image.inputs(sandbox, args) == first
     assert image.inputs(sandbox, ["--build-arg", "AGENT_VERSION=2"]) != first  # a new CLI
     for change in (lambda: (sandbox / "plugins/p/install.sh").write_text("echo ho"),

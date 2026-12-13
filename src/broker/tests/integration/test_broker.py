@@ -230,7 +230,10 @@ def test_a_build_context_is_packed_by_the_client_as_dockerignore_says(box):
     with open(box.tmp / "out", "wb") as f:
         assert box.docker.build("claude-agent:claude-x", context=str(ctx), build_args={"AGENT": "claude"},
                                 stdout=f.fileno()) == 0
-    assert box.ran("build") == [["build", "--tag", "claude-agent:claude-x", "--build-arg", "AGENT=claude", "-"]]
+    # The broker labels the image its caller's (claude-sandbox.owner), as a container it creates.
+    [build] = box.ran("build")
+    assert build[:4] == ["build", "--tag", "claude-agent:claude-x", "--label"]
+    assert build[4].startswith("claude-sandbox.owner=") and build[5:] == ["--build-arg", "AGENT=claude", "-"]
     with tarfile.open(fileobj=io.BytesIO((box.tmp / "context.tar").read_bytes())) as tar:
         members = {m.name: m for m in tar.getmembers()}
     assert set(members) == {".dockerignore", "Dockerfile", "src", "src/app.py", "src/etc"}

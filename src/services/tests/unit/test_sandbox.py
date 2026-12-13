@@ -14,28 +14,35 @@ import sandbox_docker  # noqa: E402  (the sandbox service put layer 2's flat mod
 ARGS = ["--build-arg", "AGENT=claude", "--build-arg", "ENABLED_PLUGINS=demo"]
 
 
+TAG = sandbox.image_tag("claude", "project", "app")
+
+
 class Docker:
     """The host's Docker as sandbox.py asks it: what it was asked in .calls, an image labelled
-    .label already there, .codes for the build and the container."""
+    .label already there, .built the images the sandbox's run built (image.list's, built=True),
+    .codes for the build, the container and the removal of old images."""
 
     def __init__(self, label="", build=0, run=0):
-        self.calls, self.label, self.codes = [], label, {"build": build, "run": run}
+        self.calls, self.label, self.codes, self.built = [], label, {"build": build, "run": run}, []
 
     def describe(self):
         return "a stand-in"
 
-    def images(self, reference):
-        self.calls.append(("images", reference))
+    def images(self, reference=None, built=False):
+        self.calls.append(("built",) if built else ("images", reference))
+        if built:
+            return self.built
         return [{"tags": [reference], "labels": {sandbox.INPUTS_LABEL: self.label}}] if self.label else []
 
     def build(self, tag, **kw):
         self.calls.append(("build", tag, kw))
         return self.codes["build"]
 
-    def prune(self):
-        self.calls.append(("prune",))
-        if self.codes.get("prune"):
-            raise sandbox_docker.DockerFailed("in use")
+    def remove_images(self, ids):
+        self.calls.append(("remove", list(ids)))
+        if self.codes.get("remove"):
+            raise sandbox_docker.DockerFailed("no daemon")
+        return list(ids)
 
     def create(self, **kw):
         self.calls.append(("create", kw))
@@ -58,19 +65,27 @@ def host(monkeypatch, tmp_path):
 
 
 def run(host, **kw):
-    return host.run("0a1b2c", **{"variant": "claude", "build_args": ARGS, "spec": [], "env": {}, "tty": True, **kw})
+    return host.run("0a1b2c", **{"agent": "claude", "kind": "project", "name": "app", "current": lambda k, n, f: True,
+                                 "build_args": ARGS, "spec": [], "env": {}, "tty": True, **kw})
+
+
+def names(host):
+    return [c[0] for c in host.docker.calls]
 
 
 def test_a_host_says_which_docker_it_is(host):
     assert host.describe() == "a stand-in"
 
 
-def test_a_run_builds_the_variants_image_and_starts_its_container_attached(host):
+def test_a_run_builds_the_sessions_image_and_starts_its_container_attached(host):
     assert run(host, spec=["env:FROM_STAGE=1", "feature:tun"], env={"RUN_ID": "0a1b2c"}) == 0
-    image = sandbox.image_tag("claude")
-    [(_, asked), (_, tag, build), _, (_, create), (_, cid, start)] = host.docker.calls
+    image = TAG
+    [(_, asked), (_, tag, build), _, (_, create), (_, cid, start), _] = host.docker.calls
     assert asked == tag == image
-    assert build == {"context": str(REPO), "labels": {sandbox.INPUTS_LABEL: sandbox.image_inputs(REPO, ARGS)},
+    # INST-133: on the newest base images; labelled whose it is (INST-138).
+    assert build == {"context": str(REPO), "pull": True,
+                     "labels": {sandbox.INPUTS_LABEL: sandbox.image_inputs(REPO, ARGS), sandbox.AGENT_LABEL: "claude",
+                                sandbox.KIND_LABEL: "project", sandbox.NAME_LABEL: "app"},
                      "build_args": {"AGENT": "claude", "ENABLED_PLUGINS": "demo"}}
     assert create == {"name": "sandbox-0a1b2c", "image": image, "env": {"RUN_ID": "0a1b2c", "FROM_STAGE": "1"},
                       "mounts": [], "features": ["tun"], "ports": [], "interactive": True, "tty": True,
@@ -92,26 +107,65 @@ def test_a_chat_gets_no_terminal(host):
 def test_an_image_built_from_the_same_inputs_is_not_built_again(host, capsys):
     host.docker.label = sandbox.image_inputs(REPO, ARGS)
     assert run(host) == 0
-    assert [c[0] for c in host.docker.calls] == ["images", "create", "start"]
-    assert f"🧱 Image up to date: {sandbox.image_tag('claude')}" in capsys.readouterr().out
+    assert names(host) == ["images", "built", "create", "start", "built"]  # old images looked for all the same
+    assert f"🧱 Image up to date: {TAG}" in capsys.readouterr().out
 
 
 def test_an_image_built_from_other_inputs_is_built_again(host):
     host.docker.label = "another digest"
     run(host)
-    assert [c[0] for c in host.docker.calls] == ["images", "build", "prune", "create", "start"]  # the old one gone
+    assert names(host) == ["images", "build", "built", "create", "start", "built"]
+
+
+def built(tags, agent="claude", kind="project", name="app", **labels):
+    """An image the sandbox's run built, as image.list answers it."""
+    owner = {sandbox.AGENT_LABEL: agent, sandbox.KIND_LABEL: kind, sandbox.NAME_LABEL: name} if agent else {}
+    return {"id": f"sha256:{len(tags)}{agent}{kind}{name}", "tags": tags,
+            "labels": {sandbox.INPUTS_LABEL: "d", **owner, **labels}}
+
+
+def test_old_images_are_removed_and_no_other(host):
+    """INST-136, INST-138: untagged, tagged under an earlier scheme, or of a project or group no
+    longer there; not the current tag's image of a project that is, nor another user's."""
+    gone = []
+    host.docker.built = [
+        current := built([TAG]),
+        untagged := built([]),
+        earlier := built(["claude-agent:claude-app"], agent=None),
+        group := built([sandbox.image_tag("claude", "group", "team")], kind="group", name="team"),
+        deleted := built([sandbox.image_tag("copilot", "project", "old")], agent="copilot", name="old"),
+        built([], **{sandbox.OWNER: str(os.getuid() + 1)}),  # another user's
+        mine := built([], **{sandbox.OWNER: str(os.getuid())}),
+    ]
+    run(host, current=lambda k, n, f: gone.append((k, n, f)) or (k, n) in {("project", "app"), ("group", "team")})
+    removed = [c[1] for c in host.docker.calls if c[0] == "remove"]
+    assert removed == [[i["id"] for i in (untagged, earlier, deleted, mine)]] * 2  # at the start, and once it ended
+    assert current["id"] not in removed[0] and group["id"] not in removed[0]
+    assert ("project", "old", "") in gone
+
+
+def test_a_projects_image_names_its_file_and_is_asked_about_by_it(host):
+    """INST-138: a project's file may be outside the projects' directory: its image names it."""
+    run(host, file="/elsewhere/project.json")
+    [build] = [c[2] for c in host.docker.calls if c[0] == "build"]
+    assert build["labels"][sandbox.FILE_LABEL] == "/elsewhere/project.json"
+    asked = []
+    host.docker.built = [built([TAG], **{sandbox.FILE_LABEL: "/elsewhere/project.json"})]
+    run(host, current=lambda k, n, f: asked.append((k, n, f)) or True)
+    assert asked == [("project", "app", "/elsewhere/project.json")] * 2 and "remove" not in names(host)
 
 
 def test_old_images_left_in_place_do_not_stop_the_run(host, capsys):
-    host.docker.label, host.docker.codes["prune"] = "another digest", 1
+    host.docker.built, host.docker.codes["remove"] = [built([])], 1
     assert run(host) == 0
-    assert "Old sandbox images not pruned: in use" in capsys.readouterr().out
+    assert "Old sandbox images not removed: no daemon" in capsys.readouterr().out
 
 
 def test_a_failed_build_is_the_runs_exit_status_and_starts_nothing(host):
+    """INST-130, INST-46: and old images go all the same."""
     host.docker.codes["build"] = 5
     assert run(host) == 5
-    assert [c[0] for c in host.docker.calls] == ["images", "build"]
+    assert names(host) == ["images", "build", "built"]
 
 
 @pytest.mark.parametrize("code, status", [(3, 3), (-signal.SIGKILL, 128 + signal.SIGKILL)])
@@ -120,27 +174,40 @@ def test_the_exit_status_is_the_containers_and_a_signals_is_128_more(host, code,
     assert run(host) == status
 
 
-def test_the_image_builds_under_the_hosts_build_lock_and_the_container_starts_outside_it(host, monkeypatch, tmp_path):
+def test_the_image_builds_and_old_images_go_under_the_hosts_build_lock_and_the_container_starts_outside_it(host, monkeypatch, tmp_path):
     held = []
 
     class Lock:
-        def __init__(self, path, say):
-            self.path = path
+        def __init__(self, path, say=None, wait=True):
+            self.path, self.wait = path, wait
 
         def __enter__(self):
-            held.append(("taken", str(self.path), [c[0] for c in host.docker.calls]))
+            held.append(("taken", str(self.path), self.wait, names(host)))
+            return not held_elsewhere
 
         def __exit__(self, *exc):
-            held.append(("released", [c[0] for c in host.docker.calls]))
+            held.append(("released", names(host)))
     monkeypatch.setattr(sandbox, "build_lock", Lock)
+    held_elsewhere = False
     run(host)
-    assert held == [("taken", str(tmp_path / "state/claude-sandbox/build.lock"), []), ("released", ["images", "build", "prune"])]
+    path = str(tmp_path / "state/claude-sandbox/build.lock")
+    assert held == [("taken", path, True, []), ("released", ["images", "build", "built"]),
+                    # INST-137: once the container ended, not waited for
+                    ("taken", path, False, ["images", "build", "built", "create", "start"]),
+                    ("released", ["images", "build", "built", "create", "start", "built"])]
+    held.clear()
+    host.docker.calls.clear()
+    held_elsewhere = True  # another session holds it then: its removal follows, none of this one's
+    run(host)
+    assert names(host)[-1] == "start"
 
 
 @pytest.mark.parametrize("failure", [sandbox_docker.Refused("nothing more"), sandbox_docker.DockerFailed("no daemon")])
 @pytest.mark.parametrize("at", ["images", "build", "create", "start"])
 def test_a_refusal_of_dockers_is_a_refusal_of_the_runs(host, monkeypatch, failure, at):
     def refuse(*a, **kw):
+        if kw.get("built"):  # the removal of old images says it, and goes on
+            return []
         raise failure
     monkeypatch.setattr(host.docker, at, refuse)
     with pytest.raises(Die, match=f"Docker: {failure}"):

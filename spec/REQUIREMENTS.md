@@ -132,16 +132,21 @@ See [SECURITY.md](SECURITY.md) for how the file is written and read (INST-93..IN
 
 ### Image build
 
-A session's build inputs are what a build of its image reads: the Dockerfile, the files it copies
-(with their modes, less what `.dockerignore` leaves out) and the build args, the agent CLI's version
-among them. Its tag is the one INST-33 gives it.
+Here run.sh is a session's run, whichever driver started it: `run.sh` in a terminal, or the same
+run process the web UI and the orchestrator start (`--chat`). A session's build inputs are the ones
+INST-134 names, its tag the one INST-33 gives it, and the sandbox's old images the ones INST-136 names.
+
+- **INST-134** run.sh shall take as a session's build inputs the Dockerfile; every file the Dockerfile copies from the checkout into the image, with its mode (every agent's and every plugin's files, their install hooks among them, and the sandbox's container-side code under `src/`), less what `.dockerignore` leaves out; and every build arg (the agent, its CLI version, the enabled plugins and what the plugins pass), so that a change to any of them is a change of the build inputs.
 
 - **INST-31** When a session starts and the image its tag names was not built from the session's build inputs, or no image has that tag, run.sh shall build the image itself and, once the build has succeeded, start the session's container on it.
-- **INST-32** While another session of the same user checks, builds or prunes its image, when a session starts, run.sh shall say that it waits and wait for that session to finish before it checks its own image, so that one image build at a time runs.
+- **INST-32** While another session of the same user checks, builds or removes old images, when a session starts, run.sh shall say that it waits and wait for that session to finish before it checks its own image, so that one image build at a time runs.
 - **INST-33** run.sh shall tag a session's image `claude-agent:<agent>-<project>-<hash>`, or `claude-agent:<agent>-group-<group>-<hash>` for a project group's run, whatever its other build args, where `<hash>` is the first 12 lowercase hexadecimal digits of the SHA-256 of `<agent>:project:<project>` or `<agent>:group:<group>` (the names as given, in UTF-8), each character of the part before `-<hash>` other than a letter, a digit, `_`, `.` and `-` is replaced by `-`, and that part is cut so that the tag after `claude-agent:` is at most 128 characters.
 - **INST-132** run.sh shall give the images of sessions of two different projects, of two different project groups, or of a project and a project group different tags, whatever their names (`a b` and `a-b` among them).
 - **INST-34** When run.sh has built a session's image, run.sh shall move the session's tag to the new image.
-- **INST-46** When run.sh has built a session's image, run.sh shall remove every untagged image run.sh built (any session's, the image the tag named before among them) that no container, running or stopped, uses, and no other image.
+- **INST-46** When a session starts, run.sh shall remove every old image (INST-136) after it has checked, and where needed built, the session's image, whether or not the build succeeded, and before another session may check its own (INST-32): once run.sh has built a new image, the image the tag named before among them.
+- **INST-136** run.sh shall take as the sandbox's old images those that run.sh built, that no tag of INST-33's scheme names (an untagged image, or one tagged under an earlier scheme) and that no container, running or stopped, uses.
+- **INST-137** When a session's container ends, run.sh shall remove every old image (INST-136), unless another session then checks, builds or removes old images (INST-32), whose removal (INST-46) follows.
+- **INST-135** The sandbox's host programs other than run.sh (the web UI, the orchestrator, the polling service, the installers, and a plugin's or agent's host code) shall remove no image, and run.sh shall remove no image but old ones (INST-136): never one built by hand (INST-37).
 - **INST-35** When a session starts and the image its tag names was built from the session's build inputs, run.sh shall not run `docker build` and shall start the session's container on that image.
 - **INST-36** While the image a session's tag names was built from the session's build inputs, run.sh shall start the session's container on that image, on the base images it was built on, even where newer ones have been published since.
 - **INST-133** When run.sh builds a session's image, run.sh shall build it on the newest published version of each base image the Dockerfile names, fetched from its registry for that build, never on an older version already on the host.

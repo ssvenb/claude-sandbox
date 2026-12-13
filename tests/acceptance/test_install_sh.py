@@ -81,7 +81,8 @@ def test_inst_20_install_sh_installs_nothing_machine_wide(host):
 @pytest.mark.parametrize("missing", [["git"], ["jq"], ["curl"], ["docker"], ["python3"], ["jq", "docker"]])
 def test_inst_21_a_missing_host_tool_stops_install_sh_naming_it_and_install_host(host, missing):
     """INST-21: git, jq, curl, docker or python3 missing: an error naming each, exit status 1, with
-    `run: sudo <the checkout>/install-host.sh --user NAME` (the checkout's absolute path)."""
+    `run: sudo DIR/install-host.sh --user NAME`, DIR the checkout's absolute path, NAME the user
+    running install.sh."""
     ready(host)
     host.without(*missing)
     done = host.install()

@@ -85,6 +85,25 @@ def test_inst_93_install_sh_writes_the_environment_file_for_the_user_alone(host,
     assert elsewhere.read_text() == "theirs\n"
 
 
+# --- INST-140 (install.sh) ------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["PATH", "SANDBOX_PROJECTS_DIR", "SANDBOX_AUTH_FILE", "SANDBOX_DELEGATION_DIR"])
+def test_inst_140_a_line_break_in_a_value_stops_install_sh_naming_it_leaving_the_file(host, name):
+    """INST-140: a value install.sh would write with a line break in it (here one that would add a
+    PATH line): an error naming the variable, exit status 1, the environment file as it was."""
+    host.session()
+    file = env_file(host.home)
+    file.parent.mkdir(parents=True)
+    file.write_text(kept := "PATH=/kept\n")
+    file.chmod(0o600)
+    sneaked = "/odd\nPATH=/evil"
+    env = {"PATH": f"{host.stubs}:{host.system}:{sneaked}"} if name == "PATH" else {name: f"/x{sneaked}"}
+    done = host.install(root=drivers(host), env=env)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert name in done.stderr, done.stderr
+    assert file.read_text() == kept and stat.S_IMODE(file.stat().st_mode) == 0o600
+
+
 # --- the four services' start ----------------------------------------------------------------------
 
 @pytest.fixture

@@ -19,14 +19,14 @@ def bak(host):
 
 # --- INST-39 ---------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("before", [None, "", "{}", '{"builder": {"gc": {"defaultKeepStorage": "2GB"}}}',
+@pytest.mark.parametrize("before", [None, "", " \n\t\n", "{}", '{"builder": {"gc": {"defaultKeepStorage": "2GB"}}}',
                                     '{"builder": {"gc": {"enabled": true, "defaultKeepStorage": "39GB"}}}',
                                     '{"builder": {"gc": {"enabled": true, "defaultKeepStorage": 1073741824}}}',
                                     '{"builder": {"gc": {"enabled": true}}}'],
-                         ids=["no file", "an empty file", "no setting", "2GB", "39GB", "1 GiB in bytes", "no size"])
+                         ids=["no file", "an empty file", "whitespace only", "no setting", "2GB", "39GB", "1 GiB in bytes", "no size"])
 def test_inst_39_a_build_cache_under_40gb_is_set_to_keep_40gb(host, before):
-    """INST-39: no file, or one keeping less than 40 GB (Docker's default where it says nothing; an
-    empty file is no settings, as Docker reads it): BuildKit's garbage collector set to keep 40 GB."""
+    """INST-39: no file, an empty or whitespace-only one (no settings), or one keeping less than 40 GB
+    (Docker's default where it says nothing): BuildKit's garbage collector set to keep 40 GB."""
     host.root()
     if before is None:
         host.daemon.unlink()
@@ -59,9 +59,10 @@ def test_inst_40_inst_48_inst_49_the_change_keeps_the_rest_saves_the_old_file_an
 
 # --- INST-104 --------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("content", ["{not json", "[1, 2]", '"40GB"', "null", "{} {}"])
+@pytest.mark.parametrize("content", ["{not json", "[1, 2]", '"40GB"', "null", "{} {}", "\n  x\n"])
 def test_inst_104_a_daemon_json_that_is_no_json_object_stops_install_host_naming_it_unchanged(host, content):
-    """INST-104: an error naming the file; the file as it was, no .bak, no restart."""
+    """INST-104: a file holding more than whitespace that is no JSON object: an error naming the
+    file; the file as it was, no .bak, no restart."""
     host.root()
     host.daemon.write_text(content)
     done = host.install_host()

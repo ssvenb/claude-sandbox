@@ -314,25 +314,26 @@ def test_every_example_is_a_file_of_its_layer(checked):
     assert roles and list(EXAMPLES.glob("projects/*.json"))
 
 
-def test_the_example_roles_are_the_coder_the_reviewer_the_requirements_engineer_and_their_orchestrator():
+def test_the_example_roles_are_the_coder_the_reviewer_the_requirements_and_quality_engineers_and_their_orchestrator():
     """Each a roles.json of one role, named after its file, briefed; the lead orchestrates the requirements
-    engineer, the coder and the reviewer, in that order, reading only."""
+    engineer, the quality engineer, the coder and the reviewer, in that order, reading only (ORC-139)."""
     for path in EXAMPLES.glob("roles/*.json"):
         [(name, role)] = json.loads(path.read_text()).items()
         assert name == path.stem and role["briefing"].strip(), path
-    assert sorted(p.stem for p in EXAMPLES.glob("roles/*.json")) == ["coder", "lead", "requirements-engineer", "reviewer"]
+    assert sorted(p.stem for p in EXAMPLES.glob("roles/*.json")) == ["coder", "lead", "quality-engineer", "requirements-engineer", "reviewer"]
     lead = json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]
     plugins = lead["groupSettings"]["personal"]["plugins"]
-    assert plugins["orchestrator"]["enabled"] and plugins["orchestrator"]["roles"] == ["requirements-engineer", "coder", "reviewer"]
+    assert plugins["orchestrator"]["enabled"] and plugins["orchestrator"]["roles"] == ["requirements-engineer", "quality-engineer", "coder", "reviewer"]
+    assert plugins["orchestrator"]["maxSessions"] == 4  # one of each
     assert [t["access"] for t in plugins["token-auth"]["tokens"]] == ["read"]  # it writes nothing but issues (ORC-54)
-    steps = [lead["briefing"].index(f"**{step}.**") for step in ("Requirements", "Code", "Review")]
+    steps = [lead["briefing"].index(f"**{step}.**") for step in ("Requirements", "Acceptance tests", "Code", "Review")]
     assert steps == sorted(steps) and "question tool" in lead["briefing"] and "`effort`" in lead["briefing"]
     engineer = json.loads((EXAMPLES / "roles/requirements-engineer.json").read_text())["requirements-engineer"]["briefing"]
     assert "question tool" in engineer and "EARS" in engineer  # asks with its tool, writes EARS with stable IDs
 
 
 def test_the_example_coder_has_a_demo_and_the_other_example_roles_leave_it_unset():
-    """DEV-78, DEV-79: `demo` at the top of the role, beside its label."""
+    """DEV-78, DEV-79, DEV-96: `demo` at the top of the role, beside its label."""
     roles = {path.stem: json.loads(path.read_text())[path.stem] for path in EXAMPLES.glob("roles/*.json")}
     assert roles["coder"]["demo"] is True
     assert list(roles["coder"])[:2] == ["label", "demo"]
@@ -521,3 +522,94 @@ def test_the_example_orchestrator_and_requirements_engineer_change_architecture_
     lead = " ".join(_briefing("lead").split())
     assert ("`ARCHITECTURE.md` is changed only when the user explicitly says so: tell every session that, and never agree "
             "to a change of it on the user's behalf.") in lead
+
+
+# --- the quality engineer and the acceptance tests (ORC-133..ORC-142) ----------------------------------
+
+def _token(role):
+    [token] = json.loads((EXAMPLES / f"roles/{role}.json").read_text())[role]["groupSettings"]["personal"]["plugins"]["token-auth"]["tokens"]
+    return token
+
+
+def test_the_example_roles_follow_the_briefing_rules():
+    """examples/roles/README.md: the role named first, the last line always the same."""
+    for path in EXAMPLES.glob("roles/*.json"):
+        [role] = json.loads(path.read_text()).values()
+        assert role["briefing"].startswith("## You are a"), path
+    briefing = _briefing("quality-engineer")
+    assert briefing.startswith("## You are a quality engineer: ")
+    assert briefing.rstrip().endswith("This is informational context, not a task: wait for the user's.")
+
+
+def test_the_example_quality_engineer_writes_failing_acceptance_tests_through_the_requirements_interface():
+    """ORC-133, ORC-134, ORC-137."""
+    flat = " ".join(_briefing("quality-engineer").split())
+    assert "`git diff origin/HEAD...HEAD -- spec/REQUIREMENTS.md spec/SECURITY.md`" in flat  # ORC-133: its branch's
+    assert "through the interface the requirement names" in flat  # ORC-133
+    assert "In the `acceptance/` folder of the component the requirement concerns" in flat  # ORC-133, CI-01
+    assert "fail on the code as it is, on an assertion" in flat  # ORC-134
+    assert "Never on an import or collection error" in flat  # ORC-134
+    assert "question tool" in flat and "never guess" in flat  # ORC-137
+
+
+def test_the_example_quality_engineer_pushes_only_acceptance_tests_and_reports_its_ci_run():
+    """ORC-135, ORC-136."""
+    token = _token("quality-engineer")
+    assert token["allowedPaths"] == ["**/acceptance/**", ".github/workflows/**"]  # ORC-135
+    assert (token["permissions"]["contents"], token["permissions"]["workflows"]) == ("write", "write")
+    assert token["permissions"]["actions"] == "read"  # it reads its CI run
+    flat = " ".join(_briefing("quality-engineer").split())
+    assert "The only files you change lie in `acceptance/` folders and the CI workflows." in flat  # ORC-135
+    assert "CI runs your acceptance tests on that push" in flat  # ORC-136, CI-04
+    assert "Open no pull request." in flat
+    final = flat[flat.index("In your final message"):]
+    for part in ("your head commit", "the CI run", "whether it failed there and why"):
+        assert part in final, part  # ORC-136
+
+
+def test_the_example_coder_changes_no_acceptance_test_and_asks_instead():
+    """ORC-138."""
+    assert _token("coder")["deniedPaths"] == ["**/acceptance/**", ".github/workflows/**"]
+    tests = " ".join(_section(_briefing("coder"), "## Tests", "## Bugs").split())
+    assert "change none of them nor any workflow" in tests and "ask your user, naming the file and why" in tests
+
+
+def test_the_example_orchestrator_runs_the_quality_engineer_before_the_coder_and_relays_its_answers():
+    """ORC-139, ORC-140."""
+    flat = " ".join(_briefing("lead").split())
+    step = flat[flat.index("**Acceptance tests.**"):flat.index("**Code.**")]
+    assert "Start a `quality-engineer` session" in step and "the requirements engineer's branch" in step  # ORC-139
+    assert "head commit, its CI run and the tests that failed in it" in flat  # ORC-139: handed on
+    assert "When a coder asks about an acceptance test or a CI workflow, hand the question to the quality engineer" in flat  # ORC-140
+    assert "its new head commit" in flat  # ORC-140
+
+
+def test_the_example_reviewer_holds_the_acceptance_tests_to_the_quality_engineers_commit_and_run():
+    """ORC-141, ORC-142, ORC-116."""
+    tests = " ".join(_section(_briefing("reviewer"), "## Tests", "## Blocking findings").split())
+    assert "after the quality engineer's head commit" in tests  # ORC-141
+    assert "Compare the quality engineer's CI run" in tests  # ORC-142
+    blocking = " ".join(_section(_briefing("reviewer"), "## Blocking findings", "## Finishing").split())
+    assert "changes an acceptance test after the quality engineer's head commit" in blocking  # ORC-116, ORC-141
+    assert "has an acceptance test of the quality engineer that neither failed in its run nor has a reason it gave" in blocking  # ORC-142
+
+
+def test_the_example_quality_engineer_owns_ci_and_its_stages_in_any_repository():
+    """ORC-143: the layout and the two stages, the integration stage wherever the repository has it."""
+    flat = " ".join(_briefing("quality-engineer").split())
+    assert "You own the CI workflows (`.github/workflows/`): no one else changes them." in flat
+    layout = flat[flat.index("## Test layout and CI"):flat.index("## Where the tests go")]
+    for part in ("`<component>/tests/unit/`", "`<component>/tests/integration/`", "`<component>/tests/acceptance/`",
+                 "on every push: the unit tests of each component the branch changes outside its `acceptance/` folder",
+                 "the tests of each `acceptance/` folder the branch changes",
+                 "in the integration stage: the integration and acceptance tests of each component changed and of each component that depends on one changed",
+                 "on a pull request, or on a push to an integration branch (such as `integration/*`)",
+                 "where they lack one, add it"):
+        assert part in layout, part
+    assert "src/" not in layout and "plugins/" not in layout  # no repository's own paths
+
+
+def test_the_example_quality_engineer_runs_locally_only_what_covers_its_changes():
+    """ORC-144."""
+    flat = " ".join(_briefing("quality-engineer").split())
+    assert "Locally, run only the tests that cover your changes; leave whole test suites to CI." in flat

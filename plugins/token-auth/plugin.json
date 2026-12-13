@@ -113,6 +113,23 @@
                 "github-app"
               ]
             }
+          },
+          {
+            "key": "deniedPaths",
+            "type": "list",
+            "items": {
+              "type": "string",
+              "placeholder": "**/acceptance/**",
+              "monospace": true
+            },
+            "drawnBy": "permissions",
+            "label": "Denied files",
+            "description": "Glob patterns of the paths a push may not change (* within a directory, ** any number of them), where the token writes contents; they win over the allowed files. Empty: none. A guardrail: the branch guard checks it, and git push --no-verify skips that.",
+            "when": {
+              "kind": [
+                "github-app"
+              ]
+            }
           }
         ]
       },
@@ -211,6 +228,23 @@
             "drawnBy": "permissions",
             "label": "Allowed files",
             "description": "Glob patterns of the paths a push may change (* within a directory, ** any number of them), where the token writes contents. Empty: any. A guardrail: the branch guard checks it, and git push --no-verify skips that.",
+            "when": {
+              "kind": [
+                "github-app"
+              ]
+            }
+          },
+          {
+            "key": "deniedPaths",
+            "type": "list",
+            "items": {
+              "type": "string",
+              "placeholder": "**/acceptance/**",
+              "monospace": true
+            },
+            "drawnBy": "permissions",
+            "label": "Denied files",
+            "description": "Glob patterns of the paths a push may not change (* within a directory, ** any number of them), where the token writes contents; they win over the allowed files. Empty: none. A guardrail: the branch guard checks it, and git push --no-verify skips that.",
             "when": {
               "kind": [
                 "github-app"

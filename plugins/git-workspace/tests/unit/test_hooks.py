@@ -1,4 +1,5 @@
 """plugins/git-workspace/bin/hooks/: the branch guard, as git runs it for every agent."""
+import json
 import os
 import subprocess
 
@@ -87,6 +88,7 @@ def commit(work, env, *changes):
         if change[0] == "rm":
             git("rm", "-q", change[1], cwd=work, env=env)
         elif change[0] == "mv":
+            (work / change[2]).parent.mkdir(parents=True, exist_ok=True)
             git("mv", change[1], change[2], cwd=work, env=env)
         else:
             (work / change[0]).parent.mkdir(parents=True, exist_ok=True)
@@ -139,3 +141,56 @@ def test_without_push_paths_any_path_is_pushed(tmp_path):
     work, env = paths_clone(tmp_path, [])
     commit(work, env, ("README", "x"))
     assert push(work, env).returncode == 0
+
+
+# --- denied push paths (GW-16, GW-17): what a push may not change, where the run has PUSH_DENIED_PATHS
+
+def denied(env, patterns, allowed=None):
+    """The run's env with `patterns` denied, and `allowed` (None: no push paths) allowed."""
+    return {**env, "PUSH_PATHS": "" if allowed is None else json.dumps(allowed), "PUSH_DENIED_PATHS": json.dumps(patterns)}
+
+
+@pytest.mark.parametrize("change, inside", [
+    (("src/tests/acceptance/test_a.py", "x"), "src/tests/acceptance/test_a.py"),  # an addition inside, ** any depth
+    (("tests/acceptance/test_b.py", "x"), "tests/acceptance/test_b.py"),          # **/ matches no directory too
+    (("src/x.py", "edited"), None),                                                # an edit elsewhere
+    (("mv", "src/x.py", "acceptance/x.py"), "acceptance/x.py"),                    # a rename into them: its new path
+])
+def test_a_push_changes_no_denied_path(tmp_path, change, inside):
+    """GW-16, GW-13: without push paths, any path but the denied ones."""
+    work, env = paths_clone(tmp_path, [])
+    env = denied(env, ["**/acceptance/**"])
+    commit(work, env, change)
+    done = push(work, env)
+    if inside is None:
+        assert done.returncode == 0, done.stderr
+    else:
+        assert done.returncode and f"Denied: {inside}" in done.stderr
+
+
+def test_a_denied_path_wins_over_an_allowed_one(tmp_path):
+    """GW-16: a path both allowed and denied is denied."""
+    work, env = paths_clone(tmp_path, [])
+    env = denied(env, ["docs/secret/**"], allowed=["docs/**"])
+    commit(work, env, ("docs/b.md", "x"))
+    assert push(work, env).returncode == 0
+    commit(work, env, ("docs/secret/c.md", "x"))
+    done = push(work, env)
+    assert done.returncode and "Denied: docs/secret/c.md" in done.stderr
+
+
+def test_every_denied_path_is_named_and_those_outside_too(tmp_path):
+    """GW-17, GW-15."""
+    work, env = paths_clone(tmp_path, [])
+    env = denied(env, ["a/**", "*.lock"], allowed=["a/**", "*.lock", "docs/**"])
+    commit(work, env, ("a/x", "x"), ("uv.lock", "x"), ("docs/ok.md", "x"), ("README", "x"))
+    done = push(work, env)
+    assert done.returncode and "Denied: a/x, uv.lock" in done.stderr and "Outside them: README" in done.stderr
+
+
+def test_denied_paths_alone_run_the_check(tmp_path):
+    """GW-16: PUSH_DENIED_PATHS set and PUSH_PATHS not: the hook still checks."""
+    work, env = paths_clone(tmp_path, [])
+    env = {k: v for k, v in denied(env, ["src/**"]).items() if k != "PUSH_PATHS"}
+    commit(work, env, ("src/x.py", "edited"))
+    assert push(work, env).returncode

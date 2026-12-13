@@ -1,7 +1,7 @@
 // A role's github-app token, its permissions for the run's repository one by one (TOK-41..TOK-51):
 // a row per repository permission with a Read and a Write box (its access's until one is
 // ticked), a warning while something the sandbox needs is below read, and the
-// allowed files under contents while it is written. What is listed is what the App's installations
+// allowed and the denied files under contents while it is written (TOK-51, TOK-62). What is listed is what the App's installations
 // on the group's repos accepted (the plugin's `suggest`, github-app/permissions.py), and what is saved.
 import { useEffect, useState } from 'react';
 import { message } from '@ui/api/client';
@@ -65,7 +65,10 @@ export function PermissionsControl({ spec, slot, name, set, id, parent, sibling 
     .sort((a, b) => (NAMES[a] ?? a).localeCompare(NAMES[b] ?? b));
   const lacking = (k: string) => offered?.permissions?.[k]?.lacking ?? [];
   const short = missing(map);
-  const paths = sibling?.('allowedPaths');
+  const paths = (['allowedPaths', 'deniedPaths'] as const).flatMap(key => {
+    const found = sibling?.(key);
+    return found ? [{ key, ...found }] : [];
+  });
   const [lv0, lv1] = levels(spec);
 
   return (
@@ -99,13 +102,13 @@ export function PermissionsControl({ spec, slot, name, set, id, parent, sibling 
                   </td>
                 ))}
               </tr>,
-              k === 'contents' && map.contents === 'write' && paths ? (
-                <tr key="paths" className="paths">
+              ...(k === 'contents' && map.contents === 'write' ? paths.map(p => (
+                <tr key={p.key} className="paths">
                   <td colSpan={3}>
-                    <Field spec={paths.spec} slot={paths.slot} name={name.replace(/permissions$/, 'allowedPaths')} />
+                    <Field spec={p.spec} slot={p.slot} name={name.replace(/permissions$/, p.key)} />
                   </td>
                 </tr>
-              ) : null,
+              )) : []),
             ];
           })}
         </tbody>

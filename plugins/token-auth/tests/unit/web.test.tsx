@@ -1,6 +1,6 @@
-// token-auth's control of a role's github-app token's permissions (TOK-41..TOK-51), drawn in the
+// token-auth's control of a role's github-app token's permissions (TOK-41..TOK-51, TOK-62), drawn in the
 // token's entry as the settings form draws it.
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { JsonObject, SettingSpec } from '@ui/api/types';
 import { Field } from '@ui/components/settings/Field';
 import { slot } from '@ui/components/settings/slots';
@@ -97,11 +97,28 @@ describe('the permissions of a github-app token', () => {
     fireEvent.click(box('Contents: write'));
     const row = document.querySelector('.permissions tr.paths')!;
     expect(row.previousElementSibling!.textContent).toContain('Contents');
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(within(row as HTMLElement).getByRole('button', { name: 'Add' }));
     fireEvent.change(row.querySelector('input')!, { target: { value: 'docs/**' } });
     expect(entry().allowedPaths).toEqual(['docs/**']);
     await waitFor(() => expect(document.querySelectorAll('.fields > .field label')).toBeTruthy());
     expect([...document.querySelectorAll('.fields > .field > .label label')].map(l => l.textContent)).not.toContain('Allowed files');
+  });
+
+  it('shows the denied files under the allowed files only while contents is written (TOK-62)', async () => {
+    const { entry } = token({ kind: 'github-app', auth: 'coder', permissions: { contents: 'read' } }, OFFERED);
+    expect(screen.queryByText('Denied files')).toBeNull();
+    fireEvent.click(box('Contents: write'));
+    const rows = [...document.querySelectorAll('.permissions tr.paths')];
+    expect(rows.map(r => r.querySelector('.label label')!.textContent)).toEqual(['Allowed files', 'Denied files']);
+    expect(rows[0].previousElementSibling!.textContent).toContain('Contents');
+    fireEvent.click(within(rows[1] as HTMLElement).getByRole('button', { name: 'Add' }));
+    fireEvent.change(rows[1].querySelector('input')!, { target: { value: '**/acceptance/**' } });
+    expect(entry().deniedPaths).toEqual(['**/acceptance/**']);
+    expect(entry().allowedPaths).toBeUndefined();
+    await waitFor(() => expect(document.querySelectorAll('.fields > .field label')).toBeTruthy());
+    expect([...document.querySelectorAll('.fields > .field > .label label')].map(l => l.textContent)).not.toContain('Denied files');
+    fireEvent.click(box('Contents: write'));  // back to read: hidden again
+    expect(screen.queryByText('Denied files')).toBeNull();
   });
 });
 

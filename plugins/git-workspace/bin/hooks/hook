@@ -4,7 +4,8 @@
 # core.hooksPath (husky's), so every agent's git runs these. Each name in this directory links here.
 #
 # pre-push lets through only the run's own branch, $AGENT_BRANCH, and, where the run has push paths
-# ($PUSH_PATHS), only changes to the files they match (../push-paths). Then every hook runs the repo's
+# ($PUSH_PATHS) or denied push paths ($PUSH_DENIED_PATHS), only changes to the files the first match
+# and the second do not (../push-paths). Then every hook runs the repo's
 # own hook of the same name, if it has one, as git would have without this directory. A guardrail:
 # `git push --no-verify` skips it.
 
@@ -21,8 +22,8 @@ if [ "$name" = pre-push ]; then
     exit 1
   done || exit 1
   # The run's push paths (the core's PUSH_PATHS: a role's allowed files): what the push changes must
-  # match one of them.
-  if [ -n "${PUSH_PATHS:-}" ]; then
+  # match one of them; and none of its denied push paths (PUSH_DENIED_PATHS: a role's denied files).
+  if [ -n "${PUSH_PATHS:-}" ] || [ -n "${PUSH_DENIED_PATHS:-}" ]; then
     printf '%s' "$input" | "$(dirname "$0")/../push-paths" || exit 1
   fi
 fi

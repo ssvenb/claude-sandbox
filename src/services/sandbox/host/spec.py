@@ -4,7 +4,7 @@ hook of it handed the sandbox, whose each entry is, what it handed a container b
 and what it left for later (after_host_stages) and for once the run is over (on_exit). Nothing here
 knows a plugin, an agent or another service: they call these helpers, and whoever hands them out
 says who is adding (`who`, "Plugin 'netbird'") and what its environment is (`env`). This file is all
-of the sandbox service they may use, with docker.py (tests/test_architecture.py).
+of the sandbox service they may use, with docker.py (tests/unit/test_architecture.py).
 
     spec = Spec()
     with spec.own("netbird", "Plugin 'netbird'"):       # what is handed meanwhile is netbird's

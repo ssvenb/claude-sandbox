@@ -5,11 +5,12 @@ A run's tokens are its role's (`tokens`, per project group: TOK-04), the project
 group's (`pollTokens`: TOK-54), never the one for the other (TOK-55): run.sh fills each kind's
 variables (GH_AUTH → GH_APP_ID, GH_PRIVATE_KEY_FILE, GH_HOST; GCP_AUTH → GCP_SERVICE_ACCOUNT, …)
 from the list of the configuration a hook or a request is made in, and the entry's `access`,
-`permissions` and `allowedPaths` are read from that same list.
+`permissions`, `allowedPaths` and `deniedPaths` are read from that same list.
 
     on_start            checks each configured kind's authentication, hands the container the
-                        kinds it sets up (TOKEN_AUTH_KINDS: gcp-service-account's identity) and the
-                        paths a push may change (PUSH_PATHS), and registers gcp-token
+                        kinds it sets up (TOKEN_AUTH_KINDS: gcp-service-account's identity), the
+                        paths a push may change (PUSH_PATHS) and those it may not (PUSH_DENIED_PATHS),
+                        and registers gcp-token
     provide_token       github-app (the run's repo's token, every repo's, what the first is granted:
                         for whoever asks, the github plugin among them, TOK-21, TOK-33, TOK-60) and
                         gcp-service-account: the token alone, never the key (TOK-59)
@@ -67,7 +68,7 @@ def start(run):
 def github_app_start(run):
     """The App's key checked before anything is built (it is minted with once every host stage is
     done, by whoever registered a credential asking for the token); the entry's permissions, and
-    the paths a push may change where its token writes contents (TOK-40)."""
+    the paths a push may change and those it may not where its token writes contents (TOK-40, TOK-61)."""
     key, name = run.env.get("GH_PRIVATE_KEY_FILE") or "", run.env.get("GH_AUTH") or ""
     if not os.path.isfile(key):
         run.die(f"github-app authentication '{name}' has no private key yet: upload it in the sandbox settings.")
@@ -78,10 +79,13 @@ def github_app_start(run):
     except ValueError as e:
         run.die(str(e))
     contents = (permissions if permissions is not None else KNOWN["access"][access]).get("contents")
-    paths = run.config('[.tokens[]? | select(.kind == "github-app") | .allowedPaths][0] // [] '
-                       '| map(select(type == "string" and . != ""))', [])
-    if contents == "write" and paths:
-        run.pass_value("PUSH_PATHS", json.dumps(paths, separators=(",", ":")))
+    if contents != "write":
+        return
+    for key, name in (("allowedPaths", "PUSH_PATHS"), ("deniedPaths", "PUSH_DENIED_PATHS")):
+        paths = run.config(f'[.tokens[]? | select(.kind == "github-app") | .{key}][0] // [] '
+                           '| map(select(type == "string" and . != ""))', [])
+        if paths:
+            run.pass_value(name, json.dumps(paths, separators=(",", ":")))
 
 
 def gcp_start(run):

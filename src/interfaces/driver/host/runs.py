@@ -179,7 +179,7 @@ def demo(project: str = "", role: str = "", group: str = "", run_id: str = "", r
     a session, which then holds its branch's demo lock (sessions.py, DEV-80). A configuration that
     cannot be read gives no demo: the run itself refuses it then, saying why."""
     env = without_settings(dict(os.environ if env is None else env), declared(os.environ if env is None else env))
-    for name in ("REPO_URL", "PUSH_PATHS", "SANDBOX_ROLE"):
+    for name in ("REPO_URL", "PUSH_PATHS", "PUSH_DENIED_PATHS", "SANDBOX_ROLE"):
         env.pop(name, None)
     try:
         if project:
@@ -216,6 +216,7 @@ def run(opts: dict) -> int:
     env = without_settings(dict(os.environ), declared(os.environ))
     env.pop("REPO_URL", None)  # the core's: a project's settings, never your shell's
     env.pop("PUSH_PATHS", None)  # the core's: what the run's push credentials allow, never your shell's
+    env.pop("PUSH_DENIED_PATHS", None)  # the core's: what they deny, never your shell's
     env.pop("WORKSPACE_MIRRORS", None)  # the core's: no setting (MIR-06), never your shell's
     # That, before anything of this run is added, is its starter's environment: what a session this
     # run's agent starts runs with (the delegation service's delegation_serve hands it over).

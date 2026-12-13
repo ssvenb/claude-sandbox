@@ -1,16 +1,23 @@
 name: tests
 
+# Two stages (REQUIREMENTS.md, "Tests in CI"). Every push, pull request or not: the unit tests of each
+# component it changes (CI-03) and the acceptance folders it changes (CI-04). A pull request, this
+# repository's integration stage: the integration and acceptance tests of the components it changes
+# and of those depending on them (CI-05), no unit tests.
 on:
   pull_request:
+  push:
 
 permissions:
   contents: read
   pull-requests: read  # the changes job lists the pull request's files
 
-# Each component's tests live beside it (src/<part>/tests, plugins/<name>/tests, agents/<name>/tests,
-# drivers/web/tests, web/tests); tests/ holds the shared harness and the tests that span components
-# (tests/test_architecture.py among them: the layering). A job runs only when something its tests
-# depend on changed; a job skipped that way counts as passed.
+# Each component's tests live beside it, split into unit/, integration/ and acceptance/ (CI-01:
+# src/<layer>/tests, plugins/<name>/tests, agents/<name>/tests, drivers/<name>/tests, web/tests); tests/
+# holds the shared harness and the tests that span components (tests/unit/test_architecture.py among
+# them: the layering); the image's and the pages' in a browser are tests/e2e and web/tests/e2e (CI-02).
+# On a pull request a job runs only when something its tests depend on changed; a job skipped that way
+# counts as passed.
 jobs:
   changes:
     name: What changed
@@ -20,14 +27,36 @@ jobs:
       plugins: ${{ steps.filter.outputs.plugins }}
       cross: ${{ steps.filter.outputs.cross }}
       server: ${{ steps.filter.outputs.server }}
-      page: ${{ steps.filter.outputs.page }}
       browser: ${{ steps.filter.outputs.browser }}
       image: ${{ steps.filter.outputs.image }}
       spec: ${{ steps.filter.outputs.spec }}
+      # On a push: the unit folders (pytest's, the page test runner's) and each job's acceptance/
+      # folders, space-separated; empty on a pull request.
+      unit: ${{ steps.push.outputs.unit }}
+      vitest: ${{ steps.push.outputs.vitest }}
+      core_acceptance: ${{ steps.push.outputs.core_acceptance }}
+      plugins_acceptance: ${{ steps.push.outputs.plugins_acceptance }}
+      cross_acceptance: ${{ steps.push.outputs.cross_acceptance }}
+      server_acceptance: ${{ steps.push.outputs.server_acceptance }}
+      browser_acceptance: ${{ steps.push.outputs.browser_acceptance }}
+      image_acceptance: ${{ steps.push.outputs.image_acceptance }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}  # the branch's history and the default branch's, for the merge base
+      # What the branch changes against the default branch; on the default branch, what the push does (CI-06).
+      - name: The tests this push runs
+        id: push
+        if: github.event_name == 'push'
+        env:
+          DEFAULT: ${{ github.event.repository.default_branch }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_REF_NAME" = "$DEFAULT" ]; then base=$BEFORE; else base=$(git merge-base "origin/$DEFAULT" HEAD); fi
+          git diff --name-only "$base" HEAD | python3 -I .github/ci.py push | tee -a "$GITHUB_OUTPUT"
       - uses: dorny/paths-filter@v3
         id: filter
+        if: github.event_name == 'pull_request'
         with:
           filters: |
             shared: &shared
@@ -58,7 +87,7 @@ jobs:
               - *core_code
               - plugins/**
               - agents/**
-            # tests/*.py: run.sh end to end with the real plugins, the manifests, every agent's
+            # tests/integration: run.sh end to end with the real plugins, the manifests, every agent's
             # launch and chat bridge, and the architecture's rules over all of it.
             cross:
               - *shared
@@ -69,7 +98,8 @@ jobs:
               - Dockerfile
               - install.sh
               - install-host.sh
-              - tests/*.py
+              - tests/integration/**
+              - tests/acceptance/**
             # The web server, which goes through the driver interface (and with it the layers below)
             # and reads the plugins' and agents' manifests; its job runs the installers for real.
             server:
@@ -84,14 +114,6 @@ jobs:
               - drivers/web/**
               - plugins/*/plugin.json
               - agents/*/agent.json
-            # The page's own code, and what plugins and agents draw on it.
-            page:
-              - .github/workflows/tests.yml
-              - web/**
-              - plugins/*/web/**
-              - plugins/*/tests/unit/*.test.*
-              - agents/*/web/**
-              - agents/*/tests/unit/*.test.*
             # The pages in a browser, served by the server.
             browser:
               - *shared
@@ -128,10 +150,39 @@ jobs:
       # ruff from the dev group's pin; its rules come from pyproject.toml's [tool.ruff.lint].
       - run: uv run --frozen --only-group dev ruff check --output-format github .
 
+  # On a push: the unit tests of each component it changes (CI-03), pytest's and the page test
+  # runner's (the page's, the plugins' and agents' page code), with the page's type check.
+  unit:
+    name: Unit tests
+    needs: changes
+    if: needs.changes.outputs.unit != '' || needs.changes.outputs.vitest != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v5  # services/chat's bridge library and the agents' bridges run under node
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: uv sync --frozen
+      - name: pytest
+        if: needs.changes.outputs.unit != ''
+        env:
+          UNIT: ${{ needs.changes.outputs.unit }}
+        run: uv run pytest -q -rs $UNIT
+      - name: The page's test runner (vitest), after its type check
+        if: needs.changes.outputs.vitest != ''
+        env:
+          VITEST: ${{ needs.changes.outputs.vitest }}
+        run: npm ci --prefix web && npm run typecheck --prefix web && npm test --prefix web -- $VITEST
+
   core:
     name: Core (broker, orchestration, services, interfaces, the orchestrator driver)
     needs: changes
-    if: needs.changes.outputs.core == 'true'
+    if: needs.changes.outputs.core == 'true' || needs.changes.outputs.core_acceptance != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -142,12 +193,17 @@ jobs:
         with:
           node-version: "22"
       - run: uv sync --frozen
-      - run: uv run pytest -q -rs src drivers/orchestrator  # -rs: say why a test was skipped
+      # On a push its acceptance folders (CI-04); on a pull request its integration and acceptance tests (CI-05).
+      - env:
+          ACCEPTANCE: ${{ needs.changes.outputs.core_acceptance }}
+        run: |
+          set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- src/* drivers/orchestrator)}
+          if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi  # -rs: say why a test was skipped
 
   plugins-agents:
     name: Plugins and agents
     needs: changes
-    if: needs.changes.outputs.plugins == 'true'
+    if: needs.changes.outputs.plugins == 'true' || needs.changes.outputs.plugins_acceptance != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -158,12 +214,17 @@ jobs:
         with:
           node-version: "22"
       - run: uv sync --frozen
-      - run: uv run pytest -q -rs plugins agents
+      # On a push its acceptance folders (CI-04); on a pull request its integration and acceptance tests (CI-05).
+      - env:
+          ACCEPTANCE: ${{ needs.changes.outputs.plugins_acceptance }}
+        run: |
+          set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- plugins/* agents/*)}
+          if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi
 
   cross:
-    name: Across components (architecture, run.sh, manifests, launch, chat bridges)
+    name: Across components (run.sh, the CLI, the installers, launch, chat bridges)
     needs: changes
-    if: needs.changes.outputs.cross == 'true'
+    if: needs.changes.outputs.cross == 'true' || needs.changes.outputs.cross_acceptance != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -174,12 +235,19 @@ jobs:
         with:
           node-version: "22"
       - run: uv sync --frozen
-      - run: uv run pytest -q -rs tests --ignore=tests/e2e
+      # On a push its acceptance folders (CI-04); on a pull request its integration and acceptance tests (CI-05).
+      - env:
+          ACCEPTANCE: ${{ needs.changes.outputs.cross_acceptance }}
+        run: |
+          set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- .)}
+          if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi
 
   web:
     name: Web (server and UI)
     needs: changes
-    if: needs.changes.outputs.server == 'true' || needs.changes.outputs.page == 'true' || needs.changes.outputs.browser == 'true'
+    if: >-
+      needs.changes.outputs.server == 'true' || needs.changes.outputs.browser == 'true'
+      || needs.changes.outputs.server_acceptance != '' || needs.changes.outputs.browser_acceptance != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -202,6 +270,7 @@ jobs:
       # typed API, a build and containers with and without a mount; what it refuses (straight on its
       # socket, past the client's own checks); and its staged mounts, which need root.
       - name: Docker through the broker
+        if: github.event_name == 'pull_request'
         run: |
           set -x
           d() { .venv/bin/python src/orchestration/host/sandbox_docker.py "$@"; }
@@ -220,20 +289,21 @@ jobs:
           ask '{"v": 1, "op": "sandbox.create", "args": {"name": "x", "image": "alpine"}}' | grep '"refused":true'
           [ "$(d sandbox.list)" = "[]" ] && [ -z "$(sudo ls /run/claude-sandbox-broker)" ]  # nothing left, nothing staged
           sudo .venv/bin/python -m pytest -q -rs -p no:cacheprovider src/broker -k staged
-      - name: The page's code, and the plugins' and agents' (vitest)
-        if: needs.changes.outputs.page == 'true'
-        run: npm run typecheck --prefix web && npm test --prefix web
       - name: The server
-        if: needs.changes.outputs.server == 'true'
-        run: uv run pytest -q -rs drivers/web
+        if: needs.changes.outputs.server == 'true' || needs.changes.outputs.server_acceptance != ''
+        env:
+          ACCEPTANCE: ${{ needs.changes.outputs.server_acceptance }}
+        run: |
+          set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- drivers/web)}
+          if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi
       - name: The pages in a browser
-        if: needs.changes.outputs.browser == 'true'
-        run: uv run playwright install-deps chromium && uv run pytest -q -rs web/tests/e2e
+        if: needs.changes.outputs.browser == 'true' || needs.changes.outputs.browser_acceptance != ''
+        run: uv run playwright install-deps chromium && uv run pytest -q -rs ${{ needs.changes.outputs.browser_acceptance || 'web/tests/e2e' }}
 
   image:
     name: Image boot tests (${{ matrix.agent }})
     needs: changes
-    if: needs.changes.outputs.image == 'true'
+    if: needs.changes.outputs.image == 'true' || needs.changes.outputs.image_acceptance != ''
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -248,7 +318,7 @@ jobs:
       # No ENABLED_PLUGINS build arg: every plugin's install.sh runs, so each one is exercised;
       # project-setup's recipes are a build arg its plugin.py passes (none by default): all of them.
       - run: docker build -t claude-agent:${{ matrix.agent }} --build-arg AGENT=${{ matrix.agent }} --build-arg "BUILD_TOOLS=python-pip terraform ruff chromium playwright" .
-      - run: uv run pytest -q tests/e2e
+      - run: uv run pytest -q ${{ needs.changes.outputs.image_acceptance || 'tests/e2e' }}
         env:
           SANDBOX_E2E_IMAGE: claude-agent:${{ matrix.agent }}
           SANDBOX_E2E_AGENT: ${{ matrix.agent }}

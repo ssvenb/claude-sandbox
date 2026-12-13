@@ -578,6 +578,12 @@ def test_the_stages_have_the_runs_starters_environment_in_a_file_for_the_runs_ow
     assert not runs.Path(seen["path"]).exists()  # gone with the run
 
 
+def test_a_runs_push_paths_are_never_your_shells(orchestrate):
+    """TOK-40, TOK-61: PUSH_PATHS and PUSH_DENIED_PATHS are the core's, from the role's token alone."""
+    assert orchestrate(PUSH_PATHS='["x/**"]', PUSH_DENIED_PATHS='["y/**"]') == 0
+    assert not {"PUSH_PATHS", "PUSH_DENIED_PATHS"} & set(orchestrate.stages[0].env)
+
+
 def test_a_refusing_stage_leaves_no_starters_environment_behind(orchestrate, tmp_path, monkeypatch):
     monkeypatch.setattr(runs.tempfile, "tempdir", str(tmp_path))
     orchestrate.refuse = "no"

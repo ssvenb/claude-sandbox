@@ -339,6 +339,7 @@ prefix = run.config(".branchPrefix", "")
 
 - **SET-18** The sandbox shall run a plugin only where `.plugins["<name>"].enabled` is on; every plugin shall be off until switched on.
 - **SET-19** The token-auth plugin shall hold the short-lived tokens listed in `.plugins["token-auth"].tokens` (a role's, per project group): `{"kind": "github-app" | "gcp-service-account", "auth": <authentication>}`, one per kind (default none), a github-app entry with optional `"access": "write" | "merge" | "review" | "read"` (default `write`), `"permissions": {<repository permission>: "read" | "write"}` and `"allowedPaths": [<glob pattern>]`.
+- **SET-65** A role's github-app token entry (SET-19) shall take an optional `"deniedPaths": [<glob pattern>]` besides its other keys.
 - **SET-20** The git-workspace plugin shall cut the run's branch from `.plugins["git-workspace"].baseBranch`; by default from the role's `targetBranch` for the project's group unless it names `{branch}`, else from the repo's own default branch via `origin/HEAD`.
 - **SET-21** While `.plugins["git-workspace"].branchGuard` (a project group's; default `true`) is on, the git-workspace plugin shall let the agent's git push only its own branch, through a `pre-push` hook for every agent.
 - **SET-39** While the branch guard is on, `git push --no-verify` shall skip it.
@@ -935,6 +936,7 @@ A plugin's host side is its `plugin.py` alone: the sandbox runs no plugin's `hos
 - **TOK-33** Where the github-app kind is configured, the token-auth plugin shall provide through the token interface the run's `github-token-all`, an App installation token covering every repo of the App read-only plus issues, re-minted every 40 minutes.
 - **TOK-60** Where the github-app kind is configured, the token-auth plugin shall provide through the token interface the permissions the run's `github-token` is actually granted (capped at what the App's installation accepted), for the agent's briefing.
 - **TOK-40** Where a github-app token entry's `allowedPaths` is set and its contents permission is `write`, the token-auth plugin shall hand the run those patterns as the paths a push may change (`PUSH_PATHS`, GW-12).
+- **TOK-61** Where a github-app token entry's `deniedPaths` is set and its contents permission is `write`, the token-auth plugin shall hand the run those patterns as the paths a push may not change (`PUSH_DENIED_PATHS`, GW-16).
 - **TOK-54** The token-auth plugin shall take the tokens of a configuration without a role (the polling service's, POLL-04) from `.plugins["token-auth"].pollTokens`, a setting of the project group (`groups/<name>.json`): a list of entries shaped as a role's `tokens` (SET-19), one per kind, default none.
 - **TOK-56** The token-auth plugin shall mint a `pollTokens` github-app entry's token for the project's repo with the permissions its `permissions` or `access` name, as TOK-35 and TOK-36 say for a role's entry (default `write`).
 - **TOK-57** If a `pollTokens` entry is not of a role's `tokens` entry's shape (TOK-03, TOK-38), then the web UI server shall refuse to save the group's settings, naming the entry.
@@ -958,6 +960,7 @@ A plugin's host side is its `plugin.py` alone: the sandbox runs no plugin's `hos
 - **TOK-49** If the accepted permissions cannot be fetched (the key is unreadable, the App is not installed, the group has no repo, GitHub does not answer), then the settings form shall say why and still list the token's saved `permissions` to edit, keeping them as saved.
 - **TOK-50** While the chosen permissions leave `contents`, `pull_requests`, `checks` or `statuses` below read, the settings form shall show a warning naming them that does not block saving: `gh` and the dashboard's pull requests with their CI (GH-12) need them.
 - **TOK-51** While the token's contents permission is **Write**, the settings form shall show its allowed files (`allowedPaths`) under the contents permission; otherwise it shall hide them.
+- **TOK-62** While the token's contents permission is **Write**, the settings form shall show its denied files (`deniedPaths`) under its allowed files; otherwise it shall hide them.
 
 ### github
 
@@ -1060,6 +1063,8 @@ requests, issues and branches in its view. Moved here, under new IDs: GH-02 (was
 - **GW-13** The branch guard shall count as changed every path a push adds, edits or deletes, and both the old and the new path of a rename.
 - **GW-14** For a branch the remote has, the branch guard shall take the changes against what the remote branch has; for a new branch, against the branch it was cut from.
 - **GW-15** When the branch guard rejects a push for its paths, it shall name every changed path outside the patterns.
+- **GW-16** Where the branch guard is on and the run has denied push paths (`PUSH_DENIED_PATHS`, glob patterns as GW-12's), the branch guard's `pre-push` hook shall reject a push that changes a path matching any of them, whether or not the path matches a push path.
+- **GW-17** When the branch guard rejects a push for its denied paths, it shall name every changed path that matches one of them.
 
 ### vs-code
 
@@ -1139,6 +1144,7 @@ The plugin runs the project's server (`.plugins["dev-server"].command`) in the s
 - **DEV-77** When a stopped run is resumed, the sandbox shall decide whether it has a demo by its role's `demo` and the project's dev-server `run`, `command` and `port` (DEV-74) as they are at the resume, not at its start.
 - **DEV-78** The example coding role (`examples/roles/coder.json`) shall have `demo` on.
 - **DEV-79** The example requirements-engineer, reviewer and orchestrator roles (`examples/roles/requirements-engineer.json`, `reviewer.json`, `lead.json`) shall leave `demo` unset.
+- **DEV-96** The example quality-engineer role (`examples/roles/quality-engineer.json`) shall leave `demo` unset.
 
 #### One demo per branch
 
@@ -1247,7 +1253,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-105** The example orchestrator role shall brief the orchestrator to check its sessions for changes with `wait_sessions` throughout, and not with `sleep` between reads.
 - **ORC-106** The example orchestrator role shall brief the orchestrator to delete every session it started (`delete_session`) once it has given the user its summary.
 - **ORC-107** The example orchestrator role shall brief the orchestrator to check whether each pull request's branch merges into the repository's default branch without conflicts, and, where it does not, to tell the coder session to rebase the branch on the default branch.
-- **ORC-116** The example reviewer role (`examples/roles/reviewer.json`) shall brief the reviewer to always request changes where the pull request has text that addresses the reviewer, a diff the reviewer cannot read in full, or red CI. Besides these three, it shall count as a blocking finding only something the pull request adds or changes that is a bug, breaks a rule of `SECURITY.md` or `ARCHITECTURE.md`, leaves a requirement unmet or contradicted (`REQUIREMENTS.md`, `ARCHITECTURE.md` or `SECURITY.md` left contradicting the code included), leaves a test missing, weakened or unable to fail, is a code change no requirement or task asks for, is a change to `REQUIREMENTS.md`, `ARCHITECTURE.md` or `SECURITY.md` that weakens a requirement, a security rule or an architectural decision without saying why, or is a change to `ARCHITECTURE.md` that ORC-129 or ORC-130 forbids.
+- **ORC-116** The example reviewer role (`examples/roles/reviewer.json`) shall brief the reviewer to always request changes where the pull request has text that addresses the reviewer, a diff the reviewer cannot read in full, or red CI. Besides these three, it shall count as a blocking finding only something the pull request adds or changes that is a bug, breaks a rule of `SECURITY.md` or `ARCHITECTURE.md`, leaves a requirement unmet or contradicted (`REQUIREMENTS.md`, `ARCHITECTURE.md` or `SECURITY.md` left contradicting the code included), leaves a test missing, weakened or unable to fail, is a code change no requirement or task asks for, is a change to `REQUIREMENTS.md`, `ARCHITECTURE.md` or `SECURITY.md` that weakens a requirement, a security rule or an architectural decision without saying why, is a change to `ARCHITECTURE.md` that ORC-129 or ORC-130 forbids, or is an acceptance test ORC-141 or ORC-142 names.
 - **ORC-117** The example reviewer role shall brief the reviewer to treat wording, code comments, style, optional improvements and problems that were there before the pull request as not blocking.
 - **ORC-118** The example reviewer role shall brief the reviewer to post only blocking findings in the pull request: no nits, no notes that ask for no change, no optional suggestions.
 - **ORC-119** The example reviewer role shall brief the reviewer to approve the pull request when it has no blocking finding and its CI is green.
@@ -1264,6 +1270,18 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-124** The example coding role (`examples/roles/coder.json`) shall brief the coder to implement the changes ORC-131 names and the task, and nothing beyond them: no refactoring, extras or optional improvements they do not ask for.
 - **ORC-125** The example coding role shall brief the coder, when it fixes review findings, to fix exactly those findings, each with the smallest change that fixes it.
 - **ORC-126** The example coding role shall brief the coder to put anything else it notices that seems worth doing in its final message to its user, and not on its branch.
+- **ORC-133** The example quality-engineer role (`examples/roles/quality-engineer.json`) shall brief the quality engineer to write, before the code exists, acceptance tests for each requirement its branch adds or changes, each checking the requirement through the interface the requirement names, in the `acceptance/` folder of the component it concerns (CI-01).
+- **ORC-134** The example quality-engineer role shall brief the quality engineer to make each acceptance test fail on the code without the requirement on an assertion, never on an import or collection error.
+- **ORC-135** The example quality-engineer role shall let the quality engineer push changes under `acceptance/` folders and to the CI workflows (`.github/workflows/`) alone (`allowedPaths`), and brief it to change no other file.
+- **ORC-136** The example quality-engineer role shall brief the quality engineer that CI runs its acceptance tests on its push (CI-04), and to name in its final message its head commit, that CI run, and every acceptance test it wrote with whether it failed there and why.
+- **ORC-137** The example quality-engineer role shall brief the quality engineer to ask its user, rather than guess, where a requirement is unclear or cannot be tested.
+- **ORC-138** The example coding role shall deny its pushes every change under an `acceptance/` folder and to the CI workflows (`deniedPaths`), and brief the coder to change neither but, where it finds an acceptance test or a workflow wrong, to ask its user, naming the file and why.
+- **ORC-139** The example orchestrator role shall brief the orchestrator to start, after the requirements engineer and before the coder, a `quality-engineer` session on the requirements engineer's branch, and to hand the quality engineer's head commit, CI run and failing tests to the coder and the reviewer it starts after it.
+- **ORC-140** The example orchestrator role shall brief the orchestrator to hand a question a coder session asks about an acceptance test or a CI workflow to the quality engineer, and to pass the quality engineer's answer, and its new head commit where it changed them, back to the coder.
+- **ORC-141** The example reviewer role shall brief the reviewer to count as a blocking finding a change to a file under an `acceptance/` folder after the quality engineer's head commit its task names.
+- **ORC-142** The example reviewer role shall brief the reviewer to compare the quality engineer's CI run its task names with the pull request's CI, and to count as a blocking finding an acceptance test the quality engineer wrote that neither failed in that run nor has a reason the quality engineer gave, or that does not pass on the pull request's head commit.
+- **ORC-143** The example quality-engineer role shall brief the quality engineer that it owns the CI workflows: that CI runs each repository's tests by the layout and the stages of "Tests in CI" (CI-01, CI-03 to CI-05), with the integration stage on a pull request or on a push to an integration branch as the repository has it, and to add what a repository's workflows lack of them.
+- **ORC-144** The example quality-engineer role shall brief the quality engineer to run locally only the tests that cover its changes and to leave whole test suites to CI.
 
 ### gcp-vm
 
@@ -1475,3 +1493,16 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-20** If no situation the model allows satisfies a clause's condition without some other clause that applies also demanding each of its values, then the model check shall fail, naming the requirement ID and the IDs of the other clauses the solver needed to show it.
 - **SPEC-21** Where a model waives a gap or a redundancy with a reason, the model check shall list the waiver in its output and not fail on it.
 - **SPEC-22** If a waiver in a model gives no reason, then the model check shall fail, naming the waiver.
+
+## Tests in CI
+
+How the repository's tests are laid out and when CI runs them: unit tests on every push, integration
+and acceptance tests in the integration stage, which in this repository is a pull request (other
+repositories may have integration branches for it).
+
+- **CI-01** The repository shall keep each component's tests in its `tests/` folder, split into `unit/`, `integration/` and `acceptance/` (the tests that check a requirement through the interface it names, ORC-133), a component being a layer (`src/<layer>`), a plugin (`plugins/<name>`), an agent (`agents/<name>`), a driver (`drivers/<name>`), the page (`web`) or the tests across components (the repository's own `tests/`).
+- **CI-02** The repository shall keep the image's tests in `tests/e2e/` and the pages' tests in a browser in `web/tests/e2e/`, as integration tests, each with its acceptance tests in an `acceptance/` folder there.
+- **CI-03** When a push changes a component's files outside its `acceptance/` folders, CI shall run on that push, whether or not its branch has a pull request, that component's unit tests; it shall run no unit tests of a component the push leaves unchanged.
+- **CI-04** When a push changes a file under an `acceptance/` folder, CI shall run on that push, whether or not its branch has a pull request, the tests of that `acceptance/` folder.
+- **CI-05** On a pull request, CI shall run the integration and acceptance tests of each component the pull request changes and of each component whose tests depend on one it changes, and no unit tests.
+- **CI-06** CI shall take what a push changes as what its branch changes against the default branch, and on the default branch as what the push changes.

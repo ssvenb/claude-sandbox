@@ -155,6 +155,19 @@ def test_github_app_hands_on_allowed_paths_only_with_contents_write(sb, hosted, 
     assert env.get("PUSH_PATHS") == paths
 
 
+@pytest.mark.parametrize("entry, allowed, denied", [
+    ({"deniedPaths": ["**/acceptance/**", ""]}, None, '["**/acceptance/**"]'),  # alone, access write by default
+    ({"allowedPaths": ["docs/**"], "deniedPaths": ["docs/x/**"]}, '["docs/**"]', '["docs/x/**"]'),
+    ({"access": "read", "deniedPaths": ["a/**"]}, None, None),
+    ({"permissions": {"contents": "read"}, "deniedPaths": ["a/**"]}, None, None),
+    ({"deniedPaths": []}, None, None),
+])
+def test_github_app_hands_on_denied_paths_only_with_contents_write(sb, hosted, root, key, entry, allowed, denied):
+    """TOK-61: PUSH_DENIED_PATHS, the core's, only where the token writes contents."""
+    env = dict(e.removeprefix("env:").split("=", 1) for e in entry_run(sb, hosted, key, **entry).spec.entries if e.startswith("env:"))
+    assert (env.get("PUSH_PATHS"), env.get("PUSH_DENIED_PATHS")) == (allowed, denied)
+
+
 def test_gcp_service_account_hands_the_credential_file_to_the_minter(hosted, root, sb):
     cred = sb.tmp / "wif.json"
     cred.write_text("{}")

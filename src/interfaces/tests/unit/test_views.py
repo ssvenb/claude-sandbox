@@ -190,6 +190,12 @@ def test_a_view_plugin_is_loaded_with_the_providers_of_the_others_that_load(sb, 
         runs.view_plugin(ctx.enabled, ctx.root, ctx.env, ctx.plugin("broken"))
 
 
+def test_a_views_context_has_no_push_paths_of_the_services_environment(sb, polled):
+    """TOK-40, TOK-61: PUSH_PATHS and PUSH_DENIED_PATHS are a run's, never a view's."""
+    ctx = views.Context("project", sb._env({"PUSH_PATHS": '["x/**"]', "PUSH_DENIED_PATHS": '["y/**"]'}))
+    assert not {"PUSH_PATHS", "PUSH_DENIED_PATHS"} & set(ctx.env)
+
+
 def test_the_catalog_tells_the_projects_repo_and_a_plugin_left_unset_is_still_viewed(sb, polled):
     """WEB-182 (Resolve's first message to a project group's run takes the project's repo from its
     view): the core's REPO_URL, from the plugin setting that declares it (git-workspace's `repo`, a

@@ -51,7 +51,7 @@ from services.sandbox.host.sessions import scope  # noqa: E402
 Failed, Refused = _client.Failed, _client.Refused
 JOB = [sys.executable, "-I", str(Path(__file__).resolve()), "job"]
 # The core's, which a view has none of or takes from the project alone: never the service's environment's.
-CORE = ("REPO_URL", "PUSH_PATHS", "WORKSPACE_MIRRORS", "SANDBOX_ROLE", "SANDBOX_GROUP", "PROJECT_CONFIG_FILE",
+CORE = ("REPO_URL", "PUSH_PATHS", "PUSH_DENIED_PATHS", "WORKSPACE_MIRRORS", "SANDBOX_ROLE", "SANDBOX_GROUP", "PROJECT_CONFIG_FILE",
         "PROJECT_CONFIG_JSON", "RUN_ID", "RUN_DATE", "RESUME", "SANDBOX_STARTER_ENV", "SANDBOX_DEMO")
 
 

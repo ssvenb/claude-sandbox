@@ -1,6 +1,6 @@
 """Layer 3, the sandbox service, on YOUR machine: the one place a run's sandbox is built, started
 and removed, and what a host stage's hooks hand it something with. It has two sides, and
-tests/test_architecture.py holds each file to its own:
+tests/unit/test_architecture.py holds each file to its own:
 
   the stage helpers, for the plugin and agent interfaces (layer 4), the driver interface (layer 5)
   and the other services:

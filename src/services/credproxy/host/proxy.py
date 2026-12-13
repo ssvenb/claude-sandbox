@@ -402,6 +402,13 @@ class _Route:
         return data
 
 
+CHUNK_SIZE = re.compile(rb"[0-9A-Fa-f]{1,16}")
+
+
+class _Unframed(ValueError):
+    """A chunked request body framed wrong, or ended before its last chunk."""
+
+
 def _handler_for(route: _Route):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -431,7 +438,13 @@ def _handler_for(route: _Route):
                 self._refuse(403, f"{self.command} {path} is not permitted by the sandbox proxy")
                 return
 
-            body = self._body()
+            try:
+                body = self._body()
+            except _Unframed as exc:
+                self.log_message("refused %s %s: %s", self.command, path, exc)
+                self.close_connection = True
+                self._refuse(400, "the request's chunked body is framed wrong or cut short")
+                return
             if body is False:
                 self.close_connection = True  # the rest of the body is not read
                 self._refuse(413, "request body too large")
@@ -478,16 +491,28 @@ def _handler_for(route: _Route):
 
         def _body(self):
             """The request's body (None: none), framed by Content-Length or chunked; False where it
-            is larger than the route's maxBodyBytes (UPX-33)."""
+            is larger than the route's maxBodyBytes (UPX-33). Raises _Unframed for a chunked body
+            framed wrong or cut short: nothing of it is relayed."""
             if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
                 body = b""
-                while size := int(self.rfile.readline(1024).split(b";")[0].strip() or b"0", 16):
+                while True:
+                    line = self.rfile.readline(1024)
+                    size = line.split(b";")[0].strip(b" \t\r\n")
+                    # Hex digits alone: int() would take a sign, and read(-1) reads to the end.
+                    if not line.endswith(b"\n") or not CHUNK_SIZE.fullmatch(size):
+                        raise _Unframed(f"chunk size {line[:40]!r}")
+                    size = int(size, 16)
+                    if not size:
+                        break
                     if len(body) + size > route.max_body:
                         return False
-                    body += self.rfile.read(size)
-                    self.rfile.readline(1024)
-                while self.rfile.readline(1024).strip():  # the trailers, up to the empty line
-                    pass
+                    chunk = self.rfile.read(size)
+                    if len(chunk) < size or self.rfile.readline(3) not in (b"\r\n", b"\n"):
+                        raise _Unframed("a chunk cut short")
+                    body += chunk
+                while (line := self.rfile.readline(8192)) not in (b"\r\n", b"\n"):  # trailers, up to the empty line
+                    if not line.endswith(b"\n"):
+                        raise _Unframed("no end of the body")
                 return body or None
             length = int(self.headers.get("Content-Length") or 0)
             if length > route.max_body:

@@ -468,6 +468,38 @@ def test_a_chunked_body_is_read_whole_and_refused_over_the_cap(served):
     assert "transfer-encoding" not in up.headers()
 
 
+def raw_chunked(path, chunks: bytes):
+    """A chunked POST whose body is `chunks` as they are, the connection then half-closed; the
+    answer's status line."""
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(10)
+        sock.connect(str(path))
+        sock.sendall(b"POST /x HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n" + chunks)
+        sock.shutdown(socket.SHUT_WR)
+        return recv_all(sock).split(b"\r\n", 1)[0]
+
+
+@pytest.mark.parametrize("chunks", [
+    b"-1\r\n" + b"x" * 100,               # a sign: read(-1) would read to the end, past the cap
+    b"+5\r\nxxxxx\r\n0\r\n\r\n", b"0x5\r\nxxxxx\r\n0\r\n\r\n", b"zz\r\n", b" \r\n",
+    b"a\r\nxxxxx",                         # ends inside a chunk
+    b"5\r\nxxxxx\r\n",                    # ends before the last chunk
+    b"5\r\nxxxxxyy0\r\n\r\n",            # a chunk not followed by its CRLF
+], ids=["negative", "plus", "0x", "not-hex", "empty", "short-chunk", "no-last-chunk", "no-crlf"])
+def test_a_chunked_body_framed_wrong_or_cut_short_is_a_400_and_goes_nowhere(served, short_tmp, chunks):
+    """UPX-33: only a whole body, of hex chunk sizes, is relayed, and only within maxBodyBytes."""
+    up = served(maxBodyBytes=10)
+    assert raw_chunked(short_tmp / "r0.sock", chunks) == b"HTTP/1.1 400 Bad Request"
+    assert up.seen == []
+
+
+def test_a_whole_chunked_body_with_extensions_and_trailers_is_relayed(served, short_tmp):
+    up = served(maxBodyBytes=10)
+    assert raw_chunked(short_tmp / "r0.sock", b"5;x=1\r\nxxxxx\r\nA\r\nyyyyy\r\n0\r\nT: 1\r\n\r\n").startswith(b"HTTP/1.1 413")
+    assert raw_chunked(short_tmp / "r0.sock", b"5;x=1\r\nxxxxx\r\n0\r\nT: 1\r\n\r\n") == b"HTTP/1.1 200 OK"
+    assert [r.data for r in up.seen] == [b"xxxxx"]
+
+
 def test_a_redirect_not_followed_passes_through_its_location_rewritten(served):
     up = served(port=8081)
     up.reply = (302, {"Location": "https://api.example.com/next"}, b"")

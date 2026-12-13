@@ -45,6 +45,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **INST-93** install.sh shall write the environment file (`~/.config/claude-sandbox/environment`) readable and writable by the user alone (mode 0600).
 - **INST-94** If the environment file is a symbolic link, is not owned by the user, or is writable by its group or others, then the web UI server, the delegation service, the session daemon and the polling service shall each refuse to start, naming the file: whoever can write it chooses `PATH` for every one of them.
 - **INST-95** Each service that loads the environment file shall read it itself, as the user; no unit shall have systemd read it (`EnvironmentFile=`), which reads it as root and would hand the user the `NAME=VALUE` lines of any root-only file the path is made to point at.
+- **INST-140** If the value of `PATH`, `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` or `SANDBOX_DELEGATION_DIR` that install.sh would write to the environment file (INST-88) contains a line break, then install.sh shall stop with an error message naming that variable and exit status 1, leaving the environment file unchanged: a second line would set `PATH` or another variable for every host service.
 
 ## Installation and running › install-host.sh
 

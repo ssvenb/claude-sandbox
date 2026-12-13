@@ -11,7 +11,8 @@ check's own requirements are SPEC-01..SPEC-25 in REQUIREMENTS.md, "The requireme
 
 | Path | What it is |
 |------|------------|
-| `spec/models/<area>.smt2` | One area's model: SMT-LIB 2 plus the directives below. `installer.smt2` models the installers (SPEC-09). |
+| `spec/models/<area>/<area>.smt2` | One area's model: SMT-LIB 2 plus the directives below. `installer/installer.smt2` models the installers (SPEC-09). |
+| `spec/models/<area>/README.md` | The model's Mermaid state diagram, drawn by the requirements engineer and kept in step with the model. |
 | `spec/check.py` | The model check: a thin glue that reads the markdown, hashes the requirements, holds each model's references to the text, runs Z3 on each query and reports. The standard library alone. |
 | `spec/tests/` | The check's tests: each SPEC requirement on small models of its own, and the installer's model on the repository's requirements. |
 | `pyproject.toml`, `uv.lock` | The `spec` dependency group pins the Z3 version (`z3-solver==…`); `uv.lock` holds its checksums. The check runs the wheel's `z3` binary on SMT-LIB text, so all the semantics are in the models. |
@@ -116,13 +117,14 @@ skipped that way counts as passed. A failing check fails the job, and with it th
 
 1. Name the area's sections in REQUIREMENTS.md's SPEC requirements, as SPEC-09 does for the installer,
    so that what is modelled is itself a requirement.
-2. Create `spec/models/<area>.smt2` with its `sections`, its situation variables and constraints, and its
-   outcomes, each with where it must be decided.
+2. Create the directory `spec/models/<area>/`, with `<area>.smt2` holding its `sections`, its situation variables and constraints, and its
+   outcomes, each with where it must be decided, and a `README.md` holding the model's Mermaid state
+   diagram.
 3. For each requirement of those sections, write its clause(s) or a `not-modelled` mark with a reason;
    `python3 -I spec/check.py --hash ID…` gives the references.
 4. Run the check. For each finding, decide whether the model misreads the text (fix the model) or the
    text really has it. A real finding goes to whoever owns the requirements, with the IDs, the example
    situation and the options for rewording. Waive a gap or redundancy only with their agreement and a
    reason.
-5. The check picks up every `spec/models/*.smt2` by itself; add a test in `spec/tests/` for the area's
+5. The check picks up every `spec/models/<area>/<area>.smt2` by itself; add a test in `spec/tests/` for the area's
    model as the installer's has.

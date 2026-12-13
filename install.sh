@@ -172,6 +172,10 @@ fi
 # run, readable by you alone, before any driver's service starts and reads it. Renamed into place:
 # whatever was there (a link among them) is replaced, never written through.
 step "The host services' environment"
+# A line break in a value would add a line of its own to the file, PATH among them (INST-140).
+for name in PATH SANDBOX_PROJECTS_DIR SANDBOX_AUTH_FILE SANDBOX_DELEGATION_DIR; do
+  case "${!name-}" in *$'\n'*|*$'\r'*) die "$name contains a line break: the host services' environment cannot hold it." ;; esac
+done
 envdir="$HOME/.config/claude-sandbox"
 mkdir -p "$envdir"
 envtmp=$(mktemp "$envdir/.environment.XXXXXX")

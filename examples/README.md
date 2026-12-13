@@ -7,8 +7,10 @@
 
 End to end, per repository, from the requirements to the merge. The `lead` role runs it: it
 narrows the task down with the user, starts each session in this order, hands each one's result to
-the next, and only reads (it files issues for what lies outside the task). The roles' briefings in
-`roles/` are binding; this overview only sums them up.
+the next, leaves the review cycle to the coder and the reviewer, and only reads (it files issues for
+what lies outside the task). A task that changes no requirement (a bug fix) skips steps 1 and 2: the
+coder works on a branch of its own. The roles' briefings in `roles/` are binding; this overview only
+sums them up.
 
 ```
  1. REQUIREMENTS
@@ -36,20 +38,20 @@ the next, and only reads (it files issues for what lies outside the task). The r
    |  opens a DRAFT pull request; CI: unit tests (+ model check)
    |  waits until it is green
    v
- 4. REVIEW  (on the draft)
-+----------+   reads, never runs; holds the code to spec/; posts only blocking findings
-| reviewer |
+ 4. REVIEW  (on the draft; the lead starts the reviewer once the draft's CI is green)
++----------+   reads, never runs; holds the code to spec/; posts only blocking findings;
+| reviewer |   stays with the pull request until it approves it
 +----------+
    |
-   +-- blocking findings --> request changes --> coder fixes, pushes --> back to 4.
-   |                                             (after 2 rounds: the lead asks the user)
+   +-- blocking findings --> request changes --> coder fixes, pushes, CI green
+   |                                             --> the same reviewer reviews again (4.)
    |
    +-- none ---------------> comments "no blocking finding" (a draft is not approved)
    |                         hands non-blocking findings and architectural proposals
    |                         to the lead, which files them as issues
    v
  5. READY
-   lead tells the coder; coder runs `gh pr ready`
+   coder sees that comment and runs `gh pr ready`
    |
    v
 +------------------------------------------------------------+
@@ -59,7 +61,10 @@ the next, and only reads (it files issues for what lies outside the task). The r
    +-- red ---> coder: `gh pr ready --undo`, fixes, pushes --> back to 4.
    |            (counts as a round of requested changes)
    |
-   +-- green -> 6. APPROVAL: the same reviewer approves the ready pull request
+   +-- green -> 6. APPROVAL: the reviewer approves the ready pull request
+   v
+   after 2 rounds of requested changes, coder and reviewer stop:
+   the lead asks the user how to go on (it steps in only where the cycle is stuck)
    v
  7. DONE
    lead: summary to the user, deletes its sessions

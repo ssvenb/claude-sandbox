@@ -400,6 +400,8 @@ def test_the_example_reviewer_posts_only_blocking_findings_and_approves_without_
     finishing = " ".join(_section(_briefing("reviewer"), "## Finishing").split())
     assert "`--approve` on a pull request ready for review with no blocking finding and green CI" in finishing  # ORC-119
     assert "on a draft with no blocking finding, `--comment` that says so" in finishing  # ORC-119
+    assert ("wait until the coder marks it ready for review and its CI is done (`gh pr checks <number> --watch`), "
+            "and approve it once every check is green") in finishing  # ORC-119
     assert "`--request-changes` where anything blocks" in finishing
     assert "Post only blocking findings in the pull request" in finishing  # ORC-118
 
@@ -421,7 +423,6 @@ def test_the_example_orchestrator_reviews_only_on_green_ci_and_files_what_the_re
     briefing = " ".join(_briefing("lead").split())
     assert ("**Review.** Once the draft pull request's CI is green on its head commit, start a `reviewer` session"
             in briefing)  # ORC-121, first review
-    assert "wait for its new push and green CI on its new head commit, then start a new reviewer" in briefing  # ORC-121
     assert "decide for each whether it is worth doing, and ask the user where you cannot tell" in briefing  # ORC-122
     issues = " ".join(_section(_briefing("lead"), "## Issues", "## Finishing").split())
     assert "File an issue on the repository it concerns" in issues and "Add none of them to the task." in issues
@@ -594,20 +595,37 @@ def test_the_example_coder_opens_a_draft_and_marks_it_ready_only_after_the_revie
     """ORC-145, ORC-146."""
     finishing = " ".join(_section(_briefing("coder"), "## Finishing").split())
     assert "`gh pr create --draft`" in finishing  # ORC-145
-    assert ("Mark it ready for review (`gh pr ready`) only once your user says the review found no blocking "
-            "finding") in finishing  # ORC-145
+    assert ("Where it comments that it found no blocking finding, mark the pull request ready for review "
+            "(`gh pr ready`)") in finishing  # ORC-145
     assert "turn it back into a draft (`gh pr ready --undo`) before you push a fix" in finishing  # ORC-146
-    assert "tell your user that the fix needs a new review" in finishing  # ORC-146
+    assert "the fix needs a new review, so wait for it as above" in finishing  # ORC-146
+    assert "tell your user that the fix needs a new review" not in finishing
+    assert ("Where it requests changes, fix them, push, watch CI until it is green again, and wait for its next "
+            "review.") in finishing  # ORC-152
+    assert ("The task is not finished until the reviewer has approved the pull request and its CI is green."
+            in finishing)  # ORC-152
+    assert ("After two rounds of requested changes (a failed integration stage counts as one), stop and tell your "
+            "user what is still open.") in finishing  # ORC-153
 
 
-def test_the_example_orchestrator_has_the_draft_marked_ready_after_the_review_and_restarts_it_on_red_ci():
-    """ORC-147."""
+def test_the_example_reviewer_stays_with_its_pull_request_until_it_approves():
+    """ORC-151, ORC-153: it reviews the coder's fixes itself, rather than the lead starting a new reviewer."""
+    finishing = " ".join(_section(_briefing("reviewer"), "## Finishing").split())
+    assert "Stay with the pull request until you approve it" in finishing
+    assert ("after you requested changes, wait for the coder's new push and green CI on its new head commit, then "
+            "review again what changed since your last review") in finishing
+    assert "the coder turns it back into a draft and pushes a fix: review that as above" in finishing
+    assert "After two rounds of requested changes (a failed integration stage counts as one), stop." in finishing
+
+
+def test_the_example_orchestrator_leaves_the_review_cycle_to_the_coder_and_the_reviewer():
+    """ORC-147: the coder and the reviewer run the cycle; the lead steps in only where it is stuck."""
     flat = " ".join(_briefing("lead").split())
-    assert "When a reviewer finds no blocking finding on the draft, tell the coder to mark it ready for review" in flat
-    assert "Once its CI is green, have that reviewer approve it." in flat
-    assert "Reach a session with `send_message`, or `resume_session` if it ended." in flat
-    assert ("Where that CI fails, have the coder fix it on a draft again and start the review over; that counts as a "
-            "round of requested changes") in flat
+    assert ("The coder and the reviewer then take it through review, the integration stage and approval between "
+            "themselves, on the pull request.") in flat
+    assert ("Step in only where that cycle is stuck: a session stopped after two rounds of requested changes, or "
+            "neither moves. Then ask the user how to go on.") in flat
+    assert "tell the coder to mark it ready" not in flat and "start a new reviewer" not in flat
 
 
 def test_the_example_reviewer_checks_the_acceptance_tests_pass_once_the_pull_request_is_ready():

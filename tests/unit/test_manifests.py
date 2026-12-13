@@ -642,3 +642,11 @@ def test_the_example_quality_engineer_runs_locally_only_what_covers_its_changes(
     """ORC-144."""
     flat = " ".join(_briefing("quality-engineer").split())
     assert "Locally, run only the tests that cover your changes; leave whole test suites to CI." in flat
+
+
+def test_the_examples_readme_names_every_example_role_and_the_draft_step():
+    """examples/README.md sums up the roles' workflow: it names each one and the draft before the ready step."""
+    readme = (EXAMPLES / "README.md").read_text()
+    for path in EXAMPLES.glob("roles/*.json"):
+        assert f"| {path.stem}" in readme, path.stem
+    assert readme.index("DRAFT pull request") < readme.index("`gh pr ready`") < readme.index("`gh pr ready --undo`")

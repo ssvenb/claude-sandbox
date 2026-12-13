@@ -16,7 +16,7 @@ import os
 
 import orchestration.host  # noqa: F401  puts layer 2's flat module on the path
 from common.host import SANDBOX, Die, say
-from orchestration.host.image import (AGENT_LABEL, KIND_LABEL, LABEL as INPUTS_LABEL, NAME_LABEL, build_lock,
+from orchestration.host.image import (AGENT_LABEL, FILE_LABEL, KIND_LABEL, LABEL as INPUTS_LABEL, NAME_LABEL, build_lock,
                                       inputs as image_inputs, lock_file, tag as image_tag)
 from sandbox_docker import OWNER, DockerFailed, Refused, connect, spec as sandbox_spec  # noqa: E402
 
@@ -56,12 +56,14 @@ class Host:
         return self.docker.describe()
 
     def run(self, run_id: str, *, agent: str, kind: str, name: str, current, build_args: list[str], spec: list[str],
-            env: dict, tty: bool) -> int:
+            env: dict, tty: bool, file: str = "") -> int:
         """The run's container, from the image of `agent` and the project (`kind` "project") or
         project group ("group") `name`, built with `build_args` (`--build-arg NAME=VALUE` pairs):
         with what `spec` hands it (spec.py's entries) over `env`, its own. Its exit status, or the
-        build's when that failed. `current(kind, name)`: whether a project or project group is still
-        there (its images are old images once it is not). A refusal of Docker's is a Die."""
+        build's when that failed. `file`: a project's file, which its image's labels name.
+        `current(kind, name, file)`: whether a project (its name, and its file where the image names
+        one) or project group is still there (its images are old images once it is not). A refusal
+        of Docker's is a Die."""
         docker = self.docker
         image = image_tag(agent, kind, name)
         # Nothing it is built from changed since it was: no build at all, which on a slow disk spares
@@ -78,7 +80,7 @@ class Host:
                         # once that project or group is gone (INST-138).
                         built = docker.build(image, context=str(SANDBOX), pull=True,
                                              labels={INPUTS_LABEL: digest, AGENT_LABEL: agent, KIND_LABEL: kind,
-                                                     NAME_LABEL: name},
+                                                     NAME_LABEL: name, **({FILE_LABEL: file} if file else {})},
                                              build_args=dict(a.split("=", 1) for a in build_args[1::2]))
                         if built:
                             return built
@@ -119,7 +121,8 @@ class Host:
                 if labels.get(OWNER, mine) != mine:
                     continue  # another user's
                 owner = (labels.get(AGENT_LABEL), labels.get(KIND_LABEL), labels.get(NAME_LABEL))
-                if None in owner or image_tag(*owner) not in i["tags"] or not current(owner[1], owner[2]):
+                if None in owner or image_tag(*owner) not in i["tags"] or \
+                        not current(owner[1], owner[2], labels.get(FILE_LABEL, "")):
                     old.append(i["id"])
             if old:
                 self.docker.remove_images(old)

@@ -59,9 +59,11 @@ def orchestrate(sb, monkeypatch):
         looks up in .inspected."""
 
         def run(self, argv):
-            if argv[0] == "images" and "--filter" in argv:  # the images the sandbox's run built, for old ones
+            if argv[0] == "images" and "--filter" in argv:  # the images the sandbox's run built (run.built), for old ones
                 run.listed.append(argv)
-                return ""
+                return "".join(f"{i}\n" for i in run.built)
+            if argv[:2] == ["image", "inspect"] and argv[2] in run.built:
+                return json.dumps([run.built[argv[2]]])
             if argv[0] == "images":  # the image, labelled with run.label
                 run.inspected.append(argv)
                 return "1" * 64 + "\n" if run.label else ""
@@ -97,7 +99,7 @@ def orchestrate(sb, monkeypatch):
         code = runs.main(list(argv), prog=prog)
         os.chdir(sb.cwd)
         return code
-    run.refuse, run.codes, run.label = "", {"build": 0, "run": 0}, ""
+    run.refuse, run.codes, run.label, run.built = "", {"build": 0, "run": 0}, "", {}
     yield run
     for sig, handler in handlers.items():
         signal.signal(sig, handler)
@@ -189,7 +191,8 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
     assert build == ["build", "--pull", "--tag", image,
                      "--label", f"claude-sandbox.inputs={sandbox.image_inputs(REPO, args)}",
                      "--label", "claude-sandbox.agent=claude", "--label", "claude-sandbox.kind=project",
-                     "--label", "claude-sandbox.name=project", "--label", f"claude-sandbox.owner={os.getuid()}",
+                     "--label", "claude-sandbox.name=project", "--label", f"claude-sandbox.file={sb.tmp / 'project.json'}",
+                     "--label", f"claude-sandbox.owner={os.getuid()}",
                      *args, "-"]  # its context, this checkout, packed on stdin
     env = env_of(create)
     run_id = env["RUN_ID"]
@@ -261,6 +264,25 @@ def test_old_images_are_those_of_a_project_or_group_no_longer_there_but_never_th
     assert current("group", "test") and not current("group", "team")
     (sb.tmp / "settings.json").write_text("[]")  # settings that cannot be read: no group is taken for gone
     assert current("group", "team")
+
+
+def test_a_project_whose_file_is_outside_the_projects_directory_keeps_its_image_while_the_file_is_there(sb, orchestrate, projects):
+    """Regression (INST-136, INST-138): a project run from PROJECT_CONFIG_FILE, outside the projects'
+    directory, had its image removed by the next session of another project, though its file was there."""
+    assert orchestrate() == 0  # PROJECT_CONFIG_FILE: sb.tmp/project.json
+    [build] = docker(orchestrate, "build")
+    labels = dict(build[i + 1].split("=", 1) for i, a in enumerate(build) if a == "--label")
+    image_id = "sha256:" + "9" * 64
+    orchestrate.built = {image_id: {"Id": image_id, "RepoTags": [build[3]], "Config": {"Labels": labels}}}
+    kept = sb.tmp / "kept-project.json"
+    (sb.tmp / "project.json").rename(kept)  # projects() writes the configuration there, then moves it
+    projects(None)
+    kept.rename(sb.tmp / "project.json")
+    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 0
+    assert docker(orchestrate, "rmi") == []  # its file is there
+    (sb.tmp / "project.json").unlink()
+    assert orchestrate("--project", "app", config=None, PROJECT_CONFIG_FILE=None) == 0
+    assert docker(orchestrate, "rmi") == [["rmi", image_id]] * 2  # gone: at the start and once the container ended
 
 
 def test_the_image_builds_under_the_hosts_build_lock(sb, orchestrate, monkeypatch):

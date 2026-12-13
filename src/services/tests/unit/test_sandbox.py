@@ -65,7 +65,7 @@ def host(monkeypatch, tmp_path):
 
 
 def run(host, **kw):
-    return host.run("0a1b2c", **{"agent": "claude", "kind": "project", "name": "app", "current": lambda k, n: True,
+    return host.run("0a1b2c", **{"agent": "claude", "kind": "project", "name": "app", "current": lambda k, n, f: True,
                                  "build_args": ARGS, "spec": [], "env": {}, "tty": True, **kw})
 
 
@@ -137,11 +137,22 @@ def test_old_images_are_removed_and_no_other(host):
         built([], **{sandbox.OWNER: str(os.getuid() + 1)}),  # another user's
         mine := built([], **{sandbox.OWNER: str(os.getuid())}),
     ]
-    run(host, current=lambda k, n: gone.append((k, n)) or (k, n) in {("project", "app"), ("group", "team")})
+    run(host, current=lambda k, n, f: gone.append((k, n, f)) or (k, n) in {("project", "app"), ("group", "team")})
     removed = [c[1] for c in host.docker.calls if c[0] == "remove"]
     assert removed == [[i["id"] for i in (untagged, earlier, deleted, mine)]] * 2  # at the start, and once it ended
     assert current["id"] not in removed[0] and group["id"] not in removed[0]
-    assert ("project", "old") in gone
+    assert ("project", "old", "") in gone
+
+
+def test_a_projects_image_names_its_file_and_is_asked_about_by_it(host):
+    """INST-138: a project's file may be outside the projects' directory: its image names it."""
+    run(host, file="/elsewhere/project.json")
+    [build] = [c[2] for c in host.docker.calls if c[0] == "build"]
+    assert build["labels"][sandbox.FILE_LABEL] == "/elsewhere/project.json"
+    asked = []
+    host.docker.built = [built([TAG], **{sandbox.FILE_LABEL: "/elsewhere/project.json"})]
+    run(host, current=lambda k, n, f: asked.append((k, n, f)) or True)
+    assert asked == [("project", "app", "/elsewhere/project.json")] * 2 and "remove" not in names(host)
 
 
 def test_old_images_left_in_place_do_not_stop_the_run(host, capsys):

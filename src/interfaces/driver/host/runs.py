@@ -345,16 +345,21 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
         # image, never another's. Those of a project or group no longer there are old images (INST-138).
         kind = "group" if opts["group"] else "project"
         name = project.group if opts["group"] else opts["project"] or Path(project.config_file).stem
-        return host.run(env["RUN_ID"], agent=agent.name, kind=kind, name=name,
-                        current=lambda k, n: (k, n) == (kind, name) or still_there(env, k, n),
+        # A project's file may be anywhere (PROJECT_CONFIG_FILE): its image names it, to ask whether it is still there.
+        file = "" if opts["group"] else str(Path(project.config_file).resolve())
+        return host.run(env["RUN_ID"], agent=agent.name, kind=kind, name=name, file=file,
+                        current=lambda k, n, f="": (k, n) == (kind, name) or still_there(env, k, n, f),
                         build_args=build_args, spec=list(stage.spec.entries), env=core, tty=not opts["chat"])
     finally:
         stage.finish()
 
 
-def still_there(env: dict, kind: str, name: str) -> bool:
-    """Whether a project's file (`kind` "project") is in the projects' directory, or a project group
-    ("group") among the project groups, as they are now: one whose settings cannot be read is."""
+def still_there(env: dict, kind: str, name: str, file: str = "") -> bool:
+    """Whether a project's file (`kind` "project") is there: `file`, wherever it is, where its image
+    names one, else `name` in the projects' directory; or a project group ("group") is among the
+    project groups, as they are now: one whose settings cannot be read is."""
+    if kind == "project" and file:
+        return Path(file).is_file()
     if kind == "project":
         return bool(name) and "/" not in name and not name.startswith(".") and (projects_dir(env) / f"{name}.json").is_file()
     try:

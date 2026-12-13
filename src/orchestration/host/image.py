@@ -34,6 +34,7 @@ def tag(agent: str, kind: str, name: str) -> str:
 LABEL = "claude-sandbox.inputs"
 # Whose a session's image is (INST-136, INST-138): its agent, "project" or "group", and the name.
 AGENT_LABEL, KIND_LABEL, NAME_LABEL = "claude-sandbox.agent", "claude-sandbox.kind", "claude-sandbox.name"
+FILE_LABEL = "claude-sandbox.file"  # a project's: its file's absolute path, wherever it is
 
 
 def copied(dockerfile: Path) -> list[str]:

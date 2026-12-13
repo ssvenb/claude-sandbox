@@ -141,7 +141,7 @@ def test_spec_09_the_installers_model_names_the_installer_sections():
 
 
 def test_spec_26_the_sessions_model_names_the_sessions_and_host_prerequisites_sections():
-    m, errors = check.read_model(SPEC / "models/sessions.smt2", "sessions.smt2")
+    m, errors = check.read_model(SPEC / "models/sessions/sessions.smt2", "sessions.smt2")
     assert not errors
     assert [f"{f}: {h}" for f, h, _ in m.sections] == [
         "REQUIREMENTS.md: Installation and running › Sessions",
@@ -297,7 +297,7 @@ def test_a_directive_of_no_known_form_fails(tmp_path, capsys):
 def test_the_installers_model_passes_on_the_repositorys_requirements(capsys):
     assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
     out = capsys.readouterr().out
-    assert "spec/models/installer/installer.smt2" in out and "spec/models/sessions.smt2: " in out and "passed" in out
+    assert "spec/models/installer/installer.smt2" in out and "spec/models/sessions/sessions.smt2: " in out and "passed" in out
 
 
 def copy_repo(tmp_path):

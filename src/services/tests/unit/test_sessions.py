@@ -272,7 +272,7 @@ def test_once_ready_the_picks_and_effort_it_was_started_at_then_the_prompts_type
 
 
 def test_a_resumed_chat_is_told_the_model_and_effort_it_last_ran_with_model_first():
-    """SET-54: what its starter says it last ran with reaches its agent ahead of its first message."""
+    """SET-75: what its starter says it last ran with reaches its agent ahead of its first message."""
     s = start("resume", "abc123", effort="high", model="sonnet")
     assert (s.info["model"], s.info["effort"]) == ("sonnet", "high")
     ready(s, model="opus", effort="medium")

@@ -480,7 +480,7 @@ def test_what_an_agent_offers_to_pick_is_its_models_and_the_efforts_of_the_model
 
 
 def test_a_pick_reaches_the_agent_and_is_kept_with_the_run_alone(holds, monkeypatch, tmp_path):
-    """WEB-216, WEB-217: its agent is told; the run keeps it for its resumption (SET-54), no other run."""
+    """WEB-216, WEB-217: its agent is told; the run keeps it for its resumption (SET-75), no other run."""
     monkeypatch.setenv("HOME", str(tmp_path))
     s, other = start(), start()
     for x in (s, other):
@@ -510,7 +510,7 @@ def test_a_pick_the_agent_did_not_list_is_refused_and_changes_nothing(holds, mon
 
 
 def test_a_pick_on_an_ended_session_is_refused_and_kept_nowhere(holds, monkeypatch, tmp_path):
-    """SET-54: its agent never ran on it, so neither does its resumption: 409, nothing kept."""
+    """SET-75: its agent never ran on it, so neither does its resumption: 409, nothing kept."""
     monkeypatch.setenv("HOME", str(tmp_path))
     s = start()
     say(holds.real(s), {"type": "ready", **COPILOT})

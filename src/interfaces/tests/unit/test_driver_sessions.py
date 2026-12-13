@@ -208,7 +208,7 @@ def test_a_session_is_found_by_its_id_or_its_runs_the_live_one_first(monkeypatch
 
 
 def test_a_resumed_run_is_started_on_the_model_and_effort_last_picked_in_its_composer(asked, tmp_path):
-    """SET-54, ORC-86: what its composer picked last (config.pick) reaches its agent ahead of its first
+    """SET-75, ORC-86: what its composer picked last (config.pick) reaches its agent ahead of its first
     message, the effort over the one its starter names (the later pick wins); none picked, the
     starter's effort; a new run takes none of it."""
     from interfaces.driver.host import config
@@ -225,7 +225,7 @@ def test_a_resumed_run_is_started_on_the_model_and_effort_last_picked_in_its_com
 
 
 def test_a_resumed_run_is_told_the_model_it_started_on_where_none_was_picked(asked, tmp_path):
-    """SET-54, WEB-219: so its agent warns of one it no longer offers; started on its default: none."""
+    """SET-75, WEB-219: so its agent warns of one it no longer offers; started on its default: none."""
     from interfaces.driver.host import config
     env = {"HOME": str(tmp_path)}
     held = sessions.connect(tmp_path)

@@ -147,6 +147,25 @@ def test_runs_of_the_same_routes_share_one_proxy_and_the_last_stops_it(stage, sh
     assert os.listdir(directory) == ["lock"] and gone(pid)
 
 
+def test_a_run_sharing_a_running_proxy_checks_its_credentials_and_stops_on_one_it_cannot_use(stage, short_tmp):
+    """UPX-08: the proxy took the credential at its start; a run that shares it checks it again."""
+    auth = short_tmp / "auth.json"
+    auth.write_text(json.dumps({"k": {"type": "api-key", "key": "x"}}))
+    auth.chmod(0o600)
+    stage.env["SANDBOX_AUTH_FILE"] = str(auth)
+    route = {**ROUTE, "auth": {"credential": "k"}}
+    owner, h = plugin(stage)
+    with owner:
+        directory = serve.credential_proxy_serve(h, "upstream-proxy", [route])
+    auth.write_text(json.dumps({"k": {"type": "api-key"}}))  # its key gone since
+    second = Stage(stage.env)
+    with second.spec.own("upstream-proxy", "Plugin 'upstream-proxy'"), \
+            pytest.raises(Refused, match="(?s)Plugin 'upstream-proxy': the routes cannot be served.*auth.credential 'k' lacks key"):
+        serve.credential_proxy_serve(Helpers(second.spec, "Plugin 'upstream-proxy'", second.env), "upstream-proxy", [route])
+    assert os.listdir(f"{directory}/users") == [str(os.getpid())]  # the first run's alone
+    second.finish()
+
+
 def test_a_proxy_a_killed_run_left_under_another_config_is_swept(stage):
     owner, h = plugin(stage)
     with owner:

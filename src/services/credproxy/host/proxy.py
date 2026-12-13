@@ -7,6 +7,7 @@ Runs on the HOST, where the long-lived secrets live. The container gets only the
 agent can *use* an upstream API without ever holding the key that authenticates to it.
 
 Usage: proxy.py [--auth-file FILE] <routes.json> <socket-dir>
+       proxy.py [--auth-file FILE] --check <routes.json>   (the routes taken as a start would, then exit)
 
 One proxy serves every sandbox of a project at once: run.sh starts it for the first and stops it
 after the last, and it outlives the terminal of the run that started it.
@@ -133,6 +134,12 @@ def credential(name: str, usable: tuple = USABLE, required: dict | None = None) 
     return entry
 
 
+def credential_file(name: str) -> str:
+    """Where the entry `name`'s credentialFile is kept, in place or not: <the authentications
+    file's directory>/auth-files/<name>/credential (src/interfaces/driver/host/auth.py's file_path)."""
+    return os.path.join(os.path.dirname(AUTH_FILE or ""), "auth-files", name, "credential")
+
+
 def load_provider(path: str, options: dict):
     """A provider: the Python file at `path`, an agent's or a plugin's, whose
     `provider(options, core)` returns what has a `headers()` (the headers that authenticate a
@@ -211,14 +218,15 @@ class _Injector:
                 body = json.load(resp)
             self._token = body["access_token"]
             # Renew a minute early so an in-flight request never rides an expiring token.
-            self._expires = time.time() + max(int(body.get("expires_in", 3600)) - 60, 60)
+            self._expires = time.time() + int(body.get("expires_in", 3600)) - 60
             log(f"minted upstream token, valid ~{int(self._expires - time.time())}s")
             return self._token
 
 
     def _gcp_token(self, entry: dict) -> str:
         """A Google access token for the entry's `serviceAccount` (none: the host's own account),
-        minted as the host's application default credentials (`gcloud auth application-default login`).
+        minted with the entry's credentialFile where it is in place, else the host's application default
+        credentials (`gcloud auth application-default login`).
 
         The host identity needs roles/iam.serviceAccountTokenCreator on the service account, which
         in turn holds only the roles the sandbox should have (e.g. storage.objectViewer on one
@@ -236,8 +244,12 @@ class _Injector:
             from google.auth import impersonated_credentials
             account = entry.get("serviceAccount", "")
             scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+            file = credential_file(self.name)
             try:
-                creds, _ = google.auth.default(scopes=scopes)
+                if os.path.isfile(file):  # the entry's credentialFile, in place: instead of your login
+                    creds, _ = google.auth.load_credentials_from_file(file, scopes=scopes)
+                else:
+                    creds, _ = google.auth.default(scopes=scopes)
                 if account:
                     creds = impersonated_credentials.Credentials(source_credentials=creds, target_principal=account,
                                                                  target_scopes=scopes)
@@ -265,8 +277,8 @@ class _Injector:
                 token = body["access_token"]
                 lifetime = int(body.get("expires_in", lifetime))
             self._token = token
-            # Renew well before the token underneath lapses.
-            self._expires = time.time() + max(lifetime - 600, 60)
+            # Renewed 10 minutes before it expires (UPX-13); one of less is minted for each request.
+            self._expires = time.time() + lifetime - 600
             who = account or "the host's Google account"
             log(f"minted GCP token for {who}{' (downscoped)' if boundary else ''}")
             return self._token
@@ -311,8 +323,9 @@ class _Route:
         # ${VAR} in the upstream is expanded from the host env, so routes.json can reuse the
         # same CRIBL_SERVER_URL / AZURE_OPENAI_ENDPOINT the host tooling already sets.
         self.upstream = os.path.expandvars(cfg["upstream"]).rstrip("/")
-        if not self.upstream.startswith(("http://", "https://")):
-            raise ValueError(f"route '{self.name}': upstream must be an absolute http(s) URL")
+        self.netloc = urllib.parse.urlsplit(self.upstream).netloc
+        if not self.upstream.startswith(("http://", "https://")) or not urllib.parse.urlsplit(self.upstream).hostname:
+            raise ValueError(f"route '{self.name}': upstream must be an absolute http(s) URL with a host")
         # Unset means unrestricted. An empty list would refuse every request, which is never what
         # the author meant — most likely a list emptied while editing — so it fails the start.
         for key in ("allowMethods", "allowPaths"):
@@ -406,17 +419,23 @@ def _handler_for(route: _Route):
             self.wfile.write(body)
 
         def _relay(self) -> None:
+            # Only an origin-form target: route.upstream + "@evil.test/x" (or + "http://evil.test/…")
+            # would name another host, and the credential would go there with it.
+            if not self.path.startswith("/"):
+                self.log_message("refused %s %r: not a path", self.command, self.path)
+                self._refuse(400, "the sandbox proxy takes a request target that begins with /")
+                return
             path = urllib.parse.urlsplit(self.path).path
             if not route.permits(self.command, path):
                 self.log_message("refused %s %s", self.command, path)
                 self._refuse(403, f"{self.command} {path} is not permitted by the sandbox proxy")
                 return
 
-            length = int(self.headers.get("Content-Length") or 0)
-            if length > route.max_body:
+            body = self._body()
+            if body is False:
+                self.close_connection = True  # the rest of the body is not read
                 self._refuse(413, "request body too large")
                 return
-            body = self.rfile.read(length) if length else None
 
             headers = {
                 k: v for k, v in self.headers.items()
@@ -426,6 +445,7 @@ def _handler_for(route: _Route):
             # target, a Referer, an id in a JSON payload — has to be restored to the real endpoint.
             if body and _rewritable(self.headers.get("Content-Type", "")):  # any spelling
                 body = route.to_upstream(body)
+            if body:  # rewritten, or read chunked
                 headers["Content-Length"] = str(len(body))
             for key in list(headers):
                 if key.lower() not in ("content-length", "content-type"):
@@ -438,6 +458,9 @@ def _handler_for(route: _Route):
                 return
 
             url = route.upstream + self.path
+            if urllib.parse.urlsplit(url).netloc != route.netloc:  # never another host (UPX-20)
+                self._refuse(400, "the sandbox proxy takes a request target that begins with /")
+                return
             req = urllib.request.Request(url, data=body, headers=headers, method=self.command)
             try:
                 with _open(req, timeout=STREAM_TIMEOUT if route.stream else TIMEOUT) as resp:
@@ -452,6 +475,24 @@ def _handler_for(route: _Route):
             except Exception as exc:
                 self.log_message("upstream error: %s", exc)
                 self._refuse(502, "sandbox proxy could not reach the upstream")
+
+        def _body(self):
+            """The request's body (None: none), framed by Content-Length or chunked; False where it
+            is larger than the route's maxBodyBytes (UPX-33)."""
+            if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+                body = b""
+                while size := int(self.rfile.readline(1024).split(b";")[0].strip() or b"0", 16):
+                    if len(body) + size > route.max_body:
+                        return False
+                    body += self.rfile.read(size)
+                    self.rfile.readline(1024)
+                while self.rfile.readline(1024).strip():  # the trailers, up to the empty line
+                    pass
+                return body or None
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > route.max_body:
+                return False
+            return self.rfile.read(length) if length else None
 
         def _respond(self, status: int, headers, body: bytes) -> None:
             kept = [(k, v) for k, v in headers if k.lower() not in STRIP_RESPONSE_HEADERS]
@@ -509,32 +550,47 @@ class _UnixServer(socketserver.ThreadingUnixStreamServer):
         return request, ("local", 0)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--auth-file", metavar="FILE",
-                        help="your authentications, where a route's auth.credential is looked up")
-    parser.add_argument("routes_file")
-    parser.add_argument("sock_dir")
-    args = parser.parse_args()
-    routes_file, sock_dir = args.routes_file, args.sock_dir
-    global AUTH_FILE
-    AUTH_FILE = args.auth_file
-
-    # Every sandbox of the project uses this one process, so it must not die with the terminal of
-    # the run that happened to start it (a SIGHUP to that run's process group).
-    with contextlib.suppress(OSError):
-        os.setsid()
-
+def _routes(routes_file: str) -> list[_Route] | None:
+    """The routes in `routes_file`; None, once what is wrong with one is logged."""
     with open(routes_file, encoding="utf-8") as fh:
         raw = json.load(fh)
-
     routes = []
     for cfg in raw:
         try:
             routes.append(_Route(cfg))
         except (ValueError, RuntimeError) as e:  # a misconfigured route or no host login: what is wrong, not a traceback
             log(f"route '{cfg.get('name') if isinstance(cfg, dict) else cfg}': {e}")
-            return 1
+            return None
+    return routes
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--auth-file", metavar="FILE",
+                        help="your authentications, where a route's auth.credential is looked up")
+    parser.add_argument("--check", action="store_true",
+                        help="only take the routes as a start would (their credentials read, a GCP token "
+                             "minted), and exit: what a run sharing a running proxy checks (UPX-08, UPX-23)")
+    parser.add_argument("routes_file")
+    parser.add_argument("sock_dir", nargs="?")
+    args = parser.parse_args()
+    routes_file, sock_dir = args.routes_file, args.sock_dir
+    if not args.check and not sock_dir:
+        parser.error("the socket directory is needed, but with --check")
+    global AUTH_FILE
+    AUTH_FILE = args.auth_file
+
+    if args.check:
+        return 0 if _routes(routes_file) is not None else 1
+
+    # Every sandbox of the project uses this one process, so it must not die with the terminal of
+    # the run that happened to start it (a SIGHUP to that run's process group).
+    with contextlib.suppress(OSError):
+        os.setsid()
+
+    routes = _routes(routes_file)
+    if routes is None:
+        return 1
 
     # Each container's routes file, before any socket: the stage waits for the sockets, and the
     # container's forwarder reads the file.

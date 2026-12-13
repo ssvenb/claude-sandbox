@@ -36,10 +36,10 @@
 (declare-const manifest-bad Bool)    ; a driver's manifest is not valid JSON or does not match the schema
 (declare-const containers Bool)      ; containers are running
 
-; /etc/docker/daemon.json: what it keeps of the build cache (no file keeps the default, less than 40 GB).
+; /etc/docker/daemon.json: what it keeps of the build cache (no file, or an empty one, keeps the default, less than 40 GB).
 (declare-datatype Cache ((low) (enough) (gc-off) (unreadable)))
 (declare-const cache Cache)
-(define-fun daemon-bad () Bool (= cache unreadable))  ; not valid JSON, or not a JSON object
+(define-fun daemon-bad () Bool (= cache unreadable))  ; more than whitespace, and not valid JSON or not a JSON object (empty: no settings, low)
 
 ; install-host.sh's.
 (declare-const no-python3 Bool)      ; the host has no python3
@@ -74,6 +74,7 @@
 (declare-const no-launchers Bool)    ; --no-launchers
 (declare-const launchers-linked Bool) ; the launchers are linked already, to this checkout
 (declare-const env-current Bool)     ; the environment file says what this run would write
+(declare-const env-newline Bool)     ; a value install.sh would write to the environment file has a line break
 ; The web driver stands for a driver with a unit and a flag; the cli driver adds nothing the model asks about.
 (declare-const web-skipped Bool)     ; --skip web
 (declare-const web-flag Bool)        ; a flag the web driver declares is given (--bind)
@@ -133,12 +134,12 @@
        (not manifest-bad) (not dup-declared) (not bad-arg)))
 ; INST-19: run as NAME without root and without --help, up to the first error that stops it; a
 ; driver's units are registered after its hook (INST-65).
-(define-fun web-reached () Bool (and is (not root) is-checks-pass (not hook-fails) (not web-skipped)))
+(define-fun web-reached () Bool (and is (not root) is-checks-pass (not env-newline) (not hook-fails) (not web-skipped)))
 ; INST-73's stop, for a unit of a driver install.sh installs.
 (define-fun unit-stop () Bool
   (and web-reached systemd-runs (or (not user-session) refuses) may-system (not system-unit)))
 ; Every stop of install.sh.
-(define-fun is-no-stop () Bool (and is-checks-pass (not hook-fails) (not unit-stop)))
+(define-fun is-no-stop () Bool (and is-checks-pass (not env-newline) (not hook-fails) (not unit-stop)))
 (define-fun installs-web () Bool (and web-reached (not unit-stop)))
 ; INST-70's repoint.
 (define-fun repoints () Bool (and installs-web systemctl (not system-unit) user-unit-file other-checkout))
@@ -199,7 +200,7 @@
 (outcome user-unit-command (this-checkout) false)
 (outcome unit-restart (yes no) false)
 (outcome said-not-registered (yes) false)
-(outcome env-file (written) false)
+(outcome env-file (written as-was) false)
 (outcome cache-hint (named) false)
 
 ; --- install-host.sh -------------------------------------------------------------------------------------
@@ -230,7 +231,7 @@
 
 (clause INST-19@0b930bd21e2b (and is (not root) is-no-stop (not web-skipped)) (web installed))
 (not-modelled INST-20@61465dfb1c7e "a standalone fact (nothing machine-wide): no requirement of the model has install.sh install machine-wide")
-(clause INST-21@843bd4ec0fa5 (and is lacks-host-tool) (is-stops yes) (is-status one))
+(clause INST-21@934f99c9a3d1 (and is lacks-host-tool) (is-stops yes) (is-status one))
 (clause INST-25@eeda4539720e rerun (is-changes none))
 (clause INST-107@d57c7fa9c498 rerun (is-stops no) (is-status zero))
 (clause INST-26@341d911b3ce2 (and is web-skipped) (web nothing) (launchers none))
@@ -301,8 +302,9 @@
 
 ; --- The host services' environment ----------------------------------------------------------------------
 
-(clause INST-88@fc29a44455c3 is-checks-pass (env-file written))
-(clause INST-88@fc29a44455c3 (and is-checks-pass (not env-current)) (is-changes some))
+(clause INST-88@ae6bee832036 (and is-checks-pass (not env-newline)) (env-file written))
+(clause INST-88@ae6bee832036 (and is-checks-pass (not env-newline) (not env-current)) (is-changes some))
+(clause INST-140@0e8f1607acf5 (and is-checks-pass env-newline) (env-file as-was) (is-stops yes) (is-status one))
 (not-modelled INST-89@c7bdaa023c7b "what the file holds, not whether it is written")
 (not-modelled INST-90@8612d7a9fea0 "a service's start, not an installer run")
 (not-modelled INST-91@210e3c3c2460 "a service's start, not an installer run")
@@ -313,11 +315,11 @@
 
 ; --- Docker's build cache --------------------------------------------------------------------------------
 
-(clause INST-39@0e222bb3f7d1 (and ih-checks-pass (= cache low) (not containers)) (daemon set) (ih-changes some))
+(clause INST-39@6c9da803b6f9 (and ih-checks-pass (= cache low) (not containers)) (daemon set) (ih-changes some))
 (not-modelled INST-40@c16ef6750fb1 "what the changed file keeps, not whether it changes")
 (not-modelled INST-48@76128540518e "where the old file is saved, not whether the file changes")
 (clause INST-49@5e288d47cec8 (and ih-checks-pass (= cache low) (not containers)) (docker-restart yes))
-(clause INST-104@409c8f8f2266 (and ih daemon-bad) (daemon as-was))
+(clause INST-104@498d0dfb063a (and ih daemon-bad) (daemon as-was))
 (clause INST-41@2d3500d7989d (and ih-checks-pass (= cache low) containers) (daemon as-was) (daemon-said unchanged-containers))
 (clause INST-42@82e99c9dc4c3 (and ih (or (= cache enough) (= cache gc-off))) (daemon as-was))
 (clause INST-43@a79e3fa85678 (and is (= cache low)) (cache-hint named))

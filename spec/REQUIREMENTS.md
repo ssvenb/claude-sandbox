@@ -51,7 +51,7 @@ plugins), are in [ARCHITECTURE.md](ARCHITECTURE.md); the security requirements a
 
 - **INST-19** When `./install.sh` is run as NAME without root and without `--help`, install.sh shall install the tools the sandbox needs and every [driver](#drivers) under `drivers/` but those skipped (INST-26), up to the first error that stops it.
 - **INST-20** install.sh shall never install anything machine-wide.
-- **INST-21** If the host lacks git, jq, curl, docker or python3, then install.sh shall stop with an error message naming them and exit status 1, with `run: sudo ./install-host.sh --user NAME`.
+- **INST-21** If the host lacks git, jq, curl, docker or python3, then install.sh shall stop with an error message naming them and exit status 1, with `run: sudo DIR/install-host.sh --user NAME`, DIR the checkout's absolute path and NAME the user running install.sh.
 - **INST-25** When install.sh is run again with the same arguments, from the same checkout with unchanged content and with the same environment, on a host unchanged since a run that exited with status 0, install.sh shall change nothing that run set up.
 - **INST-107** When install.sh is run again as INST-25 says, install.sh shall exit with status 0.
 - **INST-26** Where `--skip DRIVER` is given (repeatable; DRIVER a directory name under `drivers/`), install.sh shall install nothing of that driver.
@@ -113,7 +113,7 @@ install hook of its own does what cannot be declared.
 The host services (the web UI server, the delegation service, the session daemon and the polling
 service) all run with one environment, which install.sh writes.
 
-- **INST-88** When install.sh runs without `--help` and none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61 has stopped it, install.sh shall write `~/.config/claude-sandbox/environment` with `PATH` and, where its own environment sets them, `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` and `SANDBOX_DELEGATION_DIR`, one `NAME=VALUE` line each, each character as it is.
+- **INST-88** When install.sh runs without `--help` and none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61, INST-140 has stopped it, install.sh shall write `~/.config/claude-sandbox/environment` with `PATH` and, where its own environment sets them, `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` and `SANDBOX_DELEGATION_DIR`, one `NAME=VALUE` line each, each character as it is.
 - **INST-89** When install.sh writes the environment file, install.sh shall keep no line of the file it replaces.
 - **INST-90** When the web UI server, the delegation service, the session daemon or the polling service starts, it shall take `PATH`, `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` and `SANDBOX_DELEGATION_DIR` from the environment file over those it inherited, and leave unset each of the last three the file lacks.
 - **INST-91** If the environment file is missing, then the web UI server, the delegation service, the session daemon and the polling service shall each refuse to start, naming the file and `./install.sh`.
@@ -136,7 +136,7 @@ See [SECURITY.md](SECURITY.md) for how the file is written and read (INST-93..IN
 
 ### Docker's build cache
 
-- **INST-39** When `/etc/docker/daemon.json` keeps less than 40 GB of build cache and no containers are running, install-host.sh shall, in a run as root that none of INST-10, INST-59, INST-78 has stopped, set the BuildKit garbage collector to keep 40 GB:
+- **INST-39** When `/etc/docker/daemon.json` (missing, empty or whitespace only: no settings) keeps less than 40 GB of build cache and no containers are running, install-host.sh shall, in a run as root that none of INST-10, INST-59, INST-78 has stopped, set the BuildKit garbage collector to keep 40 GB:
 
 ```json
 { "builder": { "gc": { "enabled": true, "defaultKeepStorage": "40GB" } } }
@@ -145,7 +145,7 @@ See [SECURITY.md](SECURITY.md) for how the file is written and read (INST-93..IN
 - **INST-40** When install-host.sh changes `/etc/docker/daemon.json`, install-host.sh shall keep whatever else the file says.
 - **INST-48** When install-host.sh changes `/etc/docker/daemon.json`, install-host.sh shall save the old file as `daemon.json.bak`, replacing an existing `daemon.json.bak`.
 - **INST-49** When install-host.sh changes `/etc/docker/daemon.json`, install-host.sh shall restart Docker.
-- **INST-104** If `/etc/docker/daemon.json` is not valid JSON or not a JSON object, then install-host.sh shall stop with an error message naming the file, before changing it.
+- **INST-104** If `/etc/docker/daemon.json` holds more than whitespace and is not valid JSON or not a JSON object, then install-host.sh shall stop with an error message naming the file, before changing it.
 - **INST-41** If containers are running when the build cache would be configured, then install-host.sh shall leave `/etc/docker/daemon.json` unchanged and say so.
 - **INST-42** While `/etc/docker/daemon.json` keeps 40 GB or more of build cache, or has the garbage collector disabled, install-host.sh shall leave the file unchanged.
 - **INST-43** install.sh shall only check the build cache setting and, if it is not set, name the command that sets it (`sudo ./install-host.sh --user NAME`).

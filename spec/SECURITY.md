@@ -133,8 +133,9 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Plugins › upstream-proxy
 
-- **UPX-07** The host proxy shall keep the credential, reading it from the authentications file on every request.
+- **UPX-07** The host proxy shall read a route's credential from the authentication file itself and keep it, and every token it mints from it, in its own host process, so that none of them enters a container or the environment of the sandbox's run.
 - **UPX-30** The upstream-proxy plugin shall give the agent's SDK only a placeholder credential and the loopback address.
+- **SEC-38** If a project's route's `auth` holds a key other than `credential`, `header` and `accessBoundary` (a `provider` among them), then the upstream-proxy plugin shall stop the sandbox's run with an error message before it starts the host proxy: a provider is code the proxy runs on the host, which only an agent or a plugin may name.
 
 ## Plugins › permissions
 

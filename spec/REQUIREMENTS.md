@@ -1036,16 +1036,22 @@ requests, issues and branches in its view. Moved here, under new IDs: GH-02 (was
 
 ### upstream-proxy
 
-- **UPX-01** The upstream-proxy plugin shall be available for any agent and run when a route is configured.
-- **UPX-02** If no routes are configured, then the upstream-proxy plugin shall do nothing.
-- **UPX-03** The upstream-proxy plugin shall route the project's routes through the core [credential proxy](ARCHITECTURE.md#the-credential-proxy): credential-injecting reverse proxies on the host, one per route, bind-mounted read-only into the container as unix sockets and bridged to loopback ports.
-- **UPX-04** A route's `auth.credential` shall name one of the user's [authentications](#authentications), whose type determines how the proxy authenticates:
+- **UPX-01** Where the run's configuration gives the upstream-proxy plugin a `routes` setting that is not empty, the sandbox shall run the plugin, whichever agent runs.
+- **UPX-02** If the run's configuration gives the upstream-proxy plugin no routes (none, or an empty list), then the sandbox shall not run the plugin, so that it starts no host proxy and hands a container no socket and no variable.
+- **UPX-32** If the upstream-proxy plugin's settings hold `grants`, then the sandbox's run shall stop with an error message, saying to move each grant's `auth`, `allowMethods` and `allowPaths` onto the route it names, before it starts the host proxy.
+- **UPX-31** If the plugin's `routes` is not a list, or one of its routes is not an object, lacks a `name` or an `upstream`, has a `name` of other characters than letters, digits, `_`, `.` and `-` or one starting with `.` or `-`, a `containers` other than `sandbox`, `siblings` and `both`, an `upstream` that is not an absolute `http` or `https` URL once its `${VAR}`s are expanded from the environment of the sandbox's run, a `port` that is not a number, or an empty `allowMethods` or `allowPaths`, then the sandbox's run shall stop with an error message before its container starts.
+- **UPX-03** The upstream-proxy plugin shall serve each route on the host as a unix socket, mount the sockets read-only at `/run/credential-proxy/upstream-proxy` in each container the route is for, and there bridge each socket to the loopback port the route's `port` names.
+- **UPX-04** Where a route's `auth.credential` names an `api-key`, the proxy shall send the entry's `key`, as it is, in the header the route's `auth.header` names, or as `Authorization: Bearer <key>` where `auth.header` is not set.
+- **UPX-37** Where a route's `auth.credential` names an `oauth2-client`, the proxy shall send `Authorization: Bearer <token>`, with a client-credentials token it obtains from the entry's `tokenUrl` (with the entry's `audience`, where set) and keeps until a minute before it expires.
+
+A route's `auth.credential` names one of the user's [authentications](#authentications), whose type
+says how the proxy authenticates (UPX-04, UPX-37, UPX-13):
 
 | Type | Sent as |
 |------|---------|
 | `api-key` (a model provider's key, say) | `Authorization: Bearer <key>` (OpenAI and most others), or as it is in the header `auth.header` names (`x-api-key` for Anthropic, `api-key` for Azure OpenAI) |
-| `oauth2-client` | `Authorization: Bearer <token>`, a client-credentials token from its `tokenUrl` (with its `audience`), cached until a minute before it expires |
-| `gcp-service-account` | `Authorization: Bearer <token>`, minted with your application default credentials for its `serviceAccount` (none: your own account), see below |
+| `oauth2-client` | `Authorization: Bearer <token>`, a client-credentials token from its `tokenUrl` (with its `audience`), kept until a minute before it expires |
+| `gcp-service-account` | `Authorization: Bearer <token>`, minted on the host for its `serviceAccount` (none: your own account) with its `credentialFile`, else your application default credentials |
 
 ```json
 { "name": "azure-openai", "port": 8082, "upstream": "https://my-resource.openai.azure.com",
@@ -1054,12 +1060,18 @@ requests, issues and branches in its view. Moved here, under new IDs: GH-02 (was
   "credentialEnv": ["AZURE_OPENAI_API_KEY"] }
 ```
 
-- **UPX-05** The upstream-proxy plugin shall set the container variables a route's `containerEnv` gives.
-- **UPX-06** The upstream-proxy plugin shall set each variable a route's `credentialEnv` names to the placeholder `proxied-on-the-host` in the container (there is no value to configure).
-- **UPX-08** If a route's credential names an authentication the file lacks, or one of another type, or the file is readable by others, then `run.sh` shall fail at startup.
-- **UPX-09** Where a route names no credential, the proxy shall add none.
-- **UPX-10** A route's `containers` shall say who reaches it: `sandbox`, `siblings` (the run's containers beside the sandbox, e.g. dev-server's demo) or `both`, the default.
-- **UPX-11** The upstream-proxy plugin shall give the sandbox and the siblings each a socket directory of its own and the `containerEnv` and `credentialEnv` of their routes alone, so two routes may share a port and a variable, one per side.
+- **UPX-05** The upstream-proxy plugin shall set the variables a route's `containerEnv` gives in each container the route is for, with each `${VAR}` in a value replaced by that variable's value in the environment of the sandbox's run (empty where it is unset).
+  A Cloud Storage route points the storage clients at the proxy through its `containerEnv`, as the
+  example project file does: `STORAGE_EMULATOR_HOST` (the Python, Go and Node clients, which then
+  send no credential of their own) set to the route's local URL, and
+  `CLOUDSDK_API_ENDPOINT_OVERRIDES_STORAGE` (`gcloud storage`) to its `/storage/v1/`. Plain
+  `curl http://127.0.0.1:<port>/storage/v1/b/my-bucket/o` works without either.
+- **UPX-06** The upstream-proxy plugin shall set each variable a route's `credentialEnv` names to the placeholder `proxied-on-the-host` in each container the route is for.
+- **UPX-08** If a route's `auth.credential` names an authentication the authentication file lacks, one of a type other than `api-key`, `oauth2-client` and `gcp-service-account`, or one without a field its type requires, or the authentication file is missing or gives its group or other users any permission, then the sandbox's run shall stop with an error message before its container starts, whether it starts the host proxy or shares a running one.
+- **UPX-09** Where a route has no `auth.credential`, the proxy shall add no credential to the requests it relays.
+- **UPX-36** The proxy shall not relay a request's own `Authorization`, `api-key`, `x-api-key` and `Host` headers.
+- **UPX-10** The upstream-proxy plugin shall hand a route to the containers its `containers` names: the sandbox for `sandbox`, the siblings (the run's containers beside the sandbox, e.g. dev-server's demo) for `siblings`, and both for `both` or where it is not set.
+- **UPX-11** The upstream-proxy plugin shall give the sandbox and the siblings each a socket directory of its own, holding the sockets of their routes alone, and the `containerEnv` and `credentialEnv` of their routes alone, so that two routes, one for each side, may share a port and a variable.
 
 ```json
 { "routes": [
@@ -1071,23 +1083,23 @@ requests, issues and branches in its view. Moved here, under new IDs: GH-02 (was
 ```
 
 - **UPX-12** The separation of sandbox and sibling routes shall be treated as access separation, not a boundary against the agent: whatever a demo route reaches the agent reaches too, one restart later, so a demo shall be given different or less access, never more.
-- **UPX-13** Where a route's `auth.credential` is a `gcp-service-account`, the host proxy shall mint the token itself by impersonating the route's `serviceAccount` with the user's application default credentials, cache it, and re-mint it before it expires.
-- **UPX-26** Where a route's `auth.credential` is a `gcp-service-account`, no credential shall enter the container.
-- **UPX-14** Where a route uses a `gcp-service-account` credential, the user's host identity shall need `roles/iam.serviceAccountTokenCreator` on the service account.
-- **UPX-15** Where a route sets `accessBoundary` (optional, Cloud Storage only), the proxy shall exchange the token through a [Credential Access Boundary](https://cloud.google.com/iam/docs/downscoping-short-lived-credentials) at `sts.googleapis.com`, downscoping it to the listed buckets/prefixes/roles.
-- **UPX-16** Where a route sets `allowMethods` and/or `allowPaths`, the proxy shall refuse any other method or path with 403 before it reaches the upstream.
-- **UPX-17** Where a route sets neither `allowMethods` nor `allowPaths`, the proxy shall relay every method and every path.
-- **UPX-18** The proxy shall match `allowPaths` prefixes on whole path segments (`/v1/models` does not cover `/v1/modelsX`).
-- **UPX-19** If a request path contains a `.` or `..` segment, percent-encoded or not, then the proxy shall refuse it.
-- **UPX-20** The proxy shall send the credential to the route's configured upstream only; the agent shall not be able to change the host.
-- **UPX-21** When the upstream answers with a 3xx, the proxy shall not follow it but hand it back to the agent with its `Location` header rewritten like any other header, without the credential.
-- **UPX-22** Where a route uses a `gcp-service-account` credential, the container shall have `STORAGE_EMULATOR_HOST` pointing the Python/Go/Node storage clients at the proxy (unauthenticated).
-- **UPX-27** Where a route uses a `gcp-service-account` credential, the container shall have `CLOUDSDK_API_ENDPOINT_OVERRIDES_STORAGE` pointing `gcloud storage` at the proxy.
-- **UPX-28** Where a route uses a `gcp-service-account` credential, plain `curl http://127.0.0.1:<port>/storage/v1/b/my-bucket/o` in the container shall work.
-- **UPX-23** If a GCP route's login is bad or a grant is missing, then `run.sh` shall fail at startup.
-- **UPX-24** Sandboxes of the same project (with the same routes and env file) shall share one host proxy: the first `run.sh` starts it, later ones reuse it, and the last one to exit stops it.
-- **UPX-25** The host proxy shall load the env file once, at start, so a rotated key there takes effect only once no sandbox of the project is running.
-- **UPX-29** The host proxy shall read a named credential on every request.
+- **UPX-13** Where a route's `auth.credential` names a `gcp-service-account`, the host proxy shall mint an access token itself, with the entry's `credentialFile` where it is in place and with the user's application default credentials otherwise, impersonating the entry's `serviceAccount` where it names one, send it as `Authorization: Bearer <token>`, and mint a new one 10 minutes before it expires.
+- **UPX-14** Where a `gcp-service-account` entry a route names has a `serviceAccount`, the identity the host proxy mints with shall need `roles/iam.serviceAccountTokenCreator` on that service account.
+- **UPX-15** Where a `gcp-service-account` route sets `auth.accessBoundary`, the host proxy shall exchange each token it mints at `sts.googleapis.com` for one downscoped by that [Credential Access Boundary](https://cloud.google.com/iam/docs/downscoping-short-lived-credentials) (Cloud Storage only), and send that one.
+- **UPX-23** If a `gcp-service-account` route's token cannot be minted (the login is missing or expired, the `roles/iam.serviceAccountTokenCreator` grant is missing, or the access-boundary exchange is refused), then the sandbox's run shall stop with an error message before its container starts, whether it starts the host proxy or shares a running one.
+- **UPX-16** Where a route sets `allowMethods`, `allowPaths` or both, the proxy shall relay only a request whose method is one of `allowMethods` and whose path lies under a prefix of `allowPaths` (each where set) and that UPX-19 does not refuse, and answer any other with 403 without relaying it.
+- **UPX-17** Where a route sets neither `allowMethods` nor `allowPaths`, the proxy shall refuse no request for its method or its path, but one UPX-19 refuses.
+- **UPX-18** The proxy shall take a request's path, its query left out, as lying under an `allowPaths` prefix where the prefix's segments, each percent-decoded, begin the path's (`/v1/models` covers `/v1/models` and `/v1/models/x`, not `/v1/modelsX`).
+- **UPX-19** If a request's path has a `.` or `..` segment once it is percent-decoded until nothing changes, with `\` taken as `/` and a segment's `;` parameters left out, then the proxy shall answer it with 403 without relaying it, whatever the route's `allowMethods` and `allowPaths`.
+- **UPX-33** If a request the route's `allowMethods` and `allowPaths` permit has a body larger than the route's `maxBodyBytes` (8 MiB where it is not set), then the proxy shall answer it with 413 without relaying it.
+- **UPX-34** If the proxy cannot read a route's credential, or cannot obtain its token, for a request it would relay, then the proxy shall answer the request with 502 without relaying it.
+- **UPX-35** If the proxy cannot reach a route's upstream, or the upstream sends nothing for 120 seconds (600 where the route sets `stream`) before its answer, then the proxy shall answer the request with 502.
+- **UPX-20** The proxy shall send each request it relays, and the credential with it, to the host of its route's `upstream` alone, whatever host the request's target, its headers or its body name.
+- **UPX-38** When the upstream answers a relayed request, the proxy shall hand the answer back with the upstream's status, headers and body, the upstream's address in the headers and in a text body (JSON, XML, `text/…`) replaced by the route's local URL (its `localUrl`, else `http://127.0.0.1:<port>`), unless the route sets `rewriteUrls` to `false` or sets `stream`.
+- **UPX-21** When the upstream answers a relayed request with a 3xx, the proxy shall not follow it but hand it back as UPX-38 says, its `Location` rewritten like any other header, so that the credential goes to no host the `Location` names.
+- **UPX-24** The sandbox's runs with the same routes, the same repository (`REPO_URL`, or none) and the same authentication file shall share one host proxy: the first of them starts it, each later one shares it, and the last of them to end stops it.
+- **UPX-25** The host proxy shall take the environment its routes' `upstream`s expand their `${VAR}`s from once, from the run that starts it, so that a changed variable takes effect only once no run sharing the proxy is left.
+- **UPX-29** The host proxy shall read a route's credential from the authentication file anew for each request it relays, so that a changed `api-key` takes effect with the next request.
 
 ### git-workspace
 
@@ -1526,6 +1538,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-27** The image build's model shall name as its modelled section REQUIREMENTS.md's Installation and running › Image build.
 - **SPEC-29** The agent settings' model shall name as its modelled sections REQUIREMENTS.md's Settings › Sandbox and agent settings, › Agent profiles, › Model and reasoning effort and › Mounts and ownership, and SECURITY.md's Settings › Sandbox and agent settings.
 - **SPEC-32** The tokens' model shall name as its modelled sections REQUIREMENTS.md's Plugins › The plugin interface › The token interface, Plugins › token-auth, › token-auth › Choosing a role's GitHub permissions and Plugins › github, and SECURITY.md's Plugins › token-auth and Plugins › github.
+- **SPEC-33** The upstream-proxy's model shall name as its modelled sections REQUIREMENTS.md's Plugins › upstream-proxy and SECURITY.md's Plugins › upstream-proxy.
 - **SPEC-10** When a pull request changes REQUIREMENTS.md, SECURITY.md, a model, the model check's code or its workflow, CI shall run the model check, and on no other pull request.
 - **SPEC-11** If the model check fails, then CI shall fail the pull request's check.
 - **SPEC-23** If the solver has not answered a query within 60 seconds, then the model check shall stop it and fail, naming the query's requirement IDs.

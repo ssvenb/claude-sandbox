@@ -15,7 +15,7 @@ sums them up.
 ```
  1. REQUIREMENTS
 +-----------------------+   discusses the task with the user, writes EARS requirements
-| requirements-engineer |   (spec/REQUIREMENTS.md, SECURITY.md, models under spec/models/;
+| requirements-engineer |   (spec/REQUIREMENTS.md, SECURITY.md, models and their state diagrams under spec/models/<area>/;
 +-----------------------+   ARCHITECTURE.md only when the user says so)
    |   ^
    |   +-- unclear, incomplete or conflicting --> asks the user (via the lead)

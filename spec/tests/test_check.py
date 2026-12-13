@@ -125,7 +125,7 @@ def test_spec_08_a_heading_the_file_does_not_have_fails_naming_it(tmp_path, caps
 
 
 def test_spec_09_the_installers_model_names_the_installer_sections():
-    m, errors = check.read_model(SPEC / "models/installer.smt2", "installer.smt2")
+    m, errors = check.read_model(SPEC / "models/installer/installer.smt2", "installer.smt2")
     assert not errors
     assert [f"{f}: {h}" for f, h, _ in m.sections] == [
         "REQUIREMENTS.md: Installation and running › install-host.sh",
@@ -287,14 +287,14 @@ def test_a_directive_of_no_known_form_fails(tmp_path, capsys):
 
 def test_the_installers_model_passes_on_the_repositorys_requirements(capsys):
     assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
-    assert "spec/models/installer.smt2" in capsys.readouterr().out
+    assert "spec/models/installer/installer.smt2" in capsys.readouterr().out
 
 
 def copy_repo(tmp_path):
-    (tmp_path / "spec/models").mkdir(parents=True)
+    (tmp_path / "spec/models/installer").mkdir(parents=True)
     for doc in check.DOCS:
         shutil.copy(SPEC / doc, tmp_path / "spec" / doc)
-    shutil.copy(SPEC / "models/installer.smt2", tmp_path / "spec/models/installer.smt2")
+    shutil.copy(SPEC / "models/installer/installer.smt2", tmp_path / "spec/models/installer/installer.smt2")
     return tmp_path
 
 
@@ -307,7 +307,7 @@ def test_restoring_an_old_contradictory_wording_fails_with_the_ids_and_a_situati
     text = (root / "spec/REQUIREMENTS.md").read_text()
     anchor = text.index("- **INST-109**")
     (root / "spec/REQUIREMENTS.md").write_text(text[:anchor] + f"- **INST-56** {old}\n" + text[anchor:])
-    with open(root / "spec/models/installer.smt2", "a") as model:
+    with open(root / "spec/models/installer/installer.smt2", "a") as model:
         model.write(f"(clause INST-56@{check.digest(old)} (and web-applies (not bind) prev-bind) (listen host))\n")
     assert check.main(["--root", str(root), "--z3", Z3]) == 1
     err = capsys.readouterr().err

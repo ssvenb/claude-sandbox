@@ -413,7 +413,7 @@ def main(argv=None) -> int:
         for f in failures:
             print(f"❌ {f}", file=sys.stderr)
         return 1 if failures else 0
-    models = a.models or sorted((a.root / "spec/models").glob("**/*.smt2"))
+    models = a.models or sorted(p for p in (a.root / "spec/models").glob("*/*.smt2") if p.stem == p.parent.name)
     try:
         for path in models:
             shown = str(path.relative_to(a.root)) if path.is_absolute() and path.is_relative_to(a.root) else str(path)

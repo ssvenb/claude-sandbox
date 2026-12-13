@@ -7,8 +7,8 @@ in $FAKE_DOCKER (a directory; tests/support/harness.py's Sandbox.docker sets it 
                   comes through Docker's API (tests/stubs/fake_engine.py's fake_docker_create), is
                   ["create", NAME, BODY]
   containers.json what a create made: name, image, labels, tty, the create's body
-  images.json     [{Id, RepoTags, Config: {Labels}}]: what `images` and `image inspect` know (and
-                  what `build` built)
+  images.json     [{Id, RepoTags, Config: {Labels}}]: what `images` (--filter label=…, dangling=…),
+                  `image inspect` and `rmi` know (and what `build` built, its tag's earlier image untagged)
   runtimes        `info`'s runtimes, space-separated (runc); info-fails: `info` fails
   on-start, on-exec, on-build   sh run for an attached start, an exec, a build (their argv as
                   "$@"), its status theirs
@@ -97,10 +97,29 @@ elif verb == "rm":
 elif verb == "stop":
     find(args[-1]) or missing(args[-1])
 elif verb == "images":
-    refs = [a for a in args[1:] if not a.startswith("--")]
+    refs = [a for i, a in enumerate(args[1:], 1) if not a.startswith("--") and args[i - 1] != "--filter"]
+    filters = [f.split("=", 1) for f in values("--filter")]
+
+    def wanted(i):
+        labels = i["Config"]["Labels"]
+        for key, value in filters:
+            if key == "label" and not (value in labels or "=" in value and labels.get(value.split("=", 1)[0]) == value.split("=", 1)[1]):
+                return False
+            if key == "dangling" and (value == "true") != (not i.get("RepoTags")):
+                return False
+        return not refs or any(t == refs[0] or t.startswith(refs[0] + ":") for t in i.get("RepoTags", []))
     for i in images:
-        if not refs or any(t == refs[0] or t.startswith(refs[0] + ":") for t in i.get("RepoTags", [])):
+        if wanted(i):
             print(i["Id"])
+elif verb == "rmi":  # as Docker: never an image a container, running or stopped, uses
+    for ref in args[1:]:
+        i = next((i for i in images if ref in (i["Id"], *i.get("RepoTags", []))), None)
+        if i is None or any(c.get("Image") in (i["Id"], *i.get("RepoTags", [])) for c in containers):
+            print(f"Error response from daemon: conflict or no such image: {ref}", file=sys.stderr)
+            sys.exit(1)
+        images.remove(i)
+        with open(path("images.json"), "w") as f:
+            json.dump(images, f)
 elif verb == "image" and args[1] == "inspect":
     found = [next((i for i in images if ref in (i["Id"], *i.get("RepoTags", []))), None) for ref in args[2:]]
     if None in found:
@@ -114,8 +133,9 @@ elif verb == "build":
     code = hook("on-build")
     if code == 0:  # the image is there now, with its tag and labels
         tag = values("--tag")[0]
-        images = [i for i in images if tag not in i.get("RepoTags", [])]
-        images.append({"Id": f"sha256:{len(images) + 1:064x}", "RepoTags": [tag],
+        for i in images:  # the image the tag named before keeps no tag, as Docker leaves it
+            i["RepoTags"] = [t for t in i.get("RepoTags", []) if t != tag]
+        images.append({"Id": f"sha256:{max((int(i['Id'].split(':')[-1], 16) for i in images), default=0) + 1:064x}", "RepoTags": [tag],
                        "Config": {"Labels": dict(v.split("=", 1) for v in values("--label"))}})
         with open(path("images.json"), "w") as f:
             json.dump(images, f)

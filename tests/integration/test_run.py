@@ -666,3 +666,49 @@ def test_a_run_mounts_nothing_of_the_polling_service(sb, run_sh):
     [run] = calls(done, "run")
     sources = [Path(b.split(":")[0]) for b in run["HostConfig"]["Binds"]]
     assert sources and not [s for s in sources if poll == s or poll.is_relative_to(s) or s.is_relative_to(poll)]
+
+
+def test_a_run_removes_the_old_images_and_keeps_the_others(sb, run_sh):
+    """INST-46, INST-136..138 through the stand-in Docker (#357): the image a rebuild untagged, an
+    untagged one and a deleted project's go; the current image, one a container uses, another
+    user's and one built by hand stay."""
+    inputs, uid = "claude-sandbox.inputs", str(os.getuid())
+
+    def built(n, tags, **labels):
+        return {"Id": f"sha256:{n:064x}", "RepoTags": tags, "Config": {"Labels": {inputs: "x", **labels}}}
+    gone = {"kind": "project", "name": "gone", "agent": "claude", "file": str(sb.tmp / "gone.json")}
+    tag = "claude-agent:claude-project-" + hashlib.sha256(b"claude:gone:project").hexdigest()[:12]
+    seeded = [built(0xa1, []),  # untagged: old
+              built(0xa2, [tag], **{f"claude-sandbox.{k}": v for k, v in gone.items()}),  # its file is gone: old
+              built(0xa3, []),  # untagged, but a stopped container uses it
+              built(0xa4, [], **{"claude-sandbox.owner": str(int(uid) + 1)}),  # another user's
+              {"Id": f"sha256:{0xa5:064x}", "RepoTags": ["mine:latest"], "Config": {"Labels": {}}}]  # by hand
+    fake = sb.docker(images=seeded)
+    (fake.dir / "containers.json").write_text(json.dumps([{
+        "Id": "c" * 64, "Name": "/stopped", "Image": f"sha256:{0xa3:064x}", "Config": {"Labels": {}},
+        "State": {"Status": "exited", "Running": False}}]))
+    first = run_sh()
+    assert first.returncode == 0, first.stderr
+    [build] = calls(first, "build")
+    asked = {c[1] for c in calls(first, "rmi")}  # the one in use too, which Docker refuses
+    assert asked == {f"sha256:{n:064x}" for n in (0xa1, 0xa2, 0xa3)}
+    ids = {i["Id"]: i["RepoTags"] for i in json.loads((fake.dir / "images.json").read_text())}
+    assert {f"sha256:{n:064x}" for n in (0xa1, 0xa2)}.isdisjoint(ids)
+    assert {f"sha256:{n:064x}" for n in (0xa3, 0xa4, 0xa5)} <= set(ids)
+    [current] = [i for i, tags in ids.items() if build[3] in tags]
+    # A rebuild moves the tag on: the image it named before is old now, and removed (INST-46).
+    newer = run_sh(config={**BASE, "agentVersion": "1.2.4"})
+    assert newer.returncode == 0, newer.stderr
+    assert ["rmi", current] in calls(newer, "rmi")
+    ids = {i["Id"]: i["RepoTags"] for i in json.loads((fake.dir / "images.json").read_text())}
+    assert current not in ids and any(build[3] in tags for tags in ids.values())
+
+
+def test_the_stand_in_docker_never_hands_out_an_image_id_still_in_use(sb, run_sh):
+    """Regression (#359's review): a new image's Id came from the list's length, which shrinks
+    once old images are removed, so a third build got the Id of the image still there."""
+    for version in ("1.0.0", "1.0.1", "1.0.2"):
+        done = run_sh(config={**BASE, "agentVersion": version})
+        assert done.returncode == 0, done.stderr
+    [current] = json.loads((sb.tmp / "fake-docker" / "images.json").read_text())
+    assert ["rmi", current["Id"]] not in calls(done, "rmi")  # only the old one's, a different Id

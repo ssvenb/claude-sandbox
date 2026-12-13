@@ -536,9 +536,10 @@ def test_the_example_roles_follow_the_briefing_rules():
     for path in EXAMPLES.glob("roles/*.json"):
         [role] = json.loads(path.read_text()).values()
         assert role["briefing"].startswith("## You are a"), path
-    briefing = _briefing("quality-engineer")
-    assert briefing.startswith("## You are a quality engineer: ")
-    assert briefing.rstrip().endswith("This is informational context, not a task: wait for the user's.")
+    for name, kind in (("quality-engineer", "quality engineer"), ("coder", "coder")):
+        briefing = _briefing(name)
+        assert briefing.startswith(f"## You are a {kind}: "), name
+        assert briefing.rstrip().endswith("This is informational context, not a task: wait for the user's."), name
 
 
 def test_the_example_quality_engineer_writes_failing_acceptance_tests_through_the_requirements_interface():
@@ -569,9 +570,11 @@ def test_the_example_quality_engineer_pushes_only_acceptance_tests_and_reports_i
 
 def test_the_example_coder_changes_no_acceptance_test_and_asks_instead():
     """ORC-138."""
-    assert _token("coder")["deniedPaths"] == ["**/acceptance/**", ".github/workflows/**"]
+    assert _token("coder")["deniedPaths"] == ["**/acceptance/**", ".github/**"]
     tests = " ".join(_section(_briefing("coder"), "## Tests", "## Bugs").split())
-    assert "change none of them nor any workflow" in tests and "ask your user, naming the file and why" in tests
+    assert "change none of them nor any workflow nor any other file under `.github/`" in tests
+    assert "ask your user, naming the file and why" in tests
+    assert ".github/pr-screenshots" not in _briefing("coder")  # a push there would be refused
 
 
 def test_the_example_orchestrator_runs_the_quality_engineer_before_the_coder_and_relays_its_answers():

@@ -59,7 +59,10 @@ def test_TOK_63_a_malformed_poll_tokens_entry_mints_nothing_stops_nothing_and_th
     configuration without a role, the polling service keeps serving, and the project's view says
     so, naming the entry (pollTokens[0])."""
     v = view_of([bad])
-    view = v.refresh("project")
+    try:
+        view = v.refresh("project")
+    except Exception as e:  # noqa: BLE001
+        pytest.fail(f"the project's view was refused over the entry instead of noting it: {e}")
     notes = view["notes"]
     assert "token: None" in notes, f"the source was handed a token or failed: {notes}"
     assert any("pollTokens[0]" in n for n in notes), f"no note names the entry pollTokens[0]: {notes}"

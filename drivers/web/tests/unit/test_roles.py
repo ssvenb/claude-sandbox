@@ -152,6 +152,8 @@ def test_the_groups_tokens_without_a_role_are_refused_unless_of_a_roles_tokens_s
     """TOK-57, TOK-54: the group's pollTokens, checked as a role's tokens are (TOK-03, TOK-38),
     naming the entry; github's switch is the group's (GH-01)."""
     (home / "plugins/token-auth/plugin.json").write_text((REPO / "plugins/token-auth/plugin.json").read_text())
+    (home / "plugins/token-auth/github-app").mkdir()
+    (home / "plugins/token-auth/github-app/permissions.json").write_text((REPO / "plugins/token-auth/github-app/permissions.json").read_text())
     (home / "plugins/github/plugin.json").write_text((REPO / "plugins/github/plugin.json").read_text())
     (home / "auth.json").write_text(json.dumps({"coder": {"type": "github-app", "appId": "1"},
                                                 "data": {"type": "gcp-service-account"}}))

@@ -64,7 +64,7 @@ def test_credentials_are_minted_after_the_host_stages_and_mounted_read_only(stag
     root = directory.parent
     assert stage.spec.entries == [f"mount:ro:/run/credentials:{directory}"]
     assert (directory / "one").read_text() == "t-late" and (directory / "two").read_bytes() == b"bytes"
-    assert [oct(p.stat().st_mode & 0o777) for p in (root, directory, directory / "one")] == ["0o700", "0o755", "0o644"]
+    assert [oct(p.stat().st_mode & 0o777) for p in (root, directory, directory / "one")] == ["0o700", "0o700", "0o644"]
     assert log == root / "refresh.log" and log.exists()
     assert f"🔑 Credentials: one two (refresh log: {log})" in capsys.readouterr().out
     stage.finish()

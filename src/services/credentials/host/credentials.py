@@ -55,15 +55,15 @@ def register_credential(helpers, name: str, interval: int, mint) -> None:
 
 def credentials_dir(helpers) -> tuple[Path, Path]:
     """The run's one directory of credentials and its refresh log, made by the first that asks:
-    yours alone on this machine (0700 above it), mounted read-only at /run/credentials, removed once
-    the run is over."""
+    yours alone on this machine (0700, as is the one above it; the container's node has your uid),
+    mounted read-only at /run/credentials, removed once the run is over."""
     made = helpers.spec.state.get(DIRECTORY)
     if made is not None:
         return made
     root = Path(tempfile.mkdtemp(prefix="sandbox-credentials-", dir=helpers.env.get("TMPDIR") or "/tmp"))
     directory = root / "credentials"
     directory.mkdir()
-    directory.chmod(0o755)
+    directory.chmod(0o700)
     log = root / "refresh.log"
     log.touch()
     made = helpers.spec.state[DIRECTORY] = (directory, log)

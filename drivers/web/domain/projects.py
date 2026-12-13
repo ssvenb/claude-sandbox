@@ -75,6 +75,7 @@ def plugin_manifests():
     found = []
     for name, manifest in catalog.plugins():
         meta = _manifest(manifest)
+        meta["settings"] = [with_keys(s, catalog.plugin_root(os.environ) / name) for s in meta.get("settings", [])]
         found.append({"name": name, "description": meta.get("description", ""), "scope": meta["scope"],
                       "enabledBy": "settings" if meta.get("enabledBy") == "settings" else "switch",
                       "requiredAgent": meta.get("requiredAgent"), "example": example.get(name),
@@ -82,6 +83,19 @@ def plugin_manifests():
                       **({"suggest": True} if isinstance(meta.get("suggest"), str) else {}),
                       "settings": meta.get("settings", [])})
     return found
+
+
+def with_keys(spec, home):
+    """A setting with each map's `keysFrom` ([a file of its plugin's, the object in it]) made `keys`:
+    the names its keys may be (token-auth's permissions: GitHub's repository permissions)."""
+    if isinstance(spec.get("keysFrom"), list):
+        file, field = spec["keysFrom"]
+        spec = {**spec, "keys": list(json.loads((home / file).read_text())[field])}
+    if isinstance(spec.get("items"), dict):
+        spec = {**spec, "items": with_keys(spec["items"], home)}
+    if isinstance(spec.get("fields"), list):
+        spec = {**spec, "fields": [with_keys(f, home) for f in spec["fields"]]}
+    return spec
 
 
 def agent_manifests():
@@ -270,6 +284,8 @@ def check_setting(spec, value, where, listed=False):
                     raise ValueError(f"{where}[{i}]: '{item['auth']}' is a {found}, not a {item['kind']}")
         return
     elif kind == "map":
+        if isinstance(value, dict) and "keys" in spec and (unknown := [k for k in value if k not in spec["keys"]]):
+            raise ValueError(f"{where}: no such permission: {', '.join(unknown)}")
         ok = isinstance(value, dict) and all(isinstance(v, (str, int, float)) and not isinstance(v, bool)
                                              and (not spec.get("choices") or v in spec["choices"]) for v in value.values())
         if ok and "keys" in spec and (unknown := [k for k in value if k not in spec["keys"]]):

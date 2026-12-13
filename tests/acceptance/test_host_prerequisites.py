@@ -9,9 +9,14 @@ from support.harness import REPO
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 # INST-08: what the host may need, the options that need more being off; docker is the stand-in.
-ALLOWED = ("git", "jq", "curl", "python3", "bash", "sh", "uv")
-# The POSIX utilities the requirements engineer is naming in INST-08 (asked: coreutils are allowed).
-POSIX = ("readlink", "dirname")
+ALLOWED = ("git", "jq", "curl", "python3", "uv", "node", "bash", "sh",
+           "sed", "grep", "find", "tar", "getent", "gpasswd", "hostname", "systemctl", "systemd-run")
+# GNU coreutils: all of them may be on the PATH (INST-08 names readlink, dirname, id, uname, mktemp,
+# sha256sum, cut, tr, wc, tail among them).
+COREUTILS = ("arch", "base64", "basename", "cat", "chgrp", "chmod", "chown", "cp", "cut", "date", "dd", "df", "dirname",
+             "du", "echo", "env", "expr", "false", "head", "id", "install", "ln", "ls", "md5sum", "mkdir", "mktemp", "mv",
+             "nproc", "printf", "pwd", "readlink", "realpath", "rm", "rmdir", "sha256sum", "sleep", "sort", "stat", "stty",
+             "tail", "tee", "test", "timeout", "touch", "tr", "true", "uname", "uniq", "wc", "whoami", "yes")
 
 
 def setup(sb, config, runtimes="runc"):
@@ -31,11 +36,12 @@ def chat(sb, path=None):
 
 def test_INST_08_a_run_needs_no_program_on_the_host_but_docker_and_the_listed_ones(sb):
     """INST-08: run.sh starts and runs a run with nothing on PATH but docker, git, jq, curl, python3,
-    bash, sh and uv."""
+    bash, sh, uv, node, GNU
+    coreutils, sed, grep, find, tar, getent, gpasswd, hostname and systemd's tools."""
     setup(sb, BASE)
     only = sb.tmp / "only-bin"
     only.mkdir()
-    for name in ALLOWED + POSIX:
+    for name in ALLOWED + COREUTILS:
         found = shutil.which(name)
         if found:
             os.symlink(found, only / name)

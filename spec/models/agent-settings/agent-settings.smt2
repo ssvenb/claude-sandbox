@@ -150,8 +150,8 @@
 (clause SET-63@ac005b0cb0ae (and resumed (not picked-effort) (not (= kept k-all)) (= role-effort s-unset) (= agent claude))
   (effort medium))
 ; Outside the modelled sections, given a clause for SET-75's exception (Web UI › Session chat).
-(clause WEB-219@35792442cf3a (and resumed chat (not offered) role-or-default) (model role))
-(clause WEB-219@35792442cf3a (and resumed chat (not offered) (not role-or-default) (= agent claude)) (model opus))
+(clause WEB-219@46fad68afd9f (and resumed chat (not offered) role-or-default) (model role))
+(clause WEB-219@46fad68afd9f (and resumed chat (not offered) (not role-or-default) (= agent claude)) (model opus))
 
 ; --- Model and reasoning effort --------------------------------------------------------------------------
 

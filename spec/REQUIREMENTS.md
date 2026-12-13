@@ -622,7 +622,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-216** When the user picks a model or an effort in the composer, the session's agent shall run on it from its next turn on.
 - **WEB-217** A model or effort picked in the composer shall change only that session: the web UI shall write nothing of it to `roles.json` and change no other session's model or effort.
 - **WEB-218** If a model or effort pick names one the session's agent does not list, then the web UI server shall refuse it with answer 400 and leave the session's model and effort unchanged.
-- **WEB-219** If a resumed session's agent no longer offers the model the session last ran with (SET-54), then the chat shall show a warning naming that model, and the agent shall run on its role's current model (SET-58), else on its default.
+- **WEB-219** If a resumed session's agent no longer offers the model the session last ran with (SET-75), then the chat shall show a warning naming that model, and the agent shall run on its role's current model (SET-58), else on its default.
 - **WEB-82** When the user clicks the stop button or presses **Esc**, the web UI shall interrupt the agent.
 - **WEB-83** When the user clicks a session whose tab is already open, the web UI shall bring that tab to the front instead of opening a second one.
 - **WEB-84** Every session in the web UI shall be a chat.
@@ -1228,7 +1228,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-81** Where `start_session` names a `branch`, the session it starts shall work on that existing branch of the project's repo and may push to it, as `run.sh --branch` does (GW-05, GW-11), rather than cut a branch of its own.
 - **ORC-82** If `start_session`'s `branch` is not a branch name (1 to 200 letters, digits, `/`, `.`, `_`, `-`; not starting with `-`, `.` or `/`; not ending with `.`, `/` or `.lock`; no `..` or `//`), then the delegation service shall refuse the request.
 - **ORC-84** Where `start_session` names an `effort`, the session it starts shall run its agent at that reasoning effort rather than at its role's (SET-57).
-- **ORC-86** When the orchestrator resumes a session it started with an `effort`, the resumed session shall run its agent at that effort again, unless an effort was picked in the session's composer since (WEB-216): the later pick wins (SET-54).
+- **ORC-86** When the orchestrator resumes a session it started with an `effort`, the resumed session shall run its agent at that effort again, unless an effort was picked in the session's composer since (WEB-216): the later pick wins (SET-75).
 - **ORC-85** If `start_session`'s `effort` is not one of `low`, `medium`, `high`, `xhigh`, `max`, then the delegation service shall refuse the request.
 - **ORC-57** The `read_session` tool shall return a `next` value saying where to continue reading from.
 - **ORC-94** When the orchestrator calls `delete_session` with the id of a session it started, the delegation service shall delete that session as the dashboard's **Delete** does (WEB-104): stop it if it still runs and remove it from the session list.

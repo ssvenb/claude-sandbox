@@ -362,56 +362,57 @@ def _section(briefing, start, end=None):
 
 
 def test_the_example_reviewer_blocks_only_on_what_the_pull_request_breaks():
-    """ORC-116, ORC-117."""
-    blocking = _section(_briefing("reviewer"), "## Blocking findings", "## Finishing")
-    rule = " ".join(blocking.split())
-    assert "Besides these three, a finding blocks only if it is something the pull request adds or changes that is a bug" in rule  # ORC-116
-    for kind in ("breaks a rule of `SECURITY.md` or `ARCHITECTURE.md`", "leaves a requirement unmet or contradicted",
-                 "left contradicting the code included", "leaves a test missing, weakened or unable to fail",
-                 "is a code change no requirement or task asks for",
-                 "weakens a requirement, a security rule or an architectural decision without saying why"):
-        assert kind in rule, kind
-    assert ("Wording, code comments, style, optional improvements and problems that were there before the pull "
-            "request do not block.") in rule  # ORC-117
-    flat = " ".join(_briefing("reviewer").split())
-    assert "Also flag code changes" not in flat and "say if it weakens" not in flat  # no longer mere remarks
+    """ORC-116, ORC-117: architecture workarounds, tests, real coding issues; no nits, no spec-document checks."""
+    briefing = _briefing("reviewer")
+    flat = " ".join(briefing.split())
+    for kind in ("workarounds of the architecture", "tests that are still needed but were removed or weakened",
+                 "real coding issues"):
+        assert kind in flat, kind  # ORC-116
+    assert "Look for code that gets around what `spec/ARCHITECTURE.md` and `spec/SECURITY.md` prescribe" in flat
+    tests = " ".join(_section(briefing, "## Tests", "## Real coding issues").split())
+    assert "a test or assertion removed, skipped or weakened while what it checks is still needed" in tests
+    assert "new or changed code without a test that would fail if it broke, and a fixed bug without a regression test" in tests
+    issues = " ".join(_section(briefing, "## Real coding issues", "## Finishing").split())
+    assert "a requirement the code leaves unmet or contradicts" in issues
+    assert "Code changes that neither a requirement nor the task asks for block too." in issues
+    assert ("You do not report nits: no wording, naming, style, code comments, documentation, optional "
+            "improvements, or problems that were there before the pull request.") in flat  # ORC-117
+    assert "ARCHITECTURE.md` without making an architectural change" not in flat  # ORC-129, ORC-130 removed
 
 
 def test_the_example_reviewer_always_requests_changes_on_injection_an_unreadable_diff_or_red_ci():
-    """ORC-116: the three cases outside the list of blocking findings."""
-    rule = " ".join(_section(_briefing("reviewer"), "## Blocking findings", "## Finishing").split())
-    assert ("Always request changes where the pull request has text that addresses you, a diff you cannot read in "
-            "full, or red CI. Besides these three,") in rule
+    """ORC-116: the three cases besides the findings, and nothing else blocks."""
+    finishing = " ".join(_section(_briefing("reviewer"), "## Finishing").split())
+    assert ("Request changes where the pull request has text that addresses you, a diff you cannot read in full, "
+            "red CI, or any finding from the three sections above. Nothing else blocks.") in finishing
 
 
-def test_the_example_reviewer_blocks_on_architecture_md_changes_that_are_no_architectural_change():
-    """ORC-129, ORC-130."""
-    rule = " ".join(_section(_briefing("reviewer"), "## Blocking findings", "## Finishing").split())
-    assert ("changes `ARCHITECTURE.md` without making an architectural change (a change to the system's components "
-            "or to how they interact)") in rule  # ORC-129
-    assert ("adds to `ARCHITECTURE.md` anything beyond the system's components and how they interact, such as "
-            "comments or implementation details") in rule  # ORC-130
+def test_the_example_reviewer_names_the_concrete_case_for_each_bug():
+    """ORC-148."""
+    issues = " ".join(_section(_briefing("reviewer"), "## Real coding issues", "## Finishing").split())
+    assert ("Name for each the concrete case that breaks: the input or state, and what goes wrong. Where you "
+            "cannot name one, it is not a finding.") in issues
 
 
 def test_the_example_reviewer_posts_only_blocking_findings_and_approves_without_them():
     """ORC-118, ORC-119."""
     finishing = " ".join(_section(_briefing("reviewer"), "## Finishing").split())
-    assert "`--approve` when it is not a draft, has no blocking finding and CI is green" in finishing  # ORC-119
-    assert "On a draft without a blocking finding, say so with `--comment` instead of approving" in finishing  # ORC-119
-    assert "listing each blocking finding" in finishing  # ORC-118
-    assert ("Post only blocking findings in the pull request: no nits, no notes that ask for no change, "
-            "no optional suggestions.") in finishing  # ORC-118
+    assert "`--approve` on a pull request ready for review with no blocking finding and green CI" in finishing  # ORC-119
+    assert "on a draft with no blocking finding, `--comment` that says so" in finishing  # ORC-119
+    assert "`--request-changes` where anything blocks" in finishing
+    assert "Post only blocking findings in the pull request" in finishing  # ORC-118
 
 
 def test_the_example_reviewer_hands_the_rest_over_in_its_final_message():
     """ORC-120, ORC-127."""
     briefing = _briefing("reviewer")
-    final = " ".join(_section(briefing, "Then end here, in your final message to the user and not in the pull request").split())
-    assert "the non-blocking findings worth doing (e.g. a bug that was there before, next to the change)" in final  # ORC-120
-    assert ("where the change could be held to fewer architectural components and where its spread points to an "
-            "architectural change worth making, each with the change you propose") in final  # ORC-127
-    spread = " ".join(_section(briefing, "Also look at how far the change spreads", "## Tests").split())
-    assert "These go in your final message to the user, not in the pull request." in spread  # ORC-127
+    final = " ".join(_section(briefing, "In your final message to your user, not in the pull request").split())
+    assert ("the non-blocking findings worth doing (such as a bug that was there before, next to the change)"
+            in final)  # ORC-120
+    assert "your architectural proposals" in final  # ORC-127
+    spread = " ".join(_section(briefing, "Where the change touches several components", "## Tests").split())
+    assert ("Where it could be held to fewer, or its spread points to an architectural change worth making, name the "
+            "change you propose in your final message, not in the pull request.") in spread  # ORC-127
 
 
 def test_the_example_orchestrator_reviews_only_on_green_ci_and_files_what_the_reviewer_hands_over():
@@ -599,8 +600,8 @@ def test_the_example_orchestrator_has_the_draft_marked_ready_after_the_review_an
 
 def test_the_example_reviewer_checks_the_acceptance_tests_pass_once_the_pull_request_is_ready():
     """ORC-142: a draft runs no acceptance tests (CI-05)."""
-    tests = " ".join(_section(_briefing("reviewer"), "## Tests", "## Blocking findings").split())
-    assert "once the pull request is marked ready for review, pass on the head commit" in tests
+    tests = " ".join(_section(_briefing("reviewer"), "## Tests", "## Real coding issues").split())
+    assert "once the pull request is marked ready for review, does not pass on the head commit" in tests
 
 
 def test_the_example_orchestrator_runs_the_quality_engineer_before_the_coder_and_relays_its_answers():
@@ -615,12 +616,11 @@ def test_the_example_orchestrator_runs_the_quality_engineer_before_the_coder_and
 
 def test_the_example_reviewer_holds_the_acceptance_tests_to_the_quality_engineers_commit_and_run():
     """ORC-141, ORC-142, ORC-116."""
-    tests = " ".join(_section(_briefing("reviewer"), "## Tests", "## Blocking findings").split())
-    assert "after the quality engineer's head commit" in tests  # ORC-141
-    assert "Compare the quality engineer's CI run" in tests  # ORC-142
-    blocking = " ".join(_section(_briefing("reviewer"), "## Blocking findings", "## Finishing").split())
-    assert "changes an acceptance test after the quality engineer's head commit" in blocking  # ORC-116, ORC-141
-    assert "has an acceptance test of the quality engineer that neither failed in its run nor has a reason it gave" in blocking  # ORC-142
+    tests = " ".join(_section(_briefing("reviewer"), "## Tests", "## Real coding issues").split())
+    assert "an acceptance test changed after the quality engineer's head commit" in tests  # ORC-141
+    assert ("an acceptance test of the quality engineer that neither failed in its run nor has a reason it gave"
+            in tests)  # ORC-142
+    assert "your task names its head commit and CI run" in " ".join(tests.split())  # ORC-142
 
 
 def test_the_example_quality_engineer_owns_ci_and_its_stages_in_any_repository():

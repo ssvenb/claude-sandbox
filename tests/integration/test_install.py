@@ -754,6 +754,24 @@ def test_a_project_is_configured_in_its_group_which_is_added_once(host):
     assert (config / "projects/app.json").read_text() == '{"group": "work"}'
 
 
+def test_a_project_and_its_group_go_into_the_settings_directory_SANDBOX_SETTINGS_DIR_names(host):
+    """SET-31, CFG-01 (INST-28): with SANDBOX_SETTINGS_DIR naming another directory, --project's file
+    and --group's entry in settings.json are written there; under ~/.config/claude-sandbox only the
+    host services' environment file (INST-88)."""
+    host.stub("jq", 'exec /usr/bin/jq "$@"\n')
+    host.stub("git", 'echo https://github.com/o/app.git\n')  # `remote get-url origin`
+    (checkout := host.tmp / "app").mkdir()
+    settings = host.tmp / "settings-dir"
+    done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", "--group", "work", "--project", checkout,
+                    env={"SANDBOX_SETTINGS_DIR": str(settings)})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert json.loads((settings / "projects/app.json").read_text()) == {
+        "group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/app.git"}}}
+    assert json.loads((settings / "settings.json").read_text())["groups"] == ["work"]
+    default = host.tmp / "home/.config/claude-sandbox"
+    assert sorted(p.name for p in default.iterdir()) == ["environment"]
+
+
 def test_a_project_without_a_group_stops_before_anything_changes(host):
     (checkout := host.tmp / "app").mkdir()
     done = host.install("--project", checkout)

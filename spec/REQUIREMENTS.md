@@ -1410,18 +1410,19 @@ the `status` tool says so, and says when it has room again.
 ```
 
 - **VM-52** The gcp-vm plugin shall give the agent `gcp-vm` MCP tools `start` and `status`.
-- **VM-53** When the agent calls `start` while no earlier start runs and the run has no VM, the gcp-vm plugin shall run `vm up` in the background and return at once, saying that the VM is starting.
-- **VM-109** When the agent calls `start` while an earlier start still runs or the run has its VM, the gcp-vm plugin shall start nothing and say that the VM is starting, or that it is up.
-- **VM-54** When the agent calls `status`, the gcp-vm plugin shall say that the VM is up (with what `vm status` says of it), that it is still starting (with the seconds so far), that there is none, or why the last start failed.
-- **VM-66** While the last start failed for lack of quota (`vm up` exited 3) and the run has no VM, when the agent calls `status`, the gcp-vm plugin shall run `vm quota` and say either that there is room and to call `start` again, or that there is still none and to call `status` again in about a minute.
-- **VM-110** While the last start failed for lack of room in every zone (`vm up` exited 4) and the run has no VM, when the agent calls `status`, the gcp-vm plugin shall say to call `start` again in a few minutes.
+- **VM-53** When the agent calls `start` while no earlier start runs and the broker says that the run has no VM, the gcp-vm plugin shall run `vm up` in the background and return at once, saying that the VM is starting.
+- **VM-109** When the agent calls `start` while an earlier start still runs, or the broker says that the run has its VM, the gcp-vm plugin shall start nothing and say that the VM is starting (an earlier start runs), or else that it is up.
+- **VM-127** If the agent calls `start` or `status` while no earlier start runs and the broker does not answer, then the gcp-vm plugin shall start nothing and return an error saying that the broker did not answer.
+- **VM-54** When the agent calls `status`, the gcp-vm plugin shall say that the VM is still starting (with the seconds so far) while an earlier start runs, and otherwise that the VM is up (with what `vm status` says of it), that there is none, or why the last start failed.
+- **VM-66** While the last start failed for lack of quota (`vm up` exited 3), when the agent calls `status` and the broker says that the run has no VM, the gcp-vm plugin shall run `vm quota` and say either that there is room and to call `start` again, or that there is still none and to call `status` again in about a minute.
+- **VM-110** While the last start failed for lack of room in every zone (`vm up` exited 4), when the agent calls `status` and the broker says that the run has no VM, the gcp-vm plugin shall say to call `start` again in a few minutes.
 - **VM-55** The gcp-vm plugin shall let the agent reach the VM with `ssh vm` (and `scp`, `rsync -e ssh`) as the user `agent`, with sudo.
 - **VM-56** The gcp-vm plugin shall describe what the VM is, how it is reached and how long it lives in the `start` and `status` tools' descriptions, not in the agent's briefing.
 - **VM-57** Where the project's `briefing` setting is set, the gcp-vm plugin shall add its words to both tools' descriptions.
 
 #### Broker
 
-- **VM-58** When a run starts, the gcp-vm plugin shall stop a broker of the same run that still runs (which deletes its VM, VM-81) and start one broker for the run on the host.
+- **VM-58** When a run starts that none of VM-111..VM-115, VM-97 and SEC-74 has stopped, the gcp-vm plugin shall stop a broker of the same run that still runs (which deletes its VM, VM-81) and start one broker for the run on the host.
 - **VM-60** The gcp-vm plugin shall put a `vm` command on the agent's PATH that asks the broker.
 - **VM-111** If the authentication `auth` names has no `serviceAccount` of the form `…@….gserviceaccount.com`, then the run shall stop with an error message naming the authentication, before it starts the broker.
 - **VM-112** If `region` is not a region's name (letters, a `-`, letters and then digits, as `europe-west4`), then the run shall stop with an error message saying to set it in the project group's settings, before it starts the broker.
@@ -1445,8 +1446,8 @@ the `status` tool says so, and says when it has room again.
 #### Zones
 
 - **VM-67** The gcp-vm plugin shall run VMs in a `region`, not a zone: `vm up` shall list the region's zones that are `UP` and try them in name order, creating the VM in the first with room for the machine type.
-- **VM-123** If no zone of the region is `UP`, then `vm up` shall create nothing and exit 1 with an error message naming the region.
-- **VM-124** If no zone of the region offers the machine type, then `vm up` shall create nothing and exit 1 with an error message naming the machine type.
+- **VM-123** If no zone of the region is `UP`, then `vm up` shall create nothing and exit 1 with an error message naming the region, before its quota check.
+- **VM-124** If no zone of the region offers the machine type, then `vm up` shall create nothing and exit 1 with an error message naming the machine type, before it checks the quota.
 - **VM-68** If creating the VM in a zone fails because the zone is out of the machine type (`ZONE_RESOURCE_POOL_EXHAUSTED`, a stockout, or the type not offered there), then the broker shall delete what it made there and `vm up` shall try the next zone.
 - **VM-69** If creating the VM in a zone fails for another reason (a permission, the quota, VM-119's time-outs), then the broker shall delete what it made there and `vm up` shall try no other zone.
 - **VM-70** If no zone of the region has room for the machine type, then `vm up` shall exit 4 with an error message giving each zone's answer.
@@ -1538,7 +1539,7 @@ resource.name.extract("/disks/{name}").startsWith("sandbox-vm-")
 - **VM-104** The gcp-vm plugin shall require the VM image to have systemd and Google's guest agent (which runs the startup script that installs the SSH keys, and publishes the VM's host keys as guest attributes).
 - **VM-96** The gcp-vm plugin shall require a machine type that supports nested virtualization (N1, N2, N2D, C2, C3, …; not E2 or Arm).
 - **VM-105** The gcp-vm plugin shall require the organization policy `constraints/compute.disableNestedVirtualization` not to be enforced.
-- **VM-106** The broker shall log to `$TMPDIR/gcp-vm-<uid>/<RUN_ID>/broker.log` (`/tmp` where `TMPDIR` is unset), which goes with the run's directory when the run ends.
+- **VM-106** The broker shall log to `$TMPDIR/gcp-vm-<uid>/<RUN_ID>/broker.log` (`/tmp` where `TMPDIR` is unset), which is deleted with the run's directory (SEC-73).
 
 ### agent-status
 
@@ -1598,6 +1599,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-35** The chat bridge's model shall name as its modelled section REQUIREMENTS.md's Agents › claude › Chat bridge.
 - **SPEC-36** The orchestrator's model shall name as its modelled sections REQUIREMENTS.md's Plugins › orchestrator, › orchestrator › Orchestrator runs, › Tools, › Delegation service and › Sessions it starts, and SECURITY.md's Plugins › orchestrator.
 - **SPEC-37** The example roles' model shall name as its modelled section REQUIREMENTS.md's Plugins › orchestrator › Example roles.
+- **SPEC-38** The gcp-vm plugin's model shall name as its modelled sections REQUIREMENTS.md's Plugins › gcp-vm, › gcp-vm › VM and agent tools, › gcp-vm › Broker, › gcp-vm › Zones, › gcp-vm › Web UI, › gcp-vm › SSH, › gcp-vm › VM lifetime, › gcp-vm › VM service account and › gcp-vm › Setup and required permissions, and SECURITY.md's Plugins › gcp-vm.
 - **SPEC-10** When a pull request changes REQUIREMENTS.md, SECURITY.md, a model, the model check's code or its workflow, CI shall run the model check, and on no other pull request.
 - **SPEC-11** If the model check fails, then CI shall fail the pull request's check.
 - **SPEC-23** If the solver has not answered a query within 60 seconds, then the model check shall stop it and fail, naming the query's requirement IDs.

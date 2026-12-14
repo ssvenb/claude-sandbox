@@ -103,7 +103,7 @@ def test_TOK_02_tokens_are_minted_on_the_host_from_the_authentication_whose_key_
                                       for f in done.seen["files"].values())
 
 
-# --- TOK-03, TOK-63: one entry per kind, each naming an authentication of its kind ----------------
+# --- TOK-03, TOK-66: one entry per kind, each naming an authentication of its kind ----------------
 
 @pytest.mark.parametrize("entries, named", [
     ([GH, {"kind": "github-app", "auth": "reviewer"}], ["reviewer", "tokens[1]"]),
@@ -111,8 +111,8 @@ def test_TOK_02_tokens_are_minted_on_the_host_from_the_authentication_whose_key_
     ([{"kind": "github-app", "auth": "ghost"}], ["ghost"]),
     ([{"kind": "gcp-service-account", "auth": "coder"}], ["coder"]),
 ], ids=["second-of-a-kind", "unknown-kind", "no-such-authentication", "authentication-of-another-kind"])
-def test_TOK_63_a_wrong_list_of_token_entries_stops_the_run_naming_it_before_any_host_stage(run, entries, named):
-    """TOK-03, TOK-63."""
+def test_TOK_66_a_wrong_list_of_token_entries_stops_the_run_naming_it_before_any_host_stage(run, entries, named):
+    """TOK-03, TOK-66."""
     done = run(config=run.tokens(*entries, github=True))
     stopped_early(done)
     assert any(n in done.stderr for n in named), done.stderr
@@ -268,22 +268,22 @@ def test_TOK_38_a_wrong_access_or_permissions_stops_the_run_naming_what_is_wrong
     assert named in done.stderr, done.stderr
 
 
-# --- TOK-64: the App's key ---------------------------------------------------------------------------
+# --- TOK-67: the App's key ---------------------------------------------------------------------------
 
-def test_TOK_64_a_github_app_authentication_without_its_private_key_stops_the_run_naming_it(run, github_api):
+def test_TOK_67_a_github_app_authentication_without_its_private_key_stops_the_run_naming_it(run, github_api):
     github_api.key("coder").unlink()
     done = run(config=run.tokens(GH))
     assert done.returncode != 0 and done.build is None and "'coder'" in done.stderr, done.stderr
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
-def test_TOK_64_a_private_key_the_user_cannot_read_stops_the_run_naming_the_authentication(run, github_api):
+def test_TOK_67_a_private_key_the_user_cannot_read_stops_the_run_naming_the_authentication(run, github_api):
     github_api.key("coder").chmod(0)
     done = run(config=run.tokens(GH))
     assert done.returncode != 0 and done.build is None and "'coder'" in done.stderr, done.stderr
 
 
-# --- TOK-21, TOK-33, TOK-60, TOK-66: what the token interface answers a run --------------------
+# --- TOK-21, TOK-33, TOK-60, TOK-69: what the token interface answers a run --------------------
 
 def test_TOK_21_a_runs_github_token_is_minted_on_request_scoped_to_its_repo_with_its_entrys_permissions(run, github_api):
     done = run.ok(run(config=run.tokens({**GH, "access": "review"}), PROBE_ASK="github-app:repo github-app:repo"))
@@ -324,7 +324,7 @@ def test_TOK_60_what_the_runs_github_token_is_granted_is_answered_capped_minting
     assert github_api.minted() == []
 
 
-def test_TOK_66_a_project_groups_run_mints_its_github_token_from_the_apps_first_installation_for_every_repo(run, github_api):
+def test_TOK_69_a_project_groups_run_mints_its_github_token_from_the_apps_first_installation_for_every_repo(run, github_api):
     github_api.order = [9, 7]
     done = run.ok(run("--group", "test", config=run.tokens({**GH, "access": "write"}, repo=""), PROBE_ASK="github-app:repo"))
     assert run.answer(done, "repo")["token"].startswith("ghs_9_")
@@ -409,13 +409,13 @@ def test_TOK_17_the_run_shows_its_refresh_logs_path_when_it_first_mints_its_toke
     assert os.path.basename(path) == "refresh.log"
 
 
-# --- TOK-65: a gcp-service-account authentication ------------------------------------------------------
+# --- TOK-68: a gcp-service-account authentication ------------------------------------------------------
 
 @pytest.mark.parametrize("data, named", [
     ({"serviceAccount": "me@gmail.com"}, "'data'"),
     ({"serviceAccount": "123-compute@developer.gserviceaccount.com"}, "'data'"),  # no project to tell
 ], ids=["not-a-service-account", "no-project"])
-def test_TOK_65_a_wrong_gcp_service_account_authentication_stops_the_run_naming_it(run, sb, data, named):
+def test_TOK_68_a_wrong_gcp_service_account_authentication_stops_the_run_naming_it(run, sb, data, named):
     auth = json.loads((sb.tmp / "auth.json").read_text())
     auth["data"] = {"type": "gcp-service-account", **data}
     (sb.tmp / "auth.json").write_text(json.dumps(auth))
@@ -424,7 +424,7 @@ def test_TOK_65_a_wrong_gcp_service_account_authentication_stops_the_run_naming_
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
-def test_TOK_65_a_credential_file_that_cannot_be_read_stops_the_run_naming_the_authentication(run, sb):
+def test_TOK_68_a_credential_file_that_cannot_be_read_stops_the_run_naming_the_authentication(run, sb):
     auth = json.loads((sb.tmp / "auth.json").read_text())
     auth["data"] = {"type": "gcp-service-account", "serviceAccount": "sa@proj.iam.gserviceaccount.com"}
     (sb.tmp / "auth.json").write_text(json.dumps(auth))
@@ -436,7 +436,7 @@ def test_TOK_65_a_credential_file_that_cannot_be_read_stops_the_run_naming_the_a
     assert done.returncode != 0 and done.build is None and "'data'" in done.stderr, done.stderr
 
 
-def test_TOK_65_a_compute_default_service_account_with_its_project_is_taken(run, sb):
+def test_TOK_68_a_compute_default_service_account_with_its_project_is_taken(run, sb):
     root = run.copy_plugin("token-auth")
     (root / "gcp-service-account/mint.py").write_text('#!/bin/sh\necho ya29.x\n')
     auth = json.loads((sb.tmp / "auth.json").read_text())

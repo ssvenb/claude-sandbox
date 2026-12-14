@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › token-auth › Choosing a role's GitHub permissions
-(TOK-41..TOK-52, TOK-62, TOK-67, TOK-68): the settings form in a real browser, a role's github-app
+(TOK-41..TOK-52, TOK-62, TOK-70, TOK-71): the settings form in a real browser, a role's github-app
 token for project group "work" (whose projects' repos are acme/widgets and other/thing) and the
 group's own token without a role, the server asking a stand-in GitHub (conftest.py)."""
 import json
@@ -72,16 +72,16 @@ def test_TOK_52_TOK_42_an_unset_tokens_boxes_are_its_access_and_the_first_change
     assert saved_permissions(settings) == {**REVIEW, "pages": "read"}
 
 
-def test_TOK_45_TOK_46_TOK_68_a_box_ticked_or_unticked_sets_its_permission(settings):
+def test_TOK_45_TOK_46_TOK_71_a_box_ticked_or_unticked_sets_its_permission(settings):
     settings.role({**GH, "permissions": {"contents": "write", "pages": "write", "pull_requests": "read"}})
     settings.open_role()
     box(settings, ROLE, "issues", "write").check()            # TOK-45: Write ticks Read too
     assert boxes(settings, ROLE, "issues") == (True, True)
     box(settings, ROLE, "pages", "read").uncheck()            # TOK-46: unticking Read unticks Write
     assert boxes(settings, ROLE, "pages") == (False, False)
-    box(settings, ROLE, "contents", "write").uncheck()        # TOK-68: unticking Write leaves read
+    box(settings, ROLE, "contents", "write").uncheck()        # TOK-71: unticking Write leaves read
     assert boxes(settings, ROLE, "contents") == (True, False)
-    box(settings, ROLE, "checks", "read").check()             # TOK-68: ticking Read sets read
+    box(settings, ROLE, "checks", "read").check()             # TOK-71: ticking Read sets read
     assert boxes(settings, ROLE, "checks") == (True, False)
     settings.save()
     assert saved_permissions(settings) == {"contents": "read", "pull_requests": "read", "issues": "write", "checks": "read"}
@@ -135,7 +135,7 @@ def test_TOK_49_without_the_apps_key_the_form_says_why_and_lists_the_tokens_perm
     assert boxes(settings, ROLE, "contents") == (True, False)
 
 
-def test_TOK_67_a_groups_token_without_a_role_asks_github_nothing_and_lists_its_own_permissions(settings):
+def test_TOK_70_a_groups_token_without_a_role_asks_github_nothing_and_lists_its_own_permissions(settings):
     settings.group({**GH, "permissions": {"issues": "read", "pull_requests": "write"}})
     settings.open_group()
     card = "plugin-token-auth"

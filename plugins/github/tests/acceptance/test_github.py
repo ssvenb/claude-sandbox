@@ -36,7 +36,7 @@ def test_GH_03_the_runs_github_tokens_are_minted_as_its_credentials_and_mounted_
     assert "🔑 Credentials: github-token github-token-all github-permissions" in done.stdout  # refreshed as the run's (TOK-14)
 
 
-def test_GH_03_TOK_66_a_project_groups_run_gets_its_github_tokens_mounted_too(run):
+def test_GH_03_TOK_69_a_project_groups_run_gets_its_github_tokens_mounted_too(run):
     done = run(config(repo="", **TOKENS), "--group", "test")
     assert done.returncode == 0, done.stderr
     assert set(done.seen or {}) == {"github-token", "github-token-all", "github-permissions"}

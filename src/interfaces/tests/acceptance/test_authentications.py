@@ -1,0 +1,481 @@
+"""Acceptance tests of REQUIREMENTS.md's Authentications › The authentication file, › Authentication
+types and › Authentication settings, and SECURITY.md's Authentications (AUTH-05): a run, as a
+session starts it (the driver interface's run of a checkout), and the project's view, as the polling
+service composes it.
+
+Each test runs a copy of this checkout with plugins of its own beside the shipped ones (the sandbox
+runs plugin code only from the checkout it runs from: SEC-28). The settings directory is the test's
+own (`SANDBOX_SETTINGS_DIR`, where the run's other files are too); `~/.config/claude-sandbox`, the
+default one, is a link to it, so that only the tests of where the file is read from (AUTH-01,
+AUTH-02, AUTH-24) depend on the variable. A plugin of the test's records the environment of its host
+stage (`.seen`), so what an authentication setting filled is read there."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from support.harness import REPO, FakeDocker
+from support.plugins import view_env, view_of
+
+from interfaces.driver.host import views
+
+BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
+TOK = {"tok": {"type": "claude-token", "token": "t"}}
+
+# What a run reads of its checkout; the copy's .venv is this one's.
+PARTS = ("src", "plugins", "agents", "drivers/cli", "Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock")
+IGNORE = shutil.ignore_patterns("__pycache__", "tests", "node_modules", ".venv", "dist")
+
+# A plugin's host stage writing its environment to $LOG (a JSON line per stage), and its view's
+# source saying the same as a note.
+RECORDER = '''
+import json, os
+
+def register(api):
+    api.on_start(start)
+    api.source("seen", 60, seen)
+
+def start(run):
+    with open(run.env["LOG"], "a") as f:
+        f.write(json.dumps({"plugin": os.path.basename(run.env.get("PLUGIN_DIR", "")), "env": dict(run.env)}) + "\\n")
+
+def seen(view):
+    return {"notes": ["seen " + json.dumps({k: v for k, v in view.env.items() if k.startswith("LIST_")})]}
+'''
+
+# The type the test's plugin "widget" takes: two required fields (one a file), three optional (one a
+# file), a secret.
+WIDGET_KEY = {"required": ["key", "keyFile"], "optional": ["host", "port", "certFile"], "secrets": ["key"]}
+FILLS = {"key": "WIDGET_KEY", "host": "WIDGET_HOST", "port": "WIDGET_PORT", "keyFile": "WIDGET_KEY_FILE",
+         "certFile": "WIDGET_CERT_FILE"}
+
+
+def widget_setting(**more):
+    return {"key": "auth", "env": "WIDGET_AUTH", "type": "auth", "auth": "widget-key", "label": "Widget",
+            "fills": FILLS, **more}
+
+
+class Done:
+    """A run, done: its exit status, what it said (`said`), the environment of each of the test's
+    plugins' host stages (`seen`: plugin → env) and whether a sandbox was created (`created`)."""
+
+    def __init__(self, proc, calls, log: Path):
+        self.returncode, self.said = proc.returncode, proc.stdout + proc.stderr
+        lines = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        self.seen = {line["plugin"]: line["env"] for line in lines}
+        self.created = any(c[0] == "create" for c in calls)
+
+    def ok(self) -> "Done":
+        assert self.returncode == 0, f"exit {self.returncode}:\n{self.said}"
+        return self
+
+    def stopped(self, *named) -> "Done":
+        """Stopped before its host stages ran, saying each of `named`."""
+        assert self.returncode != 0, f"the run went on:\n{self.said}"
+        assert not self.seen, f"a host stage ran: {sorted(self.seen)}"
+        assert not self.created, "a sandbox was created"
+        for text in named:
+            assert text in self.said, f"{text!r} is not in what the run said:\n{self.said}"
+        return self
+
+
+@pytest.fixture
+def authed(sb, short_tmp, monkeypatch):
+    """A checkout of the test's own and its settings directory (sb.tmp): `.plugin(name, manifest)`
+    adds a recording plugin to it, `.auth(entries)` writes auth.json (the agent's "tok" in it too),
+    `.file(entry, field, data)` an entry's file at its place, `.run(config, *args, **env)` a run and
+    `.view(config, **env)` the project's view."""
+    root = sb.tmp / "checkout"
+    for part in PARTS:
+        source = REPO / part
+        if source.is_dir():
+            shutil.copytree(source, root / part, symlinks=True, ignore=IGNORE)
+        else:
+            (root / part).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, root / part)
+    (root / ".venv").symlink_to(REPO / ".venv")
+    monkeypatch.setattr(views, "JOB", [sys.executable, "-I", str(root / "src/interfaces/driver/host/views.py"), "job"])
+    sb.docker()
+    sb.env["TMPDIR"] = str(short_tmp)
+    settings = sb.tmp
+    (sb.home / ".config").mkdir()
+    (sb.home / ".config/claude-sandbox").symlink_to(settings)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(settings)
+    log = sb.tmp / "seen.jsonl"
+
+    class Authed:
+        dir = settings
+        checkout = root
+
+        @staticmethod
+        def plugin(name, settings=(), auth_types=None, **manifest):
+            d = root / "plugins" / name
+            d.mkdir()
+            declared = {"title": name, "priority": 50, "scope": "project", "settings": list(settings), **manifest}
+            if auth_types is not None:
+                declared["authTypes"] = auth_types
+            (d / "plugin.json").write_text(json.dumps(declared))
+            (d / "plugin.py").write_text(RECORDER)
+            return d
+
+        @staticmethod
+        def widget(**setting):
+            """The plugin "widget", declaring widget-key, with the auth setting WIDGET_AUTH."""
+            return Authed.plugin("widget", [widget_setting(**setting)], {"widget-key": WIDGET_KEY})
+
+        @staticmethod
+        def auth(entries, mode=0o600, at=None):
+            path = Path(at or settings / "auth.json")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(entries if isinstance(entries, str) else json.dumps({**TOK, **entries}))
+            path.chmod(mode)
+            return path
+
+        @staticmethod
+        def file(entry, field, data="-----BEGIN PRIVATE KEY-----\nk\n"):
+            path = settings / "auth-files" / entry / field
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(data)
+            path.chmod(0o600)
+            return path
+
+        @staticmethod
+        def run(config, *args, **env):
+            log.unlink(missing_ok=True)
+            sb.config({**BASE, **config})
+            (sb.tmp / "fake-docker/calls.jsonl").unlink(missing_ok=True)
+            done = subprocess.run([sys.executable, str(root / "src/interfaces/driver/host/__main__.py"), *args],
+                                  cwd=sb.cwd, env=sb._env({"LOG": str(log), **env}), capture_output=True, text=True,
+                                  timeout=120, check=False)
+            return Done(done, FakeDocker(sb.tmp / "fake-docker").calls(), log)
+
+        @staticmethod
+        def view(config, **env):
+            sb.config({**BASE, **config})
+            said = view_of(view_env(sb, {"LOG": str(log), **env}))
+            notes = [n.removeprefix("seen ") for n in said["notes"] if n.startswith("seen ")]
+            assert notes, f"the recording plugin's source said nothing: {said['notes']}"
+            return json.loads(notes[0])
+    return Authed
+
+
+def on(name, **settings):
+    return {"plugins": {name: {"enabled": True, **settings}}}
+
+
+def same(a, b) -> bool:
+    return a is not None and Path(a).resolve() == Path(b).resolve()
+
+
+# --- the authentication file (AUTH-01, AUTH-02, AUTH-03, AUTH-04, AUTH-25, AUTH-28, AUTH-05) ---------
+
+def test_AUTH_01_a_run_takes_its_authentication_from_auth_json_in_the_settings_directory(sb, authed):
+    """AUTH-01: the entry a setting names is read from `auth.json` in the settings directory
+    (SANDBOX_SETTINGS_DIR), not from the default one's."""
+    authed.widget()
+    authed.auth({"w1": {"type": "widget-key", "key": "from-the-settings-dir"}})
+    (sb.home / ".config/claude-sandbox").unlink()
+    authed.auth({"w1": {"type": "widget-key", "key": "from-home"}}, at=sb.home / ".config/claude-sandbox/auth.json")
+    done = authed.run(on("widget", auth="w1"), SANDBOX_AUTH_FILE=None).ok()
+    assert done.seen["widget"].get("WIDGET_KEY") == "from-the-settings-dir"
+
+
+def test_AUTH_02_without_SANDBOX_SETTINGS_DIR_the_file_is_in_the_default_directory(sb, authed):
+    """AUTH-02: SANDBOX_SETTINGS_DIR unset, the settings directory is ~/.config/claude-sandbox."""
+    authed.widget()
+    authed.auth({"w1": {"type": "widget-key", "key": "from-the-default-dir"}})
+    done = authed.run(on("widget", auth="w1"), SANDBOX_SETTINGS_DIR=None, SANDBOX_AUTH_FILE=None).ok()
+    assert done.seen["widget"].get("WIDGET_KEY") == "from-the-default-dir"
+
+
+def test_AUTH_02_SANDBOX_AUTH_FILE_names_no_authentication_file(sb, authed):
+    """AUTH-02: the authentication file's path comes from no other variable: SANDBOX_AUTH_FILE
+    naming another file is not honoured."""
+    authed.widget()
+    authed.auth({"w1": {"type": "widget-key", "key": "from-the-settings-dir"}})
+    decoy = authed.auth({"w1": {"type": "widget-key", "key": "from-SANDBOX_AUTH_FILE"}}, at=sb.tmp / "elsewhere/auth.json")
+    done = authed.run(on("widget", auth="w1"), SANDBOX_AUTH_FILE=str(decoy)).ok()
+    assert done.seen["widget"].get("WIDGET_KEY") == "from-the-settings-dir"
+    assert same(done.seen["widget"].get("WIDGET_KEY_FILE"), authed.dir / "auth-files/w1/key")
+
+
+def test_AUTH_02_XDG_CONFIG_HOME_names_no_authentication_file(sb, authed):
+    """AUTH-02: nor XDG_CONFIG_HOME: the default settings directory is ~/.config/claude-sandbox
+    whatever it says."""
+    authed.widget()
+    authed.auth({"w1": {"type": "widget-key", "key": "from-the-default-dir"}})
+    xdg = sb.tmp / "xdg"
+    authed.auth({"w1": {"type": "widget-key", "key": "from-XDG_CONFIG_HOME"}}, at=xdg / "claude-sandbox/auth.json")
+    done = authed.run(on("widget", auth="w1"), SANDBOX_SETTINGS_DIR=None, SANDBOX_AUTH_FILE=None,
+                      XDG_CONFIG_HOME=str(xdg)).ok()
+    assert done.seen["widget"].get("WIDGET_KEY") == "from-the-default-dir"
+
+
+def test_AUTH_03_a_File_field_is_its_own_file_beside_the_authentication_file_never_a_value_of_the_entry(authed):
+    """AUTH-03: keyFile of the entry w1 is auth-files/w1/key beside auth.json, whatever the entry
+    holds under keyFile."""
+    authed.widget()
+    authed.auth({"w1": {"type": "widget-key", "key": "k", "keyFile": "/etc/elsewhere", "certFile": "/etc/cert"}})
+    authed.file("w1", "key")
+    authed.file("w1", "cert")
+    env = authed.run(on("widget", auth="w1")).ok().seen["widget"]
+    assert same(env.get("WIDGET_KEY_FILE"), authed.dir / "auth-files/w1/key"), env.get("WIDGET_KEY_FILE")
+    assert same(env.get("WIDGET_CERT_FILE"), authed.dir / "auth-files/w1/cert"), env.get("WIDGET_CERT_FILE")
+
+
+def test_AUTH_04_an_optional_File_field_fills_its_variable_where_its_file_is_in_place(authed):
+    """AUTH-04: certFile (optional) in place: WIDGET_CERT_FILE is its path."""
+    authed.widget()
+    authed.auth({"w1": {"type": "widget-key", "key": "k"}})
+    authed.file("w1", "cert")
+    env = authed.run(on("widget", auth="w1")).ok().seen["widget"]
+    assert same(env.get("WIDGET_CERT_FILE"), authed.dir / "auth-files/w1/cert")
+
+
+def test_AUTH_04_an_optional_File_field_leaves_its_variable_unset_where_its_file_is_not(authed):
+    """AUTH-04: certFile (optional) not in place: WIDGET_CERT_FILE is unset, even where the
+    environment the run started in had it."""
+    authed.widget()
+    authed.auth({"w1": {"type": "widget-key", "key": "k"}})
+    env = authed.run(on("widget", auth="w1"), WIDGET_CERT_FILE="/stale/cert").ok().seen["widget"]
+    assert "WIDGET_CERT_FILE" not in env, env.get("WIDGET_CERT_FILE")
+
+
+def test_AUTH_25_a_required_File_field_fills_its_variable_whether_its_file_is_in_place_or_not(authed):
+    """AUTH-25: keyFile (required) not in place: the run goes on, WIDGET_KEY_FILE is where it belongs."""
+    authed.widget()
+    authed.auth({"w1": {"type": "widget-key", "key": "k"}})
+    env = authed.run(on("widget", auth="w1")).ok().seen["widget"]
+    assert same(env.get("WIDGET_KEY_FILE"), authed.dir / "auth-files/w1/key")
+    assert not (authed.dir / "auth-files/w1/key").exists()
+
+
+@pytest.mark.parametrize("mode", [0o640, 0o604, 0o620, 0o602, 0o601, 0o610], ids=oct)
+def test_AUTH_05_a_run_refuses_an_authentication_file_its_group_or_others_have_any_permission_on(authed, mode):
+    """AUTH-05: any permission of the group or others: the run stops before its host stages,
+    naming the file and saying to chmod 600 it."""
+    authed.widget()
+    authed.auth({"w1": {"type": "widget-key", "key": "k"}}, mode=mode)
+    authed.run(on("widget", auth="w1")).stopped("auth.json", "chmod 600")
+
+
+@pytest.mark.parametrize("content", ["[]", '"entries"', '{"w1": "widget-key"}', '{"w1": ["widget-key"]}', "{not json"])
+def test_AUTH_28_a_run_refuses_an_authentication_file_that_is_not_an_object_of_entries(authed, content):
+    """AUTH-28: not a JSON object of entries keyed by name, each an object: the run stops before its
+    host stages, naming the file."""
+    authed.widget()
+    authed.auth(content)
+    authed.run(on("widget", auth="w1")).stopped("auth.json")
+
+
+# --- an authentication setting's entry (AUTH-27) ----------------------------------------------------
+
+def test_AUTH_27_an_entry_the_file_lacks_stops_the_run_naming_the_variable_and_the_entry(authed):
+    authed.widget()
+    authed.auth({"w2": {"type": "widget-key", "key": "k"}})
+    authed.run(on("widget", auth="w1")).stopped("WIDGET_AUTH", "w1")
+
+
+def test_AUTH_27_a_missing_authentication_file_lacks_every_entry(authed):
+    """AUTH-27: no auth.json at all: the run stops, naming a setting's variable and its entry."""
+    authed.widget()
+    done = authed.run(on("widget", auth="w1"))
+    done.stopped()
+    assert ("WIDGET_AUTH" in done.said and "w1" in done.said) or ("CLAUDE_AUTH" in done.said and "tok" in done.said), \
+        done.said
+
+
+def test_AUTH_27_an_entry_of_another_type_stops_the_run(authed):
+    authed.widget()
+    authed.auth({"w1": {"type": "claude-token", "token": "t"}})
+    authed.run(on("widget", auth="w1")).stopped("WIDGET_AUTH", "w1")
+
+
+def test_AUTH_27_an_entry_without_a_required_field_stops_the_run(authed):
+    """AUTH-27: the entry lacks key, a required field other than a File field."""
+    authed.widget()
+    authed.auth({"w1": {"type": "widget-key", "host": "h"}})
+    authed.file("w1", "key")
+    authed.run(on("widget", auth="w1")).stopped("WIDGET_AUTH", "w1")
+
+
+def test_AUTH_27_a_type_no_plugin_or_agent_declares_stops_the_run(authed):
+    """AUTH-27: the setting takes gadget-key, which no plugin or agent declares."""
+    authed.plugin("gadget", [{"key": "auth", "env": "GADGET_AUTH", "type": "auth", "auth": "gadget-key",
+                              "fills": {"key": "GADGET_KEY"}}])
+    authed.auth({"g1": {"type": "gadget-key", "key": "k"}})
+    authed.run(on("gadget", auth="g1")).stopped("GADGET_AUTH", "g1")
+
+
+# --- authentication types (AUTH-12, AUTH-14, AUTH-15, AUTH-29) ---------------------------------------
+
+def test_AUTH_12_a_type_declared_by_a_plugin_the_run_does_not_enable_is_taken(authed):
+    """AUTH-12: the types come from every plugin of the checkout, enabled or not: "widget" takes
+    widget-key without declaring it; "keeper", not enabled, declares it."""
+    authed.plugin("widget", [widget_setting()])
+    authed.plugin("keeper", auth_types={"widget-key": WIDGET_KEY})
+    authed.auth({"w1": {"type": "widget-key", "key": "k1"}})
+    done = authed.run(on("widget", auth="w1")).ok()
+    assert done.seen["widget"].get("WIDGET_KEY") == "k1"
+    assert "keeper" not in done.seen
+
+
+def test_AUTH_14_one_type_declared_identically_by_two_plugins_is_one_type(authed):
+    authed.widget()
+    authed.plugin("keeper", auth_types={"widget-key": dict(WIDGET_KEY)})
+    authed.auth({"w1": {"type": "widget-key", "key": "k1", "port": 8080}})
+    env = authed.run(on("widget", auth="w1")).ok().seen["widget"]
+    assert env.get("WIDGET_KEY") == "k1" and env.get("WIDGET_PORT") == "8080"
+
+
+def test_AUTH_15_one_type_declared_differently_by_two_plugins_stops_the_run_naming_both(authed):
+    authed.widget()
+    authed.plugin("keeper", auth_types={"widget-key": {**WIDGET_KEY, "optional": ["host", "certFile"]}})
+    authed.auth({"w1": {"type": "widget-key", "key": "k1"}})
+    authed.run(on("widget", auth="w1")).stopped("widget-key", "widget", "keeper")
+
+
+MALFORMED = {
+    "a name not in lowercase letters, digits and -": ("Gizmo_Key", {"required": ["key"]}),
+    "a part other than required, optional and secrets": ("gizmo-key", {"required": ["key"], "fields": ["x"]}),
+    "a part that is not a list": ("gizmo-key", {"required": "key"}),
+    "a part that is not a list of field names": ("gizmo-key", {"required": ["key", 7]}),
+    "a field both required and optional": ("gizmo-key", {"required": ["key"], "optional": ["key"]}),
+    "a field listed twice": ("gizmo-key", {"required": ["key", "key"]}),
+    "a field named type": ("gizmo-key", {"required": ["key"], "optional": ["type"]}),
+    "a secret that is not one of its fields": ("gizmo-key", {"required": ["key"], "secrets": ["token"]}),
+    "a secret that is a File field": ("gizmo-key", {"required": ["key", "keyFile"], "secrets": ["keyFile"]}),
+}
+
+
+@pytest.mark.parametrize("kind, declared", MALFORMED.values(), ids=MALFORMED.keys())
+def test_AUTH_29_a_malformed_type_stops_a_run_naming_the_plugin_and_the_type(authed, kind, declared):
+    """AUTH-29: "broken", not enabled, declares a malformed type; a run whose settings name an
+    authentication stops before its host stages, naming "broken" and the type."""
+    authed.widget()
+    authed.plugin("broken", auth_types={kind: declared})
+    authed.auth({"w1": {"type": "widget-key", "key": "k1"}})
+    authed.run(on("widget", auth="w1")).stopped("broken", kind)
+
+
+# --- authentication settings (AUTH-23, AUTH-18, AUTH-19) ---------------------------------------------
+
+def test_AUTH_23_each_field_fills_its_variable_as_its_text(authed):
+    """AUTH-23: key and host as they are, port (a JSON number) as its text."""
+    authed.widget()
+    authed.auth({"w1": {"type": "widget-key", "key": "k 1 \"quoted\"", "host": "h.example", "port": 8080}})
+    env = authed.run(on("widget", auth="w1")).ok().seen["widget"]
+    assert (env.get("WIDGET_KEY"), env.get("WIDGET_HOST"), env.get("WIDGET_PORT")) == ('k 1 "quoted"', "h.example", "8080")
+
+
+def test_AUTH_23_a_field_the_entry_has_no_value_for_leaves_its_variable_unset_whatever_else_sets_it(authed):
+    """AUTH-23: the entry has no host nor port: WIDGET_HOST and WIDGET_PORT are unset, though the
+    environment the run started in set them."""
+    authed.widget()
+    authed.auth({"w1": {"type": "widget-key", "key": "k1"}})
+    env = authed.run(on("widget", auth="w1"), WIDGET_HOST="stale.example", WIDGET_PORT="1").ok().seen["widget"]
+    assert "WIDGET_HOST" not in env and "WIDGET_PORT" not in env, (env.get("WIDGET_HOST"), env.get("WIDGET_PORT"))
+    assert env.get("WIDGET_KEY") == "k1"
+
+
+def test_AUTH_23_nothing_but_the_entry_sets_a_fills_variable(authed):
+    """AUTH-23: the environment the run started in does not set WIDGET_KEY over the entry's key."""
+    authed.widget()
+    authed.auth({"w1": {"type": "widget-key", "key": "k1"}})
+    env = authed.run(on("widget", auth="w1"), WIDGET_KEY="forged").ok().seen["widget"]
+    assert env.get("WIDGET_KEY") == "k1"
+
+
+LISTER = [
+    {"key": "tokens", "type": "list", "label": "Tokens",
+     "kinds": {"widget-key": {"env": "LIST_WIDGET", "fills": {"key": "LIST_KEY", "host": "LIST_HOST"}}}},
+    {"key": "pollTokens", "type": "list", "label": "Poll tokens", "withoutRole": True,
+     "kinds": {"widget-key": {"env": "LIST_WIDGET", "fills": {"key": "LIST_KEY", "host": "LIST_HOST"}}}},
+]
+LISTED = {"w-run": {"type": "widget-key", "key": "k-run", "host": "h-run"},
+          "w-view": {"type": "widget-key", "key": "k-view"}}
+LISTS = on("lister", tokens=[{"kind": "widget-key", "auth": "w-run"}], pollTokens=[{"kind": "widget-key", "auth": "w-view"}])
+
+
+def test_AUTH_18_in_a_run_a_kinds_list_not_marked_withoutRole_sets_its_kinds_variables(authed):
+    """AUTH-18: in a run, `tokens` (not marked withoutRole) sets LIST_WIDGET to the name its entry
+    gives and fills its kind's variables; `pollTokens` (withoutRole) does not."""
+    authed.plugin("lister", LISTER, {"widget-key": WIDGET_KEY})
+    authed.auth(LISTED)
+    env = authed.run(LISTS).ok().seen["lister"]
+    assert (env.get("LIST_WIDGET"), env.get("LIST_KEY"), env.get("LIST_HOST")) == ("w-run", "k-run", "h-run")
+
+
+def test_AUTH_18_in_the_configuration_without_a_role_only_the_withoutRole_list_counts(authed):
+    """AUTH-18: the project's view (its configuration without a role): `pollTokens` sets LIST_WIDGET
+    and fills; `tokens` does not, and leaves nothing of its entry (LIST_HOST unset)."""
+    authed.plugin("lister", LISTER, {"widget-key": WIDGET_KEY})
+    authed.auth(LISTED)
+    seen = authed.view(LISTS)
+    assert seen == {"LIST_WIDGET": "w-view", "LIST_KEY": "k-view"}, seen
+
+
+def test_AUTH_19_a_setting_without_fills_sets_only_its_own_variable_to_the_entrys_name(authed):
+    """AUTH-19: an auth setting with no fills: WIDGET_AUTH holds the entry's name, and no variable
+    holds anything of the entry."""
+    authed.plugin("widget", [{k: v for k, v in widget_setting().items() if k != "fills"}], {"widget-key": WIDGET_KEY})
+    authed.auth({"w1": {"type": "widget-key", "key": "k-7d1f0c", "host": "h-7d1f0c.example"}})
+    env = authed.run(on("widget", auth="w1")).ok().seen["widget"]
+    assert env.get("WIDGET_AUTH") == "w1"
+    holding = sorted(k for k, v in env.items() if "7d1f0c" in v)
+    assert not holding, f"variables hold the entry's values: {holding}"
+
+
+def test_AUTH_19_AUTH_02_netbird_reads_its_entry_from_the_authentication_file_in_the_settings_directory(sb, authed):
+    """AUTH-19: netbird's auth has no fills, so the plugin reads the entry itself, from the
+    authentication file in the settings directory (AUTH-02), not from SANDBOX_AUTH_FILE's nor the
+    default one's: a netbird-setup-key's key goes to the container as is."""
+    authed.auth({"nb": {"type": "netbird-setup-key", "key": "sk-from-the-settings-dir"}})
+    (sb.home / ".config/claude-sandbox").unlink()
+    authed.auth({"nb": {"type": "netbird-setup-key", "key": "sk-from-home"}}, at=sb.home / ".config/claude-sandbox/auth.json")
+    decoy = authed.auth({"nb": {"type": "netbird-setup-key", "key": "sk-from-SANDBOX_AUTH_FILE"}},
+                        at=sb.tmp / "elsewhere/auth.json")
+    # This host may have no tun device: the copy's netbird is pointed at a stand-in for it.
+    netbird = authed.checkout / "plugins/netbird/plugin.py"
+    (sb.tmp / "tun").write_text("")
+    netbird.write_text(netbird.read_text().replace('TUN = "/dev/net/tun"', f'TUN = "{sb.tmp / "tun"}"'))
+    sb.config({**BASE, **on("netbird", auth="nb")})
+    done = subprocess.run([sys.executable, str(authed.checkout / "src/interfaces/driver/host/__main__.py")], cwd=sb.cwd,
+                          env=sb._env({"SANDBOX_AUTH_FILE": str(decoy)}), capture_output=True, text=True, timeout=120)
+    creates = [c[2] for c in FakeDocker(sb.tmp / "fake-docker").calls() if c[0] == "create"]
+    assert creates, f"exit {done.returncode}:\n{done.stdout}{done.stderr}"
+    env = dict(e.split("=", 1) for e in creates[-1]["Env"])
+    assert env.get("NB_SETUP_KEY") == "sk-from-the-settings-dir", env.get("NB_SETUP_KEY")
+
+
+# --- what the host stages are handed (AUTH-24) --------------------------------------------------------
+
+def test_AUTH_24_every_host_stage_is_handed_the_settings_directory(authed):
+    """AUTH-24: a run a session starts hands each plugin's host stage SANDBOX_SETTINGS_DIR, the
+    absolute path of the settings directory."""
+    authed.widget()
+    authed.plugin("other")
+    authed.auth({"w1": {"type": "widget-key", "key": "k1"}})
+    done = authed.run({"plugins": {"widget": {"enabled": True, "auth": "w1"}, "other": {"enabled": True}}}).ok()
+    for plugin in ("widget", "other"):
+        assert done.seen[plugin].get("SANDBOX_SETTINGS_DIR") == str(authed.dir), (plugin, done.seen[plugin].get("SANDBOX_SETTINGS_DIR"))
+
+
+def test_AUTH_24_without_SANDBOX_SETTINGS_DIR_the_host_stages_are_handed_the_default_directory(sb, authed):
+    authed.widget()
+    authed.auth({"w1": {"type": "widget-key", "key": "k1"}})
+    done = authed.run(on("widget", auth="w1"), SANDBOX_SETTINGS_DIR=None).ok()
+    assert done.seen["widget"].get("SANDBOX_SETTINGS_DIR") == str(sb.home / ".config/claude-sandbox")
+
+
+def test_AUTH_24_a_relative_settings_directory_is_handed_on_as_an_absolute_path(sb, authed):
+    """AUTH-24: SANDBOX_SETTINGS_DIR=.. from the project's directory: the host stages are handed its
+    absolute path."""
+    authed.widget()
+    authed.auth({"w1": {"type": "widget-key", "key": "k1"}})
+    done = authed.run(on("widget", auth="w1"), SANDBOX_SETTINGS_DIR=os.path.relpath(authed.dir, sb.cwd)).ok()
+    handed = done.seen["widget"].get("SANDBOX_SETTINGS_DIR")
+    assert handed and os.path.isabs(handed) and same(handed, authed.dir), handed

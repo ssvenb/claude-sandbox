@@ -1365,78 +1365,85 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 ### gcp-vm
 
 - **VM-01** The gcp-vm plugin shall be off by default and available for any agent.
-- **VM-02** Where the gcp-vm plugin is enabled, it shall provide one Compute Engine VM per sandbox with nested KVM on, created by a broker on the host (one per run) as the `gcp-service-account` authentication `.auth` names.
-- **VM-98** The gcp-vm plugin shall never let the `.auth` authentication enter the container.
-- **VM-03** When the agent calls its `start` tool (over `vm up`), the gcp-vm plugin shall create the VM.
-- **VM-04** The gcp-vm plugin shall relay `ssh vm` to the VM through a unix socket.
 - **VM-99** The gcp-vm plugin shall install `ssh` in the container.
-- **VM-05** The gcp-vm plugin shall delete the VM on `vm down`, after 5 minutes with no connection and none of the agent's processes in it, and when the run ends.
-- **VM-100** The gcp-vm plugin shall have Google delete the VM 5 hours after it started (VM-82).
-- **VM-06** The gcp-vm plugin's `status` tool shall tell the agent when the project's quota has room again. See [Google Cloud VMs](#gcp-vm).
 
 #### VM and agent tools
 
-- **VM-50** Where the gcp-vm plugin is enabled, the gcp-vm plugin shall give the sandbox one Compute Engine VM of its own, with nested virtualization on (`/dev/kvm` works in it).
+- **VM-50** Where the gcp-vm plugin is enabled, the gcp-vm plugin shall give the sandbox at most one Compute Engine VM of its own at a time, with nested virtualization on (`/dev/kvm` works in it).
 
 ```json
 { "plugins": { "gcp-vm": { "enabled": true, "machineType": "n2-standard-8" } } }
 ```
 
-- **VM-51** The gcp-vm plugin shall take `machineType` from the project's settings, and `auth`, `region`, `project` and `vmAuth` from the project group's settings (`groups/<name>.json`).
+- **VM-51** The gcp-vm plugin shall take `machineType` (default `n2-standard-4`), `diskSizeGb` (default 50), `image` and `briefing` from the project's settings, and `auth`, `project`, `region`, `network` (default `default`), `subnetwork` and `vmAuth` from the project group's settings (`groups/<name>.json`).
 
 ```json
 { "plugins": { "gcp-vm": { "auth": "vms", "region": "europe-west4", "project": "my-sandbox-vms",
                            "vmAuth": "vm-image-reader" } } }
 ```
 
+- **VM-110** The gcp-vm plugin shall run the VMs in the GCP project `project` names, else in the one the `auth` authentication's `project` names, else in the one its `serviceAccount`'s email names (`…@<project>.iam.gserviceaccount.com`).
 - **VM-52** The gcp-vm plugin shall give the agent `gcp-vm` MCP tools `start` and `status`.
-- **VM-53** When the agent calls `start`, the gcp-vm plugin shall run `vm up` in the background and return at once.
-- **VM-54** When the agent calls `status`, the gcp-vm plugin shall say whether the VM is up, still starting, or why it could not start.
+- **VM-53** When the agent calls `start` while the run has no VM and no start is running, the gcp-vm plugin shall run `vm up` in the background and return at once.
+- **VM-113** When the agent calls `start` while the run's VM is up or a start is running, the gcp-vm plugin shall say so and start nothing.
+- **VM-54** When the agent calls `status`, the gcp-vm plugin shall say that a start is running (with the seconds since it began) where one is, else that the VM is up (with what `vm status` says) where it is, else why the last start failed (with what the broker said) where it failed, else that there is no VM.
 - **VM-55** The agent shall reach the VM with `ssh vm` (and `scp`, `rsync -e ssh`) as the user `agent`, with sudo.
-- **VM-56** The gcp-vm plugin shall describe what the VM is, how long it lives and the project's own `briefing` on it in the MCP tools' descriptions, not in the agent's briefing.
-- **VM-57** Where a project's `briefing` setting is set, the gcp-vm plugin shall add its words to the agent's briefing on the VM (in the tools' descriptions).
+- **VM-56** The gcp-vm plugin shall say in the `start` and `status` tools' descriptions, not in the agent's briefing, the VM's machine type, that `/dev/kvm` works in it, how the agent reaches it (VM-55) and when it is deleted (VM-64, VM-79, VM-81, VM-82).
+- **VM-57** Where the project's `briefing` setting is set, the gcp-vm plugin shall add its words, after "From the project:", to the `start` and `status` tools' descriptions.
 
 #### Broker
 
-- **VM-58** The gcp-vm plugin shall start one broker per run on the host.
-- **VM-101** The gcp-vm plugin shall hand the container nothing of the broker but its socket `/run/gcp-vm/vm.sock`.
+- **VM-58** When a run with the gcp-vm plugin enabled starts, the gcp-vm plugin shall start one broker for it on the host and wait up to 30 s for the broker's socket before the run goes on.
+- **VM-109** If the `auth` authentication's `serviceAccount` is not a service account's email (`…@….gserviceaccount.com`), `region` is not a region's name (`europe-west4`), the project can be told from none of VM-110's three, the `auth` authentication's `credentialFile` is set and cannot be read, or `vmAuth` is set and its `serviceAccount` is not a service account's email, then the gcp-vm plugin shall stop the run with an error message naming the setting or the authentication.
+- **VM-97** If `ssh` is not on the host's `PATH`, then the gcp-vm plugin shall stop the run with an error message saying that the broker needs it.
+- **VM-111** If the broker exits during its start (it cannot mint its token, or Compute Engine refuses or cannot be reached as it looks for the run's VM, VM-84), or its socket has not appeared within 30 s, then the gcp-vm plugin shall stop the run with an error message holding the broker's log.
+- **VM-122** When a run starts whose earlier broker is still running (the run resumed), the gcp-vm plugin shall stop that broker, waiting up to 10 s for it to end, before it starts the run's own.
+- **VM-112** When the run ends, the gcp-vm plugin shall stop the run's broker, waiting up to 30 s for it to end, and remove the run's directory (VM-106), its SSH keys and the broker's log with it.
 - **VM-60** The gcp-vm plugin shall put a `vm` command on the agent's PATH that asks the broker.
-- **VM-61** When the agent runs `vm up`, the broker shall create the run's VM `sandbox-vm-<RUN_ID>` (or find it if it exists) and wait until its SSH takes a login, exiting 0.
-- **VM-62** When the agent runs `vm quota`, the broker shall say whether one more VM fits in the project's quota now and, if not, which quota is full (the machine family's vCPUs, else `CPUS`; `CPUS_ALL_REGIONS`; `INSTANCES`; the disk's GB; `IN_USE_ADDRESSES`), exiting 0 when there is room and 3 when there is none.
-- **VM-63** When the agent runs `vm status`, the broker shall say what the VM is, including the zone it is in, exiting 0.
-- **VM-64** When the agent runs `vm down`, the broker shall delete the VM, exiting 0.
-- **VM-65** If `vm up` finds no room in the quota (by its own check, or by Google refusing with `QUOTA_EXCEEDED`), then the broker shall create nothing, say which quota is full and exit 3.
-- **VM-66** While `vm up` has failed for lack of quota, the `status` tool shall check `vm quota` each time it is called and say to call `start` again once there is room.
+- **VM-61** When the agent runs `vm up` while the run has no VM, the broker shall, up to the first error that stops it, check the quota (VM-108), create the VM `sandbox-vm-<RUN_ID>` (VM-67) and wait until it is `RUNNING` and its SSH takes the broker's login, exiting 0.
+- **VM-115** When the agent runs `vm up` while the run's VM exists, the broker shall create nothing and say what the VM is, as `vm status` does, exiting 0.
+- **VM-116** If a VM `vm up` created has not reached `RUNNING` within 5 minutes, or its SSH has not taken the broker's login within 5 minutes after that, then the broker shall delete the VM and `vm up` shall exit 1, saying which.
+- **VM-62** When the agent runs `vm quota` and VM-124 does not stop it, the broker shall say whether one more VM fits in the project's quota now and, if not, which quota is full, a quota being full where its usage plus what the VM needs exceeds its limit (the machine family's vCPUs, `<FAMILY>_CPUS`, where the region has that quota, else `CPUS`; `CPUS_ALL_REGIONS`; `INSTANCES`; the boot disk's GB, `SSD_TOTAL_GB`; `IN_USE_ADDRESSES`), exiting 0 when there is room and 3 when there is none.
+- **VM-124** If `vm quota` cannot list the region's zones, find the machine type in any of them, or read the region's or the project's quota, then `vm quota` shall exit 1, with the reason.
+- **VM-63** When the agent runs `vm status`, the broker shall say what the VM is (its name, zone and machine type, when Google deletes it, its open `ssh vm` connections and how long it has been idle) or that there is none, exiting 0.
+- **VM-64** When the agent runs `vm down` while the run's VM exists, the broker shall delete the VM and wait until Compute Engine has deleted it, exiting 0; where there is no VM, `vm down` shall do nothing and exit 0.
+- **VM-119** If Compute Engine refuses or fails the deletion `vm down` asks for, then the broker shall keep the VM as the run's (in `vm status` and the web UI's chip) and `vm down` shall exit 1, naming Compute Engine's error.
+- **VM-65** If `vm up`, while the run has no VM and none of SEC-69, VM-117, VM-118, VM-123 has stopped it, finds no room in the quota (VM-62), or Google refuses the VM with `QUOTA_EXCEEDED` in a zone, then the broker shall leave no VM and say which quota is full, and `vm up` shall exit 3.
+- **VM-66** While no start is running, the run has no VM and the last start failed with exit status 3 (VM-65), the `status` tool shall run `vm quota` each time it is called and say to call `start` again where it exits 0, and that there is still no room where it does not.
+- **VM-114** While no start is running, the run has no VM and the last start failed with exit status 4 (VM-70), the `status` tool shall say to call `start` again in a few minutes.
 
 #### Zones
 
 - **VM-67** The gcp-vm plugin shall run VMs in a `region`, not a zone: `vm up` shall list the region's zones that are `UP` and try them in name order, creating the VM in the first with room.
-- **VM-68** If a zone is out of the machine type (`ZONE_RESOURCE_POOL_EXHAUSTED`, a stockout, or the type not offered there), then `vm up` shall move on to the next zone.
-- **VM-69** If creating the VM in a zone fails for any other reason (a permission, the quota), then `vm up` shall stop there without trying other zones.
-- **VM-70** If no zone of the region has room for the machine type, then `vm up` shall exit 4.
+- **VM-117** If, while the run has no VM, the region has no zone that is `UP`, then `vm up` shall create nothing and exit 1, saying so.
+- **VM-118** If, while the run has no VM, no zone of the region offers the machine type, then `vm up` shall create nothing and exit 1, naming the machine type.
+- **VM-123** If, while the run has no VM, a Compute Engine call that `vm up` makes before it creates the VM (listing the region's zones, reading the machine type or the quota) is refused or fails for a reason neither VM-91 nor VM-118 names, then `vm up` shall create nothing and exit 1, with Compute Engine's message.
+- **VM-68** If a zone is out of the machine type (`ZONE_RESOURCE_POOL_EXHAUSTED`, a stockout, or the type not offered there), then `vm up` shall delete what it created there and move on to the next zone.
+- **VM-69** If creating the VM in a zone fails for a reason none of VM-65, VM-68, VM-88, VM-116, SEC-71 names (a permission, an image, a network), then `vm up` shall delete what it created there, try no other zone and exit 1, with Compute Engine's message.
+- **VM-70** If `vm up` tried the region's zones (VM-67) and found every one out of the machine type (VM-68), then `vm up` shall leave no VM and exit 4, naming each zone and what it said.
 - **VM-71** The broker shall go to the VM's zone for `vm down`, the idle watch and a resumed run.
 
 #### Web UI
 
-- **VM-72** While the VM exists, the web UI shall show a **VM** chip with a server icon on the run's session card and its chat header; the chip shall go when the VM does.
+- **VM-72** While the run's VM exists, the web UI shall show a **VM** chip with a server icon, titled with the VM's name, machine type and zone, on the run's session card and its chat header; the chip shall go once the broker has deleted the VM or found it gone (VM-121).
 - **VM-102** When the user clicks the **VM** chip, the web UI shall open the VM in the Google Cloud console.
 
 #### SSH
 
 - **VM-76** The `ssh vm` connection shall go through `vm proxy` as its `ProxyCommand`, which the broker relays to the VM's port 22.
+- **VM-120** If the run has no VM, or the VM's port 22 does not answer the broker within 60 s, then `vm proxy` shall connect nothing and exit 1, saying to run `vm up` first or that the VM's SSH did not answer.
 - **VM-77** The broker shall give the VM an external address and the network tag `claude-sandbox-vm`.
-- **VM-103** The gcp-vm plugin shall require a firewall rule letting the host in to the tag `claude-sandbox-vm` on TCP 22 (VM-89).
 
 #### VM lifetime
 
-- **VM-78** When the agent runs `vm down`, the gcp-vm plugin shall delete the VM.
-- **VM-79** When no `ssh vm` connection is open and none of the agent's processes is left in the VM for 5 minutes, the broker shall delete the VM.
-- **VM-80** While no `ssh vm` connection is open, the broker shall log in with its own key once a minute and count the processes in the `agent` user's slice of the cgroup tree (all but its systemd manager), so that a detached process (`nohup`, `tmux`) keeps the VM until it ends.
-- **VM-81** When the run ends (its exit hook, or the broker noticing the run's process is gone), the broker shall delete the VM.
+- **VM-79** When 5 minutes have passed with no `ssh vm` connection open since the latest of the VM becoming ready, the last such connection closing and the last look (VM-80) that found a process of the agent's, the broker shall delete the VM within 10 s.
+- **VM-80** While the VM exists and no `ssh vm` connection is open, the broker shall log in to it with its own key once a minute and count the processes in the `agent` user's slice of the cgroup tree (all but its systemd manager), a login that fails counting as none, so that a detached process (`nohup`, `tmux`) keeps the VM until it ends.
+- **VM-121** When a look (VM-80) finds no process of the agent's and Compute Engine reports the VM gone, `STOPPING` or `TERMINATED` (VM-82), the broker shall forget the VM, deleting what is left of it, so that `vm status` says there is none.
+- **VM-81** When the broker is stopped (VM-112, VM-122), or finds the run's host-stage process gone (it looks every 10 s), the broker shall ask Compute Engine to delete the VM and end without waiting for the deletion to finish.
 - **VM-82** The gcp-vm plugin shall have Google delete the VM 5 hours after it started, whatever happens to the host (`scheduling.maxRunDuration` with `instanceTerminationAction: DELETE`).
-- **VM-83** When a broker starts on the host, it shall delete the VMs of runs that have no broker left (e.g. after a reboot).
-- **VM-84** When a run is resumed, the broker shall find the run's existing VM (an aggregated list by label).
-- **VM-85** The gcp-vm plugin shall create the VM's boot disk to be deleted with the VM.
+- **VM-83** When a broker starts on the host, it shall delete the VMs that carry its host's and user's label (a hash of the host name and the uid) and whose run has no live broker on the host (e.g. after a reboot), never its own run's.
+- **VM-84** When a broker starts, it shall look for its run's VM in every zone (an aggregated list by the run's label) and keep it as the run's where it is `RUNNING`, the run's SSH keys are the ones it was made with and no earlier broker of the run was stopped at this start (VM-122), deleting it otherwise.
+- **VM-85** The gcp-vm plugin shall create the VM's boot disk as a `pd-balanced` disk of `diskSizeGb` GB from `image`, to be deleted with the VM.
 
 #### VM service account
 
@@ -1447,7 +1454,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 "vm-image-reader": {"type": "gcp-service-account", "serviceAccount": "vm-image-reader@my-sandbox-vms.iam.gserviceaccount.com"}
 ```
 
-- **VM-88** If the broker cannot attach the `vmAuth` service account (lacking `iam.serviceAccounts.actAs` on it, or `compute.instances.setServiceAccount`), then `vm up` shall say which account it could not attach and what the broker lacks.
+- **VM-88** If the broker cannot attach the `vmAuth` service account (lacking `iam.serviceAccounts.actAs` on it, or `compute.instances.setServiceAccount`), then the broker shall delete what it created and `vm up` shall exit 1, saying which account it could not attach and what the broker lacks.
 
 ```bash
 gcloud iam service-accounts add-iam-policy-binding vm-image-reader@my-sandbox-vms.iam.gserviceaccount.com \
@@ -1482,12 +1489,12 @@ gcloud compute firewall-rules create sandbox-vm-ssh --project my-sandbox-vms --n
 | `compute.instances.setServiceAccount` | `vm up` with `vmAuth` |
 | `compute.instances.get`, `compute.zoneOperations.get` | waiting for it to run; noticing it is gone |
 | `compute.instances.delete`, `compute.disks.delete` | `vm down`, idle, the run's end, the sweep (the boot disk goes with the VM) |
-| `compute.instances.list` | the sweep, and finding a resumed run's VM (an aggregated list by label) |
+| `compute.instances.list` | every broker start: finding the run's VM (VM-84) and the sweep (VM-83), an aggregated list by label |
 | `compute.zones.list` | `vm up`: which of the region's zones are `UP` (without it, every zone the region lists is tried) |
 | `compute.projects.get`, `compute.regions.get`, `compute.machineTypes.get` | the quota check |
 | `compute.subnetworks.use`, `compute.subnetworks.useExternalIp` | the VM's interface and its external address, with `network` or `subnetwork` alike |
 
-- **VM-91** If the broker lacks `compute.zones.list`, then `vm up` shall try every zone the region lists.
+- **VM-91** If the broker lacks `compute.zones.list`, then `vm up` shall try every zone the region lists, in name order.
 - **VM-92** The gcp-vm plugin shall name every VM and its boot disk `sandbox-vm-<RUN_ID>`, so that the instance and disk permissions (`compute.instances.*` but `list`, and `compute.disks.*`) can be granted under an IAM condition; the other permissions (on operations, the region, the project, the subnetwork) are granted without one.
 
 ```
@@ -1501,8 +1508,7 @@ resource.name.extract("/disks/{name}").startsWith("sandbox-vm-")
 - **VM-104** The gcp-vm plugin shall require the VM image to have systemd and Google's guest agent (which runs the startup script that installs the SSH keys).
 - **VM-96** The gcp-vm plugin shall require a machine type that supports nested virtualization (N1, N2, N2D, C2, C3, …; not E2 or Arm).
 - **VM-105** The gcp-vm plugin shall require the organization policy `constraints/compute.disableNestedVirtualization` not to be enforced.
-- **VM-97** The broker shall require `ssh` on the host.
-- **VM-106** The broker shall log to `$TMPDIR/gcp-vm-<uid>/<RUN_ID>/broker.log`.
+- **VM-106** The broker shall log to `$TMPDIR/gcp-vm-<uid>/<RUN_ID>/broker.log` (`/tmp` where `TMPDIR` is unset), the run's directory, until the run ends (VM-112).
 
 ### agent-status
 
@@ -1558,6 +1564,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-31** The polling model shall name as its modelled sections REQUIREMENTS.md's Workspace mirror, Polling service, Plugins › The plugin interface and › The plugin interface › No bash host side, and SECURITY.md's Polling service.
 - **SPEC-32** The tokens' model shall name as its modelled sections REQUIREMENTS.md's Plugins › The plugin interface › The token interface, Plugins › token-auth, › token-auth › Choosing a role's GitHub permissions and Plugins › github, and SECURITY.md's Plugins › token-auth and Plugins › github.
 - **SPEC-33** The upstream-proxy's model shall name as its modelled sections REQUIREMENTS.md's Plugins › upstream-proxy and SECURITY.md's Plugins › upstream-proxy.
+- **SPEC-38** The gcp-vm plugin's model shall name as its modelled sections REQUIREMENTS.md's Plugins › gcp-vm, › gcp-vm › VM and agent tools, › Broker, › Zones, › Web UI, › SSH, › VM lifetime, › VM service account and › Setup and required permissions, and SECURITY.md's Plugins › gcp-vm.
 - **SPEC-10** When a pull request changes REQUIREMENTS.md, SECURITY.md, a model, the model check's code or its workflow, CI shall run the model check, and on no other pull request.
 - **SPEC-11** If the model check fails, then CI shall fail the pull request's check.
 - **SPEC-23** If the solver has not answered a query within 60 seconds, then the model check shall stop it and fail, naming the query's requirement IDs.

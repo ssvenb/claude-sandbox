@@ -3,6 +3,7 @@ process of its own, through the host services' environment file, running the dri
 jobs on a project with plugins of both kinds (POLL-01..POLL-25, SEC-30, INST-90, INST-91)."""
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -91,8 +92,11 @@ def test_a_client_of_other_paths_is_refused_and_none_hands_the_calls_its_environ
     """POLL-21, POLL-22: a second client, of other settings than the first that started it."""
     v = service()
     v.refresh("project")
-    with pytest.raises(views.Refused, match=f"its projects directory is /elsewhere, this polling service's {sb.tmp}"):
-        service(SANDBOX_PROJECTS_DIR="/elsewhere").get("project")
+    elsewhere = sb.tmp / "elsewhere"
+    elsewhere.mkdir()
+    mine = (sb.home / ".config/claude-sandbox").resolve()
+    with pytest.raises(views.Refused, match=re.escape(f"its settings directory is {elsewhere.resolve()}, this polling service's {mine}")):
+        service(SANDBOX_SETTINGS_DIR=str(elsewhere)).get("project")
     script = ("import sys, json; sys.path.insert(0, %r); from interfaces.driver.host import views;"
               "c = views.connect(%r); c.refresh('project'); print(json.dumps(c.get('project')['notes']))") % (str(REPO / "src"), str(service.folder))
     done = subprocess.run([sys.executable, "-c", script], env={**os.environ, "CLIENT_ONLY": "1"},
@@ -102,15 +106,15 @@ def test_a_client_of_other_paths_is_refused_and_none_hands_the_calls_its_environ
 
 
 def test_the_service_takes_its_environment_from_the_file_and_refuses_to_start_without_it(service, sb, polled):
-    """INST-90, INST-91: the projects directory the file names, over the one it was started with;
+    """INST-90, INST-91: the projects directory the file names, over the one its client was started with;
     no file, no service, the file and ./install.sh named."""
     other = sb.tmp / "other-projects"
     other.mkdir()
     (other / "elsewhere.json").write_text((sb.tmp / "project.json").read_text())
     host_environment(sb.home, {**sb._env({}), "SANDBOX_PROJECTS_DIR": str(other)})
-    with pytest.raises(views.Refused, match=f"this polling service's {other}"):
+    with pytest.raises(ValueError, match=f"no project 'project' in {other}"):
         service().get("project")
-    assert service(SANDBOX_PROJECTS_DIR=str(other)).get("elsewhere")["described"] is False
+    assert service().get("elsewhere")["described"] is False
     service().spawn = False
 
 

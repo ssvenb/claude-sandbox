@@ -6,7 +6,9 @@ import pytest
 from domain import errors, projects, state
 from infra import paths
 
+from interfaces.agent.host import agents as agent_interface
 from interfaces.driver.host import config as project_config
+from interfaces.plugin.host import plugins as plugin_interface
 
 
 def test_the_projects_are_the_files_in_their_directory(tmp_path):
@@ -39,12 +41,10 @@ def shipped(tmp_path, monkeypatch):
     put(tmp_path / "example.json", {"plugins": {"kvm": {"briefing": "VMs"}}})
     # What the sandbox ships, as the driver interface's catalog finds it.
     monkeypatch.setattr(project_config, "KERNEL", tmp_path / "kernel.json")
-    monkeypatch.setenv("AGENT_ROOT", str(tmp_path / "agents"))
-    monkeypatch.setenv("PLUGIN_ROOT", str(tmp_path / "plugins"))
+    monkeypatch.setattr(agent_interface, "ROOT", tmp_path / "agents")
+    monkeypatch.setattr(plugin_interface, "ROOT", tmp_path / "plugins")
     monkeypatch.setattr(paths, "EXAMPLE", tmp_path / "example.json")
-    monkeypatch.setenv("SANDBOX_AUTH_FILE", str(tmp_path / "auth.json"))
-    monkeypatch.setenv("SANDBOX_PROJECTS_DIR", str(tmp_path / "projects"))
-    monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(tmp_path / "settings.json"))
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # auth.json, projects/, settings.json (SET-31)
     put(tmp_path / "settings.json", {"groups": ["work", "home"]})
     (tmp_path / "projects").mkdir()
     return tmp_path
@@ -253,7 +253,6 @@ def test_a_project_is_deleted_with_what_its_plugins_said_unless_it_has_sessions(
 
 
 def test_any_role_there_is_may_be_taken(shipped, monkeypatch):
-    monkeypatch.setenv("SANDBOX_ROLES_FILE", str(shipped / "roles.json"))
     assert projects.session_role("") == ""  # no roles yet: none
     (shipped / "roles.json").write_text(json.dumps({"reviewer": {}, "coder": {}}))
     assert projects.session_role("") == "reviewer" and projects.session_role("coder") == "coder"

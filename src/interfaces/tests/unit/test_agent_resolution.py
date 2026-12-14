@@ -31,7 +31,8 @@ def test_agent_must_exist(sb, name, message):
 def test_malformed_agent_manifest(sb):
     (sb.tmp / "agents/broken").mkdir(parents=True)
     (sb.tmp / "agents/broken/agent.json").write_text("{")
-    assert "Malformed manifest" in agent(sb, AGENT="broken", AGENT_ROOT=sb.tmp / "agents")
+    sb.roots(agents_dir=sb.tmp / "agents")
+    assert "Malformed manifest" in agent(sb, AGENT="broken")
 
 
 @pytest.fixture
@@ -71,10 +72,11 @@ def test_agent_without_npm_package_skips_version_lookup(sb, registry, capsys):
     (sb.tmp / "agents/plain").mkdir(parents=True)
     (sb.tmp / "agents/plain/agent.json").write_text("{}")
     registry("9.9.9")
-    assert agents.resolve_version(agent(sb, AGENT="plain", AGENT_ROOT=sb.tmp / "agents"), {}) == ""
+    sb.roots(agents_dir=sb.tmp / "agents")
+    assert agents.resolve_version(agent(sb, AGENT="plain"), {}) == ""
     assert registry.asked == [] and capsys.readouterr().out == ""
     # No agent.py: no host hooks, nothing handed the sandbox, nothing said (AGT-74).
-    run = sb.agent(AGENT="plain", AGENT_ROOT=sb.tmp / "agents").ok()
+    run = sb.agent(AGENT="plain").ok()
     assert (run.out, run.spec) == ("", [])
 
 

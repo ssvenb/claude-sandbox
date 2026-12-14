@@ -10,6 +10,12 @@ from interfaces.plugin.host import plugins
 
 # --- plugins: discovery, enablement, validation (src/interfaces/plugin/host/plugins.py) ---------------------
 
+@pytest.fixture(autouse=True)
+def settings_dir(sb):
+    """The settings directory (SET-31) is the test's own directory: sb.config writes its files there."""
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
+
+
 def resolve(sb, root, validate=False, without_role=False, **env):
     """The names of the plugins that would run (in a run, or `without_role`: in the project's view),
     or the refusal's message."""
@@ -82,7 +88,7 @@ def test_a_plugin_run_by_its_settings_runs_by_its_groups_or_its_roles(sb, fake_p
     """Who works on the repo is a group's, the tokens a role's: either runs its plugin, whatever the project says."""
     fake_plugins("git", enabledBy="settings", settings=[{"key": "prefix", "scope": "group"}, {"key": "base"}])
     fake_plugins("tokens", enabledBy="settings", settings=[{"key": "tokens", "type": "list", "scope": "role"}])
-    sb.env["PLUGIN_ROOT"] = str(fake_plugins.root)
+    sb.roots(plugins_dir=fake_plugins.root)  # their settings declared to the configuration (SEC-28: the checkout's)
     root = fake_plugins.root
     sb.config({"plugins": {"git": {"prefix": "bot"}, "tokens": {"tokens": [{"kind": "k"}]}}})  # the group's file, the role's
     assert (sb.tmp / "groups/test.json").read_text() == '{"plugins": {"git": {"prefix": "bot"}}}'
@@ -96,7 +102,7 @@ def test_a_plugin_run_by_its_settings_is_not_run_by_this_machines_settings(sb, f
     (github's resolveRole, GH-19) is every project's and runs it for none."""
     fake_plugins("tokens", enabledBy="settings", settings=[{"key": "tokens", "type": "list", "scope": "role"},
                                                             {"key": "resolveRole", "type": "role", "scope": "system"}])
-    sb.env["PLUGIN_ROOT"] = str(fake_plugins.root)
+    sb.roots(plugins_dir=fake_plugins.root)  # their settings declared to the configuration (SEC-28: the checkout's)
     sb.config({"plugins": {"tokens": {"resolveRole": "coder"}}})
     assert '"resolveRole"' in (sb.tmp / "settings.json").read_text()
     assert resolve(sb, fake_plugins.root) == ""
@@ -113,7 +119,7 @@ def test_a_role_list_runs_it_in_a_run_and_a_without_role_list_in_the_view_alone(
     """PLG-05, PLG-34, TOK-55: token-auth runs in a run by its role's tokens, in the project's view
     (without a role) by its group's pollTokens, never by the one for the other."""
     fake_plugins("tokens", enabledBy="settings", settings=TOKENS)
-    sb.env["PLUGIN_ROOT"] = str(fake_plugins.root)
+    sb.roots(plugins_dir=fake_plugins.root)  # their settings declared to the configuration (SEC-28: the checkout's)
     sb.config({"plugins": {"tokens": {"pollTokens": [{"kind": "k", "auth": "a"}]}}})
     assert '"pollTokens"' in (sb.tmp / "groups/test.json").read_text()
     assert resolve(sb, fake_plugins.root) == ""
@@ -126,7 +132,7 @@ def test_a_role_list_runs_it_in_a_run_and_a_without_role_list_in_the_view_alone(
 def test_a_list_of_kinds_fills_their_variables_only_in_the_configuration_it_is_for(sb, fake_plugins):
     """AUTH-18, TOK-55: the role's entry in a run, the group's without a role in the view."""
     fake_plugins("tokens", enabledBy="settings", settings=TOKENS)
-    sb.env["PLUGIN_ROOT"] = str(fake_plugins.root)
+    sb.roots(plugins_dir=fake_plugins.root)  # their settings declared to the configuration (SEC-28: the checkout's)
     sb.config({"plugins": {"tokens": {"tokens": [{"kind": "k", "auth": "role-auth"}],
                                       "pollTokens": [{"kind": "k", "auth": "view-auth"}]}}})
     for without_role, expected in ((False, "role-auth"), (True, "view-auth")):
@@ -163,10 +169,11 @@ def test_required_settings_must_be_set(sb, fake_plugins):
     fake_plugins("needy", requiredEnv=["NEEDY_KEY"],
                  settings=[{"key": "key", "env": "NEEDY_KEY", "label": "Key"}])
     switch(sb, on=("needy",))
+    sb.roots(plugins_dir=fake_plugins.root)
     assert "Plugin 'needy' requires its Key to be set in the project's file (.plugins[\"needy\"].key)" in resolve(
-        sb, fake_plugins.root, True, PLUGIN_ROOT=fake_plugins.root)
+        sb, fake_plugins.root, True)
     switch(sb, on=("needy",), needy={"key": "x"})
-    assert resolve(sb, fake_plugins.root, True, PLUGIN_ROOT=fake_plugins.root) == "needy"
+    assert resolve(sb, fake_plugins.root, True) == "needy"
 
 
 @pytest.mark.parametrize("manifest", ["[]", '{"priority": "high"}', '{"requiredEnv": 5}', '{"demo": "port"}', '{"demo": [3]}'])

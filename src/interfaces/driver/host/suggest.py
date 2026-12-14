@@ -63,7 +63,7 @@ def suggest(name: str, group: str, value, env=None) -> dict:
             answer["error"] = str(e)
     asked = {"group": group, "repos": _repos(env, group) if isinstance(group, str) else [], "value": value}
     try:
-        done = subprocess.run([str(plugin_root(env) / name / program)], cwd=plugin_root(env) / name, env=run_env,
+        done = subprocess.run([str(plugin_root() / name / program)], cwd=plugin_root() / name, env=run_env,
                               input=json.dumps(asked), capture_output=True, text=True, timeout=TIMEOUT)
         found = json.loads(done.stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:

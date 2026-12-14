@@ -62,8 +62,8 @@ it registers as system units run as NAME the units the drivers declare may run a
 orchestrator service), which `install.sh` cannot.
 
 `install.sh` also writes `~/.config/claude-sandbox/environment` (yours alone) from the shell you run it
-in: its `PATH`, and `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` and `SANDBOX_DELEGATION_DIR` where
-set. The web UI's server, the orchestrator service and the session daemon take those from it
+in: its `PATH`, and `SANDBOX_SETTINGS_DIR` (the directory of the sandbox's settings, projects and
+authentications; default `~/.config/claude-sandbox`) and `SANDBOX_DELEGATION_DIR` where set. The web UI's server, the orchestrator service and the session daemon take those from it
 whoever starts them, and refuse to start without it: run `./install.sh` again after changing them.
 `run.sh` in a terminal reads no such file: its runs take that terminal's environment.
 

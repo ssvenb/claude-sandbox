@@ -32,13 +32,13 @@ class Held:
 def shared(tmp_path, short_tmp, monkeypatch):
     """Project app (group work); its polling service, started first with the test's job; the web UI
     server on it (`.page(path)`), and an orchestrator's wait (`.orch`), all of one environment."""
-    home, projects = tmp_path / "home", tmp_path / "projects"
-    projects.mkdir()
+    home = tmp_path / "home"
+    projects = home / ".config/claude-sandbox/projects"  # the settings directory's (SET-31), the default one
+    projects.mkdir(parents=True)
     (projects / "app.json").write_text(json.dumps({"group": "work"}))
-    (home / ".config/claude-sandbox").mkdir(parents=True)
     (home / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work"]}))
     (home / ".config/claude-sandbox/roles.json").write_text(json.dumps({"lead": {}, "coder": {}}))
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "SHELL": "/bin/sh", "SANDBOX_PROJECTS_DIR": str(projects),
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "SHELL": "/bin/sh",
            "CLAUDE_SANDBOX_BROKER": "", "SANDBOX_SESSIONS_IDLE": "30", "SANDBOX_POLL_IDLE": "30"}
     host_environment(home, env)
     monkeypatch.setenv("HOME", str(home))

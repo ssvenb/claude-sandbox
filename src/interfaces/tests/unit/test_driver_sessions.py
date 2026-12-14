@@ -128,12 +128,11 @@ def test_a_run_in_a_terminal_takes_its_shells_environment_never_the_host_service
     """INST-92: run.sh in a terminal reads no environment file; its run has the shell's."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
-    host_environment(tmp_path, {"PATH": "/from/the/file", "SANDBOX_PROJECTS_DIR": "/file/projects"})
-    monkeypatch.setenv("SANDBOX_PROJECTS_DIR", "/shell/projects")
-    monkeypatch.delenv("SANDBOX_AUTH_FILE", raising=False)
+    host_environment(tmp_path, {"PATH": "/from/the/file", "SANDBOX_SETTINGS_DIR": "/file/settings"})
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", "/shell/settings")
     sessions.connect(tmp_path).terminal(["--run-id", "0a1b2c"], run_id="0a1b2c")
     [(_, started)] = asked
-    assert started["env"] == dict(os.environ) and started["env"]["SANDBOX_PROJECTS_DIR"] == "/shell/projects"
+    assert started["env"] == dict(os.environ) and started["env"]["SANDBOX_SETTINGS_DIR"] == "/shell/settings"
     assert os.environ["PATH"] != "/from/the/file"  # nor did asking the daemon take the file into this process
 
 
@@ -247,16 +246,16 @@ def daemon_environment(pid):
 def test_a_daemon_started_for_a_driver_takes_the_environment_file_over_its_starters(tmp_path, monkeypatch):
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("SANDBOX_PROJECTS_DIR", "/inherited/projects")
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", "/inherited/settings")
     path = f"{tmp_path}/env-bin:{os.environ['PATH']}"
-    host_environment(home, {"PATH": path, "SANDBOX_AUTH_FILE": "/from/the/file.json"})
+    host_environment(home, {"PATH": path, "SANDBOX_DELEGATION_DIR": "/from/the/file"})
     held = sessions.connect(tmp_path / "sessions")
     try:
         theirs = daemon_environment(held.call("hello")["pid"])
     finally:
         held.shutdown()
-    assert theirs["PATH"] == path and theirs["SANDBOX_AUTH_FILE"] == "/from/the/file.json"
-    assert "SANDBOX_PROJECTS_DIR" not in theirs  # the file lacks it: unset, not the starter's
+    assert theirs["PATH"] == path and theirs["SANDBOX_DELEGATION_DIR"] == "/from/the/file"
+    assert "SANDBOX_SETTINGS_DIR" not in theirs  # the file lacks it: unset, not the starter's (INST-90)
 
 
 @pytest.mark.parametrize("unsafe", ["missing", "link", "writable"])

@@ -31,6 +31,7 @@ def host(sb, monkeypatch):
     (agent / "agent.json").write_text("{}")
     log = sb.tmp / "log"
     monkeypatch.setenv("LOG", str(log))  # where the hooks write (the stage's environment has it too)
+    sb.roots(plugins_dir=root, agents_dir=sb.tmp / "agents")  # the checkout's, for this test (SEC-28)
 
     def run(plugins_=None, agent_py=None, config=None, **env):
         for name, files in (plugins_ or {}).items():
@@ -41,7 +42,7 @@ def host(sb, monkeypatch):
         if agent_py is not None:
             (agent / "agent.py").write_text(textwrap.dedent(agent_py))
         enabled = plugins.discover(root) if root.is_dir() else []
-        stage_env = runs.environ(sb._env({"PLUGIN_ROOT": root, "LOG": log, "AGENT": "a", "AGENT_ROOT": sb.tmp / "agents", **env}),
+        stage_env = runs.environ(sb._env({"LOG": log, "AGENT": "a", **env}),
                                  config=config if config is not None else {"plugins": {}}, agent_dir=agent,
                                  enabled=[p.name for p in enabled], resume="0")
         the_agent = agents.resolve_agent(stage_env)
@@ -116,14 +117,15 @@ def test_a_plugin_with_a_bash_host_side_is_refused_naming_the_file(sb, files):
     (root / "old/plugin.json").write_text("{}")
     for f in files:
         (root / "old" / f).write_text("def register(api): pass\n" if f == "plugin.py" else "")
+    sb.roots(plugins_dir=root)
     project = type("P", (), {"config_file": "p.json", "config": {}, "plugin_setting": lambda self, p, k: "1" if k == "enabled" else ""})()
     with pytest.raises(Die) as e:
-        plugins.resolve(plugins.discover(root), {"PLUGIN_ROOT": str(root)}, project, "claude")
+        plugins.resolve(plugins.discover(root), {}, project, "claude")
     bash = files[-1]
     assert str(e.value) == (f"Plugin 'old' has a {bash} (plugins/old/{bash}), which the sandbox does not run: "
                             "a plugin's host side is its plugin.py.")
     project.plugin_setting = lambda p, k: ""
-    assert plugins.resolve(plugins.discover(root), {"PLUGIN_ROOT": str(root)}, project, "claude") == []
+    assert plugins.resolve(plugins.discover(root), {}, project, "claude") == []
 
 
 # --- the host stage --------------------------------------------------------------------------------

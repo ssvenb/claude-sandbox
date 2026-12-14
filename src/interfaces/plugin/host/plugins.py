@@ -41,8 +41,11 @@ def workspace_mirrors(env: dict) -> str:
     return str(Path(env.get("HOME") or Path.home()) / ".agent-workspaces")
 
 
-def plugin_root(env: dict) -> Path:
-    return Path(env.get("PLUGIN_ROOT") or SANDBOX / "plugins")
+ROOT = SANDBOX / "plugins"  # SEC-28: the checkout's own plugins, and no variable names another place
+
+
+def plugin_root() -> Path:
+    return ROOT
 
 
 def discover(root: Path) -> list[Plugin]:
@@ -92,7 +95,7 @@ def resolve(plugins: list[Plugin], env: dict, project, agent: str) -> list[Plugi
         # A plugin tied to one agent is silently dropped when another agent runs, rather than failing.
         if p.required_agent and p.required_agent != agent:
             continue
-        refuse_bash(p, plugin_root(env))
+        refuse_bash(p, plugin_root())
         enabled.append(p)
     return enabled
 

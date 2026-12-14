@@ -39,7 +39,7 @@ def _each(root: Path, name: str) -> list[tuple[str, dict]]:
 def plugins(env=None) -> list[tuple[str, dict]]:
     """Every plugin, by name, with its manifest."""
     env = os.environ if env is None else env
-    root = plugin_root(env)
+    root = plugin_root()
     return [(n, {**m, "settings": [_keys_from(s, root / n) for s in m["settings"]]} if isinstance(m.get("settings"), list) else m)
             for n, m in _each(root, "plugin.json")]
 
@@ -68,7 +68,7 @@ def agents(env=None) -> list[tuple[str, dict]]:
     (config.with_profiles)."""
     env = os.environ if env is None else env
     sandbox = config.kernel(env)
-    return [(n, config.with_profiles(m, sandbox)) for n, m in _each(agent_root(env), "agent.json")]
+    return [(n, config.with_profiles(m, sandbox)) for n, m in _each(agent_root(), "agent.json")]
 
 
 def owners(env=None) -> list[config.Owner]:

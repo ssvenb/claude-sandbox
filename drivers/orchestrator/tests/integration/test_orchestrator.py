@@ -25,8 +25,9 @@ def world(tmp_path, short_tmp, monkeypatch):
     """Projects app (group work) and blog (group home), roles lead, coder; a daemon; the service in
     short_tmp, and the socket it opened for orchestrator run abc123 (role lead, group work, 1 session
     at once), with the environment its starter had."""
+    (tmp_path / "projects").mkdir()
     for name, group in (("app", "work"), ("blog", "home")):
-        (tmp_path / f"{name}.json").write_text(json.dumps({"group": group}))
+        (tmp_path / f"projects/{name}.json").write_text(json.dumps({"group": group}))
     (tmp_path / "roles.json").write_text(json.dumps({"lead": {}, "coder": {}}))
     (tmp_path / "settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
     docker = tmp_path / "bin/docker"
@@ -40,8 +41,7 @@ def world(tmp_path, short_tmp, monkeypatch):
     host_environment(tmp_path / "home", os.environ)
     monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])  # a run: the stand-in
     held = sessions.connect(tmp_path / "sessions")
-    env = {**os.environ, "SANDBOX_PROJECTS_DIR": str(tmp_path), "SANDBOX_ROLES_FILE": str(tmp_path / "roles.json"),
-           "SANDBOX_SETTINGS_FILE": str(tmp_path / "settings.json"), "SANDBOX_GROUPS_DIR": str(tmp_path / "groups"),
+    env = {**os.environ, "SANDBOX_SETTINGS_DIR": str(tmp_path),  # projects/, roles.json, settings.json, groups/ (SET-31)
            "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
     service = main.Service(held, short_tmp)
     control = main.Control(str(short_tmp / delegation.SERVICE), service)
@@ -139,7 +139,7 @@ def test_an_orchestrator_starts_a_session_reads_it_answers_its_question_and_stop
 
 def test_a_start_or_resume_on_a_branch_whose_demo_another_session_holds_is_refused_naming_it(world):
     """DEV-87: the tool call is answered with the error (DEV-84), and nothing is started."""
-    (world.tmp / "app.json").write_text(json.dumps({"group": "work", "plugins": {
+    (world.tmp / "projects/app.json").write_text(json.dumps({"group": "work", "plugins": {
         "dev-server": {"enabled": True, "command": "npm run dev", "port": 3000}}}))
     (world.tmp / "roles.json").write_text(json.dumps({"lead": {}, "coder": {"demo": True}}))
     started, failed = world.tool("start_session", project="app", role="coder", task="build it", branch="fix/x")

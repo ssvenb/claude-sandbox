@@ -44,7 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))  # the driv
 from api.app import app
 from api.common import Conf
 from domain import plugins, sessions
-from interfaces.driver.host import environment, views
+from interfaces.driver.host import config as project_config, environment, views
 from front import Front
 
 
@@ -90,7 +90,6 @@ class Server:
         self.server_address = self.sock.getsockname()[:2]
         self.hosts = local_names(bind) | set(allow_hosts)
         self.projects_file, self.bind = projects_file, bind
-        os.environ["SANDBOX_PROJECTS_DIR"] = str(projects_file)  # for read_config, and every run.sh it starts
         c = Conf(self.hosts, bool(os.environ.get("SANDBOX_WEB_SUBDOMAINS")), projects_file, bind)  # serve-oauth.py's: it relays demos
         # A page's open event stream holds a shutdown up no longer than this.
         self.uvicorn = uvicorn.Server(uvicorn.Config(Front(app, c), log_level="warning", lifespan="off",
@@ -123,9 +122,9 @@ def parse_args(argv=None):
                         help="allow a --bind off loopback, without a login: anyone who can reach it can start sandboxes as you")
     parser.add_argument("--allow-host", action="append", default=[], metavar="NAME",
                         help="another name the page may be opened by, e.g. a VPN's DNS name; .DOMAIN for any under it (repeatable)")
-    parser.add_argument("--projects", type=Path,
-                        default=Path(os.environ.get("SANDBOX_PROJECTS_DIR") or Path.home() / ".config/claude-sandbox/projects"),
-                        help="directory with a <name>.json per project (default: SANDBOX_PROJECTS_DIR, else %(default)s)")
+    parser.add_argument("--projects", type=Path, default=project_config.projects_dir(os.environ),
+                        help="directory with a <name>.json per project: projects/ of the settings directory, "
+                             "SANDBOX_SETTINGS_DIR (default: %(default)s)")
     args = parser.parse_args(argv)
     if not args.insecure_no_login and not loopback(args.bind):
         parser.error(f"--bind {args.bind!r} is off loopback, and there is no login: anyone who can reach it could "
@@ -134,9 +133,9 @@ def parse_args(argv=None):
     theirs = Path(views.identity(os.environ)["projects_dir"])  # the polling service's: the environment file's (INST-90)
     if args.projects.resolve() != theirs:
         parser.error(f"--projects {args.projects} is not the projects directory the polling service serves, {theirs} "
-                     f"(SANDBOX_PROJECTS_DIR in {environment.path()}, which ./install.sh writes): it would show no "
+                     f"(projects/ of SANDBOX_SETTINGS_DIR in {environment.path()}, which ./install.sh writes): it would show no "
                      "project's pull requests, issues or branches (WEB-235). Leave --projects out, or set "
-                     "SANDBOX_PROJECTS_DIR there and restart the host services.")
+                     "SANDBOX_SETTINGS_DIR there and restart the host services.")
     return args
 
 
@@ -147,7 +146,6 @@ if __name__ == "__main__":
     os.environ["SANDBOX_WEB_BIND"] = web_bind(args.bind)
     if args.bind and os.environ["SANDBOX_WEB_BIND"] != args.bind:
         os.environ["SANDBOX_WEB_NAME"] = args.bind  # a name resolved to its address: links may keep the name
-    os.environ["SANDBOX_PROJECTS_DIR"] = str(args.projects)
     sessions.restore()
     threading.Thread(target=plugins.watch, args=(args.projects,), daemon=True).start()
     threading.Thread(target=plugins.status_watcher, daemon=True).start()

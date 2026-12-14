@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -66,7 +67,7 @@ def setting_vars(settings):
 SETTING_VARS = {v for path in [*REPO.glob("plugins/*/plugin.json"), *REPO.glob("agents/*/agent.json"),
                                REPO / "src/interfaces/driver/host/kernel.json"]
                 for v in setting_vars(json.loads(path.read_text()).get("settings", []))}
-AUTH_TYPES = auth.types({"PLUGIN_ROOT": str(REPO / "plugins"), "AGENT_ROOT": str(REPO / "agents")})
+AUTH_TYPES = auth.types({})
 TYPES = {"boolean", "string", "path", "text", "integer", "enum", "list", "map", "object", "json", "auth", "role"}
 # Who declares settings: the kernel, each agent, each plugin.
 OWNERS = ([("kernel", REPO / "src/interfaces/driver/host/kernel.json")] + [(f"agents/{a}", REPO / "agents" / a / "agent.json") for a in AGENTS]
@@ -114,7 +115,7 @@ def check_spec(spec, where, top=False):
 def test_declared_settings_are_well_formed(owner, path):
     """What the web UI's settings form is drawn from (see ARCHITECTURE.md, "Declaring settings"):
     the kernel's as it is handed out, its agent setting's choices the agents shipped."""
-    shipped = config.kernel({"AGENT_ROOT": str(REPO / "agents")}) if owner == "kernel" else json.loads(path.read_text())
+    shipped = config.kernel({}) if owner == "kernel" else json.loads(path.read_text())
     settings = shipped.get("settings", [])
     for spec in settings:
         check_spec(spec, f"{owner}:{spec.get('key')}", top=True)
@@ -195,7 +196,7 @@ def test_the_kernel_offers_every_agent():
     """The agents shipped, worked out: adding one changes nothing in the kernel (ARCHITECTURE.md)."""
     raw = next(s for s in json.loads((REPO / "src/interfaces/driver/host/kernel.json").read_text())["settings"] if s.get("key") == "agent")
     assert "choices" not in raw
-    agent = next(s for s in config.kernel({"AGENT_ROOT": str(REPO / "agents")})["settings"] if s.get("key") == "agent")
+    agent = next(s for s in config.kernel({})["settings"] if s.get("key") == "agent")
     assert sorted(agent["choices"]) == AGENTS
 
 
@@ -218,12 +219,12 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     """Cut into the files of its scopes, each passes as that file: the project's in the group the
     system's settings define, that group's settings (who works on the repo), the role's settings
     for it (its authentication methods) as a role, and the authentications its routes name configured; a name auth.json lacks is refused."""
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # auth.json and settings.json (SET-31)
     file = tmp_path / "auth.json"
     file.write_text(json.dumps({"cribl": {"type": "oauth2-client"}, "azure-openai": {"type": "api-key"},
                                 "gcs-reader": {"type": "gcp-service-account"}, "coder": {"type": "github-app"},
                                 "data": {"type": "gcp-service-account"}}))
     file.chmod(0o600)
-    monkeypatch.setenv("SANDBOX_AUTH_FILE", str(file))
     sys.path.insert(0, str(REPO / "drivers/web"))
     from domain import projects, roles
 
@@ -231,7 +232,6 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     example = json.loads((REPO / ".claude-sandbox.example.json").read_text())
     parts = scopes.split(example, projects.manifest_owners())
     (tmp_path / "settings.json").write_text(json.dumps(parts["system"]))
-    monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(tmp_path / "settings.json"))
     group = parts["project"]["group"]
     role = {k: v for k, v in parts["role"].items() if k in scopes.OWN_KEYS["role"]}
     role["groupSettings"] = {group: {k: v for k, v in parts["role"].items() if k not in scopes.OWN_KEYS["role"]}}
@@ -287,11 +287,10 @@ def checked(tmp_path, monkeypatch):
     auth = tmp_path / "auth.json"
     auth.write_text(json.dumps({"claude-sandbox": {"type": "github-app"}, "claude-sandbox-reviewer": {"type": "github-app"}}))
     auth.chmod(0o600)
-    monkeypatch.setenv("SANDBOX_AUTH_FILE", str(auth))
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # the settings directory (SET-31): auth.json, roles.json, settings.json
     roles = {name: role for path in EXAMPLES.glob("roles/*.json") for name, role in json.loads(path.read_text()).items()}
     (tmp_path / "roles.json").write_text(json.dumps(roles))
-    monkeypatch.setenv("SANDBOX_ROLES_FILE", str(tmp_path / "roles.json"))
-    monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(EXAMPLES / "settings.json"))
+    shutil.copy(EXAMPLES / "settings.json", tmp_path / "settings.json")
     sys.path.insert(0, str(REPO / "drivers/web"))
     from domain import projects
     from domain import roles as role_files
@@ -492,7 +491,7 @@ def test_this_projects_demo_setup_writes_a_demo_of_its_own_layers(checked, tmp_p
     assert group == {"plugins": {"git-workspace": {"branchGuard": True}}}  # what runs git-workspace: its group's settings
     checked(group, "group")
     checked(system, "system")
-    monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(config / "settings.json"))
+    shutil.copy(config / "settings.json", tmp_path / "settings.json")  # the settings directory's (checked's)
     checked(demo, "project")
 
 

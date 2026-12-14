@@ -43,6 +43,7 @@ def staged(sb):
     runs.py runs them (stages.host_stages), over plugins and an agent ("a", in sb.tmp/agents) made of
     those files, the plugin.py ones loaded; its Stage, not yet finished (finished after the test)."""
     root, made = sb.tmp / "plugins", []
+    sb.roots(plugins_dir=root, agents_dir=sb.tmp / "agents")  # the checkout's, for this test (SEC-28)
 
     def run(agent_py=None, plugins=None, enabled="", files=None, **env):
         for name, source in (plugins or {}).items():
@@ -58,7 +59,7 @@ def staged(sb):
             (directory / name).write_text(body)
         found = {p.name: p for p in plugin_interface.discover(root)} if root.is_dir() else {}
         on = [found[n] for n in enabled.split()]
-        resolved = runs.environ(sb._env({"PLUGIN_ROOT": root, "AGENT": "a", "AGENT_ROOT": sb.tmp / "agents", **env}),
+        resolved = runs.environ(sb._env({"AGENT": "a", **env}),
                                 config={"plugins": {}}, agent_dir=directory, enabled=enabled.split(), resume="0")
         agent = agents.resolve_agent(resolved)
         agent_api = agents.load(agent)
@@ -111,11 +112,11 @@ def register(api):
 def test_an_agent_without_an_agent_py_has_no_host_hooks(sb, staged):
     """AGT-74: the agent's host hooks are what its register(api) registered, and nothing else."""
     assert staged().spec.entries == []
-    bare = agents.load(agents.resolve_agent({"AGENT": "a", "AGENT_ROOT": str(sb.tmp / "agents")}))
+    bare = agents.load(agents.resolve_agent({"AGENT": "a"}))
     assert (bare.homes, bare.starts, bare.afters, bare.exits, bare.sign_ins, bare.forgets) == ([],) * 6
     (sb.tmp / "agents/a/agent.py").write_text("def home(run):\n    run.die('never registered')\n"
                                               "def register(api):\n    api.on_start(lambda run: None)\n")
-    loaded = agents.load(agents.resolve_agent({"AGENT": "a", "AGENT_ROOT": str(sb.tmp / "agents")}))
+    loaded = agents.load(agents.resolve_agent({"AGENT": "a"}))
     assert (len(loaded.homes), len(loaded.starts)) == (0, 1)
 
 

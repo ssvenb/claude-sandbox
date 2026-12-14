@@ -74,10 +74,10 @@ def parse(argv: list[str]) -> dict:
             i += 2
         # Which project: ~/.config/claude-sandbox/projects/<NAME>.json, its settings and its repo.
         elif arg == "--project":
-            opts["project"] = argv[i + 1] if i + 1 < len(argv) else ""
-            i += 2
-            if not opts["project"]:
+            if i + 1 >= len(argv):
                 raise Usage("--project needs the project's name.")
+            opts["project"] = argv[i + 1]  # an empty one is no project's: run() says which file it lacks (CFG-21)
+            i += 2
         # Or a project group's run: no project, no repo, the group's settings and the role's for it
         # (an orchestrator's, which starts sessions on the group's projects).
         elif arg == "--group":
@@ -190,7 +190,7 @@ def demo(project: str = "", role: str = "", group: str = "", run_id: str = "", r
             return False, role
         configured = load_project(env, role, group or None, read_pinned(env, run_id) if resume and run_id else None)
         apply_settings(env, configured, sets or {})
-        enabled = resolve(discover(plugin_root(env)), env, configured, resolve_agent(env).name)
+        enabled = resolve(discover(plugin_root()), env, configured, resolve_agent(env).name)
     except Die:
         return False, role
     return configured.demo and gives_demo(enabled, configured), configured.role
@@ -224,11 +224,11 @@ def run(opts: dict) -> int:
     # run's agent starts runs with (the delegation service's delegation_serve hands it over).
     starter = dict(env)
     # A run is a project's or a project group's: the directory it was started in is nothing to it.
-    if not (opts["project"] or opts["group"] or env.get("PROJECT_CONFIG_FILE")):
+    if opts["project"] is None and not (opts["group"] or env.get("PROJECT_CONFIG_FILE")):
         raise Die("Name the project (--project NAME) or the project group (--group NAME) to run.")
-    if not (opts["project"] or opts["group"]) and not Path(env["PROJECT_CONFIG_FILE"]).is_file():
+    if opts["project"] is None and not opts["group"] and not Path(env["PROJECT_CONFIG_FILE"]).is_file():
         raise Die(f"No project file {env['PROJECT_CONFIG_FILE']} (PROJECT_CONFIG_FILE).")
-    if opts["project"]:
+    if opts["project"] is not None:
         env["PROJECT_CONFIG_FILE"] = str(project_file(env, opts["project"]))
     os.chdir(SANDBOX)
     # One id and date key the run; --resume and --run-id bring their own. 6 lowercase hex chars,
@@ -264,7 +264,7 @@ def run(opts: dict) -> int:
     # Agent first: plugins declaring a different requiredAgent are dropped from the run.
     agent = resolve_agent(env)
     env["AGENT"] = agent.name
-    everything = discover(plugin_root(env))
+    everything = discover(plugin_root())
     enabled = resolve(everything, env, project, agent.name)
     names = [p.name for p in enabled]
     # Whether the run has a demo (DEV-74): its role's `demo`, and a plugin's settings for one, as
@@ -286,7 +286,7 @@ def run(opts: dict) -> int:
     # The agent's agent.py and each plugin.py's register(api), before anything of the run is done:
     # one that fails stops it (AGT-80, PLG-16), as an agent with a bash host side does (AGT-83).
     agent_api = agents.load(agent)
-    loaded = {p.name: load(p, plugin_root(env)) for p in enabled if p.python}
+    loaded = {p.name: load(p, plugin_root()) for p in enabled if p.python}
 
     if not opts["resume"]:
         pin(env, env["RUN_ID"], project)
@@ -305,7 +305,7 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
     # hooks run once the container is gone, however the run ends (a refusal, a signal: PLG-41).
     stage = Stage(stage_env)
     try:
-        stages.host_stages(stage, agent, agent_api, enabled, loaded, plugin_root(env))
+        stages.host_stages(stage, agent, agent_api, enabled, loaded, plugin_root())
         env = stages.stage_env_after(stage.env)
         # The host's Docker: install-host.sh's broker where there is one, this user's own otherwise.
         host = sandbox.Host(env)

@@ -183,9 +183,7 @@ def demos(chat, monkeypatch):
         "dev-server": {"enabled": True, "command": "npm run dev -- --host 0.0.0.0", "port": 5173}}}))
     (tmp / "settings.json").write_text(json.dumps({"groups": ["work"]}))
     (tmp / "roles.json").write_text(json.dumps({"coder": {"label": "Coder", "demo": True}, "reviewer": {"label": "Reviewer"}}))
-    for name, value in (("SANDBOX_PROJECTS_DIR", tmp / "projects"), ("SANDBOX_SETTINGS_FILE", tmp / "settings.json"),
-                        ("SANDBOX_ROLES_FILE", tmp / "roles.json"), ("SANDBOX_GROUPS_DIR", tmp / "groups")):
-        monkeypatch.setenv(name, str(value))
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp))  # projects/, settings.json, roles.json, groups/ (SET-31)
     return chat
 
 

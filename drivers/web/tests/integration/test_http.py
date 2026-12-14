@@ -152,7 +152,7 @@ def test_the_page_gets_the_projects_view_from_the_polling_service(ui):
 
 
 def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
-    file = ui.tmp / "projects/proj.json"
+    file = ui.tmp / ".config/claude-sandbox/projects/proj.json"
     put = lambda config, **headers: ui(f"/api/projects/{ui.project}/config", json.dumps(config).encode(),  # noqa: E731
                                        "PUT", **headers)
     got = json.load(ui(f"/api/projects/{ui.project}/config"))
@@ -173,7 +173,7 @@ def test_a_projects_settings_are_read_and_saved_to_its_file(ui):
               "mine": [1]}  # whatever else the file holds is the page's to keep
     saved = json.load(put(config))
     assert saved["exists"] and saved["config"] == config == json.loads(file.read_text())
-    assert file.read_text().endswith("}\n") and [f for f in (ui.tmp / "projects").iterdir() if not f.name.startswith(".")] == [file]
+    assert file.read_text().endswith("}\n") and [f for f in (ui.tmp / ".config/claude-sandbox/projects").iterdir() if not f.name.startswith(".")] == [file]
 
     # What the sandbox, its agents and its plugins declare is checked against its type, wherever its owner
     # keeps it; and a role's settings (its authentication methods, its git identity) or a setting of this
@@ -305,7 +305,7 @@ def test_projects_are_added_and_deleted_and_authentications_saved_readable_by_yo
     assert post("/api/projects", {"name": "new", "repo": new}).status == 400  # in no group
     assert post("/api/projects", {"name": "new", "repo": "~/code/new", "group": "work"}).status == 400  # a git URL alone
     assert post("/api/projects", {"name": "new", "repo": new, "group": "work"}).status == 201
-    assert json.loads((ui.tmp / "projects/new.json").read_text()) == {"group": "work", "plugins": {"git-workspace": {"repo": new}}}
+    assert json.loads((ui.tmp / ".config/claude-sandbox/projects/new.json").read_text()) == {"group": "work", "plugins": {"git-workspace": {"repo": new}}}
     assert json.load(ui("/api/state"))["projects"] == ["new", ui.project]
     assert json.load(ui("/api/state"))["project_groups"]["new"] == "work"
     assert json.load(ui("/api/projects"))["projects"] == ["new", ui.project]
@@ -530,8 +530,8 @@ def test_claudes_suggestions_over_http_are_your_configs_servers_and_why_no_conne
 
 
 def test_the_server_refuses_to_listen_off_loopback_without_a_login(tmp_path):
-    cmd = [sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", tmp_path, "--bind", "0.0.0.0"]
-    env = {**os.environ, "HOME": str(tmp_path), "SANDBOX_PROJECTS_DIR": str(tmp_path)}
+    cmd = [sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / "projects", "--bind", "0.0.0.0"]
+    env = {**os.environ, "HOME": str(tmp_path), "SANDBOX_SETTINGS_DIR": str(tmp_path)}
     host_environment(tmp_path, env)
     done = subprocess.run(cmd, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL, env=env)
     assert done.returncode == 2 and "serve-oauth.py" in done.stderr and "--insecure-no-login" in done.stderr
@@ -567,16 +567,16 @@ def test_the_server_refuses_to_start_without_a_safe_environment_file_naming_it(t
 def test_the_server_refuses_to_start_on_projects_the_polling_service_does_not_serve_naming_both(tmp_path):
     """WEB-04, WEB-235 (POLL-22): --projects another directory than the environment file's: no
     dashboard without views, but a refusal at the start; the same directory, by another path, is it."""
-    (tmp_path / "theirs").mkdir()
+    (tmp_path / "theirs/projects").mkdir(parents=True)
     (tmp_path / "mine").mkdir()
-    (tmp_path / "link").symlink_to(tmp_path / "theirs")
+    (tmp_path / "link").symlink_to(tmp_path / "theirs/projects")
     env = {**os.environ, "HOME": str(tmp_path)}
-    host_environment(tmp_path, {"PATH": os.environ["PATH"], "SANDBOX_PROJECTS_DIR": str(tmp_path / "theirs")})
+    host_environment(tmp_path, {"PATH": os.environ["PATH"], "SANDBOX_SETTINGS_DIR": str(tmp_path / "theirs")})
     done = subprocess.run([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / "mine"],
                           capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL, env=env)
     assert done.returncode == 2 and done.stdout == ""
-    assert f"--projects {tmp_path / 'mine'} is not the projects directory the polling service serves, {tmp_path / 'theirs'}" in done.stderr
-    assert f"SANDBOX_PROJECTS_DIR in {tmp_path / '.config/claude-sandbox/environment'}" in done.stderr
+    assert f"--projects {tmp_path / 'mine'} is not the projects directory the polling service serves, {tmp_path / 'theirs/projects'}" in done.stderr
+    assert f"SANDBOX_SETTINGS_DIR in {tmp_path / '.config/claude-sandbox/environment'}" in done.stderr
     proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / "link"],
                             stdout=subprocess.PIPE, text=True, env=env)
     try:
@@ -588,13 +588,15 @@ def test_the_server_refuses_to_start_on_projects_the_polling_service_does_not_se
 
 
 def test_the_server_takes_its_projects_from_the_environment_file_over_its_own(tmp_path):
-    for name in ("theirs", "inherited"):
-        (tmp_path / name).mkdir()
-        (tmp_path / f"{name}/{name}.json").write_text(json.dumps({"group": "work"}))
-    (tmp_path / ".config/claude-sandbox").mkdir(parents=True)
-    (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work"]}))
-    env = {**os.environ, "HOME": str(tmp_path), "SANDBOX_PROJECTS_DIR": str(tmp_path / "inherited")}
-    host_environment(tmp_path, {"PATH": os.environ["PATH"], "SANDBOX_PROJECTS_DIR": str(tmp_path / "theirs")})
+    """INST-90 with SET-31: the environment file's SANDBOX_SETTINGS_DIR over the inherited one; an
+    inherited SANDBOX_PROJECTS_DIR is not honoured."""
+    for name in ("theirs", "inherited", "projects-dir"):
+        (tmp_path / f"{name}/projects").mkdir(parents=True)
+        (tmp_path / f"{name}/projects/{name}.json").write_text(json.dumps({"group": "work"}))
+        (tmp_path / f"{name}/settings.json").write_text(json.dumps({"groups": ["work"]}))
+    env = {**os.environ, "HOME": str(tmp_path), "SANDBOX_SETTINGS_DIR": str(tmp_path / "inherited"),
+           "SANDBOX_PROJECTS_DIR": str(tmp_path / "projects-dir/projects")}
+    host_environment(tmp_path, {"PATH": os.environ["PATH"], "SANDBOX_SETTINGS_DIR": str(tmp_path / "theirs")})
     proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0"], stdout=subprocess.PIPE, text=True, env=env)
     try:
         base = proc.stdout.readline().split()[1]

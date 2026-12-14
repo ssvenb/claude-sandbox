@@ -27,8 +27,8 @@ sign = signature(WEB)
 said = json.loads(WEB.read_text()) if kind in ("catalog", "source") and WEB.exists() else {}
 DECLARED = ("commands", "servers", "on_status")
 if kind == "paths":
-    out = {"ok": {"projects_dir": str(Path(os.environ.get("SANDBOX_PROJECTS_DIR") or home / ".config/claude-sandbox/projects").resolve()),
-                  "settings_dir": str(Path(os.environ.get("SANDBOX_SETTINGS_DIR") or home / ".config/claude-sandbox").resolve())}}
+    settings = Path(os.environ.get("SANDBOX_SETTINGS_DIR") or home / ".config/claude-sandbox")
+    out = {"ok": {"projects_dir": str((settings / "projects").resolve()), "settings_dir": str(settings.resolve())}}
 elif kind == "catalog":
     names = said.get("plugins") or ["github"]
     out = {"ok": {"agent": said.get("agent", "claude"), "repo": said.get("repo", ""), "checkout": said.get("checkout", ""),

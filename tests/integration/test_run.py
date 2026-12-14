@@ -34,15 +34,23 @@ def run_sh(sb, short_tmp):
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"},
                                 "max": {"type": "claude-token", "token": "oauth-tok"}}))
     auth.chmod(0o600)
-    sb.env["SANDBOX_AUTH_FILE"] = str(auth)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # the settings directory (SET-31): auth.json, and where sb.config writes
+    command = runs.command()
 
     def run(*args, config=BASE, timeout=60, **env):
         if config is not None:
             sb.config(config)
-        done = subprocess.run([*runs.command(), *args], cwd=sb.cwd, env=sb._env(env),
+        done = subprocess.run([*command, *args], cwd=sb.cwd, env=sb._env(env),
                               capture_output=True, text=True, timeout=timeout, check=False)
         done.calls = FakeDocker(sb.tmp / "fake-docker").calls()
         return done
+
+    def own(plugins_dir=None, agents_dir=None):
+        """Runs of a checkout of the test's own, these its plugins or agents: the sandbox runs plugin
+        and agent code only from the checkout it runs from (SEC-28)."""
+        nonlocal command
+        command = sb.own_checkout(plugins_dir, agents_dir).command
+    run.own = own
     return run
 
 
@@ -231,9 +239,10 @@ def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tm
 
 
 def test_project_names_its_file_and_the_repo_it_works_on(sb, run_sh):
-    """`--project NAME`: ~/.config/claude-sandbox/projects/NAME.json is its config, and its repo (a
-    git URL, git-workspace's), not the directory run.sh was started in, is the one the agent works on."""
-    listing = sb.home / ".config/claude-sandbox/projects"
+    """`--project NAME`: projects/NAME.json of the settings directory (SET-31, CFG-01) is its config,
+    and its repo (a git URL, git-workspace's), not the directory run.sh was started in, is the one the
+    agent works on."""
+    listing = sb.tmp / "projects"
     listing.mkdir(parents=True)
     # vs-code names its mirror after the repo; naming one runs git-workspace.
     plugins = {**BASE["plugins"], "vs-code": {"enabled": True}, "git-workspace": {"repo": "https://github.com/acme/repo.git"}}
@@ -259,7 +268,8 @@ def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
                                                                    "serviceAccount": "sa@p.iam.gserviceaccount.com"}}))
     config = json.loads(json.dumps(BASE))
     config["plugins"]["token-auth"] = {"tokens": [{"kind": "gcp-service-account", "auth": "data"}]}
-    done = run_sh(config=config, PLUGIN_ROOT=root)
+    run_sh.own(plugins_dir=root)
+    done = run_sh(config=config)
     assert done.returncode == 0, done.stderr
     [build], [run] = calls(done, "build"), calls(done, "run")
     assert "TOKEN_AUTH_KINDS=gcp-service-account" in build
@@ -338,7 +348,8 @@ def test_a_plugin_py_runs_in_the_host_stage(sb, run_sh):
     root = python_plugins(sb, **{"py-demo": {"plugin.py": PY_PLUGIN}})
     config = json.loads(json.dumps(BASE))
     config["plugins"]["py-demo"] = {"enabled": True, "greeting": "hi"}
-    done = run_sh(config=config, PLUGIN_ROOT=root, LOG=log)
+    run_sh.own(plugins_dir=root)
+    done = run_sh(config=config, LOG=log)
     assert done.returncode == 0, done.stderr
     assert log.read_text().splitlines() == ["py-start", "container", "py-exit"]
     [build], [create] = calls(done, "build"), calls(done, "run")
@@ -359,7 +370,8 @@ def test_a_plugin_py_failing_stops_the_run_naming_it(sb, run_sh, source, message
     root = python_plugins(sb, **{"py-demo": {"plugin.py": source}})
     config = json.loads(json.dumps(BASE))
     config["plugins"]["py-demo"] = {"enabled": True}
-    done = run_sh(config=config, PLUGIN_ROOT=root)
+    run_sh.own(plugins_dir=root)
+    done = run_sh(config=config)
     assert done.returncode == 1 and message in done.stderr, done.stderr
     assert not calls(done, "build") and not calls(done, "run")
 
@@ -373,7 +385,8 @@ def test_a_plugin_with_a_host_sh_or_a_web_sh_is_refused_and_never_run(sb, run_sh
     root = python_plugins(sb, **{"old": files})
     config = json.loads(json.dumps(BASE))
     config["plugins"]["old"] = {"enabled": True}
-    done = run_sh(config=config, PLUGIN_ROOT=root)
+    run_sh.own(plugins_dir=root)
+    done = run_sh(config=config)
     assert done.returncode == 1 and not ran.exists()
     assert (f"❌ Plugin 'old' has a {bash} (plugins/old/{bash}), which the sandbox does not run: "
             "a plugin's host side is its plugin.py.") in done.stderr
@@ -388,13 +401,14 @@ def test_a_hangup_runs_a_plugin_pys_exit_hooks(sb, short_tmp):
     root = python_plugins(sb, **{"py-demo": {"plugin.py": PY_PLUGIN}})
     config = json.loads(json.dumps(BASE))
     config["plugins"]["py-demo"] = {"enabled": True}
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes (SET-31)
     sb.config(config)
     auth = sb.tmp / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    env = sb._env({"TMPDIR": str(short_tmp), "PLUGIN_ROOT": str(root), "LOG": str(log), "SANDBOX_AUTH_FILE": str(auth)})
+    env = sb._env({"TMPDIR": str(short_tmp), "LOG": str(log)})
     out, err = open(sb.tmp / "out", "w"), open(sb.tmp / "err", "w")
-    proc = subprocess.Popen([*runs.command(), "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
+    proc = subprocess.Popen([*sb.own_checkout(plugins_dir=root).command, "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
                             stdin=subprocess.PIPE, stdout=out, stderr=err, start_new_session=True)
     try:
         for _ in range(300):
@@ -447,13 +461,14 @@ def test_a_signal_runs_the_exit_hooks_within_5_s_whatever_the_stage_does_and_the
     root = python_plugins(sb, **{"hung": {"plugin.py": HUNG.replace("BLOCK", BLOCKS[block])}})
     config = json.loads(json.dumps(BASE))
     config["plugins"]["hung"] = {"enabled": True}
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes (SET-31)
     sb.config(config)
     auth = sb.tmp / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    env = sb._env({"TMPDIR": str(short_tmp), "PLUGIN_ROOT": str(root), "LOG": str(log), "SANDBOX_AUTH_FILE": str(auth)})
+    env = sb._env({"TMPDIR": str(short_tmp), "LOG": str(log)})
     out, err = open(sb.tmp / "out", "w"), open(sb.tmp / "err", "w")
-    proc = subprocess.Popen([*runs.command(), "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
+    proc = subprocess.Popen([*sb.own_checkout(plugins_dir=root).command, "--run-id", "0a1b2c", "--chat"], cwd=sb.cwd, env=env,
                             stdin=subprocess.PIPE, stdout=out, stderr=err, start_new_session=True)
     try:
         ready = (lambda: started.exists() and started.read_text().strip()) if block == "waiting for the container" \
@@ -514,13 +529,15 @@ def test_an_agent_py_runs_in_the_host_stage_around_the_plugins(sb, run_sh):
     agents = sb.tmp / "agents"
     shutil.copytree(REPO / "agents/claude", agents / "mine", ignore=shutil.ignore_patterns("tests", "agent.py"))
     (agents / "mine/agent.py").write_text(AGENT_PY)
-    sb.env["AGENT_ROOT"] = str(agents)
+    for shipped in (REPO / "agents").iterdir():
+        (agents / shipped.name).symlink_to(shipped)
     root = python_plugins(sb, **{"py-demo": {"plugin.py": PY_PLUGIN}})
+    run_sh.own(plugins_dir=root, agents_dir=agents)
     config = json.loads(json.dumps(BASE))
     config["agent"] = "mine"
     config["agents"] = {"mine": {"homeMount": False}}
     config["plugins"]["py-demo"] = {"enabled": True, "greeting": "hi"}
-    done = run_sh(config=config, PLUGIN_ROOT=root, LOG=log)
+    done = run_sh(config=config, LOG=log)
     assert done.returncode == 0, done.stderr
     assert log.read_text().splitlines() == ["home False", "py-start", "start", "after", "container", "exit", "py-exit"]
     [create] = calls(done, "run")
@@ -536,7 +553,7 @@ def register(api):
 
 
 @pytest.fixture
-def mixed(sb):
+def mixed(sb, run_sh):
     """Plugins in priority order: lister (a source and an action), tier (ties by branch, lists a
     section every 120 s), mapper (a map, a command), broken (register raises), after (lists after
     every filter's plugin)."""
@@ -575,7 +592,8 @@ def register(api):
         (root / name / "plugin.json").write_text(json.dumps({"priority": priority}))
         (root / name / file).write_text(text)
     config = {**BASE, "plugins": {name: {"enabled": True} for name in files} | {"lister": {"enabled": True, "greeting": "hello"}}}
-    return {"PLUGIN_ROOT": str(root), "LOG": str(sb.tmp / "log"), "config": config}
+    run_sh.own(plugins_dir=root)  # runs and the view's jobs: the plugins of the checkout they run from (SEC-28)
+    return {"LOG": str(sb.tmp / "log"), "config": config}
 
 
 def test_the_view_composes_the_plugins_with_their_ties_and_maps(sb, run_sh, mixed):
@@ -593,7 +611,7 @@ def test_the_view_composes_the_plugins_with_their_ties_and_maps(sb, run_sh, mixe
                              {"title": "After", "items": [{"title": "a", "url": "ua"}]}]
     assert said["live"] == [{"title": "demo", "url": "ud", "run_id": "09fc4c"}]
     assert said["notes"] == ["hello", "Plugin 'broken': register(api) failed: no App key"]
-    assert said["commands"] == {"mapper": {"changes": [f"{mixed['PLUGIN_ROOT']}/mapper/host/changes.py", "{arg}"]}}
+    assert said["commands"] == {"mapper": {"changes": [f"{sb.tmp}/test-checkout/plugins/mapper/host/changes.py", "{arg}"]}}
     assert said["checkout"] == f"{sb.home}/.agent-workspaces/*-{{run_id}}"
     seconds = {(s["plugin"], s["name"]): s["seconds"] for s in said["catalog"]["sources"]}
     assert seconds == {("lister", "pulls"): 60, ("tier", "listed"): 120, ("after", "listed"): 60}

@@ -35,7 +35,8 @@ def served(sb, short_tmp):
     threading.Thread(target=loop, daemon=True).start()
     starter = sb.tmp / "starter.json"
     starter.write_text(json.dumps({"HOME": "/h"}))
-    sb.env.update(SANDBOX_DELEGATION_DIR=str(short_tmp), SANDBOX_STARTER_ENV=str(starter), SANDBOX_GROUP="test", SANDBOX_ROLE="test")
+    sb.env.update(SANDBOX_DELEGATION_DIR=str(short_tmp), SANDBOX_STARTER_ENV=str(starter), SANDBOX_GROUP="test", SANDBOX_ROLE="test",
+                  SANDBOX_SETTINGS_DIR=str(sb.tmp))  # where sb.config writes roles.json (SET-31)
     yield sb
     server.close()
 

@@ -238,7 +238,7 @@ class Context:
         self.repo = env["REPO_URL"] = env.get("REPO_URL", "").strip()
         self.agent = resolve_agent(env)
         env["AGENT"] = self.agent.name
-        self.root = plugin_root(env)
+        self.root = plugin_root()
         self.enabled = resolve(discover(self.root), env, project, self.agent.name)
         env["SANDBOX_DEMO"] = "0"
         env["SANDBOX_AUTH_FILE"] = str(auth_file(env))

@@ -74,7 +74,8 @@ def test_the_service_polls_a_project_and_composes_its_view(service, sb, polled):
                                   "on_delete": {"action": "close", "arg": "7", "ask": "Close #7?", "plugin": "lister"}}]
     assert view["lists"] == [{"title": "Tier", "items": [{"title": "b", "url": "ub"}]}]
     assert view["notes"] == ["hello", "env: ", "Plugin 'broken': register(api) failed: no App key"]
-    assert view["commands"] == {"lister": {"changes": [f"{polled.root}/lister/host/changes.py", "{arg}"]}}
+    # The plugins of the checkout the service's jobs run from (SEC-28): the test's own, polled.root's.
+    assert view["commands"] == {"lister": {"changes": [f"{sb.tmp}/test-checkout/plugins/lister/host/changes.py", "{arg}"]}}
 
 
 def test_an_action_runs_in_the_service_and_its_message_comes_back(service, polled):
@@ -94,7 +95,7 @@ def test_a_client_of_other_paths_is_refused_and_none_hands_the_calls_its_environ
     v.refresh("project")
     elsewhere = sb.tmp / "elsewhere"
     elsewhere.mkdir()
-    mine = (sb.home / ".config/claude-sandbox").resolve()
+    mine = sb.tmp.resolve()  # the settings directory polled names
     with pytest.raises(views.Refused, match=re.escape(f"its settings directory is {elsewhere.resolve()}, this polling service's {mine}")):
         service(SANDBOX_SETTINGS_DIR=str(elsewhere)).get("project")
     script = ("import sys, json; sys.path.insert(0, %r); from interfaces.driver.host import views;"
@@ -106,15 +107,15 @@ def test_a_client_of_other_paths_is_refused_and_none_hands_the_calls_its_environ
 
 
 def test_the_service_takes_its_environment_from_the_file_and_refuses_to_start_without_it(service, sb, polled):
-    """INST-90, INST-91: the projects directory the file names, over the one its client was started with;
+    """INST-90, INST-91: the settings directory the file names, over the one it was started with;
     no file, no service, the file and ./install.sh named."""
-    other = sb.tmp / "other-projects"
-    other.mkdir()
-    (other / "elsewhere.json").write_text((sb.tmp / "project.json").read_text())
-    host_environment(sb.home, {**sb._env({}), "SANDBOX_PROJECTS_DIR": str(other)})
-    with pytest.raises(ValueError, match=f"no project 'project' in {other}"):
+    other = sb.tmp / "other-settings"
+    (other / "projects").mkdir(parents=True)
+    (other / "projects/elsewhere.json").write_text((sb.tmp / "project.json").read_text())
+    host_environment(sb.home, {**sb._env({}), "SANDBOX_SETTINGS_DIR": str(other)})
+    with pytest.raises(views.Refused, match=re.escape(f"this polling service's {other.resolve()}")):
         service().get("project")
-    assert service().get("elsewhere")["described"] is False
+    assert service(SANDBOX_SETTINGS_DIR=str(other)).get("elsewhere")["described"] is False
     service().spawn = False
 
 
@@ -144,7 +145,7 @@ def register(api):
 
 @pytest.fixture
 def reader(sb, github, short_tmp, monkeypatch):
-    """`reader(token_auth)`: project "project" of sb.tmp, its group's token-auth settings
+    """`reader(token_auth)`: project "project" of the settings directory sb.tmp, its group's token-auth settings
     `token_auth`, and a plugin.py, reader, whose source says the github-app token its view gets and
     whose action needs it; token-auth's github-app the real one, its App's minter saying "tok"
     (support.plugins' github); then the service, started on it."""
@@ -152,7 +153,8 @@ def reader(sb, github, short_tmp, monkeypatch):
     (root / "reader").mkdir()
     (root / "reader/plugin.json").write_text(json.dumps({"priority": 90}))
     (root / "reader/plugin.py").write_text(READER)
-    sb.env["SANDBOX_PROJECTS_DIR"] = str(sb.tmp)
+    (sb.tmp / "projects").mkdir(exist_ok=True)
+    (sb.tmp / "projects/project.json").symlink_to(sb.tmp / "project.json")  # the file sb.config writes
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
     services = []

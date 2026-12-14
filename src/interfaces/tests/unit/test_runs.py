@@ -27,7 +27,8 @@ def orchestrate(sb, monkeypatch):
     auth = sb.tmp / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    sb.env.update(SANDBOX_AUTH_FILE=str(auth), PLUGIN_ROOT=str(sb.tmp / "plugins"))
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
+    sb.roots(plugins_dir=sb.tmp / "plugins")  # the checkout's, for this test (SEC-28)
     (sb.tmp / "plugins/demo").mkdir(parents=True)
     (sb.tmp / "plugins/demo/plugin.json").write_text(json.dumps({}))
     monkeypatch.chdir(sb.cwd)
@@ -216,7 +217,7 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
             host.env["RESUME"], host.env["AGENT_DIR"]) == (run_id, "claude", "demo", "0", str(REPO / "agents/claude"))
     assert "HOST_CWD" not in host.env  # the directory run.sh was started in is nothing to a run (CFG-20)
     # The token's name, not the token: the stage's proxy reads it from the authentications itself.
-    assert host.env["CLAUDE_AUTH"] == "tok" and host.env["SANDBOX_AUTH_FILE"] == sb.env["SANDBOX_AUTH_FILE"]
+    assert host.env["CLAUDE_AUTH"] == "tok" and host.env["SANDBOX_AUTH_FILE"] == str(sb.tmp / "auth.json")
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in host.env and "t" not in host.env.values()
     out = capsys.readouterr().out
     for line in (f"📄 Project config: {sb.tmp / 'project.json'}", "⚙️  Project settings: agentVersion agents.claude.auth",
@@ -434,7 +435,8 @@ def test_a_hangup_or_a_term_ends_the_run_with_its_status(orchestrate):
     ({**BASE, "agents": {"claude": {"auth": "nobody"}}}, [], "No authentication 'nobody'"),
     ({**BASE, "plugins": {"demo": {"enabled": "maybe"}}}, [], "must be 0 or 1"),
     (BASE, ["--project", "nope"], "No project 'nope'"),
-    (BASE, ["--project", "../app"], "is not a project name"),
+    (BASE, ["--project", "../app"], "No project '../app': there is no"),
+    (BASE, ["--project", ""], "No project '': there is no"),
 ])
 def test_a_refusal_is_said_once_and_starts_nothing(orchestrate, capsys, config, argv, message):
     assert orchestrate(*argv, config=config) == 1
@@ -473,7 +475,8 @@ def test_an_agents_bash_host_side_is_refused_before_its_stage(sb, orchestrate, c
     old.mkdir(parents=True)
     (old / "agent.json").write_text("{}")
     (old / "host.sh").write_text("touch ran\n")
-    assert orchestrate(AGENT_ROOT=sb.tmp / "agents", config={"agent": "old"}) == 1
+    sb.roots(agents_dir=sb.tmp / "agents")
+    assert orchestrate(config={"agent": "old"}) == 1
     assert ("Agent 'old' has a host.sh (agents/old/host.sh), which the sandbox does not run: "
             "an agent's host side is its agent.py.") in capsys.readouterr().err
     assert (orchestrate.stages, orchestrate.calls) == ([], [])
@@ -485,7 +488,8 @@ def test_an_agent_py_whose_register_fails_stops_the_run_before_its_stage(sb, orc
     broken.mkdir(parents=True)
     (broken / "agent.json").write_text("{}")
     (broken / "agent.py").write_text("def register(api):\n    raise RuntimeError('no CLI')\n")
-    assert orchestrate(AGENT_ROOT=sb.tmp / "agents", config={"agent": "broken"}) == 1
+    sb.roots(agents_dir=sb.tmp / "agents")
+    assert orchestrate(config={"agent": "broken"}) == 1
     assert "❌ Agent 'broken': register(api) failed: no CLI" in capsys.readouterr().err
     assert (orchestrate.stages, orchestrate.calls) == ([], [])
 
@@ -503,7 +507,8 @@ def test_a_chat_needs_the_agents_bridge(sb, orchestrate, capsys):
     plain = sb.tmp / "agents/plain"
     plain.mkdir(parents=True)
     (plain / "agent.json").write_text("{}")
-    assert orchestrate("--chat", AGENT_ROOT=sb.tmp / "agents", config={"agent": "plain"}) == 1
+    sb.roots(agents_dir=sb.tmp / "agents")
+    assert orchestrate("--chat", config={"agent": "plain"}) == 1
     assert "The plain agent has no chat bridge (agents/plain/chat.mjs)" in capsys.readouterr().err
     assert (orchestrate.stages, orchestrate.calls) == ([], [])
 
@@ -518,7 +523,7 @@ def test_jq_is_required_on_the_host(sb, orchestrate, capsys, monkeypatch):
 
 @pytest.fixture
 def projects(sb):
-    listing = sb.home / ".config/claude-sandbox/projects"
+    listing = sb.tmp / "projects"  # the settings directory's (SET-31, CFG-01)
     listing.mkdir(parents=True)
 
     # The repo is a plugin's setting (git-workspace's, here a stand-in's) declaring REPO_URL, which

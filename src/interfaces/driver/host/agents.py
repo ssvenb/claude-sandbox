@@ -45,7 +45,7 @@ def _manifest(name, env):
     """The agent's directory and manifest, None for no such agent."""
     if not isinstance(name, str) or not re.fullmatch(r"[\w-]+", name):
         return None
-    path = agent_root(env) / name / "agent.json"
+    path = agent_root() / name / "agent.json"
     try:
         found = json.loads(path.read_text())
     except (OSError, ValueError, UnicodeDecodeError):
@@ -214,7 +214,7 @@ def forget_run(run_id: str, env=None) -> list[str]:
     env = dict(os.environ if env is None else env)
     config.pinned_file(env, run_id).unlink(missing_ok=True)
     failed = []
-    for manifest in sorted(agent_root(env).glob("*/agent.json")):
+    for manifest in sorted(agent_root().glob("*/agent.json")):
         name = manifest.parent.name
         if _manifest(name, env) is None:
             continue

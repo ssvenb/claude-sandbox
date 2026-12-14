@@ -4,12 +4,14 @@ from pathlib import Path
 
 import pytest
 
+from interfaces.agent.host import agents as agent_interface
 from interfaces.driver.host import catalog, config
+from interfaces.plugin.host import plugins as plugin_interface
 
 
 @pytest.fixture
 def shipped(tmp_path, monkeypatch):
-    """Plugins and agents under roots of the test's, as PLUGIN_ROOT and AGENT_ROOT name them, and a kernel."""
+    """Plugins and agents under roots of the test's (the checkout's, for this test: SEC-28), and a kernel."""
     def put(rel, data):
         path = tmp_path / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -22,8 +24,8 @@ def shipped(tmp_path, monkeypatch):
     put("agents/claude/agent.json", {"signIn": ["claude", "login"]})
     put("agents/odd/agent.json", "nope")
     put("kernel.json", {"settings": [{"key": "agent", "env": "AGENT", "type": "enum"}]})
-    monkeypatch.setenv("PLUGIN_ROOT", str(tmp_path / "plugins"))
-    monkeypatch.setenv("AGENT_ROOT", str(tmp_path / "agents"))
+    monkeypatch.setattr(plugin_interface, "ROOT", tmp_path / "plugins")
+    monkeypatch.setattr(agent_interface, "ROOT", tmp_path / "agents")
     monkeypatch.setattr(config, "KERNEL", tmp_path / "kernel.json")
     return tmp_path
 
@@ -86,11 +88,16 @@ def test_nothing_it_hands_a_driver_says_where_the_agents_and_plugins_are(shipped
     assert not hasattr(catalog, "agent")
 
 
-def test_the_roots_may_be_given_instead_of_the_environment(shipped, tmp_path_factory):
+def test_no_variable_names_another_place_for_the_plugins_or_agents(shipped, tmp_path_factory):
+    """SEC-28: PLUGIN_ROOT and AGENT_ROOT, set, name no other place: the checkout's are listed."""
     other = tmp_path_factory.mktemp("other")
     (other / "p").mkdir()
     (other / "p/plugin.json").write_text("{}")
-    assert catalog.plugins({"PLUGIN_ROOT": str(other)}) == [("p", {})]
+    (other / "q/agent.json").parent.mkdir()
+    (other / "q/agent.json").write_text("{}")
+    env = {"PLUGIN_ROOT": str(other), "AGENT_ROOT": str(other)}
+    assert [n for n, _ in catalog.plugins(env)] == ["a", "b"]
+    assert [n for n, _ in catalog.agents(env)] == ["claude"]
 
 
 def test_the_owners_are_the_sandbox_its_agents_and_its_plugins(shipped):

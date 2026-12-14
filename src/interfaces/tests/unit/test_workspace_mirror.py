@@ -5,8 +5,9 @@ import json
 
 def askers(sb, ask=True):
     """Two plugins whose host stages ask for the mirror (or, `ask` false, only say what their run's
-    env has of it), each saying what it got: their PLUGIN_ROOT."""
+    env has of it), each saying what it got: the checkout's plugins, for this test (SEC-28)."""
     root = sb.tmp / "plugins"
+    sb.roots(plugins_dir=root)
     for name in ("one", "two"):
         (root / name).mkdir(parents=True, exist_ok=True)
         (root / name / "plugin.json").write_text(json.dumps({}))
@@ -17,7 +18,8 @@ def askers(sb, ask=True):
 
 def mirror(sb, during=None, **env):
     """A host stage that asks for the mirror twice (two plugins): the same one, mounted once."""
-    run = sb.staged(during, plugins="one two", PLUGIN_ROOT=askers(sb), **env)
+    askers(sb)
+    run = sb.staged(during, plugins="one two", **env)
     if run.code == 0:
         said = [line for line in run.out.splitlines() if line.startswith("mirror ")]
         assert len(said) == 2 and said[0] == said[1], run.out
@@ -25,7 +27,8 @@ def mirror(sb, during=None, **env):
 
 
 def test_workspace_mirror_is_nothing_until_asked_for(sb):
-    run = sb.staged(plugins="one two", PLUGIN_ROOT=askers(sb, ask=False)).ok()
+    askers(sb, ask=False)
+    run = sb.staged(plugins="one two").ok()
     assert "mirror ''\nmirror ''\n" in run.out
     assert run.mounts == [] and not (sb.home / ".agent-workspaces").exists()
 

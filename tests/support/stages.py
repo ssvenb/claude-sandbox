@@ -22,9 +22,9 @@ def run(env: dict, *, plugin_names=(), home=False, host=False, during=None):
     """The host stage with `env`: the agent's home hooks (`home`), the named plugins' host stages in
     the order named, the agent's host hooks (`host`), what they left for after, then `during(stage)`
     (what the container would do meanwhile), then its exit hooks. A refusal is said as run.sh says it."""
-    from support.harness import REPO, Run
+    from support.harness import Run
 
-    root = Path(env.get("PLUGIN_ROOT") or REPO / "plugins")
+    root = plugins.plugin_root()  # the checkout's, or the test's (Sandbox.roots)
     found = {p.name: p for p in plugins.discover(root)}
     with captured() as (out, err):
         stage = Stage(env)

@@ -34,16 +34,15 @@ def ui_dist():
 def ui(tmp_path, ui_dist):
     project = tmp_path / "proj"
     project.mkdir()
-    listing = tmp_path / "projects"
-    listing.mkdir()
+    listing = tmp_path / ".config/claude-sandbox/projects"  # the settings directory's (SET-31), HOME's default
+    listing.mkdir(parents=True)
     # A plugin is off until switched on: VS Code by the project, git-workspace by its group's settings.
     (listing / "proj.json").write_text(json.dumps({"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git"}, "vs-code": {"enabled": True}}}))
-    (tmp_path / ".config/claude-sandbox/groups").mkdir(parents=True)
+    (tmp_path / ".config/claude-sandbox/groups").mkdir()
     (tmp_path / ".config/claude-sandbox/groups/work.json").write_text(json.dumps({"plugins": {"git-workspace": {"branchGuard": True}}}))
     (tmp_path / ".config/claude-sandbox/roles.json").write_text(json.dumps({"coder": {}}))
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work"]}))
     env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
-           "SANDBOX_PROJECTS_DIR": str(listing),  # the polling service's too (POLL-22), from the environment file
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/docker")}
     host_environment(tmp_path, env)
@@ -156,7 +155,8 @@ def signing_agent(tmp_path, monkeypatch):
     (agents / "a/agent.json").write_text(json.dumps({"signIn": ["cli", "login"]}))
     (agents / "b").mkdir()
     (agents / "b/agent.json").write_text("{}")
-    monkeypatch.setenv("AGENT_ROOT", str(agents))  # where the driver interface's catalog finds agents
+    from interfaces.agent.host import agents as agent_interface
+    monkeypatch.setattr(agent_interface, "ROOT", agents)  # where the driver interface's catalog finds agents (SEC-28: no AGENT_ROOT)
     cli = tmp_path / "cli"
     cli.write_text("#!/bin/sh\nprintf 'Opening\\nvisit: \\033]8;;https://claude.com/x?a=1\\007https://claude.com/x?a=1\\033]8;;\\007\\n'\n"
                    "printf 'Paste code here if prompted > '\nread c\n[ \"$c\" = good ] || { echo 'Bad code'; exit 1; }\n")

@@ -99,6 +99,7 @@
 (declare-const manifest-prefix Bool)   ; the agent's manifest names a `branchPrefix`
 
 (declare-const new-branch Bool)  ; the run starts a new branch of its own (no --branch, not resumed onto one)
+(declare-const run-base Bool)    ; the run is given a base branch of its own (run.sh --base, GW-40)
 (declare-const pr Bool)          ; a forge plugin opens a pull request on the run's repo naming no base
 
 ; --- the situation: the permissions plugin ----------------------------------------------------------------
@@ -143,7 +144,7 @@
 (outcome target-var (handed none) true)
 (outcome target-name (expanded) false)
 (outcome target-required (no) false)
-(outcome cut (base target origin-head) (and has-repo new-branch gw-runs))
+(outcome cut (run-base base target origin-head) (and has-repo new-branch gw-runs))
 (outcome pr-base (target repo-default) (and has-repo pr))
 (outcome identity (set prefix manifest) gw-runs)
 (outcome prefix (set manifest dir) gw-runs)
@@ -201,9 +202,10 @@
 
 (not-modelled SET-19@551d778e4e19 "the shape of a token entry: the tokens' model's (TOK-03, TOK-38)")
 (not-modelled SET-65@a94b65fe03b0 "the shape of a token entry: the tokens' model's (TOK-03, TOK-38)")
-(clause SET-20@87650bbed75d (and has-repo new-branch gw-runs base-set) (cut base))
-(clause SET-20@87650bbed75d (and has-repo new-branch gw-runs (not base-set) role-target (= role-tb tb-plain)) (cut target))
-(clause SET-20@87650bbed75d (and has-repo new-branch gw-runs (not base-set) (not (and role-target (= role-tb tb-plain))))
+(clause SET-20@ef72fe6bbbd4 (and has-repo new-branch gw-runs run-base) (cut run-base))
+(clause SET-20@ef72fe6bbbd4 (and has-repo new-branch gw-runs (not run-base) base-set) (cut base))
+(clause SET-20@ef72fe6bbbd4 (and has-repo new-branch gw-runs (not run-base) (not base-set) role-target (= role-tb tb-plain)) (cut target))
+(clause SET-20@ef72fe6bbbd4 (and has-repo new-branch gw-runs (not run-base) (not base-set) (not (and role-target (= role-tb tb-plain))))
   (cut origin-head))
 (clause SET-21@b0f5c52596e6 (and gw-runs (not (= bg bg-off))) (guard on))
 (not-modelled SET-39@4deac610273c "a guardrail's bypass (SEC-21): no outcome of the configuration")

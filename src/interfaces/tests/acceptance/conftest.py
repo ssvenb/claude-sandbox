@@ -36,7 +36,7 @@ def kill_proxies(tmp: Path) -> None:
 @pytest.fixture
 def sandbox(sb, short_tmp, monkeypatch):
     """`.plugin(name, plugin_py, priority)` adds a plugin (switched on in the project's file) to the
-    test's checkout; `.run(config)` a run of that checkout, done (its docker calls in .calls);
+    test's checkout; `.command` a run of that checkout's argv; `.run(config)` a run of that checkout, done (its docker calls in .calls);
     `.view(config)` the project's view, its jobs that checkout's."""
     copy = checkout(sb.tmp / "checkout")
     sb.docker()
@@ -49,6 +49,9 @@ def sandbox(sb, short_tmp, monkeypatch):
     monkeypatch.setattr(views, "JOB", copy.job)
 
     class Sandbox:
+        command = copy.command  # a run of the test's checkout, as a driver starts one (runs.command() of its own)
+        plugins = copy.plugins  # that checkout's plugins/, the test's beside the shipped ones
+
         @staticmethod
         def plugin(name, plugin_py, priority=50):
             copy.plugin(name, {"priority": priority, "scope": "project"}, plugin_py)

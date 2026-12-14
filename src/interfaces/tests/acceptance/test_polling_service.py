@@ -9,6 +9,7 @@ test's own beside the repo's, enabled in project "project"'s configuration. What
 did, it writes to a folder of the test's (`marks`)."""
 import json
 import os
+import shutil
 import socket
 import stat
 import subprocess
@@ -73,17 +74,19 @@ def poll(sb, short_tmp, monkeypatch):
     configuration with those plugins enabled and a client of the polling service (started on its
     first ask); `.answer(plugin, part)` what a LISTER answers next; `.calls(plugin)` the pids of its
     source's calls so far; `.log()` every line the plugins' code marked."""
+    # The shipped plugins and the test's, the plugins of a checkout of the test's own: the polling
+    # service's jobs run plugin code only from the checkout they run from (SEC-28).
     root = sb.tmp / "plugins"
     root.mkdir()
     for p in (REPO / "plugins").iterdir():
-        (root / p.name).symlink_to(p)
+        if (p / "plugin.json").is_file():
+            shutil.copytree(p, root / p.name, ignore=shutil.ignore_patterns("tests", "__pycache__", "node_modules"))
+    sb.own_checkout(plugins_dir=root)
     marks = sb.tmp / "marks"
     marks.mkdir()
-    sb.env.update(PLUGIN_ROOT=str(root), SANDBOX_PROJECTS_DIR=str(sb.tmp), SANDBOX_POLL_IDLE="30", TMPDIR=str(short_tmp))
-    auth = sb.tmp / "auth.json"
-    auth.write_text("{}")
-    auth.chmod(0o600)
-    sb.env["SANDBOX_AUTH_FILE"] = str(auth)  # the service's and every client's alike
+    # The settings directory (SET-31): projects/project.json, auth.json, and where sb.config writes the
+    # sandbox's own files; the service's and every client's alike.
+    sb.env.update(SANDBOX_SETTINGS_DIR=str(sb.tmp), SANDBOX_POLL_IDLE="30", TMPDIR=str(short_tmp))
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
     started = []
@@ -106,11 +109,29 @@ def poll(sb, short_tmp, monkeypatch):
             Poll.plugin(name, LISTER.format(name=name, seconds=seconds), priority, scope=scope)
 
         @staticmethod
+        def settings():
+            """The settings directory the service and its clients are of (SET-31)."""
+            return Path(sb.env["SANDBOX_SETTINGS_DIR"])
+
+        @staticmethod
+        def project_file():
+            """Project "project"'s file: projects/project.json in the settings directory."""
+            return Poll.settings() / "projects" / f"{Poll.project}.json"
+
+        @staticmethod
         def configure(plugins=(), **config):
-            """`plugins`: names to enable, or the configuration's `plugins` section itself."""
+            """`plugins`: names to enable, or the configuration's `plugins` section itself. The
+            project's file (as sb.config writes it) in the settings directory's projects/, and an
+            empty auth.json beside it."""
             section = plugins if isinstance(plugins, dict) else {p: {"enabled": True} for p in plugins}
-            sb.config({"plugins": section, **config})
-            return sb.tmp / "project.json"
+            written = sb.config({"plugins": section, **config})
+            Poll.project_file().parent.mkdir(parents=True, exist_ok=True)
+            Poll.project_file().write_text(written.read_text())
+            auth = Poll.settings() / "auth.json"
+            if not auth.exists():
+                auth.write_text("{}")
+                auth.chmod(0o600)
+            return Poll.project_file()
 
         @staticmethod
         def start(plugins=(), folder=None, **config):
@@ -195,7 +216,7 @@ def test_POLL_03_its_sources_are_called_again_at_their_interval_until_its_file_i
     c = poll.start(["a"])
     c.get(poll.project)
     until(lambda: len(poll.calls("a")) >= 3, timeout=12)
-    (poll.sb.tmp / "project.json").unlink()
+    poll.project_file().unlink()
     time.sleep(2)  # a call already started may end
     before = len(poll.calls("a"))
     time.sleep(5)
@@ -209,7 +230,7 @@ def test_POLL_27_a_subscriber_is_told_once_the_projects_file_is_gone(poll):
     c = poll.start(["a"])
     held = c.hold()
     held.subscribe(poll.project)
-    (poll.sb.tmp / "project.json").unlink()
+    poll.project_file().unlink()
     gone_push = None
     for push in held:
         if push.get("project") == poll.project and push.get("gone"):
@@ -231,8 +252,8 @@ def test_POLL_05_a_change_to_the_projects_group_or_machine_settings_makes_the_ca
     poll.lister("b", scope={"project": "project", "group": "group", "machine": "system"}[which])
     c = poll.start(["a"])
     assert "a-0" in titles(c.refresh(poll.project))
-    tmp = poll.sb.tmp
-    file = {"project": tmp / "project.json", "group": tmp / "groups/test.json", "machine": tmp / "settings.json"}[which]
+    settings = poll.settings()
+    file = {"project": poll.project_file(), "group": settings / "groups/test.json", "machine": settings / "settings.json"}[which]
     data = json.loads(file.read_text())
     data.setdefault("plugins", {})["b"] = {"enabled": True}
     file.write_text(json.dumps(data))
@@ -634,7 +655,7 @@ def test_POLL_30_a_failed_catalog_keeps_the_view_with_a_note_and_is_made_again_o
     poll.lister("a")
     c = poll.start(["a"])
     assert "a-0" in titles(c.refresh(poll.project))
-    file = poll.sb.tmp / "project.json"
+    file = poll.project_file()
     good = file.read_text()
     file.write_text("{ not json")
     view = until(lambda: (v := c.get(poll.project)) and any("'project'" in n for n in v["notes"]) and v, timeout=15)

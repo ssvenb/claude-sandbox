@@ -84,7 +84,6 @@
           {
             "key": "permissions",
             "type": "map",
-            "keysFrom": ["github-app/permissions.json", "names"],
             "choices": [
               "read",
               "write"
@@ -206,7 +205,6 @@
           {
             "key": "permissions",
             "type": "map",
-            "keysFrom": ["github-app/permissions.json", "names"],
             "choices": [
               "read",
               "write"

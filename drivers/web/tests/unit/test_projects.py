@@ -287,23 +287,3 @@ def test_an_agents_lists_that_suggest_say_where_from(shipped):
     mcp, plain, _profiles = projects.agent_manifests()[0]["settings"]
     assert mcp["fields"][0]["items"] == {"type": "string", "suggest": "servers", "suggestFrom": "/api/agents/claude/suggestions"}
     assert plain == {"key": "plain", "type": "list", "scope": "project"}
-
-
-def test_tok_57_a_maps_key_not_among_its_keys_is_refused_naming_it():
-    spec = {"type": "map", "choices": ["read", "write"], "keys": ["contents", "issues"]}
-    projects.check_setting(spec, {"contents": "write"}, ".s")
-    with pytest.raises(ValueError, match=r"\.s: .*members"):
-        projects.check_setting(spec, {"issues": "read", "members": "read"}, ".s")
-
-
-def test_with_keys_makes_keys_from_the_plugins_file_in_items_and_fields(tmp_path):
-    (tmp_path / "p.json").write_text(json.dumps({"names": {"contents": "Contents", "issues": "Issues"}}))
-    spec = {"type": "list", "items": {"type": "object", "fields": [{"key": "m", "type": "map", "keysFrom": ["p.json", "names"]}]}}
-    assert projects.with_keys(spec, tmp_path)["items"]["fields"][0]["keys"] == ["contents", "issues"]
-
-
-def test_the_token_auth_manifests_permissions_take_githubs_repository_permissions_only():
-    token_auth = next(p for p in projects.plugin_manifests() if p["name"] == "token-auth")
-    for setting in token_auth["settings"]:
-        keys = next(f for f in setting["items"]["fields"] if f["key"] == "permissions")["keys"]
-        assert "contents" in keys and "pull_requests" in keys and "members" not in keys

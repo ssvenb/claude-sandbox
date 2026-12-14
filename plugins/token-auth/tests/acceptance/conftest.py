@@ -17,7 +17,6 @@ import ipaddress
 import json
 import os
 import re
-import shutil
 import ssl
 import subprocess
 import sys
@@ -31,9 +30,10 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
-from support.harness import REPO, FakeDocker
+from support.harness import FakeDocker
 
-from interfaces.driver.host import runs
+from acceptance.checkout import checkout
+from interfaces.driver.host import views
 
 # The agent runs on a token of auth.json; plugins off unless a test switches them on.
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
@@ -211,17 +211,14 @@ def github_api(sb):
 
 
 @pytest.fixture
-def plugins_root(sb):
-    """A copy of the plugins (the repo's, unchanged) with the probe beside them."""
-    root = sb.tmp / "plugins"
-    root.mkdir()
-    for p in (REPO / "plugins").iterdir():
-        (root / p.name).symlink_to(p)
-    (root / "probe").mkdir()
-    (root / "probe/plugin.json").write_text(json.dumps({"title": "probe", "priority": 90, "scope": "group"}))
-    (root / "probe/plugin.py").write_text(PROBE)
-    sb.env["PLUGIN_ROOT"] = str(root)
-    return root
+def own_checkout(sb, monkeypatch):
+    """A checkout of the test's own (acceptance/checkout.py: the repo's plugins, unchanged) with the
+    probe beside them: runs and the view's jobs start from it, since the sandbox runs plugin code
+    only from the checkout it runs from (SEC-28)."""
+    copy = checkout(sb.tmp / "checkout")
+    copy.plugin("probe", {"priority": 90, "scope": "group"}, PROBE)
+    monkeypatch.setattr(views, "JOB", copy.job)
+    return copy
 
 
 # The sandbox's container, stood in for: what the run mounted at /run/credentials, as the container
@@ -246,7 +243,7 @@ json.dump(seen, open(os.environ["SEEN"], "w"))
 
 
 @pytest.fixture
-def run(sb, short_tmp, plugins_root, github_api):
+def run(sb, short_tmp, own_checkout, github_api):
     """run(*args, config=…, **env): a run of the project ("project", group "test", role "test") with
     `config` (written where each key belongs: sb.config) and auth.json's "tok" for the agent."""
     (sb.tmp / "seen.py").write_text(SEEN)
@@ -255,16 +252,16 @@ def run(sb, short_tmp, plugins_root, github_api):
     auth = sb.tmp / "auth.json"
     auth.write_text(json.dumps({**json.loads(auth.read_text()), "tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    sb.env["SANDBOX_AUTH_FILE"] = str(auth)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
     sb.env["PROBE_LOG"] = str(sb.tmp / "probe.jsonl")
 
     def go(*args, config=None, timeout=120, popen=False, edit=None, **env):
-        sb.config(merge(BASE, config or {}))
+        probe_to_group(sb, sb.config(merge(BASE, config or {})))
         if edit:
             edit()  # the files as sb.config wrote them, changed
         for name in ("probe.jsonl", "seen.json", "built"):
             (sb.tmp / name).unlink(missing_ok=True)
-        argv = [*runs.command(), *args]
+        argv = [*own_checkout.command, *args]
         if popen:
             return subprocess.Popen(argv, cwd=sb.cwd, env=sb._env(env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         done = subprocess.run(argv, cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True, timeout=timeout, check=False)
@@ -273,16 +270,30 @@ def run(sb, short_tmp, plugins_root, github_api):
         """The project's view, as the polling service composes it (its configuration without a role),
         and the probe's answers there: (view, [answer…])."""
         from support.plugins import view_env, view_of
-        sb.config(merge(BASE, config or {}))
+        probe_to_group(sb, sb.config(merge(BASE, config or {})))
         said = view_of(view_env(sb, env))
         answers = [json.loads(n[n.index("{"):]) for n in said["notes"] if n.endswith("}") and "\"which\"" in n]
         return said, answers
 
     go.view = view
     go.tokens, go.answer, go.ok, go.merge = with_tokens, answer, ok, merge
-    go.copy_plugin = lambda name: copy_plugin(plugins_root, name)
-    go.root, go.sb, go.api = plugins_root, sb, github_api
+    go.copy_plugin = lambda name: own_checkout.plugins / name  # the checkout's own copy, to change a file of it
+    go.root, go.sb, go.api = own_checkout.plugins, sb, github_api
     return go
+
+
+def probe_to_group(sb, project_file) -> None:
+    """The probe's switch moved to the project group's file, its scope's: sb.config, which places what
+    the repo's own plugins declare, left it in the project's file."""
+    project = json.loads(project_file.read_text())
+    probe = (project.get("plugins") or {}).pop("probe", None)
+    if probe is None:
+        return
+    project_file.write_text(json.dumps(project))
+    group = sb.tmp / "groups" / f"{project['group']}.json"
+    settings = json.loads(group.read_text()) if group.exists() else {}
+    settings.setdefault("plugins", {})["probe"] = probe
+    group.write_text(json.dumps(settings))
 
 
 def finished(sb, done):
@@ -336,13 +347,6 @@ def with_tokens(*entries, github=False, probe=True, repo="https://github.com/acm
 def ok(done):
     assert done.returncode == 0, f"exit {done.returncode}\nstdout:\n{done.stdout}\nstderr:\n{done.stderr}"
     return done
-
-
-def copy_plugin(root, name):
-    """A plugin of the copy made a real copy, to change a file of it."""
-    (root / name).unlink()
-    shutil.copytree(REPO / "plugins" / name, root / name)
-    return root / name
 
 
 @pytest.fixture

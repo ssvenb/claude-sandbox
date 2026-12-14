@@ -26,6 +26,7 @@ import pytest
 from support.harness import REPO, FakeDocker
 
 from interfaces.driver.host import runs
+from acceptance.checkout import checkout
 
 HERE = Path(__file__).resolve().parent
 SHIPPED = sorted(p.parent.name for p in (REPO / "agents").glob("*/agent.json"))
@@ -110,7 +111,8 @@ class Machine:
                                     "ctok": {"type": "copilot-token", "token": "copilot-secret-one"},
                                     "dkey": {"type": "api-key", "key": "deepseek-secret-one"}}))
         auth.chmod(0o600)
-        sb.env["SANDBOX_AUTH_FILE"] = str(auth)
+        sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # the settings directory (SET-31): auth.json, and the files write() makes
+        self.checkout = None  # a checkout of the test's own, once it adds a plugin or an agent (own())
         self.settings = {"groups": ["work"], "agents": {
             "claude": {"homeMount": False, "profiles": [{"name": "main", "auth": "tok", "agentVersion": "1.2.3"}]}}}
         self.groups = {"work": {"agentProfile": "main"}}
@@ -156,8 +158,14 @@ class Machine:
             (groups / f"{name}.json").write_text(json.dumps(data))
         for name, data in {"settings": self.settings, "roles": self.roles, "project": self.project}.items():
             (sb.tmp / f"{name}.json").write_text(json.dumps(data))
-        sb.env.update(PROJECT_CONFIG_FILE=str(sb.tmp / "project.json"), SANDBOX_SETTINGS_FILE=str(sb.tmp / "settings.json"),
-                      SANDBOX_ROLES_FILE=str(sb.tmp / "roles.json"), SANDBOX_GROUPS_DIR=str(groups))
+        sb.env.update(PROJECT_CONFIG_FILE=str(sb.tmp / "project.json"))
+
+    def own(self):
+        """The checkout runs start from, made the test's own (acceptance/checkout.py): the sandbox runs
+        plugin and agent code only from its checkout (SEC-28)."""
+        if self.checkout is None:
+            self.checkout = checkout(self.sb.tmp / "checkout")
+        return self.checkout
 
     # --- a run -----------------------------------------------------------------------------------
 
@@ -177,7 +185,8 @@ class Machine:
             f'  [ -f "$f" ] && cp "$f" "{seen}/$(basename "$(dirname "$f")").json"\ndone\n'
             # and the per-run copies of the agents' config directories, as the container has them
             f'cp -a "{self.sb.home}/.local/state/claude-sandbox" "{seen}/state" 2>/dev/null\ntrue\n')
-        proc = subprocess.run([*runs.command(), *args], cwd=self.sb.cwd, env=self.sb._env(env),
+        command = self.checkout.command if self.checkout else runs.command()
+        proc = subprocess.run([*command, *args], cwd=self.sb.cwd, env=self.sb._env(env),
                               capture_output=True, text=True, timeout=timeout, check=False)
         routes = {}
         for f in seen.glob("*.json"):
@@ -349,26 +358,19 @@ def test_set03_a_profiles_auth_is_what_claude_code_runs_with_even_with_the_login
     assert "claude-secret-one" not in json.dumps(done.calls) and "login-secret" not in json.dumps(done.calls)
 
 
-def provider_plugin(sb) -> Path:
-    """A plugin root: the shipped plugins and `creds`, which brings the agent's credentials
+def provider_plugin(machine) -> None:
+    """`creds` added to the run's checkout beside the shipped plugins: it brings the agent's credentials
     (agent_auth_provide) and mounts nothing."""
-    root = sb.tmp / "plugins"
-    root.mkdir(exist_ok=True)
-    for p in (REPO / "plugins").iterdir():
-        if not (root / p.name).exists():
-            (root / p.name).symlink_to(p)
-    (root / "creds").mkdir(exist_ok=True)
-    (root / "creds/plugin.json").write_text(json.dumps({"name": "creds", "description": "Brings the agent's credentials."}))
-    (root / "creds/plugin.py").write_text("def register(api):\n    api.on_start(lambda run: run.agent_auth_provide())\n")
-    return root
+    machine.own().plugin("creds", {"name": "creds", "description": "Brings the agent's credentials."},
+                         "def register(api):\n    api.on_start(lambda run: run.agent_auth_provide())\n")
 
 
 def test_set03_a_profiles_auth_wins_over_a_plugin_that_brings_the_credentials(machine, sb):
     """SET-03: the run's profile sets auth, and a plugin provides the agent's credentials too: Claude
     Code still runs with the profile's claude-token."""
-    root = provider_plugin(sb)
+    provider_plugin(machine)
     machine.project["plugins"] = {"creds": {"enabled": True}}
-    done = machine.run(PLUGIN_ROOT=str(root)).ok()
+    done = machine.run().ok()
     assert auth_of(done, "anthropic") == {"source": "token", "credential": "tok"}
 
 
@@ -413,14 +415,14 @@ def test_set70_a_plugin_that_brings_the_credentials_is_left_to_it(machine, sb, a
     """SET-70: a plugin provides the agent's credentials, there is no profile or it sets no auth, and
     homeMount is off: the claude (copilot) agent adds none of its own: no credential proxy route of
     its own, no placeholder credentials in the container."""
-    root = provider_plugin(sb)
+    provider_plugin(machine)
     machine.settings["agents"] = {agent: {"homeMount": False}}
     machine.groups["work"] = {"agent": agent}
     if profile == "without auth":
         machine.profiles(agent, {"name": "bare", "agentVersion": "1.2.3"})
         machine.groups["work"]["agentProfile"] = "bare"
     machine.project["plugins"] = {"creds": {"enabled": True}}
-    done = machine.run(PLUGIN_ROOT=str(root)).ok()
+    done = machine.run().ok()
     assert done.routes == {}, done.routes
     assert not [k for k in PLACEHOLDERS if k in done.env], done.env
     assert not [b for b in done.binds if "/run/credential-proxy/" in b], done.binds
@@ -511,12 +513,12 @@ def test_set09_a_profiles_auth_is_what_copilot_runs_with_even_with_the_login_mou
 def test_set09_a_profiles_auth_wins_over_a_plugin_that_brings_the_credentials(machine, sb):
     """SET-09: the run's profile sets auth, and a plugin provides the agent's credentials too: Copilot
     still runs with the profile's copilot-token."""
-    root = provider_plugin(sb)
+    provider_plugin(machine)
     machine.settings["agents"] = {"copilot": {"homeMount": False}}
     machine.profiles("copilot", {"name": "c", "auth": "ctok", "agentVersion": "1.2.3"})
     machine.groups["work"] = {"agent": "copilot", "agentProfile": "c"}
     machine.project["plugins"] = {"creds": {"enabled": True}}
-    done = machine.run(PLUGIN_ROOT=str(root)).ok()
+    done = machine.run().ok()
     assert auth_of(done, "github") == {"source": "token", "credential": "ctok"}
 
 
@@ -858,41 +860,27 @@ def test_set71_a_role_model_that_is_a_models_name_runs(machine, model):
 
 # --- SET-35, SET-36: mounts and the agent's user ------------------------------------------------
 
-def bare_agent_root(sb) -> Path:
-    """An agent root of the shipped agents and `bare`, an agent whose host side registers nothing."""
-    root = sb.tmp / "agents"
-    root.mkdir(exist_ok=True)
-    for p in (REPO / "agents").iterdir():
-        if not (root / p.name).exists():
-            (root / p.name).symlink_to(p)
-    (root / "bare").mkdir(exist_ok=True)
-    (root / "bare/agent.json").write_text(json.dumps({"name": "bare", "title": "Bare", "scope": "project",
-                                                      "section": "agents", "git": {"branchPrefix": "bare", "userName": "Bare"}}))
-    (root / "bare/agent.py").write_text("def register(api):\n    pass\n")
-    return root
+def bare_agent(machine) -> None:
+    """`bare` added to the run's checkout beside the shipped agents: an agent whose host side registers nothing."""
+    machine.own().agent("bare", {"name": "bare", "title": "Bare", "scope": "project", "section": "agents",
+                                 "git": {"branchPrefix": "bare", "userName": "Bare"}}, "def register(api):\n    pass\n")
 
 
-def mounting_plugin(sb) -> Path:
-    root = sb.tmp / "plugins"
-    root.mkdir(exist_ok=True)
-    for p in (REPO / "plugins").iterdir():
-        if not (root / p.name).exists():
-            (root / p.name).symlink_to(p)
-    (root / "mounter").mkdir(exist_ok=True)
-    (root / "mounter/plugin.json").write_text(json.dumps({"name": "mounter", "description": "Mounts one directory."}))
+def mounting_plugin(machine) -> None:
+    """`mounter` added to the run's checkout: a plugin whose host hook passes one mount."""
+    sb = machine.sb
     (sb.tmp / "mounted").mkdir(exist_ok=True)
-    (root / "mounter/plugin.py").write_text(
-        f"def register(api):\n    api.on_start(lambda run: run.pass_mount({str(sb.tmp / 'mounted')!r}, '/mnt/mine', 'ro'))\n")
-    return root
+    machine.own().plugin("mounter", {"name": "mounter", "description": "Mounts one directory."},
+                         f"def register(api):\n    api.on_start(lambda run: run.pass_mount({str(sb.tmp / 'mounted')!r}, '/mnt/mine', 'ro'))\n")
 
 
 def test_set35_the_core_adds_no_mounts(machine, sb):
     """SET-35: an agent whose host hooks mount nothing, no plugin: the container has no volume mount at
     all (not the project's checkout, nor the home, nor Docker's socket)."""
-    agents = bare_agent_root(sb)
+    bare_agent(machine)
     machine.settings["agents"] = {}
     machine.groups["work"] = {"agent": "bare"}
-    done = machine.run(AGENT_ROOT=str(agents)).ok()
+    done = machine.run().ok()
     assert done.creates[-1]["HostConfig"].get("Binds") in (None, []), done.creates[-1]["HostConfig"]
     assert not done.creates[-1]["HostConfig"].get("Mounts"), done.creates[-1]["HostConfig"]
 
@@ -900,11 +888,12 @@ def test_set35_the_core_adds_no_mounts(machine, sb):
 def test_set35_mounts_come_only_from_the_hooks_pass_mount(machine, sb):
     """SET-35: that agent, and a plugin whose host hook passes one mount: that mount is the container's
     only one."""
-    agents, plugins = bare_agent_root(sb), mounting_plugin(sb)
+    bare_agent(machine)
+    mounting_plugin(machine)
     machine.settings["agents"] = {}
     machine.groups["work"] = {"agent": "bare"}
     machine.project["plugins"] = {"mounter": {"enabled": True}}
-    done = machine.run(AGENT_ROOT=str(agents), PLUGIN_ROOT=str(plugins)).ok()
+    done = machine.run().ok()
     assert [b.split(":")[:2] for b in done.binds] == [[str(sb.tmp / "mounted"), "/mnt/mine"]], done.binds
 
 

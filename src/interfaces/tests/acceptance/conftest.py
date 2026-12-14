@@ -1,45 +1,62 @@
-"""Fixtures of the plugin interface's acceptance tests: a run end to end (the driver interface's run,
-as a session starts it: runs.command()) against the stand-in docker, and the project's view as the
-polling service composes it, with plugins of the test's own beside the repo's."""
+"""Fixtures of the plugin and driver interfaces' acceptance tests.
+
+    sandbox     a run end to end (the driver interface's run, as a session starts it) against the
+                stand-in docker, and the project's view as the polling service composes it, with
+                plugins of the test's own beside the repo's: in a checkout of the test's own, since the
+                sandbox runs plugin code only from the checkout it runs from (SEC-28)
+    configured  this machine's settings directory, its files written where each belongs (settings.json,
+                roles.json, auth.json, groups/<name>.json, projects/<name>.json: SET-31), and a run on
+                them: .run(*args, **env)
+"""
 import json
+import os
 import subprocess
+from pathlib import Path
 
 import pytest
-from support.harness import REPO, FakeDocker
+from support.harness import FakeDocker
 from support.plugins import view_env, view_of
 
-from interfaces.driver.host import runs
+from acceptance.checkout import checkout
+from interfaces.driver.host import views
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
+TOK = {"tok": {"type": "claude-token", "token": "t"}}
+
+
+def kill_proxies(tmp: Path) -> None:
+    """The credential proxies runs left behind (one per run's routes), stopped."""
+    for pid_file in Path(tmp).glob("credential-proxy-*/proxy.pid"):
+        try:
+            os.kill(int(pid_file.read_text()), 9)
+        except (OSError, ValueError):
+            pass
 
 
 @pytest.fixture
-def sandbox(sb, short_tmp):
-    """`.plugin(name, plugin_py, priority)` adds a plugin (switched on per group); `.run(config)` a
-    run, done (its docker calls in .calls); `.view(config)` the project's view."""
-    root = sb.tmp / "plugins"
-    root.mkdir()
-    for p in (REPO / "plugins").iterdir():
-        (root / p.name).symlink_to(p)
-    sb.env["PLUGIN_ROOT"] = str(root)
+def sandbox(sb, short_tmp, monkeypatch):
+    """`.plugin(name, plugin_py, priority)` adds a plugin (switched on in the project's file) to the
+    test's checkout; `.run(config)` a run of that checkout, done (its docker calls in .calls);
+    `.view(config)` the project's view, its jobs that checkout's."""
+    copy = checkout(sb.tmp / "checkout")
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
+    # The settings directory (SET-31) is where sb.config writes the sandbox's files: auth.json beside them.
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
     auth = sb.tmp / "auth.json"
-    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    auth.write_text(json.dumps(TOK))
     auth.chmod(0o600)
-    sb.env["SANDBOX_AUTH_FILE"] = str(auth)
+    monkeypatch.setattr(views, "JOB", copy.job)
 
     class Sandbox:
         @staticmethod
         def plugin(name, plugin_py, priority=50):
-            (root / name).mkdir()
-            (root / name / "plugin.json").write_text(json.dumps({"title": name, "priority": priority, "scope": "group"}))
-            (root / name / "plugin.py").write_text(plugin_py)
+            copy.plugin(name, {"priority": priority, "scope": "project"}, plugin_py)
 
         @staticmethod
         def run(config, **env):
             sb.config({**BASE, **config})
-            done = subprocess.run(runs.command(), cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
+            done = subprocess.run(copy.command, cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
                                   timeout=120, check=False)
             done.calls = FakeDocker(sb.tmp / "fake-docker").calls()
             return done
@@ -48,4 +65,94 @@ def sandbox(sb, short_tmp):
         def view(config, **env):
             sb.config({**BASE, **config})
             return view_of(view_env(sb, env))
-    return Sandbox
+    yield Sandbox
+    kill_proxies(short_tmp)
+
+
+class Done:
+    """A run, done: its exit status, what it said, and what it asked docker (`calls`): the image's
+    build args (`build_args`), the sandbox's environment (`env`) and the plugins that ran (`plugins`,
+    the container's ENABLED_PLUGINS)."""
+
+    def __init__(self, proc, calls):
+        self.returncode, self.stdout, self.stderr, self.calls = proc.returncode, proc.stdout, proc.stderr, calls
+        self.said = proc.stdout + proc.stderr
+        builds = [c for c in calls if c[0] == "build"]
+        creates = [c[2] for c in calls if c[0] == "create"]
+        self.build_args = dict(builds[-1][i + 1].split("=", 1) for i, a in enumerate(builds[-1]) if a == "--build-arg") \
+            if builds else {}
+        self.env = dict(e.split("=", 1) for e in creates[-1]["Env"]) if creates else {}
+        self.plugins = self.env.get("ENABLED_PLUGINS", "").split() if creates else None
+
+    def ok(self) -> "Done":
+        assert self.returncode == 0, f"exit {self.returncode}\nstdout:\n{self.stdout}\nstderr:\n{self.stderr}"
+        return self
+
+    def refused(self) -> "Done":
+        assert self.returncode == 1, f"exit {self.returncode}\nstdout:\n{self.stdout}\nstderr:\n{self.stderr}"
+        assert not [c for c in self.calls if c[0] == "create"], "a sandbox was started"
+        return self
+
+
+class Configured:
+    """This machine's settings, in the sandbox's settings directory (`dir`: ~/.config/claude-sandbox,
+    the default, unless the test names another): its own (`system`), each project group's (`groups`),
+    the roles (`roles`), the authentications (`auth`) and each project's file (`projects`). A run of
+    project "p" of group "g" as role "r", claude on profile "p" with auth.json's "tok", by default."""
+
+    def __init__(self, sb, short_tmp):
+        self.sb, self.tmp = sb, short_tmp
+        self.dir = sb.home / ".config/claude-sandbox"
+        self.system = {"groups": ["g"], "agents": {"claude": {
+            "homeMount": False, "profiles": [{"name": "p", "auth": "tok", "agentVersion": "1.2.3"}]}}}
+        self.groups = {"g": {"agentProfile": "p"}}
+        self.roles = {"r": {}}
+        self.projects = {"p": {"group": "g"}}
+        self.auth = dict(TOK)
+        sb.env["TMPDIR"] = str(short_tmp)
+        for name in ("RUN_ID", "RUN_DATE", "RESUME"):
+            sb.env.pop(name, None)
+
+    def write(self, where: Path = None) -> Path:
+        """The files, in `where` (else `dir`), at their fixed names."""
+        where = Path(where or self.dir)
+        (where / "groups").mkdir(parents=True, exist_ok=True)
+        (where / "projects").mkdir(exist_ok=True)
+        (where / "settings.json").write_text(json.dumps(self.system))
+        (where / "roles.json").write_text(json.dumps(self.roles))
+        (where / "auth.json").write_text(json.dumps(self.auth))
+        (where / "auth.json").chmod(0o600)
+        for name, data in self.groups.items():
+            (where / f"groups/{name}.json").write_text(json.dumps(data))
+        for name, data in self.projects.items():
+            (where / f"projects/{name}.json").write_text(json.dumps(data))
+        return where
+
+    def run(self, *args, command=None, cwd=None, write=True, **env) -> Done:
+        """A run (`args`: run.sh's), as a session starts it: the driver interface's run of this checkout
+        (or `command`'s), against a Docker of no images, so that it builds."""
+        if write:
+            self.write()
+        self.sb.docker()
+        merged = self.sb._env(env)
+        proc = subprocess.run([*(command or runs_command()), *args], cwd=cwd or self.sb.cwd, env=merged,
+                              capture_output=True, text=True, timeout=120, check=False)
+        return Done(proc, FakeDocker(self.sb.tmp / "fake-docker").calls())
+
+
+def runs_command():
+    from interfaces.driver.host import runs
+    return runs.command()
+
+
+@pytest.fixture
+def configured(sb, short_tmp):
+    yield Configured(sb, short_tmp)
+    kill_proxies(short_tmp)
+
+
+@pytest.fixture
+def own_checkout(sb):
+    """A checkout of the test's own (acceptance/checkout.py), to add plugins and agents to."""
+    return checkout(sb.tmp / "checkout")
+

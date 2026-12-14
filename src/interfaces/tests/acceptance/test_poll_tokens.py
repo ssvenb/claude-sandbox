@@ -24,7 +24,7 @@ def view_of(sb, github, short_tmp, monkeypatch):
     (root / "reader").mkdir()
     (root / "reader/plugin.json").write_text(json.dumps({"priority": 90}))
     (root / "reader/plugin.py").write_text(READER)
-    sb.env["SANDBOX_PROJECTS_DIR"] = str(sb.tmp)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # where sb.config writes the sandbox's files (SET-31)
     sb.env["SANDBOX_POLL_IDLE"] = "30"
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
@@ -33,6 +33,8 @@ def view_of(sb, github, short_tmp, monkeypatch):
     def start(poll_tokens):
         sb.config({"plugins": {"reader": {"enabled": True}, "git-workspace": {"repo": "https://github.com/o/r"},
                                "token-auth": {"pollTokens": poll_tokens}}})
+        (sb.tmp / "projects").mkdir(exist_ok=True)  # the project's file in the settings directory's projects/
+        (sb.tmp / "projects/project.json").write_text((sb.tmp / "project.json").read_text())
         for name, value in sb._env({}).items():
             monkeypatch.setenv(name, value)
         host_environment(sb.home, sb._env({}))

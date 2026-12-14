@@ -151,10 +151,9 @@ def session(sb, short_tmp):
     auth = sb.tmp / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    sb.env["SANDBOX_AUTH_FILE"] = str(auth)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json and projects/, and where sb.config writes the sandbox's files (SET-31)
     projects = sb.tmp / "projects"
     projects.mkdir()
-    sb.env["SANDBOX_PROJECTS_DIR"] = str(projects)
     sb.config(BASE)
     return Session(sb, Docker(sb.tmp / "fake-docker"), projects)
 

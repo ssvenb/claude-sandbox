@@ -274,13 +274,13 @@ def listing(agent, tmp_path, monkeypatch):
     for name, value in (("SANDBOX_SETTINGS_DIR", tmp_path), ("A_AUTH", "yours")):  # settings.json, groups/, auth.json (SET-31)
         monkeypatch.setenv(name, str(value))
     agent.write_text("#!/bin/sh\nprintf '{\"models\": [{\"id\": \"%s\", \"name\": \"%s\"}, {\"id\": \"%s\"}, {\"no\": 1}]}' "
-                     "\"$A_AUTH\" \"$A_DIR\" \"$(basename \"$PWD\")-$(basename \"$SANDBOX_AUTH_FILE\")\"\n")
+                     "\"$A_AUTH\" \"$A_DIR\" \"$(basename \"$PWD\")-$(test -d \"$SANDBOX_SETTINGS_DIR/groups\" && echo settings-dir)\"\n")
     return agent
 
 
 def test_a_groups_models_are_what_its_agents_command_lists_with_the_groups_settings(listing):
     """WEB-188: the group's profile's token (by name: the hook reads it), not one of your environment's."""
-    assert signin.models("work") == {"agent": "a", "models": [{"id": "tok", "name": "/x"}, {"id": "a-auth.json", "name": "a-auth.json"}]}
+    assert signin.models("work") == {"agent": "a", "models": [{"id": "tok", "name": "/x"}, {"id": "a-settings-dir", "name": "a-settings-dir"}]}
 
 
 def test_a_groups_models_that_cannot_be_listed_say_why(listing):

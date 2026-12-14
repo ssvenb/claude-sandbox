@@ -77,11 +77,11 @@ def warn(text: str) -> None:
 # --- the authentication -----------------------------------------------------------------------------
 
 def read_auth(env) -> tuple:
-    """The entry NB_AUTH names, from SANDBOX_AUTH_FILE — this setting fills no variables (it takes
+    """The entry NB_AUTH names, from auth.json in SANDBOX_SETTINGS_DIR (AUTH-19, AUTH-24) — this setting fills no variables (it takes
     two types), so the plugin reads the entry itself: (type, key, managementUrl). ValueError naming
     what is wrong (AUTH-05: a file others may read is not used)."""
     name = env.get("NB_AUTH", "")
-    file = env.get("SANDBOX_AUTH_FILE") or f"{env.get('HOME', '')}/.config/claude-sandbox/auth.json"
+    file = f"{env.get('SANDBOX_SETTINGS_DIR') or env.get('HOME', '') + '/.config/claude-sandbox'}/auth.json"
     if not os.access(file, os.R_OK):
         raise ValueError(f"NB_AUTH={name}, but there are no authentications at '{file}'.")
     if os.stat(file).st_mode & 0o077:

@@ -68,11 +68,11 @@ def auth_file(tmp_path, entries):
     path = tmp_path / "auth.json"
     path.write_text(json.dumps(entries))
     os.chmod(path, 0o600)
-    return str(path)
+    return str(tmp_path)  # the settings directory auth.json is in (AUTH-24)
 
 
 def test_the_groups_claude_token_lists_the_models_page_after_page(tmp_path):
-    env = {"CLAUDE_AUTH": "team", "SANDBOX_AUTH_FILE": auth_file(tmp_path, {"team": {"type": "claude-token", "token": "sk-ant-oat-secret"}})}
+    env = {"CLAUDE_AUTH": "team", "SANDBOX_SETTINGS_DIR": auth_file(tmp_path, {"team": {"type": "claude-token", "token": "sk-ant-oat-secret"}})}
     get = answering({"data": [{"id": "claude-opus-5-5", "display_name": "Claude Opus 5.5"}], "has_more": True, "last_id": "claude-opus-5-5"},
                     {"data": [{"id": "claude-haiku-5-5"}, {"no": "id"}], "has_more": False})
     out = models.main(env, get)
@@ -100,7 +100,7 @@ def test_no_credential_no_answer_or_an_error_is_said_without_the_secret(tmp_path
     assert "no credential to list them with" in out["error"] and get.asked == []
     out = models.main({"CLAUDE_HOME_DIR": str(tmp_path / "none")}, get)
     assert "there is no Claude login" in out["error"]
-    env = {"CLAUDE_AUTH": "team", "SANDBOX_AUTH_FILE": auth_file(tmp_path, {"team": {"type": "claude-token", "token": "sk-secret"}})}
+    env = {"CLAUDE_AUTH": "team", "SANDBOX_SETTINGS_DIR": auth_file(tmp_path, {"team": {"type": "claude-token", "token": "sk-secret"}})}
     out = models.main(env, answering(fail=OSError("HTTP Error 401: Unauthorized")))
     assert out == {"error": "could not list Anthropic's models: HTTP Error 401: Unauthorized"}
     assert "has no authentication of that name" in models.main({**env, "CLAUDE_AUTH": "gone"}, get)["error"]
@@ -108,7 +108,7 @@ def test_no_credential_no_answer_or_an_error_is_said_without_the_secret(tmp_path
 
 def test_a_redirect_is_the_lists_error_and_never_followed(tmp_path, monkeypatch):
     """WEB-188: the credential goes to Anthropic's /v1/models alone, not to where a 3xx points."""
-    env = {"CLAUDE_AUTH": "team", "SANDBOX_AUTH_FILE": auth_file(tmp_path, {"team": {"type": "claude-token", "token": "sk-ant-oat-secret"}})}
+    env = {"CLAUDE_AUTH": "team", "SANDBOX_SETTINGS_DIR": auth_file(tmp_path, {"team": {"type": "claude-token", "token": "sk-ant-oat-secret"}})}
     with redirecting() as (url, asked):
         monkeypatch.setattr(models.routes, "API", url)
         out = models.main(env)

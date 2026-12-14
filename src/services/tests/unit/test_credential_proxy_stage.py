@@ -152,7 +152,7 @@ def test_a_run_sharing_a_running_proxy_checks_its_credentials_and_stops_on_one_i
     auth = short_tmp / "auth.json"
     auth.write_text(json.dumps({"k": {"type": "api-key", "key": "x"}}))
     auth.chmod(0o600)
-    stage.env["SANDBOX_AUTH_FILE"] = str(auth)
+    stage.env["SANDBOX_SETTINGS_DIR"] = str(short_tmp)
     route = {**ROUTE, "auth": {"credential": "k"}}
     owner, h = plugin(stage)
     with owner:

@@ -107,6 +107,11 @@ def _rewritable(content_type: str) -> bool:
 AUTH_FILE = None  # --auth-file
 
 
+def auth_file_in(env) -> str | None:
+    """The authentication file of the settings directory a host stage is handed (AUTH-01, AUTH-24)."""
+    return os.path.join(env["SANDBOX_SETTINGS_DIR"], "auth.json") if env.get("SANDBOX_SETTINGS_DIR") else None
+
+
 USABLE = ("api-key", "oauth2-client", "gcp-service-account")
 
 

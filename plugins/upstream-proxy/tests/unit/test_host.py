@@ -16,6 +16,7 @@ from support.harness import REPO
 def proxy_sb(sb, short_tmp):
     """The credential proxy's shared dirs live under TMPDIR; keep them away from any real sandbox's."""
     sb.env["TMPDIR"] = str(short_tmp)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and the sandbox's files sb.config writes (AUTH-01)
     yield sb
     for pid_file in glob.glob(f"{short_tmp}/credential-proxy-*/proxy.pid"):
         try:
@@ -51,7 +52,7 @@ def test_upstream_proxy_starts_a_proxy_and_hands_over_only_sockets_and_env(proxy
         auth={"credential": "api"},
         containerEnv={"API_URL": "http://127.0.0.1:18080", "FROM_HOST": "${HOST_ONLY}", "MISSING": "x${NOPE}y"},
         credentialEnv=["API_KEY"])}}})
-    run = proxy_sb.plugin("upstream-proxy", HOST_ONLY="h", SANDBOX_AUTH_FILE=file).ok()
+    run = proxy_sb.plugin("upstream-proxy", HOST_ONLY="h").ok()
     [proxy_dir] = proxy_dirs(proxy_sb)
     assert run.mounts == [f"{proxy_dir}/sockets/sandbox:/run/credential-proxy/upstream-proxy:ro"]
     assert run.env == {"API_URL": "http://127.0.0.1:18080",
@@ -68,11 +69,11 @@ def test_upstream_proxy_reads_a_routes_named_credential_itself(proxy_sb):
     file.write_text(json.dumps({"openai": {"type": "api-key", "key": "sk-hunter2"}}))
     file.chmod(0o600)
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes(auth={"credential": "openai"})}}})
-    run = proxy_sb.plugin("upstream-proxy", SANDBOX_AUTH_FILE=file).ok()
+    run = proxy_sb.plugin("upstream-proxy").ok()
     assert run.env == {} and run.mounts == [f"{proxy_dirs(proxy_sb)[0]}/sockets/sandbox:/run/credential-proxy/upstream-proxy:ro"]
     assert not any("hunter2" in a for a in run.spec)
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes(auth={"credential": "nobody"})}}})
-    died = proxy_sb.plugin("upstream-proxy", SANDBOX_AUTH_FILE=file).dies("route 'api': auth.credential 'nobody'")
+    died = proxy_sb.plugin("upstream-proxy").dies("route 'api': auth.credential 'nobody'")
     assert "has no authentication of that name" in died.err and "Traceback" not in died.err
 
 
@@ -159,7 +160,7 @@ def test_upstream_proxy_takes_a_routes_credential_methods_and_paths(proxy_sb):
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes(
         auth={"credential": "api", "header": "x-api-key"}, allowMethods=["GET"], allowPaths=["/v1/"])}}})
     run = proxy_sb.plugin("upstream-proxy", during=lambda stage: print(open(f"{proxy_dirs(proxy_sb)[0]}/routes.json").read()),
-                          SANDBOX_AUTH_FILE=file).ok()
+                          SANDBOX_SETTINGS_DIR=file.parent).ok()
     assert json.loads(run.out.splitlines()[-1]) == [{"name": "api", "port": 18080, "upstream": "http://127.0.0.1:9",
                                                      "auth": {"credential": "api", "header": "x-api-key"},
                                                      "allowMethods": ["GET"], "allowPaths": ["/v1/"]}]

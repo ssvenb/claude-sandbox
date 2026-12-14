@@ -152,7 +152,7 @@ def test_claude_token_stays_on_the_host_behind_the_proxy(proxied):
     proxy's address."""
     sb = proxied
     file = auth_file(sb, {"max": {"type": "claude-token", "token": "oat-secret"}})
-    run = claude(sb, routes=True, CLAUDE_HOME_MOUNT="0", CLAUDE_AUTH="max", SANDBOX_AUTH_FILE=file).ok()
+    run = claude(sb, routes=True, CLAUDE_HOME_MOUNT="0", CLAUDE_AUTH="max", SANDBOX_SETTINGS_DIR=file.parent).ok()
     assert run.env == PLACEHOLDER
     assert [m.split(":")[1] for m in run.mounts] == ["/run/credential-proxy/claude"]
     assert not any("oat-secret" in e for e in run.spec)
@@ -162,7 +162,7 @@ def test_claude_token_stays_on_the_host_behind_the_proxy(proxied):
     assert anthropic["allowPaths"] == ["/v1/messages", "/v1/models"] and not anthropic["rewriteUrls"]
     assert anthropic["stream"] and not anthropic["brief"]
     # An entry that is not there stops the start, saying so.
-    died = claude(sb, CLAUDE_HOME_MOUNT="0", CLAUDE_AUTH="nobody", SANDBOX_AUTH_FILE=file) \
+    died = claude(sb, CLAUDE_HOME_MOUNT="0", CLAUDE_AUTH="nobody", SANDBOX_SETTINGS_DIR=file.parent) \
         .dies("❌ Agent 'claude': the proxy exited during startup")
     assert "has no authentication of that name" in died.err
 
@@ -284,7 +284,7 @@ def test_claude_home_without_a_login_stops_the_start(sb, claude_home):
 
 def test_claude_token_wins_over_the_login_of_the_home_mounted(sb, claude_home):
     file = auth_file(sb, {"max": {"type": "claude-token", "token": "oat"}})
-    run = claude(sb, routes=True, CLAUDE_AUTH="max", SANDBOX_AUTH_FILE=file).ok()
+    run = claude(sb, routes=True, CLAUDE_AUTH="max", SANDBOX_SETTINGS_DIR=file.parent).ok()
     assert proxy_routes(sb, run)[0]["auth"]["options"] == {"source": "token", "credential": "max"}
 
 

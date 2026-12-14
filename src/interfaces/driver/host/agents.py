@@ -26,7 +26,7 @@ from pathlib import Path
 from interfaces.agent.host import hooks
 from interfaces.agent.host.agents import agent_root
 
-from . import Die, auth, config, scopes
+from . import Die, config, scopes
 
 TIMEOUT = 60  # seconds a hook may take (a sign-in's link aside: it waits for its user)
 _signing_in = {}  # agent → its sign-in command under way, waiting for its code
@@ -187,7 +187,7 @@ def models(group: str, env=None) -> dict:
     where, command = _command(project.agent, "models", "model list", env)
     run_env = config.without_settings(env, owners)
     config.apply_settings(run_env, project)
-    run_env["SANDBOX_AUTH_FILE"] = str(auth.auth_file(env))
+    run_env["SANDBOX_SETTINGS_DIR"] = str(scopes.settings_dir(env))  # AUTH-24
     try:
         done = subprocess.run(command, cwd=where, env=run_env, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=TIMEOUT)

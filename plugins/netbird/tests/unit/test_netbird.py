@@ -26,7 +26,7 @@ def auth_file(sb, entries: dict, mode: int = 0o600) -> str:
     path = sb.tmp / "auth.json"
     path.write_text(json.dumps(entries))
     path.chmod(mode)
-    sb.env["SANDBOX_AUTH_FILE"] = str(path)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
     return str(path)
 
 
@@ -91,6 +91,15 @@ def test_reads_either_type(sb, kind):
     assert nb.read_auth({**sb.env, "NB_AUTH": "nb"}) == (kind, "k-1", "https://nb.example")
 
 
+def test_AUTH_19_reads_the_entry_from_auth_json_in_the_settings_directory_not_SANDBOX_AUTH_FILE(sb):
+    """AUTH-02, AUTH-19: the file is auth.json in SANDBOX_SETTINGS_DIR; no other variable names it."""
+    auth_file(sb, {"nb": {"type": "netbird-setup-key", "key": "from-the-settings-dir"}})
+    decoy = sb.tmp / "decoy.json"
+    decoy.write_text(json.dumps({"nb": {"type": "netbird-setup-key", "key": "decoy"}}))
+    decoy.chmod(0o600)
+    assert nb.read_auth({**sb.env, "NB_AUTH": "nb", "SANDBOX_AUTH_FILE": str(decoy)})[1] == "from-the-settings-dir"
+
+
 @pytest.mark.parametrize("entries, message", [
     ({}, "no authentication 'nb'"),
     ({"nb": {"type": "api-key", "key": "x"}}, "is a api-key, not a netbird-pat or a netbird-setup-key"),
@@ -117,7 +126,7 @@ def test_refuses_a_missing_or_broken_auth_file(sb, text, message):
         path.write_text(text)
         path.chmod(0o600)
     with pytest.raises(ValueError, match=message):
-        nb.read_auth({**sb.env, "SANDBOX_AUTH_FILE": str(path), "NB_AUTH": "nb"})
+        nb.read_auth({**sb.env, "SANDBOX_SETTINGS_DIR": str(path.parent), "NB_AUTH": "nb"})
 
 
 # --- a netbird-pat: the key it mints ----------------------------------------------------------

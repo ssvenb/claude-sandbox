@@ -42,7 +42,7 @@ from services.sandbox.host import sandbox
 from services.sandbox.host.stage import ENDING, Stage, with_python
 
 from . import BRANCH, RUN_ID, stages
-from .auth import apply_auth, auth_file
+from .auth import apply_auth
 from . import scopes
 from .config import (apply_settings, declared, load_project, check_repo, pin, project_file, projects_dir, read_picked, read_pinned,
                      without_settings)
@@ -270,7 +270,7 @@ def run(opts: dict) -> int:
     # Whether the run has a demo (DEV-74): its role's `demo`, and a plugin's settings for one, as
     # they are now, resumed or not (DEV-77). Every stage may read it; dev-server starts the demo by it.
     env["SANDBOX_DEMO"] = "1" if project.demo and gives_demo(enabled, project) else "0"
-    env["SANDBOX_AUTH_FILE"] = str(auth_file(env))  # for a plugin that reads entries itself (upstream-proxy)
+    env["SANDBOX_SETTINGS_DIR"] = str(scopes.settings_dir(env))  # AUTH-24: auth.json's directory, for an owner that reads its entry itself (AUTH-19)
     used = apply_auth(env, [(p.name, p.settings) for p in enabled]
                       + [(f"agents/{agent.name}", agent.manifest.get("settings") or [])])
     if used:

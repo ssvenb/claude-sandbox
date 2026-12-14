@@ -136,7 +136,7 @@ def test_copilot_needs_its_own_token_without_its_home_mounted(proxied):
 def test_copilot_token_stays_on_the_host_behind_the_proxy(proxied):
     sb = proxied
     file = auth_file(sb, {"pat": {"type": "copilot-token", "token": "github_pat_secret"}})
-    run = copilot(sb, routes=True, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="pat", SANDBOX_AUTH_FILE=file).ok()
+    run = copilot(sb, routes=True, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="pat", SANDBOX_SETTINGS_DIR=file.parent).ok()
     assert run.env == PLACEHOLDER
     assert [m.split(":")[1] for m in run.mounts] == ["/run/credential-proxy/copilot"]
     assert not any("github_pat_secret" in e for e in run.spec)
@@ -145,7 +145,7 @@ def test_copilot_token_stays_on_the_host_behind_the_proxy(proxied):
     assert capi["upstream"] == "https://api.githubcopilot.com"
     assert github["auth"]["options"] == capi["auth"]["options"] == {"source": "token", "credential": "pat"}
     assert "could not ask GitHub" in run.err
-    copilot(sb, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="nobody", SANDBOX_AUTH_FILE=file).dies("has no authentication of that name")
+    copilot(sb, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="nobody", SANDBOX_SETTINGS_DIR=file.parent).dies("has no authentication of that name")
 
 
 LOGIN = {"theme": "dark", "lastLoggedInUser": {"host": "https://github.com", "login": "me"},
@@ -208,7 +208,7 @@ def test_copilot_config_that_is_not_json_is_left_out_of_the_copy(proxied):
     copy = sb.home / ".local/state/claude-sandbox/copilot-home/abc123"
     seen = []
     run = copilot(sb, lambda stage: seen.extend(p.name for p in copy.iterdir()), COPILOT_AUTH="pat",
-                  SANDBOX_AUTH_FILE=file).ok()
+                  SANDBOX_SETTINGS_DIR=file.parent).ok()
     assert "config.json" not in seen and "starts without your settings" in run.err
     assert f"⚠️  copilot: {sb.home}/.copilot/config.json is not JSON this can read" in run.err
 
@@ -227,7 +227,7 @@ def test_copilot_refusing_names_the_agent(proxied):
     sb = proxied
     copilot(sb, COPILOT_HOME_MOUNT="0").dies("❌ Agent 'copilot': Copilot needs credentials")
     file = auth_file(sb, {"pat": {"type": "copilot-token", "token": "t"}})
-    died = copilot(sb, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="nobody", SANDBOX_AUTH_FILE=file).dies("❌ Agent 'copilot': ")
+    died = copilot(sb, COPILOT_HOME_MOUNT="0", COPILOT_AUTH="nobody", SANDBOX_SETTINGS_DIR=file.parent).dies("❌ Agent 'copilot': ")
     assert "❌ copilot:" not in died.err and "Agent 'copilot': copilot:" not in died.err  # the agent named once
 
 

@@ -1,0 +1,246 @@
+"""REQUIREMENTS.md › Plugins › orchestrator › Example roles: what the example roles
+(`examples/roles/*.json`) brief their agents to do, read in the briefing's text (whitespace folded,
+lower case), as test_example_lead_waits.py does."""
+import json
+from pathlib import Path
+
+ROLES = Path(__file__).resolve().parents[4] / "examples/roles"
+
+
+def _role(name):
+    return json.loads((ROLES / f"{name}.json").read_text())[name]
+
+
+def _briefing(name):
+    return " ".join(_role(name)["briefing"].split()).lower()
+
+
+# --- the lead (examples/roles/lead.json) -----------------------------------------------------------
+
+def test_orc_163_the_example_lead_writes_nothing_to_any_repository():
+    """ORC-163: write nothing to any repository: no issue, comment, review, commit or pull request."""
+    assert "write nothing to any repository: no issue, comment, review, commit or pull request" in _briefing("lead")
+
+
+def test_orc_163_orc_123_orc_128_the_example_lead_files_no_issues():
+    """ORC-163, ORC-123, ORC-128: nothing in the briefing has it file an issue."""
+    b = _briefing("lead")
+    for filing in ("file an issue", "the one thing you write is an issue", "issues you filed", "files issues"):
+        assert filing not in b, filing
+    assert "files issues" not in _role("lead")["description"].lower()
+
+
+def test_orc_123_the_example_lead_lists_worthwhile_non_blocking_findings_in_its_final_summary():
+    """ORC-123: each non-blocking finding worth doing goes into the final summary to the user, with
+    the repository it concerns, not into the task."""
+    b = _briefing("lead")
+    assert "in your final summary to the user" in b
+    assert "with the repository it concerns" in b
+    assert "each non-blocking finding a reviewer hands over that is worth doing" in b
+    assert "add none of them to the task" in b
+
+
+def test_orc_128_the_example_lead_lists_every_architectural_proposal_in_its_final_summary():
+    """ORC-128: each architectural proposal a reviewer hands over goes into the final summary, without
+    deciding first whether it is worth doing."""
+    b = _briefing("lead")
+    assert "in your final summary to the user" in b
+    assert "each architectural proposal a reviewer hands over, without deciding first whether it is worth doing" in b
+
+
+def test_orc_121_the_example_lead_starts_the_reviewer_on_the_coders_report_without_checking_ci_itself():
+    """ORC-121: a reviewer session on a draft pull request once its coder session reports it with
+    green CI (ORC-162), without checking that CI itself."""
+    b = _briefing("lead")
+    assert "once its coder session reports the draft pull request with green ci" in b
+    assert "without checking that ci yourself" in b
+
+
+def test_orc_104_the_example_lead_checks_ci_itself_only_after_the_reviewer_approved():
+    """ORC-104: check a pull request's CI itself only once its reviewer session has approved it."""
+    assert "check a pull request's ci yourself only once its reviewer session has approved the pull request" in _briefing("lead")
+
+
+def test_orc_104_no_repository_is_done_before_green_ci_on_the_head_commit():
+    """ORC-104: no repository's work is finished before the pull request to its default branch has
+    green CI on its head commit."""
+    b = _briefing("lead")
+    assert "the pull request into its default branch has green ci on its head commit" in b
+
+
+def test_orc_147_the_example_lead_steps_in_at_the_third_round():
+    """ORC-147: step in only where the cycle is stuck: its sessions stopped because a third round of
+    requested changes would be needed, or neither moves; then ask the user how to go on."""
+    b = _briefing("lead")
+    assert "a third round of requested changes would be needed" in b
+    assert "after two rounds of requested changes" not in b
+    assert "neither moves" in b and "ask the user how to go on" in b
+
+
+def test_orc_164_the_example_lead_starts_with_a_requirements_engineer_where_a_requirement_changes():
+    """ORC-164: where the task changes a requirement and the repository has a spec/REQUIREMENTS.md,
+    a `requirements-engineer` session first; its proposed requirements forwarded to the user unless
+    the user agreed to exactly those already."""
+    b = _briefing("lead")
+    assert "where the task changes a requirement and the repository has a `spec/requirements.md`" in b
+    assert "start a `requirements-engineer` session first" in b
+    assert "forward the requirements it proposes to the user for agreement, unless the user agreed to exactly those already" in b
+
+
+def test_orc_149_the_example_lead_skips_requirements_and_acceptance_tests_where_no_requirement_changes():
+    """ORC-149: no requirements engineer nor quality engineer where the task changes no requirement
+    (a bug fix, a change the requirements already cover) or there is no spec/REQUIREMENTS.md; the
+    coder then on a branch of its own, from the task."""
+    b = _briefing("lead")
+    assert ("where the task changes no requirement (a bug fix, a change the requirements already cover) "
+            "or the repository has no `spec/requirements.md`") in b
+    assert "the coder then works on a branch of its own, from the task" in b
+
+
+# --- the coder (examples/roles/coder.json) ---------------------------------------------------------
+
+def test_orc_162_the_example_coder_reports_its_green_draft_with_its_number_and_head_commit():
+    """ORC-162: each time its draft pull request's CI is green on its head commit, say so, naming the
+    pull request's number and that head commit, before waiting for the reviewer's review."""
+    b = _briefing("coder")
+    assert "each time your draft pull request's ci is green on its head commit, say so in your message" in b
+    assert "naming the pull request's number and that head commit" in b
+    assert "before you wait for the reviewer's review" in b
+
+
+def test_orc_175_the_example_coder_watches_ci_after_each_push_until_every_check_has_finished():
+    """ORC-175: after each push, watch the pull request's CI until every check has finished; where one
+    fails, read why, fix the cause and push again."""
+    b = _briefing("coder")
+    assert "after each push, watch its ci until every check has finished" in b
+    assert "where one fails, read why" in b and "fix the cause and push again" in b
+
+
+def test_orc_152_orc_153_the_example_coder_fixes_the_first_two_rounds_not_the_third():
+    """ORC-152, ORC-153: fix the changes the reviewer requests in the first two rounds, not in the
+    third; then stop and tell the user what is still open."""
+    b = _briefing("coder")
+    assert "fix the requested changes of the first two rounds, not of the third" in b
+    assert "tell your user what is still open" in b
+    assert "after two rounds of requested changes" not in b
+
+
+def test_orc_153_the_example_coder_counts_each_review_requesting_changes_as_a_round():
+    """ORC-153: each review that requests changes is a round, one for red CI included; stop once the
+    reviewer has requested changes a third time."""
+    b = _briefing("coder")
+    assert "count each review that requests changes on the pull request as a round, one for red ci included" in b
+    assert "stop once the reviewer has requested changes a third time" in b
+
+
+def test_orc_152_the_example_coder_is_finished_only_once_approved_with_green_ci():
+    """ORC-152: the task is finished only once the reviewer approved the pull request and its CI is green."""
+    assert "the task is not finished until the reviewer has approved the pull request and its ci is green" in _briefing("coder")
+
+
+# --- the reviewer (examples/roles/reviewer.json) ---------------------------------------------------
+
+def test_orc_116_the_example_reviewer_requests_changes_on_red_ci_on_a_draft_too():
+    """ORC-116: always request changes on red CI on the head commit, on a draft too."""
+    assert "red ci on its head commit, on a draft too" in _briefing("reviewer")
+
+
+def test_orc_119_the_example_reviewer_approves_a_marked_ready_draft_once_its_ci_has_finished_green():
+    """ORC-119: after its comment on a draft, wait until the coder marks it ready for review and its CI
+    has finished on its head commit; approve it where that CI is green."""
+    b = _briefing("reviewer")
+    assert "its ci has finished on its head commit" in b
+    assert "approve it where that ci is green" in b
+
+
+def test_orc_151_the_example_reviewer_reviews_again_once_ci_has_finished_on_the_new_head_commit():
+    """ORC-151: stay until it approves or stops (ORC-153); review again what the coder pushed once CI
+    has finished on the new head commit."""
+    b = _briefing("reviewer")
+    assert "stay with the pull request until you approve it or stop" in b
+    assert "once ci has finished on the new head commit" in b
+
+
+def test_orc_153_the_example_reviewer_stops_at_its_third_request_for_changes():
+    """ORC-153: each review requesting changes is a round, one for red CI included; stop once it has
+    requested changes a third time."""
+    b = _briefing("reviewer")
+    assert "count each review that requests changes on the pull request as a round, one for red ci included" in b
+    assert "stop once you have requested changes a third time" in b
+    assert "after two rounds of requested changes" not in b
+
+
+# --- the requirements engineer (examples/roles/requirements-engineer.json) ------------------------
+
+def test_orc_165_the_example_requirements_engineer_may_push_only_the_spec_documents_and_models():
+    """ORC-165: allowedPaths spec/REQUIREMENTS.md, spec/SECURITY.md, spec/ARCHITECTURE.md and
+    spec/models/ alone; briefed to change no code, tests or configuration."""
+    for group in _role("requirements-engineer")["groupSettings"].values():
+        for entry in group["plugins"]["token-auth"]["tokens"]:
+            assert sorted(entry["allowedPaths"]) == sorted(
+                ["spec/REQUIREMENTS.md", "spec/SECURITY.md", "spec/ARCHITECTURE.md", "spec/models/**"])
+    assert "change no code, tests or configuration" in _briefing("requirements-engineer")
+
+
+def test_orc_166_the_example_requirements_engineer_changes_architecture_only_when_told():
+    """ORC-166."""
+    b = _briefing("requirements-engineer")
+    assert "change `architecture.md` only when the user explicitly says so" in b
+    assert "where the requirements leave it stale, name what and ask" in b
+
+
+def test_orc_167_the_example_requirements_engineer_writes_one_bullet_per_requirement_with_a_stable_id():
+    """ORC-167."""
+    b = _briefing("requirements-engineer")
+    assert "each requirement is one bullet: `- **area-nn** <ears sentence>.`" in b
+    assert "an id never changes and is never reused" in b
+    assert "a new one takes the next number not yet used in its area" in b
+
+
+def test_orc_168_the_example_requirements_engineer_makes_each_requirement_testable_and_tool_free():
+    """ORC-168."""
+    b = _briefing("requirements-engineer")
+    assert "each requirement is testable" in b and "names the number, limit or observable result" in b
+    assert "one behaviour of a named actor" in b and "not which tool or library does it" in b
+
+
+def test_orc_169_the_example_requirements_engineer_restates_asks_and_writes_down_once_confirmed():
+    """ORC-169."""
+    b = _briefing("requirements-engineer")
+    assert "restate each in ears" in b
+    assert "question tool" in b
+    assert "unclear, incomplete or conflicts with an existing requirement or with another thing the user said" in b
+    assert "once the user confirms a requirement, write it down" in b
+
+
+def test_orc_170_the_example_requirements_engineer_always_asks_about_security_requirements():
+    """ORC-170."""
+    assert "always ask if a security requirement changes or is deleted" in _briefing("requirements-engineer")
+
+
+def test_orc_171_the_example_requirements_engineer_points_out_issues_unasked():
+    """ORC-171."""
+    assert "point out any issues you find in the requirements, unasked" in _briefing("requirements-engineer")
+
+
+def test_orc_172_the_example_requirements_engineer_keeps_the_formal_model_and_its_diagram_in_line():
+    """ORC-172."""
+    b = _briefing("requirements-engineer")
+    assert "bring the model in line whenever you add, change or remove that requirement" in b
+    assert "`statediagram-v2`" in b
+    assert "each transition labelled with its trigger and the requirement ids behind it" in b
+
+
+def test_orc_173_the_example_requirements_engineer_offers_to_start_a_missing_document():
+    """ORC-173."""
+    b = _briefing("requirements-engineer")
+    assert "`requirements.md`, `security.md` or `architecture.md` does not exist" in b
+    assert "say so and offer to start it from what the user tells you" in b
+
+
+def test_orc_174_the_example_requirements_engineer_commits_pushes_and_names_branch_and_ids():
+    """ORC-174: commit and push its branch when done; name the branch and the IDs of the requirements
+    it added, changed or removed in its final message."""
+    b = _briefing("requirements-engineer")
+    assert "commit and push your branch" in b
+    assert "in your final message, name the branch and the ids of the requirements you added, changed or removed" in b

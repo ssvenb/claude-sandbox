@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -15,6 +16,7 @@ from pathlib import Path
 from common.host import Die
 
 STATE = "workspace-mirror"  # the run's mirror, in its spec's state
+OF_A_RUN = re.compile(r".+-([0-9a-f]{6})")  # <repo>-<date>-<RUN_ID>: a run's mirror, by its run's id
 
 
 def current(helpers) -> str:
@@ -65,6 +67,20 @@ def workspace_mirror(helpers) -> str:
         remove(helpers, mirror)
     helpers.on_exit(drop)
     return mirror
+
+
+def sweep(helpers, running: set[str]) -> None:
+    """Removes, as a run's own is removed, every mirror under WORKSPACE_MIRRORS of a run that is not
+    `running` (the run ids of the session daemon's running sessions) nor this one: what a run killed
+    before its on_exit hooks ran left behind (MIR-11)."""
+    folder = Path(helpers.env["WORKSPACE_MIRRORS"])
+    if not folder.is_dir():
+        return
+    for path in sorted(folder.iterdir()):
+        run_id = OF_A_RUN.fullmatch(path.name)
+        if run_id and run_id[1] not in running and run_id[1] != helpers.env.get("RUN_ID"):
+            print(f"🧹 Removing {path}, the mirror of a run that is over", flush=True)
+            remove(helpers, str(path))
 
 
 def remove(helpers, directory: str) -> bool:

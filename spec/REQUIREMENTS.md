@@ -802,45 +802,55 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
 
 ## Workspace mirror
 
-- **MIR-01** When a plugin's host stage asks for it, the sandbox shall mirror the container's `/workspace` into `~/.agent-workspaces/<repo>-<date>-<RUN_ID>` on this machine, named after the checkout or the repo in its git URL.
-- **MIR-08** Where the sandbox makes a mirror, it shall hand its path to every later stage.
+- **MIR-01** When a plugin's host stage first asks for a mirror of `/workspace` (`run.workspace_mirror()`), the sandbox shall mount a new directory on this machine, `~/.agent-workspaces/<repo>-<date>-<RUN_ID>`, at the container's `/workspace`, with `<repo>` the last part of the project's repo URL without `.git` (`repo` where it has none) and `<date>` the day the run starts (`YYYYMMDD`, UTC), unless MIR-03 reuses a directory.
+- **MIR-08** Where the sandbox makes or reuses a mirror, it shall hand its path to the plugin that asked and to every later host hook and stage (`WORKSPACE_MIRROR`).
 - **MIR-02** The sandbox shall make at most one mirror per run, whichever and however many plugins ask for it, and none when no plugin asks.
-- **MIR-03** When a run is resumed, the sandbox shall reuse the directory that carries the run's RUN_ID, emptied first, since a clone needs an empty target.
-- **MIR-04** When the container exits, the sandbox shall always remove the mirror, including what the agent's own containers wrote there as another user (removed by root in a throwaway container of the sandbox's image, with no network).
-- **MIR-05** If the sandbox cannot remove everything in a mirror, then it shall say how to: `sudo rm -rf '<dir>'`.
+- **MIR-03** When a plugin's host stage first asks for a mirror in a resumed run (`--resume`) and a directory under `~/.agent-workspaces` has a name ending in `-<RUN_ID>` of the run, the sandbox shall mount that directory, emptied first, instead of making another, since a clone needs an empty target.
+- **MIR-10** If the sandbox cannot empty the directory MIR-03 reuses, then it shall stop the run with an error message naming the directory.
+- **MIR-04** When the run's container is gone, the sandbox shall remove the run's mirror, whether the run ended, failed or was interrupted (its `on_exit` hook, PLG-20), including what the agent's own containers wrote there as another user (removed by root in a throwaway container of the sandbox's image, with no network).
+- **MIR-11** When a run's host stages start, before the first of their hooks, the sandbox shall remove, as MIR-04 removes a mirror, every directory under `~/.agent-workspaces` whose name ends in `-<RUN_ID>` of a run that has no running session in the session daemon: a mirror whose run's process was killed before its `on_exit` hooks ran.
+- **MIR-05** If the sandbox cannot remove everything in a mirror (MIR-03, MIR-04, MIR-11), then it shall name the directory on its standard error and say how to remove it: `sudo rm -rf '<dir>'`.
 - **MIR-06** The mirror's place shall be no setting: `~/.agent-workspaces`, whatever the environment exports.
-- **MIR-07** The web UI shall run a plugin's page commands (`api.command`) in a run's mirror.
-- **MIR-09** If a run has no mirror, then the web UI shall run none of its plugins' page commands.
+- **MIR-07** When a plugin's page asks the web UI server for one of the plugin's page commands (`api.command(name, argv)`) for a run that has a mirror, the web UI server shall run the command in the run's mirror, with `WEB_RUN_ID` set to the run's RUN_ID and the page's argument in place of a last `{arg}`, and answer the JSON it prints.
+- **MIR-09** If a run has no mirror on this machine, then the web UI server shall run none of its plugins' page commands and answer them with no result.
+- **MIR-12** If a page command cannot be started, runs longer than 20 s or prints no JSON, then the web UI server shall answer it with no result.
+- **MIR-13** If a page asks for a page command its plugin did not declare, gives a command an argument where its argv does not end in `{arg}`, or gives none where it does, then the web UI server shall run none and answer with no result.
 
 ## Polling service
 
 One service per user runs the sources of the enabled plugins of every project its clients ask
 about, and keeps each project's **view**: what the dashboard draws beyond the sessions, and where
-`wait_sessions` reads a pull request's CI from. See [ARCHITECTURE.md](ARCHITECTURE.md#the-polling-service).
+`wait_sessions` reads a pull request's CI from. A project's **catalog** is what the service reads of
+a project before it calls any of its sources: the project's configuration without a role, its
+enabled plugins, and what each one's `plugin.py` registered. See
+[ARCHITECTURE.md](ARCHITECTURE.md#the-polling-service).
 
 - **POLL-01** The polling service shall run as one process per user, started through the driver interface by the first client (the web UI server, the delegation service) that asks for it while none runs.
 - **POLL-02** When no client has been connected to it for 60 s, the polling service shall exit.
-- **POLL-03** When a client first asks about a project (`get`, `subscribe`, `want`), the polling service shall run each source of the project's enabled plugins at the source's interval from then on, until the project's file is gone or the service exits.
+- **POLL-03** When a client first asks about a project of its projects directory (`get`, `subscribe`, `want`, `refresh`, `action`), the polling service shall make the project's catalog, call each of the project's sources once it is in, and from then on call them as often as POLL-06 says, until the project's file is gone or the service exits.
+- **POLL-27** When the file of a project the polling service polls is gone, the polling service shall drop the project's view and tell every client subscribed to the project that it is gone.
 - **POLL-04** The polling service shall take a project's enabled plugins and their configuration from the project's configuration without a role: this machine's settings, its project group's and its own.
-- **POLL-05** When the project's file, its group's settings or this machine's settings change, the polling service shall take the project's enabled plugins and sources from the changed files before it next calls any of them.
-- **POLL-06** While clients want a project's source (`want`: a project, optionally a plugin, optionally a source, optionally an interval), the polling service shall run it at the shortest of the source's interval and the intervals of the wants still open; a want naming no plugin and no source wants every source of the project, one naming a plugin alone that plugin's sources, one naming no interval the source's own.
+- **POLL-05** When the project's file, its group's settings or this machine's settings change, the polling service shall make the project's catalog anew from the changed files before it next calls any of the project's sources.
+- **POLL-06** While clients want a project's sources (`want`: a project, optionally a plugin, optionally a source, optionally an interval), the polling service shall call each source at the shortest of its own interval (PLG-24) and the intervals of the open wants that name it; a want names every source of the project where it names no plugin and no source, the plugin's sources where it names a plugin alone, and the sources of that name where it names a source, and a want naming no interval leaves the source's own.
 - **POLL-07** A want shall last while the connection of the client that made it is open.
 - **POLL-08** If a want names an interval below 2 s or above 3600 s, then the polling service shall take 2 s or 3600 s instead.
 - **POLL-09** The polling service shall run at most one call of a project's source at a time.
-- **POLL-10** The polling service shall run each call of a source or an action in a process of its own.
-- **POLL-11** If a call runs longer than its timeout (PLG-25; 30 s for an action), then the polling service shall kill its process.
-- **POLL-12** If a call fails or is killed, then the polling service shall keep the source's last result in the view and add a note naming the plugin, the source and why.
-- **POLL-13** The polling service shall compose each project's view from its sources' last results, in plugin priority order (ties by name), then with its plugins' tie and map filters (PLG-29..PLG-31), together with the project's agent, its enabled plugins, its repo and its plugins' declarations (PLG-32).
+- **POLL-10** The polling service shall run each catalog and each call of a source or an action in a process of its own.
+- **POLL-11** If a catalog or a call runs longer than its timeout (a source's PLG-25; 30 s for a catalog or an action), then the polling service shall kill its process and every process it started.
+- **POLL-12** If a call of a source fails, is killed or answers no part of a view (PLG-23), then the polling service shall keep the source's last result in the view and add a note naming the plugin, the source and why, until a later call of the source answers.
+- **POLL-13** The polling service shall compose each project's view from its sources' last results, in plugin priority order (ties by name), with its plugins' tie and map filters (PLG-29..PLG-31), together with the project's agent, its enabled plugins, its repo, its plugins' declarations (PLG-32) and its catalog's notes.
 - **POLL-14** When a client asks for a project's view (`get`), the polling service shall answer the view as last composed, without waiting for any source.
-- **POLL-15** If no source of a project has answered yet, then the polling service's view of the project shall say that it is not described yet.
-- **POLL-16** When a project's view changes, the polling service shall send it to every client that subscribed to the project (`subscribe`).
-- **POLL-17** When a client asks for a refresh (`refresh`: a project, optionally a plugin, optionally a source), the polling service shall call those sources at once and answer with the project's view once each has answered or been killed and the view has been composed anew, waiting at most 15 s for that; if the view is still being composed then, the polling service shall answer with the view as it is, with a note saying so.
-- **POLL-18** When a client asks for an action (`action`: a project, a plugin, the action's name and its argument), the polling service shall run it (PLG-27), answer whether it succeeded with its message, and then refresh that plugin's sources of the project.
-- **POLL-19** If an action names a plugin not enabled for the project, or an action that plugin did not register, then the polling service shall refuse it, naming which.
+- **POLL-15** If a project's catalog is not in yet, or the project has sources and none of them has answered yet, then the polling service's view of the project shall say that it is not described yet.
+- **POLL-16** When a client subscribes to a project (`subscribe`), the polling service shall answer with the project's view as last composed and then send the client the view each time it changes, while the client's connection is open.
+- **POLL-17** When a client asks for a refresh (`refresh`: a project, optionally a plugin, optionally a source), the polling service shall call those sources at once, unless a call of one that started since the request runs already, and answer with the project's view once each of those calls has answered or been killed (POLL-11) and the view has been composed anew from them.
+- **POLL-29** If a project's view is still being composed 15 s after the last of a refresh's calls ended, then the polling service shall answer the refresh with the view as it is then, with a note saying that it is still being composed.
+- **POLL-18** When a client asks for an action (`action`: a project, a plugin, the action's name and its argument), the polling service shall run it (PLG-27), answer whether it succeeded and, where it failed, why, and then call that plugin's sources of the project at once.
+- **POLL-19** If a request (`want`, `refresh`, `action`) names a plugin not enabled for the project, or a source or an action that plugin did not register, then the polling service shall refuse the request, naming which, and go on serving the client's later requests.
 - **POLL-20** The polling service shall keep the views in its memory alone: a service started anew has none.
-- **POLL-21** The polling service shall run every source and action with its own environment (INST-90), less every setting of the sandbox's, never with a client's.
-- **POLL-22** If a client's `SANDBOX_PROJECTS_DIR` or `SANDBOX_AUTH_FILE` resolves to another path than the polling service's, then the polling service shall refuse the client, naming both paths.
+- **POLL-21** The polling service shall run every catalog, source and action with its own environment (INST-90), less every setting of the sandbox's, never with a client's.
+- **POLL-22** If a client's settings directory (`SANDBOX_SETTINGS_DIR`, by default `~/.config/claude-sandbox`) resolves to another path than the polling service's, then the polling service shall refuse the client, naming both paths, and end its connection.
 - **POLL-26** If a project's catalog fails, then the polling service shall write to its log (its standard error) the project's name and why, unless the project's previous catalog failed for the same reason: a retry that fails the same way writes nothing.
+- **POLL-30** If a project's catalog fails, then the polling service shall keep the project's view with a note naming the project and why, and make the catalog again 60 s later, or as soon as a file it was read from changes.
 
 ## Plugins
 
@@ -868,8 +878,8 @@ stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
 [ARCHITECTURE.md](ARCHITECTURE.md#pluginpy--registerapi).
 
 - **PLG-14** Where a plugin has a `plugin.py`, the sandbox shall call its `register(api)` and take the plugin's host hooks, sources, actions, tie and map filters and declarations from what `register` registered alone.
-- **PLG-16** If a plugin's `register(api)` raises an exception while a run starts, then run.sh shall stop the run with an error message naming the plugin and the exception's message.
-- **PLG-17** If a plugin's `register(api)` raises an exception while the polling service describes a project, then the project's view shall carry a note naming the plugin and the exception's message, and the other plugins' parts shall be shown.
+- **PLG-16** If a plugin's `register(api)` raises an exception while a run starts, then the sandbox shall stop the run with an error message naming the plugin and the exception's message.
+- **PLG-17** If a plugin's `register(api)` raises an exception while the polling service makes a project's catalog, then the polling service shall leave that plugin's sources, actions, filters and declarations out of the project's view, with a note naming the plugin and the exception's message, and show the other plugins' parts.
 - **PLG-18** The sandbox shall run every enabled plugin's host stage (its `plugin.py`'s `on_start` hooks) in priority order (lower first, ties by name).
 - **PLG-19** When every host stage is done, the sandbox shall run the functions registered with `after_host_stages` (by a `plugin.py` or an agent's `agent.py`) in the order they were registered, before the image is built.
 - **PLG-20** When the run's container is gone, the sandbox shall run the functions registered with `on_exit`, whether the run ended, failed or was interrupted.
@@ -885,18 +895,19 @@ stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
 - **PLG-41** When the run's host stage receives SIGHUP, SIGINT or SIGTERM, the sandbox shall start running the `on_exit` hooks within 5 s, whatever the stage was doing (a hook, a write to the stage's spec, the wait for the container): no signal waits for an unfinished step.
 - **PLG-42** When the run's last `on_exit` hook after a SIGHUP, SIGINT or SIGTERM has returned, the sandbox shall end the run's host-stage process within 5 s.
 - **PLG-21** The sandbox shall give a `plugin.py`'s host hooks the host stage's helpers (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `plugin_config`, `die`), each with the effect [ARCHITECTURE.md](ARCHITECTURE.md#pluginpy--registerapi) gives it.
-- **PLG-22** If a `plugin.py`'s host hook raises an exception or calls `die`, then run.sh shall stop the run with an error message naming the plugin.
+- **PLG-22** If a `plugin.py`'s host hook raises an exception or calls `die`, then the sandbox shall stop the run with an error message naming the plugin and the exception's message or what `die` was given.
 - **PLG-23** A plugin's source (`api.source(name, seconds, fn)`) shall give its part of the project's view: sections of items, run items, session items, live items, the repo's branches or why they could not be listed, and notes, and its own plugin's status command (`on_status`), by that plugin's name alone, each with the meaning [ARCHITECTURE.md](ARCHITECTURE.md#the-projects-view) gives it.
-- **PLG-24** If a source's interval is not a whole number of seconds from 2 to 3600, then the sandbox shall refuse to load the plugin, naming the source.
+- **PLG-24** If a source's interval is not a whole number of seconds from 2 to 3600, then the plugin's `register(api)` shall raise an exception naming the plugin and the source (PLG-16, PLG-17).
 - **PLG-25** Where a source declares a timeout, the sandbox shall give each of its calls that long; otherwise 30 s.
-- **PLG-26** If a source's timeout is not a whole number of seconds from 1 to 120, then the sandbox shall refuse to load the plugin, naming the source.
+- **PLG-26** If a source's timeout is not a whole number of seconds from 1 to 120, then the plugin's `register(api)` shall raise an exception naming the plugin and the source (PLG-16, PLG-17).
 - **PLG-27** When the web UI's user agrees to tidy up an item with its `on_delete` (WEB-104), the sandbox shall run the action the listing plugin registered under that name (`api.action(name, fn)`) with the item's argument, as data.
 - **PLG-28** If an action raises an exception or says it failed, then the web UI shall show its message with the item it was for.
 - **PLG-29** The sandbox shall apply a plugin's tie filter (`api.tie(jq filter)`) to the items and branches of every plugin of a lower priority, handing each to the run the filter names, as WEB-161..WEB-163 show them.
 - **PLG-30** The sandbox shall apply a plugin's map filter (`api.map(jq filter)`) to every item of the plugins of a lower priority.
-- **PLG-31** The sandbox shall apply the tie and map filters in plugin priority order once every source's last result is in.
-- **PLG-32** The sandbox shall run a `plugin.py`'s declared page commands (`api.command(name, argv)`), servers (`api.server(argv)`) and status commands (`api.on_status(argv)`) as [ARCHITECTURE.md](ARCHITECTURE.md#the-projects-view) says.
-- **PLG-40** If a plugin declares a status command with `api.on_status` and a source of it returns one too, then the sandbox shall keep the declared one and leave the source's out of the view, with a note naming the plugin and the source.
+- **PLG-31** The polling service shall apply the tie and map filters in plugin priority order each time it composes a project's view, over its sources' last results.
+- **PLG-51** If a plugin's tie or map filter fails or runs longer than 5 s, then the polling service shall leave the items it would have changed as they were, with a note in the view naming the plugin.
+- **PLG-32** The web UI server shall run a `plugin.py`'s declared page commands (`api.command(name, argv)`, MIR-07), servers (`api.server(argv)`) and status commands (`api.on_status(argv)`) as the project's view declares them: neither the polling service nor a run's host stage runs any of them.
+- **PLG-40** If a plugin declares a status command with `api.on_status` and a source of it returns one too, then the polling service shall keep the declared one and leave the source's out of the view, with a note naming the plugin and the source.
 
 #### The token interface
 
@@ -910,8 +921,8 @@ stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
 A plugin's host side is its `plugin.py` alone: the sandbox runs no plugin's `host.sh` or `web.sh`.
 
 - **PLG-37** Every plugin under `plugins/` shall have its host side in its `plugin.py` alone: none shall have a `host.sh` or a `web.sh`.
-- **PLG-38** The sandbox shall run no plugin's `host.sh` or `web.sh`.
-- **PLG-39** If a plugin has a `host.sh` or a `web.sh`, then the sandbox shall refuse to load it, naming the file and saying that a plugin's host side is its `plugin.py`.
+- **PLG-39** If a plugin enabled for a run has a `host.sh` or a `web.sh`, then the sandbox shall stop the run with an error message naming the file and saying that a plugin's host side is its `plugin.py`.
+- **PLG-50** If a plugin enabled for a project has a `host.sh` or a `web.sh`, then the polling service's catalog of the project shall fail, naming the file and saying that a plugin's host side is its `plugin.py` (POLL-26, POLL-30).
 
 ### ca-certs
 
@@ -1537,6 +1548,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-26** The sessions' model shall name as its modelled sections REQUIREMENTS.md's Installation and running › Sessions and › Host prerequisites.
 - **SPEC-27** The image build's model shall name as its modelled section REQUIREMENTS.md's Installation and running › Image build.
 - **SPEC-29** The agent settings' model shall name as its modelled sections REQUIREMENTS.md's Settings › Sandbox and agent settings, › Agent profiles, › Model and reasoning effort and › Mounts and ownership, and SECURITY.md's Settings › Sandbox and agent settings.
+- **SPEC-31** The polling model shall name as its modelled sections REQUIREMENTS.md's Workspace mirror, Polling service, Plugins › The plugin interface and › The plugin interface › No bash host side, and SECURITY.md's Polling service.
 - **SPEC-32** The tokens' model shall name as its modelled sections REQUIREMENTS.md's Plugins › The plugin interface › The token interface, Plugins › token-auth, › token-auth › Choosing a role's GitHub permissions and Plugins › github, and SECURITY.md's Plugins › token-auth and Plugins › github.
 - **SPEC-33** The upstream-proxy's model shall name as its modelled sections REQUIREMENTS.md's Plugins › upstream-proxy and SECURITY.md's Plugins › upstream-proxy.
 - **SPEC-10** When a pull request changes REQUIREMENTS.md, SECURITY.md, a model, the model check's code or its workflow, CI shall run the model check, and on no other pull request.

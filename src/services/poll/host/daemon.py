@@ -10,7 +10,8 @@ that command run as a process of its own (POLL-10), killed at its timeout (POLL-
                              SECONDS | action P PLUGIN NAME ARG, each printing one JSON line,
                              {"ok": …} or {"error": why}
 
-    paths      {projects_dir, auth_file}: this service's, resolved, which a client's must be (POLL-22)
+    paths      {projects_dir, settings_dir}: this service's, resolved; a client's settings directory
+               must be its (POLL-22)
     catalog    {agent, repo, checkout, notes, plugins: [{name, declarations, filters, notes, actions}],
                sources: [{plugin, name, seconds, timeout}], files: {path: signature}}: the
                project's enabled plugins in priority order, each one's declarations, tie and map
@@ -24,8 +25,8 @@ went (POLL-02). The wire: one JSON line a request, {"v": 1, "op": …, "args": {
 one line, {"ok": …} or {"error": {"kind": Refused | ValueError | Failed, "message": …}}, in order.
 The first request of every connection is `hello`; a refusal ends the connection:
 
-    hello {projects_dir, auth_file}     {v, stamp, pid}; refused where either is another path than
-                                        this service's, both paths named (POLL-22)
+    hello {settings_dir, …}             {v, stamp, pid}; refused where the settings directory is
+                                        another path than this service's, both paths named (POLL-22)
     get {project}                       the view as last composed, without waiting (POLL-14)
     subscribe {project}                 the view; then {"project", "view"} on the connection each
                                         time it changes (POLL-16), {"project", "gone": true} once
@@ -371,12 +372,12 @@ ANSWERED = object()  # what an op that sent its answer itself returns
 
 class Daemon:
     """The service on `folder`/daemon.sock (bound through `fd`, the folder's descriptor), running
-    `jobs`; `paths` its own {projects_dir, auth_file}."""
+    `jobs`; `paths` its own {projects_dir, settings_dir}."""
 
     def __init__(self, folder, fd: int, jobs: Jobs, paths: dict, idle: float | None = IDLE):
         self.dir, self.jobs, self.idle = Path(folder), jobs, idle
         self.projects_dir = str(paths["projects_dir"])
-        self.auth_file = str(paths["auth_file"])
+        self.settings_dir = str(paths["settings_dir"])
         self.stamp = stamp()
         self.runner = compose.Runner()  # its composers' jq
         self.lock = threading.RLock()
@@ -460,7 +461,7 @@ class Daemon:
                     if not isinstance(args, dict):
                         raise ValueError("a request's args are an object")
                     if not greeted and op != "hello":
-                        raise Refused("say hello first: {projects_dir, auth_file}")
+                        raise Refused("say hello first: {settings_dir}")
                     handler = OPS.get(op)
                     if handler is None:
                         raise ValueError(f"no such op: {op!r}")
@@ -493,14 +494,10 @@ class Daemon:
     # --- the ops -----------------------------------------------------------------------------------
 
     def hello(self, conn, args):
-        theirs = (args.get("projects_dir"), args.get("auth_file"))
-        if theirs != (self.projects_dir, self.auth_file):
-            wrong = []
-            if theirs[0] != self.projects_dir:
-                wrong.append(f"its projects directory is {theirs[0]}, this polling service's {self.projects_dir}")
-            if theirs[1] != self.auth_file:
-                wrong.append(f"its authentications file is {theirs[1]}, this polling service's {self.auth_file}")
-            raise Refused("client refused: " + "; ".join(wrong) + " (SANDBOX_PROJECTS_DIR, SANDBOX_AUTH_FILE)")
+        theirs = args.get("settings_dir")
+        if theirs != self.settings_dir:
+            raise Refused(f"client refused: its settings directory is {theirs}, this polling service's "
+                          f"{self.settings_dir} (SANDBOX_SETTINGS_DIR)")
         return {"v": VERSION, "stamp": self.stamp, "pid": os.getpid()}
 
     def ask(self, name) -> Project:

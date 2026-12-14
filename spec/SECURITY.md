@@ -127,9 +127,12 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Polling service
 
-- **POLL-23** The polling service shall listen on a unix socket in a directory only the user can reach (`~/.local/state/claude-sandbox/poll`, mode 0700), and refuse to start where that directory is a link, not the user's own, or open to other users.
+- **POLL-23** The polling service shall listen on a unix socket (mode 0600) in a directory only the user can reach (`$XDG_STATE_HOME/claude-sandbox/poll`, by default `~/.local/state/claude-sandbox/poll`, mode 0700), and, where that directory is a link, not a directory, not the user's own or open to other users, refuse to start, naming the directory and what is wrong, with exit status 1.
 - **POLL-24** The sandbox shall never mount the polling service's socket or its directory into a container.
 - **POLL-25** The polling service shall take from a client nothing but a project's name, a plugin's, a source's or an action's name, an interval and an action's argument; it shall refuse a project that is not one of its projects directory, a plugin not enabled for the project and a source or action the plugin did not register, and hand an action's argument to the action as data, never as a flag or shell text.
+- **SEC-44** If a client's request is a line longer than 1 MiB, then the polling service shall refuse it and end the client's connection.
+- **SEC-45** If an action's argument is longer than 64 KiB, then the polling service shall refuse the action.
+- **SEC-46** If a catalog or a call answers more than 64 MiB, then the polling service shall kill its process and take the catalog or call as failed (POLL-12, POLL-30).
 
 ## Plugins › upstream-proxy
 

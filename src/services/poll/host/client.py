@@ -2,7 +2,7 @@
 whichever driver asks. Every connection says hello first, with the client's projects directory and
 authentications file, which must be the service's (POLL-22); daemon.py says what goes over it.
 
-    c = Client(job=[…], hello={projects_dir, auth_file})
+    c = Client(job=[…], hello={settings_dir, projects_dir})
                                      the service of this user: started with the job command `job`
                                      when none answers, and one running other code made to give way
     c.get(P)                         the view as last composed (POLL-14)

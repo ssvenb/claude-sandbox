@@ -55,7 +55,7 @@ class World:
         self.projects = tmp / "projects"
         self.projects.mkdir()
         self.keep_files = False  # a project's file a driver's test wrote is left as it is
-        self.data = {"paths": {"projects_dir": str(self.projects), "auth_file": str(tmp / "auth.json")},
+        self.data = {"paths": {"projects_dir": str(self.projects), "settings_dir": str(tmp / "settings")},
                      "catalog": {}, "source": {}, "action": {}}
         self.save()
 

@@ -109,7 +109,7 @@ def test_a_register_that_fails_stops_the_run_naming_the_plugin_and_why(sb, sourc
 
 @pytest.mark.parametrize("files", [["plugin.py", "host.sh"], ["plugin.py", "web.sh"], ["host.sh"], ["web.sh"]])
 def test_a_plugin_with_a_bash_host_side_is_refused_naming_the_file(sb, files):
-    """PLG-38, PLG-39: refused once it would run, with or without a plugin.py; one switched off is
+    """PLG-39: refused once it would run, with or without a plugin.py; one switched off is
     nobody's concern."""
     root = sb.tmp / "plugins"
     (root / "old").mkdir(parents=True)

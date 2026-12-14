@@ -1,0 +1,274 @@
+"""Acceptance tests of REQUIREMENTS.md › Workspace mirror, a run's part (MIR-01, MIR-03, MIR-04, MIR-05,
+MIR-08, MIR-10, MIR-11), and › Plugins › The plugin interface, a run's part (PLG-16, PLG-22, PLG-24,
+PLG-26, PLG-32, PLG-39).
+
+Through a run end to end as a driver starts one (the driver interface's runs.command(), with
+--run-id or --resume), against the stand-in docker, with plugin.py plugins of the test's own (the
+`sandbox` fixture's). What a plugin's hook saw, it prints on the run's output as `SAW <what> <value>`."""
+import datetime
+import json
+import os
+import re
+import subprocess
+
+import pytest
+from support.harness import FakeDocker
+
+from interfaces.driver.host import runs
+
+BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
+
+# Asks for the mirror in its turn, and says what it and its later hooks saw.
+ASKER = '''
+def start(run):
+    print("SAW mirror " + run.workspace_mirror(), flush=True)
+    run.after_host_stages(lambda: print("SAW after " + str(run.env.get("WORKSPACE_MIRROR")), flush=True))
+    run.on_exit(lambda: print("SAW exit-asker " + str(run.env.get("WORKSPACE_MIRROR")), flush=True))
+def register(api):
+    api.on_start(start)
+'''
+
+# A plugin after the asker: what it is handed.
+LATER = '''
+import os
+def start(run):
+    print("SAW later " + str(run.env.get("WORKSPACE_MIRROR")), flush=True)
+    run.on_exit(lambda: print("SAW exit-later " + str(run.env.get("WORKSPACE_MIRROR")), flush=True))
+def register(api):
+    api.on_start(start)
+'''
+
+
+@pytest.fixture
+def run(sandbox, sb):
+    """`run(config, *args)`: a run with those arguments, done: its output, exit status and docker
+    calls; `.mirrors` the folder of the mirrors (~/.agent-workspaces)."""
+    def go(config, *args, **env):
+        sb.config({**BASE, **config})
+        e = sb._env(env)
+        for name in ("RUN_ID", "RUN_DATE", "RESUME"):
+            e.pop(name, None)  # the driver interface's to give: --run-id, --resume, the day
+        done = subprocess.run([*runs.command(), *args], cwd=sb.cwd, env=e, capture_output=True, text=True, timeout=180, check=False)
+        done.saw = {}
+        for line in done.stdout.splitlines():
+            if line.startswith("SAW "):
+                _, what, value = line.split(" ", 2)
+                done.saw[what] = value
+        done.calls = FakeDocker(sb.tmp / "fake-docker").calls()
+        return done
+    go.mirrors = sb.home / ".agent-workspaces"
+    go.sandbox, go.sb = sandbox, sb
+    return go
+
+
+def enabled(*names, **more):
+    return {"plugins": {n: {"enabled": True} for n in names}, **more}
+
+
+def utc_today():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
+
+
+# --- MIR-01, MIR-08 ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("url, repo", [("https://github.com/o/widget.git", "widget"), ("https://github.com/o/widget", "widget"),
+                                       ("git@github.com:o/gadget.git", "gadget"), (None, "repo")])
+def test_MIR_01_the_mirror_is_named_after_the_repo_the_day_and_the_run(run, url, repo):
+    """MIR-01: ~/.agent-workspaces/<repo>-<date>-<RUN_ID>, <repo> the last part of the repo URL
+    without .git (`repo` where there is none), <date> the run's start day (UTC), mounted at
+    /workspace."""
+    run.sandbox.plugin("asker", ASKER)
+    config = enabled("asker")
+    if url:
+        config["plugins"]["git-workspace"] = {"repo": url}
+    done = run(config, "--run-id", "a1b2c3")
+    expected = run.mirrors / f"{repo}-{utc_today()}-a1b2c3"
+    assert done.saw.get("mirror") == str(expected), done.stdout + done.stderr
+    binds = [b for body in FakeDocker(run.sb.tmp / "fake-docker").created() for b in body.get("HostConfig", {}).get("Binds") or []]
+    assert any(b.startswith(f"{expected}:/workspace") for b in binds), binds
+
+
+def test_MIR_08_the_mirrors_path_is_handed_to_the_asker_and_every_later_hook(run):
+    """MIR-08: WORKSPACE_MIRROR is the mirror's path for the plugin that asked (its later hooks) and
+    a later plugin's on_start and on_exit hooks."""
+    run.sandbox.plugin("asker", ASKER, priority=40)
+    run.sandbox.plugin("later", LATER, priority=60)
+    done = run(enabled("asker", "later"), "--run-id", "a1b2c4")
+    mirror = done.saw.get("mirror")
+    assert mirror and mirror.endswith("-a1b2c4"), done.stdout + done.stderr
+    for what in ("later", "after", "exit-asker", "exit-later"):
+        assert done.saw.get(what) == mirror, (what, done.saw, done.stderr[-2000:])
+
+
+# --- MIR-04, MIR-05 ---------------------------------------------------------------------------------
+
+def test_MIR_04_the_mirror_is_removed_once_the_container_is_gone(run):
+    """MIR-04: after the run, its mirror is gone, with what was written into it."""
+    run.sandbox.plugin("asker", ASKER.replace(
+        'print("SAW mirror " + run.workspace_mirror(), flush=True)',
+        'm = run.workspace_mirror(); print("SAW mirror " + m, flush=True)\n'
+        '    import pathlib; (pathlib.Path(m) / "sub").mkdir(); (pathlib.Path(m) / "sub/file").write_text("x")'))
+    done = run(enabled("asker"), "--run-id", "a1b2c5")
+    mirror = done.saw.get("mirror")
+    assert mirror, done.stdout + done.stderr
+    assert not os.path.lexists(mirror), f"{mirror} is left after the run"
+
+
+def test_MIR_04_MIR_05_a_mirror_that_cannot_be_removed_is_named_with_how_to_remove_it(run, sb):
+    """MIR-04, MIR-05: what is left in the mirror cannot be removed (a folder without write
+    permission, and no image of the sandbox's to remove it as root): the run names the directory on
+    its standard error and says `sudo rm -rf '<dir>'`."""
+    run.sandbox.plugin("asker", ASKER.replace(
+        'print("SAW mirror " + run.workspace_mirror(), flush=True)',
+        'm = run.workspace_mirror(); print("SAW mirror " + m, flush=True)\n'
+        '    import pathlib; d = pathlib.Path(m) / "locked"; d.mkdir(); (d / "f").write_text("x"); d.chmod(0o500)'))
+    done = run(enabled("asker"), "--run-id", "a1b2c6")
+    mirror = done.saw.get("mirror")
+    try:
+        assert mirror and os.path.isdir(mirror), done.stdout + done.stderr
+        assert mirror in done.stderr and f"sudo rm -rf '{mirror}'" in done.stderr, done.stderr[-2000:]
+    finally:
+        if mirror and os.path.isdir(f"{mirror}/locked"):
+            os.chmod(f"{mirror}/locked", 0o700)
+
+
+# --- MIR-03, MIR-10 ---------------------------------------------------------------------------------
+
+def test_MIR_03_a_resumed_run_reuses_the_directory_of_its_run_id_emptied(run):
+    """MIR-03: --resume of run a1b2c7, whose directory (of another day) holds a file: the mirror is
+    that directory, emptied, not a new one."""
+    run.sandbox.plugin("asker", '''
+import json, os
+def start(run):
+    m = run.workspace_mirror()
+    print("SAW mirror " + m, flush=True)
+    print("SAW content " + json.dumps(sorted(os.listdir(m))), flush=True)
+def register(api):
+    api.on_start(start)
+''')
+    old = run.mirrors / "widget-20200101-a1b2c7"
+    old.mkdir(parents=True)
+    (old / "left.txt").write_text("from before")
+    (old / ".hidden").mkdir()
+    done = run({"plugins": {"asker": {"enabled": True}, "git-workspace": {"repo": "https://github.com/o/widget"}}}, "--resume", "a1b2c7")
+    assert done.saw.get("mirror") == str(old), done.stdout + done.stderr
+    assert done.saw.get("content") == "[]", done.saw
+    assert not (run.mirrors / f"widget-{utc_today()}-a1b2c7").exists() or utc_today() == "20200101"
+
+
+def test_MIR_10_a_resumed_runs_directory_that_cannot_be_emptied_stops_the_run_naming_it(run):
+    """MIR-10 (MIR-05): what is in the directory cannot be removed: the run stops with an error
+    naming the directory."""
+    run.sandbox.plugin("asker", ASKER)
+    old = run.mirrors / "widget-20200101-a1b2c8"
+    (old / "locked").mkdir(parents=True)
+    (old / "locked/f").write_text("x")
+    (old / "locked").chmod(0o500)
+    try:
+        done = run({"plugins": {"asker": {"enabled": True}, "git-workspace": {"repo": "https://github.com/o/widget"}}},
+                   "--resume", "a1b2c8")
+        assert done.returncode != 0, done.stdout + done.stderr
+        assert str(old) in done.stderr, done.stderr[-2000:]
+        assert "SAW mirror" not in done.stdout
+    finally:
+        (old / "locked").chmod(0o700)
+
+
+# --- MIR-11 -------------------------------------------------------------------------------------------
+
+def test_MIR_11_a_runs_host_stages_remove_the_mirrors_of_runs_with_no_running_session(run):
+    """MIR-11: mirrors left by runs whose process was killed before their on_exit hooks (no session
+    of theirs runs in the session daemon) are removed when a run's host stages start, before the
+    first of their hooks; the run's own plugin, which asks for no mirror, sees them gone."""
+    run.sandbox.plugin("looker", '''
+import os
+def start(run):
+    print("SAW left " + str(sorted(os.listdir(os.path.expanduser("~/.agent-workspaces")))
+                             if os.path.isdir(os.path.expanduser("~/.agent-workspaces")) else []), flush=True)
+def register(api):
+    api.on_start(start)
+''')
+    orphans = [run.mirrors / "widget-20200101-0f0f0f", run.mirrors / "repo-20200102-1e1e1e"]
+    for o in orphans:
+        (o / "src").mkdir(parents=True)
+        (o / "src/file").write_text("x")
+    done = run(enabled("looker"), "--run-id", "a1b2c9")
+    assert done.saw.get("left") == "[]", (done.saw, done.stderr[-2000:])
+    assert not any(os.path.lexists(o) for o in orphans)
+
+
+# --- PLG-16, PLG-22, PLG-24, PLG-26, PLG-39 -------------------------------------------------------------
+
+def stopped(done):
+    """The run stopped: an exit status not 0, nothing started of the container."""
+    return done.returncode != 0 and not any(c[:1] in (["start"], ["run"]) for c in done.calls)
+
+
+def test_PLG_16_a_register_that_raises_stops_the_run_naming_the_plugin_and_the_message(run):
+    """PLG-16: the error message names the plugin and the exception's message."""
+    run.sandbox.plugin("broken", "def register(api):\n    raise RuntimeError('cannot register here')\n")
+    done = run(enabled("broken"), "--run-id", "b1b2c3")
+    assert stopped(done), done.stdout + done.stderr
+    assert re.search(r"broken.*cannot register here", done.stderr), done.stderr[-2000:]
+
+
+@pytest.mark.parametrize("seconds, timeout", [(1, 30), (3601, 30), (2.5, 30), (60, 0), (60, 121), (60, 1.5)],
+                         ids=["interval-1", "interval-3601", "interval-2.5", "timeout-0", "timeout-121", "timeout-1.5"])
+def test_PLG_24_PLG_26_a_source_out_of_bounds_stops_the_run_naming_the_plugin_and_the_source(run, seconds, timeout):
+    """PLG-24, PLG-26 (PLG-16): register raises, naming the plugin and the source: the run stops so."""
+    run.sandbox.plugin("odd", f"def register(api):\n    api.source('weird', {seconds!r}, lambda view: None, timeout={timeout!r})\n")
+    done = run(enabled("odd"), "--run-id", "b1b2c4")
+    assert stopped(done), done.stdout + done.stderr
+    assert "odd" in done.stderr and "weird" in done.stderr, done.stderr[-2000:]
+
+
+@pytest.mark.parametrize("how, message", [("raise RuntimeError('hook went wrong')", "hook went wrong"),
+                                          ("run.die('refusing to go on')", "refusing to go on")], ids=["raises", "die"])
+def test_PLG_22_a_host_hook_that_raises_or_dies_stops_the_run_naming_the_plugin_and_why(run, how, message):
+    """PLG-22: the error message names the plugin and the exception's message, or what die was given."""
+    run.sandbox.plugin("hooky", f"def start(run):\n    {how}\ndef register(api):\n    api.on_start(start)\n")
+    done = run(enabled("hooky"), "--run-id", "b1b2c5")
+    assert stopped(done), done.stdout + done.stderr
+    assert re.search(rf"hooky.*{message}", done.stderr), done.stderr[-2000:]
+
+
+@pytest.mark.parametrize("bash", ["host.sh", "web.sh"])
+def test_PLG_39_a_plugin_enabled_for_a_run_with_a_bash_host_side_stops_it_naming_the_file(run, sb, bash):
+    """PLG-39: the run stops with an error message naming the file and saying a plugin's host side
+    is its plugin.py; the file never runs."""
+    run.sandbox.plugin("old", "def register(api):\n    pass\n")
+    ran = sb.tmp / "bash-ran"
+    script = sb.tmp / "plugins/old" / bash
+    script.write_text(f"#!/bin/sh\ntouch {ran}\n")
+    script.chmod(0o755)
+    done = run(enabled("old"), "--run-id", "b1b2c6")
+    assert stopped(done), done.stdout + done.stderr
+    assert bash in done.stderr and "plugin.py" in done.stderr, done.stderr[-2000:]
+    assert not ran.exists()
+
+
+def test_PLG_32_a_runs_host_stage_runs_no_page_command_server_or_status_command(run, sb):
+    """PLG-32: a plugin declaring a page command, a server and a status command (each marking that it
+    ran) is run: the run's host stage runs none of them."""
+    ran = sb.tmp / "declared-ran"
+    run.sandbox.plugin("decl", '''
+def register(api):
+    api.command("files", ["./tool.sh"])
+    api.server(["./tool.sh"])
+    api.on_status(["./tool.sh"])
+''')
+    tool = sb.tmp / "plugins/decl/tool.sh"
+    tool.write_text(f"#!/bin/sh\necho ran >> {ran}\necho '{{}}'\n")
+    tool.chmod(0o755)
+    done = run(enabled("decl"), "--run-id", "b1b2c7")
+    assert done.returncode == 0 or "decl" not in done.stderr, done.stderr[-2000:]
+    assert not ran.exists()
+
+
+def test_the_run_fixture_reaches_the_container(run):
+    """(The harness itself: a run of no plugin of the test's reaches the container's creation, so
+    that what the tests above see stopped is the plugin's doing.)"""
+    done = run({}, "--run-id", "c1c2c3")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert any(c[:1] == ["start"] for c in done.calls) or any("create" in json.dumps(c) for c in done.calls), done.calls
+

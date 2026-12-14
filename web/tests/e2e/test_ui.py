@@ -1237,6 +1237,7 @@ def test_the_menus_settings_edit_your_authentications(board):
     auth = board.project.parent / ".config/claude-sandbox/auth.json"
     auth.parent.mkdir(parents=True, exist_ok=True)
     auth.write_text(json.dumps({"coder": {"type": "github-app", "appId": "1", "privateKeyFile": "~/k.pem", "extra": 1}}))
+    auth.chmod(0o600)  # AUTH-05: a file its group or others may read is refused
     board.click("button[aria-label='General settings']")
     board.wait_for_selector("dialog[open] form h2:text-is('General')")
 

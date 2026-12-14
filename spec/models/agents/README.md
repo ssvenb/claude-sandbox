@@ -67,7 +67,7 @@ stateDiagram-v2
     Claude --> NoRoute : no own credential, a plugin's (AGT-06, AGT-15)
 
     Copilot --> Stopped : on the login, no plain-text one (AGT-47)
-    Copilot --> Routes : copilot-token or login (AGT-33, AGT-43, AGT-44, AGT-46, AGT-48); Copilot API GitHub names, else the default (AGT-44, AGT-45)
+    Copilot --> Routes : copilot-token or login (AGT-33, AGT-43, AGT-44, AGT-46, AGT-48), Copilot API GitHub names, else the standard one (AGT-44, AGT-45)
     Copilot --> NoRoute : no own credential, a plugin's (AGT-33, AGT-50)
 
     Deepseek --> Stopped : apiUrl not http(s) (AGT-66)
@@ -85,7 +85,7 @@ stateDiagram-v2
     Terminal --> Carried : resumed, the agent still has it (AGT-84, AGT-87)
     Bridge --> Carried : resumed, the agent still has it (AGT-84, AGT-87, AGT-63), no replay for deepseek (AGT-64)
     Terminal --> New : not resumed, or it is gone (AGT-84, AGT-87)
-    Bridge --> New : not resumed, or it is gone (AGT-84, AGT-87, AGT-63); deepseek on the model named, else dsh's default with a warning (AGT-56, AGT-57)
+    Bridge --> New : not resumed, or it is gone (AGT-84, AGT-87, AGT-63), deepseek on the model named, else dsh's own model with a warning (AGT-56, AGT-57)
 
     Carried --> Request
     New --> Request

@@ -1,0 +1,55 @@
+# The configuration's model
+
+`configuration.smt2` models REQUIREMENTS.md's Configuration › Project file and › Plugin access to
+configuration, Settings › Target branch, › Plugin settings and › Environment, and Plugins › Enabling
+plugins and › permissions, and SECURITY.md's Plugins › permissions (SPEC-28). It covers which project
+file a run takes, or why the run is refused; whether a plugin runs, is skipped or aborts the run, and
+whether it goes into the image; the branch the run's branch is cut from and the one its pull requests
+target; and what the permissions plugin grants.
+
+The diagram shows one start of the sandbox's run, whichever driver started it. Each transition is
+labelled with its condition and the requirements whose clauses give it. The model looks at one plugin
+at a time. The refusals of a run's configuration (CFG-08, CFG-18, CFG-19) and the aborts of a
+plugin's settings (PLG-03, PLG-43, PERM-12) end the run in the same way as the refusals shown.
+
+```mermaid
+stateDiagram-v2
+    state "Arguments read" as Args
+    state "Run refused with an error message, exit status 1" as Refused
+    state "The project file of --project" as Named
+    state "The project file PROJECT_CONFIG_FILE names" as EnvFile
+    state "The project group's own run, no project file, no repo" as GroupRun
+    state "Configuration laid side by side" as Config
+    state "Plugin off" as Off
+    state "Plugin skipped, settings kept" as Skipped
+    state "Plugin runs, in the image" as Runs
+    state "Target branch settled" as Target
+    state "Run's branch cut" as Cut
+    state "Agent running" as Running
+
+    [*] --> Args
+    Args --> Named : --project, its file exists (CFG-03)
+    Args --> Refused : --project, no such file (CFG-21)
+    Args --> GroupRun : --group, one of the system's groups (CFG-22)
+    Args --> Refused : --group, no such group (CFG-23), or --project and --group (CFG-24)
+    Args --> EnvFile : neither, PROJECT_CONFIG_FILE a file (CFG-11)
+    Args --> Refused : neither, PROJECT_CONFIG_FILE unset (CFG-20) or no file (CFG-25)
+    Named --> Config : its group one of the system's (CFG-19)
+    EnvFile --> Config : its group one of the system's (CFG-19)
+    Named --> Refused : no group or an unknown one (CFG-19), a key in the wrong file (CFG-18), a repo that is no git URL (CFG-08)
+    EnvFile --> Refused : as for --project's file (CFG-19, CFG-18, CFG-08)
+    GroupRun --> Config : group, role and settings.json only (CFG-22)
+    Config --> Off : neither switched on nor enabled by its settings (PLG-01)
+    Config --> Refused : a switch other than on or off (PLG-03), enabled given to a settings-enabled plugin (PLG-43), permissions tools not allowed (PERM-12)
+    Config --> Skipped : on, but its requiredAgent is another agent (PLG-08, PLG-13)
+    Config --> Runs : switch on (PLG-02), or a setting set (PLG-04, PLG-05), so it goes in the image (PLG-09)
+    Off --> Target
+    Skipped --> Target
+    Runs --> Target : role's targetBranch, roleTargetBranch on, as TARGET_BRANCH (SET-13, SET-37)
+    Runs --> Target : no role's targetBranch or roleTargetBranch false, the repo's default branch (SET-13, SET-17)
+    Target --> Cut : new branch, from baseBranch, else the role's target unless it names the run's branch, else origin/HEAD (SET-20)
+    Target --> Running : no repo, an empty repo (CFG-05)
+    Cut --> Running : a target naming the run's branch expanded in the container (SET-16), pull requests aimed at the target (SET-15)
+    Running --> [*]
+    Refused --> [*]
+```

@@ -177,21 +177,25 @@ names.
 
 ### Project file
 
-- **CFG-01** The sandbox shall read a project's settings from `~/.config/claude-sandbox/projects/<name>.json` (directory overridable with `SANDBOX_PROJECTS_DIR`), the one place they are made: the sandbox's own at the top level, an agent's under `.agents["<agent>"]`, a plugin's (and whether it runs) under `.plugins["<plugin>"]`, each under the key its owner declares (see [Declaring settings](ARCHITECTURE.md#declaring-settings)).
-- **CFG-02** The sandbox shall take no run configuration from anywhere but the project file: not the sandbox's own directory, not a `.env` file, not the shell's exports.
-- **CFG-03** When `run.sh --project <name>` is given, run.sh shall use the project file `<name>.json`.
+- **CFG-01** The sandbox shall read a project's settings from its project file, `<name>.json` in the projects directory (`~/.config/claude-sandbox/projects`, or `SANDBOX_PROJECTS_DIR`, SET-31), the one place they are made: the sandbox's own at the top level, an agent's under `.agents["<agent>"]`, a plugin's (and a switched plugin's switch, PLG-02) under `.plugins["<plugin>"]`, each under the key its owner declares (see [Settings](ARCHITECTURE.md#settings)).
+- **CFG-02** The sandbox shall take a run's settings only from the files of its configuration (the project file, its project group's `groups/<name>.json`, its role's part for the group in `roles.json` and `settings.json`, CFG-18) and from the run's `run.sh --set <VAR>=<value>` for a setting's variable (AUTH-08): not from the sandbox's own directory, a `.env` file or a variable of its environment (SET-31).
+- **CFG-03** When `run.sh --project <name>` is given and the projects directory has `<name>.json`, run.sh shall use that file as the project file, whether or not `PROJECT_CONFIG_FILE` is set.
+- **CFG-21** If `run.sh --project <name>` is given and the projects directory has no file `<name>.json` (or `<name>` is empty, holds a `/` or starts with `.`), then run.sh shall stop with an error message naming the file and exit status 1.
+- **CFG-22** When `run.sh --group <name>` is given and `<name>` is one of the system's `groups` (`settings.json`), run.sh shall start the project group's own run, with no project file and no repo, whether or not `PROJECT_CONFIG_FILE` is set.
+- **CFG-23** If `run.sh --group <name>` names a group that is not one of the system's `groups`, then run.sh shall stop with an error message naming the groups there and exit status 1.
+- **CFG-24** If `run.sh` is given both `--project` and `--group`, then run.sh shall stop with an error message and exit status 1.
 - **CFG-04** The sandbox shall take the repo the agent works on from the git-workspace plugin's `repo` setting (`.plugins["git-workspace"].repo`): a git URL, or none (empty, or only blanks).
 - **CFG-05** Where no repo is named, the sandbox shall start an empty repo with no remote in the container.
-- **CFG-06** The sandbox shall run the git-workspace plugin only when its repo or another of its settings is set.
-- **CFG-08** If a project's repo is not a git URL (a path on this machine, say), then the sandbox shall refuse it.
+- **CFG-08** If a project's repo is neither none nor a git URL (`<scheme>://…` or `<user>@<host>:…`; a path on this machine, say), then the sandbox shall refuse it.
 - **CFG-09** Where a project names a repo, the sandbox shall not clone it on the host: `$REPO_URL` shall be the URL.
 - **CFG-16** Where a project names a repo, the git-workspace plugin shall clone it in the container with the project's credentials (the github plugin's git credentials from token-auth's github-app tokens, GH-06, or none for a public repo).
 - **CFG-20** If `run.sh` is asked to start a session with neither `--project` nor `--group` (nor `PROJECT_CONFIG_FILE`), then run.sh shall stop with an error message and exit status 1, whatever directory it was started in.
-- **CFG-11** Where `PROJECT_CONFIG_FILE` is set, run.sh shall use the file it names as the project file.
+- **CFG-11** Where `PROJECT_CONFIG_FILE` is set to a file and neither `--project` nor `--group` is given, run.sh shall use that file as the project file.
+- **CFG-25** If `PROJECT_CONFIG_FILE` is set to a path that is no file and neither `--project` nor `--group` is given, then run.sh shall stop with an error message naming the path and exit status 1.
 - **CFG-12** The sandbox shall treat every key of the project file but `group` as optional.
 - **CFG-17** A plugin that reads config shall work without a project file.
 - **CFG-13** The sandbox shall pass nothing in the project file to the container by itself; only what a plugin hands over via `pass_*` shall cross over. See [.claude-sandbox.example.json](../.claude-sandbox.example.json).
-- **CFG-18** If a project file sets `agent`, `agentVersion` or a profile setting (SET-46), or `settings.json` sets a profile setting outside a profile, then the sandbox shall refuse the file, naming the key.
+- **CFG-18** If a file of the run's configuration (the project file, the project group's file, the role's part for the group in `roles.json`, `settings.json`) sets a setting that its owner declares for another of them (`agent` or `agentVersion` in the project file, say), or a profile setting (SET-46) anywhere but in a profile, then the sandbox shall refuse the file, naming the key and the file it belongs in.
 - **CFG-19** If a project file names no `group`, or a group not among the system's `groups`, then run.sh shall refuse the run and the web UI server shall refuse to save the file.
 
 Example:
@@ -343,12 +347,11 @@ prefix = run.config(".branchPrefix", "")
 
 ### Target branch
 
-- **SET-13** The sandbox shall take `targetBranch` from the role's settings per project group (`groupSettings.<group>.targetBranch`), default the repo's default branch.
-- **SET-37** The sandbox shall hand every stage the run's target branch as `TARGET_BRANCH`.
-- **SET-14** Where the project sets no `baseBranch`, the git-workspace plugin shall cut runs from `targetBranch`.
-- **SET-15** Forge plugins shall open pull requests against `targetBranch` (the github plugin's `gh` adds `--base`, GH-08).
-- **SET-16** Where `targetBranch` contains `{branch}` (e.g. `integration/{branch}`), the git-workspace plugin shall expand it to the run's own branch in the container, where `TARGET_BRANCH` shall then be the expanded name.
-- **SET-38** Where `targetBranch` contains `{branch}`, the git-workspace plugin shall neither cut runs from it nor require origin to have it at start.
+- **SET-13** The sandbox shall take the run's target branch from its role's `targetBranch` for the project's group (`groupSettings.<group>.targetBranch`) unless the project's `roleTargetBranch` is `false` (SET-17), and, where the role sets none, take the repo's default branch.
+- **SET-37** Where the run's target branch is its role's `targetBranch` (SET-13), the sandbox shall hand every stage its name as `TARGET_BRANCH`; where it is the repo's default branch, the sandbox shall hand no `TARGET_BRANCH`.
+- **SET-15** When a forge plugin opens a pull request on the run's repo that names no base of its own, the forge plugin shall target the run's target branch where it is its role's `targetBranch` (SET-13; the github plugin's `gh` adds `--base`, GH-08), and otherwise leave the base to the forge, the repo's default branch.
+- **SET-16** Where the run's target branch is its role's `targetBranch` (SET-13), contains `{branch}` (e.g. `integration/{branch}`) and the git-workspace plugin runs, the git-workspace plugin shall replace each `{branch}` by the run's own branch in the container, where `TARGET_BRANCH` shall then be the expanded name.
+- **SET-38** Where the run's target branch is its role's `targetBranch` (SET-13) and contains `{branch}`, the git-workspace plugin shall not require origin to have that branch when the run starts.
 - **SET-17** Where `roleTargetBranch` is `false`, the sandbox shall not apply the role's `targetBranch` for the project's group to this project, keeping its work on the repo's default branch (default: `true`).
 
 ### Model and reasoning effort
@@ -369,25 +372,19 @@ prefix = run.config(".branchPrefix", "")
 
 ### Plugin settings
 
-- **SET-18** The sandbox shall run a plugin only where `.plugins["<name>"].enabled` is on; every plugin shall be off until switched on.
 - **SET-19** The token-auth plugin shall hold the short-lived tokens listed in `.plugins["token-auth"].tokens` (a role's, per project group): `{"kind": "github-app" | "gcp-service-account", "auth": <authentication>}`, one per kind (default none), a github-app entry with optional `"access": "write" | "merge" | "review" | "read"` (default `write`), `"permissions": {<repository permission>: "read" | "write"}` and `"allowedPaths": [<glob pattern>]`.
 - **SET-65** A role's github-app token entry (SET-19) shall take an optional `"deniedPaths": [<glob pattern>]` besides its other keys.
-- **SET-20** The git-workspace plugin shall cut the run's branch from `.plugins["git-workspace"].baseBranch`; by default from the role's `targetBranch` for the project's group unless it names `{branch}`, else from the repo's own default branch via `origin/HEAD`.
+- **SET-20** When a run with a repo starts a new branch of its own (neither a resumed run's branch it pushed before nor `run.sh --branch`'s), the git-workspace plugin shall cut it from the project's `.plugins["git-workspace"].baseBranch` where set; else from the run's target branch where it is its role's `targetBranch` (SET-13) and contains no `{branch}`; else from the repo's own default branch via `origin/HEAD`.
 - **SET-21** While `.plugins["git-workspace"].branchGuard` (a project group's; default `true`) is on, the git-workspace plugin shall let the agent's git push only its own branch, through a `pre-push` hook for every agent.
 - **SET-39** While the branch guard is on, `git push --no-verify` shall skip it.
-- **SET-22** The git-workspace plugin shall commit with `.plugins["git-workspace"].userName` and `.userEmail` (a project group's); by default the branch prefix and `<prefix>@sandbox.local` when a prefix is set, else the agent manifest's identity.
+- **SET-22** The git-workspace plugin shall commit with `.plugins["git-workspace"].userName` and `.userEmail` (a project group's); where they are unset, with the group's `.branchPrefix` and `<prefix>@sandbox.local` where that is set, else with the agent manifest's identity.
 - **SET-23** The git-workspace plugin shall begin the per-run branch name with `.plugins["git-workspace"].branchPrefix` (a project group's); by default the agent manifest's `branchPrefix`, else the agent's directory name.
-- **SET-24** Where `.plugins["permissions"].sudo` is `true`, the permissions plugin shall grant passwordless `sudo` for any command (default `false`).
-- **SET-25** The permissions plugin shall let the agent `sudo` the tools listed in `.plugins["permissions"].tools` without full sudo: any of `apt`, `npm`, `pip`, `chown`, `mount`, `network`, `tcpdump`, `strace` (default none).
-- **SET-26** Where `.plugins["permissions"].homeInstalls` is `true`, the permissions plugin shall make `npm install -g` (with the project's Node, project-setup's `.node`) and `pip install` install into the agent's home (default `false`).
-- **SET-27** Where `.plugins["permissions"].docker` is `true`, the permissions plugin shall give the sandbox a Docker daemon of its own, under the host's Sysbox runtime (default `false`).
-- **SET-28** Where `.plugins["permissions"].kvm` is `true`, the permissions plugin shall give the sandbox the host's `/dev/kvm` and QEMU, for accelerated VMs (default `false`).
 - **SET-29** The ca-certs plugin shall add the extra root certificates (PEM or DER) from the host directory `.plugins["ca-certs"].dir` (default `/usr/local/share/ca-certificates`).
 - **SET-30** Where a plugin's manifest declares further settings, the sandbox shall take them from the plugin's own section and the settings form shall show them.
 
 ### Environment
 
-- **SET-31** The sandbox shall take from the environment only where its files are: `SANDBOX_PROJECTS_DIR` (default `~/.config/claude-sandbox/projects`) and `SANDBOX_AUTH_FILE` (default `~/.config/claude-sandbox/auth.json`, see [Authentications](#authentications)).
+- **SET-31** The sandbox shall take its configuration from its environment only through: where its files are, `SANDBOX_PROJECTS_DIR` (default `~/.config/claude-sandbox/projects`), `SANDBOX_AUTH_FILE` (default `<config>/auth.json`, see [Authentications](#authentications)), `SANDBOX_SETTINGS_FILE` (default `<config>/settings.json`), `SANDBOX_ROLES_FILE` (default `<config>/roles.json`) and `SANDBOX_GROUPS_DIR` (default `<config>/groups`), `<config>` being `$XDG_CONFIG_HOME/claude-sandbox` (default `~/.config/claude-sandbox`); the project file `PROJECT_CONFIG_FILE` names (CFG-11); and what the web UI sets when it starts `run.sh`, `SANDBOX_WEB_BIND`, `SANDBOX_WEB_NAME` (SET-32) and `SANDBOX_WEB_SUBDOMAINS` (SET-34).
 - **SET-32** When the web UI starts `run.sh`, the web UI shall set `SANDBOX_WEB_BIND` (the address it listens on) and `SANDBOX_WEB_NAME` (the host name its `--bind` gave for it).
 - **SET-33** Plugins that publish what a session serves shall default to the host name in `SANDBOX_WEB_NAME`.
 - **SET-34** Where the web UI is served through `serve-oauth.py`, the web UI shall set `SANDBOX_WEB_SUBDOMAINS=1`.
@@ -856,16 +853,17 @@ enabled plugins, and what each one's `plugin.py` registered. See
 
 ### Enabling plugins
 
-- **PLG-01** The sandbox shall ship all plugins in the image, each one off until switched on.
-- **PLG-02** Where a plugin has a switch, the sandbox shall run that plugin when the project's file switches it on via `.plugins["<name>"].enabled`, accepting `true`/`false` or `1|yes|on` / `0|no|off`.
-- **PLG-03** If a plugin's `.plugins["<name>"].enabled` holds a value other than `true`, `false`, `1`, `yes`, `on`, `0`, `no` or `off`, then the sandbox shall abort the run.
-- **PLG-04** Where a plugin is enabled by its settings (`"enabledBy": "settings"`), the sandbox shall run it, without a switch, once the run's configuration (the project's file, its group's, its role's) gives any of its settings a value other than an empty one (`null`, `""`, `[]`, `{}`).
-- **PLG-05** The sandbox shall enable by settings: git-workspace (its repo, or another of its settings), token-auth (set up by its role's `tokens`, or its project group's `pollTokens`, TOK-54), permissions, virtualization and project-setup (a switch or a list of theirs set), and upstream-proxy (a route).
+- **PLG-01** The sandbox shall ship all plugins in the image, and run none that the run's configuration neither switches on (PLG-02) nor, for a settings-enabled plugin, enables by its settings (PLG-04).
+- **PLG-02** Where a plugin has a switch, the sandbox shall run that plugin when the run's configuration switches it on via `.plugins["<name>"].enabled` in the file of the plugin's scope (its manifest's `scope`: the project file for most, the project group's file for github, GH-01), taking `true`, `1`, `yes` or `on` as on and `false`, `0`, `no`, `off`, `null` or `""` as off, unless PLG-08 skips it.
+- **PLG-03** If a plugin with a switch has a `.plugins["<name>"].enabled` other than `null`, `""`, `true`, `false`, `1`, `yes`, `on`, `0`, `no` or `off`, then the sandbox shall abort the run, naming the value, whatever agent runs.
+- **PLG-04** Where a plugin is enabled by its settings (`"enabledBy": "settings"`), the sandbox shall run it, without a switch, once the run's configuration (the project's file, its group's, its role's) gives any of its settings a value other than an empty one (`null`, `""` or only blanks, `[]`, `{}`), a list of token entries counting only in the configuration it is for (TOK-01), unless PLG-08 skips it or PLG-43 aborts the run.
+- **PLG-43** If the run's configuration gives a settings-enabled plugin a `.plugins["<name>"].enabled` other than `null` or `""`, then the sandbox shall abort the run, saying that the plugin has no switch and runs once any of its settings is set.
+- **PLG-05** The sandbox shall enable by its settings (PLG-04) each of the git-workspace (its `repo`, or another of its settings), token-auth (a token entry of the configuration it runs in, TOK-01), permissions, virtualization and project-setup (a switch or a list of theirs set) and upstream-proxy (a route, UPX-01) plugins, and every other plugin by its switch (PLG-02).
 - **PLG-06** When a form leaves a switch of a settings-enabled plugin at its default, the sandbox shall leave it unset, so that with none of its switches on the plugin stays off.
 - **PLG-07** The project's form shall show a settings-enabled plugin only where it has settings to make there.
-- **PLG-08** If a plugin's `requiredAgent` is not the running agent, then the sandbox shall skip that plugin however it is set.
+- **PLG-08** If a plugin that the run's configuration switches on (PLG-02) or enables by its settings (PLG-04) has a `requiredAgent` other than the running agent, then the sandbox shall skip that plugin, without an error.
 - **PLG-13** If a plugin is skipped for its `requiredAgent`, then the sandbox shall keep its settings in the file for when that agent runs again.
-- **PLG-09** The sandbox shall install into the image only the enabled plugins, so that a disabled plugin's dependencies stay out of the image.
+- **PLG-09** The sandbox shall install into the image only the plugins that run, so that a plugin's dependencies stay out of the image where it does not run.
 - **PLG-10** When the set of enabled plugins changes, the next `./run.sh` shall rebuild the affected image layers.
 - **PLG-11** While all plugins are disabled, or none is shipped, the sandbox shall start the agent plain, in an empty `/workspace` with no GitHub access.
 - **PLG-12** Each plugin shall work whether or not any other plugin is enabled.
@@ -1139,11 +1137,12 @@ says how the proxy authenticates (UPX-04, UPX-37, UPX-13):
 
 ### permissions
 
-- **PERM-01** The permissions plugin shall be off by default, available for any agent, with every grant off by default.
-- **PERM-02** Where `.sudo` is set, the permissions plugin shall give the agent passwordless `sudo` for everything.
-- **PERM-03** Where `.tools` lists tools, the permissions plugin shall give the agent `sudo` for those tools only: `apt` (`apt`, `apt-get`, `dpkg`), `npm`, `pip` (`pip`, `pip3`), `chown` (`chown`, `chmod`), `mount` (`mount`, `umount`), `network` (`ip`, `iptables`, `ip6tables`), `tcpdump`, `strace`.
+- **PERM-01** The permissions plugin shall be available for any agent, enabled by its settings (PLG-05), and grant nothing its settings do not switch on: `.sudo` and `.homeInstalls` default `false`, `.tools` none.
+- **PERM-02** Where `.sudo` is `true`, the permissions plugin shall give the agent passwordless `sudo` for every command, whatever `.tools` lists.
+- **PERM-03** Where `.tools` lists tools and `.sudo` is not `true`, the permissions plugin shall give the agent passwordless `sudo` for those tools only: `apt` (`apt`, `apt-get`, `dpkg`), `npm`, `pip` (`pip`, `pip3`), `chown` (`chown`, `chmod`), `mount` (`mount`, `umount`), `network` (`ip`, `iptables`, `ip6tables`), `tcpdump`, `strace`.
+- **PERM-12** If `.tools` is not a list of tools among `apt`, `npm`, `pip`, `chown`, `mount`, `network`, `tcpdump` and `strace`, then the permissions plugin shall abort the run, naming the tools allowed.
 - **PERM-11** Where `.tools` lists a tool the image lacks, the permissions plugin shall build it into the image.
-- **PERM-04** Where `.homeInstalls` is set, the permissions plugin shall point `npm -g` and `pip` at the agent's home, so no root is needed.
+- **PERM-04** Where `.homeInstalls` is `true`, the permissions plugin shall point `npm install -g` (with the project's Node, project-setup's `.node`) and `pip install` at the agent's home, so no root is needed.
 - **PERM-09** The permissions plugin shall brief the agent on what it may do.
 
 ### project-setup
@@ -1547,6 +1546,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-09** The installer's model shall name as its modelled sections REQUIREMENTS.md's Installation and running › install-host.sh, › install.sh, › Drivers, › Drivers › Systemd units, › The host services' environment and › Docker's build cache, and SECURITY.md's Installation and running › The host services' environment, › install-host.sh and › install.sh.
 - **SPEC-26** The sessions' model shall name as its modelled sections REQUIREMENTS.md's Installation and running › Sessions and › Host prerequisites.
 - **SPEC-27** The image build's model shall name as its modelled section REQUIREMENTS.md's Installation and running › Image build.
+- **SPEC-28** The configuration's model shall name as its modelled sections REQUIREMENTS.md's Configuration › Project file and › Plugin access to configuration, Settings › Target branch, › Plugin settings and › Environment, and Plugins › Enabling plugins and › permissions, and SECURITY.md's Plugins › permissions.
 - **SPEC-29** The agent settings' model shall name as its modelled sections REQUIREMENTS.md's Settings › Sandbox and agent settings, › Agent profiles, › Model and reasoning effort and › Mounts and ownership, and SECURITY.md's Settings › Sandbox and agent settings.
 - **SPEC-31** The polling model shall name as its modelled sections REQUIREMENTS.md's Workspace mirror, Polling service, Plugins › The plugin interface and › The plugin interface › No bash host side, and SECURITY.md's Polling service.
 - **SPEC-32** The tokens' model shall name as its modelled sections REQUIREMENTS.md's Plugins › The plugin interface › The token interface, Plugins › token-auth, › token-auth › Choosing a role's GitHub permissions and Plugins › github, and SECURITY.md's Plugins › token-auth and Plugins › github.

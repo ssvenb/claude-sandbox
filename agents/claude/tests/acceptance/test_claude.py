@@ -1,0 +1,560 @@
+"""Acceptance tests: REQUIREMENTS.md › Agents › claude and › claude › MCP servers (AGT-06, AGT-09..AGT-16,
+AGT-18, AGT-21, AGT-22, AGT-25, AGT-27, AGT-29, AGT-31, AGT-84..AGT-86), through the sandbox's run
+(the run process every driver starts), the container's stages as the boot runs them (agent-init.sh,
+launch.sh), the chat bridge (chat.mjs) and the credential proxy started on the routes the run declared.
+
+Anthropic's API, claude.ai's OAuth endpoint and an MCP server's authorization server are HTTPS hosts
+of the test's, behind an HTTPS proxy of its own (conftest.py: `https`).
+"""
+import fcntl
+import json
+import os
+import shutil
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from acceptance.test_agent_settings import auth_of, container_stage, provider_plugin
+
+SESSION = "5a4db0c0-0000-4000-8000-0000000a1b2c"  # what the run 0a1b2c's conversation is called
+needs_node = pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+
+
+def ms(seconds_from_now: float) -> int:
+    return int((time.time() + seconds_from_now) * 1000)
+
+
+def write_login(home: Path, expires_in=3600, token="login-secret", refresh="r", **more):
+    (home / ".credentials.json").write_text(json.dumps(
+        {"claudeAiOauth": {"accessToken": token, "refreshToken": refresh, "expiresAt": ms(expires_in)}, **more}))
+
+
+def mcp(machine, **setting):
+    """The run's role's mcp setting for the group (AGT-17: of scope role)."""
+    machine.roles = {"dev": {"groupSettings": {"work": {"agents": {"claude": {"mcp": setting}}}}}}
+
+
+def proxy_env(machine, https=None) -> dict:
+    """The environment a run's credential proxy has on this machine."""
+    sb = machine.sb
+    env = {"HOME": str(sb.home), "SANDBOX_SETTINGS_DIR": str(sb.tmp), "TMPDIR": sb.env["TMPDIR"]}
+    return {**env, **(https.env if https else {})}
+
+
+def launched(sb, env: dict, **more) -> list:
+    """Claude Code's argv as the container's launch stage starts it in a terminal."""
+    out = sb.tmp / "argv"
+    out.unlink(missing_ok=True)
+    sb.stub("fake-agent", f'printf "%s\\0" "$@" >"{out}"\n')
+    container_stage(sb, {**env, "AGENT_LAUNCH_CMD": "fake-agent", **more}, "agent_run_stage launch").ok()
+    return out.read_text().split("\0")[:-1]
+
+
+def run_config(sb, env: dict, **more) -> dict:
+    """The run's ~/.claude.json once the container's agent stage and its launch stage ran."""
+    container_stage(sb, {**env, "AGENT_LAUNCH_CMD": "true", **more}, "agent_run_stage agent-init\nagent_run_stage launch").ok()
+    return json.loads((sb.home / ".claude.json").read_text())
+
+
+# --- AGT-06: which credential Claude Code runs with ----------------------------------------------
+
+def test_agt06_with_no_auth_the_login_wins_over_a_plugins_credentials(machine):
+    """AGT-06: the profile sets no auth, homeMount is on with a login, and a plugin supplies the
+    credentials too: Claude Code runs on the login (the second that applies), not the plugin's."""
+    provider_plugin(machine)
+    machine.project["plugins"] = {"creds": {"enabled": True}}
+    machine.profiles("claude", {"name": "main", "agentVersion": "1.2.3"})
+    home = machine.login("claude")
+    done = machine.run().ok()
+    assert auth_of(done, "anthropic") == {"source": "login", "credentials": str(home / ".credentials.json")}
+
+
+def test_agt06_with_no_auth_and_no_login_a_plugins_credentials_are_used(machine):
+    """AGT-06: no auth, homeMount off, a plugin supplies the credentials: the run starts on them, with
+    no route of the claude agent's."""
+    provider_plugin(machine)
+    machine.project["plugins"] = {"creds": {"enabled": True}}
+    machine.profiles("claude", {"name": "main", "agentVersion": "1.2.3"})
+    done = machine.run().ok()
+    assert "anthropic" not in done.routes and done.creates
+
+
+# --- AGT-09, AGT-84: the launch in a terminal, and the run's conversation --------------------------
+
+@pytest.mark.parametrize("briefing, task", [("Be careful.", "Fix the bug"), ("Be careful.", ""), ("", "Fix the bug"), ("", "")])
+def test_agt09_claude_code_is_launched_as_the_requirement_spells_it(machine, sb, briefing, task):
+    """AGT-09: in a terminal, `claude --dangerously-skip-permissions --session-id <session> --effort
+    <effort> --model <model> [--append-system-prompt <briefing>] [<task>]`, the briefing and the task
+    each only where there is one; the role's effort and model, else medium and opus."""
+    done = machine.run("--run-id", "0a1b2c", *(["--task", task] if task else [])).ok()
+    argv = launched(sb, done.env, AGENT_PROMPT=briefing)
+    assert argv == ["--dangerously-skip-permissions", "--session-id", SESSION, "--effort", "medium", "--model", "opus",
+                    *(["--append-system-prompt", briefing] if briefing else []), *([task] if task else [])]
+
+
+def test_agt09_the_roles_effort_and_model_are_launched(machine, sb):
+    """AGT-09 (SET-59, SET-60): the role's effort and model for the group are what Claude Code starts with."""
+    machine.roles = {"dev": {"groupSettings": {"work": {"model": "sonnet", "effort": "high"}}}}
+    done = machine.run("--run-id", "0a1b2c").ok()
+    argv = launched(sb, done.env)
+    assert argv[3:7] == ["--effort", "high", "--model", "sonnet"]
+
+
+def test_agt84_the_session_id_is_derived_from_the_run_id_alone(machine, sb):
+    """AGT-84: two runs get two ids; the same RUN_ID the same id, whatever else differs (the task,
+    the model)."""
+    ids = []
+    for run_id, task in (("0a1b2c", "one"), ("0a1b2c", "two"), ("ffffff", "one")):
+        done = machine.run("--run-id", run_id, "--task", task).ok()
+        argv = launched(sb, done.env)
+        ids.append(argv[argv.index("--session-id") + 1])
+    assert ids[0] == ids[1] != ids[2]
+
+
+def test_agt84_a_resumed_run_with_its_transcript_carries_on_its_conversation_in_a_terminal(machine, sb):
+    """AGT-84: resumed, its copy of ~/.claude holding the conversation's transcript: Claude Code is
+    launched with --resume and the run's session id."""
+    machine.login("claude")
+    machine.run("--run-id", "0a1b2c").ok()
+    done = machine.run("--resume", "0a1b2c").ok()
+    transcripts = sb.home / ".claude/projects/-workspace"
+    transcripts.mkdir(parents=True, exist_ok=True)
+    (transcripts / f"{SESSION}.jsonl").write_text("{}\n")
+    argv = launched(sb, done.env)
+    assert argv[1:3] == ["--resume", SESSION], argv
+
+
+def test_agt84_a_resumed_run_without_its_transcript_starts_a_new_conversation_under_the_same_id(machine, sb):
+    """AGT-84: resumed, but no transcript of it: a new conversation, under the same id."""
+    done = machine.run("--resume", "0a1b2c").ok()
+    argv = launched(sb, done.env)
+    assert argv[1:3] == ["--session-id", SESSION], argv
+
+
+@needs_node
+@pytest.mark.parametrize("kept", [True, False])
+def test_agt84_a_chat_takes_the_same_id_and_carries_on_or_starts_anew(machine, sb, bridge, tmp_path, kept):
+    """AGT-84, in a chat (--chat): the same session id as the terminal's for the run; resumed with its
+    transcript it carries the conversation on, without one it starts a new one under that id."""
+    done = machine.run("--resume", "0a1b2c", "--chat").ok()
+    assert launched(sb, done.env, AGENT_UI="")[2] == SESSION  # the terminal's, for the same run
+    work = tmp_path / "bridge"
+    work.mkdir()
+    if kept:
+        transcripts = work / ".claude/projects" / str(work / "work").replace("/", "-").replace("_", "-").replace(".", "-")
+        transcripts.mkdir(parents=True)
+        (transcripts / f"{SESSION}.jsonl").write_text("{}\n")
+    b = bridge("claude", work, [], RESUME="1")
+    try:
+        b.until(lambda e: e["type"] == "ready")
+        options = next(c["options"] for c in b.calls() if "options" in c)
+    finally:
+        b.proc.kill()
+    if kept:
+        assert options.get("resume") == SESSION and "sessionId" not in options, options
+    else:
+        assert options.get("sessionId") == SESSION and not options.get("resume"), options
+
+
+# --- AGT-10, AGT-11, AGT-14, AGT-15: the anthropic route -------------------------------------------
+
+@pytest.mark.parametrize("credential", ["token", "login"])
+def test_agt10_agt14_the_anthropic_route_allows_the_api_alone_and_the_container_gets_the_placeholder(machine, credential):
+    """AGT-10, AGT-14: on a claude-token or the login, an `anthropic` route to Anthropic's API allowing
+    only /v1/messages and /v1/models, with GET and POST; the container gets ANTHROPIC_BASE_URL and the
+    placeholder token."""
+    if credential == "login":
+        machine.profiles("claude", {"name": "main", "agentVersion": "1.2.3"})
+        machine.login("claude")
+    done = machine.run().ok()
+    route = done.routes["anthropic"]
+    assert route["upstream"] == "https://api.anthropic.com"
+    assert sorted(route["allowPaths"]) == ["/v1/messages", "/v1/models"]
+    assert sorted(route["allowMethods"]) == ["GET", "POST"]
+    assert (done.env["ANTHROPIC_BASE_URL"], done.env["CLAUDE_CODE_OAUTH_TOKEN"]) == ("http://127.0.0.1:47920", "proxied-on-the-host")
+
+
+def test_agt10_the_route_lets_nothing_else_through(machine, proxy):
+    """AGT-10: through the credential proxy, a path or a method other than those is refused, and never
+    reaches Anthropic."""
+    done = machine.run().ok()
+    p = proxy([done.routes["anthropic"]], proxy_env(machine))
+    assert p.request("anthropic", "POST", "/v1/messages")[0] == 200
+    assert p.request("anthropic", "GET", "/v1/models")[0] == 200
+    for method, path in (("POST", "/v1/files"), ("GET", "/api/oauth/profile"), ("DELETE", "/v1/messages"),
+                         ("POST", "/v1/messages/../organizations")):
+        assert p.request("anthropic", method, path)[0] == 403, (method, path)
+    assert len(proxy.upstream.seen) == 2
+
+
+def test_agt11_with_no_auth_the_login_is_read_from_homedir(machine, sb):
+    """AGT-11: no auth, homeMount on: the route adds the login of .credentials.json in the agent's
+    config directory (homeDir)."""
+    home = machine.login("claude", sb.tmp / "my-claude")
+    machine.profiles("claude", {"name": "main", "agentVersion": "1.2.3"})
+    done = machine.run().ok()
+    assert auth_of(done, "anthropic") == {"source": "login", "credentials": str(home / ".credentials.json")}
+
+
+def test_agt15_a_plugins_credentials_leave_no_route_nor_placeholder_of_the_agents(machine):
+    """AGT-15: a plugin supplies the credentials, no auth, homeMount off: no anthropic route, neither
+    ANTHROPIC_BASE_URL nor CLAUDE_CODE_OAUTH_TOKEN from the claude agent."""
+    provider_plugin(machine)
+    machine.project["plugins"] = {"creds": {"enabled": True}}
+    machine.profiles("claude", {"name": "main", "agentVersion": "1.2.3"})
+    done = machine.run().ok()
+    assert "anthropic" not in done.routes
+    assert "ANTHROPIC_BASE_URL" not in done.env and "CLAUDE_CODE_OAUTH_TOKEN" not in done.env
+
+
+# --- AGT-85: a login that is not there ------------------------------------------------------------
+
+@pytest.mark.parametrize("credentials", [None, {}, {"claudeAiOauth": {"accessToken": "a"}},
+                                         {"claudeAiOauth": {"refreshToken": "r"}}],
+                         ids=["no file", "empty", "no refresh token", "no access token"])
+def test_agt85_on_the_login_with_none_in_credentials_json_the_start_stops(machine, credentials):
+    """AGT-85: Claude Code is to run on the login, and .credentials.json holds none (no claudeAiOauth
+    with an access and a refresh token): the start stops, saying to sign in to Claude on this machine
+    or to pick a claude-token."""
+    home = machine.login("claude")
+    (home / ".credentials.json").unlink()
+    if credentials is not None:
+        (home / ".credentials.json").write_text(json.dumps(credentials))
+    machine.profiles("claude", {"name": "main", "agentVersion": "1.2.3"})
+    done = machine.run().refused()
+    assert "claude-token" in done.out and "sign in to claude" in done.out.lower(), done.out
+
+
+# --- AGT-12, AGT-13: the login on the host --------------------------------------------------------
+
+def login_run(machine):
+    machine.profiles("claude", {"name": "main", "agentVersion": "1.2.3"})
+    home = machine.login("claude")
+    return home, machine.run().ok()
+
+
+TOKEN = ("platform.claude.com", "POST", "/v1/oauth/token")
+
+
+@pytest.mark.parametrize("expires_in", [-60, 240])
+def test_agt12_a_login_lapsed_or_lapsing_within_5_minutes_is_refreshed_and_written_back(machine, proxy, https, expires_in):
+    """AGT-12: the login's access token has lapsed (or lapses within 5 minutes): the credential proxy
+    refreshes it on the host, sends the new one, and writes it back to .credentials.json."""
+    home, done = login_run(machine)
+    write_login(home, expires_in=expires_in, token="old-access", refresh="old-refresh")
+    https.answer[TOKEN] = (200, {"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 28800})
+    p = proxy([done.routes["anthropic"]], proxy_env(machine, https))
+    assert p.request("anthropic", "POST", "/v1/messages")[0] == 200, p.said
+    assert len(https.requests(*TOKEN[::2])) == 1, https.seen
+    assert json.loads(https.requests(*TOKEN[::2])[0]["body"])["refresh_token"] == "old-refresh"
+    assert proxy.upstream.seen[-1]["headers"]["authorization"] == "Bearer new-access"
+    saved = json.loads((home / ".credentials.json").read_text())["claudeAiOauth"]
+    assert (saved["accessToken"], saved["refreshToken"]) == ("new-access", "new-refresh")
+
+
+def test_agt12_a_login_good_for_more_than_5_minutes_is_not_refreshed(machine, proxy, https):
+    """AGT-12 (its other side): 6 minutes left: no refresh, the token sent as it is."""
+    home, done = login_run(machine)
+    write_login(home, expires_in=360, token="still-good")
+    p = proxy([done.routes["anthropic"]], proxy_env(machine, https))
+    assert p.request("anthropic", "POST", "/v1/messages")[0] == 200
+    assert not https.requests("platform.claude.com")
+    assert proxy.upstream.seen[-1]["headers"]["authorization"] == "Bearer still-good"
+
+
+def test_agt12_the_refresh_waits_for_the_lock_on_the_credentials_directory(machine, proxy, https):
+    """AGT-12: while another holds a lock (flock) on the directory of .credentials.json, the proxy does
+    not refresh; once it is released, it does."""
+    home, done = login_run(machine)
+    write_login(home, expires_in=-60, token="old-access")
+    https.answer[TOKEN] = (200, {"access_token": "new-access", "expires_in": 28800})
+    p = proxy([done.routes["anthropic"]], proxy_env(machine, https))
+    fd = os.open(home, os.O_RDONLY)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    result = {}
+    asking = threading.Thread(target=lambda: result.update(status=p.request("anthropic", "POST", "/v1/messages")[0]))
+    try:
+        asking.start()
+        time.sleep(2)
+        assert not https.requests("platform.claude.com"), "refreshed while the directory was locked"
+        assert "status" not in result
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    asking.join(30)
+    assert result.get("status") == 200 and len(https.requests("platform.claude.com")) == 1
+    assert json.loads((home / ".credentials.json").read_text())["claudeAiOauth"]["accessToken"] == "new-access"
+
+
+def test_agt13_every_request_reads_the_login_afresh(machine, proxy):
+    """AGT-13: a new sign-in (a new .credentials.json) while the run goes on: its next request carries
+    the new login."""
+    home, done = login_run(machine)
+    p = proxy([done.routes["anthropic"]], proxy_env(machine))
+    write_login(home, token="first-login")
+    p.request("anthropic", "POST", "/v1/messages")
+    write_login(home, token="second-login")
+    p.request("anthropic", "POST", "/v1/messages")
+    assert [s["headers"]["authorization"] for s in proxy.upstream.seen] == ["Bearer first-login", "Bearer second-login"]
+
+
+# --- AGT-16, AGT-18, AGT-31: what the run reaches over MCP -----------------------------------------
+
+CONNECTORS = ("api.anthropic.com", "GET", "/v1/mcp_servers")
+LISTED = {"data": [{"id": "mcpsrv_01Notion", "display_name": "Notion"}, {"id": "mcpsrv_02Linear", "display_name": "Linear"}]}
+PLUGINS_MCP = {"devsrv": {"command": "dev-mcp", "args": []}}
+
+
+def user_servers(sb, path: Path = None):
+    """The user's Claude config (~/.claude.json, or `path`) with a remote server and a stdio one."""
+    (path or sb.home / ".claude.json").write_text(json.dumps({"mcpServers": {
+        "docs": {"type": "http", "url": "https://mcp.example.com/mcp", "headers": {"X-Team": "core"}},
+        "local": {"type": "stdio", "command": "local-mcp", "args": ["--x"], "env": {"LOCAL_KEY": "k"}},
+        "other": {"type": "stdio", "command": "other-mcp"}}}))
+
+
+def test_agt16_agt31_the_run_reaches_only_what_its_mcp_setting_names(machine, sb, https):
+    """AGT-16, AGT-31: of the user's connectors (Notion, Linear) and servers (docs, local, other), the
+    run's ~/.claude.json holds those the role's mcp names (Notion, docs, local), Playwright's, the
+    plugins' servers, and no others."""
+    machine.login("claude")
+    user_servers(sb)
+    https.answer[CONNECTORS] = (200, LISTED)
+    mcp(machine, connectors=["Notion"], servers=["docs", "local"])
+    done = machine.run(**https.env).ok()
+    assert sorted(r for r in done.routes if r != "anthropic") == ["claude-connectors", "mcp-docs"]
+    config = run_config(sb, done.env, AGENT_MCP_SERVERS=json.dumps(PLUGINS_MCP))
+    assert sorted(config["mcpServers"]) == ["claude_ai_Notion", "devsrv", "docs", "local", "playwright"]
+
+
+@pytest.mark.parametrize("setting", [None, {}, {"connectors": [], "servers": []}], ids=["unset", "empty", "names nothing"])
+def test_agt18_an_mcp_setting_naming_nothing_reaches_none_of_the_users(machine, sb, https, setting):
+    """AGT-18: the mcp setting unset or naming nothing: the run reaches none of the user's connectors
+    or servers, only Playwright's and the plugins'; claude.ai is not even asked for the connectors."""
+    machine.login("claude")
+    user_servers(sb)
+    https.answer[CONNECTORS] = (200, LISTED)
+    if setting is not None:
+        mcp(machine, **setting)
+    done = machine.run(**https.env).ok()
+    assert sorted(done.routes) == ["anthropic"]
+    config = run_config(sb, done.env, AGENT_MCP_SERVERS=json.dumps(PLUGINS_MCP))
+    assert sorted(config["mcpServers"]) == ["devsrv", "playwright"]
+    assert not https.requests(*CONNECTORS[::2]), "AGT-21: listed connectors no one named"
+
+
+# --- AGT-21, AGT-22, AGT-25: claude.ai connectors -----------------------------------------------------
+
+@pytest.mark.parametrize("home_mount", [True, False])
+def test_agt21_connectors_are_listed_with_the_login_whichever_credential_claude_code_runs_with(machine, sb, https, home_mount):
+    """AGT-21: Claude Code runs on a claude-token (homeMount on or off); a connector named: the host
+    lists the connectors with the login of .credentials.json in the config directory, not the token."""
+    home = machine.login("claude")
+    machine.agent("claude")["homeMount"] = home_mount
+    write_login(home, token="the-login")
+    https.answer[CONNECTORS] = (200, LISTED)
+    mcp(machine, connectors=["Linear"])
+    done = machine.run(**https.env).ok()
+    assert auth_of(done, "anthropic") == {"source": "token", "credential": "tok"}
+    [listed] = https.requests(*CONNECTORS[::2])
+    assert listed["headers"]["authorization"] == "Bearer the-login"
+
+
+def test_agt22_a_connector_named_without_a_login_stops_the_start(machine, sb, https):
+    """AGT-22: a connector named, and the config directory holds no Claude login (Claude Code runs on a
+    claude-token): the start stops, saying connectors need the user's Claude login."""
+    (sb.home / ".claude").mkdir()
+    https.answer[CONNECTORS] = (200, LISTED)
+    mcp(machine, connectors=["Linear"])
+    done = machine.run(**https.env).refused("login")
+    assert "connector" in done.refusal.lower(), done.out
+
+
+def test_agt22_connectors_that_cannot_be_listed_stop_the_start_saying_why(machine, sb, https):
+    """AGT-22: a connector named, and claude.ai answers the listing with an error: the start stops,
+    saying the connectors could not be listed, and why."""
+    machine.login("claude")
+    https.answer[CONNECTORS] = (500, {"error": "down"})
+    mcp(machine, connectors=["Linear"])
+    done = machine.run(**https.env).refused("connectors")
+    assert "500" in done.refusal or "list" in done.refusal.lower(), done.out
+
+
+def test_agt25_connector_requests_go_to_claude_ais_mcp_proxy_on_the_allowed_connectors_paths_alone(machine, sb, https, proxy):
+    """AGT-25: the route claude-connectors goes to https://mcp-proxy.anthropic.com with the login, and
+    lets through the allowed connector's path (/v1/mcp/<id>), not another connector's."""
+    home = machine.login("claude")
+    https.answer[CONNECTORS] = (200, LISTED)
+    mcp(machine, connectors=["Notion"])
+    done = machine.run(**https.env).ok()
+    route = done.routes["claude-connectors"]
+    assert route["upstream"] == "https://mcp-proxy.anthropic.com"
+    assert auth_of(done, "claude-connectors") == {"source": "login", "credentials": str(home / ".credentials.json")}
+    config = run_config(sb, done.env)
+    headers = config["mcpServers"]["claude_ai_Notion"]["headers"]
+    p = proxy([route], proxy_env(machine))
+    assert p.request("claude-connectors", "POST", "/v1/mcp/mcpsrv_01Notion", headers=headers)[0] == 200
+    assert p.request("claude-connectors", "POST", "/v1/mcp/mcpsrv_02Linear", headers=headers)[0] == 403
+    assert p.request("claude-connectors", "GET", "/v1/organizations", headers=headers)[0] == 403
+    assert [s["path"] for s in proxy.upstream.seen] == ["/v1/mcp/mcpsrv_01Notion"]
+    assert proxy.upstream.seen[0]["headers"]["authorization"] == "Bearer login-secret"
+
+
+# --- AGT-27: where the user's servers are -----------------------------------------------------------
+
+def test_agt27_the_servers_are_those_of_the_config_directorys_claude_json_where_it_has_one(machine, sb):
+    """AGT-27: homeDir holds a .claude.json: its servers are the ones named, not ~/.claude.json's."""
+    home = machine.login("claude", sb.tmp / "my-claude")
+    (home / ".claude.json").write_text(json.dumps({"mcpServers": {"inside": {"type": "stdio", "command": "in-mcp"}}}))
+    (sb.home / ".claude.json").write_text(json.dumps({"mcpServers": {"outside": {"type": "stdio", "command": "out-mcp"}}}))
+    mcp(machine, servers=["inside"])
+    done = machine.run().ok()
+    assert "inside" in run_config(sb, done.env)["mcpServers"]
+    mcp(machine, servers=["outside"])
+    machine.run().refused("outside")
+
+
+def test_agt27_without_one_there_the_servers_are_those_of_the_home_claude_json(machine, sb):
+    """AGT-27: homeDir holds no .claude.json: ~/.claude.json's servers are the ones named."""
+    machine.login("claude", sb.tmp / "my-claude")
+    (sb.home / ".claude.json").write_text(json.dumps({"mcpServers": {"outside": {"type": "stdio", "command": "out-mcp"}}}))
+    mcp(machine, servers=["outside"])
+    done = machine.run().ok()
+    assert "outside" in run_config(sb, done.env)["mcpServers"]
+
+
+# --- AGT-29: a remote MCP server's OAuth token --------------------------------------------------------
+
+METADATA = ("auth.example.com", "GET", "/.well-known/oauth-authorization-server")
+MCP_TOKEN = ("auth.example.com", "POST", "/token")
+
+
+def mcp_run(machine, sb, expires_in=-60, refresh="mcp-refresh"):
+    """A run allowed the user's remote server docs, whose OAuth token (kept by the user's Claude Code)
+    lapses `expires_in` seconds from now."""
+    home = machine.login("claude")
+    user_servers(sb)
+    entry = {"serverName": "docs", "serverUrl": "https://mcp.example.com/mcp", "accessToken": "mcp-old",
+             "expiresAt": ms(expires_in), "discoveryState": {"authorizationServerUrl": "https://auth.example.com"}}
+    if refresh:
+        entry["refreshToken"] = refresh
+    write_login(home, mcpOAuth={"docs|1": entry})
+    mcp(machine, servers=["docs"])
+    return home, machine.run().ok()
+
+
+@pytest.mark.parametrize("expires_in", [-60, 240])
+def test_agt29_a_lapsing_mcp_token_is_refreshed_at_the_https_endpoint_and_written_back(machine, sb, https, proxy, expires_in):
+    """AGT-29: the server's token has lapsed (or lapses within 5 minutes) and there is a refresh token:
+    the host refreshes it at the https token endpoint its authorization server's metadata names,
+    sends the new one, and writes it back to .credentials.json."""
+    home, done = mcp_run(machine, sb, expires_in)
+    https.answer[METADATA] = (200, {"issuer": "https://auth.example.com", "token_endpoint": "https://auth.example.com/token"})
+    https.answer[MCP_TOKEN] = (200, {"access_token": "mcp-new", "refresh_token": "mcp-refresh-2", "expires_in": 3600})
+    p = proxy([done.routes["mcp-docs"]], proxy_env(machine, https))
+    assert p.request("mcp-docs", "POST", "/mcp")[0] == 200, p.said
+    assert proxy.upstream.seen[-1]["headers"]["authorization"] == "Bearer mcp-new"
+    assert len(https.requests(*MCP_TOKEN[::2])) == 1
+    saved = json.loads((home / ".credentials.json").read_text())["mcpOAuth"]["docs|1"]
+    assert (saved["accessToken"], saved["refreshToken"]) == ("mcp-new", "mcp-refresh-2")
+
+
+def test_agt29_an_mcp_token_good_for_more_than_5_minutes_is_not_refreshed(machine, sb, https, proxy):
+    """AGT-29 (its other side): 6 minutes left: sent as it is, no refresh."""
+    _, done = mcp_run(machine, sb, 360)
+    p = proxy([done.routes["mcp-docs"]], proxy_env(machine, https))
+    p.request("mcp-docs", "POST", "/mcp")
+    assert proxy.upstream.seen[-1]["headers"]["authorization"] == "Bearer mcp-old"
+    assert not https.requests("auth.example.com")
+
+
+@pytest.mark.parametrize("case", ["refresh fails", "http endpoint", "no refresh token"])
+def test_agt29_where_the_refresh_fails_or_cannot_be_the_route_sends_the_token_it_has(machine, sb, https, proxy, case):
+    """AGT-29: the token endpoint refuses, or the metadata names an http one (not https), or there is no
+    refresh token: no token is got there, and the route sends the one it has."""
+    home, done = mcp_run(machine, sb, refresh=None if case == "no refresh token" else "mcp-refresh")
+    endpoint = "http://auth.example.com/token" if case == "http endpoint" else "https://auth.example.com/token"
+    https.answer[METADATA] = (200, {"issuer": "https://auth.example.com", "token_endpoint": endpoint})
+    https.answer[MCP_TOKEN] = (400, {"error": "invalid_grant"}) if case == "refresh fails" else \
+        (200, {"access_token": "mcp-new", "expires_in": 3600})
+    p = proxy([done.routes["mcp-docs"]], proxy_env(machine, https))
+    p.request("mcp-docs", "POST", "/mcp")
+    assert proxy.upstream.seen[-1]["headers"]["authorization"] == "Bearer mcp-old"
+    if case != "refresh fails":
+        assert not https.requests(*MCP_TOKEN[::2])
+    assert json.loads((home / ".credentials.json").read_text())["mcpOAuth"]["docs|1"]["accessToken"] == "mcp-old"
+
+
+# --- AGT-86: an mcp setting the sandbox cannot take --------------------------------------------------
+
+@pytest.mark.parametrize("setting, said", [
+    (["docs"], "mcp"),
+    ({"servers": ["docs"], "tools": ["x"]}, "connectors"),
+    ({"servers": "docs"}, "servers"),
+    ({"connectors": [1]}, "connectors"),
+    ({"servers": [""]}, "servers"),
+], ids=["a list", "another key", "not a list", "not names", "an empty name"])
+def test_agt86_an_mcp_setting_not_of_its_form_stops_the_start_saying_which(machine, sb, setting, said):
+    """AGT-86: the mcp setting is not an object holding only connectors and servers, each a list of
+    names: the start stops, saying what is wrong."""
+    machine.login("claude")
+    user_servers(sb)
+    machine.roles = {"dev": {"groupSettings": {"work": {"agents": {"claude": {"mcp": setting}}}}}}
+    machine.run().refused(said)
+
+
+@pytest.mark.parametrize("server", [{"type": "ws", "url": "wss://mcp.example.com/mcp"},
+                                    {"type": "http", "url": "ftp://mcp.example.com/mcp"},
+                                    {"type": "sse", "url": "not a url"},
+                                    {"type": "http"}],
+                         ids=["unknown type", "ftp url", "no url", "url missing"])
+def test_agt86_a_server_of_no_kind_the_sandbox_takes_stops_the_start_naming_it(machine, sb, server):
+    """AGT-86: the setting names a server that is neither stdio nor an http or sse server with an http or
+    https URL: the start stops, naming it."""
+    machine.login("claude")
+    (sb.home / ".claude.json").write_text(json.dumps({"mcpServers": {"oddone": server}}))
+    mcp(machine, servers=["oddone"])
+    machine.run().refused("oddone")
+
+
+def test_agt86_a_connector_and_a_server_of_the_same_name_stop_the_start_naming_it(machine, sb, https):
+    """AGT-86: a connector (Notion: claude_ai_Notion in the run's config) and a server the user called
+    claude_ai_Notion would get the same name: the start stops, naming it."""
+    machine.login("claude")
+    (sb.home / ".claude.json").write_text(json.dumps({"mcpServers": {"claude_ai_Notion": {"type": "stdio", "command": "n"}}}))
+    https.answer[CONNECTORS] = (200, LISTED)
+    mcp(machine, connectors=["Notion"], servers=["claude_ai_Notion"])
+    machine.run(**https.env).refused("claude_ai_Notion")
+
+
+# --- AGT-67: the chat bridge's retry ------------------------------------------------------------------
+
+def failed_turn(error, text, info=None):
+    event = [{"type": "rate_limit_event", "rate_limit_info": info}] if info else []
+    return event + [{"type": "assistant", "parent_tool_use_id": None, "error": error,
+                     "message": {"id": "m1", "content": [{"type": "text", "text": text}]}},
+                    {"type": "result", "subtype": "success", "is_error": True, "total_cost_usd": 0, "duration_ms": 1, "result": text}]
+
+
+@needs_node
+@pytest.mark.parametrize("error, text, info", [
+    ("server_error", "API Error: 529 Overloaded.", None),
+    ("rate_limit", "API Error: 429 rate limited", {"status": "allowed_warning", "rateLimitType": "five_hour",
+                                                     "resetsAt": int(time.time()) + 7200}),
+    ("unknown", "API Error: something odd", None),
+], ids=["overloaded", "rate-limited, not a usage limit", "unknown"])
+def test_agt67_a_turn_the_api_failed_is_tried_again_2_minutes_after_it_ended(tmp_path, bridge, error, text, info):
+    """AGT-67: a turn that ended early because the API failed (overloaded, rate-limited other than by a
+    usage limit of the plan, unknown): the bridge sets a retry 2 minutes after the turn ended, and
+    says so (the API failed, not a usage limit)."""
+    b = bridge("claude", tmp_path, failed_turn(error, text, info))
+    try:
+        b.until(lambda e: e["type"] == "ready")
+        b.say(type="prompt", text="do it")
+        notice = b.until(lambda e: e["type"] == "notice" and e.get("level") == "warning")
+    finally:
+        b.proc.kill()
+    assert notice["text"].startswith("The API failed; trying again in "), notice
+    assert notice["text"].split("trying again in ")[1].split(",")[0] in ("2 min", "3 min"), notice

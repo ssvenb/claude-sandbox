@@ -107,8 +107,8 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Agents › copilot
 
-- **AGT-41** The copilot agent shall copy `config.json` into the per-run home without the tokens a plain-text login keeps there (`copilotTokens`, `copilot_tokens`, and MCP servers' `authTokens`).
-- **AGT-49** The copilot agent shall ensure a `gho_` login, though good for every repo of the user's, reaches only Copilot's part of GitHub's API.
+- **AGT-41** Where the user's `config.json` is a JSON object (its `//` comment lines aside), the copilot agent shall copy it into the per-run home without the tokens a plain-text login keeps there (`copilotTokens`, `copilot_tokens`, and MCP servers' `authTokens`).
+- **AGT-49** The copilot agent shall send the user's GitHub token only to GitHub's API's `/copilot_internal/` paths, with `GET` and `POST`, and to a Copilot API at an `https` host under `githubcopilot.com`, so that a `gho_` login, though good for every repo of the user's, reaches no other part of GitHub's API.
 
 ## Agents › deepseek
 

@@ -692,11 +692,10 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 
 ## Agents
 
-- **AGT-01** The sandbox shall run exactly one agent per container, chosen with `AGENT`.
-- **AGT-02** Where `AGENT` is unset, the sandbox shall run the `claude` agent.
+- **AGT-01** The sandbox shall run exactly one agent in a run's container: the run's agent (SET-48, SET-54), which the host hands the run's stages as `AGENT`.
 - **AGT-03** The sandbox shall support the agents `claude` (Claude Code, `@anthropic-ai/claude-code`, npm), `copilot` (GitHub Copilot CLI, `@github/copilot`, npm) and `deepseek` (DeepSeek Harness, `@deepseek-ai/dsh`, npm).
 - **AGT-04** When the image is built, the sandbox shall ship every agent's files in the image but run only the selected agent's `install.sh`, so that an unused agent's binaries stay out of the image.
-- **AGT-05** The sandbox shall tag the image per agent, so that switching between agents does not rebuild the image.
+- **AGT-05** The sandbox shall give the images of two agents' sessions of the same project or project group different tags (INST-33), so that a session of one agent neither rebuilds nor replaces the image of another's.
 
 ### The agent interface
 
@@ -710,44 +709,45 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
 - **AGT-77** The sandbox shall give the agent's home and host hooks the same `run` it gives a `plugin.py`'s host hooks (PLG-21: `pass_env`, `pass_value`, `pass_mount`, `on_exit`, `after_host_stages`, `credential_proxy_serve`, `die` and the rest), each with the same effect, plus `agent_auth_provided` (whether a plugin called `agent_auth_provide` in this run).
 - **AGT-78** When a sign-in of the agent on the dashboard has succeeded, the sandbox shall run the agent's after-sign-in hooks (`api.after_sign_in`), if it registered any.
 - **AGT-79** When a run is deleted for good (its last session deleted in the web UI), the sandbox shall run the agent's forget-run hooks (`api.forget_run`) with the run's RUN_ID, if it registered any.
-- **AGT-80** If the agent's `register(api)` or one of its home or host hooks raises an exception or calls `die`, then run.sh shall stop the run with an error message naming the agent and the exception's message.
-- **AGT-81** If an agent's after-sign-in or forget-run hook raises an exception, then the sandbox shall report the hook as failed, leaving the sign-in signed in and the run deleted.
+- **AGT-80** If the agent's `agent.py` has no `register(api)`, or its `register(api)` or one of its home or host hooks raises an exception or calls `die`, then the sandbox's run shall stop the run before the run's container starts, with an error message naming the agent and the exception's message (or the missing `register(api)`).
+- **AGT-81** If an agent's after-sign-in or forget-run hook raises an exception, then the sandbox shall report the hook as failed, naming the agent and the exception's message, and leave the sign-in signed in and the run deleted.
 - **AGT-82** Every agent under `agents/` shall have its host side in its `agent.py` alone: none shall have a `home.sh`, `host.sh`, `after-sign-in.sh` or `forget-run.sh`.
 - **AGT-83** If an agent has a `home.sh`, `host.sh`, `after-sign-in.sh` or `forget-run.sh`, then the sandbox shall refuse to load it, naming the file and saying that an agent's host side is its `agent.py`.
 
 ### claude
 
-- **AGT-06** The claude agent shall take its credentials either from a `claude-token` authentication named by `CLAUDE_AUTH`, or from the user's login with `CLAUDE_HOME_MOUNT`.
-- **AGT-07** Where `CLAUDE_HOME_MOUNT` is not set, the claude agent shall treat it as on.
+- **AGT-06** The claude agent shall run Claude Code with the first of these that applies: the `claude-token` authentication the run's profile's `auth` names (`CLAUDE_AUTH`, SET-03); the user's login on this machine, where `.agents["claude"].homeMount` (`CLAUDE_HOME_MOUNT`) is on (SET-43); the credentials a plugin supplies (`agent_auth_provide`, SET-70).
 - **AGT-08** The claude agent shall keep both kinds of credential on the host, behind the [credential proxy](ARCHITECTURE.md#the-credential-proxy).
-- **AGT-09** The claude agent shall be launched as `claude --dangerously-skip-permissions --effort ${CLAUDE_EFFORT:-medium} --model ${CLAUDE_MODEL:-opus} [--append-system-prompt briefing]` (effort default `medium`, model default `opus`, briefing appended only when there is one).
-- **AGT-10** The claude agent shall declare an `anthropic` route for the credential proxy to Anthropic's API, allowing only the paths `/v1/messages` and `/v1/models` with the methods `GET` and `POST`.
-- **AGT-11** Where `CLAUDE_AUTH` names a `claude-token`, the `anthropic` route shall add that token; otherwise it shall add the user's login from `~/.claude/.credentials.json`.
-- **AGT-12** When the user's login needs refreshing, the credential proxy shall refresh it itself on the host, under a lock on the `~/.claude` directory, and write it back, so that the user's own Claude Code on the host keeps working with it.
-- **AGT-13** When the user signs in on the dashboard, the `anthropic` route shall use the new login at once.
-- **AGT-14** The claude agent's container shall get `ANTHROPIC_BASE_URL=http://127.0.0.1:47920` and `CLAUDE_CODE_OAUTH_TOKEN=proxied-on-the-host`.
-- **AGT-15** If a plugin supplies Claude's credentials itself (`agent_auth_provide`) and neither `CLAUDE_AUTH` nor the login is used, then the claude agent shall declare no `anthropic` route.
+- **AGT-09** While the run is in a terminal (run.sh without `--chat`), the claude agent shall launch Claude Code as `claude --dangerously-skip-permissions (--session-id | --resume) <session> --effort <effort> --model <model> [--append-system-prompt <briefing>] [<task>]`, with the run's reasoning effort and model (SET-59, SET-60, SET-75; default `medium` and `opus`), the briefing appended only where there is one, and the task (`run.sh --task`) as its first message only where there is one.
+- **AGT-84** The claude agent shall give a run's conversation a session id derived from its RUN_ID alone, in a terminal and a chat alike, and, when the run is resumed and its copy of `~/.claude` holds that conversation's transcript, carry it on, else start a new conversation under the same id.
+- **AGT-10** Where the claude agent runs Claude Code with a `claude-token` or the user's login (AGT-06), the claude agent shall declare an `anthropic` route for the credential proxy to Anthropic's API, allowing only the paths `/v1/messages` and `/v1/models` with the methods `GET` and `POST`.
+- **AGT-11** Where the run's profile's `auth` names a `claude-token`, the `anthropic` route shall add that token; where it names none and `homeMount` is on, the user's login, read from `.credentials.json` in the claude agent's config directory (`.agents["claude"].homeDir`, default `~/.claude`).
+- **AGT-12** When the user's login's access token has lapsed or lapses within 5 minutes, the credential proxy shall refresh it on the host, under a lock on the directory of its `.credentials.json`, and write it back there, so that the user's own Claude Code on the host keeps working with it.
+- **AGT-13** The `anthropic` route shall read the user's login from its `.credentials.json` for every request, so that after a sign-in on the dashboard or on this machine the runs already going use the new login from their next request on.
+- **AGT-14** Where the claude agent declares its `anthropic` route, the claude agent's container shall get `ANTHROPIC_BASE_URL=http://127.0.0.1:47920` and `CLAUDE_CODE_OAUTH_TOKEN=proxied-on-the-host`.
+- **AGT-15** Where a plugin supplies Claude's credentials itself (`agent_auth_provide`), the run's profile sets no `auth` and `homeMount` is off, the claude agent shall declare no `anthropic` route, and its container shall get neither `ANTHROPIC_BASE_URL` nor `CLAUDE_CODE_OAUTH_TOKEN` from the claude agent.
+- **AGT-85** If the claude agent is to run Claude Code on the user's login (AGT-06) and the login's `.credentials.json` holds none (no `claudeAiOauth` with an access and a refresh token), then the sandbox shall stop the start with an error message saying to sign in to Claude on this machine or to pick a `claude-token`.
 
 #### MCP servers
 
-- **AGT-16** The claude agent shall let a run reach only the MCP servers its `mcp` setting allows, in the form `{"connectors": [...], "servers": [...]}`.
+- **AGT-16** The claude agent shall let a run reach, of the user's claude.ai connectors and the MCP servers of the user's Claude config, only those the run's role's `mcp` setting names, in the form `{"connectors": [...], "servers": [...]}`.
 - **AGT-17** The claude agent's `mcp` setting shall be of scope `role`, so that a role sets it per project group (`groupSettings`).
-- **AGT-18** If the `mcp` setting is unset, then the run shall reach no MCP server except the image's own Playwright one.
+- **AGT-18** If the `mcp` setting is unset or names nothing, then the run shall reach none of the user's claude.ai connectors and MCP servers: only the image's Playwright one and the MCP servers the enabled plugins hand the agent (DEV-52, ORC-55, VM-52).
 - **AGT-19** The settings form shall list the user's MCP connectors and servers on this machine with a checkbox each, and the run shall reach what is ticked (agent.json's `suggest`).
 - **AGT-20** The `connectors` list shall name claude.ai connectors by name or id.
-- **AGT-21** When a run starts, the host shall list the user's claude.ai connectors with the user's login.
-- **AGT-22** If the only credential is a `claude-token`, then the host shall not be able to list claude.ai connectors (a `claude-token` cannot list them).
+- **AGT-21** When a run starts whose `mcp` setting names a connector, the host shall list the user's claude.ai connectors with the user's login from `.credentials.json` in the claude agent's config directory, whichever credential Claude Code runs with.
+- **AGT-22** If the `mcp` setting names a connector and the claude agent's config directory holds no Claude login, or the host cannot list the user's claude.ai connectors, then the sandbox shall stop the start with an error message saying that connectors need the user's Claude login (a `claude-token` cannot list them) or why they could not be listed.
 - **AGT-23** The claude agent shall put each allowed connector into the run's config as an `http` server named `claude_ai_<Name>` at `http://127.0.0.1:47921/v1/mcp/<id>`, with the session headers Claude Code sends its own connectors (`X-Mcp-Client-Session-Id`, `X-Claude-Code-Session-Id`, one id per start).
-- **AGT-24** If a connector request lacks those session headers, then the credential proxy shall answer 400.
-- **AGT-25** The credential proxy shall forward connector requests over the route `claude-connectors` to `https://mcp-proxy.anthropic.com`, letting through only the connector paths, with the user's login.
+- **AGT-25** The credential proxy shall forward connector requests over the route `claude-connectors` to `https://mcp-proxy.anthropic.com`, letting through only the allowed connectors' paths (`/v1/mcp/<id>`), with the user's login.
 - **AGT-26** The claude agent in the container shall list no claude.ai connectors itself (`ENABLE_CLAUDEAI_MCP_SERVERS=false`).
-- **AGT-27** The `servers` list shall name MCP servers of the user's Claude config (`claude mcp add --scope user`, in `~/.claude.json`, or a `.claude.json` in `$CLAUDE_HOME_DIR`).
+- **AGT-27** The `servers` list shall name MCP servers of the user's Claude config (`claude mcp add --scope user`): the `.claude.json` in the claude agent's config directory where it has one, else `~/.claude.json`.
 - **AGT-28** Where an allowed server is remote (`http`, `sse`), the claude agent shall give it a credential-proxy route of its own, `mcp-<name>`, on a port from 47922 on, to its origin (for an `http` server, its path alone), with the headers the user's config gives it and the OAuth token the user's Claude Code keeps for it (`mcpOAuth`).
-- **AGT-29** When a remote MCP server's OAuth token needs refreshing, the host shall refresh it on the host where the server's authorization server says how.
+- **AGT-29** When a remote MCP server's OAuth access token has lapsed or lapses within 5 minutes and the user's Claude Code keeps a refresh token for it, the host shall refresh it on the host at the `https` token endpoint its authorization server's metadata names, and write it back to `.credentials.json`; where the refresh fails, the route shall send the token it has.
 - **AGT-30** Where an allowed server is `stdio`, the claude agent shall run it in the container as configured.
 - **AGT-51** Where an allowed server is `stdio`, the claude agent shall give the agent whatever the server's `env` holds.
-- **AGT-31** The run's `~/.claude.json` shall contain the allowed connectors and servers and Playwright's, and no others.
+- **AGT-31** The run's `~/.claude.json` shall contain the allowed connectors and servers, Playwright's and the MCP servers the enabled plugins hand the agent (DEV-52, ORC-55, VM-52), and no others.
 - **AGT-32** If the `mcp` setting names a connector or server that does not exist, then the sandbox shall stop the start, saying which ones there are.
+- **AGT-86** If the `mcp` setting is not an object holding only `connectors` and `servers`, each a list of names, or names a server that is neither `stdio` nor an `http` or `sse` server with an `http` or `https` URL, or a connector and a server it names would get the same name in the run's config, then the sandbox shall stop the start with an error message saying which.
 
 ```json
 // roles.json
@@ -757,7 +757,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
 
 #### Chat bridge
 
-- **AGT-67** If a turn of the claude agent ends early because the API failed after Claude Code's own retries (overloaded, down, rate-limited, or an unknown API error), then the chat bridge shall prompt the agent to carry on where it left off 2 minutes after the turn ended.
+- **AGT-67** If a turn of the claude agent ends early because the API failed after Claude Code's own retries (overloaded, down, rate-limited other than by a usage limit of the user's Claude plan, or an unknown API error), then the chat bridge shall prompt the agent to carry on where it left off 2 minutes after the turn ended.
 - **AGT-68** If a turn of the claude agent ends early because the user's Claude plan reached a usage limit (the five-hour, a weekly or any other) and Claude Code reports a reset time in the future, then the chat bridge shall prompt the agent to carry on one minute after that reset time, instead of 2 minutes after the turn ended.
 - **AGT-69** If a turn of the claude agent ends early because the user's Claude plan reached a usage limit and Claude Code reports no reset time, or one that is not in the future, then the chat bridge shall prompt the agent to carry on 30 minutes after the turn ended, instead of 2 minutes after.
 - **AGT-70** When the chat bridge sets a retry (AGT-67, AGT-68, AGT-69), the chat shall show a warning that names the reason (the API failed, or a usage limit was reached) and when the next try is, both as the time left and as the time of day in UTC.
@@ -767,37 +767,37 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
 
 ### copilot
 
-- **AGT-33** The copilot agent shall take its credentials either from a `copilot-token` authentication named by `COPILOT_AUTH`, or from the user's `copilot login` with `COPILOT_HOME_MOUNT`.
-- **AGT-34** Where `COPILOT_HOME_MOUNT` is not set, the copilot agent shall treat it as on.
-- **AGT-35** If `COPILOT_HOME_MOUNT` is `0`, then the copilot agent shall require `COPILOT_AUTH`.
+- **AGT-33** The copilot agent shall run Copilot CLI with the first of these that applies: the `copilot-token` authentication the run's profile's `auth` names (`COPILOT_AUTH`, SET-09); the user's `copilot login` on this machine, where `.agents["copilot"].homeMount` (`COPILOT_HOME_MOUNT`) is on (SET-44); the credentials a plugin supplies (`agent_auth_provide`, SET-70).
 - **AGT-36** The copilot agent shall keep both kinds of credential on the host, behind the [credential proxy](ARCHITECTURE.md#the-credential-proxy).
-- **AGT-37** The copilot agent shall be launched as `copilot --allow-all [-i briefing]` (briefing passed only when there is one).
-- **AGT-38** While `COPILOT_HOME_MOUNT` is on, the copilot agent shall mount a per-run copy of `~/.copilot` (or `$COPILOT_HOME_DIR`) at `/home/node/.copilot`, kept at `~/.local/state/claude-sandbox/copilot-home/<RUN_ID>`.
-- **AGT-39** The copilot agent shall keep the run's sessions (`session-state/`) across starts until the run's session is deleted in the web UI.
+- **AGT-37** While the run is in a terminal (run.sh without `--chat`), the copilot agent shall launch Copilot CLI as `copilot --allow-all [--additional-mcp-config <plugins' MCP servers>] (--resume= | --name=)sandbox-<RUN_ID> [-i <first message>]`, the first message being the briefing followed by the task (`run.sh --task`) where there is one, else by a request to wait for the user's task, and passed only where there is a briefing or a task.
+- **AGT-87** When a copilot run is resumed, the copilot agent shall carry on the run's session (`sandbox-<RUN_ID>`), in a terminal and a chat alike, and, where Copilot CLI has no session of that name, start a new one under that name.
+- **AGT-38** While `.agents["copilot"].homeMount` is on, the copilot agent shall mount the run's copy of its config directory (SET-11, SET-12) at `/home/node/.copilot`, kept at `~/.local/state/claude-sandbox/copilot-home/<RUN_ID>`.
+- **AGT-39** The copilot agent shall keep the run's sessions (`session-state/`) in the run's copy across its starts until the run is deleted for good (AGT-79), and take every other file of the copy afresh from the user's config directory at each start.
 - **AGT-40** The copilot agent shall copy nothing of the per-run home back to the user's `~/.copilot`.
-- **AGT-42** If `config.json` is not JSON, then the copilot agent shall not copy it at all.
-- **AGT-43** The copilot agent shall declare a `github` route for the credential proxy to GitHub's API, allowing only its `/copilot_internal/` paths with `GET` and `POST`.
-- **AGT-44** The copilot agent shall declare a `copilot-api` route for the credential proxy to the Copilot API GitHub names for the account (`/copilot_internal/user`'s `endpoints.api`), asked on the host at each start.
-- **AGT-45** If the host cannot determine the account's Copilot API endpoint, then the `copilot-api` route shall use `https://api.githubcopilot.com`.
-- **AGT-46** Where `COPILOT_AUTH` names a `copilot-token`, both Copilot routes shall add that token; otherwise they shall add the token of the account `copilot login` last signed in, as stored by Copilot CLI in `config.json` when it stores tokens as plain text (no system keychain, or `"storeTokenPlaintext": true`).
-- **AGT-47** If the user's Copilot login is stored in a system keychain, then the copilot agent shall not be able to use it, and the user shall pick a `copilot-token` instead.
-- **AGT-48** The copilot agent's container shall get `COPILOT_DEBUG_GITHUB_API_URL=http://127.0.0.1:47930`, `COPILOT_API_URL=http://127.0.0.1:47931` and `COPILOT_GITHUB_TOKEN=proxied-on-the-host`, so that Copilot CLI (1.0.120) sends every request of both APIs through the proxy.
-- **AGT-50** Where a plugin supplies the agent's credentials itself (`run.agent_auth_provide()` in that plugin's `plugin.py`), the agent's host stage shall skip its own token check.
+- **AGT-42** If the user's `config.json` is not a JSON object (its `//` comment lines aside), then the copilot agent shall leave it out of the run's copy, warn that the run starts without the user's settings, and go on.
+- **AGT-43** Where the copilot agent runs Copilot CLI with a `copilot-token` or the user's login (AGT-33), the copilot agent shall declare a `github` route for the credential proxy to GitHub's API, allowing only its `/copilot_internal/` paths with `GET` and `POST`.
+- **AGT-44** Where the copilot agent runs Copilot CLI with a `copilot-token` or the user's login (AGT-33), the copilot agent shall declare a `copilot-api` route for the credential proxy to the Copilot API GitHub names for the account (`/copilot_internal/user`'s `endpoints.api`), asked on the host at each start.
+- **AGT-45** If the host cannot ask GitHub for the account's Copilot API endpoint, or GitHub names one that is not an `https` URL on a host under `githubcopilot.com`, then the `copilot-api` route shall use `https://api.githubcopilot.com`.
+- **AGT-46** Where the run's profile's `auth` names a `copilot-token`, both Copilot routes shall add that token; where it names none and `homeMount` is on, the token of the account `copilot login` last signed in (else the only one stored), as Copilot CLI stores it as plain text in `config.json` in its config directory (no system keychain, or `"storeTokenPlaintext": true`), read for every request.
+- **AGT-47** If the copilot agent is to run Copilot CLI on the user's login (AGT-33) and `config.json` in its config directory holds no plain-text Copilot login (a system keychain holds it, or there is none), then the sandbox shall stop the start with an error message saying to sign in with `copilot login` storing the token as plain text or to pick a `copilot-token`.
+- **AGT-48** Where the copilot agent declares its routes, the copilot agent's container shall get `COPILOT_DEBUG_GITHUB_API_URL=http://127.0.0.1:47930`, `COPILOT_API_URL=http://127.0.0.1:47931` and `COPILOT_GITHUB_TOKEN=proxied-on-the-host`, so that Copilot CLI (1.0.120) sends every request of both APIs through the proxy.
+- **AGT-50** Where a plugin supplies the agent's credentials itself (`agent_auth_provide`), the run's profile sets no `auth` and `homeMount` is off, the copilot agent shall declare neither Copilot route, and its container shall get none of `COPILOT_DEBUG_GITHUB_API_URL`, `COPILOT_API_URL` and `COPILOT_GITHUB_TOKEN` from the copilot agent.
 
 ### deepseek
 
-- **AGT-52** The deepseek agent shall take its credentials from an `api-key` authentication named by `DEEPSEEK_AUTH`.
-- **AGT-53** If `DEEPSEEK_AUTH` is unset and no plugin supplies the agent's credentials, then the deepseek agent shall stop the start with an error message.
+- **AGT-52** The deepseek agent shall run DeepSeek Harness with the `api-key` authentication the run's profile's `auth` names (`DEEPSEEK_AUTH`), else with the credentials a plugin supplies (`agent_auth_provide`).
+- **AGT-53** If the run's profile sets no `auth` and no plugin supplies the agent's credentials, then the deepseek agent shall stop the start with an error message saying to pick an `api-key`.
 - **AGT-54** The deepseek agent shall run only as a web chat: it shall start `dsh --profile acp` and drive it over the Agent Client Protocol.
 - **AGT-55** If the deepseek agent is started in a terminal (run.sh without `--chat`), then it shall stop with an error message and exit status 1.
-- **AGT-56** The deepseek agent shall start a new conversation on the role's model (SET-58), else on `deepseek-v4-pro`.
-- **AGT-57** If DeepSeek Harness offers no model the role's model names, then the chat shall show a warning and keep dsh's default model.
+- **AGT-56** When the deepseek agent starts a new conversation, the deepseek agent shall start it on the role's model (SET-58), else on `deepseek-v4-pro`, where DeepSeek Harness offers a model of that name.
+- **AGT-57** If DeepSeek Harness offers no model of the name AGT-56 gives, then the chat shall show a warning naming it and keep dsh's default model.
 - **AGT-58** The deepseek agent shall run DeepSeek Harness with every tool call approved (`DSH_PERMISSION_MODE=danger-full-access`) and its telemetry off.
 - **AGT-59** The deepseek agent shall give DeepSeek Harness the briefing as its user-global instructions (`~/.agents/AGENTS.md`).
-- **AGT-60** The deepseek agent shall declare a `deepseek` route for the credential proxy to the DeepSeek API at `DEEPSEEK_API_URL` (the profile's `apiUrl`, default `https://api.deepseek.com`, a path prefix included), allowing only the paths `/anthropic/`, `/models` and `/v1/tools/` with the methods `GET`, `POST` and `DELETE`, which adds the key as `x-api-key`.
-- **AGT-66** If `DEEPSEEK_API_URL` is not an `http` or `https` URL, then the deepseek agent shall stop the start with an error message.
-- **AGT-61** The deepseek agent's container shall get `DEEPSEEK_BASE_URL=http://127.0.0.1:47940/anthropic` and `DEEPSEEK_API_KEY=proxied-on-the-host`.
-- **AGT-62** The deepseek agent shall keep the run's DeepSeek Harness home (`~/.dsh`) on the host at `~/.local/state/claude-sandbox/deepseek-home/<RUN_ID>`, until the run's session is deleted in the web UI.
+- **AGT-60** Where the run's profile's `auth` names an `api-key`, the deepseek agent shall declare a `deepseek` route for the credential proxy to the DeepSeek API at the profile's `apiUrl` (`DEEPSEEK_API_URL`, default `https://api.deepseek.com`, a path prefix included), allowing only the paths `/anthropic/`, `/models` and `/v1/tools/` with the methods `GET`, `POST` and `DELETE`, which adds the key as `x-api-key`.
+- **AGT-66** If the profile's `apiUrl` (`DEEPSEEK_API_URL`) is not an `http` or `https` URL, then the deepseek agent shall stop the start with an error message.
+- **AGT-61** Where the deepseek agent declares its `deepseek` route, the deepseek agent's container shall get `DEEPSEEK_BASE_URL=http://127.0.0.1:47940/anthropic` and `DEEPSEEK_API_KEY=proxied-on-the-host`.
+- **AGT-88** Where a plugin supplies the agent's credentials itself (`agent_auth_provide`) and the run's profile sets no `auth`, the deepseek agent shall declare no `deepseek` route, and its container shall get neither `DEEPSEEK_BASE_URL` nor `DEEPSEEK_API_KEY` from the deepseek agent.
+- **AGT-62** The deepseek agent shall keep the run's DeepSeek Harness home (`~/.dsh`) on the host at `~/.local/state/claude-sandbox/deepseek-home/<RUN_ID>`, until the run is deleted for good (AGT-79).
 - **AGT-63** When a deepseek run is resumed, the deepseek agent shall carry on the run's conversation, and start a new one if DeepSeek Harness no longer has it.
 - **AGT-64** When a deepseek run is resumed, the chat shall start without the earlier messages: DeepSeek Harness's ACP agent cannot replay them.
 
@@ -1558,6 +1558,8 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-31** The polling model shall name as its modelled sections REQUIREMENTS.md's Workspace mirror, Polling service, Plugins › The plugin interface and › The plugin interface › No bash host side, and SECURITY.md's Polling service.
 - **SPEC-32** The tokens' model shall name as its modelled sections REQUIREMENTS.md's Plugins › The plugin interface › The token interface, Plugins › token-auth, › token-auth › Choosing a role's GitHub permissions and Plugins › github, and SECURITY.md's Plugins › token-auth and Plugins › github.
 - **SPEC-33** The upstream-proxy's model shall name as its modelled sections REQUIREMENTS.md's Plugins › upstream-proxy and SECURITY.md's Plugins › upstream-proxy.
+- **SPEC-34** The agents' model shall name as its modelled sections REQUIREMENTS.md's Agents, Agents › The agent interface, › claude, › claude › MCP servers, › copilot and › deepseek, and SECURITY.md's Agents › copilot and Agents › deepseek.
+- **SPEC-35** The chat bridge's model shall name as its modelled section REQUIREMENTS.md's Agents › claude › Chat bridge.
 - **SPEC-10** When a pull request changes REQUIREMENTS.md, SECURITY.md, a model, the model check's code or its workflow, CI shall run the model check, and on no other pull request.
 - **SPEC-11** If the model check fails, then CI shall fail the pull request's check.
 - **SPEC-23** If the solver has not answered a query within 60 seconds, then the model check shall stop it and fail, naming the query's requirement IDs.

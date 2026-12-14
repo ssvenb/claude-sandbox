@@ -14,9 +14,11 @@ MASKED = "(saved, not shown)"
 
 
 def stored_auth():
-    """Your authentications as they are in their file ({} without one). Unlike auth.load, a file
-    others may read is taken too: saving it here makes it yours alone."""
+    """Your authentications as they are in their file ({} without one). Refused, as auth.load
+    refuses it, while its group or others have any permission on it (AUTH-05)."""
     path = auth.auth_file(os.environ)
+    if path.exists() and path.stat().st_mode & 0o077:
+        raise ValueError(f"{path} holds keys and tokens: make it readable by you alone (chmod 600 {path})")
     try:
         entries = json.loads(path.read_text())
     except FileNotFoundError:

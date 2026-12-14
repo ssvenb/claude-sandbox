@@ -108,6 +108,14 @@ def test_an_after_sign_in_hook_that_fails_leaves_the_agent_signed_in(agent, tmp_
     assert signin.after_sign_in("a") is False
 
 
+def test_a_failing_after_sign_in_hook_is_reported_naming_the_agent_and_the_message(agent, tmp_path, capsys):
+    """AGT-81: the report names the agent and the exception's message, not a bare failure."""
+    agent_py(tmp_path, "a", "api.after_sign_in(lambda: (_ for _ in ()).throw(RuntimeError('no login')))")
+    assert signin.after_sign_in("a") is False
+    said = capsys.readouterr().err
+    assert "a:" in said and "no login" in said and "after-sign-in" in said
+
+
 def test_an_agents_sign_in_check_is_its_signed_in_command_exiting_0(agent, tmp_path, monkeypatch):
     (tmp_path / "agents/a/agent.json").write_text(json.dumps({"signedIn": ["cli", "status"]}))
     agent.write_text('#!/bin/sh\n[ -e "$0.in" ]\n')

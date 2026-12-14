@@ -69,6 +69,16 @@ def test_set_takes_only_the_names_settings_are_read_from(sb):
         config.apply_settings(env, config.load_project(env), {"NOT_A_SETTING": "1"})
 
 
+@pytest.mark.parametrize("var", ["GH_APP_ID", "GH_PRIVATE_KEY_FILE", "GCP_VM_SERVICE_ACCOUNT"])
+def test_AUTH_26_set_of_a_variable_an_authentication_fills_is_refused_naming_it(sb, var):
+    """AUTH-26: a variable an auth setting (gcp-vm's) or a kind (token-auth's) fills is set from
+    the entry alone, never by --set; an enabled plugin's or not."""
+    env = sb._env({})
+    with pytest.raises(driver.Die, match=f"--set {var}:.*authentication"):
+        config.apply_settings(env, config.load_project(env), {var: "forged"})
+    assert var not in env
+
+
 def test_your_environment_sets_nothing(sb):
     """Neither an export nor a .env: a setting's variable, or one an authentication fills, is
     dropped from what run.sh starts with; the rest of your environment stays."""

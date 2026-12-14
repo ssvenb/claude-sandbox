@@ -9,6 +9,12 @@ from support.harness import driver
 from interfaces.driver.host import config, scopes
 
 
+@pytest.fixture(autouse=True)
+def settings_dir(sb):
+    """The settings directory (SET-31) is the test's own directory: sb.config writes its files there."""
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
+
+
 @pytest.fixture
 def owners(sb):
     return config.declared(sb.env)
@@ -140,14 +146,13 @@ def test_the_groups_are_the_systems_names():
 # --- load_project: the run's configuration ---------------------------------------------------
 
 def files(sb, project=None, roles=None, system=None, groups=None):
-    """The run's files: the project's, the roles, the system's, and `groups`, {name: its settings}."""
-    for name, data, var in (("project.json", project, "PROJECT_CONFIG_FILE"), ("roles.json", roles, "SANDBOX_ROLES_FILE"),
-                            ("settings.json", system, "SANDBOX_SETTINGS_FILE")):
+    """The run's files: the project's, the roles, the system's, and `groups`, {name: its settings}; the
+    last three in the settings directory (SET-31), sb.tmp."""
+    sb.env["PROJECT_CONFIG_FILE"] = str(sb.tmp / "project.json")
+    for name, data in (("project.json", project), ("roles.json", roles), ("settings.json", system)):
         path = sb.tmp / name
         if data is not None:
             path.write_text(json.dumps(data))
-        sb.env[var] = str(path)
-    sb.env["SANDBOX_GROUPS_DIR"] = str(sb.tmp / "groups")
     (sb.tmp / "groups").mkdir(exist_ok=True)
     for name, data in (groups or {}).items():
         (sb.tmp / "groups" / f"{name}.json").write_text(json.dumps(data))
@@ -276,12 +281,17 @@ def test_the_systems_settings_hold_only_system_keys(sb):
         config.load_project(sb._env({}))
 
 
-def test_the_files_are_next_to_the_authentications_by_default(sb):
-    env = {"HOME": "/home/u"}
-    assert (str(scopes.roles_file(env)), str(scopes.system_file(env))) == (
-        "/home/u/.config/claude-sandbox/roles.json", "/home/u/.config/claude-sandbox/settings.json")
-    assert str(scopes.roles_file({**env, "XDG_CONFIG_HOME": "/x", "SANDBOX_ROLES_FILE": ""})) == "/x/claude-sandbox/roles.json"
-    assert str(scopes.system_file({"SANDBOX_SETTINGS_FILE": "/s.json"})) == "/s.json"
+def test_the_files_are_in_the_settings_directory_at_their_fixed_names(sb):
+    """SET-31: SANDBOX_SETTINGS_DIR, default ~/.config/claude-sandbox; XDG_CONFIG_HOME,
+    SANDBOX_ROLES_FILE, SANDBOX_SETTINGS_FILE and SANDBOX_GROUPS_DIR name nothing."""
+    env = {"HOME": "/home/u", "XDG_CONFIG_HOME": "/x", "SANDBOX_ROLES_FILE": "/r.json", "SANDBOX_SETTINGS_FILE": "/s.json",
+           "SANDBOX_GROUPS_DIR": "/g"}
+    assert (str(scopes.roles_file(env)), str(scopes.system_file(env)), str(scopes.group_file(env, "w"))) == (
+        "/home/u/.config/claude-sandbox/roles.json", "/home/u/.config/claude-sandbox/settings.json",
+        "/home/u/.config/claude-sandbox/groups/w.json")
+    env["SANDBOX_SETTINGS_DIR"] = "/d"
+    assert (str(scopes.roles_file(env)), str(scopes.system_file(env)), str(scopes.group_file(env, "w"))) == (
+        "/d/roles.json", "/d/settings.json", "/d/groups/w.json")
 
 
 # --- the agent's profiles (SET-45..52, SET-54) ------------------------------------------------

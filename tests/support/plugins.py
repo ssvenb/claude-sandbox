@@ -24,7 +24,8 @@ from services.poll.host import daemon
 @pytest.fixture
 def github(sb):
     """A fake GitHub API for the github plugin's github.py (GITHUB_API_URL), and a GitHub App whose minter
-    (.mint, token-auth's github-app/mint.py in a copy of the plugins, PLUGIN_ROOT) says token "tok":
+    (.mint, token-auth's github-app/mint.py in a copy of the plugins, sb.tmp/plugins, the test's
+    checkout's: Sandbox.own_checkout) says token "tok":
     the authentication "coder" (auth.json, its key in place), which a role's `tokens` or a group's
     `pollTokens` may name. Set .open/.merged/.issues/.branches (entries as `gh … --json` gives them;
     .branch_pages to page them), .fail (a status to answer with); read .requests: (method, path,
@@ -83,7 +84,8 @@ def github(sb):
     key.parent.mkdir(parents=True, exist_ok=True)
     key.write_text("-----BEGIN RSA PRIVATE KEY-----\nsecret\n")
     api.key = key
-    sb.env.update(PLUGIN_ROOT=str(plugins), SANDBOX_AUTH_FILE=str(file))
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
+    api.checkout = sb.own_checkout(plugins_dir=plugins)
     yield api
     server.shutdown()
 
@@ -118,8 +120,12 @@ def view_of(env: dict, project: str = "project") -> dict:
 
 def view_env(sb, env: dict) -> dict:
     """sb's environment as the polling service's jobs have it for sb's project ("project" of the
-    projects directory sb.tmp), with `env`."""
-    merged = sb._env({"SANDBOX_PROJECTS_DIR": str(sb.tmp), **env})
+    settings directory's projects/: the project file sb.config wrote), with `env`."""
+    merged = sb._env(env)
+    projects = host_config.projects_dir(merged)
+    if "PROJECT_CONFIG_FILE" in merged and not (projects / "project.json").exists():
+        projects.mkdir(parents=True, exist_ok=True)
+        (projects / "project.json").symlink_to(merged["PROJECT_CONFIG_FILE"])
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         merged.pop(name, None)
     return merged
@@ -138,8 +144,8 @@ def viewed(sb):
 
 @pytest.fixture
 def hosted(sb):
-    """`hosted(names, **env)`: the run's host stage over those plugins (each enabled, from PLUGIN_ROOT,
-    else the checkout's), the project's configuration loaded and its settings applied as run.sh
+    """`hosted(names, **env)`: the run's host stage over those plugins (each enabled, from the
+    checkout's plugins, or the test's: Sandbox.roots), the project's configuration loaded and its settings applied as run.sh
     does first (run.sh's authentications: pass their variables): its Stage, every host stage and
     the first mint done. A refusing stage raises Die, its exit hooks run, what it said on stderr as
     run.sh says it. `agent_home=True`: the run's agent's home stage first (its agent.py's on_home)."""
@@ -147,7 +153,7 @@ def hosted(sb):
 
     def run(names, agent_home=False, **env):
         env = sb._env(env)
-        root = Path(env.get("PLUGIN_ROOT") or REPO / "plugins")
+        root = plugin_interface.plugin_root()
         project = host_config.load_project(env)
         host_config.apply_settings(env, project)
         enabled = [p for p in plugin_interface.discover(root) if p.name in names.split()]
@@ -230,7 +236,7 @@ def register(api):
 
 @pytest.fixture
 def polled(sb):
-    """A project, "project" of the projects directory sb.tmp, with plugins in priority order: lister
+    """A project, "project" of the settings directory's projects/ (sb.tmp/projects), with plugins in priority order: lister
     (a source "pulls", an action "close", a command), tier (ties by branch, a source "listed" every
     120 s listing a section, an action "sweep"), broken (register raises). What the polling service's jobs and service are run with: sb.env, as updated here.
     `.write(name, file, text)` rewrites a plugin's file."""
@@ -239,11 +245,15 @@ def polled(sb):
         (root / name).mkdir(parents=True)
         (root / name / "plugin.json").write_text(json.dumps({"priority": priority}))
         (root / name / file).write_text(text)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # where sb.config writes the sandbox's files (SET-31)
     sb.config({"plugins": {name: {"enabled": True} for name in POLLED} | {"lister": {"enabled": True, "greeting": "hello"}}})
-    sb.env.update(PLUGIN_ROOT=str(root), LOG=str(sb.tmp / "log"), SANDBOX_PROJECTS_DIR=str(sb.tmp))
+    sb.env.update(LOG=str(sb.tmp / "log"))
+    (sb.tmp / "projects").mkdir(exist_ok=True)
+    (sb.tmp / "projects/project.json").symlink_to(sb.tmp / "project.json")  # the project "project"
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
+    sb.own_checkout(plugins_dir=root)
 
     def write(name, file, text):
         (root / name / file).write_text(text)
-    return types.SimpleNamespace(root=root, write=write, file=sb.tmp / "project.json", log=sb.tmp / "log")
+    return types.SimpleNamespace(root=root, write=write, file=sb.tmp / "projects/project.json", log=sb.tmp / "log")

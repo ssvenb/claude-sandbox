@@ -14,7 +14,7 @@ from interfaces.driver.host import config as project_config
 
 def projects(directory):
     """The configured projects' names, a file each in `directory`."""
-    return project_config.project_names(project_config.projects_dir({"SANDBOX_PROJECTS_DIR": str(directory)}))
+    return project_config.project_names(directory)
 
 
 def config_file(project):

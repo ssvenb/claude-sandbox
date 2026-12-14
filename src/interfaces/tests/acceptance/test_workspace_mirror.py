@@ -2,9 +2,9 @@
 MIR-08, MIR-10, MIR-11), and › Plugins › The plugin interface, a run's part (PLG-16, PLG-22, PLG-24,
 PLG-26, PLG-32, PLG-39).
 
-Through a run end to end as a driver starts one (the driver interface's runs.command(), with
---run-id or --resume), against the stand-in docker, with plugin.py plugins of the test's own (the
-`sandbox` fixture's). What a plugin's hook saw, it prints on the run's output as `SAW <what> <value>`."""
+Through a run end to end as a driver starts one (the driver interface's run, with --run-id or
+--resume), against the stand-in docker, with plugin.py plugins of the test's own in a checkout of
+its own (the `sandbox` fixture's: SEC-28), the run started from that checkout. What a plugin's hook saw, it prints on the run's output as `SAW <what> <value>`."""
 import datetime
 import json
 import os
@@ -14,7 +14,6 @@ import subprocess
 import pytest
 from support.harness import FakeDocker
 
-from interfaces.driver.host import runs
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 
@@ -48,7 +47,7 @@ def run(sandbox, sb):
         e = sb._env(env)
         for name in ("RUN_ID", "RUN_DATE", "RESUME"):
             e.pop(name, None)  # the driver interface's to give: --run-id, --resume, the day
-        done = subprocess.run([*runs.command(), *args], cwd=sb.cwd, env=e, capture_output=True, text=True, timeout=180, check=False)
+        done = subprocess.run([*sandbox.command, *args], cwd=sb.cwd, env=e, capture_output=True, text=True, timeout=180, check=False)
         done.saw = {}
         for line in done.stdout.splitlines():
             if line.startswith("SAW "):
@@ -238,7 +237,7 @@ def test_PLG_39_a_plugin_enabled_for_a_run_with_a_bash_host_side_stops_it_naming
     is its plugin.py; the file never runs."""
     run.sandbox.plugin("old", "def register(api):\n    pass\n")
     ran = sb.tmp / "bash-ran"
-    script = sb.tmp / "plugins/old" / bash
+    script = run.sandbox.plugins / "old" / bash
     script.write_text(f"#!/bin/sh\ntouch {ran}\n")
     script.chmod(0o755)
     done = run(enabled("old"), "--run-id", "b1b2c6")
@@ -257,7 +256,7 @@ def register(api):
     api.server(["./tool.sh"])
     api.on_status(["./tool.sh"])
 ''')
-    tool = sb.tmp / "plugins/decl/tool.sh"
+    tool = run.sandbox.plugins / "decl/tool.sh"
     tool.write_text(f"#!/bin/sh\necho ran >> {ran}\necho '{{}}'\n")
     tool.chmod(0o755)
     done = run(enabled("decl"), "--run-id", "b1b2c7")

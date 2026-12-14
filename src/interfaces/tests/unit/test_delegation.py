@@ -14,11 +14,13 @@ def test_a_driver_speaks_the_services_contract_through_its_interface():
 
 
 def test_a_groups_projects_are_those_whose_file_names_it(tmp_path):
+    projects = tmp_path / "projects"  # of the settings directory (SET-31)
+    projects.mkdir()
     for name, own in {"app": {"group": "work"}, "api": {"group": "work"}, "blog": {"group": "home"}, "none": {}}.items():
-        (tmp_path / f"{name}.json").write_text(json.dumps(own))
-    (tmp_path / "broken.json").write_text("{")
-    (tmp_path / "list.json").write_text("[]")
-    env = {"SANDBOX_PROJECTS_DIR": str(tmp_path)}
+        (projects / f"{name}.json").write_text(json.dumps(own))
+    (projects / "broken.json").write_text("{")
+    (projects / "list.json").write_text("[]")
+    env = {"SANDBOX_SETTINGS_DIR": str(tmp_path)}
     assert delegation.projects(env, "work") == ["api", "app"]
     assert delegation.projects(env, "home") == ["blog"] and delegation.projects(env, "other") == []
     assert [config.project_group(env, n) for n in ("app", "none", "broken", "list", "missing")] == ["work", "", "", "", ""]
@@ -27,8 +29,8 @@ def test_a_groups_projects_are_those_whose_file_names_it(tmp_path):
 def test_the_roles_are_named_and_described_and_none_without_a_readable_file(tmp_path):
     roles = tmp_path / "roles.json"
     roles.write_text(json.dumps({"coder": {"label": "Coder", "description": "Opens pull requests", "briefing": "x"}, "lead": {}}))
-    assert delegation.roles({"SANDBOX_ROLES_FILE": str(roles)}) == {
+    assert delegation.roles({"SANDBOX_SETTINGS_DIR": str(tmp_path)}) == {
         "coder": {"label": "Coder", "description": "Opens pull requests"}, "lead": {"label": "lead", "description": ""}}
     roles.write_text("[]")
-    assert delegation.roles({"SANDBOX_ROLES_FILE": str(roles)}) == {}
+    assert delegation.roles({"SANDBOX_SETTINGS_DIR": str(tmp_path)}) == {}
 

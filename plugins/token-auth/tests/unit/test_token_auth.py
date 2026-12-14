@@ -58,7 +58,7 @@ def root(sb):
         '#!/bin/sh\necho "gh${*:+ $*} $GH_APP_ID $GH_PRIVATE_KEY_FILE $GH_HOST $GH_ACCESS ${GH_PERMISSIONS:-none} ${REPO_URL:-norepo}"\n')
     (root / "token-auth/gcp-service-account/mint.py").write_text(
         '#!/bin/sh\necho "ya29 $GCP_SERVICE_ACCOUNT ${GCP_CREDENTIAL_FILE:-none}"\n')
-    sb.env["PLUGIN_ROOT"] = str(root)
+    sb.roots(plugins_dir=root)  # the checkout's, for this test (SEC-28)
     return root
 
 
@@ -101,7 +101,7 @@ def test_a_github_app_entrys_old_username_is_no_field_and_fills_nothing(sb):
     file.parent.mkdir(parents=True)
     file.write_text(json.dumps({"coder": {"type": "github-app", "appId": "7", "username": "bot"}}))
     file.chmod(0o600)
-    assert auth.types({"PLUGIN_ROOT": str(REPO / "plugins"), "AGENT_ROOT": str(REPO / "agents")})["github-app"]["optional"] == ("host",)
+    assert auth.types({})["github-app"]["optional"] == ("host",)
     found = {p.name: p for p in plugins.discover(REPO / "plugins")}
     env = {"HOME": str(sb.home), "GH_AUTH": "coder"}
     assert auth.apply_auth(env, [("token-auth", found["token-auth"].settings)]) == ["coder"]

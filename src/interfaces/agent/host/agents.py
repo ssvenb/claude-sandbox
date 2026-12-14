@@ -52,13 +52,16 @@ class Agent:
     manifest: dict
 
 
-def agent_root(env: dict) -> Path:
-    return Path(env.get("AGENT_ROOT") or SANDBOX / "agents")
+ROOT = SANDBOX / "agents"  # SEC-28: the checkout's own agents, and no variable names another place
+
+
+def agent_root() -> Path:
+    return ROOT
 
 
 def resolve_agent(env: dict) -> Agent:
     name = env.get("AGENT") or "claude"
-    root = agent_root(env)
+    root = agent_root()
     # Refused naming the agents shipped, whatever the name is (SET-69).
     available = " ".join(sorted(p.parent.name for p in root.glob("*/agent.json")))
     if not re.fullmatch(r"[a-z0-9-]+", name):

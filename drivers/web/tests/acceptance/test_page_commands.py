@@ -2,12 +2,14 @@
 MIR-12, MIR-13): a plugin's page commands (api.command), as its page asks for them, through the
 server's HTTP API (GET /api/sessions/<id>/plugins/<plugin>/commands/<name>[?arg=…]).
 
-The server runs on its own, as `ui` does, with a plugin of the test's own ("pages") beside the
-repo's; a session of project "proj" resumes run 0a1b2c (run.sh fails, the session keeps its run id),
+The server runs on its own, as `ui` does, from a checkout of the test's own (SEC-28: plugin code
+runs only from the checkout the server runs from) with a plugin of the test's own ("pages") beside
+the repo's, its projects those of the settings directory (~/.config/claude-sandbox/projects, SET-31); a session of project "proj" resumes run 0a1b2c (run.sh fails, the session keeps its run id),
 whose mirror is ~/.agent-workspaces/proj-20261112-0a1b2c. Each of the plugin's commands logs that it
 ran."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -17,6 +19,8 @@ import urllib.request
 
 import pytest
 from support.harness import REPO, host_environment
+
+from acceptance.checkout import checkout
 from support.poll import leave
 from support.web import vscode_engine
 
@@ -44,10 +48,12 @@ def pages(tmp_path, ui_dist):
     """The server, project "proj" with plugin "pages" enabled, and a session resuming run 0a1b2c:
     `pages.ask(name, arg=None, run="0a1b2c")` the page command's answer (status, JSON);
     `pages.log()` what the commands logged; `pages.mirror` the run's mirror."""
-    root = tmp_path / "plugins"
-    root.mkdir()
-    for p in (REPO / "plugins").iterdir():
-        root.joinpath(p.name).symlink_to(p)
+    own = checkout(tmp_path / "checkout")
+    shutil.copytree(REPO / "drivers/web", own.root / "drivers/web",
+                    ignore=shutil.ignore_patterns("tests", "__pycache__", "node_modules"))
+    (own.root / "web").mkdir()
+    (own.root / "web/dist").symlink_to(REPO / "web/dist")  # the pages, as ui_dist built them
+    root = own.plugins
     log = tmp_path / "commands.log"
     (root / "pages").mkdir()
     (root / "pages/plugin.json").write_text(json.dumps({"title": "pages", "priority": 50}))
@@ -55,21 +61,21 @@ def pages(tmp_path, ui_dist):
     for name, body in SCRIPTS.items():
         (root / "pages" / name).write_text("#!/bin/sh\n" + body.format(log=log))
         (root / "pages" / name).chmod(0o755)
-    listing = tmp_path / "projects"
-    listing.mkdir()
+    listing = tmp_path / ".config/claude-sandbox/projects"  # the settings directory's (SET-31)
+    listing.mkdir(parents=True)
     (listing / "proj.json").write_text(json.dumps({"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git"},
                                                                                  "pages": {"enabled": True}}}))
     (tmp_path / ".config/claude-sandbox/groups").mkdir(parents=True)
     (tmp_path / ".config/claude-sandbox/groups/work.json").write_text(json.dumps({}))
     (tmp_path / ".config/claude-sandbox/roles.json").write_text(json.dumps({"coder": {}}))
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work"]}))
-    env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path), "PLUGIN_ROOT": str(root),
-           "SANDBOX_PROJECTS_DIR": str(listing), "CLAUDE_SANDBOX_BROKER": "",
+    env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": str(tmp_path),
+           "CLAUDE_SANDBOX_BROKER": "",
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/docker")}
     host_environment(tmp_path, env)
     mirror = tmp_path / ".agent-workspaces/proj-20261112-0a1b2c"
     mirror.mkdir(parents=True)
-    proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", listing],
+    proc = subprocess.Popen([sys.executable, own.root / "drivers/web/main.py", "--port", "0", "--projects", listing],
                             stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1].rstrip("/")
 

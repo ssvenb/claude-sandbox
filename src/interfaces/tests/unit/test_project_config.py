@@ -1,6 +1,7 @@
 """src/interfaces/driver/host/config.py and auth.py: the project's file, its settings and their precedence,
 and named authentications."""
 import json
+import re
 
 import pytest
 from support.harness import REPO, driver
@@ -12,6 +13,12 @@ from interfaces.driver.host import config
 from interfaces.plugin.host import plugins
 
 # --- the project's file -------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def settings_dir(sb):
+    """The settings directory (SET-31) is the test's own directory: sb.config writes its files there."""
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
+
 
 def said(*names):
     """What the host stage's environment holds of those variables, printed in a line (unset: "unset")."""
@@ -32,8 +39,8 @@ def test_malformed_project_config_fails(sb, content, message):
 def test_project_config_file_location_can_be_overridden(sb):
     other = sb.tmp / "elsewhere.json"
     other.write_text(json.dumps({"group": "g", "plugins": {"demo": {"v": "here"}}}))
-    (system := sb.tmp / "settings.json").write_text(json.dumps({"groups": ["g"]}))
-    project = config.load_project(sb._env({"PROJECT_CONFIG_FILE": other, "SANDBOX_SETTINGS_FILE": system}))
+    (sb.tmp / "settings.json").write_text(json.dumps({"groups": ["g"]}))
+    project = config.load_project(sb._env({"PROJECT_CONFIG_FILE": other}))  # settings.json: the settings directory's
     assert project.plugin_setting("demo", "v") == "here"
 
 
@@ -127,14 +134,14 @@ def test_an_auth_setting_names_an_entry_whose_fields_fill_its_owners_variables(s
     file.write_text("[]")
     with pytest.raises(driver.Die, match="must be a JSON object"):
         auth.apply_auth(env, owners)
-    assert auth.load({**env, "SANDBOX_AUTH_FILE": str(sb.tmp / "none.json")}) == {}  # no file: none configured
+    assert auth.load({**env, "SANDBOX_SETTINGS_DIR": str(sb.tmp / "none")}) == {}  # no file: none configured
 
 
 def test_an_authentications_file_must_be_a_readable_file_and_a_file_field_its_own_place(sb):
     from interfaces.driver.host import auth
     (sb.tmp / "auth.json").mkdir(mode=0o700)
     with pytest.raises(driver.Die, match="must be a JSON object"):
-        auth.load({"SANDBOX_AUTH_FILE": str(sb.tmp / "auth.json")})
+        auth.load({"SANDBOX_SETTINGS_DIR": str(sb.tmp)})
     with pytest.raises(driver.Die, match="appId is not a file of an authentication"):
         auth.file_path({"HOME": str(sb.home)}, "coder", "appId")
 
@@ -147,7 +154,8 @@ def declare(root, owner, kinds, manifest="plugin.json"):
 def test_the_authentication_types_are_those_the_plugins_and_agents_declare(sb):
     """No central list: each plugin or agent declares the types it takes, several the same one alike."""
     from interfaces.driver.host import auth
-    env = {"PLUGIN_ROOT": str(sb.tmp / "plugins"), "AGENT_ROOT": str(sb.tmp / "agents")}
+    sb.roots(plugins_dir=sb.tmp / "plugins", agents_dir=sb.tmp / "agents")  # the checkout's, for this test (SEC-28)
+    env = {}
     declare(sb.tmp / "plugins", "vault", {"vault-token": {"required": ["token"], "optional": ["roleFile"], "secrets": ["token"]}})
     declare(sb.tmp / "plugins", "mirror", {"vault-token": {"required": ["token"], "optional": ["roleFile"], "secrets": ["token"]},
                                            "plain": {}})
@@ -181,13 +189,15 @@ def test_the_repos_plugins_and_agents_declare_every_type_the_core_used_to_list()
 def test_a_malformed_authentication_type_is_refused(sb, kinds, message):
     from interfaces.driver.host import auth
     declare(sb.tmp / "plugins", "odd", kinds)
+    sb.roots(plugins_dir=sb.tmp / "plugins", agents_dir=sb.tmp / "agents")
     with pytest.raises(driver.Die, match=f"plugins/odd: authentication type .*{message}"):
-        auth.types({"PLUGIN_ROOT": str(sb.tmp / "plugins"), "AGENT_ROOT": str(sb.tmp / "agents")})
+        auth.types({})
 
 
 def test_a_type_declared_differently_twice_or_a_malformed_manifest_is_refused(sb):
     from interfaces.driver.host import auth
-    env = {"PLUGIN_ROOT": str(sb.tmp / "plugins"), "AGENT_ROOT": str(sb.tmp / "agents")}
+    sb.roots(plugins_dir=sb.tmp / "plugins", agents_dir=sb.tmp / "agents")  # the checkout's, for this test (SEC-28)
+    env = {}
     declare(sb.tmp / "plugins", "one", {"t": {"required": ["a"]}})
     declare(sb.tmp / "agents", "two", {"t": {"optional": ["a"]}}, "agent.json")
     with pytest.raises(driver.Die, match="'t' is declared differently by plugins/one and agents/two"):
@@ -202,7 +212,7 @@ def test_a_type_declared_differently_twice_or_a_malformed_manifest_is_refused(sb
 
 def test_an_entry_of_a_type_nobody_declares_is_refused(sb):
     from interfaces.driver.host import auth
-    env = {"SANDBOX_AUTH_FILE": str(sb.tmp / "auth.json")}
+    env = {"SANDBOX_SETTINGS_DIR": str(sb.tmp)}
     with pytest.raises(driver.Die, match="No plugin or agent declares the authentication type 'vault-token' \\(they declare: .*github-app"):
         auth.entry(env, "x", "vault-token", {"x": {"type": "vault-token"}})
 
@@ -239,14 +249,16 @@ def test_the_projects_are_the_json_files_of_their_directory(sb):
     for name in ("b.json", "a.json", ".hidden.json", "notes.txt"):
         (listing / name).write_text("{}")
     (listing / "dir.json").mkdir()
-    assert config.projects_dir({"SANDBOX_PROJECTS_DIR": str(listing)}) == listing
-    assert config.projects_dir({"HOME": str(sb.home)}) == sb.home / ".config/claude-sandbox/projects"
+    assert config.projects_dir({"SANDBOX_SETTINGS_DIR": str(listing.parent)}) == listing.parent / "projects"
+    assert config.projects_dir({"HOME": str(sb.home), "SANDBOX_PROJECTS_DIR": "/not/this"}) == sb.home / ".config/claude-sandbox/projects"
     assert config.project_names(listing) == ["a", "b"]
-    assert config.project_file({"SANDBOX_PROJECTS_DIR": str(listing)}, "a") == listing / "a.json"
-    for name, message in (("", "is not a project name"), (".hidden", "is not a project name"),
-                          ("x/y", "is not a project name"), ("nope", "No project 'nope': there is no")):
-        with pytest.raises(driver.Die, match=message):
-            config.project_file({"SANDBOX_PROJECTS_DIR": str(listing)}, name)
+    env = {"SANDBOX_SETTINGS_DIR": str(listing.parent)}
+    assert config.project_file(env, "a") == listing / "a.json"
+    (listing / "x").mkdir()
+    (listing / "x/y.json").write_text("{}")
+    for name in ("", ".hidden", "..", "x/y", "nope"):  # CFG-21: the message names projects/<name>.json
+        with pytest.raises(driver.Die, match=re.escape(f"No project '{name}': there is no {listing}/{name}.json")):
+            config.project_file(env, name)
 
 
 @pytest.mark.parametrize("repo, refused", [
@@ -267,7 +279,8 @@ def test_an_unreadable_manifest_declares_nothing(sb):
     for name, text in (("good", '{"settings": [{"key": "k", "env": "GOOD_K"}, "junk"]}'), ("bad", "{"), ("list", "[]")):
         (root / name).mkdir(parents=True)
         (root / name / "plugin.json").write_text(text)
-    owners = {o.where: o for o in config.declared({"PLUGIN_ROOT": str(root)})}
+    sb.roots(plugins_dir=root)
+    owners = {o.where: o for o in config.declared({})}
     assert [o.manifest for w, o in owners.items() if w[0:1] == ("plugins",)] == [{}, {"settings": [{"key": "k", "env": "GOOD_K"}, "junk"]}, {}]
     assert owners[("plugins", "good")].settings == [{"key": "k", "env": "GOOD_K"}]
     assert "GOOD_K" in config.owned_names(list(owners.values())) and "AGENT" in config.owned_names(list(owners.values()))

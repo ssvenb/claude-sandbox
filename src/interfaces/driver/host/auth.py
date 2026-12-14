@@ -1,7 +1,7 @@
 """Authentications: every identity, key and token a sandbox may use, configured once on YOUR
 machine, outside every project, each under a name:
 
-    ~/.config/claude-sandbox/auth.json        (SANDBOX_AUTH_FILE points somewhere else; chmod 600)
+    ~/.config/claude-sandbox/auth.json        (auth.json in SANDBOX_SETTINGS_DIR, SET-31; chmod 600)
     {
       "coder":    {"type": "github-app", "appId": "123456"},
       "reviewer": {"type": "github-app", "appId": "234567"},
@@ -41,6 +41,7 @@ from interfaces.agent.host.agents import agent_root
 from interfaces.plugin.host.plugins import plugin_root
 from common.host import Die
 
+from . import scopes
 from .config import expand_kinds, tostring
 
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
@@ -55,7 +56,7 @@ def types(env: dict) -> dict[str, dict[str, tuple]]:
     in "File" is a file at its own place (file_path), never a value of the entry; a secret holds a
     secret itself rather than where one is (the web UI never sends it back)."""
     found, by = {}, {}
-    for path in [*sorted(plugin_root(env).glob("*/plugin.json")), *sorted(agent_root(env).glob("*/agent.json"))]:
+    for path in [*sorted(plugin_root().glob("*/plugin.json")), *sorted(agent_root().glob("*/agent.json"))]:
         owner = f"{path.parent.parent.name}/{path.parent.name}"
         try:
             declared = json.loads(path.read_text())
@@ -116,9 +117,7 @@ def file_path(env: dict, name: str, field: str) -> Path:
 
 
 def auth_file(env: dict) -> Path:
-    return Path(env.get("SANDBOX_AUTH_FILE")
-                or Path(env.get("XDG_CONFIG_HOME") or Path(env.get("HOME") or Path.home()) / ".config")
-                / "claude-sandbox/auth.json")
+    return scopes.settings_dir(env) / "auth.json"  # SET-31: no SANDBOX_AUTH_FILE
 
 
 def load(env: dict) -> dict:

@@ -86,7 +86,7 @@ def cli(sb, state):
     auth = sb.tmp / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    sb.env.update(SANDBOX_AUTH_FILE=str(auth), XDG_STATE_HOME=str(state), SANDBOX_SESSIONS_IDLE="30", TERM="xterm")
+    sb.env.update(SANDBOX_SETTINGS_DIR=str(sb.tmp), XDG_STATE_HOME=str(state), SANDBOX_SESSIONS_IDLE="30", TERM="xterm")
     host_environment(sb.home, sb.env)
     sb.config(BASE)
     opened = []

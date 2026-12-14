@@ -175,7 +175,7 @@ def sockets_of(run) -> str:
     return mount.split(":")[0]
 
 
-@pytest.mark.parametrize("differs", [None, "routes", "REPO_URL", "SANDBOX_AUTH_FILE"])
+@pytest.mark.parametrize("differs", [None, "routes", "REPO_URL", "authentication file"])
 def test_upx_24_runs_with_the_same_routes_repository_and_authentication_file_share_one_proxy(
         proxy_sb, upx, net, still_running, differs):
     """UPX-24: the same routes, the same REPO_URL (or none), the same authentication file: the first
@@ -190,11 +190,15 @@ def test_upx_24_runs_with_the_same_routes_repository_and_authentication_file_sha
         route["allowMethods"] = ["GET"]
     elif differs == "REPO_URL":
         env["REPO_URL"] = "https://git.example/b.git"
-    elif differs == "SANDBOX_AUTH_FILE":
-        other = proxy_sb.tmp / "other-auth.json"
-        other.write_text(json.dumps({"k": {"type": "api-key", "key": "x"}}))
-        other.chmod(0o600)
-        env["SANDBOX_AUTH_FILE"] = str(other)
+    elif differs == "authentication file":
+        # Another settings directory (SET-31), its own auth.json; its other files are the project's.
+        other = proxy_sb.tmp / "other-settings"
+        other.mkdir()
+        for name in ("settings.json", "roles.json", "groups", "projects"):
+            (other / name).symlink_to(proxy_sb.tmp / name)
+        (other / "auth.json").write_text(json.dumps({"k": {"type": "api-key", "key": "x"}}))
+        (other / "auth.json").chmod(0o600)
+        env["SANDBOX_SETTINGS_DIR"] = str(other)
     answers = []
     later, _ = upx.serve(proxy_sb, route, during=lambda stage: answers.append(
         upx.ask(upx.mounted(stage) / "api.sock", target="/v1")), **env)

@@ -10,6 +10,7 @@ import time
 import pytest
 
 from interfaces.driver.host import environment, views
+from interfaces.plugin.host import plugins
 
 
 def job(sb, *argv, **env):
@@ -21,14 +22,16 @@ def job(sb, *argv, **env):
 
 
 def test_paths_are_the_processs_settings_and_projects_directories_resolved(sb, polled):
-    """POLL-22: what a client's settings directory is held to (SANDBOX_SETTINGS_DIR, by default
-    ~/.config/claude-sandbox), and the projects directory, as this environment resolves them."""
+    """POLL-22, SET-31: what a client's settings directory is held to (SANDBOX_SETTINGS_DIR, by default
+    ~/.config/claude-sandbox), and its projects/, as this environment resolves them; SANDBOX_PROJECTS_DIR
+    names nothing."""
     link = sb.tmp / "link"
     link.symlink_to(sb.tmp)
-    said = job(sb, "paths", SANDBOX_PROJECTS_DIR=str(link), SANDBOX_SETTINGS_DIR="")
-    assert said == {"ok": {"settings_dir": str((sb.home / ".config/claude-sandbox").resolve()),
-                           "projects_dir": str(sb.tmp.resolve())}}
-    assert views.identity({"HOME": str(sb.home), "SANDBOX_SETTINGS_DIR": str(link)})["settings_dir"] == str(sb.tmp.resolve())
+    said = job(sb, "paths", SANDBOX_SETTINGS_DIR=str(link), SANDBOX_PROJECTS_DIR="/not/this")
+    assert said == {"ok": {"settings_dir": str(sb.tmp.resolve()), "projects_dir": str(sb.tmp.resolve() / "projects")}}
+    assert views.identity({"HOME": str(sb.home), "SANDBOX_PROJECTS_DIR": str(link)}) == {
+        "settings_dir": str((sb.home / ".config/claude-sandbox").resolve()),
+        "projects_dir": str((sb.home / ".config/claude-sandbox/projects").resolve())}
 
 
 def test_the_catalog_lists_the_plugins_in_priority_order_with_their_sources_actions_and_files(sb, polled):
@@ -38,7 +41,7 @@ def test_the_catalog_lists_the_plugins_in_priority_order_with_their_sources_acti
     assert [p["name"] for p in said["plugins"]] == ["lister", "tier", "broken"]
     lister, tier, broken = said["plugins"]
     assert lister["actions"] == ["close"] and lister["filters"] == []
-    assert lister["declarations"]["commands"] == {"lister": {"changes": [f"{polled.root}/lister/host/changes.py", "{arg}"]}}
+    assert lister["declarations"]["commands"] == {"lister": {"changes": [f"{plugins.plugin_root()}/lister/host/changes.py", "{arg}"]}}
     assert tier["actions"] == ["sweep"] and tier["filters"][0][0] == "tie" and tier["declarations"] == {
         "commands": {}, "servers": {}, "on_status": {}}
     assert broken["notes"] == ["Plugin 'broken': register(api) failed: no App key"]
@@ -52,7 +55,7 @@ def test_the_catalog_lists_the_plugins_in_priority_order_with_their_sources_acti
 
 def test_a_project_not_of_the_projects_directory_has_no_catalog(sb, polled):
     """POLL-25: the job takes a project's name alone, never a path."""
-    assert "not a project name" in job(sb, "catalog", "../etc/passwd")["error"]
+    assert "No project '../etc/passwd'" in job(sb, "catalog", "../etc/passwd")["error"]
     assert "No project 'other'" in job(sb, "catalog", "other")["error"]
 
 
@@ -111,7 +114,7 @@ def test_a_sources_status_command_is_its_plugins_unless_it_declares_one(sb, poll
     source = "def s(view):\n    return {'on_status': ['host/notify.py', view.config('.webhook', '')]}\n"
     polled.write("lister", "plugin.py", source + "def register(api):\n    api.source('s', 60, s)\n")
     said = job(sb, "source", "project", "lister", "s", "30")["ok"]
-    assert said["on_status"] == {"lister": [f"{polled.root}/lister/host/notify.py", ""]}
+    assert said["on_status"] == {"lister": [f"{plugins.plugin_root()}/lister/host/notify.py", ""]}
     polled.write("lister", "plugin.py", source + "def register(api):\n    api.on_status(['host/declared.py'])\n    api.source('s', 60, s)\n")
     said = job(sb, "source", "project", "lister", "s", "30")["ok"]
     assert "on_status" not in said and said["notes"] == [

@@ -1,0 +1,66 @@
+"""A checkout of the test's own: a copy of this one (its driver interface, plugins and agents, the
+Dockerfile and what it copies), with plugins or agents the test adds beside the shipped ones.
+
+The sandbox runs plugin and agent code on the host only from the checkout it runs from, and honours
+no variable naming another place (SECURITY.md, SEC-28): `PLUGIN_ROOT` and `AGENT_ROOT` are not how a
+test brings a plugin or an agent of its own. A run started from the copy's driver interface
+(`.command`) is a run of that checkout, and finds what was added to it."""
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+from support.harness import REPO
+
+# What a run reads of its checkout; the copy's .venv is this one's.
+PARTS = ("src", "plugins", "agents", "drivers/cli", "Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock")
+IGNORE = shutil.ignore_patterns("__pycache__", "tests", "node_modules", ".venv", "dist")
+
+
+class Checkout:
+    def __init__(self, root: Path):
+        self.root = root
+        for part in PARTS:
+            source = REPO / part
+            if source.is_dir():
+                shutil.copytree(source, root / part, symlinks=True, ignore=IGNORE)
+            elif source.exists():
+                (root / part).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, root / part)
+        (root / "run.sh").symlink_to("drivers/cli/run.sh")
+        (root / ".venv").symlink_to(REPO / ".venv")
+        self.plugins, self.agents = root / "plugins", root / "agents"
+
+    @property
+    def command(self) -> list[str]:
+        """The argv of a run of this checkout, as a session starts it (runs.command() of its own)."""
+        return [sys.executable, str(self.root / "src/interfaces/driver/host/__main__.py")]
+
+    @property
+    def job(self) -> list[str]:
+        """The argv of a job of this checkout's driver interface, as the polling service runs it
+        (views.JOB of its own)."""
+        return [sys.executable, "-I", str(self.root / "src/interfaces/driver/host/views.py"), "job"]
+
+    def plugin(self, name: str, manifest: dict, plugin_py: str | None = None) -> Path:
+        """A plugin of this checkout's: its manifest and, where given, its plugin.py."""
+        d = self.plugins / name
+        d.mkdir()
+        (d / "plugin.json").write_text(json.dumps({"title": name, **manifest}))
+        if plugin_py is not None:
+            (d / "plugin.py").write_text(plugin_py)
+        return d
+
+    def agent(self, name: str, manifest: dict, agent_py: str) -> Path:
+        """An agent of this checkout's: its manifest and agent.py."""
+        d = self.agents / name
+        d.mkdir()
+        (d / "agent.json").write_text(json.dumps(manifest))
+        (d / "agent.py").write_text(agent_py)
+        return d
+
+
+def checkout(dest: Path) -> Checkout:
+    return Checkout(dest)

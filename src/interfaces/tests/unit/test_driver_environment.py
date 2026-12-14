@@ -31,10 +31,19 @@ def test_the_file_is_the_users_config_of_the_sandbox(home):
 
 
 def test_its_path_and_settings_win_over_those_inherited_and_a_setting_it_lacks_is_unset(home):
-    write(home, "PATH=/env/bin:/usr/bin\nSANDBOX_PROJECTS_DIR=/p a/b=c $HOME\nSANDBOX_AUTH_FILE=\n")
-    env = {"PATH": "/inherited", "SANDBOX_PROJECTS_DIR": "/old", "SANDBOX_DELEGATION_DIR": "/gone", "OTHER": "kept"}
-    assert environment.load(env) == {"PATH": "/env/bin:/usr/bin", "SANDBOX_PROJECTS_DIR": "/p a/b=c $HOME", "SANDBOX_AUTH_FILE": ""}
-    assert env == {"PATH": "/env/bin:/usr/bin", "SANDBOX_PROJECTS_DIR": "/p a/b=c $HOME", "SANDBOX_AUTH_FILE": "", "OTHER": "kept"}
+    """INST-90: PATH, SANDBOX_SETTINGS_DIR and SANDBOX_DELEGATION_DIR."""
+    write(home, "PATH=/env/bin:/usr/bin\nSANDBOX_SETTINGS_DIR=/p a/b=c $HOME\n")
+    env = {"PATH": "/inherited", "SANDBOX_SETTINGS_DIR": "/old", "SANDBOX_DELEGATION_DIR": "/gone", "OTHER": "kept"}
+    assert environment.load(env) == {"PATH": "/env/bin:/usr/bin", "SANDBOX_SETTINGS_DIR": "/p a/b=c $HOME"}
+    assert env == {"PATH": "/env/bin:/usr/bin", "SANDBOX_SETTINGS_DIR": "/p a/b=c $HOME", "OTHER": "kept"}
+
+
+def test_the_variables_that_named_a_file_of_the_settings_are_not_taken(home):
+    """INST-90, SET-31: SANDBOX_PROJECTS_DIR and SANDBOX_AUTH_FILE in the file are no settings of it."""
+    write(home, "PATH=/bin\nSANDBOX_PROJECTS_DIR=/p\nSANDBOX_AUTH_FILE=/a\n")
+    env = {}
+    environment.load(env)
+    assert env == {"PATH": "/bin"}
 
 
 def test_it_takes_nothing_but_path_and_the_sandboxs_settings(home):
@@ -45,10 +54,10 @@ def test_it_takes_nothing_but_path_and_the_sandboxs_settings(home):
 
 
 def test_a_file_without_path_keeps_the_inherited_one(home):
-    write(home, "SANDBOX_AUTH_FILE=/a\n")
+    write(home, "SANDBOX_SETTINGS_DIR=/a\n")
     env = {"PATH": "/inherited"}
     environment.load(env)
-    assert env == {"PATH": "/inherited", "SANDBOX_AUTH_FILE": "/a"}
+    assert env == {"PATH": "/inherited", "SANDBOX_SETTINGS_DIR": "/a"}
 
 
 def test_a_missing_file_is_refused_naming_it_and_install_sh(home):
@@ -100,14 +109,14 @@ def test_a_service_that_is_refused_ends_saying_why(home, capsys):
 
 def run_script(home, *argv, **env):
     return subprocess.run([sys.executable, "-I", SCRIPT, *argv], capture_output=True, text=True, timeout=30,
-                          env={"HOME": str(home), "PATH": "/inherited", "SANDBOX_AUTH_FILE": "/old", **env})
+                          env={"HOME": str(home), "PATH": "/inherited", "SANDBOX_DELEGATION_DIR": "/old", **env})
 
 
 def test_as_a_script_it_becomes_the_command_with_the_files_environment(home, tmp_path):
-    write(home, "PATH=/env/bin\nSANDBOX_PROJECTS_DIR=/p\n")
+    write(home, "PATH=/env/bin\nSANDBOX_SETTINGS_DIR=/p\n")
     show = tmp_path / "show.py"
-    show.write_text("import os, sys\nprint(sys.argv[1:], os.getpid(), os.environ['PATH'], os.environ['SANDBOX_PROJECTS_DIR'],"
-                    " 'SANDBOX_AUTH_FILE' in os.environ)\n")
+    show.write_text("import os, sys\nprint(sys.argv[1:], os.getpid(), os.environ['PATH'], os.environ['SANDBOX_SETTINGS_DIR'],"
+                    " 'SANDBOX_DELEGATION_DIR' in os.environ)\n")
     done = run_script(home, "session daemon", show, "a b")
     assert done.returncode == 0, done.stderr
     assert done.stdout.split(" ", 2)[0] == "['a"  # its arguments are the command's

@@ -278,7 +278,8 @@ def proxy_sb(sb, short_tmp, net):
                                "refresh_token": "adc"}))
     sb.env["GOOGLE_APPLICATION_CREDENTIALS"] = str(adc)
     sb.env["CLOUDSDK_CONFIG"] = str(sb.tmp / "no-gcloud")
-    sb.env["SANDBOX_AUTH_FILE"] = str(sb.tmp / "auth.json")
+    # The settings directory (SET-31): auth.json, and where sb.config writes the sandbox's files.
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
     sb.auth = lambda entries, mode=0o600: write_auth(sb, entries, mode)
     sb.auth({})
     yield sb
@@ -290,7 +291,7 @@ def proxy_sb(sb, short_tmp, net):
 
 
 def write_auth(sb, entries: dict, mode: int = 0o600) -> Path:
-    file = Path(sb.env["SANDBOX_AUTH_FILE"])
+    file = Path(sb.env["SANDBOX_SETTINGS_DIR"]) / "auth.json"  # the settings directory's (SET-31)
     file.write_text(json.dumps(entries))
     file.chmod(mode)
     return file
@@ -425,7 +426,7 @@ def run_sh(sb, short_tmp):
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}, "ds": {"type": "api-key", "key": "k"},
                                 "cp": {"type": "copilot-token", "token": "c"}}))
     auth.chmod(0o600)
-    sb.env["SANDBOX_AUTH_FILE"] = str(auth)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
 
     def run(agent: str, settings: dict | None):
         config = {"agentVersion": "1.2.3", "agent": agent,

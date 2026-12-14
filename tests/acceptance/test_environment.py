@@ -29,23 +29,24 @@ def env_file(home: Path) -> Path:
 # --- INST-88, INST-89, INST-93 (install.sh) --------------------------------------------------------
 
 def test_inst_88_install_sh_writes_path_and_the_sandboxs_settings_each_character_as_it_is(host):
-    """INST-88: PATH, and SANDBOX_PROJECTS_DIR, SANDBOX_AUTH_FILE, SANDBOX_DELEGATION_DIR where
-    install.sh's environment sets them (empty is set), one NAME=VALUE line each, as they are; no other
-    variable."""
+    """INST-88: PATH, and SANDBOX_SETTINGS_DIR and SANDBOX_DELEGATION_DIR where install.sh's environment
+    sets them (empty is set), one NAME=VALUE line each, as they are; no other variable, not those the
+    sandbox no longer honours (SET-31)."""
     host.session()
     root = drivers(host)
     odd = "/p a/b=c $HOME 'q' \"d\" %h \\e"
-    done = host.install(root=root, env={"SANDBOX_PROJECTS_DIR": odd, "SANDBOX_AUTH_FILE": "/auth.json",
-                                        "SANDBOX_DELEGATION_DIR": "", "SANDBOX_ROLES_FILE": "/not/this"})
+    done = host.install(root=root, env={"SANDBOX_SETTINGS_DIR": odd, "SANDBOX_DELEGATION_DIR": "",
+                                        "SANDBOX_PROJECTS_DIR": "/not/this", "SANDBOX_AUTH_FILE": "/not/this.json",
+                                        "SANDBOX_ROLES_FILE": "/not/this"})
     assert done.returncode == 0, done.stdout + done.stderr
     lines = env_file(host.home).read_text().split("\n")
     assert lines[-1] == ""  # each a line, ended
-    assert sorted(lines[:-1]) == sorted([f"PATH={host.stubs}:{host.system}", f"SANDBOX_PROJECTS_DIR={odd}",
-                                         "SANDBOX_AUTH_FILE=/auth.json", "SANDBOX_DELEGATION_DIR="])
+    assert sorted(lines[:-1]) == sorted([f"PATH={host.stubs}:{host.system}", f"SANDBOX_SETTINGS_DIR={odd}",
+                                         "SANDBOX_DELEGATION_DIR="])
 
 
 def test_inst_88_a_setting_install_sh_s_environment_lacks_is_not_written(host):
-    """INST-88: PATH alone where none of the three is set."""
+    """INST-88: PATH alone where neither of the two is set."""
     host.session()
     done = host.install(root=drivers(host))
     assert done.returncode == 0, done.stdout + done.stderr
@@ -87,7 +88,7 @@ def test_inst_93_install_sh_writes_the_environment_file_for_the_user_alone(host,
 
 # --- INST-140 (install.sh) ------------------------------------------------------------------------
 
-@pytest.mark.parametrize("name", ["PATH", "SANDBOX_PROJECTS_DIR", "SANDBOX_AUTH_FILE", "SANDBOX_DELEGATION_DIR"])
+@pytest.mark.parametrize("name", ["PATH", "SANDBOX_SETTINGS_DIR", "SANDBOX_DELEGATION_DIR"])
 def test_inst_140_a_line_break_in_a_value_stops_install_sh_naming_it_leaving_the_file(host, name):
     """INST-140: a value install.sh would write with a line break in it (here one that would add a
     PATH line): an error naming the variable, exit status 1, the environment file as it was."""
@@ -180,27 +181,53 @@ def start(service: str, home: Path, inherited: dict, greet=None) -> dict:
     return {"env": environ_of(got["pid"])}
 
 
+def environment_file(home: Path, env: dict) -> Path:
+    """The environment file as install.sh writes it (INST-88, INST-93): each of `env`'s lines."""
+    file = env_file(home)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("".join(f"{k}={v}\n" for k, v in env.items()))
+    file.chmod(0o600)
+    return file
+
+
 @pytest.mark.parametrize("service", SERVICES)
 def test_inst_90_each_service_takes_the_files_settings_over_those_it_inherited(home, service):
-    """INST-90: PATH and SANDBOX_PROJECTS_DIR from the file over the inherited ones; SANDBOX_AUTH_FILE,
-    which the file lacks, unset though inherited; SANDBOX_DELEGATION_DIR from the file."""
+    """INST-90: PATH, SANDBOX_SETTINGS_DIR and SANDBOX_DELEGATION_DIR from the file over the inherited ones."""
     (theirs := home / "theirs").mkdir()
+    (theirs / "projects").mkdir()
     path = f"{home}/file-bin:{os.environ['PATH']}"
-    host_environment(home, {"PATH": path, "SANDBOX_PROJECTS_DIR": str(theirs), "SANDBOX_DELEGATION_DIR": str(home / "deleg")})
-    got = start(service, home, {"SANDBOX_PROJECTS_DIR": str(home / "inherited"), "SANDBOX_AUTH_FILE": "/inherited/auth.json",
+    environment_file(home, {"PATH": path, "SANDBOX_SETTINGS_DIR": str(theirs), "SANDBOX_DELEGATION_DIR": str(home / "deleg")})
+    got = start(service, home, {"SANDBOX_SETTINGS_DIR": str(home / "inherited"),
                                 "SANDBOX_DELEGATION_DIR": str(home / "inherited-deleg")},
-                greet={"SANDBOX_PROJECTS_DIR": str(theirs)})
+                greet={"SANDBOX_SETTINGS_DIR": str(theirs)})
     assert "env" in got, got
     env = got["env"]
-    if service == "web UI server":  # what it serves, and hands its runs: the file's
-        assert f"(projects: {theirs})" in env["_said"], env["_said"]
+    if service == "web UI server":  # what it serves, and hands its runs: the file's settings directory's projects
+        assert f"(projects: {theirs / 'projects'})" in env["_said"], env["_said"]
     elif service == "delegation service":
         assert env["_said"].startswith(f"orchestrator: serving the delegation contract at {home / 'deleg'}/"), env["_said"]
         assert not (home / "inherited-deleg").exists()
     else:  # its environment, as the file made it
         assert env["PATH"] == path
-        assert env["SANDBOX_PROJECTS_DIR"] == str(theirs) and env["SANDBOX_DELEGATION_DIR"] == str(home / "deleg")
-        assert "SANDBOX_AUTH_FILE" not in env
+        assert env["SANDBOX_SETTINGS_DIR"] == str(theirs) and env["SANDBOX_DELEGATION_DIR"] == str(home / "deleg")
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_inst_90_each_service_leaves_unset_the_settings_the_file_lacks(home, service):
+    """INST-90: SANDBOX_SETTINGS_DIR and SANDBOX_DELEGATION_DIR, inherited but not in the file: unset,
+    the defaults taken (the settings directory ~/.config/claude-sandbox, SET-31)."""
+    environment_file(home, {"PATH": os.environ["PATH"]})
+    (home / ".config/claude-sandbox/projects").mkdir(parents=True, exist_ok=True)
+    got = start(service, home, {"SANDBOX_SETTINGS_DIR": str(home / "inherited"),
+                                "SANDBOX_DELEGATION_DIR": str(home / "inherited-deleg")})
+    assert "env" in got, got
+    env = got["env"]
+    if service == "web UI server":
+        assert f"(projects: {home / '.config/claude-sandbox/projects'})" in env["_said"], env["_said"]
+    elif service == "delegation service":
+        assert str(home / "inherited-deleg") not in env["_said"] and not (home / "inherited-deleg").exists(), env["_said"]
+    else:
+        assert "SANDBOX_SETTINGS_DIR" not in env and "SANDBOX_DELEGATION_DIR" not in env, env
 
 
 def unsafe(home: Path, how: str):

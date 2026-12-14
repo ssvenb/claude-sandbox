@@ -140,7 +140,7 @@ def settings(tmp_path, browser, ui_dist, github):
     key.parent.mkdir(parents=True)
     key.write_bytes(github.pem)
     key.chmod(0o600)
-    projects = tmp_path / "projects"
+    projects = home / "projects"  # the settings directory's (SET-31, WEB-06)
     projects.mkdir()
     for name, repo in (("proj", "https://localhost/acme/widgets.git"), ("other", "https://localhost/other/thing.git")):
         (projects / f"{name}.json").write_text(json.dumps({"group": "work", "plugins": {"git-workspace": {"repo": repo}}}))
@@ -149,7 +149,7 @@ def settings(tmp_path, browser, ui_dist, github):
     (tmp_path / "bin/docker").chmod(0o755)
     # The uv environment's python3 first, as install.sh puts it on the services' PATH.
     env = {"PATH": f"{tmp_path}/bin:{Path(sys.executable).parent}:/usr/bin:/bin", "HOME": str(tmp_path), "SHELL": "/bin/sh",
-           "SANDBOX_PROJECTS_DIR": str(projects), "CLAUDE_SANDBOX_BROKER": "", "SSL_CERT_FILE": str(github.ca)}
+           "CLAUDE_SANDBOX_BROKER": "", "SSL_CERT_FILE": str(github.ca)}
     host_environment(tmp_path, env)
     proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", projects],
                             stdout=subprocess.PIPE, text=True, env=env)

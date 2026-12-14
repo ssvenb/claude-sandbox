@@ -66,7 +66,7 @@ def test_the_server_serves_the_api_behind_front_on_its_socket(uvicorn, tmp_path,
     monkeypatch.delenv("SANDBOX_WEB_SUBDOMAINS", raising=False)
     server = main.serve(0, tmp_path / "projects", "127.0.0.1", ["box.vpn.example"])
     try:
-        assert os.environ["SANDBOX_PROJECTS_DIR"] == str(tmp_path / "projects")  # for every run.sh it starts
+        assert "SANDBOX_PROJECTS_DIR" not in os.environ  # every run.sh it starts finds them in SANDBOX_SETTINGS_DIR (SET-31)
         app = server.uvicorn.config.app
         assert isinstance(app, front.Front) and app.app is main.app and app.c.hosts == server.hosts == {"127.0.0.1", "localhost", "box.vpn.example"}
         assert (app.c.subdomains, app.c.projects_file, app.c.bind) == (False, tmp_path / "projects", "127.0.0.1")
@@ -96,17 +96,19 @@ def test_only_loopback_counts_as_loopback(monkeypatch):
 
 def test_projects_the_polling_service_does_not_serve_are_refused(tmp_path, monkeypatch, capsys):
     """WEB-04, WEB-235: --projects is the environment file's projects directory (here as loaded:
-    SANDBOX_PROJECTS_DIR), by any path; another one is refused, naming both."""
-    (tmp_path / "theirs").mkdir()
-    (tmp_path / "link").symlink_to(tmp_path / "theirs")
-    monkeypatch.setenv("SANDBOX_PROJECTS_DIR", str(tmp_path / "theirs"))
-    assert main.parse_args([]).projects == tmp_path / "theirs"
+    projects/ of SANDBOX_SETTINGS_DIR), by any path; another one is refused, naming both.
+    SANDBOX_PROJECTS_DIR is not honoured (SET-31)."""
+    (tmp_path / "projects").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "projects")
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))
+    monkeypatch.setenv("SANDBOX_PROJECTS_DIR", str(tmp_path / "mine"))
+    assert main.parse_args([]).projects == tmp_path / "projects"
     assert main.parse_args(["--projects", str(tmp_path / "link")]).projects == tmp_path / "link"
     with pytest.raises(SystemExit) as refused:
         main.parse_args(["--projects", str(tmp_path / "mine")])
     said = capsys.readouterr().err
     assert refused.value.code == 2 and f"--projects {tmp_path / 'mine'} is not the projects directory" in said
-    assert str(tmp_path / "theirs") in said and "WEB-235" in said
+    assert str(tmp_path / "projects") in said and "WEB-235" in said and "SANDBOX_SETTINGS_DIR" in said
 
 
 def test_a_bind_off_loopback_is_refused_without_insecure_no_login(capsys):

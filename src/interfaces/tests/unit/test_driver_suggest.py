@@ -4,16 +4,18 @@ import json
 
 import pytest
 
+from interfaces.agent.host import agents as agent_interface
 from interfaces.driver.host import suggest
+from interfaces.plugin.host import plugins as plugin_interface
 
 
 @pytest.fixture
-def world(tmp_path):
-    plugins, projects, config = tmp_path / "plugins", tmp_path / "projects", tmp_path / "config"
+def world(tmp_path, monkeypatch):
+    plugins, config = tmp_path / "plugins", tmp_path / "config"
+    projects = config / "claude-sandbox/projects"  # the settings directory's (SET-31)
     (plugins / "p").mkdir(parents=True)
     (plugins / "git").mkdir()
-    projects.mkdir()
-    (config / "claude-sandbox").mkdir(parents=True)
+    projects.mkdir(parents=True)
     (plugins / "git/plugin.json").write_text(json.dumps({"enabledBy": "settings", "settings": [
         {"key": "repo", "env": "REPO_URL", "type": "string"}]}))
     (plugins / "p/plugin.json").write_text(json.dumps({
@@ -29,8 +31,10 @@ def world(tmp_path):
     auth = config / "claude-sandbox/auth.json"
     auth.write_text(json.dumps({"bot": {"type": "x", "id": "42"}}))
     auth.chmod(0o600)
-    return {"PLUGIN_ROOT": str(plugins), "AGENT_ROOT": str(tmp_path / "agents"), "SANDBOX_PROJECTS_DIR": str(projects),
-            "XDG_CONFIG_HOME": str(config), "HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "X_ID": "from your shell"}
+    monkeypatch.setattr(plugin_interface, "ROOT", plugins)  # the checkout's, for this test (SEC-28)
+    monkeypatch.setattr(agent_interface, "ROOT", tmp_path / "agents")
+    return {"SANDBOX_SETTINGS_DIR": str(config / "claude-sandbox"), "HOME": str(tmp_path), "PATH": "/usr/bin:/bin",
+            "X_ID": "from your shell"}
 
 
 def test_it_is_asked_with_the_groups_repos_and_the_entrys_authentication(world):

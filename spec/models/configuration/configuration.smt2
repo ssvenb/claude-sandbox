@@ -1,0 +1,258 @@
+; The configuration's model (SPEC-28): which project file one run of the sandbox takes, or why it is
+; refused; whether a plugin runs, is skipped or aborts the run, and whether it goes into the image;
+; the branch the run's branch is cut from and the one its pull requests target; and what the
+; permissions plugin grants, as clauses "condition over situation variables → outcome values".
+; FORMAL_MODEL.md says how it is read.
+;
+; A situation is one start of the sandbox's run, whichever driver started it: `--project`, `--group`
+; and `PROJECT_CONFIG_FILE` as given; the project file's keys (its group, a setting in the wrong file,
+; its repo); one plugin, with its manifest (enabled by a switch or by its settings, its
+; `requiredAgent`), its `enabled` and whether any of its settings is set in the run's configuration
+; (the project file, the group's, the role's, laid side by side); the role's `targetBranch` for the
+; group, the project's `roleTargetBranch` and git-workspace's settings; the permissions plugin's
+; settings; one variable of the run's environment and one place a setting might come from. Refusals
+; and aborts are the outcome `run`; which comes first is no matter here, and no requirement of these
+; sections says the run goes on, so `run` need not be decided.
+
+(sections
+  "REQUIREMENTS.md: Configuration › Project file"
+  "REQUIREMENTS.md: Configuration › Plugin access to configuration"
+  "REQUIREMENTS.md: Settings › Target branch"
+  "REQUIREMENTS.md: Settings › Plugin settings"
+  "REQUIREMENTS.md: Settings › Environment"
+  "REQUIREMENTS.md: Plugins › Enabling plugins"
+  "REQUIREMENTS.md: Plugins › permissions"
+  "SECURITY.md: Plugins › permissions")
+
+; --- the situation: how the run was started --------------------------------------------------------------
+
+; run.sh's arguments: `--project`, `--group`, both, or neither.
+(declare-datatype Start ((st-project) (st-group) (st-both) (st-neither)))
+(declare-const start Start)
+(declare-const named-ok Bool)    ; --project's name is a file <name>.json of the projects directory
+(declare-const group-ok Bool)    ; --group's name is one of the system's `groups`
+(declare-const pcf Bool)         ; PROJECT_CONFIG_FILE is set
+(declare-const pcf-ok Bool)      ; ... to a file
+(assert (=> (not pcf) (not pcf-ok)))
+
+(define-fun by-project () Bool (and (= start st-project) named-ok))
+(define-fun by-env () Bool (and (= start st-neither) pcf pcf-ok))
+(define-fun pfile () Bool (or by-project by-env))                   ; a project file is the run's
+(define-fun group-run () Bool (and (= start st-group) group-ok))    ; the project group's own run
+
+; --- the situation: the project file's keys ---------------------------------------------------------------
+
+; Its `group`: none, one of the system's `groups`, or another name.
+(declare-datatype FileGroup ((fg-none) (fg-known) (fg-unknown)))
+(declare-const file-group FileGroup)
+(assert (=> (not pfile) (= file-group fg-none)))
+(declare-const misplaced Bool)   ; a file of the configuration sets a key its owner declares for another (CFG-18)
+
+; The repo (git-workspace's `repo`): none, a git URL, or something else (a path on this machine).
+(declare-datatype Repo ((r-none) (r-url) (r-path)))
+(declare-const repo Repo)
+(assert (=> (not pfile) (= repo r-none)))   ; a group's run has no repo (CFG-22)
+(define-fun has-repo () Bool (= repo r-url))
+
+; --- the situation: one plugin ----------------------------------------------------------------------------
+
+(declare-datatype PName ((git-workspace) (token-auth) (permissions) (virtualization) (project-setup)
+                         (upstream-proxy) (github) (switched)))   ; switched: any other plugin
+(declare-const pname PName)
+; Enabled by its settings (`"enabledBy": "settings"`), as the manifests have it: PLG-05's list.
+(define-fun by-settings () Bool
+  (or (= pname git-workspace) (= pname token-auth) (= pname permissions) (= pname virtualization)
+      (= pname project-setup) (= pname upstream-proxy)))
+; Its `enabled` in the run's configuration: unset (absent, null or ""), on, off, or anything else.
+(declare-datatype Switch ((sw-unset) (sw-on) (sw-off) (sw-bad)))
+(declare-const sw Switch)
+(declare-const configured Bool)  ; the configuration gives one of its settings a non-empty value (PLG-04)
+; Its `requiredAgent`: none, the running agent, or another one.
+(declare-datatype Required ((ra-none) (ra-match) (ra-other)))
+(declare-const ra Required)
+(assert (=> by-settings (= ra ra-none)))   ; PLG-05's plugins are each available for any agent
+
+(define-fun switched-on () Bool (ite by-settings (and configured (= sw sw-unset)) (= sw sw-on)))
+(define-fun plugin-runs () Bool (and switched-on (not (= ra ra-other))))
+
+; --- the situation: the target branch and git-workspace ---------------------------------------------------
+
+; The role's `targetBranch` for the project's group: unset, a name, or a name with `{branch}`.
+(declare-datatype Target ((tb-unset) (tb-plain) (tb-braced)))
+(declare-const role-tb Target)
+(declare-const rtb Bool)         ; the project's `roleTargetBranch` (default true)
+(assert (=> (not pfile) rtb))
+(define-fun role-target () Bool (and rtb (not (= role-tb tb-unset))))   ; the target is the role's
+
+(declare-const base-set Bool)    ; the project's git-workspace `baseBranch`
+(declare-const name-set Bool)    ; the group's git-workspace `userName` / `userEmail`
+(declare-const prefix-set Bool)  ; the group's git-workspace `branchPrefix`
+(declare-datatype Guard ((bg-unset) (bg-on) (bg-off)))
+(declare-const bg Guard)         ; the group's git-workspace `branchGuard` (default on)
+(declare-const gw-other Bool)    ; git-workspace has a setting set besides its repo
+(assert (=> (not pfile) (not base-set)))
+(assert (=> (or base-set name-set prefix-set (not (= bg bg-unset))) gw-other))
+(declare-const gw-sw Bool)       ; git-workspace is given an `enabled` (PLG-43 aborts the run)
+(define-fun gw-runs () Bool (and (or (not (= repo r-none)) gw-other) (not gw-sw)))
+(assert (=> (= pname git-workspace) (and (= configured (or (not (= repo r-none)) gw-other))
+                                         (= gw-sw (not (= sw sw-unset))))))
+(declare-const manifest-prefix Bool)   ; the agent's manifest names a `branchPrefix`
+
+(declare-const new-branch Bool)  ; the run starts a new branch of its own (no --branch, not resumed onto one)
+(declare-const pr Bool)          ; a forge plugin opens a pull request on the run's repo naming no base
+
+; --- the situation: the permissions plugin ----------------------------------------------------------------
+
+(declare-datatype Flag ((f-unset) (f-true) (f-false)))
+(declare-const sudo Flag)        ; `.sudo`
+(declare-const home Flag)        ; `.homeInstalls`
+(declare-datatype Tools ((t-none) (t-valid) (t-invalid)))
+(declare-const tools Tools)      ; `.tools`: none (unset or []), allowed tools, or anything else
+(declare-const lacks Bool)       ; the image lacks a tool `.tools` lists
+(assert (=> (not (= tools t-valid)) (not lacks)))
+(assert (=> (= pname permissions)
+            (= configured (or (not (= sudo f-unset)) (not (= tools t-none)) (not (= home f-unset))))))
+(define-fun perm () Bool (and (= pname permissions) plugin-runs))   ; the permissions plugin runs
+
+; --- the situation: plugin access, the environment, a setting's source ------------------------------------
+
+(declare-const key-set Bool)     ; the file, the plugin's section and the key plugin_config asks for exist
+
+; A variable of the run's environment: the directory of its files (SANDBOX_SETTINGS_DIR),
+; PROJECT_CONFIG_FILE, one the web UI sets (SANDBOX_WEB_*), or any other.
+(declare-datatype EnvVar ((ev-file) (ev-pcf) (ev-web) (ev-other)))
+(declare-const ev EnvVar)
+; Where a value of a setting is found: a file of the configuration, the run's --set, the sandbox's
+; own directory, a .env file, the environment.
+(declare-datatype Source ((src-files) (src-set) (src-own-dir) (src-dotenv) (src-env)))
+(declare-const source Source)
+
+; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -------------------------------------------------------
+
+(outcome run (refused) false)
+(outcome project-file (named env none refused) true)
+(outcome workspace (empty cloned) (not (= repo r-path)))
+(outcome host-clone (none) false)
+(outcome config-value (value fallback) true)
+
+(outcome plugin (runs off) true)
+(outcome kept (settings) false)
+(outcome image (in out) true)
+
+(outcome target (role repo-default) true)
+(outcome target-var (handed none) true)
+(outcome target-name (expanded) false)
+(outcome target-required (no) false)
+(outcome cut (base target origin-head) (and has-repo new-branch gw-runs))
+(outcome pr-base (target repo-default) (and has-repo pr))
+(outcome identity (set prefix manifest) gw-runs)
+(outcome prefix (set manifest dir) gw-runs)
+(outcome guard (on) false)
+
+(outcome sudo-grant (all tools none) (and perm (not (= tools t-invalid))))
+(outcome home-installs (on off) perm)
+(outcome tool-built (in) false)
+
+(outcome env-taken (taken ignored) true)
+(outcome setting-from (taken ignored) true)
+
+; --- Configuration › Project file -------------------------------------------------------------------------
+
+(not-modelled CFG-01@9d6ceaae6784 "a standalone fact: where a project's settings are read from and how the file is laid out")
+(clause CFG-02@79a74e7bb353 (or (= source src-files) (= source src-set)) (setting-from taken))
+(clause CFG-02@79a74e7bb353 (not (or (= source src-files) (= source src-set))) (setting-from ignored))
+(clause CFG-03@65dca6744564 by-project (project-file named))
+(clause CFG-21@b561ba550217 (and (= start st-project) (not named-ok)) (project-file refused) (run refused))
+(clause CFG-22@fa2e87853751 group-run (project-file none))
+(clause CFG-23@bcd622c853d9 (and (= start st-group) (not group-ok)) (project-file refused) (run refused))
+(clause CFG-24@5b7a4dbbded8 (= start st-both) (project-file refused) (run refused))
+(not-modelled CFG-04@76f18ecdfca1 "a standalone fact: which setting is the repo (the situation's repo)")
+(clause CFG-05@89c6f92bf9f6 (= repo r-none) (workspace empty))
+(clause CFG-08@cc64e4dec28b (= repo r-path) (run refused))
+(clause CFG-09@a78c1d338cc2 has-repo (host-clone none))
+(clause CFG-16@60b0b3772724 has-repo (workspace cloned))
+(clause CFG-20@0324c5669425 (and (= start st-neither) (not pcf)) (project-file refused) (run refused))
+(clause CFG-11@26d38b41852d by-env (project-file env))
+(clause CFG-25@090084ff02da (and (= start st-neither) pcf (not pcf-ok)) (project-file refused) (run refused))
+(not-modelled CFG-12@af6670d4841d "a standalone fact: what a project file may leave out; CFG-19 refuses one without a group")
+(not-modelled CFG-17@e9f821c91b36 "a standalone fact: CFG-15 gives a plugin its fallback where there is no project file")
+(not-modelled CFG-13@e6bf8b5782b4 "a standalone fact: what crosses into the container, no outcome of the configuration")
+(clause CFG-18@4083363f8416 misplaced (run refused))
+(clause CFG-19@11bbeeabcd5c (and pfile (not (= file-group fg-known))) (run refused))
+
+; --- Configuration › Plugin access to configuration -------------------------------------------------------
+
+(clause CFG-14@33a7affc3666 key-set (config-value value))
+(clause CFG-15@363b76553e96 (not key-set) (config-value fallback))
+
+; --- Settings › Target branch -----------------------------------------------------------------------------
+
+(clause SET-13@5f9845246a54 role-target (target role))
+(clause SET-13@5f9845246a54 (= role-tb tb-unset) (target repo-default))
+(clause SET-37@7200723e2345 role-target (target-var handed))
+(clause SET-37@7200723e2345 (not role-target) (target-var none))
+(clause SET-15@888e8a66d0d6 (and has-repo pr role-target) (pr-base target))
+(clause SET-15@888e8a66d0d6 (and has-repo pr (not role-target)) (pr-base repo-default))
+(clause SET-16@b72f0a59503c (and role-target (= role-tb tb-braced) gw-runs) (target-name expanded))
+(clause SET-38@7eaa74556579 (and role-target (= role-tb tb-braced)) (target-required no))
+(clause SET-17@3ec9713de153 (not rtb) (target repo-default))
+
+; --- Settings › Plugin settings ---------------------------------------------------------------------------
+
+(not-modelled SET-19@551d778e4e19 "the shape of a token entry: the tokens' model's (TOK-03, TOK-38)")
+(not-modelled SET-65@a94b65fe03b0 "the shape of a token entry: the tokens' model's (TOK-03, TOK-38)")
+(clause SET-20@87650bbed75d (and has-repo new-branch gw-runs base-set) (cut base))
+(clause SET-20@87650bbed75d (and has-repo new-branch gw-runs (not base-set) role-target (= role-tb tb-plain)) (cut target))
+(clause SET-20@87650bbed75d (and has-repo new-branch gw-runs (not base-set) (not (and role-target (= role-tb tb-plain))))
+  (cut origin-head))
+(clause SET-21@b0f5c52596e6 (and gw-runs (not (= bg bg-off))) (guard on))
+(not-modelled SET-39@4deac610273c "a guardrail's bypass (SEC-21): no outcome of the configuration")
+(clause SET-22@ff4f6b41ff28 (and gw-runs name-set) (identity set))
+(clause SET-22@ff4f6b41ff28 (and gw-runs (not name-set) prefix-set) (identity prefix))
+(clause SET-22@ff4f6b41ff28 (and gw-runs (not name-set) (not prefix-set)) (identity manifest))
+(clause SET-23@62e8ec006a73 (and gw-runs prefix-set) (prefix set))
+(clause SET-23@62e8ec006a73 (and gw-runs (not prefix-set) manifest-prefix) (prefix manifest))
+(clause SET-23@62e8ec006a73 (and gw-runs (not prefix-set) (not manifest-prefix)) (prefix dir))
+(not-modelled SET-29@d17164729f8b "a standalone fact: which host directory the ca-certs plugin reads")
+(not-modelled SET-30@76a637c500a4 "a standalone fact: where a plugin's further settings are read and shown")
+
+; --- Settings › Environment -------------------------------------------------------------------------------
+
+(clause SET-31@6fdede84ea98 (not (= ev ev-other)) (env-taken taken))
+(clause SET-31@6fdede84ea98 (= ev ev-other) (env-taken ignored))
+(not-modelled SET-32@8f45d3b9e4ab "a standalone fact: what the web UI hands run.sh, which SET-31 takes")
+(not-modelled SET-33@f2988fcf9e20 "a standalone fact: the host name a publishing plugin defaults to (DEV-59)")
+(not-modelled SET-34@2609963cf784 "a standalone fact: what the web UI hands run.sh, which SET-31 takes")
+(not-modelled SET-40@26d09896fa28 "a standalone fact: how the web UI serves a session's servers")
+
+; --- Plugins › Enabling plugins ---------------------------------------------------------------------------
+
+(clause PLG-01@c5bbc1bf7b36 (not switched-on) (plugin off))
+(clause PLG-02@3d1b7ca7b137 (and (not by-settings) (= sw sw-on) (not (= ra ra-other))) (plugin runs))
+(clause PLG-03@46393ec04216 (and (not by-settings) (= sw sw-bad)) (run refused) (plugin off))
+(clause PLG-04@5d8f202c936d (and by-settings configured (= sw sw-unset) (not (= ra ra-other))) (plugin runs))
+(clause PLG-43@4e0f6f88bcc1 (and by-settings (not (= sw sw-unset))) (run refused) (plugin off))
+(not-modelled PLG-05@35e5475c8a25 "which plugins PLG-04 and PLG-02 apply to: the situation's by-settings, from the manifests")
+(not-modelled PLG-06@b54ce19220d3 "what the project's form saves: no outcome of a run")
+(not-modelled PLG-07@f9f33e69f1ca "what the project's form shows: no outcome of a run")
+(clause PLG-08@e8c7d49dc7a8 (and switched-on (= ra ra-other)) (plugin off))
+(clause PLG-13@374160cca71e (and switched-on (= ra ra-other)) (kept settings))
+(clause PLG-09@fa54b34960a6 plugin-runs (image in))
+(clause PLG-09@fa54b34960a6 (not plugin-runs) (image out))
+(not-modelled PLG-10@f324390697d1 "when the image is rebuilt: the image build's (SPEC-27)")
+(not-modelled PLG-11@0466c9eec14f "a run with no plugin at all: the model has one plugin at a time; CFG-05 gives its empty workspace")
+(not-modelled PLG-12@a09f7bd7524b "a standalone fact: plugins do not depend on each other")
+
+; --- Plugins › permissions --------------------------------------------------------------------------------
+
+(clause PERM-01@6a52620cf7cf (and perm (not (= sudo f-true)) (= tools t-none)) (sudo-grant none))
+(clause PERM-01@6a52620cf7cf (and perm (not (= home f-true))) (home-installs off))
+(clause PERM-02@bdd12abf5134 (and perm (= sudo f-true)) (sudo-grant all))
+(clause PERM-03@8855bf4fcda0 (and perm (= tools t-valid) (not (= sudo f-true))) (sudo-grant tools))
+(clause PERM-12@8d3181308a89 (and perm (= tools t-invalid)) (run refused))
+(clause PERM-11@1b19354aabb1 (and perm lacks) (tool-built in))
+(clause PERM-04@a2c5f12b44a0 (and perm (= home f-true)) (home-installs on))
+(not-modelled PERM-09@39c1bb899927 "what the agent is told: no outcome of the configuration")
+
+; SECURITY.md
+(not-modelled PERM-10@82f84bd3d215 "a standalone fact: what the grants are not, a security boundary")

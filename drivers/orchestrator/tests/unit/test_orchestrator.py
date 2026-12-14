@@ -119,10 +119,11 @@ class PollHeld:
 
 @pytest.fixture
 def orch(tmp_path):
+    (tmp_path / "projects").mkdir()
     for name, group in (("app", "work"), ("api", "work"), ("blog", "home")):
-        (tmp_path / f"{name}.json").write_text(json.dumps({"group": group}))
+        (tmp_path / f"projects/{name}.json").write_text(json.dumps({"group": group}))
     (tmp_path / "roles.json").write_text(json.dumps({"lead": {}, "coder": {"description": "Codes"}, "reviewer": {}}))
-    env = {"SANDBOX_PROJECTS_DIR": str(tmp_path), "SANDBOX_ROLES_FILE": str(tmp_path / "roles.json"), "HOME": "/h",
+    env = {"SANDBOX_SETTINGS_DIR": str(tmp_path), "HOME": "/h",  # projects/ and roles.json (SET-31)
            "RUN_ID": "abc123", "GH_AUTH": "lead"}
     held = Held()
     polling = Polling()  # each project's view, as a test has the polling service compose it

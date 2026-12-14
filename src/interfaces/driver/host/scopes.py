@@ -49,23 +49,20 @@ WHERE = {"system": "the sandbox's settings", "group": "the project group's setti
          "project": "the project's file", "profile": "an agent's profile (.agents[\"<agent>\"].profiles in the sandbox's settings)"}
 
 
-def config_dir(env: dict) -> Path:
-    """Where the sandbox's own files are: the authentications, the roles, its settings."""
-    return Path(env.get("XDG_CONFIG_HOME") or Path(env.get("HOME") or Path.home()) / ".config") / "claude-sandbox"
-
-
 def settings_dir(env: dict) -> Path:
-    """The client's settings directory (SANDBOX_SETTINGS_DIR, by default ~/.config/claude-sandbox),
-    as POLL-22 holds a polling service's clients to it."""
+    """The sandbox's settings directory (SET-31): SANDBOX_SETTINGS_DIR, else ~/.config/claude-sandbox.
+    Every file of it has a fixed name: settings.json, roles.json, auth.json, groups/<name>.json,
+    projects/<name>.json; no other variable names one of them. POLL-22 holds a polling service's
+    clients to it."""
     return Path(env.get("SANDBOX_SETTINGS_DIR") or Path(env.get("HOME") or Path.home()) / ".config/claude-sandbox")
 
 
 def roles_file(env: dict) -> Path:
-    return Path(env.get("SANDBOX_ROLES_FILE") or config_dir(env) / "roles.json")
+    return settings_dir(env) / "roles.json"
 
 
 def system_file(env: dict) -> Path:
-    return Path(env.get("SANDBOX_SETTINGS_FILE") or config_dir(env) / "settings.json")
+    return settings_dir(env) / "settings.json"
 
 
 def _read(path: Path, what: str) -> dict:
@@ -82,7 +79,7 @@ def _read(path: Path, what: str) -> dict:
 
 def group_file(env: dict, name: str) -> Path:
     """A project group's own settings: what every project of it shares."""
-    return Path(env.get("SANDBOX_GROUPS_DIR") or config_dir(env) / "groups") / f"{name}.json"
+    return settings_dir(env) / "groups" / f"{name}.json"
 
 
 def load_group(env: dict, name: str) -> dict:

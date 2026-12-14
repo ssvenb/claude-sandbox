@@ -109,8 +109,9 @@ def test_what_a_successful_mint_says_is_shown_at_startup(sb):
     (root / "warns").mkdir(parents=True)
     (root / "warns/plugin.json").write_text('{"title": "warns"}')
     (root / "warns/plugin.py").write_text(WARNS)
+    sb.roots(plugins_dir=root)
     seen = []
     run = sb.stage(lambda stage: seen.append(sorted(p.name for p in stage.spec.state[credentials.DIRECTORY][0].iterdir())),
-                   plugins="warns", PLUGIN_ROOT=root).ok()
+                   plugins="warns").ok()
     assert run.err.count("⚠️  lacks checks: read") == 1
     assert seen == [["other", "tok"]]  # both minted by then: before the container (and its TUI) starts

@@ -24,8 +24,9 @@ sys.path.insert(0, str(REPO / "src"))
 from interfaces.driver import host as driver  # noqa: E402  the driver interface: Die, and what resolves a run
 sys.path.insert(0, str(REPO / "tests/stubs"))
 import fake_engine  # noqa: E402
-from interfaces.driver.host import config as host_config, scopes  # noqa: E402
+from interfaces.driver.host import auth, config as host_config, scopes  # noqa: E402
 from interfaces.plugin.host import plugins  # noqa: E402
+from interfaces.agent.host import agents as agent_interface  # noqa: E402
 
 
 
@@ -89,17 +90,33 @@ def host_environment(home, env) -> Path:
     reads before anything else, and refuses to start without."""
     file = Path(home) / ".config/claude-sandbox/environment"
     file.parent.mkdir(parents=True, exist_ok=True)
-    names = ("PATH", "SANDBOX_PROJECTS_DIR", "SANDBOX_AUTH_FILE", "SANDBOX_DELEGATION_DIR")
+    names = ("PATH", "SANDBOX_SETTINGS_DIR", "SANDBOX_DELEGATION_DIR")
     file.write_text("".join(f"{n}={env[n]}\n" for n in names if n in env))
     file.chmod(0o600)
     return file
 
 
+def checkout(dest: Path, plugins_dir=None, agents_dir=None):
+    """A checkout of the test's own (acceptance/checkout.py's): the sandbox runs plugin and agent code
+    only from the checkout it runs from (SEC-28), so a run, a job or a service started from it
+    (`.command`, `.job`) is how a process of its own finds a test's plugins and agents. With
+    `plugins_dir`/`agents_dir`, its plugins/ or agents/ is that directory (a link to it) in place of
+    the shipped ones."""
+    from acceptance.checkout import checkout as copy
+    made = copy(Path(dest))
+    for part, instead in (("plugins", plugins_dir), ("agents", agents_dir)):
+        if instead is not None:
+            shutil.rmtree(made.root / part)
+            (made.root / part).symlink_to(Path(instead).resolve())
+    return made
+
+
 class Sandbox:
     """A throwaway project checkout, home directory and stub bin dir for one test."""
 
-    def __init__(self, tmp: Path):
+    def __init__(self, tmp: Path, monkeypatch=None):
         self.tmp = tmp
+        self._monkeypatch = monkeypatch
         self.cwd = tmp / "project"
         self.home = tmp / "home"
         self.bin = tmp / "bin"
@@ -131,27 +148,48 @@ class Sandbox:
             if profile:  # the sandbox's own (agentVersion): the run's agent's profile
                 agents[run] = {**profile, **agents.get(run, {})}
             for agent, fields in agents.items():
-                if not (host_config.agent_root(self.env) / agent / "agent.json").is_file():
+                if not (host_config.agent_root() / agent / "agent.json").is_file():
                     continue  # no such agent: running it says so
                 parts["system"].setdefault("agents", {}).setdefault(agent, {})["profiles"] = [{"name": "test", **fields}]
                 if agent == run:  # a group naming no profile runs with none (SET-50)
                     parts["group"].setdefault("agentProfile", "test")
         path = self.tmp / "project.json"
-        roles, system = self.tmp / "roles.json", self.tmp / "settings.json"
+        settings = scopes.settings_dir(self.env)
+        settings.mkdir(parents=True, exist_ok=True)
+        roles, system = settings / "roles.json", settings / "settings.json"
         group = parts["project"].setdefault("group", "test")
         parts["system"]["groups"] = sorted({*parts["system"].get("groups", []), group})
         own = {k: v for k, v in parts["role"].items() if k in scopes.OWN_KEYS["role"]}
         if assigned := {k: v for k, v in parts["role"].items() if k not in scopes.OWN_KEYS["role"]}:
             own["groupSettings"] = {group: assigned}
-        groups_dir = self.tmp / "groups"
+        groups_dir = settings / "groups"
         groups_dir.mkdir(exist_ok=True)
         (groups_dir / f"{group}.json").write_text(json.dumps(parts["group"]))
         path.write_text(json.dumps(parts["project"]))
         roles.write_text(json.dumps({role: own} if own else {}))
         system.write_text(json.dumps(parts["system"]))
-        self.env.update(PROJECT_CONFIG_FILE=str(path), SANDBOX_ROLES_FILE=str(roles), SANDBOX_SETTINGS_FILE=str(system),
-                        SANDBOX_GROUPS_DIR=str(groups_dir))
+        self.env["PROJECT_CONFIG_FILE"] = str(path)
         return path
+
+    def roots(self, plugins_dir=None, agents_dir=None) -> None:
+        """This process's checkout's plugins and agents (what the interfaces run here find, SEC-28)
+        are those of `plugins_dir`/`agents_dir` for this test: the in-process stand-in for a
+        checkout of the test's own (checkout())."""
+        if plugins_dir is not None:
+            self._monkeypatch.setattr(plugins, "ROOT", Path(plugins_dir))
+        if agents_dir is not None:
+            self._monkeypatch.setattr(agent_interface, "ROOT", Path(agents_dir))
+
+    def own_checkout(self, plugins_dir=None, agents_dir=None):
+        """A checkout of this test's own (checkout()), its plugins/ and agents/ those given, that this
+        process's interfaces (roots()), the polling service's jobs (views.JOB) and a run as a process
+        of its own (runs.command()) run from."""
+        from interfaces.driver.host import runs, views
+        made = checkout(self.tmp / "test-checkout", plugins_dir, agents_dir)
+        self.roots(made.plugins, made.agents)
+        self._monkeypatch.setattr(views, "JOB", made.job)
+        self._monkeypatch.setattr(runs, "command", lambda: list(made.command))
+        return made
 
     def dotenv(self, text: str) -> Path:
         path = self.cwd / ".env"
@@ -206,6 +244,7 @@ class Sandbox:
         try:
             project = host_config.load_project(merged)
             host_config.apply_settings(merged, project)
+            merged.setdefault("SANDBOX_AUTH_FILE", str(auth.auth_file(merged)))  # as run.sh hands every stage (AUTH-24)
         except driver.Die as e:
             return Run(1, "", f"❌ {e}\n")
         config = json.dumps(project.config) if project.config is not None else ""
@@ -231,7 +270,7 @@ class Sandbox:
 . "{REPO}/src/interfaces/agent/container/agents.sh"
 {snippet}
 """
-        base = {"PLUGIN_ROOT": REPO / "plugins", "AGENT_ROOT": REPO / "agents", "SANDBOX_LIB": REPO / "src",
+        base = {"PLUGIN_ROOT": REPO / "plugins", "AGENT_ROOT": REPO / "agents", "SANDBOX_LIB": REPO / "src",  # the container's
                 "AGENT_PROMPT_FILE": prompt}
         done = subprocess.run(["sh", "-c", script], env=self._env({**base, **env}),
                               capture_output=True, text=True, timeout=30,

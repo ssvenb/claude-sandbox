@@ -65,7 +65,7 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
  ╔═════════════════════════════════════════════════════════════════════════════════════════════════════════╗
  ║ L5  DRIVER INTERFACE        src/interfaces/driver/{host,container}                    composition root  ║
  ║     config: system · groups · roles · projects · scopes → resolved settings                             ║
- ║     (auth.json only as a path: its secrets are read by the token providers and the credential proxy)    ║
+ ║     (auth.json in the same settings directory: its secrets read by the token providers and the proxy)   ║
  ║     which plugins and which agent run  →  their stages, in order  →  a run's sandbox                    ║
  ║     runs: start · resume · remove · the same as a process of its own                                    ║
  ║     sessions: the session daemon's client      views: the polling service's client, and its jobs        ║
@@ -284,14 +284,17 @@ The agent stage adds the agent-service helpers `agent_brief`, `agent_mcp_server`
 ### Settings
 
 ```
- system   ~/.config/claude-sandbox/settings.json
-   └─ group    ~/.config/claude-sandbox/groups/<name>.json
-        └─ project  ~/.config/claude-sandbox/projects/<name>.json
- role     ~/.config/claude-sandbox/roles.json  →  groupSettings.<group>
+ $SANDBOX_SETTINGS_DIR (default ~/.config/claude-sandbox; no other variable names a file of it)
+ system   settings.json
+   └─ group    groups/<name>.json
+        └─ project  projects/<name>.json
+ role     roles.json  →  groupSettings.<group>
+ auth     auth.json   (the authentications the settings name)
           ───────────────────────────────────────────────────────────
           laid side by side (scopes.py); a key in another layer's file is refused
 ```
 
+<a id="declaring-settings"></a>
 Every setting is declared by its owner (`plugin.json`, `agent.json`, `kernel.json`) with a `scope` and a `section`, and no two owners read the same variable.
 
 ### The project's view

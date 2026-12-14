@@ -5,7 +5,9 @@ import pytest
 from domain import errors, roles
 from infra import paths
 
+from interfaces.agent.host import agents as agent_interface
 from interfaces.driver.host import config as project_config
+from interfaces.plugin.host import plugins as plugin_interface
 from support.harness import REPO
 
 
@@ -32,13 +34,9 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "EXAMPLE", tmp_path / "example.json")
     # What the sandbox ships, as the driver interface's catalog finds it.
     monkeypatch.setattr(project_config, "KERNEL", tmp_path / "kernel.json")
-    monkeypatch.setenv("AGENT_ROOT", str(tmp_path / "agents"))
-    monkeypatch.setenv("PLUGIN_ROOT", str(tmp_path / "plugins"))
-    monkeypatch.setenv("SANDBOX_AUTH_FILE", str(tmp_path / "auth.json"))
-    monkeypatch.setenv("SANDBOX_PROJECTS_DIR", str(tmp_path / "projects"))
-    monkeypatch.setenv("SANDBOX_ROLES_FILE", str(tmp_path / "roles.json"))
-    monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(tmp_path / "settings.json"))
-    monkeypatch.setenv("SANDBOX_GROUPS_DIR", str(tmp_path / "groups"))
+    monkeypatch.setattr(agent_interface, "ROOT", tmp_path / "agents")
+    monkeypatch.setattr(plugin_interface, "ROOT", tmp_path / "plugins")
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # auth.json, projects/, roles.json, settings.json, groups/ (SET-31)
     (tmp_path / "projects").mkdir()
     return tmp_path
 

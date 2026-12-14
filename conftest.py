@@ -19,8 +19,8 @@ pytest_plugins = ["support.plugins", "support.agents", "support.web_fixtures"]
 
 
 @pytest.fixture
-def sb(tmp_path) -> Sandbox:
-    return Sandbox(tmp_path)
+def sb(tmp_path, monkeypatch) -> Sandbox:
+    return Sandbox(tmp_path, monkeypatch)
 
 
 @pytest.fixture

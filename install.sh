@@ -148,7 +148,7 @@ ok "environment: $here/.venv"
 
 if [ -n "$GROUP" ]; then
   step "Projects"
-  config="$HOME/.config/claude-sandbox"
+  config="${SANDBOX_SETTINGS_DIR:-$HOME/.config/claude-sandbox}"  # the settings directory (SET-31)
   listing="$config/projects"
   mkdir -p "$listing"
   # The group, among this machine's (its settings' "groups"), once.
@@ -173,7 +173,7 @@ fi
 # whatever was there (a link among them) is replaced, never written through.
 step "The host services' environment"
 # A line break in a value would add a line of its own to the file, PATH among them (INST-140).
-for name in PATH SANDBOX_PROJECTS_DIR SANDBOX_AUTH_FILE SANDBOX_DELEGATION_DIR; do
+for name in PATH SANDBOX_SETTINGS_DIR SANDBOX_DELEGATION_DIR; do
   case "${!name-}" in *$'\n'*|*$'\r'*) die "$name contains a line break: the host services' environment cannot hold it." ;; esac
 done
 envdir="$HOME/.config/claude-sandbox"
@@ -182,7 +182,7 @@ envtmp=$(mktemp "$envdir/.environment.XXXXXX")
 chmod 600 "$envtmp"
 {
   printf 'PATH=%s\n' "$PATH"
-  for name in SANDBOX_PROJECTS_DIR SANDBOX_AUTH_FILE SANDBOX_DELEGATION_DIR; do
+  for name in SANDBOX_SETTINGS_DIR SANDBOX_DELEGATION_DIR; do
     if [ -n "${!name+x}" ]; then printf '%s=%s\n' "$name" "${!name}"; fi
   done
 } >"$envtmp"

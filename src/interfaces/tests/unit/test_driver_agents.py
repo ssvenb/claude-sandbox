@@ -144,7 +144,7 @@ def suggesting(agent, tmp_path, monkeypatch):
     """Agent a suggests with `cli suggest`, run in its directory, with its system settings."""
     (tmp_path / "agents/a/agent.json").write_text(json.dumps({
         "suggest": ["cli", "suggest"], "settings": [{"key": "dir", "env": "A_DIR", "scope": "system"}]}))
-    monkeypatch.setenv("SANDBOX_SETTINGS_FILE", str(tmp_path / "settings.json"))
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # its settings.json (SET-31)
     (tmp_path / "settings.json").write_text(json.dumps({"agents": {"a": {"dir": "/x"}}}))
     agent.write_text("#!/bin/sh\nprintf '{\"servers\": [\"%s\", \"%s\"], \"connectors\": \"not signed in\"}' \"$A_DIR\" \"$(basename \"$PWD\")\"\n")
     return agent
@@ -271,8 +271,7 @@ def listing(agent, tmp_path, monkeypatch):
     (tmp_path / "groups").mkdir()
     (tmp_path / "groups/work.json").write_text(json.dumps({"agent": "a", "agentProfile": "p"}))
     (tmp_path / "groups/other.json").write_text(json.dumps({"agent": "b"}))
-    for name, value in (("SANDBOX_SETTINGS_FILE", tmp_path / "settings.json"), ("SANDBOX_GROUPS_DIR", tmp_path / "groups"),
-                        ("SANDBOX_AUTH_FILE", tmp_path / "auth.json"), ("A_AUTH", "yours")):
+    for name, value in (("SANDBOX_SETTINGS_DIR", tmp_path), ("A_AUTH", "yours")):  # settings.json, groups/, auth.json (SET-31)
         monkeypatch.setenv(name, str(value))
     agent.write_text("#!/bin/sh\nprintf '{\"models\": [{\"id\": \"%s\", \"name\": \"%s\"}, {\"id\": \"%s\"}, {\"no\": 1}]}' "
                      "\"$A_AUTH\" \"$A_DIR\" \"$(basename \"$PWD\")-$(basename \"$SANDBOX_AUTH_FILE\")\"\n")

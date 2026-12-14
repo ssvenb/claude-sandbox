@@ -497,19 +497,20 @@ def environment_file(host):
 
 
 def test_it_writes_the_environment_file_for_the_user_alone_with_path_and_the_sandboxs_settings_as_they_are(host):
-    """Values without a line break, spaces and all, are written as they are (INST-140)."""
+    """Values without a line break, spaces and all, are written as they are (INST-140); the variables
+    no longer honoured (SET-31) are not written (INST-88)."""
     done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers",
-                    env={"SANDBOX_PROJECTS_DIR": "/p a/b=c $HOME 'q'", "SANDBOX_AUTH_FILE": "/auth.json",
-                         "SANDBOX_DELEGATION_DIR": "", "SANDBOX_ROLES_FILE": "/not/this"})
+                    env={"SANDBOX_SETTINGS_DIR": "/p a/b=c $HOME 'q'", "SANDBOX_AUTH_FILE": "/auth.json",
+                         "SANDBOX_PROJECTS_DIR": "/not/this", "SANDBOX_DELEGATION_DIR": "", "SANDBOX_ROLES_FILE": "/not/this"})
     assert done.returncode == 0, done.stdout + done.stderr
     file = environment_file(host)
-    assert file.read_text().splitlines() == [f"PATH={host.stubs}:{host.system}", "SANDBOX_PROJECTS_DIR=/p a/b=c $HOME 'q'",
-                                             "SANDBOX_AUTH_FILE=/auth.json", "SANDBOX_DELEGATION_DIR="]
+    assert file.read_text().splitlines() == [f"PATH={host.stubs}:{host.system}", "SANDBOX_SETTINGS_DIR=/p a/b=c $HOME 'q'",
+                                             "SANDBOX_DELEGATION_DIR="]
     assert oct(file.stat().st_mode & 0o777) == "0o600"
     assert not list(file.parent.glob(".environment.*"))  # nothing left of its writing
 
 
-@pytest.mark.parametrize("name", ["PATH", "SANDBOX_PROJECTS_DIR", "SANDBOX_AUTH_FILE", "SANDBOX_DELEGATION_DIR"])
+@pytest.mark.parametrize("name", ["PATH", "SANDBOX_SETTINGS_DIR", "SANDBOX_DELEGATION_DIR"])
 @pytest.mark.parametrize("brk", ["\n", "\r"])
 def test_a_value_with_a_line_break_stops_install_sh_naming_it_and_leaves_the_environment_file(host, name, brk):
     """INST-140: no value may add a line to the environment file."""
@@ -522,7 +523,7 @@ def test_a_value_with_a_line_break_stops_install_sh_naming_it_and_leaves_the_env
 
 
 def test_a_second_run_writes_the_environment_file_anew_from_its_own_environment(host):
-    first = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", env={"SANDBOX_AUTH_FILE": "/auth.json"})
+    first = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", env={"SANDBOX_SETTINGS_DIR": "/settings"})
     assert first.returncode == 0, first.stdout + first.stderr
     environment_file(host).chmod(0o666)
     again = host.install()
@@ -751,6 +752,24 @@ def test_a_project_is_configured_in_its_group_which_is_added_once(host):
     assert host.install("--group", "work", "--project", checkout).returncode == 0
     assert json.loads((config / "settings.json").read_text())["groups"] == ["home", "work"]  # once
     assert (config / "projects/app.json").read_text() == '{"group": "work"}'
+
+
+def test_a_project_and_its_group_go_into_the_settings_directory_SANDBOX_SETTINGS_DIR_names(host):
+    """SET-31, CFG-01 (INST-28): with SANDBOX_SETTINGS_DIR naming another directory, --project's file
+    and --group's entry in settings.json are written there; under ~/.config/claude-sandbox only the
+    host services' environment file (INST-88)."""
+    host.stub("jq", 'exec /usr/bin/jq "$@"\n')
+    host.stub("git", 'echo https://github.com/o/app.git\n')  # `remote get-url origin`
+    (checkout := host.tmp / "app").mkdir()
+    settings = host.tmp / "settings-dir"
+    done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", "--group", "work", "--project", checkout,
+                    env={"SANDBOX_SETTINGS_DIR": str(settings)})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert json.loads((settings / "projects/app.json").read_text()) == {
+        "group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/app.git"}}}
+    assert json.loads((settings / "settings.json").read_text())["groups"] == ["work"]
+    default = host.tmp / "home/.config/claude-sandbox"
+    assert sorted(p.name for p in default.iterdir()) == ["environment"]
 
 
 def test_a_project_without_a_group_stops_before_anything_changes(host):

@@ -160,7 +160,8 @@ class Served:
         from services.poll.host import client as poll_client
         self.world = World.made(tmp, monkeypatch)
         if env is not None:
-            self.world.projects, self.world.keep_files = Path(env["SANDBOX_PROJECTS_DIR"]), True
+            from interfaces.driver.host import config as host_config
+            self.world.projects, self.world.keep_files = host_config.projects_dir(env), True
             self.world.data["paths"] = views.identity(env)
             self.world.save()
             folder = folder or daemon.state_dir(env)

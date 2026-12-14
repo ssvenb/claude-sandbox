@@ -5,13 +5,15 @@ import os
 import pytest
 from domain import authentications as a
 
+from interfaces.agent.host import agents as agent_interface
 from interfaces.driver.host import auth
+from interfaces.plugin.host import plugins as plugin_interface
 
 
 @pytest.fixture
 def file(tmp_path, monkeypatch):
     path = tmp_path / "config/auth.json"
-    monkeypatch.setenv("SANDBOX_AUTH_FILE", str(path))
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(path.parent))  # auth.json of the settings directory (SET-31)
     return path
 
 
@@ -132,8 +134,8 @@ def test_a_type_a_plugin_declares_is_offered_masked_and_saved(file, tmp_path, mo
     (root / "vault").mkdir(parents=True)
     (root / "vault/plugin.json").write_text(json.dumps({"authTypes": {
         "vault-token": {"required": ["token", "roleFile"], "optional": ["addr"], "secrets": ["token"]}}}))
-    monkeypatch.setenv("PLUGIN_ROOT", str(root))
-    monkeypatch.setenv("AGENT_ROOT", str(tmp_path / "agents"))
+    monkeypatch.setattr(plugin_interface, "ROOT", root)
+    monkeypatch.setattr(agent_interface, "ROOT", tmp_path / "agents")
     a.write_auth({"v": {"type": "vault-token", "token": "s3cret", "addr": "https://vault"}})
     got = a.read_auth()
     assert got["types"] == {"vault-token": {"required": ["token", "roleFile"], "optional": ["addr"], "secrets": ["token"]}}

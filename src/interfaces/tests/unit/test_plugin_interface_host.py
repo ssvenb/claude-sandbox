@@ -17,15 +17,16 @@ def test_a_later_plugin_takes_what_an_earlier_one_handed_the_sandbox(sb):
     """plugin_spec: only what that plugin's host stage added; plugin_siblings: the enabled
     ones whose manifest says "sibling": true, once their host stage ran."""
     root = sb.tmp / "plugins"
+    sb.roots(plugins_dir=root)  # the checkout's plugins, for this test (SEC-28)
     plugins_of(root, {
         "proxy": ({"sibling": True}, 'run.pass_feature("net_admin")\nrun.pass_value("P", "1")\n'),
         "plain": ({}, 'run.pass_feature("kvm")\n'),
         "taker": ({}, 'print("took", *run.plugin_spec("proxy"))\nprint("siblings", ",".join(run.plugin_siblings()))\n'),
         "late": ({"sibling": True}, 'run.pass_feature("tun")\n')})
-    run = sb.staged(plugins="proxy plain taker late", PLUGIN_ROOT=root).ok()
+    run = sb.staged(plugins="proxy plain taker late").ok()
     assert "took feature:net_admin env:P=1\nsiblings proxy\n" in run.out
     plugins_of(root, {"taker": ({}, 'run.plugin_spec("late")\n')})
-    sb.staged(plugins="proxy taker late", PLUGIN_ROOT=root).dies(
+    sb.staged(plugins="proxy taker late").dies(
         "Plugin 'taker' wants what 'late' hands the sandbox, but 'late' is not enabled or comes after it.")
 
 
@@ -33,13 +34,14 @@ def test_a_plugin_may_hand_a_sibling_other_than_what_it_hands_the_sandbox(sb):
     """sibling_pass: once a plugin calls it, a sibling takes only what that plugin handed through
     it (nothing, if it was called without arguments), and the sandbox never gets that."""
     root = sb.tmp / "plugins"
+    sb.roots(plugins_dir=root)  # the checkout's plugins, for this test (SEC-28)
     plugins_of(root, {
         "own": ({"sibling": True}, 'run.pass_value("S", "1")\nrun.sibling_pass(run.pass_value, "D", "2")\n'
                                    'run.sibling_pass(run.pass_feature, "tun")\n'),
         "none": ({"sibling": True}, 'run.pass_value("S", "3")\nrun.sibling_pass()\n'),
         "same": ({"sibling": True}, 'run.pass_value("S", "4")\n'),
         "taker": ({}, 'for p in ("own", "none", "same"):\n    print(f"{p}:" + " ".join(run.plugin_spec(p)))\n')})
-    run = sb.staged(plugins="own none same taker", PLUGIN_ROOT=root).ok()
+    run = sb.staged(plugins="own none same taker").ok()
     assert "own:env:D=2 feature:tun\nnone:\nsame:env:S=4\n" in run.out
     assert run.spec == ["env:S=1", "env:S=3", "env:S=4"]
 
@@ -48,10 +50,11 @@ def test_a_plugin_without_a_plugin_py_has_no_host_stage_but_is_still_a_sibling(s
     """Its container side alone (a root-init.sh, an agent-init.sh): the host stage hands the sandbox
     nothing of it, and a sibling container still takes its container stages (plugin_siblings)."""
     root = sb.tmp / "plugins"
+    sb.roots(plugins_dir=root)  # the checkout's plugins, for this test (SEC-28)
     plugins_of(root, {"a": ({}, 'run.pass_value("A", "1")\nprint("siblings", *run.plugin_siblings(), *run.plugin_spec("bare"))\n')})
     (root / "bare").mkdir()
     (root / "bare/plugin.json").write_text(json.dumps({"sibling": True}))
-    run = sb.staged(plugins="bare a", PLUGIN_ROOT=root).ok()
+    run = sb.staged(plugins="bare a").ok()
     assert run.spec == ["env:A=1"] and "siblings bare\n" in run.out
 
 
@@ -61,21 +64,23 @@ def agent_of(sb, name: str, source: str):
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "agent.json").write_text("{}")
     (directory / "agent.py").write_text(source)
-    return {"AGENT": name, "AGENT_ROOT": sb.tmp / "agents"}
+    sb.roots(agents_dir=sb.tmp / "agents")  # the checkout's agents, for this test (SEC-28)
+    return {"AGENT": name}
 
 
 def test_the_agents_home_spec_is_kept_for_a_sibling(sb):
     """What the agent's home hooks handed the sandbox, and that alone, is what a plugin's
     agent_home_spec gives a container beside it."""
     root = sb.tmp / "plugins"
+    sb.roots(plugins_dir=root)  # the checkout's plugins, for this test (SEC-28)
     plugins_of(root, {"taker": ({}, 'run.pass_value("BEFORE", "1")\nprint("home", *run.agent_home_spec())\n')})
     env = agent_of(sb, "a", "def register(api):\n    api.on_home(lambda run: run.pass_mount(run.env['HOME'], '/home/node'))\n"
                             "    api.on_start(lambda run: run.pass_value('AFTER', '1'))\n")
-    run = sb.stage(plugins="taker", home=True, host=True, PLUGIN_ROOT=root, **env).ok()
+    run = sb.stage(plugins="taker", home=True, host=True, **env).ok()
     home = f"mount:rw:/home/node:{sb.home}"
     assert run.out == f"home {home}\n" and run.spec == [home, "env:BEFORE=1", "env:AFTER=1"]
     env = agent_of(sb, "bare", "def register(api):\n    pass\n")
-    assert sb.stage(plugins="taker", home=True, host=True, PLUGIN_ROOT=root, **env).ok().out == "home\n"
+    assert sb.stage(plugins="taker", home=True, host=True, **env).ok().out == "home\n"
 
 
 def test_an_agent_hands_the_runs_other_containers_nothing_itself(sb):

@@ -222,7 +222,7 @@ def group_agent(env: dict, group: str) -> str:
 def agent_takes(env: dict, agent: str) -> list[str]:
     """What of the sandbox's own agent settings (those it declares "agentTakes": model, effort) the
     agent takes, as its manifest's "takes" says: [] for one that says none."""
-    found = (_read(agent_root(env) / agent / "agent.json") or {}).get("takes") if re.fullmatch(r"[\w-]+", agent) else None
+    found = (_read(agent_root() / agent / "agent.json") or {}).get("takes") if re.fullmatch(r"[\w-]+", agent) else None
     return [k for k in found if isinstance(k, str)] if isinstance(found, list) else []
 
 
@@ -443,8 +443,8 @@ def lay_profile(env: dict, project: Project, system: dict, owners, pinned: dict 
 
 
 def projects_dir(env: dict) -> Path:
-    """Where the projects' files are: a <name>.json each."""
-    return Path(env.get("SANDBOX_PROJECTS_DIR") or Path(env.get("HOME") or Path.home()) / ".config/claude-sandbox/projects")
+    """Where the projects' files are: a <name>.json each, projects/ in the settings directory (CFG-01)."""
+    return scopes.settings_dir(env) / "projects"
 
 
 def project_names(directory) -> list[str]:
@@ -453,9 +453,10 @@ def project_names(directory) -> list[str]:
 
 
 def project_file(env: dict, name: str) -> Path:
-    if not name or "/" in name or name.startswith("."):
-        raise Die(f"'{name}' is not a project name: one is the name of a file in {projects_dir(env)}, without .json")
     path = projects_dir(env) / f"{name}.json"
+    if not name or "/" in name or name.startswith("."):  # CFG-21: never a file of another directory, nor a hidden one
+        raise Die(f"No project '{name}': there is no {path} (a project's name is that of a file in {projects_dir(env)},"
+                  " without .json, neither empty nor holding '/' nor starting with '.')")
     if not path.is_file():
         raise Die(f"No project '{name}': there is no {path}")
     return path
@@ -570,7 +571,7 @@ def kernel(env: dict) -> dict:
     """The sandbox's own manifest (kernel.json), its agent setting's choices the agents shipped:
     every one under the agent root whose manifest can be read."""
     manifest = _read(KERNEL) or {}
-    agents = [p.parent.name for p in sorted(agent_root(env).glob("*/agent.json")) if _read(p) is not None]
+    agents = [p.parent.name for p in sorted(agent_root().glob("*/agent.json")) if _read(p) is not None]
     settings = [{**s, "choices": agents} if isinstance(s, dict) and s.get("key") == "agent" else s
                 for s in manifest.get("settings") or []]
     return {**manifest, "settings": settings} if "settings" in manifest else manifest
@@ -597,8 +598,8 @@ def declared(env: dict) -> list[Owner]:
     be read declares nothing here; discovering the plugins says what is wrong with it."""
     sandbox = kernel(env)
     return ([Owner((), sandbox)]
-            + [Owner(("agents", p.parent.name), with_profiles(_read(p) or {}, sandbox)) for p in sorted(agent_root(env).glob("*/agent.json"))]
-            + [Owner(("plugins", p.parent.name), _read(p) or {}) for p in sorted(plugin_root(env).glob("*/plugin.json"))])
+            + [Owner(("agents", p.parent.name), with_profiles(_read(p) or {}, sandbox)) for p in sorted(agent_root().glob("*/agent.json"))]
+            + [Owner(("plugins", p.parent.name), _read(p) or {}) for p in sorted(plugin_root().glob("*/plugin.json"))])
 
 
 def owned_names(owners: list[Owner]) -> set[str]:

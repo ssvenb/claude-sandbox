@@ -85,16 +85,15 @@ def board(tmp_path, browser, ui_dist):
     project.mkdir()
     checkout = tmp_path / f"mirrors/proj-20261112-{RUN}"
     checkout.mkdir(parents=True)
-    (tmp_path / "projects").mkdir()
-    (tmp_path / "projects/proj.json").write_text(json.dumps({"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git"}}}))
-    (tmp_path / ".config/claude-sandbox").mkdir(parents=True)
+    (tmp_path / ".config/claude-sandbox/projects").mkdir(parents=True)  # the settings directory, HOME's default (SET-31)
+    (tmp_path / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps({"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git"}}}))
     (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
-    env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path), "SANDBOX_PROJECTS_DIR": str(tmp_path / "projects"),
+    env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
            "SHELL": "/bin/sh", "XDG_DATA_HOME": str(tmp_path / "data"), "STUB_BOOT": "0.02", "STUB_DIR": str(sandbox),
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/fake-docker")}
     host_environment(tmp_path, env)
-    proc = subprocess.Popen([sys.executable, sandbox / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / "projects"],
+    proc = subprocess.Popen([sys.executable, sandbox / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / ".config/claude-sandbox/projects"],
                             stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
     # Items on another origin, as GitHub's are: localhost is the same server, another origin.
@@ -892,7 +891,7 @@ def test_the_gear_configures_the_projects_plugins_in_its_file(board):
     """Every setting made in a project's file gets a control of its type; what the form has none
     for is kept; a role's authentication methods and this machine's are not there. Its group is
     picked from those there are."""
-    file = board.project.parent / "projects/proj.json"
+    file = board.project.parent / ".config/claude-sandbox/projects/proj.json"
     file.write_text(json.dumps({"group": "work",
                                 "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git", "baseBranch": "dev", "extra": 1},
                                             "retired": {"x": 1}}}))
@@ -1194,13 +1193,13 @@ def test_the_menus_projects_add_and_delete_groups_and_their_projects_and_set_a_g
     board.fill("input[name='new-project.play.repo']", "https://github.com/o/other.git")
     board.click("[aria-label='Group play'] button.add")
     board.wait_for_selector("[aria-label='Group play'] button[aria-label='Delete project other']")
-    assert json.loads((board.project.parent / "projects/other.json").read_text()) == {"group": "play", "plugins": {"git-workspace": {"repo": "https://github.com/o/other.git"}}}
+    assert json.loads((board.project.parent / ".config/claude-sandbox/projects/other.json").read_text()) == {"group": "play", "plugins": {"git-workspace": {"repo": "https://github.com/o/other.git"}}}
     board.on("dialog", lambda d: d.accept())
     board.click("button[aria-label='Delete group play']")
     board.wait_for_selector("dialog .error:has-text('still used by project other')")  # a group with a project stays
     board.click("button[aria-label='Delete project other']")
     board.wait_for_selector("button[aria-label='Delete project other']", state="detached")
-    assert not (board.project.parent / "projects/other.json").exists()
+    assert not (board.project.parent / ".config/claude-sandbox/projects/other.json").exists()
     board.click("button[aria-label='Delete group play']")
     board.wait_for_selector("[aria-label='Group play']", state="detached")
     assert json.loads(settings.read_text())["groups"] == ["work", "home"]

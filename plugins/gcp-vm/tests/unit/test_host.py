@@ -25,6 +25,7 @@ def vm_sb(sb, short_tmp):
     server = fake.Server(gce)
     sb.stub("ssh", "echo 0\n")
     sb.env.update(TMPDIR=str(short_tmp), GCP_VM_API=server.url,
+                  SANDBOX_SETTINGS_DIR=str(sb.tmp),  # auth.json, and where sb.config writes the sandbox's files (SET-31)
                   PYTHONPATH=str(fake.google_stub(sb.tmp / "stub")),
                   PATH=f"{sb.bin}:{os.path.dirname(sys.executable)}:{os.environ['PATH']}")
     sb.gce = gce
@@ -182,7 +183,6 @@ def test_a_broker_the_run_left_running_is_stopped_before_its_new_one_starts(vm_s
 # run's process is to the broker. It says when its host stage is done ("staged").
 RUN = """
 import os, sys, time
-from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from interfaces.driver.host import config, runs
 from interfaces.plugin.host import api, plugins
@@ -190,7 +190,7 @@ from services.sandbox.host.stage import Stage
 env = dict(os.environ)
 project = config.load_project(env)
 config.apply_settings(env, project)
-root = Path(env["PLUGIN_ROOT"])
+root = plugins.plugin_root()  # the checkout's (SEC-28)
 enabled = [p for p in plugins.discover(root) if p.name == "gcp-vm"]
 stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=sys.argv[2], enabled=["gcp-vm"], resume="0")
 loaded = {p.name: api.load(p, root) for p in enabled}
@@ -209,7 +209,7 @@ def test_the_broker_ends_with_the_runs_process(vm_sb):
     script.write_text(RUN)
     agent.mkdir()
     run = subprocess.Popen([sys.executable, str(script), str(REPO / "src"), str(agent)], stdout=subprocess.PIPE, text=True,
-                           env=vm_sb._env({"PLUGIN_ROOT": REPO / "plugins", **settings()}))
+                           env=vm_sb._env(settings()))
     try:
         next(line for line in run.stdout if line.startswith("staged"))
         assert f"--owner-pid {run.pid} " in broker_argv(vm_sb) + " "
@@ -242,7 +242,7 @@ def test_where_the_vms_run_is_the_groups_and_what_vm_the_projects(vm_sb, hosted)
     assert group["plugins"]["gcp-vm"] == {"auth": "vms", "vmAuth": "reader", "region": fake.REGION}
     assert json.loads(project.read_text())["plugins"]["gcp-vm"] == {"enabled": True, "machineType": "n2-standard-8"}
     # run.sh fills the authentication's fields in (the driver interface's auth.py), then sources the stage.
-    env = {"SANDBOX_AUTH_FILE": str(auth), "GCP_VM_AUTH": "vms", "GCP_VM_VM_AUTH": "reader"}
+    env = {"SANDBOX_SETTINGS_DIR": str(vm_sb.tmp), "GCP_VM_AUTH": "vms", "GCP_VM_VM_AUTH": "reader"}
     host_auth.apply_auth(env, [("gcp-vm", json.loads((REPO / "plugins/gcp-vm/plugin.json").read_text())["settings"])])
     assert env["GCP_VM_SERVICE_ACCOUNT"] == SA and env["GCP_VM_SERVICE_ACCOUNT_VM"] == reader
     s = hosted("gcp-vm", **env)

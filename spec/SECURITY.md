@@ -36,7 +36,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **DM-04** If the project's name would make its data directory `~/.local/share/claude-sandbox/data` itself or a path outside it (a name that is empty, `.`, `..` or `/`), then the data-mounts plugin shall refuse to start the sandbox with an error message.
 - **SEC-19** While `data-mounts` is not switched on, the sandbox shall mount no data directory.
 - **SEC-20** The sandbox shall document that `data-mounts` gives the agent exactly that part of the host by design, and that it should be switched on only for what the user would let the agent run on their machine.
-- **SEC-28** The sandbox shall run plugin code on the host (a `plugin.py`) only from the plugins of the checkout it runs from, as the user: a plugin is trusted as the sandbox itself is, and never anything the container wrote or names (SEC-11).
+- **SEC-28** The sandbox shall run plugin and agent code on the host (a `plugin.py`, an `agent.py`) only from the plugins and agents of the checkout it runs from, honouring no environment variable that names another place, as the user: a plugin is trusted as the sandbox itself is, and never anything the container wrote or names (SEC-11).
 - **SEC-29** The sandbox shall run a run's `plugin.py` and `agent.py` host hooks in that run's host-stage process, all the run's plugins and its agent together, so that they share one process with no boundary between them, and no plugin or agent hook of one run shares a process with another run's.
 - **SEC-30** The polling service shall import no plugin code itself: each source and action call shall run in a process of its own (POLL-10), killed at its timeout, so that a plugin's call can neither hold the service nor read another project's view or tokens from its memory.
 
@@ -45,7 +45,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **INST-93** install.sh shall write the environment file (`~/.config/claude-sandbox/environment`) readable and writable by the user alone (mode 0600).
 - **INST-94** If the environment file is a symbolic link, is not owned by the user, or is writable by its group or others, then the web UI server, the delegation service, the session daemon and the polling service shall each refuse to start, naming the file: whoever can write it chooses `PATH` for every one of them.
 - **INST-95** Each service that loads the environment file shall read it itself, as the user; no unit shall have systemd read it (`EnvironmentFile=`), which reads it as root and would hand the user the `NAME=VALUE` lines of any root-only file the path is made to point at.
-- **INST-140** If the value of `PATH`, `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` or `SANDBOX_DELEGATION_DIR` that install.sh would write to the environment file (INST-88) contains a line break, then install.sh shall stop with an error message naming that variable and exit status 1, leaving the environment file unchanged: a second line would set `PATH` or another variable for every host service.
+- **INST-140** If the value of `PATH`, `SANDBOX_SETTINGS_DIR` or `SANDBOX_DELEGATION_DIR` that install.sh would write to the environment file (INST-88) contains a line break, then install.sh shall stop with an error message naming that variable and exit status 1, leaving the environment file unchanged: a second line would set `PATH` or another variable for every host service.
 
 ## Installation and running › install-host.sh
 

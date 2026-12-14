@@ -1319,7 +1319,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-72** When an orchestrator run is resumed (the same run id), `list_sessions` shall return the sessions it started before, running and ended.
 - **ORC-80** When the orchestrator calls `resume_session` with the id of an ended session it started, before or since it was resumed, the delegation service shall start that session again where it left off, unless ORC-65 refuses it; for a session that still runs, it shall change nothing.
 - **ORC-73** The orchestrator shall be able to start sessions with the roles listed in `roles`, or, where `roles` is not set or empty, with any role, but never with its own role nor with one that has the orchestrator plugin enabled for its group (ORC-65).
-- **ORC-83** The settings form shall show the orchestrator's `roles` as a checkbox per role of `roles.json` but the one being edited, every box ticked while `roles` is not set or empty (ORC-73, WEB-156).
+- **ORC-83** The settings form shall show the orchestrator's `roles` for a project group as a checkbox per role of `roles.json` that the orchestrator may start (ORC-73): neither the role being edited nor a role that has the orchestrator plugin enabled for that group, every box ticked while `roles` is not set or empty (WEB-156).
 
 #### Example roles
 

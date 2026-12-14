@@ -1,5 +1,6 @@
-"""The requirements' model check (spec/check.py): SPEC-01..SPEC-33, on small models of their own, and the
-installer's, sessions', image build's, configuration's, agent settings', polling model's, tokens' and upstream-proxy's models on the repository's REQUIREMENTS.md and SECURITY.md."""
+"""The requirements' model check (spec/check.py): SPEC-01..SPEC-35, on small models of their own, and the
+installer's, sessions', image build's, configuration's, agent settings', polling model's, tokens',
+upstream-proxy's, agents' and chat bridge's models on the repository's REQUIREMENTS.md and SECURITY.md."""
 import importlib.util
 import os
 import re
@@ -216,6 +217,29 @@ def test_spec_33_the_upstream_proxys_model_names_the_upstream_proxy_sections():
     ]
 
 
+def test_spec_34_the_agents_model_names_the_agents_sections():
+    m, errors = check.read_model(SPEC / "models/agents/agents.smt2", "agents.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == [
+        "REQUIREMENTS.md: Agents",
+        "REQUIREMENTS.md: Agents › The agent interface",
+        "REQUIREMENTS.md: Agents › claude",
+        "REQUIREMENTS.md: Agents › claude › MCP servers",
+        "REQUIREMENTS.md: Agents › copilot",
+        "REQUIREMENTS.md: Agents › deepseek",
+        "SECURITY.md: Agents › copilot",
+        "SECURITY.md: Agents › deepseek",
+    ]
+
+
+def test_spec_35_the_chat_bridges_model_names_the_chat_bridge_section():
+    m, errors = check.read_model(SPEC / "models/chat-bridge/chat-bridge.smt2", "chat-bridge.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == [
+        "REQUIREMENTS.md: Agents › claude › Chat bridge",
+    ]
+
+
 def test_spec_30_the_authentications_model_names_the_authentications_sections():
     m, errors = check.read_model(SPEC / "models/authentications/authentications.smt2", "authentications.smt2")
     assert not errors
@@ -408,6 +432,16 @@ def test_the_tokens_model_passes_on_the_repositorys_requirements(capsys):
 def test_the_upstream_proxys_model_passes_on_the_repositorys_requirements(capsys):
     assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
     assert "spec/models/upstream-proxy/upstream-proxy.smt2: " in capsys.readouterr().out
+
+
+def test_the_agents_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/agents/agents.smt2: " in capsys.readouterr().out
+
+
+def test_the_chat_bridges_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/chat-bridge/chat-bridge.smt2: " in capsys.readouterr().out
 
 
 def test_the_authentications_model_passes_on_the_repositorys_requirements(capsys):

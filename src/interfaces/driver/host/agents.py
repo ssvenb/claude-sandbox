@@ -124,12 +124,17 @@ def sign_in_code(name: str, code: str, env=None) -> None:
 def after_sign_in(name: str, env=None) -> bool:
     """The agent's own follow-up to a sign-in, its agent.py's after_sign_in hooks (e.g. the new login
     for the runs still going), if it registered any. Whether they ran and succeeded; signed in all the
-    same either way (AGT-81)."""
+    same either way. One that failed is reported on stderr (the driver's log) as "<agent>: why"
+    (AGT-81)."""
     env = dict(os.environ if env is None else env)
     found = _manifest(name, env)
     if found is None:
         return False
-    return _hook(found[0], env, "after_sign_in")[0] == 0
+    code, why = _hook(found[0], env, "after_sign_in")
+    if code not in (0, hooks.NONE):
+        print(f"{name}: the after-sign-in hook failed: "
+              + (why.splitlines() or ["no reason given"])[-1], file=sys.stderr)
+    return code == 0
 
 
 def _hook(directory: Path, env: dict, hook: str, *args: str) -> tuple[int, str]:

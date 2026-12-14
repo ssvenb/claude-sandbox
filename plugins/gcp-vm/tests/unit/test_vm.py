@@ -87,6 +87,32 @@ def test_key_prints_the_key_alone(broker_sock):
     assert vm(broker_sock, "key").stdout == b"-----BEGIN OPENSSH PRIVATE KEY-----\nx\n"
 
 
+def test_hostkeys_prints_known_hosts_lines_for_vm(broker_sock):
+    broker_sock.answers["hostkeys"] = {"hostkeys": ["ssh-ed25519 AAAAed", "ecdsa-sha2-nistp256 AAAAec"]}
+    done = vm(broker_sock, "hostkeys")
+    assert done.returncode == 0 and done.stdout == b"vm ssh-ed25519 AAAAed\nvm ecdsa-sha2-nistp256 AAAAec\n"
+    broker_sock.answers["hostkeys"] = {"hostkeys": []}
+    assert vm(broker_sock, "hostkeys").stdout == b""
+
+
+def test_a_broker_that_closes_without_an_answer_is_an_error(short_tmp):
+    """VM-121: the broker's answer lost (it failed on the request) is no `{}` and exit 0."""
+    path = short_tmp / "mute.sock"
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(path))
+    server.listen()
+
+    def mute():
+        conn, _ = server.accept()
+        conn.recv(1024)
+        conn.close()
+    threading.Thread(target=mute, daemon=True).start()
+    done = subprocess.run([sys.executable, str(VM), "up"], capture_output=True, timeout=10,
+                          env={**os.environ, "GCP_VM_SOCKET": str(path)})
+    server.close()
+    assert done.returncode == 1 and done.stdout == b"" and b"without an answer" in done.stderr
+
+
 def test_proxy_relays_stdin_and_stdout_through_the_socket(broker_sock):
     broker_sock.answers["ssh"] = {"ok": True}
     done = vm(broker_sock, "proxy", stdin=b"SSH-2.0-test\r\n")
@@ -130,6 +156,10 @@ def test_agent_stage_sets_up_ssh_vm_and_gives_the_agent_its_tools(sb, broker_soc
     conf = (sb.home / ".ssh" / "gcp-vm.conf").read_text()
     assert f"ProxyCommand {REPO}/plugins/gcp-vm/bin/vm proxy" in conf and f"IdentityFile {key}" in conf
     assert "User agent" in conf
+    # SEC-71: the VM's host keys, as the broker learnt them, and no other.
+    assert f"KnownHostsCommand {REPO}/plugins/gcp-vm/bin/vm hostkeys" in conf and "HostKeyAlias vm" in conf
+    assert "StrictHostKeyChecking yes" in conf and "UserKnownHostsFile none" in conf
+    assert "StrictHostKeyChecking no" not in conf and "/dev/null" not in conf
     assert (sb.home / ".ssh" / "config").read_text() == "Include gcp-vm.conf\n\nHost other\n  User me\n"
     assert run.prompt == ""
     assert json.loads(run.out.splitlines()[-1]) == {

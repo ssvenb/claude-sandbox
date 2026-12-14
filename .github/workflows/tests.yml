@@ -203,9 +203,10 @@ jobs:
           set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- src/* drivers/orchestrator)}
           if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi  # -rs: say why a test was skipped
 
-  # Three parts side by side, the tests of the one job they were split from, none twice and none
+  # Four parts side by side, the tests of the one job they were split from, none twice and none
   # left out: token-auth's clock test (TOK-14..TOK-16: minutes of real waiting, the longest of them)
-  # alone, upstream-proxy's tests, and everything else (`take` empty: what no other part takes,
+  # alone, upstream-proxy's tests, gcp-vm's VM lifetime tests (minutes of waiting on the broker's
+  # 10 s beat), and everything else (`take` empty: what no other part takes,
   # whatever plugin or agent comes next). A part's `take`: folders or files, each run where the job's
   # folders hold it; the rest runs each folder no part's `take` covers, less the files they take.
   # main's protection requires no check by name (none at all), so the parts' names are free.
@@ -222,10 +223,14 @@ jobs:
             take: plugins/token-auth/tests/acceptance/test_refresh.py
           - part: upstream-proxy
             take: plugins/upstream-proxy
+          - part: gcp-vm's VM lifetime
+            take: plugins/gcp-vm/tests/acceptance/test_lifetime.py
           - part: the rest
             take: ""
     env:
-      TAKEN: plugins/token-auth/tests/acceptance/test_refresh.py plugins/upstream-proxy  # every part's take
+      TAKEN: >-  # every part's take
+        plugins/token-auth/tests/acceptance/test_refresh.py plugins/upstream-proxy
+        plugins/gcp-vm/tests/acceptance/test_lifetime.py
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6

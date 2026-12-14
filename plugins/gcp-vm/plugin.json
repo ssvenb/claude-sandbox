@@ -103,7 +103,7 @@
       "env": "GCP_VM_IMAGE",
       "type": "string",
       "label": "Image",
-      "description": "A systemd-based Linux image with Google's guest agent (it runs the startup script that installs the SSH keys).",
+      "description": "A systemd-based Linux image with Google's guest agent (it runs the startup script that installs the SSH keys, and publishes the VM's SSH host keys as guest attributes).",
       "default": "projects/debian-cloud/global/images/family/debian-12",
       "monospace": true
     },

@@ -166,12 +166,19 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Plugins › gcp-vm
 
-- **VM-59** The broker shall act as the `gcp-service-account` authentication named by `auth` (minted as your application default credentials, as token-auth's are).
-- **VM-107** The gcp-vm plugin shall give the agent no Google identity that could create a VM.
-- **VM-108** The broker shall run its quota check on every `vm up`, with no way for the agent to skip it.
+- **VM-59** The broker shall act as the `gcp-service-account` authentication named by `auth`, its token minted with the entry's `credentialFile` where set, else as your application default credentials impersonating its `serviceAccount`, as token-auth's are.
+- **VM-101** The gcp-vm plugin shall hand the container nothing of the broker but its socket, mounted read-only at `/run/gcp-vm/vm.sock`.
+- **VM-107** The gcp-vm plugin shall give the agent no Google identity of its own that can create VMs; what the roles of the `vmAuth` account allow is the user's responsibility.
+- **SEC-69** If `vm up` is to create a VM and `vmAuth`'s `serviceAccount` is the `auth` authentication's own, then the broker shall create none and have `vm up` exit 1 with an error message saying that the VM may not carry the broker's identity, before it lists the zones.
+- **VM-108** The broker shall run its quota check on every `vm up` that would create a VM, before it creates one, with no way for the agent to skip it.
 - **VM-73** The broker shall make two SSH keys per run: its own, which never leaves the host, and the agent's, which is fetched into the sandbox at `~/.ssh/gcp-vm`.
 - **VM-74** The broker shall put both keys into the VM's `startup-script` metadata, which creates at every boot the users `agent` (with sudo) and `broker`, each with its key as its `~/.ssh/authorized_keys`, so that access works with OS Login on or off (not the `ssh-keys` metadata, nor `enable-oslogin=FALSE`, which `constraints/compute.requireOsLogin` refuses).
 - **VM-75** The broker shall block project-wide SSH keys on the VM.
+- **SEC-70** When `vm up` creates the VM, the broker shall learn the VM's SSH host keys, before any SSH login to it, from the guest attributes (`hostkeys/`) that the VM's guest agent publishes.
+- **SEC-71** The broker's SSH logins to the VM and the agent's `ssh vm` shall accept only the host keys the broker learnt for the VM, and refuse a VM that presents another.
+- **SEC-72** If the broker cannot learn the VM's host keys within the 5 minutes of VM-119, or the VM presents another host key at `vm up`'s first login, then the broker shall delete the VM and have `vm up` exit 1 with an error message naming the problem.
+- **SEC-73** The gcp-vm plugin shall keep the run's SSH keys, the VM's host keys, the broker's log and its socket in the run's directory `$TMPDIR/gcp-vm-<uid>/<RUN_ID>`, which only the user can enter, and delete that directory in the run's exit hook.
+- **SEC-74** If `$TMPDIR/gcp-vm-<uid>` is a symbolic link, not a directory or not the user's, then the run shall stop with an error message saying to remove it, before anything is written in it.
 
 ## Plugins › virtualization
 

@@ -1,0 +1,70 @@
+"""Acceptance: REQUIREMENTS.md › Web UI › VS Code (WEB-108, WEB-251, WEB-254), in a real browser: the
+VS Code button among a session's buttons, on the dashboard of web/tests/e2e/test_ui.py (`board`, as it
+is: the vs-code plugin enabled, the run's mirror there, and a stand-in VS Code server that answers
+each request with its head)."""
+import importlib.util
+from pathlib import Path
+
+_spec = importlib.util.spec_from_file_location("e2e_test_ui_vscode", Path(__file__).resolve().parents[1] / "test_ui.py")
+ui = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ui)
+
+BUTTON = "button[aria-label='VS Code']"
+
+
+def session_page(board):
+    board.resume()
+    page = ui.opens_tab(board, lambda: board.click(".window .open"))
+    page.said = []
+    page.on("dialog", lambda d: (page.said.append(d.message), d.accept()))
+    page.wait_for_selector(BUTTON)
+    return page
+
+
+def test_WEB_108_the_vs_code_button_opens_the_runs_own_tab_showing_vs_code_on_its_mirror(board):
+    """WEB-108: a click on the VS Code button opens a browser tab of the run's own, which, once the
+    run's VS Code server has answered, shows VS Code on the run's mirror; a second click brings that
+    same tab back rather than opening another."""
+    page = session_page(board)
+    code = ui.opens_tab(page, lambda: page.click(BUTTON))
+    assert f"/plugins/vs-code/{ui.RUN}/" in code.url and "folder=" in code.url, code.url
+    code.wait_for_function("document.body && document.body.innerText.includes('/plugins/vs-code/')")
+    assert f"GET /plugins/vs-code/{ui.RUN}/" in code.inner_text("body") or "/?folder=" in code.inner_text("body")
+    tabs = len(board.context.pages)
+    page.click(BUTTON)
+    page.wait_for_timeout(1500)
+    assert len(board.context.pages) == tabs, "a second click opened another tab"
+    assert not code.is_closed() and f"/plugins/vs-code/{ui.RUN}/" in code.url
+
+
+def test_WEB_251_an_error_answer_closes_the_tab_and_shows_the_error(board, tmp_path):
+    """WEB-251: the run's VS Code server exits before it listens, so the web UI server answers the
+    first request with an error (WEB-252: 502 and the reason): the web UI closes the tab it opened
+    for it and shows the error."""
+    fake = tmp_path / "bin/fake-docker"
+    started = fake.read_text().replace('elif args[0] == "start" and "--attach" in args:',
+                                       'elif args[0] == "start" and "--attach" in args:\n    sys.exit(3)')
+    assert started != fake.read_text()
+    fake.write_text(started)
+    page = session_page(board)
+    with page.context.expect_page() as opened:
+        page.click(BUTTON)
+    tab = opened.value
+    ui.closes(tab, board, within=30)
+    for _ in range(100):
+        if page.said:
+            break
+        page.wait_for_timeout(100)
+    assert page.said and page.said[0].strip(), "no error shown"
+    assert "exited" in page.said[0], page.said  # the reason the server gave (WEB-252)
+
+
+def test_WEB_254_the_vs_code_tab_closes_when_the_sessions_page_goes_away_with_its_session(board):
+    """WEB-254: the session is stopped and deleted: its page goes away, and the VS Code tab it
+    opened is closed with it."""
+    page = session_page(board)
+    code = ui.opens_tab(page, lambda: page.click(BUTTON))
+    assert f"/plugins/vs-code/{ui.RUN}/" in code.url
+    ui.delete(board)
+    ui.closes(page, board)
+    ui.closes(code, board)

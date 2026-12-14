@@ -216,6 +216,18 @@ def test_spec_33_the_upstream_proxys_model_names_the_upstream_proxy_sections():
     ]
 
 
+def test_spec_30_the_authentications_model_names_the_authentications_sections():
+    m, errors = check.read_model(SPEC / "models/authentications/authentications.smt2", "authentications.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == [
+        "REQUIREMENTS.md: Authentications › The authentication file",
+        "REQUIREMENTS.md: Authentications › Authentication types",
+        "REQUIREMENTS.md: Authentications › Authentication settings",
+        "SECURITY.md: Authentications › The authentication file",
+        "SECURITY.md: Authentications › Authentication types",
+    ]
+
+
 def test_spec_10_11_ci_runs_the_check_on_exactly_the_requirements_the_models_its_code_and_its_workflow():
     workflow = (REPO / ".github/workflows/tests.yml").read_text()
     spec = workflow[workflow.index("            spec:\n"):]
@@ -396,6 +408,11 @@ def test_the_tokens_model_passes_on_the_repositorys_requirements(capsys):
 def test_the_upstream_proxys_model_passes_on_the_repositorys_requirements(capsys):
     assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
     assert "spec/models/upstream-proxy/upstream-proxy.smt2: " in capsys.readouterr().out
+
+
+def test_the_authentications_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/authentications/authentications.smt2: " in capsys.readouterr().out
 
 
 def copy_repo(tmp_path):

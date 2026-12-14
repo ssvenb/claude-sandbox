@@ -521,6 +521,19 @@ def kind_entries(spec: dict, value, where: str) -> dict:
     return found
 
 
+def lenient_kind_entries(spec: dict, value, where: str) -> dict:
+    """kind_entries of the entries that are well formed, skipping the others (TOK-63)."""
+    found = {}
+    for i, item in enumerate(value if isinstance(value, list) else []):
+        try:
+            one = kind_entries(spec, [item], f"{where}[{i}]")
+        except ValueError:
+            continue
+        for kind, name in one.items():
+            found.setdefault(kind, name)
+    return found
+
+
 @dataclass
 class Owner:
     """The sandbox itself, an agent or a plugin: where its settings sit in a project's file, and
@@ -628,7 +641,10 @@ def apply_settings(env: dict, project: Project, sets: dict | None = None) -> lis
                 try:
                     entries = kind_entries(spec, section[spec["key"]], "." + where)
                 except ValueError as e:
-                    raise Die(f"Project config '{project.config_file}': {e}") from None
+                    if project.without_role:  # TOK-63: the view takes the well-formed entries; the plugin notes the rest
+                        entries = lenient_kind_entries(spec, section[spec["key"]], "." + where)
+                    else:
+                        raise Die(f"Project config '{project.config_file}': {e}") from None
                 for kind, name in entries.items():
                     env[kinds_of(spec)[kind]["env"]] = name
                 applied.append(where)

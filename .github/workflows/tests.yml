@@ -300,7 +300,8 @@ jobs:
           set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- drivers/web)}
           if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi
       - name: The pages in a browser
-        if: needs.changes.outputs.browser == 'true' || needs.changes.outputs.browser_acceptance != ''
+        # Whatever the server's step found: the pages' tests are theirs to report.
+        if: ${{ !cancelled() && (needs.changes.outputs.browser == 'true' || needs.changes.outputs.browser_acceptance != '') }}
         run: uv run playwright install-deps chromium && uv run pytest -q -rs ${{ needs.changes.outputs.browser_acceptance || 'web/tests/e2e' }}
 
   image:

@@ -39,7 +39,28 @@ def _each(root: Path, name: str) -> list[tuple[str, dict]]:
 def plugins(env=None) -> list[tuple[str, dict]]:
     """Every plugin, by name, with its manifest."""
     env = os.environ if env is None else env
-    return _each(plugin_root(env), "plugin.json")
+    root = plugin_root(env)
+    return [(n, {**m, "settings": [_keys_from(s, root / n) for s in m["settings"]]} if isinstance(m.get("settings"), list) else m)
+            for n, m in _each(root, "plugin.json")]
+
+
+def _keys_from(spec, directory: Path):
+    """A setting with its maps' `keysFrom` ([a JSON file of the plugin's, an object in it]) read
+    into `keys`: the keys a map's value may have (token-auth's repository permissions: TOK-65)."""
+    if not isinstance(spec, dict):
+        return spec
+    spec = dict(spec)
+    if isinstance(spec.get("items"), dict):
+        spec["items"] = _keys_from(spec["items"], directory)
+    if isinstance(spec.get("fields"), list):
+        spec["fields"] = [_keys_from(f, directory) for f in spec["fields"]]
+    if isinstance(spec.get("keysFrom"), list) and len(spec["keysFrom"]) == 2:
+        file, key = spec.pop("keysFrom")
+        try:
+            spec["keys"] = list(json.loads((directory / file).read_text())[key])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return spec
 
 
 def agents(env=None) -> list[tuple[str, dict]]:

@@ -139,6 +139,7 @@ def test_a_setting_of_its_declared_type_is_taken(spec, value):
     ({"type": "map"}, {"A": [1]}, "not a valid map"),
     ({"type": "map"}, [], "not a valid map"),
     ({"type": "map", "choices": ["read", "write"]}, {"contents": "admin"}, r"not a valid map \(each value one of read, write\)"),
+    ({"type": "map", "keys": ["contents"]}, {"contents": "read", "nope": "read"}, r"\.s: no such key: nope"),
     ({"type": "role"}, "-x", "not a valid role"),
     ({"type": "role"}, 1, "not a valid role"),
     ({"type": "object"}, [], ".s must be an object"),

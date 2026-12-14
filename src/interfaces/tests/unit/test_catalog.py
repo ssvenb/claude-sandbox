@@ -57,6 +57,19 @@ def test_the_agent_to_pick_is_one_of_the_agents_shipped(shipped):
         assert kernel["settings"][0]["choices"] == ["claude", "deepseek"]
 
 
+def test_a_maps_keys_from_its_plugins_file_are_read_into_keys(shipped):
+    """TOK-65: keysFrom, in a list's object, read into keys; a file it cannot read leaves none."""
+    (shipped / "plugins/k").mkdir()
+    (shipped / "plugins/k/names.json").write_text('{"names": {"contents": "Contents"}}')
+    (shipped / "plugins/k/plugin.json").write_text(json.dumps({"settings": [
+        {"key": "t", "type": "list", "items": {"type": "object", "fields": [
+            {"key": "p", "type": "map", "keysFrom": ["names.json", "names"]}]}},
+        {"key": "q", "type": "map", "keysFrom": ["gone.json", "names"]}]}))
+    [t, q] = dict(catalog.plugins())["k"]["settings"]
+    assert t["items"]["fields"][0] == {"key": "p", "type": "map", "keys": ["contents"]}
+    assert q == {"key": "q", "type": "map"}
+
+
 def test_nothing_it_hands_a_driver_says_where_the_agents_and_plugins_are(shipped):
     """Their directories stay in the interfaces: a driver gets names and manifests, and has the
     agents' hooks run for it (agents.py)."""

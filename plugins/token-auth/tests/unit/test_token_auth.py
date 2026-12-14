@@ -309,3 +309,37 @@ def test_gcp_service_account_provides_its_token_and_never_one_for_another_reques
     assert [t.token("gcp-service-account", w) for w in ("host", "all", "granted")] == [None, None, None]
     assert not minted.exists()
     assert t.gives("gcp-service-account") and t.token("gcp-service-account") == f"ya29 {SA}"
+
+
+@pytest.mark.parametrize("poll", [
+    [{"kind": "github-app", "auth": "poller", "permissions": {"issues": "admin"}}],
+    [{"kind": "github-app"}],  # no authentication: config.py takes no GH_AUTH from it
+    [{"kind": "gcp-service-account", "auth": "g"}, {"kind": "github-app", "auth": "poller", "access": "all"}],
+])
+def test_a_malformed_poll_tokens_entry_mints_nothing_and_names_it(sb, root, key, poll):
+    """TOK-63: the view's token for a malformed pollTokens entry is a failure naming the entry."""
+    sb.config({"plugins": {"token-auth": {"pollTokens": poll}}})
+    at = f"pollTokens[{len(poll) - 1}]: "
+    with pytest.raises(TokenError, match=at.replace("[", r"\[").replace("]", r"\]")):
+        tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP).token("github-app")
+
+
+def test_a_malformed_tokens_entry_is_refused_naming_it(sb, hosted, root, key, capfd):
+    """TOK-38: a run's refusal names its role's entry too."""
+    with pytest.raises(Die):
+        entry_run(sb, hosted, key, access="all")
+    assert "tokens[0]: " in capfd.readouterr().err
+
+
+def test_a_view_takes_the_well_formed_poll_tokens_entries_a_run_refuses_a_malformed_one(sb):
+    """TOK-63: without a role, a malformed entry fills nothing and the rest still do; a run's role's
+    malformed entry stops it as before."""
+    from interfaces.driver.host import config
+    bad = [{"kind": "github-app"}, {"kind": "gcp-service-account", "auth": "g"}]
+    sb.config({"plugins": {"token-auth": {"pollTokens": bad, "tokens": bad}}})
+    env = sb._env({})
+    config.apply_settings(env, config.load_project(env, without_role=True))
+    assert env.get("GCP_AUTH") == "g" and "GH_AUTH" not in env
+    env = sb._env({})
+    with pytest.raises(Die, match=r"tokens\[0\]\.auth"):
+        config.apply_settings(env, config.load_project(env, without_role=False))

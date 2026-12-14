@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { inForm } from '../../../../web/tests/unit/controls';
 import { serve } from '../../../../web/tests/unit/fixtures';
 import manifest from '../../plugin.json';
-import { groupOf, missing, tick } from '../../web/Permissions';
+import { groupOf, isPollTokens, missing, tick } from '../../web/Permissions';
 
 const ROUTE = 'POST /api/plugins/token-auth/suggestions';
 const entrySpec = (manifest.settings.find(s => s.key === 'tokens')!.items as SettingSpec);
@@ -119,6 +119,28 @@ describe('the permissions of a github-app token', () => {
     expect([...document.querySelectorAll('.fields > .field > .label label')].map(l => l.textContent)).not.toContain('Denied files');
     fireEvent.click(box('Contents: write'));  // back to read: hidden again
     expect(screen.queryByText('Denied files')).toBeNull();
+  });
+});
+
+describe('the allowed and denied files without a role (TOK-64)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("notes on a group's tokens without a role that they have no effect", () => {
+    token({ kind: 'github-app', auth: 'coder', permissions: { contents: 'write' } }, OFFERED, 'plugins.token-auth.pollTokens.0');
+    const note = document.querySelector('.permissions tr.paths-note')!;
+    expect(note.textContent).toMatch(/no effect without a role/);
+    expect(note.nextElementSibling!.querySelector('.label label')!.textContent).toBe('Allowed files');
+  });
+
+  it("does not note it on a role's tokens", async () => {
+    token({ kind: 'github-app', auth: 'coder', permissions: { contents: 'write' } }, OFFERED);
+    await screen.findByText('Not accepted on acme/b');
+    expect(screen.queryByText(/no effect without a role/)).toBeNull();
+  });
+
+  it('tells a pollTokens setting from a role\'s tokens', () => {
+    expect(isPollTokens('plugins.token-auth.pollTokens.0.permissions')).toBe(true);
+    expect(isPollTokens('groupSettings.work.plugins.token-auth.tokens.0.permissions')).toBe(false);
   });
 });
 

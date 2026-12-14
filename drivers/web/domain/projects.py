@@ -272,6 +272,8 @@ def check_setting(spec, value, where, listed=False):
     elif kind == "map":
         ok = isinstance(value, dict) and all(isinstance(v, (str, int, float)) and not isinstance(v, bool)
                                              and (not spec.get("choices") or v in spec["choices"]) for v in value.values())
+        if ok and "keys" in spec and (unknown := [k for k in value if k not in spec["keys"]]):
+            raise ValueError(f"{where}: no such key: {', '.join(unknown)}")
     elif kind == "role":  # a role's name: one roles.json holds (WEB-185); in a list, whether there is one the run that names it checks
         ok = isinstance(value, str) and bool(scopes.ROLE_NAME.fullmatch(value))
         if ok and not listed and value not in (there := list(_roles())):

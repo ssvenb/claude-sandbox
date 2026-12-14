@@ -963,6 +963,8 @@ A plugin's host side is its `plugin.py` alone: the sandbox runs no plugin's `hos
 - **TOK-54** The token-auth plugin shall take the tokens of a configuration without a role (the polling service's, POLL-04) from `.plugins["token-auth"].pollTokens`, a setting of the project group (`groups/<name>.json`): a list of entries shaped as a role's `tokens` (SET-19), one per kind, default none.
 - **TOK-56** The token-auth plugin shall mint a `pollTokens` github-app entry's token for the project's repo with the permissions its `permissions` or `access` name, as TOK-35 and TOK-36 say for a role's entry (default `write`).
 - **TOK-57** If a `pollTokens` entry is not of a role's `tokens` entry's shape (TOK-03, TOK-38), then the web UI server shall refuse to save the group's settings, naming the entry.
+- **TOK-63** If a `pollTokens` entry in the group's file is not of a role's `tokens` entry's shape (TOK-03, TOK-38), then the token-auth plugin shall mint no token from it for the configuration without a role, without stopping the polling service, and the project's view shall say so, naming the entry.
+- **TOK-65** If a role's `tokens` entry is not of the shape TOK-03 and TOK-38 describe, then the web UI server shall refuse to save the role's settings, naming the entry.
 - **TOK-27** Where the gcp-service-account kind is configured, the token-auth plugin shall install the Google Cloud CLI.
 - **TOK-28** Where the gcp-service-account kind is configured, the sandbox shall mint, with the user's application default credentials, a 1-hour token for the configured service account as `gcp-token` (the user needs `roles/iam.serviceAccountTokenCreator` on it).
 - **TOK-29** Where the gcp-service-account kind is configured, the token-auth plugin shall make the service account the container's ambient Google identity, so `gcloud` and every Google client library work unmodified against real endpoints with real TLS and no emulator variables.
@@ -984,6 +986,7 @@ A plugin's host side is its `plugin.py` alone: the sandbox runs no plugin's `hos
 - **TOK-50** While the chosen permissions leave `contents`, `pull_requests`, `checks` or `statuses` below read, the settings form shall show a warning naming them that does not block saving: `gh` and the dashboard's pull requests with their CI (GH-12) need them.
 - **TOK-51** While the token's contents permission is **Write**, the settings form shall show its allowed files (`allowedPaths`) under the contents permission; otherwise it shall hide them.
 - **TOK-62** While the token's contents permission is **Write**, the settings form shall show its denied files (`deniedPaths`) under its allowed files; otherwise it shall hide them.
+- **TOK-64** While the settings form shows a `pollTokens` entry's allowed or denied files, it shall note with them that they have no effect without a role: only a run's pushes are limited by them (TOK-40, TOK-61).
 
 ### github
 

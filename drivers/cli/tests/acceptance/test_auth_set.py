@@ -1,0 +1,121 @@
+"""Acceptance tests of REQUIREMENTS.md's Authentications › The authentication file and › Authentication
+settings, through the command line driver: `run.sh --set` of an authentication setting's variable
+(AUTH-08), of a variable an authentication fills (AUTH-26), and what run.sh hands the host stages
+(AUTH-24).
+
+run.sh runs from a copy of this checkout, with a plugin of the test's own beside the shipped ones
+(the sandbox runs plugin code only from the checkout it runs from: SEC-28), from a script: as its
+own session's process (`--chat`), its stdin closed. The plugin records the environment of its host
+stage; the settings directory (`SANDBOX_SETTINGS_DIR`) is the test's own, `~/.config/claude-sandbox`
+a link to it."""
+import json
+import shutil
+import subprocess
+
+import pytest
+from support.harness import REPO, FakeDocker
+
+BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
+PARTS = ("src", "plugins", "agents", "drivers/cli", "Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock")
+IGNORE = shutil.ignore_patterns("__pycache__", "tests", "node_modules", ".venv", "dist")
+
+RECORDER = '''
+import json
+
+def register(api):
+    api.on_start(start)
+
+def start(run):
+    with open(run.env["LOG"], "a") as f:
+        f.write(json.dumps(dict(run.env)) + "\\n")
+'''
+WIDGET = {"title": "widget", "priority": 50, "scope": "project",
+          "authTypes": {"widget-key": {"required": ["key", "keyFile"], "optional": ["host"], "secrets": ["key"]}},
+          "settings": [{"key": "auth", "env": "WIDGET_AUTH", "type": "auth", "auth": "widget-key", "label": "Widget",
+                        "fills": {"key": "WIDGET_KEY", "host": "WIDGET_HOST", "keyFile": "WIDGET_KEY_FILE"}}]}
+ENTRIES = {"tok": {"type": "claude-token", "token": "t"}, "tok2": {"type": "claude-token", "token": "t2"},
+           "w1": {"type": "widget-key", "key": "k1"}, "w2": {"type": "widget-key", "key": "k2", "host": "h2"}}
+CONFIG = {**BASE, "plugins": {"widget": {"enabled": True, "auth": "w1"}}}
+
+
+@pytest.fixture
+def runsh(sb, short_tmp):
+    """`runsh(*args, **env)`: the copy's run.sh, done: (process, the widget's host stage's
+    environment or None, whether a sandbox was created)."""
+    root = sb.tmp / "checkout"
+    for part in PARTS:
+        source = REPO / part
+        if source.is_dir():
+            shutil.copytree(source, root / part, symlinks=True, ignore=IGNORE)
+        else:
+            (root / part).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, root / part)
+    (root / "run.sh").symlink_to("drivers/cli/run.sh")
+    (root / ".venv").symlink_to(REPO / ".venv")
+    (root / "plugins/widget").mkdir()
+    (root / "plugins/widget/plugin.json").write_text(json.dumps(WIDGET))
+    (root / "plugins/widget/plugin.py").write_text(RECORDER)
+    sb.docker()
+    sb.env["TMPDIR"] = str(short_tmp)
+    (sb.home / ".config").mkdir()
+    (sb.home / ".config/claude-sandbox").symlink_to(sb.tmp)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
+    auth = sb.tmp / "auth.json"
+    auth.write_text(json.dumps(ENTRIES))
+    auth.chmod(0o600)
+    sb.config(CONFIG)
+    log = sb.tmp / "seen.jsonl"
+
+    def run(*args, **env):
+        log.unlink(missing_ok=True)
+        (sb.tmp / "fake-docker/calls.jsonl").unlink(missing_ok=True)
+        done = subprocess.run([str(root / "run.sh"), "--chat", *args], cwd=sb.cwd, env=sb._env({"LOG": str(log), **env}),
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        seen = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        created = any(c[0] == "create" for c in FakeDocker(sb.tmp / "fake-docker").calls())
+        return done, (seen[0] if seen else None), created
+    run.project = sb.tmp / "project.json"
+    return run
+
+
+def test_AUTH_08_set_of_a_plugins_authentication_setting_takes_that_entry_for_that_run_alone(runsh):
+    """AUTH-08: `run.sh --set WIDGET_AUTH=w2`: the run takes w2 for the widget's setting; the next
+    run, without it, takes the configured w1 again, and the project's file is as it was."""
+    before = runsh.project.read_text()
+    done, env, _ = runsh("--set", "WIDGET_AUTH=w2")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (env.get("WIDGET_AUTH"), env.get("WIDGET_KEY"), env.get("WIDGET_HOST")) == ("w2", "k2", "h2")
+    done, env, _ = runsh()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (env.get("WIDGET_AUTH"), env.get("WIDGET_KEY"), env.get("WIDGET_HOST")) == ("w1", "k1", None)
+    assert runsh.project.read_text() == before
+
+
+def test_AUTH_08_set_of_the_agents_authentication_setting_takes_that_entry(runsh):
+    """AUTH-08: `run.sh --set CLAUDE_AUTH=tok2`: the run's agent's setting names tok2."""
+    done, env, _ = runsh("--set", "CLAUDE_AUTH=tok2")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert env.get("CLAUDE_AUTH") == "tok2"
+
+
+@pytest.mark.parametrize("var", ["WIDGET_KEY", "WIDGET_HOST", "WIDGET_KEY_FILE", "GH_HOST", "GH_APP_ID",
+                                 "GCP_VM_SERVICE_ACCOUNT"])
+def test_AUTH_26_set_of_a_variable_an_authentication_fills_stops_the_run_with_status_1(runsh, var):
+    """AUTH-26: `run.sh --set` of a variable an auth setting (the widget's, gcp-vm's) or a kind
+    (token-auth's) fills: the run stops before its host stages, naming the variable, exit status 1."""
+    done, env, created = runsh("--set", f"{var}=forged")
+    said = done.stdout + done.stderr
+    assert done.returncode == 1, f"exit {done.returncode}:\n{said}"
+    assert env is None, f"a host stage ran with {var}={env.get(var)}"
+    assert not created, "a sandbox was created"
+    assert var in said, said
+
+
+def test_AUTH_24_run_sh_hands_every_host_stage_the_settings_directory(sb, runsh):
+    """AUTH-24: a run run.sh starts hands its host stages SANDBOX_SETTINGS_DIR, the settings
+    directory's absolute path: the default one where it is not set."""
+    done, env, _ = runsh(SANDBOX_SETTINGS_DIR=None)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert env.get("SANDBOX_SETTINGS_DIR") == str(sb.home / ".config/claude-sandbox")
+    done, env, _ = runsh()
+    assert env.get("SANDBOX_SETTINGS_DIR") == str(sb.tmp)

@@ -37,11 +37,12 @@ if __name__ == "__main__":  # a job, as a process of its own: the core's package
 from common.host import SANDBOX, Die  # noqa: E402
 from interfaces.agent.host.agents import resolve_agent  # noqa: E402
 from interfaces.driver.host import environment  # noqa: E402
-from interfaces.driver.host.auth import apply_auth, auth_file  # noqa: E402
+from interfaces.driver.host.auth import apply_auth  # noqa: E402
+from interfaces.driver.host.scopes import settings_dir  # noqa: E402
 from interfaces.driver.host.config import (apply_settings, check_repo, declared, load_project, project_file,  # noqa: E402
                                            project_group, projects_dir, without_settings)
 from interfaces.driver.host.runs import environ, view_plugin  # noqa: E402
-from interfaces.driver.host.scopes import group_file, settings_dir, system_file  # noqa: E402
+from interfaces.driver.host.scopes import group_file, system_file  # noqa: E402
 from interfaces.plugin.host.api import TIMEOUT, in_process, load, part, view_env  # noqa: E402
 from interfaces.plugin.host.plugins import discover, plugin_root, resolve, workspace_mirrors  # noqa: E402
 from services.poll.host import client as _client  # noqa: E402
@@ -241,7 +242,7 @@ class Context:
         self.root = plugin_root()
         self.enabled = resolve(discover(self.root), env, project, self.agent.name)
         env["SANDBOX_DEMO"] = "0"
-        env["SANDBOX_AUTH_FILE"] = str(auth_file(env))
+        env["SANDBOX_SETTINGS_DIR"] = str(settings_dir(env))  # AUTH-24
         self.notes: list[str] = []  # what the view says of the project itself
         try:
             apply_auth(env, [(p.name, p.settings) for p in self.enabled]

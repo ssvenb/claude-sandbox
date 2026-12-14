@@ -35,7 +35,9 @@ def key(env: dict, core=None) -> str:
     """The api-key the group's runs use. ValueError says why there is none."""
     if not env.get("DEEPSEEK_AUTH"):
         raise ValueError("no API key to list them with: pick an api-key as the API key of the group's profile")
-    core = core or load_core(env.get("SANDBOX_AUTH_FILE"))
+    if core is None:
+        core = load_core(None)
+        core.AUTH_FILE = core.auth_file_in(env)
     return str(core.credential(env["DEEPSEEK_AUTH"], ("api-key",), {"api-key": ["key"]})["key"])
 
 

@@ -3,6 +3,8 @@
 key in the one its manifest says."""
 import json
 
+from pathlib import Path
+
 import pytest
 from support.harness import driver
 
@@ -292,6 +294,13 @@ def test_the_files_are_in_the_settings_directory_at_their_fixed_names(sb):
     env["SANDBOX_SETTINGS_DIR"] = "/d"
     assert (str(scopes.roles_file(env)), str(scopes.system_file(env)), str(scopes.group_file(env, "w"))) == (
         "/d/roles.json", "/d/settings.json", "/d/groups/w.json")
+
+
+def test_AUTH_24_a_relative_settings_directory_is_taken_as_an_absolute_path(tmp_path, monkeypatch):
+    """AUTH-24: the host stages are handed it so; it is taken from the working directory."""
+    monkeypatch.chdir(tmp_path)
+    assert scopes.settings_dir({"SANDBOX_SETTINGS_DIR": "conf"}) == tmp_path / "conf"
+    assert scopes.settings_dir({"HOME": "/home/u"}) == Path("/home/u/.config/claude-sandbox")
 
 
 # --- the agent's profiles (SET-45..52, SET-54) ------------------------------------------------

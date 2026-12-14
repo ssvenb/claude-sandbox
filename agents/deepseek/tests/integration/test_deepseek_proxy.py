@@ -60,7 +60,7 @@ def test_dsh_requests_get_your_key_on_the_host(sb, short_tmp, monkeypatch):
         (short_tmp / "routes.json").write_text(routes if isinstance(routes, str) else json.dumps(routes))
         return str(short_tmp)
     monkeypatch.setattr(api.credproxy, "credential_proxy_serve", serve)
-    sb.agent(AGENT="deepseek", DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=auth, XDG_STATE_HOME=sb.tmp / "state").ok()
+    sb.agent(AGENT="deepseek", DEEPSEEK_AUTH="ds", SANDBOX_SETTINGS_DIR=sb.tmp, XDG_STATE_HOME=sb.tmp / "state").ok()
     up = Upstream()
     threading.Thread(target=up.serve_forever, daemon=True).start()
     planned = json.loads((short_tmp / "routes.json").read_text())

@@ -24,8 +24,8 @@ variables each field of the entry fills:
 
 With GH_AUTH=reviewer its stages run with GH_APP_ID and GH_PRIVATE_KEY_FILE set from that entry, so
 they need not know. A setting of type "auth" without `fills` names an entry its owner reads itself
-(upstream-proxy's routes, whose host proxy reads the file; run.sh hands every stage its path as
-SANDBOX_AUTH_FILE). The web UI offers the names of the entries of the right type.
+(upstream-proxy's routes, whose host proxy reads the file; every host stage is handed the settings
+directory it is in as SANDBOX_SETTINGS_DIR, an absolute path: AUTH-19, AUTH-24). The web UI offers the names of the entries of the right type.
 
 A field ending in "File" (a private key, a credentials JSON) is not in the entry, nor configured
 anywhere: each has its one fixed place under the entry's name (file_path), uploaded there through

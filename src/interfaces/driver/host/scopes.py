@@ -53,8 +53,9 @@ def settings_dir(env: dict) -> Path:
     """The sandbox's settings directory (SET-31): SANDBOX_SETTINGS_DIR, else ~/.config/claude-sandbox.
     Every file of it has a fixed name: settings.json, roles.json, auth.json, groups/<name>.json,
     projects/<name>.json; no other variable names one of them. POLL-22 holds a polling service's
-    clients to it."""
-    return Path(env.get("SANDBOX_SETTINGS_DIR") or Path(env.get("HOME") or Path.home()) / ".config/claude-sandbox")
+    clients to it. Absolute: a relative SANDBOX_SETTINGS_DIR is taken from the working directory, and
+    the host stages are handed it so (AUTH-24)."""
+    return Path(env.get("SANDBOX_SETTINGS_DIR") or Path(env.get("HOME") or Path.home()) / ".config/claude-sandbox").absolute()
 
 
 def roles_file(env: dict) -> Path:

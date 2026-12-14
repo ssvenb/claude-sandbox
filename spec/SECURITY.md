@@ -66,11 +66,13 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Authentications › The authentication file
 
-- **AUTH-05** If the authentication file is not readable by the user alone (`chmod 600`), then the sandbox shall not use it.
+- **AUTH-05** If the authentication file gives its group or other users any permission, then the sandbox shall refuse to read it wherever it would (a run, the web UI's settings form and its menu General, a plugin's or agent's host side that reads it itself), with an error message naming the file and saying to make it readable by the user alone (`chmod 600`): a run that names an authentication shall stop before its host stages run, the settings form shall offer no authentication, and the menu General shall show no entry.
+- **SEC-47** The web UI shall write the authentication file readable and writable by the user alone (mode 0600) each time it saves it.
 
 ## Authentications › Authentication types
 
-- **AUTH-13** The web UI shall show secret fields masked and never send them back to the page.
+- **AUTH-13** The web UI shall send the page a secret field (one a declared type lists in `secrets`) that holds a value only as `(saved, not shown)`, never its value.
+- **SEC-48** When the web UI's menu General saves an entry whose secret field is `(saved, not shown)`, the web UI shall keep the value saved under that entry's name, and if none is saved under it, then refuse the save with an error message naming the entry and the field.
 
 ## Settings › Sandbox and agent settings
 

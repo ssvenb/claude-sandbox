@@ -234,8 +234,7 @@ prefix = run.config(".branchPrefix", "")
 
 ### The authentication file
 
-- **AUTH-01** The sandbox shall read the identities a sandbox may act as (a GitHub App, a Google Cloud service account, …) from `~/.config/claude-sandbox/auth.json`, configured once per machine outside every project, each under a name.
-- **AUTH-02** Where `SANDBOX_AUTH_FILE` is set, the sandbox shall read the authentication file from that path instead.
+- **AUTH-01** The sandbox shall read the authentications, the identities a sandbox may act as (a GitHub App, a Google Cloud service account, …), each under a name, from the file `auth.json` in the settings directory, configured once per machine outside every project.
 
 ```json
 {
@@ -246,59 +245,64 @@ prefix = run.config(".branchPrefix", "")
 }
 ```
 
-- **AUTH-03** The sandbox shall treat a field whose name ends in `File` (a private key, a credential config) as a file, not a configured value.
-- **AUTH-20** The web UI's menu General shall upload a `File` field's file for its entry, readable by the user alone.
-- **AUTH-21** The web UI's menu General shall show whether a `File` field's file is in place.
-- **AUTH-04** Where an optional `File` field's file is in place, the sandbox shall use it.
+- **AUTH-02** The sandbox shall take the settings directory the authentication file is in from `SANDBOX_SETTINGS_DIR` where it is set and from `~/.config/claude-sandbox` where it is not, and the authentication file's path from no other variable (`SANDBOX_AUTH_FILE`, `XDG_CONFIG_HOME`).
+- **AUTH-03** The sandbox shall take a field whose name ends in `File` (a private key, a credential configuration) from a file of its own, `auth-files/<entry>/<field without File>` beside the authentication file (the entry `coder`'s `privateKeyFile`: `auth-files/coder/privateKey`), never from a value in the entry.
+- **AUTH-20** When a `File` field's file is uploaded in the web UI's menu General, the web UI shall store it at its entry's place (AUTH-03), readable and writable by the user alone (mode 0600, in directories of mode 0700).
+- **AUTH-21** The web UI's menu General shall show, for each `File` field of an entry, whether its file is in place and, where it is, its kind, its size and when it was put there, and send the page nothing of its contents.
+- **AUTH-04** Where an `auth` setting's `fills` names an optional `File` field, the sandbox shall set that variable to the file's path (AUTH-03) where the file is in place, and leave it unset where it is not (a gcp-service-account's `credentialFile`, used instead of the application default credentials where it is in place: TOK-28, UPX-13).
+- **AUTH-25** Where an `auth` setting's `fills` names a required `File` field, the sandbox shall set that variable to the file's path (AUTH-03) whether the file is in place or not, so that the stage that needs it says where it belongs.
 - **AUTH-06** The authentication file shall be the only place a key, a token or an identity is configured; no plugin or agent shall have a setting holding one, and a project shall only name an entry.
-- **AUTH-07** The web UI's settings form shall offer, for an authentication setting, a dropdown of the entries of the right type, by name only.
+- **AUTH-07** While the authentication file can be read (AUTH-05, AUTH-28), the web UI's settings form shall offer, for an authentication setting, a choice of the names of the authentications whose type is one the setting takes.
 - **AUTH-22** The web UI shall send the authentication entries' contents to the page only in the menu's General, which edits the authentication file.
-- **AUTH-08** When `run.sh --set <VAR>=<entry>` is given (e.g. `run.sh --set GH_AUTH=reviewer`), run.sh shall use that entry for that run only.
+- **AUTH-08** When the CLI driver (`run.sh`) is given `--set <VAR>=<entry>` for the variable of an authentication setting of a plugin the run enables or of the run's agent (`run.sh --set GH_AUTH=reviewer`), the sandbox's run shall take that entry for that setting, in that run alone (token-auth's kinds: only where the plugin runs, TOK-08).
+- **AUTH-26** If the CLI driver (`run.sh`) is given `--set` for a variable an authentication setting fills (`--set GH_HOST=…`), then the sandbox's run shall stop with an error message naming the variable and exit status 1 before its host stages run.
+- **AUTH-27** If an authentication setting that takes one type and has a variable of its own (`env`), of a plugin the run enables or of the run's agent, names an authentication the authentication file lacks (a missing file lacks every one), one of another type or one without a field other than a `File` field its type requires, or no plugin or agent declares the setting's type, then the sandbox's run shall stop with an error message naming the setting's variable and the entry before its host stages run.
+- **AUTH-28** If the authentication file is not a JSON object of entries keyed by name, each an object, then the sandbox shall refuse it with an error message naming the file: a run whose settings name an authentication of one type shall stop before its host stages run, and the web UI's settings form shall offer no authentication.
 - **AUTH-09** The sandbox shall pass nothing of the authentication file to the container but what a plugin hands over.
 - **AUTH-10** The sandbox shall mint GitHub and Google tokens on the host.
-- **AUTH-11** The upstream-proxy plugin shall keep its credentials in its host process.
 
 ### Authentication types
 
-- **AUTH-12** The sandbox shall take authentication types only from the plugins and agents, each declaring those its settings take in its manifest's `authTypes`: the fields an entry of the type must hold (`required`), those it may (`optional`), and which hold a secret itself (`secrets`).
+- **AUTH-12** The sandbox shall take authentication types only from the `authTypes` of the manifests of the checkout's plugins and agents, enabled or not, each declaring the types its settings take: the fields an entry of the type must hold (`required`), those it may (`optional`), and which of them hold a secret itself (`secrets`).
 
 ```json
 "authTypes": {"netbird-setup-key": {"required": ["key"], "optional": ["managementUrl"], "secrets": ["key"]}}
 ```
 
-- **AUTH-14** Where several plugins declare the same type identically, the sandbox shall accept it.
-- **AUTH-15** If a type is declared differently by two plugins or agents, then the sandbox shall run nothing.
+- **AUTH-29** If a plugin's or agent's `authTypes` declares a type not named in lowercase letters, digits and `-`, one holding a part other than `required`, `optional` and `secrets` or a part that is not a list of field names, a field that is both required and optional or listed twice, a field named `type`, or a secret that is not one of its fields or is a `File` field, then a run whose settings name an authentication of one type shall stop with an error message naming the plugin or agent and the type before its host stages run.
+- **AUTH-14** Where several plugins or agents declare one type identically, the sandbox shall take it as one type.
+- **AUTH-15** If two plugins or agents declare one type differently, then a run whose settings name an authentication of one type shall stop with an error message naming the type and both of them before its host stages run.
 - **AUTH-16** The sandbox shall provide these types, as declared by its plugins and agents:
 
 | Type | Named by | Fields |
 |------|----------|--------|
-| `github-app` | a `github-app` entry of a role's `.auth["<group>"]`, or of a project group's `pollTokens` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server). git and `gh` in the container authenticate as the App's bot, with the token alone (GH-04, GH-06): an entry's `username`, which they once took, is ignored |
-| `gcp-service-account` | a `gcp-service-account` entry of a role's `.auth["<group>"]`, a route's `auth.credential` (`upstream-proxy`), `.plugins["gcp-vm"].auth` | `serviceAccount`; optional `project`, `credentialFile` (a workload identity federation config, used instead of your application default credentials) |
-| `api-key` | a route's `auth.credential` (`upstream-proxy`), a deepseek profile's `auth` | `key` |
-| `oauth2-client` | a route's `auth.credential` (`upstream-proxy`) | `tokenUrl`, `clientId`, `clientSecret`; optional `audience` |
-| `netbird-pat` | `.plugins["netbird"].auth` | `key`: a personal access token (of a service user that may manage setup keys and peers), which stays on the host; optional `managementUrl` (a self-hosted server, serving the REST API under `/api` too) |
-| `netbird-setup-key` | `.plugins["netbird"].auth` | `key`, handed to the container as is (weaker than a `netbird-pat`); optional `managementUrl` (a self-hosted server) |
-| `claude-token` | a claude profile's `auth` | `token`, from `claude setup-token` |
-| `copilot-token` | a copilot profile's `auth` | `token`: a fine-grained PAT with "Copilot Requests", or a Copilot/`gh` OAuth token |
+| `github-app` | a `github-app` entry of a role's `.plugins["token-auth"].tokens` (SET-19), or of a project group's `pollTokens` | `appId`, `privateKeyFile`; optional `host` (GitHub Enterprise Server). git and `gh` in the container authenticate as the App's bot, with the token alone (GH-04, GH-06): an entry's `username`, which they once took, is ignored |
+| `gcp-service-account` | a `gcp-service-account` entry of a role's `.plugins["token-auth"].tokens` or of a project group's `pollTokens`, a route's `auth.credential` (`upstream-proxy`), `.plugins["gcp-vm"].auth` and `.vmAuth` | all optional: `serviceAccount`, `project`, `credentialFile` (a workload identity federation config, used instead of your application default credentials) |
+| `api-key` | a route's `auth.credential` (`upstream-proxy`), a deepseek profile's `auth` | `key` (a secret) |
+| `oauth2-client` | a route's `auth.credential` (`upstream-proxy`) | `tokenUrl`, `clientId`, `clientSecret` (a secret); optional `audience` |
+| `netbird-pat` | `.plugins["netbird"].auth` | `key` (a secret): a personal access token (of a service user that may manage setup keys and peers), which stays on the host; optional `managementUrl` (a self-hosted server, serving the REST API under `/api` too) |
+| `netbird-setup-key` | `.plugins["netbird"].auth` | `key` (a secret), handed to the container as is (weaker than a `netbird-pat`); optional `managementUrl` (a self-hosted server) |
+| `claude-token` | a claude profile's `auth` | `token` (a secret), from `claude setup-token` |
+| `copilot-token` | a copilot profile's `auth` | `token` (a secret): a fine-grained PAT with "Copilot Requests", or a Copilot/`gh` OAuth token |
 
 ### Authentication settings
 
 - **AUTH-17** The sandbox shall let a plugin or agent declare a setting of type `auth` naming the authentication type it takes and, in `fills`, which of its own variables each field of the entry fills.
-- **AUTH-23** The sandbox shall set an `auth` setting's `fills` variables from the named entry alone; nothing else shall set them.
+- **AUTH-23** The sandbox shall set each variable of an `auth` setting's `fills` that a field other than a `File` field fills from that field of the entry the setting names alone, as its text, and leave it unset where the entry has no value for it; nothing else shall set it (AUTH-26).
 
 ```json
 {"key": "auth", "env": "GCP_VM_AUTH", "type": "auth", "auth": "gcp-service-account", "label": "Service account",
  "fills": {"serviceAccount": "GCP_VM_SERVICE_ACCOUNT", "project": "GCP_VM_AUTH_PROJECT"}}
 ```
 
-- **AUTH-18** Where a setting is a list of `{kind, auth}` entries declaring `kinds` (token-auth's `tokens`, and its `pollTokens` where the configuration has no role, TOK-54), the sandbox shall send each entry's authentication to its kind's variable and fill that kind's `fills` variables, as an `auth` setting of its own would.
+- **AUTH-18** Where a setting is a list of `{kind, auth}` entries declaring `kinds` (token-auth's `tokens` and `pollTokens`), the sandbox shall, in a configuration the setting is for (one marked `withoutRole` only in a configuration without a role, any other only in a run), set each kind's variable to the name its entry gives and fill that kind's `fills` variables, as an `auth` setting of its own would.
 
 ```json
 "kinds": {"github-app": {"env": "GH_AUTH", "fills": {"appId": "GH_APP_ID", "privateKeyFile": "GH_PRIVATE_KEY_FILE"}}}
 ```
 
-- **AUTH-19** Where an authentication setting has no `fills` (a route's `credential`; netbird's `auth`, which takes a `netbird-pat` or a `netbird-setup-key`), the setting shall only name the entry, and its owner shall read the authentication file itself from `$SANDBOX_AUTH_FILE`.
-- **AUTH-24** run.sh shall hand every stage `$SANDBOX_AUTH_FILE`.
+- **AUTH-19** Where an authentication setting has no `fills` (an agent's `auth`; a route's `credential`; netbird's `auth`, which takes a `netbird-pat` or a `netbird-setup-key`), the sandbox shall set no variable from the entry but the setting's own, holding the entry's name, and the setting's owner shall read the entry from the authentication file itself.
+- **AUTH-24** The sandbox's run, whichever driver started it, shall hand every host stage `SANDBOX_SETTINGS_DIR` holding the absolute path of the settings directory the authentication file is in (AUTH-02).
 
 ## Settings
 
@@ -1550,6 +1554,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-27** The image build's model shall name as its modelled section REQUIREMENTS.md's Installation and running › Image build.
 - **SPEC-28** The configuration's model shall name as its modelled sections REQUIREMENTS.md's Configuration › Project file and › Plugin access to configuration, Settings › Target branch, › Plugin settings and › Environment, and Plugins › Enabling plugins and › permissions, and SECURITY.md's Plugins › permissions.
 - **SPEC-29** The agent settings' model shall name as its modelled sections REQUIREMENTS.md's Settings › Sandbox and agent settings, › Agent profiles, › Model and reasoning effort and › Mounts and ownership, and SECURITY.md's Settings › Sandbox and agent settings.
+- **SPEC-30** The authentications' model shall name as its modelled sections REQUIREMENTS.md's Authentications › The authentication file, › Authentication types and › Authentication settings, and SECURITY.md's Authentications › The authentication file and › Authentication types.
 - **SPEC-31** The polling model shall name as its modelled sections REQUIREMENTS.md's Workspace mirror, Polling service, Plugins › The plugin interface and › The plugin interface › No bash host side, and SECURITY.md's Polling service.
 - **SPEC-32** The tokens' model shall name as its modelled sections REQUIREMENTS.md's Plugins › The plugin interface › The token interface, Plugins › token-auth, › token-auth › Choosing a role's GitHub permissions and Plugins › github, and SECURITY.md's Plugins › token-auth and Plugins › github.
 - **SPEC-33** The upstream-proxy's model shall name as its modelled sections REQUIREMENTS.md's Plugins › upstream-proxy and SECURITY.md's Plugins › upstream-proxy.

@@ -66,7 +66,7 @@ def env_with_key(tmp_path, **more):
     path = tmp_path / "auth.json"
     path.write_text(json.dumps({"ds": {"type": "api-key", "key": "sk-secret"}}))
     os.chmod(path, 0o600)
-    return {"DEEPSEEK_AUTH": "ds", "SANDBOX_AUTH_FILE": str(path), **more}
+    return {"DEEPSEEK_AUTH": "ds", "SANDBOX_SETTINGS_DIR": str(path.parent), **more}
 
 
 def test_the_profiles_key_lists_the_models_at_its_api_url(tmp_path):

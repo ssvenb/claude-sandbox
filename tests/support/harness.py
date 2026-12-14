@@ -24,7 +24,7 @@ sys.path.insert(0, str(REPO / "src"))
 from interfaces.driver import host as driver  # noqa: E402  the driver interface: Die, and what resolves a run
 sys.path.insert(0, str(REPO / "tests/stubs"))
 import fake_engine  # noqa: E402
-from interfaces.driver.host import auth, config as host_config, scopes  # noqa: E402
+from interfaces.driver.host import config as host_config, scopes  # noqa: E402
 from interfaces.plugin.host import plugins  # noqa: E402
 from interfaces.agent.host import agents as agent_interface  # noqa: E402
 
@@ -244,7 +244,7 @@ class Sandbox:
         try:
             project = host_config.load_project(merged)
             host_config.apply_settings(merged, project)
-            merged.setdefault("SANDBOX_AUTH_FILE", str(auth.auth_file(merged)))  # as run.sh hands every stage (AUTH-24)
+            merged["SANDBOX_SETTINGS_DIR"] = str(scopes.settings_dir(merged))  # as run.sh hands every stage (AUTH-24)
         except driver.Die as e:
             return Run(1, "", f"❌ {e}\n")
         config = json.dumps(project.config) if project.config is not None else ""

@@ -613,6 +613,11 @@ def owned_names(owners: list[Owner]) -> set[str]:
     return names
 
 
+def filled_names(owners: list[Owner]) -> set[str]:
+    """Every variable an authentication fills (an "auth" setting's or a kind's `fills`)."""
+    return {var for o in owners for spec in expand_kinds(o.settings) for var in (spec.get("fills") or {}).values() if var}
+
+
 def without_settings(environ: dict, owners: list[Owner]) -> dict:
     """Your environment, less every name a setting is read from: the project's file is the only
     place they are set."""
@@ -658,7 +663,10 @@ def apply_settings(env: dict, project: Project, sets: dict | None = None) -> lis
     if env.get("ROLE_TARGET_BRANCH") == "0":
         env.pop("TARGET_BRANCH", None)
     owned = owned_names(owners)
+    filled = filled_names(owners)
     for key, value in (sets or {}).items():
+        if key in filled:  # AUTH-23, AUTH-26: set from the entry alone
+            raise Die(f"--set {key}: an authentication fills it; set the authentication setting that names the entry instead.")
         if key not in owned:
             raise Die(f"--set {key}: not a sandbox setting.")
         env[key] = value

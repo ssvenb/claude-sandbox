@@ -30,7 +30,7 @@ def token(env: dict, core=None) -> str:
     """The credential the group's runs use. ValueError says why there is none."""
     if core is None:
         core = routes.load_core()
-        core.AUTH_FILE = env.get("SANDBOX_AUTH_FILE") or None
+        core.AUTH_FILE = core.auth_file_in(env)
     credentials = routes.load_credentials()
     if env.get("CLAUDE_AUTH"):
         return credentials.Token({"credential": env["CLAUDE_AUTH"]}, core).token()

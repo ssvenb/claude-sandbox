@@ -12,8 +12,8 @@ with the proxy. `instance` names it (upstream-proxy, claude): the sockets are mo
 
 A route (proxy.py says all it holds): {name, port, upstream, containers, containerEnv,
 credentialEnv, allowMethods, allowPaths, auth, maxBodyBytes, localUrl, rewriteUrls, stream, brief}.
-Its auth names an authentication (auth.credential, which the proxy reads from SANDBOX_AUTH_FILE
-itself) or an agent's or a plugin's provider (auth.provider, a .py file of theirs, with
+Its auth names an authentication (auth.credential, which the proxy reads from auth.json in
+SANDBOX_SETTINGS_DIR itself) or an agent's or a plugin's provider (auth.provider, a .py file of theirs, with
 auth.options): code that says what authenticates a request, e.g. a login it refreshes on this
 machine.
 
@@ -72,9 +72,10 @@ def credential_proxy_serve(helpers, instance: str, routes) -> str:
     env = helpers.env
     # A route's auth.credential names an entry of your authentications, which the proxy reads itself:
     # no key ever passes through the run's environment, one stray pass_env away from the container.
-    args = ["--auth-file", env["SANDBOX_AUTH_FILE"]] if env.get("SANDBOX_AUTH_FILE") else []
+    auth_file = os.path.join(env["SANDBOX_SETTINGS_DIR"], "auth.json") if env.get("SANDBOX_SETTINGS_DIR") else ""
+    args = ["--auth-file", auth_file] if auth_file else []
     key = hashlib.sha256("".join(f"{line}\n" for line in (instance, env.get("REPO_URL") or "",
-                                                         env.get("SANDBOX_AUTH_FILE") or "", text)).encode()).hexdigest()[:12]
+                                                         auth_file, text)).encode()).hexdigest()[:12]
     tmp = Path(env.get("TMPDIR") or "/tmp")
     prefix = f"credential-proxy-{os.getuid()}-"
     directory = tmp / f"{prefix}{key}"

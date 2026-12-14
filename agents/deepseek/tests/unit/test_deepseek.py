@@ -83,29 +83,29 @@ def test_deepseek_needs_an_api_key(proxied):
 def test_deepseeks_key_stays_on_the_host_behind_the_proxy(proxied):
     sb = proxied
     file = auth_file(sb, {"ds": {"type": "api-key", "key": "sk-secret"}})
-    run = deepseek(sb, routes=True, DEEPSEEK_AUTH="ds", AGENT_MODEL="deepseek-flash", SANDBOX_AUTH_FILE=file).ok()
+    run = deepseek(sb, routes=True, DEEPSEEK_AUTH="ds", AGENT_MODEL="deepseek-flash", SANDBOX_SETTINGS_DIR=file.parent).ok()
     assert run.env == {"DEEPSEEK_BASE_URL": "http://127.0.0.1:47940/anthropic", "DEEPSEEK_API_KEY": "proxied-on-the-host",
                        "DEEPSEEK_MODEL": "deepseek-flash"}
     assert not any("sk-secret" in e for e in run.spec)
     [route] = run.routes
     assert (route["upstream"], route["auth"]) == ("https://api.deepseek.com", {"credential": "ds", "header": "x-api-key"})
     assert route["allowPaths"] == ["/anthropic/", "/models", "/v1/tools/"]
-    deepseek(sb, DEEPSEEK_AUTH="nobody", SANDBOX_AUTH_FILE=file).dies("has no authentication of that name")
+    deepseek(sb, DEEPSEEK_AUTH="nobody", SANDBOX_SETTINGS_DIR=file.parent).dies("has no authentication of that name")
 
 
 def test_deepseeks_api_url_is_configurable(proxied):
     """A gateway or a regional endpoint, path prefix and all; an http(s) URL alone."""
     sb = proxied
     file = auth_file(sb, {"ds": {"type": "api-key", "key": "k"}})
-    run = deepseek(sb, routes=True, DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=file,
+    run = deepseek(sb, routes=True, DEEPSEEK_AUTH="ds", SANDBOX_SETTINGS_DIR=file.parent,
                    DEEPSEEK_API_URL="https://gateway.example/deepseek/").ok()
     [route] = run.routes
     assert route["upstream"] == "https://gateway.example/deepseek"
     for bad in ("api.deepseek.com", "ftp://x", "https://x y"):
-        deepseek(sb, DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=file,
+        deepseek(sb, DEEPSEEK_AUTH="ds", SANDBOX_SETTINGS_DIR=file.parent,
                  DEEPSEEK_API_URL=bad).dies("❌ Agent 'deepseek': DEEPSEEK_API_URL must be an http(s) URL")
     # One slash off the end alone; a URL without one is kept whole.
-    run = deepseek(sb, routes=True, DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=file, DEEPSEEK_API_URL="http://gw:8080/p").ok()
+    run = deepseek(sb, routes=True, DEEPSEEK_AUTH="ds", SANDBOX_SETTINGS_DIR=file.parent, DEEPSEEK_API_URL="http://gw:8080/p").ok()
     assert run.routes[0]["upstream"] == "http://gw:8080/p"
 
 
@@ -113,7 +113,7 @@ def test_deepseeks_home_is_kept_per_run_and_forgotten_with_it(proxied):
     sb = proxied
     file = auth_file(sb, {"ds": {"type": "api-key", "key": "k"}})
     state = sb.tmp / "state"
-    run = deepseek(sb, DEEPSEEK_AUTH="ds", SANDBOX_AUTH_FILE=file, XDG_STATE_HOME=state).ok()
+    run = deepseek(sb, DEEPSEEK_AUTH="ds", SANDBOX_SETTINGS_DIR=file.parent, XDG_STATE_HOME=state).ok()
     homes = state / "claude-sandbox/deepseek-home"
     assert f"{homes}/abc123:/home/node/.dsh" in run.mounts
     (homes / "def456").mkdir()  # another run's

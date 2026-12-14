@@ -217,7 +217,7 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
             host.env["RESUME"], host.env["AGENT_DIR"]) == (run_id, "claude", "demo", "0", str(REPO / "agents/claude"))
     assert "HOST_CWD" not in host.env  # the directory run.sh was started in is nothing to a run (CFG-20)
     # The token's name, not the token: the stage's proxy reads it from the authentications itself.
-    assert host.env["CLAUDE_AUTH"] == "tok" and host.env["SANDBOX_AUTH_FILE"] == str(sb.tmp / "auth.json")
+    assert host.env["CLAUDE_AUTH"] == "tok" and host.env["SANDBOX_SETTINGS_DIR"] == str(sb.tmp)
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in host.env and "t" not in host.env.values()
     out = capsys.readouterr().out
     for line in (f"📄 Project config: {sb.tmp / 'project.json'}", "⚙️  Project settings: agentVersion agents.claude.auth",

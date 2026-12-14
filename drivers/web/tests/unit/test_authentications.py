@@ -36,6 +36,7 @@ def test_without_a_file_there_are_no_authentications(file):
 def test_a_file_that_is_not_a_json_object_is_left_to_be_fixed_by_hand(file, text, error):
     file.parent.mkdir()
     file.write_text(text)
+    file.chmod(0o600)
     with pytest.raises(ValueError, match=error):
         a.read_auth()
 
@@ -46,13 +47,17 @@ def test_a_saved_secret_is_never_read_back_and_the_file_is_yours_alone(file):
     assert a.read_auth()["config"] == MASKED
 
 
-def test_a_file_others_may_read_is_still_read_and_saving_makes_it_yours(file):
+@pytest.mark.parametrize("mode", [0o640, 0o604, 0o620, 0o602, 0o610, 0o601], ids=oct)
+def test_AUTH_05_a_file_its_group_or_others_have_a_permission_on_is_refused_naming_it(file, mode):
+    """AUTH-05: the menu General shows no entry of it, and says how to fix it; a save that would
+    read it back (a masked secret) is refused too."""
     file.parent.mkdir()
     file.write_text(json.dumps(ENTRIES))
-    file.chmod(0o644)
-    assert a.read_auth()["config"] == MASKED
-    a.write_auth(sent(MASKED))
-    assert file.stat().st_mode & 0o777 == 0o600
+    file.chmod(mode)
+    with pytest.raises(ValueError, match=f"{file}.*chmod 600"):
+        a.read_auth()
+    with pytest.raises(ValueError, match="chmod 600"):
+        a.write_auth(sent(MASKED))
 
 
 def test_a_secret_sent_back_masked_keeps_the_value_saved_under_its_name(file):

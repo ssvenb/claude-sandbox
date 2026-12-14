@@ -87,7 +87,7 @@
 (declare-datatype Op ((o-hello) (o-get) (o-subscribe) (o-want) (o-refresh) (o-action) (o-long)))
 (declare-const op Op)
 (declare-const none-runs Bool)     ; no polling service runs when the client asks for it
-(declare-const paths-differ Bool)  ; hello: SANDBOX_PROJECTS_DIR or SANDBOX_AUTH_FILE resolves elsewhere
+(declare-const paths-differ Bool)  ; hello: the client's SANDBOX_SETTINGS_DIR resolves elsewhere
 (declare-const known Bool)         ; the project is one of its projects directory
 (declare-const first-ask Bool)     ; no client asked about the project before
 (declare-const bad-plugin Bool)    ; it names a plugin not enabled for the project
@@ -261,7 +261,7 @@
 (clause POLL-19@bf1869e2c081 (and about (or bad-plugin bad-name)) (answer refused) (names-which yes) (serves-on yes))
 (not-modelled POLL-20@d676c7ee71d8 "where views are kept (memory alone): a standalone fact, no outcome of one event")
 (not-modelled POLL-21@96c4dbf68c5d "the environment of a catalog, source or action: a standalone fact, no outcome of the model")
-(clause POLL-22@2a2e62bc0f08 paths-differ (client refused) (conn ended))
+(clause POLL-22@15bfb1aedf44 paths-differ (client refused) (conn ended))
 (clause POLL-26@b0a0851e7351 (and cat-fails (not same-reason)) (log written))
 (clause POLL-26@b0a0851e7351 (and cat-fails same-reason) (log nothing))
 (clause POLL-30@2dd3d93d8165 cat-fails (cat-note named) (retry later))

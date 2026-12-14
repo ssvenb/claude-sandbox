@@ -87,7 +87,7 @@ stateDiagram-v2
     state "Answered" as Answered
 
     [*] --> Hello : the service started by the first client while none runs (POLL-01)
-    Hello --> Ended : its projects directory or authentications file is another (POLL-22)
+    Hello --> Ended : its settings directory is another (POLL-22)
     Hello --> Served : the same paths
     Served --> Ended : a request line over 1 MiB (SEC-44)
     Served --> Refused : a project not of its directory, a plugin not enabled, a source or action not registered (POLL-19, POLL-25)

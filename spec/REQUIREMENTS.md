@@ -848,7 +848,7 @@ enabled plugins, and what each one's `plugin.py` registered. See
 - **POLL-19** If a request (`want`, `refresh`, `action`) names a plugin not enabled for the project, or a source or an action that plugin did not register, then the polling service shall refuse the request, naming which, and go on serving the client's later requests.
 - **POLL-20** The polling service shall keep the views in its memory alone: a service started anew has none.
 - **POLL-21** The polling service shall run every catalog, source and action with its own environment (INST-90), less every setting of the sandbox's, never with a client's.
-- **POLL-22** If a client's `SANDBOX_PROJECTS_DIR` or `SANDBOX_AUTH_FILE` resolves to another path than the polling service's, then the polling service shall refuse the client, naming both paths, and end its connection.
+- **POLL-22** If a client's settings directory (`SANDBOX_SETTINGS_DIR`, by default `~/.config/claude-sandbox`) resolves to another path than the polling service's, then the polling service shall refuse the client, naming both paths, and end its connection.
 - **POLL-26** If a project's catalog fails, then the polling service shall write to its log (its standard error) the project's name and why, unless the project's previous catalog failed for the same reason: a retry that fails the same way writes nothing.
 - **POLL-30** If a project's catalog fails, then the polling service shall keep the project's view with a note naming the project and why, and make the catalog again 60 s later, or as soon as a file it was read from changes.
 

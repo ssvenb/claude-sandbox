@@ -15,6 +15,7 @@ the run starts later is not (stage_env_after).
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from interfaces.agent.host import agents
@@ -59,16 +60,32 @@ def host_stages(stage, agent, agent_api, enabled: list, loaded: dict, root: Path
 
 def running_runs(folder=None) -> set[str] | None:
     """The run ids of the sessions running in the session daemon (its folder `folder`, by default
-    this user's): none where no daemon answers; None where one answers but cannot say which."""
+    this user's), or None where it cannot tell which: then nothing is swept (MIR-11)."""
     held = session_client.Client(folder, spawn=False)
     try:
         held._dial().close()
     except OSError:
-        return set()
+        return kept_runs(held.dir)
     try:
         return {s["run_id"] for s in held.list() if s.get("exit") is None}
     except (session_client.Failed, OSError, KeyError, TypeError):
         return None
+
+
+def kept_runs(folder: Path) -> set[str] | None:
+    """While no daemon answers: a session's process is its holder's and runs on, so every session
+    kept in `folder` that has not ended (no exit file, no exit saved) counts as running; None where
+    a session's folder cannot be read."""
+    running = set()
+    try:
+        for meta in folder.glob("*/meta.json"):
+            state = meta.parent / "state.json"
+            saved = json.loads(state.read_text()) if state.exists() else {}
+            if not (meta.parent / "exit").exists() and saved.get("exit") is None:
+                running.add(json.loads(meta.read_text())["run_id"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return running
 
 
 def stage_env_after(env: dict) -> dict:

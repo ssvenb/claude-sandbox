@@ -1,5 +1,6 @@
 """src/interfaces/driver/host/stages.py: the host stages of a run, in the run's own process, over
 stand-in plugins and a stand-in agent (its agent.py); and the environment runs.py starts them in."""
+import json
 import os
 import sys
 from pathlib import Path
@@ -211,9 +212,52 @@ def test_every_hook_of_a_run_runs_in_the_runs_own_process(sb, staged):
     assert len(pids) == 9 and set(pids) == {str(os.getpid())}
 
 
-def test_the_running_runs_are_none_where_no_session_daemon_answers(tmp_path):
-    """MIR-11: no daemon, no running session."""
+def held(folder, sid, run_id, *, exit_file=False, saved=None):
+    """A session folder as the session daemon keeps it (its meta.json, its state.json, its exit file)."""
+    (folder / sid).mkdir(parents=True)
+    (folder / sid / "meta.json").write_text(json.dumps({"id": sid, "ui": "chat", "run_id": run_id, "key": "k",
+                                                        "started": 0, "meta": {}, "locks": {}}))
+    if saved is not None:
+        (folder / sid / "state.json").write_text(json.dumps(saved))
+    if exit_file:
+        (folder / sid / "exit").write_text("0")
+
+
+def test_the_running_runs_are_none_where_no_session_daemon_answers_and_none_is_kept(tmp_path):
+    """MIR-11: no daemon and no session folder (or none at all): no running session."""
     assert stages.running_runs(tmp_path) == set()
+    assert stages.running_runs(tmp_path / "none") == set()
+
+
+def test_without_a_daemon_the_running_runs_are_the_kept_sessions_not_ended(tmp_path):
+    """MIR-11: a session's process is its holder's, so it runs on while no daemon answers: every
+    kept session that has not ended (no exit file, none saved) counts as running."""
+    held(tmp_path, "s1", "0f0f0f")
+    held(tmp_path, "s2", "1e1e1e", saved={"exit": None})
+    held(tmp_path, "s3", "2d2d2d", exit_file=True)
+    held(tmp_path, "s4", "3c3c3c", saved={"exit": 0})
+    assert stages.running_runs(tmp_path) == {"0f0f0f", "1e1e1e"}
+
+
+def test_without_a_daemon_a_kept_session_that_cannot_be_read_makes_the_running_runs_unknown(tmp_path):
+    """MIR-11, fail safe: where it cannot tell which runs run, None (nothing is swept)."""
+    held(tmp_path, "s1", "0f0f0f")
+    (tmp_path / "s2").mkdir()
+    (tmp_path / "s2/meta.json").write_text("{ broken")
+    assert stages.running_runs(tmp_path) is None
+
+
+def test_a_host_stage_keeps_the_mirror_of_a_held_session_while_no_daemon_answers(sb, staged, monkeypatch):
+    """MIR-11: no session daemon answers, but a session of run 0f0f0f runs on under its holder: its
+    mirror stays; one of a run that is over goes."""
+    state = sb.tmp / "state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(state))
+    held(state / "claude-sandbox/sessions", "s1", "0f0f0f")
+    kept, gone = sb.home / ".agent-workspaces/widget-20200101-0f0f0f", sb.home / ".agent-workspaces/widget-20200101-1e1e1e"
+    for d in (kept, gone):
+        d.mkdir(parents=True)
+    staged()
+    assert kept.exists() and not gone.exists()
 
 
 def test_the_running_runs_are_the_session_daemons_sessions_not_yet_exited(tmp_path, monkeypatch):

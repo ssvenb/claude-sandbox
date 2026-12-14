@@ -217,6 +217,9 @@ jobs:
         with:
           node-version: "22"
       - run: uv sync --frozen
+      # libfaketime: token-auth's acceptance tests move a run's clock forward, as a host that slept
+      # finds it, to see its tokens refreshed every 40 minutes (TOK-14..TOK-16).
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq faketime
       # On a push its acceptance folders (CI-04); on a pull request its integration and acceptance tests (CI-05).
       - env:
           ACCEPTANCE: ${{ needs.changes.outputs.plugins_acceptance }}
@@ -269,6 +272,7 @@ jobs:
         env: { GITHUB_TOKEN: "${{ github.token }}" }  # the Sysbox release lookup, under the API's rate limit
       - run: sudo ./install-host.sh --user "$(id -un)" | tee /tmp/again && ! grep -q "(installed\|added to\|restarted" /tmp/again
       - run: ./install.sh --yes --dev --no-launchers
+        id: install
       # The Docker broker install-host.sh set up (#154, #156), for real: as this user, through its
       # typed API, a build and containers with and without a mount; what it refuses (straight on its
       # socket, past the client's own checks); and its staged mounts, which need root.
@@ -299,9 +303,11 @@ jobs:
         run: |
           set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- drivers/web)}
           if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi
+      # Whatever the server's tests said: each stage reports its own failures.
       - name: The pages in a browser
-        # Whatever the server's step found: the pages' tests are theirs to report.
-        if: ${{ !cancelled() && (needs.changes.outputs.browser == 'true' || needs.changes.outputs.browser_acceptance != '') }}
+        if: >-
+          !cancelled() && steps.install.outcome == 'success'
+          && (needs.changes.outputs.browser == 'true' || needs.changes.outputs.browser_acceptance != '')
         run: uv run playwright install-deps chromium && uv run pytest -q -rs ${{ needs.changes.outputs.browser_acceptance || 'web/tests/e2e' }}
 
   image:

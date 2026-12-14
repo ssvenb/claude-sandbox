@@ -1,0 +1,104 @@
+# The tokens' model
+
+`tokens.smt2` models REQUIREMENTS.md's Plugins › The plugin interface › The token interface,
+Plugins › token-auth, › token-auth › Choosing a role's GitHub permissions and Plugins › github, and
+SECURITY.md's Plugins › token-auth and Plugins › github (SPEC-32). It covers the short-lived tokens of
+one configuration as token-auth mints them and the token interface hands them out, what the github
+plugin does with them, and the settings form where a github-app token's permissions are chosen.
+
+The first diagram shows one configuration: the sandbox's run, whichever driver started it, or a
+project's configuration without a role (the project's view, POLL-04). Each transition is labelled
+with its condition and the requirements whose clauses give it. token-auth is the only token provider
+in the model, and the github plugin is the consumer.
+
+```mermaid
+stateDiagram-v2
+    state "Configuration starts" as Start
+    state "token-auth off, no token of any kind" as Off
+    state "Run takes its role's tokens for its group" as RunEntries
+    state "View takes its group's pollTokens" as ViewEntries
+    state "Run stopped with an error message" as Stopped
+    state "token-auth's host stage" as HostStage
+    state "First mint, once every host stage is done" as FirstMint
+    state "Container running, no GitHub token" as NoGitHub
+    state "Container running with the GitHub tokens" as Mounted
+    state "Token file replaced" as Replaced
+    state "Previous token kept, retried a minute later" as Kept
+    state "Asking for the view's github-token" as ViewAsk
+    state "Pull requests, issues and branches listed" as Listed
+    state "Note why there is no token, branches not listed" as NoToken
+    state "Note with GitHub's answer, branches not listed" as ApiError
+    state "Nothing listed, no note" as NoRepo
+    state "Entry named in the view, no token from it, polling goes on" as PollWrong
+
+    [*] --> Start
+    Start --> Off : no token entry in the configuration (TOK-01, TOK-06, PLG-35)
+    Start --> RunEntries : a run of a project group (TOK-04, TOK-55)
+    Start --> ViewEntries : no role, a project group (TOK-54, TOK-55)
+    Start --> NoRepo : view, github on, no repo (GH-24)
+    RunEntries --> Stopped : second entry of a kind, unknown kind or authentication (TOK-66)
+    RunEntries --> HostStage : entries well formed, --set replaces a kind's authentication (TOK-08)
+    HostStage --> Stopped : App key missing or unreadable (TOK-67)
+    HostStage --> Stopped : access or permissions wrong (TOK-38)
+    HostStage --> Stopped : gcp authentication wrong (TOK-68)
+    HostStage --> FirstMint : PUSH_PATHS and PUSH_DENIED_PATHS where contents is written (TOK-40, TOK-61), gcloud only for gcp (TOK-05, TOK-27)
+    FirstMint --> Stopped : a first mint fails or prints no token (TOK-11, PLG-36)
+    FirstMint --> Mounted : github on, github-app tokens mounted read-only (GH-03, GH-22, TOK-21, TOK-33, TOK-69)
+    FirstMint --> NoGitHub : github on, no github-app token (GH-11)
+    Mounted --> Mounted : gh and git logged in, agent briefed (GH-04, GH-06, GH-07, GH-09, GH-10, GH-23)
+    Mounted --> Replaced : refresh succeeds (TOK-19)
+    Mounted --> Kept : refresh fails (TOK-16)
+    Replaced --> Mounted
+    Kept --> Mounted
+    ViewEntries --> PollWrong : a pollTokens entry not of a role's tokens entry's shape (TOK-63)
+    ViewEntries --> ViewAsk : github on, the project has a repo
+    ViewAsk --> Listed : token kept under 40 minutes or minted, GitHub answers (TOK-58, TOK-56, GH-12, GH-13, GH-15)
+    ViewAsk --> NoToken : no github-app entry, or its mint fails (GH-21, PLG-35, PLG-36)
+    ViewAsk --> ApiError : GitHub answers with an error or not at all (GH-25)
+    Stopped --> [*]
+    Off --> [*]
+```
+
+The github-app token's permissions are what the minter asks for: an entry's `permissions`, as given
+(TOK-35), or else those its `access` names (TOK-36), always with `metadata: read` (TOK-37). Where the
+configuration has no repo, the minter uses the App's first installation and asks for what
+`github-token-all` gets (TOK-69). A repo's token comes from the installation that owns the repo
+(TOK-10). Where that installation grants less, the token is capped and a warning names what is
+missing (TOK-13, TOK-12).
+
+The second diagram shows a sheet of the settings form with a github-app token on it, and one
+permission's boxes. `metadata` stays at Read and cannot be changed (TOK-48).
+
+```mermaid
+stateDiagram-v2
+    state "Role's sheet, GitHub asked for the accepted permissions" as RoleSheet
+    state "Group's sheet, pollTokens, GitHub not asked" as GroupSheet
+    state "Union of accepted, token's and metadata listed" as Union
+    state "Says why, token's permissions still listed" as Why
+    state "Token's permissions and metadata alone listed" as Own
+    state "Permission unset" as Unset
+    state "Read" as Read
+    state "Write" as Write
+
+    [*] --> RoleSheet : a role's github-app token for a project group (TOK-41)
+    [*] --> GroupSheet : a group's pollTokens github-app entry (TOK-70)
+    RoleSheet --> Union : fetched (TOK-42, TOK-44 marks the repos lacking one)
+    RoleSheet --> Why : some or all repos cannot be fetched (TOK-49)
+    GroupSheet --> Own : says the accepted ones are listed on a role's sheet (TOK-70)
+    Union --> Unset : boxes as saved, or as its access names while unset (TOK-43, TOK-52)
+    Own --> Unset
+    Why --> Unset
+    Unset --> Read : Read ticked (TOK-71)
+    Unset --> Write : Write ticked, Read ticked too (TOK-45)
+    Read --> Write : Write ticked (TOK-45)
+    Write --> Read : Write unticked (TOK-71)
+    Read --> Unset : Read unticked (TOK-46)
+    Write --> Unset : Read unticked, Write unticked too (TOK-46)
+```
+
+While the token's permissions are unset, the first change of a box saves all the boxes as its
+`permissions` (TOK-52). While the contents permission is Write, the allowed and denied files are
+shown (TOK-51, TOK-62). While contents, pull requests, checks or statuses are below read, a warning
+is shown (TOK-50). On a group's sheet, the allowed and denied files carry a note that they have no
+effect without a role (TOK-64). Saving a group's settings with a wrongly shaped `pollTokens` entry is
+refused (TOK-57), and so is saving a role's settings with a wrongly shaped `tokens` entry (TOK-65).

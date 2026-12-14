@@ -5,16 +5,16 @@ model beside them. It is an abstract representation of what the requirements say
 The model check asks the [Z3](https://github.com/Z3Prover/z3) solver whether two requirements contradict
 each other, whether one can never apply, where none decides an outcome, and whether one adds nothing. It
 does not test the system: the markdown stays the source of truth, and the model follows it. The model
-check's own requirements are SPEC-01..SPEC-29 in REQUIREMENTS.md, "The requirements' formal model".
+check's own requirements are SPEC-01..SPEC-32 in REQUIREMENTS.md, "The requirements' formal model".
 
 ## Layout
 
 | Path | What it is |
 |------|------------|
-| `spec/models/<area>/<area>.smt2` | One area's model: SMT-LIB 2 plus the directives below. `installer/installer.smt2` models the installers (SPEC-09); `sessions/sessions.smt2` run.sh's sessions and the host prerequisites (SPEC-26); `image/image.smt2` the image build (SPEC-27); `agent-settings/agent-settings.smt2` the agent settings (SPEC-29). |
+| `spec/models/<area>/<area>.smt2` | One area's model: SMT-LIB 2 plus the directives below. `installer/installer.smt2` models the installers (SPEC-09); `sessions/sessions.smt2` run.sh's sessions and the host prerequisites (SPEC-26); `image/image.smt2` the image build (SPEC-27); `agent-settings/agent-settings.smt2` the agent settings (SPEC-29); `tokens/tokens.smt2` the token interface, token-auth and github (SPEC-32). |
 | `spec/models/<area>/README.md` | The model's Mermaid state diagram, drawn by the requirements engineer and kept in step with the model. |
 | `spec/check.py` | The model check: a thin glue that reads the markdown, hashes the requirements, holds each model's references to the text, runs Z3 on each query and reports. The standard library alone. |
-| `spec/tests/` | The check's tests: each SPEC requirement on small models of its own, and the installer's, the sessions', the image build's and the agent settings' models on the repository's requirements. |
+| `spec/tests/` | The check's tests: each SPEC requirement on small models of its own, and the installer's, the sessions', the image build's, the agent settings' and the tokens' models on the repository's requirements. |
 | `pyproject.toml`, `uv.lock` | The `spec` dependency group pins the Z3 version (`z3-solver==…`); `uv.lock` holds its checksums. The check runs the wheel's `z3` binary on SMT-LIB text, so all the semantics are in the models. |
 
 Run it as CI does:

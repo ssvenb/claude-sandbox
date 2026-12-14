@@ -1,5 +1,5 @@
-"""The requirements' model check (spec/check.py): SPEC-01..SPEC-29, on small models of their own, and the
-installer's, sessions', image build's and agent settings' models on the repository's REQUIREMENTS.md and SECURITY.md."""
+"""The requirements' model check (spec/check.py): SPEC-01..SPEC-32, on small models of their own, and the
+installer's, sessions', image build's, agent settings' and tokens' models on the repository's REQUIREMENTS.md and SECURITY.md."""
 import importlib.util
 import os
 import re
@@ -167,6 +167,19 @@ def test_spec_29_the_agent_settings_model_names_the_agent_settings_sections():
     ]
 
 
+def test_spec_32_the_tokens_model_names_the_token_interface_token_auth_and_github_sections():
+    m, errors = check.read_model(SPEC / "models/tokens/tokens.smt2", "tokens.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == [
+        "REQUIREMENTS.md: Plugins › The plugin interface › The token interface",
+        "REQUIREMENTS.md: Plugins › token-auth",
+        "REQUIREMENTS.md: Plugins › token-auth › Choosing a role's GitHub permissions",
+        "REQUIREMENTS.md: Plugins › github",
+        "SECURITY.md: Plugins › token-auth",
+        "SECURITY.md: Plugins › github",
+    ]
+
+
 def test_spec_10_11_ci_runs_the_check_on_exactly_the_requirements_the_models_its_code_and_its_workflow():
     workflow = (REPO / ".github/workflows/tests.yml").read_text()
     spec = workflow[workflow.index("            spec:\n"):]
@@ -327,6 +340,11 @@ def test_the_image_builds_model_passes_on_the_repositorys_requirements(capsys):
 def test_the_agent_settings_model_passes_on_the_repositorys_requirements(capsys):
     assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
     assert "spec/models/agent-settings/agent-settings.smt2: " in capsys.readouterr().out
+
+
+def test_the_tokens_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/tokens/tokens.smt2: " in capsys.readouterr().out
 
 
 def copy_repo(tmp_path):

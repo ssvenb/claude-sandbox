@@ -665,7 +665,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-273** While a panel is put away, the chat's header shall show a button that brings it back.
 - **WEB-96** The browser shall remember both panels' widths and visibility.
 - **WEB-97** While the window is narrower than 1200 px, the web UI shall open the changed files and the side chats each over the chat from its button in the header.
-- **WEB-98** The pages shall follow the browser's light or dark setting.
+- **WEB-98** While the light/dark switch in the pages' header is set to **auto** (as it is until the user sets it), the pages shall follow the browser's light or dark setting.
 - **WEB-137** When the user sets the switch in a page's header to **day** or **night**, the pages shall keep that one whatever the browser's setting, until the user sets it back to **auto**.
 - **WEB-99** At every window width from 360 px up, no page of the web UI shall scroll sideways as a whole (a band of its own may, such as the orchestrators', WEB-170).
 - **WEB-100** While the device's main pointer is coarse (a touch screen), Enter in the composer shall start a new line and only the send button shall send.
@@ -676,11 +676,11 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-138** When the user clicks a running session, the web UI shall open it again with the whole conversation, up to its last 20,000 events.
 - **WEB-102** When the user clicks **Stop** (the red square, on its window and in its tab), the web UI shall remove the session's container and keep it listed among its project's ended sessions, so it can be read and resumed with the play button.
 - **WEB-139** When a session has ended, its tab shall say **Session ended**, with its exit status where that is not 0.
-- **WEB-103** When a stopped chat is resumed, it shall carry on as it was stopped.
+- **WEB-103** Where the agent's home directory is mounted from the host (WEB-106), when a stopped chat is resumed, it shall carry on as it was stopped.
 - **WEB-140** When a chat stopped mid-turn or mid-question is resumed, the web UI shall tell its agent so (in a tag its replay leaves out).
 - **WEB-141** When a stopped chat is resumed, what was typed or picked before its agent was ready shall still reach it.
 - **WEB-104** When the user clicks **Delete** (the trash can, in its tab and on an ended session), the web UI shall stop the session if it still runs, remove it from the list and close its tabs: its chat, VS Code and its pull request (the last two only while the page that opened them has not been reloaded).
-- **WEB-105** When a run is resumed, the web UI shall bring back the agent's conversation as well as the branch, each run's conversation being keyed to its RUN_ID (Claude Code `--session-id`, Copilot `--name`).
+- **WEB-105** When a run is resumed, the web UI shall bring back its branch and, where the agent's home directory is mounted from the host (WEB-106), the agent's conversation, each run's conversation being keyed to its RUN_ID (Claude Code `--session-id`, Copilot `--name`).
 - **WEB-106** Where Claude's `CLAUDE_HOME_MOUNT` / Copilot's `COPILOT_HOME_MOUNT` (the run's copy) mounts the agent's home directory from the host (both on by default), the transcript shall outlive the container.
 - **WEB-107** If the agent's home directory is not mounted from the host, then a resumed run shall start a new conversation on the old branch.
 
@@ -1645,6 +1645,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-37** The example roles' model shall name as its modelled section REQUIREMENTS.md's Plugins › orchestrator › Example roles.
 - **SPEC-38** The gcp-vm plugin's model shall name as its modelled sections REQUIREMENTS.md's Plugins › gcp-vm, › gcp-vm › VM and agent tools, › gcp-vm › Broker, › gcp-vm › Zones, › gcp-vm › Web UI, › gcp-vm › SSH, › gcp-vm › VM lifetime, › gcp-vm › VM service account and › gcp-vm › Setup and required permissions, and SECURITY.md's Plugins › gcp-vm.
 - **SPEC-39** The web UI access model shall name as its modelled sections REQUIREMENTS.md's Web UI › Installation and launch, › Google sign-in, › Demo servers behind sign-in, › Claude sign-in state, › VS Code and › Development server, and SECURITY.md's Web UI › Installation and launch, › Network exposure, › Google sign-in, › Demo servers behind sign-in, › VS Code and › Development server.
+- **SPEC-41** The web UI sessions' model shall name as its modelled sections REQUIREMENTS.md's Web UI › Dashboard: starting a session, › Dashboard: running sessions and projects, › Dashboard: plugin-provided project content, › Session chat, › Session start-up, › Side chats, › Layout and appearance and › Session lifecycle.
 - **SPEC-43** The dev-server plugin's model shall name as its modelled sections REQUIREMENTS.md's Plugins › dev-server, › dev-server › In the sandbox, › The demo container, › Which roles get a demo, › One demo per branch and › Host access, and SECURITY.md's Plugins › dev-server.
 - **SPEC-44** The workspace plugins' model shall name as its modelled sections REQUIREMENTS.md's Plugins › git-workspace, › vs-code and › project-setup.
 - **SPEC-45** The small plugins' model shall name as its modelled sections REQUIREMENTS.md's Plugins › ca-certs, › netbird, › agent-status, › data-mounts and › virtualization, and SECURITY.md's Plugins › virtualization.

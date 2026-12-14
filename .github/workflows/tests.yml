@@ -203,11 +203,29 @@ jobs:
           set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- src/* drivers/orchestrator)}
           if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi  # -rs: say why a test was skipped
 
+  # Three parts side by side, the tests of the one job they were split from, none twice and none
+  # left out: token-auth's clock test (TOK-14..TOK-16: minutes of real waiting, the longest of them)
+  # alone, upstream-proxy's tests, and everything else (`take` empty: what no other part takes,
+  # whatever plugin or agent comes next). A part's `take`: folders or files, each run where the job's
+  # folders hold it; the rest runs each folder no part's `take` covers, less the files they take.
+  # main's protection requires no check by name (none at all), so the parts' names are free.
   plugins-agents:
-    name: Plugins and agents
+    name: Plugins and agents (${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.plugins == 'true' || needs.changes.outputs.plugins_acceptance != ''
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: token-auth's refresh
+            take: plugins/token-auth/tests/acceptance/test_refresh.py
+          - part: upstream-proxy
+            take: plugins/upstream-proxy
+          - part: the rest
+            take: ""
+    env:
+      TAKEN: plugins/token-auth/tests/acceptance/test_refresh.py plugins/upstream-proxy  # every part's take
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
@@ -221,10 +239,27 @@ jobs:
       # finds it, to see its tokens refreshed every 40 minutes (TOK-14..TOK-16).
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq faketime
       # On a push its acceptance folders (CI-04); on a pull request its integration and acceptance tests (CI-05).
+      # This part's share of them (PART_TAKE's, or the rest's).
       - env:
           ACCEPTANCE: ${{ needs.changes.outputs.plugins_acceptance }}
+          PART_TAKE: ${{ matrix.take }}
         run: |
           set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- plugins/* agents/*)}
+          set -- $(python3 -I -c '
+          import os, sys
+          def within(a, b):  # a is b, or lies in it
+              return a == b or a.startswith(b.rstrip("/") + "/")
+          folders, take, taken = sys.argv[1:], os.environ["PART_TAKE"].split(), os.environ["TAKEN"].split()
+          if take:
+              out = [t for f in folders for t in take if within(t, f) and os.path.exists(t)]
+              out += [f for f in folders for t in take if within(f, t)]
+          else:
+              out = []
+              for f in folders:
+                  if not any(within(f, t) for t in taken):
+                      out += [f] + ["--ignore=" + t for t in taken if within(t, f) and t != f]
+          print(" ".join(dict.fromkeys(out)))
+          ' "$@")
           if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi
 
   cross:

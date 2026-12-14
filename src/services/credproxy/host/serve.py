@@ -96,6 +96,13 @@ def credential_proxy_serve(helpers, instance: str, routes) -> str:
         prune(directory)
         pid = _pid(directory)
         if pid and _alive(pid):
+            # The proxy took the routes when it started; this run checks them as a start would, with
+            # its own environment and today's credentials (UPX-08, UPX-23): a token the proxy keeps
+            # from before says nothing of a login or a grant gone since.
+            check = subprocess.run([sys.executable, str(PROXY_PY), *args, "--check", "/dev/stdin"], input=text,
+                                   env=env, capture_output=True, text=True, check=False)
+            if check.returncode:
+                helpers.die(f"{_which(helpers, instance)}the routes cannot be served.\n{check.stdout}{check.stderr}")
             print(f"♻️  {instance}: sharing the proxy of this project's other running sandbox(es)", flush=True)
         else:
             (directory / "sockets").mkdir(mode=0o755, exist_ok=True)  # proxy.py makes sandbox/ and siblings/ in it

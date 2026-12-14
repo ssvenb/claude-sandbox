@@ -158,30 +158,38 @@ def test_oauth2_token_is_fetched_once_and_cached(auth, monkeypatch):
                                     "client_secret": "csec", "audience": "https://api"}
 
 
-def test_oauth2_token_renews_a_minute_before_expiry(auth, monkeypatch):
+@pytest.mark.parametrize("expires_in, kept", [(600, 540), (62, 2), (30, -30)])
+def test_oauth2_token_renews_a_minute_before_expiry(auth, monkeypatch, expires_in, kept):
+    """UPX-37: a minute before it expires, however short-lived (one of a minute or less: each request)."""
     auth({"idp": {"type": "oauth2-client", "tokenUrl": "https://idp/token", "clientId": "i", "clientSecret": "s"}})
-    fake_urlopen(monkeypatch, {"access_token": "t", "expires_in": 600})
+    fake_urlopen(monkeypatch, {"access_token": "t", "expires_in": expires_in})
     inj = proxy._Injector({"credential": "idp"})
     inj.headers()
-    assert 535 < inj._expires - time.time() <= 540
+    assert kept - 5 < inj._expires - time.time() <= kept
 
 
 class FakeCreds:
     """google-auth credentials: the host's login, or one impersonating target_principal."""
+    lifetime = 3600
+
     def __init__(self, log, target_principal=None, **kw):
         self.log, self.who, self.token, self.expiry = log, target_principal, None, None
 
     def refresh(self, request):
         self.log.append(self.who)
         self.token = "host-token"
-        self.expiry = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(hours=1)
+        self.expiry = (datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+                       + datetime.timedelta(seconds=self.lifetime))
 
 
 @pytest.fixture
 def gcloud(monkeypatch):
-    """The host's application default credentials, faked; the accounts tokens were minted for."""
+    """The host's application default credentials, faked; the accounts tokens were minted for (a
+    credential file's: file:<its path>)."""
     log = []
     monkeypatch.setattr(google.auth, "default", lambda scopes: (FakeCreds(log), None))
+    monkeypatch.setattr(google.auth, "load_credentials_from_file",
+                        lambda file, scopes: (FakeCreds(log.append(f"file:{file}") or log), None))
     monkeypatch.setattr(google.auth.impersonated_credentials, "Credentials",
                         lambda source_credentials, **kw: FakeCreds(log, **kw))
     return log
@@ -193,6 +201,28 @@ def test_gcp_token_impersonates_the_service_account(gcloud, auth):
     assert inj.headers() == {"Authorization": "Bearer host-token"}
     assert inj.headers() == {"Authorization": "Bearer host-token"}
     assert gcloud == ["reader@p.iam.gserviceaccount.com"]  # minted once, for the service account
+
+
+@pytest.mark.parametrize("in_place", [True, False])
+def test_gcp_token_is_minted_with_the_entrys_credential_file_where_it_is_in_place(gcloud, auth, in_place):
+    """UPX-13: the entry's credentialFile (auth-files/<entry>/credential), else your login."""
+    auth({"gcs": {"type": "gcp-service-account", "serviceAccount": "reader@p.iam.gserviceaccount.com"}})
+    file = auth.file.parent / "auth-files/gcs/credential"
+    if in_place:
+        file.parent.mkdir(parents=True)
+        file.write_text("{}")
+    proxy._Injector({"credential": "gcs"}).headers()
+    assert gcloud == ([f"file:{file}"] if in_place else []) + ["reader@p.iam.gserviceaccount.com"]
+
+
+@pytest.mark.parametrize("lifetime, kept", [(3600, 3000), (602, 2), (300, -300)])
+def test_gcp_token_is_renewed_10_minutes_before_it_expires(gcloud, auth, monkeypatch, lifetime, kept):
+    """UPX-13: however short-lived."""
+    monkeypatch.setattr(FakeCreds, "lifetime", lifetime)
+    auth({"me": {"type": "gcp-service-account"}})
+    inj = proxy._Injector({"credential": "me"})
+    inj.headers()
+    assert kept - 5 < inj._expires - time.time() <= kept
 
 
 def test_gcp_access_boundary_downscopes_through_sts(gcloud, auth, monkeypatch):
@@ -225,6 +255,7 @@ def route(**cfg):
 
 @pytest.mark.parametrize("cfg, message", [
     ({"upstream": "api.example.com"}, "absolute http"),
+    ({"upstream": "http:///v1"}, "with a host"),
     ({"allowMethods": []}, "allowMethods is empty"),
     ({"allowPaths": []}, "allowPaths is empty"),
     ({"auth": {"type": "bearer", "valueEnv": "DEEPSEEK_API_KEY"}}, r"auth.type, auth.valueEnv is not a key auth reads"),
@@ -404,11 +435,69 @@ def test_any_method_is_relayed_without_an_allowlist(served):
     assert up.seen[0].get_method() == "PURGE"
 
 
+@pytest.mark.parametrize("target", ["@evil.test/x", ".evil.test/x", ":80@evil.test/x", "v1/x", "http://evil.test/v1/x", "*"])
+def test_a_target_not_starting_with_a_slash_is_refused_and_goes_nowhere(served, target):
+    """UPX-20: upstream + target would name another host (https://api.example.com@evil.test/x)."""
+    up = served(auth={"credential": "api"}, allowPaths=["", "v1", "/"])
+    resp, _ = up.request("GET", target)
+    assert resp.status == 400 and up.seen == []
+
+
+@pytest.mark.parametrize("target", ["//evil.test/x", "/x@evil.test", "/v1/x?u=http://evil.test/"])
+def test_a_target_starting_with_a_slash_goes_to_the_upstreams_host(served, target):
+    up = served(auth={"credential": "api"})
+    assert up.request("GET", target)[0].status == 200
+    assert urllib.parse.urlsplit(up.seen[0].full_url).netloc == "api.example.com"
+
+
 def test_a_body_over_the_cap_is_refused(served):
     up = served(maxBodyBytes=10)
     assert up.request("POST", "/x", body=b"x" * 11)[0].status == 413
     assert up.request("POST", "/x", body=b"x" * 10)[0].status == 200
     assert len(up.seen) == 1
+
+
+def test_a_chunked_body_is_read_whole_and_refused_over_the_cap(served):
+    """UPX-33: however the body is framed."""
+    up = served(maxBodyBytes=10)
+    # http.client sends an iterable body chunked
+    assert up.request("POST", "/x", body=iter([b"x" * 6, b"x" * 5]))[0].status == 413
+    assert up.request("POST", "/x", body=iter([b"x" * 6, b"y" * 4]))[0].status == 200
+    [req] = up.seen
+    assert req.data == b"xxxxxxyyyy" and up.headers()["content-length"] == "10"
+    assert "transfer-encoding" not in up.headers()
+
+
+def raw_chunked(path, chunks: bytes):
+    """A chunked POST whose body is `chunks` as they are, the connection then half-closed; the
+    answer's status line."""
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(10)
+        sock.connect(str(path))
+        sock.sendall(b"POST /x HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n" + chunks)
+        sock.shutdown(socket.SHUT_WR)
+        return recv_all(sock).split(b"\r\n", 1)[0]
+
+
+@pytest.mark.parametrize("chunks", [
+    b"-1\r\n" + b"x" * 100,               # a sign: read(-1) would read to the end, past the cap
+    b"+5\r\nxxxxx\r\n0\r\n\r\n", b"0x5\r\nxxxxx\r\n0\r\n\r\n", b"zz\r\n", b" \r\n",
+    b"a\r\nxxxxx",                         # ends inside a chunk
+    b"5\r\nxxxxx\r\n",                    # ends before the last chunk
+    b"5\r\nxxxxxyy0\r\n\r\n",            # a chunk not followed by its CRLF
+], ids=["negative", "plus", "0x", "not-hex", "empty", "short-chunk", "no-last-chunk", "no-crlf"])
+def test_a_chunked_body_framed_wrong_or_cut_short_is_a_400_and_goes_nowhere(served, short_tmp, chunks):
+    """UPX-33: only a whole body, of hex chunk sizes, is relayed, and only within maxBodyBytes."""
+    up = served(maxBodyBytes=10)
+    assert raw_chunked(short_tmp / "r0.sock", chunks) == b"HTTP/1.1 400 Bad Request"
+    assert up.seen == []
+
+
+def test_a_whole_chunked_body_with_extensions_and_trailers_is_relayed(served, short_tmp):
+    up = served(maxBodyBytes=10)
+    assert raw_chunked(short_tmp / "r0.sock", b"5;x=1\r\nxxxxx\r\nA\r\nyyyyy\r\n0\r\nT: 1\r\n\r\n").startswith(b"HTTP/1.1 413")
+    assert raw_chunked(short_tmp / "r0.sock", b"5;x=1\r\nxxxxx\r\n0\r\nT: 1\r\n\r\n") == b"HTTP/1.1 200 OK"
+    assert [r.data for r in up.seen] == [b"xxxxx"]
 
 
 def test_a_redirect_not_followed_passes_through_its_location_rewritten(served):
@@ -457,6 +546,19 @@ def run_proxy(monkeypatch, tmp, routes, while_up=None, auth_file=None):
             raise KeyboardInterrupt
     monkeypatch.setattr(proxy.threading, "Event", Parked)
     return proxy.main()
+
+
+@pytest.mark.parametrize("entries, code", [({"k": {"type": "api-key", "key": "x"}}, 0), ({"k": {"type": "api-key"}}, 1)])
+def test_check_takes_the_routes_as_a_start_would_and_serves_nothing(monkeypatch, short_tmp, auth, capsys, entries, code):
+    """--check: what a run sharing a running proxy asks of it (UPX-08, UPX-23)."""
+    auth(entries)
+    (short_tmp / "routes.json").write_text(json.dumps([{"name": "api", "upstream": "https://a.example",
+                                                         "auth": {"credential": "k"}}]))
+    monkeypatch.setattr(sys, "argv", ["proxy.py", "--auth-file", str(auth.file), "--check", str(short_tmp / "routes.json")])
+    monkeypatch.setattr(proxy.os, "setsid", lambda: pytest.fail("a check does not detach"))
+    assert proxy.main() == code
+    assert ("lacks key" in capsys.readouterr().err) is bool(code)
+    assert sorted(p.name for p in short_tmp.iterdir()) == ["routes.json"]
 
 
 def test_each_route_is_served_on_its_own_socket_that_root_can_reach(monkeypatch, short_tmp, auth):

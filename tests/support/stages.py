@@ -9,7 +9,6 @@ import contextlib
 import os
 import sys
 import tempfile
-from pathlib import Path
 
 from interfaces.agent.host import agents
 from interfaces.driver.host import stages

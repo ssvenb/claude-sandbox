@@ -39,7 +39,7 @@ def test_malformed_project_config_fails(sb, content, message):
 def test_project_config_file_location_can_be_overridden(sb):
     other = sb.tmp / "elsewhere.json"
     other.write_text(json.dumps({"group": "g", "plugins": {"demo": {"v": "here"}}}))
-    (system := sb.tmp / "settings.json").write_text(json.dumps({"groups": ["g"]}))
+    (sb.tmp / "settings.json").write_text(json.dumps({"groups": ["g"]}))
     project = config.load_project(sb._env({"PROJECT_CONFIG_FILE": other}))  # settings.json: the settings directory's
     assert project.plugin_setting("demo", "v") == "here"
 

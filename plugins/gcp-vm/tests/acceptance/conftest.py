@@ -198,7 +198,32 @@ class Gcp:
         return self.run_dir(run_id) / "sandbox" / "vm.sock"
 
     def start(self, **env):
-        return self.hosted("gcp-vm", **settings(**env))
+        """The run's host stage. A broker of before that it stops is reaped here, as its run's process
+        (this one: the stage ran in it) would be: no zombie for the new start to wait 10 s on."""
+        earlier = []
+        for pid_file in self.root.glob("*/broker.pid") if self.root.is_dir() and not self.root.is_symlink() else []:
+            try:
+                earlier.append(int(pid_file.read_text()))
+            except (OSError, ValueError):
+                pass
+        done = threading.Event()
+
+        def reap():
+            while not done.is_set() and earlier:
+                for pid in list(earlier):
+                    try:
+                        if os.waitpid(pid, os.WNOHANG)[0]:
+                            earlier.remove(pid)
+                    except ChildProcessError:
+                        earlier.remove(pid)
+                time.sleep(0.05)
+        reaper = threading.Thread(target=reap, daemon=True)
+        reaper.start()
+        try:
+            return self.hosted("gcp-vm", **settings(**env))
+        finally:
+            done.set()
+            reaper.join()
 
     def vm_env(self, run_id="abc123", **env):
         return {**os.environ, "GCP_VM_SOCKET": str(self.socket(run_id)), "HOME": str(self.agent_home),

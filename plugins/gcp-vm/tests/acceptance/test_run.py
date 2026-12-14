@@ -297,3 +297,15 @@ def test_VM_106_the_brokers_log_goes_to_tmp_where_tmpdir_is_unset(gcp):
     finally:
         stage.finish()
     assert not os.path.exists(os.path.dirname(log))
+
+
+def test_VM_86_VM_87_the_vm_has_no_service_account_but_vmAuths_with_the_cloud_platform_scope(gcp):
+    """VM-86: none by default; VM-87: vmAuth's serviceAccount, with the cloud-platform scope."""
+    gcp.start()
+    assert gcp.vm("up").returncode == 0
+    assert gcp.gce.bodies[NAME]["serviceAccounts"] == []
+    assert gcp.vm("down").returncode == 0
+    gcp.start(GCP_VM_VM_AUTH="reader", GCP_VM_SERVICE_ACCOUNT_VM=VM_SA)
+    assert gcp.vm("up").returncode == 0
+    assert gcp.gce.bodies[NAME]["serviceAccounts"] == [
+        {"email": VM_SA, "scopes": ["https://www.googleapis.com/auth/cloud-platform"]}]

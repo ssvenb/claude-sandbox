@@ -54,6 +54,12 @@ def config_dir(env: dict) -> Path:
     return Path(env.get("XDG_CONFIG_HOME") or Path(env.get("HOME") or Path.home()) / ".config") / "claude-sandbox"
 
 
+def settings_dir(env: dict) -> Path:
+    """The client's settings directory (SANDBOX_SETTINGS_DIR, by default ~/.config/claude-sandbox),
+    as POLL-22 holds a polling service's clients to it."""
+    return Path(env.get("SANDBOX_SETTINGS_DIR") or Path(env.get("HOME") or Path.home()) / ".config/claude-sandbox")
+
+
 def roles_file(env: dict) -> Path:
     return Path(env.get("SANDBOX_ROLES_FILE") or config_dir(env) / "roles.json")
 

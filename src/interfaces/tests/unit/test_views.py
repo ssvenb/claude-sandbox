@@ -20,14 +20,15 @@ def job(sb, *argv, **env):
     return json.loads(line)
 
 
-def test_paths_are_the_processs_projects_directory_and_authentications_file_resolved(sb, polled):
-    """POLL-22: what a client's are held to, as this environment resolves them."""
+def test_paths_are_the_processs_settings_and_projects_directories_resolved(sb, polled):
+    """POLL-22: what a client's settings directory is held to (SANDBOX_SETTINGS_DIR, by default
+    ~/.config/claude-sandbox), and the projects directory, as this environment resolves them."""
     link = sb.tmp / "link"
     link.symlink_to(sb.tmp)
-    said = job(sb, "paths", SANDBOX_PROJECTS_DIR=str(link), SANDBOX_AUTH_FILE="")
-    assert said == {"ok": {"projects_dir": str(sb.tmp.resolve()),
-                           "auth_file": str((sb.home / ".config/claude-sandbox/auth.json").resolve())}}
-    assert views.identity({"HOME": str(sb.home), "SANDBOX_PROJECTS_DIR": str(link)})["projects_dir"] == str(sb.tmp.resolve())
+    said = job(sb, "paths", SANDBOX_PROJECTS_DIR=str(link), SANDBOX_SETTINGS_DIR="")
+    assert said == {"ok": {"settings_dir": str((sb.home / ".config/claude-sandbox").resolve()),
+                           "projects_dir": str(sb.tmp.resolve())}}
+    assert views.identity({"HOME": str(sb.home), "SANDBOX_SETTINGS_DIR": str(link)})["settings_dir"] == str(sb.tmp.resolve())
 
 
 def test_the_catalog_lists_the_plugins_in_priority_order_with_their_sources_actions_and_files(sb, polled):
@@ -61,6 +62,21 @@ def test_a_source_gives_its_part_of_the_view_from_the_services_environment_less_
     said = job(sb, "source", "project", "lister", "pulls", "30", RUN_ID="0a1b2c", TARGET_BRANCH="elsewhere")["ok"]
     assert said["run_items"][0]["on_delete"] == {"action": "close", "arg": "7", "ask": "Close #7?", "plugin": "lister"}
     assert said["notes"] == ["hello", "env: "]
+
+
+def test_a_jobs_plugin_code_sees_no_sandbox_setting_in_its_process_environment(sb, polled):
+    """POLL-21: register(api) and the source, reading os.environ, see the service's own variables
+    (LOG) but none of the sandbox's settings it has (TARGET_BRANCH)."""
+    polled.write("lister", "plugin.py", """
+import os
+SEEN = os.environ.get("TARGET_BRANCH")
+def s(view):
+    return {"notes": [f"{SEEN} {os.environ.get('TARGET_BRANCH')} {bool(os.environ.get('LOG'))}"]}
+def register(api):
+    api.source("s", 60, s)
+""")
+    said = job(sb, "source", "project", "lister", "s", "30", TARGET_BRANCH="elsewhere")["ok"]
+    assert said["notes"] == ["None None True"]
 
 
 def test_a_sources_part_is_of_its_shape_its_views_notes_first(sb, polled):
@@ -111,6 +127,12 @@ def test_a_failing_source_is_an_error_not_a_part(sb, polled):
     assert job(sb, "source", "project", "broken", "pulls", "30")["error"] == "Plugin 'broken': register(api) failed: no App key"
 
 
+def test_a_source_answering_no_part_of_a_view_is_an_error_not_a_part(sb, polled):
+    """POLL-12: a source answering what is no part of a view (42) failed: the service keeps its last result."""
+    polled.write("lister", "plugin.py", "def register(api):\n    api.source('pulls', 60, lambda view: 42)\n")
+    assert job(sb, "source", "project", "lister", "pulls", "30") == {"error": "returned int, not its part of the view."}
+
+
 def test_a_source_past_its_timeout_is_killed_with_what_it_started(sb, polled):
     """POLL-11, SEC-30: the job's supervisor holds the call to the timeout it is given, and kills
     what the call started, even what left its session."""
@@ -159,7 +181,7 @@ def test_the_service_is_started_through_the_environment_file(short_tmp):
     """INST-90, INST-91, INST-94: what starts it is environment.py, which loads the file first,
     naming the service, then runs the service's script; outside this process's unit."""
     v = views.connect(short_tmp / "poll")
-    assert v.job == views.JOB and set(v.hello) == {"projects_dir", "auth_file"}
+    assert v.job == views.JOB and set(v.hello) == {"settings_dir", "projects_dir"}
     command = v._command(["daemon.py", "DIR"])
     assert command == [sys.executable, "-I", str(environment.path.__code__.co_filename), "polling service", "daemon.py", "DIR"]
 
@@ -220,7 +242,7 @@ def test_the_catalog_tells_the_projects_repo_and_a_plugin_left_unset_is_still_vi
 
 @pytest.mark.parametrize("bash", ["host.sh", "web.sh"])
 def test_a_plugin_with_a_bash_host_side_is_refused_and_none_of_it_runs(sb, polled, bash):
-    """PLG-38, PLG-39: the view of a project with such a plugin enabled is refused, naming the file;
+    """PLG-39, PLG-50: the view of a project with such a plugin enabled is refused, naming the file;
     the file is never run."""
     ran = sb.tmp / "ran"
     (polled.root / "tier" / bash).write_text(f"touch '{ran}'\n")

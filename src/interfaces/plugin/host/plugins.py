@@ -99,7 +99,7 @@ def resolve(plugins: list[Plugin], env: dict, project, agent: str) -> list[Plugi
 
 def refuse_bash(p: Plugin, root: Path) -> None:
     """Refuses a plugin with a bash host side, a host.sh or a web.sh, which the sandbox never runs
-    (PLG-38, PLG-39)."""
+    (PLG-39)."""
     for name in BASH_HOST_SIDE:
         if (root / p.name / name).exists():
             raise Die(f"Plugin '{p.name}' has a {name} (plugins/{p.name}/{name}), which the sandbox does not run: "

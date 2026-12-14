@@ -367,7 +367,7 @@ def test_a_plugin_py_failing_stops_the_run_naming_it(sb, run_sh, source, message
 @pytest.mark.parametrize("bash", ["host.sh", "web.sh"])
 @pytest.mark.parametrize("plugin_py", [True, False])
 def test_a_plugin_with_a_host_sh_or_a_web_sh_is_refused_and_never_run(sb, run_sh, bash, plugin_py):
-    """PLG-38, PLG-39: the run stops before anything of it is done, naming the file; the file never runs."""
+    """PLG-39: the run stops before anything of it is done, naming the file; the file never runs."""
     ran = sb.tmp / "ran"
     files = {bash: f'touch "{ran}"\n', **({"plugin.py": "def register(api): pass\n"} if plugin_py else {})}
     root = python_plugins(sb, **{"old": files})

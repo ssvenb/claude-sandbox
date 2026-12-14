@@ -1,5 +1,5 @@
 """The requirements' model check (spec/check.py): SPEC-01..SPEC-33, on small models of their own, and the
-installer's, sessions', image build's, agent settings', tokens' and upstream-proxy's models on the repository's REQUIREMENTS.md and SECURITY.md."""
+installer's, sessions', image build's, agent settings', polling model's, tokens' and upstream-proxy's models on the repository's REQUIREMENTS.md and SECURITY.md."""
 import importlib.util
 import os
 import re
@@ -164,6 +164,18 @@ def test_spec_29_the_agent_settings_model_names_the_agent_settings_sections():
         "REQUIREMENTS.md: Settings › Model and reasoning effort",
         "REQUIREMENTS.md: Settings › Mounts and ownership",
         "SECURITY.md: Settings › Sandbox and agent settings",
+    ]
+
+
+def test_spec_31_the_polling_model_names_the_mirror_polling_service_and_plugin_interface_sections():
+    m, errors = check.read_model(SPEC / "models/polling/polling.smt2", "polling.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == [
+        "REQUIREMENTS.md: Workspace mirror",
+        "REQUIREMENTS.md: Polling service",
+        "REQUIREMENTS.md: Plugins › The plugin interface",
+        "REQUIREMENTS.md: Plugins › The plugin interface › No bash host side",
+        "SECURITY.md: Polling service",
     ]
 
 
@@ -349,6 +361,11 @@ def test_the_image_builds_model_passes_on_the_repositorys_requirements(capsys):
 def test_the_agent_settings_model_passes_on_the_repositorys_requirements(capsys):
     assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
     assert "spec/models/agent-settings/agent-settings.smt2: " in capsys.readouterr().out
+
+
+def test_the_polling_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/polling/polling.smt2: " in capsys.readouterr().out
 
 
 def test_the_tokens_model_passes_on_the_repositorys_requirements(capsys):

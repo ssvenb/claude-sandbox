@@ -11,8 +11,8 @@ it meets a plugin (SEC-30).
                                         projects' views as the service pushes them, wanted
                                         and subscribed to on one connection, made again when lost
 
-    python -I views.py job paths                       this process's projects directory and
-                                                       authentications file, resolved (POLL-22)
+    python -I views.py job paths                       this process's settings and projects
+                                                       directories, resolved (POLL-22)
     python -I views.py job catalog P                   project P's plugins, sources, filters,
                                                        declarations; the files they were read from
     python -I views.py job source P PLUGIN NAME SECONDS   one source's part of the view
@@ -41,7 +41,7 @@ from interfaces.driver.host.auth import apply_auth, auth_file  # noqa: E402
 from interfaces.driver.host.config import (apply_settings, check_repo, declared, load_project, project_file,  # noqa: E402
                                            project_group, projects_dir, without_settings)
 from interfaces.driver.host.runs import environ, view_plugin  # noqa: E402
-from interfaces.driver.host.scopes import group_file, system_file  # noqa: E402
+from interfaces.driver.host.scopes import group_file, settings_dir, system_file  # noqa: E402
 from interfaces.plugin.host.api import TIMEOUT, in_process, load, part, view_env  # noqa: E402
 from interfaces.plugin.host.plugins import discover, plugin_root, resolve, workspace_mirrors  # noqa: E402
 from services.poll.host import client as _client  # noqa: E402
@@ -56,10 +56,10 @@ CORE = ("REPO_URL", "PUSH_PATHS", "PUSH_DENIED_PATHS", "WORKSPACE_MIRRORS", "SAN
 
 
 def identity(env=None) -> dict:
-    """Which projects and authentications a process means: its SANDBOX_PROJECTS_DIR and
-    SANDBOX_AUTH_FILE, resolved (POLL-22)."""
+    """Which settings and projects a process means: its settings directory (SANDBOX_SETTINGS_DIR),
+    which the polling service holds a client to (POLL-22), and its projects directory, resolved."""
     env = os.environ if env is None else env
-    return {"projects_dir": str(projects_dir(env).resolve()), "auth_file": str(auth_file(env).resolve())}
+    return {"settings_dir": str(settings_dir(env).resolve()), "projects_dir": str(projects_dir(env).resolve())}
 
 
 class Views(_client.Client):
@@ -77,7 +77,7 @@ class Views(_client.Client):
 
 def connect(folder=None, env=None) -> Views:
     """The polling service of this user, its socket in ~/.local/state/claude-sandbox/poll (or
-    `folder`), greeted with this process's projects directory and authentications file (or `env`'s)."""
+    `folder`), greeted with this process's settings directory (or `env`'s: POLL-22)."""
     return Views(folder, job=JOB, hello=identity(env))
 
 
@@ -293,8 +293,10 @@ def source(name: str, plugin: str, source_: str, environ_: dict | None = None) -
     if api is None or source_ not in api.sources:
         raise Die(f"Plugin '{plugin}' has no source '{source_}'.")
     view = view_env(api, ctx.env, tokens)
-    out = part(plugin, api.sources[source_].fn(view), f"Plugin '{plugin}': source '{source_}'", api.dir,
-               api.on_status_argv is not None)
+    result = api.sources[source_].fn(view)
+    if result is not None and not isinstance(result, dict):  # no part of a view: failed (POLL-12)
+        raise Die(f"returned {type(result).__name__}, not its part of the view.")
+    out = part(plugin, result, f"Plugin '{plugin}': source '{source_}'", api.dir, api.on_status_argv is not None)
     out["notes"] = [*map(str, view.notes), *out["notes"]]
     return out
 
@@ -315,6 +317,10 @@ def job(argv: list[str]) -> dict:
     or runs a plugin's code runs supervised, under the call's timeout."""
     kind, args = (argv[0], argv[1:]) if argv else ("", [])
     try:
+        if kind in ("catalog", "source", "action"):  # a plugin's code reads os.environ too (POLL-21)
+            bare = without_settings(dict(os.environ), declared(os.environ))
+            os.environ.clear()
+            os.environ.update(bare)
         if kind == "paths" and not args:
             return {"ok": identity()}
         if kind == "catalog" and len(args) == 1:

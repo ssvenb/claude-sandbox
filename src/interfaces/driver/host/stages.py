@@ -4,9 +4,10 @@ interface's and the plugin interface's stages (layer 4), whose hooks hand the sa
 gets through the sandbox service's stage helpers (layer 3).
 
     host_stages(stage, agent, agent_api, enabled, loaded, root)
-        the agent's home hooks (agent.py's on_home), the plugins' host stages in priority order
-        (each plugin.py's on_start hooks), the agent's host hooks (its on_start), then what they
-        left for after every host stage (after_host_stages, the credentials' minting among them)
+        the mirrors of runs that are over removed (MIR-11), the agent's home hooks (agent.py's
+        on_home), the plugins' host stages in priority order (each plugin.py's on_start hooks), the
+        agent's host hooks (its on_start), then what they left for after every host stage
+        (after_host_stages, the credentials' minting among them)
 
 The stage's environment (stage.env) carries what runs.py resolved: RUN_ID, RUN_DATE, AGENT, the
 project's settings already applied, and what the stages alone are handed (STAGE_ONLY), which what
@@ -19,6 +20,7 @@ from pathlib import Path
 from interfaces.agent.host import agents
 from interfaces.plugin.host import api as plugin_api, mirror
 from services.agent.host import service as agent_service
+from services.sandbox.host import client as session_client
 
 # What runs.py hands the host stages alone, and none of what the run starts after them.
 STAGE_ONLY = ("PROJECT_CONFIG_JSON", "AGENT_DIR", "ENABLED_PLUGINS", "RESUME", "WORKSPACE_MIRRORS")
@@ -45,11 +47,28 @@ def host_stages(stage, agent, agent_api, enabled: list, loaded: dict, root: Path
     env = stage.env
     tokens = plugin_api.tokens_of(loaded, root, env, without_role=False)
     run = AgentRun(stage.spec, agent, dict(env), tokens, enabled)
+    running = running_runs()
+    if running is not None:  # mirrors left by runs that are over, before any hook (MIR-11)
+        mirror.sweep(run, running)
     agents.home_stage(agent_api, stage.spec, run)
     plugin_api.plugins_host_stage(stage.spec, enabled, loaded, root, env, tokens)
     run.env["WORKSPACE_MIRROR"] = mirror.current(run)  # a plugin may have made it meanwhile
     agents.host_stage(agent_api, stage.spec, run)
     stage.after_host_stages()
+
+
+def running_runs(folder=None) -> set[str] | None:
+    """The run ids of the sessions running in the session daemon (its folder `folder`, by default
+    this user's): none where no daemon answers; None where one answers but cannot say which."""
+    held = session_client.Client(folder, spawn=False)
+    try:
+        held._dial().close()
+    except OSError:
+        return set()
+    try:
+        return {s["run_id"] for s in held.list() if s.get("exit") is None}
+    except (session_client.Failed, OSError, KeyError, TypeError):
+        return None
 
 
 def stage_env_after(env: dict) -> dict:

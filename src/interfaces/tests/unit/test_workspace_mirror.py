@@ -105,3 +105,24 @@ def test_workspace_mirror_mirrors_into_one_place_that_nothing_moves(sb):
     """Its directory is no setting, nor anything else: ~/.agent-workspaces, whatever your environment exports."""
     run = mirror(sb, AGENT_WORKSPACE_DIR=sb.tmp / "elsewhere", VS_CODE_DIR=sb.tmp / "elsewhere").ok()
     assert run.mounts == [f"{sb.home}/.agent-workspaces/repo-20260102-abc123:/workspace"]
+
+
+def test_sweep_removes_the_mirrors_of_runs_not_running_but_this_ones(sb):
+    """MIR-11: <repo>-<date>-<RUN_ID> of a run with no running session goes; a running run's, this
+    run's own and what is no run's mirror stay."""
+    import types
+    from interfaces.plugin.host import mirror as mirror_
+    mirrors = sb.home / ".agent-workspaces"
+    gone, running, own, other = (mirrors / n for n in ("widget-20200101-0f0f0f", "repo-20200102-1e1e1e",
+                                                       "repo-20200103-abc123", "notes"))
+    for d in (gone, running, own, other):
+        (d / "src").mkdir(parents=True)
+        (d / "src/file").write_text("x")
+    mirror_.sweep(types.SimpleNamespace(env={"WORKSPACE_MIRRORS": str(mirrors), "RUN_ID": "abc123"}), {"1e1e1e"})
+    assert not gone.exists() and running.exists() and own.exists() and other.exists()
+
+
+def test_sweep_without_a_mirrors_folder_does_nothing(sb):
+    import types
+    from interfaces.plugin.host import mirror as mirror_
+    mirror_.sweep(types.SimpleNamespace(env={"WORKSPACE_MIRRORS": str(sb.tmp / "none"), "RUN_ID": "abc123"}), set())

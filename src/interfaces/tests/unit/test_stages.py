@@ -209,3 +209,36 @@ def test_every_hook_of_a_run_runs_in_the_runs_own_process(sb, staged):
     staged(agent_py, {"one": plugin, "two": plugin}, enabled="one two").finish()
     pids = log.read_text().split()
     assert len(pids) == 9 and set(pids) == {str(os.getpid())}
+
+
+def test_the_running_runs_are_none_where_no_session_daemon_answers(tmp_path):
+    """MIR-11: no daemon, no running session."""
+    assert stages.running_runs(tmp_path) == set()
+
+
+def test_the_running_runs_are_the_session_daemons_sessions_not_yet_exited(tmp_path, monkeypatch):
+    """MIR-11: a session's run id while it has no exit; unknown (None) where the daemon cannot say."""
+    import socket
+    from services.sandbox.host import client, daemon
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(tmp_path / daemon.SOCKET))
+    server.listen()
+    monkeypatch.setattr(client.Client, "list", lambda self: [{"run_id": "0a0a0a", "exit": None}, {"run_id": "1b1b1b", "exit": 0}])
+    assert stages.running_runs(tmp_path) == {"0a0a0a"}
+
+    def failing(self):
+        raise client.Failed("no answer")
+    monkeypatch.setattr(client.Client, "list", failing)
+    assert stages.running_runs(tmp_path) is None
+    server.close()
+
+
+def test_a_host_stage_removes_the_mirrors_of_runs_that_are_over_before_any_hook(sb, staged, monkeypatch):
+    """MIR-11: before the agent's on_home, a mirror of a run with no running session is gone."""
+    monkeypatch.setattr(stages, "running_runs", lambda: set())
+    left = sb.home / ".agent-workspaces/widget-20200101-0f0f0f"
+    left.mkdir(parents=True)
+    log = sb.tmp / "log"
+    exists = f"__import__('os').path.exists({str(left)!r})"
+    staged(f"def register(api):\n    api.on_home(lambda run: {logging(log, exists)})\n")
+    assert log.read_text() == "False\n"

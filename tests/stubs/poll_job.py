@@ -28,7 +28,7 @@ said = json.loads(WEB.read_text()) if kind in ("catalog", "source") and WEB.exis
 DECLARED = ("commands", "servers", "on_status")
 if kind == "paths":
     out = {"ok": {"projects_dir": str(Path(os.environ.get("SANDBOX_PROJECTS_DIR") or home / ".config/claude-sandbox/projects").resolve()),
-                  "auth_file": str(Path(os.environ.get("SANDBOX_AUTH_FILE") or home / ".config/claude-sandbox/auth.json").resolve())}}
+                  "settings_dir": str(Path(os.environ.get("SANDBOX_SETTINGS_DIR") or home / ".config/claude-sandbox").resolve())}}
 elif kind == "catalog":
     names = said.get("plugins") or ["github"]
     out = {"ok": {"agent": said.get("agent", "claude"), "repo": said.get("repo", ""), "checkout": said.get("checkout", ""),

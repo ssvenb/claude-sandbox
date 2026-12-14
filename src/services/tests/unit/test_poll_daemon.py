@@ -73,13 +73,13 @@ def test_the_world_a_job_reads_is_never_half_written(world, monkeypatch, fails):
 
 # --- hello ----------------------------------------------------------------------------------------
 
-def test_a_client_of_another_projects_directory_or_authentications_file_is_refused_naming_both(service, world):
-    """POLL-22."""
+def test_a_client_of_another_settings_directory_is_refused_naming_both(service, world):
+    """POLL-22: the settings directory alone is held to; a client's projects directory is not."""
     d = service()
-    with pytest.raises(daemon.Refused, match=f"its projects directory is /elsewhere, this polling service's {world.projects}"):
-        d.client(projects_dir="/elsewhere").get("p")
-    with pytest.raises(daemon.Refused, match=f"its authentications file is /a.json, this polling service's {world.tmp}/auth.json"):
-        d.client(auth_file="/a.json").get("p")
+    with pytest.raises(daemon.Refused, match=f"its settings directory is /elsewhere, this polling service's {world.tmp}/settings"):
+        d.client(settings_dir="/elsewhere").get("p")
+    world.project()
+    assert isinstance(d.client(projects_dir="/elsewhere").get("p"), dict)
 
 
 def test_a_connection_says_hello_first(service, world):

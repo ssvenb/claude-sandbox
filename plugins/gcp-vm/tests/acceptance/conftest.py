@@ -84,6 +84,7 @@ class Gce(fake.GceState):
     no_machine_type   no zone offers any machine type
     unreachable       every call's connection dropped without an answer
     timed             (time, method, path, query) of each call
+    bodies            each VM's insert request, as it was sent
     """
 
     def __init__(self):
@@ -99,6 +100,7 @@ class Gce(fake.GceState):
         self.no_machine_type = False
         self.unreachable = False
         self.timed: list[tuple] = []
+        self.bodies: dict[str, dict] = {}  # each VM's insert, as the broker sent it
 
     def answer(self, method, path, body, query):
         self.timed.append((time.time(), method, path, dict(query)))
@@ -142,6 +144,7 @@ class Gce(fake.GceState):
         self.held = []
 
     def _insert(self, body, zone):
+        self.bodies[body["name"]] = json.loads(json.dumps(body))
         op = super()._insert(body, zone)
         if body["name"] in self.instances:
             self.instances[body["name"]]["status"] = self.new_status
@@ -246,9 +249,15 @@ class Gcp:
         """The broker gone at once, as on a host's reboot: no exit hook, no delete."""
         pid = self.broker_pid(run_id)
         os.kill(pid, signal.SIGKILL)
-        self.until(lambda: gone(pid), 10)
+        try:
+            os.waitpid(pid, 0)  # the run's stage started it from this process: no zombie left behind
+        except ChildProcessError:
+            pass
+        self.until(lambda: not os.path.exists(f"/proc/{pid}"), 10)
 
     gone = staticmethod(gone)
+    public_key = staticmethod(public_key)
+    settings = staticmethod(settings)
 
     @staticmethod
     def until(cond, seconds=15.0, step=0.1):

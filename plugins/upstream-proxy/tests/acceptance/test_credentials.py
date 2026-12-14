@@ -11,6 +11,11 @@ import pytest
 SA = "reader@p.iam.gserviceaccount.com"
 
 
+def auth_file(sb) -> str:
+    """The run's authentication file: auth.json in its settings directory (SET-31)."""
+    return os.path.join(sb.env["SANDBOX_SETTINGS_DIR"], "auth.json")
+
+
 def authorization(seen):
     return seen.headers.get("authorization")
 
@@ -146,7 +151,7 @@ def test_upx_08_a_credential_the_run_cannot_use_stops_it(proxy_sb, upx, entries,
     field its type requires, or a file missing or open to its group or others: the run stops with
     an error message before its container starts (the host stage fails)."""
     if entries is None:
-        os.unlink(proxy_sb.env["SANDBOX_AUTH_FILE"])
+        os.unlink(auth_file(proxy_sb))
     else:
         proxy_sb.auth(entries, mode)
     proxy_sb.config(upx.config(upx.route(auth={"credential": credential})))
@@ -181,7 +186,7 @@ def test_upx_08_a_run_sharing_a_running_proxy_checks_the_credential_too(proxy_sb
     upx.serve(proxy_sb, first, during=another_run(proxy_sb))[0].ok()
     assert upx.dirs(proxy_sb), "the first run left no proxy to share"
     if breaks == "chmod":
-        os.chmod(proxy_sb.env["SANDBOX_AUTH_FILE"], 0o644)
+        os.chmod(auth_file(proxy_sb), 0o644)
     else:
         proxy_sb.auth({"entry": {}, "type": {"k": {"type": "github-app", "appId": "1"}},
                        "field": {"k": {"type": "api-key"}}}[breaks])
@@ -211,11 +216,11 @@ def test_upx_34_a_credential_the_proxy_cannot_get_is_a_502_and_nothing_relayed(p
 
     def broken(stage):
         if breaks == "chmod":
-            os.chmod(proxy_sb.env["SANDBOX_AUTH_FILE"], 0o644)
+            os.chmod(auth_file(proxy_sb), 0o644)
         elif breaks == "entry":
             proxy_sb.auth({"o": oauth_entry()})
         elif breaks == "file":
-            os.unlink(proxy_sb.env["SANDBOX_AUTH_FILE"])
+            os.unlink(auth_file(proxy_sb))
         else:
             token_url.status = 500
         name = "oauth" if breaks == "token-url" else "api"

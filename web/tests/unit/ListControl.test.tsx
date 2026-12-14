@@ -46,6 +46,17 @@ describe('ListControl', () => {
     expect(draft).toEqual({ value: ['reviewer'] });
   });
 
+  it("in a project group's section, offers no role that orchestrates that group, ticked or not (ORC-83)", () => {
+    const draft: JsonObject = { value: ['boss', 'gone'] };
+    const form = { changed: () => {}, mark: () => {}, roles: ['lead', 'boss', 'homelead', 'reviewer'], role: 'lead',
+      roleOrchestrates: { lead: ['work'], boss: ['work'], homelead: ['home'] } };
+    const spec = { key: 'value', type: 'list' as const, items: { type: 'role' as const }, default: 'all' };
+    const name = 'groupSettings.work.plugins.orchestrator.roles';
+    render(<FormContext value={form}><Field spec={spec} slot={slot(() => draft, 'value')} name={name} /></FormContext>);
+    const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
+    expect(boxes.map(b => b.name.slice(name.length + 1))).toEqual(['homelead', 'reviewer', 'gone']);
+  });
+
   it('leaves a list with "default": "all" unset once every box is ticked again (WEB-156)', () => {
     const draft: JsonObject = { value: ['reviewer'] };
     const form = { changed: () => {}, mark: () => {}, roles: ['lead', 'coder', 'reviewer'], role: 'lead' };

@@ -237,12 +237,15 @@ class Sandbox:
         from support import stages
         return stages.run(self._env(env), plugin_names=plugins.split(), home=home, host=host, during=during)
 
-    def staged(self, during=None, *, plugins="", home=False, host=False, **env) -> Run:
+    def staged(self, during=None, *, plugins="", home=False, host=False, group=None, **env) -> Run:
         """The same, the project's config loaded and its settings applied by the driver interface
-        first, as run.sh does (a refusal there fails the Run)."""
+        first, as run.sh does (a refusal there fails the Run). `group`: a run of that project group
+        (--group), which has no project's file, instead of the project's."""
         merged = self._env(env)
+        if group:
+            merged.pop("PROJECT_CONFIG_FILE", None)
         try:
-            project = host_config.load_project(merged)
+            project = host_config.load_project(merged, group=group)
             host_config.apply_settings(merged, project)
             merged["SANDBOX_SETTINGS_DIR"] = str(scopes.settings_dir(merged))  # as run.sh hands every stage (AUTH-24)
         except driver.Die as e:
@@ -252,9 +255,9 @@ class Sandbox:
         return stages.run({**merged, "PROJECT_CONFIG_JSON": config}, plugin_names=plugins.split(), home=home,
                           host=host, during=during)
 
-    def plugin(self, name: str, during=None, **env) -> Run:
-        """One plugin's host stage, after the project's config was loaded."""
-        return self.staged(during, plugins=name, **env)
+    def plugin(self, name: str, during=None, group=None, **env) -> Run:
+        """One plugin's host stage, after the project's config (or `group`'s, for a group's run) was loaded."""
+        return self.staged(during, plugins=name, group=group, **env)
 
     def agent(self, during=None, **env) -> Run:
         """The agent's home and host stages (its agent.py's on_home and on_start hooks)."""

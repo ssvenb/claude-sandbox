@@ -114,6 +114,6 @@ stateDiagram-v2
     [*] --> SvcStart
     SvcStart --> SvcStopped : its directory not the user's own, or a link (SEC-59)
     SvcStart --> SvcStopped : another service answers there (ORC-161)
-    SvcStart --> Serving : otherwise (ORC-58); each run it had opened: socket opened again where its host stage runs, closed where not (ORC-64)
+    SvcStart --> Serving : otherwise (ORC-58), each run it had opened: socket opened again where its host stage runs, closed where not (ORC-64)
     SvcStopped --> [*]
 ```

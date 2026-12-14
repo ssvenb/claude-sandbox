@@ -11,6 +11,9 @@ export interface FormHandle {
   role?: string;
   /** Each role's label, where it has one: what a dropdown of roles shows. */
   roleLabels?: Record<string, string>;
+  /** The project groups each role has the orchestrator plugin enabled for, where it has any:
+   *  no role an orchestrator of that group may start (ORC-73, ORC-83). */
+  roleOrchestrates?: Record<string, string[]>;
 }
 
 export const FormContext = createContext<FormHandle | null>(null);

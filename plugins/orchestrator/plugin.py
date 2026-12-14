@@ -16,6 +16,11 @@ def register(api):
 
 
 def start(run):
+    if run.env.get("PROJECT_CONFIG_FILE"):
+        # A project's run as a role that orchestrates its group: the group's run is the orchestrator (ORC-157).
+        group, role = run.env.get("SANDBOX_GROUP", ""), run.env.get("SANDBOX_ROLE", "")
+        run.die(f"the role {role} has the orchestrator plugin enabled for the project group {group}: "
+                f"start the group's run instead (run.sh --group {group} --role {role}).")
     most = scalar(run.config(".maxSessions", 3)) or "3"
     if not re.fullmatch(r"[0-9]+", most) or int(most) < 1:
         run.die(f"maxSessions is a number from 1 on (got: {most}).")

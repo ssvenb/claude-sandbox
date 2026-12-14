@@ -20,8 +20,8 @@ the projects of the sessions it waits on, naming no interval, and runs no plugin
 (ORC-97, ORC-110, ORC-111).
 
 Nothing a run's socket carries is trusted. For every request it checks that the project is one of
-the group's, that the role is not the orchestrator's own (and one of its roles, when it was given
-some), that a session it is asked about is one this orchestrator started (its `parent`, which the
+the group's, that the role is not the orchestrator's own nor one with the orchestrator plugin enabled
+for the group (and one of its roles, when it was given some), that a session it is asked about is one this orchestrator started (its `parent`, which the
 session daemon keeps), and that no more than its limit of them run at once. A resumed orchestrator
 (the same run id) finds the sessions it started before, running or stopped, and may resume those.
 
@@ -92,15 +92,20 @@ class Orchestrator:
         return delegation.projects(self.env, self.group)
 
     def roles(self):
-        """The roles it may hand out: any but its own, of --roles when given."""
+        """The roles it may hand out: any but its own and those that orchestrate its group, of
+        --roles when given (ORC-65, ORC-73)."""
+        orchestrators = delegation.orchestrators(self.env, self.group)
         return {name: r for name, r in delegation.roles(self.env).items()
-                if name != self.role and (not self.allowed or name in self.allowed)}
+                if name != self.role and name not in orchestrators and (not self.allowed or name in self.allowed)}
 
     def _may(self, project, role):
         if project not in self.projects():
             raise delegation.Refused(f"'{project}' is not a project of the group '{self.group}'", "forbidden")
         if role == self.role:
             raise delegation.Refused(f"'{role}' is this orchestrator's own role: it hands out any other", "forbidden")
+        if role in delegation.orchestrators(self.env, self.group):
+            raise delegation.Refused(f"'{role}' has the orchestrator plugin enabled for the group '{self.group}': "
+                                     "an orchestrator starts no other orchestrator", "forbidden")
         if role not in self.roles():
             raise delegation.Refused(f"'{role}' is not a role it may start: {', '.join(self.roles()) or 'none'}", "forbidden")
 

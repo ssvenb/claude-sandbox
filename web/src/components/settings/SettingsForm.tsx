@@ -24,6 +24,8 @@ interface Props {
   role?: string;
   /** Each role's label, where it has one. */
   roleLabels?: Record<string, string>;
+  /** The project groups each role orchestrates, where it orchestrates any. */
+  roleOrchestrates?: Record<string, string[]>;
 }
 
 type Mode = 'form' | 'json';
@@ -42,7 +44,7 @@ export function fileOf(draft: JsonObject): JsonObject {
   return next;
 }
 
-export function SettingsForm({ path, config, save: write, cards, onClose, onSaved, roles, role, roleLabels }: Props) {
+export function SettingsForm({ path, config, save: write, cards, onClose, onSaved, roles, role, roleLabels, roleOrchestrates }: Props) {
   const draft = useRef(clone(config));
   const [mode, setMode] = useState<Mode>('form');
   const [gen, setGen] = useState(0);  // the body is drawn anew from the draft, after the other view
@@ -54,8 +56,8 @@ export function SettingsForm({ path, config, save: write, cards, onClose, onSave
   const form = useMemo<FormHandle>(() => ({
     changed,
     mark: (token, isBad) => void (isBad ? bad.current.add(token) : bad.current.delete(token)),
-    roles, role, roleLabels,
-  }), [roles, role, roleLabels]);
+    roles, role, roleLabels, roleOrchestrates,
+  }), [roles, role, roleLabels, roleOrchestrates]);
 
   // What the file becomes, from whichever view is open.
   function result(): JsonObject {

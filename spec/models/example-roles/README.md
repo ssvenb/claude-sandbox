@@ -35,7 +35,7 @@ stateDiagram-v2
     Draft --> Draft : CI red: fix and push (ORC-175)
     Draft --> Report : CI green on the head commit (ORC-162)
     Report --> Verdict : lead starts the reviewer, without checking CI itself (ORC-121, ORC-104)
-    Verdict --> Fix : blocking finding or red CI, draft too: request changes, a round (ORC-116, ORC-153); rounds 1 and 2 (ORC-151, ORC-152)
+    Verdict --> Fix : blocking finding or red CI, draft too: request changes, a round (ORC-116, ORC-153), in rounds 1 and 2 (ORC-151, ORC-152)
     Verdict --> Stopped : the third request of changes (ORC-153)
     Verdict --> Ready : draft, no blocking finding, CI green: a comment (ORC-119), coder marks ready (ORC-145)
     Verdict --> Approved : ready, no blocking finding, CI green (ORC-119, ORC-151)
@@ -43,7 +43,7 @@ stateDiagram-v2
     Ready --> Waiting : integration stage runs (ORC-119)
     Waiting --> Verdict : CI finished on the head commit (ORC-119, ORC-151)
     Stopped --> StepIn : the cycle is stuck (ORC-147)
-    Approved --> Done : lead checks the CI only now; not done before it is green (ORC-104)
+    Approved --> Done : lead checks the CI only now, not done before it is green (ORC-104)
     StepIn --> [*]
     Done --> [*]
 ```

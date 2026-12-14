@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveAuth, saveGroup, saveMachine } from '@ui/api/sessions';
-import { SettingsDialog, type OpenSettings } from '@ui/components/settings/SettingsDialog';
+import { rolesOf, SettingsDialog, type OpenSettings } from '@ui/components/settings/SettingsDialog';
 import type { ProjectConfig } from '@ui/api/types';
 
 const declared: ProjectConfig = { file: '/c/demo.json', exists: true, config: {}, kernel: { sections: [{ key: 'general', title: 'General' }], settings: [] }, agents: [], plugins: [] };
@@ -168,5 +168,17 @@ describe('SettingsDialog', () => {
     expect(screen.getByRole('status').textContent).toBe('Loading');
     screen.getByRole('button', { name: 'Close' }).click();
     expect(onClose).toHaveBeenCalled();
+  });
+});
+
+describe('rolesOf', () => {
+  it('says the project groups each role has the orchestrator plugin switched on for (ORC-03, ORC-83)', () => {
+    const on = (enabled: unknown) => ({ plugins: { orchestrator: { enabled } } });
+    const roles = { config: {
+      lead: { groupSettings: { work: on(true), home: on('Yes'), lab: on(false), x: on(1) } },
+      plain: { groupSettings: { work: {} } },
+      coder: {},
+    } } as unknown as ProjectConfig;
+    expect(rolesOf(roles).roleOrchestrates).toEqual({ lead: ['work', 'home', 'x'] });
   });
 });

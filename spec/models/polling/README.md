@@ -1,0 +1,126 @@
+# The polling model
+
+`polling.smt2` models REQUIREMENTS.md's Workspace mirror, Polling service, Plugins › The plugin
+interface and › The plugin interface › No bash host side, and SECURITY.md's Polling service
+(SPEC-31). It covers a plugin's host side as the sandbox loads it, the run's mirror of `/workspace`,
+the polling service's catalogs, calls and requests, and the page commands the web UI server runs.
+
+The first diagram shows one run: the sandbox's run, whichever driver started it. Each transition is
+labelled with its condition and the requirements whose clauses give it.
+
+```mermaid
+stateDiagram-v2
+    state "Run starts" as Start
+    state "Run stopped with an error message" as Stopped
+    state "Plugins loaded" as Loaded
+    state "Host stages start, left-over mirrors removed" as Staged
+    state "No mirror" as NoMirror
+    state "New mirror mounted at /workspace" as Made
+    state "Resumed run's mirror emptied and mounted" as Reused
+    state "Container running, mirror's path handed on" as Running
+    state "Mirror removed" as Removed
+    state "Mirror left for the next run's start" as Left
+    state "sudo rm -rf hint said" as Hint
+
+    [*] --> Start
+    Start --> Stopped : an enabled plugin has a host.sh or web.sh (PLG-39)
+    Start --> Stopped : register raises, a bad interval or timeout among it (PLG-16, PLG-24, PLG-26)
+    Start --> Loaded : every register returns (PLG-14)
+    Loaded --> Staged : mirrors of runs with no running session removed (MIR-11, MIR-05)
+    Staged --> Stopped : a host hook raises or calls die (PLG-22)
+    Staged --> NoMirror : no plugin asks (MIR-02)
+    Staged --> Made : a plugin asks, no resumed run's directory (MIR-01, MIR-02)
+    Staged --> Reused : a plugin asks in a resumed run, its directory there (MIR-03)
+    Reused --> Stopped : it cannot be emptied (MIR-10, MIR-05)
+    Made --> Running : path in WORKSPACE_MIRROR (MIR-08)
+    Reused --> Running : path in WORKSPACE_MIRROR (MIR-08)
+    Running --> Removed : container gone, ended, failed or interrupted (MIR-04)
+    Running --> Left : the run's process killed with SIGKILL, no on_exit hook
+    Removed --> Hint : not everything could be removed (MIR-05)
+    NoMirror --> [*]
+    Stopped --> [*]
+    Removed --> [*]
+    Hint --> [*]
+    Left --> [*]
+```
+
+The second diagram shows one project in the polling service, from a client's first ask to the loss
+of its file.
+
+```mermaid
+stateDiagram-v2
+    state "Not polled" as Idle
+    state "Catalog being made" as Cataloging
+    state "Catalog failed, view noted" as CatFailed
+    state "Polled, not described yet" as Undescribed
+    state "Polled, described" as Described
+    state "Source call" as Call
+    state "Dropped, subscribers told it is gone" as Gone
+
+    [*] --> Idle
+    Idle --> Cataloging : first get, subscribe, want, refresh or action of a project of its directory (POLL-03)
+    Cataloging --> CatFailed : a host.sh or web.sh (PLG-50), longer than 30 s (POLL-11), over 64 MiB (SEC-46), or another failure
+    CatFailed --> Cataloging : 60 s later or a file changed (POLL-30), logged once per reason (POLL-26)
+    Cataloging --> Undescribed : catalog in, a plugin whose register raised left out with a note (PLG-17)
+    Undescribed --> Call : each source at once (POLL-03)
+    Described --> Call : due at the shortest of its interval and the open wants, clamped to 2..3600 s (POLL-06, POLL-07, POLL-08)
+    Call --> Described : answered, its part composed in priority order, then the filters (PLG-23, POLL-13, PLG-31)
+    Call --> Described : failed, killed at its timeout or over 64 MiB, last result kept with a note (POLL-11, POLL-12, SEC-46)
+    Described --> Cataloging : its file, its group's or this machine's settings changed (POLL-05)
+    Described --> Gone : its file is gone (POLL-03, POLL-27)
+    Undescribed --> Gone : its file is gone (POLL-27)
+    Gone --> [*]
+```
+
+A project with no source is described once its catalog is in (POLL-15). A filter that fails leaves
+its items as they were, with a note (PLG-51). A status command declared with `api.on_status` wins
+over one a source returns (PLG-40).
+
+The third diagram shows one client's connection and its requests.
+
+```mermaid
+stateDiagram-v2
+    state "Connected, hello due" as Hello
+    state "Served" as Served
+    state "Refused, connection ended" as Ended
+    state "Request refused, naming which" as Refused
+    state "Answered" as Answered
+
+    [*] --> Hello : the service started by the first client while none runs (POLL-01)
+    Hello --> Ended : its projects directory or authentications file is another (POLL-22)
+    Hello --> Served : the same paths
+    Served --> Ended : a request line over 1 MiB (SEC-44)
+    Served --> Refused : a project not of its directory, a plugin not enabled, a source or action not registered (POLL-19, POLL-25)
+    Served --> Refused : an action's argument over 64 KiB (SEC-45)
+    Served --> Answered : get, the view as last composed (POLL-14)
+    Served --> Answered : subscribe, the view, then each change (POLL-16)
+    Served --> Answered : refresh, the view once its calls ended and it is composed (POLL-17)
+    Served --> Answered : refresh, still composing 15 s later, the view as it is with a note (POLL-29)
+    Served --> Answered : action, done or failed and why, then the plugin's sources called (POLL-18)
+    Refused --> Served
+    Answered --> Served
+    Served --> [*] : connection closed, its wants end (POLL-07)
+    Ended --> [*]
+```
+
+The service exits once no client has been connected for 60 s (POLL-02). It refuses to start where
+its directory is a link, no directory, not the user's own or open to others (POLL-23).
+
+The fourth diagram shows a page asking the web UI server for a plugin's page command for a run.
+
+```mermaid
+stateDiagram-v2
+    state "Page asks for a command" as Ask
+    state "Command run in the run's mirror" as Runs
+    state "JSON answered" as Json
+    state "No result" as None
+
+    [*] --> Ask
+    Ask --> None : the run has no mirror (MIR-09)
+    Ask --> None : not declared, or an argument it does not take, or none it takes (MIR-13)
+    Ask --> Runs : declared, the run has a mirror (MIR-07, PLG-32)
+    Runs --> Json : prints JSON within 20 s (MIR-07)
+    Runs --> None : cannot start, longer than 20 s or no JSON (MIR-12)
+    Json --> [*]
+    None --> [*]
+```

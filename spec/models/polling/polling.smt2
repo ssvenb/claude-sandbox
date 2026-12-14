@@ -1,0 +1,309 @@
+; The polling model (SPEC-31): the polling service, the plugin interface's host side (register,
+; sources, actions, filters, declarations, no bash host side) and the workspace mirror, as clauses
+; "condition over situation variables → outcome values". FORMAL_MODEL.md says how it is read.
+;
+; A situation is one event: a run's start (the sandbox's run, whichever driver started it: its
+; plugins loaded, its host stages, its mirror, its end), or, in the polling service, a project's
+; catalog, a source's call, a client's request, the composition of a view, the schedule of a source,
+; a change or the loss of a project's file, a time with no client, the service's own start; or a
+; page asking the web UI server for a page command. Each event has its own variables; those of the
+; others are false. "Stop the run with an error message" is a stop: nothing after it happens.
+
+(sections
+  "REQUIREMENTS.md: Workspace mirror"
+  "REQUIREMENTS.md: Polling service"
+  "REQUIREMENTS.md: Plugins › The plugin interface"
+  "REQUIREMENTS.md: Plugins › The plugin interface › No bash host side"
+  "SECURITY.md: Polling service")
+
+(declare-datatype Ev ((e-run) (e-catalog) (e-call) (e-request) (e-compose) (e-schedule)
+                      (e-change) (e-gone) (e-idle) (e-start) (e-page)))
+(declare-const ev Ev)
+(define-fun in-run () Bool (= ev e-run))
+(define-fun in-cat () Bool (= ev e-catalog))
+(define-fun in-call () Bool (= ev e-call))
+(define-fun in-req () Bool (= ev e-request))
+(define-fun in-compose () Bool (= ev e-compose))
+(define-fun in-sched () Bool (= ev e-schedule))
+(define-fun in-page () Bool (= ev e-page))
+
+; --- the situation: loading the plugins (a run's start, a project's catalog) -----------------------------
+
+(declare-const has-bash Bool)      ; a plugin enabled for the run or the project has a host.sh or a web.sh
+(declare-const reg-exc Bool)       ; a plugin's register(api) raises an exception of its own
+(declare-const bad-interval Bool)  ; a source's interval is not a whole number of seconds from 2 to 3600
+(declare-const bad-timeout Bool)   ; a source's timeout is not a whole number of seconds from 1 to 120
+(define-fun loading () Bool (or in-run in-cat))
+; A bad interval or timeout makes register raise (PLG-24, PLG-26): the model reads them as its exceptions.
+(define-fun raises () Bool (or reg-exc bad-interval bad-timeout))
+(assert (=> (not loading) (not (or has-bash reg-exc bad-interval bad-timeout))))
+; Enabled plugins are resolved, a host.sh or web.sh refused, before any register(api) is called.
+(assert (=> has-bash (not raises)))
+
+; --- the situation: a run ---------------------------------------------------------------------------------
+
+(declare-const hook-fails Bool)    ; a plugin.py's host hook raises or calls die
+(declare-const asks Bool)          ; a plugin's host stage asks for a mirror (one or more)
+(declare-const resumed Bool)       ; the run is resumed (--resume)
+(declare-const existing Bool)      ; a directory under ~/.agent-workspaces ends in the run's -<RUN_ID>
+(declare-const empty-fails Bool)   ; that directory cannot be emptied
+(declare-const sigkill Bool)       ; the run's process is killed with SIGKILL: no on_exit hook runs
+(declare-const remove-fails Bool)  ; the mirror cannot be removed in full when the container is gone
+(declare-const orphan Bool)        ; at the run's start, a mirror of a run with no running session exists
+(declare-const orphan-fails Bool)  ; that mirror cannot be removed in full
+(assert (=> (not in-run)
+  (not (or hook-fails asks resumed existing empty-fails sigkill remove-fails orphan orphan-fails))))
+(define-fun staged () Bool (and in-run (not has-bash) (not raises)))   ; its host stages start
+(assert (=> (not resumed) (not existing)))     ; a new run's RUN_ID is new
+(assert (=> empty-fails (and staged asks existing)))
+(define-fun reuses () Bool (and staged asks resumed existing))
+(define-fun mirrored () Bool (and staged asks (not empty-fails)))      ; the run has its mirror
+(assert (=> remove-fails (and mirrored (not sigkill))))
+(assert (=> orphan-fails (and staged orphan)))
+
+; --- the situation: a project's catalog ---------------------------------------------------------------------
+
+(declare-const cat-other Bool)     ; it fails otherwise: the configuration cannot be read, no catalog answered
+(declare-const cat-long Bool)      ; it runs longer than 30 s
+(declare-const cat-big Bool)       ; it answers more than 64 MiB
+(declare-const same-reason Bool)   ; the project's previous catalog failed for the same reason
+(assert (=> (not in-cat) (not (or cat-other cat-long cat-big same-reason))))
+(define-fun cat-fails () Bool (and in-cat (or has-bash cat-other cat-long cat-big)))
+(assert (=> same-reason cat-fails))
+
+; --- the situation: a source's call ----------------------------------------------------------------------
+
+(declare-const declares-timeout Bool) ; the source declares a timeout
+(declare-const call-fails Bool)    ; the source raises, or its job fails
+(declare-const call-long Bool)     ; it runs longer than its timeout
+(declare-const call-big Bool)      ; it answers more than 64 MiB
+(declare-const no-part Bool)       ; it answers what is no part of a view (PLG-23)
+(assert (=> (not in-call) (not (or declares-timeout call-fails call-long call-big no-part))))
+(define-fun call-ok () Bool (and in-call (not call-fails) (not call-long) (not call-big) (not no-part)))
+
+; --- the situation: a client's request ------------------------------------------------------------------
+
+; hello (the first, with the client's paths), get, subscribe, want, refresh, action, or a line over 1 MiB.
+(declare-datatype Op ((o-hello) (o-get) (o-subscribe) (o-want) (o-refresh) (o-action) (o-long)))
+(declare-const op Op)
+(declare-const none-runs Bool)     ; no polling service runs when the client asks for it
+(declare-const paths-differ Bool)  ; hello: SANDBOX_PROJECTS_DIR or SANDBOX_AUTH_FILE resolves elsewhere
+(declare-const known Bool)         ; the project is one of its projects directory
+(declare-const first-ask Bool)     ; no client asked about the project before
+(declare-const bad-plugin Bool)    ; it names a plugin not enabled for the project
+(declare-const bad-name Bool)      ; it names a source or an action the plugin did not register
+(declare-const arg-long Bool)      ; an action's argument is longer than 64 KiB
+(declare-const late Bool)          ; refresh: the view is still being composed 15 s after its last call ended
+(declare-const action-fails Bool)  ; the action raises or says it failed
+(declare-const action-long Bool)   ; it runs longer than 30 s
+(declare-const action-big Bool)    ; it answers more than 64 MiB
+(assert (=> (not in-req) (and (= op o-hello)
+  (not (or none-runs paths-differ known first-ask bad-plugin bad-name arg-long late action-fails action-long action-big)))))
+(define-fun about () Bool (and in-req (not (= op o-hello)) (not (= op o-long))))  ; asks about a project
+(assert (=> paths-differ (and in-req (= op o-hello))))
+(assert (=> (not about) (not known)))
+(assert (=> first-ask known))
+(assert (=> (or bad-plugin bad-name) (and known (or (= op o-want) (= op o-refresh) (= op o-action)))))
+(assert (=> arg-long (and known (= op o-action))))
+(define-fun takes () Bool (and about known (not bad-plugin) (not bad-name) (not arg-long)))
+(define-fun action-runs () Bool (and takes (= op o-action)))
+(define-fun action-ok () Bool (and action-runs (not action-fails) (not action-long) (not action-big)))
+(assert (=> (or action-fails action-long action-big) action-runs))
+(assert (=> late (and takes (= op o-refresh))))
+
+; --- the situation: a view's composition ---------------------------------------------------------------
+
+(declare-const cat-in Bool)        ; the project's catalog is in
+(declare-const has-sources Bool)   ; its plugins registered sources
+(declare-const answered Bool)      ; one of them has answered
+(declare-const filter-fails Bool)  ; a plugin's tie or map filter fails or runs longer than 5 s
+(declare-const both-status Bool)   ; a plugin declares on_status and a source of it returns one too
+(assert (=> (not in-compose) (not (or cat-in has-sources answered filter-fails both-status))))
+(assert (=> (not cat-in) (not (or has-sources filter-fails both-status))))
+(assert (=> answered has-sources))
+(assert (=> both-status answered))
+
+; --- the situation: a source's schedule ----------------------------------------------------------------
+
+(declare-const own Int)            ; the source's own interval (s)
+(declare-const want-made Bool)     ; a client wanted the project naming this source (POLL-06)
+(declare-const want-interval Bool) ; that want names an interval
+(declare-const named Int)          ; the interval it names (s)
+(declare-const conn-open Bool)     ; that client's connection is open
+(assert (=> in-sched (and (<= 2 own) (<= own 3600))))  ; a loaded source's interval (PLG-24)
+(assert (=> (not in-sched) (and (= own 2) (not want-made) (not conn-open))))
+(assert (=> (not want-made) (and (not want-interval) (not conn-open))))
+(assert (=> (not want-interval) (= named 0)))
+(define-fun taken () Int (ite (< named 2) 2 (ite (> named 3600) 3600 named)))   ; POLL-08's
+(define-fun wanted-sooner () Bool (and in-sched want-made conn-open want-interval (< taken own)))
+
+; --- the situation: the rest of the polling service, and a page command --------------------------------
+
+(declare-const idle60 Bool)        ; no client has been connected for 60 s
+(declare-const dir-unsafe Bool)    ; its directory is a link, no directory, not the user's or open to others
+(assert (=> (not (= ev e-idle)) (not idle60)))
+(assert (=> (not (= ev e-start)) (not dir-unsafe)))
+(declare-const has-mirror Bool)    ; the run has a mirror on this machine
+(declare-const declared Bool)      ; the plugin declared the page command asked for
+(declare-const arg-ok Bool)        ; an argument given where its argv ends in {arg}, none where it does not
+(declare-const page-long Bool)     ; the command runs longer than 20 s
+(declare-const prints-json Bool)   ; it starts and prints JSON
+(assert (=> (not in-page) (not (or has-mirror declared arg-ok page-long prints-json))))
+(define-fun page-runs () Bool (and in-page has-mirror declared arg-ok))
+(assert (=> (not page-runs) (not (or page-long prints-json))))
+
+; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
+
+; Loading and the run.
+(outcome run-stops (yes) false)
+(outcome names-plugin (yes) false)          ; the error message names the plugin and the exception's message
+(outcome names-file (yes) false)            ; the error names the host.sh or web.sh
+(outcome names-source (yes) false)          ; register's exception names the plugin and the source
+(outcome mirror (made reused none) staged)
+(outcome mirrors (one none) staged)
+(outcome emptied (yes) false)
+(outcome mirror-path (handed) false)
+(outcome removed (yes) (and mirrored (not sigkill)))
+(outcome orphans (removed) (and staged orphan))
+(outcome sudo-hint (said) false)
+; The catalog.
+(outcome catalog (fails) false)
+(outcome log (written nothing) cat-fails)
+(outcome cat-note (named) false)
+(outcome retry (later) false)
+(outcome plugin-parts (left-out) false)
+(outcome reg-note (named) false)
+(outcome others (shown) false)
+; Calls (a catalog, a source's, an action's).
+(outcome own-process (yes) false)
+(outcome timeout (declared thirty) (or in-cat in-call action-runs))
+(outcome killed (yes) false)
+(outcome result (new kept) in-call)
+(outcome call-note (named) false)
+; Requests.
+(outcome service (started exits) false)
+(outcome client (refused) false)
+(outcome conn (ended) false)
+(outcome polled (from-now stops) false)
+(outcome answer (view-now view-after view-as-is verdict refused)
+  (and about (not (= op o-want))))
+(outcome composing-note (said) false)
+(outcome pushes (each-change) false)
+(outcome action (done failed) action-runs)
+(outcome afterwards (sources-called) false)
+(outcome names-which (yes) false)
+(outcome serves-on (yes) false)
+; The view and the schedule.
+(outcome described (no) false)
+(outcome filter-items (as-were) false)
+(outcome filter-note (named) false)
+(outcome status-cmd (declared) false)
+(outcome status-note (named) false)
+(outcome want (lasts ended) (and in-sched want-made))
+(outcome want-seconds (two max) false)
+(outcome every (own wanted) in-sched)
+(outcome catalog-anew (before-calls) false)
+(outcome view (dropped) false)
+(outcome subscribers (told-gone) false)
+(outcome start (listens refused) (= ev e-start))
+(outcome exit-status (one) false)
+; Page commands.
+(outcome page-cmd (runs none) in-page)
+(outcome page-answer (json none) in-page)
+
+; --- Workspace mirror -------------------------------------------------------------------------------------
+
+(clause MIR-01@3fd536b4bda1 (and staged asks (not reuses)) (mirror made))
+(clause MIR-08@9e045099e937 mirrored (mirror-path handed))
+(clause MIR-02@c38376db04f9 (and staged asks) (mirrors one))
+(clause MIR-02@c38376db04f9 (and staged (not asks)) (mirror none) (mirrors none))
+(clause MIR-03@9d4ff4cc9fdc reuses (mirror reused) (emptied yes))
+(clause MIR-10@b897ee863151 (and staged empty-fails) (run-stops yes))
+(clause MIR-04@744e8d0b8506 (and mirrored (not sigkill)) (removed yes))
+(clause MIR-11@303288248fba (and staged orphan) (orphans removed))
+(clause MIR-05@ab43a8cbd728 (or (and staged empty-fails) remove-fails orphan-fails) (sudo-hint said))
+(not-modelled MIR-06@0742f48eae21 "where mirrors are (no setting): a standalone fact, no outcome of the model")
+(clause MIR-07@6d51ab19082e page-runs (page-cmd runs))
+(clause MIR-07@6d51ab19082e (and page-runs (not page-long) prints-json) (page-answer json))
+(clause MIR-09@e785e75bd4a9 (and in-page (not has-mirror)) (page-cmd none) (page-answer none))
+(clause MIR-12@fe5b787d4d66 (and page-runs (or page-long (not prints-json))) (page-answer none))
+(clause MIR-13@9f098ee6303c (and in-page (or (not declared) (not arg-ok))) (page-cmd none) (page-answer none))
+
+; --- Polling service ---------------------------------------------------------------------------------------
+
+(clause POLL-01@aebde424f0a3 (and in-req none-runs) (service started))
+(clause POLL-02@c73cfd8e3d24 (and (= ev e-idle) idle60) (service exits))
+(clause POLL-03@c0f6eeaabae3 (and about first-ask) (polled from-now))
+(clause POLL-03@c0f6eeaabae3 (= ev e-gone) (polled stops))
+(clause POLL-27@cd786d90b9fe (= ev e-gone) (view dropped) (subscribers told-gone))
+(not-modelled POLL-04@42c98eed80b0 "which configuration a catalog reads (without a role): the tokens model's configuration of a view (SPEC-32), no outcome here")
+(clause POLL-05@5148e8a266a3 (= ev e-change) (catalog-anew before-calls))
+(clause POLL-06@3e3378edfbe6 wanted-sooner (every wanted))
+(clause POLL-06@3e3378edfbe6 (and in-sched (not wanted-sooner)) (every own))
+(clause POLL-07@789f7b855c82 (and in-sched want-made conn-open) (want lasts))
+(clause POLL-07@789f7b855c82 (and in-sched want-made (not conn-open)) (want ended))
+(clause POLL-08@367b0a9e6e92 (and in-sched want-interval (< named 2)) (want-seconds two))
+(clause POLL-08@367b0a9e6e92 (and in-sched want-interval (> named 3600)) (want-seconds max))
+(not-modelled POLL-09@6113de57be89 "one call of a source at a time: timing, no outcome of one event")
+(clause POLL-10@63b6ce15c3f5 (or in-cat in-call action-runs) (own-process yes))
+(clause POLL-11@1dcec473205f (or in-cat action-runs) (timeout thirty))
+(clause POLL-11@1dcec473205f (or (and in-cat cat-long) (and in-call call-long) (and action-runs action-long)) (killed yes))
+(clause POLL-12@e38879e97c01 (and in-call (not call-ok)) (result kept) (call-note named))
+(not-modelled POLL-13@33b2632bf610 "what the view is made of and in which order: no outcome of the model; its failures are PLG-51's and POLL-12's")
+(clause POLL-14@ec9bdfa12c08 (and takes (= op o-get)) (answer view-now))
+(clause POLL-15@274e1bd9c232 (and in-compose (or (not cat-in) (and has-sources (not answered)))) (described no))
+(clause POLL-16@0a4f7713bdd4 (and takes (= op o-subscribe)) (answer view-now) (pushes each-change))
+(clause POLL-17@8b53d88d704a (and takes (= op o-refresh) (not late)) (answer view-after))
+(clause POLL-29@5a001f74da12 (and takes (= op o-refresh) late) (answer view-as-is) (composing-note said))
+(clause POLL-18@0c6680a02ff8 action-runs (answer verdict) (afterwards sources-called))
+(clause POLL-18@0c6680a02ff8 action-ok (action done))
+(clause POLL-18@0c6680a02ff8 (and action-runs (not action-ok)) (action failed))
+(clause POLL-19@bf1869e2c081 (and about (or bad-plugin bad-name)) (answer refused) (names-which yes) (serves-on yes))
+(not-modelled POLL-20@d676c7ee71d8 "where views are kept (memory alone): a standalone fact, no outcome of one event")
+(not-modelled POLL-21@96c4dbf68c5d "the environment of a catalog, source or action: a standalone fact, no outcome of the model")
+(clause POLL-22@2a2e62bc0f08 paths-differ (client refused) (conn ended))
+(clause POLL-26@b0a0851e7351 (and cat-fails (not same-reason)) (log written))
+(clause POLL-26@b0a0851e7351 (and cat-fails same-reason) (log nothing))
+(clause POLL-30@2dd3d93d8165 cat-fails (cat-note named) (retry later))
+
+; --- Plugins › The plugin interface ----------------------------------------------------------------------
+
+(not-modelled PLG-14@87f7b71ae9c3 "what the sandbox takes of a plugin.py (its registrations alone): a standalone fact")
+(clause PLG-16@dfc101130701 (and in-run raises) (run-stops yes) (names-plugin yes))
+(clause PLG-17@7eaf6d529d9d (and in-cat raises) (plugin-parts left-out) (reg-note named) (others shown))
+(not-modelled PLG-18@bb99141ec4ac "the order of the host stages: no outcome of the model")
+(not-modelled PLG-19@99734e4892ae "the order of after_host_stages: no outcome of the model")
+(not-modelled PLG-20@f107c110fdb0 "when on_exit hooks run: the model's MIR-04 is the one it speaks of, its sigkill where none runs")
+(not-modelled PLG-41@4dcad62fd8da "timing of a signal's exit hooks: no outcome of the model")
+(not-modelled PLG-42@8dd81978493f "timing of the process's end after a signal: no outcome of the model")
+(not-modelled PLG-21@f444f9ab2283 "which helpers a host hook is given: a standalone fact")
+(clause PLG-22@16ee881748c1 (and staged hook-fails) (run-stops yes) (names-plugin yes))
+(clause PLG-23@a8417e337483 call-ok (result new))
+(clause PLG-24@8f2dbe2f3ba4 (and loading bad-interval) (names-source yes))
+(clause PLG-25@791ae81b49ce (and in-call declares-timeout) (timeout declared))
+(clause PLG-25@791ae81b49ce (and in-call (not declares-timeout)) (timeout thirty))
+(clause PLG-26@acfbd49aa3f1 (and loading bad-timeout) (names-source yes))
+(not-modelled PLG-27@6c3338014875 "which action a tidy-up runs, with what: the web UI's; the polling service's part is POLL-18's")
+(not-modelled PLG-28@240894cf4033 "where the web UI shows an action's message: no outcome of the model")
+(not-modelled PLG-29@8bd1c360065f "what a tie filter does to items: no outcome of the model")
+(not-modelled PLG-30@fcbb5affa594 "what a map filter does to items: no outcome of the model")
+(not-modelled PLG-31@7eac362ca4a3 "the filters' order: no outcome of the model")
+(clause PLG-51@2705c9fed4f5 (and in-compose filter-fails) (filter-items as-were) (filter-note named))
+(not-modelled PLG-32@3d586ea05c13 "who runs the declarations (the web UI server): a standalone fact; page commands are MIR-07's")
+(clause PLG-40@486f45585d82 (and in-compose both-status) (status-cmd declared) (status-note named))
+
+; --- Plugins › The plugin interface › No bash host side ---------------------------------------------------
+
+(not-modelled PLG-37@bd185b68db94 "what the repository's plugins hold: a standalone fact of the repository")
+(clause PLG-39@24ed1afe216a (and in-run has-bash) (run-stops yes) (names-file yes))
+(clause PLG-50@52c9a44f1bd5 (and in-cat has-bash) (catalog fails) (names-file yes))
+
+; --- SECURITY.md: Polling service ------------------------------------------------------------------------
+
+(clause POLL-23@f6e324be07f1 (and (= ev e-start) (not dir-unsafe)) (start listens))
+(clause POLL-23@f6e324be07f1 (and (= ev e-start) dir-unsafe) (start refused) (exit-status one))
+(not-modelled POLL-24@c3ed39164d7c "what a container is given: a standalone fact, no outcome of the model")
+(clause POLL-25@19f0ac040551 (and about (or (not known) bad-plugin bad-name)) (answer refused))
+(clause SEC-44@f61affc2f39c (and in-req (= op o-long)) (conn ended))
+(clause SEC-45@e8983c497ed4 (and about arg-long) (answer refused))
+(clause SEC-46@aae46a896827 (or (and in-cat cat-big) (and in-call call-big) (and action-runs action-big)) (killed yes))

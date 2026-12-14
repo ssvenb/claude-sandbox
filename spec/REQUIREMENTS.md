@@ -1185,7 +1185,7 @@ says how the proxy authenticates (UPX-04, UPX-37, UPX-13):
 
 - **DEV-01** The dev-server plugin shall be available for any agent.
 - **DEV-02** If the project's `.plugins["dev-server"].command` is unset or empty, then the dev-server plugin shall start no server in the sandbox, no demo container, and give the agent no `dev-server` MCP tools.
-- **DEV-93** If the project's `.plugins["dev-server"].run` is `false` (default `true`), then the dev-server plugin shall start neither the project's server in the sandbox (DEV-51) nor a demo container (DEV-54): for a project whose code an agent must only read, never run.
+- **DEV-93** If the project's `.plugins["dev-server"].run` is `false` (default `true`), then the dev-server plugin shall start neither the project's server in the sandbox (DEV-51) nor a demo container (DEV-54), and give the agent no `dev-server` MCP tools: for a project whose code an agent must only read, never run.
 - **DEV-94** If the project's `.plugins["dev-server"].run` is set to anything but `true` or `false`, then the dev-server plugin's host stage shall refuse the run and the web UI server shall refuse to save the project, naming `.plugins["dev-server"].run`.
 - **DEV-97** If the project's `.plugins["dev-server"].port` is set to anything but a whole number from 1 to 65535, then the dev-server plugin's host stage shall refuse the run, naming `.plugins["dev-server"].port`, whether or not the run has a demo.
 - **DEV-98** If the project's `.plugins["dev-server"].demoSetup` is set to anything but a list of strings, then the dev-server plugin's host stage shall refuse the run, naming `.plugins["dev-server"].demoSetup`, whether or not the run has a demo.
@@ -1231,7 +1231,8 @@ The plugin runs the project's server (`.plugins["dev-server"].command`) in the s
 #### Which roles get a demo
 
 - **DEV-74** Where the run's role has `demo` on (a switch at the top of the role in `roles.json`, beside its `label`, for every project group alike), the dev-server plugin is enabled for the run and the project's `.plugins["dev-server"]` sets `command` and `port` and does not set `run` to `false` (DEV-93), the run shall have a demo: the dev-server plugin shall start its demo container (DEV-54).
-- **DEV-75** Where the run's role has `demo` off or unset (the default), or the run has no role, the dev-server plugin shall start no demo container for the run, and run the project's server in the sandbox alone (DEV-51).
+- **DEV-75** Where the run's role has `demo` off or unset (the default), or the run has no role, the dev-server plugin shall start no demo container for the run, whatever the project's dev-server settings.
+- **DEV-100** Where the project's `.plugins["dev-server"]` sets no `port`, the dev-server plugin shall start no demo container for the run, whatever its role's `demo`.
 - **DEV-76** If a role's `demo` is set to anything but `true` or `false`, then the web UI server shall refuse to save the role and run.sh shall refuse the run, naming the role and `demo`.
 - **DEV-77** When a stopped run is resumed, the sandbox shall decide whether it has a demo by its role's `demo` and the project's dev-server `run`, `command` and `port` (DEV-74) as they are at the resume, not at its start.
 - **DEV-78** The example coding role (`examples/roles/coder.json`) shall have `demo` on.
@@ -1626,6 +1627,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-36** The orchestrator's model shall name as its modelled sections REQUIREMENTS.md's Plugins › orchestrator, › orchestrator › Orchestrator runs, › Tools, › Delegation service and › Sessions it starts, and SECURITY.md's Plugins › orchestrator.
 - **SPEC-37** The example roles' model shall name as its modelled section REQUIREMENTS.md's Plugins › orchestrator › Example roles.
 - **SPEC-38** The gcp-vm plugin's model shall name as its modelled sections REQUIREMENTS.md's Plugins › gcp-vm, › gcp-vm › VM and agent tools, › gcp-vm › Broker, › gcp-vm › Zones, › gcp-vm › Web UI, › gcp-vm › SSH, › gcp-vm › VM lifetime, › gcp-vm › VM service account and › gcp-vm › Setup and required permissions, and SECURITY.md's Plugins › gcp-vm.
+- **SPEC-43** The dev-server plugin's model shall name as its modelled sections REQUIREMENTS.md's Plugins › dev-server, › dev-server › In the sandbox, › The demo container, › Which roles get a demo, › One demo per branch and › Host access, and SECURITY.md's Plugins › dev-server.
 - **SPEC-10** When a pull request changes REQUIREMENTS.md, SECURITY.md, a model, the model check's code or its workflow, CI shall run the model check, and on no other pull request.
 - **SPEC-11** If the model check fails, then CI shall fail the pull request's check.
 - **SPEC-23** If the solver has not answered a query within 60 seconds, then the model check shall stop it and fail, naming the query's requirement IDs.

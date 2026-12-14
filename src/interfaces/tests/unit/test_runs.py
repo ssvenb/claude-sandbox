@@ -584,6 +584,7 @@ def test_a_project_groups_run_has_no_repo_and_the_groups_and_its_roles_settings(
     assert orchestrate("--group", "test", config=config) == 0
     env = orchestrate.stages[0].env
     assert (env["REPO_URL"], env["SANDBOX_GROUP"], env["SANDBOX_ROLE"]) == ("", "test", "test")
+    assert "PROJECT_CONFIG_FILE" not in env  # no project's file, though the shell names one (ORC-157 tells them apart)
     resolved = json.loads(env["PROJECT_CONFIG_JSON"])
     assert "group" not in resolved  # the project's own: not this run's
     assert "plugins" not in resolved and env["ENABLED_PLUGINS"] == ""  # nor are the plugins it switches on

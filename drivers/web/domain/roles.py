@@ -13,6 +13,7 @@ from domain import errors, projects
 from infra import storage
 
 from interfaces.driver.host import Die, agents, scopes
+from interfaces.driver.host.delegation import orchestrates  # the project groups a role orchestrates (ORC-03)
 from interfaces.driver.host import config as project_config
 
 ABOUT = ("label", "description")  # what the page shows of a role when one is picked
@@ -36,18 +37,6 @@ def about():
     roles = _roles() if scopes.roles_file(os.environ).exists() else {}
     return [{"name": name, **{k: role[k] for k in ABOUT if isinstance(role.get(k), str)}, "orchestrates": orchestrates(role)}
             for name, role in roles.items()]
-
-
-def orchestrates(role):
-    """The project groups whose part of `role` switches the orchestrator plugin on (ORC-03)."""
-    per_group = role.get("groupSettings")
-    if not isinstance(per_group, dict):
-        return []
-    def on(part):  # noqa: E306
-        section = ((part.get("plugins") if isinstance(part, dict) else None) or {}).get("orchestrator")
-        value = section.get("enabled") if isinstance(section, dict) else None
-        return value is True or value == 1 or (isinstance(value, str) and value.lower() in project_config.ON)
-    return [group for group, part in per_group.items() if on(part)]
 
 
 def check_role(role, name="this role"):

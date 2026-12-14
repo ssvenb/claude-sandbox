@@ -23,7 +23,8 @@ PLACES = [
     ("plugins/github/tests/acceptance", "plugins", "plugins/* agents/*"),
     ("agents/claude/tests/acceptance", "plugins", "plugins/* agents/*"),
     ("drivers/web/tests/acceptance", "server", "drivers/web"),
-    ("tests/acceptance", "cross", "."),
+    ("tests/acceptance", "cross", ". drivers/cli"),
+    ("drivers/cli/tests/acceptance", "cross", ". drivers/cli"),
     ("tests/e2e/acceptance", "image", None),
     ("web/tests/e2e/acceptance", "browser", None),
 ]
@@ -173,7 +174,7 @@ def test_each_job_runs_its_acceptance_folders_on_a_push_and_its_integration_and_
     else:
         assert f"ACCEPTANCE: ${{{{ needs.changes.outputs.{job}_acceptance }}}}" in text
         assert f"set -- ${{ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- {roots})}}" in text
-        assert any(folder.startswith(r.rstrip("*")) for r in roots.split()) or roots == "."
+        assert any(folder.startswith(r.rstrip("*")) for r in roots.split()) or "." in roots.split()
     assert "tests/unit" not in text
 
 

@@ -276,11 +276,13 @@ jobs:
         with:
           node-version: "22"
       - run: uv sync --frozen
-      # On a push its acceptance folders (CI-04); on a pull request its integration and acceptance tests (CI-05).
+      # On a push its acceptance folders (CI-04); on a pull request its integration and acceptance tests (CI-05):
+      # the repository's tests/, and the command line driver's (drivers/cli: run.sh in a terminal), which
+      # no other job runs.
       - env:
           ACCEPTANCE: ${{ needs.changes.outputs.cross_acceptance }}
         run: |
-          set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- .)}
+          set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- . drivers/cli)}
           if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi
 
   web:

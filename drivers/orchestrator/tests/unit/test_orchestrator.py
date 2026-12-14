@@ -6,6 +6,7 @@ import os
 import queue
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from support.harness import load
@@ -209,6 +210,37 @@ def test_a_start_on_a_branch_that_is_no_branch_is_refused(orch, branch):
 ])
 def test_a_start_outside_its_group_or_as_its_own_role_is_refused(orch, project, role, kind, match):
     refused(orch, "start", kind, match, project=project, role=role, task="x")
+    assert orch.held.asked == []
+
+
+def orchestrating(orch, role, *groups):
+    """`role` in the orch's roles.json with the orchestrator plugin enabled for `groups`."""
+    path = Path(orch.env["SANDBOX_SETTINGS_DIR"]) / "roles.json"
+    roles = json.loads(path.read_text())
+    roles[role] = {"groupSettings": {g: {"plugins": {"orchestrator": {"enabled": True}}} for g in groups}}
+    path.write_text(json.dumps(roles))
+
+
+@pytest.mark.parametrize("allowed", [(), ("coder", "boss")], ids=["roles-unset", "roles-lists-it"])
+def test_a_role_with_the_orchestrator_enabled_for_its_group_is_neither_offered_nor_started(orch, allowed):
+    """ORC-65, ORC-73: boss orchestrates work: refused, even where its roles list it; homelead
+    orchestrates home only: a role like any other here."""
+    orchestrating(orch, "boss", "work")
+    orchestrating(orch, "homelead", "home")
+    orch.allowed = allowed
+    refused(orch, "start", "forbidden", "'boss' has the orchestrator plugin enabled for the group 'work'",
+            project="app", role="boss", task="x")
+    assert orch.held.asked == []
+    assert "boss" not in [r["name"] for r in ask(orch, "group")["roles"]]
+    if not allowed:
+        assert ask(orch, "start", project="app", role="homelead", task="x")["role"] == "homelead"
+
+
+def test_a_session_whose_role_now_orchestrates_its_group_is_not_resumed(orch):
+    """ORC-65, ORC-73: its role got the orchestrator enabled for work since it was started."""
+    orch.held.add("s1", "111111", exit=0, project="api", role="coder")
+    orchestrating(orch, "coder", "work")
+    refused(orch, "resume", "forbidden", "'coder' has the orchestrator plugin enabled", id="s1")
     assert orch.held.asked == []
 
 

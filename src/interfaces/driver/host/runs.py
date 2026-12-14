@@ -230,6 +230,8 @@ def run(opts: dict) -> int:
         raise Die(f"No project file {env['PROJECT_CONFIG_FILE']} (PROJECT_CONFIG_FILE).")
     if opts["project"] is not None:
         env["PROJECT_CONFIG_FILE"] = str(project_file(env, opts["project"]))
+    elif opts["group"]:
+        env.pop("PROJECT_CONFIG_FILE", None)  # a group's run has no project's file, whatever your shell says (ORC-52)
     os.chdir(SANDBOX)
     # One id and date key the run; --resume and --run-id bring their own. 6 lowercase hex chars,
     # DNS-safe. Both are core, so any plugin's host stage can name its per-run artifacts the same way.

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { saveAuth, saveConfig, saveGroup, saveMachine, saveRole } from '../../api/sessions';
-import type { AuthConfig, Group, JsonObject, ProjectConfig } from '../../api/types';
+import type { AuthConfig, Group, Json, JsonObject, ProjectConfig } from '../../api/types';
 import { projectName } from '../../lib/session';
 import { SyncRow } from '../common/SyncButton';
 import { AGENTS } from '../../plugins';
@@ -43,13 +43,32 @@ interface Props {
   onOpenRoles?: () => void;
 }
 
-/** The roles of roles.json, by name, and each one's label where it has one: what a role setting offers. */
-export function rolesOf(roles?: ProjectConfig): { roles: string[]; roleLabels: Record<string, string> } {
+/** Whether a setting's value switches a plugin on: true, 1, or "1", "true", "yes", "on" in any case (as run.sh reads it). */
+const on = (v: unknown) => v === true || v === 1 || (typeof v === 'string' && ['1', 'true', 'yes', 'on'].includes(v.toLowerCase()));
+
+/** The project groups whose part of a role switches the orchestrator plugin on (ORC-03). */
+export function orchestrates(role: Json): string[] {
+  const perGroup = isObject(role) ? role.groupSettings : undefined;
+  if (!isObject(perGroup)) return [];
+  return Object.entries(perGroup).filter(([, part]) => {
+    const plugins = isObject(part) ? part.plugins : undefined;
+    const section = isObject(plugins) ? plugins.orchestrator : undefined;
+    return isObject(section) && on(section.enabled);
+  }).map(([group]) => group);
+}
+
+/** The roles of roles.json, by name, each one's label where it has one, and the project groups each
+ *  orchestrates where it orchestrates any: what a role setting offers. */
+export function rolesOf(roles?: ProjectConfig): { roles: string[]; roleLabels: Record<string, string>; roleOrchestrates: Record<string, string[]> } {
   const config = roles?.config ?? {};
   return {
     roles: Object.keys(config),
     roleLabels: Object.fromEntries(Object.entries(config).flatMap(([name, r]) =>
       isObject(r) && typeof r.label === 'string' && r.label ? [[name, r.label]] : [])),
+    roleOrchestrates: Object.fromEntries(Object.entries(config).flatMap(([name, r]) => {
+      const groups = orchestrates(r);
+      return groups.length ? [[name, groups]] : [];
+    })),
   };
 }
 

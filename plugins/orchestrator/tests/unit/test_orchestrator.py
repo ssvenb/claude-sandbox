@@ -45,7 +45,7 @@ def test_it_is_switched_on_by_a_role_for_a_group_and_opens_the_runs_socket_with_
     served.config({"plugins": {"orchestrator": {"enabled": True, "maxSessions": 2, "roles": ["coder", "reviewer"]}}})
     roles = json.loads((served.tmp / "roles.json").read_text())
     assert roles["test"]["groupSettings"]["test"]["plugins"]["orchestrator"]["enabled"] is True  # the role's, for the group
-    run = served.plugin("orchestrator").ok()
+    run = served.plugin("orchestrator", group="test").ok()
     assert [m.split(":")[1:] for m in run.mounts] == [["/run/delegation", "ro"]]
     [opened] = served.opened
     assert (opened["group"], opened["role"], opened["max_sessions"], opened["roles"], opened["env"]) == (
@@ -55,7 +55,7 @@ def test_it_is_switched_on_by_a_role_for_a_group_and_opens_the_runs_socket_with_
 
 def test_by_default_three_sessions_as_any_role_but_its_own(served):
     served.config({"plugins": {"orchestrator": {"enabled": True}}})
-    served.plugin("orchestrator").ok()
+    served.plugin("orchestrator", group="test").ok()
     assert (served.opened[0]["max_sessions"], served.opened[0]["roles"]) == (3, [])
 
 
@@ -63,7 +63,15 @@ def test_by_default_three_sessions_as_any_role_but_its_own(served):
                                               ({"roles": "coder"}, "roles is a list of role names")])
 def test_limits_that_are_none_are_refused(served, setting, message):
     served.config({"plugins": {"orchestrator": {"enabled": True, **setting}}})
-    served.plugin("orchestrator").dies(message)
+    served.plugin("orchestrator", group="test").dies(message)
+
+
+def test_a_projects_run_as_a_role_that_orchestrates_its_group_stops_naming_the_groups_run(served):
+    """ORC-157: a project's run (it has a project's file), before its limits and the service are asked."""
+    served.config({"plugins": {"orchestrator": {"enabled": True, "maxSessions": 0}}})
+    run = served.plugin("orchestrator").dies("start the group's run instead (run.sh --group test --role test)")
+    assert "maxSessions" not in run.err
+    assert served.opened == []
 
 
 def test_without_the_service_the_run_is_refused_saying_how_to_start_it(sb, short_tmp):
@@ -72,7 +80,7 @@ def test_without_the_service_the_run_is_refused_saying_how_to_start_it(sb, short
     starter.write_text(json.dumps({"HOME": "/h"}))
     sb.env.update(SANDBOX_DELEGATION_DIR=str(short_tmp), SANDBOX_STARTER_ENV=str(starter), SANDBOX_GROUP="test", SANDBOX_ROLE="test")
     sb.config({"plugins": {"orchestrator": {"enabled": True}}})
-    run = sb.plugin("orchestrator").dies("the delegation service does not answer")
+    run = sb.plugin("orchestrator", group="test").dies("the delegation service does not answer")
     run.dies("install.sh registers it as the systemd user service claude-sandbox-orchestrator")
     run.dies("sudo ./install-host.sh --user NAME --checkout DIR")
 
@@ -209,12 +217,12 @@ def test_without_its_server_a_tool_says_so(mcp):
 def test_limits_are_read_as_the_settings_give_them(served, setting, most, roles):
     """A number or its digits; an empty one is the default; a role that is not a name is left out."""
     served.config({"plugins": {"orchestrator": {"enabled": True, **setting}}})
-    served.plugin("orchestrator").ok()
+    served.plugin("orchestrator", group="test").ok()
     assert (served.opened[0]["max_sessions"], served.opened[0]["roles"]) == (most, roles)
 
 
 @pytest.mark.parametrize("most", [True, -1, 2.5, "two"])
 def test_a_max_that_is_no_whole_number_from_1_is_refused(served, most):
     served.config({"plugins": {"orchestrator": {"enabled": True, "maxSessions": most}}})
-    served.plugin("orchestrator").dies("Plugin 'orchestrator': maxSessions is a number from 1 on")
+    served.plugin("orchestrator", group="test").dies("Plugin 'orchestrator': maxSessions is a number from 1 on")
     assert served.opened == []

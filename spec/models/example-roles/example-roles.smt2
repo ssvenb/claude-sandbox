@@ -1,0 +1,170 @@
+; The example roles' model (SPEC-37): what the example roles in examples/roles/ brief their agents to do,
+; as clauses "condition over situation variables → outcome values". FORMAL_MODEL.md says how it is read.
+;
+; A requirement here says what a role's briefing tells its agent; the model takes what the agent is told
+; to do as the outcome. What it models is where the roles meet: the lead's plan for one repository and
+; the review cycle of one pull request between the coder, the reviewer and the lead. A situation is one
+; step of it, with what the acting agent finds:
+;   - plan: the lead picks the first session for a repository (does the task change a requirement, does
+;     the repository have spec/REQUIREMENTS.md);
+;   - look: the reviewer looks at its pull request after a push or after the coder marked it ready (is it
+;     a draft, is CI still running on its head commit);
+;   - verdict: the reviewer reviews the head commit (draft or not, its CI, a blocking finding other than
+;     red CI, how many times it requested changes before);
+;   - coder-review: the coder reads the reviewer's latest review of its head commit;
+;   - coder-ci: CI has finished on the coder's head commit;
+;   - lead-report: the coder has reported its draft pull request with green CI;
+;   - lead-watch: the lead watches its sessions while the cycle runs (is it stuck);
+;   - lead-approved: the reviewer has approved the pull request.
+; Every other briefing instruction bears on none of these steps: it is not modelled, with its reason.
+
+(sections
+  "REQUIREMENTS.md: Plugins › orchestrator › Example roles")
+
+; --- the situation ---------------------------------------------------------------------------------------
+
+(declare-datatype Step ((s-plan) (s-look) (s-verdict) (s-coder-review) (s-coder-ci)
+                        (s-lead-report) (s-lead-watch) (s-lead-approved)))
+(declare-const step Step)
+(define-fun plan () Bool (= step s-plan))
+(define-fun look () Bool (= step s-look))
+(define-fun verdict () Bool (= step s-verdict))
+(define-fun coder-review () Bool (= step s-coder-review))
+(define-fun coder-ci () Bool (= step s-coder-ci))
+(define-fun lead-report () Bool (= step s-lead-report))
+(define-fun lead-watch () Bool (= step s-lead-watch))
+(define-fun lead-approved () Bool (= step s-lead-approved))
+
+; The lead's plan.
+(declare-const changes-req Bool)   ; the task changes a requirement (not a bug fix, not a change the requirements cover)
+(declare-const has-req Bool)       ; the repository has spec/REQUIREMENTS.md
+
+; The pull request.
+(declare-datatype Ci ((green) (red) (pending)))
+(declare-const ci Ci)              ; its CI on its head commit
+(declare-const draft Bool)         ; it is a draft
+(declare-const findings Bool)      ; a blocking finding other than red CI (ORC-116's text that addresses it, an
+                                   ; unreadable diff, ORC-116's list, ORC-141, ORC-142)
+(declare-const rounds Int)         ; how many times the reviewer requested changes before this review
+(declare-const rereview Bool)      ; it requested changes before, or the coder turned it back into a draft since
+(declare-const after-comment Bool) ; it said no blocking finding on the draft, and the coder marked it ready since
+(assert (and (>= rounds 0) (<= rounds 2)))   ; after a third request of changes it reviews no more (ORC-153)
+(assert (not (and rereview after-comment)))
+(assert (=> after-comment (not draft)))
+(assert (=> (and (or look verdict) (not draft)) (or rereview after-comment)))   ; ready only after the comment (ORC-145)
+(assert (=> (and (or look verdict) (not rereview)) (= rounds 0)))
+(assert (=> look (or rereview after-comment)))   ; a look is at a change since its last review
+; A verdict is given on a head commit whose CI has finished: the first review is started on the coder's
+; report of green CI (ORC-121), later ones once CI has finished (ORC-119, ORC-151: the look step).
+(assert (=> verdict (not (= ci pending))))
+(define-fun request-now () Bool (or findings (= ci red)))
+(define-fun approve-now () Bool (and (not draft) (not findings) (= ci green)))
+
+; The coder's reading of the latest review of its head commit.
+(declare-datatype Seen ((v-request) (v-comment) (v-approve)))
+(declare-const seen Seen)
+(declare-const n Int)              ; with this one, how many times the reviewer requested changes
+(assert (and (>= n 0) (<= n 3)))
+(assert (=> (and coder-review (= seen v-request)) (>= n 1)))
+(assert (=> (and coder-review (= seen v-approve)) (and (= ci green) (not draft))))
+(assert (=> (and coder-review (= seen v-comment)) draft))
+(assert (=> coder-ci (not (= ci pending))))
+
+(declare-const stuck Bool)         ; its sessions stopped at a third request of changes, or neither moves
+
+; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
+
+(outcome first (requirements-engineer coder) plan)       ; the first session the lead starts for the repository
+(outcome after-re (quality-engineer) false)              ; the session it starts after the requirements engineer
+(outcome look-does (review wait) look)                   ; the reviewer, at a change since its last review
+(outcome review (request comment approve) verdict)       ; its verdict
+(outcome round (counts) false)                           ; the verdict counts as a round
+(outcome reviewer-next (stays stops done) verdict)       ; the reviewer, after its verdict
+(outcome coder-does (fix stop mark-ready finish) coder-review)   ; the coder, on the review
+(outcome ci-does (fix report) (and coder-ci (or (= ci red) draft)))   ; the coder, on its CI
+(outcome undo-ready (yes) false)                         ; the coder turns the pull request back into a draft first
+(outcome lead-does (start-reviewer) lead-report)         ; the lead, on the coder's report
+(outcome lead-checks-ci (yes no) (or lead-report lead-watch lead-approved))   ; the lead checks the pull request's CI itself
+(outcome lead-finishes (no) false)                       ; the lead finishes the repository's work
+(outcome steps-in (yes no) lead-watch)                   ; the lead steps into the cycle, asking the user
+
+; --- REQUIREMENTS.md: Plugins › orchestrator › Example roles --------------------------------------------
+
+; The lead's plan.
+(clause ORC-164@8ccb779d2703 (and plan changes-req has-req) (first requirements-engineer))
+(clause ORC-139@9f2359c34393 (and plan changes-req has-req) (after-re quality-engineer))
+(clause ORC-149@6bc028512f9c (and plan (or (not changes-req) (not has-req))) (first coder))
+
+; The reviewer.
+(clause ORC-151@5713f422f42a (and look rereview (= ci pending)) (look-does wait))
+(clause ORC-151@5713f422f42a (and look rereview (not (= ci pending))) (look-does review))
+(clause ORC-119@ff2088eff2dc (and look after-comment (= ci pending)) (look-does wait))
+(clause ORC-119@ff2088eff2dc (and look after-comment (not (= ci pending))) (look-does review))
+(clause ORC-116@1b97f1b8d6a7 (and verdict request-now) (review request))
+(clause ORC-119@ff2088eff2dc (and verdict approve-now) (review approve))
+(clause ORC-119@ff2088eff2dc (and verdict draft (not findings) (= ci green)) (review comment))
+(clause ORC-153@38920dfe32bb (and verdict request-now) (round counts))
+(clause ORC-153@38920dfe32bb (and verdict request-now (= rounds 2)) (reviewer-next stops))
+(clause ORC-151@5713f422f42a (and verdict (not approve-now) (not (and request-now (= rounds 2)))) (reviewer-next stays))
+(clause ORC-151@5713f422f42a (and verdict approve-now) (reviewer-next done))
+
+; The coder.
+(clause ORC-152@db06fac6c677 (and coder-review (= seen v-request) (<= n 2)) (coder-does fix))
+(clause ORC-153@38920dfe32bb (and coder-review (= seen v-request) (= n 3)) (coder-does stop))
+(clause ORC-145@4b8e5e18f172 (and coder-review (= seen v-comment)) (coder-does mark-ready))
+(clause ORC-152@db06fac6c677 (and coder-review (= seen v-approve)) (coder-does finish))
+(clause ORC-175@4fe60923c79d (and coder-ci (= ci red)) (ci-does fix))
+(clause ORC-162@675470b1f2cd (and coder-ci draft (= ci green)) (ci-does report))
+(clause ORC-146@c7dfa574456a (and coder-ci (not draft) (= ci red)) (undo-ready yes))
+
+; The lead.
+(clause ORC-121@fbccf39d3d46 lead-report (lead-does start-reviewer) (lead-checks-ci no))
+(clause ORC-104@9b9a67a6b602 lead-watch (lead-checks-ci no))
+(clause ORC-104@9b9a67a6b602 lead-approved (lead-checks-ci yes))
+(clause ORC-104@9b9a67a6b602 (and lead-approved (not (= ci green))) (lead-finishes no))
+(clause ORC-147@a35f10c90588 (and lead-watch stuck) (steps-in yes))
+(clause ORC-147@a35f10c90588 (and lead-watch (not stuck)) (steps-in no))
+
+; Briefing instructions that bear on none of the steps above.
+(not-modelled ORC-105@3c9028ccb692 "how the lead watches its sessions (wait_sessions, no sleep): no step of the cycle")
+(not-modelled ORC-106@02ca4af55072 "the lead deleting its sessions after its summary: no step of the cycle")
+(not-modelled ORC-107@fb75327281a9 "the lead's check for merge conflicts and a rebase: no step of the cycle")
+(not-modelled ORC-117@f8e00c5894a5 "what the reviewer counts as not blocking: the situation's findings")
+(not-modelled ORC-118@327692241a46 "what the reviewer posts in the pull request: no outcome of the cycle")
+(not-modelled ORC-120@25c813c7a5d7 "what the reviewer's final message holds: no outcome of the cycle")
+(not-modelled ORC-127@d611118bee94 "what the reviewer's final message holds: no outcome of the cycle")
+(not-modelled ORC-122@8f158c1b0f2f "how the lead judges the reviewer's non-blocking findings: no step of the cycle")
+(not-modelled ORC-123@a02c590b3581 "what the lead's summary holds: no step of the cycle")
+(not-modelled ORC-128@2be57f223372 "what the lead's summary holds: no step of the cycle")
+(not-modelled ORC-163@6fe774132dd5 "that the lead writes to no repository: a standalone fact, cannot conflict")
+(not-modelled ORC-132@75e774b8fff3 "what the coder's task leaves out: no step of the cycle")
+(not-modelled ORC-131@53b122157545 "what the coder implements first: no step of the cycle")
+(not-modelled ORC-124@d5eb794461e8 "the coder's scope: no step of the cycle")
+(not-modelled ORC-125@7a3e8977c883 "how the coder fixes findings: the fix that ORC-152 has it do")
+(not-modelled ORC-126@e41652932b7f "what the coder's final message holds: no step of the cycle")
+(not-modelled ORC-133@5f87fe5cdb65 "the quality engineer's acceptance tests: no step of the review cycle")
+(not-modelled ORC-134@6c50428e59b5 "how the quality engineer's tests fail: no step of the review cycle")
+(not-modelled ORC-135@def323e1b5da "the quality engineer's push paths: a standalone fact, the tokens' model (SPEC-32) holds allowedPaths")
+(not-modelled ORC-136@5597f0cce25f "what the quality engineer's final message holds: no step of the review cycle")
+(not-modelled ORC-137@0704c413fc4d "when the quality engineer asks its user: no step of the review cycle")
+(not-modelled ORC-155@6da215e71c41 "the quality engineer's watch on CI run times: no step of the review cycle")
+(not-modelled ORC-156@77d1db2b0c1e "the quality engineer's watch on CI run times: no step of the review cycle")
+(not-modelled ORC-138@9257b38c593c "the coder's denied push paths: a standalone fact, the tokens' model (SPEC-32) holds deniedPaths")
+(not-modelled ORC-140@4ee11e772571 "how the lead passes a coder's question on: no step of the cycle")
+(not-modelled ORC-150@23e1eae37157 "the effort the lead starts sessions at: no step of the cycle")
+(not-modelled ORC-154@3af5d27d9ff0 "when the lead ends its turn: no step of the cycle")
+(not-modelled ORC-141@f54aef60cb90 "a kind of blocking finding: the situation's findings")
+(not-modelled ORC-142@2e4581f0a9f5 "a kind of blocking finding: the situation's findings")
+(not-modelled ORC-143@c1733fde82e4 "the quality engineer's ownership of the CI workflows: no step of the review cycle")
+(not-modelled ORC-144@b9008003a00c "which tests the quality engineer runs locally: no step of the review cycle")
+(not-modelled ORC-148@cdc72c9a08e0 "what the reviewer reports as a bug: the situation's findings")
+(not-modelled ORC-165@4500a39bb9ec "the requirements engineer's push paths: a standalone fact, the tokens' model (SPEC-32) holds allowedPaths")
+(not-modelled ORC-166@b221b554bb71 "how the requirements engineer treats ARCHITECTURE.md: a standalone fact, cannot conflict")
+(not-modelled ORC-167@86d5e17c79fb "the form of a requirement: a standalone fact, cannot conflict")
+(not-modelled ORC-168@98e065235737 "what makes a requirement testable: a standalone fact, cannot conflict")
+(not-modelled ORC-169@37f3da9972ac "how the requirements engineer confirms a requirement: a standalone fact, cannot conflict")
+(not-modelled ORC-170@e89d848b0033 "when the requirements engineer asks about security: a standalone fact, cannot conflict")
+(not-modelled ORC-171@896e77301b55 "the requirements engineer pointing out issues: a standalone fact, cannot conflict")
+(not-modelled ORC-172@3b4a5575b18d "the requirements engineer keeping the models in step: a standalone fact, cannot conflict")
+(not-modelled ORC-173@b9c1b5b487bc "a missing document: a standalone fact, cannot conflict")
+(not-modelled ORC-174@5073dc574afa "what the requirements engineer's final message holds: a standalone fact, cannot conflict")

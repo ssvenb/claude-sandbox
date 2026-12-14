@@ -1,6 +1,6 @@
-"""The requirements' model check (spec/check.py): SPEC-01..SPEC-35, on small models of their own, and the
+"""The requirements' model check (spec/check.py): SPEC-01..SPEC-37, on small models of their own, and the
 installer's, sessions', image build's, configuration's, agent settings', polling model's, tokens',
-upstream-proxy's, agents' and chat bridge's models on the repository's REQUIREMENTS.md and SECURITY.md."""
+upstream-proxy's, agents', chat bridge's, orchestrator's and example roles' models on the repository's REQUIREMENTS.md and SECURITY.md."""
 import importlib.util
 import os
 import re
@@ -240,6 +240,27 @@ def test_spec_35_the_chat_bridges_model_names_the_chat_bridge_section():
     ]
 
 
+def test_spec_36_the_orchestrators_model_names_the_orchestrator_sections():
+    m, errors = check.read_model(SPEC / "models/orchestrator/orchestrator.smt2", "orchestrator.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == [
+        "REQUIREMENTS.md: Plugins › orchestrator",
+        "REQUIREMENTS.md: Plugins › orchestrator › Orchestrator runs",
+        "REQUIREMENTS.md: Plugins › orchestrator › Tools",
+        "REQUIREMENTS.md: Plugins › orchestrator › Delegation service",
+        "REQUIREMENTS.md: Plugins › orchestrator › Sessions it starts",
+        "SECURITY.md: Plugins › orchestrator",
+    ]
+
+
+def test_spec_37_the_example_roles_model_names_the_example_roles_section():
+    m, errors = check.read_model(SPEC / "models/example-roles/example-roles.smt2", "example-roles.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == [
+        "REQUIREMENTS.md: Plugins › orchestrator › Example roles",
+    ]
+
+
 def test_spec_30_the_authentications_model_names_the_authentications_sections():
     m, errors = check.read_model(SPEC / "models/authentications/authentications.smt2", "authentications.smt2")
     assert not errors
@@ -442,6 +463,16 @@ def test_the_agents_model_passes_on_the_repositorys_requirements(capsys):
 def test_the_chat_bridges_model_passes_on_the_repositorys_requirements(capsys):
     assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
     assert "spec/models/chat-bridge/chat-bridge.smt2: " in capsys.readouterr().out
+
+
+def test_the_orchestrators_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/orchestrator/orchestrator.smt2: " in capsys.readouterr().out
+
+
+def test_the_example_roles_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/example-roles/example-roles.smt2: " in capsys.readouterr().out
 
 
 def test_the_authentications_model_passes_on_the_repositorys_requirements(capsys):

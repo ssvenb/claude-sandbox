@@ -162,6 +162,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
   both errors name. It costs availability only, never the run's environment; the alternative, `$XDG_RUNTIME_DIR`, is
   not where a systemd system service and a login shell agree (ORC-59).
 - **ORC-111** While a `wait_sessions` call is open, the delegation service shall want from the polling service only the projects of the sessions it waits on (each one the orchestrator started, ORC-65), naming no interval, so that nothing the container does makes the host poll a project outside the group or more often than its plugins declare.
+- **SEC-59** If the delegation service's directory (ORC-59) is not the user's own or is a link, then the delegation service shall stop with an error message naming `sudo rm -r` of the directory and exit status 1, without listening there.
 
 ## Plugins › gcp-vm
 

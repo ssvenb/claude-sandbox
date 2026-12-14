@@ -412,16 +412,20 @@ claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR: th
 - **WEB-209** The web driver shall declare the launcher `claude-sandbox-web`, which runs `drivers/web/serve.sh`.
 - **WEB-210** The web driver shall declare the unit `claude-sandbox-web.service`, which runs `drivers/web/serve.sh` and may not run as a system unit.
 - **WEB-212** The web driver's install hook shall build the web pages (WEB-10).
-- **WEB-02** When `claude-sandbox-web` is run, the web UI server shall serve the web UI on `http://127.0.0.1:8787` by default.
+- **WEB-243** Where Node 20.19 or later with npm is missing and install.sh was given `--yes` or the user agrees when asked, the web driver's install hook shall install the current Node 22 from nodejs.org into `~/.local/node`, linking its `node`, `npm` and `npx` into `~/.local/bin`.
+- **WEB-244** If Node 20.19 or later with npm is still missing after WEB-243, then the web driver's install hook shall stop with an error message naming Node 20.19 and `--skip web`.
+- **WEB-02** When `claude-sandbox-web` is run without `--port` and `--bind`, the web UI server shall serve the web UI on `http://127.0.0.1:8787`.
 - **WEB-03** Where `--port N` is given, the web UI server shall listen on port `N`.
 - **WEB-04** Where `--projects DIR` is given, the web UI server shall read the projects from `DIR`, which must be the projects directory (`projects/`) of the settings directory of the host services' environment file (`SANDBOX_SETTINGS_DIR`, INST-90): the polling service's, which serves only clients of its own projects directory (POLL-22).
-- **WEB-235** If `--projects DIR` resolves to another directory than the projects directory of the host services' environment file, then the web UI server shall refuse to start, naming both directories and where the environment file's is set.
-- **WEB-05** Where `--allow-host NAME` is given, the web UI server shall accept requests whose Host is `NAME`.
+- **WEB-235** If `--projects DIR` resolves to another directory than the projects directory of the host services' environment file, then the web UI server shall refuse to start, with an error message naming both directories and the environment file, and exit status 2.
+- **WEB-05** Where `--allow-host NAME` is given (once or more), the web UI server shall accept, besides its own names (WEB-242), requests whose Host, without its port, is `NAME`.
+- **WEB-242** The web UI server shall accept requests whose Host, without its port, is `127.0.0.1` or `localhost`, and, where `--bind` is not loopback, also the machine's host name, `<host name>.local` and the `--bind` name or address (for `0.0.0.0`, each IPv4 address of the machine).
 - **WEB-06** The web UI shall treat each `<name>.json` file in the projects directory (`projects/` in `SANDBOX_SETTINGS_DIR`, SET-31) as a project.
 - **WEB-07** The web UI server shall need only `python3` and [uv](https://docs.astral.sh/uv/) on the host, and shall not need `gh`.
-- **WEB-08** When the web UI server is started, it shall keep its uv environment in sync.
-- **WEB-09** If the web pages have not been built, then the web UI server shall answer page requests with 503 and say that the pages are not built.
-- **WEB-10** When `./install.sh` is run, or `npm ci && npm run build` is run in `web`, the build shall produce the web pages (Node 20 or later, with npm) that the server hands out.
+- **WEB-08** When `serve.sh` starts the web UI server and uv is installed, it shall first sync the checkout's uv environment with its lock file, and stop with exit status 1 if that fails.
+- **WEB-245** If uv is not installed and the checkout has no uv environment, then `serve.sh` shall stop with an error message naming uv, and exit status 1.
+- **WEB-09** If the web pages have not been built, then the web UI server shall answer a request for a page (`/`, `/chat`) with status 503 and a text that names `./install.sh` and `npm ci && npm run build` in `web`.
+- **WEB-10** When `./install.sh` is run (its web driver's install hook, WEB-212), or `npm ci && npm run build` is run in `web`, the build shall produce, with Node 20.19 or later and npm, the web pages that the server hands out (`web/dist`).
 - **WEB-11** The web UI shall pick its page by the address: `/` shall show the dashboard and `/chat#<id>` the conversation of session `<id>`.
 
 ### Google sign-in
@@ -435,7 +439,10 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 ```
 
 - **WEB-16** `serve-oauth.py` shall take the OAuth client from `OAUTH2_PROXY_CLIENT_ID`, `OAUTH2_PROXY_CLIENT_SECRET` and `OAUTH2_PROXY_COOKIE_SECRET`, the public host name from `--host`, the proxy port from `--port` (default `4180`), the permitted email domain from `--domain` (default `levatioai.com`).
-- **WEB-120** `serve-oauth.py` shall pass any arguments after `--` on to oauth2-proxy.
+- **WEB-120** `serve-oauth.py` shall pass any arguments after `--` on to oauth2-proxy, but for those SEC-77 refuses.
+- **WEB-247** If `--host` is not given, an argument before `--` is not one of `--host`, `--port`, `--domain` with its value, or one of the three variables of WEB-16 is not set, then `serve-oauth.py` shall stop with an error message naming it, and exit status 2, starting neither server.
+- **WEB-248** If `oauth2-proxy` is not installed, then `serve-oauth.py` shall stop with an error message naming where to get it, and exit status 1, starting neither server.
+- **WEB-246** When the web UI server or oauth2-proxy that `serve-oauth.py` started ends, `serve-oauth.py` shall stop the other and exit with the status of the one that ended (128 plus the signal's number where a signal ended it).
 - **WEB-17** While behind `serve-oauth.py`, the web UI shall let through only accounts of the one configured email domain.
 - **WEB-18** The OAuth client shall be a Google Cloud *Web application* client with the redirect URI `https://<host>/oauth2/callback`, created in the Console (Google Auth Platform → Clients), since Google has no API, and so no Terraform resource, for these clients.
 - **WEB-121** Where the OAuth client's consent screen is of type **Internal**, Google's sign-in shall keep out every account outside the Workspace.
@@ -445,10 +452,11 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 
 - **WEB-20** While behind `serve-oauth.py`, the web UI shall serve each session's demo server (see [Dev server](#dev-server)) behind the same sign-in on its own subdomain `https://<RUN_ID>-<port>.<host>/`, which requires a DNS record and TLS certificate for `*.<host>` (over NetBird: a wildcard DNS record for the peer's address).
 - **WEB-21** The sign-in proxy shall set its cookie for the whole domain, keeping the name `_oauth2_proxy`.
-- **WEB-23** The demo servers shall listen on `127.0.0.1` only, whatever address the web UI server has.
+- **WEB-23** While behind `serve-oauth.py`, the demo servers shall be published on `127.0.0.1` only, the address the web UI server listens on there (DEV-59), so that they are reached from elsewhere only through their signed-in subdomain (WEB-20).
 - **WEB-24** The web UI server shall pass the Host header through to the demo unchanged, so a demo that checks it must accept the subdomain.
-- **WEB-25** Where `--allow-host <host>` is given, this repo's own server shall accept `<RUN_ID>-<port>.<host>`.
-- **WEB-122** Where `--allow-host .<host>` is given, the web UI server shall accept any name under `<host>`.
+- **WEB-25** The web UI server shall accept a Host `<RUN_ID>-<port>.<name>` for each name it accepts (WEB-242, WEB-05), so that this repo's own server, run as a session's demo behind another's relay, answers on its subdomain.
+- **WEB-122** Where `--allow-host .<host>` is given, the web UI server shall accept any Host that, without its port, ends in `.<host>`.
+- **WEB-249** While behind `serve-oauth.py`, if a request for a demo's subdomain names a run and port that no live session of the web UI server publishes, then the web UI server shall answer it with 502 and say so.
 - **WEB-26** When a user signs in from a demo's page (an expired cookie), the web UI shall land them on the dashboard, after which the demo's tag and button work.
 
 ### Dashboard: starting a session
@@ -540,9 +548,10 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 
 ### Claude sign-in state
 
-- **WEB-47** When the dashboard loads, and each time it comes back into view, the web UI shall check whether the server's Claude is signed in (`claude auth status`).
-- **WEB-48** If the server's Claude is signed out, then the dashboard shall ask whether to sign in again.
-- **WEB-49** When the user answers **Not now**, the dashboard shall not ask again until Claude has been seen signed in once more.
+- **WEB-47** When the dashboard loads, and each time it comes back into view while neither of its sign-in dialogs is open, the web UI shall check whether the server's Claude is signed in (`claude auth status` exits with status 0).
+- **WEB-48** If the check finds the server's Claude signed out, then the dashboard shall ask whether to sign in to Claude again, with the answers **Sign in to Claude** and **Not now**.
+- **WEB-49** When the user answers **Not now**, the dashboard shall not ask again in that browser, reloads included, until a check has found Claude signed in once more.
+- **WEB-250** If the check of WEB-47 cannot tell (the command fails to run or does not answer in time), then the dashboard shall not ask.
 
 ### Project settings form
 
@@ -674,21 +683,25 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 
 ### VS Code
 
-- **WEB-108** When the user clicks the VS Code icon in a session's tab, the web UI shall open VS Code in the browser on that run's checkout (its mirror of `/workspace`, MIR-01), one tab per run.
+- **WEB-108** Where the vs-code plugin is enabled for a session's project and its run has a mirror of `/workspace` (MIR-01), when the user clicks the VS Code button among the session's buttons, the web UI shall open VS Code in the browser on that mirror in a browser tab of the run's own, one tab per run (a second click brings that tab back).
 - **WEB-109** Each run's VS Code shall run in a Docker container of its own (`claude-sandbox-vscode-<uid>-<RUN_ID>`), not on the host machine.
-- **WEB-110** When VS Code is first opened, the web UI shall build its image (`claude-sandbox-vscode`: Debian, VS Code's standalone CLI and its server, a pinned release checked against its SHA-256, a minute or two) and start `code serve-web` in it, accepting the VS Code Server license terms on the user's behalf.
+- **WEB-110** When a run's VS Code server is started (on the first request for it since the web UI server started or since it ended), the web UI shall build its image `claude-sandbox-vscode` where it is not up to date (Debian, VS Code's standalone CLI and its server of a pinned release, each checked against its SHA-256) and start `code serve-web` in the run's container, accepting the VS Code Server license terms on the user's behalf.
 - **WEB-111** The VS Code container shall run as the user, with no capabilities and no network.
-- **WEB-142** The VS Code container shall see only that run's mirror, the run's own data directory (`~/.local/share/claude-sandbox/vscode/<RUN_ID>`: extensions, settings) and its socket's directory: nothing shared between runs.
-- **WEB-112** When the run's last session is deleted, the web UI shall remove the VS Code container and that data directory.
+- **WEB-142** The VS Code container shall see only that run's mirror, the run's own data directory (`~/.local/share/claude-sandbox/vscode/<RUN_ID>`: extensions, settings), its socket's directory and, read-only, the vs-code plugin's host directory (`/opt/vscode`): nothing shared between runs but that read-only directory.
+- **WEB-112** When the run's last session is deleted while the web UI server runs, by the web UI or another way (another driver, an orchestrator's `delete_session`), the web UI shall stop the run's VS Code server and remove its container and its data directory.
 - **WEB-113** The checkout's tasks, debug configs, `.git/config` and the integrated terminal shall all run in the VS Code container, never on the host machine.
 - **WEB-115** VS Code shall have Copilot's chat switched off (`chat.disableAIFeatures`).
-- **WEB-116** VS Code shall listen on a unix socket only the user can reach.
+- **WEB-116** VS Code shall listen on a unix socket in a directory that only the user may enter (mode `0700`).
 - **WEB-143** The web UI shall serve VS Code under its own `/plugins/vs-code/<RUN_ID>/`, so there is no second port to open or to forward over an SSH tunnel.
+- **WEB-252** If a request under `/plugins/vs-code/` names no run (`/plugins/vs-code/<RUN_ID>/`), or a run no session of the web UI server has, or a project the vs-code plugin is not enabled for, or the run's VS Code server exits before it listens, then the web UI server shall answer it with 502 and the reason (a WebSocket: closed with code 1011).
+- **WEB-253** While the vs-code plugin's part of the run's project's view has not come, the web UI server shall hold a request for the run's VS Code for up to 20 s, then answer it with 503 and `Retry-After: 5` (a WebSocket: closed with code 1013).
+- **WEB-251** If the run's VS Code server answers the web UI's first request with an error, then the web UI shall close the tab it opened for it and show the error.
+- **WEB-254** When a session's page goes away with its session (stopped and deleted, or gone), the web UI shall close the VS Code tab it opened from that page.
 - **WEB-117** The vs-code plugin's description shall warn the user not to run `git` or an editor of their own in the mirror: those run on the host machine.
 
 ### Development server
 
-- **WEB-118** When `npm run dev` is run in `web` alongside the server, it shall serve the pages with hot reload and pass `/api` on to the server on port 8787.
+- **WEB-118** When `npm run dev` is run in `web` alongside the server, the development server shall serve the pages with hot reload on port 5173 and pass `/api` and `/plugins` (WebSockets included) on to the web UI server at `http://127.0.0.1:8787`.
 
 ## Agents
 

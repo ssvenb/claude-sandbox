@@ -1,0 +1,863 @@
+"""Acceptance tests of REQUIREMENTS.md › Polling service (POLL-03..POLL-30), the polling service's part
+of › Plugins › The plugin interface (PLG-17, PLG-24, PLG-26, PLG-31, PLG-32, PLG-40, PLG-50, PLG-51)
+and SECURITY.md › Polling service (POLL-22, POLL-23, SEC-44..SEC-46).
+
+Through the polling service as a driver reaches it: the driver interface's client (views.connect()),
+which starts the service of its own process with the driver interface's job command, and its
+requests (`get`, `subscribe`, `want`, `refresh`, `action`); the plugins are plugin.py ones of the
+test's own beside the repo's, enabled in project "project"'s configuration. What a plugin's code
+did, it writes to a folder of the test's (`marks`)."""
+import json
+import os
+import socket
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from support.harness import REPO, host_environment
+
+from interfaces.driver.host import views
+
+PRELUDE = '''
+import json, os, pathlib, subprocess, time
+MARKS = pathlib.Path({marks!r})
+def mark(what):
+    with open(MARKS / "log", "a") as f:
+        f.write(str(what) + "\\n")
+def said(name, default=None):
+    p = MARKS / name
+    return json.loads(p.read_text()) if p.exists() else default
+def item(title):
+    return {{"lists": [{{"title": "s", "items": [{{"title": title, "url": "https://x/" + title}}]}}]}}
+'''
+
+# A plugin whose source `s` (interval 3600 unless said) answers what the file `<plugin>.json` in the
+# marks folder holds (an item titled "<plugin>-0" where there is none), and logs each call.
+LISTER = '''
+def s(view):
+    mark("call {name} " + str(os.getpid()))
+    answer = said("{name}.json", item("{name}-0"))
+    if answer == "fail":
+        raise RuntimeError("{name} broke")
+    if isinstance(answer, dict) and "sleep" in answer:
+        time.sleep(answer["sleep"])
+        answer = item("{name}-slept")
+    return answer
+def register(api):
+    api.source("s", {seconds}, s)
+'''
+
+
+def titles(view):
+    return [i["title"] for section in view.get("lists", []) for i in section.get("items", [])]
+
+
+def until(check, timeout=15.0, every=0.1):
+    end = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < end:
+        last = check()
+        if last:
+            return last
+        time.sleep(every)
+    raise AssertionError(f"never came to be (last: {last!r})")
+
+
+@pytest.fixture
+def poll(sb, short_tmp, monkeypatch):
+    """`.plugin(name, code, priority)` a plugin.py plugin (its code after PRELUDE, formatted with
+    `marks`); `.lister(name, seconds)` a LISTER; `.start(plugins=[…], **config)` the project's
+    configuration with those plugins enabled and a client of the polling service (started on its
+    first ask); `.answer(plugin, part)` what a LISTER answers next; `.calls(plugin)` the pids of its
+    source's calls so far; `.log()` every line the plugins' code marked."""
+    root = sb.tmp / "plugins"
+    root.mkdir()
+    for p in (REPO / "plugins").iterdir():
+        (root / p.name).symlink_to(p)
+    marks = sb.tmp / "marks"
+    marks.mkdir()
+    sb.env.update(PLUGIN_ROOT=str(root), SANDBOX_PROJECTS_DIR=str(sb.tmp), SANDBOX_POLL_IDLE="30", TMPDIR=str(short_tmp))
+    for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
+        sb.env.pop(name, None)
+    started = []
+
+    class Poll:
+        folder = short_tmp / "poll"
+        project = "project"
+
+        @staticmethod
+        def plugin(name, code, priority=50, files=None, scope="group"):
+            (root / name).mkdir()
+            (root / name / "plugin.json").write_text(json.dumps({"title": name, "priority": priority, "scope": scope}))
+            (root / name / "plugin.py").write_text(PRELUDE.format(marks=str(marks)) + code)
+            for f, text in (files or {}).items():
+                (root / name / f).write_text(text)
+                (root / name / f).chmod(0o755)
+
+        @staticmethod
+        def lister(name, seconds=3600, priority=50, scope="group"):
+            Poll.plugin(name, LISTER.format(name=name, seconds=seconds), priority, scope=scope)
+
+        @staticmethod
+        def configure(plugins=(), **config):
+            """`plugins`: names to enable, or the configuration's `plugins` section itself."""
+            section = plugins if isinstance(plugins, dict) else {p: {"enabled": True} for p in plugins}
+            sb.config({"plugins": section, **config})
+            return sb.tmp / "project.json"
+
+        @staticmethod
+        def start(plugins=(), folder=None, **config):
+            Poll.configure(plugins, **config)
+            for name, value in sb._env({}).items():
+                monkeypatch.setenv(name, value)
+            host_environment(sb.home, sb._env({}))
+            c = views.connect(folder or Poll.folder)
+            started.append(c)
+            return c
+
+        @staticmethod
+        def answer(plugin, part):
+            (marks / f"{plugin}.json").write_text(json.dumps(part))
+
+        @staticmethod
+        def log():
+            f = marks / "log"
+            return f.read_text().splitlines() if f.exists() else []
+
+        @staticmethod
+        def calls(plugin):
+            return [line.split()[2] for line in Poll.log() if line.startswith(f"call {plugin} ")]
+
+    Poll.marks, Poll.root, Poll.sb = marks, root, sb
+    yield Poll
+    for c in started:
+        c.spawn = False
+        try:
+            c.shutdown()
+        except (views.Failed, views.Refused, OSError):
+            pass
+
+
+def gone(pid: int) -> bool:
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return True
+    return state == "Z"
+
+
+# --- POLL-03, POLL-27: what is polled, and until when -----------------------------------------------
+
+@pytest.mark.parametrize("first", ["get", "subscribe", "want", "refresh", "action"])
+def test_POLL_03_a_projects_sources_are_called_from_a_clients_first_ask(poll, first):
+    """POLL-03: whichever of `get`, `subscribe`, `want`, `refresh`, `action` first asks about the
+    project, its catalog is made and its source called once it is in, without any other ask."""
+    poll.plugin("a", LISTER.format(name="a", seconds=3600) + '''
+def close(view, arg):
+    mark("acted")
+def register(api, _register=register):
+    _register(api)
+    api.action("close", close)
+''')
+    c = poll.start(["a"])
+    if first == "get":
+        c.get(poll.project)
+    elif first == "subscribe":
+        c.hold().subscribe(poll.project)
+    elif first == "want":
+        c.hold().want(poll.project)
+    elif first == "refresh":
+        c.refresh(poll.project)
+    else:
+        c.action(poll.project, "a", "close", "x")
+    until(lambda: poll.calls("a"))
+    assert "a-0" in titles(until(lambda: (v := c.get(poll.project)) and "a-0" in titles(v) and v))
+
+
+def test_POLL_03_its_sources_are_called_again_at_their_interval_until_its_file_is_gone(poll):
+    """POLL-03: from then on at the source's interval (2 s here), until the project's file is gone."""
+    poll.lister("a", seconds=2)
+    c = poll.start(["a"])
+    c.get(poll.project)
+    until(lambda: len(poll.calls("a")) >= 3, timeout=12)
+    (poll.sb.tmp / "project.json").unlink()
+    time.sleep(2)  # a call already started may end
+    before = len(poll.calls("a"))
+    time.sleep(5)
+    assert len(poll.calls("a")) == before, "the project's source is still called after its file is gone"
+
+
+def test_POLL_27_a_subscriber_is_told_once_the_projects_file_is_gone(poll):
+    """POLL-27: the project's view dropped, each subscriber told the project is gone; asked again,
+    it is no project of the service's."""
+    poll.lister("a")
+    c = poll.start(["a"])
+    held = c.hold()
+    held.subscribe(poll.project)
+    (poll.sb.tmp / "project.json").unlink()
+    gone_push = None
+    for push in held:
+        if push.get("project") == poll.project and push.get("gone"):
+            gone_push = push
+            break
+    assert gone_push == {"project": poll.project, "gone": True}
+    with pytest.raises(ValueError):
+        c.get(poll.project)
+
+
+# --- POLL-05: the catalog made anew when its files change ---------------------------------------------
+
+@pytest.mark.parametrize("which", ["project", "group", "machine"])
+def test_POLL_05_a_change_to_the_projects_group_or_machine_settings_makes_the_catalog_anew(poll, which):
+    """POLL-05: plugin b switched on in the project's file, its group's settings or this machine's
+    settings after the first view (b's switch of the scope of that file): the next view has b's
+    source's part."""
+    poll.lister("a")
+    poll.lister("b", scope={"project": "project", "group": "group", "machine": "system"}[which])
+    c = poll.start(["a"])
+    assert "a-0" in titles(c.refresh(poll.project))
+    tmp = poll.sb.tmp
+    file = {"project": tmp / "project.json", "group": tmp / "groups/test.json", "machine": tmp / "settings.json"}[which]
+    data = json.loads(file.read_text())
+    data.setdefault("plugins", {})["b"] = {"enabled": True}
+    file.write_text(json.dumps(data))
+    view = until(lambda: (v := c.refresh(poll.project)) and "b" in v.get("plugins", []) and v, timeout=20)
+    assert "b-0" in titles(view)
+
+
+# --- POLL-06: wants -----------------------------------------------------------------------------
+
+def rate(poll, plugin, seconds=5.0):
+    """How many calls of `plugin`'s source start within `seconds` from now."""
+    before = len(poll.calls(plugin))
+    time.sleep(seconds)
+    return len(poll.calls(plugin)) - before
+
+
+def test_POLL_06_a_want_with_an_interval_calls_the_sources_it_names_that_often(poll):
+    """POLL-06: a want naming plugin a and 2 s calls a's source (its own interval 3600 s) every 2 s;
+    plugin b's source, which the want does not name, keeps its own interval."""
+    poll.lister("a")
+    poll.lister("b")
+    c = poll.start(["a", "b"])
+    c.refresh(poll.project)
+    held = c.hold()
+    held.want(poll.project, plugin="a", seconds=2)
+    assert rate(poll, "a", 7) >= 2, poll.log()
+    assert rate(poll, "b", 0.1) == 0 and len(poll.calls("b")) == 1, poll.log()
+
+
+def test_POLL_06_a_want_naming_a_source_alone_names_the_sources_of_that_name(poll):
+    """POLL-06: a want naming source `s` alone names every plugin's source `s`; one naming another
+    source name, none of them."""
+    poll.lister("a")
+    poll.lister("b")
+    c = poll.start(["a", "b"])
+    c.refresh(poll.project)
+    held = c.hold()
+    held.want(poll.project, source="s", seconds=2)
+    time.sleep(7)
+    assert len(poll.calls("a")) >= 3 and len(poll.calls("b")) >= 3, poll.log()
+
+
+def test_POLL_06_a_want_naming_neither_wants_every_source_and_one_without_an_interval_leaves_theirs(poll):
+    """POLL-06: a want naming no plugin and no source names all of the project's sources; with no
+    interval each keeps its own (a's 2 s, b's 3600 s); with 2 s, both are called every 2 s."""
+    poll.lister("a", seconds=2)
+    poll.lister("b")
+    c = poll.start(["a", "b"])
+    c.refresh(poll.project)
+    held = c.hold()
+    held.want(poll.project)
+    assert rate(poll, "a", 5) >= 2 and rate(poll, "b", 0.1) == 0, poll.log()
+    other = c.hold()
+    other.want(poll.project, seconds=2)
+    assert rate(poll, "b", 7) >= 2, poll.log()
+    other.close()  # POLL-07: the want ends with its connection
+    time.sleep(3)
+    assert rate(poll, "b", 5) == 0, poll.log()
+
+
+# --- POLL-10, POLL-11: a process of its own, killed with what it started -----------------------------
+
+def test_POLL_10_each_catalog_and_each_call_runs_in_a_process_of_its_own(poll):
+    """POLL-10: the catalog (register) and two calls of a source each ran in another process."""
+    poll.plugin("a", LISTER.format(name="a", seconds=3600) + '''
+def register(api, _register=register):
+    mark("catalog " + str(os.getpid()))
+    _register(api)
+''')
+    c = poll.start(["a"])
+    c.refresh(poll.project)
+    c.refresh(poll.project)
+    catalogs = [line.split()[1] for line in poll.log() if line.startswith("catalog ")]
+    calls = poll.calls("a")
+    assert len(calls) >= 2 and catalogs
+    pids = [*catalogs[:1], *calls[:2]]
+    assert len(set(pids)) == len(pids), poll.log()
+
+
+def test_POLL_11_a_call_past_its_timeout_is_killed_with_every_process_it_started(poll):
+    """POLL-11 (POLL-12): a source of timeout 1 s that started a process and sleeps: once the
+    refresh answers, neither its process nor the one it started is left, and the view says why."""
+    poll.plugin("a", '''
+def s(view):
+    child = subprocess.Popen(["sleep", "300"], start_new_session=True)
+    mark("child " + str(child.pid))
+    mark("call a " + str(os.getpid()))
+    time.sleep(300)
+def register(api):
+    api.source("s", 3600, s, timeout=1)
+''')
+    c = poll.start(["a"])
+    started = time.monotonic()
+    view = c.refresh(poll.project)
+    assert time.monotonic() - started < 25, "the call was not killed near its timeout"
+    child = int(next(line.split()[1] for line in poll.log() if line.startswith("child ")))
+    call = int(poll.calls("a")[0])
+    until(lambda: gone(child) and gone(call), timeout=10)
+    assert any("'a'" in n and "'s'" in n for n in view["notes"]), view["notes"]
+
+
+def test_POLL_11_a_catalog_past_30_s_is_killed_with_every_process_it_started(poll):
+    """POLL-11, POLL-30: a register that started a process and never ends: within 30 s (and the
+    service's grace) the catalog's process and the one it started are gone, and the view says why,
+    naming the project."""
+    poll.plugin("a", '''
+def register(api):
+    child = subprocess.Popen(["sleep", "300"], start_new_session=True)
+    mark("child " + str(child.pid))
+    time.sleep(300)
+''')
+    c = poll.start(["a"])
+    c.get(poll.project)
+    child = int(until(lambda: next((line.split()[1] for line in poll.log() if line.startswith("child ")), None)))
+    view = until(lambda: (v := c.get(poll.project)) and any("project" in n for n in v["notes"] if "not described" not in n.lower()) and v,
+                 timeout=60, every=1)
+    until(lambda: gone(child), timeout=10)
+    assert any("'project'" in n for n in view["notes"]), view["notes"]
+
+
+# --- POLL-12: a failed call ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("failure, why", [("fail", "a broke"), (42, "int")], ids=["raises", "no-part"])
+def test_POLL_12_a_failed_call_keeps_the_last_result_with_a_note_until_a_later_call_answers(poll, failure, why):
+    """POLL-12: a source whose call raises, or answers no part of a view (42), keeps its last result
+    in the view, with a note naming the plugin, the source and why; the note goes once it answers."""
+    poll.lister("a")
+    c = poll.start(["a"])
+    assert "a-0" in titles(c.refresh(poll.project))
+    poll.answer("a", failure)
+    view = c.refresh(poll.project)
+    assert "a-0" in titles(view), f"the last result is gone: {view}"
+    noted = [n for n in view["notes"] if "'a'" in n and "'s'" in n]
+    assert noted and why in noted[0], view["notes"]
+    poll.answer("a", {"lists": [{"title": "s", "items": [{"title": "a-1", "url": "https://x/1"}]}]})
+    view = c.refresh(poll.project)
+    assert titles(view) == ["a-1"] and not [n for n in view["notes"] if "'a'" in n], view
+
+
+# --- POLL-13: the view -------------------------------------------------------------------------------
+
+def test_POLL_13_the_view_is_composed_in_priority_order_with_the_projects_agent_plugins_repo_and_declarations(poll):
+    """POLL-13: parts in plugin priority order, ties by name (z at 10, then b and c at 20); the
+    project's agent, enabled plugins, repo and a plugin's declarations (its page command)."""
+    poll.lister("c", priority=20)
+    poll.lister("b", priority=20)
+    poll.plugin("z", LISTER.format(name="z", seconds=3600) + '''
+def register(api, _register=register):
+    _register(api)
+    api.command("files", ["tool.py"])
+''', priority=10)
+    c = poll.start(plugins={"b": {"enabled": True}, "c": {"enabled": True}, "z": {"enabled": True},
+                            "git-workspace": {"repo": "https://github.com/o/r"}})
+    view = c.refresh(poll.project)
+    assert titles(view) == ["z-0", "b-0", "c-0"], view
+    assert [p for p in view["plugins"] if p in ("b", "c", "z")] == ["z", "b", "c"]
+    assert view["agent"] == "claude" and view["repo"] == "https://github.com/o/r"
+    assert view["commands"]["z"]["files"][0].endswith("tool.py"), view.get("commands")
+
+
+# --- POLL-15: not described yet ----------------------------------------------------------------------
+
+def test_POLL_15_a_view_says_not_described_yet_until_its_catalog_is_in_and_a_source_answered(poll):
+    """POLL-15: while the catalog is being made (register takes 3 s), and while the project's one
+    source has not answered (its first call takes 4 s), the view says it is not described yet."""
+    poll.plugin("a", LISTER.format(name="a", seconds=3600) + '''
+def register(api, _register=register):
+    time.sleep(3)
+    _register(api)
+''')
+    poll.answer("a", {"sleep": 4})
+    c = poll.start(["a"])
+    first = c.get(poll.project)
+    assert first.get("described") is False and any("not described" in n.lower() for n in first["notes"]), first
+    until(lambda: poll.calls("a"), timeout=15)
+    during = c.get(poll.project)
+    assert during.get("described") is False and any("not described" in n.lower() for n in during["notes"]), during
+    done = until(lambda: (v := c.get(poll.project)) and v.get("described") and v, timeout=15)
+    assert not any("not described" in n.lower() for n in done["notes"])
+
+
+def test_POLL_15_a_project_without_sources_is_described_once_its_catalog_is_in(poll):
+    """POLL-15: a project whose plugins have no source is described as soon as its catalog is in."""
+    poll.plugin("a", "def register(api):\n    api.command('x', ['tool.py'])\n")
+    c = poll.start(["a"])
+    view = until(lambda: (v := c.get(poll.project)) and v.get("plugins") and v)
+    assert view.get("described") is not False and not any("not described" in n.lower() for n in view["notes"]), view
+
+
+# --- POLL-16: subscriptions --------------------------------------------------------------------------
+
+def test_POLL_16_a_subscriber_gets_the_view_then_each_change(poll):
+    """POLL-16: `subscribe` answers the view as last composed, then each view that changes is sent."""
+    poll.lister("a", seconds=2)
+    c = poll.start(["a"])
+    assert "a-0" in titles(c.refresh(poll.project))
+    held = c.hold()
+    now = held.subscribe(poll.project)
+    assert "a-0" in titles(now)
+    poll.answer("a", {"lists": [{"title": "s", "items": [{"title": "a-new", "url": "https://x/n"}]}]})
+    deadline = time.monotonic() + 15
+    for push in held:
+        if push.get("project") == poll.project and "a-new" in titles(push.get("view") or {}):
+            break
+        assert time.monotonic() < deadline, "no change was sent"
+    held.close()
+
+
+# --- POLL-17, POLL-29: refresh -------------------------------------------------------------------------
+
+def test_POLL_17_a_refresh_calls_its_sources_at_once_and_answers_the_view_composed_from_them(poll):
+    """POLL-17: sources of interval 3600 s; a refresh naming plugin a calls a's source at once and
+    answers with its new result; b's, not named, is not called."""
+    poll.lister("a")
+    poll.lister("b")
+    c = poll.start(["a", "b"])
+    c.refresh(poll.project)
+    a, b = len(poll.calls("a")), len(poll.calls("b"))
+    poll.answer("a", {"lists": [{"title": "s", "items": [{"title": "a-new", "url": "https://x/n"}]}]})
+    view = c.refresh(poll.project, plugin="a")
+    assert "a-new" in titles(view)
+    assert len(poll.calls("a")) == a + 1 and len(poll.calls("b")) == b
+
+
+def test_POLL_29_a_refresh_whose_view_is_still_being_composed_15_s_on_answers_it_as_it_is_with_a_note(poll):
+    """POLL-29: five plugins whose map filters each take about 4 s (under PLG-51's 5 s) over a's
+    item: the view takes some 20 s to compose; the refresh answers within 15 s of its call's end,
+    with a note saying the view is still being composed."""
+    poll.lister("a", priority=10)
+    slow = '. as $i | (now + 4) as $t | until(now > $t; .) | $i'
+    for k in range(5):
+        poll.plugin(f"m{k}", f"def register(api):\n    api.map({slow!r})\n", priority=80 + k)
+    c = poll.start(["a", *(f"m{k}" for k in range(5))])
+    c.get(poll.project)
+    until(lambda: c.get(poll.project).get("described"), timeout=60, every=1)
+    poll.answer("a", {"lists": [{"title": "s", "items": [{"title": "a-new", "url": "https://x/n"}]}]})
+    started = time.monotonic()
+    view = c.refresh(poll.project, plugin="a")
+    took = time.monotonic() - started
+    assert took < 18, f"the refresh took {took:.0f} s"
+    assert any("still being composed" in n.lower() for n in view["notes"]), view["notes"]
+
+
+# --- POLL-18, POLL-19: actions, and what is refused -----------------------------------------------------
+
+ACTOR = LISTER.format(name="a", seconds=3600) + '''
+def close(view, arg):
+    mark("acted " + arg)
+    if arg == "bad":
+        raise RuntimeError("cannot close bad")
+    (MARKS / "a.json").write_text(json.dumps(item("closed-" + arg)))
+def register(api, _register=register):
+    _register(api)
+    api.action("close", close)
+'''
+
+
+def test_POLL_18_an_action_answers_whether_it_succeeded_and_then_its_plugins_sources_are_called(poll):
+    """POLL-18: the action runs with its argument, answers done, and a's source (interval 3600 s) is
+    called at once: the view has what the action changed, without a refresh."""
+    poll.plugin("a", ACTOR)
+    c = poll.start(["a"])
+    c.refresh(poll.project)
+    said = c.action(poll.project, "a", "close", "7")
+    assert said["done"] is True, said
+    assert "acted 7" in poll.log()
+    until(lambda: "closed-7" in titles(c.get(poll.project)), timeout=10)
+
+
+def test_POLL_18_an_action_that_failed_says_why(poll):
+    """POLL-18: an action that raises answers not done, with its message."""
+    poll.plugin("a", ACTOR)
+    c = poll.start(["a"])
+    said = c.action(poll.project, "a", "close", "bad")
+    assert said["done"] is False and "cannot close bad" in said["message"], said
+
+
+@pytest.mark.parametrize("ask, named", [
+    (lambda c, p: c.refresh(p, plugin="nope"), "nope"),
+    (lambda c, p: c.refresh(p, plugin="a", source="nosuch"), "nosuch"),
+    (lambda c, p: c.action(p, "nope", "close", ""), "nope"),
+    (lambda c, p: c.action(p, "a", "nosuch", ""), "nosuch"),
+    (lambda c, p: c.hold().want(p, plugin="nope"), "nope"),
+    (lambda c, p: c.hold().want(p, plugin="a", source="nosuch"), "nosuch"),
+    (lambda c, p: c.hold().want(p, source="nosuch"), "nosuch"),
+], ids=["refresh-plugin", "refresh-source", "action-plugin", "action-name", "want-plugin", "want-source", "want-source-alone"])
+def test_POLL_19_a_request_naming_a_plugin_not_enabled_or_what_it_did_not_register_is_refused_naming_it(poll, ask, named):
+    """POLL-19: refused, naming which."""
+    poll.plugin("a", ACTOR)
+    poll.lister("off")
+    c = poll.start(["a"])
+    with pytest.raises(ValueError) as refused:
+        ask(c, poll.project)
+    assert named in str(refused.value)
+
+
+def test_POLL_19_a_refused_request_leaves_the_connection_serving(poll):
+    """POLL-19: on the same connection, after a refused want, the client's next requests are served."""
+    poll.plugin("a", ACTOR)
+    c = poll.start(["a"])
+    held = c.hold()
+    with pytest.raises(ValueError):
+        held.want(poll.project, plugin="nope")
+    assert held.want(poll.project) == {}
+    assert "a-0" in titles(until(lambda: (v := held.subscribe(poll.project)) and "a-0" in titles(v) and v))
+
+
+# --- POLL-21: the environment ----------------------------------------------------------------------
+
+def test_POLL_21_catalogs_sources_and_actions_run_with_the_services_environment_never_a_clients(poll, monkeypatch):
+    """POLL-21: a variable of the service's own environment is there for register, the source and
+    the action; one only the client had when it asked later is not, nor a sandbox setting's
+    (a plugin's setting's variable, POLL_KEY) value from the service's environment."""
+    poll.plugin("a", LISTER.format(name="a", seconds=3600) + '''
+def look(where):
+    mark(where + " " + json.dumps({k: os.environ.get(k) for k in ("POLL_MINE", "POLL_CLIENT", "POLL_KEY")}))
+def close(view, arg):
+    look("action")
+def s2(view):
+    look("source")
+    return item("x")
+def register(api, _register=register):
+    look("catalog")
+    _register(api)
+    api.source("s2", 3600, s2)
+    api.action("close", close)
+''')
+    manifest = json.loads((poll.root / "a/plugin.json").read_text())
+    manifest["settings"] = [{"key": "key", "env": "POLL_KEY"}]
+    (poll.root / "a/plugin.json").write_text(json.dumps(manifest))
+    monkeypatch.setenv("POLL_MINE", "service")
+    monkeypatch.setenv("POLL_KEY", "from-the-services-environment")
+    c = poll.start(["a"])
+    c.get(poll.project)  # the service starts with this environment
+    monkeypatch.setenv("POLL_CLIENT", "client")
+    c.refresh(poll.project)
+    c.action(poll.project, "a", "close", "")
+    seen = {line.split(" ", 1)[0]: json.loads(line.split(" ", 1)[1]) for line in poll.log()
+            if line.split(" ", 1)[0] in ("catalog", "source", "action")}
+    assert set(seen) == {"catalog", "source", "action"}, poll.log()
+    wrong = {where: env for where, env in seen.items()
+             if env["POLL_MINE"] != "service" or env["POLL_CLIENT"] is not None or env["POLL_KEY"] == "from-the-services-environment"}
+    assert not wrong, f"run with a client's variable, or a sandbox setting's (POLL_KEY) from the service's environment: {wrong}"
+
+
+# --- POLL-22: one settings directory -------------------------------------------------------------------
+
+def test_POLL_22_a_client_of_another_settings_directory_is_refused_naming_both_and_its_connection_ends(poll, monkeypatch):
+    """POLL-22: the service started by a client of settings directory A (SANDBOX_SETTINGS_DIR); a
+    client of B, its projects directory and authentications file the same as the first's, is
+    refused, both paths named, and the connection is ended."""
+    sb = poll.sb
+    mine, theirs = sb.tmp / "settings-a", sb.tmp / "settings-b"
+    for d in (mine, theirs):
+        d.mkdir()
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(mine)
+    poll.lister("a")
+    c = poll.start(["a"])
+    c.get(poll.project)
+    other_env = {**sb._env({}), "SANDBOX_SETTINGS_DIR": str(theirs)}
+    with pytest.raises(views.Refused) as refused:
+        views.Views(poll.folder, spawn=False, job=views.JOB, hello=views.identity(other_env)).get(poll.project)
+    assert str(mine) in str(refused.value) and str(theirs) in str(refused.value), str(refused.value)
+    # The connection ends with the refusal: a request after it is answered by no one.
+    conn = socket.socket(socket.AF_UNIX)
+    conn.connect(str(poll.folder / "daemon.sock"))
+    conn.settimeout(10)
+    reader = conn.makefile("rb")
+    conn.sendall(json.dumps({"v": 1, "op": "hello", "args": views.identity(other_env)}).encode() + b"\n")
+    assert b"Refused" in reader.readline()
+    try:
+        conn.sendall(json.dumps({"v": 1, "op": "get", "args": {"project": poll.project}}).encode() + b"\n")
+    except OSError:
+        pass
+    assert reader.readline() == b""
+    conn.close()
+
+
+def test_POLL_22_a_client_of_the_same_settings_directory_by_another_path_is_served(poll):
+    """POLL-22 (its other side): a client whose SANDBOX_SETTINGS_DIR is a link to the service's is served."""
+    sb = poll.sb
+    mine = sb.tmp / "settings-a"
+    mine.mkdir()
+    (sb.tmp / "settings-link").symlink_to(mine)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(mine)
+    poll.lister("a")
+    c = poll.start(["a"])
+    c.get(poll.project)
+    other_env = {**sb._env({}), "SANDBOX_SETTINGS_DIR": str(sb.tmp / "settings-link")}
+    view = views.Views(poll.folder, spawn=False, job=views.JOB, hello=views.identity(other_env)).get(poll.project)
+    assert isinstance(view, dict)
+
+
+# --- POLL-30, PLG-50: a catalog that fails -------------------------------------------------------------
+
+def test_POLL_30_a_failed_catalog_keeps_the_view_with_a_note_and_is_made_again_once_its_file_changes(poll):
+    """POLL-30: the project's file broken after a first view: the view keeps a's item, with a note
+    naming the project and why; mended, the catalog is made again at once (well within 60 s)."""
+    poll.lister("a")
+    c = poll.start(["a"])
+    assert "a-0" in titles(c.refresh(poll.project))
+    file = poll.sb.tmp / "project.json"
+    good = file.read_text()
+    file.write_text("{ not json")
+    view = until(lambda: (v := c.get(poll.project)) and any("'project'" in n for n in v["notes"]) and v, timeout=15)
+    assert "a-0" in titles(view), view
+    file.write_text(good)
+    until(lambda: not any("'project'" in n for n in c.get(poll.project)["notes"]), timeout=15)
+
+
+def test_POLL_30_a_failed_catalog_is_made_again_60_s_later(poll):
+    """POLL-30 (PLG-50): a's host.sh fails the catalog; removed (no file the catalog was read
+    from changes), the catalog is made again within about 60 s and the view has a's item."""
+    poll.plugin("a", LISTER.format(name="a", seconds=3600), files={"host.sh": "#!/bin/sh\n"})
+    c = poll.start(["a"])
+    c.get(poll.project)
+    until(lambda: any("host.sh" in n for n in c.get(poll.project)["notes"]), timeout=15)
+    (poll.root / "a/host.sh").unlink()
+    until(lambda: "a-0" in titles(c.get(poll.project)), timeout=80, every=1)
+
+
+@pytest.mark.parametrize("bash", ["host.sh", "web.sh"])
+def test_PLG_50_a_plugin_with_a_bash_host_side_fails_the_catalog_naming_the_file(poll, bash):
+    """PLG-50 (POLL-30): an enabled plugin with a host.sh or web.sh: the catalog fails, the view's
+    note naming the file and saying a plugin's host side is its plugin.py; its source is not called."""
+    poll.plugin("a", LISTER.format(name="a", seconds=3600), files={bash: "#!/bin/sh\n"})
+    c = poll.start(["a"])
+    c.get(poll.project)
+    view = until(lambda: (v := c.get(poll.project)) and any(bash in n for n in v["notes"]) and v, timeout=15)
+    note = next(n for n in view["notes"] if bash in n)
+    assert "plugin.py" in note and "'project'" in note, note
+    assert not poll.calls("a")
+
+
+# --- PLG-17, PLG-24, PLG-26: a register that raises --------------------------------------------------
+
+def test_PLG_17_a_register_that_raises_leaves_its_plugin_out_with_a_note_and_shows_the_others(poll):
+    """PLG-17: broken registers a source, an action, a map filter and a page command, then raises:
+    none of them is in the view (its source is never called, its action refused, a's item unmapped),
+    a note names broken and the exception's message, and a's part is shown."""
+    poll.lister("a", priority=10)
+    poll.plugin("broken", '''
+def s(view):
+    mark("call broken " + str(os.getpid()))
+    return item("broken-0")
+def close(view, arg):
+    mark("acted")
+def register(api):
+    api.source("s", 3600, s)
+    api.action("close", close)
+    api.map('.title = "mapped"')
+    api.command("files", ["tool.py"])
+    raise RuntimeError("register went wrong")
+''', priority=90)
+    c = poll.start(["a", "broken"])
+    view = c.refresh(poll.project)
+    assert titles(view) == ["a-0"], view
+    assert any("broken" in n and "register went wrong" in n for n in view["notes"]), view["notes"]
+    assert "broken" not in (view.get("commands") or {})
+    assert not poll.calls("broken")
+    with pytest.raises(ValueError):
+        c.action(poll.project, "broken", "close", "")
+    assert "acted" not in poll.log()
+
+
+@pytest.mark.parametrize("seconds, timeout", [(1, 30), (3601, 30), (2.5, 30), ("60", 30), (60, 0), (60, 121), (60, 1.5)],
+                         ids=["interval-1", "interval-3601", "interval-2.5", "interval-str", "timeout-0", "timeout-121", "timeout-1.5"])
+def test_PLG_24_PLG_26_a_source_out_of_bounds_raises_in_register_naming_the_plugin_and_the_source(poll, seconds, timeout):
+    """PLG-24, PLG-26 (PLG-17): a source's interval not a whole 2..3600 s, or its timeout not a whole
+    1..120 s: register raises, and the view's note names the plugin and the source; a's part shows."""
+    poll.lister("a")
+    poll.plugin("bad", f'''
+def register(api):
+    api.source("odd", {seconds!r}, lambda view: None, timeout={timeout!r})
+''')
+    c = poll.start(["a", "bad"])
+    view = c.refresh(poll.project)
+    assert "a-0" in titles(view)
+    assert any("bad" in n and "odd" in n for n in view["notes"]), view["notes"]
+
+
+# --- PLG-31, PLG-51: the filters ---------------------------------------------------------------------
+
+def test_PLG_31_the_filters_apply_each_time_the_view_is_composed_over_the_last_results(poll):
+    """PLG-31: m's map filter (m after a in priority order) applies to a's item, and again to a's
+    next answer."""
+    poll.lister("a", priority=10)
+    poll.plugin("m", "def register(api):\n    api.map('.title = (.title + \"!\")')\n", priority=90)
+    c = poll.start(["a", "m"])
+    assert titles(c.refresh(poll.project)) == ["a-0!"]
+    poll.answer("a", {"lists": [{"title": "s", "items": [{"title": "a-1", "url": "https://x/1"}]}]})
+    assert titles(c.refresh(poll.project)) == ["a-1!"]
+
+
+@pytest.mark.parametrize("filter_", ['error("no")', '. as $i | (now + 30) as $t | until(now > $t; .) | $i'],
+                         ids=["fails", "runs-past-5-s"])
+def test_PLG_51_a_filter_that_fails_or_runs_past_5_s_leaves_the_items_with_a_note_naming_its_plugin(poll, filter_):
+    """PLG-51: m's map filter fails, or runs 30 s: a's item is as it was, a note names m, and the
+    view is had well within the 30 s."""
+    poll.lister("a", priority=10)
+    poll.plugin("m", f"def register(api):\n    api.map({filter_!r})\n", priority=90)
+    c = poll.start(["a", "m"])
+    started = time.monotonic()
+    view = c.refresh(poll.project)
+    assert time.monotonic() - started < 20
+    assert titles(view) == ["a-0"], view
+    assert any("m" in n.split() or "m'" in n or "'m'" in n for n in view["notes"]), view["notes"]
+
+
+# --- PLG-32, PLG-40: what is declared -------------------------------------------------------------------
+
+def test_PLG_32_neither_the_polling_service_nor_a_view_runs_a_plugins_page_command_server_or_status_command(poll):
+    """PLG-32: a's page command, server and status command (each marking that it ran) are declared
+    in the view; the service runs none of them."""
+    tool = f"#!/bin/sh\necho \"ran $0\" >> {poll.marks}/log\necho '{{}}'\n"
+    poll.plugin("a", LISTER.format(name="a", seconds=3600) + '''
+def register(api, _register=register):
+    _register(api)
+    api.command("files", ["./tool.sh"])
+    api.server(["./tool.sh"])
+    api.on_status(["./tool.sh"])
+''', files={"tool.sh": tool})
+    c = poll.start(["a"])
+    view = c.refresh(poll.project)
+    assert "a" in view.get("commands", {}) and "a" in view.get("servers", {}) and "a" in view.get("on_status", {}), view
+    time.sleep(2)
+    assert not [line for line in poll.log() if line.startswith("ran ")], poll.log()
+
+
+def test_PLG_40_a_declared_status_command_is_kept_over_a_sources_with_a_note(poll):
+    """PLG-40: a declares a status command and its source returns one too: the view's is the
+    declared one, with a note naming the plugin and the source."""
+    poll.plugin("a", '''
+def s(view):
+    return {"on_status": ["./other.sh"], **item("a-0")}
+def register(api):
+    api.source("s", 3600, s)
+    api.on_status(["./declared.sh"])
+''', files={"declared.sh": "#!/bin/sh\n", "other.sh": "#!/bin/sh\n"})
+    c = poll.start(["a"])
+    view = c.refresh(poll.project)
+    assert view["on_status"]["a"][0].endswith("declared.sh"), view["on_status"]
+    assert any("'a'" in n and "'s'" in n for n in view["notes"]), view["notes"]
+
+
+# --- SECURITY.md: POLL-23, SEC-44..SEC-46 ----------------------------------------------------------------
+
+def test_POLL_23_the_socket_is_0600_in_a_0700_directory_under_XDG_STATE_HOME(poll, short_tmp, monkeypatch):
+    """POLL-23: started by a client with no folder of its own: its socket is
+    $XDG_STATE_HOME/claude-sandbox/poll/daemon.sock, mode 0600, its directory 0700."""
+    state = short_tmp / "st"
+    poll.sb.env["XDG_STATE_HOME"] = str(state)
+    poll.lister("a")
+    poll.folder = state / "claude-sandbox/poll"
+    c = poll.start(["a"])
+    c.get(poll.project)
+    folder = state / "claude-sandbox/poll"
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    socks = [p for p in folder.iterdir() if stat.S_ISSOCK(p.lstat().st_mode)]
+    assert socks and all(stat.S_IMODE(s.lstat().st_mode) == 0o600 for s in socks), socks
+
+
+def unsafe_folder(kind, tmp):
+    folder = tmp / "poll"
+    if kind == "link":
+        (tmp / "real").mkdir(mode=0o700)
+        folder.symlink_to(tmp / "real")
+    elif kind == "file":
+        folder.write_text("")
+    else:
+        folder.mkdir()
+        folder.chmod(0o750 if kind == "group" else 0o707)
+    return folder
+
+
+@pytest.mark.parametrize("kind, what", [("link", "link"), ("file", "not a directory"), ("group", "open"), ("others", "open")])
+def test_POLL_23_the_service_refuses_to_start_in_an_unsafe_directory_naming_it_with_exit_status_1(short_tmp, kind, what):
+    """POLL-23: the service's directory a link, not a directory, or open to others: it does not
+    start, names the directory and what is wrong, exit status 1."""
+    folder = unsafe_folder(kind, short_tmp)
+    done = subprocess.run([sys.executable, str(REPO / "src/services/poll/host/daemon.py"), str(folder), *views.JOB],
+                          capture_output=True, text=True, timeout=30, env={**os.environ, "SANDBOX_POLL_IDLE": "1"})
+    assert done.returncode == 1, done
+    assert str(folder) in done.stderr and what in done.stderr.lower(), done.stderr
+    assert not (short_tmp / "real/daemon.sock").exists()
+
+
+def test_SEC_44_a_request_line_over_1_MiB_is_refused_and_the_connection_ended(poll):
+    """SEC-44: a greeted client sends a line of more than 1 MiB: refused, its connection ended."""
+    poll.lister("a")
+    c = poll.start(["a"])
+    c.get(poll.project)
+    conn = socket.socket(socket.AF_UNIX)
+    conn.connect(str(poll.folder / "daemon.sock"))
+    conn.settimeout(20)
+    reader = conn.makefile("rb")
+    conn.sendall(json.dumps({"v": 1, "op": "hello", "args": views.identity()}).encode() + b"\n")
+    assert b'"ok"' in reader.readline()
+    big = json.dumps({"v": 1, "op": "get", "args": {"project": poll.project, "pad": "x" * (1 << 20)}}).encode() + b"\n"
+    try:
+        conn.sendall(big)
+    except OSError:
+        pass
+    answer = reader.readline()
+    assert b"error" in answer and b'"ok"' not in answer, answer[:200]
+    try:
+        conn.sendall(json.dumps({"v": 1, "op": "get", "args": {"project": poll.project}}).encode() + b"\n")
+    except OSError:
+        pass
+    assert reader.readline() == b""
+    conn.close()
+
+
+def test_SEC_45_an_action_argument_over_64_KiB_is_refused(poll):
+    """SEC-45: the action is refused and never runs."""
+    poll.plugin("a", ACTOR)
+    c = poll.start(["a"])
+    with pytest.raises(ValueError):
+        c.action(poll.project, "a", "close", "x" * ((64 << 10) + 1))
+    assert not [line for line in poll.log() if line.startswith("acted")]
+    assert c.action(poll.project, "a", "close", "x" * (64 << 10))["done"] is True
+
+
+def test_SEC_46_a_call_answering_more_than_64_MiB_is_killed_and_taken_as_failed(poll):
+    """SEC-46 (POLL-12): a's source answers a note of 65 MiB after its first answer: the call
+    fails, the view keeps a's item, with a note naming the plugin and the source."""
+    poll.plugin("a", '''
+def s(view):
+    if said("big"):
+        return {"notes": ["x" * (65 << 20)]}
+    return item("a-0")
+def register(api):
+    api.source("s", 3600, s, timeout=60)
+''')
+    c = poll.start(["a"])
+    assert "a-0" in titles(c.refresh(poll.project))
+    (poll.marks / "big").write_text("true")
+    view = c.refresh(poll.project)
+    assert "a-0" in titles(view)
+    assert any("'a'" in n and "'s'" in n and len(n) < 10000 for n in view["notes"]), [n[:200] for n in view["notes"]]

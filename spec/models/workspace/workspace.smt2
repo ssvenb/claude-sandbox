@@ -25,6 +25,8 @@
 (declare-const own-there Bool)         ; origin has a branch <prefix>/<yyyymmdd>-<RUN_ID> of the run's RUN_ID
 (declare-const commits Bool)           ; the empty repo of a project with no repo has commits already (a resumed run's)
 (declare-const base-set Bool)          ; the project sets `baseBranch`
+(declare-const run-base Bool)          ; the run is given a base branch of its own: no requirement of this text gives one yet
+(assert (not run-base))                ; (the Web UI's GW-40 adds it; its clause then decides cut-from where run-base holds)
 (declare-const target-placeholder Bool) ; the run's target branch names {branch} (SET-16)
 (declare-const cut-there Bool)         ; origin has the branch the run's own branch is to be cut from
 (declare-const group-prefix Bool)      ; the project group sets `branchPrefix`
@@ -131,9 +133,9 @@
 (clause GW-07@9403992d9521 (and gw-on repo (not run-branch) resumed own-there) (branch resumed) (resume-brief given))
 (clause GW-20@34e87cfb0d1c (and gw-on repo (not run-branch) resumed (not own-there)) (branch fresh))
 (not-modelled GW-08@ca9097cd6483 "what the briefing says, a standalone fact: no choice that can conflict")
-(clause GW-09@943900e24f67 (and gw-on gw-cuts (not base-set) (not target-placeholder)) (cut-from target))
-(clause GW-09@943900e24f67 (and gw-on gw-cuts (not base-set) target-placeholder) (cut-from default))
-(clause GW-21@8c62b09098a2 (and gw-on gw-cuts base-set) (cut-from base))
+(clause GW-09@9e66f3d4ac23 (and gw-on gw-cuts (not run-base) (not base-set) (not target-placeholder)) (cut-from target))
+(clause GW-09@9e66f3d4ac23 (and gw-on gw-cuts (not run-base) (not base-set) target-placeholder) (cut-from default))
+(clause GW-21@9d409c0ba58e (and gw-on gw-cuts (not run-base) base-set) (cut-from base))
 (clause GW-22@2de53baacc87 (and gw gw-cuts (not cut-there)) (startup stops))
 (clause GW-10@b942e587c0a0 (and push other-ref) (push-result rejected))
 (clause GW-23@9fc2ad1e0f23 (and push (not rejected) own-hook) (repo-hook runs))

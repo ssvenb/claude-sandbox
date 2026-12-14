@@ -141,7 +141,7 @@ def start(run):
         args += ["--login"]
     elif not run.agent_auth_provided():
         run.die("Claude Code needs credentials: pick a claude-token authentication (from 'claude setup-token') "
-                "as the OAuth token of the claude agent, or switch its Mount ~/.claude on")
+                "for the claude agent's profile (its auth), or switch its homeMount (Mount ~/.claude) on")
     plan = json.loads(_routes(run, args))
     if plan["routes"]:
         run.credential_proxy_serve("claude", plan["routes"])

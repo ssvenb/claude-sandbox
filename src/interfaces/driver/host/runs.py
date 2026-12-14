@@ -44,7 +44,7 @@ from services.sandbox.host.stage import ENDING, Stage, with_python
 from . import BRANCH, RUN_ID, stages
 from .auth import apply_auth, auth_file
 from . import scopes
-from .config import (apply_settings, declared, load_project, check_repo, pin, project_file, projects_dir, read_pinned,
+from .config import (apply_settings, declared, load_project, check_repo, pin, project_file, projects_dir, read_picked, read_pinned,
                      without_settings)
 from .scopes import ROLE_NAME
 
@@ -241,7 +241,9 @@ def run(opts: dict) -> int:
     env.pop("SANDBOX_ROLE", None)  # only --role says which
     # A resumed run takes the agent and the profile it started with, whatever its group names now.
     pinned = read_pinned(env, env["RUN_ID"]) if opts["resume"] else None
-    project = load_project(env, opts["role"], opts["group"], pinned, chat=bool(opts["chat"]))
+    # One that kept neither (SET-73) still runs on what its composer picked (SET-75).
+    picked = read_picked(env, env["RUN_ID"]) if opts["resume"] and not pinned else None
+    project = load_project(env, opts["role"], opts["group"], pinned, chat=bool(opts["chat"]), picked=picked)
     env["SANDBOX_ROLE"] = project.role
     # The run's project group, for every stage: the project's, or the one --group names.
     env["SANDBOX_GROUP"] = project.group
@@ -349,7 +351,8 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
         file = "" if opts["group"] else str(Path(project.config_file).resolve())
         return host.run(env["RUN_ID"], agent=agent.name, kind=kind, name=name, file=file,
                         current=lambda k, n, f="": (k, n) == (kind, name) or still_there(env, k, n, f),
-                        build_args=build_args, spec=list(stage.spec.entries), env=core, tty=not opts["chat"])
+                        build_args=build_args, spec=list(stage.spec.entries), env=core, tty=not opts["chat"],
+                        keep=("AGENT_VERSION",))  # no version named: the image's own (SET-72)
     finally:
         stage.finish()
 

@@ -89,7 +89,7 @@ class Sessions(_client.Client):
         one's first message. With `group` (and no project), a project group's run; with `parent`,
         one the run of that id started; with `effort`, at that reasoning effort (kept in its meta, for
         whoever resumes it to start it at the same again). A resumed one runs on the model and at the
-        effort last picked in its composer, where one was (SET-54, ORC-86: the later pick wins over
+        effort last picked in its composer, where one was (SET-75, ORC-86: the later pick wins over
         `effort`), and on the model it last ran with (picked, else started on: config.last_model):
         its agent is told them ahead of its first message, and warns of a model it no longer offers,
         staying on its role's current one (WEB-219)."""

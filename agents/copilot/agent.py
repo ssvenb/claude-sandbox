@@ -126,7 +126,8 @@ def start(run):
         return
     else:
         run.die("Copilot needs credentials: pick a copilot-token authentication (a fine-grained PAT with the "
-                "'Copilot Requests' permission) as the GitHub token of the copilot agent, or switch its Mount ~/.copilot on")
+                "'Copilot Requests' permission) for the copilot agent's profile (its auth), or switch its homeMount "
+                "(Mount ~/.copilot) on")
     done = subprocess.run([sys.executable, str(HERE / "host/routes.py"), "--port", str(PROXY_PORT), *args], env=env,
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
     if done.returncode:

@@ -114,7 +114,7 @@ def _refuse_misplaced(config: dict, scope: str, where: str, owners) -> None:
 
 
 def load_project(env: dict, role: str | None = None, group: str | None = None, pinned: dict | None = None,
-                 chat: bool = True, without_role: bool = False) -> Project:
+                 chat: bool = True, without_role: bool = False, picked: dict | None = None) -> Project:
     """The run's configuration: the project's file (PROJECT_CONFIG_FILE, which `--project` sets),
     if any, with the role it runs as (`role`, else $SANDBOX_ROLE, else the first role) and the
     sandbox's own settings laid beside it (scopes.py). A project's file names its group, one of the
@@ -124,7 +124,8 @@ def load_project(env: dict, role: str | None = None, group: str | None = None, p
     "effort", "picked"}: a resumed run's) is the agent, profile, model and effort the run started
     with, whatever the group and the role name by then; a run that kept no model and effort (started
     before runs did) takes the role's current ones. What was picked in its composer since ("picked")
-    wins (lay_pinned); `chat` says whether the run is resumed behind its chat bridge.
+    wins (lay_pinned); `chat` says whether the run is resumed behind its chat bridge. `picked`: what
+    was picked in the composer of a resumed run that kept no agent and no profile (`pinned` None).
 
     A run of a project group (`group`, which `--group` sets) has no project's file and no repo:
     its configuration is the system's, the group's and what the role assigns the group, nothing
@@ -185,7 +186,7 @@ def load_project(env: dict, role: str | None = None, group: str | None = None, p
     if own is not None or project.group or parts["role"] or parts["system"]:
         project.config = scopes.merge(parts, owners)
     lay_profile(env, project, system, owners, pinned)
-    lay_pinned(env, project, pinned, owners, chat)
+    lay_pinned(env, project, pinned, owners, chat, picked)
     check_agent_takes(env, project, owners)
     return project
 
@@ -231,16 +232,20 @@ def taken_settings(owners) -> list[dict]:
     return [s for s in (sandbox.settings if sandbox else []) if s.get("agentTakes") and isinstance(s.get("key"), str)]
 
 
-def lay_pinned(env: dict, project: Project, pinned: dict | None, owners, chat: bool = True) -> None:
-    """A resumed run's model and effort as it last ran with them (SET-54): those it started with
+def lay_pinned(env: dict, project: Project, pinned: dict | None, owners, chat: bool = True,
+               picked: dict | None = None) -> None:
+    """A resumed run's model and effort as it last ran with them (SET-75): those it started with
     (none: the agent's default), over what the role sets by now; one that kept none (started before
-    runs did) keeps the role's (SET-63). What was picked in its composer since wins.
+    runs did) keeps the role's (SET-63). What was picked in its composer since wins, `picked` too for
+    a run that kept no agent and no profile (`pinned` None, SET-73).
 
     Behind the chat bridge the model it last ran with (picked, else started on: last_model) reaches
     the agent as a command (sessions.py), which warns of a model no longer offered and leaves the
     agent on the one it started on — so a chat starts on the role's current model here, else the
     agent's default (WEB-219). On a terminal (not `chat`) there is no such command: a pick the agent
     `takes` is laid here, one that is no value of the setting left out."""
+    if not pinned and picked and not chat:  # a chat's picks reach its agent from sessions.py
+        pinned = {"picked": picked}
     if not pinned:
         return
     config = project.config = dict(project.config or {})
@@ -261,7 +266,7 @@ def lay_pinned(env: dict, project: Project, pinned: dict | None, owners, chat: b
 
 
 def last_model(pinned: dict | None) -> str | None:
-    """The model a resumed run last ran with, to tell its chat bridge (SET-54, WEB-219): the one last
+    """The model a resumed run last ran with, to tell its chat bridge (SET-75, WEB-219): the one last
     picked in its composer, else the one it started on; None for the agent's default (or none kept)."""
     picked = (pinned or {}).get("picked")
     for model in ((picked or {}).get("model") if isinstance(picked, dict) else None, (pinned or {}).get("model")):
@@ -342,7 +347,7 @@ def check_pick(key: str, value) -> None:
 
 
 def pick(env: dict, run_id: str, key: str, value: str) -> None:
-    """Keeps a model or an effort picked in the run's composer, for its resumption (SET-54): beside
+    """Keeps a model or an effort picked in the run's composer, for its resumption (SET-75): beside
     what it started with, never in roles.json (WEB-217)."""
     check_pick(key, value)
     path = pinned_file(env, run_id)

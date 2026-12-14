@@ -428,7 +428,7 @@ def test_a_chat_streams_its_events_and_takes_answers_interrupts_and_picks(chat, 
         assert post(f"/api/sessions/{s['id']}/interrupt") == 200
         assert read(lambda e: e["type"] == "result" and e["id"] == "b2")["error"] is True
         # A pick in the composer (WEB-216): the agent takes it, the run keeps it for its resumption
-        # (SET-54), roles.json is left alone (WEB-217); one the agent did not list is refused (WEB-218).
+        # (SET-75), roles.json is left alone (WEB-217); one the agent did not list is refused (WEB-218).
         assert post(f"/api/sessions/{s['id']}/model", {"id": "opus"}, method="PUT") == 200
         assert read(lambda e: e["type"] == "model")["id"] == "opus"
         assert post(f"/api/sessions/{s['id']}/effort", {"level": "high"}, method="PUT") == 200

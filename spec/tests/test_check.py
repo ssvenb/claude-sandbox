@@ -1,5 +1,5 @@
-"""The requirements' model check (spec/check.py): SPEC-01..SPEC-27, on small models of their own, and the
-installer's, sessions' and image build's models on the repository's REQUIREMENTS.md and SECURITY.md."""
+"""The requirements' model check (spec/check.py): SPEC-01..SPEC-29, on small models of their own, and the
+installer's, sessions', image build's and agent settings' models on the repository's REQUIREMENTS.md and SECURITY.md."""
 import importlib.util
 import os
 import re
@@ -153,6 +153,18 @@ def test_spec_27_the_image_builds_model_names_the_image_build_section():
     m, errors = check.read_model(SPEC / "models/image/image.smt2", "image.smt2")
     assert not errors
     assert [f"{f}: {h}" for f, h, _ in m.sections] == ["REQUIREMENTS.md: Installation and running › Image build"]
+
+
+def test_spec_29_the_agent_settings_model_names_the_agent_settings_sections():
+    m, errors = check.read_model(SPEC / "models/agent-settings/agent-settings.smt2", "agent-settings.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == [
+        "REQUIREMENTS.md: Settings › Sandbox and agent settings",
+        "REQUIREMENTS.md: Settings › Agent profiles",
+        "REQUIREMENTS.md: Settings › Model and reasoning effort",
+        "REQUIREMENTS.md: Settings › Mounts and ownership",
+        "SECURITY.md: Settings › Sandbox and agent settings",
+    ]
 
 
 def test_spec_10_11_ci_runs_the_check_on_exactly_the_requirements_the_models_its_code_and_its_workflow():
@@ -310,6 +322,11 @@ def test_the_image_builds_model_passes_on_the_repositorys_requirements(capsys):
     """Found in its directory of its own (spec/models/image/), as every model is."""
     assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
     assert "spec/models/image/image.smt2: " in capsys.readouterr().out
+
+
+def test_the_agent_settings_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/agent-settings/agent-settings.smt2: " in capsys.readouterr().out
 
 
 def copy_repo(tmp_path):

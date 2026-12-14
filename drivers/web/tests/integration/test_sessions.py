@@ -56,7 +56,7 @@ def test_a_chat_stopped_mid_turn_carries_on_when_resumed(chat):
 
 
 def test_a_resumed_chat_runs_on_the_model_and_effort_last_picked_in_its_composer(chat, monkeypatch):
-    """SET-54, WEB-216: kept with the run, told its agent ahead of anything else when it is resumed;
+    """SET-75, WEB-216: kept with the run, told its agent ahead of anything else when it is resumed;
     one it no longer offers is a warning naming it, and it stays on its own (WEB-219)."""
     monkeypatch.setenv("HOME", str(chat.tmp))
     s = chat()

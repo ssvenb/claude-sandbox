@@ -117,6 +117,28 @@ def test_an_image_built_from_other_inputs_is_built_again(host):
     assert names(host) == ["images", "build", "built", "create", "start", "built"]
 
 
+def test_a_kept_build_arg_left_empty_takes_the_value_the_image_was_built_with(host, capsys):
+    """SET-72: no version named (the registry unreachable): the image under its tag was built with
+    9.9.9, which it records; the run takes that, and so needs no build."""
+    pinned = ARGS + ["--build-arg", "AGENT_VERSION=9.9.9"]
+    run(host, build_args=pinned, keep=("AGENT_VERSION",))
+    build = next(c[2] for c in host.docker.calls if c[0] == "build")
+    assert build["labels"][sandbox.arg_label("AGENT_VERSION")] == "9.9.9"
+    host.docker.calls.clear()
+    host.docker.label = sandbox.image_inputs(REPO, pinned)
+    original = host.docker.images
+    host.docker.images = lambda reference=None, built=False: [
+        {**i, "labels": {**i["labels"], sandbox.arg_label("AGENT_VERSION"): "9.9.9"}} for i in original(reference, built)]
+    assert run(host, build_args=ARGS + ["--build-arg", "AGENT_VERSION="], keep=("AGENT_VERSION",)) == 0
+    assert "build" not in names(host) and f"🧱 Image up to date: {TAG}" in capsys.readouterr().out
+
+
+def test_a_kept_build_arg_left_empty_stays_empty_without_an_image_to_take_it_from(host):
+    run(host, build_args=ARGS + ["--build-arg", "AGENT_VERSION="], keep=("AGENT_VERSION",))
+    build = next(c[2] for c in host.docker.calls if c[0] == "build")
+    assert build["build_args"]["AGENT_VERSION"] == ""
+
+
 def built(tags, agent="claude", kind="project", name="app", **labels):
     """An image the sandbox's run built, as image.list answers it."""
     owner = {sandbox.AGENT_LABEL: agent, sandbox.KIND_LABEL: kind, sandbox.NAME_LABEL: name} if agent else {}

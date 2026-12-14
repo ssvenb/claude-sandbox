@@ -192,6 +192,7 @@ def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_ov
                      "--label", f"claude-sandbox.inputs={sandbox.image_inputs(REPO, args)}",
                      "--label", "claude-sandbox.agent=claude", "--label", "claude-sandbox.kind=project",
                      "--label", "claude-sandbox.name=project", "--label", f"claude-sandbox.file={sb.tmp / 'project.json'}",
+                     "--label", "claude-sandbox.arg.agent_version=1.2.3",  # kept for a run the registry names none (SET-72)
                      "--label", f"claude-sandbox.owner={os.getuid()}",
                      *args, "-"]  # its context, this checkout, packed on stdin
     env = env_of(create)
@@ -338,7 +339,7 @@ def test_resume_run_id_task_and_chat_reach_docker_run(orchestrate):
 
 
 def test_a_resumed_run_takes_the_agent_profile_model_and_effort_it_started_with_whatever_its_group_and_role_say_now(sb, orchestrate, capsys):
-    """SET-54: a new run keeps them (config.pin); its resumption reads them back."""
+    """SET-54, SET-75: a new run keeps them (config.pin); its resumption reads them back."""
     profiles = [{"name": "first", "auth": "tok"}, {"name": "second", "auth": "tok", "agentVersion": "2.0.0"}]
     sb.config({**BASE, "agentProfile": "second", "model": "sonnet", "effort": "high"})
     system = json.loads((sb.tmp / "settings.json").read_text())

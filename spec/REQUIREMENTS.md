@@ -300,27 +300,35 @@ prefix = run.config(".branchPrefix", "")
 
 ### Sandbox and agent settings
 
-- **SET-02** Where the run's profile sets `agentVersion`, the sandbox shall pin the agent CLI to that version; otherwise it shall use the latest release, checked on every run.
-- **SET-03** Where the run's profile sets `auth`, the claude agent shall run Claude Code with the `claude-token` authentication it names.
-- **SET-04** If the claude agent's profile sets no `auth`, `homeMount` is off, and no plugin provides the agent's credentials, then the sandbox shall refuse the run.
-- **SET-55** Where the run's profile sets `env` (variable names and their values), the claude agent shall run Claude Code with those environment variables, as `~/.claude/settings.json`'s `env` would, over the ones the copied `~/.claude/settings.json` sets.
+- **SET-02** Where the run's profile sets `agentVersion`, the sandbox shall run that version of the agent CLI; otherwise it shall run the latest release, asked of the npm registry on every run, unless the registry names none (SET-72).
+- **SET-72** If the run's profile sets no `agentVersion` and the npm registry names no latest release of the agent CLI within 10 seconds, then the sandbox shall leave the agent CLI at the version the session's image has, warning that it could not reach the registry, and go on.
+- **SET-03** Where the run's profile sets `auth`, the claude agent shall run Claude Code with the `claude-token` authentication it names, even where `homeMount` is `true` or a plugin provides the agent's credentials.
+- **SET-04** If the claude agent's run has no profile or its profile sets no `auth`, `.agents["claude"].homeMount` is `false`, and no plugin provides the agent's credentials (`agent_auth_provide`), then the sandbox shall refuse the run, saying to pick a `claude-token` for the profile or to switch `homeMount` on.
+- **SET-55** Where the run's profile sets `env` (variable names and their values) and SET-56 refuses none of them, the claude agent shall run Claude Code with those environment variables, as `~/.claude/settings.json`'s `env` would, over the ones the copied `~/.claude/settings.json` sets.
 - **SET-56** If the claude agent's profile's `env` names a variable that is not letters, digits and `_` (not starting with a digit), or one that carries Claude Code's credentials or their way (`ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`), or one the sandbox sets for Claude Code itself (`DISABLE_AUTOUPDATER`, `ENABLE_CLAUDEAI_MCP_SERVERS`), then the sandbox shall refuse the run, naming the variable.
-- **SET-08** The claude agent shall copy `.agents["claude"].homeDir` (default `$HOME/.claude`) as the agent's `~/.claude`.
-- **SET-09** Where the run's profile sets `auth`, the copilot agent shall run Copilot with the `copilot-token` authentication it names.
-- **SET-10** If the copilot agent's profile sets no `auth`, `homeMount` is off, and no plugin provides the agent's credentials, then the sandbox shall refuse the run.
-- **SET-12** The copilot agent shall copy `.agents["copilot"].homeDir` (default `$HOME/.copilot`) as the agent's `~/.copilot`.
+- **SET-08** While `.agents["claude"].homeMount` is `true`, the claude agent shall take the copy of `~/.claude` (SET-07) from `.agents["claude"].homeDir` (default `$HOME/.claude`).
+- **SET-09** Where the run's profile sets `auth`, the copilot agent shall run Copilot with the `copilot-token` authentication it names, even where `homeMount` is `true` or a plugin provides the agent's credentials.
+- **SET-10** If the copilot agent's run has no profile or its profile sets no `auth`, `.agents["copilot"].homeMount` is `false`, and no plugin provides the agent's credentials (`agent_auth_provide`), then the sandbox shall refuse the run, saying to pick a `copilot-token` for the profile or to switch `homeMount` on.
+- **SET-12** While `.agents["copilot"].homeMount` is `true`, the copilot agent shall take the copy of `~/.copilot` (SET-11) from `.agents["copilot"].homeDir` (default `$HOME/.copilot`).
+- **SET-68** If the claude or the copilot agent's `.agents["<agent>"].homeMount` is `true` and its `homeDir` is no directory, then the sandbox shall refuse the run, naming the directory.
+- **SET-70** Where a plugin provides the agent's credentials (`agent_auth_provide`), the run has no profile or its profile sets no `auth`, and `.agents["<agent>"].homeMount` is `false`, the claude and copilot agents shall leave the agent's credentials to that plugin, adding none of their own.
 
 ### Agent profiles
 
 - **SET-45** The sandbox shall read each agent's profiles from `.agents["<agent>"].profiles` in this machine's `settings.json`: an ordered list, each profile with a `name`.
 - **SET-46** A profile shall hold the agent's `auth` and `agentVersion` (and the deepseek agent's `apiUrl`, the claude agent's `env`), each optional, with the defaults stated where each is required.
 - **SET-47** If a profile's `name` is not 1 to 64 letters, digits, `-` or `_`, or repeats another profile's name of the same agent, then the web UI server shall refuse to save it and run.sh shall refuse the run.
-- **SET-48** The sandbox shall run every session of a project group, the group's own run (ORC-51) among them, with the agent named by the group's `agent` (`groups/<name>.json`): one of the agents shipped, default `claude`.
-- **SET-49** Where the group sets `agentProfile`, the sandbox shall run the agent with the profile it names.
-- **SET-50** Where the group sets no `agentProfile`, the sandbox shall run the agent with the profile settings' defaults, even if the agent has profiles.
-- **SET-51** If the group's `agentProfile` names no profile of the group's agent, then run.sh shall refuse the run, naming the agent's profiles.
-- **SET-52** Where the run has no profile, or its profile sets no `auth`, the claude and copilot agents shall run with this machine's login (`.agents["<agent>"].homeMount` and `.homeDir`, set once per agent, not per profile).
-- **SET-54** When a run is resumed, the sandbox shall run it with the agent and the profile it was started with, and with the model and the reasoning effort it last ran with (the last picked in its composer, WEB-216, else those it was started with), whatever its group and its role set by then.
+- **SET-66** If the run's profile holds a key other than `name`, `model`, `effort` (SET-62) and the settings SET-46 gives a profile of its agent, then run.sh shall refuse the run, naming the profile and the key.
+- **SET-48** The sandbox shall start every run of a project group that is not resumed, the group's own run (ORC-51) among them, with the agent named by the group's `agent` (`groups/<name>.json`): one of the agents shipped, default `claude`.
+- **SET-69** If the run's agent is none of the agents shipped, then run.sh shall refuse the run, naming the agents shipped.
+- **SET-49** Where the group's `agentProfile` names one of its agent's profiles, the sandbox shall start the group's runs that are not resumed with that profile.
+- **SET-50** Where the group sets no `agentProfile`, the sandbox shall start the group's runs that are not resumed with the profile settings' defaults, even if the agent has profiles.
+- **SET-51** If the group's `agentProfile` names no profile of the group's agent, then run.sh shall refuse a run of the group that is not resumed, naming the agent's profiles.
+- **SET-52** The sandbox shall take the claude and copilot agents' login on this machine, `.agents["<agent>"].homeMount` and `.homeDir`, once per agent, the same for every profile of the agent.
+- **SET-54** When a run is resumed that kept the agent and the profile it was started with, the sandbox shall run it with that agent and, where it was started with none or its agent still has that profile, with that profile, whatever its group sets by then.
+- **SET-67** If a resumed run kept a profile that its agent no longer has, then run.sh shall refuse the run, naming the profile and the agent's profiles.
+- **SET-73** If a resumed run kept no agent and no profile (it was started before runs kept them), then the sandbox shall run it with the agent and the profile its group names by then, as a run that is not resumed (SET-48 to SET-51).
+- **SET-75** When a run is resumed, the sandbox shall run it on the model and at the reasoning effort it last ran with, whatever its role sets by then: the last picked in its composer (WEB-216), else those it was started with, where it kept them; a chat whose agent no longer offers that model aside (WEB-219).
 - **SET-63** If a resumed run kept no model or no reasoning effort (it was started before runs kept them, and none was picked in its composer since), then the sandbox shall run it with its role's current one (SET-57, SET-58), else with the agent's default.
 
 ```json
@@ -347,9 +355,10 @@ prefix = run.config(".branchPrefix", "")
 
 - **SET-57** The sandbox shall take a claude run's reasoning effort from the role's settings per project group (`groupSettings.<group>.effort`): one of `low`, `medium`, `high`, `xhigh`, `max`.
 - **SET-58** The sandbox shall take a claude or deepseek run's model from the role's settings per project group (`groupSettings.<group>.model`): an alias (`opus`) or a full id of a model of the group's agent.
-- **SET-59** Where `start_session` names no reasoning effort (ORC-84), the claude agent shall run Claude Code at the role's reasoning effort (SET-57), else at `medium`.
-- **SET-60** The claude agent shall start Claude Code on the role's model (SET-58), else on `opus`.
+- **SET-59** When a claude run that is not resumed starts and `start_session` names no reasoning effort for it (ORC-84), the claude agent shall run Claude Code at the role's reasoning effort (SET-57), else at `medium`.
+- **SET-60** When a claude run that is not resumed starts, the claude agent shall start Claude Code on the role's model (SET-58), else on `opus`.
 - **SET-61** If the role's `effort` for a project group is not one of `low`, `medium`, `high`, `xhigh`, `max`, then the web UI server shall refuse to save it and run.sh shall refuse the run, naming the allowed levels.
+- **SET-71** If the role's `model` for a project group is not 1 to 128 letters, digits, `.`, `_`, `:`, `/`, `[`, `]` or `-`, starting with a letter or a digit, then the web UI server shall refuse to save it and run.sh shall refuse the run, naming the setting.
 - **SET-62** If a profile in `settings.json` still sets `model` or `effort`, then the sandbox shall ignore both, with no warning, no refusal and no change to the file.
 - **SET-64** If the role's settings for a project group set `effort` while the group's agent takes no reasoning effort (copilot, deepseek), or `model` while it takes no model (copilot), then the web UI server shall refuse to save them and run.sh shall refuse the run, naming the setting.
 
@@ -386,10 +395,9 @@ prefix = run.config(".branchPrefix", "")
 
 ### Mounts and ownership
 
-- **SET-35** The sandbox's core shall add no volume mounts to the container; mounts shall come only from plugins via `pass_mount`.
-- **SET-36** The sandbox shall give the agent's user, `node`, the uid of whoever runs `run.sh`, so that what is mounted from the host is the agent's own and what the agent writes in `/workspace` belongs to the user.
-- **SET-41** Where the web UI server runs as a service user (not uid 1000), it shall hand its sessions a `~/.claude` they can read.
-- **SET-42** Where the web UI server runs as a service user (not uid 1000), it shall delete a run's mirror after the run.
+- **SET-35** The sandbox's core shall add no volume mounts to the container; mounts shall come only from the agent's and the plugins' host hooks via `pass_mount`.
+- **SET-36** Where whoever runs the sandbox's run is not root, the sandbox shall give the agent's user, `node`, that user's uid, so that what is mounted from the host is the agent's own and what the agent writes in `/workspace` belongs to the user.
+- **SET-74** Where root (uid 0) runs the sandbox's run, the sandbox shall leave the agent's user, `node`, at the image's uid.
 
 ## Web UI
 
@@ -614,7 +622,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-216** When the user picks a model or an effort in the composer, the session's agent shall run on it from its next turn on.
 - **WEB-217** A model or effort picked in the composer shall change only that session: the web UI shall write nothing of it to `roles.json` and change no other session's model or effort.
 - **WEB-218** If a model or effort pick names one the session's agent does not list, then the web UI server shall refuse it with answer 400 and leave the session's model and effort unchanged.
-- **WEB-219** If a resumed session's agent no longer offers the model the session last ran with (SET-54), then the chat shall show a warning naming that model, and the agent shall run on its role's current model (SET-58), else on its default.
+- **WEB-219** If a resumed session's agent no longer offers the model the session last ran with (SET-75), then the chat shall show a warning naming that model, and the agent shall run on its role's current model (SET-58), else on its default.
 - **WEB-82** When the user clicks the stop button or presses **Esc**, the web UI shall interrupt the agent.
 - **WEB-83** When the user clicks a session whose tab is already open, the web UI shall bring that tab to the front instead of opening a second one.
 - **WEB-84** Every session in the web UI shall be a chat.
@@ -1223,7 +1231,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-81** Where `start_session` names a `branch`, the session it starts shall work on that existing branch of the project's repo and may push to it, as `run.sh --branch` does (GW-05, GW-11), rather than cut a branch of its own.
 - **ORC-82** If `start_session`'s `branch` is not a branch name (1 to 200 letters, digits, `/`, `.`, `_`, `-`; not starting with `-`, `.` or `/`; not ending with `.`, `/` or `.lock`; no `..` or `//`), then the delegation service shall refuse the request.
 - **ORC-84** Where `start_session` names an `effort`, the session it starts shall run its agent at that reasoning effort rather than at its role's (SET-57).
-- **ORC-86** When the orchestrator resumes a session it started with an `effort`, the resumed session shall run its agent at that effort again, unless an effort was picked in the session's composer since (WEB-216): the later pick wins (SET-54).
+- **ORC-86** When the orchestrator resumes a session it started with an `effort`, the resumed session shall run its agent at that effort again, unless an effort was picked in the session's composer since (WEB-216): the later pick wins (SET-75).
 - **ORC-85** If `start_session`'s `effort` is not one of `low`, `medium`, `high`, `xhigh`, `max`, then the delegation service shall refuse the request.
 - **ORC-57** The `read_session` tool shall return a `next` value saying where to continue reading from.
 - **ORC-94** When the orchestrator calls `delete_session` with the id of a session it started, the delegation service shall delete that session as the dashboard's **Delete** does (WEB-104): stop it if it still runs and remove it from the session list.
@@ -1507,6 +1515,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-09** The installer's model shall name as its modelled sections REQUIREMENTS.md's Installation and running › install-host.sh, › install.sh, › Drivers, › Drivers › Systemd units, › The host services' environment and › Docker's build cache, and SECURITY.md's Installation and running › The host services' environment, › install-host.sh and › install.sh.
 - **SPEC-26** The sessions' model shall name as its modelled sections REQUIREMENTS.md's Installation and running › Sessions and › Host prerequisites.
 - **SPEC-27** The image build's model shall name as its modelled section REQUIREMENTS.md's Installation and running › Image build.
+- **SPEC-29** The agent settings' model shall name as its modelled sections REQUIREMENTS.md's Settings › Sandbox and agent settings, › Agent profiles, › Model and reasoning effort and › Mounts and ownership, and SECURITY.md's Settings › Sandbox and agent settings.
 - **SPEC-10** When a pull request changes REQUIREMENTS.md, SECURITY.md, a model, the model check's code or its workflow, CI shall run the model check, and on no other pull request.
 - **SPEC-11** If the model check fails, then CI shall fail the pull request's check.
 - **SPEC-23** If the solver has not answered a query within 60 seconds, then the model check shall stop it and fail, naming the query's requirement IDs.

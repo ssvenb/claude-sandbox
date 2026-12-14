@@ -302,11 +302,11 @@
 
 ; --- The host services' environment ----------------------------------------------------------------------
 
-(clause INST-88@ae6bee832036 (and is-checks-pass (not env-newline)) (env-file written))
-(clause INST-88@ae6bee832036 (and is-checks-pass (not env-newline) (not env-current)) (is-changes some))
-(clause INST-140@0e8f1607acf5 (and is-checks-pass env-newline) (env-file as-was) (is-stops yes) (is-status one))
+(clause INST-88@4a3a43a50bc7 (and is-checks-pass (not env-newline)) (env-file written))
+(clause INST-88@4a3a43a50bc7 (and is-checks-pass (not env-newline) (not env-current)) (is-changes some))
+(clause INST-140@4596859ed58f (and is-checks-pass env-newline) (env-file as-was) (is-stops yes) (is-status one))
 (not-modelled INST-89@c7bdaa023c7b "what the file holds, not whether it is written")
-(not-modelled INST-90@8612d7a9fea0 "a service's start, not an installer run")
+(not-modelled INST-90@d51a3e4f6f31 "a service's start, not an installer run")
 (not-modelled INST-91@210e3c3c2460 "a service's start, not an installer run")
 (not-modelled INST-92@2148bd3aedc2 "run.sh's start, not an installer run")
 (not-modelled INST-93@15a83c175f6f "the file's mode, not whether it is written")

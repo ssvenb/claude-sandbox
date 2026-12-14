@@ -118,8 +118,8 @@
 
 (declare-const key-set Bool)     ; the file, the plugin's section and the key plugin_config asks for exist
 
-; A variable of the run's environment: one naming where a file is (SANDBOX_PROJECTS_DIR, …,
-; XDG_CONFIG_HOME), PROJECT_CONFIG_FILE, one the web UI sets (SANDBOX_WEB_*), or any other.
+; A variable of the run's environment: the directory of its files (SANDBOX_SETTINGS_DIR),
+; PROJECT_CONFIG_FILE, one the web UI sets (SANDBOX_WEB_*), or any other.
 (declare-datatype EnvVar ((ev-file) (ev-pcf) (ev-web) (ev-other)))
 (declare-const ev EnvVar)
 ; Where a value of a setting is found: a file of the configuration, the run's --set, the sandbox's
@@ -158,7 +158,7 @@
 
 ; --- Configuration › Project file -------------------------------------------------------------------------
 
-(not-modelled CFG-01@04c7177fea60 "a standalone fact: where a project's settings are read from and how the file is laid out")
+(not-modelled CFG-01@9d6ceaae6784 "a standalone fact: where a project's settings are read from and how the file is laid out")
 (clause CFG-02@79a74e7bb353 (or (= source src-files) (= source src-set)) (setting-from taken))
 (clause CFG-02@79a74e7bb353 (not (or (= source src-files) (= source src-set))) (setting-from ignored))
 (clause CFG-03@65dca6744564 by-project (project-file named))
@@ -218,8 +218,8 @@
 
 ; --- Settings › Environment -------------------------------------------------------------------------------
 
-(clause SET-31@648baf287f1f (not (= ev ev-other)) (env-taken taken))
-(clause SET-31@648baf287f1f (= ev ev-other) (env-taken ignored))
+(clause SET-31@6fdede84ea98 (not (= ev ev-other)) (env-taken taken))
+(clause SET-31@6fdede84ea98 (= ev ev-other) (env-taken ignored))
 (not-modelled SET-32@8f45d3b9e4ab "a standalone fact: what the web UI hands run.sh, which SET-31 takes")
 (not-modelled SET-33@f2988fcf9e20 "a standalone fact: the host name a publishing plugin defaults to (DEV-59)")
 (not-modelled SET-34@2609963cf784 "a standalone fact: what the web UI hands run.sh, which SET-31 takes")

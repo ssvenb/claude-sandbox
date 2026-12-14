@@ -122,9 +122,9 @@ install hook of its own does what cannot be declared.
 The host services (the web UI server, the delegation service, the session daemon and the polling
 service) all run with one environment, which install.sh writes.
 
-- **INST-88** When install.sh runs without `--help` and none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61, INST-140 has stopped it, install.sh shall write `~/.config/claude-sandbox/environment` with `PATH` and, where its own environment sets them, `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` and `SANDBOX_DELEGATION_DIR`, one `NAME=VALUE` line each, each character as it is.
+- **INST-88** When install.sh runs without `--help` and none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61, INST-140 has stopped it, install.sh shall write `~/.config/claude-sandbox/environment` with `PATH` and, where its own environment sets them, `SANDBOX_SETTINGS_DIR` and `SANDBOX_DELEGATION_DIR`, one `NAME=VALUE` line each, each character as it is.
 - **INST-89** When install.sh writes the environment file, install.sh shall keep no line of the file it replaces.
-- **INST-90** When the web UI server, the delegation service, the session daemon or the polling service starts, it shall take `PATH`, `SANDBOX_PROJECTS_DIR`, `SANDBOX_AUTH_FILE` and `SANDBOX_DELEGATION_DIR` from the environment file over those it inherited, and leave unset each of the last three the file lacks.
+- **INST-90** When the web UI server, the delegation service, the session daemon or the polling service starts, it shall take `PATH`, `SANDBOX_SETTINGS_DIR` and `SANDBOX_DELEGATION_DIR` from the environment file over those it inherited, and leave unset each of the last two the file lacks.
 - **INST-91** If the environment file is missing, then the web UI server, the delegation service, the session daemon and the polling service shall each refuse to start, naming the file and `./install.sh`.
 - **INST-92** run.sh shall not read the environment file: a run started in a terminal takes its shell's environment.
 
@@ -177,7 +177,7 @@ names.
 
 ### Project file
 
-- **CFG-01** The sandbox shall read a project's settings from its project file, `<name>.json` in the projects directory (`~/.config/claude-sandbox/projects`, or `SANDBOX_PROJECTS_DIR`, SET-31), the one place they are made: the sandbox's own at the top level, an agent's under `.agents["<agent>"]`, a plugin's (and a switched plugin's switch, PLG-02) under `.plugins["<plugin>"]`, each under the key its owner declares (see [Settings](ARCHITECTURE.md#settings)).
+- **CFG-01** The sandbox shall read a project's settings from its project file, `projects/<name>.json` in the sandbox's settings directory (`SANDBOX_SETTINGS_DIR`, SET-31), the one place they are made: the sandbox's own at the top level, an agent's under `.agents["<agent>"]`, a plugin's (and a switched plugin's switch, PLG-02) under `.plugins["<plugin>"]`, each under the key its owner declares (see [Settings](ARCHITECTURE.md#settings)).
 - **CFG-02** The sandbox shall take a run's settings only from the files of its configuration (the project file, its project group's `groups/<name>.json`, its role's part for the group in `roles.json` and `settings.json`, CFG-18) and from the run's `run.sh --set <VAR>=<value>` for a setting's variable (AUTH-08): not from the sandbox's own directory, a `.env` file or a variable of its environment (SET-31).
 - **CFG-03** When `run.sh --project <name>` is given and the projects directory has `<name>.json`, run.sh shall use that file as the project file, whether or not `PROJECT_CONFIG_FILE` is set.
 - **CFG-21** If `run.sh --project <name>` is given and the projects directory has no file `<name>.json` (or `<name>` is empty, holds a `/` or starts with `.`), then run.sh shall stop with an error message naming the file and exit status 1.
@@ -384,7 +384,7 @@ prefix = run.config(".branchPrefix", "")
 
 ### Environment
 
-- **SET-31** The sandbox shall take its configuration from its environment only through: where its files are, `SANDBOX_PROJECTS_DIR` (default `~/.config/claude-sandbox/projects`), `SANDBOX_AUTH_FILE` (default `<config>/auth.json`, see [Authentications](#authentications)), `SANDBOX_SETTINGS_FILE` (default `<config>/settings.json`), `SANDBOX_ROLES_FILE` (default `<config>/roles.json`) and `SANDBOX_GROUPS_DIR` (default `<config>/groups`), `<config>` being `$XDG_CONFIG_HOME/claude-sandbox` (default `~/.config/claude-sandbox`); the project file `PROJECT_CONFIG_FILE` names (CFG-11); and what the web UI sets when it starts `run.sh`, `SANDBOX_WEB_BIND`, `SANDBOX_WEB_NAME` (SET-32) and `SANDBOX_WEB_SUBDOMAINS` (SET-34).
+- **SET-31** The sandbox shall take its configuration from its environment only through `SANDBOX_SETTINGS_DIR`, the directory of its files (default `~/.config/claude-sandbox`), whose names in it are fixed (`settings.json`, `roles.json`, `auth.json`, `groups/<name>.json`, `projects/<name>.json`); the project file `PROJECT_CONFIG_FILE` names (CFG-11); and what the web UI sets when it starts `run.sh`, `SANDBOX_WEB_BIND`, `SANDBOX_WEB_NAME` (SET-32) and `SANDBOX_WEB_SUBDOMAINS` (SET-34).
 - **SET-32** When the web UI starts `run.sh`, the web UI shall set `SANDBOX_WEB_BIND` (the address it listens on) and `SANDBOX_WEB_NAME` (the host name its `--bind` gave for it).
 - **SET-33** Plugins that publish what a session serves shall default to the host name in `SANDBOX_WEB_NAME`.
 - **SET-34** Where the web UI is served through `serve-oauth.py`, the web UI shall set `SANDBOX_WEB_SUBDOMAINS=1`.
@@ -410,10 +410,10 @@ claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR: th
 - **WEB-212** The web driver's install hook shall build the web pages (WEB-10).
 - **WEB-02** When `claude-sandbox-web` is run, the web UI server shall serve the web UI on `http://127.0.0.1:8787` by default.
 - **WEB-03** Where `--port N` is given, the web UI server shall listen on port `N`.
-- **WEB-04** Where `--projects DIR` is given, the web UI server shall read the projects from `DIR`, which must be the projects directory of the host services' environment file (`SANDBOX_PROJECTS_DIR`, INST-90): the polling service's, which serves only clients of its own projects directory (POLL-22).
+- **WEB-04** Where `--projects DIR` is given, the web UI server shall read the projects from `DIR`, which must be the projects directory (`projects/`) of the settings directory of the host services' environment file (`SANDBOX_SETTINGS_DIR`, INST-90): the polling service's, which serves only clients of its own projects directory (POLL-22).
 - **WEB-235** If `--projects DIR` resolves to another directory than the projects directory of the host services' environment file, then the web UI server shall refuse to start, naming both directories and where the environment file's is set.
 - **WEB-05** Where `--allow-host NAME` is given, the web UI server shall accept requests whose Host is `NAME`.
-- **WEB-06** The web UI shall treat each `<name>.json` file in `~/.config/claude-sandbox/projects` as a project.
+- **WEB-06** The web UI shall treat each `<name>.json` file in the projects directory (`projects/` in `SANDBOX_SETTINGS_DIR`, SET-31) as a project.
 - **WEB-07** The web UI server shall need only `python3` and [uv](https://docs.astral.sh/uv/) on the host, and shall not need `gh`.
 - **WEB-08** When the web UI server is started, it shall keep its uv environment in sync.
 - **WEB-09** If the web pages have not been built, then the web UI server shall answer page requests with 503 and say that the pages are not built.

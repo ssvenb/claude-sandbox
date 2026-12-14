@@ -1126,13 +1126,13 @@ says how the proxy authenticates (UPX-04, UPX-37, UPX-13):
 ### git-workspace
 
 - **GW-01** The git-workspace plugin shall be available for any agent and run when its repo or another of its settings is set (in the project's file or its project group's settings).
-- **GW-02** The git-workspace plugin shall clone the project's repo into `/workspace` with whatever credentials the run has.
+- **GW-02** Where the project has a repo, the git-workspace plugin shall clone it into `/workspace` with whatever credentials the run has.
 - **GW-03** Where the project has no repo and `run.sh --branch` names no branch, the git-workspace plugin shall put the empty repo the sandbox started in `/workspace` on the run's own branch (GW-04), unless that repo has commits already (a resumed run's).
 - **GW-18** If `run.sh --branch` names a branch while the project has no repo, then the git-workspace plugin shall stop the run with an error message saying that the project has no repo to have the branch.
 - **GW-04** The git-workspace plugin shall name a run's own branch `<prefix>/<yyyymmdd>-<RUN_ID>`, where `<yyyymmdd>` is the day the run was created and `<prefix>` is the project group's `branchPrefix`, else the agent's own branch prefix, else the agent's name.
 - **GW-05** Where `run.sh --branch` names an existing branch (`RUN_BRANCH`, e.g. a pull request's) and the project has a repo, the git-workspace plugin shall check out origin's branch of that name and work on it, whether the run is new or resumed.
 - **GW-19** If `run.sh --branch` names a branch that origin does not have, then the git-workspace plugin shall stop the run with an error message naming the branch.
-- **GW-11** Where `run.sh --branch` names an existing branch, the branch guard shall let the agent push it.
+- **GW-11** Where `run.sh --branch` names an existing branch, the branch guard shall take that branch as the run's branch (GW-10) and let the agent push it, as far as its push paths and denied push paths allow (GW-12, GW-16).
 - **GW-06** The git-workspace plugin shall set the agent's commit identity to the project group's `userName` and `userEmail`, and where one is unset, to the group's `branchPrefix` and `<branchPrefix>@sandbox.local` where the group sets a `branchPrefix`, else to the agent's own name and email.
 - **GW-07** When a run of a project with a repo is resumed, `run.sh --branch` names no branch and origin has a branch `<prefix>/<yyyymmdd>-<RUN_ID>` of the run's RUN_ID, the git-workspace plugin shall check that branch out and brief the agent that it resumes the run on it, naming the branch's open pull request where it has one.
 - **GW-20** When a run of a project with a repo is resumed, `run.sh --branch` names no branch and origin has no branch of the run's RUN_ID (it never pushed), the git-workspace plugin shall start the run's own branch afresh, as for a new run (GW-04, GW-09).
@@ -1169,7 +1169,7 @@ says how the proxy authenticates (UPX-04, UPX-37, UPX-13):
 - **PS-01** The project-setup plugin shall be available for any agent and run when one of its switches or lists is set.
 - **PS-02** The project-setup plugin shall build the project's tools into the image at `docker build`, so that a change to them rebuilds the image.
 - **PS-03** Where `.node` is set to a major (`"22"`) or an exact release (`"22.13.0"`), the project-setup plugin shall install that Node.js from nodejs.org into `/opt/node`, on the agent's PATH.
-- **PS-04** Where `.node` is unset, the agent's shell shall have no `node`, `npm` or `npx`.
+- **PS-04** Where `.node` is unset, the project-setup plugin shall put no `node`, `npm` or `npx` on the agent's PATH (the sandbox's own Node in `/opt/sandbox-node` stays off it, PS-09; one that an `.apt` or `.pip` package brings is that package's).
 - **PS-05** If `.npm` lists packages while `.node` is unset, then the project-setup plugin shall stop the run with an error message saying that npm packages need `.node`.
 - **PS-10** If `.node` is not a major or an exact release (PS-03), `.tools` is not a list of PS-06's recipes, one of `.apt`, `.npm` and `.pip` is not a list of package names (each only of letters, digits and `@._+:/~^=<>*-`), or `.setup` is not a list of strings, then the project-setup plugin shall stop the run with an error message naming the setting.
 - **PS-06** The project-setup plugin shall install the recipes listed in `.tools` (`python-pip`, `terraform`, `ruff`, `chromium` — the Debian browser Claude's Playwright MCP drives — and `playwright`, its own Chromium in `/ms-playwright`): all of them when `.tools` is unset, none for `[]`.
@@ -1628,6 +1628,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-37** The example roles' model shall name as its modelled section REQUIREMENTS.md's Plugins › orchestrator › Example roles.
 - **SPEC-38** The gcp-vm plugin's model shall name as its modelled sections REQUIREMENTS.md's Plugins › gcp-vm, › gcp-vm › VM and agent tools, › gcp-vm › Broker, › gcp-vm › Zones, › gcp-vm › Web UI, › gcp-vm › SSH, › gcp-vm › VM lifetime, › gcp-vm › VM service account and › gcp-vm › Setup and required permissions, and SECURITY.md's Plugins › gcp-vm.
 - **SPEC-43** The dev-server plugin's model shall name as its modelled sections REQUIREMENTS.md's Plugins › dev-server, › dev-server › In the sandbox, › The demo container, › Which roles get a demo, › One demo per branch and › Host access, and SECURITY.md's Plugins › dev-server.
+- **SPEC-44** The workspace plugins' model shall name as its modelled sections REQUIREMENTS.md's Plugins › git-workspace, › vs-code and › project-setup.
 - **SPEC-10** When a pull request changes REQUIREMENTS.md, SECURITY.md, a model, the model check's code or its workflow, CI shall run the model check, and on no other pull request.
 - **SPEC-11** If the model check fails, then CI shall fail the pull request's check.
 - **SPEC-23** If the solver has not answered a query within 60 seconds, then the model check shall stop it and fail, naming the query's requirement IDs.

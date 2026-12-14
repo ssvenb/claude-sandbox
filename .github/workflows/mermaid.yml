@@ -1,0 +1,79 @@
+name: mermaid
+
+# The Mermaid diagrams in Markdown must render on GitHub: each ```mermaid block of every Markdown file a
+# push or pull request changes is parsed with Mermaid's own parser (pinned), and a `;` in a state
+# diagram's transition label (which Mermaid silently cuts into a stray state) fails too.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ['**/*.md', '.github/workflows/mermaid.yml']
+  push:
+    paths: ['**/*.md', '.github/workflows/mermaid.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  mermaid:
+    name: Mermaid diagrams render
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Changed Markdown files with a mermaid block
+        id: files
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            BASE=$(git merge-base origin/${{ github.event.repository.default_branch }} HEAD)
+          fi
+          changed=$(git diff --name-only --diff-filter=d "$BASE"...HEAD -- '*.md')
+          # A change to this check re-checks every model README too.
+          if git diff --name-only "$BASE"...HEAD | grep -qx .github/workflows/mermaid.yml; then
+            changed=$(printf '%s\n' $changed spec/models/*/README.md | sort -u)
+          fi
+          files=$(printf '%s\n' $changed | while read -r f; do
+            [ -n "$f" ] && grep -q '^```mermaid' "$f" && echo "$f"; done | tr '\n' ' ')
+          echo "Files: $files"
+          echo "list=$files" >> "$GITHUB_OUTPUT"
+      - name: Install Mermaid's parser (pinned)
+        if: steps.files.outputs.list != ''
+        run: |
+          mkdir -p "$RUNNER_TEMP/mmd" && cd "$RUNNER_TEMP/mmd"
+          npm init -y >/dev/null
+          npm i --no-audit --no-fund --save-exact mermaid@11.17.2 jsdom@26.1.0
+      - name: Parse every mermaid block
+        if: steps.files.outputs.list != ''
+        run: |
+          cat > "$RUNNER_TEMP/mmd/check.mjs" <<'JS'
+          import {JSDOM} from 'jsdom'; import fs from 'fs';
+          const d = new JSDOM(''); global.window = d.window; global.document = d.window.document;
+          const mermaid = (await import('mermaid')).default; let bad = 0;
+          for (const f of process.argv.slice(2)) {
+            const lines = fs.readFileSync(f, 'utf8').split('\n'); let block = 0;
+            for (let i = 0; i < lines.length; i++) {
+              if (!/^```mermaid\s*$/.test(lines[i])) continue;
+              block++; const start = i + 1; const body = [];
+              for (i++; i < lines.length && !/^```\s*$/.test(lines[i]); i++) body.push(lines[i]);
+              const where = `${f}: block ${block} (line ${start})`;
+              try { await mermaid.parse(body.join('\n')); console.log('OK  ', where); }
+              catch (e) { bad++; console.log(`::error file=${f},line=${start}::${where}: ${e.message}`); }
+              if (/^\s*stateDiagram(-v2)?\b/.test(body.find(l => l.trim()) || '')) {
+                body.forEach((l, k) => {
+                  if (/^\s*state\s+"/.test(l)) return;
+                  const m = l.match(/-->.*?\s:\s(.*)$/);
+                  if (m && m[1].includes(';')) { bad++;
+                    console.log(`::error file=${f},line=${start + 1 + k}::${f}:${start + 1 + k}: block ${block}: ';' in a transition label cuts it (Mermaid ends the statement there): ${l.trim()}`); }
+                });
+              }
+            }
+          }
+          process.exit(bad ? 1 : 0);
+          JS
+          node "$RUNNER_TEMP/mmd/check.mjs" ${{ steps.files.outputs.list }}

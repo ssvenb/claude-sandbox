@@ -11,15 +11,18 @@ mkdir -p "$HOME/.ssh"
 chmod 700 "$HOME/.ssh"
 (umask 077 && "$PLUGIN_DIR/bin/vm" key >"$HOME/.ssh/gcp-vm") \
   || echo "⚠️  gcp-vm: the broker handed over no SSH key; \`ssh vm\` will not log in" >&2
-# The VM is new each time, its host key with it, and the broker is the only way to it.
+# The VM is new each time, its host keys with it: the broker learnt them from the VM's guest
+# attributes, and `vm hostkeys` asks it for those of the VM it has now; ssh takes no other (SEC-71).
 cat >"$HOME/.ssh/gcp-vm.conf" <<CONF
 Host vm
   User agent
   IdentityFile $HOME/.ssh/gcp-vm
   IdentitiesOnly yes
   ProxyCommand $PLUGIN_DIR/bin/vm proxy
-  StrictHostKeyChecking no
-  UserKnownHostsFile /dev/null
+  HostKeyAlias vm
+  KnownHostsCommand $PLUGIN_DIR/bin/vm hostkeys
+  UserKnownHostsFile none
+  StrictHostKeyChecking yes
   LogLevel ERROR
   ServerAliveInterval 30
 CONF

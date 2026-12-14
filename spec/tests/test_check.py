@@ -1,6 +1,6 @@
-"""The requirements' model check (spec/check.py): SPEC-01..SPEC-37, on small models of their own, and the
+"""The requirements' model check (spec/check.py): SPEC-01..SPEC-38, on small models of their own, and the
 installer's, sessions', image build's, configuration's, agent settings', polling model's, tokens',
-upstream-proxy's, agents', chat bridge's, orchestrator's and example roles' models on the repository's REQUIREMENTS.md and SECURITY.md."""
+upstream-proxy's, agents', chat bridge's, orchestrator's, example roles' and gcp-vm's models on the repository's REQUIREMENTS.md and SECURITY.md."""
 import importlib.util
 import os
 import re
@@ -261,6 +261,23 @@ def test_spec_37_the_example_roles_model_names_the_example_roles_section():
     ]
 
 
+def test_spec_38_the_gcp_vm_model_names_the_gcp_vm_sections():
+    m, errors = check.read_model(SPEC / "models/gcp-vm/gcp-vm.smt2", "gcp-vm.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == [
+        "REQUIREMENTS.md: Plugins › gcp-vm",
+        "REQUIREMENTS.md: Plugins › gcp-vm › VM and agent tools",
+        "REQUIREMENTS.md: Plugins › gcp-vm › Broker",
+        "REQUIREMENTS.md: Plugins › gcp-vm › Zones",
+        "REQUIREMENTS.md: Plugins › gcp-vm › Web UI",
+        "REQUIREMENTS.md: Plugins › gcp-vm › SSH",
+        "REQUIREMENTS.md: Plugins › gcp-vm › VM lifetime",
+        "REQUIREMENTS.md: Plugins › gcp-vm › VM service account",
+        "REQUIREMENTS.md: Plugins › gcp-vm › Setup and required permissions",
+        "SECURITY.md: Plugins › gcp-vm",
+    ]
+
+
 def test_spec_30_the_authentications_model_names_the_authentications_sections():
     m, errors = check.read_model(SPEC / "models/authentications/authentications.smt2", "authentications.smt2")
     assert not errors
@@ -473,6 +490,11 @@ def test_the_orchestrators_model_passes_on_the_repositorys_requirements(capsys):
 def test_the_example_roles_model_passes_on_the_repositorys_requirements(capsys):
     assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
     assert "spec/models/example-roles/example-roles.smt2: " in capsys.readouterr().out
+
+
+def test_the_gcp_vm_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/gcp-vm/gcp-vm.smt2: " in capsys.readouterr().out
 
 
 def test_the_authentications_model_passes_on_the_repositorys_requirements(capsys):

@@ -12,15 +12,18 @@ for the machine type; it answers "capacity" only when none has. The VM's zone is
 
 DIR holds the broker's pid, its log and two SSH keys (made on first start, kept for a resumed
 run): broker_ed25519, the broker's own, which the agent never sees, and agent_ed25519, the
-agent's, handed over the socket. DIR/sandbox/vm.sock, which the container gets at
-/run/gcp-vm, takes one JSON request per connection, {"op": ...}, and answers one JSON line:
+agent's, handed over the socket; and known_hosts, the VM's SSH host keys, learnt from its guest
+attributes before any login to it, which the broker's logins and the agent's `ssh vm` take alone.
+DIR/sandbox/vm.sock, which the container gets at /run/gcp-vm, takes one JSON request per
+connection, {"op": ...}, and answers one JSON line:
 
   up      the run's VM, created if there is none, once its SSH answers: {"vm": {...}}; or
           {"error": "quota" | "capacity" | "gce", "message": ..., "blocking": [...]}
   status  {"vm": {...} | null}
   quota   {"available": bool, "blocking": [...]}: whether a VM fits in the project's quota now
-  down    deletes it: {"vm": null}
+  down    deletes it: {"vm": null}; or {"error": "gce", ...}, the VM kept, where Google failed to delete it
   key     {"key": "<the agent's private key>"}
+  hostkeys  {"hostkeys": ["<type> <base64>", ...]}: the VM's host keys, none without a VM
   ssh     {"ok": true}, then the connection becomes a raw relay to the VM's SSH port
 
 The VM is deleted
@@ -39,9 +42,12 @@ With --items-file, the VM is also a chip on the run's session in the web UI whil
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime
 import fcntl
 import hashlib
+import hmac
+import http.client
 import json
 import os
 import re
@@ -84,6 +90,10 @@ CAPACITY_MESSAGE = re.compile(r"RESOURCE_POOL_EXHAUSTED|STOCKOUT|enough resource
 
 def log(msg: str) -> None:
     print(f"{datetime.datetime.now().isoformat(timespec='seconds')} {msg}", file=sys.stderr, flush=True)
+
+
+class HostKeyError(Exception):
+    """The VM presented a host key other than those it published (SEC-72)."""
 
 
 class GceError(Exception):
@@ -159,6 +169,8 @@ class Compute:
                 err = {}
             reason = next((x.get("reason", "") for x in err.get("errors", [])), "")
             raise GceError(reason, err.get("message") or f"HTTP {e.code}", e.code) from None
+        except (OSError, http.client.HTTPException) as e:
+            raise GceError("unreachable", f"Compute Engine is not reachable at {self.base}: {e}") from None
 
     def get(self, path: str, **query):
         return self.call("GET", path, query=query or None)
@@ -225,12 +237,13 @@ def broker_alive(state_root: str, run_id: str) -> bool:
 class Broker:
     def __init__(self, compute: Compute, *, run_id: str, region: str, machine_type: str, image: str,
                  disk_gb: int, disk_type: str, network: str, subnetwork: str, state_dir: str,
-                 vm_service_account: str = "", ssh_port: int = 22, items_file: str = "", clock=time.monotonic):
+                 vm_service_account: str = "", service_account: str = "", ssh_port: int = 22, items_file: str = "",
+                 clock=time.monotonic):
         self.compute, self.run_id, self.region = compute, run_id, region
         self.zone = ""                   # the zone the VM is in, once it is somewhere
         self.machine_type, self.image, self.disk_gb, self.disk_type = machine_type, image, disk_gb, disk_type
         self.network, self.subnetwork = network, subnetwork
-        self.vm_service_account = vm_service_account
+        self.vm_service_account, self.service_account = vm_service_account, service_account
         self.state_dir, self.ssh_port, self.clock = state_dir, ssh_port, clock
         self.items_file = items_file
         self.name = f"sandbox-vm-{run_id}"
@@ -240,6 +253,8 @@ class Broker:
         self.broker_pub, made_broker = ed25519_pair(self.broker_key, BROKER_USER)
         self.agent_pub, made_agent = ed25519_pair(self.agent_key, AGENT_USER)
         self.fresh_keys = made_broker or made_agent
+        self.known_hosts = os.path.join(state_dir, "known_hosts")
+        self.hostkeys: list[str] = []    # the VM's, "type base64", learnt from its guest attributes
         self._vm: dict | None = None     # {name, ip, machineType, zone, deletedBy}
         self.busy = threading.Lock()     # one up or down at a time
         self.state = threading.Lock()    # connections and last_active
@@ -254,8 +269,10 @@ class Broker:
 
     @vm.setter
     def vm(self, vm: dict | None) -> None:
-        """The VM, shown on the run's session in the web UI while there is one."""
+        """The VM, shown on the run's session in the web UI while there is one; its host keys forgotten with it."""
         self._vm = vm
+        if not vm:
+            self._forget_hostkeys()
         if self.items_file:
             try:
                 publish(self.items_file, self.run_id, self.item())
@@ -282,6 +299,8 @@ class Broker:
             if op == "down":
                 self.down("asked to")
                 return {"vm": None}
+            if op == "hostkeys":
+                return {"hostkeys": list(self.hostkeys) if self.vm else []}
             if op == "status":
                 return {"vm": self.describe()}
             if op == "quota":
@@ -307,6 +326,9 @@ class Broker:
         with self.busy:
             if self.vm:
                 return {"vm": self.describe()}
+            if self.vm_service_account and self.vm_service_account.lower() == self.service_account.lower():
+                return {"error": "gce", "message": f"vmAuth's service account {self.vm_service_account} is the broker's "
+                        "own: the VM may not carry the broker's identity. Give vmAuth an account of its own."}
             zones = self.zones()
             if not zones:
                 return {"error": "gce", "message": f"no zone of the region {self.region} is UP"}
@@ -330,6 +352,7 @@ class Broker:
         try:
             self.compute.wait(self.compute.call("POST", f"zones/{zone}/instances", self.instance_body()), zone)
             ip = self._running_ip()
+            self._learn_hostkeys(ip)
             self._wait_ready(ip)
         except GceError as e:
             log(f"creating {self.name} in {zone} failed: {e.reason} {e.message}")
@@ -344,7 +367,8 @@ class Broker:
             if e.kind == "quota":
                 out["blocking"] = self.quota()["blocking"]
             return out
-        except TimeoutError as e:
+        except (TimeoutError, HostKeyError) as e:
+            log(f"creating {self.name} in {zone} failed: {e}")
             self._delete_quietly()
             return {"error": "gce", "message": str(e)}
         self._adopt(ip)
@@ -375,13 +399,23 @@ class Broker:
             m in text for m in ("service account", "serviceaccount", "actas"))
 
     def down(self, why: str, wait: bool = True) -> None:
-        """Delete the VM; with wait, until Compute Engine has (its quota is free again)."""
+        """Delete the VM; with wait, until Compute Engine has (its quota is free again), the VM kept
+        and Google's error raised where it failed to (VM-120)."""
         with self.busy:
             if not self.vm:
                 return
             log(f"deleting {self.name}: {why}")
+            if not wait:
+                self.vm = None
+                self._delete_quietly()
+                return
+            try:
+                self.compute.wait(self.compute.call("DELETE", f"zones/{self.zone}/instances/{self.name}"), self.zone)
+            except GceError as e:
+                if e.status != 404:
+                    log(f"deleting {self.name} failed: {e.message}")
+                    raise GceError(e.reason, f"deleting {self.name} failed, it is kept: {e.message}", e.status) from None
             self.vm = None
-            self._delete_quietly(wait=wait)
 
     def quota(self) -> dict:
         """What of the project's quota one more VM would exceed: its vCPUs (the machine family's
@@ -434,7 +468,9 @@ class Broker:
             # authorized_keys, which sshd reads with OS Login on or off.
             "metadata": {"items": [
                 {"key": "startup-script", "value": self.startup_script()},
-                {"key": "block-project-ssh-keys", "value": "TRUE"}]},
+                {"key": "block-project-ssh-keys", "value": "TRUE"},
+                # The guest agent publishes the VM's SSH host keys as guest attributes (SEC-70).
+                {"key": "enable-guest-attributes", "value": "TRUE"}]},
         }
 
     def startup_script(self) -> str:
@@ -496,8 +532,51 @@ class Broker:
                 raise TimeoutError(f"{self.name} did not reach RUNNING in {READY_TIMEOUT}s")
             time.sleep(2)
 
+    def _learn_hostkeys(self, ip: str) -> None:
+        """The VM's SSH host keys, from the guest attributes its guest agent publishes (hostkeys/),
+        kept in DIR/known_hosts for the broker's logins to ip (SEC-70)."""
+        deadline = self.clock() + READY_TIMEOUT
+        while True:
+            try:
+                found = self.compute.get(f"zones/{self.zone}/instances/{self.name}/getGuestAttributes",
+                                         queryPath="hostkeys/")
+                keys = [f"{i['key']} {i['value']}" for i in (found.get("queryValue") or {}).get("items", [])
+                        if i.get("namespace") == "hostkeys" and i.get("key") and i.get("value")]
+            except GceError as e:
+                if e.status not in (400, 404):  # not yet published (or not yet on)
+                    raise
+                keys = []
+            if keys:
+                break
+            if self.clock() > deadline:
+                raise TimeoutError(f"{self.name} published no SSH host keys (guest attributes hostkeys/) "
+                                   f"in {READY_TIMEOUT}s")
+            time.sleep(3)
+        self.hostkeys = keys
+        self._write_known_hosts(ip)
+
+    def _write_known_hosts(self, ip: str) -> None:
+        """The host keys as known_hosts lines for ip (`[ip]:port` off port 22), the name hashed as
+        `ssh-keygen -H` writes it: an exact match, where `[` would be a pattern elsewhere."""
+        host = ip if self.ssh_port == 22 else f"[{ip}]:{self.ssh_port}"
+        salt = os.urandom(20)
+        digest = hmac.new(salt, host.encode(), hashlib.sha1).digest()
+        name = f"|1|{base64.b64encode(salt).decode()}|{base64.b64encode(digest).decode()}"
+        tmp = f"{self.known_hosts}.tmp"
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+            fh.write("".join(f"{name} {k}\n" for k in self.hostkeys))
+        os.replace(tmp, self.known_hosts)
+
+    def _forget_hostkeys(self) -> None:
+        self.hostkeys = []
+        try:
+            os.unlink(self.known_hosts)
+        except FileNotFoundError:
+            pass
+
     def _wait_ready(self, ip: str) -> None:
-        """Until the broker's own key logs in: the startup script has put both keys in place."""
+        """Until the broker's own key logs in: the startup script has put both keys in place. A host
+        key the VM did not publish ends it at once (HostKeyError)."""
         deadline = self.clock() + READY_TIMEOUT
         while self.ssh(ip, "true") is None:
             if self.clock() > deadline:
@@ -512,30 +591,38 @@ class Broker:
         with self.state:
             self.last_active, self.last_probe = self.clock(), self.clock()
 
-    def _delete_quietly(self, wait: bool = False) -> None:
+    def _delete_quietly(self) -> None:
+        """The VM's deletion sent, its host keys forgotten; a failure logged."""
+        self._forget_hostkeys()
         try:
-            op = self.compute.call("DELETE", f"zones/{self.zone}/instances/{self.name}")
-            if wait:
-                self.compute.wait(op, self.zone)
+            self.compute.call("DELETE", f"zones/{self.zone}/instances/{self.name}")
         except GceError as e:
             if e.status != 404:
                 log(f"deleting {self.name} failed: {e.message}")
 
     def ssh(self, ip: str, command: str) -> str | None:
-        """command's output as the broker in the VM, or None if it could not be run."""
+        """command's output as the broker in the VM, or None if it could not be run; HostKeyError where
+        the VM presented a host key it did not publish (SEC-71)."""
         try:
             done = subprocess.run(
                 ["ssh", "-i", self.broker_key, "-p", str(self.ssh_port), "-o", "BatchMode=yes",
-                 "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
-                 "-o", "ConnectTimeout=10", "-o", "LogLevel=ERROR", f"{BROKER_USER}@{ip}", command],
+                 "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
+                 "-o", f"UserKnownHostsFile={self.known_hosts}", "-o", "GlobalKnownHostsFile=/dev/null",
+                 "-o", "CheckHostIP=no", "-o", "ConnectTimeout=10", "-o", "LogLevel=ERROR", f"{BROKER_USER}@{ip}", command],
                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.TimeoutExpired):
             return None
+        if done.returncode != 0 and "host key verification failed" in done.stderr.lower():
+            raise HostKeyError(f"{self.name} presented an SSH host key it did not publish: {done.stderr.strip()}")
         return done.stdout if done.returncode == 0 else None
 
     def agent_busy(self) -> bool:
         vm = self.vm
-        out = self.ssh(vm["ip"], PROBE) if vm else None
+        try:
+            out = self.ssh(vm["ip"], PROBE) if vm else None
+        except HostKeyError as e:
+            log(f"the idle watch's login was refused: {e}")
+            out = None
         try:
             return int((out or "0").strip() or 0) > 0
         except ValueError:
@@ -545,20 +632,26 @@ class Broker:
 
     def resume(self) -> None:
         """A VM of this run's already, in any zone (run.sh killed, the run resumed): keep it if the
-        keys it was made with are still here, else delete it."""
+        keys it was made with and its host keys are still here, else delete it."""
         listing = self.compute.get("aggregated/instances", filter=f"labels.{RUN_LABEL}={self.run_id}")
         inst = next((i for scope in (listing.get("items") or {}).values() for i in scope.get("instances", [])
                      if i.get("name") == self.name), None)
         if not inst:
             return
         self.zone = inst.get("zone", "").rsplit("/", 1)[-1]
-        if self.fresh_keys or inst.get("status") != "RUNNING":
+        try:
+            with open(self.known_hosts) as fh:
+                self.hostkeys = [" ".join(line.split()[1:3]) for line in fh if len(line.split()) >= 3]
+        except OSError:
+            self.hostkeys = []
+        ip = next((a.get("natIP") for n in inst.get("networkInterfaces", [])
+                   for a in n.get("accessConfigs", []) if a.get("natIP")), None)
+        if self.fresh_keys or not self.hostkeys or inst.get("status") != "RUNNING":
             log(f"deleting {self.name} left from before")
             self._delete_quietly()
             return
-        ip = next((a.get("natIP") for n in inst.get("networkInterfaces", [])
-                   for a in n.get("accessConfigs", []) if a.get("natIP")), None)
         if ip:
+            self._write_known_hosts(ip)
             created = inst.get("creationTimestamp")
             self._adopt(ip, datetime.datetime.fromisoformat(created).isoformat(timespec="seconds") if created else None)
             log(f"{self.name} kept from before")
@@ -724,15 +817,14 @@ def main(argv=None) -> int:
     broker = Broker(Compute(args.project, token, args.api), run_id=args.run_id, region=args.region,
                     machine_type=args.machine_type, image=args.image, disk_gb=args.disk_gb,
                     disk_type=args.disk_type, network=args.network, subnetwork=args.subnetwork,
-                    state_dir=args.state_dir, vm_service_account=args.vm_service_account, ssh_port=args.ssh_port,
+                    state_dir=args.state_dir, vm_service_account=args.vm_service_account,
+                    service_account=args.service_account, ssh_port=args.ssh_port,
                     items_file=args.items_file)
     try:
         broker.resume()
     except GceError as e:
-        print(f"gcp-vm: Compute Engine refused: {e.message}", file=sys.stderr)
-        return 2
-    except OSError as e:
-        print(f"gcp-vm: Compute Engine is not reachable at {args.api}: {e}", file=sys.stderr)
+        print(f"gcp-vm: {e.message if e.reason == 'unreachable' else 'Compute Engine refused: ' + e.message}",
+              file=sys.stderr)
         return 2
 
     sandbox = os.path.join(args.state_dir, "sandbox")

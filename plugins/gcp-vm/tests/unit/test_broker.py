@@ -1,4 +1,7 @@
 """plugins/gcp-vm/host/broker.py: the VM it makes, the quota it checks, when it deletes the VM."""
+import base64
+import hashlib
+import hmac
 import json
 import os
 import shlex
@@ -566,3 +569,205 @@ def test_relay_passes_a_half_close_on_and_still_carries_the_reply():
     assert client.recv(5) == b"reply"
     t.join(5)
     assert not t.is_alive()
+
+
+# --- SEC-69: the VM may not carry the broker's identity ------------------------------------
+
+def test_up_refuses_a_vm_carrying_the_brokers_own_account_before_listing_zones(make, gce):
+    b = make(vm_service_account="VMS@p.iam.gserviceaccount.com", service_account="vms@p.iam.gserviceaccount.com")
+    answer = b.up()
+    assert answer["error"] == "gce" and "may not carry the broker's identity" in answer["message"]
+    assert gce.calls == [] and b.vm is None
+
+
+def test_a_run_that_has_its_vm_gets_it_whatever_vm_auth_is(make, gce):
+    make().up()
+    again = make(vm_service_account="vms@p.iam.gserviceaccount.com", service_account="vms@p.iam.gserviceaccount.com")
+    again.resume()
+    assert again.up()["vm"]["name"] == "sandbox-vm-abc123"
+
+
+# --- SEC-70..SEC-72: the VM's host keys ------------------------------------------------------
+
+def test_up_turns_guest_attributes_on_and_learns_the_host_keys_before_logging_in(make, gce, tmp_path):
+    gce.hostkeys = ["ssh-ed25519 AAAAed", "ecdsa-sha2-nistp256 AAAAec"]
+    b = make(ssh_port=2222)
+    logins = []
+
+    def ssh(ip, command):
+        logins.append((ip, b.hostkeys[:], (tmp_path / "abc123" / "known_hosts").read_text()))
+        return ""
+    b.ssh = ssh
+    b.up()
+    meta = {i["key"]: i["value"] for i in gce.instances["sandbox-vm-abc123"]["metadata"]["items"]}
+    assert meta["enable-guest-attributes"] == "TRUE"
+    assert ("GET", "/projects/p/zones/europe-west4-a/instances/sandbox-vm-abc123/getGuestAttributes") in gce.calls
+    ip, keys, known = logins[0]
+    assert ip == "127.0.0.1" and keys == ["ssh-ed25519 AAAAed", "ecdsa-sha2-nistp256 AAAAec"]
+    assert [line.split()[1:] for line in known.splitlines()] == [k.split() for k in keys]
+    assert all(hashed_name_is(line.split()[0], "[127.0.0.1]:2222") for line in known.splitlines())
+    assert stat.S_IMODE((tmp_path / "abc123" / "known_hosts").stat().st_mode) == 0o600
+    assert b.handle({"op": "hostkeys"}) == {"hostkeys": ["ssh-ed25519 AAAAed", "ecdsa-sha2-nistp256 AAAAec"]}
+
+
+def hashed_name_is(field: str, host: str) -> bool:
+    """A known_hosts name hashed as `ssh-keygen -H` writes it (|1|salt|HMAC-SHA1(salt, host)) names host."""
+    salt, digest = (base64.b64decode(x) for x in field.removeprefix("|1|").split("|"))
+    return field.startswith("|1|") and hmac.new(salt, host.encode(), hashlib.sha1).digest() == digest
+
+
+def test_on_port_22_the_known_hosts_name_the_address_alone(make, tmp_path):
+    make().up()
+    [line] = (tmp_path / "abc123" / "known_hosts").read_text().splitlines()
+    assert hashed_name_is(line.split()[0], "127.0.0.1") and line.split(" ", 1)[1] == fake.GceState().hostkeys[0]
+
+
+def test_host_keys_never_published_delete_the_vm_within_five_minutes(make, gce, tmp_path):
+    gce.hostkeys = []
+    b = make()
+    real = b.compute.get
+
+    def later(path, **query):
+        b.clock.now += 100
+        return real(path, **query)
+    b.compute.get = later
+    answer = b.up()
+    assert answer["error"] == "gce" and "published no SSH host keys" in answer["message"]
+    assert gce.instances == {} and b.vm is None and not (tmp_path / "abc123" / "known_hosts").exists()
+
+
+def test_another_host_key_at_the_first_login_deletes_the_vm(make, gce, tmp_path):
+    b = make()
+
+    def refused(ip, command):
+        raise broker.HostKeyError("sandbox-vm-abc123 presented an SSH host key it did not publish")
+    b.ssh = refused
+    answer = b.up()
+    assert answer == {"error": "gce", "message": "sandbox-vm-abc123 presented an SSH host key it did not publish"}
+    assert gce.instances == {} and b.vm is None and b.hostkeys == []
+    assert not (tmp_path / "abc123" / "known_hosts").exists()
+
+
+def test_without_a_vm_there_are_no_host_keys(make, gce, tmp_path):
+    b = make()
+    assert b.handle({"op": "hostkeys"}) == {"hostkeys": []}
+    b.up()
+    b.down("asked to")
+    assert b.handle({"op": "hostkeys"}) == {"hostkeys": []} and not (tmp_path / "abc123" / "known_hosts").exists()
+
+
+@pytest.fixture
+def ran(make, monkeypatch):
+    """The broker's real ssh(), its subprocess.run stood in for: (broker, the argv it ran, set(result))."""
+    b = make()
+    del b.ssh
+    seen, result = [], {"code": 0, "out": "1\n", "err": ""}
+
+    def run(argv, **kw):
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, result["code"], result["out"], result["err"])
+    monkeypatch.setattr(broker.subprocess, "run", run)
+    return b, seen, result
+
+
+def test_the_brokers_ssh_takes_the_learnt_host_keys_alone(ran):
+    b, seen, _ = ran
+    assert b.ssh("10.0.0.1", "true") == "1\n"
+    argv = seen[0]
+    options = [argv[i + 1] for i, a in enumerate(argv) if a == "-o"]
+    assert "StrictHostKeyChecking=yes" in options and f"UserKnownHostsFile={b.known_hosts}" in options
+    assert "GlobalKnownHostsFile=/dev/null" in options
+    assert not any(o.startswith("StrictHostKeyChecking=no") or o == "UserKnownHostsFile=/dev/null" for o in options)
+
+
+def test_the_brokers_ssh_raises_on_another_host_key_and_is_none_on_other_failures(ran):
+    b, _, result = ran
+    result.update(code=255, out="", err="ssh: connect to host 10.0.0.1 port 22: Connection refused\n")
+    assert b.ssh("10.0.0.1", "true") is None
+    result.update(err="@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.\n")
+    with pytest.raises(broker.HostKeyError, match="host key it did not publish"):
+        b.ssh("10.0.0.1", "true")
+
+
+def test_the_idle_watch_counts_a_vm_with_another_host_key_as_idle(make):
+    b = make()
+    b.up()
+
+    def refused(ip, command):
+        raise broker.HostKeyError("another host key")
+    b.ssh = refused
+    assert b.agent_busy() is False
+
+
+# --- VM-84: a resumed run's VM and its host keys ---------------------------------------------
+
+def test_a_resumed_run_keeps_its_vm_and_host_keys(make, gce, tmp_path):
+    make().up()
+    again = make()
+    again.resume()
+    assert again.vm and again.hostkeys == fake.GceState().hostkeys
+    assert again.handle({"op": "hostkeys"}) == {"hostkeys": fake.GceState().hostkeys}
+
+
+def test_a_resumed_runs_vm_without_its_host_keys_is_deleted(make, gce, tmp_path):
+    make().up()
+    (tmp_path / "abc123" / "known_hosts").unlink()
+    again = make()
+    again.resume()
+    assert again.vm is None and gce.instances == {}
+
+
+# --- VM-120: a delete that fails on `vm down` ------------------------------------------------
+
+def test_down_whose_delete_is_refused_keeps_the_vm_and_names_googles_error(make, gce):
+    b = make()
+    b.up()
+    real = b.compute.call
+
+    def refuse(method, path, body=None, query=None):
+        if method == "DELETE":
+            raise broker.GceError("forbidden", "Required 'compute.instances.delete' permission", 403)
+        return real(method, path, body, query)
+    b.compute.call = refuse
+    answer = b.handle({"op": "down"})
+    assert answer["error"] == "gce" and "Required 'compute.instances.delete' permission" in answer["message"]
+    assert b.vm and b.handle({"op": "hostkeys"})["hostkeys"] and gce.instances
+
+
+def test_down_whose_delete_operation_fails_keeps_the_vm(make, gce):
+    b = make()
+    b.up()
+    real = b.compute.wait
+
+    def failed(op, zone):
+        if op["name"].startswith("delete-"):
+            op = {**op, "error": {"errors": [{"code": "RESOURCE_IN_USE", "message": "RESOURCE_IN_USE: in use"}]}}
+        return real(op, zone)
+    b.compute.wait = failed
+    answer = b.handle({"op": "down"})
+    assert answer["error"] == "gce" and "RESOURCE_IN_USE: in use" in answer["message"] and b.vm
+
+
+def test_down_of_a_vm_already_gone_is_done(make, gce):
+    b = make()
+    b.up()
+    gce.instances.clear()
+    assert b.handle({"op": "down"}) == {"vm": None} and b.vm is None
+
+
+# --- VM-121: Compute Engine out of reach -----------------------------------------------------
+
+def test_compute_engine_out_of_reach_is_a_gce_error(short_tmp):
+    s = socket.create_server(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()  # nothing listens there now
+    compute = broker.Compute("p", lambda: "t", f"http://127.0.0.1:{port}/compute/v1")
+    with pytest.raises(broker.GceError) as e:
+        compute.get("zones")
+    assert e.value.reason == "unreachable" and "Compute Engine is not reachable" in e.value.message
+
+
+def test_up_with_compute_engine_out_of_reach_answers_an_error(make, gce):
+    b = make()
+    b.compute.get = lambda *a, **k: (_ for _ in ()).throw(broker.GceError("unreachable", "Compute Engine is not reachable"))
+    assert b.handle({"op": "up"}) == {"error": "gce", "message": "Compute Engine is not reachable"}

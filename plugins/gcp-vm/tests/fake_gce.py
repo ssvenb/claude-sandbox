@@ -17,7 +17,9 @@ class GceState:
     ZONE_RESOURCE_POOL_EXHAUSTED. `fail_insert` is an operation error code the next insert ends
     with (QUOTA_EXCEEDED, ZONE_RESOURCE_POOL_EXHAUSTED), `refuse_insert` an HTTP error it is refused
     with at once (a missing permission); `ip` the address a VM gets. `require_os_login` is the
-    organization policy constraints/compute.requireOsLogin: an insert turning OS Login off is refused."""
+    organization policy constraints/compute.requireOsLogin: an insert turning OS Login off is refused.
+    `hostkeys` are the host keys a VM publishes as guest attributes (hostkeys/<type>) where its metadata
+    turns them on."""
 
     def __init__(self, ip: str = "127.0.0.1"):
         self.ip = ip
@@ -32,6 +34,7 @@ class GceState:
         self.fail_insert = ""
         self.refuse_insert: tuple[int, str, str] | None = None  # (status, reason, message) the next insert is refused with
         self.require_os_login = False
+        self.hostkeys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHostKeyOfTheFakeVm"]
         self.calls: list[tuple[str, str]] = []
         self.lock = threading.Lock()
 
@@ -78,6 +81,12 @@ class GceState:
             inst = self.instances.get(name)
             if inst is None:
                 return 404, {"error": {"code": 404, "message": f"{name} not found", "errors": [{"reason": "notFound"}]}}
+            if rest[4:] == ["getGuestAttributes"]:
+                meta = {i["key"]: i["value"] for i in (inst.get("metadata") or {}).get("items", [])}
+                found = [{"namespace": "hostkeys", "key": k.split()[0], "value": k.split()[1]} for k in self.hostkeys]
+                if meta.get("enable-guest-attributes") != "TRUE" or not found:
+                    return 404, {"error": {"code": 404, "message": "guestAttributes not found", "errors": [{"reason": "notFound"}]}}
+                return 200, {"queryPath": query.get("queryPath", ""), "queryValue": {"items": found}}
             if method == "DELETE":
                 del self.instances[name]
                 self._use(inst, -1)

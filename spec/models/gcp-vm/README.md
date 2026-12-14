@@ -28,8 +28,8 @@ stateDiagram-v2
     Checks --> Stopped : no serviceAccount, bad region, no project, credentialFile unreadable, bad vmAuth, no ssh (VM-111..VM-115, VM-97)
     Checks --> Stopped : run root not the user's directory (SEC-74)
     Checks --> Starting : earlier broker of the run stopped, broker started (VM-58), token as auth (VM-59)
-    Starting --> Stopped : no token, Compute Engine refuses, socket not there in 30 s; error holds the log (VM-116, VM-117)
-    Starting --> NoVM : socket mounted; sweep of orphans (VM-83); VM from before deleted (VM-84)
+    Starting --> Stopped : no token, Compute Engine refuses, socket not there in 30 s, error holds the log (VM-116, VM-117)
+    Starting --> NoVM : socket mounted, sweep of orphans (VM-83), VM from before deleted (VM-84)
     Starting --> Up : VM from before running, keys and host keys kept (VM-84)
 
     NoVM --> NoVM : vm down, exit 0 (VM-64)
@@ -38,11 +38,11 @@ stateDiagram-v2
     UpChecks --> NoVM : no zone UP, or zone list fails, exit 1 (VM-123, VM-121)
     UpChecks --> NoVM : machine type offered nowhere, exit 1 (VM-124)
     UpChecks --> Quota : zones UP by name, or all the region lists if refused (VM-67, VM-91)
-    Quota --> NoVM : no room, exit 3 (VM-65); check fails, exit 1 (VM-121)
+    Quota --> NoVM : no room, exit 3 (VM-65), check fails, exit 1 (VM-121)
     Quota --> Zone : room (VM-108)
     Zone --> Zone : zone out of the machine type: delete what was made, next zone (VM-68)
     Zone --> NoVM : every zone out of it, exit 4 (VM-70)
-    Zone --> NoVM : QUOTA_EXCEEDED exit 3 (VM-65); vmAuth refused exit 1 (VM-88); other exit 1 (VM-121); no other zone (VM-69)
+    Zone --> NoVM : QUOTA_EXCEEDED exit 3 (VM-65), vmAuth refused exit 1 (VM-88), other exit 1 (VM-121), no other zone (VM-69)
     Zone --> NoVM : not running, or no login, in 5 min: deleted, exit 1 (VM-119)
     Zone --> NoVM : host keys not learnt, or another presented: deleted, exit 1 (SEC-72)
     Zone --> Up : running, host keys from guest attributes (SEC-70), broker's login taken, exit 0 (VM-61)
@@ -56,7 +56,7 @@ stateDiagram-v2
     Up --> NoVM : probe login fails, VM gone or stopping (VM-126)
     Up --> Deleting : run ends (VM-81)
     NoVM --> Ended : run ends (VM-81)
-    Deleting --> Ended : deletion sent, broker exits; exit hook deletes the run's directory (SEC-73)
+    Deleting --> Ended : deletion sent, broker exits, exit hook deletes the run's directory (SEC-73)
     Ended --> [*]
     Stopped --> [*]
 ```

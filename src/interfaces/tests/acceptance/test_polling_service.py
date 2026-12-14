@@ -80,6 +80,10 @@ def poll(sb, short_tmp, monkeypatch):
     marks = sb.tmp / "marks"
     marks.mkdir()
     sb.env.update(PLUGIN_ROOT=str(root), SANDBOX_PROJECTS_DIR=str(sb.tmp), SANDBOX_POLL_IDLE="30", TMPDIR=str(short_tmp))
+    auth = sb.tmp / "auth.json"
+    auth.write_text("{}")
+    auth.chmod(0o600)
+    sb.env["SANDBOX_AUTH_FILE"] = str(auth)  # the service's and every client's alike
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         sb.env.pop(name, None)
     started = []
@@ -147,6 +151,14 @@ def gone(pid: int) -> bool:
     except (OSError, IndexError):
         return True
     return state == "Z"
+
+
+def ended(reader) -> bool:
+    """Whether the service ended the connection: nothing more comes, or it was reset."""
+    try:
+        return reader.readline() == b""
+    except ConnectionResetError:
+        return True
 
 
 # --- POLL-03, POLL-27: what is polled, and until when -----------------------------------------------
@@ -595,7 +607,7 @@ def test_POLL_22_a_client_of_another_settings_directory_is_refused_naming_both_a
         conn.sendall(json.dumps({"v": 1, "op": "get", "args": {"project": poll.project}}).encode() + b"\n")
     except OSError:
         pass
-    assert reader.readline() == b""
+    assert ended(reader)
     conn.close()
 
 
@@ -830,7 +842,7 @@ def test_SEC_44_a_request_line_over_1_MiB_is_refused_and_the_connection_ended(po
         conn.sendall(json.dumps({"v": 1, "op": "get", "args": {"project": poll.project}}).encode() + b"\n")
     except OSError:
         pass
-    assert reader.readline() == b""
+    assert ended(reader)
     conn.close()
 
 

@@ -169,6 +169,8 @@ class Compute:
                 err = {}
             reason = next((x.get("reason", "") for x in err.get("errors", [])), "")
             raise GceError(reason, err.get("message") or f"HTTP {e.code}", e.code) from None
+        except TimeoutError as e:  # no answer in TIMEOUT: Google may hold a `wait` longer (2 minutes)
+            raise GceError("timeout", f"Compute Engine did not answer within {TIMEOUT}s: {e}") from None
         except (OSError, http.client.HTTPException) as e:
             raise GceError("unreachable", f"Compute Engine is not reachable at {self.base}: {e}") from None
 
@@ -176,9 +178,14 @@ class Compute:
         return self.call("GET", path, query=query or None)
 
     def wait(self, op: dict, zone: str) -> None:
-        """Until the zone operation op is done; its error raised."""
+        """Until the zone operation op is done; its error raised. A `wait` Google holds past the
+        client's time-out is not done yet: it is asked again."""
         while op.get("status") != "DONE":
-            op = self.call("POST", f"zones/{zone}/operations/{op['name']}/wait")
+            try:
+                op = self.call("POST", f"zones/{zone}/operations/{op['name']}/wait")
+            except GceError as e:
+                if e.reason != "timeout":
+                    raise
         if err := _operation_error(op):
             raise err
 

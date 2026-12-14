@@ -771,3 +771,51 @@ def test_up_with_compute_engine_out_of_reach_answers_an_error(make, gce):
     b = make()
     b.compute.get = lambda *a, **k: (_ for _ in ()).throw(broker.GceError("unreachable", "Compute Engine is not reachable"))
     assert b.handle({"op": "up"}) == {"error": "gce", "message": "Compute Engine is not reachable"}
+
+
+class SlowDelete(fake.GceState):
+    """A delete whose operation's first `wait` Google holds past the client's time-out."""
+
+    def __init__(self):
+        super().__init__()
+        self.waits = 0
+
+    def answer(self, method, path, body, query):
+        if method == "POST" and "/operations/delete-" in path:
+            self.waits += 1
+            if self.waits == 1:
+                threading.Event().wait(1.0)  # time.sleep is stubbed by make
+            return 200, {"name": path.split("/")[-2], "status": "DONE"}
+        status, out = super().answer(method, path, body, query)
+        if method == "DELETE" and status == 200:
+            out = {**out, "status": "RUNNING"}
+        return status, out
+
+
+def test_down_whose_delete_outlasts_a_wait_call_waits_on_and_is_done(make, monkeypatch):
+    """VM-64, not VM-120: Google holds `operations/wait` up to 2 minutes, past the client's time-out:
+    the delete is slow, not failed."""
+    monkeypatch.setattr(broker, "TIMEOUT", 0.3)
+    slow = SlowDelete()
+    server = fake.Server(slow)
+    try:
+        b = make()
+        b.compute = fake.InMemory(slow, broker.GceError)
+        b.up()
+        b.compute = broker.Compute(fake.PROJECT, lambda: "fake-token", server.url)
+        assert b.handle({"op": "down"}) == {"vm": None}
+        assert b.vm is None and slow.instances == {} and slow.waits == 2
+    finally:
+        server.shutdown()
+
+
+def test_a_call_without_an_answer_in_time_is_a_timeout(monkeypatch):
+    monkeypatch.setattr(broker, "TIMEOUT", 0.2)
+    s = socket.create_server(("127.0.0.1", 0))  # listens, never answers
+    try:
+        compute = broker.Compute("p", lambda: "t", f"http://127.0.0.1:{s.getsockname()[1]}/compute/v1")
+        with pytest.raises(broker.GceError) as e:
+            compute.get("zones")
+        assert e.value.reason == "timeout"
+    finally:
+        s.close()

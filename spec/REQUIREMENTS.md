@@ -1568,7 +1568,7 @@ resource.name.extract("/disks/{name}").startsWith("sandbox-vm-")
 ### agent-status
 
 - **AST-01** The agent-status plugin shall run only for the `claude` agent.
-- **AST-02** Where the agent-status plugin is enabled, it shall tell the terminal `run.sh` runs in the agent's status as the iTerm2/WezTerm user variable `agent_status`: `working` once a prompt or a tool call starts, `question` while a question (`AskUserQuestion`, `ExitPlanMode`) or a permission prompt waits on the user, `idle` once the agent stops.
+- **AST-02** Where the agent-status plugin is enabled, it shall tell the terminal `run.sh` runs in the agent's status as the iTerm2/WezTerm user variable `agent_status`: `working` once a prompt or a tool call other than a question starts, `question` while a question (`AskUserQuestion`, `ExitPlanMode`) or a permission prompt waits on the user, `idle` once the agent stops.
 - **AST-06** If the agent-status plugin cannot tell the terminal the agent's status (no terminal, a failed write), then it shall print nothing and leave the agent undisturbed.
 - **AST-03** Where `webhook` (a URL matching `https?://\S+`) is set, when a session the web UI runs turns idle (nothing left running in the background, as its dot shows) or waits on the user's answer, the agent-status plugin shall send the webhook a JSON POST with a link to the session, except for the idle its start-up ends in.
 - **AST-04** Where `webhookType` is `generic` (the default), the webhook body shall be `{text, content, project, run_id, status, url}`, its `status` `idle` or `question`, and its `text` and `content` naming the project, the RUN_ID and the status, with the link.
@@ -1629,6 +1629,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-38** The gcp-vm plugin's model shall name as its modelled sections REQUIREMENTS.md's Plugins › gcp-vm, › gcp-vm › VM and agent tools, › gcp-vm › Broker, › gcp-vm › Zones, › gcp-vm › Web UI, › gcp-vm › SSH, › gcp-vm › VM lifetime, › gcp-vm › VM service account and › gcp-vm › Setup and required permissions, and SECURITY.md's Plugins › gcp-vm.
 - **SPEC-43** The dev-server plugin's model shall name as its modelled sections REQUIREMENTS.md's Plugins › dev-server, › dev-server › In the sandbox, › The demo container, › Which roles get a demo, › One demo per branch and › Host access, and SECURITY.md's Plugins › dev-server.
 - **SPEC-44** The workspace plugins' model shall name as its modelled sections REQUIREMENTS.md's Plugins › git-workspace, › vs-code and › project-setup.
+- **SPEC-45** The small plugins' model shall name as its modelled sections REQUIREMENTS.md's Plugins › ca-certs, › netbird, › agent-status, › data-mounts and › virtualization, and SECURITY.md's Plugins › virtualization.
 - **SPEC-10** When a pull request changes REQUIREMENTS.md, SECURITY.md, a model, the model check's code or its workflow, CI shall run the model check, and on no other pull request.
 - **SPEC-11** If the model check fails, then CI shall fail the pull request's check.
 - **SPEC-23** If the solver has not answered a query within 60 seconds, then the model check shall stop it and fail, naming the query's requirement IDs.

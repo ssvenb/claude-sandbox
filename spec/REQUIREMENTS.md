@@ -929,21 +929,30 @@ A plugin's host side is its `plugin.py` alone: the sandbox runs no plugin's `hos
 ### ca-certs
 
 - **CA-01** The ca-certs plugin shall be off by default and available for any agent.
-- **CA-02** Where the ca-certs plugin is enabled, it shall install the host's extra root CAs (or those in `$CA_CERTS_DIR`) into the container's trust store, so HTTPS from inside the sandbox verifies like it does on the host.
-- **CA-03** Where the ca-certs plugin is enabled, it shall set `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` in the container.
+- **CA-02** Where the ca-certs plugin is enabled, it shall install every certificate, PEM or DER, of its certificates directory (`$CA_CERTS_DIR`, default `/usr/local/share/ca-certificates`) into the container's trust store and the image build's, so HTTPS from inside the sandbox and during `docker build` verifies like it does on the host.
+- **CA-03** Where the ca-certs plugin is enabled, it shall set `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` in the container to its trust store's bundle, `/etc/ssl/certs/ca-certificates.crt`.
+- **CA-04** If the ca-certs plugin's certificates directory is not a directory, or holds no file that openssl reads as a certificate, then the ca-certs plugin shall stop the run with an error message naming the directory.
+- **CA-05** If a file of the certificates directory is no certificate that openssl reads as PEM or DER, then the ca-certs plugin shall skip it with a warning naming the file and install the others.
 
 ### netbird
 
 - **NB-01** The netbird plugin shall be off by default and available for any agent.
-- **NB-02** Where the netbird plugin is enabled, it shall install the NetBird client and enrol the container as its own peer named `sandbox-<RUN_ID>`, adding `NET_ADMIN` and `/dev/net/tun` to the container.
+- **NB-02** Where the netbird plugin is enabled, it shall install the NetBird client and enrol the container as its own peer, named by its `hostname` (`NB_HOSTNAME`, default `sandbox-<RUN_ID>`), adding `NET_ADMIN` and `/dev/net/tun` to the container.
+- **NB-07** If the netbird plugin is enabled and the host has no `/dev/net/tun`, then the netbird plugin shall stop the run with an error message naming `/dev/net/tun`.
 - **NB-03** Where the netbird plugin uses a `netbird-pat` authentication (`NB_AUTH`), the host shall mint a single-use, ephemeral setup key for each run, expiring after `keyExpiry` seconds (default 600) and joining only the configured `groups`.
+- **NB-08** If the netbird plugin uses a `netbird-pat` authentication and its `groups` is not a list of one or more group names or IDs, then the netbird plugin shall stop the run with an error message naming `.plugins["netbird"].groups`.
+- **NB-09** If the netbird plugin uses a `netbird-pat` authentication and its `keyExpiry` is not a whole number from 60 to 86400, then the netbird plugin shall stop the run with an error message naming `NB_KEY_EXPIRY`.
+- **NB-10** If the management server, asked with a `netbird-pat`, does not list its groups, has none of a name or ID in `groups`, or creates no setup key, then the netbird plugin shall stop the run with an error message naming the server and what failed.
 - **NB-04** Where the netbird plugin uses a `netbird-pat` authentication, the PAT shall never enter the container.
-- **NB-05** When a run using a `netbird-pat` authentication ends, fails or is interrupted (SIGINT, SIGTERM, SIGHUP), the host shall delete the run's setup key and the run's peer.
+- **NB-11** Where the netbird plugin uses a `netbird-pat` authentication, the host shall send the PAT to the management server's REST API (`<managementUrl>/api`, NetBird Cloud's by default) alone, following no redirect.
+- **NB-05** When a run using a `netbird-pat` authentication ends, fails or is interrupted (SIGINT, SIGTERM, SIGHUP), the host shall delete the run's setup key and every peer of the run's peer name (NB-02), and, where one of those deletions fails, warn naming it and go on with the next, failing nothing.
 
   Note: the teardown is a Python exit hook in the run's own process, the only one that holds the PAT (NB-04), so like
   every such hook it does not run where that process is killed with SIGKILL (PLG-20's note). What is left then is bounded: the setup key is single-use and expires after
   `keyExpiry` seconds (NB-03), and the peer is ephemeral, which NetBird removes once it is offline.
 - **NB-06** Where the netbird plugin uses a `netbird-setup-key` authentication (the weaker fallback), the plugin shall pass the key into the container as is, where it is readable and reusable by the agent while valid.
+- **NB-12** If the container fails to enrol as a NetBird peer, then the netbird plugin shall go on with the run without the mesh and brief the agent that the mesh's hosts are not reachable.
+- **NB-13** When the container has enrolled as a NetBird peer, the netbird plugin shall brief the agent on its peer name and that the mesh's hosts are reachable by their NetBird names as far as NetBird's access policies allow.
 
 ### token-auth
 
@@ -1118,18 +1127,24 @@ says how the proxy authenticates (UPX-04, UPX-37, UPX-13):
 
 - **GW-01** The git-workspace plugin shall be available for any agent and run when its repo or another of its settings is set (in the project's file or its project group's settings).
 - **GW-02** The git-workspace plugin shall clone the project's repo into `/workspace` with whatever credentials the run has.
-- **GW-03** Where the project has no repo, the git-workspace plugin shall put the empty repo the sandbox started in `/workspace` on the run's branch.
-- **GW-04** The git-workspace plugin shall create a per-run branch named after the agent (or `$BRANCH_PREFIX`) and the date.
-- **GW-05** Where `run.sh --branch` names an existing branch (`RUN_BRANCH`, e.g. a pull request's), the git-workspace plugin shall work on that branch.
+- **GW-03** Where the project has no repo and `run.sh --branch` names no branch, the git-workspace plugin shall put the empty repo the sandbox started in `/workspace` on the run's own branch (GW-04), unless that repo has commits already (a resumed run's).
+- **GW-18** If `run.sh --branch` names a branch while the project has no repo, then the git-workspace plugin shall stop the run with an error message saying that the project has no repo to have the branch.
+- **GW-04** The git-workspace plugin shall name a run's own branch `<prefix>/<yyyymmdd>-<RUN_ID>`, where `<yyyymmdd>` is the day the run was created and `<prefix>` is the project group's `branchPrefix`, else the agent's own branch prefix, else the agent's name.
+- **GW-05** Where `run.sh --branch` names an existing branch (`RUN_BRANCH`, e.g. a pull request's) and the project has a repo, the git-workspace plugin shall check out origin's branch of that name and work on it, whether the run is new or resumed.
+- **GW-19** If `run.sh --branch` names a branch that origin does not have, then the git-workspace plugin shall stop the run with an error message naming the branch.
 - **GW-11** Where `run.sh --branch` names an existing branch, the branch guard shall let the agent push it.
-- **GW-06** The git-workspace plugin shall set the agent's commit identity.
-- **GW-07** When asked to resume, the git-workspace plugin shall give the agent a resume briefing.
+- **GW-06** The git-workspace plugin shall set the agent's commit identity to the project group's `userName` and `userEmail`, and where one is unset, to the group's `branchPrefix` and `<branchPrefix>@sandbox.local` where the group sets a `branchPrefix`, else to the agent's own name and email.
+- **GW-07** When a run of a project with a repo is resumed, `run.sh --branch` names no branch and origin has a branch `<prefix>/<yyyymmdd>-<RUN_ID>` of the run's RUN_ID, the git-workspace plugin shall check that branch out and brief the agent that it resumes the run on it, naming the branch's open pull request where it has one.
+- **GW-20** When a run of a project with a repo is resumed, `run.sh --branch` names no branch and origin has no branch of the run's RUN_ID (it never pushed), the git-workspace plugin shall start the run's own branch afresh, as for a new run (GW-04, GW-09).
 - **GW-08** The git-workspace plugin shall brief the agent on where the clone is, on which branch, and where its work lands (the core's `TARGET_BRANCH`, a role's `targetBranch` for the project's group), and nothing of what to do with it (commit, push, open a pull request are the role's briefing's to say, as `examples/roles/coder.json` does).
-- **GW-09** Where the project sets no `baseBranch`, the git-workspace plugin shall cut the run's branch from the target branch.
-- **GW-10** Where `branchGuard` is on (default on), the git-workspace plugin shall install a git `pre-push` hook that, for every agent, pushes nothing but the run's branch.
+- **GW-09** Where the project sets no `baseBranch`, the git-workspace plugin shall cut the run's own branch from origin's branch of the run's target branch (SET-13), or, where that names `{branch}` (SET-16), from the repo's default branch.
+- **GW-21** Where the project sets `baseBranch`, the git-workspace plugin shall cut the run's own branch from origin's branch of that name.
+- **GW-22** If the branch a run's own branch is to be cut from (GW-09, GW-21) is not on origin, then the git-workspace plugin shall stop the run with an error message naming that branch.
+- **GW-10** Where `branchGuard` is on (default on), the git-workspace plugin shall install a git `pre-push` hook that, for every agent, rejects a push of any ref but the run's branch, naming the run's branch.
+- **GW-23** Where the branch guard is on, its hooks shall run the repository's own hook of the same name (its `core.hooksPath`'s, else `.git/hooks`'), where it has one, once their own checks pass.
 - **GW-12** Where the branch guard is on and the run has push paths (`PUSH_PATHS`, glob patterns in which `*` matches within a directory and `**` any number of directories), the branch guard's `pre-push` hook shall reject a push that changes a path matching none of the patterns.
 - **GW-13** The branch guard shall count as changed every path a push adds, edits or deletes, and both the old and the new path of a rename.
-- **GW-14** For a branch the remote has, the branch guard shall take the changes against what the remote branch has; for a new branch, against the branch it was cut from.
+- **GW-14** For a branch the remote has, the branch guard shall take the changes against what the remote branch has; for a new branch, against its merge base with the branch it was cut from (else with origin's default branch), and where it has neither, count every path of the pushed commit as changed.
 - **GW-15** When the branch guard rejects a push for its paths, it shall name every changed path outside the patterns.
 - **GW-16** Where the branch guard is on and the run has denied push paths (`PUSH_DENIED_PATHS`, glob patterns as GW-12's), the branch guard's `pre-push` hook shall reject a push that changes a path matching any of them, whether or not the path matches a push path.
 - **GW-17** When the branch guard rejects a push for its denied paths, it shall name every changed path that matches one of them.
@@ -1155,26 +1170,33 @@ says how the proxy authenticates (UPX-04, UPX-37, UPX-13):
 - **PS-02** The project-setup plugin shall build the project's tools into the image at `docker build`, so that a change to them rebuilds the image.
 - **PS-03** Where `.node` is set to a major (`"22"`) or an exact release (`"22.13.0"`), the project-setup plugin shall install that Node.js from nodejs.org into `/opt/node`, on the agent's PATH.
 - **PS-04** Where `.node` is unset, the agent's shell shall have no `node`, `npm` or `npx`.
-- **PS-05** If `.npm` is set while `.node` is unset, then the project-setup plugin shall refuse it.
+- **PS-05** If `.npm` lists packages while `.node` is unset, then the project-setup plugin shall stop the run with an error message saying that npm packages need `.node`.
+- **PS-10** If `.node` is not a major or an exact release (PS-03), `.tools` is not a list of PS-06's recipes, one of `.apt`, `.npm` and `.pip` is not a list of package names (each only of letters, digits and `@._+:/~^=<>*-`), or `.setup` is not a list of strings, then the project-setup plugin shall stop the run with an error message naming the setting.
 - **PS-06** The project-setup plugin shall install the recipes listed in `.tools` (`python-pip`, `terraform`, `ruff`, `chromium` — the Debian browser Claude's Playwright MCP drives — and `playwright`, its own Chromium in `/ms-playwright`): all of them when `.tools` is unset, none for `[]`.
 - **PS-07** The project-setup plugin shall install the packages listed in `.apt`, `.npm` (global) and `.pip`.
-- **PS-08** When the sandbox boots, the project-setup plugin shall run the `.setup` shell commands (installing dependencies, building) as the agent user in the provisioned `/workspace`, at every boot.
+- **PS-08** When the sandbox boots, the project-setup plugin shall run the `.setup` shell commands (installing dependencies, building) as the agent user in the provisioned `/workspace`, in order, at every boot.
+- **PS-11** If a `.setup` command fails, then the project-setup plugin shall go on with the next one and with the boot, and brief the agent on each command that failed, with its exit status, and each that succeeded.
+- **PS-12** When every `.setup` command has succeeded, the project-setup plugin shall brief the agent that they ran at boot and are not to be repeated unless something is missing.
+- **PS-13** Where `.node` is unset and a `.setup` command calls `node`, `npm`, `npx`, `pnpm`, `yarn` or `corepack`, the project-setup plugin shall warn at the run's start, naming `.node`, and go on.
+- **PS-14** If the Node.js release `.node` names has no build for the image's architecture, or its archive does not match the release's `SHASUMS256.txt`, then the image build shall fail with an error message saying which.
 - **PS-09** The core image shall have only what a fresh Debian (trixie) has, plus `jq`, and a Node.js of the sandbox's own in `/opt/sandbox-node`, off the agent's PATH, which the agent's CLI, its chat bridge and its MCP servers run on.
 
 ### dev-server
 
 - **DEV-01** The dev-server plugin shall be available for any agent.
-- **DEV-02** If nothing is configured, then the dev-server plugin shall do nothing.
+- **DEV-02** If the project's `.plugins["dev-server"].command` is unset or empty, then the dev-server plugin shall start no server in the sandbox, no demo container, and give the agent no `dev-server` MCP tools.
 - **DEV-93** If the project's `.plugins["dev-server"].run` is `false` (default `true`), then the dev-server plugin shall start neither the project's server in the sandbox (DEV-51) nor a demo container (DEV-54): for a project whose code an agent must only read, never run.
 - **DEV-94** If the project's `.plugins["dev-server"].run` is set to anything but `true` or `false`, then the dev-server plugin's host stage shall refuse the run and the web UI server shall refuse to save the project, naming `.plugins["dev-server"].run`.
+- **DEV-97** If the project's `.plugins["dev-server"].port` is set to anything but a whole number from 1 to 65535, then the dev-server plugin's host stage shall refuse the run, naming `.plugins["dev-server"].port`, whether or not the run has a demo.
+- **DEV-98** If the project's `.plugins["dev-server"].demoSetup` is set to anything but a list of strings, then the dev-server plugin's host stage shall refuse the run, naming `.plugins["dev-server"].demoSetup`, whether or not the run has a demo.
 
 The plugin runs the project's server (`.plugins["dev-server"].command`) in the sandbox, unpublished, for the agent's own checks, and, for a run with a demo (DEV-74), a second time in a demo container beside the sandbox, published for the user. See [Dev server: implementation](ARCHITECTURE.md#dev-server-implementation).
 
 #### In the sandbox
 
 - **DEV-50** The sandbox shall publish no ports: nothing the sandbox listens on shall be reachable from the host.
-- **DEV-51** Where the dev-server plugin is enabled, the dev-server plugin shall run the project's server (`.plugins["dev-server"].command`) in the sandbox at every boot, in `/workspace`, after `project-setup` has run, unpublished (DEV-50), for the agent's own checks.
-- **DEV-52** The dev-server plugin shall give the agent `dev-server` MCP tools `status`, `start`, `stop`, `restart` and `log` to control the in-sandbox server.
+- **DEV-51** Where the dev-server plugin is enabled, its `command` is set and its `run` is not `false` (DEV-93), the dev-server plugin shall run the project's server (`.plugins["dev-server"].command`) in the sandbox at every boot, in `/workspace`, after `project-setup` has run, unpublished (DEV-50), for the agent's own checks.
+- **DEV-52** Where the dev-server plugin runs the project's server in the sandbox (DEV-51), the dev-server plugin shall give the agent `dev-server` MCP tools `status`, `start`, `stop`, `restart` and `log` to control the in-sandbox server.
 - **DEV-53** The dev-server plugin shall provide the command `/opt/plugins/dev-server/bin/sandbox-server start|stop|restart|status|log` in the sandbox, with the same effect as the MCP tools, usable from the sandbox's shell.
 
 #### The demo container
@@ -1186,13 +1208,14 @@ The plugin runs the project's server (`.plugins["dev-server"].command`) in the s
                                "demoSetup": ["./scripts/seed-demo-data"] } } }
 ```
 
-- **DEV-55** Where `demoSetup` is set, the dev-server plugin shall run the `demoSetup` commands once in the demo container before the server command (for what the demo needs and the sandbox must not have, e.g. its own credentials, seed data).
+- **DEV-55** Where `demoSetup` is set, the dev-server plugin shall run the `demoSetup` commands in order, once each time the demo container starts, in its `/workspace` once the checkout is there, before the server command first starts (for what the demo needs and the sandbox must not have, e.g. its own credentials, seed data).
+- **DEV-99** If a `demoSetup` command fails, then the dev-server plugin shall warn in the demo container's output, naming the command, and go on with the next one and the server command.
 - **DEV-56** The dev-server plugin shall run in the demo container the same `command` as in the sandbox.
-- **DEV-57** When a file the agent edits changes, the dev-server plugin shall restart the demo server, except for changes under `.git`, `node_modules`, `.venv`, `__pycache__` or `dist`.
+- **DEV-57** When a file under the demo container's `/workspace` changes, the dev-server plugin shall restart the demo server, except for a file under a directory named `.git`, `node_modules`, `.venv`, `__pycache__` or `dist`, at any depth.
 - **DEV-58** While the demo server is not running, the dev-server plugin shall try to start it again every 10 seconds.
 - **DEV-59** The dev-server plugin shall publish the demo container's `port` on the host at a free port, on the address the web UI listens on (`SANDBOX_WEB_BIND`; `127.0.0.1` for a run started from a terminal; `127.0.0.1` under `serve-oauth.py`, whose links are the web UI's subdomains, see [Web UI](#web-ui)).
 - **DEV-60** The dev-server plugin shall show the published demo port as a button in the run's chat, and on the dashboard as a **demo** tag on the heading of the run's branch (WEB-229).
-- **DEV-61** When the run ends, the dev-server plugin shall remove the demo container with it.
+- **DEV-61** When the run's container is gone (PLG-20), the dev-server plugin shall remove the demo container and take its button and tag (DEV-60) away.
 
   Note: the removal is a Python exit hook, so it does not run where the run's process is killed with SIGKILL (PLG-20's
   note): the run's container keeps running, so the demo container stays up at least until that container is removed,
@@ -1207,7 +1230,7 @@ The plugin runs the project's server (`.plugins["dev-server"].command`) in the s
 
 #### Which roles get a demo
 
-- **DEV-74** Where the run's role has `demo` on (a switch at the top of the role in `roles.json`, beside its `label`, for every project group alike) and the project's `.plugins["dev-server"]` sets `command` and `port` and does not set `run` to `false` (DEV-93), the run shall have a demo: the dev-server plugin shall start its demo container (DEV-54).
+- **DEV-74** Where the run's role has `demo` on (a switch at the top of the role in `roles.json`, beside its `label`, for every project group alike), the dev-server plugin is enabled for the run and the project's `.plugins["dev-server"]` sets `command` and `port` and does not set `run` to `false` (DEV-93), the run shall have a demo: the dev-server plugin shall start its demo container (DEV-54).
 - **DEV-75** Where the run's role has `demo` off or unset (the default), or the run has no role, the dev-server plugin shall start no demo container for the run, and run the project's server in the sandbox alone (DEV-51).
 - **DEV-76** If a role's `demo` is set to anything but `true` or `false`, then the web UI server shall refuse to save the role and run.sh shall refuse the run, naming the role and `demo`.
 - **DEV-77** When a stopped run is resumed, the sandbox shall decide whether it has a demo by its role's `demo` and the project's dev-server `run`, `command` and `port` (DEV-74) as they are at the resume, not at its start.
@@ -1229,7 +1252,7 @@ The plugin runs the project's server (`.plugins["dev-server"].command`) in the s
 - **DEV-89** The sandbox shall start a session without a demo (DEV-75) on any branch whoever holds that branch's demo lock, and give it no lock.
 - **DEV-90** When the session holding a branch's demo lock ends (stopped, deleted, its agent ended, it failed), the sandbox shall free the lock once the session's demo container is removed (DEV-61).
 - **DEV-91** If the session holding a branch's demo lock is no longer running (the session list shows it ended, or its container is gone: a crash, a reboot), then the sandbox shall treat the lock as free, so that no lock outlives its session.
-- **DEV-92** When a session with a demo starts, the dev-server plugin shall remove every demo container (`sandbox-demo-<RUN_ID>`) whose run has no running session left.
+- **DEV-92** When a session with a demo starts, the dev-server plugin shall remove every demo container (`sandbox-demo-<RUN_ID>`) whose run's own container (`sandbox-<RUN_ID>`) is not running.
 
 #### Host access
 
@@ -1544,25 +1567,28 @@ resource.name.extract("/disks/{name}").startsWith("sandbox-vm-")
 ### agent-status
 
 - **AST-01** The agent-status plugin shall run only for the `claude` agent.
-- **AST-02** Where the agent-status plugin is enabled, it shall tell the terminal `run.sh` runs in whether the agent is working, idle or waiting on a question (an iTerm2/WezTerm user variable).
-- **AST-03** Where `webhook` (a URL matching `https?://\S+`) is set, the agent-status plugin shall send a JSON POST, with a link to the session, when a session the web UI runs goes idle (nothing left running in the background, as its dot shows) or needs the user.
-- **AST-04** Where `webhookType` is `generic` (the default), the webhook body shall be `{text, content, project, run_id, status, url}`.
+- **AST-02** Where the agent-status plugin is enabled, it shall tell the terminal `run.sh` runs in the agent's status as the iTerm2/WezTerm user variable `agent_status`: `working` once a prompt or a tool call starts, `question` while a question (`AskUserQuestion`, `ExitPlanMode`) or a permission prompt waits on the user, `idle` once the agent stops.
+- **AST-06** If the agent-status plugin cannot tell the terminal the agent's status (no terminal, a failed write), then it shall print nothing and leave the agent undisturbed.
+- **AST-03** Where `webhook` (a URL matching `https?://\S+`) is set, when a session the web UI runs turns idle (nothing left running in the background, as its dot shows) or waits on the user's answer, the agent-status plugin shall send the webhook a JSON POST with a link to the session, except for the idle its start-up ends in.
+- **AST-04** Where `webhookType` is `generic` (the default), the webhook body shall be `{text, content, project, run_id, status, url}`, its `status` `idle` or `question`, and its `text` and `content` naming the project, the RUN_ID and the status, with the link.
 - **AST-05** Where `webhookType` is `google-chat`, the webhook body shall be `{text}` alone.
 
 ### data-mounts
 
-- **DM-01** Where the data-mounts plugin is enabled, it shall mount the project's persistent data directory `~/.local/share/claude-sandbox/data/<project>` on the host at `/data`, so files survive from one session to the next.
-- **DM-02** Where `readOnly` is on (default off), the data-mounts plugin shall let the agent read `/data` but not change it.
+- **DM-01** Where the data-mounts plugin is enabled, it shall mount the project's persistent data directory `${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data/<project>` on the host, made where it is missing, at `/data`, so files survive from one session to the next; `<project>` is the project file's name without `.json`, else the repo's name without `.git`, else `repo`.
+- **DM-02** Where `readOnly` is `true` (default `false`), the data-mounts plugin shall let the agent read `/data` but not change it.
 - **DM-03** While `readOnly` is off, anything the agent writes to `/data` shall land on the host as the user.
 
 ### virtualization
 
 - **VIRT-01** The virtualization plugin shall run when one of its switches is set, as a project's need: whatever role a session takes, it has them.
 - **VIRT-02** Where `docker` is on (default off), the virtualization plugin shall install Docker Engine, CLI, compose and buildx with a daemon of the sandbox's own, running the sandbox under the host's Sysbox runtime (`sysbox-runc`), never the host's socket, so the agent sees neither the host's containers nor another sandbox's.
-- **VIRT-03** If `docker` is on and the host lacks the Sysbox runtime, then the sandbox shall refuse to start.
+- **VIRT-03** If `docker` is on and the host's Docker does not list the Sysbox runtime (`sysbox-runc`) or does not answer, then the virtualization plugin shall stop the run with an error message saying that Docker needs the Sysbox runtime.
+- **VIRT-08** If `docker` is on and the sandbox's own Docker daemon exits, or does not answer within 30 s of its start, then the virtualization plugin shall warn, naming `/var/log/dockerd.log`, and go on with the boot.
 - **VIRT-05** Where `kvm` is on (default off), the virtualization plugin shall pass the host's `/dev/kvm` through.
 - **VIRT-07** Where `kvm` is on, the virtualization plugin shall ship QEMU.
-- **VIRT-06** If `kvm` is on and the host lacks `/dev/kvm`, then the sandbox shall refuse to start.
+- **VIRT-06** If `kvm` is on and the host has no character device `/dev/kvm`, then the virtualization plugin shall stop the run with an error message naming `/dev/kvm`.
+- **VIRT-09** Where `kvm` is on, the virtualization plugin shall let the agent user open `/dev/kvm`, by membership of a group of the device's group ID on the host, and brief the agent that KVM and QEMU are there.
 
 ## The requirements' formal model
 

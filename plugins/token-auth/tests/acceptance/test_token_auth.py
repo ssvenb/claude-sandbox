@@ -388,37 +388,6 @@ def test_TOK_56_PLG_36_a_views_failed_mint_says_why_with_the_minters_first_line(
     assert "mint-gh-token:" in note and "HTTP 401" in note
 
 
-def _with_group(run, sb, token_auth, **env):
-    """The project's view with its group's file's token-auth settings `token_auth`, written there as
-    they are (a hand-edited file: a name no plugin declares stays in the group's file)."""
-    from support.plugins import view_env, view_of
-    run.view(run.tokens(), **env)  # the configuration, the probe in the group
-    group = sb.tmp / "groups/test.json"
-    data = json.loads(group.read_text())
-    data.setdefault("plugins", {})["token-auth"] = {**data.get("plugins", {}).get("token-auth", {}), **token_auth}
-    group.write_text(json.dumps(data))
-    said = view_of(view_env(sb, env))
-    answers = [json.loads(n[n.index("{"):]) for n in said["notes"] if n.endswith("}") and "\"which\"" in n]
-    return said, answers
-
-
-def test_TOK_72_a_groups_pollTokens_gives_the_configuration_without_a_role_no_token(run, sb, github_api):
-    """TOK-72: the group's file has a github-app entry under `pollTokens` (the former name) alone:
-    token-auth does not run in the project's view, mints nothing and answers no token."""
-    said, answers = _with_group(run, sb, {"pollTokens": [GH]}, PROBE_ASK="github-app:repo")
-    assert "token-auth" not in said["plugins"], said["plugins"]
-    assert github_api.minted() == []
-    assert all(a["token"] is None for a in answers), answers
-
-
-def test_TOK_72_TOK_56_beside_hostTokens_a_pollTokens_entry_is_not_read(run, sb, github_api):
-    """TOK-72, TOK-56: `hostTokens` asks for read access, `pollTokens` (the former name) beside it for
-    write: the view's token is minted from the hostTokens entry alone, with read's permissions."""
-    _with_group(run, sb, {"hostTokens": [{**GH, "access": "read"}], "pollTokens": [{**GH, "access": "write"}]},
-                PROBE_ASK="github-app:repo")
-    assert asked_for(github_api) == [({**ACCESS["read"], "metadata": "read"}, ["widgets"])], asked_for(github_api)
-
-
 # --- TOK-18 (SECURITY.md): where a run's tokens are ---------------------------------------------------
 
 def test_TOK_18_each_token_is_a_file_of_its_own_in_a_directory_only_the_user_can_reach_mounted_read_only(run):

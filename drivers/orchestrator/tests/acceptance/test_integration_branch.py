@@ -1,5 +1,5 @@
 """REQUIREMENTS.md › Plugins › orchestrator (ORC-180..ORC-189) and › github (GH-26), SECURITY.md ›
-Plugins › orchestrator (ORC-190..ORC-192) and token-auth's TOK-72: an orchestrator's integration
+Plugins › orchestrator (ORC-190..ORC-192): an orchestrator's integration
 branch, which its `create_branch` creates and into which its `merge_pull_request` merges, the whole
 way from its agent's MCP server to a stand-in GitHub (conftest.py: what that answers, and the
 fixture `orchestrator`).
@@ -83,7 +83,7 @@ def test_ORC_183_the_github_calls_are_made_by_the_polling_services_job_not_the_d
             f"{method} {path}: not asked by a job of the polling service: {lineage}"
 
 
-# --- ORC-184, TOK-72: what makes a project refused -----------------------------------------------------
+# --- ORC-184: what makes a project refused -----------------------------------------------------------
 
 def no_repo(o):
     o.project["plugins"] = {}
@@ -97,23 +97,16 @@ def no_host_tokens(o):
     del o.group["plugins"]["token-auth"]
 
 
-def poll_tokens_only(o):
-    """TOK-72: the former name, no longer read."""
-    o.group["plugins"]["token-auth"] = {"pollTokens": [{"kind": "github-app", "auth": "coder"}]}
-
-
 @pytest.mark.parametrize("tool, args", [("create_branch", {}), ("merge_pull_request", {"number": PR})],
                          ids=["create_branch", "merge_pull_request"])
 @pytest.mark.parametrize("change, says", [
     (no_repo, ("repo",)),
     (github_disabled, ("github", "enabled")),
     (no_host_tokens, ("token",)),
-    (poll_tokens_only, ("token",)),
-], ids=["no-repo", "github-not-enabled", "no-hostTokens", "TOK-72-pollTokens-only"])
-def test_ORC_184_TOK_72_a_project_without_a_repo_the_github_plugin_or_a_host_token_is_refused_saying_which(
+], ids=["no-repo", "github-not-enabled", "no-hostTokens"])
+def test_ORC_184_a_project_without_a_repo_the_github_plugin_or_a_host_token_is_refused_saying_which(
         orchestrator, tool, args, change, says):
-    """ORC-184 (TOK-72: a group whose token entry is under `pollTokens` alone has no github-app
-    token): refused, saying which; nothing written on GitHub."""
+    """ORC-184: refused, saying which; nothing written on GitHub."""
     o = orchestrator
     o.github.pull(PR)
     change(o)

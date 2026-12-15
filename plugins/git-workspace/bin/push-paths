@@ -7,8 +7,10 @@ JSON list of glob patterns (`*` within a directory, `**` any number of them).
     push-paths < pre-push's lines     exit 1, naming each path denied and each outside the push
                                       paths; else 0
 
-What a push changes: against what the remote branch has, or, for a branch new to the remote,
-against the branch it was cut from ($BASE_BRANCH, else origin's default branch). Every path added,
+What a push changes (GW-14): what changed both against what the remote branch has and against the
+pushed commit's merge base with the branch it was cut from ($BASE_BRANCH, else origin's default
+branch), so a rebase onto or merge of that branch brings in nothing; against whichever of the two
+there is where only one is. Every path added,
 edited or deleted, and both sides of a rename. A guardrail, like the rest of the hook: `git push
 --no-verify` skips it.
 """
@@ -26,10 +28,16 @@ def git(*args):
     return subprocess.run(["git", *args], capture_output=True, text=True)
 
 
-def base_of(local, remote):
-    """The commit a push's changes are taken against."""
+def remote_tip(remote):
+    """The remote branch's old tip, where the remote has it and so does this clone; else None."""
     if not ZERO.fullmatch(remote) and git("cat-file", "-e", f"{remote}^{{commit}}").returncode == 0:
         return remote
+    return None
+
+
+def merge_base(local):
+    """The pushed commit's merge base with the branch it was cut from ($BASE_BRANCH, else origin's
+    default branch); else None."""
     for cut in filter(None, [os.environ.get("BASE_BRANCH") and f"origin/{os.environ['BASE_BRANCH']}", "origin/HEAD"]):
         found = git("merge-base", local, cut)
         if found.returncode == 0:
@@ -37,13 +45,24 @@ def base_of(local, remote):
     return None
 
 
-def changed(base, local):
+def diff(base, local):
     """Every path changed from base to local: a rename as its old and its new path."""
-    if base is None:  # nothing to compare with: every path the commit holds
-        out = git("ls-tree", "-r", "-z", "--name-only", local).stdout
-    else:
-        out = git("diff", "--name-only", "--no-renames", "-z", base, local).stdout
+    out = git("diff", "--name-only", "--no-renames", "-z", base, local).stdout
     return [p for p in out.split("\0") if p]
+
+
+def changed(local, remote):
+    """GW-14: the paths changed against both the remote tip and the merge base, where there are
+    both; against the one there is, else every path the commit holds."""
+    bases = [b for b in (remote_tip(remote), merge_base(local)) if b]
+    if not bases:
+        out = git("ls-tree", "-r", "-z", "--name-only", local).stdout
+        return [p for p in out.split("\0") if p]
+    paths = diff(bases[0], local)
+    for base in bases[1:]:
+        also = set(diff(base, local))
+        paths = [p for p in paths if p in also]
+    return paths
 
 
 def patterns_of(name):
@@ -69,7 +88,7 @@ def main():
         if len(parts) != 4 or ZERO.fullmatch(parts[1]):  # a branch deleted changes no file
             continue
         _, local, _, remote = parts
-        for path in changed(base_of(local, remote), local):
+        for path in changed(local, remote):
             if any(d.match(path) for d in denied):
                 if path not in inside:
                     inside.append(path)

@@ -25,23 +25,30 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      # The files go from step to step as a NUL-separated list in a file, never pasted into a command:
+      # a name may hold spaces or `$(…)` (#395).
       - name: Changed Markdown files with a mermaid block
         id: files
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
         run: |
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            BASE=$(git merge-base origin/${{ github.event.repository.default_branch }} HEAD)
+            BASE=$(git merge-base "origin/$DEFAULT" HEAD)
           fi
-          changed=$(git diff --name-only --diff-filter=d "$BASE"...HEAD -- '*.md')
-          # A change to this check re-checks every model README too.
-          if git diff --name-only "$BASE"...HEAD | grep -qx .github/workflows/mermaid.yml; then
-            changed=$(printf '%s\n' $changed spec/models/*/README.md | sort -u)
-          fi
-          files=$(printf '%s\n' $changed | while read -r f; do
-            [ -n "$f" ] && grep -q '^```mermaid' "$f" && echo "$f"; done | tr '\n' ' ')
-          echo "Files: $files"
-          echo "list=$files" >> "$GITHUB_OUTPUT"
+          list="$RUNNER_TEMP/mermaid-files"
+          {
+            git diff -z --name-only --diff-filter=d "$BASE"...HEAD -- '*.md'
+            # A change to this check re-checks every model README too (CI-16).
+            if git diff --name-only "$BASE"...HEAD | grep -qx .github/workflows/mermaid.yml; then
+              printf '%s\0' spec/models/*/README.md
+            fi
+          } | sort -zu | while IFS= read -r -d '' f; do
+            # A fence may be indented (in a list, say).
+            if [ -f "$f" ] && grep -qE '^[[:space:]]*```mermaid' -- "$f"; then printf '%s\0' "$f"; fi
+          done >"$list"
+          tr '\0' '\n' <"$list" | sed 's/^/File: /'
+          if [ -s "$list" ]; then echo "list=$list" >>"$GITHUB_OUTPUT"; fi
       - name: Install Mermaid's parser (pinned)
         if: steps.files.outputs.list != ''
         run: |
@@ -50,24 +57,32 @@ jobs:
           npm i --no-audit --no-fund --save-exact mermaid@11.17.2 jsdom@26.1.0
       - name: Parse every mermaid block
         if: steps.files.outputs.list != ''
+        env:
+          LIST: ${{ steps.files.outputs.list }}
         run: |
           cat > "$RUNNER_TEMP/mmd/check.mjs" <<'JS'
           import {JSDOM} from 'jsdom'; import fs from 'fs';
           const d = new JSDOM(''); global.window = d.window; global.document = d.window.document;
           const mermaid = (await import('mermaid')).default; let bad = 0;
-          for (const f of process.argv.slice(2)) {
+          const files = fs.readFileSync(process.argv[2], 'utf8').split('\0').filter(Boolean);
+          for (const f of files) {
             const lines = fs.readFileSync(f, 'utf8').split('\n'); let block = 0;
             for (let i = 0; i < lines.length; i++) {
-              if (!/^```mermaid\s*$/.test(lines[i])) continue;
+              // A fence at any indent; its block's lines lose that indent, as Markdown takes them.
+              const open = lines[i].match(/^(\s*)```mermaid\s*$/);
+              if (!open) continue;
+              const indent = open[1];
               block++; const start = i + 1; const body = [];
-              for (i++; i < lines.length && !/^```\s*$/.test(lines[i]); i++) body.push(lines[i]);
+              for (i++; i < lines.length && !/^\s*```\s*$/.test(lines[i]); i++)
+                body.push(lines[i].startsWith(indent) ? lines[i].slice(indent.length) : lines[i].trimStart());
               const where = `${f}: block ${block} (line ${start})`;
               try { await mermaid.parse(body.join('\n')); console.log('OK  ', where); }
               catch (e) { bad++; console.log(`::error file=${f},line=${start}::${where}: ${e.message}`); }
               if (/^\s*stateDiagram(-v2)?\b/.test(body.find(l => l.trim()) || '')) {
                 body.forEach((l, k) => {
                   if (/^\s*state\s+"/.test(l)) return;
-                  const m = l.match(/-->.*?\s:\s(.*)$/);
+                  // The label: all after the transition's first ':', spaces around it or not (A-->B:x;y).
+                  const m = l.match(/-->[^:]*:(.*)$/);
                   if (m && m[1].includes(';')) { bad++;
                     console.log(`::error file=${f},line=${start + 1 + k}::${f}:${start + 1 + k}: block ${block}: ';' in a transition label cuts it (Mermaid ends the statement there): ${l.trim()}`); }
                 });
@@ -76,4 +91,4 @@ jobs:
           }
           process.exit(bad ? 1 : 0);
           JS
-          node "$RUNNER_TEMP/mmd/check.mjs" ${{ steps.files.outputs.list }}
+          node "$RUNNER_TEMP/mmd/check.mjs" "$LIST"

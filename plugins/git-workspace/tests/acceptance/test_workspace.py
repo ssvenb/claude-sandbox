@@ -409,6 +409,71 @@ def test_GW_14_with_neither_every_path_of_the_commit_counts(tmp_path):
     assert done.returncode and "README" in done.stderr, done.stderr
 
 
+# GW-14: a branch the remote has, after a rebase onto or merge of its base branch
+
+DENIED = {"PUSH_PATHS": json.dumps(["docs/**"]), "PUSH_DENIED_PATHS": json.dumps(["secret/**"]), "BASE_BRANCH": "main"}
+
+
+def pushed_then_main_moves(tmp_path):
+    """The run's branch off main, changing docs only, pushed; then main gains a change to src/x.py
+    (outside docs/**) and to secret/k (denied), which the branch does not have yet."""
+    work = work_clone(tmp_path)
+    g("switch", "-q", "-c", BRANCH, "origin/main", cwd=work, env=BASE)
+    (work / "docs/b.md").write_text("x")
+    g("add", ".", cwd=work, env=BASE)
+    g("commit", "-qm", "docs", cwd=work, env=BASE)
+    g("push", "-q", "origin", BRANCH, cwd=work, env=BASE)
+    g("switch", "-q", "--detach", "origin/main", cwd=work, env=BASE)
+    (work / "secret").mkdir()
+    (work / "secret/k").write_text("k")
+    (work / "src/x.py").write_text("main's")
+    g("add", ".", cwd=work, env=BASE)
+    g("commit", "-qm", "main moves", cwd=work, env=BASE)
+    g("push", "-q", "origin", "HEAD:main", cwd=work, env=BASE)
+    g("fetch", "-q", "origin", cwd=work, env=BASE)
+    g("switch", "-q", BRANCH, cwd=work, env=BASE)
+    return work
+
+
+def own_secret_change(work):
+    (work / "secret").mkdir(exist_ok=True)
+    (work / "secret/own").write_text("mine")
+    g("add", ".", cwd=work, env=BASE)
+    g("commit", "-qm", "own secret", cwd=work, env=BASE)
+
+
+@pytest.mark.parametrize("bring_in", ["rebase", "merge"])
+def test_GW_14_changes_a_rebase_or_merge_of_the_base_branch_brings_in_do_not_count(tmp_path, bring_in):
+    """GW-14: after a rebase onto (or merge of) main, which brings in main's changes to secret/k
+    (denied, GW-16) and src/x.py (outside docs/**, GW-12), the push of the branch is allowed: those
+    paths changed against what the remote branch has, but not against the merge base with main."""
+    work = pushed_then_main_moves(tmp_path)
+    if bring_in == "rebase":
+        g("rebase", "-q", "origin/main", cwd=work, env=BASE)
+    else:
+        g("merge", "-q", "--no-edit", "origin/main", cwd=work, env=BASE)
+    (work / "docs/c.md").write_text("more")
+    g("add", ".", cwd=work, env=BASE)
+    g("commit", "-qm", "more docs", cwd=work, env=BASE)
+    done = g("push", "--force", "origin", BRANCH, cwd=work, env={**GUARDED, **DENIED}, check=False)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("bring_in", ["none", "rebase", "merge"])
+def test_GW_14_the_branchs_own_change_to_a_denied_path_is_still_refused(tmp_path, bring_in):
+    """GW-14, GW-16: the branch's own new change to secret/own is refused, with or without a rebase
+    onto (or merge of) main; main's secret/k and src/x.py are not named."""
+    work = pushed_then_main_moves(tmp_path)
+    if bring_in == "rebase":
+        g("rebase", "-q", "origin/main", cwd=work, env=BASE)
+    elif bring_in == "merge":
+        g("merge", "-q", "--no-edit", "origin/main", cwd=work, env=BASE)
+    own_secret_change(work)
+    done = g("push", "--force", "origin", BRANCH, cwd=work, env={**GUARDED, **DENIED}, check=False)
+    assert done.returncode and "secret/own" in done.stderr, done.stderr
+    assert "secret/k" not in done.stderr and "src/x.py" not in done.stderr, done.stderr
+
+
 def own_hook(directory, name, body):
     directory.mkdir(parents=True, exist_ok=True)
     (directory / name).write_text("#!/bin/sh\n" + body)

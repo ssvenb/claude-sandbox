@@ -375,11 +375,17 @@ def test_spec_30_the_authentications_model_names_the_authentications_sections():
     ]
 
 
+def test_spec_47_the_ci_model_names_the_tests_in_ci_section():
+    m, errors = check.read_model(SPEC / "models/ci/ci.smt2", "ci.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == ["REQUIREMENTS.md: Tests in CI"]
+
+
 def test_spec_10_11_ci_runs_the_check_on_exactly_the_requirements_the_models_its_code_and_its_workflow():
     workflow = (REPO / ".github/workflows/tests.yml").read_text()
     spec = workflow[workflow.index("            spec:\n"):]
     spec = spec[:spec.index("\n            #")] if "\n            #" in spec else spec[:spec.index("\n\n")]
-    assert re.findall(r"- (\S+)", spec) == ["spec/REQUIREMENTS.md", "spec/SECURITY.md", "spec/**", ".github/workflows/tests.yml"]
+    assert re.findall(r"- (\S+)", spec) == ["spec/**", "pyproject.toml", "uv.lock", ".github/workflows/tests.yml"]
     job = workflow[workflow.index("\n  spec:\n"):]
     job = job[:job.index("\n\n  ", 1)] if "\n\n  " in job[1:] else job
     assert "needs: changes" in job and "if: needs.changes.outputs.spec == 'true'" in job
@@ -615,6 +621,54 @@ def test_the_small_plugins_model_passes_on_the_repositorys_requirements(capsys):
 def test_the_authentications_model_passes_on_the_repositorys_requirements(capsys):
     assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
     assert "spec/models/authentications/authentications.smt2: " in capsys.readouterr().out
+
+
+def test_the_ci_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/ci/ci.smt2: " in capsys.readouterr().out
+
+
+# --- SPEC-48, SPEC-49: coverage and the exempt list ------------------------------------------------------
+
+COVER_DOC = "# R\n\n## Area\n\n### Part\n\n- **AA-01** x.\n\n### Other\n\n- **BB-01** y.\n"
+
+
+def coverage(tmp_path, exempt, named):
+    (tmp_path / "exempt.txt").write_text(exempt)
+    reqs = {r.id: r for r in check.requirements("REQUIREMENTS.md", COVER_DOC)[0]}
+    headings = {"REQUIREMENTS.md": check.requirements("REQUIREMENTS.md", COVER_DOC)[1], "SECURITY.md": set()}
+    entries, errors = check.read_exempt(tmp_path / "exempt.txt", "exempt.txt")
+    return errors + check.check_coverage(reqs, headings, named, entries, "exempt.txt")
+
+
+def test_spec_48_only_headings_directly_holding_requirements_need_a_model(tmp_path):
+    out = coverage(tmp_path, "", {("REQUIREMENTS.md", "Area › Part")})
+    assert len(out) == 1 and "REQUIREMENTS.md: Area › Other" in out[0] and "SPEC-48" in out[0]
+
+
+def test_spec_48_an_exempt_heading_needs_no_model(tmp_path):
+    assert coverage(tmp_path, '; note\n(exempt "REQUIREMENTS.md: Area › Other" "why")\n',
+                    {("REQUIREMENTS.md", "Area › Part")}) == []
+
+
+def test_spec_48_no_exempt_list_is_an_empty_one(tmp_path):
+    assert check.read_exempt(tmp_path / "none.txt", "none.txt") == ([], [])
+
+
+@pytest.mark.parametrize("entry, named, says", [
+    ('(exempt "REQUIREMENTS.md: Area › Gone" "why")', set(), "no such heading"),
+    ('(exempt "REQUIREMENTS.md: Area › Other" "why")', {("REQUIREMENTS.md", "Area › Other")}, "a model names it"),
+    ('(exempt "REQUIREMENTS.md: Area › Other" "  ")', set(), "no reason"),
+    ('(exempt "REQUIREMENTS.md: Area › Other")', set(), "no reason"),
+])
+def test_spec_49_a_bad_exempt_entry_fails_naming_it(tmp_path, entry, named, says):
+    out = coverage(tmp_path, entry + "\n", named | {("REQUIREMENTS.md", "Area › Part")})
+    assert any(says in f and "exempt.txt:1" in f and entry.split('"')[1].split(": ")[1] in f for f in out), out
+
+
+def test_an_exempt_entry_of_no_known_form_fails(tmp_path):
+    out = coverage(tmp_path, "(exempted x)\n", {("REQUIREMENTS.md", "Area › Part"), ("REQUIREMENTS.md", "Area › Other")})
+    assert len(out) == 1 and "exempt.txt:1" in out[0]
 
 
 def copy_repo(tmp_path):

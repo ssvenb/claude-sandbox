@@ -110,11 +110,14 @@ def suggesting(spec, agent):
 
 def kernel_manifest():
     """The settings of the sandbox itself, outside any agent or plugin: a group's agent profile the
-    choice of its agent's profiles (`choicesBy` that agent, which `choicesOf` names)."""
+    choice of its agent's profiles (`choicesBy` that agent, which `choicesOf` names); its agent the
+    choice of those with a chat bridge, every session here being a chat (WEB-134)."""
     meta = _manifest(catalog.kernel())
-    by = agent_profiles()
+    by, chats = agent_profiles(), catalog.chats()
     settings = [{**s, "choicesBy": by, "choices": sorted({n for names in by.values() for n in names})}
-                if s.get("choicesOf") else s for s in meta.get("settings", [])]
+                if s.get("choicesOf") else
+                {**s, "choices": [c for c in s["choices"] if c in chats]} if s.get("key") == "agent" and isinstance(s.get("choices"), list)
+                else s for s in meta.get("settings", [])]
     return {"description": meta.get("description", ""), "sections": meta.get("sections", []), "settings": settings}
 
 

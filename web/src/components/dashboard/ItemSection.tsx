@@ -5,9 +5,10 @@ import { StatusMark } from '../common/Chip';
 import { useDashboardActions } from './DashboardContext';
 
 /** A listed item: a link to its page, and what can be started from it (its run resumed, a
- *  session on its task: an issue's Resolve). */
+ *  session on its task: an issue's Resolve; an open pull request on a branch of no run's, a new
+ *  branch cut from its branch in the start box: WEB-274). */
 function ItemRow({ project, item: i }: { project: string; item: Item }) {
-  const { start, startItem, openItem } = useDashboardActions();
+  const { start, startItem, openItem, openStart } = useDashboardActions();
   return (
     <li>
       <a href={i.url} target="_blank" rel="noopener" onClick={e => openItem(e, i)} title={tip(i)}>
@@ -17,6 +18,9 @@ function ItemRow({ project, item: i }: { project: string; item: Item }) {
         {i.title}
       </a>
       {i.run_id && <BusyButton onClick={() => start({ project, kind: 'resume', run_id: i.run_id! })}>Resume</BusyButton>}
+      {!i.run_id && i.branch && i.status !== 'done' && (
+        <button type="button" onClick={() => openStart(project, i.branch!)} title={`A new branch cut from ${i.branch}`}>Start from this branch</button>
+      )}
       {i.start && <BusyButton onClick={() => startItem(project, i.start!)} title={i.start.task}>{i.start.label}</BusyButton>}
     </li>
   );

@@ -123,6 +123,13 @@ describe('board', () => {
     expect(runsFor(s, 'work').map(x => x.id)).toEqual(['r3-ask', 'r2-live', 'r4', 'r1-latest']);
   });
 
+  it("lists a project group's ended runs by start time, whatever order the server lists them in (WEB-169)", () => {
+    const g = { project: '', group: 'work', exit: 0 };
+    const s = state([session({ ...g, id: 'first', run_id: 'r1', started: 1 }), session({ ...g, id: 'last', run_id: 'r3', started: 3 }),
+      session({ ...g, id: 'second', run_id: 'r2', started: 2 })]);
+    expect(runsFor(s, 'work').map(x => x.id)).toEqual(['last', 'second', 'first']);
+  });
+
   it("keeps a pull request in its project's list while the only session on its branch has no run to show it on (WEB-162)", () => {
     const pr = item({ url: 'pr', branch: 'fix/login' });
     const plugins = { demo: project({ lists: [{ title: 'Pull requests', items: [pr] }] }) };

@@ -106,44 +106,42 @@ describe('Dashboard', () => {
     expect([...container.querySelectorAll('h2.band')].map(h => h.textContent)).toEqual(['Orchestrators', 'Projects']);
   });
 
-  it("continues on an ended session's branch as its role, from its row or asked by its page (WEB-153)", async () => {
-    const done = session({ id: 'd', run_id: 'abcdef', title: 'Done', exit: 0, role: 'reviewer' });
+  it("opens the start box from a project's + with its group and the project picked, starting nothing; a role orchestrating that group gives way (WEB-34)", async () => {
     const server = serve({
-      'GET /api/state': { ...state([done], ['demo', 'other']), roles: [{ name: 'coder' }, { name: 'reviewer' }] },
-      'GET /api/projects/demo': project({ branches: [{ branch: 'claude-code/20261201-abcdef', run_id: 'abcdef' }] }),
-      'GET /api/projects/other': project(),
+      'GET /api/state': { ...state([], ['demo', 'away'], ['work', 'home'], { demo: 'work', away: 'home' }),
+        roles: [{ name: 'lead', orchestrates: ['work'] }, { name: 'coder' }] },
+      'GET /api/projects/demo': project(), 'GET /api/projects/away': project(),
     });
     vi.stubGlobal('fetch', vi.fn(server.fetch));
-    history.replaceState(null, '', '/?continue=d');
-    render(<Dashboard />);
-    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Branch' }).textContent).toBe('claude-code/20261201-abcdef'));
-    expect(screen.getByRole('button', { name: 'Project' }).textContent).toBe('demo');
-    expect(screen.getByRole('button', { name: 'Role' }).textContent).toBe('reviewer');
-    expect(location.search).toBe('');
-    fireEvent.click(screen.getByRole('button', { name: 'Project' }));
-    fireEvent.click(screen.getByRole('option', { name: 'other' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Role' }));
-    fireEvent.click(screen.getByRole('option', { name: 'coder' }));
-    fireEvent.click(screen.getByRole('button', { name: /Continue on this branch/ }));
-    expect(screen.getByRole('button', { name: 'Branch' }).textContent).toBe('claude-code/20261201-abcdef');
-    expect(screen.getByRole('button', { name: 'Role' }).textContent).toBe('reviewer');
+    const { container } = render(<Dashboard />);
+    await screen.findByRole('button', { name: 'Group' });
+    fireEvent.click(screen.getByRole('button', { name: 'Group' }));
+    fireEvent.click(screen.getByRole('option', { name: 'home' }));
+    const demo = [...container.querySelectorAll('section.project')].find(p => p.querySelector('h3')!.textContent!.startsWith('demo'))!;
+    fireEvent.click(demo.querySelector('button[aria-label="New session"]')!);
+    expect(screen.getByRole('button', { name: 'Group' }).textContent).toBe('work');
+    expect(screen.getByRole('button', { name: 'Role' }).textContent).toBe('coder');  // lead orchestrates work: no project to pick
+    expect(container.querySelector('.starter .project')!.textContent).toBe('demo');
+    expect(server.calls.filter(([key]) => key === 'POST /api/sessions')).toEqual([]);
   });
 
-  it("continues on it as the first role that is no orchestrator of its group where its own is one (WEB-208)", async () => {
-    const done = session({ id: 'd', run_id: 'abcdef', title: 'Done', exit: 0, role: 'lead' });
+  it("opens the start box from a pull request's Start from this branch on a new branch cut from its branch, which the run is started with (WEB-274, GW-40)", async () => {
+    const pr = item({ url: 'https://example.com/pr/4', ref: '#4', title: 'By hand', branch: 'fix/by-hand', section: 'Pull requests' });
     const server = serve({
-      'GET /api/state': { ...state([done], ['demo'], ['work'], { demo: 'work' }),
-        roles: [{ name: 'lead', orchestrates: ['work'] }, { name: 'coder' }] },
-      'GET /api/projects/demo': project({ branches: [{ branch: 'claude-code/20261201-abcdef', run_id: 'abcdef' }] }),
+      'GET /api/state': state([], ['demo'], ['work'], { demo: 'work' }),
+      'GET /api/projects/demo': project({ run_items: [pr] }),
+      'POST /api/sessions': session({ id: 'new1' }),
     });
     vi.stubGlobal('fetch', vi.fn(server.fetch));
+    vi.stubGlobal('open', vi.fn(() => ({ close: vi.fn(), location: { replace: vi.fn() } })));
     render(<Dashboard />);
-    const go = await screen.findByRole('button', { name: /Continue on this branch/ });
-    expect(screen.getByRole('button', { name: 'Role' }).textContent).toBe('lead');
-    expect(screen.queryByRole('button', { name: 'Branch' })).toBeNull();  // lead, the first role, orchestrates work
-    fireEvent.click(go);
-    expect(screen.getByRole('button', { name: 'Role' }).textContent).toBe('coder');
-    expect(screen.getByRole('button', { name: 'Branch' }).textContent).toBe('claude-code/20261201-abcdef');
+    fireEvent.click(await screen.findByRole('button', { name: 'Start from this branch' }));
+    expect(screen.getByRole('button', { name: 'Branch' }).textContent).toBe('New branch from fix/by-hand');
+    expect(server.calls.filter(([key]) => key === 'POST /api/sessions')).toEqual([]);
+    fireEvent.change(screen.getByRole('textbox', { name: 'First message of a new session' }), { target: { value: 'go' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
+    await vi.waitFor(() => expect(server.calls.filter(([key]) => key === 'POST /api/sessions').map(([, body]) => body))
+      .toEqual([{ project: 'demo', kind: 'run', task: 'go', base: 'fix/by-hand' }]));
   });
 
   it("shows a pull request on the heading of its branch in running now, on the row of each ended run on it, and lists it only while no run is (WEB-161..WEB-163)", async () => {

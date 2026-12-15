@@ -135,6 +135,21 @@ def test_a_new_run_on_a_branch_keeps_it_when_resumed(holds):
     assert again.branch == "fix/login" and holds[-1][1][-2:] == ["--branch", "fix/login"]
 
 
+def test_a_new_run_given_a_base_is_cut_from_it_and_resumed_with_it(holds):
+    """GW-40 (WEB-274): a branch of its own, cut from the base; resumed, the same base again."""
+    s = start(task="go", base="fix/by-hand")
+    assert (s.branch, s.base) == ("", "fix/by-hand") and holds[-1][1][-2:] == ["--base", "fix/by-hand"]
+    ended(holds, s)
+    assert start("resume", s.run_id).base == "fix/by-hand" and holds[-1][1][-2:] == ["--base", "fix/by-hand"]
+
+
+@pytest.mark.parametrize("kind, base, branch", [("run", "a..b", None), ("run", "dev", "fix/x"), ("resume", "dev", None)])
+def test_a_base_is_a_branchs_name_for_a_new_run_of_its_own_branch(holds, kind, base, branch):
+    with pytest.raises(ValueError, match="a base starts a new project's run"):
+        start(kind, "0a1b2c", base=base, branch=branch)
+    assert holds == []
+
+
 def test_a_run_of_its_own_branch_runs_without_one(holds):
     assert start(task="x").branch == "" and "--branch" not in holds[-1][1]
 

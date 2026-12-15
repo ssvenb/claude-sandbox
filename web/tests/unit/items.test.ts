@@ -49,7 +49,8 @@ describe('items', () => {
         item({ url: 'e', section: 'Issues' }),
       ],
     });
-    expect(sections(said).map(l => [l.title, l.items.map(i => i.url)])).toEqual([['PRs', ['a', 'b']], ['Issues', ['c']]]);
+    // e has no run: a pull request opened by hand, listed all the same (WEB-162)
+    expect(sections(said).map(l => [l.title, l.items.map(i => i.url)])).toEqual([['PRs', ['a', 'b']], ['Issues', ['c', 'e']]]);
     expect(said.lists[0]!.items).toHaveLength(1);  // the plugin's own lists are left as they were
   });
 });

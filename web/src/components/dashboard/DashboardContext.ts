@@ -23,9 +23,9 @@ export interface DashboardActions {
   configureAgents: () => Promise<void>;
   /** Opens the roles: who an agent is, and its authentication methods per project group. */
   configureRoles: () => Promise<void>;
-  /** Sets the start box to a session's role, its project (and so its group) and one of the
-   *  project's branches (Continue on this branch, WEB-153). */
-  continueOn: (project: string, branch: string, role: string) => void;
+  /** Sets the start box to a project's group and the project, starting nothing (its +, WEB-34);
+   *  with `base`, its branch a new one cut from that one (a pull request's Start from this branch, WEB-274). */
+  openStart: (project: string, base?: string) => void;
 }
 
 export const DashboardContext = createContext<DashboardActions | null>(null);

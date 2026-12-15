@@ -51,7 +51,7 @@ from .scopes import ROLE_NAME
 HERE = Path(__file__).resolve().parent
 
 USAGE = ("Usage: {} [--project NAME | --group NAME] [--role ROLE] [--resume <RUN_ID> | --run-id <RUN_ID>] "
-         "[--branch BRANCH] [--task TEXT] [--chat] [--parent <RUN_ID>] [--set NAME=VALUE]…   (RUN_ID is 6 hex chars)")
+         "[--branch BRANCH | --base BRANCH] [--task TEXT] [--chat] [--parent <RUN_ID>] [--set NAME=VALUE]…   (RUN_ID is 6 hex chars)")
 
 
 class Usage(Exception):
@@ -62,7 +62,7 @@ class Usage(Exception):
 
 def parse(argv: list[str]) -> dict:
     opts = {"resume": False, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
-            "group": None, "role": "", "branch": "", "parent": ""}
+            "group": None, "role": "", "branch": "", "base": "", "parent": ""}
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -105,6 +105,13 @@ def parse(argv: list[str]) -> dict:
             i += 2
             if not BRANCH.fullmatch(opts["branch"]):
                 raise Usage(f"--branch needs a branch's name (got '{opts['branch']}').")
+        # The branch of origin's the run's own new branch is cut from (GW-40), over the project's
+        # baseBranch and the role's target branch: what git-workspace reads as BASE_BRANCH.
+        elif arg == "--base":
+            opts["base"] = argv[i + 1] if i + 1 < len(argv) else ""
+            i += 2
+            if not BRANCH.fullmatch(opts["base"]):
+                raise Usage(f"--base needs a branch's name (got '{opts['base']}').")
         # The agent's first message, so it starts working without anyone typing (Resolve).
         elif arg == "--task":
             opts["task"] = argv[i + 1] if i + 1 < len(argv) else ""
@@ -132,6 +139,10 @@ def parse(argv: list[str]) -> dict:
         raise Usage("--group and --project: a run is a project's or a project group's, not both.")
     if opts["group"] is not None and opts["branch"]:
         raise Usage("--group: a project group's run has no repo, so no branch to work on.")
+    if opts["group"] is not None and opts["base"]:
+        raise Usage("--group: a project group's run has no repo, so no branch to cut from.")
+    if opts["branch"] and opts["base"]:
+        raise Usage("--branch works on an existing branch; --base cuts a new one: not both.")
     if opts["task"] and opts["chat"]:
         raise Usage("--chat takes its prompts as commands; it has no --task.")
     if opts["task"] and opts["resume"]:
@@ -256,6 +267,8 @@ def run(opts: dict) -> int:
     say(f"🎭 Role: {project.role or '<none>'}")
     say(f"👤 Agent profile: {project.agent} {project.profile or '<none: the defaults>'}")
     applied = apply_settings(env, project, opts["set"])
+    if opts["base"]:  # GW-40: the base the run is given wins over the project's baseBranch (SET-20)
+        env["BASE_BRANCH"] = opts["base"]
     if applied:
         say(f"⚙️  Project settings: {' '.join(applied)}")
     # The repo, for every stage (the core's, not a plugin's to work out for another): REPO_URL as the

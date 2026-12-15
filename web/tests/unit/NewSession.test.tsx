@@ -142,33 +142,37 @@ describe('NewSession', () => {
     expect(options()).toEqual([expect.stringContaining('New branch')]);
   });
 
-  it('is set to a role, a project and a branch when asked to continue on it (WEB-153)', async () => {
+  it("is set to a project, and a new branch cut from a pull request's branch, when asked (WEB-34, WEB-274)", async () => {
     const roles = [{ name: 'coder' }, { name: 'reviewer' }];
     const { actions, rerender } = onBoard(<NewSession projects={['/code/b', '/code/a']} roles={roles} branches={BRANCHES} />);
-    rerender(<DashboardContext value={actions}><NewSession projects={['/code/b', '/code/a']} roles={roles} branches={BRANCHES} pick={{ role: 'reviewer', project: '/code/a', branch: 'main', n: 1 }} /></DashboardContext>);
-    expect(branchButton().textContent).toBe('main');
-    expect(pickButton('Role').textContent).toBe('reviewer');
+    fireEvent.click(pickButton('Role'));
+    fireEvent.click(screen.getByRole('option', { name: 'reviewer' }));
+    rerender(<DashboardContext value={actions}><NewSession projects={['/code/b', '/code/a']} roles={roles} branches={BRANCHES} pick={{ project: '/code/a', base: 'fix/by-hand', n: 1 }} /></DashboardContext>);
+    expect(branchButton().textContent).toBe('New branch from fix/by-hand');
+    expect(pickButton('Role').textContent).toBe('reviewer');  // the role picked stays
     expect(document.activeElement).toBe(field());
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
-    expect(actions.start).toHaveBeenLastCalledWith(expect.objectContaining({ project: '/code/a', branch: 'main', role: 'reviewer' }));
+    expect(actions.start).toHaveBeenLastCalledWith(expect.objectContaining({ project: '/code/a', base: 'fix/by-hand', role: 'reviewer' }));
+    expect(actions.start).toHaveBeenLastCalledWith(expect.not.objectContaining({ branch: expect.anything() }));
+    fireEvent.click(branchButton());  // another branch picked: no longer cut from it
+    fireEvent.click(screen.getAllByRole('option')[0]!);
+    expect(branchButton().textContent).toBe('New branch');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
+    expect(actions.start).toHaveBeenLastCalledWith(expect.not.objectContaining({ base: expect.anything() }));
   });
 
   const GROUPS = { groups: ['work', 'home'], projectGroups: { '/code/a': 'work', '/code/b': 'work', '/code/c': 'home' } };
   const LEADS = [{ name: 'coder' }, { name: 'lead', orchestrates: ['work'] }, { name: 'reviewer' }];
 
-  it("is set to the session's group and project too, with the first role that is no orchestrator of it where its own is gone or is one (WEB-153, WEB-208)", () => {
+  it("is set to the project's group and the project, a role orchestrating that group giving way to the first that does not (WEB-34)", () => {
     const roles = [{ name: 'lead', orchestrates: ['work'] }, { name: 'reviewer' }, { name: 'coder' }];
     const { actions, rerender } = onBoard(<NewSession projects={['/code/a', '/code/b', '/code/c']} {...GROUPS} roles={roles} branches={BRANCHES} />);
-    const ask = (role: string, n: number) => rerender(<DashboardContext value={actions}><NewSession projects={['/code/a', '/code/b', '/code/c']} {...GROUPS}
-      roles={roles} branches={BRANCHES} pick={{ role, project: '/code/b', branch: 'main', n }} /></DashboardContext>);
     choose('Group', 'home');
-    ask('coder', 1);
-    expect([pickButton('Role').textContent, pickButton('Group').textContent, pickButton('Project').textContent]).toEqual(['coder', 'work', 'b']);
-    ask('gone', 2);  // no longer in roles.json
-    expect(pickButton('Role').textContent).toBe('reviewer');
-    ask('lead', 3);  // an orchestrator of the group: no project, no branch to continue on
-    expect(pickButton('Role').textContent).toBe('reviewer');
-    expect(branchButton().textContent).toBe('main');
+    expect(pickButton('Role').textContent).toBe('lead');  // lead orchestrates work, not home
+    rerender(<DashboardContext value={actions}><NewSession projects={['/code/a', '/code/b', '/code/c']} {...GROUPS}
+      roles={roles} branches={BRANCHES} pick={{ project: '/code/b', base: '', n: 1 }} /></DashboardContext>);
+    expect([pickButton('Role').textContent, pickButton('Group').textContent, pickButton('Project').textContent]).toEqual(['reviewer', 'work', 'b']);
+    expect(branchButton().textContent).toBe('New branch');
   });
 
   it('offers its picks in the order role, project group, project, branch (WEB-28, WEB-206)', () => {

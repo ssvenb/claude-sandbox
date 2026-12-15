@@ -21,6 +21,8 @@ def test_a_session_is_a_run_of_the_driver_interfaces_as_a_chat_under_its_run_id(
     assert sessions.command("", "run", "0a1b2c", "lead", group="work") == [
         *runs.command(), "--group", "work", "--run-id", "0a1b2c", "--chat", "--role", "lead"]
     assert sessions.command("app", "run", "0a1b2c", "coder", parent="ffffff")[-2:] == ["--parent", "ffffff"]
+    # GW-40: a branch of its own, cut from the base it is given.
+    assert sessions.command("app", "run", "0a1b2c", base="fix/x")[-2:] == ["--base", "fix/x"]
 
 
 @pytest.fixture
@@ -65,6 +67,19 @@ def test_a_run_at_an_effort_is_started_at_it_and_keeps_it_in_its_meta(asked, tmp
     sessions.connect(tmp_path).run("app", "run", "abcdef", role="coder", parent="0a1b2c", task="fix it", effort="high")
     [(_, args)] = asked
     assert args["effort"] == "high" and args["meta"]["effort"] == "high"
+
+
+def test_a_run_given_a_base_is_started_with_it_and_keeps_it_in_its_meta(asked, tmp_path):
+    """GW-40: a resumed run that never pushed is cut from it again."""
+    held = sessions.connect(tmp_path)
+    held.run("app", "run", "abcdef", role="coder", base="fix/by-hand")
+    [(_, args)] = asked
+    assert args["argv"][-2:] == ["--base", "fix/by-hand"] and args["meta"]["base"] == "fix/by-hand"
+    for bad in (dict(branch="fix/x", base="dev"), dict(base="a..b")):
+        with pytest.raises(ValueError, match="a base is a branch's name"):
+            held.run("app", "run", "abcdef", **bad)
+    with pytest.raises(ValueError, match="a project group's"):
+        held.run("", "run", "abcdef", group="work", base="dev")
 
 
 @pytest.mark.parametrize("project, group, branch, parent, error", [

@@ -82,6 +82,7 @@ class NewSession(Shape):
     images: Optional[List[Picture]] = None
     role: Optional[str] = Field(None, description="The role it runs as, any; the first without")
     branch: Optional[str] = Field(None, description="An existing branch its run works on (a pull request's) instead of one of its own")
+    base: Optional[str] = Field(None, description="The branch its run's own new branch is cut from (run.sh --base, GW-40)")
     ui: Literal["chat"] = Field("chat", description='Every session is a chat')
 
 

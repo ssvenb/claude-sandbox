@@ -72,14 +72,13 @@ export default function Chat() {
 
   const composer = useRef<ComposerHandle>(null);
   const { answer, resume, stopTask, background, resend, unsend } = chat;
-  const project = session?.project ?? '', branch = chat.branch;
   const actions = useMemo<ChatActions>(() => ({
-    answer, resume, stopTask, background, resend, project, branch,
+    answer, resume, stopTask, background, resend,
     edit: (nonce: string) => {
       const out = unsend(nonce);
       if (out) composer.current?.put(out.text, out.images, out.files);
     },
-  }), [answer, resume, stopTask, background, resend, unsend, project, branch]);
+  }), [answer, resume, stopTask, background, resend, unsend]);
   const chips = [...chat.items, ...(session?.items ?? []).map(here)];
 
   const left = usePane('left', 300, 200, 560), right = usePane('right', 380, 280, 720);

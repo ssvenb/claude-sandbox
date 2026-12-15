@@ -26,11 +26,27 @@ describe('ProjectPanel', () => {
     expect(onBoard(<ProjectPanel project="/code/demo" lists={[]} ended={[]} />).container.querySelector('.problem')).toBeNull();
   });
 
-  it('opens its settings, and starts a session on it', async () => {
+  it('opens its settings, and its + opens the start box on it, starting nothing (WEB-34)', async () => {
     const { actions } = onBoard(<ProjectPanel project="/code/demo" lists={[]} ended={[]} />);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Settings' })); });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'New session' })); });
+    fireEvent.click(screen.getByRole('button', { name: 'New session' }));
     expect(actions.configure).toHaveBeenCalledWith('/code/demo');
-    expect(actions.start).toHaveBeenCalledWith({ project: '/code/demo', kind: 'run' });
+    expect(actions.openStart).toHaveBeenCalledWith('/code/demo');
+    expect(actions.start).not.toHaveBeenCalled();
+  });
+
+  it('has no + where its project group is not defined (WEB-34, WEB-123)', () => {
+    onBoard(<ProjectPanel project="/code/demo" lists={[]} ended={[]} problem="it names 'old'" />);
+    expect(screen.queryByRole('button', { name: 'New session' })).toBeNull();
+  });
+
+  it('offers Start from this branch on an open pull request of no run, not on a run\'s or a merged one (WEB-274)', () => {
+    const { actions } = onBoard(<ProjectPanel project="/code/demo" lists={[{ title: 'Pull requests', items: [
+      item({ ref: '#4', url: 'u4', branch: 'fix/by-hand' }), item({ ref: '#3', url: 'u3', branch: 'claude-code/20261112-abc123', run_id: 'abc123' }),
+      item({ ref: '#2', url: 'u2', branch: 'old', status: 'done' })] }]} ended={[]} />);
+    const starts = screen.getAllByRole('button', { name: 'Start from this branch' });
+    expect(starts).toHaveLength(1);
+    fireEvent.click(starts[0]!);
+    expect(actions.openStart).toHaveBeenCalledWith('/code/demo', 'fix/by-hand');
   });
 });

@@ -237,3 +237,11 @@ def filter_patterns(name):
 def _glob(pattern):
     """paths-filter's picomatch, as far as tests.yml uses it: ** any depth, * within a directory."""
     return re.escape(pattern).replace(r"\*\*", "\0").replace(r"\*", "[^/]*").replace("\0", ".*")
+
+
+@pytest.mark.parametrize("lines", [[], ["\n"]])
+def test_a_push_changing_nothing_runs_no_unit_tests(tmp_path, lines):
+    """CI-09: a blank line from an empty diff is no file of no component (CI-18)."""
+    root = tree(tmp_path, "src/broker/tests/unit/test_a.py", "tests/unit/test_architecture.py")
+    got = ci.push(lines, root)
+    assert got["unit"] == [] and got["vitest"] == []

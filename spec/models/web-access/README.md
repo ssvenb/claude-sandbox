@@ -106,7 +106,7 @@ stateDiagram-v2
 
     [*] --> Run
     Run --> S2 : no --host, or an unknown argument (WEB-247)
-    Run --> S2 : a flag or variable that widens the sign-in or clashes with its own (SEC-77)
+    Run --> S2 : a flag or variable that widens the sign-in or clashes with its own, but for an empty --http-address= (SEC-77)
     Run --> S1 : oauth2-proxy not installed (WEB-248)
     Run --> S2 : a secret variable not set (WEB-256)
     Run --> Up : all checks passed (WEB-15, WEB-16), flags after -- passed on (WEB-120)

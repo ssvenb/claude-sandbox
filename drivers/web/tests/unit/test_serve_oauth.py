@@ -32,3 +32,10 @@ def test_the_refusal_comes_after_the_arguments_and_before_oauth2_proxy_is_looked
     assert serve_oauth.main(["--bogus"]) == 2 and "--bogus" in capsys.readouterr().err
     assert serve_oauth.main(["--host", "box.example.com", "--", "--provider", "github"]) == 2
     assert "--provider" in capsys.readouterr().err
+
+
+def test_an_empty_http_address_that_only_turns_plain_http_off_passes():
+    """SEC-77 (#411): the box's unit runs oauth2-proxy on HTTPS alone with `--http-address=`."""
+    assert serve_oauth.overridden(["--https-address=0.0.0.0:443", "--http-address="], {}) == ""
+    assert serve_oauth.overridden(["--http-address=0.0.0.0:80"], {}) == "--http-address"
+    assert serve_oauth.overridden([], {"OAUTH2_PROXY_HTTP_ADDRESS": ""}) == "OAUTH2_PROXY_HTTP_ADDRESS"

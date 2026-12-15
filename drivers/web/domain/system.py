@@ -2,6 +2,7 @@
 drivers declare (install.sh restarts a user unit only when its command changes, INST-71), then this
 server."""
 import os
+import re
 import subprocess
 import sys
 
@@ -45,6 +46,10 @@ def sync(bind="127.0.0.1"):
     if mine is None:  # under systemd, but in no unit a driver declares: none to restart itself by
         return {"restarting": False, "failed": failed}
     unit, where = mine
+    gone = missing_program(unit, where)
+    if gone:  # restarting would only put it into a unit that cannot start (WEB-64)
+        return {"restarting": False, "failed": failed + [{"unit": unit, "message":
+                f"not restarted: it runs {gone}, which this update removed; point its ExecStart at what replaced it"}]}
     # Detached and a moment late, so this reply gets out before the restart takes the server down
     # (also after a driver's unit failed to restart, WEB-239).
     subprocess.Popen(later("systemctl", *where, "restart", unit), start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -58,6 +63,18 @@ def units(root):
 
 def _systemctl(*args, timeout=None):
     return subprocess.run(["systemctl", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=timeout)
+
+
+def missing_program(unit, where):
+    """The program the unit's ExecStart runs, where it no longer exists as an executable; "" where it
+    does, or where systemd does not say (the restart goes ahead as before)."""
+    try:
+        done = _systemctl(*where, "show", "-p", "ExecStart", "--value", unit, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    # "{ path=/x/serve-oauth.sh ; argv[]=... ; ... }", one per ExecStart line
+    paths = re.findall(r"path=(\S+) ;", done.stdout) if done.returncode == 0 else []
+    return next((p for p in paths if not os.access(p, os.X_OK)), "")
 
 
 def scope(unit):

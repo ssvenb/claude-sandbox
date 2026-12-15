@@ -290,7 +290,7 @@
 
 ; --- SECURITY.md: Web UI › Google sign-in ----------------------------------------------------------------
 
-(clause SEC-77@24b6b37a513c (and oauth override) (oauth-servers none) (oauth-exit s2))
+(clause SEC-77@b26abed22e17 (and oauth override) (oauth-servers none) (oauth-exit s2))
 
 ; --- SECURITY.md: Web UI › Demo servers behind sign-in ---------------------------------------------------
 

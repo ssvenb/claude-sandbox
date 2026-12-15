@@ -1,6 +1,7 @@
 """drivers/web/domain/system.py: the server's own update."""
 import json
 import subprocess
+import sys
 
 import pytest
 from domain import system
@@ -25,8 +26,9 @@ class Systemd:
     scope says when it is refused, and the unit (and scope) this server runs in (`own`, in the
     cgroup file that stands in for /proc/self/cgroup). Records each systemctl it was asked; git and install.sh pass."""
 
-    def __init__(self, monkeypatch, tmp_path, active=(), refused=None, missing=False, own=(WEB, "user")):
+    def __init__(self, monkeypatch, tmp_path, active=(), refused=None, missing=False, own=(WEB, "user"), program=None):
         self.active, self.refused, self.missing, self.own = dict(active), refused or {}, missing, own
+        self.program = program or sys.executable  # what the server's own unit's ExecStart runs
         self.calls, self.spawned = [], []
         if own:
             self.active.setdefault(own[0], own[1])
@@ -54,6 +56,8 @@ class Systemd:
         self.calls.append(cmd[1:])
         where = "user" if cmd[1] == "--user" else "system"
         unit = cmd[-1]
+        if "show" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, f"{{ path={self.program} ; argv[]={self.program} --host x ; ignore_errors=no }}\n", "")
         if "is-active" in cmd:
             return subprocess.CompletedProcess(cmd, 0 if self.active.get(unit) == where else 3, "", "")
         if (where, unit) in self.refused:
@@ -138,11 +142,12 @@ def test_web_236_the_servers_own_unit_is_found_without_asking_systemctl(monkeypa
     """WEB-236, WEB-238 regression: the server's own unit was taken for another where asking
     systemctl for its invocation id failed (a slow bus), and restarted synchronously, killing the
     server mid-request. It is read from this process's cgroup: systemctl is asked only where the
-    other units run and to restart them, never about the server's own unit."""
+    other units run and to restart them, and about the server's own unit only what its ExecStart
+    runs (WEB-64), bounded by a timeout."""
     sd = Systemd(monkeypatch, tmp_path, active={"a.service": "user"})
     assert system.sync() == {"restarting": True, "failed": []}
-    assert all(c[-3:-1] == ["is-active", "--quiet"] or c[-2] == "restart" for c in sd.calls), sd.calls
-    assert not any(WEB in c for c in sd.calls)
+    assert all(c[-3:-1] == ["is-active", "--quiet"] or c[-2] == "restart" for c in sd.calls if WEB not in c), sd.calls
+    assert [c for c in sd.calls if WEB in c] == [["--user", "show", "-p", "ExecStart", "--value", WEB]]
     assert sd.restarts() == [["--user", "--no-ask-password", "restart", "a.service"]]
     assert sd.spawned == [system.later("systemctl", "--user", "restart", WEB)]
 
@@ -250,3 +255,31 @@ def test_the_units_are_read_from_this_checkouts_driver_manifests(monkeypatch, tm
     restarted = [c[-1] for c in calls if c[0] == "systemctl" and "restart" in c]
     assert "claude-sandbox-orchestrator.service" in restarted and "claude-sandbox-web.service" not in restarted
     assert spawned == [system.later("systemctl", "--user", "restart", "claude-sandbox-web.service")]
+
+
+# --- WEB-64: the server's own unit runs what the update removed ---------------------------------
+
+@pytest.mark.parametrize("own", [(WEB, "user"), (WEB, "system")])
+def test_web_64_a_unit_whose_program_the_update_removed_is_not_restarted(monkeypatch, tmp_path, own):
+    """WEB-64 regression (#411): the box's unit ran drivers/web/serve-oauth.sh, which the update
+    deleted; restarting it left the server down (203/EXEC). The other units are restarted; the
+    server keeps running and names its unit and the program it runs."""
+    gone = str(tmp_path / "drivers/web/serve-oauth.sh")
+    sd = Systemd(monkeypatch, tmp_path, active={"a.service": "user"}, own=own, program=gone)
+    done = system.sync()
+    assert done["restarting"] is False and sd.spawned == []
+    assert sd.restarts() == [["--user", "--no-ask-password", "restart", "a.service"]]
+    [failed] = done["failed"]
+    assert failed["unit"] == WEB and gone in failed["message"]
+
+
+def test_web_64_where_systemd_does_not_say_what_the_unit_runs_it_restarts_as_before(monkeypatch, tmp_path):
+    sd = Systemd(monkeypatch, tmp_path)
+    sd_run = sd.run
+
+    def run(cmd, **kw):
+        if "show" in cmd:
+            raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+        return sd_run(cmd, **kw)
+    monkeypatch.setattr(subprocess, "run", run)
+    assert system.sync() == {"restarting": True, "failed": []} and len(sd.spawned) == 1

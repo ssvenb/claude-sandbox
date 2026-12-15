@@ -580,14 +580,14 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 
 - **WEB-62** The **General** sheet shall hold this machine's settings: the user's [authentications](#authentications), an entry each with the fields of its type, saved readable by the user alone, and the rest of this machine's settings (`settings.json`: its CA certificates…).
 - **WEB-63** The **General** sheet's JSON view shall hold both files, under `auth` and `machine`.
-- **WEB-64** When the user clicks **Update and restart** under **Server**, the web UI server shall pull main, run `install.sh`, restart the drivers' units (WEB-236) and, while it runs under systemd, restart itself.
+- **WEB-64** When the user clicks **Update and restart** under **Server**, the web UI server shall pull main, run `install.sh`, restart the drivers' units (WEB-236) and, while it runs under systemd, restart itself if the program its own unit's `ExecStart` runs exists; if that program no longer exists, the web UI server shall not restart itself, and the web UI shall show that the update was not applied in full, naming the unit and that program.
 - **WEB-270** If pulling main or running `install.sh` fails under **Update and restart**, then the web UI server shall restart nothing, and the web UI shall show the failing command and the last 2000 characters of its output.
 - **WEB-241** When **Update and restart** runs `install.sh` while the web UI server listens off loopback, the web UI server shall give install.sh `--bind` with the address it listens on (INST-29).
 - **WEB-271** While the web UI server does not run under systemd, when **Update and restart** has run `install.sh` without error, the web UI shall say that the server is updated and is to be restarted by hand.
 - **WEB-236** While the web UI server runs under systemd, when **Update and restart** has pulled main and run `install.sh` without error, the web UI server shall restart each running unit a driver declares, other than the server's own, whether it runs as a user unit or as a system unit, before it answers and before it restarts itself.
 - **WEB-237** Where a unit a driver declares, other than the server's own, is not running (stopped, not registered, or systemd not running), **Update and restart** shall leave it as it is and report no failure for it.
 - **WEB-238** If restarting a unit under WEB-236 is refused or fails, then the web UI shall show that the update was not applied in full, naming each such unit and the message systemd gave, and not report the update as done.
-- **WEB-239** If restarting a unit under WEB-236 is refused or fails, then the web UI server shall still restart itself under systemd.
+- **WEB-239** If restarting a unit under WEB-236 is refused or fails, then the web UI server shall still restart itself under systemd as WEB-64 says.
 
 #### Projects
 

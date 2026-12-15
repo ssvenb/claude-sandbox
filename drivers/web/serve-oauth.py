@@ -63,6 +63,8 @@ def parse(argv: list[str]):
 def overridden(rest: list[str], environ) -> str:
     """The first of oauth2-proxy's flags after -- or its variables that SEC-77 refuses; "" if none."""
     for arg in rest:
+        if arg == "--http-address=":  # empty: turns the plain-HTTP listener off, which widens nothing
+            continue
         if arg.split("=", 1)[0] in LOCKED:
             return arg.split("=", 1)[0]
     return next((name for name in LOCKED.values() if name in environ), "")

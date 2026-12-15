@@ -8,6 +8,7 @@
 ;   - a project, a project group or an agent profile deleted: what still uses it;
 ;   - Update and restart: whether pulling main and install.sh succeed, whether the server runs under
 ;     systemd and off loopback, and one other unit a driver declares: running or not, and its restart;
+;     and whether the program the server's own unit runs is gone after the update;
 ;   - a role form's section for a project group drawn and saved: whether the group's agent takes a model,
 ;     whether its models can be listed, how their list answered, and whether the saved model is listed.
 
@@ -43,6 +44,8 @@
 (declare-const off-loopback Bool)    ; the server listens off loopback
 (declare-const unit-running Bool)    ; another unit a driver declares runs (as a user or a system unit)
 (declare-const restart-fails Bool)   ; restarting it is refused or fails
+(declare-const program-gone Bool)    ; the program the server's own unit's ExecStart runs no longer exists (WEB-64)
+(assert (=> (not systemd) (not program-gone)))   ; no unit of its own without systemd
 (assert (=> (not systemd) (not unit-running)))   ; without systemd no unit runs (WEB-237)
 (assert (=> (not unit-running) (not restart-fails)))
 (assert (=> step-fails (not restart-fails)))     ; no unit is restarted after a failed step
@@ -111,16 +114,17 @@
 
 (not-modelled WEB-62@fb9b786e1855 "what the General sheet holds; how auth.json is saved is the authentications' model's")
 (not-modelled WEB-63@4a8c337321b0 "the General sheet's JSON view: a standalone fact, cannot conflict")
-(clause WEB-64@6a6d4ac19508 update (pull-install run))
-(clause WEB-64@6a6d4ac19508 (and goes-on systemd) (self restarts))
+(clause WEB-64@d732bcb773ee update (pull-install run))
+(clause WEB-64@d732bcb773ee (and goes-on systemd (not program-gone)) (self restarts))
+(clause WEB-64@d732bcb773ee (and goes-on systemd program-gone) (self stays) (report not-in-full))
 (clause WEB-270@bd0792789e73 (and update step-fails) (self stays) (report step-output))
 (clause WEB-241@61a4e754dd81 (and update off-loopback) (bind given))
 (clause WEB-271@e6374e256032 (and goes-on (not systemd)) (report restart-by-hand) (self stays))
 (clause WEB-236@872a1862401b (and goes-on systemd unit-running) (unit restarted))
 (clause WEB-237@3ca563e72e11 (and goes-on (not unit-running)) (unit left))
 (clause WEB-238@16574c51fc35 (and goes-on restart-fails) (report not-in-full))
-(clause WEB-239@d9c3681411a6 (and goes-on restart-fails) (self restarts))
-(waive redundancy WEB-239@d9c3681411a6 "WEB-64 restarts the server under systemd in every case: WEB-239 spells out that a unit's failed restart does not stop that")
+(clause WEB-239@2e20e9ba0cb2 (and goes-on restart-fails (not program-gone)) (self restarts))
+(waive redundancy WEB-239@2e20e9ba0cb2 "WEB-64 restarts the server under systemd wherever its unit's program exists: WEB-239 spells out that a unit's failed restart does not stop that")
 
 ; --- › Projects --------------------------------------------------------------------------------------------
 

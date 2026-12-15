@@ -161,6 +161,15 @@ def test_WEB_120_arguments_after_the_double_dash_go_on_to_oauth2_proxy(oauth, re
         assert arg in proxy, proxy
 
 
+def test_SEC_77_an_empty_http_address_is_passed_on_after_its_own(oauth):
+    """SEC-77 (#411): an empty `--http-address=` only turns the plain-HTTP listener off: the box's
+    unit, HTTPS alone, runs; it comes after serve-oauth.py's own, so oauth2-proxy takes it (the last wins)."""
+    done = oauth.run("--host", "box.example.com", "--", "--https-address=0.0.0.0:443", "--http-address=")
+    assert done.returncode == 0, done.stderr
+    [proxy] = oauth.proxy()
+    assert proxy.index("--http-address=") > proxy.index("--http-address=0.0.0.0:4180"), proxy
+
+
 @pytest.mark.parametrize("args, named", [
     ([], "--host"),
     (["--port", "4180"], "--host"),

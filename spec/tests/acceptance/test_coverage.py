@@ -6,9 +6,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[3]
 CHECK = REPO / "spec/check.py"
 Z3 = shutil.which("z3") or str(Path(sys.executable).parent / "z3")
+# The model check's tests run with the spec group's pinned solver (SPEC-10: on pull requests, not pushes).
+pytestmark = pytest.mark.skipif(not Path(Z3).exists(), reason="no pinned z3: run with uv's spec group")
 
 REQS = """# Requirements
 

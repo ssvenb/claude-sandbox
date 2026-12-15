@@ -181,7 +181,13 @@ def settings(tmp_path, browser, ui_dist, github):
         page.click("button[aria-label='Settings of group work']")
         page.wait_for_selector("dialog[open] form h2:text-is('work')")
         page.click("dialog[open] [data-nav='plugin-token-auth']")
-        page.click("[data-card='plugin-token-auth'] .item .head .toggle")
+        entry = "[data-card='plugin-token-auth'] .item .head .toggle"
+        try:
+            page.wait_for_selector(entry, timeout=10_000)
+        except Exception:
+            raise AssertionError("the group's settings show no hostTokens entry (TOK-54) for the "
+                                 f"group file's {json.loads(group_file.read_text())}") from None
+        page.click(entry)
         page.wait_for_selector("[data-card='plugin-token-auth'] .permissions")
 
     def save():

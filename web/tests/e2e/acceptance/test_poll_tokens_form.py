@@ -28,7 +28,11 @@ def test_TOK_64_the_host_tokens_allowed_and_denied_files_note_they_have_no_effec
     TOK-51, TOK-62), it notes with them that they have no effect without a role."""
     open_group_tokens(board, {"contents": "write"})
     card = "dialog[open] [data-card='plugin-token-auth']"
-    board.wait_for_selector(f"{card} label:text-is('Allowed files')")
-    board.wait_for_selector(f"{card} label:text-is('Denied files')")
+    for label in ("Allowed files", "Denied files"):
+        try:
+            board.wait_for_selector(f"{card} label:text-is('{label}')", timeout=10_000)
+        except Exception:
+            raise AssertionError(f"the form shows no {label!r} of the group's hostTokens entry: "
+                                 f"{board.inner_text(card)!r}") from None
     shown = board.inner_text(card)
     assert NOTE.search(shown), f"no note that the allowed/denied files have no effect without a role: {shown!r}"

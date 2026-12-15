@@ -450,3 +450,30 @@ def test_netbird_needs_a_tun_device(sb):
                                               ("0", "failed to join its NetBird mesh")])
 def test_netbird_briefing(sb, enrolled, phrase):
     assert phrase in stage(sb, "netbird", NB_ENROLLED=enrolled, NB_PEER_NAME="sandbox-abc123").prompt
+
+
+# --- root-init.sh -----------------------------------------------------------------------------
+
+def test_NB_14_the_root_stage_enrols_with_the_key_in_run_credentials_not_a_variable(sb, short_tmp):
+    """NB-14: root-init.sh takes the setup key from /run/credentials/netbird-setup-key; a
+    NB_SETUP_KEY in its environment is not used."""
+    import socket
+    from support.harness import REPO
+    creds = sb.tmp / "credentials"
+    creds.mkdir()
+    (creds / "netbird-setup-key").write_text("KEY-FROM-FILE")
+    sock_path = short_tmp / "nb.sock"
+    sock = socket.socket(socket.AF_UNIX)
+    sock.bind(str(sock_path))
+    argv = sb.tmp / "up.argv"
+    sb.stub("netbird", f'[ "$1" = up ] && printf "%s\\n" "$@" >"{argv}"\nexit 0\n')
+    script = (REPO / "plugins/netbird/root-init.sh").read_text().replace("/run/credentials", str(creds)) \
+        .replace("/var/run/netbird.sock", str(sock_path)).replace("/var/log/netbird.log", str(sb.tmp / "nb.log"))
+    copy = sb.tmp / "root-init.sh"
+    copy.write_text(script)
+    try:
+        sb.sh(f". {copy}", NB_SETUP_KEY="KEY-FROM-VARIABLE", NB_HOSTNAME="peer").ok()
+    finally:
+        sock.close()
+    up = argv.read_text().splitlines()
+    assert up[up.index("--setup-key") + 1] == "KEY-FROM-FILE"

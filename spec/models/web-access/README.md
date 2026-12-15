@@ -111,7 +111,7 @@ stateDiagram-v2
     Run --> S1 : oauth2-proxy not installed (WEB-248)
     Run --> S2 : a secret variable not set (WEB-256)
     Run --> Up : all checks passed (WEB-15, WEB-16), flags after -- passed on (WEB-120)
-    Run --> UpTls : all checks passed, --tls-cert and --tls-key given (WEB-15, WEB-278), flags after -- passed on (WEB-120)
+    Run --> UpTls : all checks passed, --tls-cert and --tls-key given (WEB-15, WEB-276), flags after -- passed on (WEB-120)
     Up --> Ended : server or oauth2-proxy ends (WEB-246)
     UpTls --> Ended : server or oauth2-proxy ends (WEB-246)
     Ended --> [*] : its status, or 128 plus the signal (WEB-246)

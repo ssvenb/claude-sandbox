@@ -230,7 +230,7 @@
 (clause WEB-16@eb9cee243383 (and oauth-runs (not oport-given)) (proxy-port p4180))
 (clause WEB-16@eb9cee243383 (and oauth-runs oport-given) (proxy-port given))
 (clause WEB-120@97a83b5a68e4 (and oauth-runs extra-args) (passed-on passed))
-(clause WEB-278@6c3741bc898a (and oauth-runs tls) (proxy-scheme https-only))
+(clause WEB-276@6c3741bc898a (and oauth-runs tls) (proxy-scheme https-only))
 (clause WEB-247@843fc3e1ce0a (and oauth stop247) (oauth-servers none) (oauth-exit s2))
 (clause WEB-248@9bffdffc6c9c (and oauth stop248) (oauth-servers none) (oauth-exit s1))
 (clause WEB-256@7bd798bd0187 (and oauth stop256) (oauth-servers none) (oauth-exit s2))
@@ -239,7 +239,7 @@
 (clause WEB-17@be1cb6bce6fc behind (accounts domain-only))
 (not-modelled WEB-18@91f5b068be56 "how the OAuth client is made in Google's Console, the operator's: no outcome of the model")
 (not-modelled WEB-121@0a6b3230750d "what Google's sign-in does for an Internal consent screen: Google's behaviour, not the model's")
-(not-modelled WEB-19@b4476eb4ef81 "how the operator serves the signed-in UI over HTTPS, a guidance: no outcome of the model")
+(not-modelled WEB-19@3547e7faf27b "how the operator serves the signed-in UI over HTTPS, a guidance: no outcome of the model")
 
 ; --- REQUIREMENTS.md: Web UI › Demo servers behind sign-in -----------------------------------------------
 

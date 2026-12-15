@@ -77,6 +77,11 @@ elif args[0] == "start" and "--attach" in args:
         while b"\r\n\r\n" not in head:
             head += c.recv(65536)
         c.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + head)
+        # Ended as a server ends it: the rest of the request read first, or closing on it unread
+        # resets the connection, and the relay reads that as a failed answer (#388).
+        c.shutdown(socket.SHUT_WR)
+        while c.recv(65536):
+            pass
         c.close()
 """
 

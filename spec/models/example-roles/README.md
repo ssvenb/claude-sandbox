@@ -26,8 +26,14 @@ stateDiagram-v2
     state "Approved" as Approved
     state "Lead asks the user how to go on" as StepIn
     state "Repository done" as Done
+    state "Integration branch created" as IntBranch
+    state "Part merged into the integration branch" as PartMerged
+    state "Coder opens the pull request from the integration branch, then a reviewer" as Final
+    state "A person merges" as Person
 
     [*] --> Plan
+    Plan --> IntBranch : the work split into more than one part: create_branch first (ORC-193)
+    IntBranch --> Plan : each part, its sessions with the integration branch as target and base (ORC-193)
     Plan --> RE : the task changes a requirement and spec/REQUIREMENTS.md exists (ORC-164)
     Plan --> Draft : no requirement changes, or no spec/REQUIREMENTS.md: a branch of its own (ORC-149)
     RE --> QE : on the requirements engineer's branch (ORC-139)
@@ -43,10 +49,15 @@ stateDiagram-v2
     Ready --> Waiting : integration stage runs (ORC-119)
     Waiting --> Verdict : CI finished on the head commit (ORC-119, ORC-151)
     Stopped --> StepIn : the cycle is stuck (ORC-147)
-    Approved --> Done : lead checks the CI only now, not done before it is green (ORC-104)
+    Approved --> Done : into the default branch: lead checks the CI only now, not done before it is green (ORC-104)
+    Approved --> PartMerged : into an integration branch, CI green: lead merges unless merged already (ORC-194)
+    PartMerged --> Plan : the next part, from the integration branch (ORC-193)
+    PartMerged --> Final : every part merged (ORC-195)
+    Final --> Verdict : reviewed as one pull request, checking it holds the approved parts (ORC-196)
+    Done --> Person : the pull request into the default branch (ORC-195)
+    Person --> [*]
     StepIn --> [*]
-    Done --> [*]
 ```
 
 While the cycle runs and is not stuck, the lead leaves it to the coder and the reviewer and checks no
-CI itself (ORC-104, ORC-147).
+CI itself (ORC-104, ORC-147), and merges no part's pull request before it is approved (ORC-194).

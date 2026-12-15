@@ -15,11 +15,26 @@ def _briefing(name):
     return " ".join(_role(name)["briefing"].split()).lower()
 
 
+def near(text, anchor, span=600):
+    """What the briefing says around each place it says `anchor` (`span` characters on either side),
+    "" where it never says it."""
+    found, at = [], text.find(anchor)
+    while at != -1:
+        found.append(text[max(0, at - span):at + len(anchor) + span])
+        at = text.find(anchor, at + 1)
+    return " … ".join(found)
+
+
 # --- the lead (examples/roles/lead.json) -----------------------------------------------------------
 
-def test_orc_163_the_example_lead_writes_nothing_to_any_repository():
-    """ORC-163: write nothing to any repository: no issue, comment, review, commit or pull request."""
-    assert "write nothing to any repository: no issue, comment, review, commit or pull request" in _briefing("lead")
+def test_orc_163_the_example_lead_writes_nothing_to_any_repository_but_what_its_two_tools_do():
+    """ORC-163: write nothing to any repository (no issue, comment, review, commit or pull request)
+    but what its `create_branch` and `merge_pull_request` tools do."""
+    b = _briefing("lead")
+    assert "write nothing to any repository" in b
+    assert "no issue, comment, review, commit or pull request" in b
+    said = near(b, "write nothing to any repository", 300)
+    assert "create_branch" in said and "merge_pull_request" in said, said
 
 
 def test_orc_163_orc_123_orc_128_the_example_lead_files_no_issues():
@@ -244,3 +259,84 @@ def test_orc_174_the_example_requirements_engineer_commits_pushes_and_names_bran
     b = _briefing("requirements-engineer")
     assert "commit and push your branch" in b
     assert "in your final message, name the branch and the ids of the requirements you added, changed or removed" in b
+
+
+# --- integration branches (ORC-107, ORC-116, ORC-131, ORC-133, ORC-193..ORC-196) -------------------------
+
+def test_orc_107_the_example_lead_checks_each_pull_request_merges_into_its_own_base_branch():
+    """ORC-107: whether each pull request's branch merges into the pull request's base branch (the
+    default branch, or an integration branch, ORC-193) without conflicts; where not, the coder
+    rebases it on that base branch."""
+    b = _briefing("lead")
+    said = near(b, "without conflicts")
+    assert "base branch" in said and "integration branch" in said, said
+    assert "rebase" in said, said
+    assert "rebase the branch on the default branch" not in b
+
+
+def test_orc_193_the_example_lead_creates_an_integration_branch_for_a_task_split_into_parts():
+    """ORC-193: where it splits a task's work on a repository into more than one part: an
+    integration branch first (`create_branch`), each part through the workflow to one pull request
+    into it, every session of the part started with it as its `target` and each one cutting a
+    branch of its own with it as its `base` too; a part that builds on another only once that one's
+    pull request is merged into the integration branch."""
+    b = _briefing("lead")
+    said = near(b, "create_branch")
+    assert said, "the briefing never names create_branch"
+    for word in ("integration branch", "part", "`target`", "`base`", "merged into the integration branch"):
+        assert word in said, (word, said)
+
+
+def test_orc_194_the_example_lead_merges_a_parts_pull_request_only_once_approved_green_and_not_merged_already():
+    """ORC-194: `merge_pull_request` into the integration branch only once its reviewer session
+    approved it and its CI is green on its head commit, and only where it is not merged already
+    (a repository's own workflow may merge it on approval)."""
+    b = _briefing("lead")
+    said = near(b, "merge_pull_request")
+    assert said, "the briefing never names merge_pull_request"
+    for word in ("approved", "green", "head commit", "merged already", "integration branch"):
+        assert word in said, (word, said)
+
+
+def test_orc_195_the_example_lead_ends_with_one_pull_request_from_the_integration_branch_left_to_a_person():
+    """ORC-195: once every part is merged into it, a coder session on the integration branch
+    (`branch`, no `target`) opening one pull request from it into the default branch, then a
+    reviewer session whose task names it a pull request from an integration branch; its merge left
+    to a person."""
+    b = _briefing("lead")
+    said = near(b, "a pull request from an integration branch")
+    assert said, "the briefing never says 'a pull request from an integration branch'"
+    for word in ("every part", "`branch`", "no `target`", "default branch", "reviewer", "person"):
+        assert word in said, (word, said)
+
+
+def test_orc_116_orc_196_the_example_reviewer_on_a_pull_request_from_an_integration_branch():
+    """ORC-196: on a pull request from an integration branch into the default branch: check that
+    its commits are the pull requests approved and merged into that branch and their merges, review
+    in full only the commits none of them held (conflict resolutions), and count as blocking a
+    commit in no approved pull request that it cannot review. ORC-116: there, a diff it cannot read
+    in full is one of those commits'."""
+    b = _briefing("reviewer")
+    said = near(b, "from an integration branch")
+    assert said, "the reviewer's briefing never names a pull request from an integration branch"
+    for word in ("approved", "merged", "conflict resolution", "blocking", "in full"):
+        assert word in said, (word, said)
+    assert "cannot read in full" in b
+
+
+def test_orc_131_the_example_coder_compares_with_its_target_branch_where_it_has_one():
+    """ORC-131: what its branch adds or changes in the spec documents, compared with its target
+    branch (TARGET_BRANCH) where it has one, else with the default branch."""
+    b = _briefing("coder")
+    said = near(b, "target_branch")
+    assert said, "the coder's briefing never names TARGET_BRANCH"
+    assert "default branch" in said and "requirements.md" in said, said
+
+
+def test_orc_133_the_example_quality_engineer_compares_with_its_target_branch_where_it_has_one():
+    """ORC-133: the requirements its branch adds or changes, compared with its target branch
+    (TARGET_BRANCH) where it has one, else with the default branch."""
+    b = _briefing("quality-engineer")
+    said = near(b, "target_branch")
+    assert said, "the quality engineer's briefing never names TARGET_BRANCH"
+    assert "default branch" in said and "adds or changes" in said, said

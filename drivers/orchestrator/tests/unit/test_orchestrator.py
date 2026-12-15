@@ -188,6 +188,33 @@ def test_a_session_started_at_an_effort_is_resumed_at_it(orch):
     assert [kw["effort"] for *_, kw in orch.held.asked] == ["high", ""]
 
 
+def test_a_start_with_a_base_and_a_target_hands_both_to_its_run(orch):
+    """ORC-176, ORC-177: as run.sh --base and --target; without them, neither."""
+    ask(orch, "start", project="api", role="coder", task="Part 1", base="lead/x", target="lead/x")
+    ask(orch, "start", project="api", role="coder", task="Go on", branch="fix/x", target="lead/x")
+    orch.max = 3
+    ask(orch, "start", project="api", role="reviewer", task="New")
+    assert [(kw["branch"], kw["base"], kw["target"]) for *_, kw in orch.held.asked] == [
+        ("", "lead/x", "lead/x"), ("fix/x", "", "lead/x"), ("", "", "")]
+
+
+def test_a_start_with_a_branch_and_a_base_is_refused(orch):
+    """ORC-178: before anything starts, whether the socket's shape check or the start says it."""
+    refused(orch, "start", "invalid", "not both", project="api", role="coder", task="x", branch="fix/x", base="dev")
+    with pytest.raises(delegation.Refused, match="not both"):
+        orch.start("api", "coder", "x", branch="fix/x", base="dev")
+    assert orch.held.asked == []
+
+
+def test_a_session_started_with_a_base_and_a_target_is_resumed_with_them(orch):
+    """ORC-179."""
+    orch.held.add("s1", "111111", exit=0, project="api", role="coder", base="dev", target="lead/x")
+    orch.held.add("s2", "222222", exit=0, project="api", role="coder")
+    ask(orch, "resume", id="s1")
+    ask(orch, "resume", id="s2")
+    assert [(kw["base"], kw["target"]) for *_, kw in orch.held.asked] == [("dev", "lead/x"), ("", "")]
+
+
 @pytest.mark.parametrize("effort", ["", "medium ", "ultra", "HIGH", 3, True])
 def test_a_start_at_an_effort_that_is_none_is_refused(orch, effort):
     """ORC-85, ORC-66: checked as data before anything starts."""
@@ -794,14 +821,15 @@ def asked(path, op, **args):
 
 
 def test_an_open_is_a_socket_of_the_runs_own_in_a_directory_holding_it_alone(service, short_tmp):
-    folder = main.Path(service.handle("open", opening())["dir"])
+    folder = main.Path(service.handle("open", opening(run_date="20261210", agent="claude"))["dir"])
     assert folder == short_tmp / "abc123" and os.listdir(folder) == ["sessions.sock"]
     assert (folder.stat().st_mode & 0o777) == 0o700 and (os.stat(folder / "sessions.sock").st_mode & 0o077) == 0  # yours alone
     orch = service.runs["abc123"][0].orchestrator
     assert (orch.group, orch.role, orch.max, orch.allowed, orch.env) == ("work", "lead", 2, ("coder",), {"HOME": "/h"})
+    assert (orch.run_date, orch.agent) == ("20261210", "claude")  # the day its run was created, its agent: its integration branches' (ORC-180)
     assert asked(folder / "sessions.sock", "list") == {"ok": []}  # the contract, served
     state = json.loads((short_tmp / "state/abc123.json").read_text())
-    assert state == opening() and (os.stat(short_tmp / "state/abc123.json").st_mode & 0o777) == 0o600
+    assert state == opening(run_date="20261210", agent="claude") and (os.stat(short_tmp / "state/abc123.json").st_mode & 0o777) == 0o600
 
 
 def test_a_second_open_of_a_run_replaces_the_first_in_the_same_directory(service, short_tmp):
@@ -948,3 +976,77 @@ def test_a_connection_is_hung_up_once_its_other_end_closed_it():
     b.close()
     assert main.hung_up(a)
     a.close()
+
+
+# --- its integration branches (ORC-180..ORC-192) -----------------------------------------------------------
+
+class Actions:
+    """The polling service as an action asks it: each answer as a test has it; what it was asked."""
+
+    def __init__(self, answer=None):
+        self.asked, self.answer = [], answer or {"done": True, "message": "", "result": {}}
+
+    def action(self, project, plugin, name, arg=""):
+        self.asked.append((project, plugin, name, arg))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+@pytest.fixture
+def acting(orch, tmp_path):
+    """orch, its run created on 2026-12-10, its group's branchPrefix lead; `.actions` the polling service."""
+    (tmp_path / "groups").mkdir()
+    (tmp_path / "groups/work.json").write_text(json.dumps({"plugins": {"git-workspace": {"branchPrefix": "lead"}}}))
+    orch.run_date = "20261210"
+    orch.actions = Actions()
+    orch.polling = lambda env: orch.actions
+    return orch
+
+
+def test_create_branch_has_the_polling_service_run_the_github_plugins_action_with_its_integration_branch(acting):
+    """ORC-180, ORC-181, ORC-183: the branch its run's own branch is named; the github plugin's
+    create-branch, run by the polling service on the project."""
+    acting.actions.answer = {"done": True, "message": "", "result": {"branch": "lead/20261210-abc123", "created": True,
+                                                                      "message": "created\nat main's head", "token": "t"}}
+    assert ask(acting, "branch", project="app") == {"project": "app", "branch": "lead/20261210-abc123", "created": True,
+                                                    "message": "created at main's head"}  # one line; nothing else of its answer
+    assert acting.actions.asked == [("app", "github", "create-branch", "lead/20261210-abc123")]
+
+
+def test_merge_has_the_polling_service_run_merge_pr_into_its_integration_branch(acting):
+    """ORC-186, ORC-190: the base is its run's record's, never the socket's."""
+    acting.actions.answer = {"done": True, "message": "", "result": {"merge_commit": "d" * 40, "message": "merged"}}
+    assert ask(acting, "merge", project="app", number=5) == {"project": "app", "number": 5, "base": "lead/20261210-abc123",
+                                                             "merge_commit": "d" * 40, "message": "merged"}
+    [(project, plugin, name, arg)] = acting.actions.asked
+    assert (project, plugin, name, json.loads(arg)) == ("app", "github", "merge-pr", {"number": 5, "base": "lead/20261210-abc123"})
+    acting.actions.answer = {"done": True, "message": "", "result": {"merge_commit": "not a sha"}}
+    assert ask(acting, "merge", project="app", number=5)["merge_commit"] is None
+
+
+@pytest.mark.parametrize("answer, kind, match", [
+    ({"done": False, "message": "pull request #5 is not merged:\nit is a draft", "result": None}, "refused",
+     "^pull request #5 is not merged: it is a draft$"),
+    ({"done": False, "message": "", "result": None}, "refused", "the github plugin's action failed"),
+    (views.Refused("Plugin 'github' is not enabled for project 'app'."), "refused", "github' is not enabled"),
+    (views.Failed("no polling service answers"), "unavailable", "the polling service: no polling service answers"),
+])
+def test_what_the_action_refuses_or_cannot_do_is_a_refusal_in_one_line(acting, answer, kind, match):
+    """ORC-184, ORC-188, ORC-189."""
+    acting.actions.answer = answer
+    for op, args in (("branch", {}), ("merge", {"number": 5})):
+        refused(acting, op, kind, match, project="app", **args)
+
+
+def test_create_branch_and_merge_outside_its_group_ask_nothing(acting):
+    """ORC-181, ORC-186: a project of its group alone."""
+    refused(acting, "branch", "forbidden", "not a project of the group", project="blog")
+    refused(acting, "merge", "forbidden", "not a project of the group", project="blog", number=5)
+    assert acting.actions.asked == []
+
+
+def test_without_its_runs_date_it_knows_no_integration_branch_and_asks_nothing(acting):
+    acting.run_date = ""
+    refused(acting, "branch", "unavailable", "integration branch", project="app")
+    assert acting.actions.asked == []

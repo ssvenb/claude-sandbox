@@ -333,3 +333,26 @@ def test_SET_13_SET_37_SET_17_on_the_repos_default_branch_no_TARGET_BRANCH_is_ha
     done = configured.run("--project", "p", "--role", "r", command=own_checkout.command, PROBE_LOG=str(log)).ok()
     assert "TARGET_BRANCH" not in done.env, done.env
     assert [json.loads(line) for line in log.read_text().splitlines()] == [{"TARGET_BRANCH": None}]
+
+
+# --- SET-76 (with SET-13, SET-37, SET-17): a target branch the run is given ---------------------------
+
+@pytest.mark.parametrize("how", ["the role sets one", "the role sets none", "the project's roleTargetBranch is false"])
+def test_SET_76_SET_13_SET_37_SET_17_run_sh_target_is_the_runs_target_branch_handed_as_TARGET_BRANCH(
+        configured, own_checkout, sb, how):
+    """SET-76, SET-13, SET-37: `run.sh --target integration/x`: the run's target branch, in place of
+    the role's targetBranch (dev) or where the role sets none; SET-17: whatever the project's
+    roleTargetBranch says. Every stage (a plugin's host stage, the sandbox) gets TARGET_BRANCH
+    integration/x."""
+    own_checkout.plugin("probe", {"scope": "project"}, PROBE)
+    configured.projects["p"]["plugins"] = {"probe": {"enabled": True}}
+    if how != "the role sets none":
+        configured.roles["r"] = {"groupSettings": {"g": {"targetBranch": "dev"}}}
+    if how == "the project's roleTargetBranch is false":
+        configured.projects["p"]["roleTargetBranch"] = False
+    log = sb.tmp / "probe.jsonl"
+    done = configured.run("--project", "p", "--role", "r", "--target", "integration/x", command=own_checkout.command,
+                          PROBE_LOG=str(log)).ok()
+    assert done.env.get("TARGET_BRANCH") == "integration/x", done.env
+    assert [json.loads(line) for line in log.read_text().splitlines()] == [{"TARGET_BRANCH": "integration/x"}]
+

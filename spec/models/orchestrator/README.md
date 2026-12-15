@@ -58,24 +58,67 @@ stateDiagram-v2
     state "Nothing changed" as Same
     state "Session deleted, branch and pull request kept" as Gone
     state "wait_sessions (below)" as Wait
+    state "create_branch or merge_pull_request (below)" as Forge
 
     [*] --> Request
     Request --> Refused : no tool, wrong arguments, empty or too long text, bad ids or names (ORC-159)
-    Request --> Refused : bad branch (ORC-82), effort (ORC-85) or timeout (ORC-101)
+    Request --> Refused : bad branch, base or target (ORC-82), effort (ORC-85) or timeout (ORC-101)
+    Request --> Refused : start_session with both a branch and a base (ORC-178)
     Request --> Refused : a session it did not start (ORC-65)
     Request --> Refused : start or resume: project not the group's, or role its own, an orchestrator for the group, or not in roles (ORC-65, ORC-73)
     Request --> Refused : start, or resume of an ended session, with maxSessions running (ORC-65)
-    Request --> Started : start_session allowed (ORC-73), on its branch (ORC-81), at its effort (ORC-84)
-    Request --> Restarted : resume_session of an ended session, allowed (ORC-80), at its effort unless the composer picked one (ORC-86)
+    Request --> Started : start_session allowed (ORC-73), on its branch (ORC-81), cut from its base (ORC-176), aimed at its target (ORC-177), at its effort (ORC-84)
+    Request --> Restarted : resume_session of an ended session, allowed (ORC-80), with its base and target (ORC-179), at its effort unless the composer picked one (ORC-86)
     Request --> Same : resume_session of a running session (ORC-80)
     Request --> Gone : delete_session (ORC-94, ORC-95)
     Request --> Wait : wait_sessions
+    Request --> Forge : create_branch or merge_pull_request
+    Forge --> [*]
     Refused --> [*]
     Started --> [*]
     Restarted --> [*]
     Same --> [*]
     Gone --> [*]
     Wait --> [*]
+```
+
+## create_branch and merge_pull_request
+
+The orchestrator's integration branch on a project is the branch of the project's repo named as the
+orchestrator run's own branch (ORC-180). The delegation service has the polling service run the
+github plugin's actions for both tools, with the project's `hostTokens` token (ORC-183, GH-26), which
+it never hands to the orchestrator (ORC-192); it creates no other branch and moves, resets or deletes
+none (ORC-191).
+
+```mermaid
+stateDiagram-v2
+    state "Request" as FReq
+    state "Refused, nothing changed" as FRefused
+    state "Asking GitHub" as Asking
+    state "GitHub's answer passed on, nothing changed" as GhError
+    state "Integration branch created at the default branch's head" as Created
+    state "Branch existed, answered, unchanged" as Existed
+    state "Merged with a merge commit at the checked head" as Merged
+    state "Merged already, answered, unchanged" as Already
+
+    [*] --> FReq
+    FReq --> FRefused : wrong shape (ORC-159), or project not the group's (ORC-65)
+    FReq --> FRefused : no repo, no github plugin or no hostTokens github-app token (ORC-184)
+    FReq --> FRefused : merge, number not from 1 to 2147483647 (ORC-185)
+    FReq --> Asking : otherwise
+    Asking --> GhError : GitHub refuses or does not answer (ORC-189)
+    Asking --> Created : create_branch, the branch not on the repo (ORC-181)
+    Asking --> Existed : create_branch, the branch on the repo already (ORC-182)
+    Asking --> FRefused : merge, base not the integration branch, the default branch among them (ORC-190)
+    Asking --> Already : merge, base the integration branch, merged already (ORC-187)
+    Asking --> FRefused : merge, not merged, and closed, a draft, CI not passing or not approved (ORC-188)
+    Asking --> Merged : merge, base the integration branch, open, ready, CI passing, approved (ORC-186)
+    FRefused --> [*]
+    GhError --> [*]
+    Created --> [*]
+    Existed --> [*]
+    Merged --> [*]
+    Already --> [*]
 ```
 
 ## A wait_sessions call

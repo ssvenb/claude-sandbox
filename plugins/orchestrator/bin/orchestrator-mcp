@@ -27,6 +27,10 @@ TOOLS = {
                        "task": {"type": "string", "description": "Its first message: what to do, and what done means."},
                        "branch": {"type": "string", "description": "An existing branch of the project's repo to work on and "
                                   "push to (a pull request's, or one another session pushed). Leave it out for a branch of its own."},
+                       "base": {"type": "string", "description": "The branch of the project's repo its own branch is cut "
+                                "from (an integration branch, say). Not with `branch`. Leave it out for the usual one."},
+                       "target": {"type": "string", "description": "The branch its work lands on: its pull request's base "
+                                  "(an integration branch, say). Leave it out for its role's, else the repo's default branch."},
                        "effort": {"type": "string", "enum": list(EFFORTS), "description": "Its reasoning effort. Leave it "
                                   "out for its profile's (the group's agent profile; medium by default)."}},
                       ["project", "role", "task"]),
@@ -60,6 +64,18 @@ TOOLS = {
                        "timeout": {"type": "integer", "minimum": 0, "maximum": 600,
                                    "description": "Seconds to wait at most (0 to 600; 600 when left out)."}},
                       []),
+    "create_branch": ("branch", "Create your integration branch on a project's repo (one per project: your run's own "
+                      "branch's name), at the head commit of its default branch. Returns the branch's name, and whether it "
+                      "was created now or existed already.",
+                      {"project": {"type": "string", "description": "One of the group's projects."}}, ["project"]),
+    "merge_pull_request": ("merge", "Merge a pull request into your integration branch on a project's repo, with a merge "
+                           "commit: only one whose base is that branch, open, not a draft, with passing CI on its head "
+                           "commit, an approving review and no reviewer whose latest review requests changes. Returns the "
+                           "merge commit (also where it was merged already).",
+                           {"project": {"type": "string", "description": "One of the group's projects."},
+                            "number": {"type": "integer", "minimum": 1, "maximum": 2147483647,
+                                       "description": "The pull request's number."}},
+                           ["project", "number"]),
 }
 
 

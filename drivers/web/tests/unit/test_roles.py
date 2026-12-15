@@ -157,27 +157,30 @@ def test_a_key_no_owner_declares_in_the_machines_settings_is_refused(home):
 
 
 def test_the_groups_tokens_without_a_role_are_refused_unless_of_a_roles_tokens_shape(home):
-    """TOK-57, TOK-54: the group's pollTokens, checked as a role's tokens are (TOK-03, TOK-38),
+    """TOK-57, TOK-54: the group's hostTokens, checked as a role's tokens are (TOK-03, TOK-38),
     naming the entry; github's switch is the group's (GH-01)."""
     (home / "plugins/token-auth/plugin.json").write_text((REPO / "plugins/token-auth/plugin.json").read_text())
+    (home / "plugins/token-auth/github-app").mkdir(exist_ok=True)  # the permissions its manifest's keysFrom reads
+    (home / "plugins/token-auth/github-app/permissions.json").write_text(
+        (REPO / "plugins/token-auth/github-app/permissions.json").read_text())
     (home / "plugins/github/plugin.json").write_text((REPO / "plugins/github/plugin.json").read_text())
     (home / "auth.json").write_text(json.dumps({"coder": {"type": "github-app", "appId": "1"},
                                                 "data": {"type": "gcp-service-account"}}))
     (home / "auth.json").chmod(0o600)
-    poll = lambda *entries: {"plugins": {"token-auth": {"pollTokens": list(entries)}, "github": {"enabled": True}}}  # noqa: E731
+    poll = lambda *entries: {"plugins": {"token-auth": {"hostTokens": list(entries)}, "github": {"enabled": True}}}  # noqa: E731
     roles.write_group("work", poll({"kind": "github-app", "auth": "coder", "permissions": {"issues": "read"}}))
-    assert roles.read_group("work")["config"]["plugins"]["token-auth"]["pollTokens"][0]["auth"] == "coder"
+    assert roles.read_group("work")["config"]["plugins"]["token-auth"]["hostTokens"][0]["auth"] == "coder"
     for entries, error in (
-        ([{"kind": "github-app", "auth": "coder", "permissions": {"issues": "admin"}}], r'pollTokens\[0\]\.permissions is not a valid map'),
-        ([{"kind": "github-app", "auth": "coder", "access": "all"}], r'pollTokens\[0\]\.access is not a valid enum'),
-        ([{"kind": "github-app"}], r'pollTokens\[0\]\.auth is required'),
-        ([{"kind": "github-app", "auth": "data"}], r"pollTokens\[0\]: 'data' is a gcp-service-account, not a github-app"),
-        ([{"kind": "github-app", "auth": "coder"}, {"kind": "github-app", "auth": "coder"}], r"pollTokens\[1\]: a second github-app entry"),
+        ([{"kind": "github-app", "auth": "coder", "permissions": {"issues": "admin"}}], r'hostTokens\[0\]\.permissions is not a valid map'),
+        ([{"kind": "github-app", "auth": "coder", "access": "all"}], r'hostTokens\[0\]\.access is not a valid enum'),
+        ([{"kind": "github-app"}], r'hostTokens\[0\]\.auth is required'),
+        ([{"kind": "github-app", "auth": "data"}], r"hostTokens\[0\]: 'data' is a gcp-service-account, not a github-app"),
+        ([{"kind": "github-app", "auth": "coder"}, {"kind": "github-app", "auth": "coder"}], r"hostTokens\[1\]: a second github-app entry"),
     ):
         with pytest.raises(ValueError, match=error):
             roles.write_group("work", poll(*entries))
-    with pytest.raises(ValueError, match=r'pollTokens belongs in the project group'):
-        roles.write_role("coder", {"groupSettings": {"work": {"plugins": {"token-auth": {"pollTokens": []}}}}})
+    with pytest.raises(ValueError, match=r'hostTokens belongs in the project group'):
+        roles.write_role("coder", {"groupSettings": {"work": {"plugins": {"token-auth": {"hostTokens": []}}}}})
 
 
 def test_the_machines_settings_hold_only_its_keys(home):

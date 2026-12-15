@@ -169,7 +169,8 @@ def test_an_action_takes_its_argument_as_data_and_says_what_failed(sb, polled):
     assert job(sb, "action", "project", "lister", "close", "7") == {"ok": {}}
     assert job(sb, "action", "project", "lister", "close", "--8") == {"error": "no pull request --8"}
     assert job(sb, "action", "project", "lister", "merge", "7") == {"error": "Plugin 'lister' registered no action 'merge'."}
-    assert job(sb, "action", "project", "tier", "sweep", "$(touch x); -rf") == {"ok": {}}
+    # What an action returns is its result (GH-26): {} for nothing.
+    assert job(sb, "action", "project", "tier", "sweep", "$(touch x); -rf") == {"ok": {"swept": "$(touch x); -rf"}}
     assert job(sb, "action", "project", "tier", "close", "7") == {"error": "Plugin 'tier' registered no action 'close'."}
     assert polled.log.read_text() == "closed 7\nswept $(touch x); -rf\n"
 

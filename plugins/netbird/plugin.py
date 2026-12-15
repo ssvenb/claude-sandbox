@@ -82,7 +82,9 @@ def read_auth(env) -> tuple:
     two types), so the plugin reads the entry itself: (type, key, managementUrl). ValueError naming
     what is wrong (AUTH-05: a file others may read is not used)."""
     name = env.get("NB_AUTH", "")
-    file = f"{env.get('SANDBOX_SETTINGS_DIR') or env.get('HOME', '') + '/.config/claude-sandbox'}/auth.json"
+    if not env.get("SANDBOX_SETTINGS_DIR"):
+        raise ValueError(f"NB_AUTH={name}, but SANDBOX_SETTINGS_DIR is not set: there are no authentications to read.")
+    file = os.path.join(env["SANDBOX_SETTINGS_DIR"], "auth.json")
     if not os.access(file, os.R_OK):
         raise ValueError(f"NB_AUTH={name}, but there are no authentications at '{file}'.")
     if os.stat(file).st_mode & 0o077:

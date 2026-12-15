@@ -29,7 +29,7 @@ echo '{"groups": ["work"], "agents": {"claude": {"profiles": [{"name": "team", "
 # dashboard's pull requests and issues) and the tokens of what runs without a role (the dashboard's)
 mkdir -p ~/.config/claude-sandbox/groups
 echo '{"agent": "claude", "agentProfile": "team", "plugins": {"git-workspace": {"branchPrefix": "work"},
-  "github": {"enabled": true}, "token-auth": {"pollTokens": [{"kind": "github-app", "auth": "coder"}]}}}' \
+  "github": {"enabled": true}, "token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}}' \
   > ~/.config/claude-sandbox/groups/work.json
 # a role is a briefing and, per project group, the agent's model and reasoning effort there and its
 # authentication methods (see "Authentications")

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { inForm } from '../../../../web/tests/unit/controls';
 import { serve } from '../../../../web/tests/unit/fixtures';
 import manifest from '../../plugin.json';
-import { groupOf, isPollTokens, missing, tick } from '../../web/Permissions';
+import { groupOf, isHostTokens, missing, tick } from '../../web/Permissions';
 
 const ROUTE = 'POST /api/plugins/token-auth/suggestions';
 const entrySpec = (manifest.settings.find(s => s.key === 'tokens')!.items as SettingSpec);
@@ -49,7 +49,7 @@ describe('the permissions of a github-app token', () => {
 
   it("on a group's tokens without a role, says the accepted ones are a role's sheet's and asks nothing (TOK-54; #274 review)", async () => {
     const { server, entry } = token({ kind: 'github-app', auth: 'coder', permissions: { issues: 'read' } }, OFFERED,
-      'plugins.token-auth.pollTokens.0');
+      'plugins.token-auth.hostTokens.0');
     expect(screen.getByText(/listed on a role’s sheet, under its tokens for this group/)).toBeTruthy();
     expect(screen.queryByText(/Asking GitHub|Could not list/)).toBeNull();
     expect(server.calls).toEqual([]);
@@ -126,7 +126,7 @@ describe('the allowed and denied files without a role (TOK-64)', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("notes on a group's tokens without a role that they have no effect", () => {
-    token({ kind: 'github-app', auth: 'coder', permissions: { contents: 'write' } }, OFFERED, 'plugins.token-auth.pollTokens.0');
+    token({ kind: 'github-app', auth: 'coder', permissions: { contents: 'write' } }, OFFERED, 'plugins.token-auth.hostTokens.0');
     const note = document.querySelector('.permissions tr.paths-note')!;
     expect(note.textContent).toMatch(/no effect without a role/);
     expect(note.nextElementSibling!.querySelector('.label label')!.textContent).toBe('Allowed files');
@@ -138,9 +138,9 @@ describe('the allowed and denied files without a role (TOK-64)', () => {
     expect(screen.queryByText(/no effect without a role/)).toBeNull();
   });
 
-  it('tells a pollTokens setting from a role\'s tokens', () => {
-    expect(isPollTokens('plugins.token-auth.pollTokens.0.permissions')).toBe(true);
-    expect(isPollTokens('groupSettings.work.plugins.token-auth.tokens.0.permissions')).toBe(false);
+  it('tells a hostTokens setting from a role\'s tokens', () => {
+    expect(isHostTokens('plugins.token-auth.hostTokens.0.permissions')).toBe(true);
+    expect(isHostTokens('groupSettings.work.plugins.token-auth.tokens.0.permissions')).toBe(false);
   });
 });
 

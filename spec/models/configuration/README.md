@@ -46,9 +46,10 @@ stateDiagram-v2
     Config --> Runs : switch on (PLG-02), or a setting set (PLG-04, PLG-05), so it goes in the image (PLG-09)
     Off --> Target
     Skipped --> Target
-    Runs --> Target : role's targetBranch, roleTargetBranch on, as TARGET_BRANCH (SET-13, SET-37)
-    Runs --> Target : no role's targetBranch or roleTargetBranch false, the repo's default branch (SET-13, SET-17)
-    Target --> Cut : new branch, from the run's given base, else baseBranch, else the role's target unless it names the run's branch, else origin/HEAD (SET-20)
+    Runs --> Target : run.sh --target given, that branch as TARGET_BRANCH, whatever roleTargetBranch says (SET-76, SET-37)
+    Runs --> Target : no --target, role's targetBranch, roleTargetBranch on, as TARGET_BRANCH (SET-13, SET-37)
+    Runs --> Target : no --target, no role's targetBranch or roleTargetBranch false, the repo's default branch (SET-13, SET-17)
+    Target --> Cut : new branch, from the run's given base, else baseBranch, else the given target or the role's unless it names the run's branch, else origin/HEAD (SET-20)
     Target --> Running : no repo, an empty repo (CFG-05)
     Cut --> Running : a target naming the run's branch expanded in the container (SET-16), pull requests aimed at the target (SET-15)
     Running --> [*]

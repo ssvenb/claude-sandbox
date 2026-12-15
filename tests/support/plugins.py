@@ -27,7 +27,7 @@ def github(sb):
     (.mint, token-auth's github-app/mint.py in a copy of the plugins, sb.tmp/plugins, the test's
     checkout's: Sandbox.own_checkout) says token "tok":
     the authentication "coder" (auth.json, its key in place), which a role's `tokens` or a group's
-    `pollTokens` may name. Set .open/.merged/.issues/.branches (entries as `gh … --json` gives them;
+    `hostTokens` may name. Set .open/.merged/.issues/.branches (entries as `gh … --json` gives them;
     .branch_pages to page them), .fail (a status to answer with); read .requests: (method, path,
     token, body)."""
     class Api(http.server.BaseHTTPRequestHandler):
@@ -225,6 +225,7 @@ def listed(view):
     return {"lists": [{"title": "Tier", "items": [{"title": "b", "url": "ub"}]}]}
 def sweep(view, arg):
     open(view.env["LOG"], "a").write(f"swept {arg}\\n")
+    return {"swept": arg}
 def register(api):
     api.tie('if (.branch // "") | test("^.+/[0-9]{8}-[0-9a-f]{6}$") then .branch[-6:] else null end')
     api.source("listed", 120, listed)

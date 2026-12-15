@@ -1,0 +1,335 @@
+"""Fixtures of the delegation service's acceptance tests of an orchestrator's integration branch
+(ORC-180..ORC-192, GH-26): the whole way an orchestrator's `create_branch` and `merge_pull_request`
+go, with nothing of it stood in for but GitHub. The orchestrator's agent (its MCP server,
+plugins/orchestrator/bin/orchestrator-mcp) on its run's socket, which the delegation service
+(drivers/orchestrator) opened as the run's host stage asks it; the polling service of this user
+(started by the delegation service as any driver starts it), running the github plugin's actions
+from a checkout of the test's own, with token-auth's github-app minter answering with HOST_TOKEN
+(the project group's `hostTokens` entry, TOK-56); and GitHub, a stand-in (FakeGitHub) at
+GITHUB_API_URL.
+
+The stand-in GitHub answers GitHub's REST API, these calls and no others (any other: 404 Not Found):
+
+    GET  /repos/{owner}/{repo}                          the repo: {"default_branch": "main", …}
+    GET  /repos/{owner}/{repo}/git/ref/heads/{branch}   a branch: {"ref", "object": {"sha"}}; 404 where there is none
+    POST /repos/{owner}/{repo}/git/refs                 {"ref": "refs/heads/{branch}", "sha"}: creates the branch
+                                                        (201); 422 "Reference already exists" where it is there
+    GET  /repos/{owner}/{repo}/pulls/{number}           a pull request: {"number", "state" (open, closed),
+                                                        "draft", "merged", "merge_commit_sha", "base": {"ref"},
+                                                        "head": {"ref", "sha"}}
+    GET  /repos/{owner}/{repo}/pulls/{number}/reviews   its reviews, oldest first: [{"user": {"login"}, "state"
+                                                        (APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED),
+                                                        "commit_id", "submitted_at"}]
+    GET  /repos/{owner}/{repo}/commits/{sha}/check-runs {"total_count", "check_runs": [{"name", "status",
+                                                        "conclusion"}]}
+    GET  /repos/{owner}/{repo}/commits/{sha}/status     {"state", "total_count", "statuses": [{"context", "state"}]}
+    PUT  /repos/{owner}/{repo}/pulls/{number}/merge     {"merge_method": "merge", "sha": the head commit it
+                                                        checked}: merges it (200 {"sha": the merge commit,
+                                                        "merged": true}); 409 "Head branch was modified" where
+                                                        `sha` is not its head; 405 where it is not open
+
+A query string is ignored. GraphQL (POST /graphql: the github plugin's sources, which the polling
+service calls after an action, POLL-18) is answered 404 too.
+"""
+import json
+import os
+import re
+import sys
+import threading
+import time
+import types
+import http.server
+from pathlib import Path
+
+import pytest
+from support.harness import REPO, host_environment, load
+
+from interfaces.driver.host import delegation, sessions
+
+main = load("drivers/orchestrator/main.py")
+MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
+
+HOST_TOKEN = "ghs_hostTokensSecret0123456789"  # what the minter answers for the group's hostTokens entry
+RUN_ID, RUN_DATE = "abc123", "20261210"  # the orchestrator's run: its id, the day it was created
+PREFIX = "lead"  # the group's git-workspace branchPrefix
+INTEGRATION = f"{PREFIX}/{RUN_DATE}-{RUN_ID}"  # its integration branch on each project (ORC-180, GW-04)
+OWNER, NAME = "o", "app"
+MAIN_HEAD = "a" * 40
+
+
+def orchestrating(*groups):
+    return {"groupSettings": {g: {"plugins": {"orchestrator": {"enabled": True}}} for g in groups}}
+
+
+def peer_pid(port: int):
+    """The process holding the TCP connection whose local port is `port` (the client's end), on
+    this machine (/proc): None where it cannot be told."""
+    inodes = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = Path(table).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for row in lines:
+            fields = row.split()
+            if int(fields[1].rsplit(":", 1)[1], 16) == port:
+                inodes.add(fields[9])
+    wanted = {f"socket:[{i}]" for i in inodes}
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            for fd in os.listdir(f"/proc/{pid}/fd"):
+                if os.readlink(f"/proc/{pid}/fd/{fd}") in wanted:
+                    return int(pid)
+        except OSError:
+            continue
+    return None
+
+
+def lineage(pid):
+    """`pid` and its ancestors: [(pid, its command line)], nearest first."""
+    found = []
+    while pid and pid > 1:
+        try:
+            cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+            stat = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            break
+        found.append((pid, cmd))
+        pid = int(stat.rsplit(")", 1)[1].split()[1])
+    return found
+
+
+class FakeGitHub:
+    """The stand-in GitHub (the module's docstring says what it answers). `.branches` {name: sha},
+    `.pulls` {number: pull request}, `.reviews` {number: [review]}, `.checks` {sha: [check run]},
+    `.statuses` {sha: [status]}; `.fail` {(method, path regex): (status, message)} answers a call
+    so instead; `.requests`: [(method, path, token, body, the process that asked: [(pid, cmdline)])]."""
+
+    def __init__(self):
+        self.branches = {"main": MAIN_HEAD}
+        self.pulls, self.reviews, self.checks, self.statuses = {}, {}, {}, {}
+        self.fail, self.requests = {}, []
+        self.merges = iter(f"{n:040x}" for n in range(0xd00d, 0xd00d + 1000))
+        fake = self
+
+        class Api(http.server.BaseHTTPRequestHandler):
+            def _answer(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(n) if n else b""
+                try:
+                    body = json.loads(raw) if raw else None
+                except ValueError:
+                    body = raw.decode(errors="replace")
+                token = (self.headers.get("Authorization") or "").split()[-1:] or [""]
+                path = self.path.split("?", 1)[0]
+                fake.requests.append((self.command, path, token[0], body, lineage(peer_pid(self.client_address[1]))))
+                status, out = fake.route(self.command, path, body)
+                data = json.dumps(out).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _answer
+
+            def log_message(self, *a):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def pull(self, number, *, base=INTEGRATION, state="open", draft=False, merged=False, head="c" * 40,
+             reviews=(("ann", "APPROVED"),), checks=(("ci", "completed", "success"),), statuses=()):
+        """Pull request `number` of o/app into `base`, its head `head`: `reviews` (login, state),
+        oldest first, `checks` (name, status, conclusion) and `statuses` (context, state) on its head."""
+        self.pulls[number] = {"number": number, "state": "closed" if merged else state, "draft": draft, "merged": merged,
+                              "merge_commit_sha": ("e" * 40) if merged else None,
+                              "base": {"ref": base}, "head": {"ref": f"fix/{number}", "sha": head},
+                              "html_url": f"https://github.com/{OWNER}/{NAME}/pull/{number}"}
+        self.reviews[number] = [{"id": i + 1, "user": {"login": who}, "state": st, "commit_id": head,
+                                 "submitted_at": f"2026-12-1{i % 10}T10:00:00Z"} for i, (who, st) in enumerate(reviews)]
+        self.checks[head] = [{"name": n, "status": s, "conclusion": c} for n, s, c in checks]
+        self.statuses[head] = [{"context": n, "state": s} for n, s in statuses]
+        return self.pulls[number]
+
+    def route(self, method, path, body):
+        for (m, pattern), (status, message) in self.fail.items():
+            if m == method and re.fullmatch(pattern, path):
+                return status, {"message": message}
+        repo = f"/repos/{OWNER}/{NAME}"
+        if method == "GET" and path == repo:
+            return 200, {"name": NAME, "full_name": f"{OWNER}/{NAME}", "default_branch": "main"}
+        if method == "GET" and path.startswith(repo + "/git/ref/heads/"):
+            branch = path[len(repo + "/git/ref/heads/"):]
+            if branch in self.branches:
+                return 200, {"ref": f"refs/heads/{branch}", "object": {"type": "commit", "sha": self.branches[branch]}}
+            return 404, {"message": "Not Found"}
+        if method == "POST" and path == repo + "/git/refs":
+            ref, sha = (body or {}).get("ref", ""), (body or {}).get("sha", "")
+            if not ref.startswith("refs/heads/") or not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+                return 422, {"message": "Invalid request"}
+            branch = ref[len("refs/heads/"):]
+            if branch in self.branches:
+                return 422, {"message": "Reference already exists"}
+            self.branches[branch] = sha
+            return 201, {"ref": ref, "object": {"type": "commit", "sha": sha}}
+        m = re.fullmatch(re.escape(repo) + r"/pulls/(\d+)(/reviews|/merge)?", path)
+        if m and int(m[1]) in self.pulls:
+            n, pr = int(m[1]), self.pulls[int(m[1])]
+            if method == "GET" and not m[2]:
+                return 200, pr
+            if method == "GET" and m[2] == "/reviews":
+                return 200, self.reviews.get(n, [])
+            if method == "PUT" and m[2] == "/merge":
+                if pr["state"] != "open":
+                    return 405, {"message": "Pull Request is not mergeable"}
+                if (body or {}).get("sha") != pr["head"]["sha"]:
+                    return 409, {"message": "Head branch was modified. Review and try the merge again."}
+                sha = next(self.merges)
+                pr.update(state="closed", merged=True, merge_commit_sha=sha)
+                self.branches[pr["base"]["ref"]] = sha
+                return 200, {"sha": sha, "merged": True, "message": "Pull Request successfully merged"}
+        m = re.fullmatch(re.escape(repo) + r"/commits/([0-9a-f]{40})/(check-runs|status)", path)
+        if method == "GET" and m:
+            if m[2] == "check-runs":
+                runs = self.checks.get(m[1], [])
+                return 200, {"total_count": len(runs), "check_runs": runs}
+            sts = self.statuses.get(m[1], [])
+            state = "failure" if any(s["state"] in ("failure", "error") for s in sts) else \
+                "pending" if not sts or any(s["state"] == "pending" for s in sts) else "success"
+            return 200, {"state": state, "total_count": len(sts), "statuses": sts}
+        return 404, {"message": "Not Found"}
+
+    # --- what was asked ---------------------------------------------------------------------------
+
+    def asked(self, method=None, pattern=".*"):
+        return [r for r in self.requests if (method is None or r[0] == method) and re.fullmatch(pattern, r[1])]
+
+    def writes(self):
+        """Every call that would change something on GitHub."""
+        return [r for r in self.requests if r[0] in ("POST", "PUT", "PATCH", "DELETE") and r[1] != "/graphql"]
+
+    def close(self):
+        self.server.shutdown()
+
+
+@pytest.fixture
+def orchestrator(sb, github, short_tmp, monkeypatch):
+    """The whole way (the module's docstring): `.agent.tool(name, **args)` → (its answer, whether it
+    is an error); `.github` the stand-in GitHub, project app (group work) its repo o/app; `.group`
+    the group's file's settings, `.project` app's, `.write()` writes them again; `.answers` every
+    answer the agent got (texts)."""
+    from support.poll import leave
+    gh = FakeGitHub()
+    github.mint.write_text(f"#!/bin/sh\necho {HOST_TOKEN}\n")
+    settings = sb.tmp  # the settings directory (SET-31), auth.json's "coder" there (the github fixture's)
+    home = sb.tmp / "orch-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(settings))
+    monkeypatch.setenv("GITHUB_API_URL", gh.url)
+    monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
+    monkeypatch.setenv("SANDBOX_POLL_IDLE", "30")
+    monkeypatch.setenv("SANDBOX_SESSIONS_IDLE", "30")
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
+        monkeypatch.delenv(name, raising=False)
+    host_environment(home, os.environ)
+
+    w = types.SimpleNamespace(github=gh, answers=[])
+    w.group = {"plugins": {"github": {"enabled": True}, "git-workspace": {"branchPrefix": PREFIX},
+                           "token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}}
+    w.project = {"group": "work", "plugins": {"git-workspace": {"repo": f"https://github.com/{OWNER}/{NAME}"}}}
+    w.roles = {"lead": orchestrating("work"), "coder": {}, "reviewer": {}}
+
+    def write():
+        (settings / "projects").mkdir(exist_ok=True)
+        (settings / "groups").mkdir(exist_ok=True)
+        (settings / "projects/app.json").write_text(json.dumps(w.project))
+        (settings / "groups/work.json").write_text(json.dumps(w.group))
+        (settings / "roles.json").write_text(json.dumps(w.roles))
+        system = settings / "settings.json"
+        known = json.loads(system.read_text()) if system.exists() else {}
+        system.write_text(json.dumps({**known, "groups": ["work"]}))
+    w.write = write
+    write()
+
+    held = sessions.connect(sb.tmp / "sessions")
+    service = main.Service(held, short_tmp)
+    control = main.Control(str(short_tmp / delegation.SERVICE), service)
+    threading.Thread(target=control.serve_forever, daemon=True).start()
+    where = {"SANDBOX_DELEGATION_DIR": str(short_tmp)}
+    # The run's host stage's environment, as it opens the run's socket: the run's id and the day it was created among it.
+    env = {**os.environ, "RUN_ID": RUN_ID, "RUN_DATE": RUN_DATE, "AGENT": "claude"}
+    opened = delegation.ask_service("open", {"run_id": RUN_ID, "group": "work", "role": "lead", "owner_pid": os.getpid(),
+                                             "max_sessions": 3, "roles": [], "env": env}, where)
+    import subprocess
+    proc = subprocess.Popen([sys.executable, str(MCP)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                            env={**os.environ, "SANDBOX_LIB": str(REPO / "src"), "DELEGATION_DIR": opened["dir"]})
+    calls = iter(range(1, 10**6))
+
+    def rpc(method, **params):
+        mine = next(calls)
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": mine, "method": method, "params": params}) + "\n")
+        proc.stdin.flush()
+        while (reply := json.loads(proc.stdout.readline()))["id"] != mine:
+            pass
+        return reply
+
+    offered = []
+
+    def tool(name, **arguments):
+        """Its answer, as the agent takes it; a refusal of one of this feature's tools counts only
+        where the MCP server offers the tool (ORC-55): no "no such tool" passes for a refusal."""
+        if not offered:
+            offered.extend(t["name"] for t in rpc("tools/list")["result"]["tools"])
+        assert name in offered, f"the orchestrator's MCP server offers no tool {name!r} (ORC-55): {offered}"
+        reply = rpc("tools/call", name=name, arguments=arguments)
+        if "error" in reply:  # refused by the MCP server itself (an unknown tool, arguments not of its schema)
+            w.answers.append(json.dumps(reply["error"]))
+            return json.dumps(reply["error"]), True
+        result = reply["result"]
+        text = result["content"][0]["text"]
+        w.answers.append(text)
+        if result.get("isError"):
+            return text, True
+        try:
+            return json.loads(text), False
+        except ValueError:
+            return text, False
+    w.agent = types.SimpleNamespace(tool=tool, rpc=rpc, dir=opened["dir"])
+    w.integration, w.main_head, w.host_token, w.run_id, w.run_date = INTEGRATION, MAIN_HEAD, HOST_TOKEN, RUN_ID, RUN_DATE
+    w.said, w.until = said, until
+    w.dir = opened["dir"]
+    w.env = env
+    yield w
+    proc.stdin.close()
+    proc.wait(10)
+    for run_id in list(service.runs):
+        delegation.ask_service("close", {"run_id": run_id}, where)
+    control.shutdown()
+    control.server_close()
+    leave(dict(os.environ))
+    held.spawn = False
+    try:
+        held.shutdown()
+    except Exception:
+        pass
+    gh.close()
+
+
+def said(answer) -> str:
+    """An answer, as text: what a test looks for in it."""
+    return answer if isinstance(answer, str) else json.dumps(answer)
+
+
+def until(check, within=10.0):
+    end = time.monotonic() + within
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.05)
+    return check()

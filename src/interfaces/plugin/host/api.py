@@ -127,8 +127,9 @@ class Api:
 
     def action(self, name: str, fn):
         """`fn(view, arg)` when the page's user agrees to an item's `on_delete` naming it (PLG-27):
-        `arg` is the item's, data to check. It succeeds by returning; what it raises is the message
-        the page shows with the item (PLG-28)."""
+        `arg` is the item's, data to check. It succeeds by returning (what it returns, JSON, is the
+        action's result: the delegation service's actions answer with it, GH-26); what it raises is
+        the message the page shows with the item (PLG-28)."""
         self._name("action", name, self.actions)
         self.actions[name] = _function(self.name, f"action '{name}'", fn)
         return fn

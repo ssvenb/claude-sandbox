@@ -10,6 +10,18 @@ machine needs no gh CLI):
                                           than MAX_PAGES pages of them, left out}
     close(api, token, owner, name, n, text)  comment `text` on pull request n, then close it
 
+and the REST calls of an orchestrator's integration branch (GH-26):
+
+    default_branch(api, token, owner, name)      the repo's default branch's name
+    head(api, token, owner, name, branch)        a branch's head commit, None where there is no such branch
+    create_branch(api, token, owner, name, branch, sha)   the branch, made at commit `sha`
+    pull(api, token, owner, name, n)             pull request n, as the REST API gives it
+    reviews(api, token, owner, name, n)          its reviews, oldest first
+    commit_ci(api, token, owner, name, sha)      a commit's CI (GH-14): "passing", "failing", "running", or
+                                                 None without checks or commit statuses
+    merge(api, token, owner, name, n, sha)       pull request n merged with a merge commit, only while its
+                                                 head is `sha`: the merge commit
+
 One GraphQL query a list (branches: a hundred a page). A failure raises GitHubError, one line.
 """
 from __future__ import annotations
@@ -40,7 +52,11 @@ MAX_PAGES = 50  # 5000 branches: enough for any start box, and a bound on a sour
 
 
 class GitHubError(Exception):
-    """What GitHub's API answered instead, in one line."""
+    """What GitHub's API answered instead, in one line; `status` its HTTP status (None: no answer)."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 def slug(url: str) -> tuple[str, str] | None:
@@ -72,14 +88,14 @@ def call(method: str, url: str, token: str, body=None) -> dict:
         r = requests.request(method, url, timeout=TIMEOUT, json=body, headers={
             "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
     except requests.RequestException as e:
-        raise GitHubError(f"{method} {url}: {e}") from None
+        raise GitHubError(" ".join(f"{method} {url}: {e}".split())) from None
     try:
         answer = r.json() if r.content else {}
     except ValueError:  # not the API answering: a proxy's error page
-        raise GitHubError(f"{method} {url}: HTTP {r.status_code} {' '.join(r.text.split())[:200]}") from None
+        raise GitHubError(f"{method} {url}: HTTP {r.status_code} {' '.join(r.text.split())[:200]}", r.status_code) from None
     if not r.ok or (isinstance(answer, dict) and answer.get("errors")):
         why = (answer.get("message") or answer.get("errors")) if isinstance(answer, dict) else answer
-        raise GitHubError(f"{method} {url}: HTTP {r.status_code} {why}")
+        raise GitHubError(" ".join(f"{method} {url}: HTTP {r.status_code} {why}".split()), r.status_code)
     return answer
 
 
@@ -122,3 +138,66 @@ def branches(api: str, token: str, owner: str, name: str) -> dict:
 def close(api: str, token: str, owner: str, name: str, number: int, text: str) -> None:
     call("POST", f"{api}/repos/{owner}/{name}/issues/{number}/comments", token, {"body": text})
     call("PATCH", f"{api}/repos/{owner}/{name}/pulls/{number}", token, {"state": "closed"})
+
+
+# --- an orchestrator's integration branch (REST) ------------------------------------------------------
+
+FAILED_CI = ("failure", "error", "cancelled", "timed_out", "action_required", "startup_failure")  # GH-14's
+PAGE, PAGES = 100, 10  # a list's entries a page, and its pages at most
+
+
+def _listed(api: str, token: str, path: str, key: str | None = None) -> list:
+    """Every entry of a REST list (`key`: the list's field in each page's answer), page by page."""
+    found = []
+    for page in range(1, PAGES + 1):
+        answer = call("GET", f"{api}{path}?per_page={PAGE}&page={page}", token)
+        entries = (answer.get(key) if key else answer) or []
+        found += entries
+        if len(entries) < PAGE:
+            break
+    return found
+
+
+def default_branch(api: str, token: str, owner: str, name: str) -> str:
+    return call("GET", f"{api}/repos/{owner}/{name}", token)["default_branch"]
+
+
+def head(api: str, token: str, owner: str, name: str, branch: str) -> str | None:
+    try:
+        return call("GET", f"{api}/repos/{owner}/{name}/git/ref/heads/{branch}", token)["object"]["sha"]
+    except GitHubError as e:
+        if e.status == 404:
+            return None
+        raise
+
+
+def create_branch(api: str, token: str, owner: str, name: str, branch: str, sha: str) -> None:
+    call("POST", f"{api}/repos/{owner}/{name}/git/refs", token, {"ref": f"refs/heads/{branch}", "sha": sha})
+
+
+def pull(api: str, token: str, owner: str, name: str, number: int) -> dict:
+    return call("GET", f"{api}/repos/{owner}/{name}/pulls/{number}", token)
+
+
+def reviews(api: str, token: str, owner: str, name: str, number: int) -> list:
+    return _listed(api, token, f"/repos/{owner}/{name}/pulls/{number}/reviews")
+
+
+def commit_ci(api: str, token: str, owner: str, name: str, sha: str) -> str | None:
+    """A commit's CI from its check runs and commit statuses, as GH-14 gives a pull request's."""
+    runs = _listed(api, token, f"/repos/{owner}/{name}/commits/{sha}/check-runs", "check_runs")
+    statuses = _listed(api, token, f"/repos/{owner}/{name}/commits/{sha}/status", "statuses")
+    states = ["pending" if r.get("status") != "completed" else str(r.get("conclusion") or "").lower() for r in runs]
+    states += [str(s.get("state") or "").lower() for s in statuses]
+    if not states:
+        return None
+    if any(s in FAILED_CI for s in states):
+        return "failing"
+    if any(s in ("pending", "expected") for s in states):
+        return "running"
+    return "passing"
+
+
+def merge(api: str, token: str, owner: str, name: str, number: int, sha: str) -> str:
+    answer = call("PUT", f"{api}/repos/{owner}/{name}/pulls/{number}/merge", token, {"merge_method": "merge", "sha": sha})
+    return answer["sha"]

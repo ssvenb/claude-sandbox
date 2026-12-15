@@ -1,5 +1,5 @@
 """drivers/web/serve-oauth.py: what it lets oauth2-proxy be told (SEC-77's allowlist), its TLS options
-(WEB-276, WEB-247), and in which order it refuses."""
+(WEB-278, WEB-247), and in which order it refuses."""
 import importlib.util
 from pathlib import Path
 

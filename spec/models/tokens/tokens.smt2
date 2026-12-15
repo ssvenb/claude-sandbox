@@ -255,7 +255,6 @@
 (clause TOK-63@65897b522b3c (and in-view poll-gh-wrong) (view-mint none))
 (clause TOK-63@65897b522b3c (and in-view poll-gcp-wrong) (gcp-mint none))
 (clause TOK-63@65897b522b3c (and in-view poll-wrong) (polling goes-on) (entry-note named))
-(not-modelled TOK-72@5fceab5512db "a retired setting name ignored (as GH-20): no outcome of the model, whose entries are hostTokens'")
 (clause TOK-65@2dba8a01452f saves-role-wrong (save refused))
 (clause TOK-27@6720359216de (and in-run gcp-kind) (gcp-tools in))
 (clause TOK-28@014bf773b969 (and gcp-kind (not gcp-fails)) (gcp-answer token) (gcp-mint minted))

@@ -200,8 +200,8 @@ ENV_DUMP = 'env -0 >"$REC/proxy.env"; exit 0'
 
 
 @pytest.mark.parametrize("port", [None, "4443"])
-def test_WEB_276_WEB_19_tls_cert_and_key_run_oauth2_proxy_over_https_alone(oauth, tmp_path, port):
-    """WEB-276, WEB-19, WEB-15: `--tls-cert FILE --tls-key FILE`: oauth2-proxy listens over HTTPS on
+def test_WEB_278_WEB_19_tls_cert_and_key_run_oauth2_proxy_over_https_alone(oauth, tmp_path, port):
+    """WEB-278, WEB-19, WEB-15: `--tls-cert FILE --tls-key FILE`: oauth2-proxy listens over HTTPS on
     0.0.0.0 at the proxy port (4180, or --port's) with that certificate and key, and has no plain-HTTP
     listener (its HTTP address empty: oauth2-proxy's own default, 127.0.0.1:4180, would be one)."""
     cert, key = tls_files(tmp_path)
@@ -220,8 +220,8 @@ def test_WEB_276_WEB_19_tls_cert_and_key_run_oauth2_proxy_over_https_alone(oauth
     assert server[server.index("--bind") + 1] == "127.0.0.1", server
 
 
-def test_WEB_276_WEB_120_flags_after_the_double_dash_go_on_with_tls(oauth, tmp_path):
-    """WEB-276, WEB-120: with `--tls-cert` and `--tls-key`, what SEC-77 allows after `--` still goes on."""
+def test_WEB_278_WEB_120_flags_after_the_double_dash_go_on_with_tls(oauth, tmp_path):
+    """WEB-278, WEB-120: with `--tls-cert` and `--tls-key`, what SEC-77 allows after `--` still goes on."""
     cert, key = tls_files(tmp_path)
     done = oauth.run("--host", "box.example.com", "--tls-cert", str(cert), "--tls-key", str(key),
                      "--", "--cookie-expire=1h", "--reverse-proxy")
@@ -230,8 +230,8 @@ def test_WEB_276_WEB_120_flags_after_the_double_dash_go_on_with_tls(oauth, tmp_p
     assert "--cookie-expire=1h" in proxy and "--reverse-proxy" in proxy, proxy
 
 
-def test_WEB_276_without_tls_files_oauth2_proxy_listens_over_plain_http(oauth):
-    """WEB-276 (its condition), WEB-15: neither `--tls-cert` nor `--tls-key`: oauth2-proxy listens over
+def test_WEB_278_without_tls_files_oauth2_proxy_listens_over_plain_http(oauth):
+    """WEB-278 (its condition), WEB-15: neither `--tls-cert` nor `--tls-key`: oauth2-proxy listens over
     plain HTTP on 0.0.0.0 at the proxy port, with no HTTPS listener."""
     done = oauth.run("--host", "box.example.com", env={"PROXY_DO": ENV_DUMP})
     assert done.returncode == 0, done.stderr
@@ -329,7 +329,7 @@ REFUSED_ARGS = [
     ["--skip-jwt-bearer-tokens"], ["--skip-jwt-bearer-tokens=true"],
     ["--authenticated-emails-file=/tmp/emails"],
     # not on the allowlist, though none of the above
-    ["--http-address="],                     # once let through (#411); --tls-cert/--tls-key now (WEB-276)
+    ["--http-address="],                     # once let through (#411); --tls-cert/--tls-key now (WEB-278)
     ["--https-address=:443"], ["--tls-cert-file=/etc/box.crt"], ["--tls-key-file=/etc/box.key"],
     ["--whitelist-domain=.evil.example.org"], ["--cookie-secure=false"], ["--cookie-samesite=none"],
     ["--pass-access-token=true"], ["--set-xauthrequest"], ["--skip-provider-button=false"],

@@ -1,5 +1,5 @@
 """Acceptance tests of what CI runs on a push (REQUIREMENTS.md, "Tests in CI": CI-01, CI-04, CI-08,
-CI-17), through the "What changed" job's push step of .github/workflows/tests.yml as CI runs it: its
+CI-17, CI-18), through the "What changed" job's push step of .github/workflows/tests.yml as CI runs it: its
 script, and the .github/ci.py it calls, in a small repository of its own whose branch (or default
 branch) makes the push's changes; what the step writes to GITHUB_OUTPUT is what the push's jobs run."""
 import os
@@ -151,6 +151,42 @@ def test_ci_08_a_push_changing_only_components_runs_no_unit_tests_of_the_others(
     assert got["vitest"] == [], got["vitest"]
 
 
+@pytest.mark.parametrize("changed, added", [
+    (["examples/roles/r.json", "src/broker/x.py"], []),
+    (["spec/REQUIREMENTS.md", "src/broker/x.py"], []),
+    (["src/broker/x.py"], ["run.sh"]),
+], ids=["examples/", "spec/", "run.sh"])
+def test_ci_08_a_push_changing_a_component_and_a_file_of_no_component_runs_no_unit_tests_of_the_others(
+        tmp_path, changed, added):
+    """CI-08 (changed): a file of no component outside the harness does not open the other components'."""
+    got = push(tmp_path, changed=changed, added=added)
+    assert set(got["unit"]) == {"src/broker/tests/unit", "tests/unit"}, got["unit"]
+    assert got["vitest"] == [], got["vitest"]
+
+
+# --- CI-18: a push changing a file of no component runs the unit tests across components --------------
+
+@pytest.mark.parametrize("default_branch", [False, True], ids=["a branch", "the default branch"])
+@pytest.mark.parametrize("changed, added", [
+    (["examples/roles/r.json"], []),
+    (["spec/REQUIREMENTS.md"], []),
+    (["spec/check.py"], []),
+    (["pyproject.toml"], []),
+    ([".github/ci.py"], []),
+    ([], [".github/workflows/x.yml"]),
+    ([], ["run.sh"]),
+    ([], ["install.sh"]),
+    ([], ["README.md"]),
+], ids=["examples/", "spec/REQUIREMENTS.md", "spec/check.py", "pyproject.toml", ".github/ci.py",
+        ".github/workflows/", "run.sh", "install.sh", "README.md"])
+def test_ci_18_a_push_changing_a_file_of_no_component_runs_the_unit_tests_across_components(
+        tmp_path, changed, added, default_branch):
+    """CI-18: tests/unit, and (CI-08) no component's unit tests."""
+    got = push(tmp_path, changed=changed, added=added, default_branch=default_branch)
+    assert got["unit"] == ["tests/unit"], f"a push changing {changed + added} runs these unit tests: {got['unit']}"
+    assert got["vitest"] == [], got["vitest"]
+
+
 # --- CI-01: spec/ is no component; its tests run on no push --------------------------------------------
 
 @pytest.mark.parametrize("changed", [
@@ -163,7 +199,7 @@ def test_ci_01_a_push_changing_spec_runs_none_of_its_tests(tmp_path, changed):
     got = push(tmp_path, changed=changed)
     named = {key: folders for key, folders in got.items() if any(f.startswith("spec") for f in folders)}
     assert not named, f"a push changing {changed} runs the model check's tests: {named}"
-    assert got["unit"] == [] and got["vitest"] == [], got
+    assert set(got["unit"]) <= {"tests/unit"} and got["vitest"] == [], got  # CI-18 runs tests/unit
 
 
 def test_ci_01_a_push_changing_spec_and_a_component_runs_only_the_components_tests(tmp_path):

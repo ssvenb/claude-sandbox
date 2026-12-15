@@ -57,10 +57,7 @@ jobs:
         run: |
           if [ "$GITHUB_REF_NAME" = "$DEFAULT" ]; then base=$BEFORE; else base=$(git merge-base "origin/$DEFAULT" HEAD); fi
           changed=$(git diff --name-only "$base" HEAD)
-          # examples/ is no component, but the unit tests across components read its roles and their
-          # briefings (tests/unit/test_manifests.py): a push changing it runs them as if it changed
-          # theirs (#365; no requirement asks for it yet, none forbids it).
-          if printf '%s\n' "$changed" | grep -q '^examples/'; then changed=$(printf '%s\ntests/unit/\n' "$changed"); fi
+          # A file of no component (examples/, spec/, .github/, run.sh, …) runs tests/unit: .github/ci.py (CI-18).
           printf '%s\n' "$changed" | python3 -I .github/ci.py push | tee -a "$GITHUB_OUTPUT"
       - uses: dorny/paths-filter@v3
         id: filter

@@ -387,6 +387,43 @@ def check_model(m: Model, reqs: dict[str, Requirement], headings: dict[str, set[
     return failures, said
 
 
+def read_exempt(path: Path, shown: str) -> tuple[list[tuple[str, str, str, int]], list[str]]:
+    """The exempt list's entries, (file, heading path, reason, line), and what is wrong with its form;
+    an entry with no reason fails naming it (SPEC-49). No file is an empty list."""
+    if not path.exists():
+        return [], []
+    entries, errors = [], []
+    for node in parse(path.read_text(), shown):
+        items = node.value if isinstance(node.value, list) else []
+        if not (items and items[0].atom() == "exempt" and len(items) in (2, 3) and items[1].string):
+            errors.append(f"{shown}:{node.line}: an entry is (exempt \"FILE: Heading\" \"reason\")")
+            continue
+        file, _, heading = items[1].value.partition(": ")
+        reason = items[2].value.strip() if len(items) == 3 and items[2].string else ""
+        if not reason:
+            errors.append(f"{shown}:{node.line}: {items[1].value}: the exempt entry gives no reason (SPEC-49)")
+        entries.append((file, heading, reason, node.line))
+    return entries, errors
+
+
+def check_coverage(reqs: dict[str, Requirement], headings: dict[str, set[str]], named: set[tuple[str, str]],
+                   exempt: list[tuple[str, str, str, int]], shown: str) -> list[str]:
+    """SPEC-48: each heading directly holding a requirement is named by a model or exempt. SPEC-49: each
+    exempt entry names a heading its file has and no model names."""
+    failures = []
+    for file, heading, _, line in exempt:
+        if heading not in headings.get(file, set()):
+            failures.append(f"{shown}:{line}: {file}: {heading}: no such heading (SPEC-49)")
+        elif (file, heading) in named:
+            failures.append(f"{shown}:{line}: {file}: {heading}: a model names it, so it is not exempt (SPEC-49)")
+    exempted = {(f, h) for f, h, _, _ in exempt}
+    holding = {(r.file, r.section) for r in reqs.values() if r.section}
+    for file, heading in sorted(holding - named - exempted):
+        failures.append(f"{file}: {heading}: holds requirements but no model names it and the exempt list "
+                        f"does not have it (SPEC-48)")
+    return failures
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("models", nargs="*", type=Path)
@@ -414,6 +451,16 @@ def main(argv=None) -> int:
             print(f"❌ {f}", file=sys.stderr)
         return 1 if failures else 0
     models = a.models or sorted(p for p in (a.root / "spec/models").glob("*/*.smt2") if p.stem == p.parent.name)
+    if not a.models:  # the coverage rule is about every model (SPEC-48, SPEC-49)
+        exempt_path = a.root / "spec/models/exempt.txt"
+        try:
+            named = set()
+            for path in models:
+                named |= {(f, h) for f, h, _ in read_model(path, str(path))[0].sections}
+            exempt, errors = read_exempt(exempt_path, "spec/models/exempt.txt")
+            failures += errors + check_coverage(reqs, headings, named, exempt, "spec/models/exempt.txt")
+        except Failed as e:
+            failures.append(str(e))
     try:
         for path in models:
             shown = str(path.relative_to(a.root)) if path.is_absolute() and path.is_relative_to(a.root) else str(path)

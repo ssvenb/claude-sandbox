@@ -137,11 +137,12 @@ jobs:
               - plugins/**
               - agents/**
             # The requirements' model check (SPEC-10): the requirements, the models, the check's own
-            # code (spec/), and this workflow; on no other pull request.
+            # code and tests (spec/), the solver's pins (pyproject.toml, uv.lock) and this workflow;
+            # drafts included, on no other pull request and on no push.
             spec:
-              - spec/REQUIREMENTS.md
-              - spec/SECURITY.md
               - spec/**
+              - pyproject.toml
+              - uv.lock
               - .github/workflows/tests.yml
 
   lint:

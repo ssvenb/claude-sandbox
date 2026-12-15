@@ -28,8 +28,7 @@ stateDiagram-v2
     state "Proxy stopped" as ProxyStopped
     state "Proxy left to the other runs" as ProxyKept
 
-    [*] --> Idle : no routes, no grants (UPX-02)
-    [*] --> Stopped : grants set, with or without routes (UPX-32, UPX-02)
+    [*] --> Idle : no routes, grants or not (UPX-02)
     [*] --> Checking : routes not empty (UPX-01)
     Checking --> Stopped : grants set, or auth with a key but credential, header, accessBoundary (UPX-32, SEC-38)
     Checking --> Stopped : routes invalid (UPX-31)

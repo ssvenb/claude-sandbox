@@ -238,7 +238,7 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 | `settings.json` | — | merged into the agent's managed policy |
 | `bin/`, `web/index.tsx`, `tests/` | — | helpers, UI part, tests (left out of the image) |
 
-**Manifest keys:** `name`, `description`, `title`, `priority` (default 50), `enabledBy` (`switch`\|`settings`), `requiredAgent`, `requiredEnv`, `sibling`, `scope`, `section`, `settings` (a setting, or a list's `items` or an object's `fields`, may give `keysFrom`, which the catalog resolves into `keys`: see [Settings](#declaring-settings)), `demo`, `authTypes`, `retired`, `suggest`.
+**Manifest keys:** `name`, `description`, `title`, `priority` (default 50), `enabledBy` (`switch`\|`settings`), `requiredAgent`, `requiredEnv`, `sibling`, `scope`, `section`, `settings` (a setting, or a list's `items` or an object's `fields`, may give `keysFrom`, which the catalog resolves into `keys`: see [Settings](#declaring-settings)), `demo`, `authTypes`, `suggest`.
 
 ### `plugin.py` — `register(api)`
 

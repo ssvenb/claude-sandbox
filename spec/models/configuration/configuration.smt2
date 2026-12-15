@@ -47,6 +47,7 @@
 (declare-const file-group FileGroup)
 (assert (=> (not pfile) (= file-group fg-none)))
 (declare-const misplaced Bool)   ; a file of the configuration sets a key its owner declares for another (CFG-18)
+(declare-const undeclared Bool)  ; the group's file, the role's part or settings.json sets a key no owner declares (CFG-26)
 
 ; The repo (git-workspace's `repo`): none, a git URL, or something else (a path on this machine).
 (declare-datatype Repo ((r-none) (r-url) (r-path)))
@@ -179,6 +180,8 @@
 (not-modelled CFG-17@e9f821c91b36 "a standalone fact: CFG-15 gives a plugin its fallback where there is no project file")
 (not-modelled CFG-13@e6bf8b5782b4 "a standalone fact: what crosses into the container, no outcome of the configuration")
 (clause CFG-18@4083363f8416 misplaced (run refused))
+(clause CFG-26@410e0b0e8313 undeclared (run refused))
+(not-modelled CFG-27@62836918374f "says only what does not refuse the run; no requirement of these sections says the run goes on")
 (clause CFG-19@11bbeeabcd5c (and pfile (not (= file-group fg-known))) (run refused))
 
 ; --- Configuration › Plugin access to configuration -------------------------------------------------------

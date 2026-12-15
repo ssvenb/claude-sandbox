@@ -108,8 +108,8 @@
 ; --- REQUIREMENTS.md: Plugins › upstream-proxy -----------------------------------------------------------
 
 (clause UPX-01@c03e807804ea has-routes (plugin runs))
-(clause UPX-02@2b08350f4c09 (not has-routes) (plugin idle) (proxy none))
-(clause UPX-32@976570c08c69 grants (startup stops) (proxy none))
+(clause UPX-02@37743a75e8c6 (not has-routes) (plugin idle) (proxy none))
+(clause UPX-32@299663d17bfa (and runs grants) (startup stops) (proxy none))
 (clause UPX-31@d09fbef13c66 (and runs routes-bad) (startup stops))
 (clause UPX-03@498ce0d63c52 up (sockets read-only))
 (clause UPX-04@f369d6225995 (and relayed (= cred c-api-key) header-set) (sent key-in-header))

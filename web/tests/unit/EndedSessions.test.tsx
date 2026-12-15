@@ -25,6 +25,18 @@ describe('EndedSessions', () => {
     expect(actions.openItem).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ ref: '#3' }), a);
   });
 
+  it('spins Delete and ignores clicks on it until the delete is done (WEB-276)', async () => {
+    const { actions } = onBoard(<EndedSessions ended={[{ session: session({ id: 'a', exit: 0 }), items: [], resumable: false }]} />);
+    let done!: () => void;
+    actions.remove.mockImplementationOnce(() => new Promise<void>(r => { done = r; }));
+    const b = screen.getByRole('button', { name: 'Delete session' });
+    fireEvent.click(b);
+    fireEvent.click(b);
+    expect([actions.remove.mock.calls.length, b.className, (b as HTMLButtonElement).disabled]).toEqual([1, expect.stringContaining('busy'), true]);
+    await act(async () => done());
+    expect(b.className).not.toContain('busy');
+  });
+
   it('offers no Continue on this branch (WEB-153 and WEB-208 removed)', () => {
     onBoard(<EndedSessions ended={[{ session: session({ id: 'a', exit: 0, run_id: 'r1', branch: 'fix/x' }), items: [], resumable: true }]} />);
     expect(screen.queryByRole('button', { name: /Continue on this branch/ })).toBeNull();

@@ -324,6 +324,7 @@
 (clause WEB-140@8b11a368aa79 (and resume mid) (told-agent resume-tag))
 (clause WEB-141@8d52eab12ddf (and resume typed) (early-input reaches-agent))
 (clause WEB-104@ceec7580f644 (= event e-delete) (session removed))
+(not-modelled WEB-276@d72e279b4cc6 "a spinner while Stop or Delete runs: a standalone fact, cannot conflict")
 (clause WEB-105@23afb8cb4b52 resume (branch-back yes))
 (clause WEB-105@23afb8cb4b52 (and resume mounted) (conversation restored))
 (not-modelled WEB-106@bc46e1dd57c4 "where the transcript lives: the agent settings' model (mounts)")

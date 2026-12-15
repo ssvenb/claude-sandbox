@@ -34,7 +34,7 @@ export function EndedSessions({ ended }: { ended: EndedSession[] }) {
               <Icon name="play" />
             </BusyButton>
           )}
-          <button className="icon" onClick={() => remove(s)} aria-label="Delete session" title="Delete"><Icon name="trash" /></button>
+          <BusyButton className="icon" onClick={() => remove(s)} aria-label="Delete session" title="Delete"><Icon name="trash" /></BusyButton>
         </li>
       ))}
     </ul>

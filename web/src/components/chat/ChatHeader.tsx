@@ -1,3 +1,4 @@
+import { BusyButton } from '../common/BusyButton';
 import { useState, type ReactNode } from 'react';
 import type { AgentInfo } from '../../api/events';
 import type { Item, RoleInfo, Session, SessionStatus } from '../../api/types';
@@ -27,8 +28,8 @@ interface Props {
   /** At its two ends, each on the side of what it shows and hides: the panels' buttons. */
   start?: ReactNode;
   end?: ReactNode;
-  onStop: () => void;
-  onDelete: () => void;
+  onStop: () => Promise<unknown>;
+  onDelete: () => Promise<unknown>;
 }
 
 /** Which session this is (its project, or its project group's for an orchestrator; run, role and
@@ -64,9 +65,9 @@ export function ChatHeader({ session, gone, info, role, startedBy, state, items,
         <div className="chips">{items.map((i, k) => <Chip key={k} item={i} />)}</div>
         {actions}
         {state && (
-          <button className="icon stop" onClick={onStop} aria-label="Stop session" title="Stop"><Icon name="stop" /></button>
+          <BusyButton className="icon stop" onClick={onStop} aria-label="Stop session" title="Stop"><Icon name="stop" /></BusyButton>
         )}
-        <button className="icon" onClick={onDelete} aria-label="Delete session" title="Delete"><Icon name="trash" /></button>
+        <BusyButton className="icon" onClick={onDelete} aria-label="Delete session" title="Delete"><Icon name="trash" /></BusyButton>
         <ThemeSwitch />
       </div>
       {end}

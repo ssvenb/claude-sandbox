@@ -154,7 +154,9 @@ GH_OPEN = [{"number": 3, "title": "t", "url": "u3", "headRefName": "claude-code/
             "statusCheckRollup": [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"},
                                   {"__typename": "CheckRun", "status": "IN_PROGRESS", "conclusion": None}]},
            {"number": 4, "title": "by hand", "url": "u4", "headRefName": "feature/login", "headRefOid": "c4", "isDraft": False,
-            "statusCheckRollup": []}]
+            "statusCheckRollup": []},
+           {"number": 5, "title": "fork", "url": "u5", "headRefName": "main", "headRefOid": "c5", "isDraft": False,
+            "isCrossRepository": True, "statusCheckRollup": []}]
 GH_MERGED = [{"number": 2, "title": "m", "url": "u2", "headRefName": "claude-code/20261111-0a0a0a"}]
 GH_ISSUES = [{"number": 7, "title": "i", "url": "u7"}]
 POLL = {"pollTokens": [{"kind": "github-app", "auth": "coder"}]}
@@ -188,6 +190,8 @@ def test_the_view_lists_pull_requests_issues_and_branches_and_git_workspace_ties
          "on_delete": close("3", "t"), "note": "Draft", "status": "pending", "status_text": "CI: 1 of 2 checks running", "run_id": "09fc4c"},
         {"ref": "#4", "title": "by hand", "url": "u4", "branch": "feature/login", "sha": "c4", "section": "Pull requests",
          "on_delete": close("4", "by hand")},
+        {"ref": "#5", "title": "fork", "url": "u5", "sha": "c5", "section": "Pull requests",  # a fork's: no branch (#407)
+         "on_delete": close("5", "fork")},
         {"ref": "#2", "title": "m", "url": "u2", "branch": "claude-code/20261111-0a0a0a",
          "note": "Merged", "status": "done", "status_text": "Merged", "run_id": "0a0a0a"}]
     assert {s["seconds"] for s in said["catalog"]["sources"] if s["plugin"] == "github"} == {60}  # GH-18

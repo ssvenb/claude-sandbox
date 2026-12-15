@@ -22,7 +22,7 @@ TIMEOUT = 20  # seconds a request may take
 
 PULLS = """query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
   open: pullRequests(states: OPEN, first: 50, orderBy: {field: CREATED_AT, direction: DESC}) { nodes {
-    number title url headRefName headRefOid isDraft
+    number title url headRefName headRefOid isDraft isCrossRepository
     commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
       __typename ... on CheckRun { status conclusion } ... on StatusContext { state } } } } } } } } }
   merged: pullRequests(states: MERGED, first: 50, orderBy: {field: CREATED_AT, direction: DESC}) { nodes {

@@ -119,7 +119,9 @@ def pulls(view):
     items = []
     for pr in found["open"]:
         number = pr["number"]
-        item = {"ref": f"#{number}", "title": pr["title"], "url": pr["url"], "branch": pr["headRefName"],
+        # A fork's branch is not origin's: it offers no Start from this branch (WEB-274, GW-40), nor ties to a run.
+        branch = {} if pr.get("isCrossRepository") else {"branch": pr["headRefName"]}
+        item = {"ref": f"#{number}", "title": pr["title"], "url": pr["url"], **branch,
                 "sha": pr.get("headRefOid"), "section": "Pull requests",
                 "on_delete": {"action": "close-pr", "arg": str(number),
                               "ask": f"Pull request #{number}, \"{pr['title']}\", is still open. "

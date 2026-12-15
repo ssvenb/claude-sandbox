@@ -734,6 +734,16 @@ def test_a_question_is_answered_with_a_click_or_dismissed(board):
     assert " ".join(tab.locator(".ask.settled").last.inner_text().split()) == "Which database? Dismissed"
 
 
+def test_no_page_load_waits_on_googles_font_stylesheet(board, browser):
+    """#409: every browser context the tests open (conftest.py) serves it from a stand-in, an empty one."""
+    for context in (board.context, browser.new_context()):
+        tab = context.new_page()
+        with tab.expect_response("https://fonts.googleapis.com/**") as got:
+            tab.goto(board.base)
+        assert got.value.text() == ""
+        tab.close()
+
+
 def test_the_pages_follow_the_browsers_day_or_night_unless_one_is_pinned(board):
     paper = lambda page: page.evaluate("getComputedStyle(document.body).backgroundColor")  # noqa: E731
     board.emulate_media(color_scheme="light")
@@ -1450,8 +1460,6 @@ def test_side_chats_are_asked_beside_the_chat_and_the_panels_are_dragged_and_put
     assert tab.inner_text("#sidechat .tab.on") == "wait long"
     tab.click("#sidechat .tab.on button[aria-label^='Close']")
     tab.wait_for_function("document.querySelectorAll('#sidechat .tab').length === 1")
-    # The page's load waits on Google's font stylesheet; it stands in, so no network hiccup holds the reload up.
-    tab.route("https://fonts.googleapis.com/**", lambda r: r.fulfill(content_type="text/css", body=""))
     tab.reload()  # they are the session's, not the page's
     tab.wait_for_selector("#sidechat .say:has-text('About “why main?”')")
     assert tab.locator("#sidechat .tab").count() == 1

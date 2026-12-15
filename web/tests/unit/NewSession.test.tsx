@@ -154,10 +154,24 @@ describe('NewSession', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
     expect(actions.start).toHaveBeenLastCalledWith(expect.objectContaining({ project: '/code/a', base: 'fix/by-hand', role: 'reviewer' }));
     expect(actions.start).toHaveBeenLastCalledWith(expect.not.objectContaining({ branch: expect.anything() }));
+    expect(branchButton().textContent).toBe('New branch');  // started: the next one is not cut from it (#408)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
+    expect(actions.start).toHaveBeenLastCalledWith(expect.not.objectContaining({ base: expect.anything() }));
+    rerender(<DashboardContext value={actions}><NewSession projects={['/code/b', '/code/a']} roles={roles} branches={BRANCHES} pick={{ project: '/code/a', base: 'fix/by-hand', n: 2 }} /></DashboardContext>);
     fireEvent.click(branchButton());  // another branch picked: no longer cut from it
     fireEvent.click(screen.getAllByRole('option')[0]!);
     expect(branchButton().textContent).toBe('New branch');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
+    expect(actions.start).toHaveBeenLastCalledWith(expect.not.objectContaining({ base: expect.anything() }));
+  });
+
+  it("keeps no pull request's branch for a project it cannot pick, in no group there is (#406)", async () => {
+    const groups = { groups: ['work'], projectGroups: { '/code/a': 'work' } };
+    const { actions, rerender } = onBoard(<NewSession projects={['/code/a', '/code/x']} {...groups} branches={BRANCHES} />);
+    rerender(<DashboardContext value={actions}><NewSession projects={['/code/a', '/code/x']} {...groups} branches={BRANCHES} pick={{ project: '/code/x', base: 'fix/by-hand', n: 1 }} /></DashboardContext>);
+    expect(branchButton().textContent).toBe('New branch');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start session' })); });
+    expect(actions.start).toHaveBeenLastCalledWith(expect.objectContaining({ project: '/code/a' }));
     expect(actions.start).toHaveBeenLastCalledWith(expect.not.objectContaining({ base: expect.anything() }));
   });
 

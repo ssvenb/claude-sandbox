@@ -1682,7 +1682,7 @@ How the repository's tests are laid out and when CI runs them: unit tests on eve
 and acceptance tests in the integration stage, which in this repository is a pull request (other
 repositories may have integration branches for it).
 
-- **CI-01** The repository shall keep each component's tests in its `tests/` folder, split into `unit/`, `integration/` and `acceptance/` (the tests that check a requirement through the interface it names, ORC-133), a component being a layer (`src/<layer>`), a plugin (`plugins/<name>`), an agent (`agents/<name>`), a driver (`drivers/<name>`), the page (`web`) or the tests across components (the repository's own `tests/`).
+- **CI-01** The repository shall keep each component's tests in its `tests/` folder, split into `unit/`, `integration/` and `acceptance/` (the tests that check a requirement through the interface it names, ORC-133), a component being a layer (`src/<layer>`), a plugin (`plugins/<name>`), an agent (`agents/<name>`), a driver (`drivers/<name>`), the page (`web`) or the tests across components (the repository's own `tests/`); `spec/` is no component: the model check's tests in `spec/tests/` keep no such split and run only as SPEC-10 says.
 - **CI-02** The repository shall keep the image's tests in `tests/e2e/` and the pages' tests in a browser in `web/tests/e2e/`, as integration tests, each with its acceptance tests in an `acceptance/` folder there.
 - **CI-06** CI shall take what a push changes, for the tests it runs on that push, as what its branch changes against its merge base with the default branch, and on the default branch as what the push changes against the branch's head before it.
 - **CI-07** CI shall take what a pull request changes as what it changes against its base branch.
@@ -1690,9 +1690,10 @@ repositories may have integration branches for it).
 On a push, the unit tests and the acceptance folders it changes:
 
 - **CI-03** When a push changes a component's files outside its `acceptance/` folders, CI shall run on that push, whether or not its branch has a pull request, that component's unit tests and the unit tests across components (`tests/unit/`).
-- **CI-08** If every file a push changes lies in a component and none in the shared test harness (`tests/support/`, `tests/stubs/`), then CI shall run on that push no unit tests of a component whose files outside its `acceptance/` folders the push leaves unchanged, the unit tests across components excepted.
+- **CI-08** If every file a push changes lies in a component and none in the shared test harness (`conftest.py`, `tests/support/**`, `tests/stubs/**`), then CI shall run on that push no unit tests of a component whose files outside its `acceptance/` folders the push leaves unchanged, the unit tests across components excepted.
+- **CI-17** When a push changes the shared test harness (`conftest.py`, `tests/support/**`, `tests/stubs/**`), CI shall run on that push, whether or not its branch has a pull request, the unit tests of every component and the unit tests across components.
 - **CI-09** If every file a push changes lies under an `acceptance/` folder, then CI shall run no unit tests on that push.
-- **CI-04** When a push changes a file under an `acceptance/` folder that is still there after the push, CI shall run on that push, whether or not its branch has a pull request, the tests of that `acceptance/` folder.
+- **CI-04** When a push changes a file under a component's `acceptance/` folder that is still there after the push, CI shall run on that push, whether or not its branch has a pull request, the tests of that `acceptance/` folder.
 - **CI-10** When a branch is pushed to, the default branch included, CI shall run on that push no integration tests, and no acceptance tests but those of the `acceptance/` folders CI-04 names.
 
 On a pull request, the integration stage:

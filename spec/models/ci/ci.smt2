@@ -62,16 +62,16 @@
 (outcome m-parse (runs) m-checked)                  ; m's Mermaid blocks parsed
 (outcome mermaid-check (failed) (and m-checked m-bad))
 
-; What a push changing the shared harness or files of no component runs of the unit tests is open:
-; issues #365 (examples/) and #367 (tests/support/, tests/stubs/) are to settle it.
-(waive gap c-unit (and push (not c-code) (or nocomp harness))
-  "open (#365, #367): which unit tests a push runs that changes the shared test harness or a file of no component")
-(waive gap cross-unit (and push (not any-code) (not only-acceptance))
+; What a push changing files of no component (beside the root conftest.py) runs of the unit tests is
+; open: issue #365 (examples/) is to settle it. The shared harness is settled by CI-17 (#367).
+(waive gap c-unit (and push (not c-code) (not harness) (not conftest) nocomp)
+  "open (#365): which unit tests a push runs that changes a file of no component")
+(waive gap cross-unit (and push (not any-code) (not conftest) (not only-acceptance))
   "open (#365): a push that changes no component's files outside acceptance/ folders but files of no component (examples/, run.sh), or nothing")
 
 ; --- REQUIREMENTS.md: Tests in CI ---------------------------------------------------------------------
 
-(not-modelled CI-01@5fc6cc2efc8e "the tests' layout: a standalone fact, cannot conflict")
+(not-modelled CI-01@4a9f9629cf89 "the tests' layout: a standalone fact, cannot conflict")
 (not-modelled CI-02@30848788eed9 "the tests' layout: a standalone fact, cannot conflict")
 (not-modelled CI-06@639299d72992 "what a push changes: the situation's change variables, no outcome")
 (not-modelled CI-07@897ca60a97dc "what a pull request changes: the situation's change variables, no outcome")
@@ -79,9 +79,10 @@
 ; On a push.
 (clause CI-03@23299eec2618 (and push c-code) (c-unit runs))
 (clause CI-03@23299eec2618 (and push any-code) (cross-unit runs))
-(clause CI-08@96c857df46cd (and push only-components (not harness) (not c-code)) (c-unit none))
+(clause CI-08@fd4a6c1ac868 (and push only-components (not harness) (not c-code)) (c-unit none))
+(clause CI-17@353c934319b4 (and push (or harness conftest)) (c-unit runs) (cross-unit runs))
 (clause CI-09@61812237f37a (and push only-acceptance) (c-unit none) (cross-unit none))
-(clause CI-04@adfe12247980 (and push a-kept) (a-acceptance runs))
+(clause CI-04@0c87a5789e53 (and push a-kept) (a-acceptance runs))
 (clause CI-10@654e33310e91 push (c-integration none))
 (clause CI-10@654e33310e91 (and push (not a-kept)) (a-acceptance none))
 

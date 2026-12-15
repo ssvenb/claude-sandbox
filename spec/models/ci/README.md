@@ -29,6 +29,7 @@ stateDiagram-v2
     Taken --> Ready : opened, reopened, pushed to or marked ready for review
     Taken --> Draft : opened, reopened or pushed to while a draft
     Push --> Unit : a component's files outside acceptance changed (CI-03), no other component's unit tests (CI-08)
+    Push --> Unit : the shared test harness changed, every component's unit tests (CI-17)
     Push --> NoUnit : only acceptance folders changed (CI-09)
     Push --> Open : shared harness or files of no component changed, gap waived
     Unit --> Acc : changed acceptance folders still there (CI-04), nothing else (CI-10)

@@ -242,7 +242,7 @@ def test_deleting_an_orchestrators_run_deletes_the_sessions_it_started_tidying_u
     their branches and pull requests left as they are; another orchestrator's and a person's stay."""
     forgotten, tidied, ended = [], [], []
     monkeypatch.setattr(sessions, "forget_run", lambda run_id: forgotten.append(run_id) or [])
-    monkeypatch.setattr(plugins, "offers", lambda s: ["close the pull request"])
+    monkeypatch.setattr(plugins, "offers", lambda s, said=None: ["close the pull request"])
     monkeypatch.setattr(plugins, "tidy", lambda s, urls, offered: tidied.append((s.id, urls)) or [])
     monkeypatch.setattr(plugins, "end_servers", lambda project, run_id: ended.append(run_id) or [])
     lead = state.sessions["g1"] = group_chat()
@@ -269,13 +269,30 @@ def test_an_orchestrators_session_whose_run_goes_on_leaves_its_sessions(api, mon
 
 def test_a_deleted_session_is_stopped_forgotten_and_its_run_tidied_as_asked(api, monkeypatch):
     asked = []
-    monkeypatch.setattr(plugins, "offers", lambda s: ["offer"])
+    monkeypatch.setattr(plugins, "refresh", lambda project: {})
+    monkeypatch.setattr(plugins, "offers", lambda s, said=None: ["offer"])
     monkeypatch.setattr(plugins, "tidy", lambda s, urls, offered: asked.append((s.id, urls, offered)) or ["#3: gone"])
     chat = api.chat
     assert api.request("DELETE", "/api/sessions/c1", json={"tidy": ["u3"]}).json() == {"failed": ["#3: gone"]}
     assert chat.told == [("stop",)] and state.sessions == {} and asked == [("c1", ["u3"], ["offer"])]
     state.sessions["c1"] = chat
     assert api.delete("/api/sessions/c1").json() == {"failed": ["#3: gone"]} and asked[-1] == ("c1", [], ["offer"])
+
+
+def test_a_deletion_tidies_up_what_the_refreshed_view_offers_not_an_older_one(api, monkeypatch):
+    """WEB-234: the pull request a run opened a moment ago, offered from the refresh's answer, is
+    tidied up on delete too, though the kept view (a push of an older one) does not have it yet.
+    Nothing tidied: no refresh."""
+    fresh, refreshed, asked = {"run_items": ["the new pull request"]}, [], []
+    monkeypatch.setattr(plugins, "refresh", lambda project: refreshed.append(project) or fresh)
+    monkeypatch.setattr(plugins, "offers", lambda s, said=None: ["the new pull request"] if said is fresh else [])
+    monkeypatch.setattr(plugins, "tidy", lambda s, urls, offered: asked.append(offered) or [])
+    chat = api.chat
+    api.request("DELETE", "/api/sessions/c1", json={"tidy": ["u3"]})
+    assert refreshed == ["proj"] and asked == [["the new pull request"]]
+    state.sessions["c1"] = chat
+    api.delete("/api/sessions/c1")
+    assert refreshed == ["proj"] and asked[-1] == []
 
 
 def test_deleting_a_runs_last_session_ends_its_plugin_servers(api, monkeypatch):

@@ -24,6 +24,7 @@ import routes  # noqa: E402
 # What Claude Code sends with an OAuth token (a login's, a claude-token's), which the API asks for.
 OAUTH_BETA = "oauth-2025-04-20"
 PAGES = 20
+ON, OFF = ("1", "true", "yes", "on"), ("0", "false", "no", "off")  # agent.py's
 
 
 def token(env: dict, core=None) -> str:
@@ -34,7 +35,10 @@ def token(env: dict, core=None) -> str:
     credentials = routes.load_credentials()
     if env.get("CLAUDE_AUTH"):
         return credentials.Token({"credential": env["CLAUDE_AUTH"]}, core).token()
-    if env.get("CLAUDE_HOME_MOUNT", "1") != "0":
+    mount = env.get("CLAUDE_HOME_MOUNT") or "1"  # read as agent.py's _home_mount reads it (WEB-188)
+    if mount not in ON + OFF:
+        raise ValueError(f"CLAUDE_HOME_MOUNT must be 0 or 1 (got: {mount})")
+    if mount in ON:
         claude_dir = Path(env.get("CLAUDE_HOME_DIR") or Path(env.get("HOME") or Path.home()) / ".claude").expanduser()
         return credentials.Login({"credentials": str(claude_dir / ".credentials.json")}, core).token()
     raise ValueError("no credential to list them with: pick a claude-token as the OAuth token of the group's"

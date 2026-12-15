@@ -759,6 +759,12 @@ def test_the_pages_follow_the_browsers_day_or_night_unless_one_is_pinned(board):
     tab.click(".theme button[aria-label='Follow the browser']")
     assert tab.evaluate("document.documentElement.dataset.theme") is None
     assert paper(tab) == "rgb(15, 17, 35)"
+    # On a phone too, the chat's header holds the switch, under its More button (WEB-137).
+    tab.set_viewport_size({"width": 375, "height": 700})
+    assert tab.is_hidden("header .theme")
+    tab.click("header button[aria-label='More']")
+    tab.click("header .theme button[aria-label='Night']")
+    assert tab.evaluate("document.documentElement.dataset.theme") == "dark"
 
 
 def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projects_panel(board):

@@ -95,6 +95,14 @@ export function runsFor(state: AppState, group: string): Session[] {
   return [...runningFor(state, group), ...ended];
 }
 
+/** The orchestrators band's project groups, each with its runs (WEB-167): the defined ones in the
+ *  order settings.json lists them, then those of runs of a group it does not define, by name, as a
+ *  project of none comes last (WEB-172); a group of no run left out (WEB-171). */
+export function runGroups(state: AppState, defined: string[]): { group: string; runs: Session[] }[] {
+  const others = [...new Set(state.sessions.filter(s => !s.project && s.group && !defined.includes(s.group)).map(s => s.group!))].sort();
+  return [...defined, ...others].map(group => ({ group, runs: runsFor(state, group) })).filter(g => g.runs.length);
+}
+
 /** What a project's panel lists: its plugins' sections, without the items that are on a session's
  *  row instead (of their run, or of a run on their branch: WEB-162), and without the sections that
  *  leaves empty (no open issue). */

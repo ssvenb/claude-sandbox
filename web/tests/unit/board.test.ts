@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { branchesIn, endedFor, endedIn, holder, isLive, listedIn, onBranch, runningFor, runningIn, runsFor, tiedItems } from '@ui/lib/board';
+import { branchesIn, endedFor, endedIn, holder, isLive, listedIn, onBranch, runningFor, runGroups, runningIn, runsFor, tiedItems } from '@ui/lib/board';
 import { item, project, session, state } from './fixtures';
 
 describe('board', () => {
@@ -121,6 +121,13 @@ describe('board', () => {
       session({ id: 'project', run_id: 'r5', exit: 0 }),
     ]);
     expect(runsFor(s, 'work').map(x => x.id)).toEqual(['r3-ask', 'r2-live', 'r4', 'r1-latest']);
+  });
+
+  it("shows the runs of a project group settings.json does not define too, after the defined ones, by name (WEB-167)", () => {
+    const run = (group: string, id: string) => session({ project: '', group, id, run_id: id });
+    const s = state([run('old', 'o1'), run('work', 'w1'), run('gone', 'g1'), session({ id: 'p', group: 'stray' })]);
+    expect(runGroups(s, ['quiet', 'work']).map(({ group, runs }) => [group, runs.map(r => r.id)]))
+      .toEqual([['work', ['w1']], ['gone', ['g1']], ['old', ['o1']]]);
   });
 
   it("lists a project group's ended runs by start time, whatever order the server lists them in (WEB-169)", () => {

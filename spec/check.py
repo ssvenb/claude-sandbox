@@ -409,9 +409,14 @@ def read_exempt(path: Path, shown: str) -> tuple[list[tuple[str, str, str, int]]
 def check_coverage(reqs: dict[str, Requirement], headings: dict[str, set[str]], named: set[tuple[str, str]],
                    exempt: list[tuple[str, str, str, int]], shown: str) -> list[str]:
     """SPEC-48: each heading directly holding a requirement is named by a model or exempt. SPEC-49: each
-    exempt entry names a heading its file has and no model names."""
-    failures = []
+    exempt entry names a heading its file has, no model names and no other entry names."""
+    failures, seen = [], {}
     for file, heading, _, line in exempt:
+        if (file, heading) in seen:
+            failures.append(f"{shown}:{line}: {file}: {heading}: the entry on line {seen[file, heading]} already "
+                            f"names it (SPEC-49)")
+        else:
+            seen[file, heading] = line
         if heading not in headings.get(file, set()):
             failures.append(f"{shown}:{line}: {file}: {heading}: no such heading (SPEC-49)")
         elif (file, heading) in named:

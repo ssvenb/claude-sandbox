@@ -51,9 +51,9 @@ export function SessionWindow({ session: s, items, role, startedBy }: Props) {
       )}
       <div className="acts">
         {!ended
-          ? <button className="icon stop" onClick={() => stop(s)} aria-label="Stop session" title="Stop"><Icon name="stop" /></button>
+          ? <BusyButton className="icon stop" onClick={() => stop(s)} aria-label="Stop session" title="Stop"><Icon name="stop" /></BusyButton>
           : !!s.run_id && <BusyButton className="icon play" onClick={() => start(resumeOf(s))} aria-label="Resume session" title="Resume"><Icon name="play" /></BusyButton>}
-        <button className="icon" onClick={() => remove(s)} aria-label="Delete session" title="Delete"><Icon name="trash" /></button>
+        <BusyButton className="icon" onClick={() => remove(s)} aria-label="Delete session" title="Delete"><Icon name="trash" /></BusyButton>
       </div>
       <Doing session={s} />
     </article>

@@ -1,10 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatHeader } from '@ui/components/chat/ChatHeader';
 import { item, session } from './fixtures';
 
 function header(over: Partial<Parameters<typeof ChatHeader>[0]> = {}) {
-  const onStop = vi.fn(), onDelete = vi.fn();
+  const onStop = vi.fn(async () => {}), onDelete = vi.fn(async () => {});
   const props = {
     session: session({ project: '/code/demo', run_id: 'r1', title: 'Fix it' }), gone: false, info: { agent: 'claude', model: 'opus' },
     state: 'working' as const, items: [], bar: null, actions: null, onStop, onDelete, ...over,
@@ -34,6 +34,21 @@ describe('ChatHeader', () => {
     const { container } = header({ state: null });
     expect(container.querySelector('.state')!.textContent).toBe('Ended');
     expect(screen.queryByRole('button', { name: 'Stop session' })).toBeNull();
+  });
+
+  it('spins its Stop and Delete buttons and ignores clicks on them until their action is done (WEB-276)', async () => {
+    let done!: () => void;
+    const hold = () => new Promise<void>(r => { done = r; });
+    const onStop = vi.fn(hold), onDelete = vi.fn(hold);
+    header({ onStop, onDelete });
+    for (const [name, f] of [['Stop session', onStop], ['Delete session', onDelete]] as const) {
+      const b = screen.getByRole('button', { name });
+      fireEvent.click(b);
+      fireEvent.click(b);
+      expect([f.mock.calls.length, b.className, (b as HTMLButtonElement).disabled]).toEqual([1, expect.stringContaining('busy'), true]);
+      await act(async () => done());
+      expect(b.className).not.toContain('busy');
+    }
   });
 
   it("shows the run's items, and what the plugins put in it", () => {

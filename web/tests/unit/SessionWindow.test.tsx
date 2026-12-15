@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { SessionWindow } from '@ui/components/dashboard/SessionWindow';
 import type { Session } from '@ui/api/types';
@@ -61,6 +61,20 @@ describe('SessionWindow', () => {
     fireEvent.click(screen.getByRole('link', { name: /#3/ }));
     expect([actions.show, actions.stop, actions.remove].map(f => f.mock.calls[0])).toEqual([[s], [s], [s]]);
     expect(actions.openItem.mock.calls[0]![2]).toBe(s);
+  });
+
+  it('spins its Stop and Delete buttons and ignores clicks on them until their action is done (WEB-276)', async () => {
+    const { actions } = onBoard(<SessionWindow session={session()} items={[]} />);
+    for (const [name, f] of [['Stop session', actions.stop], ['Delete session', actions.remove]] as const) {
+      let done!: () => void;
+      f.mockImplementationOnce(() => new Promise<void>(r => { done = r; }));
+      const b = screen.getByRole('button', { name });
+      fireEvent.click(b);
+      fireEvent.click(b);
+      expect([f.mock.calls.length, b.className, (b as HTMLButtonElement).disabled]).toEqual([1, expect.stringContaining('busy'), true]);
+      await act(async () => done());
+      expect(b.className).not.toContain('busy');
+    }
   });
 
   it('says in a pill which orchestrator started it, in full on hover', () => {

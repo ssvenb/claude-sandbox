@@ -41,6 +41,8 @@ import sys
 import time
 from pathlib import Path
 
+from services.credproxy.host.proxy import auth_file_in
+
 PROXY_PY = Path(__file__).resolve().parent / "proxy.py"
 MOUNT = "/run/credential-proxy"
 PLACEHOLDER = "proxied-on-the-host"
@@ -72,7 +74,7 @@ def credential_proxy_serve(helpers, instance: str, routes) -> str:
     env = helpers.env
     # A route's auth.credential names an entry of your authentications, which the proxy reads itself:
     # no key ever passes through the run's environment, one stray pass_env away from the container.
-    auth_file = os.path.join(env["SANDBOX_SETTINGS_DIR"], "auth.json") if env.get("SANDBOX_SETTINGS_DIR") else ""
+    auth_file = auth_file_in(env) or ""
     args = ["--auth-file", auth_file] if auth_file else []
     key = hashlib.sha256("".join(f"{line}\n" for line in (instance, env.get("REPO_URL") or "",
                                                          auth_file, text)).encode()).hexdigest()[:12]

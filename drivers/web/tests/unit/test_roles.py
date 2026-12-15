@@ -21,7 +21,7 @@ def home(tmp_path, monkeypatch):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data))
     put(tmp_path / "kernel.json", {"settings": [{"key": "targetBranch", "scope": "role", "type": "string"}]})
-    put(tmp_path / "plugins/token-auth/plugin.json", {"retired": ["resolveRole"], "settings": [
+    put(tmp_path / "plugins/token-auth/plugin.json", {"settings": [
         {"key": "tokens", "scope": "role", "type": "list", "items": {"type": "enum", "choices": ["read", "write"]}}]})
     put(tmp_path / "plugins/github/plugin.json", {"scope": "group", "settings": [{"key": "resolveRole", "scope": "system", "type": "role"}]})
     put(tmp_path / "plugins/git-workspace/plugin.json", {"settings": [
@@ -136,14 +136,11 @@ def test_the_role_resolve_runs_as_is_one_there_is(home):
     assert roles.read_system()["config"]["plugins"]["github"] == {"resolveRole": "coder"}
 
 
-def test_token_auths_old_resolve_role_left_in_the_machines_settings_is_kept_and_ignored(home):
-    """GH-20: no migration; a key token-auth retires is neither refused nor checked. A key nobody
-    declares is still refused: a typo is not dropped."""
-    roles.write_system({"groups": ["work", "home"], "plugins": {"token-auth": {"resolveRole": "ghost"}}}, [])
-    assert roles.read_system()["config"]["plugins"] == {"token-auth": {"resolveRole": "ghost"}}
-    for typo in ({"github": {"resolveRol": "coder"}}, {"token-auth": {"resolveRol": "coder"}}):
-        with pytest.raises(ValueError, match=r"resolveRol belongs in"):
-            roles.write_system({"groups": ["work", "home"], "plugins": typo}, [])
+def test_a_key_no_owner_declares_in_the_machines_settings_is_refused(home):
+    """CFG-26: token-auth's old resolveRole, or a typo, is refused, naming the project file."""
+    for stray in ({"token-auth": {"resolveRole": "ghost"}}, {"github": {"resolveRol": "coder"}}):
+        with pytest.raises(ValueError, match=r"belongs in the project's file"):
+            roles.write_system({"groups": ["work", "home"], "plugins": stray}, [])
 
 
 def test_the_groups_tokens_without_a_role_are_refused_unless_of_a_roles_tokens_shape(home):

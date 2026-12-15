@@ -201,16 +201,14 @@ def test_the_view_lists_pull_requests_issues_and_branches_and_git_workspace_ties
     assert "gh pr checks" not in task  # GH-10: the briefing's, not the task's
 
 
-def test_resolve_runs_as_githubs_resolve_role_and_token_auths_old_one_is_ignored(sb, github, viewed):
-    """GH-19, WEB-176, GH-20."""
+def test_resolve_runs_as_githubs_resolve_role(sb, github, viewed):
+    """GH-19, WEB-176."""
     project(sb)
     github.issues = GH_ISSUES
     system = json.loads((sb.tmp / "settings.json").read_text())
-    (sb.tmp / "settings.json").write_text(json.dumps({**system, "plugins": {"token-auth": {"resolveRole": "old"}}}))
     [issue] = viewed()["lists"][0]["items"]
     assert "role" not in issue["start"]
-    (sb.tmp / "settings.json").write_text(json.dumps({**system, "plugins": {"github": {"resolveRole": "reviewer"},
-                                                                            "token-auth": {"resolveRole": "old"}}}))
+    (sb.tmp / "settings.json").write_text(json.dumps({**system, "plugins": {"github": {"resolveRole": "reviewer"}}}))
     [issue] = viewed()["lists"][0]["items"]
     assert issue["start"]["role"] == "reviewer"
 

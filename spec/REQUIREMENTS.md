@@ -1661,7 +1661,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-07** The model check shall take as a model's modelled sections the headings the model names, each by its file and its heading path (`SECURITY.md: Installation and running › install.sh`).
 - **SPEC-08** If a model names a heading its file does not have, then the model check shall fail, naming the heading.
 - **SPEC-48** If a heading of REQUIREMENTS.md or SECURITY.md that directly holds at least one requirement is named by no model and is not on the exempt list (`spec/models/exempt.txt`), then the model check shall fail, naming each such heading.
-- **SPEC-49** If an entry of the exempt list names a heading its file does not have, names a heading a model names, or gives no reason, then the model check shall fail, naming the entry.
+- **SPEC-49** If an entry of the exempt list names a heading its file does not have, names a heading a model names, names a heading (file and heading path) that another entry already names, or gives no reason, then the model check shall fail, naming the entry.
 - **SPEC-09** The installer's model shall name as its modelled sections REQUIREMENTS.md's Installation and running › install-host.sh, › install.sh, › Drivers, › Drivers › Systemd units, › The host services' environment and › Docker's build cache, and SECURITY.md's Installation and running › The host services' environment, › install-host.sh and › install.sh.
 - **SPEC-26** The sessions' model shall name as its modelled sections REQUIREMENTS.md's Installation and running › Sessions and › Host prerequisites.
 - **SPEC-27** The image build's model shall name as its modelled section REQUIREMENTS.md's Installation and running › Image build.

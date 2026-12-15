@@ -91,7 +91,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **WEB-144** The web UI server shall listen on loopback only by default.
 - **WEB-13** If `--bind` is given a name or address that is not loopback (a name that resolves to no address counts as not loopback) without `--insecure-no-login`, then the web UI server shall refuse to start, with an error message naming `serve-oauth.py` and `--insecure-no-login`, and exit status 2.
 - **WEB-14** Where `--insecure-no-login` is given, the web UI server shall accept a `--bind` address off loopback, letting anyone who can reach it start sandboxes as the user (intended for a network only the user reaches, such as a VPN).
-- **SEC-75** If a request's Host, without its port, is not a name the web UI server accepts (WEB-242, WEB-05, WEB-122, WEB-25), or the request has an `Origin` other than `http://<its Host>` or `https://<its Host>`, then the web UI server shall answer it with 403 without acting on it (a WebSocket: closed with code 1008), but for a request that WEB-22 relays to a demo.
+- **SEC-75** If a request's Host, without its port, is not a name the web UI server accepts (WEB-242, WEB-05, WEB-122, WEB-25), or the request has an `Origin` other than `http://<its Host>` or `https://<its Host>`, then the web UI server shall answer it with 403 without acting on it (a WebSocket: it refuses the WebSocket handshake), but for a request that WEB-22 relays to a demo.
 
 ## Web UI › Google sign-in
 

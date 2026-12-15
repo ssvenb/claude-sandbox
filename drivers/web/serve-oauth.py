@@ -6,7 +6,7 @@
 NAME is the name the page is opened by (the OAuth client's redirect URI is https://NAME/oauth2/callback),
 and *.NAME must reach the proxy too (DNS and the TLS certificate): the sessions' demo servers.
 oauth2-proxy reads its secrets from the environment: OAUTH2_PROXY_CLIENT_ID, OAUTH2_PROXY_CLIENT_SECRET,
-OAUTH2_PROXY_COOKIE_SECRET (any other flag as OAUTH2_PROXY_<FLAG> too, or after --).
+OAUTH2_PROXY_COOKIE_SECRET (any other flag as OAUTH2_PROXY_<FLAG> too, or after --, but for those it sets itself: LOCKED).
 The server itself (serve.sh, beside this file) listens on 127.0.0.1:${SANDBOX_WEB_UPSTREAM_PORT:-8786}
 only: nothing but the proxy may reach it. Standard library only: it starts the server, which runs in
 the checkout's uv environment.
@@ -20,6 +20,18 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SECRETS = ("OAUTH2_PROXY_CLIENT_ID", "OAUTH2_PROXY_CLIENT_SECRET", "OAUTH2_PROXY_COOKIE_SECRET")
+# What this script sets and nothing may override (SEC-77): oauth2-proxy's flag and its variable each.
+# The provider, email domains, upstreams, cookie name and domain, redirect URL, HTTP address, and the
+# ways a request gets through without sign-in.
+LOCKED = {
+    "--provider": "OAUTH2_PROXY_PROVIDER", "--email-domain": "OAUTH2_PROXY_EMAIL_DOMAINS",
+    "--upstream": "OAUTH2_PROXY_UPSTREAMS", "--cookie-name": "OAUTH2_PROXY_COOKIE_NAME",
+    "--cookie-domain": "OAUTH2_PROXY_COOKIE_DOMAINS", "--redirect-url": "OAUTH2_PROXY_REDIRECT_URL",
+    "--http-address": "OAUTH2_PROXY_HTTP_ADDRESS", "--skip-auth-regex": "OAUTH2_PROXY_SKIP_AUTH_REGEX",
+    "--skip-auth-route": "OAUTH2_PROXY_SKIP_AUTH_ROUTES", "--skip-auth-preflight": "OAUTH2_PROXY_SKIP_AUTH_PREFLIGHT",
+    "--trusted-ip": "OAUTH2_PROXY_TRUSTED_IPS", "--skip-jwt-bearer-tokens": "OAUTH2_PROXY_SKIP_JWT_BEARER_TOKENS",
+    "--authenticated-emails-file": "OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE",
+}
 
 
 def usage(message: str) -> int:
@@ -48,11 +60,22 @@ def parse(argv: list[str]):
     return opts, rest
 
 
+def overridden(rest: list[str], environ) -> str:
+    """The first of oauth2-proxy's flags after -- or its variables that SEC-77 refuses; "" if none."""
+    for arg in rest:
+        if arg.split("=", 1)[0] in LOCKED:
+            return arg.split("=", 1)[0]
+    return next((name for name in LOCKED.values() if name in environ), "")
+
+
 def main(argv: list[str]) -> int:
     parsed = parse(argv)
     if isinstance(parsed, str):
         return usage(parsed)
     opts, rest = parsed
+    locked = overridden(rest, os.environ)
+    if locked:
+        return usage(f"{locked} may not be overridden: this script sets it")
     if not shutil.which("oauth2-proxy"):
         print("❌ oauth2-proxy is required: https://github.com/oauth2-proxy/oauth2-proxy/releases", file=sys.stderr)
         return 1

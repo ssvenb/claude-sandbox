@@ -264,8 +264,8 @@
 (clause WEB-115@131f6efa7dd0 vsc-start (vsc-ai off))
 (clause WEB-116@f77d788269fe vsc-start (vsc-socket user-only))
 (clause WEB-143@c204234bd8f9 (and passes (= path p-vscode) (= vsc v-ok)) (answer vscode))
-(clause WEB-252@3cbaab705e47 (and passes (= path p-vscode) (= vsc v-bad)) (answer r502))
-(clause WEB-253@996ca19ab793 (and passes (= path p-vscode) (= vsc v-late)) (answer r503))
+(clause WEB-252@5706e542ba7f (and passes (= path p-vscode) (= vsc v-bad)) (answer r502))
+(clause WEB-253@735d57baaf95 (and passes (= path p-vscode) (= vsc v-late)) (answer r503))
 (clause WEB-251@50b29cf7d317 (and (= ev e-click) vsc-error) (tab closed))
 (clause WEB-254@9a62cee4096f (and (= ev e-leave) tab-open) (tab closed))
 (not-modelled WEB-117@f0815da23810 "what the plugin's description says, a text: no outcome of the model")
@@ -285,8 +285,8 @@
 (clause WEB-144@65a27060edcc (and serve (not bind-given)) (listen-host loopback))
 (clause WEB-13@06bafb44de68 (and server-runs bind-refused) (bind-check refuses) (start stops) (serve-exit s2))
 (clause WEB-14@6bb06da9a8f6 (and server-runs off-lo insecure) (bind-check passes))
-(clause SEC-75@e0082df62fdb (and request (not relayed) (not accepted)) (host-name refused) (answer r403))
-(clause SEC-75@e0082df62fdb (and request (not relayed) origin-bad) (answer r403))
+(clause SEC-75@fb18440aebcf (and request (not relayed) (not accepted)) (host-name refused) (answer r403))
+(clause SEC-75@fb18440aebcf (and request (not relayed) origin-bad) (answer r403))
 
 ; --- SECURITY.md: Web UI › Google sign-in ----------------------------------------------------------------
 

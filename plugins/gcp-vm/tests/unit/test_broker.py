@@ -614,7 +614,7 @@ def test_the_host_keys_are_read_again_after_the_first_appears_so_all_types_are_l
     """#397: the guest agent publishes the key types one by one."""
     gce.hostkeys = ["ssh-ed25519 AAAAed"]
     b = make()
-    real, sleeps = b.compute.get, []
+    sleeps = []
     broker.time.sleep = lambda s: (sleeps.append(s), gce.hostkeys.append("ecdsa-sha2-nistp256 AAAAec")
                                    if s == broker.HOSTKEYS_SETTLE else None)
     b.up()

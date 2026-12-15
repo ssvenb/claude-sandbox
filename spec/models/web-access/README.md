@@ -6,8 +6,8 @@ Web UI › Installation and launch, › Network exposure, › Google sign-in, �
 › VS Code and › Development server (SPEC-39). It covers how the web driver's install hook builds the
 pages, how `serve.sh` and the server start or refuse to, which requests the server lets through and
 what it answers them, how `serve-oauth.py` puts Google sign-in in front of it and relays the demo
-subdomains, how the dashboard checks Claude's sign-in, how a run's VS Code opens and goes, and what
-the development server passes on.
+subdomains, how the dashboard checks Claude's sign-in and warns of a failed after-sign-in hook, how a
+run's VS Code opens and goes, and what the development server passes on.
 
 Each situation is one event, and the diagrams show one event each. Each transition is labelled with
 its condition and the requirements whose clauses give it. Some facts hold wherever their event
@@ -102,15 +102,18 @@ stateDiagram-v2
     state "Stopped, exit status 2" as S2
     state "Stopped, exit status 1" as S1
     state "Server on 127.0.0.1 at 8786, oauth2-proxy on 0.0.0.0 at 4180" as Up
+    state "As Up, oauth2-proxy on HTTPS alone" as UpTls
     state "One child ended, the other stopped" as Ended
 
     [*] --> Run
-    Run --> S2 : no --host, or an unknown argument (WEB-247)
-    Run --> S2 : a flag or variable that widens the sign-in or clashes with its own, but for an empty --http-address= (SEC-77)
+    Run --> S2 : no --host, only one of --tls-cert and --tls-key, or an unknown argument (WEB-247)
+    Run --> S2 : a flag after -- or an OAUTH2_PROXY_* variable not on the allowlist (SEC-77)
     Run --> S1 : oauth2-proxy not installed (WEB-248)
     Run --> S2 : a secret variable not set (WEB-256)
     Run --> Up : all checks passed (WEB-15, WEB-16), flags after -- passed on (WEB-120)
+    Run --> UpTls : all checks passed, --tls-cert and --tls-key given (WEB-15, WEB-276), flags after -- passed on (WEB-120)
     Up --> Ended : server or oauth2-proxy ends (WEB-246)
+    UpTls --> Ended : server or oauth2-proxy ends (WEB-246)
     Ended --> [*] : its status, or 128 plus the signal (WEB-246)
     S1 --> [*]
     S2 --> [*]
@@ -136,6 +139,19 @@ stateDiagram-v2
     Ask --> [*]
     Silent --> [*]
     Cleared --> [*]
+```
+
+## A sign-in on the dashboard
+
+```mermaid
+stateDiagram-v2
+    state "Signed in on the dashboard, after-sign-in hooks run" as SignedIn
+    state "Still signed in, warning naming the agent and the hook's message" as Warned
+
+    [*] --> SignedIn
+    SignedIn --> [*] : every hook succeeded
+    SignedIn --> Warned : an after-sign-in hook failed (WEB-277)
+    Warned --> [*]
 ```
 
 ## A run's VS Code

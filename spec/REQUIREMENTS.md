@@ -302,7 +302,7 @@ prefix = run.config(".branchPrefix", "")
 ```
 
 - **AUTH-19** Where an authentication setting has no `fills` (an agent's `auth`; a route's `credential`; netbird's `auth`, which takes a `netbird-pat` or a `netbird-setup-key`), the sandbox shall set no variable from the entry but the setting's own, holding the entry's name, and the setting's owner shall read the entry from the authentication file itself.
-- **AUTH-24** The sandbox's run, whichever driver started it, shall hand every host stage `SANDBOX_SETTINGS_DIR` holding the absolute path of the settings directory the authentication file is in (AUTH-02).
+- **AUTH-24** The sandbox shall hand every host stage of a run, whichever driver started it, and every plugin's `suggest` program `SANDBOX_SETTINGS_DIR` holding the absolute path of the settings directory the authentication file is in (AUTH-02).
 
 ## Settings
 
@@ -436,19 +436,21 @@ claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR: th
 ```bash
 export OAUTH2_PROXY_CLIENT_ID=... OAUTH2_PROXY_CLIENT_SECRET=... \
        OAUTH2_PROXY_COOKIE_SECRET=$(openssl rand -hex 16)
-drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levatioai.com] [-- oauth2-proxy flag...]
+drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levatioai.com] \
+       [--tls-cert FILE --tls-key FILE] [-- oauth2-proxy flag...]
 ```
 
 - **WEB-16** `serve-oauth.py` shall take the OAuth client from `OAUTH2_PROXY_CLIENT_ID`, `OAUTH2_PROXY_CLIENT_SECRET` and `OAUTH2_PROXY_COOKIE_SECRET`, the public host name from `--host`, the proxy port from `--port` (default `4180`), the permitted email domain from `--domain` (default `levatioai.com`).
-- **WEB-120** `serve-oauth.py` shall pass any arguments after `--` on to oauth2-proxy, but for those SEC-77 refuses.
-- **WEB-247** If `--host` is not given, or an argument before `--` is not one of `--host`, `--port`, `--domain` with its value, then `serve-oauth.py` shall stop with an error message naming it, and exit status 2, starting neither server.
+- **WEB-120** `serve-oauth.py` shall pass the arguments after `--` on to oauth2-proxy, which SEC-77 limits to those it allows.
+- **WEB-276** Where `--tls-cert FILE` and `--tls-key FILE` are both given, `serve-oauth.py` shall run oauth2-proxy at the proxy port over HTTPS with that certificate and key, and with no plain-HTTP listener.
+- **WEB-247** If `--host` is not given, only one of `--tls-cert` and `--tls-key` is given, or an argument before `--` is not one of `--host`, `--port`, `--domain`, `--tls-cert`, `--tls-key` with its value, then `serve-oauth.py` shall stop with an error message naming it, and exit status 2, starting neither server.
 - **WEB-248** If `oauth2-proxy` is not installed and neither WEB-247 nor SEC-77 has stopped `serve-oauth.py`, then `serve-oauth.py` shall stop with an error message naming where to get it, and exit status 1, starting neither server.
 - **WEB-256** If one of the three variables of WEB-16 is not set and none of WEB-247, SEC-77, WEB-248 has stopped `serve-oauth.py`, then `serve-oauth.py` shall stop with an error message naming the variable, and exit status 2, starting neither server.
 - **WEB-246** When the web UI server or oauth2-proxy that `serve-oauth.py` started ends, `serve-oauth.py` shall stop the other and exit with the status of the one that ended (128 plus the signal's number where a signal ended it).
 - **WEB-17** While behind `serve-oauth.py`, the web UI shall let through only accounts of the one configured email domain.
 - **WEB-18** The OAuth client shall be a Google Cloud *Web application* client with the redirect URI `https://<host>/oauth2/callback`, created in the Console (Google Auth Platform → Clients), since Google has no API, and so no Terraform resource, for these clients.
 - **WEB-121** Where the OAuth client's consent screen is of type **Internal**, Google's sign-in shall keep out every account outside the Workspace.
-- **WEB-19** Since oauth2-proxy sets its cookie `Secure`, the signed-in web UI shall be served over HTTPS, either behind a TLS proxy or by passing `-- --https-address=:443 --tls-cert-file=... --tls-key-file=...`.
+- **WEB-19** Since oauth2-proxy sets its cookie `Secure`, the signed-in web UI shall be served over HTTPS, either behind a TLS proxy or by giving `serve-oauth.py` `--tls-cert` and `--tls-key` (WEB-276).
 
 ### Demo servers behind sign-in
 
@@ -552,6 +554,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-48** If the check finds the server's Claude signed out and the user has not answered **Not now** in that browser since a check last found it signed in (WEB-49), then the dashboard shall ask whether to sign in to Claude again, with the answers **Sign in to Claude** and **Not now**.
 - **WEB-49** When the user answers **Not now**, the dashboard shall not ask again in that browser, reloads included, until a check has found Claude signed in once more.
 - **WEB-250** If the check of WEB-47 cannot tell (the command fails to run or does not answer in time), then the dashboard shall not ask.
+- **WEB-277** If an agent's after-sign-in hook fails (AGT-81) after the user signed in on the dashboard, then the web UI shall leave the sign-in signed in and show on the dashboard a warning naming the agent and the hook's failure message.
 
 ### Project settings form
 
@@ -1075,8 +1078,8 @@ requests, issues and branches in its view. Moved here, under new IDs: GH-02 (was
 ### upstream-proxy
 
 - **UPX-01** Where the run's configuration gives the upstream-proxy plugin a `routes` setting that is not empty, the sandbox shall run the plugin, whichever agent runs.
-- **UPX-02** If the run's configuration gives the upstream-proxy plugin no routes (none, or an empty list), then the sandbox shall not run the plugin, so that it starts no host proxy and hands a container no socket and no variable.
-- **UPX-32** If the upstream-proxy plugin's settings hold `grants`, then the sandbox's run shall stop with an error message, saying to move each grant's `auth`, `allowMethods` and `allowPaths` onto the route it names, before it starts the host proxy.
+- **UPX-02** If the run's configuration gives the upstream-proxy plugin no routes (none, or an empty list), then the sandbox shall not run the plugin, so that it starts no host proxy and hands a container no socket and no variable; a `grants` setting still stops the run (UPX-32).
+- **UPX-32** If the upstream-proxy plugin's settings hold `grants`, whether or not they hold routes, then the sandbox's run shall stop with an error message, saying to move each grant's `auth`, `allowMethods` and `allowPaths` onto the route it names, before it starts the host proxy.
 - **UPX-31** If the plugin's `routes` is not a list, or one of its routes is not an object, lacks a `name` or an `upstream`, has a `name` of other characters than letters, digits, `_`, `.` and `-` or one starting with `.` or `-`, a `containers` other than `sandbox`, `siblings` and `both`, an `upstream` that is not an absolute `http` or `https` URL once its `${VAR}`s are expanded from the environment of the sandbox's run, a `port` that is not a number, or an empty `allowMethods` or `allowPaths`, then the sandbox's run shall stop with an error message before its container starts.
 - **UPX-03** The upstream-proxy plugin shall serve each route on the host as a unix socket, mount the sockets read-only at `/run/credential-proxy/upstream-proxy` in each container the route is for, and there bridge each socket to the loopback port the route's `port` names.
 - **UPX-04** Where a route's `auth.credential` names an `api-key`, the proxy shall send the entry's `key`, as it is, in the header the route's `auth.header` names, or as `Authorization: Bearer <key>` where `auth.header` is not set.
@@ -1130,6 +1133,9 @@ says how the proxy authenticates (UPX-04, UPX-37, UPX-13):
 - **UPX-18** The proxy shall take a request's path, its query left out, as lying under an `allowPaths` prefix where the prefix's segments, each percent-decoded, begin the path's (`/v1/models` covers `/v1/models` and `/v1/models/x`, not `/v1/modelsX`).
 - **UPX-19** If a request's path has a `.` or `..` segment once it is percent-decoded until nothing changes, with `\` taken as `/` and a segment's `;` parameters left out, then the proxy shall answer it with 403 without relaying it, whatever the route's `allowMethods` and `allowPaths`.
 - **UPX-33** If a request the route's `allowMethods` and `allowPaths` permit has a body larger than the route's `maxBodyBytes` (8 MiB where it is not set), then the proxy shall answer it with 413 without relaying it.
+- **UPX-39** When the proxy relays a request, it shall send the upstream the request's whole body, whether the client framed it by `Content-Length` or sent it chunked (`Transfer-Encoding: chunked`).
+- **UPX-40** If a request that UPX-16, UPX-19 and UPX-33 do not refuse has a body that ends before the length its `Content-Length` gives, or a chunked body that is framed wrong or ends before its last chunk, then the proxy shall answer it with 400 without relaying any of it.
+- **UPX-41** Where the environment the host proxy was started in sets `HTTPS_PROXY` or `HTTP_PROXY` (or their lower-case names), the host proxy shall send each request it relays to an `https` or `http` upstream respectively through that proxy, unless `NO_PROXY` names the upstream's host, the upstream's host remaining the request's only destination (UPX-20).
 - **UPX-34** If the proxy cannot read a route's credential, or cannot obtain its token, for a request it would relay, then the proxy shall answer the request with 502 without relaying it.
 - **UPX-35** If the proxy cannot reach a route's upstream, or the upstream sends nothing for 120 seconds (600 where the route sets `stream`) before its answer, then the proxy shall answer the request with 502.
 - **UPX-20** The proxy shall send each request it relays, and the credential with it, to the host of its route's `upstream` alone, whatever host the request's target, its headers or its body name.
@@ -1204,8 +1210,9 @@ says how the proxy authenticates (UPX-04, UPX-37, UPX-13):
 - **DEV-02** If the project's `.plugins["dev-server"].command` is unset or empty, then the dev-server plugin shall start no server in the sandbox, no demo container, and give the agent no `dev-server` MCP tools.
 - **DEV-93** If the project's `.plugins["dev-server"].run` is `false` (default `true`), then the dev-server plugin shall start neither the project's server in the sandbox (DEV-51) nor a demo container (DEV-54), and give the agent no `dev-server` MCP tools: for a project whose code an agent must only read, never run.
 - **DEV-94** If the project's `.plugins["dev-server"].run` is set to anything but `true` or `false`, then the dev-server plugin's host stage shall refuse the run and the web UI server shall refuse to save the project, naming `.plugins["dev-server"].run`.
-- **DEV-97** If the project's `.plugins["dev-server"].port` is set to anything but a whole number from 1 to 65535, then the dev-server plugin's host stage shall refuse the run, naming `.plugins["dev-server"].port`, whether or not the run has a demo.
+- **DEV-97** If the project's `.plugins["dev-server"].port` is set to anything but a whole number from 1 to 65535 (`null` included), then the dev-server plugin's host stage shall refuse the run, naming `.plugins["dev-server"].port`, whether or not the run has a demo.
 - **DEV-98** If the project's `.plugins["dev-server"].demoSetup` is set to anything but a list of strings, then the dev-server plugin's host stage shall refuse the run, naming `.plugins["dev-server"].demoSetup`, whether or not the run has a demo.
+- **DEV-101** If the project's `.plugins["dev-server"].port` is set to anything but a whole number from 1 to 65535 (`null` included), or its `.demoSetup` to anything but a list of strings, then the web UI server shall refuse to save the project, naming the setting.
 
 The plugin runs the project's server (`.plugins["dev-server"].command`) in the sandbox, unpublished, for the agent's own checks, and, for a run with a demo (DEV-74), a second time in a demo container beside the sandbox, published for the user. See [Dev server: implementation](ARCHITECTURE.md#dev-server-implementation).
 

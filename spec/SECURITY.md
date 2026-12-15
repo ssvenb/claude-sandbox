@@ -95,7 +95,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Web UI › Google sign-in
 
-- **SEC-77** If an argument after `--`, or an `OAUTH2_PROXY_*` environment variable other than the three of WEB-16, sets oauth2-proxy's provider, email domains, upstreams, cookie name, cookie domain, redirect URL or HTTP address (but for an empty `--http-address=`, which only turns the plain-HTTP listener off), or lets a request through without sign-in (its skip-auth, trusted-IP, JWT-bearer or authenticated-emails options), then `serve-oauth.py` shall stop with an error message naming it, and exit status 2, starting neither server.
+- **SEC-77** If an argument after `--` is other than `--NAME=VALUE` with `NAME` one of `cookie-expire`, `cookie-refresh`, `prompt`, `banner`, `footer`, `reverse-proxy`, `request-logging`, `auth-logging`, `standard-logging` and `silence-ping-logging`, or `--NAME` alone with `NAME` one of the last five, or an `OAUTH2_PROXY_*` environment variable is set other than the three of WEB-16 and those flags' own (`OAUTH2_PROXY_` followed by `NAME` in capitals with `_` for `-`), then `serve-oauth.py` shall stop with an error message naming the first such argument or variable, and exit status 2, starting neither server.
 
 ## Web UI › Settings menu › Roles
 

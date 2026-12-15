@@ -27,7 +27,7 @@
 (declare-datatype Switch ((sw-unset) (sw-true) (sw-false) (sw-bad)))   ; a boolean setting: unset, true, false, anything else
 (declare-const run-setting Switch)      ; `run` (default true)
 (declare-const home-setting Switch)     ; `agentHome` (default false)
-(declare-datatype Port ((p-unset) (p-ok) (p-bad)))   ; `port`: unset, a whole number 1..65535, anything else
+(declare-datatype Port ((p-unset) (p-ok) (p-bad)))   ; `port`: unset, a whole number 1..65535, anything else (null included)
 (declare-const port Port)
 (declare-datatype Setup ((ds-unset) (ds-ok) (ds-bad)))   ; `demoSetup`: unset, a list of strings, anything else
 (declare-const demo-setup Setup)
@@ -115,8 +115,9 @@
 (clause DEV-02@654ad416d121 (and on (not command-set)) (sandbox-server none) (demo-container none) (mcp-tools none))
 (clause DEV-93@31195db82fc8 (and on run-off) (sandbox-server none) (demo-container none) (mcp-tools none))
 (clause DEV-94@6bf8d203f945 (and enabled (not refused) (= run-setting sw-bad)) (startup stops))
-(clause DEV-97@781148dd13f5 (and enabled (not refused) (= port p-bad)) (startup stops))
+(clause DEV-97@e75c355770f0 (and enabled (not refused) (= port p-bad)) (startup stops))
 (clause DEV-98@edc481428822 (and enabled (not refused) (= demo-setup ds-bad)) (startup stops))
+(not-modelled DEV-101@6e4a56aea432 "the web UI server's save of the project, no outcome of a session's run (as DEV-94's and DEV-95's refusal to save)")
 
 ; --- In the sandbox ---------------------------------------------------------------------------------------------
 

@@ -21,13 +21,15 @@ stateDiagram-v2
     state "Request on the route" as Request
     state "Refused with 403" as R403
     state "Refused with 413" as R413
+    state "Refused with 400" as R400
     state "Answered with 502" as R502
     state "Relayed with the credential" as Relayed
     state "Upstream's answer handed back" as Answered
     state "Proxy stopped" as ProxyStopped
     state "Proxy left to the other runs" as ProxyKept
 
-    [*] --> Idle : no routes (UPX-02)
+    [*] --> Idle : no routes, no grants (UPX-02)
+    [*] --> Stopped : grants set, with or without routes (UPX-32, UPX-02)
     [*] --> Checking : routes not empty (UPX-01)
     Checking --> Stopped : grants set, or auth with a key but credential, header, accessBoundary (UPX-32, SEC-38)
     Checking --> Stopped : routes invalid (UPX-31)
@@ -42,12 +44,14 @@ stateDiagram-v2
     Request --> R403 : method or path not listed (UPX-16, UPX-18)
     Request --> R403 : a dot segment, on every route (UPX-19)
     Request --> R413 : body over maxBodyBytes (UPX-33)
+    Request --> R400 : body cut short of its Content-Length, or chunked and framed wrong or cut short (UPX-40)
     Request --> R502 : credential cannot be read or minted (UPX-34)
-    Request --> Relayed : permitted (UPX-16, UPX-17), own auth headers dropped (UPX-36)
+    Request --> Relayed : permitted (UPX-16, UPX-17), own auth headers dropped (UPX-36), the whole body, chunked or not (UPX-39)
     Relayed --> R502 : upstream unreachable or silent (UPX-35)
-    Relayed --> Answered : to the route's upstream alone (UPX-20), a 3xx not followed (UPX-21, UPX-38)
+    Relayed --> Answered : to the route's upstream alone (UPX-20), through the host's HTTP(S)_PROXY where set (UPX-41), a 3xx not followed (UPX-21, UPX-38)
     R403 --> Up
     R413 --> Up
+    R400 --> Up
     R502 --> Up
     Answered --> Up
     Up --> ProxyStopped : run ends, the last to use it (UPX-24)

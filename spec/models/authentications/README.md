@@ -10,9 +10,9 @@ the page.
 The diagram shows one run with one authentication setting that names an entry, and the web UI's two
 places that read the file. Each transition is labelled with its condition and the requirements whose
 clauses give it. Where the file is (AUTH-01, AUTH-02: `auth.json` in `SANDBOX_SETTINGS_DIR`, default
-`~/.config/claude-sandbox`), where the types come from (AUTH-12, AUTH-14), what every host stage is
-handed (AUTH-24) and what reaches the container (AUTH-09: what a plugin hands over, nothing else) hold
-wherever the run goes on, and are not drawn. `--set` is the CLI driver's (`run.sh`).
+`~/.config/claude-sandbox`), where the types come from (AUTH-12, AUTH-14), what every host stage and
+every plugin's `suggest` program is handed (AUTH-24) and what reaches the container (AUTH-09: what a
+plugin hands over, nothing else) hold wherever the run goes on, and are not drawn. `--set` is the CLI driver's (`run.sh`).
 
 ```mermaid
 stateDiagram-v2

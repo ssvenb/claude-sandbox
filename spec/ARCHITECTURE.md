@@ -238,7 +238,7 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 | `settings.json` | — | merged into the agent's managed policy |
 | `bin/`, `web/index.tsx`, `tests/` | — | helpers, UI part, tests (left out of the image) |
 
-**Manifest keys:** `name`, `description`, `title`, `priority` (default 50), `enabledBy` (`switch`\|`settings`), `requiredAgent`, `requiredEnv`, `sibling`, `scope`, `section`, `settings`, `demo`, `authTypes`, `retired`, `suggest`.
+**Manifest keys:** `name`, `description`, `title`, `priority` (default 50), `enabledBy` (`switch`\|`settings`), `requiredAgent`, `requiredEnv`, `sibling`, `scope`, `section`, `settings` (a setting, or a list's `items` or an object's `fields`, may give `keysFrom`, which the catalog resolves into `keys`: see [Settings](#declaring-settings)), `demo`, `authTypes`, `retired`, `suggest`.
 
 ### `plugin.py` — `register(api)`
 
@@ -296,6 +296,8 @@ The agent stage adds the agent-service helpers `agent_brief`, `agent_mcp_server`
 
 <a id="declaring-settings"></a>
 Every setting is declared by its owner (`plugin.json`, `agent.json`, `kernel.json`) with a `scope` and a `section`, and no two owners read the same variable.
+
+A plugin's setting may take the keys it allows from a file of the plugin's: `keysFrom: [file, key]` names a JSON file in the plugin's folder and an object in it (token-auth's `github-app/permissions.json`, TOK-65), and may sit on a setting, on a list's `items` or on an object's `fields`. The driver interface's catalog (`src/interfaces/driver/host/catalog.py`) resolves it into `keys`, that object's keys, so that drivers still read no manifest and see only `keys`. It resolves `file` inside the plugin's folder: a path that leaves the folder counts as unreadable. A plugin whose `keysFrom` file or key cannot be read is left out of the catalog, with a logged error naming the plugin and the file, as a plugin with any other broken manifest is.
 
 ### The project's view
 

@@ -278,14 +278,14 @@ def test_an_action_is_run_answered_and_its_plugins_sources_refreshed(service, wo
     d = service()
     world.project(sources=(("lister", "pulls", 3600), ("other", "s", 3600)))
     world.data["catalog"]["p"]["ok"]["plugins"][1]["actions"] = ["sweep"]
-    world.data["action"] = {"p/lister/close": {"ok": {}}, "p/other/sweep": {"error": "it did not"}}
+    world.data["action"] = {"p/lister/close": {"ok": {"closed": 7}}, "p/other/sweep": {"error": "it did not"}}
     world.save()
     c = d.client()
     c.refresh("p")
-    assert c.action("p", "lister", "close", "--7 $(x)") == {"done": True, "message": ""}
+    assert c.action("p", "lister", "close", "--7 $(x)") == {"done": True, "message": "", "result": {"closed": 7}}
     assert "arg --7 $(x)" in world.log.read_text()
     until(lambda: len([x for x in world.calls() if "lister" in x]) == 2)
-    assert c.action("p", "other", "sweep", "") == {"done": False, "message": "it did not"}
+    assert c.action("p", "other", "sweep", "") == {"done": False, "message": "it did not", "result": None}
     with pytest.raises(ValueError, match="Plugin 'lister' registered no action 'merge'."):
         c.action("p", "lister", "merge", "7")
     with pytest.raises(ValueError, match="Plugin 'nope' is not enabled for project 'p'."):
@@ -436,7 +436,7 @@ def test_an_action_past_its_timeout_is_killed_and_said(service, world, monkeypat
     c = d.client()
     c.refresh("p")
     began = time.monotonic()
-    assert c.action("p", "lister", "close", "7") == {"done": False, "message": "timed out after 1 s"}
+    assert c.action("p", "lister", "close", "7") == {"done": False, "message": "timed out after 1 s", "result": None}
     assert time.monotonic() - began < 5 and world.calls("action", "end") == []
 
 

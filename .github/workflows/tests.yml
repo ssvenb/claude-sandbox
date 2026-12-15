@@ -185,11 +185,23 @@ jobs:
           VITEST: ${{ needs.changes.outputs.vitest }}
         run: npm ci --prefix web && npm run typecheck --prefix web && npm test --prefix web -- $VITEST
 
+  # Two parts side by side, the tests of the one job they were split from, none twice and none left
+  # out: the orchestrator driver's (the delegation service, whose integration-branch tests run its
+  # tools through a polling service of their own) and the layers' (src/*). A part's `components`:
+  # the shell patterns of its components; on a push, the acceptance folders that lie in them.
   core:
-    name: Core (broker, orchestration, services, interfaces, the orchestrator driver)
+    name: Core (${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.core == 'true' || needs.changes.outputs.core_acceptance != ''
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: the orchestrator driver
+            components: drivers/orchestrator
+          - part: broker, orchestration, services, interfaces
+            components: src/*
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
@@ -200,10 +212,19 @@ jobs:
           node-version: "22"
       - run: uv sync --frozen
       # On a push its acceptance folders (CI-04); on a pull request its integration and acceptance tests (CI-05).
+      # This part's share of them (those in its components).
       - env:
           ACCEPTANCE: ${{ needs.changes.outputs.core_acceptance }}
+          COMPONENTS: ${{ matrix.components }}
         run: |
-          set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- src/* drivers/orchestrator)}
+          if [ -n "$ACCEPTANCE" ]; then
+            set --
+            for f in $ACCEPTANCE; do
+              case "$f" in $COMPONENTS/*) set -- "$@" "$f" ;; esac
+            done
+          else
+            set -- $(python3 -I .github/ci.py folders integration acceptance -- $COMPONENTS)
+          fi
           if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi  # -rs: say why a test was skipped
 
   # Four parts side by side, the tests of the one job they were split from, none twice and none

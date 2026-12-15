@@ -1,7 +1,7 @@
 """The github plugin: its container stage (gh and git logged in with the run's tokens, the briefing),
 its run's tokens asked of the token interface (plugin.py's on_start, with token-auth providing them),
 and the project's view (its sources and close-pr, through run.sh --web against a fake GitHub API,
-with token-auth's group pollTokens)."""
+with token-auth's group hostTokens)."""
 import json
 import subprocess
 import time
@@ -106,7 +106,7 @@ def test_a_run_gets_its_roles_three_tokens_mounted_from_whichever_plugin_provide
     github.mint.write_text('#!/bin/sh\necho "ghs${*:+ $*}-$GH_ACCESS"\n')
     sb.config({"plugins": {"github": {"enabled": True},
                            "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder", "access": "review"}],
-                                          "pollTokens": [{"kind": "github-app", "auth": "coder", "access": "read"}]}}})
+                                          "hostTokens": [{"kind": "github-app", "auth": "coder", "access": "read"}]}}})
     s = hosted("token-auth github", GH_APP_ID="7", GH_PRIVATE_KEY_FILE=github.key, REPO_URL="https://github.com/o/r")
     assert credentials_of(s) == {"github-token": "ghs-review", "github-token-all": "ghs --all-review",
                                  "github-permissions": "ghs --granted-review"}
@@ -129,7 +129,7 @@ def test_a_groups_run_on_an_enterprise_server_logs_gh_in_to_the_host_its_tokens_
     ("github", {"github": {"enabled": True}}),  # no provider enabled
     ("token-auth github", {"github": {"enabled": True}, "token-auth": {"tokens": [{"kind": "gcp-service-account", "auth": "data"}]}}),
     # GH-22, TOK-55: a group's tokens without a role are never a run's
-    ("token-auth github", {"github": {"enabled": True}, "token-auth": {"pollTokens": [{"kind": "github-app", "auth": "coder"}]}}),
+    ("token-auth github", {"github": {"enabled": True}, "token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}),
 ])
 def test_a_run_without_a_github_token_registers_none_and_goes_on(sb, hosted, github, plugins_, config):
     """GH-11, PLG-35."""
@@ -159,11 +159,11 @@ GH_OPEN = [{"number": 3, "title": "t", "url": "u3", "headRefName": "claude-code/
             "isCrossRepository": True, "statusCheckRollup": []}]
 GH_MERGED = [{"number": 2, "title": "m", "url": "u2", "headRefName": "claude-code/20261111-0a0a0a"}]
 GH_ISSUES = [{"number": 7, "title": "i", "url": "u7"}]
-POLL = {"pollTokens": [{"kind": "github-app", "auth": "coder"}]}
+POLL = {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}
 
 
 def project(sb, repo="https://github.com/o/r", github_=True, token_auth=POLL, **more):
-    """A project of a group that switches github on (GH-01) and gives the view token-auth's pollTokens."""
+    """A project of a group that switches github on (GH-01) and gives the view token-auth's hostTokens."""
     plugins_ = {"git-workspace": {"repo": repo}, **({"github": {"enabled": True}} if github_ else {}),
                 **({"token-auth": token_auth} if token_auth else {}), **more}
     sb.config({"plugins": plugins_})
@@ -311,7 +311,7 @@ def test_close_pr_comments_then_closes_as_the_app_and_refuses_what_is_no_number(
     assert viewed.act("github", "close-pr", "9")["error"].endswith("/repos/o/r/issues/9/comments: HTTP 404 Bad credentials")
     for arg in ("3; rm -rf /", "-1", "03", ""):
         assert viewed.act("github", "close-pr", arg) == {"error": f"not a pull request number: {arg}"}
-    assert viewed.act("github", "merge-pr", "3") == {"error": "Plugin 'github' registered no action 'merge-pr'."}
+    assert viewed.act("github", "reopen-pr", "3") == {"error": "Plugin 'github' registered no action 'reopen-pr'."}
     assert len(github.requests) == 3  # nothing asked GitHub for the refused ones
     project(sb, token_auth=None)
     github.fail = None

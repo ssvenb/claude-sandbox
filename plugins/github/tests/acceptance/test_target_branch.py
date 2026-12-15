@@ -62,3 +62,14 @@ def test_SET_15_on_the_repos_default_branch_the_base_is_left_to_the_forge(gh, ta
     `--base` is added, GitHub's default branch being the base."""
     args = gh("pr", "create", "--title", "t", target=target)
     assert not any(a.startswith(("--base", "-B")) for a in args), args
+
+
+def test_SET_15_GH_08_SET_76_a_pull_request_naming_no_base_targets_the_target_branch_the_run_was_given(run, gh):
+    """SET-15, GH-08, SET-76: a run started with `run.sh --target integration/x` (its role setting no
+    target branch): its container's TARGET_BRANCH is integration/x, and `gh pr create` there, naming
+    no base, gets `--base integration/x`."""
+    done = run({"plugins": {"git-workspace": {"repo": OWN}, "github": {"enabled": True}}}, "--target", "integration/x")
+    assert done.returncode == 0, done.stderr
+    assert done.env.get("TARGET_BRANCH") == "integration/x", done.env
+    args = gh("pr", "create", "--title", "t", target=done.env["TARGET_BRANCH"])
+    assert "--base" in args and args[args.index("--base") + 1] == "integration/x", args

@@ -55,10 +55,10 @@ def test_TOK_01_token_auth_is_available_for_any_agent(run, sb, agent):
     assert run.answer(done, "repo") == {"kind": "github-app", "which": "repo", "token": "ghs_7_1"}
 
 
-def test_TOK_01_token_auth_runs_in_a_projects_configuration_without_a_role_whose_group_has_poll_tokens(run):
+def test_TOK_01_token_auth_runs_in_a_projects_configuration_without_a_role_whose_group_has_host_tokens(run):
     """TOK-01, TOK-54: the project's view (its configuration without a role) of a group whose
-    `pollTokens` has an entry; without one it does not run there."""
-    said, _ = run.view(run.tokens(**{"token-auth": {"pollTokens": [GH]}}))
+    `hostTokens` has an entry; without one it does not run there."""
+    said, _ = run.view(run.tokens(**{"token-auth": {"hostTokens": [GH]}}))
     assert "token-auth" in said["plugins"]
     said, _ = run.view(run.tokens())
     assert "token-auth" not in said["plugins"]
@@ -67,8 +67,8 @@ def test_TOK_01_token_auth_runs_in_a_projects_configuration_without_a_role_whose
 @pytest.mark.parametrize("plugins", [
     {},                                                         # nothing of token-auth's
     {"token-auth": {"tokens": []}},                             # an empty list of entries
-    {"token-auth": {"pollTokens": [GH]}},                       # the group's tokens without a role: never a run's
-], ids=["none", "empty-list", "poll-tokens-only"])
+    {"token-auth": {"hostTokens": [GH]}},                       # the group's tokens without a role: never a run's
+], ids=["none", "empty-list", "host-tokens-only"])
 def test_TOK_06_without_a_token_entry_token_auth_does_not_run_builds_nothing_and_mints_nothing(run, github_api, plugins):
     done = run.ok(run(config=run.tokens(**plugins)))
     assert "token-auth" not in done.build_args["ENABLED_PLUGINS"].split()
@@ -361,11 +361,12 @@ def test_TOK_40_TOK_61_allowed_and_denied_paths_are_handed_on_only_where_the_tok
 
 # --- TOK-54, TOK-55, TOK-56, TOK-58: the configuration without a role ------------------------------
 
-def test_TOK_54_TOK_56_a_projects_view_takes_its_groups_poll_tokens_scoped_to_its_repo(run, github_api):
+def test_TOK_54_TOK_56_a_projects_view_takes_its_groups_host_tokens_scoped_to_its_repo(run, github_api):
     said, answers = run.view(run.tokens({**GH, "access": "write"}, **{"token-auth": {
-        "tokens": [{**GH, "auth": "reviewer"}], "pollTokens": [{**GH, "access": "read"}]}}))
-    assert [a for a in answers if a["which"] == "repo"][0]["token"].startswith("ghs_7_")
-    assert {r["app"] for r in github_api.minted()} == {"7"}  # the group's pollTokens entry (coder), never the role's
+        "tokens": [{**GH, "auth": "reviewer"}], "hostTokens": [{**GH, "access": "read"}]}}))
+    token = [a for a in answers if a["which"] == "repo"][0]["token"]
+    assert (token or "").startswith("ghs_7_"), answers
+    assert {r["app"] for r in github_api.minted()} == {"7"}  # the group's hostTokens entry (coder), never the role's
     assert asked_for(github_api, "/app/installations/7/")[0] == ({**ACCESS["read"], "metadata": "read"}, ["widgets"])
 
 
@@ -375,13 +376,13 @@ def test_TOK_54_TOK_56_a_projects_view_takes_its_groups_poll_tokens_scoped_to_it
     ({"access": "review"}, ACCESS["review"]),
 ])
 def test_TOK_56_a_views_github_token_asks_for_its_entrys_permissions(run, github_api, entry, permissions):
-    run.view(run.tokens(**{"token-auth": {"pollTokens": [{**GH, **entry}]}}), PROBE_ASK="github-app:repo")
+    run.view(run.tokens(**{"token-auth": {"hostTokens": [{**GH, **entry}]}}), PROBE_ASK="github-app:repo")
     assert asked_for(github_api) == [({**permissions, "metadata": "read"}, ["widgets"])]
 
 
 def test_TOK_56_PLG_36_a_views_failed_mint_says_why_with_the_minters_first_line(run, github_api):
     github_api.fail = 401
-    said, answers = run.view(run.tokens(**{"token-auth": {"pollTokens": [GH]}}), PROBE_ASK="github-app:repo")
+    said, answers = run.view(run.tokens(**{"token-auth": {"hostTokens": [GH]}}), PROBE_ASK="github-app:repo")
     assert answers == [{"kind": "github-app", "which": "repo", "token": None}]
     [note] = [n for n in said["notes"] if "no github-app token" in n]
     assert "mint-gh-token:" in note and "HTTP 401" in note

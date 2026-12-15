@@ -100,7 +100,8 @@ def test_an_orchestrator_starts_a_session_reads_it_answers_its_question_and_stop
     assert world.rpc("initialize", protocolVersion="2025-03-26")["result"]["protocolVersion"] == "2025-03-26"
     names = [t["name"] for t in world.rpc("tools/list")["result"]["tools"]]
     assert names == ["group", "start_session", "list_sessions", "read_session", "send_message", "answer_question",
-                     "interrupt_session", "stop_session", "resume_session", "delete_session", "wait_sessions"]
+                     "interrupt_session", "stop_session", "resume_session", "delete_session", "wait_sessions",
+                     "create_branch", "merge_pull_request"]
     group, _ = world.tool("group")
     assert (group["projects"], [r["name"] for r in group["roles"]], group["max"]) == (["app"], ["coder"], 1)
 

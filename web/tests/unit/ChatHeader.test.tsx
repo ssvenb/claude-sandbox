@@ -36,7 +36,7 @@ describe('ChatHeader', () => {
     expect(screen.queryByRole('button', { name: 'Stop session' })).toBeNull();
   });
 
-  it('spins its Stop and Delete buttons and ignores clicks on them until their action is done (WEB-276)', async () => {
+  it('spins its Stop and Delete buttons and ignores clicks on them until their action is done (WEB-278)', async () => {
     let done!: () => void;
     const hold = () => new Promise<void>(r => { done = r; });
     const onStop = vi.fn(hold), onDelete = vi.fn(hold);

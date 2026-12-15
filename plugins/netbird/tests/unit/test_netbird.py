@@ -134,6 +134,17 @@ def test_refuses_a_missing_or_broken_auth_file(sb, text, message):
         nb.read_auth({**sb.env, "SANDBOX_SETTINGS_DIR": str(path.parent), "NB_AUTH": "nb"})
 
 
+def test_refuses_without_a_settings_dir_rather_than_falling_back_to_home(sb, tmp_path):
+    home = tmp_path / "home"
+    (home / ".config/claude-sandbox").mkdir(parents=True)
+    fallback = home / ".config/claude-sandbox/auth.json"
+    fallback.write_text(json.dumps({"nb": {"type": "netbird-pat", "key": PAT}}))
+    fallback.chmod(0o600)
+    env = {k: v for k, v in sb.env.items() if k != "SANDBOX_SETTINGS_DIR"}
+    with pytest.raises(ValueError, match="SANDBOX_SETTINGS_DIR is not set"):
+        nb.read_auth({**env, "HOME": str(home), "NB_AUTH": "nb"})
+
+
 # --- a netbird-pat: the key it mints ----------------------------------------------------------
 
 def test_mints_a_single_use_ephemeral_short_lived_key_for_the_groups(sb, api):

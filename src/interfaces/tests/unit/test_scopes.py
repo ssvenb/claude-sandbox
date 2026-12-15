@@ -41,7 +41,7 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
     assert at("agents", "claude", "profiles") == at("agents", "deepseek", "profiles") == "system"  # SET-45
     assert at("plugins", "agent-status", "webhook") == at("plugins", "agent-status", "enabled") == "project"
     assert at("plugins", "token-auth", "tokens") == "role"  # what a role assigns per group
-    assert at("plugins", "token-auth", "pollTokens") == "group"  # the tokens without a role, the group's (TOK-54)
+    assert at("plugins", "token-auth", "hostTokens") == "group"  # the tokens without a role, the group's (TOK-54)
     assert at("plugins", "github", "enabled") == "group"  # switched on per project group (GH-01)
     assert at("plugins", "github", "resolveRole") == "system"  # this machine's (GH-19)
     assert at("targetBranch") == "role"  # where a role's work lands, per group: the sandbox's own, git and forges read it
@@ -373,7 +373,8 @@ def test_a_resumed_run_keeps_the_agent_and_profile_it_started_with(sb):
         config.load_project(sb._env({}), pinned={"agent": "claude", "profile": "old"})
     env = sb._env({})
     config.pin(env, "abc123", pinned)
-    assert config.read_pinned(env, "abc123") == {"agent": "claude", "profile": "team", "model": "", "effort": ""}
+    assert config.read_pinned(env, "abc123") == {"agent": "claude", "profile": "team", "model": "", "effort": "",
+                                                "created": env["RUN_DATE"]}  # the day it was created (ORC-180)
     assert config.read_pinned(env, "def456") is None
     assert config.pinned_file(env, "abc123") == sb.home / ".local/state/claude-sandbox/runs/abc123.json"
 
@@ -457,7 +458,8 @@ def test_a_resumed_run_keeps_the_model_and_effort_it_started_with(sb):
     env = sb._env({})
     started = config.load_project(env)
     config.pin(env, "abc123", started)
-    assert config.read_pinned(env, "abc123") == {"agent": "claude", "profile": "", "model": "claude-fable-5-2", "effort": "high"}
+    assert config.read_pinned(env, "abc123") == {"agent": "claude", "profile": "", "model": "claude-fable-5-2", "effort": "high",
+                                                "created": env["RUN_DATE"]}
     files(sb, {"group": "work"}, role_sets(model="haiku", effort="low"))
     resumed = config.load_project(env, pinned=config.read_pinned(env, "abc123"), chat=False)  # on a terminal
     assert (resumed.config["model"], resumed.config["effort"]) == ("claude-fable-5-2", "high")
@@ -494,7 +496,7 @@ def test_a_pick_in_the_composer_is_kept_with_the_run_and_its_start_pin_keeps_it(
     config.pick(env, "abc123", "model", "sonnet")
     config.pick(env, "abc123", "model", "haiku")
     assert config.read_pinned(env, "abc123") == {"agent": "claude", "profile": "", "model": "claude-fable-5-2", "effort": "",
-                                                "picked": {"effort": "low", "model": "haiku"}}
+                                                "created": env["RUN_DATE"], "picked": {"effort": "low", "model": "haiku"}}
     assert config.read_picked(env, "abc123") == {"effort": "low", "model": "haiku"}
     assert (sb.tmp / "roles.json").read_text() == roles  # WEB-217: no pick reaches roles.json
     assert config.read_picked(env, "def456") == {}

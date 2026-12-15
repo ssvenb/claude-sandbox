@@ -20,8 +20,8 @@ TYPES = {
 
 # AUTH-16's "Named by": type → the settings (owner, top-level key) that name an entry of it.
 NAMED_BY = {
-    "github-app": {("token-auth", "tokens"), ("token-auth", "pollTokens")},
-    "gcp-service-account": {("token-auth", "tokens"), ("token-auth", "pollTokens"), ("upstream-proxy", "routes"),
+    "github-app": {("token-auth", "tokens"), ("token-auth", "hostTokens")},
+    "gcp-service-account": {("token-auth", "tokens"), ("token-auth", "hostTokens"), ("upstream-proxy", "routes"),
                             ("gcp-vm", "auth"), ("gcp-vm", "vmAuth")},
     "api-key": {("upstream-proxy", "routes"), ("deepseek", "auth")},
     "oauth2-client": {("upstream-proxy", "routes")},

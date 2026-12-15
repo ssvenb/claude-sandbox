@@ -43,13 +43,13 @@
 ; --- the situation: a credential -------------------------------------------------------------------------
 
 ; A run's token (token-auth's github-app or gcp-service-account token), a token of a configuration
-; without a role (`pollTokens`), the setup key the host mints with a netbird-pat (NB-03), the agent's SSH
+; without a role (`hostTokens`), the setup key the host mints with a netbird-pat (NB-03), the agent's SSH
 ; key to a VM and the broker's own (VM-73), and the long-lived keys SEC-09 names: the GitHub App's private
 ; key, a service account's credentials, a route's credential and deepseek's API key (the proxies' keys),
 ; Claude's and Copilot's logins, the user's MCP servers' OAuth tokens, a NetBird PAT and a setup key the
 ; user made. And any other: one handed to the container that stops working within 24 hours, and a key
 ; that does not, which no area requirement names yet (the principles alone speak of them).
-(declare-datatype Cred ((k-none) (k-run-token) (k-poll-token) (k-nb-minted) (k-vm-agent-key)
+(declare-datatype Cred ((k-none) (k-run-token) (k-host-token) (k-nb-minted) (k-vm-agent-key)
                         (k-vm-broker-key) (k-app-key) (k-sa-cred) (k-route-cred) (k-deepseek-key)
                         (k-claude-login) (k-copilot-login) (k-mcp-oauth) (k-nb-pat) (k-nb-user-key)
                         (k-other-short) (k-other-key)))
@@ -59,7 +59,7 @@
 ; the minted setup key (single-use, keyExpiry at most 86400 s), the agent's key to a VM Google deletes
 ; within 5 hours (VM-82). The broker's key lives as long as the run.
 (define-fun short-lived () Bool
-  (or (= cred k-run-token) (= cred k-poll-token) (= cred k-nb-minted) (= cred k-vm-agent-key)
+  (or (= cred k-run-token) (= cred k-host-token) (= cred k-nb-minted) (= cred k-vm-agent-key)
       (= cred k-other-short)))
 (define-fun for-container () Bool
   (or (= cred k-run-token) (= cred k-nb-minted) (= cred k-vm-agent-key) (= cred k-other-short)))
@@ -200,7 +200,7 @@
 
 ; Credentials (SEC-09, SEC-10).
 (clause TOK-18@e7a55a21bf38 (= cred k-run-token) (in-container credentials-file) (cred-dir user-only))
-(clause GH-22@8bb73de38917 (= cred k-poll-token) (in-container no))
+(clause GH-22@f0a5465484bf (= cred k-host-token) (in-container no))
 (clause NB-06@151992a5d5e0 nb-user-key (startup stops) (in-container no))
 (clause NB-14@722989b47f1b (= cred k-nb-minted) (in-container credentials-file))
 (clause VM-73@ccd5eb88fce4 (= cred k-vm-agent-key) (in-container credentials-file))

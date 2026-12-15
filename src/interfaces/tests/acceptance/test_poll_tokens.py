@@ -1,4 +1,4 @@
-"""Acceptance: a hand-edited, malformed `pollTokens` entry in a group's file (TOK-63), through the
+"""Acceptance: a hand-edited, malformed `hostTokens` entry in a group's file (TOK-63), through the
 polling service the driver interface's client starts (views.connect()) and the project's view."""
 import json
 
@@ -17,7 +17,7 @@ def register(api):
 
 @pytest.fixture
 def view_of(sb, github, short_tmp, monkeypatch):
-    """`view_of(poll_tokens)`: project "project" whose group's file holds token-auth's `pollTokens`
+    """`view_of(host_tokens)`: project "project" whose group's file holds token-auth's `hostTokens`
     as given (as if edited by hand), a plugin.py whose source says the github-app token its view
     gets, the real token-auth whose App's minter says "tok"; the polling service started on it."""
     root = sb.tmp / "plugins"
@@ -30,9 +30,9 @@ def view_of(sb, github, short_tmp, monkeypatch):
         sb.env.pop(name, None)
     started = []
 
-    def start(poll_tokens):
+    def start(host_tokens):
         sb.config({"plugins": {"reader": {"enabled": True}, "git-workspace": {"repo": "https://github.com/o/r"},
-                               "token-auth": {"pollTokens": poll_tokens}}})
+                               "token-auth": {"hostTokens": host_tokens}}})
         (sb.tmp / "projects").mkdir(exist_ok=True)  # the project's file in the settings directory's projects/
         (sb.tmp / "projects/project.json").write_text((sb.tmp / "project.json").read_text())
         for name, value in sb._env({}).items():
@@ -56,10 +56,10 @@ def view_of(sb, github, short_tmp, monkeypatch):
     {"kind": "github-app", "auth": "coder", "access": "all"},
     {"kind": "github-app"},                                                          # TOK-03: no authentication
 ])
-def test_TOK_63_a_malformed_poll_tokens_entry_mints_nothing_stops_nothing_and_the_view_names_it(view_of, bad):
-    """TOK-63: a pollTokens entry not of a role's tokens entry's shape mints no token for the
+def test_TOK_63_a_malformed_host_tokens_entry_mints_nothing_stops_nothing_and_the_view_names_it(view_of, bad):
+    """TOK-63: a hostTokens entry not of a role's tokens entry's shape mints no token for the
     configuration without a role, the polling service keeps serving, and the project's view says
-    so, naming the entry (pollTokens[0])."""
+    so, naming the entry (hostTokens[0])."""
     v = view_of([bad])
     try:
         view = v.refresh("project")
@@ -67,7 +67,7 @@ def test_TOK_63_a_malformed_poll_tokens_entry_mints_nothing_stops_nothing_and_th
         pytest.fail(f"the project's view was refused over the entry instead of noting it: {e}")
     notes = view["notes"]
     assert "token: None" in notes, f"the source was handed a token or failed: {notes}"
-    assert any("pollTokens[0]" in n for n in notes), f"no note names the entry pollTokens[0]: {notes}"
+    assert any("hostTokens[0]" in n for n in notes), f"no note names the entry hostTokens[0]: {notes}"
     # The service still serves: asked again, it answers.
     again = v.refresh("project")
     assert "token: None" in again["notes"]

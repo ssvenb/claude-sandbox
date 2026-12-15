@@ -39,7 +39,7 @@ stateDiagram-v2
     Container --> Boundary : the proxy's route rules, the Docker broker's checks, on the host (SEC-01)
     Container --> Outside : the forge's branch protection, what the token may do (SEC-06)
     Container --> CredFile : a short-lived credential, a run's token, the minted setup key, the agent's VM key (SEC-10, TOK-18, NB-14, VM-73)
-    Container --> CredHost : a long-lived key, a poll token, the broker's VM key (SEC-09, SEC-10, SEC-23, GH-22, VM-73)
+    Container --> CredHost : a long-lived key, a host token (hostTokens), the broker's VM key (SEC-09, SEC-10, SEC-23, GH-22, VM-73)
     Container --> Stopped : netbird auth names a netbird-setup-key (NB-06)
     Container --> Stopped : a route names a provider (SEC-38)
     Container --> Stopped : data-mounts with a project name empty, dot, dot-dot or holding a slash (DM-04)

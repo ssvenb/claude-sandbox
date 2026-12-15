@@ -5,7 +5,7 @@ group's own token without a role, the server asking a stand-in GitHub (conftest.
 import json
 
 ROLE = "groupSettings.work.plugins.token-auth.tokens.0.permissions"
-GROUP = "plugins.token-auth.pollTokens.0.permissions"
+GROUP = "plugins.token-auth.hostTokens.0.permissions"
 GH = {"kind": "github-app", "auth": "coder"}
 REVIEW = {"contents": "read", "pull_requests": "write", "issues": "read", "actions": "read", "checks": "read", "statuses": "read"}
 

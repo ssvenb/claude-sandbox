@@ -47,18 +47,24 @@
 
 ; A request on the run's socket.
 (declare-datatype Tool ((t-group) (t-start) (t-list) (t-read) (t-send) (t-answer) (t-interrupt)
-                        (t-stop) (t-resume) (t-delete) (t-wait) (t-none)))
+                        (t-stop) (t-resume) (t-delete) (t-wait) (t-create) (t-merge) (t-none)))
 (declare-const tool Tool)          ; t-none: a request that names no tool of ORC-55
 (declare-const shape-ok Bool)      ; none of ORC-159's faults
 (assert (=> (= tool t-none) (not shape-ok)))
 (declare-const branch-given Bool)  ; start_session names a branch
 (declare-const branch-ok Bool)     ; it is a branch name (ORC-82)
+(declare-const base-given Bool)    ; start_session names a base
+(declare-const base-ok Bool)       ; it is a branch name (ORC-82)
+(declare-const target-given Bool)  ; start_session names a target
+(declare-const target-ok Bool)     ; it is a branch name (ORC-82)
 (declare-const effort-given Bool)  ; start_session names an effort
 (declare-const effort-ok Bool)     ; it is one of the five (ORC-85)
 (declare-const timeout-given Bool) ; wait_sessions names a timeout
 (declare-const timeout-ok Bool)    ; a whole number from 0 to 600 (ORC-101)
 (declare-const ids-given Bool)     ; wait_sessions names ids
-(assert (=> (not (= tool t-start)) (and (not branch-given) (not effort-given))))
+(assert (=> (not (= tool t-start)) (and (not branch-given) (not base-given) (not target-given) (not effort-given))))
+(assert (=> (not base-given) base-ok))
+(assert (=> (not target-given) target-ok))
 (assert (=> (not (= tool t-wait)) (and (not timeout-given) (not ids-given))))
 (assert (=> (not branch-given) branch-ok))
 (assert (=> (not effort-given) effort-ok))
@@ -67,6 +73,9 @@
 (define-fun resume () Bool (and req (= tool t-resume)))
 (define-fun delete () Bool (and req (= tool t-delete)))
 (define-fun wait () Bool (and req (= tool t-wait)))
+(define-fun create () Bool (and req (= tool t-create)))
+(define-fun merge () Bool (and req (= tool t-merge)))
+(define-fun names-ok () Bool (and branch-ok base-ok target-ok))   ; ORC-82's names
 (define-fun names-session () Bool
   (or (= tool t-read) (= tool t-send) (= tool t-answer) (= tool t-interrupt) (= tool t-stop)
       (= tool t-resume) (= tool t-delete) (and (= tool t-wait) ids-given)))
@@ -85,12 +94,31 @@
 (define-fun role-ok () Bool (and (not role-own) (not role-orch) (or (not roles-set) listed)))
 (declare-const full Bool)          ; maxSessions of its sessions run now
 (define-fun adds-one () Bool (or start (and resume ended)))    ; what makes one more of them run
-(define-fun args-ok () Bool (and shape-ok branch-ok effort-ok timeout-ok own))
-(define-fun start-ok () Bool (and start args-ok in-group role-ok (not full)))
+(define-fun args-ok () Bool (and shape-ok names-ok effort-ok timeout-ok own))
+(define-fun start-ok () Bool (and start args-ok (not (and branch-given base-given)) in-group role-ok (not full)))
 (define-fun resume-ok () Bool (and resume args-ok ended in-group role-ok (not full)))
 (declare-const with-effort Bool)   ; the resumed session was started with an effort (ORC-86)
 (declare-const picked Bool)        ; an effort was picked in its composer since (WEB-216)
 (declare-const resumed-orch Bool)  ; the orchestrator run is a resumed one (the same run id)
+(declare-const with-bt Bool)       ; the resumed session was started with a base or a target (ORC-179)
+
+; create_branch and merge_pull_request: the project (in-group above), and what GitHub answers.
+(declare-const forge-ok Bool)      ; the project has a repo, the github plugin, a hostTokens github-app token (ORC-184)
+(declare-const gh-refuses Bool)    ; GitHub refuses or does not answer a request the tool makes (ORC-189)
+(declare-const br-exists Bool)     ; the repo has the orchestrator's integration branch already (ORC-180)
+(declare-const number-ok Bool)     ; merge_pull_request's number is a whole number from 1 to 2^31-1 (ORC-185)
+(declare-const base-int Bool)      ; the pull request's base is the orchestrator's integration branch (ORC-180)
+(declare-const pr-merged Bool)     ; it is merged already
+(declare-const pr-closed Bool)     ; it is closed without being merged
+(declare-const pr-draft Bool)      ; it is a draft
+(declare-const ci-pass Bool)       ; its CI passes on its head commit (GH-14)
+(declare-const approved Bool)      ; an approving review, no reviewer's latest review requesting changes
+(assert (=> pr-merged (and (not pr-closed) (not pr-draft))))
+(assert (=> (not (= tool t-merge)) (and number-ok (not base-int) (not pr-merged) (not pr-closed) (not pr-draft) (not ci-pass) (not approved))))
+(assert (=> (not (= tool t-create)) (not br-exists)))
+(assert (=> (not (or (= tool t-create) (= tool t-merge))) (and (not forge-ok) (not gh-refuses))))
+(define-fun gh-asked () Bool (and (or create merge) shape-ok in-group forge-ok))   ; none of ORC-159, ORC-65, ORC-184 refuses
+(define-fun m-ok () Bool (and merge gh-asked number-ok (not gh-refuses)))
 
 ; How a wait_sessions call goes.
 (declare-const changed-at-call Bool) ; a session it waits on changed since the previous answer (ORC-97, ORC-99)
@@ -122,9 +150,14 @@
 (outcome asks (yes no) (and orch-start (not settings-bad)))   ; the plugin asks the service for the run's socket
 (outcome mounted (yes) false)                            ; the run's socket directory mounted into the container
 (outcome mount-mode (read-only) false)                   ; how it is mounted
-(outcome request (refused done) (and req (or start delete (and resume ended)))) ; what the service does with a request
+(outcome request (refused done) (and req (or start delete (and resume ended) create merge))) ; what the service does with a request
 (outcome effect (started restarted deleted none) (and req (or start resume delete))) ; what it does to the sessions
 (outcome works-on (given-branch) false)                  ; the started session's branch
+(outcome cut-from (given-base) false)                    ; what the started session cuts its branch from
+(outcome pr-target (given-target) false)                 ; the started session's run's target branch
+(outcome resumed-bt (started-with) false)                ; the resumed session's base and target
+(outcome branch-op (created existed none) create)        ; what create_branch does to the integration branch
+(outcome merge-op (merged already none) merge)           ; what merge_pull_request does to the pull request
 (outcome effort (given) false)                           ; the started session's reasoning effort
 (outcome resumed-effort (started-with composer) (and resume-ok with-effort))
 (outcome lists-earlier (yes) false)                      ; list_sessions holds the sessions started before a resume
@@ -157,9 +190,13 @@
 
 ; --- › Tools ------------------------------------------------------------------------------------------
 
-(not-modelled ORC-55@870475885648 "the list of tools and their arguments: the situation's tool")
+(not-modelled ORC-55@73bbbbd0226d "the list of tools and their arguments: the situation's tool")
 (clause ORC-81@24a92460f254 (and start-ok branch-given) (works-on given-branch))
-(clause ORC-82@30050e4a4f04 (and start shape-ok branch-given (not branch-ok)) (request refused) (effect none))
+(clause ORC-82@af0824d8080a (and start shape-ok (not names-ok)) (request refused) (effect none))
+(clause ORC-176@728d9612b5f2 (and start-ok base-given) (cut-from given-base))
+(clause ORC-177@a927eb577644 (and start-ok target-given) (pr-target given-target))
+(clause ORC-178@39364883577d (and start shape-ok branch-given base-given) (request refused) (effect none))
+(clause ORC-179@f3ddf56b0339 (and resume-ok with-bt) (resumed-bt started-with))
 (clause ORC-84@028d9289d57e (and start-ok effort-given) (effort given))
 (clause ORC-86@8c7ae1e05c15 (and resume-ok with-effort (not picked)) (resumed-effort started-with))
 (clause ORC-86@8c7ae1e05c15 (and resume-ok with-effort picked) (resumed-effort composer))
@@ -187,6 +224,14 @@
 (not-modelled ORC-114@fd1de9642d56 "the plugin's briefing text, a standalone fact")
 (not-modelled ORC-115@0a031dad322d "the tool's description text, a standalone fact")
 (not-modelled ORC-75@8a3fc6e418e7 "that the tools push nothing to the agent: a standalone fact")
+(not-modelled ORC-180@3834ced9fcbf "which branch is an orchestrator's integration branch: a definition, the situation's br-exists and base-int")
+(clause ORC-181@96c4477c22ad (and create gh-asked (not gh-refuses) (not br-exists)) (request done) (branch-op created))
+(clause ORC-182@66a7d64f6ab5 (and create gh-asked (not gh-refuses) br-exists) (request done) (branch-op existed))
+(clause ORC-186@57022ba01427 (and m-ok base-int (not pr-merged) (not pr-closed) (not pr-draft) ci-pass approved) (request done) (merge-op merged))
+(clause ORC-187@b552e8d23775 (and m-ok base-int pr-merged) (request done) (merge-op already))
+(clause ORC-188@8bc96a990aa9 (and merge shape-ok (not pr-merged) (or pr-closed pr-draft (not ci-pass) (not approved))) (request refused) (merge-op none))
+(clause ORC-189@81a47e40974d (and create gh-asked gh-refuses) (request refused) (branch-op none))
+(clause ORC-189@81a47e40974d (and merge gh-asked gh-refuses) (request refused) (merge-op none))
 
 ; --- › Delegation service -----------------------------------------------------------------------------
 
@@ -206,8 +251,16 @@
 (clause ORC-65@7f8b852117dd (and (or start resume) shape-ok own (or (not in-group) (not role-ok))) (request refused) (effect none))
 (clause ORC-65@7f8b852117dd (and adds-one args-ok full) (request refused) (effect none))
 (clause ORC-65@7f8b852117dd (and req shape-ok names-session (not own)) (request refused) (effect none))
+(clause ORC-65@7f8b852117dd (and create shape-ok (not in-group)) (request refused) (branch-op none))
+(clause ORC-65@7f8b852117dd (and merge shape-ok (not in-group)) (request refused) (merge-op none))
 (not-modelled ORC-66@ad4d7f23ea42 "that names and text are data: a standalone fact, no outcome of a request's checks")
 (clause ORC-159@cc924524b5ed (and req (not shape-ok)) (request refused) (effect none))
+(clause ORC-159@cc924524b5ed (and create (not shape-ok)) (branch-op none))
+(clause ORC-159@cc924524b5ed (and merge (not shape-ok)) (merge-op none))
+(not-modelled ORC-183@113876449d85 "where the code for the two tools runs (the polling service's actions): a standalone fact, no outcome of a request")
+(clause ORC-184@531bd2db1c52 (and create shape-ok in-group (not forge-ok)) (request refused) (branch-op none))
+(clause ORC-184@531bd2db1c52 (and merge shape-ok in-group (not forge-ok)) (request refused) (merge-op none))
+(clause ORC-185@98dd7738cb6e (and merge shape-ok (not number-ok)) (request refused) (merge-op none))
 
 ; --- › Sessions it starts -----------------------------------------------------------------------------
 
@@ -231,3 +284,6 @@
 (clause ORC-87@fe13f971adc1 (and orch-start (not settings-bad) dir-bad) (startup stops) (asks no))
 (not-modelled ORC-111@a2166c1f1081 "what a wait wants of the polling service: the polling model (SPEC-31) holds its wants")
 (clause SEC-59@a5d646d44625 (and svc-start svc-dir-bad) (service stops))
+(clause ORC-190@d8543443472c (and merge shape-ok (not base-int)) (request refused) (merge-op none))
+(not-modelled ORC-191@dce4012f6f5a "that no other branch is created, moved, reset or deleted: a standalone fact; ORC-181 and ORC-182 are the only branch the model's requests touch")
+(not-modelled ORC-192@f7268eed81ca "what the answers hold (no token), not whether there is one: a standalone fact")

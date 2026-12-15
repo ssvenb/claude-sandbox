@@ -15,7 +15,9 @@
 ;   - coder-ci: CI has finished on the coder's head commit;
 ;   - lead-report: the coder has reported its draft pull request with green CI;
 ;   - lead-watch: the lead watches its sessions while the cycle runs (is it stuck);
-;   - lead-approved: the reviewer has approved the pull request.
+;   - lead-approved: the reviewer has approved the pull request (into the default branch, or into an
+;     integration branch, merged already by the repository's own workflow or not);
+;   - lead-all-merged: every part's pull request is merged into the repository's integration branch.
 ; Every other briefing instruction bears on none of these steps: it is not modelled, with its reason.
 
 (sections
@@ -24,7 +26,7 @@
 ; --- the situation ---------------------------------------------------------------------------------------
 
 (declare-datatype Step ((s-plan) (s-look) (s-verdict) (s-coder-review) (s-coder-ci)
-                        (s-lead-report) (s-lead-watch) (s-lead-approved)))
+                        (s-lead-report) (s-lead-watch) (s-lead-approved) (s-lead-all-merged)))
 (declare-const step Step)
 (define-fun plan () Bool (= step s-plan))
 (define-fun look () Bool (= step s-look))
@@ -34,10 +36,12 @@
 (define-fun lead-report () Bool (= step s-lead-report))
 (define-fun lead-watch () Bool (= step s-lead-watch))
 (define-fun lead-approved () Bool (= step s-lead-approved))
+(define-fun lead-all-merged () Bool (= step s-lead-all-merged))
 
 ; The lead's plan.
 (declare-const changes-req Bool)   ; the task changes a requirement (not a bug fix, not a change the requirements cover)
 (declare-const has-req Bool)       ; the repository has spec/REQUIREMENTS.md
+(declare-const split Bool)         ; the lead splits the repository's work into more than one part (ORC-193)
 
 ; The pull request.
 (declare-datatype Ci ((green) (red) (pending)))
@@ -71,6 +75,9 @@
 (assert (=> coder-ci (not (= ci pending))))
 
 (declare-const stuck Bool)         ; its sessions stopped at a third request of changes, or neither moves
+(declare-const pr-int Bool)        ; the pull request targets an integration branch (a part's, ORC-193)
+(declare-const merged Bool)        ; it is merged already (by the repository's own workflow)
+(assert (=> (not pr-int) (not merged)))
 
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
 
@@ -87,6 +94,9 @@
 (outcome lead-checks-ci (yes no) (or lead-report lead-watch lead-approved))   ; the lead checks the pull request's CI itself
 (outcome lead-finishes (no) false)                       ; the lead finishes the repository's work
 (outcome steps-in (yes no) lead-watch)                   ; the lead steps into the cycle, asking the user
+(outcome int-branch (create) false)                      ; the lead creates an integration branch first
+(outcome lead-merges (yes no) (and pr-int (or lead-report lead-watch lead-approved)))   ; the lead merges the part's pull request
+(outcome final (coder-then-reviewer) lead-all-merged)    ; the lead's sessions for the pull request into the default branch
 
 ; --- REQUIREMENTS.md: Plugins › orchestrator › Example roles --------------------------------------------
 
@@ -100,7 +110,7 @@
 (clause ORC-151@5713f422f42a (and look rereview (not (= ci pending))) (look-does review))
 (clause ORC-119@ff2088eff2dc (and look after-comment (= ci pending)) (look-does wait))
 (clause ORC-119@ff2088eff2dc (and look after-comment (not (= ci pending))) (look-does review))
-(clause ORC-116@1b97f1b8d6a7 (and verdict request-now) (review request))
+(clause ORC-116@6e021932ea76 (and verdict request-now) (review request))
 (clause ORC-119@ff2088eff2dc (and verdict approve-now) (review approve))
 (clause ORC-119@ff2088eff2dc (and verdict draft (not findings) (= ci green)) (review comment))
 (clause ORC-153@38920dfe32bb (and verdict request-now) (round counts))
@@ -124,11 +134,17 @@
 (clause ORC-104@9b9a67a6b602 (and lead-approved (not (= ci green))) (lead-finishes no))
 (clause ORC-147@a35f10c90588 (and lead-watch stuck) (steps-in yes))
 (clause ORC-147@a35f10c90588 (and lead-watch (not stuck)) (steps-in no))
+(clause ORC-193@6294baa69d0e (and plan split) (int-branch create))
+(clause ORC-194@29ee59c74dc7 (and pr-int (or lead-report lead-watch)) (lead-merges no))
+(clause ORC-194@29ee59c74dc7 (and pr-int lead-approved (= ci green) (not merged)) (lead-merges yes))
+(clause ORC-194@29ee59c74dc7 (and pr-int lead-approved (or (not (= ci green)) merged)) (lead-merges no))
+(clause ORC-195@2526d035a540 lead-all-merged (final coder-then-reviewer))
 
 ; Briefing instructions that bear on none of the steps above.
 (not-modelled ORC-105@3c9028ccb692 "how the lead watches its sessions (wait_sessions, no sleep): no step of the cycle")
 (not-modelled ORC-106@02ca4af55072 "the lead deleting its sessions after its summary: no step of the cycle")
-(not-modelled ORC-107@fb75327281a9 "the lead's check for merge conflicts and a rebase: no step of the cycle")
+(not-modelled ORC-107@e953d36dccd3 "the lead's check for merge conflicts and a rebase: no step of the cycle")
+(not-modelled ORC-196@6a5e6fd211ee "what the reviewer reviews of a pull request from an integration branch: the situation's findings")
 (not-modelled ORC-117@f8e00c5894a5 "what the reviewer counts as not blocking: the situation's findings")
 (not-modelled ORC-118@327692241a46 "what the reviewer posts in the pull request: no outcome of the cycle")
 (not-modelled ORC-120@25c813c7a5d7 "what the reviewer's final message holds: no outcome of the cycle")
@@ -136,13 +152,13 @@
 (not-modelled ORC-122@8f158c1b0f2f "how the lead judges the reviewer's non-blocking findings: no step of the cycle")
 (not-modelled ORC-123@a02c590b3581 "what the lead's summary holds: no step of the cycle")
 (not-modelled ORC-128@2be57f223372 "what the lead's summary holds: no step of the cycle")
-(not-modelled ORC-163@6fe774132dd5 "that the lead writes to no repository: a standalone fact, cannot conflict")
+(not-modelled ORC-163@e44b9b9a2e42 "that the lead writes to no repository but through create_branch and merge_pull_request: a standalone fact, cannot conflict")
 (not-modelled ORC-132@75e774b8fff3 "what the coder's task leaves out: no step of the cycle")
-(not-modelled ORC-131@53b122157545 "what the coder implements first: no step of the cycle")
+(not-modelled ORC-131@b490e71eb41e "what the coder implements first: no step of the cycle")
 (not-modelled ORC-124@d5eb794461e8 "the coder's scope: no step of the cycle")
 (not-modelled ORC-125@7a3e8977c883 "how the coder fixes findings: the fix that ORC-152 has it do")
 (not-modelled ORC-126@e41652932b7f "what the coder's final message holds: no step of the cycle")
-(not-modelled ORC-133@5f87fe5cdb65 "the quality engineer's acceptance tests: no step of the review cycle")
+(not-modelled ORC-133@87a21ddbacf1 "the quality engineer's acceptance tests: no step of the review cycle")
 (not-modelled ORC-134@6c50428e59b5 "how the quality engineer's tests fail: no step of the review cycle")
 (not-modelled ORC-135@53f971d3bb79 "the quality engineer's push paths: a standalone fact, the tokens' model (SPEC-32) holds allowedPaths")
 (not-modelled ORC-136@5597f0cce25f "what the quality engineer's final message holds: no step of the review cycle")

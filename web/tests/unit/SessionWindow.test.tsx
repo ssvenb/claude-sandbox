@@ -63,7 +63,7 @@ describe('SessionWindow', () => {
     expect(actions.openItem.mock.calls[0]![2]).toBe(s);
   });
 
-  it('spins its Stop and Delete buttons and ignores clicks on them until their action is done (WEB-276)', async () => {
+  it('spins its Stop and Delete buttons and ignores clicks on them until their action is done (WEB-278)', async () => {
     const { actions } = onBoard(<SessionWindow session={session()} items={[]} />);
     for (const [name, f] of [['Stop session', actions.stop], ['Delete session', actions.remove]] as const) {
       let done!: () => void;

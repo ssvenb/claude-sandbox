@@ -276,7 +276,7 @@ The agent stage adds the agent-service helpers `agent_brief`, `agent_mcp_server`
           │                                             │
           ▼                                             ▼
    credentials service: tokens.py (L3)  ── only providers enabled in the request's configuration answer
-          │                                 (a run's: its role · a view's: without role, pollTokens)
+          │                                 (a run's: its role · a view's: without role, hostTokens)
           ▼
    a token, or None + why  →  register_credential → /run/credentials/<name> (ro)
 ```

@@ -127,14 +127,14 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 - **TOK-18** The sandbox shall deliver each of a run's tokens in a file of its own in a host directory only the user can reach (mode 0700), mounted read-only at `/run/credentials` in the container.
 
-- **TOK-55** The token-auth plugin shall never answer a run with a role from `pollTokens`, nor a configuration without a role from a role's `tokens`.
+- **TOK-55** The token-auth plugin shall never answer a run with a role from `hostTokens`, nor a configuration without a role from a role's `tokens`.
 - **TOK-58** The token-auth plugin shall keep a configuration-without-a-role's github-app token (TOK-56) at most 40 minutes, reusing it in that time, in a directory only the user can reach (0700, the token's file 0600).
 - **TOK-59** The token interface shall hand a plugin a token alone, never the authentication it is minted from (an App's private key, a service account's credentials, the authentication file).
 - **SEC-35** The token-auth plugin shall answer a request for the host its github-app tokens are for (`host`) with a host name alone, never a token, since that answer enters the container as it is (`GITHUB_HOST`).
 
 ## Plugins › github
 
-- **GH-22** The github plugin shall hand the container only the run's tokens (GH-03), never a token of a configuration without a role (`pollTokens`).
+- **GH-22** The github plugin shall hand the container only the run's tokens (GH-03), never a token of a configuration without a role (`hostTokens`).
 
 ## Polling service
 
@@ -171,6 +171,9 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
   both errors name. It costs availability only, never the run's environment; the alternative, `$XDG_RUNTIME_DIR`, is
   not where a systemd system service and a login shell agree (ORC-59).
 - **ORC-111** While a `wait_sessions` call is open, the delegation service shall want from the polling service only the projects of the sessions it waits on (each one the orchestrator started, ORC-65), naming no interval, so that nothing the container does makes the host poll a project outside the group or more often than its plugins declare.
+- **ORC-190** If the pull request `merge_pull_request` names has a base other than the orchestrator's integration branch on that project (ORC-180), the repo's default branch among them, then the delegation service shall refuse the request without merging it, taking that branch's name from the orchestrator run's own record on the host, never from the socket.
+- **ORC-191** The delegation service shall create no branch but an orchestrator's integration branch (ORC-180), at the head commit of the repo's default branch, and shall never move, reset or delete a branch.
+- **ORC-192** The delegation service shall hand the orchestrator nothing of the `hostTokens` github-token that `create_branch` and `merge_pull_request` act with: it shall answer with branch names, commits and GitHub's messages alone.
 - **SEC-59** If the delegation service's directory (ORC-59) is not the user's own or is a link, then the delegation service shall stop with an error message naming `sudo rm -r` of the directory and exit status 1, without listening there.
 
 ## Plugins › gcp-vm

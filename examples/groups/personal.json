@@ -8,7 +8,7 @@
       "enabled": true
     },
     "token-auth": {
-      "pollTokens": [
+      "hostTokens": [
         {
           "kind": "github-app",
           "auth": "claude-sandbox"

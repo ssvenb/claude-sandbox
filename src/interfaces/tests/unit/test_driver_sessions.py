@@ -23,6 +23,8 @@ def test_a_session_is_a_run_of_the_driver_interfaces_as_a_chat_under_its_run_id(
     assert sessions.command("app", "run", "0a1b2c", "coder", parent="ffffff")[-2:] == ["--parent", "ffffff"]
     # GW-40: a branch of its own, cut from the base it is given.
     assert sessions.command("app", "run", "0a1b2c", base="fix/x")[-2:] == ["--base", "fix/x"]
+    # SET-76: where its work lands, given.
+    assert sessions.command("app", "run", "0a1b2c", base="fix/x", target="lead/x")[-4:] == ["--base", "fix/x", "--target", "lead/x"]
 
 
 @pytest.fixture
@@ -80,6 +82,16 @@ def test_a_run_given_a_base_is_started_with_it_and_keeps_it_in_its_meta(asked, t
             held.run("app", "run", "abcdef", **bad)
     with pytest.raises(ValueError, match="a project group's"):
         held.run("", "run", "abcdef", group="work", base="dev")
+
+
+def test_a_run_given_a_target_is_started_with_it_and_keeps_it_in_its_meta(asked, tmp_path):
+    """SET-76, ORC-179: whoever resumes it gives it the target again."""
+    held = sessions.connect(tmp_path)
+    held.run("app", "run", "abcdef", role="coder", branch="fix/x", target="lead/x")
+    [(_, args)] = asked
+    assert args["argv"][-2:] == ["--target", "lead/x"] and args["meta"]["target"] == "lead/x"
+    with pytest.raises(ValueError, match="a target is a branch's name"):
+        held.run("app", "run", "abcdef", target="a..b")
 
 
 @pytest.mark.parametrize("project, group, branch, parent, error", [

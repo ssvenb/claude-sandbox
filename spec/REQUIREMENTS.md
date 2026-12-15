@@ -594,7 +594,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-237** Where a unit a driver declares, other than the server's own, is not running (stopped, not registered, or systemd not running), **Update and restart** shall leave it as it is and report no failure for it.
 - **WEB-238** If restarting a unit under WEB-236 is refused or fails, then the web UI shall show that the update was not applied in full, naming each such unit and the message systemd gave, and not report the update as done.
 - **WEB-239** If restarting a unit under WEB-236 is refused or fails, then the web UI server shall still restart itself under systemd as WEB-64 says.
-- **WEB-280** If, under **Update and restart**, the web UI server runs under systemd but cannot read its own cgroup and so cannot tell which unit it runs in, then, once it has pulled main and run `install.sh` without error, the web UI server shall restart no unit, itself included, and the web UI shall show on the dashboard that the update was not applied in full: that the web UI server and the drivers' other running units were not restarted and are to be restarted by hand.
+- **WEB-280** If, under **Update and restart**, the web UI server runs under systemd but cannot read its own cgroup and so cannot tell which unit it runs in, then, once it has pulled main and run `install.sh` without error, the web UI server shall restart no unit, itself included, and the web UI shall show in the **General** sheet, next to the **Update and restart** result (where WEB-238's report appears), that the update was not applied in full: that the web UI server and the drivers' other running units were not restarted and are to be restarted by hand.
 
 #### Projects
 

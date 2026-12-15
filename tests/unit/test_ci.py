@@ -81,7 +81,13 @@ def test_a_push_runs_the_unit_tests_of_the_components_it_changes_and_no_others(t
     got = ci.push(["src/broker/x.py\n", "plugins/a/web/X.tsx\n", "plugins/b/plugin.py\n", "web/src/App.tsx\n"], root)
     assert got["unit"] == ["src/broker/tests/unit", "plugins/a/tests/unit", "tests/unit"]  # b has none
     assert got["vitest"] == ["plugins/a/tests/unit", "web/tests/unit"]
-    assert ci.push(["pyproject.toml\n", "spec/REQUIREMENTS.md\n"], root)["unit"] == []  # no component's
+
+
+def test_a_push_changing_files_of_no_component_runs_the_unit_tests_across_components(tmp_path):
+    """CI-18: only those, and no component's (CI-08)."""
+    root = tree(tmp_path, "src/broker/tests/unit/test_a.py", "web/tests/unit/app.test.ts", "tests/unit/test_architecture.py")
+    got = ci.push(["pyproject.toml\n", "spec/REQUIREMENTS.md\n"], root)
+    assert got["unit"] == ["tests/unit"] and got["vitest"] == []
 
 
 def test_a_push_runs_the_acceptance_folders_it_changes_and_no_unit_tests_for_them(tmp_path):

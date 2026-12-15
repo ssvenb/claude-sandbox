@@ -68,16 +68,25 @@ def test_the_agent_to_pick_is_one_of_the_agents_shipped(shipped):
 
 
 def test_a_maps_keys_from_its_plugins_file_are_read_into_keys(shipped):
-    """TOK-65: keysFrom, in a list's object, read into keys; a file it cannot read leaves none."""
+    """TOK-65: keysFrom, in a list's object, read into keys."""
     (shipped / "plugins/k").mkdir()
     (shipped / "plugins/k/names.json").write_text('{"names": {"contents": "Contents"}}')
     (shipped / "plugins/k/plugin.json").write_text(json.dumps({"settings": [
         {"key": "t", "type": "list", "items": {"type": "object", "fields": [
-            {"key": "p", "type": "map", "keysFrom": ["names.json", "names"]}]}},
-        {"key": "q", "type": "map", "keysFrom": ["gone.json", "names"]}]}))
-    [t, q] = dict(catalog.plugins())["k"]["settings"]
+            {"key": "p", "type": "map", "keysFrom": ["names.json", "names"]}]}}]}))
+    [t] = dict(catalog.plugins())["k"]["settings"]
     assert t["items"]["fields"][0] == {"key": "p", "type": "map", "keys": ["contents"]}
-    assert q == {"key": "q", "type": "map"}
+
+
+@pytest.mark.parametrize("keys_from", [["gone.json", "names"], ["names.json", "gone"], ["../a/plugin.json", "settings"]])
+def test_a_keys_from_it_cannot_read_or_outside_its_plugin_leaves_the_plugin_out_naming_it(shipped, caplog, keys_from):
+    """#376, #377: a missing file or key, or a file outside the plugin's folder, is a broken manifest, said aloud."""
+    (shipped / "plugins/k").mkdir()
+    (shipped / "plugins/k/names.json").write_text('{"names": {"contents": "Contents"}}')
+    (shipped / "plugins/k/plugin.json").write_text(json.dumps({"settings": [
+        {"key": "q", "type": "map", "keysFrom": keys_from}]}))
+    assert "k" not in dict(catalog.plugins())
+    assert "plugin k" in caplog.text and keys_from[0] in caplog.text
 
 
 def test_nothing_it_hands_a_driver_says_where_the_agents_and_plugins_are(shipped):

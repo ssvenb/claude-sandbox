@@ -610,6 +610,18 @@ def test_up_turns_guest_attributes_on_and_learns_the_host_keys_before_logging_in
     assert b.handle({"op": "hostkeys"}) == {"hostkeys": ["ssh-ed25519 AAAAed", "ecdsa-sha2-nistp256 AAAAec"]}
 
 
+def test_the_host_keys_are_read_again_after_the_first_appears_so_all_types_are_learnt(make, gce):
+    """#397: the guest agent publishes the key types one by one."""
+    gce.hostkeys = ["ssh-ed25519 AAAAed"]
+    b = make()
+    sleeps = []
+    broker.time.sleep = lambda s: (sleeps.append(s), gce.hostkeys.append("ecdsa-sha2-nistp256 AAAAec")
+                                   if s == broker.HOSTKEYS_SETTLE else None)
+    b.up()
+    assert broker.HOSTKEYS_SETTLE in sleeps
+    assert b.hostkeys == ["ssh-ed25519 AAAAed", "ecdsa-sha2-nistp256 AAAAec"]
+
+
 def hashed_name_is(field: str, host: str) -> bool:
     """A known_hosts name hashed as `ssh-keygen -H` writes it (|1|salt|HMAC-SHA1(salt, host)) names host."""
     salt, digest = (base64.b64decode(x) for x in field.removeprefix("|1|").split("|"))
@@ -807,6 +819,21 @@ def test_down_whose_delete_outlasts_a_wait_call_waits_on_and_is_done(make, monke
         assert b.vm is None and slow.instances == {} and slow.waits == 2
     finally:
         server.shutdown()
+
+
+def test_wait_gives_up_after_ready_timeout_of_unanswered_waits(monkeypatch):
+    """#397: a `wait` that never answers does not hold the broker's lock for ever."""
+    now = [0.0]
+    monkeypatch.setattr(broker.time, "monotonic", lambda: now[0])
+    compute = broker.Compute("p", lambda: "t")
+
+    def call(*a, **k):
+        now[0] += 120
+        raise broker.GceError("timeout", "no answer")
+    compute.call = call
+    with pytest.raises(broker.GceError) as e:
+        compute.wait({"name": "op1", "status": "RUNNING"}, "z")
+    assert e.value.reason == "timeout" and "not done in 300s" in str(e.value) and now[0] <= 480
 
 
 def test_a_call_without_an_answer_in_time_is_a_timeout(monkeypatch):

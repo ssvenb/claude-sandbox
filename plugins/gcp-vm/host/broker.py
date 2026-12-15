@@ -68,6 +68,7 @@ IDLE = 5 * 60          # seconds with nothing connected and nothing running befo
 MAX_RUN = 5 * 3600     # Google deletes the VM this long after it started
 PROBE_EVERY = 60       # how often the VM is asked for the agent's processes while nothing is connected
 TICK = 10              # the idle watch's beat
+HOSTKEYS_SETTLE = 5    # seconds after the first host key, for the guest agent to publish the rest
 READY_TIMEOUT = 300    # for a new VM's SSH to take the broker's key
 TAG = "claude-sandbox-vm"  # the network tag a firewall rule lets the host's SSH in by
 RUN_LABEL, HOST_LABEL = "claude-sandbox-run", "claude-sandbox-host"
@@ -179,8 +180,11 @@ class Compute:
 
     def wait(self, op: dict, zone: str) -> None:
         """Until the zone operation op is done; its error raised. A `wait` Google holds past the
-        client's time-out is not done yet: it is asked again."""
+        client's time-out is not done yet: it is asked again, for READY_TIMEOUT at most (#397)."""
+        deadline = time.monotonic() + READY_TIMEOUT
         while op.get("status") != "DONE":
+            if time.monotonic() > deadline:
+                raise GceError("timeout", f"operation {op.get('name')} was not done in {READY_TIMEOUT}s")
             try:
                 op = self.call("POST", f"zones/{zone}/operations/{op['name']}/wait")
             except GceError as e:
@@ -543,24 +547,27 @@ class Broker:
         """The VM's SSH host keys, from the guest attributes its guest agent publishes (hostkeys/),
         kept in DIR/known_hosts for the broker's logins to ip (SEC-70)."""
         deadline = self.clock() + READY_TIMEOUT
-        while True:
-            try:
-                found = self.compute.get(f"zones/{self.zone}/instances/{self.name}/getGuestAttributes",
-                                         queryPath="hostkeys/")
-                keys = [f"{i['key']} {i['value']}" for i in (found.get("queryValue") or {}).get("items", [])
-                        if i.get("namespace") == "hostkeys" and i.get("key") and i.get("value")]
-            except GceError as e:
-                if e.status not in (400, 404):  # not yet published (or not yet on)
-                    raise
-                keys = []
-            if keys:
-                break
+        while not (keys := self._published_hostkeys()):
             if self.clock() > deadline:
                 raise TimeoutError(f"{self.name} published no SSH host keys (guest attributes hostkeys/) "
                                    f"in {READY_TIMEOUT}s")
             time.sleep(3)
+        time.sleep(HOSTKEYS_SETTLE)  # the guest agent publishes the key types one by one (#397)
+        keys = self._published_hostkeys() or keys
         self.hostkeys = keys
         self._write_known_hosts(ip)
+
+    def _published_hostkeys(self) -> list[str]:
+        """The host keys in the VM's guest attributes (hostkeys/); none while not yet published."""
+        try:
+            found = self.compute.get(f"zones/{self.zone}/instances/{self.name}/getGuestAttributes",
+                                     queryPath="hostkeys/")
+        except GceError as e:
+            if e.status not in (400, 404):  # not yet published (or not yet on)
+                raise
+            return []
+        return [f"{i['key']} {i['value']}" for i in (found.get("queryValue") or {}).get("items", [])
+                if i.get("namespace") == "hostkeys" and i.get("key") and i.get("value")]
 
     def _write_known_hosts(self, ip: str) -> None:
         """The host keys as known_hosts lines for ip (`[ip]:port` off port 22), the name hashed as

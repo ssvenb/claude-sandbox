@@ -518,7 +518,7 @@ def test_a_value_with_a_line_break_stops_install_sh_naming_it_and_leaves_the_env
     environment_file(host).write_text("PATH=/kept\n")
     value = f"{host.stubs}:{host.system}:/odd{brk}PATH=/evil" if name == "PATH" else f"/x{brk}PATH=/evil"
     done = host.run(REPO / "install.sh", "--yes", "--skip", "web", "--no-launchers", env={name: value})
-    assert done.returncode == 1 and name in done.stderr, done.stdout + done.stderr
+    assert done.returncode == 1 and f"{name} contains a line break" in done.stderr, done.stdout + done.stderr
     assert environment_file(host).read_text() == "PATH=/kept\n"
 
 

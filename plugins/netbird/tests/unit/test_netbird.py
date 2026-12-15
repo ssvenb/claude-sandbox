@@ -46,11 +46,12 @@ class Died(Exception):
 
 
 class Run:
-    """A stand-in for the run's context, start()'s: what it is handed (spec), the exit hooks it
-    registers (exits), its refusal (Died)."""
+    """A stand-in for the run's context, start()'s: what it is handed (spec), the credentials it
+    registers (credentials: {name: (interval, mint)}), the exit hooks it registers (exits), its
+    refusal (Died)."""
 
     def __init__(self, env, config):
-        self.env, self._config, self.spec, self.exits = env, config, [], []
+        self.env, self._config, self.spec, self.exits, self.credentials = env, config, [], [], {}
 
     def config(self, filter=".", default=None):
         value = self._config.get(filter.lstrip("."))
@@ -67,6 +68,10 @@ class Run:
 
     def on_exit(self, fn):
         self.exits.append(fn)
+
+    def register_credential(self, name, interval, mint):
+        self.spec.append(f"credential:{name}")
+        self.credentials[name] = (interval, mint)
 
 
 @pytest.fixture
@@ -342,7 +347,7 @@ def test_a_pat_hands_the_container_only_the_minted_key_and_tears_down_on_exit(sb
     pat(sb, api)
     api.peers.append({"id": "p-run", "name": "sandbox-abc123"})
     run = started({"groups": ["sandboxes"]}, NB_KEY_EXPIRY="120")
-    assert run.spec == ["feature:tun", "env:NB_SETUP_KEY=MINTED-KEY-k1", f"env:NB_MANAGEMENT_URL={api.url}/",
+    assert run.spec == ["feature:tun", "credential:netbird-setup-key", f"env:NB_MANAGEMENT_URL={api.url}/",
                         "env:NB_HOSTNAME=sandbox-abc123"]
     assert PAT not in "".join(run.spec) and PAT not in json.dumps(run.env)
     assert api.requests[1]["body"]["expires_in"] == 120
@@ -359,12 +364,23 @@ def test_a_pats_key_lives_600_seconds_by_default_and_the_peer_takes_its_name(sb,
     assert run.spec[-1] == "env:NB_HOSTNAME=peer"
 
 
-def test_a_setup_key_is_handed_over_as_is_and_nothing_asked(sb, api, started):
-    """NB-06."""
+def test_NB_14_the_minted_key_is_a_credential_of_its_own_never_a_variable(sb, api, started):
+    """NB-14: /run/credentials/netbird-setup-key holds the minted key alone; no variable holds it."""
+    pat(sb, api)
+    run = started({"groups": ["sandboxes"]})
+    interval, mint = run.credentials["netbird-setup-key"]
+    assert mint() == "MINTED-KEY-k1" and interval >= 60
+    assert not any("MINTED-KEY-k1" in e for e in run.spec)
+
+
+def test_NB_06_a_setup_key_is_refused_saying_to_use_a_netbird_pat_and_nothing_asked(sb, api, started):
+    """NB-06: a key the user made would enter the container (SEC-09): the run stops, handing it to no one."""
     auth_file(sb, {"nb": {"type": "netbird-setup-key", "key": "setup-key"}})
-    run = started({}, NB_HOSTNAME="peer")
-    assert run.spec == ["feature:tun", "env:NB_SETUP_KEY=setup-key", "env:NB_HOSTNAME=peer"]
-    assert not run.exits and not api.requests
+    run = Run({**sb.env, "NB_AUTH": "nb", "NB_HOSTNAME": "peer"}, {})
+    with pytest.raises(Died, match="container.*Use a netbird-pat"):
+        nb.start(run)
+    assert not any("setup-key" in e and e.startswith("env:") for e in run.spec)
+    assert not run.credentials and not run.exits and not api.requests
 
 
 @pytest.mark.parametrize("groups, message", [([], "needs .plugins"), (["nope"], "no group nope")])
@@ -399,8 +415,7 @@ def test_a_pat_hands_the_container_only_the_minted_key_and_cleans_up_on_exit(sb,
     api.peers.append({"id": "p-run", "name": "sandbox-abc123"})
     run = sb.plugin("netbird").ok()
     assert run.features == ["tun"]
-    assert run.env == {"NB_SETUP_KEY": "MINTED-KEY-k1", "NB_MANAGEMENT_URL": api.url + "/",
-                       "NB_HOSTNAME": "sandbox-abc123"}
+    assert run.env == {"NB_MANAGEMENT_URL": api.url + "/", "NB_HOSTNAME": "sandbox-abc123"}
     assert PAT not in "".join(run.spec) and PAT not in run.out + run.err
     assert api.requests[1]["body"]["expires_in"] == 120
     # The stage ended, so its exit hooks ran.
@@ -409,12 +424,11 @@ def test_a_pat_hands_the_container_only_the_minted_key_and_cleans_up_on_exit(sb,
 
 
 @needs_tun
-def test_a_setup_key_is_handed_over_as_is(sb, api):
+def test_NB_06_a_setup_key_stops_the_host_stage(sb, api):
     auth_file(sb, {"nb": {"type": "netbird-setup-key", "key": "setup-key"}})
     sb.config({"plugins": {"netbird": {"auth": "nb", "hostname": "peer"}}})
-    run = sb.plugin("netbird").ok()
-    assert run.features == ["tun"]  # the broker's tun: the device and NET_ADMIN, in the container's own netns
-    assert run.env == {"NB_SETUP_KEY": "setup-key", "NB_HOSTNAME": "peer"}
+    run = sb.plugin("netbird")
+    run.dies("netbird-pat")
     assert not api.requests
 
 

@@ -281,7 +281,7 @@ prefix = run.config(".branchPrefix", "")
 | `api-key` | a route's `auth.credential` (`upstream-proxy`), a deepseek profile's `auth` | `key` (a secret) |
 | `oauth2-client` | a route's `auth.credential` (`upstream-proxy`) | `tokenUrl`, `clientId`, `clientSecret` (a secret); optional `audience` |
 | `netbird-pat` | `.plugins["netbird"].auth` | `key` (a secret): a personal access token (of a service user that may manage setup keys and peers), which stays on the host; optional `managementUrl` (a self-hosted server, serving the REST API under `/api` too) |
-| `netbird-setup-key` | `.plugins["netbird"].auth` | `key` (a secret), handed to the container as is (weaker than a `netbird-pat`); optional `managementUrl` (a self-hosted server) |
+| `netbird-setup-key` | `.plugins["netbird"].auth` | `key` (a secret); optional `managementUrl` (a self-hosted server). The netbird plugin refuses it (NB-06): it would enter the container whole (SEC-09) |
 | `claude-token` | a claude profile's `auth` | `token` (a secret), from `claude setup-token` |
 | `copilot-token` | a copilot profile's `auth` | `token` (a secret): a fine-grained PAT with "Copilot Requests", or a Copilot/`gh` OAuth token |
 
@@ -966,7 +966,8 @@ A plugin's host side is its `plugin.py` alone: the sandbox runs no plugin's `hos
   Note: the teardown is a Python exit hook in the run's own process, the only one that holds the PAT (NB-04), so like
   every such hook it does not run where that process is killed with SIGKILL (PLG-20's note). What is left then is bounded: the setup key is single-use and expires after
   `keyExpiry` seconds (NB-03), and the peer is ephemeral, which NetBird removes once it is offline.
-- **NB-06** Where the netbird plugin uses a `netbird-setup-key` authentication (the weaker fallback), the plugin shall pass the key into the container as is, where it is readable and reusable by the agent while valid.
+- **NB-06** If the netbird plugin's `auth` names a `netbird-setup-key` authentication, then the netbird plugin shall stop the run with an error message saying that a setup key the user made would enter the container (SEC-09) and to use a `netbird-pat`.
+- **NB-14** The netbird plugin shall hand the container the run's setup key (NB-03) only in a file of its own in `/run/credentials`, mounted read-only (SEC-10), never in a variable.
 - **NB-12** If the container fails to enrol as a NetBird peer, then the netbird plugin shall go on with the run without the mesh and brief the agent that the mesh's hosts are not reachable.
 - **NB-13** When the container has enrolled as a NetBird peer, the netbird plugin shall brief the agent on its peer name and that the mesh's hosts are reachable by their NetBird names as far as NetBird's access policies allow.
 

@@ -18,23 +18,22 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **SEC-06** The sandbox shall rely on the forge's branch protection and on what the token may do, not on the branch guard, to keep a branch safe.
 - **SEC-07** The sandbox shall pin the agent version at image build time.
 - **SEC-22** The sandbox shall disable the agent's self-update (`DISABLE_AUTOUPDATER=1`, `COPILOT_AUTO_UPDATE=false`).
-- **SEC-08** The host shall treat everything that comes out of the container as hostile, so that nothing the container does may reach the host.
-- **SEC-09** The host shall never let long-lived keys enter the container: the GitHub App private key, service-account credentials, the proxies' keys, Claude's and Copilot's logins and tokens, and the user's MCP servers' OAuth tokens.
-- **SEC-10** The sandbox shall give the container only short-lived tokens, in `/run/credentials`, mounted read-only.
-- **SEC-23** The [credential proxy](ARCHITECTURE.md#the-credential-proxy) shall add every other credential on the host.
+- **SEC-08** The host shall treat everything that comes out of the container (the files it writes, its output, its requests on the sockets it is given) as hostile input: the host stores, shows or checks it, and acts on a request only through the service that receives and checks it, never running it or following it as configuration (SEC-11).
+- **SEC-09** The host shall never let long-lived keys enter the container: the GitHub App private key, service-account credentials, the proxies' keys, Claude's and Copilot's logins and tokens, the user's MCP servers' OAuth tokens, and the NetBird personal access tokens and setup keys the user made.
+- **SEC-10** The sandbox shall hand the container a credential only as a short-lived one (one that stops working on its own within 24 hours, or after its single use), each in a file of its own in `/run/credentials`, mounted read-only.
+- **SEC-23** The sandbox shall keep every credential other than SEC-10's short-lived ones in a host process, which adds it to the container's requests (the [credential proxy](ARCHITECTURE.md#the-credential-proxy)) or uses it for the container (the netbird plugin's host side minting a setup key, NB-03; the gcp-vm broker, VM-59).
 - **SEC-11** The host shall never run what the container wrote.
 - **SEC-12** The host shall list the changes a run made with git inside its container (`docker exec`), never in the run's mirror on the host, whose `.git/config` is the agent's.
 - **SEC-26** The host shall produce a changed file's diff with git inside the run's container (`docker exec`), never in the run's mirror on the host.
 - **SEC-27** If the page asks for the diff of a path that is not among the run's changed files, then the sandbox shall refuse the request without running git on that path.
-- **SEC-13** Where `CLAUDE_HOME_MOUNT` is on, the sandbox shall mount a per-run copy of `~/.claude` without its credentials.
-- **SEC-24** Where `CLAUDE_HOME_MOUNT` is on, the sandbox shall take nothing back from the per-run copy of `~/.claude`.
-- **SEC-14** The host shall check what it connects to each time.
+- **SEC-13** Where an agent's `homeMount` is on (`.agents["claude"]`'s, SET-07, or `.agents["copilot"]`'s, SET-11), the sandbox shall mount a per-run copy of the agent's home (`~/.claude`, `~/.copilot`) without its credentials.
+- **SEC-24** Where an agent's `homeMount` is on, the sandbox shall copy nothing of the per-run copy of its home back to the user's own (`~/.claude`, `~/.copilot`).
 - **SEC-15** The sandbox shall mount the credential proxy's sockets read-only, so that no sandbox can put itself between another sandbox and the proxy.
 - **SEC-16** The sandbox shall keep the socket of a demo-only route in a directory no sandbox mounts.
 - **SEC-17** The user who runs the sandboxes shall not be in the `docker` group (which is root on the host); see [the Docker broker](ARCHITECTURE.md#the-docker-broker).
-- **SEC-18** Where `data-mounts` is switched on, the sandbox shall hand the container the project's own directory under `~/.local/share/claude-sandbox/data` and nothing else, read-only if the user says so.
-- **DM-04** If the project's name would make its data directory `~/.local/share/claude-sandbox/data` itself or a path outside it (a name that is empty, `.`, `..` or `/`), then the data-mounts plugin shall refuse to start the sandbox with an error message.
-- **SEC-19** While `data-mounts` is not switched on, the sandbox shall mount no data directory.
+- **SEC-18** Where `data-mounts` is switched on, the sandbox shall hand the container the project's own directory under `${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data` and nothing else of it, read-only if the user says so.
+- **DM-04** If the project's name is empty, `.` or `..`, or holds a `/` (a name that would make its data directory `${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data` itself, a path outside it or a directory inside another project's), then the data-mounts plugin shall refuse to start the sandbox with an error message.
+- **SEC-19** While `data-mounts` is not switched on, the sandbox shall mount nothing under `${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data` into the run's container.
 - **SEC-20** The sandbox shall document that `data-mounts` gives the agent exactly that part of the host by design, and that it should be switched on only for what the user would let the agent run on their machine.
 - **SEC-28** The sandbox shall run plugin and agent code on the host (a `plugin.py`, an `agent.py`) only from the plugins and agents of the checkout it runs from, honouring no environment variable that names another place, as the user: a plugin is trusted as the sandbox itself is, and never anything the container wrote or names (SEC-11).
 - **SEC-29** The sandbox shall run a run's `plugin.py` and `agent.py` host hooks in that run's host-stage process, all the run's plugins and its agent together, so that they share one process with no boundary between them, and no plugin or agent hook of one run shares a process with another run's.
@@ -181,7 +180,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **VM-107** The gcp-vm plugin shall give the agent no Google identity of its own that can create VMs; what the roles of the `vmAuth` account allow is the user's responsibility.
 - **SEC-69** If `vm up` is to create a VM and `vmAuth`'s `serviceAccount` is the `auth` authentication's own, then the broker shall create none and have `vm up` exit 1 with an error message saying that the VM may not carry the broker's identity, before it lists the zones.
 - **VM-108** The broker shall run its quota check on every `vm up` that would create a VM, before it creates one, with no way for the agent to skip it.
-- **VM-73** The broker shall make two SSH keys per run: its own, which never leaves the host, and the agent's, which is fetched into the sandbox at `~/.ssh/gcp-vm`.
+- **VM-73** The broker shall make its own SSH key once per run, which never leaves the host, and the agent's anew for each VM it creates, which the gcp-vm plugin hands the sandbox only in a file of its own in `/run/credentials`, mounted read-only (SEC-10), from the VM's creation until its deletion, since Google deletes the VM within 5 hours (VM-82).
 - **VM-74** The broker shall put both keys into the VM's `startup-script` metadata, which creates at every boot the users `agent` (with sudo) and `broker`, each with its key as its `~/.ssh/authorized_keys`, so that access works with OS Login on or off (not the `ssh-keys` metadata, nor `enable-oslogin=FALSE`, which `constraints/compute.requireOsLogin` refuses).
 - **VM-75** The broker shall block project-wide SSH keys on the VM.
 - **SEC-70** When `vm up` creates the VM, the broker shall learn the VM's SSH host keys, before any SSH login to it, from the guest attributes (`hostkeys/`) that the VM's guest agent publishes.

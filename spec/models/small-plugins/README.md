@@ -8,7 +8,7 @@ end.
 
 The diagram shows one run with all five plugins enabled. Each transition is labelled with its
 condition and the requirements whose clauses give it. What the container gets once it starts (the
-certificates and their variables CA-02, CA-03; the setup key NB-03, NB-06, the PAT kept on the host
+certificates and their variables CA-02, CA-03; the setup key NB-03, in a file in `/run/credentials` NB-14, the PAT kept on the host
 NB-04, NB-11; `/data` and its mode DM-01..DM-03; the Docker daemon, `/dev/kvm` and QEMU VIRT-02, VIRT-05,
 VIRT-07, VIRT-09, VIRT-04) holds wherever the run goes, and is not drawn.
 
@@ -25,6 +25,7 @@ stateDiagram-v2
     [*] --> Checks
     Checks --> Stopped : certificates directory missing or without a certificate (CA-04)
     Checks --> Stopped : no /dev/net/tun (NB-07)
+    Checks --> Stopped : a netbird-setup-key, which would enter the container (NB-06)
     Checks --> Stopped : netbird-pat with bad groups or keyExpiry, or the server fails (NB-08, NB-09, NB-10)
     Checks --> Stopped : docker without Sysbox (VIRT-03), kvm without /dev/kvm (VIRT-06)
     Checks --> Boot : a non-certificate file skipped with a warning (CA-05), key minted (NB-03)

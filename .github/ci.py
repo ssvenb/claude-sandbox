@@ -30,6 +30,18 @@ NAMES = ("core", "plugins", "cross", "server", "browser", "image")
 NESTED = ("src", "plugins", "agents", "drivers")
 
 
+def harness(path: str) -> bool:
+    """Whether a path is in the shared test harness (CI-17): conftest.py, tests/support/, tests/stubs/."""
+    return path == "conftest.py" or path.startswith(("tests/support/", "tests/stubs/"))
+
+
+def every_component(root: Path) -> list:
+    """Every component there is (CI-01), the tests across components last."""
+    found = [f"{top}/{d.name}" for top in NESTED if (root / top).is_dir()
+             for d in sorted((root / top).iterdir()) if d.is_dir()]
+    return found + [c for c in ("web", "tests") if (root / c).is_dir()]
+
+
 def folder(path: str) -> str | None:
     """The `acceptance/` folder a path lies in (its first), or None."""
     parts = path.split("/")
@@ -76,9 +88,12 @@ def push(paths, root: Path = Path(".")) -> dict:
     """What a push that changes `paths` runs: each name's folders, in the order first named."""
     acceptance, changed = {name: [] for name in NAMES}, []
     for path in (p.strip() for p in paths):
+        if harness(path):
+            changed.extend(c for c in every_component(root) if c not in changed)
+            continue
         f = folder(path)
-        if f:
-            if (root / f).is_dir() and f not in acceptance[job(f)]:
+        if f:  # one of no component (spec/) is the model check's job's, no push's (CI-01, CI-04)
+            if component(f) and (root / f).is_dir() and f not in acceptance[job(f)]:
                 acceptance[job(f)].append(f)
             continue
         c = component(path)

@@ -95,6 +95,34 @@ def test_a_push_runs_the_acceptance_folders_it_changes_and_no_unit_tests_for_the
     assert got["unit"] == [] and got["vitest"] == []
 
 
+@pytest.mark.parametrize("path, shared", [
+    ("conftest.py", True), ("tests/support/harness.py", True), ("tests/stubs/fake_docker.py", True),
+    ("src/broker/tests/conftest.py", False), ("tests/unit/test_a.py", False), ("tests/supporting.py", False),
+])
+def test_the_shared_test_harness_is_the_root_conftest_and_tests_support_and_stubs(path, shared):
+    """CI-08, CI-17."""
+    assert ci.harness(path) is shared
+
+
+def test_a_push_changing_the_shared_harness_runs_every_components_unit_tests(tmp_path):
+    """CI-17: pytest's and the page test runner's, with the tests across components, over CI-08."""
+    root = tree(tmp_path, "src/broker/tests/unit/test_a.py", "plugins/a/tests/unit/test_c.py",
+                "plugins/a/tests/unit/w.test.tsx", "agents/c/tests/unit/test_d.py", "drivers/web/tests/unit/test_e.py",
+                "web/tests/unit/app.test.ts", "tests/unit/test_architecture.py", "spec/tests/test_check.py")
+    for changed in (["conftest.py\n"], ["tests/stubs/x.py\n", "src/broker/x.py\n"]):
+        got = ci.push(changed, root)
+        assert sorted(got["unit"]) == sorted(["src/broker/tests/unit", "plugins/a/tests/unit", "agents/c/tests/unit",
+                                              "drivers/web/tests/unit", "tests/unit"])
+        assert sorted(got["vitest"]) == ["plugins/a/tests/unit", "web/tests/unit"]
+
+
+def test_an_acceptance_folder_of_no_component_runs_on_no_push(tmp_path):
+    """CI-01, CI-04: spec/ is no component; the model check's job runs its tests."""
+    root = tree(tmp_path, "spec/tests/acceptance/test_coverage.py")
+    got = ci.push(["spec/tests/acceptance/test_coverage.py\n"], root)
+    assert all(found == [] for found in got.values())
+
+
 def test_the_integration_stage_takes_each_roots_integration_and_acceptance_folders_there_are(tmp_path):
     """CI-05: those a job covers; a root without them gives nothing; `.` the repository's tests/."""
     root = tree(tmp_path, "src/a/tests/integration/t.py", "src/a/tests/acceptance/t.py", "src/b/tests/unit/t.py",

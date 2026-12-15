@@ -573,11 +573,11 @@ def test_the_example_quality_engineer_writes_failing_acceptance_tests_through_th
 def test_the_example_quality_engineer_pushes_only_acceptance_tests_and_reports_its_ci_run():
     """ORC-135, ORC-136."""
     token = _token("quality-engineer")
-    assert token["allowedPaths"] == ["**/acceptance/**", ".github/workflows/**"]  # ORC-135
+    assert token["allowedPaths"] == ["**/acceptance/**", ".github/**"]  # ORC-135
     assert (token["permissions"]["contents"], token["permissions"]["workflows"]) == ("write", "write")
     assert token["permissions"]["actions"] == "read"  # it reads its CI run
     flat = " ".join(_briefing("quality-engineer").split())
-    assert "The only files you change lie in `acceptance/` folders and the CI workflows." in flat  # ORC-135
+    assert "The only files you change lie in `acceptance/` folders and under `.github/`." in flat  # ORC-135
     assert "CI runs your acceptance tests on that push" in flat  # ORC-136, CI-04
     assert "Open no pull request." in flat
     final = flat[flat.index("In your final message"):]
@@ -643,7 +643,7 @@ def test_the_example_orchestrator_runs_the_quality_engineer_before_the_coder_and
     step = flat[flat.index("**Acceptance tests.**"):flat.index("**Code.**")]
     assert "A `quality-engineer` session" in step and "the requirements engineer's branch" in step  # ORC-139
     assert "head commit, its CI run and the tests that failed in it" in flat  # ORC-139: handed on
-    assert "A coder's question about an acceptance test or a CI workflow goes to the quality engineer" in flat  # ORC-140
+    assert "A coder's question about an acceptance test or a file under `.github/` goes to the quality engineer" in flat  # ORC-140
     assert "its new head commit" in flat  # ORC-140
 
 
@@ -659,7 +659,7 @@ def test_the_example_reviewer_holds_the_acceptance_tests_to_the_quality_engineer
 def test_the_example_quality_engineer_owns_ci_and_its_stages_in_any_repository():
     """ORC-143: the layout and the two stages, the integration stage wherever the repository has it."""
     flat = " ".join(_briefing("quality-engineer").split())
-    assert "You own the CI workflows (`.github/workflows/`): no one else changes them." in flat
+    assert "You own CI: the workflows and everything else under `.github/` (such as the scripts CI runs). No one else changes them." in flat
     layout = flat[flat.index("## Test layout and CI"):flat.index("## Where the tests go")]
     for part in ("`<component>/tests/unit/`", "`<component>/tests/integration/`", "`<component>/tests/acceptance/`",
                  "on every push: the unit tests of each component the branch changes outside its `acceptance/` folder",

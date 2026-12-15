@@ -290,13 +290,27 @@ jobs:
           set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- . drivers/cli)}
           if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi
 
+  # Two parts side by side, each on the installers run for real: the server's tests, and the pages'
+  # in a browser (the browser's system libraries alone take minutes). Each part is there only where
+  # its tests are to run, so a part never installs for nothing.
   web:
-    name: Web (server and UI)
+    name: Web (${{ matrix.part }})
     needs: changes
     if: >-
       needs.changes.outputs.server == 'true' || needs.changes.outputs.browser == 'true'
       || needs.changes.outputs.server_acceptance != '' || needs.changes.outputs.browser_acceptance != ''
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: >-
+          ${{ fromJSON(
+          ((needs.changes.outputs.server == 'true' || needs.changes.outputs.server_acceptance != '')
+          && (needs.changes.outputs.browser == 'true' || needs.changes.outputs.browser_acceptance != '')
+          && '["server", "browser"]')
+          || ((needs.changes.outputs.server == 'true' || needs.changes.outputs.server_acceptance != '')
+          && '["server"]')
+          || '["browser"]') }}
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
@@ -315,6 +329,14 @@ jobs:
       - run: sudo ./install-host.sh --user "$(id -un)" | tee /tmp/again && ! grep -q "(installed\|added to\|restarted" /tmp/again
       - run: ./install.sh --yes --dev --no-launchers
         id: install
+      # install.sh started the web UI's own service on 8787, the port the tests of the default port
+      # (WEB-02) and of the development server (WEB-118, SEC-76: what it passes on goes there) take.
+      - name: The installed web UI service stopped, its port free
+        run: |
+          export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+          systemctl --user stop claude-sandbox-web.service
+          for _ in $(seq 20); do (exec 3<>/dev/tcp/127.0.0.1/8787) 2>/dev/null || exit 0; sleep 0.5; done
+          echo "port 8787 is still taken:"; sudo ss -ltnp 'sport = :8787'; exit 1
       # The Docker broker install-host.sh set up (#154, #156), for real: as this user, through its
       # typed API, a build and containers with and without a mount; what it refuses (straight on its
       # socket, past the client's own checks); and its staged mounts, which need root.
@@ -339,17 +361,14 @@ jobs:
           [ "$(d sandbox.list)" = "[]" ] && [ -z "$(sudo ls /run/claude-sandbox-broker)" ]  # nothing left, nothing staged
           sudo .venv/bin/python -m pytest -q -rs -p no:cacheprovider src/broker -k staged
       - name: The server
-        if: needs.changes.outputs.server == 'true' || needs.changes.outputs.server_acceptance != ''
+        if: matrix.part == 'server'
         env:
           ACCEPTANCE: ${{ needs.changes.outputs.server_acceptance }}
         run: |
           set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- drivers/web)}
           if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi
-      # Whatever the server's tests said: each stage reports its own failures.
       - name: The pages in a browser
-        if: >-
-          !cancelled() && steps.install.outcome == 'success'
-          && (needs.changes.outputs.browser == 'true' || needs.changes.outputs.browser_acceptance != '')
+        if: matrix.part == 'browser'
         run: uv run playwright install-deps chromium && uv run pytest -q -rs ${{ needs.changes.outputs.browser_acceptance || 'web/tests/e2e' }}
 
   image:

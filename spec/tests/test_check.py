@@ -1,6 +1,6 @@
-"""The requirements' model check (spec/check.py): SPEC-01..SPEC-38 and SPEC-43..SPEC-45, on small models of their own, and the
+"""The requirements' model check (spec/check.py): SPEC-01..SPEC-39 and SPEC-43..SPEC-45, on small models of their own, and the
 installer's, sessions', image build's, configuration's, agent settings', polling model's, tokens',
-upstream-proxy's, agents', chat bridge's, orchestrator's, example roles', gcp-vm's, dev-server's, the workspace plugins' and the small plugins' models on the repository's REQUIREMENTS.md and SECURITY.md."""
+upstream-proxy's, agents', chat bridge's, orchestrator's, example roles', gcp-vm's, web UI access's, dev-server's, the workspace plugins' and the small plugins' models on the repository's REQUIREMENTS.md and SECURITY.md."""
 import importlib.util
 import os
 import re
@@ -278,6 +278,25 @@ def test_spec_38_the_gcp_vm_model_names_the_gcp_vm_sections():
     ]
 
 
+def test_spec_39_the_web_access_model_names_the_web_ui_access_sections():
+    m, errors = check.read_model(SPEC / "models/web-access/web-access.smt2", "web-access.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == [
+        "REQUIREMENTS.md: Web UI › Installation and launch",
+        "REQUIREMENTS.md: Web UI › Google sign-in",
+        "REQUIREMENTS.md: Web UI › Demo servers behind sign-in",
+        "REQUIREMENTS.md: Web UI › Claude sign-in state",
+        "REQUIREMENTS.md: Web UI › VS Code",
+        "REQUIREMENTS.md: Web UI › Development server",
+        "SECURITY.md: Web UI › Installation and launch",
+        "SECURITY.md: Web UI › Network exposure",
+        "SECURITY.md: Web UI › Google sign-in",
+        "SECURITY.md: Web UI › Demo servers behind sign-in",
+        "SECURITY.md: Web UI › VS Code",
+        "SECURITY.md: Web UI › Development server",
+    ]
+
+
 def test_spec_43_the_dev_server_model_names_the_dev_server_sections():
     m, errors = check.read_model(SPEC / "models/dev-server/dev-server.smt2", "dev-server.smt2")
     assert not errors
@@ -532,6 +551,11 @@ def test_the_example_roles_model_passes_on_the_repositorys_requirements(capsys):
 def test_the_gcp_vm_model_passes_on_the_repositorys_requirements(capsys):
     assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
     assert "spec/models/gcp-vm/gcp-vm.smt2: " in capsys.readouterr().out
+
+
+def test_the_web_access_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/web-access/web-access.smt2: " in capsys.readouterr().out
 
 
 def test_the_dev_server_model_passes_on_the_repositorys_requirements(capsys):

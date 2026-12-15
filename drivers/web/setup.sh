@@ -33,10 +33,16 @@ if { ! have npm || [ "$node_ok" != 1 ]; } \
   os=$(uname -s | tr '[:upper:]' '[:lower:]') arch=$(uname -m)
   case "$arch" in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; esac
   dist=https://nodejs.org/dist/latest-v22.x
-  tarball=$(curl -fsSL "$dist/SHASUMS256.txt" | awk -v end="-$os-$arch.tar.gz" '$2 ~ end"$" {print $2}')
-  [ -n "$tarball" ] || die "nodejs.org has no Node 22 for $os-$arch: install Node $NODE_MIN+ yourself."
+  download=$(mktemp -d) && trap 'rm -rf "$download"' EXIT
+  curl -fsSL "$dist/SHASUMS256.txt" >"$download/SHASUMS256.txt"
+  read -r sum tarball < <(awk -v end="-$os-$arch.tar.gz" '$2 ~ end"$" {print $1, $2; exit}' "$download/SHASUMS256.txt") || true
+  [ -n "${tarball:-}" ] || die "nodejs.org has no Node 22 for $os-$arch: install Node $NODE_MIN+ yourself."
+  curl -fsSL "$dist/$tarball" >"$download/node.tar.gz"
+  # Unpacked only where it is the file nodejs.org lists (SEC-78).
+  if have sha256sum; then got=$(sha256sum "$download/node.tar.gz"); else got=$(shasum -a 256 "$download/node.tar.gz"); fi
+  [ "${got%% *}" = "$sum" ] || die "$tarball does not match its SHA-256 in $dist/SHASUMS256.txt: not installed."
   rm -rf "$HOME/.local/node" && mkdir -p "$HOME/.local/node" "$HOME/.local/bin"
-  curl -fsSL "$dist/$tarball" | tar -xz --strip-components=1 -C "$HOME/.local/node"
+  tar -xzf "$download/node.tar.gz" --strip-components=1 -C "$HOME/.local/node"
   ln -sfn "$HOME/.local/node/bin/node" "$HOME/.local/node/bin/npm" "$HOME/.local/node/bin/npx" "$HOME/.local/bin/"
   export PATH="$HOME/.local/bin:$PATH"
   have node && node_ok=1

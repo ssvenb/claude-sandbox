@@ -81,12 +81,21 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **SET-11** While `.agents["copilot"].homeMount` is `true` (default) and its `homeDir` is a directory, the copilot agent shall mount a per-run copy of `~/.copilot` without its login; where it is `false`, it shall leave it out.
 - **SET-44** While `.agents["copilot"].homeMount` is `true` and the run has no profile or its profile sets no `auth`, the copilot agent shall run Copilot on the user's login through the credential proxy.
 
+## Web UI › Installation and launch
+
+- **SEC-78** If the Node tarball that the web driver's install hook downloads (WEB-243) does not match its SHA-256 in nodejs.org's `SHASUMS256.txt`, then the install hook shall stop with an error message and leave nothing of it in `~/.local/node`.
+
 ## Web UI › Network exposure
 
 - **WEB-12** The web UI server shall have no login of its own.
 - **WEB-144** The web UI server shall listen on loopback only by default.
-- **WEB-13** If `--bind` is given an address off loopback without `--insecure-no-login`, then the web UI server shall refuse to start.
+- **WEB-13** If `--bind` is given a name or address that is not loopback (a name that resolves to no address counts as not loopback) without `--insecure-no-login`, then the web UI server shall refuse to start, with an error message naming `serve-oauth.py` and `--insecure-no-login`, and exit status 2.
 - **WEB-14** Where `--insecure-no-login` is given, the web UI server shall accept a `--bind` address off loopback, letting anyone who can reach it start sandboxes as the user (intended for a network only the user reaches, such as a VPN).
+- **SEC-75** If a request's Host, without its port, is not a name the web UI server accepts (WEB-242, WEB-05, WEB-122, WEB-25), or the request has an `Origin` other than `http://<its Host>` or `https://<its Host>`, then the web UI server shall answer it with 403 without acting on it (a WebSocket: it refuses the WebSocket handshake), but for a request that WEB-22 relays to a demo.
+
+## Web UI › Google sign-in
+
+- **SEC-77** If an argument after `--`, or an `OAUTH2_PROXY_*` environment variable other than the three of WEB-16, sets oauth2-proxy's provider, email domains, upstreams, cookie name, cookie domain, redirect URL or HTTP address, or lets a request through without sign-in (its skip-auth, trusted-IP, JWT-bearer or authenticated-emails options), then `serve-oauth.py` shall stop with an error message naming it, and exit status 2, starting neither server.
 
 ## Web UI › Settings menu › Roles
 
@@ -94,7 +103,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Web UI › Demo servers behind sign-in
 
-- **WEB-22** When a request arrives for a demo's subdomain, the web UI server shall relay it to that demo after removing the sign-in's cookies, so the demo cannot sign in as the user with them.
+- **WEB-22** While behind `serve-oauth.py`, when a request arrives for a demo's subdomain, the web UI server shall relay it to that demo after removing every cookie whose name begins with `_oauth2_proxy` (the sign-in's, its split parts and its CSRF cookie), so the demo cannot sign in as the user with them.
 
 ## Web UI › VS Code
 
@@ -104,6 +113,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 - **WEB-119** The development server shall listen on loopback only (reach it from elsewhere through an SSH tunnel).
 - **WEB-145** The development server shall have no login.
+- **SEC-76** If a request for `/api` or `/plugins` reaches the development server with an `Origin` other than the development server's own, then the development server shall refuse it without passing it on to the web UI server.
 
 ## Agents › copilot
 

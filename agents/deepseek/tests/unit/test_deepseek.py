@@ -213,6 +213,20 @@ def test_deepseeks_turn_becomes_chat_events(tmp_path, bridge):
 
 
 @needs_node
+def test_deepseeks_commands_and_skills_are_offered_to_the_composer(tmp_path, bridge):
+    """WEB-80: what dsh lists (ACP's available_commands_update) goes to the composer, in `ready`'s commands."""
+    b = started(bridge, tmp_path, [{"sessionUpdate": "available_commands_update", "availableCommands": [
+        {"name": "compact", "description": "Compact it"}, {"name": "review", "description": "Review", "input": {"hint": "what"}}]}])
+    assert b.events[-1]["commands"] == []  # none listed yet
+    b.say(type="prompt", text="go")
+    ready = b.until(lambda e: e["type"] == "ready")
+    assert ready["commands"] == [{"name": "compact", "description": "Compact it", "hint": ""},
+                                 {"name": "review", "description": "Review", "hint": "what"}]
+    assert ready["model"] == V4_PRO  # the rest as it was
+    b.close()
+
+
+@needs_node
 def test_deepseeks_permission_is_granted_and_an_odd_stop_told(tmp_path, bridge):
     options = [{"optionId": "reject-once", "kind": "reject_once"}, {"optionId": "allow-once", "kind": "allow_once"}]
     b = started(bridge, tmp_path, [{"permission": options}], FAKE_STOP="max_tokens")

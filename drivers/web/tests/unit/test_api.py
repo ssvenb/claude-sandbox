@@ -214,7 +214,7 @@ def test_a_project_groups_session_is_started_for_a_configured_group(api, monkeyp
     monkeypatch.setattr(sessions, "start", lambda *args, **kw: started.append((*args, kw)) or Chat("c2"))
     got = api.post("/api/sessions", json={"group": "work", "kind": "run", "task": "split it up", "role": "lead"})
     assert got.status_code == 201
-    assert started == [(None, "run", None, "split it up", None, {"role": "lead", "branch": None, "group": "work"})]
+    assert started == [(None, "run", None, "split it up", None, {"role": "lead", "branch": None, "group": "work", "base": None})]
 
 
 def group_chat(sid="g1"):

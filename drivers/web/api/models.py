@@ -143,6 +143,11 @@ class SignInLink(Shape):
     url: str
 
 
+class SignedIn(Shape):
+    """Signed in; what failed of the agent's follow-up to it ("" where nothing did: WEB-277)."""
+    warning: str
+
+
 class SignInStatus(Shape):
     signedIn: bool
 

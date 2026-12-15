@@ -13,7 +13,8 @@ A route's .containers says who reaches it: the sandbox, its siblings (dev-server
 the default. A sibling takes the code the agent writes, so what it reaches the agent reaches too,
 one restart later: give it different access, not more.
 
-No routes → the plugin does nothing, which is why it can stay on by default.
+No routes → the plugin does nothing, which is why it can stay on by default; but a leftover `grants`
+(retired in its manifest, so that it runs the plugin all the same) stops the run (UPX-32).
 """
 import subprocess
 

@@ -500,6 +500,19 @@ def test_a_whole_chunked_body_with_extensions_and_trailers_is_relayed(served, sh
     assert [r.data for r in up.seen] == [b"xxxxx"]
 
 
+@pytest.mark.parametrize("sent", [b"", b"x" * 5, b"x" * 9])
+def test_a_body_cut_short_of_its_content_length_is_a_400_and_goes_nowhere(served, short_tmp, sent):
+    """UPX-40 (#379): the client stops before the length it gave: nothing of it is relayed."""
+    up = served(maxBodyBytes=100)
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(10)
+        sock.connect(str(short_tmp / "r0.sock"))
+        sock.sendall(b"POST /x HTTP/1.1\r\nHost: h\r\nContent-Length: 10\r\n\r\n" + sent)
+        sock.shutdown(socket.SHUT_WR)
+        assert recv_all(sock).split(b"\r\n", 1)[0] == b"HTTP/1.1 400 Bad Request"
+    assert up.seen == []
+
+
 def test_a_redirect_not_followed_passes_through_its_location_rewritten(served):
     up = served(port=8081)
     up.reply = (302, {"Location": "https://api.example.com/next"}, b"")

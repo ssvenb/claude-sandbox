@@ -84,6 +84,17 @@ def test_a_plugin_run_by_its_settings_runs_once_any_of_them_holds_something(sb, 
     assert resolve(sb, root) == "perms"
 
 
+def test_a_plugin_run_by_its_settings_runs_where_one_it_retired_is_still_held(sb, fake_plugins):
+    """UPX-02, UPX-32 (#373): a retired setting, set to anything, runs it, for its host stage to refuse."""
+    fake_plugins("proxy", enabledBy="settings", settings=[{"key": "routes", "type": "list"}], retired=["grants"])
+    root = fake_plugins.root
+    for held in ([], [{"route": "a"}], None):
+        sb.config({"plugins": {"proxy": {"grants": held}}})
+        assert resolve(sb, root) == "proxy"
+    sb.config({"plugins": {"proxy": {"routes": [], "other": 1}}})
+    assert resolve(sb, root) == ""
+
+
 def test_a_plugin_run_by_its_settings_runs_by_its_groups_or_its_roles(sb, fake_plugins):
     """Who works on the repo is a group's, the tokens a role's: either runs its plugin, whatever the project says."""
     fake_plugins("git", enabledBy="settings", settings=[{"key": "prefix", "scope": "group"}, {"key": "base"}])

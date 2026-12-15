@@ -84,7 +84,7 @@ DEMO = {"plugins": {"dev-server": {"command": "npm run dev -- --host 0.0.0.0 --p
 
 @pytest.mark.parametrize("demo", ["1", "0"])
 @pytest.mark.parametrize("settings", [{"command": "make serve"}, {}, {"command": "make serve", "run": False}])
-@pytest.mark.parametrize("port", ["web", "5173", 0, 65536, -1, 80.5, True])
+@pytest.mark.parametrize("port", ["web", "5173", 0, 65536, -1, 80.5, True, None])
 def test_dev_server_refuses_a_port_that_is_not_a_whole_number_from_1_to_65535_on_every_run(sb, hosted, capfd, demo, settings, port):
     """DEV-97: with a demo or without, with a command or none, run false: named, and what it was."""
     sb.config({"plugins": {"dev-server": {**settings, "port": port}}})
@@ -546,3 +546,10 @@ def test_the_agents_log_tool_reads_the_servers_last_lines(sb, server):
 def test_the_agents_tools_say_when_the_server_cannot_start(sb, server):
     assert mcp(sb, server, ("start", {}), DEV_SERVER_COMMAND="")["results"] == [
         ('No server configured (plugins["dev-server"].command).', True)]
+
+
+def test_the_manifest_declares_the_port_from_1_to_65535():
+    """DEV-101: the web UI server refuses to save what its declared type does not take (check_setting)."""
+    manifest = json.loads((REPO / "plugins/dev-server/plugin.json").read_text())
+    port = next(s for s in manifest["settings"] if s["key"] == "port")
+    assert (port["type"], port["min"], port["max"]) == ("integer", 1, 65535)

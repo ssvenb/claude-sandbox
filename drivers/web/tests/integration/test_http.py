@@ -464,7 +464,7 @@ def test_serve_oauth_runs_the_server_behind_the_proxy_and_ends_with_it(tmp_path)
     script = [str(REPO / "drivers/web/serve-oauth.py"), "--host", "box.example.com"]
     missing = {k: v for k, v in env.items() if k != "OAUTH2_PROXY_COOKIE_SECRET"}
     assert subprocess.run(script, env=missing, capture_output=True).returncode == 2
-    p = subprocess.Popen([*script, "--", "--extra"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p = subprocess.Popen([*script, "--", "--reverse-proxy"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(100):  # the server answers on loopback to the public name, as the proxy passes it
             try:
@@ -479,7 +479,7 @@ def test_serve_oauth_runs_the_server_behind_the_proxy_and_ends_with_it(tmp_path)
         assert "--email-domain=levatioai.com" in args and f"--upstream=http://127.0.0.1:{upstream}/" in args
         # One sign-in for the demo servers too, subdomains of the host, under the name the server strips.
         assert "--cookie-domain=.box.example.com" in args and "--redirect-url=https://box.example.com/oauth2/callback" in args
-        assert args.rstrip().endswith("--extra --cookie-name=_oauth2_proxy")
+        assert args.rstrip().endswith("--reverse-proxy --cookie-name=_oauth2_proxy")
         os.kill(int((tmp_path / "pid").read_text()), 15)  # the proxy ending ends the server too
         p.wait(timeout=10)
         for _ in range(50):  # the server, told to go, goes (once what it was answering is answered)
@@ -500,7 +500,7 @@ def test_an_agents_sign_in_over_http_gives_its_link_and_takes_its_code_once(sign
     try:
         assert call("GET", "/api/agents/a/sign-in")[0] == 405  # no GET starts one: an <img> could
         assert call("POST", "/api/agents/a/sign-in/start")[:2] == (200, {"url": "https://claude.com/x?a=1"})
-        assert call("POST", "/api/agents/a/sign-in", {"code": "good"})[:2] == (200, {})
+        assert call("POST", "/api/agents/a/sign-in", {"code": "good"})[:2] == (200, {"warning": ""})
         assert call("POST", "/api/agents/a/sign-in", {"code": "good"})[:2] == (409, {"error": "no sign-in under way: start it again"})
         assert call("GET", "/api/agents/a/sign-in-status")[0] == 400  # it declares no sign-in check
         (tmp_path / "agents/a/agent.json").write_text(json.dumps({"signedIn": ["cli"]}))

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """The web UI behind oauth2-proxy (https://oauth2-proxy.github.io): Google sign-in, one email domain only.
 
-    serve-oauth.py --host NAME [--port 4180] [--domain levatioai.com] [-- oauth2-proxy flag...]
+    serve-oauth.py --host NAME [--port 4180] [--domain levatioai.com] [--tls-cert FILE --tls-key FILE]
+                   [-- oauth2-proxy flag...]
 
 NAME is the name the page is opened by (the OAuth client's redirect URI is https://NAME/oauth2/callback),
 and *.NAME must reach the proxy too (DNS and the TLS certificate): the sessions' demo servers.
 oauth2-proxy reads its secrets from the environment: OAUTH2_PROXY_CLIENT_ID, OAUTH2_PROXY_CLIENT_SECRET,
-OAUTH2_PROXY_COOKIE_SECRET (any other flag as OAUTH2_PROXY_<FLAG> too, or after --, but for those it sets itself: LOCKED).
+OAUTH2_PROXY_COOKIE_SECRET. Only the flags of ALLOWED go on to it, after -- or as their OAUTH2_PROXY_<FLAG>
+variables (SEC-77): anything else is refused. With --tls-cert and --tls-key it serves HTTPS alone (WEB-276).
 The server itself (serve.sh, beside this file) listens on 127.0.0.1:${SANDBOX_WEB_UPSTREAM_PORT:-8786}
 only: nothing but the proxy may reach it. Standard library only: it starts the server, which runs in
 the checkout's uv environment.
@@ -20,18 +22,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SECRETS = ("OAUTH2_PROXY_CLIENT_ID", "OAUTH2_PROXY_CLIENT_SECRET", "OAUTH2_PROXY_COOKIE_SECRET")
-# What this script sets and nothing may override (SEC-77): oauth2-proxy's flag and its variable each.
-# The provider, email domains, upstreams, cookie name and domain, redirect URL, HTTP address, and the
-# ways a request gets through without sign-in.
-LOCKED = {
-    "--provider": "OAUTH2_PROXY_PROVIDER", "--email-domain": "OAUTH2_PROXY_EMAIL_DOMAINS",
-    "--upstream": "OAUTH2_PROXY_UPSTREAMS", "--cookie-name": "OAUTH2_PROXY_COOKIE_NAME",
-    "--cookie-domain": "OAUTH2_PROXY_COOKIE_DOMAINS", "--redirect-url": "OAUTH2_PROXY_REDIRECT_URL",
-    "--http-address": "OAUTH2_PROXY_HTTP_ADDRESS", "--skip-auth-regex": "OAUTH2_PROXY_SKIP_AUTH_REGEX",
-    "--skip-auth-route": "OAUTH2_PROXY_SKIP_AUTH_ROUTES", "--skip-auth-preflight": "OAUTH2_PROXY_SKIP_AUTH_PREFLIGHT",
-    "--trusted-ip": "OAUTH2_PROXY_TRUSTED_IPS", "--skip-jwt-bearer-tokens": "OAUTH2_PROXY_SKIP_JWT_BEARER_TOKENS",
-    "--authenticated-emails-file": "OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE",
-}
+# What may go on to oauth2-proxy (SEC-77), an allowlist: `--NAME=VALUE` of these, `--NAME` alone of
+# the switches, and each one's variable. Nothing here changes who may sign in, or where.
+SWITCHES = ("reverse-proxy", "request-logging", "auth-logging", "standard-logging", "silence-ping-logging")
+ALLOWED = ("cookie-expire", "cookie-refresh", "prompt", "banner", "footer") + SWITCHES
+
+
+def variable(flag: str) -> str:
+    return "OAUTH2_PROXY_" + flag.upper().replace("-", "_")
 
 
 def usage(message: str) -> int:
@@ -40,15 +38,15 @@ def usage(message: str) -> int:
 
 
 def parse(argv: list[str]):
-    """{host, port, domain} and oauth2-proxy's own flags (those after --); a str: what is wrong."""
-    opts, rest = {"host": "", "port": "4180", "domain": "levatioai.com"}, []
+    """{host, port, domain, tls-cert, tls-key} and oauth2-proxy's own flags (those after --); a str: what is wrong."""
+    opts, rest = {"host": "", "port": "4180", "domain": "levatioai.com", "tls-cert": "", "tls-key": ""}, []
     i = 0
     while i < len(argv):
         arg = argv[i]
         if arg == "--":
             rest = argv[i + 1:]
             break
-        if arg in ("--host", "--port", "--domain"):
+        if arg in ("--host", "--port", "--domain", "--tls-cert", "--tls-key"):
             if i + 1 >= len(argv):
                 return f"{arg} needs a value"
             opts[arg[2:]] = argv[i + 1]
@@ -57,17 +55,20 @@ def parse(argv: list[str]):
         return f"unknown argument {arg} (oauth2-proxy's own flags go after --)"
     if not opts["host"]:
         return "--host NAME is required"
+    if bool(opts["tls-cert"]) != bool(opts["tls-key"]):
+        return "--tls-cert FILE and --tls-key FILE go together: give both or neither"
     return opts, rest
 
 
-def overridden(rest: list[str], environ) -> str:
-    """The first of oauth2-proxy's flags after -- or its variables that SEC-77 refuses; "" if none."""
+def refused(rest: list[str], environ) -> str:
+    """The first of oauth2-proxy's flags after -- or of its variables that SEC-77 does not allow; "" if none."""
     for arg in rest:
-        if arg == "--http-address=":  # empty: turns the plain-HTTP listener off, which widens nothing
-            continue
-        if arg.split("=", 1)[0] in LOCKED:
-            return arg.split("=", 1)[0]
-    return next((name for name in LOCKED.values() if name in environ), "")
+        name, eq, _ = arg.partition("=")
+        flag = name[2:] if name.startswith("--") else ""
+        if not (flag in ALLOWED and eq or flag in SWITCHES and not eq):
+            return name or arg
+    allowed = {*SECRETS, *map(variable, ALLOWED)}
+    return next((name for name in environ if name.startswith("OAUTH2_PROXY_") and name not in allowed), "")
 
 
 def main(argv: list[str]) -> int:
@@ -75,9 +76,10 @@ def main(argv: list[str]) -> int:
     if isinstance(parsed, str):
         return usage(parsed)
     opts, rest = parsed
-    locked = overridden(rest, os.environ)
-    if locked:
-        return usage(f"{locked} may not be overridden: this script sets it")
+    bad = refused(rest, os.environ)
+    if bad:
+        return usage(f"{bad} is not let through to oauth2-proxy: only --NAME=VALUE of {', '.join(ALLOWED)}, "
+                     f"--NAME alone of the last five, and their OAUTH2_PROXY_NAME variables are (SEC-77)")
     if not shutil.which("oauth2-proxy"):
         print("❌ oauth2-proxy is required: https://github.com/oauth2-proxy/oauth2-proxy/releases", file=sys.stderr)
         return 1
@@ -90,6 +92,10 @@ def main(argv: list[str]) -> int:
     # to them (plugins/dev-server): the sign-in's cookie is the whole domain's, its callback NAME's alone.
     # The cookie keeps the name the server takes it out by before a demo would see it.
     env = {**os.environ, "SANDBOX_WEB_SUBDOMAINS": "1"}
+    # HTTPS alone with the certificate given (WEB-276): no plain-HTTP listener beside it.
+    listen = ([f"--https-address=0.0.0.0:{opts['port']}", f"--tls-cert-file={opts['tls-cert']}",
+               f"--tls-key-file={opts['tls-key']}", "--http-address="] if opts["tls-cert"]
+              else [f"--http-address=0.0.0.0:{opts['port']}"])
     children = []
     # Told to go (INT, TERM): both go, and so does this, at once.
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -101,7 +107,7 @@ def main(argv: list[str]) -> int:
         children.append(subprocess.Popen(["oauth2-proxy", "--provider=google", f"--email-domain={opts['domain']}",
                                           "--skip-provider-button", f"--cookie-domain=.{host}",
                                           f"--redirect-url=https://{host}/oauth2/callback",
-                                          f"--http-address=0.0.0.0:{opts['port']}",
+                                          *listen,
                                           f"--upstream=http://127.0.0.1:{upstream}/", *rest,
                                           "--cookie-name=_oauth2_proxy"], env=env))
         # Either one ending ends both, so a supervisor (systemd's Restart=) sees it and starts them

@@ -448,7 +448,7 @@ def _handler_for(route: _Route):
             except _Unframed as exc:
                 self.log_message("refused %s %s: %s", self.command, path, exc)
                 self.close_connection = True
-                self._refuse(400, "the request's chunked body is framed wrong or cut short")
+                self._refuse(400, "the request's body is framed wrong or cut short")
                 return
             if body is False:
                 self.close_connection = True  # the rest of the body is not read
@@ -496,8 +496,8 @@ def _handler_for(route: _Route):
 
         def _body(self):
             """The request's body (None: none), framed by Content-Length or chunked; False where it
-            is larger than the route's maxBodyBytes (UPX-33). Raises _Unframed for a chunked body
-            framed wrong or cut short: nothing of it is relayed."""
+            is larger than the route's maxBodyBytes (UPX-33). Raises _Unframed for a body cut short
+            or a chunked one framed wrong: nothing of it is relayed (UPX-40)."""
             if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
                 body = b""
                 while True:
@@ -522,7 +522,12 @@ def _handler_for(route: _Route):
             length = int(self.headers.get("Content-Length") or 0)
             if length > route.max_body:
                 return False
-            return self.rfile.read(length) if length else None
+            if not length:
+                return None
+            body = self.rfile.read(length)
+            if len(body) < length:
+                raise _Unframed(f"{len(body)} of the {length} bytes of Content-Length")
+            return body
 
         def _respond(self, status: int, headers, body: bytes) -> None:
             kept = [(k, v) for k, v in headers if k.lower() not in STRIP_RESPONSE_HEADERS]

@@ -18,7 +18,7 @@ describe('SignIn', () => {
     // jsdom's dialogs neither open nor close.
     HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
     HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };
-    server = serve({ 'GET /api/agents/claude/sign-in-status': { signedIn: true }, 'POST /api/agents/claude/sign-in': {},
+    server = serve({ 'GET /api/agents/claude/sign-in-status': { signedIn: true }, 'POST /api/agents/claude/sign-in': { warning: '' },
                      'POST /api/agents/claude/sign-in/start': { url: 'https://claude.com/x' } });
     vi.stubGlobal('fetch', server.fetch);
     vi.stubGlobal('alert', vi.fn());
@@ -61,6 +61,15 @@ describe('SignIn', () => {
     expect(server.calls).toContainEqual(['POST /api/agents/claude/sign-in', { code: 'abc' }]);
     expect(dialog('Sign in to Claude').open).toBe(false);
     expect(alert).toHaveBeenCalledWith('Signed in on the server.');
+  });
+
+  it("warns of the agent's follow-up that failed, signed in all the same (WEB-277)", async () => {
+    server.routes['POST /api/agents/claude/sign-in'] = { warning: 'claude: the after-sign-in hook failed: no login' };
+    await drawn();
+    fireEvent.click(button('Sign in to Claude')[0]!);
+    await act(async () => { fireEvent.submit(screen.getByRole('textbox', { name: 'Code', hidden: true }).closest('form')!); });
+    expect(dialog('Sign in to Claude').open).toBe(false);
+    expect(alert).toHaveBeenCalledWith('Signed in on the server, but claude: the after-sign-in hook failed: no login');
   });
 
   it('says why the code was not taken, and stays open', async () => {

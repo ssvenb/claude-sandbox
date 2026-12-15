@@ -17,7 +17,7 @@ import subprocess
 
 from interfaces.plugin.host.plugins import plugin_root
 
-from . import Die, auth, catalog, config
+from . import Die, auth, catalog, config, scopes
 
 TIMEOUT = 60
 
@@ -51,6 +51,7 @@ def suggest(name: str, group: str, value, env=None) -> dict:
         raise SuggestFailed(f"plugin {name!r} suggests nothing")
     owner = config.Owner(("plugins", name), manifest)
     run_env = config.without_settings(env, catalog.owners(env))
+    run_env["SANDBOX_SETTINGS_DIR"] = str(scopes.settings_dir(env))  # AUTH-24: auth.json's directory, absolute
     answer = {}
     if isinstance(value, dict):
         for spec in owner.settings:

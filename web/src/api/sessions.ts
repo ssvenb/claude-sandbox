@@ -86,7 +86,8 @@ const signIn = (agent: string) => `/api/agents/${part(agent)}/sign-in`;
 /** Starts the agent's sign-in (dropping one under way): the link to its page. A POST, never a link
  *  to follow, so no other site can start one (and cancel yours). */
 export const startSignIn = (agent: string) => post<{ url: string }>(`${signIn(agent)}/start`);
-export const sendSignInCode = (agent: string, code: string) => post(signIn(agent), { code });
+/** Signs in with the code: `warning`, what failed of the agent's follow-up to it ("" for nothing). */
+export const sendSignInCode = (agent: string, code: string) => post<{ warning: string }>(signIn(agent), { code });
 export const getSignInStatus = (agent: string) => api<{ signedIn: boolean }>(`/api/agents/${part(agent)}/sign-in-status`);
 
 const suggested = new Map<string, Promise<Suggestions>>();

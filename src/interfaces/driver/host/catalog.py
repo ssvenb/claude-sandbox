@@ -9,6 +9,7 @@ agent is what refuses a broken one (discover(), resolve_agent()).
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 
@@ -40,13 +41,20 @@ def plugins(env=None) -> list[tuple[str, dict]]:
     """Every plugin, by name, with its manifest."""
     env = os.environ if env is None else env
     root = plugin_root()
-    return [(n, {**m, "settings": [_keys_from(s, root / n) for s in m["settings"]]} if isinstance(m.get("settings"), list) else m)
-            for n, m in _each(root, "plugin.json")]
+    found = []
+    for n, m in _each(root, "plugin.json"):
+        try:
+            found.append((n, {**m, "settings": [_keys_from(s, root / n) for s in m["settings"]]}
+                          if isinstance(m.get("settings"), list) else m))
+        except ValueError as e:  # a broken manifest: left out, and said why (#376)
+            logging.getLogger(__name__).error("plugin %s left out: %s", n, e)
+    return found
 
 
 def _keys_from(spec, directory: Path):
     """A setting with its maps' `keysFrom` ([a JSON file of the plugin's, an object in it]) read
-    into `keys`: the keys a map's value may have (token-auth's repository permissions: TOK-65)."""
+    into `keys`: the keys a map's value may have (token-auth's repository permissions: TOK-65).
+    A file outside the plugin's folder, or one it cannot read, is a ValueError."""
     if not isinstance(spec, dict):
         return spec
     spec = dict(spec)
@@ -56,10 +64,13 @@ def _keys_from(spec, directory: Path):
         spec["fields"] = [_keys_from(f, directory) for f in spec["fields"]]
     if isinstance(spec.get("keysFrom"), list) and len(spec["keysFrom"]) == 2:
         file, key = spec.pop("keysFrom")
+        path = (directory / str(file)).resolve()
+        if not path.is_relative_to(directory.resolve()):
+            raise ValueError(f"keysFrom {file} leaves the plugin's folder")
         try:
-            spec["keys"] = list(json.loads((directory / file).read_text())[key])
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
+            spec["keys"] = list(json.loads(path.read_text())[key])
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            raise ValueError(f"keysFrom cannot read {key!r} from {file}: {e!r}") from None
     return spec
 
 

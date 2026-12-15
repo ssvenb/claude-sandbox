@@ -2,6 +2,7 @@
 › VM and agent tools' VM-51; SECURITY.md › Plugins › gcp-vm): the settings the VM is made from, what
 stops a run before its broker starts, the broker's identity, what the container gets, and the run's
 directory."""
+import pathlib
 import json
 import os
 import stat
@@ -259,12 +260,20 @@ def test_VM_101_VM_107_the_container_gets_the_brokers_socket_alone_and_no_google
     VM-107: no Google identity of the agent's own (and the VM has none without vmAuth)."""
     stage = gcp.start()
     assert gcp.vm("up").returncode == 0
-    mounts = [e for e in stage.spec.entries if e.startswith("mount:")]
-    assert len(mounts) == 1, mounts
-    mode, target, source = mounts[0].split(":", 3)[1:]
+    mounts = [e.split(":", 3)[1:] for e in stage.spec.entries if e.startswith("mount:")]
+    # VM-73 adds the agent's own key, read-only in /run/credentials: the agent's, not the broker's
+    creds = [m for m in mounts if m[1] == "/run/credentials"]
+    others = [m for m in mounts if m[1] != "/run/credentials"]
+    assert len(others) == 1 and len(creds) <= 1, mounts
+    mode, target, source = others[0]
     assert mode == "ro" and target == "/run/gcp-vm"
     assert os.listdir(source) == ["vm.sock"] and stat.S_ISSOCK(os.stat(os.path.join(source, "vm.sock")).st_mode)
-    text = "\n".join(stage.spec.entries)
+    key = gcp.vm("key").stdout.decode()
+    for mode, _, source in creds:
+        assert mode == "ro", creds
+        files = [p for p in pathlib.Path(source).rglob("*") if p.is_file()]
+        assert all(p.read_text() == key for p in files), "something but the agent's key is in /run/credentials"
+    text = "\n".join(e for e in stage.spec.entries if ":/run/credentials:" not in e)
     assert SA not in text and "ed25519" not in text and "credential" not in text.lower()
     assert gcp.gce.bodies[NAME]["serviceAccounts"] == []
 

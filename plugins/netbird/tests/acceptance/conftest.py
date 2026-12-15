@@ -53,12 +53,16 @@ esac
 exit 0
 """)
         script = (REPO / "plugins/netbird/root-init.sh").read_text()
+        creds = sb.tmp / "run-credentials"  # NB-14: the key is a file in /run/credentials, never a variable
+        creds.mkdir(exist_ok=True)
+        (creds / "netbird-setup-key").write_text("MINTED-KEY-k1\n")
+        script = script.replace("/run/credentials", str(creds))
         script = script.replace("/var/run/netbird.sock", str(sock_path)).replace("/var/log/netbird.log", str(sb.tmp / "netbird.log"))
         copy = sb.tmp / "netbird-root-init.sh"
         copy.write_text(script)
         try:
             stage = sb.sh(f". {copy}\n. {REPO}/plugins/netbird/agent-init.sh\necho BOOT-GOES-ON",
-                          PLUGIN_DIR=REPO / "plugins/netbird", **{"NB_SETUP_KEY": "MINTED-KEY-k1", **env})
+                          PLUGIN_DIR=REPO / "plugins/netbird", **env)
         finally:
             sock.close()
         return stage, (argv.read_text().splitlines() if argv.exists() else None)

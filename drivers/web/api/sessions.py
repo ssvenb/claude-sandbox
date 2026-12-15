@@ -59,8 +59,11 @@ def delete(s, tidy):
     """A session deleted (WEB-104), tidying up those of its run's items: what failed, and whether it
     was its run's last."""
     s.stop()
+    # What the page offered came from a refresh (WEB-234): one of the kept view, which a push of an
+    # older view may have overwritten, could lack the pull request it said yes to.
+    said = plugins.refresh(s.project) if tidy and s.project else None
     with state.lock:
-        offered = plugins.offers(s)
+        offered = plugins.offers(s, said)
         sessions.drop(s)
         last = bool(s.run_id) and not any(o.run_id == s.run_id for o in state.sessions.values())
     failed = plugins.tidy(s, tidy, offered)

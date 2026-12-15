@@ -7,6 +7,7 @@ import os
 import threading
 import time
 
+import pytest
 from support.harness import load
 
 models = load("agents/claude/host/models.py")
@@ -104,6 +105,22 @@ def test_no_credential_no_answer_or_an_error_is_said_without_the_secret(tmp_path
     out = models.main(env, answering(fail=OSError("HTTP Error 401: Unauthorized")))
     assert out == {"error": "could not list Anthropic's models: HTTP Error 401: Unauthorized"}
     assert "has no authentication of that name" in models.main({**env, "CLAUDE_AUTH": "gone"}, get)["error"]
+
+
+@pytest.mark.parametrize("off", ["0", "false", "no", "off"])
+def test_your_login_is_not_sent_while_the_mount_is_off_as_the_agent_reads_it(tmp_path, off):
+    """WEB-188: the credential the group's runs use; agent.py's off (any of its words) is off here
+    too, and a value it refuses is the list's error."""
+    (tmp_path / "claude").mkdir()
+    (tmp_path / "claude/.credentials.json").write_text(json.dumps({"claudeAiOauth": {
+        "accessToken": "login-token", "refreshToken": "r", "expiresAt": int((time.time() + 3600) * 1000)}}))
+    get = answering({"data": []})
+    out = models.main({"CLAUDE_HOME_DIR": str(tmp_path / "claude"), "CLAUDE_HOME_MOUNT": off}, get)
+    assert "no credential to list them with" in out["error"] and get.asked == []
+    out = models.main({"CLAUDE_HOME_DIR": str(tmp_path / "claude"), "CLAUDE_HOME_MOUNT": "maybe"}, get)
+    assert "CLAUDE_HOME_MOUNT must be 0 or 1 (got: maybe)" in out["error"] and get.asked == []
+    for on in ("", "true", "yes", "on"):
+        assert models.main({"CLAUDE_HOME_DIR": str(tmp_path / "claude"), "CLAUDE_HOME_MOUNT": on}, answering({"data": []})) == {"models": []}
 
 
 def test_a_redirect_is_the_lists_error_and_never_followed(tmp_path, monkeypatch):

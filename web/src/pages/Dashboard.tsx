@@ -20,7 +20,7 @@ import { SettingsDialog } from '../components/settings/SettingsDialog';
 import { useSettingsWindow } from '../hooks/useSettingsWindow';
 import { projectName, startedBy } from '../lib/session';
 import { useDashboard } from '../hooks/useDashboard';
-import { branchesIn, endedIn, isLive, listedIn, runsFor, tiedItems } from '../lib/board';
+import { branchesIn, endedIn, isLive, listedIn, runGroups, tiedItems } from '../lib/board';
 import { branchChoices } from '../lib/branches';
 import { roleFor, sessionFor } from '../lib/resolve';
 import type { RoleInfo } from '../api/types';
@@ -96,7 +96,7 @@ export default function Dashboard() {
   const running = clusters.map(({ group, projects }) => ({
     group, projects: projects.map(project => ({ project, branches: branchesIn(state, plugins, project) })).filter(p => p.branches.length),
   })).filter(c => c.projects.length);
-  const orchestrators = projectGroups.map(group => ({ group, runs: runsFor(state, group) })).filter(g => g.runs.length);
+  const orchestrators = runGroups(state, projectGroups);
 
   return (
     <DashboardContext value={actions}>

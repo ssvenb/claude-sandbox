@@ -40,7 +40,7 @@ class Session:
     """One of the daemon's sessions, as it last said it is (apply()), and what the pages ask of it."""
 
     def __init__(self, summary):
-        self.info = {}
+        self.info, self.picked = {}, set()  # picked: "model", "effort" once picked in its composer
         self.apply(summary)
 
     def apply(self, summary):
@@ -61,10 +61,14 @@ class Session:
         self.cost, self.context, self.waiting, self.todos = summary["cost"], summary["context"], summary["waiting"], summary["todos"]
         self.lost = bool(summary.get("lost"))
         # What its agent offers (its model, its commands; its models and efforts, for the composer to
-        # pick from), its model and its effort kept for the project's next session.
+        # pick from), its model and its effort kept for the project's next session: those its run
+        # picked aside, which are its alone (WEB-217), the project's kept ones staying.
         offered, self.info = self.info, summary.get("info") or {}
         if self.ready and self.project and self.info != offered:
-            plugins.agent_offers({k: self.info[k] for k in plugins.OFFERS if k in self.info}, self.project)
+            picked = self.picked | set(config.read_picked(dict(os.environ), self.run_id) if self.run_id else ())
+            kept = plugins.agent_offers().get(self.project, {})
+            of = lambda k: kept if k in picked else self.info  # noqa: E731
+            plugins.agent_offers({k: of(k)[k] for k in plugins.OFFERS if k in of(k)}, self.project)
         return self
 
     def taken(self, summary):
@@ -107,6 +111,8 @@ class Session:
             what = "model" if kind == "model" else "reasoning effort"
             raise ValueError(f"the agent offers no {what} {value!r}" + (f" (it offers: {', '.join(offered)})" if offered else ""))
         config.check_pick(kind, value)  # one the agent lists, but no name a resumed run could take
+        with state.lock:
+            self.picked.add(kind)  # before its agent says it runs on it: never the project's (WEB-217)
         self.tell({"type": "model", "id": value} if kind == "model" else {"type": "effort", "level": value})
         with state.lock:
             ended = self.exit is not None

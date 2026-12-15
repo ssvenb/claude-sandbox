@@ -324,7 +324,6 @@
     header { padding: 8px 10px; gap: 6px; }
     header { flex-wrap: wrap; }
     header .more { display: inline-flex; }
-    header .theme { display: none; }  /* the one on the dashboard sets it for every page */
     header .extra { display: none; order: 1; flex-basis: 100%; align-items: center; gap: 6px; }
     header.open .extra { display: flex; animation: drop .15s ease-out; }
     header .chips { flex: 1; flex-wrap: wrap; }

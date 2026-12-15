@@ -511,6 +511,26 @@ def test_a_pick_reaches_the_agent_and_is_kept_with_the_run_alone(holds, monkeypa
     assert held.config.read_picked(env, other.run_id) == {}
 
 
+def test_a_pick_is_not_shown_as_the_projects_next_sessions_model(holds, monkeypatch, tmp_path):
+    """WEB-217: the model and effort kept for the project's next session (shown until its own agent
+    is ready) are none picked in a composer, nor a resumed run's pick; the agent's commands are."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    s = start()
+    say(holds.real(s), {"type": "ready", **COPILOT})
+    sessions.sync()
+    s.pick("model", "gpt-b")
+    say(holds.real(s), {"type": "model", "id": "gpt-b"}, {"type": "ready", **COPILOT, "model": "gpt-b", "commands": ["/x"]})
+    sessions.sync()
+    assert s.json()["model"] == "gpt-b"
+    assert plugins.agent_offers()["/p"] == {"model": "gpt-a", "commands": ["/x"]}
+    assert start().json()["model"] == "gpt-a"
+    ended(holds, s)
+    again = start("resume", s.run_id)  # its run's pick carried: its own, not the project's next session's
+    say(holds.real(again), {"type": "ready", **COPILOT, "model": "gpt-b"})
+    sessions.sync()
+    assert plugins.agent_offers()["/p"]["model"] == "gpt-a"
+
+
 @pytest.mark.parametrize("kind, value", [("model", "gpt-c"), ("effort", "max"), ("effort", "medium")])
 def test_a_pick_the_agent_did_not_list_is_refused_and_changes_nothing(holds, monkeypatch, tmp_path, kind, value):
     """WEB-218: 400, as the route answers a ValueError; the agent is told nothing, the run keeps nothing."""

@@ -32,7 +32,7 @@
 (declare-const on-github Bool)   ; that repo is on GitHub, the App's host
 (declare-const https Bool)       ; that repo's URL is an https one
 ; The entries the files hold for the project's group: its role's `tokens` (roles.json's groupSettings),
-; the group's `pollTokens`, each of the kind github-app or gcp-service-account.
+; the group's `hostTokens`, each of the kind github-app or gcp-service-account.
 (declare-const role-gh Bool)
 (declare-const role-gcp Bool)
 (declare-const poll-gh Bool)
@@ -62,7 +62,7 @@
 (declare-const refresh-fails Bool) ; a later refresh of the run's tokens fails
 (declare-const kept-fresh Bool)  ; view: a token for the same request was minted less than 40 minutes ago
 (declare-const api-error Bool)   ; view: GitHub answers the github plugin's sources with an error, or not at all
-; The group's pollTokens as its file holds them, which the web UI may not have written (TOK-63): an
+; The group's hostTokens as its file holds them, which the web UI may not have written (TOK-63): an
 ; entry not of a role's tokens entry's shape (TOK-03, TOK-38), the github-app one, the gcp one.
 (declare-const poll-wrong Bool)
 (declare-const poll-gh-wrong Bool)
@@ -82,7 +82,7 @@
 (assert (=> poll-gh-wrong (and poll-gh poll-wrong)))
 (assert (=> poll-gcp-wrong (and poll-gcp poll-wrong)))
 
-; The configuration's entries: a run's its role's, a view's its group's pollTokens.
+; The configuration's entries: a run's its role's, a view's its group's hostTokens.
 (define-fun gh-entry () Bool (ite in-run role-gh poll-gh))
 (define-fun gcp-entry () Bool (ite in-run role-gcp poll-gcp))
 (define-fun tok-on () Bool (or gh-entry gcp-entry))          ; token-auth runs (TOK-01)
@@ -119,7 +119,7 @@
 
 ; --- the situation: the settings form ----------------------------------------------------------------------
 
-; The sheet showing a github-app token: none, a role's (for a project group), a group's pollTokens'.
+; The sheet showing a github-app token: none, a role's (for a project group), a group's hostTokens'.
 (declare-datatype Sheet ((no-sheet) (role-sheet) (group-sheet)))
 (declare-const sheet Sheet)
 (define-fun form () Bool (not (= sheet no-sheet)))
@@ -132,7 +132,7 @@
 (declare-const change Change)     ; the box the user changes, of a permission other than metadata
 (declare-datatype Level ((l-none) (l-read) (l-write)))
 (declare-const before Level)      ; that permission before the change
-(declare-const saves-poll-wrong Bool) ; the user saves a group's settings whose pollTokens entry is of the wrong shape
+(declare-const saves-poll-wrong Bool) ; the user saves a group's settings whose hostTokens entry is of the wrong shape
 (declare-const saves-role-wrong Bool) ; the user saves a role's settings whose tokens entry is of the wrong shape
 
 (assert (=> (not form) (and (= change no-change) (not saved) (not fetch-fails) (not lacking)
@@ -148,7 +148,7 @@
 (outcome run-stops (yes) false)
 (outcome token-auth (runs off) (not stop-entries))
 (outcome takes-role (yes no) true)          ; the configuration takes a role's tokens
-(outcome takes-poll (yes no) true)          ; the configuration takes the group's pollTokens
+(outcome takes-poll (yes no) true)          ; the configuration takes the group's hostTokens
 (outcome gcp-tools (in out) (and in-run (not stops)))
 (outcome auth-from (set) false)             ; a kind's tokens minted from --set's authentication
 (outcome gh-answer (token none failed) (not early-stop))   ; the token interface's answer for github-token
@@ -166,7 +166,7 @@
 (outcome view-mint (reused minted none) (and in-view gh-kind has-repo))
 (outcome gcp-mint (minted none) false)
 (outcome polling (goes-on) false)          ; the polling service (POLL-04)
-(outcome entry-note (named) false)         ; the project's view names a wrongly shaped pollTokens entry
+(outcome entry-note (named) false)         ; the project's view names a wrongly shaped hostTokens entry
 (outcome refresh (replaced kept) (and in-run (not stops) (or mounted gcp-kind)))
 (outcome save (refused) false)
 ; The run's GitHub side (the github plugin).
@@ -209,7 +209,7 @@
 
 ; --- Plugins › token-auth --------------------------------------------------------------------------------
 
-(clause TOK-01@f155ed0f5787 tok-on (token-auth runs))
+(clause TOK-01@b68300b58504 tok-on (token-auth runs))
 (not-modelled TOK-02@a54a49bc0b7f "where a token is minted and from what: a standalone fact (SEC-09), no outcome of a configuration")
 (not-modelled TOK-03@ee992b63e672 "the shape of a list of entries; a run's refusal of another is TOK-66's (the situation's entries-wrong), a view's TOK-63's (poll-wrong), the role form's TOK-65's")
 (clause TOK-66@a9c22b8c5145 stop-entries (run-stops yes))
@@ -248,13 +248,14 @@
 (clause TOK-40@f5413e4565a3 (and in-run gh-kind contents-write (not perms-wrong) (not allowed)) (push-paths none))
 (clause TOK-61@a3a04dd9889e (and in-run gh-kind contents-write (not perms-wrong) denied) (denied-paths patterns))
 (clause TOK-61@a3a04dd9889e (and in-run gh-kind contents-write (not perms-wrong) (not denied)) (denied-paths none))
-(clause TOK-54@340da6009af0 (and in-view grouped) (takes-poll yes))
-(clause TOK-54@340da6009af0 (and in-view (not grouped)) (takes-poll no))
-(clause TOK-56@7b8186ccd465 (and in-view gh-ok has-repo) (gh-answer token) (gh-scope repo))
-(clause TOK-57@2ef3a2d2184c saves-poll-wrong (save refused))
-(clause TOK-63@1f9584456627 (and in-view poll-gh-wrong) (view-mint none))
-(clause TOK-63@1f9584456627 (and in-view poll-gcp-wrong) (gcp-mint none))
-(clause TOK-63@1f9584456627 (and in-view poll-wrong) (polling goes-on) (entry-note named))
+(clause TOK-54@81fd9789949e (and in-view grouped) (takes-poll yes))
+(clause TOK-54@81fd9789949e (and in-view (not grouped)) (takes-poll no))
+(clause TOK-56@6c1fa3a6b6f8 (and in-view gh-ok has-repo) (gh-answer token) (gh-scope repo))
+(clause TOK-57@ddb4d7d3f745 saves-poll-wrong (save refused))
+(clause TOK-63@65897b522b3c (and in-view poll-gh-wrong) (view-mint none))
+(clause TOK-63@65897b522b3c (and in-view poll-gcp-wrong) (gcp-mint none))
+(clause TOK-63@65897b522b3c (and in-view poll-wrong) (polling goes-on) (entry-note named))
+(not-modelled TOK-72@5fceab5512db "a retired setting name ignored (as GH-20): no outcome of the model, whose entries are hostTokens'")
 (clause TOK-65@2dba8a01452f saves-role-wrong (save refused))
 (clause TOK-27@6720359216de (and in-run gcp-kind) (gcp-tools in))
 (clause TOK-28@014bf773b969 (and gcp-kind (not gcp-fails)) (gcp-answer token) (gcp-mint minted))
@@ -267,7 +268,7 @@
 ; --- Plugins › token-auth › Choosing a role's GitHub permissions ------------------------------------------
 
 (clause TOK-41@9c1424b340f2 (= sheet role-sheet) (form-asks yes))
-(clause TOK-70@4f7012174910 (= sheet group-sheet) (form-asks no) (form-lists own))
+(clause TOK-70@d05b3cfa0b0f (= sheet group-sheet) (form-asks no) (form-lists own))
 (clause TOK-42@e1a9eb15a6bf (= sheet role-sheet) (form-lists union))
 (clause TOK-43@41ba0f274566 (and form saved) (form-boxes saved))
 (clause TOK-44@5755eee1f604 (and (= sheet role-sheet) lacking) (form-mark repos))
@@ -283,7 +284,7 @@
 (clause TOK-51@40a8709fa05a (and form (not form-contents-write)) (allowed-shown no))
 (clause TOK-62@6f5e6ae130af (and form form-contents-write) (denied-shown yes))
 (clause TOK-62@6f5e6ae130af (and form (not form-contents-write)) (denied-shown no))
-(clause TOK-64@60829b99055f (and (= sheet group-sheet) form-contents-write) (paths-note shown))
+(clause TOK-64@e55185044a23 (and (= sheet group-sheet) form-contents-write) (paths-note shown))
 
 ; --- Plugins › github ------------------------------------------------------------------------------------
 
@@ -294,13 +295,13 @@
 (not-modelled GH-05@d3e2bf323656 "a later change of the token: timing, no outcome of the model")
 (clause GH-06@f60da8dd924c (and mounted https) (git-repo token))
 (clause GH-07@225f85e2474b mounted (git-other all-token))
-(not-modelled GH-08@77ff3957daad "the base of a pull request gh opens: no outcome of the model")
+(not-modelled GH-08@8fce0a3e465c "the base of a pull request gh opens: no outcome of the model")
 (clause GH-09@28248afe4ca5 mounted (brief granted))
 (clause GH-10@9021392b7546 mounted (brief-ci yes))
 (clause GH-23@9e8ac41bd845 (and mounted granted-write) (brief-file-issue yes))
 (clause GH-11@eeaf5d952943 (and in-run github-on (not gh-kind))
   (gh-mount none) (gh-login nothing) (git-repo none) (git-other none) (brief nothing) (brief-ci no) (brief-file-issue no))
-(clause GH-12@6ab24aaf87ff (and github-on on-github view-token (not api-error)) (view-lists yes))
+(clause GH-12@681fe60ca797 (and github-on on-github view-token (not api-error)) (view-lists yes))
 (clause GH-13@17df30904a0a (and github-on on-github view-token (not api-error)) (branches listed))
 (not-modelled GH-14@439cda592385 "a pull request's CI status from its checks: a fact of one pull request, no outcome of the model")
 (clause GH-15@5cf27f6b98db (and github-on on-github view-token (not api-error)) (merged listed))
@@ -312,14 +313,15 @@
   (view-lists no) (branches cannot) (view-note no-token))
 (clause GH-24@22be725a1b80 (and in-view github-on (not has-repo)) (view-lists no) (branches none) (view-note none))
 (clause GH-25@e0852ac6a5b7 (and in-view github-on api-error) (view-lists no) (branches cannot) (view-note api-error))
+(not-modelled GH-26@1cabefdeae81 "which polling actions the plugin registers for the orchestrator: a standalone fact; what they do is the orchestrator model's (ORC-181..ORC-189)")
 
 ; --- SECURITY.md: Plugins › token-auth, › github ----------------------------------------------------------
 
 (not-modelled TOK-18@e7a55a21bf38 "where a run's token files are and who may read them: a standalone fact")
-(clause TOK-55@5ff4f9928f0c in-run (takes-poll no))
-(clause TOK-55@5ff4f9928f0c in-view (takes-role no))
+(clause TOK-55@adc544f68573 in-run (takes-poll no))
+(clause TOK-55@adc544f68573 in-view (takes-role no))
 (clause TOK-58@b24cb650736b (and in-view gh-kind has-repo (not poll-gh-wrong) kept-fresh) (view-mint reused))
 (clause TOK-58@b24cb650736b (and in-view gh-kind has-repo (not poll-gh-wrong) (not kept-fresh)) (view-mint minted))
 (not-modelled TOK-59@f7484acfee42 "what an answer holds (a token alone), not whether there is one")
 (not-modelled SEC-35@b9da2aa90450 "what an answer to a host request holds (a host name alone), not whether there is one")
-(clause GH-22@8bb73de38917 gh-registered (mount-from run-tokens))
+(clause GH-22@f0a5465484bf gh-registered (mount-from run-tokens))

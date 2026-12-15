@@ -83,7 +83,9 @@
 (declare-const role-tb Target)
 (declare-const rtb Bool)         ; the project's `roleTargetBranch` (default true)
 (assert (=> (not pfile) rtb))
-(define-fun role-target () Bool (and rtb (not (= role-tb tb-unset))))   ; the target is the role's
+(declare-const run-target Bool)  ; the run is given a target branch of its own (run.sh --target, SET-76)
+(define-fun role-target () Bool (and (not run-target) rtb (not (= role-tb tb-unset))))   ; the target is the role's
+(define-fun given-target () Bool (or run-target role-target))   ; the target is a named branch, not the default
 
 (declare-const base-set Bool)    ; the project's git-workspace `baseBranch`
 (declare-const name-set Bool)    ; the group's git-workspace `userName` / `userEmail`
@@ -141,7 +143,7 @@
 (outcome kept (settings) false)
 (outcome image (in out) true)
 
-(outcome target (role repo-default) true)
+(outcome target (given role repo-default) true)
 (outcome target-var (handed none) true)
 (outcome target-name (expanded) false)
 (outcome target-required (no) false)
@@ -191,24 +193,25 @@
 
 ; --- Settings › Target branch -----------------------------------------------------------------------------
 
-(clause SET-13@5f9845246a54 role-target (target role))
-(clause SET-13@5f9845246a54 (= role-tb tb-unset) (target repo-default))
-(clause SET-37@7200723e2345 role-target (target-var handed))
-(clause SET-37@7200723e2345 (not role-target) (target-var none))
-(clause SET-15@888e8a66d0d6 (and has-repo pr role-target) (pr-base target))
-(clause SET-15@888e8a66d0d6 (and has-repo pr (not role-target)) (pr-base repo-default))
+(clause SET-13@db128b4e622d role-target (target role))
+(clause SET-13@db128b4e622d (and (not run-target) (= role-tb tb-unset)) (target repo-default))
+(clause SET-76@9dee46c0ab54 run-target (target given))
+(clause SET-37@4d62a8ccb29f given-target (target-var handed))
+(clause SET-37@4d62a8ccb29f (not given-target) (target-var none))
+(clause SET-15@6a87a64daa11 (and has-repo pr given-target) (pr-base target))
+(clause SET-15@6a87a64daa11 (and has-repo pr (not given-target)) (pr-base repo-default))
 (clause SET-16@b72f0a59503c (and role-target (= role-tb tb-braced) gw-runs) (target-name expanded))
 (clause SET-38@7eaa74556579 (and role-target (= role-tb tb-braced)) (target-required no))
-(clause SET-17@3ec9713de153 (not rtb) (target repo-default))
+(clause SET-17@a02827d33848 (and (not rtb) (not run-target)) (target repo-default))
 
 ; --- Settings › Plugin settings ---------------------------------------------------------------------------
 
 (not-modelled SET-19@551d778e4e19 "the shape of a token entry: the tokens' model's (TOK-03, TOK-38)")
 (not-modelled SET-65@a94b65fe03b0 "the shape of a token entry: the tokens' model's (TOK-03, TOK-38)")
-(clause SET-20@ef72fe6bbbd4 (and has-repo new-branch gw-runs run-base) (cut run-base))
-(clause SET-20@ef72fe6bbbd4 (and has-repo new-branch gw-runs (not run-base) base-set) (cut base))
-(clause SET-20@ef72fe6bbbd4 (and has-repo new-branch gw-runs (not run-base) (not base-set) role-target (= role-tb tb-plain)) (cut target))
-(clause SET-20@ef72fe6bbbd4 (and has-repo new-branch gw-runs (not run-base) (not base-set) (not (and role-target (= role-tb tb-plain))))
+(clause SET-20@ac2564979f06 (and has-repo new-branch gw-runs run-base) (cut run-base))
+(clause SET-20@ac2564979f06 (and has-repo new-branch gw-runs (not run-base) base-set) (cut base))
+(clause SET-20@ac2564979f06 (and has-repo new-branch gw-runs (not run-base) (not base-set) (or run-target (and role-target (= role-tb tb-plain)))) (cut target))
+(clause SET-20@ac2564979f06 (and has-repo new-branch gw-runs (not run-base) (not base-set) (not (or run-target (and role-target (= role-tb tb-plain)))))
   (cut origin-head))
 (clause SET-21@b0f5c52596e6 (and gw-runs (not (= bg bg-off))) (guard on))
 (not-modelled SET-39@4deac610273c "a guardrail's bypass (SEC-21): no outcome of the configuration")

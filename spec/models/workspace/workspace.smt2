@@ -131,7 +131,7 @@
 (clause GW-06@364fcd3150e9 (and gw-on (not group-name) (not group-prefix)) (identity agent))
 (clause GW-07@9403992d9521 (and gw-on repo (not run-branch) resumed own-there) (branch resumed) (resume-brief given))
 (clause GW-20@34e87cfb0d1c (and gw-on repo (not run-branch) resumed (not own-there)) (branch fresh))
-(not-modelled GW-08@ca9097cd6483 "what the briefing says, a standalone fact: no choice that can conflict")
+(not-modelled GW-08@576b63ff25b4 "what the briefing says, a standalone fact: no choice that can conflict")
 (clause GW-09@9e66f3d4ac23 (and gw-on gw-cuts (not run-base) (not base-set) (not target-placeholder)) (cut-from target))
 (clause GW-09@9e66f3d4ac23 (and gw-on gw-cuts (not run-base) (not base-set) target-placeholder) (cut-from default))
 (clause GW-21@9d409c0ba58e (and gw-on gw-cuts (not run-base) base-set) (cut-from base))

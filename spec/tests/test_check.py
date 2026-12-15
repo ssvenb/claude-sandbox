@@ -1,6 +1,6 @@
-"""The requirements' model check (spec/check.py): SPEC-01..SPEC-38, on small models of their own, and the
+"""The requirements' model check (spec/check.py): SPEC-01..SPEC-38 and SPEC-43..SPEC-45, on small models of their own, and the
 installer's, sessions', image build's, configuration's, agent settings', polling model's, tokens',
-upstream-proxy's, agents', chat bridge's, orchestrator's, example roles' and gcp-vm's models on the repository's REQUIREMENTS.md and SECURITY.md."""
+upstream-proxy's, agents', chat bridge's, orchestrator's, example roles', gcp-vm's, dev-server's, the workspace plugins' and the small plugins' models on the repository's REQUIREMENTS.md and SECURITY.md."""
 import importlib.util
 import os
 import re
@@ -278,6 +278,43 @@ def test_spec_38_the_gcp_vm_model_names_the_gcp_vm_sections():
     ]
 
 
+def test_spec_43_the_dev_server_model_names_the_dev_server_sections():
+    m, errors = check.read_model(SPEC / "models/dev-server/dev-server.smt2", "dev-server.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == [
+        "REQUIREMENTS.md: Plugins › dev-server",
+        "REQUIREMENTS.md: Plugins › dev-server › In the sandbox",
+        "REQUIREMENTS.md: Plugins › dev-server › The demo container",
+        "REQUIREMENTS.md: Plugins › dev-server › Which roles get a demo",
+        "REQUIREMENTS.md: Plugins › dev-server › One demo per branch",
+        "REQUIREMENTS.md: Plugins › dev-server › Host access",
+        "SECURITY.md: Plugins › dev-server",
+    ]
+
+
+def test_spec_44_the_workspace_model_names_the_workspace_plugins_sections():
+    m, errors = check.read_model(SPEC / "models/workspace/workspace.smt2", "workspace.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == [
+        "REQUIREMENTS.md: Plugins › git-workspace",
+        "REQUIREMENTS.md: Plugins › vs-code",
+        "REQUIREMENTS.md: Plugins › project-setup",
+    ]
+
+
+def test_spec_45_the_small_plugins_model_names_the_small_plugins_sections():
+    m, errors = check.read_model(SPEC / "models/small-plugins/small-plugins.smt2", "small-plugins.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == [
+        "REQUIREMENTS.md: Plugins › ca-certs",
+        "REQUIREMENTS.md: Plugins › netbird",
+        "REQUIREMENTS.md: Plugins › agent-status",
+        "REQUIREMENTS.md: Plugins › data-mounts",
+        "REQUIREMENTS.md: Plugins › virtualization",
+        "SECURITY.md: Plugins › virtualization",
+    ]
+
+
 def test_spec_30_the_authentications_model_names_the_authentications_sections():
     m, errors = check.read_model(SPEC / "models/authentications/authentications.smt2", "authentications.smt2")
     assert not errors
@@ -495,6 +532,21 @@ def test_the_example_roles_model_passes_on_the_repositorys_requirements(capsys):
 def test_the_gcp_vm_model_passes_on_the_repositorys_requirements(capsys):
     assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
     assert "spec/models/gcp-vm/gcp-vm.smt2: " in capsys.readouterr().out
+
+
+def test_the_dev_server_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/dev-server/dev-server.smt2: " in capsys.readouterr().out
+
+
+def test_the_workspace_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/workspace/workspace.smt2: " in capsys.readouterr().out
+
+
+def test_the_small_plugins_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/small-plugins/small-plugins.smt2: " in capsys.readouterr().out
 
 
 def test_the_authentications_model_passes_on_the_repositorys_requirements(capsys):

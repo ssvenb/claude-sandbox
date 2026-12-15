@@ -268,17 +268,29 @@ class Sandbox:
         they bring), as the boot's agent stage does. Its briefing is open: AGENT_PROMPT_FILE."""
         prompt = self.tmp / "prompt"
         prompt.write_text("")
+        lib = container_lib(self.tmp, env.pop("PLUGIN_ROOT", REPO / "plugins"), env.pop("AGENT_ROOT", REPO / "agents"))
         script = f"""set -e
-. "{REPO}/src/interfaces/plugin/container/plugins.sh"
-. "{REPO}/src/interfaces/agent/container/agents.sh"
+. "{lib}/interfaces/plugin/container/plugins.sh"
+. "{lib}/interfaces/agent/container/agents.sh"
 {snippet}
 """
-        base = {"PLUGIN_ROOT": REPO / "plugins", "AGENT_ROOT": REPO / "agents", "SANDBOX_LIB": REPO / "src",  # the container's
-                "AGENT_PROMPT_FILE": prompt}
+        base = {"SANDBOX_LIB": lib, "AGENT_PROMPT_FILE": prompt}  # the container's
         done = subprocess.run(["sh", "-c", script], env=self._env({**base, **env}),
                               capture_output=True, text=True, timeout=30,
                               start_new_session=True)
         return Run(done.returncode, done.stdout, done.stderr, prompt=prompt.read_text())
+
+
+def container_lib(tmp: Path, plugins: Path, agents: Path) -> Path:
+    """A copy of src/ for $SANDBOX_LIB whose container interfaces look in `plugins` and `agents`
+    instead of /opt/plugins and /opt/agents, which no variable changes (#384)."""
+    lib = Path(tmp) / f"lib-{abs(hash((str(plugins), str(agents))))}"
+    if not lib.exists():
+        shutil.copytree(REPO / "src", lib, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        for name in ("plugin/container/plugins.sh", "agent/container/agents.sh"):
+            f = lib / "interfaces" / name
+            f.write_text(f.read_text().replace("/opt/plugins", str(plugins)).replace("/opt/agents", str(agents)))
+    return lib
 
 
 class FakeDocker:

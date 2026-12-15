@@ -13,9 +13,8 @@ SANDBOX_LIB="${SANDBOX_LIB:-/usr/local/lib/sandbox}"
 # shellcheck source=src/services/credproxy/container/credential-proxy.sh
 . "$SANDBOX_LIB/services/credproxy/container/credential-proxy.sh"
 
-AGENT_ROOT="${AGENT_ROOT:-/opt/agents}"
 AGENT="${AGENT:-claude}"
-AGENT_DIR="$AGENT_ROOT/$AGENT"
+AGENT_DIR="/opt/agents/$AGENT"
 export AGENT AGENT_DIR
 
 [ -f "$AGENT_DIR/agent.json" ] || {

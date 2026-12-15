@@ -100,7 +100,7 @@ why() {
     curl) echo "downloading uv (and what a driver's install hook downloads) when missing" ;;
     docker) echo "sandboxes are containers" ;;
     python3) echo "install.sh and the host services run on it" ;;
-    sysbox-runc) echo "the permissions plugin's docker option runs sandboxes under it" ;;
+    sysbox-runc) echo "the virtualization plugin's docker option runs sandboxes under it" ;;
     *) echo "below 40GB (in $daemon_json), nearly every session start rebuilds the image from scratch" ;;
   esac
 }
@@ -112,12 +112,11 @@ for cmd in $TOOLS; do have "$cmd" && ok "$cmd"; done
 for gap in ${MISSING[@]+"${MISSING[@]}"}; do warn "$gap is missing: $(why "$gap")."; done
 for gap in ${LACKING[@]+"${LACKING[@]}"}; do warn "$gap is not set up: $(why "$gap")."; done
 if have sysbox-runc && have docker && ! sysbox_registered; then
-  warn "sysbox-runc is installed but this Docker daemon does not list it as a runtime: the permissions plugin's docker option will refuse to start. Docker Desktop's daemon cannot use it; use Docker Engine on this host, or switch the permissions plugin's docker option off in your projects."
+  warn "sysbox-runc is installed but this Docker daemon does not list it as a runtime: the virtualization plugin's docker option will refuse to start. Docker Desktop's daemon cannot use it; use Docker Engine on this host, or switch the virtualization plugin's docker option off in your projects."
 fi
 if have docker && have python3 && ! host_info >/dev/null; then
   warn "docker is installed but its daemon does not answer: start it, and run $host_hint (it sets up claude-sandbox's Docker broker for you)."
 fi
-have flock || warn "flock (util-linux) is missing: the credential proxy (upstream-proxy, the claude agent) needs it."
 [ ${#MISSING[@]} = 0 ] || missing_said "${MISSING[*]}"
 if [ ${#LACKING[@]} -gt 0 ]; then
   warn "To set up ${LACKING[*]}, run: $host_hint"

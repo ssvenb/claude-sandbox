@@ -6,7 +6,7 @@ import socket
 import shutil
 import subprocess
 
-from support.harness import REPO
+from support.harness import REPO, container_lib
 
 DRIVER = REPO / "src/interfaces/driver/container"
 
@@ -23,6 +23,23 @@ def test_stages_run_in_the_order_the_host_resolved(sb):
     assert run.prompt == f"b:{root}/b\na:{root}/a\n"
     assert run.out == "a=1 b=1 after=unset\n"   # sourced: exports reach the rest of the boot
     assert "Unknown plugin 'ghost'" in run.err
+
+
+def test_PLUGIN_ROOT_and_AGENT_ROOT_in_the_containers_environment_are_ignored(sb):
+    """#384: the shipped interfaces look in /opt/plugins and /opt/agents only, whatever these name."""
+    other = sb.tmp / "other"
+    (other / "p").mkdir(parents=True)
+    (other / "p/agent-init.sh").write_text("echo loaded\n")
+    (other / "a").mkdir()
+    (other / "a/agent.json").write_text("{}")
+    env = sb._env({"SANDBOX_LIB": REPO / "src", "PLUGIN_ROOT": other, "AGENT_ROOT": other,
+                   "ENABLED_PLUGINS": "p", "CREDENTIAL_PROXY_ROOT": sb.tmp / "absent"})
+    plugin = subprocess.run(["sh", "-c", f'. "{REPO}/src/interfaces/plugin/container/plugins.sh"\n'
+                             'plugin_run_stage agent-init'], env=env, capture_output=True, text=True)
+    assert "loaded" not in plugin.stdout and "Unknown plugin 'p'" in plugin.stderr
+    agent = subprocess.run(["sh", "-c", f'. "{REPO}/src/interfaces/agent/container/agents.sh"'],
+                           env={**env, "AGENT": "a"}, capture_output=True, text=True)
+    assert agent.returncode == 1 and "no manifest at /opt/agents/a/agent.json" in agent.stderr
 
 
 def test_settings_fragments_of_enabled_plugins(sb):
@@ -119,7 +136,7 @@ def boot(sb, stage, **env):
     (sb.tmp / "work").mkdir(exist_ok=True)
     script = (DRIVER / f"{stage}.sh").read_text().replace("/workspace", f"{sb.tmp}/work")
     done = subprocess.run(["sh", "-c", f"set -e\n{script}"], capture_output=True, text=True,
-                          env=sb._env({"SANDBOX_LIB": REPO / "src", "PLUGIN_ROOT": plugins, "AGENT_ROOT": agents, "AGENT": "a",
+                          env=sb._env({"SANDBOX_LIB": container_lib(sb.tmp, plugins, agents), "AGENT": "a",
                                        "ENABLED_PLUGINS": "two one", "CREDENTIAL_PROXY_ROOT": sb.tmp / "absent", **env}))
     assert done.returncode == 0, done.stderr
     return log.read_text().splitlines()

@@ -24,7 +24,7 @@ sums them up.
    v
  2. ACCEPTANCE TESTS  (on the requirements engineer's branch)
 +------------------+   one test per added or changed requirement, through the interface it
-| quality-engineer |   names; only **/acceptance/** and .github/workflows/**
+| quality-engineer |   names; only **/acceptance/** and .github/**
 +------------------+
    |
    |  pushes; CI runs the changed acceptance folders: each test must fail, on an assertion
@@ -74,7 +74,7 @@ sums them up.
 ## Questions along the way
 
 ```
-coder ---- question about an acceptance test or a workflow ----> lead ----> quality-engineer
+coder ---- question about an acceptance test or .github/ ------> lead ----> quality-engineer
   ^                                                                               |
   +-------------- answer (and its new head commit, if it changed them) -----------+
 

@@ -102,9 +102,10 @@ def sign_in(name: str, env=None) -> str:
         raise HookFailed(f"{' '.join(command)} gave no link:\n{out[-2000:]}")
 
 
-def sign_in_code(name: str, code: str, env=None) -> None:
+def sign_in_code(name: str, code: str, env=None) -> str:
     """Hands the agent's sign-in under way the code its page showed: it signs in with it, then the
-    agent's own follow-up runs (after_sign_in); or it says why not."""
+    agent's own follow-up runs (after_sign_in); or it says why not. Signed in, what failed of the
+    follow-up ("" where nothing did), for the user to be warned of (WEB-277)."""
     if not isinstance(code, str) or not code.strip():
         raise HookFailed("no code")
     with _lock:
@@ -118,7 +119,7 @@ def sign_in_code(name: str, code: str, env=None) -> None:
         raise HookFailed("the sign-in did not finish") from None
     if proc.returncode:
         raise HookFailed(out.rsplit(">", 1)[-1].strip() or "the sign-in failed")
-    after_sign_in(name, env)
+    return _after_sign_in(name, env)[1]
 
 
 def after_sign_in(name: str, env=None) -> bool:
@@ -126,15 +127,21 @@ def after_sign_in(name: str, env=None) -> bool:
     for the runs still going), if it registered any. Whether they ran and succeeded; signed in all the
     same either way. One that failed is reported on stderr (the driver's log) as "<agent>: why"
     (AGT-81)."""
+    return _after_sign_in(name, env)[0]
+
+
+def _after_sign_in(name: str, env=None) -> tuple[bool, str]:
+    """after_sign_in's: whether the hooks ran and succeeded, and what it reported of one that failed ("")."""
     env = dict(os.environ if env is None else env)
     found = _manifest(name, env)
     if found is None:
-        return False
+        return False, ""
     code, why = _hook(found[0], env, "after_sign_in")
+    failed = ""
     if code not in (0, hooks.NONE):
-        print(f"{name}: the after-sign-in hook failed: "
-              + (why.splitlines() or ["no reason given"])[-1], file=sys.stderr)
-    return code == 0
+        failed = f"{name}: the after-sign-in hook failed: " + (why.splitlines() or ["no reason given"])[-1]
+        print(failed, file=sys.stderr)
+    return code == 0, failed
 
 
 def _hook(directory: Path, env: dict, hook: str, *args: str) -> tuple[int, str]:

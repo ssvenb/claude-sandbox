@@ -308,7 +308,6 @@
 (not-modelled GH-17@78646e97a7dd "what closing a pull request does: no outcome of the model")
 (not-modelled GH-18@480d3a3735b8 "how often the sources are polled: timing, no outcome of the model")
 (not-modelled GH-19@efba115cce97 "the role an issue's Resolve runs as: a setting of this machine, no outcome of the model")
-(not-modelled GH-20@40142a310d08 "a retired setting ignored: no outcome of the model")
 (clause GH-21@c0a48adc0187 (and in-view github-on has-repo (not view-token))
   (view-lists no) (branches cannot) (view-note no-token))
 (clause GH-24@22be725a1b80 (and in-view github-on (not has-repo)) (view-lists no) (branches none) (view-note none))

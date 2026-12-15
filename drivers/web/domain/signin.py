@@ -26,7 +26,8 @@ def sign_in(agent):
 
 
 def sign_in_code(agent, code):
-    """The code that page ended on, for the sign-in under way; the agent's follow-up runs after it."""
+    """The code that page ended on, for the sign-in under way; the agent's follow-up runs after it:
+    what failed of it ("" where nothing did)."""
     return _answer(agents.sign_in_code, agent, code)
 
 

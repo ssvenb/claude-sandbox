@@ -46,9 +46,11 @@
 (declare-const path-listed Bool)  ; its path lies under a prefix of `allowPaths` (UPX-18)
 (declare-const dot Bool)          ; its path has a `.` or `..` segment (UPX-19)
 (declare-const big Bool)          ; its body is larger than `maxBodyBytes`
+(declare-const cut Bool)          ; its body ends before its Content-Length, or its chunked body is framed wrong or ends early
 (declare-const cred-fails Bool)   ; the credential cannot be read, or its token obtained, for this request
 (declare-const unreachable Bool)  ; the upstream cannot be reached, or sends nothing within the time-out
 (declare-const redirect Bool)     ; the upstream answers with a 3xx
+(declare-const env-proxy Bool)    ; the proxy's environment names a proxy (HTTP(S)_PROXY) for the upstream, NO_PROXY not naming it
 
 (define-fun named () Bool (not (= cred c-none)))
 (define-fun cred-bad () Bool
@@ -72,8 +74,9 @@
 (define-fun lists () Bool (or methods-set paths-set))
 (define-fun permitted () Bool
   (and (not dot) (or (not methods-set) method-listed) (or (not paths-set) path-listed)))
-; A request the proxy relays: permitted, within its size, its credential at hand (UPX-16, UPX-33, UPX-34).
-(define-fun relayed () Bool (and request permitted (not big) (not cred-fails)))
+; A request the proxy relays: permitted, within its size, its body whole, its credential at hand
+; (UPX-16, UPX-33, UPX-40, UPX-34).
+(define-fun relayed () Bool (and request permitted (not big) (not cut) (not cred-fails)))
 
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
 
@@ -94,17 +97,19 @@
 (outcome mint-with (credential-file adc) (and up gcp)) ; what a GCP token is minted with
 (outcome downscoped (yes) false)                       ; a GCP token exchanged through its access boundary
 (outcome allowlist (passes refuses) request)           ; the route's method and path rules on the request
-(outcome answer (upstreams r403 r413 r502) request)    ; what the client gets: the upstream's answer, or the proxy's
+(outcome answer (upstreams r400 r403 r413 r502) request)    ; what the client gets: the upstream's answer, or the proxy's
 (outcome sent (key-in-header key-bearer token-bearer nothing) relayed) ; the credential the upstream gets
 (outcome own-auth (dropped) false)                     ; the request's own Authorization, api-key, x-api-key, Host
 (outcome host (upstream) false)                        ; where the request and credential go
 (outcome follows (no) false)                           ; whether the proxy follows a 3xx
+(outcome body (whole) false)                           ; what of the request's body the upstream gets
+(outcome via (host-proxy) false)                       ; what the relayed request goes through
 
 ; --- REQUIREMENTS.md: Plugins › upstream-proxy -----------------------------------------------------------
 
 (clause UPX-01@c03e807804ea has-routes (plugin runs))
-(clause UPX-02@073a4dfd9af5 (not has-routes) (plugin idle) (proxy none))
-(clause UPX-32@f968689723b1 (and runs grants) (startup stops) (proxy none))
+(clause UPX-02@37743a75e8c6 (not has-routes) (plugin idle) (proxy none))
+(clause UPX-32@299663d17bfa (and runs grants) (startup stops) (proxy none))
 (clause UPX-31@d09fbef13c66 (and runs routes-bad) (startup stops))
 (clause UPX-03@498ce0d63c52 up (sockets read-only))
 (clause UPX-04@f369d6225995 (and relayed (= cred c-api-key) header-set) (sent key-in-header))
@@ -133,11 +138,14 @@
 (not-modelled UPX-18@d2f823da8bb7 "what UPX-16's 'lies under a prefix' means: the situation's path-listed")
 (clause UPX-19@3a25109e2460 (and request dot) (allowlist refuses) (answer r403))
 (clause UPX-33@30b8eb4b577e (and request permitted big) (answer r413))
-(clause UPX-34@0e82fadc0b67 (and request permitted (not big) cred-fails) (answer r502))
+(clause UPX-39@9aaa88619bae relayed (body whole))
+(clause UPX-40@35891e6161b0 (and request permitted (not big) cut) (answer r400))
+(clause UPX-34@0e82fadc0b67 (and request permitted (not big) (not cut) cred-fails) (answer r502))
 (clause UPX-35@b460c03e0306 (and relayed unreachable) (answer r502))
 (clause UPX-20@890df13fcb26 relayed (host upstream))
 (clause UPX-38@2641989f706f (and relayed (not unreachable)) (answer upstreams))
 (clause UPX-21@608ca1d5c30c (and relayed redirect) (follows no))
+(clause UPX-41@404b9854a034 (and relayed env-proxy) (via host-proxy))
 (clause UPX-24@5a32cdac32ed (and up (not running)) (proxy started))
 (clause UPX-24@5a32cdac32ed (and up running) (proxy shared))
 (clause UPX-24@5a32cdac32ed (and up (not others-at-end)) (at-end stops-proxy))

@@ -6,8 +6,8 @@
 ;
 ; A situation is one event (`ev`) and what it meets: the install hook's run, a build in web/, a start
 ; of serve.sh, one request to the running server, a start of serve-oauth.py or the end of one of its
-; two children, one sign-in check of the dashboard, a click on the VS Code button, a session's page
-; going away, a run's last session deleted, a run's VS Code server started, and one request to the
+; two children, one sign-in check of the dashboard, a sign-in on the dashboard that succeeded, a
+; click on the VS Code button, a session's page going away, a run's last session deleted, a run's VS Code server started, and one request to the
 ; development server. The server's own start (its flags and checks) stays in the situation of a
 ; request, as the start that succeeded. Where a server "listens" on what, the model decides only for a
 ; start that went on (WEB-02, WEB-03, WEB-144, WEB-255 against the stops of WEB-08, WEB-245, WEB-13,
@@ -29,7 +29,7 @@
 
 ; --- the situation ---------------------------------------------------------------------------------------
 
-(declare-datatype Ev ((e-install) (e-build) (e-serve) (e-request) (e-oauth) (e-oauth-end) (e-check)
+(declare-datatype Ev ((e-install) (e-build) (e-serve) (e-request) (e-oauth) (e-oauth-end) (e-check) (e-signed-in)
                       (e-click) (e-leave) (e-delete) (e-vsc-start) (e-dev)))
 (declare-const ev Ev)
 
@@ -74,13 +74,15 @@
 
 ; A start of serve-oauth.py, and the end of one of its children.
 (declare-const host-given Bool)   ; --host NAME
-(declare-const bad-arg Bool)      ; an argument before -- that is none of --host, --port, --domain with its value
-(declare-const override Bool)     ; an argument after --, or an OAUTH2_PROXY_* variable, of those SEC-77 names
+(declare-const bad-arg Bool)      ; an argument before -- that is none of --host, --port, --domain, --tls-cert, --tls-key with its value
+(declare-const tls Bool)          ; both --tls-cert FILE and --tls-key FILE
+(declare-const tls-half Bool)     ; only one of --tls-cert and --tls-key
+(declare-const override Bool)     ; an argument after --, or an OAUTH2_PROXY_* variable, that SEC-77 does not allow
 (declare-const proxy-installed Bool) ; oauth2-proxy is installed
 (declare-const secrets-set Bool)  ; the three variables of WEB-16 are set
 (declare-const oport-given Bool)  ; serve-oauth.py's --port
 (declare-const upstream-env Bool) ; SANDBOX_WEB_UPSTREAM_PORT is set
-(declare-const extra-args Bool)   ; arguments after -- that SEC-77 does not refuse
+(declare-const extra-args Bool)   ; arguments after --, all of them of those SEC-77 allows
 (declare-const by-signal Bool)    ; the child that ended was ended by a signal
 
 ; The dashboard's sign-in check.
@@ -88,6 +90,8 @@
 (declare-datatype Res ((r-in) (r-out) (r-unknown)))   ; claude auth status: 0, another status, no answer
 (declare-const res Res)
 (declare-const declined Bool)     ; the user answered Not now in this browser since a check last found Claude signed in
+; A sign-in on the dashboard that succeeded, its agent's after-sign-in hooks run (AGT-78).
+(declare-const hook-fails Bool)   ; an after-sign-in hook failed (AGT-81)
 
 ; VS Code.
 (declare-const vsc-error Bool)    ; the run's VS Code server answers the page's first request with an error
@@ -126,13 +130,14 @@
 (assert (=> request (and (not sh-stops) (not bind-refused) (not projects-other))))
 ; serve-oauth.py's server: on 127.0.0.1, with --allow-host NAME.
 (assert (=> subdomains (and (not off-lo) (not bind-given) allow-given)))
+(assert (not (and tls tls-half)))
 
 (define-fun accepted () Bool
   (or (= hk hk-local) (and (= hk hk-machine) off-lo) (= hk hk-listed) (= hk hk-under) (= hk hk-demo)))
 (define-fun relayed () Bool (and request subdomains (= hk hk-demo)))   ; WEB-20, WEB-22: before the guard
 (define-fun passes () Bool (and request (not relayed) accepted (not origin-bad)))
 
-(define-fun stop247 () Bool (or (not host-given) bad-arg))
+(define-fun stop247 () Bool (or (not host-given) bad-arg tls-half))
 (define-fun stop248 () Bool (and (not proxy-installed) (not stop247) (not override)))
 (define-fun stop256 () Bool (and (not secrets-set) (not stop247) (not override) proxy-installed))
 (define-fun oauth-runs () Bool (and oauth (not stop247) (not override) proxy-installed secrets-set))
@@ -165,6 +170,7 @@
 (outcome oauth-servers (started none) oauth)                         ; what serve-oauth.py starts
 (outcome oauth-exit (s1 s2) (and oauth (not oauth-runs)))            ; its exit status when it stops
 (outcome proxy-port (p4180 given) oauth-runs)                        ; oauth2-proxy's port
+(outcome proxy-scheme (https-only) (and oauth-runs tls))             ; what oauth2-proxy serves at its port
 (outcome upstream-port (p8786 env) oauth-runs)                       ; the web UI server's port behind it
 (outcome passed-on (passed) false)                                   ; arguments after -- for oauth2-proxy
 (outcome oauth-end (other-stopped) (= ev e-oauth-end))               ; one child ended: the other
@@ -172,6 +178,8 @@
 (outcome sign-check (runs) false)                                    ; claude auth status asked
 (outcome ask (asks silent) (and checked (not (= res r-in))))         ; the dashboard asks to sign in
 (outcome declined-after (cleared) false)                             ; a Not now forgotten
+(outcome signed-in (kept) (and (= ev e-signed-in) hook-fails))       ; the sign-in, after a hook failed
+(outcome hook-warning (shown) (and (= ev e-signed-in) hook-fails))   ; the dashboard's warning of the failed hook
 (outcome tab (shows-vscode closed) (or (= ev e-click) (and (= ev e-leave) tab-open))) ; the run's VS Code tab
 (outcome tab-per-run (one) false)
 (outcome cleanup (removed) (and (= ev e-delete) server-up))          ; the run's VS Code container and data
@@ -216,13 +224,14 @@
 
 ; --- REQUIREMENTS.md: Web UI › Google sign-in ------------------------------------------------------------
 
-(clause WEB-15@bb1ee697bac8 oauth-runs (oauth-servers started))
-(clause WEB-15@bb1ee697bac8 (and oauth-runs (not upstream-env)) (upstream-port p8786))
-(clause WEB-15@bb1ee697bac8 (and oauth-runs upstream-env) (upstream-port env))
+(clause WEB-15@4d415c6e6fcc oauth-runs (oauth-servers started))
+(clause WEB-15@4d415c6e6fcc (and oauth-runs (not upstream-env)) (upstream-port p8786))
+(clause WEB-15@4d415c6e6fcc (and oauth-runs upstream-env) (upstream-port env))
 (clause WEB-16@eb9cee243383 (and oauth-runs (not oport-given)) (proxy-port p4180))
 (clause WEB-16@eb9cee243383 (and oauth-runs oport-given) (proxy-port given))
-(clause WEB-120@8eeec04fd180 (and oauth-runs extra-args) (passed-on passed))
-(clause WEB-247@6d86ecfea8e3 (and oauth stop247) (oauth-servers none) (oauth-exit s2))
+(clause WEB-120@97a83b5a68e4 (and oauth-runs extra-args) (passed-on passed))
+(clause WEB-276@6c3741bc898a (and oauth-runs tls) (proxy-scheme https-only))
+(clause WEB-247@843fc3e1ce0a (and oauth stop247) (oauth-servers none) (oauth-exit s2))
 (clause WEB-248@9bffdffc6c9c (and oauth stop248) (oauth-servers none) (oauth-exit s1))
 (clause WEB-256@7bd798bd0187 (and oauth stop256) (oauth-servers none) (oauth-exit s2))
 (clause WEB-246@127b0b083d24 (and (= ev e-oauth-end) (not by-signal)) (oauth-end other-stopped) (oauth-end-exit childs))
@@ -230,7 +239,7 @@
 (clause WEB-17@be1cb6bce6fc behind (accounts domain-only))
 (not-modelled WEB-18@91f5b068be56 "how the OAuth client is made in Google's Console, the operator's: no outcome of the model")
 (not-modelled WEB-121@0a6b3230750d "what Google's sign-in does for an Internal consent screen: Google's behaviour, not the model's")
-(not-modelled WEB-19@414424a99d07 "how the operator serves the signed-in UI over HTTPS, a guidance: no outcome of the model")
+(not-modelled WEB-19@3547e7faf27b "how the operator serves the signed-in UI over HTTPS, a guidance: no outcome of the model")
 
 ; --- REQUIREMENTS.md: Web UI › Demo servers behind sign-in -----------------------------------------------
 
@@ -250,6 +259,7 @@
 (clause WEB-49@60781185f714 (and checked (= res r-out) declined) (ask silent))
 (clause WEB-49@60781185f714 (and checked (= res r-in)) (declined-after cleared))
 (clause WEB-250@1b846d00e4db (and checked (= res r-unknown)) (ask silent))
+(clause WEB-277@c1ac89a7d6cc (and (= ev e-signed-in) hook-fails) (signed-in kept) (hook-warning shown))
 
 ; --- REQUIREMENTS.md: Web UI › VS Code -------------------------------------------------------------------
 
@@ -290,7 +300,7 @@
 
 ; --- SECURITY.md: Web UI › Google sign-in ----------------------------------------------------------------
 
-(clause SEC-77@b26abed22e17 (and oauth override) (oauth-servers none) (oauth-exit s2))
+(clause SEC-77@12a979d1677c (and oauth override) (oauth-servers none) (oauth-exit s2))
 
 ; --- SECURITY.md: Web UI › Demo servers behind sign-in ---------------------------------------------------
 

@@ -2,8 +2,9 @@
 ; authentication settings, as clauses "condition over situation variables → outcome values".
 ; FORMAL_MODEL.md says how it is read.
 ;
-; A situation is one of three places the authentication file is read from: the sandbox's run, whichever
-; driver started it; the web UI's settings form; the web UI's menu General. For a run: where the settings
+; A situation is one of four places the authentication file is read from: the sandbox's run, whichever
+; driver started it; the web UI's settings form; the web UI's menu General; a plugin's `suggest`
+; program, which is handed the settings directory as a host stage is (AUTH-24). For a run: where the settings
 ; directory is, the authentication file (there or not, open to its group or others, well formed or
 ; not), the types the plugins and agents declare (malformed, declared differently, the setting's type
 ; declared by none), the one authentication setting of the run that names an entry (none, one taking
@@ -22,7 +23,7 @@
 
 ; --- the situation ---------------------------------------------------------------------------------------
 
-(declare-datatype Ctx ((c-run) (c-form) (c-general)))
+(declare-datatype Ctx ((c-run) (c-form) (c-general) (c-suggest)))   ; a run; the settings form; menu General; a plugin's suggest program run
 (declare-const ctx Ctx)
 
 (declare-const dir-set Bool)      ; SANDBOX_SETTINGS_DIR is set
@@ -102,7 +103,7 @@
 (outcome fill (value unset path) (and fills-one (not (= field f-none))))  ; the fills variable of the field
 (outcome file-from (own-file) false)                 ; a File field's place: auth-files/<entry>/<field>
 (outcome owner-reads (itself) false)                 ; the setting's owner reads the entry from the file itself
-(outcome stage-env (settings-dir) false)             ; what every host stage is handed
+(outcome stage-env (settings-dir) false)             ; what every host stage and suggest program is handed
 (outcome container (plugin-handed) false)            ; what of the file reaches the container
 (outcome form-offers (names none) form)              ; the settings form's choice for an authentication setting
 (outcome page-contents (none) false)                 ; entries' contents sent to the page outside menu General
@@ -151,7 +152,8 @@
 (clause AUTH-18@2d93e64187ca (and run list-set (not kind-wo)) (kind-var entry-name))
 (clause AUTH-18@2d93e64187ca (and run list-set kind-wo) (kind-var unset))
 (clause AUTH-19@97778f504290 (and named (not stops) (not has-fills)) (owner-reads itself))
-(clause AUTH-24@2c6452bfeb48 (and run (not stops)) (stage-env settings-dir))
+(clause AUTH-24@43c7a523e161 (and run (not stops)) (stage-env settings-dir))
+(clause AUTH-24@43c7a523e161 (= ctx c-suggest) (stage-env settings-dir))
 
 ; --- SECURITY.md: Authentications › The authentication file ----------------------------------------------
 

@@ -26,6 +26,8 @@
     {
       "key": "port",
       "type": "integer",
+      "min": 1,
+      "max": 65535,
       "label": "Demo port",
       "description": "The port the command listens on: set, the command also runs in a demo container next to the sandbox, restarted on every change, published on this machine where the web UI listens (behind serve-oauth.py's sign-in: a subdomain of the web UI) and shown as a button in the run's chat and a demo tag on its branch in the dashboard's running now. Only for a session whose role has demo on, one running session per branch. Empty: no demo container."
     },

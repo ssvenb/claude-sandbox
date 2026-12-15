@@ -495,3 +495,50 @@ def test_AUTH_24_a_relative_settings_directory_is_handed_on_as_an_absolute_path(
     done = authed.run(on("widget", auth="w1"), SANDBOX_SETTINGS_DIR=os.path.relpath(authed.dir, sb.cwd)).ok()
     handed = done.seen["widget"].get("SANDBOX_SETTINGS_DIR")
     assert handed and os.path.isabs(handed) and same(handed, authed.dir), handed
+
+
+# --- what a plugin's `suggest` program is handed (AUTH-24) --------------------------------------------
+
+SUGGEST = """#!/usr/bin/env python3
+import json, os, sys
+json.load(sys.stdin)
+print(json.dumps({"dir": os.environ.get("SANDBOX_SETTINGS_DIR")}))
+"""
+
+
+def suggested(sb, authed, **env) -> dict:
+    """The test's plugin "hinter", whose `suggest` program prints the SANDBOX_SETTINGS_DIR it was
+    handed, asked for a suggestion as a driver asks (the checkout's driver interface, suggest.suggest),
+    from the project's directory: what it answered."""
+    d = authed.checkout / "plugins/hinter"
+    if not d.exists():
+        authed.plugin("hinter", suggest="suggest.py")
+        (d / "suggest.py").write_text(SUGGEST)
+        (d / "suggest.py").chmod(0o755)
+    sb.config(BASE)
+    script = (f"import json, os, sys\nsys.path.insert(0, {str(authed.checkout / 'src')!r})\n"
+              "from interfaces.driver.host import suggest\n"
+              "print(json.dumps(suggest.suggest('hinter', 'work', None, dict(os.environ))))\n")
+    done = subprocess.run([sys.executable, "-c", script], cwd=sb.cwd, env=sb._env(env), capture_output=True,
+                          text=True, timeout=120, check=False)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def test_AUTH_24_a_plugins_suggest_program_is_handed_the_settings_directory(sb, authed):
+    """AUTH-24: a plugin's `suggest` program, run for a driver, is handed SANDBOX_SETTINGS_DIR, the
+    absolute path of the settings directory."""
+    assert suggested(sb, authed)["dir"] == str(authed.dir)
+
+
+def test_AUTH_24_without_SANDBOX_SETTINGS_DIR_a_suggest_program_is_handed_the_default_directory(sb, authed):
+    """AUTH-24, AUTH-02: SANDBOX_SETTINGS_DIR unset: the `suggest` program is handed
+    ~/.config/claude-sandbox, as an absolute path."""
+    assert suggested(sb, authed, SANDBOX_SETTINGS_DIR=None)["dir"] == str(sb.home / ".config/claude-sandbox")
+
+
+def test_AUTH_24_a_relative_settings_directory_is_handed_to_a_suggest_program_as_an_absolute_path(sb, authed):
+    """AUTH-24: SANDBOX_SETTINGS_DIR relative, from the project's directory: the `suggest` program is
+    handed its absolute path."""
+    handed = suggested(sb, authed, SANDBOX_SETTINGS_DIR=os.path.relpath(authed.dir, sb.cwd))["dir"]
+    assert handed and os.path.isabs(handed) and same(handed, authed.dir), handed

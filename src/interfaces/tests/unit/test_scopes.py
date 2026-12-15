@@ -87,24 +87,17 @@ def test_misplaced_keys_are_named_with_the_file_they_belong_in(owners):
     assert scopes.misplaced({"groups": []}, "project", owners) == [".groups belongs in the sandbox's settings"]
 
 
-def test_this_machines_settings_keep_a_retired_key_and_no_run_takes_it_and_refuse_an_unknown_one(sb, owners):
-    """GH-20: a `.plugins["token-auth"].resolveRole` left in settings.json (token-auth retires it) is
-    ignored: neither refused nor taken. Any other key no owner declares is still refused (a typo of
-    github's resolveRole, a plugin's that is gone), and a retired one anywhere else."""
-    left = {"groups": ["test"], "plugins": {"token-auth": {"resolveRole": "coder"}}}
-    assert scopes.misplaced(left, "system", owners) == []
-    assert scopes.misplaced({"plugins": {"github": {"resolveRol": "coder"}, "gone": {"x": 1}}}, "system", owners) == [
-        '.plugins["github"].resolveRol belongs in the project group\'s settings', '.plugins["gone"].x belongs in the project\'s file']
-    assert scopes.misplaced({"plugins": {"token-auth": {"enabled": True}}}, "system", owners) == [
-        '.plugins["token-auth"].enabled belongs in the project\'s file']
-    assert scopes.misplaced({"plugins": {"token-auth": {"resolveRole": "coder"}}}, "role", owners) == [
-        '.plugins["token-auth"].resolveRole belongs in the project\'s file']
-    assert "token-auth" not in scopes.merge({"system": left}, owners).get("plugins", {})
-    sb.config({"plugins": {"git-workspace": {"repo": "https://github.com/o/r"}}})
-    system = json.loads((sb.tmp / "settings.json").read_text())
-    (sb.tmp / "settings.json").write_text(json.dumps({**system, "plugins": {"token-auth": {"resolveRole": "coder"}}}))
-    project = config.load_project(sb._env({}))
-    assert "token-auth" not in project.config["plugins"]
+def test_a_key_no_owner_declares_belongs_in_the_project_file(owners):
+    """CFG-26, CFG-27: token-auth's old resolveRole, a typo of github's, a plugin's that is gone: the
+    project's, refused in this machine's settings, a group's or a role's, taken in the project file."""
+    for stray in ({"token-auth": {"resolveRole": "coder"}}, {"github": {"resolveRol": "coder"}}, {"gone": {"x": 1}}):
+        [(plugin, settings)] = stray.items()
+        [(key, _)] = settings.items()
+        said = [f'.plugins["{plugin}"].{key} belongs in the project\'s file']
+        assert scopes.misplaced({"plugins": stray}, "system", owners) == said
+        assert scopes.misplaced({"plugins": stray}, "role", owners) == said
+        assert scopes.misplaced({"plugins": stray}, "group", owners) == said  # github's own section's scope is the group's
+        assert scopes.misplaced({"plugins": stray}, "project", owners) == []
 
 
 def test_an_agents_and_its_profiles_settings_are_refused_outside_their_files_naming_them(owners):

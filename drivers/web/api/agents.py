@@ -17,10 +17,10 @@ def start_sign_in(agent: str):
     return {"url": signin.sign_in(agent)}
 
 
-@router.post("/api/agents/{agent}/sign-in", response_model=m.Ok)
+@router.post("/api/agents/{agent}/sign-in", response_model=m.SignedIn)
 def finish_sign_in(agent: str, req: m.Code):
-    signin.sign_in_code(agent, req.code)
-    return {}
+    """Signs in with the code; a failing after-sign-in hook leaves it signed in, and is the warning (WEB-277)."""
+    return {"warning": signin.sign_in_code(agent, req.code)}
 
 
 @router.get("/api/agents/{agent}/sign-in-status", response_model=m.SignInStatus)

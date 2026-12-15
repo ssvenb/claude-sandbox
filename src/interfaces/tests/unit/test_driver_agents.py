@@ -108,6 +108,16 @@ def test_an_after_sign_in_hook_that_fails_leaves_the_agent_signed_in(agent, tmp_
     assert signin.after_sign_in("a") is False
 
 
+def test_a_sign_in_gives_what_failed_of_its_follow_up_for_the_warning(agent, tmp_path):
+    """WEB-277 (#392): the sign-in done, the failing hook's report is its answer; "" where none failed."""
+    signin.sign_in("a")
+    assert signin.sign_in_code("a", "good") == ""  # no agent.py
+    agent_py(tmp_path, "a", "api.after_sign_in(lambda: (_ for _ in ()).throw(RuntimeError('no login')))")
+    signin.sign_in("a")
+    said = signin.sign_in_code("a", "good")
+    assert said.startswith("a: the after-sign-in hook failed: ") and "no login" in said
+
+
 def test_a_failing_after_sign_in_hook_is_reported_naming_the_agent_and_the_message(agent, tmp_path, capsys):
     """AGT-81: the report names the agent and the exception's message, not a bare failure."""
     agent_py(tmp_path, "a", "api.after_sign_in(lambda: (_ for _ in ()).throw(RuntimeError('no login')))")

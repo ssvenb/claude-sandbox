@@ -450,10 +450,12 @@ def test_authentications_and_their_files_are_read_saved_and_deleted(api, monkeyp
 def test_an_agents_sign_in_is_started_by_a_post_for_its_link_then_its_code(api, monkeypatch):
     codes = []
     monkeypatch.setattr(signin, "sign_in", lambda agent: f"https://claude.com/{agent}")
-    monkeypatch.setattr(signin, "sign_in_code", lambda agent, code: codes.append((agent, code)))
+    monkeypatch.setattr(signin, "sign_in_code", lambda agent, code: codes.append((agent, code)) or "")
     monkeypatch.setattr(signin, "signed_in", lambda agent: agent == "a")
     assert api.post("/api/agents/a/sign-in/start").json() == {"url": "https://claude.com/a"}
-    assert api.post("/api/agents/a/sign-in", json={"code": "c"}).json() == {} and codes == [("a", "c")]
+    assert api.post("/api/agents/a/sign-in", json={"code": "c"}).json() == {"warning": ""} and codes == [("a", "c")]
+    monkeypatch.setattr(signin, "sign_in_code", lambda agent, code: "a: the after-sign-in hook failed: x")
+    assert api.post("/api/agents/a/sign-in", json={"code": "c"}).json() == {"warning": "a: the after-sign-in hook failed: x"}
     assert api.get("/api/agents/a/sign-in-status").json() == {"signedIn": True}
 
 

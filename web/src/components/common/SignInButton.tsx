@@ -94,11 +94,12 @@ export function SignIn({ agent, label }: Props) {
     const form = e.currentTarget;
     setBusy(true);
     try {
-      await sendSignInCode(agent, String(new FormData(form).get('code') ?? ''));
+      const { warning } = await sendSignInCode(agent, String(new FormData(form).get('code') ?? ''));
       form.reset();
       dialog.current!.close();
       window.dispatchEvent(new CustomEvent(DONE, { detail: agent }));
-      alert('Signed in on the server.');
+      // Signed in all the same where the agent's follow-up failed: said with it (WEB-277).
+      alert(warning ? `Signed in on the server, but ${warning}` : 'Signed in on the server.');
     } catch (err) {
       setError(message(err));
     } finally {

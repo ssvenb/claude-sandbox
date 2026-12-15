@@ -77,8 +77,11 @@ def start(run):
         run.die(f"{SETTING}.run must be true or false.")
     # Checked on every run, whether or not it gets a demo (DEV-95, DEV-97, DEV-98). As JSON, so that
     # a string "5173" or "true" is refused, not taken for the number or the switch.
-    port = run.config(".port", None)
-    if port is not None and not (isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535):
+    # Set to null is set, and refused too (DEV-97): only a port left out means none.
+    port = run.config('if has("port") then .port else "unset" end')
+    if port == "unset":
+        port = None
+    elif not (isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535):
         run.die(f"{SETTING}.port must be a whole number from 1 to 65535 (got: {json.dumps(port)}).")
     setup = run.config(".demoSetup", [])
     if not (isinstance(setup, list) and all(isinstance(s, str) for s in setup)):

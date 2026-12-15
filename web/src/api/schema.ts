@@ -409,6 +409,11 @@ export interface SignInStatus {
   signedIn: boolean;
 }
 
+/** Signed in; what failed of the agent's follow-up to it ("" where nothing did: WEB-277). */
+export interface SignedIn {
+  warning: string;
+}
+
 export interface Start {
   label: string;
   task: string;

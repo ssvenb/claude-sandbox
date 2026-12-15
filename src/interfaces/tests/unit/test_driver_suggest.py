@@ -52,3 +52,17 @@ def test_an_authentication_that_is_none_is_said_and_nothing_of_yours_is_handed_o
 def test_a_plugin_without_suggest_says_so(world, name):
     with pytest.raises(suggest.SuggestFailed, match="suggests nothing"):
         suggest.suggest(name, "work", None, world)
+
+
+@pytest.mark.parametrize("given", ["absolute", "relative", "unset"])
+def test_it_is_handed_the_settings_directory_as_an_absolute_path(world, tmp_path, monkeypatch, given):
+    """AUTH-24 (#390): where an entry without `fills` would be read from."""
+    (tmp_path / "plugins/p/s.sh").write_text('#!/bin/sh\ncat >/dev/null; printf \'{"dir": "%s"}\' "${SANDBOX_SETTINGS_DIR:-}"\n')
+    monkeypatch.chdir(tmp_path)
+    expected = world["SANDBOX_SETTINGS_DIR"]
+    if given == "relative":
+        world["SANDBOX_SETTINGS_DIR"] = "config/claude-sandbox"
+    elif given == "unset":
+        del world["SANDBOX_SETTINGS_DIR"]
+        expected = str(tmp_path / ".config/claude-sandbox")
+    assert suggest.suggest("p", "work", None, world) == {"dir": expected}

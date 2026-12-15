@@ -129,7 +129,8 @@ def test_an_auth_setting_inside_a_list_or_an_object_is_offered_too():
     ({"type": "object", "fields": [{"key": "kind", "default": "a"}, {"key": "b", "required": True, "when": {"kind": ["b"]}}]}, {}),
     ({"type": "enum", "choices": ["k"], "authTypes": ["api-key"]}, "k"),
 ])
-def test_a_setting_of_its_declared_type_is_taken(spec, value):
+def test_a_setting_of_its_declared_type_is_taken(spec, value, monkeypatch):
+    monkeypatch.setattr(projects, "_roles", lambda: {"coder": {}, "re.viewer": {}})  # a list of roles names those there are (WEB-185)
     projects.check_setting(spec, value, ".s")
 
 

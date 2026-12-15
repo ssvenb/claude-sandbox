@@ -238,9 +238,8 @@ def check_config(config, scope="project"):
                 check_setting(spec, section[spec["key"]], path)
 
 
-def check_setting(spec, value, where, listed=False):
-    """One value against the type its owner declared for it (see ARCHITECTURE.md, "Declaring settings");
-    `listed`: it is an item of a list."""
+def check_setting(spec, value, where):
+    """One value against the type its owner declared for it (see ARCHITECTURE.md, "Declaring settings")."""
     kind = spec.get("type", "string")
     if value is None:
         raise ValueError(f"{where} must not be null: leave it out instead")
@@ -262,7 +261,7 @@ def check_setting(spec, value, where, listed=False):
         if not isinstance(value, list):
             raise ValueError(f"{where} must be a list")
         for i, item in enumerate(value):
-            check_setting(spec.get("items", {"type": "string"}), item, f"{where}[{i}]", listed=True)
+            check_setting(spec.get("items", {"type": "string"}), item, f"{where}[{i}]")
         if spec.get("kinds"):  # {kind, auth} entries (token-auth's tokens): one per kind, of its type
             kinds = {k: {} for k in spec["kinds"]}
             project_config.kind_entries({"kinds": kinds}, value, where)
@@ -277,9 +276,9 @@ def check_setting(spec, value, where, listed=False):
                                              and (not spec.get("choices") or v in spec["choices"]) for v in value.values())
         if ok and "keys" in spec and (unknown := [k for k in value if k not in spec["keys"]]):
             raise ValueError(f"{where}: no such key: {', '.join(unknown)}")
-    elif kind == "role":  # a role's name: one roles.json holds (WEB-185); in a list, whether there is one the run that names it checks
+    elif kind == "role":  # a role's name: one roles.json holds (WEB-185), alone or in a list
         ok = isinstance(value, str) and bool(scopes.ROLE_NAME.fullmatch(value))
-        if ok and not listed and value not in (there := list(_roles())):
+        if ok and value not in (there := list(_roles())):
             raise ValueError(f"{where}: no role '{value}' in {scopes.roles_file(os.environ)}"
                              f" (there: {', '.join(there) or 'none'})")
     elif kind == "object":

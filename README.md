@@ -33,7 +33,7 @@ echo '{"agent": "claude", "agentProfile": "team", "plugins": {"git-workspace": {
   > ~/.config/claude-sandbox/groups/work.json
 # a role is a briefing and, per project group, the agent's model and reasoning effort there and its
 # authentication methods (see "Authentications")
-echo '{"coder": {"briefing": "Open a pull request.", "groupSettings": {"work": {"model": "opus", "effort": "high", "plugins": {
+echo '{"coder": {"briefing": "Open a pull request.", "groupSettings": {"work": {"model": "claude-opus-5-5", "effort": "high", "plugins": {
   "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}}}}}' \
   > ~/.config/claude-sandbox/roles.json
 # a project is a file: ~/.config/claude-sandbox/projects/<name>.json, its group, its repo (git-workspace's

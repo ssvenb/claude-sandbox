@@ -83,8 +83,26 @@ def write_role(name, role):
         raise ValueError("a role's name is letters, digits, '_', '-' and '.', not starting with '.' or '-'")
     check_role(role, name)
     roles = _roles()
+    check_models(role, roles.get(name))
     roles[name] = role
     storage.write_json(scopes.roles_file(os.environ), roles)
+
+
+def check_models(role, held):
+    """WEB-281: each project group's model of `role` is one its agent's API lists, where that list can
+    be read (WEB-189), or the one `held` (the role as roles.json holds it) has for that group."""
+    held = held.get("groupSettings") if isinstance(held, dict) else None
+    for group, part in role.get("groupSettings", {}).items():
+        before = held.get(group) if isinstance(held, dict) else None
+        if "model" not in part or (isinstance(before, dict) and before.get("model") == part["model"]):
+            continue
+        try:
+            listed = agents.models(group)
+        except Die:  # its agent takes no model, or its settings keep it from being listed
+            continue
+        if "models" in listed and part["model"] not in (ids := [m["id"] for m in listed["models"]]):
+            raise ValueError(f'.groupSettings["{group}"].model: the {listed["agent"]} agent of project group {group}'
+                             f" lists no model {part['model']!r} (there: {', '.join(ids) or 'none'})")
 
 
 def delete_role(name):

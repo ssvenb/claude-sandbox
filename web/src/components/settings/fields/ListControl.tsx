@@ -10,7 +10,7 @@ import { useFocusNew } from './useFocusNew';
 
 /** A list of a few choices: a chip to tick for each. With `all` (`"default": "all"`), unset is
  *  every choice: all shown ticked, and all ticked is unset again. */
-function ChoiceChips({ choices, name, id, list, put, all }: { choices: (string | number)[]; name: string; id?: string; list: () => Json[]; put: (a: Json[]) => void; all?: boolean }) {
+function ChoiceChips({ choices, name, id, list, put, all, label = String }: { choices: (string | number)[]; name: string; id?: string; list: () => Json[]; put: (a: Json[]) => void; all?: boolean; label?: (c: string | number) => string }) {
   const ticked = () => (all && !list().length ? choices : list());
   const tick = (c: string | number, on: boolean) => {
     const now = on ? [...ticked(), c] : ticked().filter(x => x !== c);
@@ -22,7 +22,7 @@ function ChoiceChips({ choices, name, id, list, put, all }: { choices: (string |
         <label key={c}>
           <input type="checkbox" name={`${name}.${c}`} checked={ticked().includes(c)}
             onChange={e => tick(c, e.target.checked)} />
-          {String(c)}
+          {label(c)}
         </label>
       ))}
     </div>
@@ -97,7 +97,8 @@ export function ListControl({ spec, slot, name, set, id }: ControlProps) {
     const may = (r: string) => r !== form.role && !(group && form.roleOrchestrates?.[r]?.includes(group));
     const ticked = list().filter((v): v is string => typeof v === 'string' && !(form.roles ?? []).includes(v));
     const choices = [...new Set([...(form.roles ?? []).filter(may), ...ticked])];
-    return <ChoiceChips choices={choices} name={name} id={id} list={list} put={put} all={all} />;
+    const label = (c: string | number) => ticked.includes(String(c)) ? `${c} (no such role)` : String(c);  // WEB-146
+    return <ChoiceChips choices={choices} name={name} id={id} list={list} put={put} all={all} label={label} />;
   }
   if (items.suggest) {
     // What the agent cannot list (it says why, or the fetch failed) is none: only what is ticked.

@@ -49,11 +49,14 @@ from front import Front
 
 
 
+LOOPBACK = ("127.0.0.1", "::1", "localhost")  # a --bind on loopback (WEB-241, WEB-242)
+
+
 def local_names(bind):
     """Names this machine answers to on `bind`, as a browser would put them in the Host header."""
-    if bind in ("127.0.0.1", "localhost"):
-        return {"127.0.0.1", "localhost"}
-    names = {"127.0.0.1", "localhost", socket.gethostname(), f"{socket.gethostname()}.local"}
+    if bind in LOOPBACK:
+        return {"127.0.0.1", "localhost", "[::1]"}
+    names = {"127.0.0.1", "localhost", "[::1]", socket.gethostname(), f"{socket.gethostname()}.local"}
     if bind not in ("0.0.0.0", ""):
         return names | {bind}
     try:
@@ -86,7 +89,8 @@ class Server:
     this machine's own addresses (plus any --allow-host), so DNS rebinding stays blocked."""
 
     def __init__(self, port, projects_file, bind="127.0.0.1", allow_hosts=()):
-        self.sock = socket.create_server((bind or "0.0.0.0", port))
+        family = socket.AF_INET6 if ":" in (bind or "") else socket.AF_INET  # ::1, say
+        self.sock = socket.create_server((bind or "0.0.0.0", port), family=family)
         self.server_address = self.sock.getsockname()[:2]
         self.hosts = local_names(bind) | set(allow_hosts)
         self.projects_file, self.bind = projects_file, bind
@@ -150,11 +154,11 @@ if __name__ == "__main__":
     threading.Thread(target=plugins.watch, args=(args.projects,), daemon=True).start()
     threading.Thread(target=plugins.status_watcher, daemon=True).start()
     server = serve(args.port, args.projects, args.bind, args.allow_host)
-    print(f"Sandboxes: http://127.0.0.1:{server.server_address[1]}  (projects: {args.projects})",
-          flush=True)
-    if args.bind not in ("127.0.0.1", "localhost"):
+    print(f"Sandboxes: http://{'[::1]' if args.bind == '::1' else '127.0.0.1'}:{server.server_address[1]}"
+          f"  (projects: {args.projects})", flush=True)
+    if args.bind not in LOOPBACK:
         print("  also on: " + ", ".join(sorted(f"{h}:{server.server_address[1]}" for h in server.hosts
-                                               if not h.startswith(("127.", "localhost")))),
+                                               if not h.startswith(("127.", "localhost", "[::1]")))),
               "  (no login: anyone who can reach it can start sandboxes as you)", flush=True)
     try:
         server.serve_forever()

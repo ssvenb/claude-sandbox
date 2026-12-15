@@ -26,7 +26,7 @@
 //   tasks      {items: [{id, kind, text, note}]} what runs in the background right now, all of it
 //                                                each time (a bridge whose agent has none sends none)
 //   model      {id}, effort {level}              what the next turn runs on (a role picks the model a
-//                                                run starts on, SET-58; start_session the effort, ORC-84;
+//                                                run starts on, SET-77; start_session the effort, ORC-84;
 //                                                the composer either, for its session alone, WEB-216)
 //   notice     {level, text}                     info, warning or error
 //

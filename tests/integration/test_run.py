@@ -92,7 +92,7 @@ def test_the_host_pipeline_builds_and_runs_the_image(sb, run_sh):
     assert run["HostConfig"]["NetworkMode"] == "bridge" and run["HostConfig"]["PortBindings"] == {}  # publishes nothing
     # Claude's token stays with the host's credential proxy: the container gets its address and a placeholder.
     assert (env["CLAUDE_CODE_OAUTH_TOKEN"], env["ANTHROPIC_BASE_URL"]) == ("proxied-on-the-host", "http://127.0.0.1:47920")
-    assert (env["CLAUDE_EFFORT"], env["CLAUDE_MODEL"]) == ("high", "claude-fable-5-2")  # the role's for the group (SET-57, SET-58)
+    assert (env["CLAUDE_EFFORT"], env["CLAUDE_MODEL"]) == ("high", "claude-fable-5-2")  # the role's for the group (SET-57, SET-77)
     assert "oauth-tok" not in json.dumps(done.calls)
     # The repo's own secret is neither a sandbox setting nor forwarded anywhere.
     assert "hunter2" not in json.dumps(done.calls)

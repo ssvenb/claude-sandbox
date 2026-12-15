@@ -35,5 +35,5 @@ else
 fi
 # shellcheck disable=SC2086
 ${AGENT_LAUNCH_CMD:-claude} --dangerously-skip-permissions "$@" \
-  --effort "${CLAUDE_EFFORT:-medium}" --model "${CLAUDE_MODEL:-opus}" ${AGENT_PROMPT:+--append-system-prompt "$AGENT_PROMPT"} \
+  --effort "${CLAUDE_EFFORT:-medium}" --model "${CLAUDE_MODEL:-claude-opus-5-5}" ${AGENT_PROMPT:+--append-system-prompt "$AGENT_PROMPT"} \
   ${AGENT_TASK:+"$AGENT_TASK"}

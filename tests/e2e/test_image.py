@@ -74,7 +74,7 @@ def test_bare_boot_drops_to_the_agent_user(image):
     assert (b.uid, b.cwd, b.env["HOME"]) == (1000, "/workspace", "/home/node")
     # With every plugin off, the briefing is the role's alone.
     assert b.argv == (["--dangerously-skip-permissions", "--session-id",
-                       "5a4db0c0-0000-4000-8000-000000abc123", "--effort", "high", "--model", "opus",
+                       "5a4db0c0-0000-4000-8000-000000abc123", "--effort", "high", "--model", "claude-opus-5-5",
                        "--append-system-prompt", b.briefing] if AGENT == "claude"
                       else ["--allow-all", "--name=sandbox-abc123", "-i", b.briefing])
     # Copilot's arrives as its first message, so launch.sh says it is context, not a task.

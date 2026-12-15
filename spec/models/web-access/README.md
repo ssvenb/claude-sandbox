@@ -76,7 +76,7 @@ stateDiagram-v2
     Request --> Demo502 : behind serve-oauth.py, a demo's subdomain, not published (WEB-249)
     Request --> Guard : any other
     Guard --> R403 : Host not accepted, or a foreign Origin (SEC-75)
-    Guard --> Page : accepted Host (127.0.0.1, localhost, [::1], the machine's names unless --bind is 127.0.0.1, ::1 or localhost, WEB-242, WEB-05, WEB-122, WEB-25), path / or /chat
+    Guard --> Page : accepted Host (127.0.0.1, localhost or the IPv6 loopback in brackets, and the machine's names unless --bind is 127.0.0.1, the IPv6 loopback or localhost, WEB-242, WEB-05, WEB-122, WEB-25), path / or /chat
     Guard --> Vsc : accepted Host, under /plugins/vs-code/
     Guard --> Api : accepted Host, any other path
     Page --> Unbuilt : web/dist not built (WEB-09)

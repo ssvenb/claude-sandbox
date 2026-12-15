@@ -5,7 +5,6 @@
   "scope": "project",
   "priority": 15,
   "enabledBy": "settings",
-  "retired": ["grants"],
   "sibling": true,
   "requiredEnv": [],
   "authTypes": {

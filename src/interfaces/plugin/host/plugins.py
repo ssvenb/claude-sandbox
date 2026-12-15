@@ -33,7 +33,6 @@ class Plugin:
     demo: list = field(default_factory=list)      # the settings that, all on, give a run whose role has `demo` on its demo (DEV-74)
     python: bool = False                          # it has a host side: a plugin.py
     sibling: bool = False                         # what it hands the sandbox fits a container beside it too (plugin_siblings)
-    retired: list = field(default_factory=list)   # settings it had and no longer reads (its manifest's `retired`)
 
 
 def workspace_mirrors(env: dict) -> str:
@@ -64,14 +63,14 @@ def discover(root: Path) -> list[Plugin]:
             enabled_by = m.get("enabledBy", "switch")
             if enabled_by not in ENABLED_BY:
                 raise ValueError
-            demo, retired = m.get("demo") or [], m.get("retired") or []
-            if not all(isinstance(x, list) and all(isinstance(k, str) for k in x) for x in (demo, retired)):
+            demo = m.get("demo") or []
+            if not isinstance(demo, list) or not all(isinstance(k, str) for k in demo):
                 raise ValueError
             found.append(Plugin(path.parent.name, float(50 if priority is None else priority),
                                 m.get("requiredAgent") or "", enabled_by,
                                 list(m.get("requiredEnv") or []),
                                 [s for s in m.get("settings") or [] if isinstance(s, dict)], demo,
-                                (path.parent / PLUGIN_PY).is_file(), m.get("sibling") is True, retired))
+                                (path.parent / PLUGIN_PY).is_file(), m.get("sibling") is True))
         except (TypeError, ValueError):
             raise Die(f"Malformed manifest: {path}") from None
     return sorted(found, key=lambda p: (p.priority, p.name))
@@ -136,13 +135,10 @@ def configured(p: Plugin, project) -> bool:
     (scope "system", github's resolveRole) is every project's, and runs it for none (PLG-04). A
     list of {kind, auth} entries counts only in the configuration it is for (AUTH-18): one marked
     `withoutRole` (token-auth's pollTokens) only in the project's without a role, any other only in
-    a run (PLG-05, TOK-55). One it lists as `retired` that the run's configuration still holds, set to
-    anything, runs it too, for its host stage to refuse (upstream-proxy's grants, UPX-32)."""
+    a run (PLG-05, TOK-55)."""
     section = ((project.config or {}).get("plugins") or {}).get(p.name)
     if not isinstance(section, dict):
         return False
-    if any(key in section for key in p.retired):
-        return True
     without_role = bool(getattr(project, "without_role", False))
     for spec in p.settings:
         if spec.get("scope") == "system" or (spec.get("kinds") and bool(spec.get("withoutRole")) != without_role):

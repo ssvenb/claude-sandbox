@@ -12,8 +12,3 @@
   "the model check's own rules, tested by spec/tests/test_check.py")
 (exempt "REQUIREMENTS.md: The requirements' formal model › What the model check finds"
   "the model check's own rules, tested by spec/tests/test_check.py")
-
-; Temporary: the security model's branch (SPEC-46, SEC-79 onward) adds the model that names this
-; heading, and removes this entry with it (SPEC-49 fails while both are there).
-(exempt "SECURITY.md: Security model"
-  "temporary: no model yet, the security model's branch adds it and removes this entry")

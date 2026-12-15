@@ -10,8 +10,10 @@ import pytest
 from support.web import api_server
 
 LOGGED = '#!/bin/sh\necho "$(basename "$0") $*" >> "{log}"\n'
-# systemctl: the server's own unit (web.service, a user unit) and a driver's (a.service) run.
-SYSTEMCTL = LOGGED + 'case "$*" in *"is-active --quiet a.service"|*"is-active --quiet web.service") exit 0 ;; *is-active*) exit 3 ;; esac\n'
+# systemctl: the server's own unit (web.service, a user unit) and a driver's (a.service) run; the
+# server's unit runs $PROGRAM (its ExecStart as `systemctl show` gives it).
+SYSTEMCTL = LOGGED + ('case "$*" in *"is-active --quiet a.service"|*"is-active --quiet web.service") exit 0 ;; *is-active*) exit 3 ;;\n'
+                      '  *"show -p ExecStart --value web.service") echo "{{ path=$PROGRAM ; argv[]=$PROGRAM --host x ; ignore_errors=no }}" ;; esac\n')
 
 
 @pytest.fixture
@@ -29,7 +31,8 @@ def checkout(tmp_path, monkeypatch):
     (tmp_path / "cgroup").write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/web.service\n")
     monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "cgroup"))
 
-    def make(git="", install="", systemd=True):
+    def make(git="", install="", systemd=True, program="/bin/sh"):
+        monkeypatch.setenv("PROGRAM", program)
         for path, text in {bin_dir / "git": LOGGED.format(log=log) + git, root / "install.sh": LOGGED.format(log=log) + install,
                            bin_dir / "systemctl": SYSTEMCTL.format(log=log)}.items():
             path.write_text(text + "\n")
@@ -98,3 +101,18 @@ def test_WEB_271_WEB_64_not_under_systemd_the_update_runs_install_sh_and_restart
     calls = settle(checkout)
     assert any(c.startswith("install.sh") for c in calls), calls
     assert not [c for c in calls if c.startswith("systemctl") and " restart " in c], calls
+
+
+def test_WEB_64_under_systemd_a_unit_whose_program_the_update_removed_is_not_restarted(checkout, tmp_path):
+    """WEB-64 (#411): the server's own unit runs a program the update removed (claude-box's ran
+    drivers/web/serve-oauth.sh): the drivers' units are restarted, the server is not, and the answer
+    says the update was not applied in full, naming the unit and the program."""
+    gone = str(tmp_path / "checkout/drivers/web/serve-oauth.sh")
+    status, body, _ = checkout(program=gone)
+    assert status == 200, body
+    assert body["restarting"] is False
+    [failed] = body["failed"]
+    assert failed["unit"] == "web.service" and gone in failed["message"], body
+    restarts = [c for c in settle(checkout) if c.startswith("systemctl") and " restart " in c]
+    assert any(c.endswith("restart a.service") for c in restarts), restarts
+    assert not any(c.endswith("restart web.service") for c in restarts), restarts

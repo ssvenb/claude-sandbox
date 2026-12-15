@@ -46,6 +46,7 @@ stateDiagram-v2
     state "Not applied in full, units named" as Partial
     state "Server restarts itself" as SelfRestart
     state "Restart by hand said" as ByHand
+    state "Server not restarted, its unit and the program it runs named" as SelfStays
 
     [*] --> Steps : clicked (WEB-64, WEB-241)
     Steps --> StepFailed : pull or install.sh fails (WEB-270)
@@ -54,9 +55,12 @@ stateDiagram-v2
     Units --> Partial : a unit's restart refused or fails (WEB-238)
     Units --> SelfRestart : every restart done (WEB-64)
     Partial --> SelfRestart : still (WEB-239)
+    Units --> SelfStays : its own unit runs a program the update removed (WEB-64)
+    Partial --> SelfStays : its own unit runs a program the update removed (WEB-64)
     StepFailed --> [*]
     SelfRestart --> [*]
     ByHand --> [*]
+    SelfStays --> [*]
 ```
 
 ## A role's model for a project group

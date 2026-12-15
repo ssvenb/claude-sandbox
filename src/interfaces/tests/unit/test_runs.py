@@ -132,11 +132,12 @@ def value(argv, flag):
     (["--project", "app", "--role", "reviewer"], {"project": "app", "role": "reviewer"}),
     (["--run-id", "0a1b2c", "--branch", "fix/login-2"], {"run_id": "0a1b2c", "branch": "fix/login-2"}),
     (["--group", "work", "--role", "lead"], {"group": "work", "role": "lead"}),
+    (["--project", "app", "--base", "fix/by-hand"], {"project": "app", "base": "fix/by-hand"}),
     (["--project", "app", "--parent", "ffffff"], {"project": "app", "parent": "ffffff"}),
 ])
 def test_parse_reads_the_options(argv, opts):
     default = {"resume": False, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
-               "group": None, "role": "", "branch": "", "parent": ""}
+               "group": None, "role": "", "branch": "", "base": "", "parent": ""}
     assert runs.parse(argv) == {**default, **opts}
 
 
@@ -164,6 +165,10 @@ def test_parse_reads_the_options(argv, opts):
     (["--group", "../x"], "--group needs a project group's name."),
     (["--group", "work", "--project", "app"], "a run is a project's or a project group's, not both."),
     (["--group", "work", "--branch", "fix/x"], "a project group's run has no repo, so no branch to work on."),
+    (["--base"], "--base needs a branch's name (got '')."),
+    (["--base", "a..b"], "--base needs a branch's name (got 'a..b')."),
+    (["--group", "work", "--base", "dev"], "a project group's run has no repo, so no branch to cut from."),
+    (["--branch", "fix/x", "--base", "dev"], "--branch works on an existing branch; --base cuts a new one: not both."),
     (["--parent", "nope"], "--parent needs the run id of the run that started this one (got 'nope')."),
 ])
 def test_a_bad_command_line_says_why_and_how_and_starts_nothing(orchestrate, capsys, argv, message):
@@ -402,6 +407,14 @@ def test_your_environment_carries_no_setting_and_set_does_for_this_run_alone(orc
     orchestrate("--set", "AGENT_EFFORT=low", config=config)
     assert orchestrate.stages[0].env["AGENT_EFFORT"] == "low"
     assert orchestrate("--set", "SANDBOX_STARTED_BY=pr-review", config=config) == 1
+
+
+def test_base_hands_the_stages_its_branch_over_the_projects_base_branch(orchestrate):
+    """GW-40: --base is the run's BASE_BRANCH, what git-workspace cuts its branch from; none without it."""
+    orchestrate("--base", "fix/by-hand", config=BASE)
+    assert orchestrate.stages[0].env["BASE_BRANCH"] == "fix/by-hand"
+    orchestrate(config=BASE)
+    assert "BASE_BRANCH" not in orchestrate.stages[0].env
 
 
 @pytest.mark.parametrize("build, run, code", [(5, 0, 5), (0, 3, 3), (0, -signal.SIGKILL, 128 + signal.SIGKILL)])

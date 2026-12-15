@@ -4,7 +4,7 @@
 ; guard is on, one push the agent tries. FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is what the run's configuration gives the plugins (the project's repo, `run.sh
-; --branch`, `baseBranch`, the run's target branch, `branchGuard`, the group's `branchPrefix` and commit
+; --branch`, `run.sh --base`, `baseBranch`, the run's target branch, `branchGuard`, the group's `branchPrefix` and commit
 ; identity, the run's push paths and denied push paths; project-setup's `.node`, `.tools`, `.apt`,
 ; `.npm`, `.pip` and `.setup`), what origin has, whether the run is resumed, how the image build and the
 ; setup commands go, and one push. "Stop the run with an error message" is a stop: the agent does not
@@ -25,8 +25,7 @@
 (declare-const own-there Bool)         ; origin has a branch <prefix>/<yyyymmdd>-<RUN_ID> of the run's RUN_ID
 (declare-const commits Bool)           ; the empty repo of a project with no repo has commits already (a resumed run's)
 (declare-const base-set Bool)          ; the project sets `baseBranch`
-(declare-const run-base Bool)          ; the run is given a base branch of its own: no requirement of this text gives one yet
-(assert (not run-base))                ; (the Web UI's GW-40 adds it; its clause then decides cut-from where run-base holds)
+(declare-const run-base Bool)          ; the run is given a base branch of its own (`run.sh --base`, GW-40)
 (declare-const target-placeholder Bool) ; the run's target branch names {branch} (SET-16)
 (declare-const cut-there Bool)         ; origin has the branch the run's own branch is to be cut from
 (declare-const group-prefix Bool)      ; the project group sets `branchPrefix`
@@ -90,7 +89,7 @@
 (outcome workspace (clone empty-repo) gw-on)            ; what /workspace holds
 (outcome empty-repo (on-own-branch kept) (and gw-on (not repo)))   ; a project with no repo: where its empty repo is put
 (outcome branch (named resumed fresh) (and gw-on repo (or run-branch resumed)))   ; the branch of a run started on one or resumed
-(outcome cut-from (target default base) (and gw-on gw-cuts))   ; what the run's own branch is cut from
+(outcome cut-from (target default base given) (and gw-on gw-cuts))   ; what the run's own branch is cut from
 (outcome prefix (group agent-own agent-name) false)     ; the run's own branch's prefix
 (outcome identity (group prefix agent) gw-on)           ; the commit identity
 (outcome resume-brief (given) false)                    ; the agent is told it resumes the run
@@ -136,7 +135,8 @@
 (clause GW-09@9e66f3d4ac23 (and gw-on gw-cuts (not run-base) (not base-set) (not target-placeholder)) (cut-from target))
 (clause GW-09@9e66f3d4ac23 (and gw-on gw-cuts (not run-base) (not base-set) target-placeholder) (cut-from default))
 (clause GW-21@9d409c0ba58e (and gw-on gw-cuts (not run-base) base-set) (cut-from base))
-(clause GW-22@2de53baacc87 (and gw gw-cuts (not cut-there)) (startup stops))
+(clause GW-40@06ca766321db (and gw-on gw-cuts run-base) (cut-from given))
+(clause GW-22@cc6122ce6f6d (and gw gw-cuts (not cut-there)) (startup stops))
 (clause GW-10@b942e587c0a0 (and push other-ref) (push-result rejected))
 (clause GW-23@9fc2ad1e0f23 (and push (not rejected) own-hook) (repo-hook runs))
 (clause GW-12@d29b38640b68 (and push outside) (push-result rejected))

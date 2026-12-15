@@ -178,6 +178,12 @@ def opens_tab(page, click):
     return tab
 
 
+def new_session(board):
+    """A session on the project, from its + (which opens the start box on it, WEB-34) and the start box's button."""
+    board.click(".project button[aria-label='New session']")
+    board.click(".starter button[type=submit]")
+
+
 def again_opens_nothing(page, click):
     before = len(page.context.pages)
     click()
@@ -407,7 +413,7 @@ def test_images_are_pasted_into_either_chat_bar_and_sent_with_the_message(board)
 
 
 def test_files_are_attached_in_the_chat_bar_and_sent_with_the_message(board):
-    tab = opens_tab(board, lambda: board.click("button[aria-label='New session']"))
+    tab = opens_tab(board, lambda: new_session(board))
     tab.wait_for_selector("#input")
     with tab.expect_file_chooser() as chooser:
         tab.click("#attach")
@@ -426,7 +432,7 @@ def test_files_are_attached_in_the_chat_bar_and_sent_with_the_message(board):
 
 
 def test_what_runs_in_the_background_has_a_panel_of_its_own_where_each_task_can_be_stopped(board):
-    tab = opens_tab(board, lambda: board.click("button[aria-label='New session']"))
+    tab = opens_tab(board, lambda: new_session(board))
     tab.wait_for_selector(".boot.ok")
     assert tab.is_hidden("#tasks")  # nothing in the background: no panel
     tab.fill("#input", "run it in the background")
@@ -560,7 +566,7 @@ def test_a_session_has_one_tab_with_a_lamp_in_the_colour_of_what_its_agent_does(
 
 def test_the_first_message_is_written_while_the_sandbox_starts_and_sent_when_it_is_ready(board):
     board.hold.write_text("")  # the sandbox boots for as long as this is there
-    tab = opens_tab(board, lambda: board.click("button[aria-label='New session']"))
+    tab = opens_tab(board, lambda: new_session(board))
     tab.wait_for_selector(".boot.starting .spin")  # whatever loads, turns
     tab.wait_for_selector(".boot .line:has-text('Cloning into /workspace')")
     assert tab.locator("#log > *").count() == 1 and tab.get_attribute("#input", "placeholder") == "Message"  # no explanations
@@ -590,7 +596,7 @@ def test_the_first_message_is_written_while_the_sandbox_starts_and_sent_when_it_
 
 
 def test_a_chat_draws_what_the_agent_says_and_does(board):
-    tab = opens_tab(board, lambda: board.click("button[aria-label='New session']"))
+    tab = opens_tab(board, lambda: new_session(board))
     tab.fill("#input", "change main")
     tab.keyboard.press("Enter")
     tab.wait_for_selector(".turn")
@@ -630,7 +636,7 @@ def test_a_chat_draws_what_the_agent_says_and_does(board):
 
 def test_a_chat_offers_the_agents_commands_models_and_efforts_and_can_interrupt_it(board):
     """WEB-213, WEB-214, WEB-216: the model and the effort it runs on, each a dropdown, a pick told its agent."""
-    tab = opens_tab(board, lambda: board.click("button[aria-label='New session']"))
+    tab = opens_tab(board, lambda: new_session(board))
     tab.wait_for_selector("header .who span:has-text('claude, fable')")
     assert (tab.input_value("#model"), tab.input_value("#effort")) == ("fable", "medium")
     assert tab.locator("#model option").all_inner_texts() == ["Fable (Fable 5.2)", "Opus (Opus 5.5)"]
@@ -661,7 +667,7 @@ def test_a_chat_offers_the_agents_commands_models_and_efforts_and_can_interrupt_
 
 
 def test_a_call_the_agent_waits_on_can_be_sent_to_the_background_or_stopped_where_it_runs(board):
-    tab = opens_tab(board, lambda: board.click("button[aria-label='New session']"))
+    tab = opens_tab(board, lambda: new_session(board))
     tab.fill("#input", "a long one")
     tab.keyboard.press("Enter")
     running = ".tool.running:has-text('sleep 600')"
@@ -686,7 +692,7 @@ def test_a_call_the_agent_waits_on_can_be_sent_to_the_background_or_stopped_wher
 
 
 def test_a_message_shows_at_once_turns_while_it_goes_and_can_be_sent_again_when_it_could_not(board):
-    tab = opens_tab(board, lambda: board.click("button[aria-label='New session']"))
+    tab = opens_tab(board, lambda: new_session(board))
     tab.wait_for_selector(".boot.ok")
     held = []
     tab.route("**/messages", lambda r: held.append(r))  # the server does not answer, for now
@@ -712,7 +718,7 @@ def test_a_message_shows_at_once_turns_while_it_goes_and_can_be_sent_again_when_
 
 
 def test_a_question_is_answered_with_a_click_or_dismissed(board):
-    tab = opens_tab(board, lambda: board.click("button[aria-label='New session']"))
+    tab = opens_tab(board, lambda: new_session(board))
     tab.fill("#input", "ask me")
     tab.keyboard.press("Enter")
     tab.wait_for_selector(".ask .options button >> nth=1")
@@ -737,7 +743,7 @@ def test_the_pages_follow_the_browsers_day_or_night_unless_one_is_pinned(board):
     assert day == "rgb(233, 234, 244)" and night == "rgb(27, 29, 54)"
     board.click(".top .theme button[aria-label='Day']")  # pinned: the browser's setting no longer decides
     assert paper(board) == day and board.get_attribute(".top .theme button[aria-label='Day']", "aria-pressed") == "true"
-    tab = opens_tab(board, lambda: board.click("button[aria-label='New session']"))
+    tab = opens_tab(board, lambda: new_session(board))
     tab.emulate_media(color_scheme="dark")
     assert tab.evaluate("document.documentElement.dataset.theme") == "light"  # the chat wears it too
     tab.click(".theme button[aria-label='Follow the browser']")
@@ -749,23 +755,24 @@ def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projec
     # No session of the run yet: its open pull request is on the project's panel, to resume it.
     assert board.query_selector("a.chip") is None
     board.wait_for_selector(".project h4:has-text('Pull requests')")
-    assert board.text_content(".project h4:has-text('Pull requests') .count") == "1"
+    assert board.text_content(".project h4:has-text('Pull requests') .count") == "2"  # and #4, of no run (WEB-162)
     listed = board.query_selector(".project li:has-text(\"Agent's work\")")
     assert "CI: 1 of 2 checks failed" in listed.query_selector("a").get_attribute("title")
     assert board.query_selector("text=Went in") is None  # its merged one: on a session's row only
-    assert board.query_selector("#board .board >> text=By hand") is None  # a pull request of no run: on no panel or row,
-    assert "#4" in choices(board, "Branch", ".label")  # only a branch to start a session on
+    assert board.query_selector(".project li:has-text('By hand')")  # a pull request of no run: on its project's panel
+    assert "#4" in choices(board, "Branch", ".label")  # and a branch to start a session on
     listed.query_selector("button:has-text('Resume')").click()
     board.wait_for_selector(f"{ROW} a.chip.fail")
-    # Now on its session's window, and no longer a section of the panel.
-    board.wait_for_selector(".project h4:has-text('Pull requests')", state="detached")
+    # Now on its session's window, and no longer in the panel's section, where #4 stays.
+    board.wait_for_function("document.querySelector('.project h4 .count')?.textContent === '1'")
+    assert board.query_selector(".project li:has-text(\"Agent's work\")") is None
     row = board.query_selector(ROW)
     assert [c.text_content() for c in row.query_selector_all("a.chip")] == ["✕#3", "⇥#2", "preview"]
     assert "Agent's work" in board.get_attribute(f"{ROW} a.chip.fail", "title")
     assert "CI: 1 of 2 checks failed" in board.get_attribute(f"{ROW} a.chip.fail", "title")
     assert board.query_selector("a.chip.done")  # the run's merged one, too
-    assert board.query_selector("#board .board >> text=By hand") is None  # a pull request of no run: on no panel or row,
-    assert "#4" in choices(board, "Branch", ".label")  # only a branch to start a session on
+    assert board.query_selector(f"{ROW} >> text=By hand") is None  # a pull request of no run: on no session's row
+    assert "#4" in choices(board, "Branch", ".label")  # a branch to start a session on
     pr = opens_tab(board, lambda: board.click(f"{ROW} a.chip.fail"))
     assert pr.url.endswith("/pr/3")
     again_opens_nothing(board, lambda: board.click(".window a.chip.fail"))  # the same tab, from its window
@@ -775,7 +782,7 @@ def test_a_runs_pull_request_is_on_its_session_or_with_none_listed_on_its_projec
     board.click(".window button[aria-label='Stop session']")
     board.wait_for_selector("ul.ended a.chip.fail")
     assert [c.text_content() for c in board.query_selector_all("ul.ended a.chip")] == ["✕#3", "⇥#2", "preview"]
-    assert board.query_selector(".project h4:has-text('Pull requests')") is None
+    assert board.query_selector(".project li:has-text(\"Agent's work\")") is None  # #4 alone in the panel's section
 
 
 def test_a_port_the_session_publishes_is_a_button_on_its_window_and_its_demo_a_tag_on_its_branchs_heading(board):
@@ -1443,6 +1450,8 @@ def test_side_chats_are_asked_beside_the_chat_and_the_panels_are_dragged_and_put
     assert tab.inner_text("#sidechat .tab.on") == "wait long"
     tab.click("#sidechat .tab.on button[aria-label^='Close']")
     tab.wait_for_function("document.querySelectorAll('#sidechat .tab').length === 1")
+    # The page's load waits on Google's font stylesheet; it stands in, so no network hiccup holds the reload up.
+    tab.route("https://fonts.googleapis.com/**", lambda r: r.fulfill(content_type="text/css", body=""))
     tab.reload()  # they are the session's, not the page's
     tab.wait_for_selector("#sidechat .say:has-text('About “why main?”')")
     assert tab.locator("#sidechat .tab").count() == 1

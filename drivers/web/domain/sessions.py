@@ -50,6 +50,7 @@ class Session:
         self.ui = summary.get("ui", "chat")  # "terminal": a run someone started in a terminal (run.sh), listed here too
         self.project, self.kind = meta.get("project", ""), meta.get("kind", "run")
         self.role, self.branch = meta.get("role", ""), meta.get("branch", "")
+        self.base = meta.get("base", "")  # the branch its own was cut from, where it was given one (GW-40)
         # A project group's run (an orchestrator) has a group instead of a project; a run another
         # run's agent started names that run (its parent).
         self.group, self.parent = meta.get("group", ""), meta.get("parent", "")
@@ -291,11 +292,12 @@ def remove(s):
         drop(s)
 
 
-def start(project, kind, run_id, task=None, images=None, role=None, branch=None, group=None):
+def start(project, kind, run_id, task=None, images=None, role=None, branch=None, group=None, base=None):
     """A new session, or the live one it would double. A new run takes `role`, any (the first
     without one: named here, so resuming it takes the same); a resumed one the role it ran as.
     A new run on `branch` (a pull request's) works on that existing branch instead of one of its
-    own; a resumed one goes back to the branch it ran on. With `group` (and project ""), a project
+    own; one given `base` on a branch of its own cut from that one (GW-40), as is a resumed one again.
+    A resumed one goes back to the branch it ran on. With `group` (and project ""), a project
     group's run: an orchestrator, which starts sessions on the group's projects; it has no branch."""
     images = held.pictures(images)  # checked before a run is started for them
     project, group = project or "", group or ""
@@ -305,6 +307,8 @@ def start(project, kind, run_id, task=None, images=None, role=None, branch=None,
         raise ValueError("a project group's run has no branch")
     if branch is not None and (kind != "run" or not isinstance(branch, str) or not BRANCH.fullmatch(branch)):
         raise ValueError("a branch starts a new run, and is a branch's name")
+    if base is not None and (kind != "run" or group or branch or not isinstance(base, str) or not BRANCH.fullmatch(base)):
+        raise ValueError("a base starts a new project's run on a branch of its own, and is a branch's name")
     if (task is not None or images) and (kind != "run" or not isinstance(task or "", str) or not ((task or "").strip() or images)):
         raise ValueError("a task starts a new run, and is text")
     if kind == "run":
@@ -326,12 +330,14 @@ def start(project, kind, run_id, task=None, images=None, role=None, branch=None,
             role = ended.role
         if branch is None:
             branch = ended.branch if ended else ""
+        if base is None:
+            base = ended.base if ended else ""
         role = projects.session_role(role, resumed=kind == "resume")
         # The daemon forgets the ended ones of this run as it starts the new one, which takes over
         # from them: its name, what was typed and picked but never reached its agent.
         started = daemon.ask("run", project, kind, run_id, role=role, branch=branch,
                              info=plugins.agent_offers().get(project, {}) if project else {}, task=task, images=images,
-                             **({"group": group} if group else {}))
+                             **({"group": group} if group else {}), **({"base": base} if base else {}))
         for s in list(state.sessions.values()):
             if (s.project, s.group, s.run_id) == (project, group, run_id) and s.id != started["session"]["id"]:
                 del state.sessions[s.id]

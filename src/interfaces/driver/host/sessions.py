@@ -55,14 +55,14 @@ def demo_locks(project, run_id, branch=""):
     return locks
 
 
-def command(project, kind, run_id, role="", branch="", group="", parent=""):
+def command(project, kind, run_id, role="", branch="", group="", parent="", base=""):
     """A chat session's run, as a process of its own: its agent behind its chat bridge, as `role`,
-    on `branch` if it has one; a project group's (`group`, no project) instead of a project's; started
+    on `branch` if it has one, else on a branch of its own cut from `base` where given (GW-40); a project group's (`group`, no project) instead of a project's; started
     by the run `parent`'s agent. Its task goes as its first prompt."""
     of = ["--group", group] if group else ["--project", project]
     return [*runs.command(), *of, "--resume" if kind == "resume" else "--run-id", run_id, "--chat"] \
         + (["--role", role] if role else []) + (["--branch", branch] if branch else []) \
-        + (["--parent", parent] if parent else [])
+        + (["--base", base] if base else []) + (["--parent", parent] if parent else [])
 
 
 def key(project, run_id, group=""):
@@ -81,13 +81,14 @@ class Sessions(_client.Client):
         return [sys.executable, "-I", str(Path(environment.__file__).resolve()), "session daemon", *script]
 
     def run(self, project, kind, run_id, role="", branch="", info=None, task=None, images=None, group="", parent="", env=None,
-            effort=""):
+            effort="", base=""):
         """A chat session of `project`'s run `run_id`, new (`kind` run) or resumed (resume), with
         this process's environment (or `env`): {"session": its summary, "new": whether it was
         started now} (the live one of that run otherwise). `info` is what its agent offered the
         last time (models, commands), shown until it says so itself; `task` and `images` are a new
         one's first message. With `group` (and no project), a project group's run; with `parent`,
-        one the run of that id started; with `effort`, at that reasoning effort (kept in its meta, for
+        one the run of that id started; with `base`, on a new branch cut from that one (GW-40, kept in
+        its meta, for whoever resumes it before it pushed); with `effort`, at that reasoning effort (kept in its meta, for
         whoever resumes it to start it at the same again). A resumed one runs on the model and at the
         effort last picked in its composer, where one was (SET-75, ORC-86: the later pick wins over
         `effort`), and on the model it last ran with (picked, else started on: config.last_model):
@@ -97,8 +98,10 @@ class Sessions(_client.Client):
             raise ValueError("kind must be run or resume, with a 6-hex-char run_id")
         if branch and not BRANCH.fullmatch(branch):
             raise ValueError("a branch is a branch's name")
-        if bool(group) == bool(project) or (group and (branch or not ROLE_NAME.fullmatch(group))):
+        if bool(group) == bool(project) or (group and (branch or base or not ROLE_NAME.fullmatch(group))):
             raise ValueError("a run is a project's, or a project group's (with no branch)")
+        if base and (branch or not BRANCH.fullmatch(base)):
+            raise ValueError("a base is a branch's name, for a run on a branch of its own")
         if parent and not RUN_ID.fullmatch(parent):
             raise ValueError("a parent is a run's id")
         env = dict(os.environ) if env is None else env
@@ -107,8 +110,8 @@ class Sessions(_client.Client):
         demo, _ = runs.demo(project, role, group, run_id, kind == "resume", env=env)
         meta = {"project": project, "kind": kind, "role": role, "branch": branch,
                 **({"group": group} if group else {}), **({"parent": parent} if parent else {}),
-                **({"effort": effort} if effort else {}), **({"demo": True} if demo else {})}
-        return self.start(argv=command(project, kind, run_id, role, branch, group, parent), cwd=Path.home(),
+                **({"effort": effort} if effort else {}), **({"base": base} if base else {}), **({"demo": True} if demo else {})}
+        return self.start(argv=command(project, kind, run_id, role, branch, group, parent, base), cwd=Path.home(),
                           effort=picked.get("effort") or effort or None, model=model, env=env, ui="chat", run_id=run_id,
                           key=key(project, run_id, group), meta=meta, info=info,
                           prompt={"text": task or "", "images": images} if task or images else None,

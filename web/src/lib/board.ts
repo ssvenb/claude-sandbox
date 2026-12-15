@@ -83,9 +83,9 @@ export const runningFor = (state: AppState, group: string): Session[] =>
   state.sessions.filter(s => ofGroup(s, group) && s.exit === null)
     .sort(byUrgency);
 
-/** A project group's ended sessions, the latest first. */
+/** A project group's ended sessions, the latest started first, whatever order the server lists them in (WEB-169). */
 export const endedFor = (state: AppState, group: string): Session[] =>
-  state.sessions.filter(s => ofGroup(s, group) && s.exit !== null).reverse();
+  state.sessions.filter(s => ofGroup(s, group) && s.exit !== null).sort((a, b) => b.started - a.started);
 
 /** A project group's runs, a session each: the running ones in the order of running now, then the
  *  ended ones by their latest session, the latest first (WEB-169). */

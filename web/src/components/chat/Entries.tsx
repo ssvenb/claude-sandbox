@@ -4,7 +4,6 @@ import { BusyButton } from '../common/BusyButton';
 import { Icon } from '../common/Icon';
 import { SentImages } from '../common/Pictures';
 import { Spin } from '../common/Spinner';
-import { DASHBOARD_TAB, sessionIdFromLocation } from '../../lib/session';
 import { useChatActions } from './ChatContext';
 import { Markdown } from './Markdown';
 import { Question } from './Question';
@@ -47,15 +46,12 @@ export const Thinking = ({ streaming }: { streaming: boolean }) => (
 
 /** The session is over: how it ended, and a way to take its run up again. */
 function SessionOver({ over }: { over: OverRecord }) {
-  const { resume, project, branch } = useChatActions();
+  const { resume } = useChatActions();
   return (
     <div className="over">
       <b>Session ended</b>
       <span>{over.code ? `Exit status ${over.code}` : ''}</span>
       {over.runId && <BusyButton className="primary" onClick={resume}>Resume</BusyButton>}
-      {over.runId && project && branch && (
-        <a className="button" href={'/?continue=' + encodeURIComponent(sessionIdFromLocation())} target={DASHBOARD_TAB}>Continue on this branch</a>
-      )}
     </div>
   );
 }

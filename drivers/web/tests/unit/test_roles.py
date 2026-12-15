@@ -254,6 +254,7 @@ def profiles(home):
     for name in ("claude", "copilot"):
         (home / f"agents/{name}").mkdir()
         (home / f"agents/{name}/agent.json").write_text(json.dumps({"settings": [{"key": "model", "scope": "profile", "type": "string"}]}))
+        (home / f"agents/{name}/chat.mjs").write_text("")  # a chat bridge: an agent the page offers (WEB-134)
     roles.write_system({"groups": ["work", "home"], "agents": {"claude": {"profiles": [{"name": "a"}, {"name": "b", "model": "opus"}]}}}, [])
     return home
 

@@ -290,9 +290,11 @@ jobs:
           set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- . drivers/cli)}
           if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi
 
-  # Two parts side by side, each on the installers run for real: the server's tests, and the pages'
-  # in a browser (the browser's system libraries alone take minutes). Each part is there only where
-  # its tests are to run, so a part never installs for nothing.
+  # Three parts side by side, the tests of the one job they were split from, none twice and none left
+  # out: the server's tests, the pages' web/tests/e2e/test_ui.py (minutes in a browser, the longest),
+  # and the pages' other tests (`take` empty: what the other pages part does not take). Each part
+  # installs for itself and is there only where its tests are to run, so a part never installs for
+  # nothing; the broker's check (a pull request's) is the server part's alone.
   web:
     name: Web (${{ matrix.part }})
     needs: changes
@@ -303,14 +305,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: >-
+        include: >-
           ${{ fromJSON(
           ((needs.changes.outputs.server == 'true' || needs.changes.outputs.server_acceptance != '')
           && (needs.changes.outputs.browser == 'true' || needs.changes.outputs.browser_acceptance != '')
-          && '["server", "browser"]')
+          && '[{"part": "server", "server": true}, {"part": "the pages'' test_ui.py", "take": "web/tests/e2e/test_ui.py"}, {"part": "the pages'' other tests", "take": ""}]')
           || ((needs.changes.outputs.server == 'true' || needs.changes.outputs.server_acceptance != '')
-          && '["server"]')
-          || '["browser"]') }}
+          && '[{"part": "server", "server": true}]')
+          || '[{"part": "the pages'' test_ui.py", "take": "web/tests/e2e/test_ui.py"}, {"part": "the pages'' other tests", "take": ""}]') }}
+    env:
+      TAKEN: web/tests/e2e/test_ui.py  # the pages parts' takes
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
@@ -343,6 +347,7 @@ jobs:
       - name: Docker through the broker
         if: github.event_name == 'pull_request'
         run: |
+          [ -n "${{ matrix.server }}" ] || exit 0  # the server's part alone
           set -x
           d() { .venv/bin/python src/orchestration/host/sandbox_docker.py "$@"; }
           test -S /run/claude-sandbox/broker.sock
@@ -361,15 +366,37 @@ jobs:
           [ "$(d sandbox.list)" = "[]" ] && [ -z "$(sudo ls /run/claude-sandbox-broker)" ]  # nothing left, nothing staged
           sudo .venv/bin/python -m pytest -q -rs -p no:cacheprovider src/broker -k staged
       - name: The server
-        if: matrix.part == 'server'
+        if: matrix.server
         env:
           ACCEPTANCE: ${{ needs.changes.outputs.server_acceptance }}
         run: |
           set -- ${ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- drivers/web)}
           if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi
+      # This part's share of the pages' tests (PART_TAKE's, or the rest's), as plugins-agents splits its own.
       - name: The pages in a browser
-        if: matrix.part == 'browser'
-        run: uv run playwright install-deps chromium && uv run pytest -q -rs ${{ needs.changes.outputs.browser_acceptance || 'web/tests/e2e' }}
+        if: >-
+          !matrix.server && steps.install.outcome == 'success'
+          && (needs.changes.outputs.browser == 'true' || needs.changes.outputs.browser_acceptance != '')
+        env:
+          PART_TAKE: ${{ matrix.take }}
+        run: |
+          set -- ${{ needs.changes.outputs.browser_acceptance || 'web/tests/e2e' }}
+          set -- $(python3 -I -c '
+          import os, sys
+          def within(a, b):  # a is b, or lies in it
+              return a == b or a.startswith(b.rstrip("/") + "/")
+          folders, take, taken = sys.argv[1:], os.environ["PART_TAKE"].split(), os.environ["TAKEN"].split()
+          if take:
+              out = [t for f in folders for t in take if within(t, f) and os.path.exists(t)]
+              out += [f for f in folders for t in take if within(f, t)]
+          else:
+              out = []
+              for f in folders:
+                  if not any(within(f, t) for t in taken):
+                      out += [f] + ["--ignore=" + t for t in taken if within(t, f) and t != f]
+          print(" ".join(dict.fromkeys(out)))
+          ' "$@")
+          if [ $# -gt 0 ]; then uv run playwright install-deps chromium && uv run pytest -q -rs "$@"; fi
 
   image:
     name: Image boot tests (${{ matrix.agent }})

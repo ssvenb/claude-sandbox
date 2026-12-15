@@ -7,6 +7,7 @@ from domain import errors, projects, state
 from infra import paths
 
 from interfaces.agent.host import agents as agent_interface
+from interfaces.driver.host import catalog
 from interfaces.driver.host import config as project_config
 from interfaces.plugin.host import plugins as plugin_interface
 
@@ -32,6 +33,7 @@ def shipped(tmp_path, monkeypatch):
                                    "settings": [{"key": "agent", "type": "enum", "choices": ["claude"], "section": "agent"}]})
     put(tmp_path / "agents/claude/agent.json", {"description": "Claude.", "title": "Claude Code", "section": "agents", "takes": ["effort", 1],
                                                 "settings": [{"key": "effort", "type": "enum", "choices": ["low", "high"], "section": "agent"}]})
+    put(tmp_path / "agents/claude/chat.mjs", "")  # a chat bridge: offered here (WEB-134)
     put(tmp_path / "agents/broken/agent.json", "{")
     put(tmp_path / "plugins/kvm/plugin.json", {"description": "VMs.", "title": "Virtual machines", "scope": "project",
                                                "settings": [{"key": "briefing", "type": "text"}, {"key": "cpus", "type": "integer", "scope": "role"}, "odd"]})
@@ -65,6 +67,15 @@ def test_every_shipped_manifest_is_offered_with_its_settings_and_example(shipped
                    "example": {"briefing": "VMs"}, "settings": [{"key": "briefing", "type": "text", "scope": "project"},
                                                                 {"key": "cpus", "type": "integer", "scope": "role"}]}
     assert (gh["name"], gh["description"], gh["scope"], gh.get("defaultEnabled"), gh["requiredAgent"], gh["example"]) == ("gh", "", "project", None, "claude", None)
+
+
+def test_an_agent_without_a_chat_bridge_is_no_choice_of_a_groups_agent(shipped):
+    """WEB-134: termonly has no chat.mjs: run.sh runs it in a terminal; the page does not offer it."""
+    (shipped / "agents/termonly").mkdir()
+    (shipped / "agents/termonly/agent.json").write_text("{}")
+    assert catalog.chats() == {"claude"}
+    [agent] = projects.kernel_manifest()["settings"]
+    assert agent["choices"] == ["claude"]
 
 
 def test_without_an_example_or_a_kernel_the_manifests_are_still_offered(shipped):

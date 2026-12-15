@@ -25,7 +25,7 @@ def create_session(req: m.NewSession, c: Conf = Depends(conf)):
     if req.group and req.group not in projects.groups():
         raise ValueError("not a configured project group")
     s = sessions.start(req.project, req.kind, req.run_id, req.task, dumps(req.images), role=req.role, branch=req.branch,
-                       group=req.group)
+                       group=req.group, base=req.base)
     with state.lock:
         return s.json()
 

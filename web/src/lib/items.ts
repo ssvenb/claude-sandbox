@@ -27,11 +27,12 @@ export const otherLiveItems = (s: Session): Item[] => liveItems(s).filter(i => !
 export const runItems = (said: ProjectInfo): Item[] =>
   [...said.lists.flatMap(list => list.items), ...(said.run_items ?? [])].filter(i => i.run_id).concat(said.session_items ?? []);
 
-/** Lists a plugin made, and a section for each run item that names one (a run's open pull request). */
+/** Lists a plugin made, and a section for each run item that names one (an open pull request, of
+ *  a run or opened by hand: WEB-162). */
 export function sections(said: ProjectInfo): ItemList[] {
   const lists = said.lists.map(list => ({ title: list.title, items: [...list.items] }));
   for (const i of said.run_items ?? []) {
-    if (!i.run_id || !i.section) continue;
+    if (!i.section) continue;
     let list = lists.find(l => l.title === i.section);
     if (!list) lists.push((list = { title: i.section, items: [] }));
     list.items.push(i);

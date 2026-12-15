@@ -1,6 +1,5 @@
 import type { ItemList, ProjectInfo } from '../../api/types';
 import { projectName } from '../../lib/session';
-import { BusyButton } from '../common/BusyButton';
 import { Icon } from '../common/Icon';
 import { Loading } from '../common/Spinner';
 import { useDashboardActions } from './DashboardContext';
@@ -15,20 +14,21 @@ interface Props {
   /** What its plugins list (issues, a run's open pull request), without what is on a session's row instead. */
   lists: ItemList[];
   ended: EndedSession[];
-  /** What is wrong with its file: a project group settings.json does not define (WEB-173). */
+  /** What is wrong with its file: a project group settings.json does not define (WEB-173), so no
+   *  session can be started on it and it has no + (WEB-34, WEB-123). */
   problem?: string;
 }
 
-/** A project: its buttons, what its plugins list for it (the page only draws it), and its ended
+/** A project: its buttons (its + opens the start box on it: WEB-34), what its plugins list for it (the page only draws it), and its ended
  *  sessions at its foot. */
 export function ProjectPanel({ project, info, lists, ended, problem }: Props) {
-  const { configure, start } = useDashboardActions();
+  const { configure, openStart } = useDashboardActions();
   return (
     <section className="project">
       <div className="head">
         <h3 title={project}>{projectName(project)}{info?.agent && <small>{info.agent}</small>}</h3>
         <button type="button" className="glyph" onClick={() => void configure(project)} title="Settings" aria-label="Settings"><Icon name="gear" /></button>
-        <BusyButton className="glyph primary" onClick={() => start({ project, kind: 'run' })} title="New session" aria-label="New session"><Icon name="plus" /></BusyButton>
+        {!problem && <button type="button" className="glyph primary" onClick={() => openStart(project)} title="New session" aria-label="New session"><Icon name="plus" /></button>}
       </div>
       {problem && <p className="problem" role="alert">{problem}</p>}
       <div className="notes">

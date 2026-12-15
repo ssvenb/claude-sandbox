@@ -188,12 +188,14 @@ def test_sessions_are_listed_started_and_read(api, monkeypatch):
     assert api.get("/api/sessions/c1").json() == Chat().json()
     got = api.post("/api/sessions", json={"project": "proj", "kind": "run", "task": "go", "images": [{"type": "image/png", "data": "AA=="}]})
     assert (got.status_code, got.json()["id"]) == (201, "c2")
-    assert started == [("proj", "run", None, "go", [{"type": "image/png", "data": "AA==", "name": None}], {"role": None, "branch": None, "group": None})]
+    assert started == [("proj", "run", None, "go", [{"type": "image/png", "data": "AA==", "name": None}], {"role": None, "branch": None, "group": None, "base": None})]
     assert "ui" not in got.json()  # every session is a chat
     api.post("/api/sessions", json={"project": "proj", "kind": "run", "task": "review", "role": "reviewer"})
-    assert started[-1] == ("proj", "run", None, "review", None, {"role": "reviewer", "branch": None, "group": None})
+    assert started[-1] == ("proj", "run", None, "review", None, {"role": "reviewer", "branch": None, "group": None, "base": None})
     api.post("/api/sessions", json={"project": "proj", "kind": "run", "branch": "fix/login"})
-    assert started[-1] == ("proj", "run", None, None, None, {"role": None, "branch": "fix/login", "group": None})
+    assert started[-1] == ("proj", "run", None, None, None, {"role": None, "branch": "fix/login", "group": None, "base": None})
+    api.post("/api/sessions", json={"project": "proj", "kind": "run", "base": "fix/by-hand"})  # GW-40, WEB-274
+    assert started[-1] == ("proj", "run", None, None, None, {"role": None, "branch": None, "group": None, "base": "fix/by-hand"})
 
 
 @pytest.mark.parametrize("body", [{"project": "/etc", "kind": "run"}, {"project": "proj", "kind": "shell"},
@@ -212,7 +214,7 @@ def test_a_project_groups_session_is_started_for_a_configured_group(api, monkeyp
     monkeypatch.setattr(sessions, "start", lambda *args, **kw: started.append((*args, kw)) or Chat("c2"))
     got = api.post("/api/sessions", json={"group": "work", "kind": "run", "task": "split it up", "role": "lead"})
     assert got.status_code == 201
-    assert started == [(None, "run", None, "split it up", None, {"role": "lead", "branch": None, "group": "work"})]
+    assert started == [(None, "run", None, "split it up", None, {"role": "lead", "branch": None, "group": "work", "base": None})]
 
 
 def group_chat(sid="g1"):

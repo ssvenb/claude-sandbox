@@ -1,6 +1,6 @@
-"""The requirements' model check (spec/check.py): SPEC-01..SPEC-39 and SPEC-43..SPEC-45, on small models of their own, and the
+"""The requirements' model check (spec/check.py): SPEC-01..SPEC-39 and SPEC-41..SPEC-45, on small models of their own, and the
 installer's, sessions', image build's, configuration's, agent settings', polling model's, tokens',
-upstream-proxy's, agents', chat bridge's, orchestrator's, example roles', gcp-vm's, web UI access's, dev-server's, the workspace plugins' and the small plugins' models on the repository's REQUIREMENTS.md and SECURITY.md."""
+upstream-proxy's, agents', chat bridge's, orchestrator's, example roles', gcp-vm's, web UI access's, the web UI sessions', the web UI settings', dev-server's, the workspace plugins' and the small plugins' models on the repository's REQUIREMENTS.md and SECURITY.md."""
 import importlib.util
 import os
 import re
@@ -297,6 +297,35 @@ def test_spec_39_the_web_access_model_names_the_web_ui_access_sections():
     ]
 
 
+def test_spec_41_the_web_sessions_model_names_the_web_ui_sessions_sections():
+    m, errors = check.read_model(SPEC / "models/web-sessions/web-sessions.smt2", "web-sessions.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == [
+        "REQUIREMENTS.md: Web UI › Dashboard: starting a session",
+        "REQUIREMENTS.md: Web UI › Dashboard: running sessions and projects",
+        "REQUIREMENTS.md: Web UI › Dashboard: plugin-provided project content",
+        "REQUIREMENTS.md: Web UI › Session chat",
+        "REQUIREMENTS.md: Web UI › Session start-up",
+        "REQUIREMENTS.md: Web UI › Side chats",
+        "REQUIREMENTS.md: Web UI › Layout and appearance",
+        "REQUIREMENTS.md: Web UI › Session lifecycle",
+    ]
+
+
+def test_spec_42_the_web_settings_model_names_the_web_ui_settings_sections():
+    m, errors = check.read_model(SPEC / "models/web-settings/web-settings.smt2", "web-settings.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == [
+        "REQUIREMENTS.md: Web UI › Project settings form",
+        "REQUIREMENTS.md: Web UI › Settings menu",
+        "REQUIREMENTS.md: Web UI › Settings menu › General",
+        "REQUIREMENTS.md: Web UI › Settings menu › Projects",
+        "REQUIREMENTS.md: Web UI › Settings menu › Agents",
+        "REQUIREMENTS.md: Web UI › Settings menu › Roles",
+        "SECURITY.md: Web UI › Settings menu › Roles",
+    ]
+
+
 def test_spec_43_the_dev_server_model_names_the_dev_server_sections():
     m, errors = check.read_model(SPEC / "models/dev-server/dev-server.smt2", "dev-server.smt2")
     assert not errors
@@ -556,6 +585,16 @@ def test_the_gcp_vm_model_passes_on_the_repositorys_requirements(capsys):
 def test_the_web_access_model_passes_on_the_repositorys_requirements(capsys):
     assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
     assert "spec/models/web-access/web-access.smt2: " in capsys.readouterr().out
+
+
+def test_the_web_sessions_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/web-sessions/web-sessions.smt2: " in capsys.readouterr().out
+
+
+def test_the_web_settings_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/web-settings/web-settings.smt2: " in capsys.readouterr().out
 
 
 def test_the_dev_server_model_passes_on_the_repositorys_requirements(capsys):

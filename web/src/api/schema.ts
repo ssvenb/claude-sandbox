@@ -188,6 +188,8 @@ export interface NewSession {
   role?: string | null;
   /** An existing branch its run works on (a pull request's) instead of one of its own */
   branch?: string | null;
+  /** The branch its run's own new branch is cut from (run.sh --base, GW-40) */
+  base?: string | null;
   /** Every session is a chat */
   ui?: "chat";
 }

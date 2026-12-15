@@ -378,7 +378,7 @@ prefix = run.config(".branchPrefix", "")
 
 - **SET-19** The token-auth plugin shall hold the short-lived tokens listed in `.plugins["token-auth"].tokens` (a role's, per project group): `{"kind": "github-app" | "gcp-service-account", "auth": <authentication>}`, one per kind (default none), a github-app entry with optional `"access": "write" | "merge" | "review" | "read"` (default `write`), `"permissions": {<repository permission>: "read" | "write"}` and `"allowedPaths": [<glob pattern>]`.
 - **SET-65** A role's github-app token entry (SET-19) shall take an optional `"deniedPaths": [<glob pattern>]` besides its other keys.
-- **SET-20** When a run with a repo starts a new branch of its own (neither a resumed run's branch it pushed before nor `run.sh --branch`'s), the git-workspace plugin shall cut it from the project's `.plugins["git-workspace"].baseBranch` where set; else from the run's target branch where it is its role's `targetBranch` (SET-13) and contains no `{branch}`; else from the repo's own default branch via `origin/HEAD`.
+- **SET-20** When a run with a repo starts a new branch of its own (neither a resumed run's branch it pushed before nor `run.sh --branch`'s), the git-workspace plugin shall cut it from the base branch the run is given where one is (GW-40); else from the project's `.plugins["git-workspace"].baseBranch` where set; else from the run's target branch where it is its role's `targetBranch` (SET-13) and contains no `{branch}`; else from the repo's own default branch via `origin/HEAD`.
 - **SET-21** While `.plugins["git-workspace"].branchGuard` (a project group's; default `true`) is on, the git-workspace plugin shall let the agent's git push only its own branch, through a `pre-push` hook for every agent.
 - **SET-39** While the branch guard is on, `git push --no-verify` shall skip it.
 - **SET-22** The git-workspace plugin shall commit with `.plugins["git-workspace"].userName` and `.userEmail` (a project group's); where they are unset, with the group's `.branchPrefix` and `<prefix>@sandbox.local` where that is set, else with the agent manifest's identity.
@@ -466,25 +466,23 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-27** The web UI home page shall be a dashboard of all the user's sandboxes.
 - **WEB-28** The dashboard shall show on top a box to start a session by writing its first message, with the picks of what it starts beside it.
 - **WEB-206** The start box shall offer its picks in the order role, project group, project, branch.
-- **WEB-154** Where more than one project group exists, the start box shall offer a pick of the project group.
+- **WEB-154** Where more than one project group exists, the start box shall offer a pick of the project group; where one exists, it shall show that group's name in place of the pick.
 - **WEB-155** The start box's project pick shall offer only the picked group's projects.
 - **WEB-207** Where the picked role has the orchestrator plugin enabled for the picked project group (ORC-03), the start box shall offer no project pick and no branch pick: starting starts the group's run (ORC-74).
-- **WEB-29** Where more than one role exists, the start box shall offer the role the session runs as, defaulting to the first role.
-- **WEB-123** The start box shall let every project be started as every role but one that has the orchestrator plugin enabled for the project's group (WEB-207).
+- **WEB-29** Where more than one role exists, the start box shall offer a pick of the role the session runs as, defaulting to the first role of `roles.json`; where one exists, it shall show that role's label in place of the pick.
+- **WEB-123** The start box shall let every project of a defined project group be started as every role but one that has the orchestrator plugin enabled for the project's group (WEB-207).
 - **WEB-30** While the start box offers a project pick, it shall offer a pick of the branch the session works on: **New branch** (the default: a branch of its own), or any branch of the chosen project's remote, with or without a pull request, on which the session works and pushes (`run.sh --branch`, given again on resume; GW-05, GW-11).
 - **WEB-148** The start box's branch pick shall be searchable by the branch's name and its label.
 - **WEB-149** The start box shall list the branches by their last commit, newest first.
-- **WEB-150** Where a session pushed a branch, the start box shall label it with that session's role and title.
+- **WEB-150** Where a session of the project, running or ended, started on a branch or was tied to it by a plugin, the start box shall label the branch with the role and the title of the latest started such session.
 - **WEB-151** Where a branch has an open pull request, the start box shall label it with the pull request's number.
 - **WEB-152** If the project's branches cannot be listed, then the start box shall say why and still offer **New branch**.
-- **WEB-153** Where an ended session has a branch, its view shall have a **Continue on this branch** button that opens the start box with the session's role, project group, project and branch chosen.
-- **WEB-208** If an ended session's role is no longer in `roles.json`, or has the orchestrator plugin enabled for the session's project group, then its **Continue on this branch** shall open the start box with the first role of `roles.json` that has not, and with the session's project group, project and branch chosen.
 
 ### Dashboard: running sessions and projects
 
 - **WEB-31** The dashboard shall show, under the orchestrators band on the left, what is **running now** on the projects: a **window** per running session, under the heading of its project group, then of its project, then of the branch it works on (a project of no defined project group: WEB-174).
 - **WEB-32** Each running session's window shall say what it was asked and what it is doing right now and, top right, its stop button.
-- **WEB-163** Where a running session's branch has an open pull request, the dashboard shall show the pull request, with its CI status as the project's view last had it (POLL-13), on that branch's heading in running now.
+- **WEB-163** Where a running session's branch has an open or a merged pull request, the dashboard shall show the pull request on that branch's heading in running now, a merged one marked **Merged** and an open one with its CI status as the project's view last had it (POLL-13).
 - **WEB-229** Where a running session has a demo (DEV-74), the dashboard shall show a **demo** tag on the heading of the session's branch in running now, beside the pull request's (WEB-163).
 - **WEB-230** When the user clicks a branch's **demo** tag, the web UI shall open the demo at the address the demo button in the session's chat opens (behind `serve-oauth.py`, the demo's subdomain, WEB-20).
 - **WEB-231** While a running session with a demo has no branch known (WEB-166), the dashboard shall show no **demo** tag for it, neither on a heading nor in the session's window, until its branch is known: the demo button in the session's chat (DEV-60) reaches the demo meanwhile.
@@ -492,7 +490,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-165** The dashboard shall list a branch's running sessions with those waiting on the user's answer first, then working, starting and idle ones, the newer first within each.
 - **WEB-166** While a running session's branch is not known, the dashboard shall show its window under its project, after the project's branches, with no branch heading.
 - **WEB-33** While no project's session is running, the dashboard shall omit the running-now side and let the projects take the width.
-- **WEB-34** The dashboard shall show on the right every listed **project**, under the heading of its project group (a project of no defined project group: WEB-173), with what its plugins list (its issues), its ended sessions at the foot of its panel, and a **+** button for a new session (`run.sh --project <name> --chat`).
+- **WEB-34** The dashboard shall show on the right every listed **project**, under the heading of its project group (a project of no defined project group: WEB-173), with what its plugins list (its issues), its ended sessions at the foot of its panel, and, where its project group is defined, a **+** button that opens the start box with its project group and the project picked.
 - **WEB-167** The dashboard shall show, under the start box and across the page's width, an **orchestrators** band with a window per run of a project group (ORC-51), running or ended, under the heading of its project group.
 - **WEB-168** The orchestrators band shall show an ended run's window greyed out, with a **Resume** button in place of the stop button.
 - **WEB-169** The orchestrators band shall list a project group's running runs first (in the order of WEB-165), then its ended runs, the latest first.
@@ -504,7 +502,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-35** The web UI shall not offer a shell on the host machine, since the server runs as the user and a shell would be the user's account to anyone who reaches the page.
 - **WEB-36** Sessions shall be held by the [session daemon](ARCHITECTURE.md#the-session-daemon), not the web UI server, so a restart of the server (the dashboard's update button, say) cuts no session off.
 - **WEB-124** The dashboard shall show the sessions something else started for the user too.
-- **WEB-37** If a session's holder went without saying how it ended (the machine rebooted), then the web UI server shall resume it once Docker answers, and the session shall carry on as it was.
+- **WEB-37** When the web UI server starts, it shall resume each chat session whose holder went without saying how it ended (the machine rebooted), as soon as Docker answers or once it has waited 300 s for it, and the session shall carry on as it was.
 - **WEB-240** If a session's holder recorded that the session's process ended but not its exit status (the exit file it left is empty or unreadable: the holder was killed while writing it), then the session daemon shall take the session back as ended, with exit status -1, rather than drop it or resume it (WEB-37).
 
 ### Dashboard: plugin-provided project content
@@ -517,28 +515,28 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-41** The dashboard shall make each listed pull request and issue a link to its GitHub page, opening one tab per item.
 - **WEB-125** When a listed pull request's or issue's tab is already open, the dashboard shall bring that tab to the front instead of opening another.
 - **WEB-42** Where `git-workspace` is enabled, the web UI shall recognise its per-run branches among the pull requests.
-- **WEB-126** While git-workspace is enabled and a run has a mirror of its checkout on this machine (MIR-01), the web UI shall list the files the run changed since it left its base branch, committed or not, untracked files included.
-- **WEB-192** The changed-files list shall show for each file its path, whether it was added, modified or deleted, and its lines added and removed.
+- **WEB-126** While git-workspace is enabled and a run's container runs, the web UI shall list the files the run changed since it left its base branch, committed or not, untracked files included.
+- **WEB-192** The changed-files list shall show the files in a tree of their folders, each file by its name with its full path on hover, its status (`A` added, `M` modified, `D` deleted) and its lines added (`+n`) and removed (`−n`), each count only where it is above 0.
 - **WEB-193** Where a changed file is binary, the changed-files list shall show "binary" in place of its line counts.
 - **WEB-194** While the chat's tab is in view, the web UI shall refresh the changed-files list every 3 s.
 - **WEB-195** When the user clicks a file in the changed-files list, the web UI shall show that file's diff over the chat.
 - **WEB-196** The web UI shall take a file's diff against the same base the changed-files list counts from.
 - **WEB-197** When the user closes the diff, the web UI shall show the chat again.
 - **WEB-198** The diff shall show only the changed parts, each with up to 3 unchanged lines before and after it.
-- **WEB-199** While on a wide screen, the diff shall show the old and the new lines side by side.
-- **WEB-200** While on a narrow screen, the diff shall show one column, with the removed lines above the added ones.
+- **WEB-199** While the window is at least 1200 px wide, the diff shall show the old and the new lines side by side.
+- **WEB-200** While the window is narrower than 1200 px, the diff shall show one column, with the removed lines above the added ones.
 - **WEB-201** While the diff is open, the web UI shall keep showing the file as it was when clicked.
 - **WEB-202** When the diff opens, the web UI shall show its first 1000 rows, changed and unchanged lines alike (side by side, a row pairs an old line with a new one).
 - **WEB-203** While rows of the diff are left unshown, the web UI shall offer a **Show 1000 more lines** button that shows the next 1000.
 - **WEB-204** If the changed-files list marks the file as binary, then the web UI shall say so in place of a diff, without asking the server.
 - **WEB-205** If the changed-files list counts more than 10,000 lines added and removed for the file, then the web UI shall say the changes are too large to show, without asking the server.
 - **WEB-175** If the diff cannot be fetched (the run's container is gone, say), then the web UI shall say so in place of the diff.
-- **WEB-43** Where `vs-code` is enabled, the web UI shall say where a run's checkout is.
-- **WEB-161** Where `git-workspace` is enabled, the dashboard shall show a pull request on the row of every listed ended run that works on the pull request's head branch: the run whose per-run branch it is and every run started on that branch (WEB-30), each on its latest session's row, and none for a run that has a running session.
+- **WEB-161** Where `git-workspace` is enabled, the dashboard shall show an open or a merged pull request (a merged one marked **Merged**) on the row of every listed ended run that works on the pull request's head branch: the run whose per-run branch it is and every run started on that branch (WEB-30), each on its latest session's row, and none for a run that has a running session.
 - **WEB-162** While no listed run works on an open pull request's head branch, the dashboard shall list the pull request under its project's pull requests.
+- **WEB-274** Where an open pull request listed under its project's pull requests (WEB-162) is not on a per-run branch, the dashboard shall give it a **Start from this branch** button that opens the start box with its project group and project picked and, as the branch, a new branch cut from the pull request's branch (GW-40).
 - **WEB-44** When a pull request is on a per-run branch (`<prefix>/<date>-<RUN_ID>`), the dashboard shall give it a **Resume** button that runs `run.sh --resume <RUN_ID>`.
-- **WEB-127** The dashboard shall give each ended session in the list a **Resume** button.
-- **WEB-45** When the user clicks an issue's **Resolve**, the web UI shall start a new session whose first message (`run.sh --task`) names the issue and tells the agent to read it with `gh issue view`, fix it with tests, push and open a pull request that closes it, so that the agent begins on it straight away.
+- **WEB-127** While no session of an ended session's run is running, the dashboard shall give the ended session a **Resume** button, where it has a RUN_ID.
+- **WEB-45** When the user clicks an issue's **Resolve**, the web UI shall start a new session whose first message (`run.sh --task`) names the issue and tells the agent to read it with its comments (`gh issue view <n> --comments`), to ask the user about each open question or decision it lists before changing anything, and then to fix it with tests, push and open a pull request that closes it (`Closes #<n>`).
 - **WEB-176** Where `.plugins["github"].resolveRole` (this machine's `settings.json`, GH-19) names a role, the web UI shall run an issue's **Resolve** as that role, without asking.
 - **WEB-177** When the user clicks an issue's **Resolve** while `resolveRole` is unset and `roles.json` holds more than one role, the web UI shall ask which role to run it as, listing every role of `roles.json` by its label and description, and start nothing before one is picked.
 - **WEB-178** When the user cancels the role prompt of **Resolve**, the web UI shall start nothing.
@@ -560,12 +558,11 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-50** When the user clicks a project's gear button, the web UI shall open the project's settings, saved to the project's file (its repo and its project group among them).
 - **WEB-128** The project's settings form shall show only the settings made in that project's file (a role's and this machine's are in their own forms).
 - **WEB-51** The settings form shall be drawn from what the sandbox, each agent and each plugin declare (see [Declaring settings](ARCHITECTURE.md#declaring-settings)): a switch per plugin and, per setting, a toggle, text field, number field, dropdown, list or name/value editor.
-- **WEB-52** The settings form shall show each setting's default.
-- **WEB-129** The settings form shall offer, per setting, a **reset** that unsets the setting again.
+- **WEB-52** Where a setting declares a default, the settings form shall show the default while the setting is unset: as the placeholder of a text or number field, as the state of a switch, as the choice of a dropdown.
 - **WEB-53** The settings form shall offer a filter that narrows the form.
-- **WEB-54** The settings form shall offer a **JSON** view that edits the whole file.
+- **WEB-54** The settings form shall offer a **JSON** view that edits the whole file (a role's form: the role's entry of `roles.json`).
 - **WEB-55** When settings are saved, the web UI server shall check every declared value against its type before writing.
-- **WEB-56** When settings are saved, the web UI server shall keep whatever the file holds that the form has no control for.
+- **WEB-56** When settings are saved from the form, the web UI shall keep whatever the file holds that the form has no control for.
 - **WEB-57** When a settings file is saved, the next session shall read the file.
 - **WEB-146** Where a list setting's items are of type `role`, the settings form shall show a checkbox per role of `roles.json`, leaving out the role being edited.
 - **WEB-184** Where a setting (not a list) is of type `role`, the settings form shall show it as a dropdown of the roles of `roles.json`, by label, leaving out the role being edited.
@@ -576,16 +573,17 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 
 - **WEB-58** The web UI shall offer a menu (a sidebar on a desk, **⋯** on a phone) that opens the settings, a sheet per layer.
 - **WEB-59** Every settings sheet shall be headed by its path (e.g. `Projects / work / my-app`), with the layers above it linking back to them.
-- **WEB-60** Where a settings form has several sections, the web UI shall list them in a nav on its left and show the one picked there.
-- **WEB-61** The web UI shall light a section's lamp when the file holds something of that section.
-- **WEB-130** The settings form shall say when a plugin is switched off.
+- **WEB-60** Where a settings form has more than one section, the web UI shall list them in a nav on its left (in a window narrower than 900 px, along its top) and show the one picked there.
+- **WEB-130** Where a plugin is switched off, the settings form shall show its title and its settings faded, and its settings shall take no input.
 
 #### General
 
 - **WEB-62** The **General** sheet shall hold this machine's settings: the user's [authentications](#authentications), an entry each with the fields of its type, saved readable by the user alone, and the rest of this machine's settings (`settings.json`: its CA certificates…).
 - **WEB-63** The **General** sheet's JSON view shall hold both files, under `auth` and `machine`.
-- **WEB-64** When the user clicks **Update and restart** under **Server**, the web UI server shall pull main, run `install.sh`, restart the drivers' units (WEB-236) and restart the server.
+- **WEB-64** When the user clicks **Update and restart** under **Server**, the web UI server shall pull main, run `install.sh`, restart the drivers' units (WEB-236) and, while it runs under systemd, restart itself.
+- **WEB-270** If pulling main or running `install.sh` fails under **Update and restart**, then the web UI server shall restart nothing, and the web UI shall show the failing command and the last 2000 characters of its output.
 - **WEB-241** When **Update and restart** runs `install.sh` while the web UI server listens off loopback, the web UI server shall give install.sh `--bind` with the address it listens on (INST-29).
+- **WEB-271** While the web UI server does not run under systemd, when **Update and restart** has run `install.sh` without error, the web UI shall say that the server is updated and is to be restarted by hand.
 - **WEB-236** While the web UI server runs under systemd, when **Update and restart** has pulled main and run `install.sh` without error, the web UI server shall restart each running unit a driver declares, other than the server's own, whether it runs as a user unit or as a system unit, before it answers and before it restarts itself.
 - **WEB-237** Where a unit a driver declares, other than the server's own, is not running (stopped, not registered, or systemd not running), **Update and restart** shall leave it as it is and report no failure for it.
 - **WEB-238** If restarting a unit under WEB-236 is refused or fails, then the web UI shall show that the update was not applied in full, naming each such unit and the message systemd gave, and not report the update as done.
@@ -607,23 +605,24 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-71** The **Agents** sheet shall have a section per agent, showing what it takes from this machine (its config directory, whether it is mounted, its profiles; in `settings.json`) and what the agent adds.
 - **WEB-159** The **Agents** sheet shall list each agent's profiles in order, letting a profile be added, moved, deleted and edited as a form of its settings (SET-46).
 - **WEB-160** If a profile to be deleted is named by a group's `agentProfile`, then the web UI shall refuse the deletion, naming the groups.
-- **WEB-72** When the user clicks Claude's **Sign in to Claude**, the web UI server shall run `claude auth login` on the server (its `~/.claude`, which `CLAUDE_HOME_MOUNT` copies for each session) and a new tab shall go on to claude.com's sign-in (see an agent's [`signIn`](#agents)).
+- **WEB-72** When the user clicks Claude's **Sign in to Claude**, the web UI server shall run `claude auth login` on the server (its `~/.claude`, which `CLAUDE_HOME_MOUNT` copies for each session) and a new tab shall go on to the sign-in address it prints (see an agent's [`signIn`](#agents)).
 - **WEB-73** When the user pastes the code that the sign-in page ends on into the dialog on the dashboard, the web UI shall sign the server's Claude in.
-- **WEB-132** When the server's Claude signs in again, the running sessions' copies of `~/.claude` shall take the new login.
+- **WEB-132** When the server's Claude signs in again, the running sessions shall use the new login from their next request to Anthropic's API on, without a restart.
 
 #### Roles
 
 - **WEB-74** The **Roles** sheet shall list the roles (`roles.json`), added and deleted at once, each opening as a form of its label, description and briefing, a switch for whether its sessions get a demo (`demo`, DEV-74; off by default), and a section per project group with its authentication methods, model and reasoning effort there.
+- **WEB-275** The role form's section for each project group shall show a switch per plugin that a role enables for a project group (the orchestrator plugin, ORC-03), saved to the role's `groupSettings.<group>.plugins.<name>.enabled`.
 - **WEB-186** Where a project group's agent takes a reasoning effort (SET-57), the role form's section for that group shall offer the role's effort as a dropdown of `low`, `medium`, `high`, `xhigh`, `max`.
 - **WEB-187** Where a project group's agent takes a model (SET-58), the role form's section for that group shall offer the role's model as a dropdown of the models the agent's API lists (WEB-188), and take no model typed in.
 - **WEB-189** If the group's agent's models cannot be listed (no credential, no answer, an error), then the role form shall say why and offer no change to the role's model for that group.
 - **WEB-190** If the role's saved model for a project group is not among the models the agent's API lists, then the role form's model dropdown shall show no model selected, with a note that the saved model is no longer offered.
-- **WEB-191** When the user saves the role form while a project group's model dropdown shows no model selected because the saved model is no longer listed (WEB-190), the web UI server shall remove that group's `model` from the role in `roles.json`, so that its runs start on the agent's default model (SET-60, AGT-56).
+- **WEB-191** When the user saves the role form while a project group's model dropdown shows no model selected because the saved model is no longer listed (WEB-190), the web UI shall save the role without that group's `model` in `roles.json`, so that its runs start on the agent's default model (SET-60, AGT-56).
 
 ### Session chat
 
 - **WEB-75** When a session is opened, the web UI shall show it in a browser tab of its own as a **chat**.
-- **WEB-76** The chat shall show the user's messages, the agent's answers (markdown, streamed as it writes), what the agent thought, and a line per tool call that opens to show what went in and what came back: an edit as a diff, a command with its output, a subagent with its own calls inside.
+- **WEB-76** The chat shall show the user's messages, the agent's answers (markdown, streamed as it writes), a **Thinking** line while the agent thinks (**Thought** once done, without what it thought), and a line per tool call that opens to show what went in and what came back: an edit as a diff, a command with its output, a subagent with its own calls inside.
 - **WEB-77** The chat shall render markdown without ever rendering it as HTML.
 - **WEB-78** The chat shall show the agent's plan above the composer.
 - **WEB-79** When the agent asks the user a question, the chat shall show it as a card with its choices.
@@ -637,10 +636,11 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-219** If a resumed session's agent no longer offers the model the session last ran with (SET-75), then the chat shall show a warning naming that model, and the agent shall run on its role's current model (SET-58), else on its default.
 - **WEB-82** When the user clicks the stop button or presses **Esc**, the web UI shall interrupt the agent.
 - **WEB-83** When the user clicks a session whose tab is already open, the web UI shall bring that tab to the front instead of opening a second one.
-- **WEB-84** Every session in the web UI shall be a chat.
+- **WEB-84** Every session the web UI starts shall be a chat.
+- **WEB-272** When the user opens a session that was started in a terminal (`run.sh` without `--chat`), the web UI shall show in its tab, in place of a conversation, a notice naming `run.sh --attach <id>` to attach a terminal to it, and its stop button.
 - **WEB-133** If an agent has no `chat.mjs`, then run.sh shall refuse to start it with `--chat`.
 - **WEB-134** If an agent has no `chat.mjs`, then the web UI shall not offer it (it is run with `run.sh` in a terminal).
-- **WEB-85** The chat bridge shall drive the same CLI the terminal would, through the vendor's own SDK, so that settings, hooks, MCP servers, skills, slash commands and the run's conversation are the ones the terminal has, and a run started in one can be resumed in the other.
+- **WEB-85** The chat bridge shall drive the same CLI the terminal would, so that settings, hooks, MCP servers, skills, slash commands and the run's conversation are the ones the terminal has, and a run started in one can be resumed in the other.
 
 ### Session start-up
 
@@ -650,7 +650,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 
 ### Side chats
 
-- **WEB-89** Where the agent's bridge takes side chats (Claude's does, Copilot's not yet), the web UI shall show right of the chat its **side chats**: questions about the conversation, asked while the agent works on, which the agent never hears of.
+- **WEB-89** Where the agent's bridge takes side chats (claude's does; copilot's and deepseek's do not yet), the web UI shall show right of the chat its **side chats**: questions about the conversation, asked while the agent works on, which the agent never hears of.
 - **WEB-90** Each side chat shall be a tab with a conversation of its own, in which the user can ask again or open another.
 - **WEB-91** With every side-chat question, the side chat shall be given what the run's conversation said since its last question.
 - **WEB-135** A side chat shall change nothing in the run: it only reads the files.
@@ -658,28 +658,29 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 
 ### Layout and appearance
 
-- **WEB-93** While on a wide screen, the web UI shall show the changed files and the side chats as panels on either side of the chat.
+- **WEB-93** While the window is at least 1200 px wide, the web UI shall show the changed files and the side chats as panels on either side of the chat.
 - **WEB-94** When the user drags a panel's edge (or focuses it and uses the arrow keys), the web UI shall resize the panel.
 - **WEB-136** When the user double-clicks a panel's edge, the web UI shall restore the panel's first width.
-- **WEB-95** When the user clicks the button at a panel's end of the header, the web UI shall put the panel away.
+- **WEB-95** When the user clicks the tab on a panel's edge (or focuses the edge and presses Enter), the web UI shall put the panel away.
+- **WEB-273** While a panel is put away, the chat's header shall show a button that brings it back.
 - **WEB-96** The browser shall remember both panels' widths and visibility.
-- **WEB-97** While on a narrow screen, the web UI shall open the changed files and the side chats each over the chat from its button.
-- **WEB-98** The pages shall follow the browser's light or dark setting.
-- **WEB-137** When the user flips the light/dark switch in a page's header, the pages shall keep that one whatever the browser's setting.
-- **WEB-99** The pages shall be laid out for a phone as well as a desk.
-- **WEB-100** While on a touch keyboard, Enter shall start a new line and the send button shall send.
+- **WEB-97** While the window is narrower than 1200 px, the web UI shall open the changed files and the side chats each over the chat from its button in the header.
+- **WEB-98** While the light/dark switch in the pages' header is set to **auto** (as it is until the user sets it), the pages shall follow the browser's light or dark setting.
+- **WEB-137** When the user sets the switch in a page's header to **day** or **night**, the pages shall keep that one whatever the browser's setting, until the user sets it back to **auto**.
+- **WEB-99** At every window width from 360 px up, no page of the web UI shall scroll sideways as a whole (a band of its own may, such as the orchestrators', WEB-170).
+- **WEB-100** While the device's main pointer is coarse (a touch screen), Enter in the composer shall start a new line and only the send button shall send.
 
 ### Session lifecycle
 
 - **WEB-101** A session shall run until the user ends it: closing its tab, or the whole browser, shall leave it running.
-- **WEB-138** When the user clicks a running session, the web UI shall open it again with the whole conversation.
+- **WEB-138** When the user clicks a running session, the web UI shall open it again with the whole conversation, up to its last 20,000 events.
 - **WEB-102** When the user clicks **Stop** (the red square, on its window and in its tab), the web UI shall remove the session's container and keep it listed among its project's ended sessions, so it can be read and resumed with the play button.
-- **WEB-139** When a session is stopped, its tab shall show how it ended.
-- **WEB-103** When a stopped chat is resumed, it shall carry on as it was stopped.
+- **WEB-139** When a session has ended, its tab shall say **Session ended**, with its exit status where that is not 0.
+- **WEB-103** Where the agent's home directory is mounted from the host (WEB-106), when a stopped chat is resumed, it shall carry on as it was stopped.
 - **WEB-140** When a chat stopped mid-turn or mid-question is resumed, the web UI shall tell its agent so (in a tag its replay leaves out).
 - **WEB-141** When a stopped chat is resumed, what was typed or picked before its agent was ready shall still reach it.
 - **WEB-104** When the user clicks **Delete** (the trash can, in its tab and on an ended session), the web UI shall stop the session if it still runs, remove it from the list and close its tabs: its chat, VS Code and its pull request (the last two only while the page that opened them has not been reloaded).
-- **WEB-105** When a run is resumed, the web UI shall bring back the agent's conversation as well as the branch, each run's conversation being keyed to its RUN_ID (Claude Code `--session-id`, Copilot `--name`).
+- **WEB-105** When a run is resumed, the web UI shall bring back its branch and, where the agent's home directory is mounted from the host (WEB-106), the agent's conversation, each run's conversation being keyed to its RUN_ID (Claude Code `--session-id`, Copilot `--name`).
 - **WEB-106** Where Claude's `CLAUDE_HOME_MOUNT` / Copilot's `COPILOT_HOME_MOUNT` (the run's copy) mounts the agent's home directory from the host (both on by default), the transcript shall outlive the container.
 - **WEB-107** If the agent's home directory is not mounted from the host, then a resumed run shall start a new conversation on the old branch.
 
@@ -1154,7 +1155,8 @@ says how the proxy authenticates (UPX-04, UPX-37, UPX-13):
 - **GW-08** The git-workspace plugin shall brief the agent on where the clone is, on which branch, and where its work lands (the core's `TARGET_BRANCH`, a role's `targetBranch` for the project's group), and nothing of what to do with it (commit, push, open a pull request are the role's briefing's to say, as `examples/roles/coder.json` does).
 - **GW-09** Where neither the run is given a base branch of its own nor the project sets `baseBranch`, the git-workspace plugin shall cut the run's own branch from origin's branch of the run's target branch (SET-13), or, where that names `{branch}` (SET-16), from the repo's default branch.
 - **GW-21** Where the project sets `baseBranch` and the run is given no base branch of its own, the git-workspace plugin shall cut the run's own branch from origin's branch of that name.
-- **GW-22** If the branch a run's own branch is to be cut from (GW-09, GW-21) is not on origin, then the git-workspace plugin shall stop the run with an error message naming that branch.
+- **GW-40** Where a run is given a base branch (`run.sh --base <branch>`), the git-workspace plugin shall cut the run's own branch from origin's branch of that name, in place of the project's `baseBranch` or the target branch (GW-09, GW-21).
+- **GW-22** If the branch a run's own branch is to be cut from (GW-09, GW-21, GW-40) is not on origin, then the git-workspace plugin shall stop the run with an error message naming that branch.
 - **GW-10** Where `branchGuard` is on (default on), the git-workspace plugin shall install a git `pre-push` hook that, for every agent, rejects a push of any ref but the run's branch, naming the run's branch.
 - **GW-23** Where the branch guard is on, its hooks shall run the repository's own hook of the same name (its `core.hooksPath`'s, else `.git/hooks`'), where it has one, once their own checks pass.
 - **GW-12** Where the branch guard is on and the run has push paths (`PUSH_PATHS`, glob patterns in which `*` matches within a directory and `**` any number of directories), the branch guard's `pre-push` hook shall reject a push that changes a path matching none of the patterns.
@@ -1643,6 +1645,8 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-37** The example roles' model shall name as its modelled section REQUIREMENTS.md's Plugins › orchestrator › Example roles.
 - **SPEC-38** The gcp-vm plugin's model shall name as its modelled sections REQUIREMENTS.md's Plugins › gcp-vm, › gcp-vm › VM and agent tools, › gcp-vm › Broker, › gcp-vm › Zones, › gcp-vm › Web UI, › gcp-vm › SSH, › gcp-vm › VM lifetime, › gcp-vm › VM service account and › gcp-vm › Setup and required permissions, and SECURITY.md's Plugins › gcp-vm.
 - **SPEC-39** The web UI access model shall name as its modelled sections REQUIREMENTS.md's Web UI › Installation and launch, › Google sign-in, › Demo servers behind sign-in, › Claude sign-in state, › VS Code and › Development server, and SECURITY.md's Web UI › Installation and launch, › Network exposure, › Google sign-in, › Demo servers behind sign-in, › VS Code and › Development server.
+- **SPEC-41** The web UI sessions' model shall name as its modelled sections REQUIREMENTS.md's Web UI › Dashboard: starting a session, › Dashboard: running sessions and projects, › Dashboard: plugin-provided project content, › Session chat, › Session start-up, › Side chats, › Layout and appearance and › Session lifecycle.
+- **SPEC-42** The web UI settings' model shall name as its modelled sections REQUIREMENTS.md's Web UI › Project settings form, › Settings menu, › Settings menu › General, › Projects, › Agents and › Roles, and SECURITY.md's Web UI › Settings menu › Roles.
 - **SPEC-43** The dev-server plugin's model shall name as its modelled sections REQUIREMENTS.md's Plugins › dev-server, › dev-server › In the sandbox, › The demo container, › Which roles get a demo, › One demo per branch and › Host access, and SECURITY.md's Plugins › dev-server.
 - **SPEC-44** The workspace plugins' model shall name as its modelled sections REQUIREMENTS.md's Plugins › git-workspace, › vs-code and › project-setup.
 - **SPEC-45** The small plugins' model shall name as its modelled sections REQUIREMENTS.md's Plugins › ca-certs, › netbird, › agent-status, › data-mounts and › virtualization, and SECURITY.md's Plugins › virtualization.

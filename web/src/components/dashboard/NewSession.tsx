@@ -11,8 +11,11 @@ import { useDashboardActions } from './DashboardContext';
 
 /** A project's branches for the start box, and why they could not be listed, if they could not. */
 export interface Branches { choices: BranchChoice[]; error?: string | null }
-/** What the start box is to be set to (Continue on this branch): `n` tells one ask from the next. */
-export interface Pick { role: string; project: string; branch: string; n: number }
+/** What the start box is to be set to: a project (its +), and a branch to cut a new one from (a pull
+ *  request's Start from this branch, "" for none); `n` tells one ask from the next. */
+export interface Pick { project: string; base: string; n: number }
+/** The Branch pick's value of a new branch cut from `base` (no branch's name has a colon). */
+const FROM = 'from:';
 
 /** Whether `role` is an orchestrator of the project group `group` (its orchestrator plugin enabled there, ORC-03). */
 const orchestrates = (role: RoleInfo | undefined, group: string) => !!group && !!role?.orchestrates?.includes(group);
@@ -20,8 +23,8 @@ const orchestrates = (role: RoleInfo | undefined, group: string) => !!group && !
 /** Starting a session is writing its first message (pictures pasted into it go along), with its
  *  picks beside the button that starts it, on the card's bottom line as in a chat, in this order:
  *  the role it runs as (the first unless another is picked), the project group, one of the group's
- *  projects, and the branch it works on (a new one of its own unless one of the project's is picked)
- *  (WEB-206). A role that orchestrates the picked group has no project and no branch to pick: it
+ *  projects, and the branch it works on (a new one of its own unless one of the project's is picked,
+ *  cut from a pull request's branch where it was asked to: WEB-274, GW-40) (WEB-206). A role that orchestrates the picked group has no project and no branch to pick: it
  *  starts the group's run, an orchestrator, which starts sessions on the group's projects (WEB-207, ORC-74). */
 export function NewSession({ projects, groups = [], projectGroups = {}, roles: offered = [], branches = {}, pick }: {
   projects: string[]; groups?: string[]; projectGroups?: Record<string, string>; roles?: RoleInfo[];
@@ -43,16 +46,19 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
   // What it starts: the group's run, or a session on the project (none: a group with no project).
   const target = group !== null ? { group } : chosen ? { project: chosen } : null;
   const [branch, setBranch] = useState('');
-  // Continue on this branch: the session's role, project group, project and branch, the message to
-  // write. A role that is gone, or orchestrates the group, gives way to the first that does not (WEB-208).
+  const [base, setBase] = useState('');  // a new branch's, where it is cut from a pull request's branch
+  const onBranch = (v: string) => { if (!v.startsWith(FROM)) { setBranch(v); setBase(''); } };
+  // A project's + or a pull request's Start from this branch: its project group and the project, the
+  // message to write. A role that orchestrates the group gives way to the first that does not, which
+  // has the project to pick.
   useEffect(() => {
     if (!pick) return;
     const at = projectGroups[pick.project] ?? '';
-    const own = offered.find(r => r.name === pick.role);
-    setRole(own && !orchestrates(own, at) ? own.name : offered.find(r => !orchestrates(r, at))?.name ?? '');
+    if (orchestrates(as, at)) setRole(offered.find(r => !orchestrates(r, at))?.name ?? '');
     setGroup(at);
     setProject(pick.project);
-    setBranch(pick.branch);
+    setBranch('');
+    setBase(pick.base);
     text.current?.focus();
   }, [pick]);
   const [busy, setBusy] = useState(false);
@@ -68,7 +74,7 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
     grow();
     setBusy(true);
     try {
-      const started = await start({ ...target, kind: 'run', task: task || undefined, images: images.length ? images : undefined, ...(as ? { role: as.name } : {}), ...(group === null && branch ? { branch } : {}) });
+      const started = await start({ ...target, kind: 'run', task: task || undefined, images: images.length ? images : undefined, ...(as ? { role: as.name } : {}), ...(group === null && base ? { base } : group === null && branch ? { branch } : {}) });
       // Refused (a branch's demo another session holds, DEV-85): the message stays, to start it again.
       if (started === false && !field.value && !pictures.count()) {
         field.value = task;
@@ -99,19 +105,21 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
                 : r.description ?? undefined }))} />
         ) : offered.length === 1 && <span className="role" title={offered[0]!.description ?? ''}>{roleName(offered[0]!)}</span>}
         {groups.length > 1 ? (
-          <Picker name="Group" value={inGroup} onChange={v => { setGroup(v); setProject(''); setBranch(''); }}
+          <Picker name="Group" value={inGroup} onChange={v => { setGroup(v); setProject(''); onBranch(''); }}
             search={groups.length > 8 ? 'Search groups' : undefined}
             choices={groups.map(g => ({ value: g, text: g }))} />
         ) : inGroup && <span className="group">{inGroup}</span>}
         {group === null && (mine.length > 1 ? (
-          <Picker name="Project" value={chosen ?? ''} onChange={v => { setProject(v); setBranch(''); }}
+          <Picker name="Project" value={chosen ?? ''} onChange={v => { setProject(v); onBranch(''); }}
             search={mine.length > 8 ? 'Search projects' : undefined}
             choices={mine.map(p => ({ value: p, text: projectName(p) }))} />
         ) : chosen && <span className="project">{projectName(chosen)}</span>)}
         {group === null && (
-          <Picker name="Branch" value={branch} onChange={setBranch} mono search="Search branches"
+          <Picker name="Branch" value={base ? FROM + base : branch} onChange={onBranch} mono search="Search branches"
             problem={listed?.error && `Could not list the branches: ${listed.error}`}
-            choices={[{ value: '', text: 'New branch' }, ...(listed?.choices ?? []).map(b => ({
+            choices={[{ value: '', text: 'New branch' },
+              ...(base ? [{ value: FROM + base, text: `New branch from ${base}`, title: `A new branch of its own, cut from ${base}` }] : []),
+              ...(listed?.choices ?? []).map(b => ({
               value: b.branch, aside: ago(b.date), title: b.branch,
               label: [b.pull, b.by].filter(Boolean).join(' ') || undefined }))]} />
         )}

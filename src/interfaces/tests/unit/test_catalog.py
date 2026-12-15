@@ -37,6 +37,14 @@ def test_the_plugins_and_agents_are_listed_by_name_with_their_manifests_and_a_br
     assert catalog.kernel() == {"settings": [{"key": "agent", "env": "AGENT", "type": "enum", "choices": ["claude"]}]}
 
 
+def test_the_agents_with_a_chat_bridge_are_those_with_a_chat_mjs(shipped):
+    """WEB-134: an agent without one runs in a terminal only."""
+    assert catalog.chats() == set()
+    (shipped / "agents/claude/chat.mjs").write_text("")
+    (shipped / "agents/odd/chat.mjs").write_text("")  # its manifest unreadable: no agent at all
+    assert catalog.chats() == {"claude"}
+
+
 def test_each_agent_has_its_profiles_of_what_the_sandbox_and_it_declare_of_scope_profile(shipped):
     """SET-45, SET-46: a list of this machine's settings, each profile a name and the settings of a profile."""
     (shipped / "kernel.json").write_text(json.dumps({"settings": [{"key": "agentVersion", "scope": "profile"}, {"key": "agent"}]}))

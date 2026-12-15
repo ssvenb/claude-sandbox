@@ -71,6 +71,11 @@ def agents(env=None) -> list[tuple[str, dict]]:
     return [(n, config.with_profiles(m, sandbox)) for n, m in _each(agent_root(), "agent.json")]
 
 
+def chats() -> set[str]:
+    """The agents with a chat bridge (their chat.mjs): the ones a chat session can run (WEB-134)."""
+    return {n for n, _ in _each(agent_root(), "agent.json") if (agent_root() / n / "chat.mjs").is_file()}
+
+
 def owners(env=None) -> list[config.Owner]:
     """The sandbox, its agents and its plugins as the scopes take them (scopes.py): what each declares."""
     return config.declared(os.environ if env is None else env)

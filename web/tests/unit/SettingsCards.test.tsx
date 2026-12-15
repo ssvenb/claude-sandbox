@@ -202,6 +202,19 @@ describe('SettingsCards', () => {
         home: { plugins: { tokens: { tokens: [''] } } }, work: { target: 'develop', plugins: { git: { prefix: 'bot' } } } } });
     });
 
+    it("a role's group card has a switch for each plugin a role switches on per group, saved under the group (WEB-275)", () => {
+      const lead = { ...scoped, plugins: [...scoped.plugins,
+        plugin({ name: 'orchestrator', title: 'Orchestrator', scope: 'role', settings: [{ key: 'maxSessions', label: 'Sessions at once', scope: 'role', type: 'integer' }] })] };
+      const draft: JsonObject = { groupSettings: { work: { plugins: { orchestrator: { enabled: true } } } } };
+      inForm(() => <SettingsCards declared={lead} scope="role" groups={['work', 'home']} draft={draft} query="" />);
+      const sw = (g: string) => card('group-' + g).querySelector<HTMLButtonElement>(`button[name='groupSettings.${g}.plugins.orchestrator.enabled']`)!;
+      expect([sw('work').getAttribute('aria-checked'), sw('home').getAttribute('aria-checked')]).toEqual(['true', 'false']);
+      expect(labels('group-home')).toContain('Sessions at once');
+      fireEvent.click(sw('home'));
+      fireEvent.click(sw('work'));
+      expect(draft).toEqual({ groupSettings: { work: { plugins: { orchestrator: {} } }, home: { plugins: { orchestrator: { enabled: true } } } } });  // off, its default: unset
+    });
+
     it("a role's form switches its sessions' demo, off until switched on, unset again when switched off (WEB-74, DEV-74)", () => {
       const draft: JsonObject = {};
       at('role', draft);

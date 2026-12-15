@@ -1,0 +1,117 @@
+# The web UI's sessions' model
+
+`web-sessions.smt2` models REQUIREMENTS.md's Web UI › Dashboard: starting a session, › Dashboard:
+running sessions and projects, › Dashboard: plugin-provided project content, › Session chat, › Session
+start-up, › Side chats, › Layout and appearance and › Session lifecycle (SPEC-41). A situation is one
+event of the web UI: the start box used, an issue's **Resolve**, a pull request placed on the
+dashboard, a file's diff opened, a model picked in the composer, or a session opened, stopped,
+deleted, resumed or found when the server starts.
+
+Each transition is labelled with its trigger and the requirements whose clauses give it.
+
+## Starting a session
+
+```mermaid
+stateDiagram-v2
+    state "Start box" as Box
+    state "Group run starts, no project or branch pick" as GroupRun
+    state "Project session starts, branch pick with New branch" as ProjectSession
+    state "Branches error said, New branch still offered" as NoBranches
+    state "Resolve clicked" as Resolve
+    state "Role prompt" as Prompt
+    state "Nothing starts" as Nothing
+
+    [*] --> Box : the user writes a first message, or a panel's + opens it (WEB-34)
+    Box --> GroupRun : the picked role orchestrates the group (WEB-207)
+    Box --> ProjectSession : any other role (WEB-123, WEB-30)
+    ProjectSession --> NoBranches : branches cannot be listed (WEB-152)
+    [*] --> Resolve : an issue's Resolve
+    Resolve --> Nothing : resolveRole names no role, error names it (WEB-180)
+    Resolve --> Prompt : resolveRole unset, several roles (WEB-177)
+    Prompt --> Nothing : cancelled (WEB-178)
+    Resolve --> GroupRun : resolveRole set, or one role or none, and it orchestrates the group (WEB-176, WEB-179, WEB-181, WEB-182)
+    Prompt --> GroupRun : picked role orchestrates the group (WEB-181, WEB-182)
+    Resolve --> ProjectSession : resolveRole set, or one role or none, and it does not (WEB-176, WEB-179, WEB-183, WEB-45)
+    Prompt --> ProjectSession : picked role does not (WEB-183, WEB-45)
+    GroupRun --> [*]
+    ProjectSession --> [*]
+    NoBranches --> [*]
+    Nothing --> [*]
+```
+
+## A pull request on the dashboard
+
+```mermaid
+stateDiagram-v2
+    state "Pull request in the project's view" as Pull
+    state "On the branch's heading in running now" as Heading
+    state "On the ended run's row" as Row
+    state "Under the project's pull requests" as Listed
+    state "Resume button" as Resume
+    state "Start from this branch button" as StartFrom
+
+    [*] --> Pull
+    Pull --> Heading : a running session works on its branch, Merged chip or CI status (WEB-163)
+    Pull --> Row : git-workspace on, an ended run works on its branch, Merged chip or CI status (WEB-161)
+    Pull --> Listed : open, no listed run works on its branch (WEB-162)
+    Listed --> Resume : on a per-run branch (WEB-44)
+    Listed --> StartFrom : on any other branch (WEB-274)
+    Heading --> [*]
+    Row --> [*]
+    Resume --> [*]
+    StartFrom --> [*]
+```
+
+## A file's diff
+
+```mermaid
+stateDiagram-v2
+    state "Changed files listed, container runs" as Listed
+    state "Diff over the chat" as Over
+    state "Binary note" as Binary
+    state "Too large note" as Large
+    state "Could not be fetched" as Failed
+    state "First 1000 rows" as Rows
+
+    [*] --> Listed : git-workspace on (WEB-126)
+    Listed --> Over : a file clicked (WEB-195)
+    Over --> Binary : marked binary, no request (WEB-204)
+    Over --> Large : over 10,000 lines, no request (WEB-205)
+    Over --> Failed : the request fails (WEB-175)
+    Over --> Rows : fetched, side by side from 1200 px, else one column (WEB-202, WEB-199, WEB-200)
+    Binary --> [*]
+    Large --> [*]
+    Failed --> [*]
+    Rows --> [*]
+```
+
+## A session's lifecycle
+
+```mermaid
+stateDiagram-v2
+    state "Running" as Running
+    state "Ended, listed, container removed" as Ended
+    state "Removed from the list, tabs closed" as Removed
+    state "Resumed, branch back" as Resumed
+    state "Conversation restored" as Restored
+    state "New conversation" as Fresh
+
+    [*] --> Running : started, early input reaches the agent once ready (WEB-88)
+    Running --> Running : tab closed (WEB-101), opened again with its conversation (WEB-138)
+    Running --> Ended : Stop (WEB-102)
+    Running --> Removed : Delete (WEB-104)
+    Ended --> Removed : Delete (WEB-104)
+    Ended --> Resumed : Resume, tag if stopped mid-turn, early input kept (WEB-105, WEB-140, WEB-141)
+    Resumed --> Restored : agent home mounted (WEB-105)
+    Resumed --> Fresh : not mounted (WEB-107)
+    Restored --> Running
+    Fresh --> Running
+    Running --> Resumed : server start after a reboot, holder silent (WEB-37)
+    Running --> Ended : server start, exit file empty or unreadable, status -1 (WEB-240)
+    Removed --> [*]
+```
+
+A model or effort picked in the composer is applied from the next turn when the agent lists it, else
+refused with 400, and never written to `roles.json` (WEB-216, WEB-217, WEB-218). A resumed session
+whose model is no longer offered warns and runs on the role's model, else the agent's default
+(WEB-219). A terminal session's tab shows only how to attach to it (WEB-272).

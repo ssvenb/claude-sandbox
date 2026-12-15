@@ -32,7 +32,7 @@ const mcpServers = Object.entries(JSON.parse(process.env.AGENT_MCP_SERVERS || '{
 
 // ---- what dsh says, as chat events ------------------------------------------------------------
 
-let context, turnStarted = 0, options = [];
+let context, turnStarted = 0, options = [], offered = [];
 const text = content => (content || []).map(c => c.content?.text ?? c.text ?? '').join('');
 
 function update(u) {
@@ -59,6 +59,11 @@ function update(u) {
       break;
     case 'config_option_update':
       describe(u.configOptions);
+      break;
+    // Its slash commands and skills, which the composer offers (WEB-80); a prompt starting with one runs it.
+    case 'available_commands_update':
+      offered = (u.availableCommands || []).map(c => ({ name: c.name, description: c.description || '', hint: c.input?.hint || '' }));
+      describe();
       break;
   }
 }
@@ -119,11 +124,11 @@ function current(id) {
   return options.find(o => o.id === id)?.currentValue;
 }
 
-// What it runs on, and the models and efforts it offers (the composer's dropdowns, WEB-213, WEB-214).
+// What it runs on, the models and efforts it offers (the composer's dropdowns, WEB-213, WEB-214) and its commands (WEB-80).
 function describe(configOptions) {
   options = configOptions || options;
   emit({ type: 'ready', agent: 'deepseek', version, model: current('model'), models: choices('model'),
-         effort: current('reasoning_effort') || '', efforts: choices('reasoning_effort').map(c => c.id), commands: [] });
+         effort: current('reasoning_effort') || '', efforts: choices('reasoning_effort').map(c => c.id), commands: offered });
 }
 emit({ type: 'status', state: 'idle' });
 

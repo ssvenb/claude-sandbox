@@ -1,6 +1,6 @@
 """upstream-proxy: when the sandbox runs the plugin, and which settings stop the run before its host
 proxy or its container starts (REQUIREMENTS.md › Plugins › upstream-proxy: UPX-01, UPX-02, UPX-31,
-UPX-32, grants stopping a run with or without routes; SECURITY.md › Plugins › upstream-proxy: SEC-38)."""
+UPX-32, grants stopping a run only where the plugin runs; SECURITY.md › Plugins › upstream-proxy: SEC-38)."""
 import pytest
 
 MOUNT = "/run/credential-proxy/upstream-proxy"
@@ -53,16 +53,16 @@ def test_upx_32_grants_stop_the_run_saying_where_they_go(proxy_sb, upx, grants):
     {"grants": [{"route": "api", "auth": {"credential": "k"}, "allowPaths": ["/v1/"]}], "routes": []},
     {"grants": []},
 ], ids=["no-routes", "empty-routes", "empty-grants"])
-def test_upx_02_upx_32_grants_stop_a_run_without_routes_too(run_sh, settings):
-    """UPX-02, UPX-32: settings holding grants and no routes (none, or an empty list): the run stops
-    all the same, saying to move each grant's auth, allowMethods and allowPaths onto the route it
-    names; no sandbox is created."""
+def test_upx_02_upx_32_grants_without_routes_do_not_run_the_plugin_and_the_run_goes_on(run_sh, settings):
+    """UPX-02, UPX-32: settings holding grants and no routes (none, or an empty list; grants empty
+    too): the plugin does not run (no socket, no variable of its own) and the run goes on; grants
+    stop a run only where the plugin runs."""
     done, create = run_sh("claude", settings)
     said = done.stdout + done.stderr
-    assert done.returncode != 0, f"the run went on:\n{said[-2000:]}"
-    for word in ("grant", "auth", "allowMethods", "allowPaths", "route"):
-        assert word in said, said[-2000:]
-    assert create is None, "a sandbox was created"
+    assert done.returncode == 0, f"the run stopped:\n{said[-2000:]}"
+    assert create is not None, "no sandbox was created"
+    assert "upstream-proxy" not in plugins_of(create)
+    assert MOUNT not in mount_targets(create)
 
 
 @pytest.mark.parametrize("agent", ["claude", "deepseek"])

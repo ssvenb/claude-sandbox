@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md's Configuration › Project file (CFG-01..03, CFG-08, CFG-11,
-CFG-18, CFG-21..25), Settings › Target branch (SET-13, SET-37) and Settings › Environment (SET-31):
+CFG-18, CFG-21..27), Settings › Target branch (SET-13, SET-37) and Settings › Environment (SET-31):
 a run as a session starts it (the driver interface's run, which run.sh's session runs), on this
 machine's settings directory, against the stand-in docker; what it says, its exit status, and the
 sandbox it starts (its environment, the image's build args)."""
@@ -242,6 +242,58 @@ def test_CFG_18_a_setting_in_another_file_than_its_owner_declares_refuses_the_fi
         target[k] = {**target.get(k, {}), **v} if isinstance(v, dict) else v
     done = configured.run("--project", "p", "--role", "r").refused()
     assert key in done.stderr and belongs in done.stderr.split(key, 1)[1], done.stderr
+
+
+# --- CFG-26, CFG-27: keys no owner declares ------------------------------------------------------
+
+UNDECLARED = {
+    # file: (where the key is put, the setting, the undeclared key)
+    "top level of the group's file": ("group", {"noSuchKey": 1}, "noSuchKey"),
+    "a plugin's section in the group's file": ("group", {"plugins": {"git-workspace": {"noSuchKey": 1}}}, "noSuchKey"),
+    "top level of the role's part": ("role", {"noSuchKey": 1}, "noSuchKey"),
+    "a plugin's section in the role's part": ("role", {"plugins": {"permissions": {"noSuchKey": 1}}}, "noSuchKey"),
+    "top level of settings.json": ("system", {"noSuchKey": 1}, "noSuchKey"),
+    "an agent's section in settings.json": ("system", {"agents": {"claude": {"noSuchKey": 1}}}, "noSuchKey"),
+    "a plugin's section in settings.json": ("system", {"plugins": {"github": {"noSuchKey": 1}}}, "noSuchKey"),
+    # what GH-20 ignored until it was removed: now a key no owner declares
+    "token-auth's resolveRole left in settings.json": ("system", {"plugins": {"token-auth": {"resolveRole": "r"}}}, "resolveRole"),
+}
+
+
+def put(configured, scope, setting):
+    target = {"project": configured.projects["p"], "group": configured.groups["g"], "system": configured.system,
+              "role": configured.roles["r"].setdefault("groupSettings", {}).setdefault("g", {})}[scope]
+    for k, v in setting.items():
+        if isinstance(v, dict):
+            held = target.setdefault(k, {})
+            for k2, v2 in v.items():
+                held[k2] = {**held.get(k2, {}), **v2} if isinstance(v2, dict) else v2
+        else:
+            target[k] = v
+
+
+@pytest.mark.parametrize("case", list(UNDECLARED))
+def test_CFG_26_a_key_no_owner_declares_outside_the_project_file_refuses_it_naming_key_and_project_file(configured, case):
+    """CFG-26: the group's file, the role's part in roles.json or settings.json setting a key no
+    owner declares (top level, an agent's or a plugin's section; GH-20's retired resolveRole
+    included): the run is refused, naming the key and the project file as where it belongs."""
+    scope, setting, key = UNDECLARED[case]
+    put(configured, scope, setting)
+    done = configured.run("--project", "p", "--role", "r").refused()
+    assert key in done.stderr and "project" in done.stderr.split(key, 1)[1], done.stderr
+
+
+@pytest.mark.parametrize("setting", [
+    {"noSuchKey": 1},
+    {"agents": {"claude": {"noSuchKey": 1}}},
+    {"plugins": {"git-workspace": {"noSuchKey": 1}}},
+    {"plugins": {"no-such-plugin": {"x": 1}}},
+], ids=["top-level", "agent-section", "plugin-section", "unknown-plugin"])
+def test_CFG_27_a_key_no_owner_declares_in_the_project_file_does_not_refuse_it(configured, setting):
+    """CFG-27: the project file setting a key no owner declares (top level, an agent's or a plugin's
+    section): the run is not refused for it."""
+    put(configured, "project", setting)
+    configured.run("--project", "p", "--role", "r").ok()
 
 
 # --- SET-13, SET-37, SET-17: the target branch -----------------------------------------------------

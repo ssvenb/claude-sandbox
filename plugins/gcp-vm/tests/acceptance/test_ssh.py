@@ -154,8 +154,8 @@ def run_startup_script(script: str, tmp) -> "os.PathLike":
 
 def test_VM_55_ssh_vm_logs_in_as_agent_with_its_key_and_agent_has_sudo(gcp, tmp_path):
     """VM-55: `ssh vm` (and scp, rsync -e ssh, which read the same config) logs in as `agent` with the
-    key the broker hands over; the VM's startup script makes `agent` with that key and sudo."""
-    gcp.start()
+    key the broker hands over (VM-73: in /run/credentials); the VM's startup script makes `agent` with that key and sudo."""
+    stage = gcp.start()
     assert gcp.agent_init().code == 0
     assert gcp.vm("up").returncode == 0
     options: dict = {}
@@ -163,6 +163,11 @@ def test_VM_55_ssh_vm_logs_in_as_agent_with_its_key_and_agent_has_sudo(gcp, tmp_
     load("plugins/gcp-vm/tests/acceptance/fake_ssh.py").read_config(f"{home}/.ssh/config", "vm", options, home)
     assert options.get("user") == "agent", options
     identity = options["identityfile"].replace("~", home, 1)
+    assert identity.startswith("/run/credentials/"), identity  # VM-73
+    mounts = [e.split(":", 3)[1:] for e in stage.spec.entries if e.startswith("mount:")]
+    source = [src for mode, target, src in mounts if target == "/run/credentials" and mode == "ro"]
+    assert source, mounts
+    identity = source[0] + identity[len("/run/credentials"):]
     key = gcp.vm("key").stdout.decode()
     assert open(identity).read() == key and stat.S_IMODE(os.stat(identity).st_mode) == 0o600
     root = run_startup_script(metadata(gcp.gce.instances[NAME])["startup-script"], tmp_path)

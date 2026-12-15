@@ -250,7 +250,7 @@ run.sh (host: drivers/cli → the driver interface, src/interfaces/driver/host/r
 | `command`, `server`, `on_status` | by the web server |
 | `provide_token(type, mint, gives?, answers=…)` | through the token interface |
 
-`run` offers `pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `agent_home_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `config`, `token`, `has_token`, `die` and `env`.
+`run` offers `pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `agent_home_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`, `credentials_dir`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `config`, `token`, `has_token`, `die` and `env`.
 `view` offers `config`, `env`, `repo`, `token` and `note`.
 
 The agent stage adds the agent-service helpers `agent_brief`, `agent_mcp_server`, `agent_mcp_tool_limit`, `agent_launch_wrap` and `agent_identity`.

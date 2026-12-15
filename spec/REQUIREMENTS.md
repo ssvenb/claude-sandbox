@@ -281,7 +281,7 @@ prefix = run.config(".branchPrefix", "")
 | `api-key` | a route's `auth.credential` (`upstream-proxy`), a deepseek profile's `auth` | `key` (a secret) |
 | `oauth2-client` | a route's `auth.credential` (`upstream-proxy`) | `tokenUrl`, `clientId`, `clientSecret` (a secret); optional `audience` |
 | `netbird-pat` | `.plugins["netbird"].auth` | `key` (a secret): a personal access token (of a service user that may manage setup keys and peers), which stays on the host; optional `managementUrl` (a self-hosted server, serving the REST API under `/api` too) |
-| `netbird-setup-key` | `.plugins["netbird"].auth` | `key` (a secret), handed to the container as is (weaker than a `netbird-pat`); optional `managementUrl` (a self-hosted server) |
+| `netbird-setup-key` | `.plugins["netbird"].auth` | `key` (a secret); optional `managementUrl` (a self-hosted server). The netbird plugin refuses it (NB-06): it would enter the container whole (SEC-09) |
 | `claude-token` | a claude profile's `auth` | `token` (a secret), from `claude setup-token` |
 | `copilot-token` | a copilot profile's `auth` | `token` (a secret): a fine-grained PAT with "Copilot Requests", or a Copilot/`gh` OAuth token |
 
@@ -912,7 +912,7 @@ stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
   run's process instead, VM-81).
 - **PLG-41** When the run's host stage receives SIGHUP, SIGINT or SIGTERM, the sandbox shall start running the `on_exit` hooks within 5 s, whatever the stage was doing (a hook, a write to the stage's spec, the wait for the container): no signal waits for an unfinished step.
 - **PLG-42** When the run's last `on_exit` hook after a SIGHUP, SIGINT or SIGTERM has returned, the sandbox shall end the run's host-stage process within 5 s.
-- **PLG-21** The sandbox shall give a `plugin.py`'s host hooks the host stage's helpers (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `plugin_config`, `die`), each with the effect [ARCHITECTURE.md](ARCHITECTURE.md#pluginpy--registerapi) gives it.
+- **PLG-21** The sandbox shall give a `plugin.py`'s host hooks the host stage's helpers (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`, `credentials_dir`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `plugin_config`, `die`), each with the effect [ARCHITECTURE.md](ARCHITECTURE.md#pluginpy--registerapi) gives it.
 - **PLG-22** If a `plugin.py`'s host hook raises an exception or calls `die`, then the sandbox shall stop the run with an error message naming the plugin and the exception's message or what `die` was given.
 - **PLG-23** A plugin's source (`api.source(name, seconds, fn)`) shall give its part of the project's view: sections of items, run items, session items, live items, the repo's branches or why they could not be listed, and notes, and its own plugin's status command (`on_status`), by that plugin's name alone, each with the meaning [ARCHITECTURE.md](ARCHITECTURE.md#the-projects-view) gives it.
 - **PLG-24** If a source's interval is not a whole number of seconds from 2 to 3600, then the plugin's `register(api)` shall raise an exception naming the plugin and the source (PLG-16, PLG-17).
@@ -966,7 +966,8 @@ A plugin's host side is its `plugin.py` alone: the sandbox runs no plugin's `hos
   Note: the teardown is a Python exit hook in the run's own process, the only one that holds the PAT (NB-04), so like
   every such hook it does not run where that process is killed with SIGKILL (PLG-20's note). What is left then is bounded: the setup key is single-use and expires after
   `keyExpiry` seconds (NB-03), and the peer is ephemeral, which NetBird removes once it is offline.
-- **NB-06** Where the netbird plugin uses a `netbird-setup-key` authentication (the weaker fallback), the plugin shall pass the key into the container as is, where it is readable and reusable by the agent while valid.
+- **NB-06** If the netbird plugin's `auth` names a `netbird-setup-key` authentication, then the netbird plugin shall stop the run with an error message saying that a setup key the user made would enter the container (SEC-09) and to use a `netbird-pat`.
+- **NB-14** The netbird plugin shall hand the container the run's setup key (NB-03) only in a file of its own in `/run/credentials`, mounted read-only (SEC-10), never in a variable.
 - **NB-12** If the container fails to enrol as a NetBird peer, then the netbird plugin shall go on with the run without the mesh and brief the agent that the mesh's hosts are not reachable.
 - **NB-13** When the container has enrolled as a NetBird peer, the netbird plugin shall brief the agent on its peer name and that the mesh's hosts are reachable by their NetBird names as far as NetBird's access policies allow.
 
@@ -1652,6 +1653,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-43** The dev-server plugin's model shall name as its modelled sections REQUIREMENTS.md's Plugins › dev-server, › dev-server › In the sandbox, › The demo container, › Which roles get a demo, › One demo per branch and › Host access, and SECURITY.md's Plugins › dev-server.
 - **SPEC-44** The workspace plugins' model shall name as its modelled sections REQUIREMENTS.md's Plugins › git-workspace, › vs-code and › project-setup.
 - **SPEC-45** The small plugins' model shall name as its modelled sections REQUIREMENTS.md's Plugins › ca-certs, › netbird, › agent-status, › data-mounts and › virtualization, and SECURITY.md's Plugins › virtualization.
+- **SPEC-46** The security model's model shall name as its modelled section SECURITY.md's Security model.
 - **SPEC-47** The CI model shall name as its modelled section REQUIREMENTS.md's Tests in CI.
 - **SPEC-10** When a pull request, a draft one included, changes a file under `spec/` (REQUIREMENTS.md, SECURITY.md, ARCHITECTURE.md, FORMAL_MODEL.md, the models, the model check's code and its tests), a file that pins the solver's version (`pyproject.toml`, `uv.lock`) or the model check's workflow, CI shall run the model check's tests and the model check, and on no other pull request and on no push.
 - **SPEC-11** If the model check fails, then CI shall fail the pull request's check.

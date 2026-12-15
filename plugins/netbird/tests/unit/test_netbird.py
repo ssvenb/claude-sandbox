@@ -46,11 +46,12 @@ class Died(Exception):
 
 
 class Run:
-    """A stand-in for the run's context, start()'s: what it is handed (spec), the exit hooks it
-    registers (exits), its refusal (Died)."""
+    """A stand-in for the run's context, start()'s: what it is handed (spec), the credentials it
+    registers (credentials: {name: (interval, mint)}), the exit hooks it registers (exits), its
+    refusal (Died)."""
 
     def __init__(self, env, config):
-        self.env, self._config, self.spec, self.exits = env, config, [], []
+        self.env, self._config, self.spec, self.exits, self.credentials = env, config, [], [], {}
 
     def config(self, filter=".", default=None):
         value = self._config.get(filter.lstrip("."))
@@ -67,6 +68,10 @@ class Run:
 
     def on_exit(self, fn):
         self.exits.append(fn)
+
+    def register_credential(self, name, interval, mint):
+        self.spec.append(f"credential:{name}")
+        self.credentials[name] = (interval, mint)
 
 
 @pytest.fixture
@@ -342,7 +347,7 @@ def test_a_pat_hands_the_container_only_the_minted_key_and_tears_down_on_exit(sb
     pat(sb, api)
     api.peers.append({"id": "p-run", "name": "sandbox-abc123"})
     run = started({"groups": ["sandboxes"]}, NB_KEY_EXPIRY="120")
-    assert run.spec == ["feature:tun", "env:NB_SETUP_KEY=MINTED-KEY-k1", f"env:NB_MANAGEMENT_URL={api.url}/",
+    assert run.spec == ["feature:tun", "credential:netbird-setup-key", f"env:NB_MANAGEMENT_URL={api.url}/",
                         "env:NB_HOSTNAME=sandbox-abc123"]
     assert PAT not in "".join(run.spec) and PAT not in json.dumps(run.env)
     assert api.requests[1]["body"]["expires_in"] == 120
@@ -359,12 +364,23 @@ def test_a_pats_key_lives_600_seconds_by_default_and_the_peer_takes_its_name(sb,
     assert run.spec[-1] == "env:NB_HOSTNAME=peer"
 
 
-def test_a_setup_key_is_handed_over_as_is_and_nothing_asked(sb, api, started):
-    """NB-06."""
+def test_NB_14_the_minted_key_is_a_credential_of_its_own_never_a_variable(sb, api, started):
+    """NB-14: /run/credentials/netbird-setup-key holds the minted key alone; no variable holds it."""
+    pat(sb, api)
+    run = started({"groups": ["sandboxes"]})
+    interval, mint = run.credentials["netbird-setup-key"]
+    assert mint() == "MINTED-KEY-k1" and interval >= 60
+    assert not any("MINTED-KEY-k1" in e for e in run.spec)
+
+
+def test_NB_06_a_setup_key_is_refused_saying_to_use_a_netbird_pat_and_nothing_asked(sb, api, started):
+    """NB-06: a key the user made would enter the container (SEC-09): the run stops, handing it to no one."""
     auth_file(sb, {"nb": {"type": "netbird-setup-key", "key": "setup-key"}})
-    run = started({}, NB_HOSTNAME="peer")
-    assert run.spec == ["feature:tun", "env:NB_SETUP_KEY=setup-key", "env:NB_HOSTNAME=peer"]
-    assert not run.exits and not api.requests
+    run = Run({**sb.env, "NB_AUTH": "nb", "NB_HOSTNAME": "peer"}, {})
+    with pytest.raises(Died, match="container.*Use a netbird-pat"):
+        nb.start(run)
+    assert not any("setup-key" in e and e.startswith("env:") for e in run.spec)
+    assert not run.credentials and not run.exits and not api.requests
 
 
 @pytest.mark.parametrize("groups, message", [([], "needs .plugins"), (["nope"], "no group nope")])
@@ -399,8 +415,7 @@ def test_a_pat_hands_the_container_only_the_minted_key_and_cleans_up_on_exit(sb,
     api.peers.append({"id": "p-run", "name": "sandbox-abc123"})
     run = sb.plugin("netbird").ok()
     assert run.features == ["tun"]
-    assert run.env == {"NB_SETUP_KEY": "MINTED-KEY-k1", "NB_MANAGEMENT_URL": api.url + "/",
-                       "NB_HOSTNAME": "sandbox-abc123"}
+    assert run.env == {"NB_MANAGEMENT_URL": api.url + "/", "NB_HOSTNAME": "sandbox-abc123"}
     assert PAT not in "".join(run.spec) and PAT not in run.out + run.err
     assert api.requests[1]["body"]["expires_in"] == 120
     # The stage ended, so its exit hooks ran.
@@ -409,12 +424,11 @@ def test_a_pat_hands_the_container_only_the_minted_key_and_cleans_up_on_exit(sb,
 
 
 @needs_tun
-def test_a_setup_key_is_handed_over_as_is(sb, api):
+def test_NB_06_a_setup_key_stops_the_host_stage(sb, api):
     auth_file(sb, {"nb": {"type": "netbird-setup-key", "key": "setup-key"}})
     sb.config({"plugins": {"netbird": {"auth": "nb", "hostname": "peer"}}})
-    run = sb.plugin("netbird").ok()
-    assert run.features == ["tun"]  # the broker's tun: the device and NET_ADMIN, in the container's own netns
-    assert run.env == {"NB_SETUP_KEY": "setup-key", "NB_HOSTNAME": "peer"}
+    run = sb.plugin("netbird")
+    run.dies("netbird-pat")
     assert not api.requests
 
 
@@ -436,3 +450,30 @@ def test_netbird_needs_a_tun_device(sb):
                                               ("0", "failed to join its NetBird mesh")])
 def test_netbird_briefing(sb, enrolled, phrase):
     assert phrase in stage(sb, "netbird", NB_ENROLLED=enrolled, NB_PEER_NAME="sandbox-abc123").prompt
+
+
+# --- root-init.sh -----------------------------------------------------------------------------
+
+def test_NB_14_the_root_stage_enrols_with_the_key_in_run_credentials_not_a_variable(sb, short_tmp):
+    """NB-14: root-init.sh takes the setup key from /run/credentials/netbird-setup-key; a
+    NB_SETUP_KEY in its environment is not used."""
+    import socket
+    from support.harness import REPO
+    creds = sb.tmp / "credentials"
+    creds.mkdir()
+    (creds / "netbird-setup-key").write_text("KEY-FROM-FILE")
+    sock_path = short_tmp / "nb.sock"
+    sock = socket.socket(socket.AF_UNIX)
+    sock.bind(str(sock_path))
+    argv = sb.tmp / "up.argv"
+    sb.stub("netbird", f'[ "$1" = up ] && printf "%s\\n" "$@" >"{argv}"\nexit 0\n')
+    script = (REPO / "plugins/netbird/root-init.sh").read_text().replace("/run/credentials", str(creds)) \
+        .replace("/var/run/netbird.sock", str(sock_path)).replace("/var/log/netbird.log", str(sb.tmp / "nb.log"))
+    copy = sb.tmp / "root-init.sh"
+    copy.write_text(script)
+    try:
+        sb.sh(f". {copy}", NB_SETUP_KEY="KEY-FROM-VARIABLE", NB_HOSTNAME="peer").ok()
+    finally:
+        sock.close()
+    up = argv.read_text().splitlines()
+    assert up[up.index("--setup-key") + 1] == "KEY-FROM-FILE"

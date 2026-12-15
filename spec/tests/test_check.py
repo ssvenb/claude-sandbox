@@ -603,6 +603,12 @@ def test_the_web_settings_model_passes_on_the_repositorys_requirements(capsys):
     assert "spec/models/web-settings/web-settings.smt2: " in capsys.readouterr().out
 
 
+def test_spec_46_the_security_model_names_the_security_model_section():
+    m, errors = check.read_model(SPEC / "models/security-model/security-model.smt2", "security-model.smt2")
+    assert not errors
+    assert [f"{f}: {h}" for f, h, _ in m.sections] == ["SECURITY.md: Security model"]
+
+
 def test_the_dev_server_model_passes_on_the_repositorys_requirements(capsys):
     assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
     assert "spec/models/dev-server/dev-server.smt2: " in capsys.readouterr().out
@@ -616,6 +622,11 @@ def test_the_workspace_model_passes_on_the_repositorys_requirements(capsys):
 def test_the_small_plugins_model_passes_on_the_repositorys_requirements(capsys):
     assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
     assert "spec/models/small-plugins/small-plugins.smt2: " in capsys.readouterr().out
+
+
+def test_the_security_model_passes_on_the_repositorys_requirements(capsys):
+    assert check.main(["--z3", Z3]) == 0, capsys.readouterr().err
+    assert "spec/models/security-model/security-model.smt2: " in capsys.readouterr().out
 
 
 def test_the_authentications_model_passes_on_the_repositorys_requirements(capsys):

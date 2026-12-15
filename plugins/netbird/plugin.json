@@ -16,7 +16,7 @@
       "type": "auth",
       "auth": ["netbird-pat", "netbird-setup-key"],
       "label": "Credential",
-      "description": "A netbird-pat (preferred): a personal access token, of a service user allowed to manage setup keys and peers, that stays on the host, which mints a setup key for each run with it (single-use, ephemeral, expiring after Key lifetime, limited to Groups) and deletes it and the run's peer when the run ends. Or a netbird-setup-key (weaker): a key you made, handed to the container as is, which the agent can read and reuse for as long as it is valid. Either's managementUrl names a self-hosted server (default: NetBird Cloud); a netbird-pat's must also serve the REST API under /api."
+      "description": "A netbird-pat: a personal access token, of a service user allowed to manage setup keys and peers, that stays on the host, which mints a setup key for each run with it (single-use, ephemeral, expiring after Key lifetime, limited to Groups), hands it to the container in /run/credentials, and deletes it and the run's peer when the run ends. Its managementUrl names a self-hosted server (default: NetBird Cloud), which must also serve the REST API under /api. A netbird-setup-key (a key you made) is refused: it would enter the container, where the agent could reuse it."
     },
     {
       "key": "groups",

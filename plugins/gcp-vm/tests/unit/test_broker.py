@@ -496,8 +496,39 @@ def test_keys_are_made_once_and_readable_by_you_alone(tmp_path):
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
+def test_VM_73_key_hands_over_nothing_without_a_vm(make):
+    assert make().handle({"op": "key"})["error"] == "request"
+
+
+def test_VM_73_each_vm_gets_a_new_agent_key_which_its_startup_script_authorizes(make, gce):
+    b = make()
+    b.up()
+    first = b.handle({"op": "key"})["key"]
+    first_pub = b.agent_pub
+    assert first_pub in b.startup_script()
+    b.down("asked to")
+    b.up()
+    assert b.handle({"op": "key"})["key"] != first and b.agent_pub != first_pub
+    script = {i["key"]: i["value"] for i in gce.instances["sandbox-vm-abc123"]["metadata"]["items"]}["startup-script"]
+    assert b.agent_pub.split()[1] in script and first_pub.split()[1] not in script
+
+
+def test_VM_73_the_agents_key_is_in_the_runs_credentials_while_the_vm_exists(make, tmp_path):
+    creds = tmp_path / "credentials"
+    creds.mkdir()
+    b = make(credentials_dir=str(creds))
+    assert list(creds.iterdir()) == []
+    b.up()
+    handed = creds / "gcp-vm-agent-key"
+    assert handed.read_text() == b.handle({"op": "key"})["key"] and stat.S_IMODE(handed.stat().st_mode) == 0o600
+    assert [f.name for f in creds.iterdir()] == ["gcp-vm-agent-key"]
+    b.down("asked to")
+    assert list(creds.iterdir()) == []
+
+
 def test_key_hands_over_the_agents_key_never_the_brokers(make, tmp_path):
     b = make()
+    b.up()
     key = b.handle({"op": "key"})["key"]
     assert key == (tmp_path / "abc123" / "agent_ed25519").read_text()
     assert key != (tmp_path / "abc123" / "broker_ed25519").read_text()

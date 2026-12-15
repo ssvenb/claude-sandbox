@@ -73,10 +73,11 @@
 
 ; --- the run --------------------------------------------------------------------------------------------------
 
-; Where the run stops at its start: CA-04, NB-07..NB-10, VIRT-03, VIRT-06.
+; Where the run stops at its start: CA-04, NB-06..NB-10, VIRT-03, VIRT-06.
 (define-fun stops () Bool
   (or (and ca (not ca-dir-ok))
       (and nb (not tun))
+      (and nb (= nb-auth a-key))
       (and pat (or (not groups-ok) (not expiry-ok) (not server-ok)))
       (and docker (not sysbox))
       (and kvm (not kvm-dev))))
@@ -98,7 +99,7 @@
 (outcome setup-key (minted-single-use) false)            ; the key the host mints with a netbird-pat
 (outcome pat-in-container (never) false)                 ; whether the PAT enters the container
 (outcome pat-sent-to (api-alone) false)                  ; where the PAT goes
-(outcome key-passed (as-is) false)                       ; a netbird-setup-key, into the container
+(outcome setup-key-in (credentials-file) false)          ; how the run's setup key reaches the container
 (outcome nb-brief (peer-name unreachable) (and nb up))   ; what the agent is told of the mesh
 (outcome nb-run (goes-on) false)                         ; the run after a failed enrolment
 (outcome teardown (key-and-peers) false)                 ; what the host deletes at the run's end
@@ -141,7 +142,8 @@
 (clause NB-11@f59f750e32cc pat (pat-sent-to api-alone))
 (clause NB-05@1bab070d7917 (and minted run-ends) (teardown key-and-peers))
 (clause NB-05@1bab070d7917 delete-fails (teardown-failure warn-go-on))
-(clause NB-06@4a448f84e48d (and nb (= nb-auth a-key) up) (key-passed as-is))
+(clause NB-06@151992a5d5e0 (and nb (= nb-auth a-key)) (startup stops))
+(clause NB-14@722989b47f1b (and minted up) (setup-key-in credentials-file))
 (clause NB-12@05001cd392a6 enrol-fails (nb-run goes-on) (nb-brief unreachable))
 (clause NB-13@bd61995183fe (and nb up (not enrol-fails)) (nb-brief peer-name))
 

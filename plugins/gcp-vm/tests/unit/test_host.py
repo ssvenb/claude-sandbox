@@ -68,7 +68,11 @@ def gone(pid: int) -> bool:
 def test_starts_the_runs_broker_and_hands_over_its_socket_alone(vm_sb, hosted, capfd):
     s = hosted("gcp-vm", **settings())
     assert f"--owner-pid {os.getpid()} " in broker_argv(vm_sb) + " "  # the run's process: here, the hosted stage's
-    assert [e for e in s.spec.entries if e.startswith("mount:")] == [f"mount:ro:/run/gcp-vm:{run_dir(vm_sb)}/sandbox"]
+    mounts = [e for e in s.spec.entries if e.startswith("mount:")]
+    [creds] = [m.rsplit(":", 1)[1] for m in mounts if m.startswith("mount:ro:/run/credentials:")]
+    assert sorted(mounts) == sorted([f"mount:ro:/run/gcp-vm:{run_dir(vm_sb)}/sandbox", f"mount:ro:/run/credentials:{creds}"])
+    assert f"--credentials-dir {creds} " in broker_argv(vm_sb) + " "  # VM-73: the agent's key goes there, while a VM exists
+    assert os.listdir(creds) == []
     assert passed(s) == {"GCP_VM_MACHINE_TYPE": "n2-standard-4"}
     assert not any(SA in entry or "ed25519" in entry for entry in s.spec.entries)
     assert os.listdir(f"{run_dir(vm_sb)}/sandbox") == ["vm.sock"]

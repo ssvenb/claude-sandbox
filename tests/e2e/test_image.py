@@ -146,17 +146,16 @@ rm -f {MANAGED} 2>/dev/null; [ -f {MANAGED} ] || echo policy removed
     assert boot(image, "git-workspace", probe).out == ""
 
 
-def test_netbird_enrols_with_the_setup_key_and_leaves_it_out_of_the_agents_env(image):
-    b = boot(image, "netbird", "cat /var/log/netbird-up.args", NB_SETUP_KEY="e2e-setup-key",
-             NB_MANAGEMENT_URL="https://nb.example")
-    assert "NB_SETUP_KEY" not in b.env  # tidiness, not a boundary: the agent may be root
+def test_NB_14_netbird_enrols_with_the_setup_key_in_run_credentials(image):
+    b = boot(image, "netbird", "cat /var/log/netbird-up.args", NB_MANAGEMENT_URL="https://nb.example")
+    assert not any("e2e-setup-key" in v for v in b.env.values())
     assert b.out.strip() == ("up --setup-key e2e-setup-key --hostname sandbox-abc123 "
                              "--management-url https://nb.example")
     assert b.env["NB_ENROLLED"] == "1" and "NetBird peer named sandbox-abc123" in b.briefing
 
 
 def test_a_failed_netbird_enrolment_still_boots(image):
-    b = boot(image, "netbird", NB_SETUP_KEY="k", E2E_NETBIRD_FAIL=1)
+    b = boot(image, "netbird", E2E_NETBIRD_FAIL=1)
     assert b.env["NB_ENROLLED"] == "0" and "failed to join its NetBird mesh" in b.briefing
 
 

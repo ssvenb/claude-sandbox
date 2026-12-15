@@ -18,6 +18,7 @@ chown -R node:node /srv/origin.git
 mkdir -p /run/credentials
 echo ghs_e2e >/run/credentials/github-token
 echo ya29.e2e >/run/credentials/gcp-token
+echo e2e-setup-key >/run/credentials/netbird-setup-key
 chmod 644 /run/credentials/*
 
 # ca-certs: a PEM and a DER certificate, and a file that is neither.

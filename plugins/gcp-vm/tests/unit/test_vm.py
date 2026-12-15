@@ -2,7 +2,6 @@
 import json
 import os
 import socket
-import stat
 import subprocess
 import sys
 import threading
@@ -146,15 +145,14 @@ def test_agent_stage_does_nothing_without_the_socket(sb, short_tmp):
 
 def test_agent_stage_sets_up_ssh_vm_and_gives_the_agent_its_tools(sb, broker_sock):
     """What the VM is and how long it lives is in the tools' description: the briefing says nothing."""
-    broker_sock.answers["key"] = {"key": "PRIVATE\n"}
     (sb.home / ".ssh").mkdir(mode=0o700)
     (sb.home / ".ssh" / "config").write_text("Host other\n  User me\n")
     env = dict(GCP_VM_SOCKET=broker_sock.path, PLUGIN_DIR=REPO / "plugins/gcp-vm", GCP_VM_MACHINE_TYPE="n2-standard-8")
     run = sb.sh(f'. {REPO}/plugins/gcp-vm/agent-init.sh\necho "$AGENT_MCP_SERVERS"', **env).ok()
-    key = sb.home / ".ssh" / "gcp-vm"
-    assert key.read_text() == "PRIVATE\n" and stat.S_IMODE(key.stat().st_mode) == 0o600
+    # VM-73: the key the broker hands over in /run/credentials while a VM exists; none copied to ~/.ssh.
+    assert not (sb.home / ".ssh" / "gcp-vm").exists()
     conf = (sb.home / ".ssh" / "gcp-vm.conf").read_text()
-    assert f"ProxyCommand {REPO}/plugins/gcp-vm/bin/vm proxy" in conf and f"IdentityFile {key}" in conf
+    assert f"ProxyCommand {REPO}/plugins/gcp-vm/bin/vm proxy" in conf and "IdentityFile /run/credentials/gcp-vm-agent-key\n" in conf
     assert "User agent" in conf
     # SEC-71: the VM's host keys, as the broker learnt them, and no other.
     assert f"KnownHostsCommand {REPO}/plugins/gcp-vm/bin/vm hostkeys" in conf and "HostKeyAlias vm" in conf

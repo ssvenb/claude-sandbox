@@ -1,13 +1,11 @@
 """netbird's host side. The container gets only a setup key, which can do nothing but enrol a peer
 into the groups it was minted for — never the NetBird PAT, which can enumerate and manage every
-peer. The authentication NB_AUTH names (auth.json) is either:
-
-  netbird-pat         the PAT, which stays here (NB-04): it mints a key for this run alone
-                      (single-use, ephemeral, expiring after NB_KEY_EXPIRY seconds, joining .groups:
-                      NB-03), and the exit hook deletes that key and the run's peer (NB-05).
-  netbird-setup-key   weaker: a key you made, passed in as is (NB-06). The agent can read it and
-                      enrol more peers with it for as long as it is valid, so make it ephemeral,
-                      short-lived and limited to a narrow group.
+peer. The authentication NB_AUTH names (auth.json) must be a netbird-pat: the PAT, which stays here
+(NB-04), mints a key for this run alone (single-use, ephemeral, expiring after NB_KEY_EXPIRY
+seconds, joining .groups: NB-03), handed to the container in a file of its own,
+/run/credentials/netbird-setup-key (NB-14), and the exit hook deletes that key and the run's peer
+(NB-05). A netbird-setup-key (a key you made) is refused (NB-06): it would enter the container
+whole, where the agent could reuse it for as long as it is valid (SEC-09).
 
 A netbird-pat can manage every peer, key and policy of the account, so it never leaves this
 process: never in the stage's environment, never on a command line, never passed in. Teardown logs
@@ -30,6 +28,7 @@ TUN = "/dev/net/tun"
 TIMEOUT = 30  # seconds a NetBird API call may take
 TOKEN = re.compile(r"[A-Za-z0-9_.-]+")  # what a NetBird token is made of
 TYPES = ("netbird-pat", "netbird-setup-key")
+CREDENTIAL = "netbird-setup-key"  # the run's key, as /run/credentials/<this> (NB-14)
 
 
 def register(api):
@@ -52,18 +51,20 @@ def start(run):
         run.die("RUN_ID: parameter null or not set")
     peer = run.env.get("NB_HOSTNAME") or f"sandbox-{run.env['RUN_ID']}"
 
-    if kind == "netbird-pat":
-        expiry = run.env.get("NB_KEY_EXPIRY") or "600"
-        try:
-            api = Api(management_url, key, run.env.get("NB_AUTH", ""))
-            key_id, setup_key = mint_setup_key(api, run.config(".groups", []), expiry, peer)
-        except ValueError as e:
-            run.die(str(e))
-        run.on_exit(lambda: teardown(api, key_id, peer))
-        print(f"🔑 NetBird: setup key minted for peer {peer} (single-use, ephemeral, {expiry}s)", flush=True)
-        run.pass_value("NB_SETUP_KEY", setup_key)
-    else:
-        run.pass_value("NB_SETUP_KEY", key)
+    if kind != "netbird-pat":
+        run.die(f"authentication '{run.env.get('NB_AUTH', '')}' is a netbird-setup-key: a setup key you made would "
+                "enter the container, where the agent could reuse it (SEC-09). Use a netbird-pat instead: the "
+                "sandbox mints a single-use setup key for each run with it.")
+    expiry = run.env.get("NB_KEY_EXPIRY") or "600"
+    try:
+        api = Api(management_url, key, run.env.get("NB_AUTH", ""))
+        key_id, setup_key = mint_setup_key(api, run.config(".groups", []), expiry, peer)
+    except ValueError as e:
+        run.die(str(e))
+    run.on_exit(lambda: teardown(api, key_id, peer))
+    print(f"🔑 NetBird: setup key minted for peer {peer} (single-use, ephemeral, {expiry}s)", flush=True)
+    # In a file of its own, never a variable (NB-14). It is single-use: the refresh writes the same key again.
+    run.register_credential(CREDENTIAL, 86400, lambda: setup_key)
     # Self-hosted management server; unset means NetBird Cloud.
     if management_url:
         run.pass_value("NB_MANAGEMENT_URL", management_url)

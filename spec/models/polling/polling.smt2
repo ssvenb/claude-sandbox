@@ -276,7 +276,7 @@
 (not-modelled PLG-20@f107c110fdb0 "when on_exit hooks run: the model's MIR-04 is the one it speaks of, its sigkill where none runs")
 (not-modelled PLG-41@4dcad62fd8da "timing of a signal's exit hooks: no outcome of the model")
 (not-modelled PLG-42@8dd81978493f "timing of the process's end after a signal: no outcome of the model")
-(not-modelled PLG-21@f444f9ab2283 "which helpers a host hook is given: a standalone fact")
+(not-modelled PLG-21@c568950fb9ad "which helpers a host hook is given: a standalone fact")
 (clause PLG-22@16ee881748c1 (and staged hook-fails) (run-stops yes) (names-plugin yes))
 (clause PLG-23@a8417e337483 call-ok (result new))
 (clause PLG-24@8f2dbe2f3ba4 (and loading bad-interval) (names-source yes))

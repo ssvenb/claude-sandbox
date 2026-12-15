@@ -302,15 +302,15 @@ def source(name: str, plugin: str, source_: str, environ_: dict | None = None) -
     return out
 
 
-def action(name: str, plugin: str, action_: str, arg: str, environ_: dict | None = None) -> None:
+def action(name: str, plugin: str, action_: str, arg: str, environ_: dict | None = None):
     """One action of project `name`'s plugin with `arg`, as data (PLG-27): returns where it did
-    it, raises with what failed (PLG-28)."""
+    it, with what the action returned (JSON, None for nothing), raises with what failed (PLG-28)."""
     ctx = Context(name, environ_)
     api, tokens = ctx.loaded(plugin)
     fn = api and api.actions.get(action_)
     if fn is None:
         raise Die(f"Plugin '{plugin}' registered no action '{action_}'.")
-    fn(view_env(api, ctx.env, tokens), arg)
+    return fn(view_env(api, ctx.env, tokens), arg)
 
 
 def job(argv: list[str]) -> dict:
@@ -329,8 +329,8 @@ def job(argv: list[str]) -> dict:
         if kind == "source" and len(args) == 4:
             return {"ok": in_process(lambda: source(*args[:3]), float(args[3]))}
         if kind == "action" and len(args) == 4:
-            in_process(lambda: action(*args), TIMEOUT)
-            return {"ok": {}}
+            done = in_process(lambda: action(*args), TIMEOUT)
+            return {"ok": {} if done is None else done}
         return {"error": f"no such job: {kind!r} with {len(args)} arguments"}
     except Exception as e:  # noqa: BLE001 - whatever it was, the service says it
         return {"error": str(e) or type(e).__name__}

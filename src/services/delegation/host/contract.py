@@ -12,13 +12,15 @@ The service, on service_socket(): one request a connection, a JSON line {"v": 1,
 one answer, a JSON line {"ok": …} or {"error": {"kind": …, "message": …}}:
 
     hello                                   {"pid": …}: it answers
-    open   {run_id, group, role, owner_pid, max_sessions, roles, env}
+    open   {run_id, group, role, owner_pid, max_sessions, roles, env, run_date?}
                                             {"dir": …}: the run's directory, holding its socket
                                             (SOCKET); `env` is the environment the sessions it starts
                                             run with (its starter's, as the driver interface had it
                                             before anything of the run was added), `roles` those it
                                             may start ([]: any but its own); a second open of a run
-                                            replaces the first (a resumed run)
+                                            replaces the first (a resumed run); `run_date` the day
+                                            the run was created (yyyymmdd: its own branch's, which
+                                            names its integration branches), else env's RUN_DATE
     close  {run_id}                         its socket is gone; the sessions it started run on
 
 A run's socket, in the container: the same shape of request and answer, and nothing it sends is
@@ -26,10 +28,12 @@ trusted: every name and text is data, checked here for its shape and by the serv
 reach.
 
     group                                   {group, projects, roles, max, running}: what it may start
-    start      {project, role, task, branch?, effort?}
+    start      {project, role, task, branch?, base?, target?, effort?}
                                             a new session on one of the group's projects: its view; on
                                             `branch`, an existing branch of its repo it works on and
-                                            pushes to, else on a branch of its own; at `effort` (one of
+                                            pushes to, else on a branch of its own, cut from `base`
+                                            where given (not both); its work landing on `target` where
+                                            given (its pull request's base); at `effort` (one of
                                             EFFORTS), else at its role's
     list                                    the sessions it started, running and ended: their views
     read       {id, after?}                 one of them: {session: view, events: [...], next, question}
@@ -49,6 +53,13 @@ reach.
                                             when none did. Changed: new events, another status (a new
                                             question is a new event), or another CI status of the open
                                             pull request on its branch (as the dashboard shows it)
+    branch     {project}                    the orchestrator's integration branch on the project's repo
+                                            (its run's own branch's name), created at the head of the
+                                            repo's default branch where it is not there: {branch, created}
+    merge      {project, number}            pull request `number` of the project's repo merged into that
+                                            integration branch, where it may be (open, no draft, CI
+                                            passing on its head, approved, no changes requested):
+                                            {number, merge_commit, merged_already}
 
 A session's view: {id, run_id, project, role, status, title, said, started, exit}, its status one of
 starting, working, idle, question, ended.
@@ -80,11 +91,13 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")      # a session's reasoning
 ANSWERS = 20                                              # questions one answer settles
 WAIT = 600                                                # seconds a wait may last, at most
 IDS = 100                                                 # sessions one wait names
+NUMBER = 2_147_483_647                                    # a pull request's number, at most
 
 # Each op's arguments: name → its kind (and whether it may be left out).
 OPS = {
     "group": {},
-    "start": {"project": "name", "role": "name", "task": "text", "branch": "branch?", "effort": "effort?"},
+    "start": {"project": "name", "role": "name", "task": "text", "branch": "branch?", "base": "branch?",
+              "target": "branch?", "effort": "effort?"},
     "list": {},
     "read": {"id": "sid", "after": "index?"},
     "send": {"id": "sid", "text": "text"},
@@ -94,6 +107,8 @@ OPS = {
     "resume": {"id": "sid"},
     "delete": {"id": "sid"},
     "wait": {"ids": "sids?", "timeout": "seconds?"},
+    "branch": {"project": "name"},
+    "merge": {"project": "name", "number": "number"},
 }
 
 
@@ -129,6 +144,9 @@ def _check(kind: str, name: str, value):
     elif kind == "text":
         if not isinstance(value, str) or not value.strip() or len(value) > TEXT:
             raise Refused(f"{name}: text, up to {TEXT} characters", "invalid")
+    elif kind == "number":
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= NUMBER:
+            raise Refused(f"{name}: a pull request's number, a whole number from 1 to {NUMBER}", "invalid")
     elif kind == "index":
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise Refused(f"{name}: a number from 0 on", "invalid")
@@ -163,6 +181,8 @@ def request(line: bytes) -> tuple[str, dict]:
             checked[name] = None
             continue
         checked[name] = _check(kind.rstrip("?"), name, args[name])
+    if op == "start" and checked["branch"] and checked["base"]:
+        raise Refused("start: `branch` works on an existing branch, `base` cuts a new one: not both", "invalid")
     return op, checked
 
 
@@ -230,8 +250,11 @@ def opening(args) -> dict:
         _check("name", "roles", r)
     if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
         raise Refused("env: the environment, names and values", "invalid")
+    run_date = args.get("run_date") or env.get("RUN_DATE") or ""
+    if not isinstance(run_date, str) or not re.fullmatch(r"([0-9]{8})?", run_date):
+        raise Refused("run_date: the day the run was created, yyyymmdd", "invalid")
     return {"run_id": run_id, "group": group, "role": role or "", "owner_pid": pid, "max_sessions": most,
-            "roles": list(roles), "env": env}
+            "roles": list(roles), "env": env, "run_date": run_date}
 
 
 def ask_service(op, args, env=None, start=None):

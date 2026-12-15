@@ -41,7 +41,7 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
     assert at("agents", "claude", "profiles") == at("agents", "deepseek", "profiles") == "system"  # SET-45
     assert at("plugins", "agent-status", "webhook") == at("plugins", "agent-status", "enabled") == "project"
     assert at("plugins", "token-auth", "tokens") == "role"  # what a role assigns per group
-    assert at("plugins", "token-auth", "pollTokens") == "group"  # the tokens without a role, the group's (TOK-54)
+    assert at("plugins", "token-auth", "hostTokens") == "group"  # the tokens without a role, the group's (TOK-54)
     assert at("plugins", "github", "enabled") == "group"  # switched on per project group (GH-01)
     assert at("plugins", "github", "resolveRole") == "system"  # this machine's (GH-19)
     assert at("targetBranch") == "role"  # where a role's work lands, per group: the sandbox's own, git and forges read it

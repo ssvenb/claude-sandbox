@@ -25,6 +25,12 @@ for the group (and one of its roles, when it was given some), that a session it 
 session daemon keeps), and that no more than its limit of them run at once. A resumed orchestrator
 (the same run id) finds the sessions it started before, running or stopped, and may resume those.
 
+An orchestrator's integration branch on a project (its run's own branch's name, from the run's
+record here, never from its socket: ORC-180, ORC-190) is created, and pull requests merged into it,
+by the github plugin's actions, which the polling service runs on the project in its configuration
+without a role, with that configuration's github-token (`hostTokens`): this runs no plugin code and
+holds no token, and answers with branch names, commits and GitHub's messages alone (ORC-183, ORC-192).
+
 What it opened it keeps in its root's state/, so a restart of the service (an update) opens the
 runs' sockets again where their containers have them; a run whose host stage is gone is closed.
 """
@@ -33,6 +39,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
 import select
 import shutil
@@ -54,6 +61,8 @@ WAIT = 600         # seconds a wait lasts when it names no timeout, and at most 
 LOOK = 1.0         # seconds between a wait's looks at the sessions
 AGAIN = 2.0        # seconds after a wait's answer in which the next wait, nothing else asked between, answers it again (ORC-112)
 UNKNOWN = object()  # a pull request's CI while its project's view is not had (not described yet)
+GITHUB = "github"  # the plugin whose actions create its integration branches and merge into them (GH-26)
+COMMIT = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")  # a commit's sha
 
 
 def polling(env):
@@ -65,8 +74,10 @@ def polling(env):
 class Orchestrator:
     """One orchestrator run's view of the sessions: what it may start, and the ones it started."""
 
-    def __init__(self, held, *, run_id, group, role, env, max_sessions=MAX_SESSIONS, allowed=(), polling=polling):
+    def __init__(self, held, *, run_id, group, role, env, max_sessions=MAX_SESSIONS, allowed=(), polling=polling,
+                 run_date=""):
         self.held, self.run_id, self.group, self.role = held, run_id, group, role
+        self.run_date = run_date  # the day its run was created: its own branch's, which names its integration branches
         self.max, self.allowed = max_sessions, tuple(allowed)
         self.env = env  # its run's starter's: what the sessions it starts run with, and whose configuration it checks
         self.lock = threading.Lock()  # one start at a time: the limit holds
@@ -142,12 +153,15 @@ class Orchestrator:
                 "roles": [{"name": n, **r} for n, r in self.roles().items()], "max": self.max,
                 "running": sum(1 for s in self.mine() if s["exit"] is None)}
 
-    def start(self, project, role, task, branch=None, effort=None):
+    def start(self, project, role, task, branch=None, effort=None, base=None, target=None):
+        if branch and base:
+            raise delegation.Refused("`branch` works on an existing branch, `base` cuts a new one: not both", "invalid")
         with self.lock:
             self._may(project, role)
             self._room()
             started = self.held.run(project, "run", secrets.token_hex(3), role=role, task=task, branch=branch or "",
-                                    parent=self.run_id, env=self.env, effort=effort or "")
+                                    parent=self.run_id, env=self.env, effort=effort or "", base=base or "",
+                                    target=target or "")
         return self.view(started["session"])
 
     def list_(self):
@@ -199,7 +213,8 @@ class Orchestrator:
             self._room()
             started = self.held.run(meta["project"], "resume", s["run_id"], role=meta.get("role", ""),
                                     branch=meta.get("branch", ""), parent=self.run_id, env=self.env,
-                                    effort=meta.get("effort", ""))  # at the effort it was started at, unless its composer picked one since (held.run)
+                                    effort=meta.get("effort", ""),  # at the effort it was started at, unless its composer picked one since (held.run)
+                                    base=meta.get("base", ""), target=meta.get("target", ""))  # and on its base and target again (ORC-179)
         return self.view(started["session"])
 
     def delete(self, id):
@@ -214,6 +229,51 @@ class Orchestrator:
             for failed in agents.forget_run(s["run_id"], env=self.env):
                 print(f"orchestrator: deleting run {s['run_id']}: {failed}", file=sys.stderr, flush=True)
         return {"id": s["id"], "run_id": s["run_id"], "deleted": True}
+
+    # --- its integration branches (ORC-180..ORC-192) ------------------------------------------------
+
+    def integration(self):
+        """Its integration branch on each project of its group: its run's own branch's name, from its
+        run's record here (ORC-180, ORC-190)."""
+        if not self.run_date:
+            raise delegation.Refused("the day this orchestrator's run was created is not known here, so neither is "
+                                     "its integration branch", "unavailable")
+        return delegation.integration_branch(self.env, self.group, self.run_id, self.run_date)
+
+    def _act(self, project, name, arg):
+        """The github plugin's action `name` on `project` with `arg`, run by the polling service (ORC-183):
+        what it returned. Refused, in one line, where it failed or was refused (ORC-184, ORC-189)."""
+        if project not in self.projects():
+            raise delegation.Refused(f"'{project}' is not a project of the group '{self.group}'", "forbidden")
+        try:
+            done = self.polling(self.env).action(project, GITHUB, name, arg)
+        except views.Refused as e:  # the github plugin not enabled for it, say
+            raise delegation.Refused(one_line(str(e)), "refused") from None
+        except views.Failed as e:
+            raise delegation.Refused(one_line(f"the polling service: {e}"), "unavailable") from None
+        if not isinstance(done, dict) or not done.get("done"):
+            message = done.get("message") if isinstance(done, dict) else None
+            raise delegation.Refused(one_line(str(message or "the github plugin's action failed")), "refused")
+        result = done.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def branch(self, project):
+        """Its integration branch on `project`'s repo, created at the head of its default branch where
+        it is not there (ORC-181, ORC-182)."""
+        name = self.integration()
+        result = self._act(project, "create-branch", name)
+        return {"project": project, "branch": name, "created": result.get("created") is True,
+                "message": one_line(str(result.get("message") or ""))}
+
+    def merge(self, project, number):
+        """Pull request `number` of `project`'s repo merged into its integration branch there, where it
+        may be (ORC-186..ORC-190)."""
+        base = self.integration()
+        result = self._act(project, "merge-pr", json.dumps({"number": number, "base": base}))
+        sha = result.get("merge_commit")
+        return {"project": project, "number": number, "base": base,
+                "merge_commit": sha if isinstance(sha, str) and COMMIT.fullmatch(sha) else None,
+                "message": one_line(str(result.get("message") or ""))}
 
     # --- wait: a long poll on its sessions ----------------------------------------------------------
 
@@ -362,6 +422,11 @@ class Orchestrator:
             raise delegation.Refused(f"the session daemon: {e}", "unavailable") from None
 
 
+def one_line(text):
+    """A message as one line."""
+    return " ".join(str(text).split())
+
+
 def brief(e):
     """A conversation's event as an orchestrator reads it: what was said and done, not how."""
     kind = e.get("type")
@@ -462,7 +527,7 @@ class Service:
             folder.mkdir(mode=0o700, exist_ok=True)
             (folder / delegation.SOCKET).unlink(missing_ok=True)
             orchestrator = Orchestrator(self.held, run_id=run_id, group=a["group"], role=a["role"], env=a["env"],
-                                        max_sessions=a["max_sessions"], allowed=a["roles"])
+                                        max_sessions=a["max_sessions"], allowed=a["roles"], run_date=a["run_date"])
             old = os.umask(0o077)
             try:
                 server = Server(str(folder / delegation.SOCKET), orchestrator)

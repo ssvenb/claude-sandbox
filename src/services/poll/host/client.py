@@ -7,7 +7,7 @@ authentications file, which must be the service's (POLL-22); daemon.py says what
                                      when none answers, and one running other code made to give way
     c.get(P)                         the view as last composed (POLL-14)
     c.refresh(P, plugin=, source=)   the view, once those sources' calls ended (POLL-17)
-    c.action(P, plugin, name, arg)   {done, message} (POLL-18)
+    c.action(P, plugin, name, arg)   {done, message, result} (POLL-18)
     h = c.hold()                     a connection held open, on which
       h.want(P, plugin=, source=, seconds=)   lasts until h.close() (POLL-06, POLL-07)
       h.subscribe(P)                 the view now; then, from `for push in h`, {project, view} each

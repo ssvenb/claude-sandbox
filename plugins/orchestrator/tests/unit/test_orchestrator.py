@@ -141,8 +141,16 @@ def ask(mcp, method, **params):
 def test_it_says_its_tools_with_their_parameters(mcp):
     tools = {t["name"]: t for t in ask(mcp, "tools/list")["result"]["tools"]}
     assert list(tools) == ["group", "start_session", "list_sessions", "read_session", "send_message", "answer_question",
-                           "interrupt_session", "stop_session", "resume_session", "delete_session", "wait_sessions"]
+                           "interrupt_session", "stop_session", "resume_session", "delete_session", "wait_sessions",
+                           "create_branch", "merge_pull_request"]
     assert tools["start_session"]["inputSchema"]["required"] == ["project", "role", "task"]
+    # ORC-55, ORC-176, ORC-177: start_session's base and target
+    assert {"branch", "base", "target"} <= set(tools["start_session"]["inputSchema"]["properties"])
+    # ORC-55, ORC-185: create_branch {project}, merge_pull_request {project, number} with its bounds
+    assert tools["create_branch"]["inputSchema"]["required"] == ["project"]
+    merge = tools["merge_pull_request"]["inputSchema"]
+    assert merge["required"] == ["project", "number"]
+    assert (merge["properties"]["number"]["minimum"], merge["properties"]["number"]["maximum"]) == (1, 2_147_483_647)
     # ORC-55, ORC-101: delete_session {id}, wait_sessions {ids?, timeout?} with the contract's bounds
     assert tools["delete_session"]["inputSchema"]["required"] == ["id"]
     wait = tools["wait_sessions"]["inputSchema"]
@@ -169,6 +177,18 @@ def test_a_tool_is_a_request_of_the_contract_and_a_refusal_an_error_result(mcp, 
     monkeypatch.setattr(mcp.delegation, "ask", refuse)
     assert ask(mcp, "tools/call", name="stop_session", arguments={"id": "x"})["result"] == {
         "content": [{"type": "text", "text": "Refused (not-found): not yours"}], "isError": True}
+
+
+def test_create_branch_and_merge_pull_request_are_requests_of_the_contract(mcp, monkeypatch):
+    """ORC-55: create_branch is the contract's branch, merge_pull_request its merge."""
+    asked = []
+    monkeypatch.setattr(mcp.delegation, "ask", lambda op, over=None, **args: asked.append((op, args)) or {})
+    ask(mcp, "tools/call", name="create_branch", arguments={"project": "app", "base": "main"})
+    ask(mcp, "tools/call", name="merge_pull_request", arguments={"project": "app", "number": 5, "base": "main"})
+    ask(mcp, "tools/call", name="start_session", arguments={"project": "app", "role": "coder", "task": "t", "base": "b",
+                                                            "target": "t"})
+    assert asked == [("branch", {"project": "app"}), ("merge", {"project": "app", "number": 5}),
+                     ("start", {"project": "app", "role": "coder", "task": "t", "base": "b", "target": "t"})]
 
 
 def test_a_wait_and_a_delete_are_requests_of_the_contract(mcp, monkeypatch):

@@ -24,11 +24,11 @@ const levels = (spec: ControlProps['spec']) => (spec.choices as Level[] | undefi
 /** The project group a role's setting is made for: its place in the file, groupSettings.<group>.… */
 export const groupOf = (name: string) => /^groupSettings\.([^.]+)\./.exec(name)?.[1] ?? '';
 
-/** Whether a setting sits in a group's tokens without a role (pollTokens): its path fields do nothing (TOK-64). */
-export const isPollTokens = (name: string) => /(^|\.)pollTokens\./.test(name);
+/** Whether a setting sits in a group's tokens without a role (hostTokens): its path fields do nothing (TOK-64). */
+export const isHostTokens = (name: string) => /(^|\.)hostTokens\./.test(name);
 
 /** What the installations accepted, asked again whenever the token's authentication changes: on a
- *  role's sheet alone (TOK-41..TOK-44). A group's tokens without a role (pollTokens) ask nothing. */
+ *  role's sheet alone (TOK-41..TOK-44). A group's tokens without a role (hostTokens) ask nothing. */
 function useOffered(group: string, auth: string): Offered | undefined {
   const [got, setGot] = useState<Offered>();
   useEffect(() => {
@@ -73,7 +73,7 @@ export function PermissionsControl({ spec, slot, name, set, id, parent, sibling 
     return found ? [{ key, ...found }] : [];
   });
   const [lv0, lv1] = levels(spec);
-  const withoutRole = isPollTokens(name);
+  const withoutRole = isHostTokens(name);
 
   return (
     <div className="permissions" id={id}>

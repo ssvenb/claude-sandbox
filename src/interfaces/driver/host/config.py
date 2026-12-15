@@ -86,7 +86,7 @@ class Project:
 
     def takes(self, spec: dict) -> bool:
         """Whether a list setting declaring kinds counts in this configuration (AUTH-18): one marked
-        `withoutRole` (token-auth's pollTokens) only without a role, any other only in a run (with
+        `withoutRole` (token-auth's hostTokens) only without a role, any other only in a run (with
         its role's), so a run never takes the first and a view never the second (TOK-55)."""
         return bool(spec.get("withoutRole")) == self.without_role
 
@@ -636,7 +636,7 @@ def apply_settings(env: dict, project: Project, sets: dict | None = None) -> lis
     """Lays the project's settings over `env`, in place, as the variables the stages read them
     from, then this run's --set ones, before the agent and the plugins are resolved. A list of
     {kind, auth} entries fills its kinds' variables only in the configuration it is for
-    (Project.takes: a role's tokens in a run, a group's pollTokens in the view). Where each came
+    (Project.takes: a role's tokens in a run, a group's hostTokens in the view). Where each came
     from, sorted."""
     owners = declared(env)
     config = project.config or {}

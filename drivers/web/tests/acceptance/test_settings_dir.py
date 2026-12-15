@@ -15,6 +15,7 @@ import pytest
 from support.harness import REPO
 
 from interfaces.driver.host import views
+from services.sandbox.host import client as session_client
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 
@@ -25,10 +26,17 @@ def home():
     started stopped at the end."""
     path = Path(tempfile.mkdtemp(prefix="sbt-", dir="/tmp"))
     yield path
-    for folder in path.rglob("*.sock"):
+    # Each service stopped by its own client: the polling service greeted with the settings directory
+    # of the environment file the test wrote in this HOME (POLL-22), not this process's.
+    file, env = path / ".config/claude-sandbox/environment", {"HOME": str(path)}
+    if file.exists():
+        env.update(line.split("=", 1) for line in file.read_text().splitlines() if "=" in line)
+    state = path / "state/claude-sandbox"  # XDG_STATE_HOME, as serve() sets it
+    for stop in (lambda: views.connect(state / "poll", env=env).shutdown(),
+                 lambda: session_client.Client(state / "sessions", spawn=False).shutdown()):
         try:
-            views.connect(folder.parent).shutdown()
-        except Exception:  # noqa: BLE001 - not the polling service's, or gone already
+            stop()
+        except Exception:  # noqa: BLE001 - none started, or gone already
             pass
     shutil.rmtree(path, ignore_errors=True)
 

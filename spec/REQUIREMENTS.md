@@ -1630,6 +1630,8 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-06** The model check shall check each area's model, written in SMT-LIB 2, with the version of the Z3 solver the repository pins, over every situation the model's variables and constraints allow.
 - **SPEC-07** The model check shall take as a model's modelled sections the headings the model names, each by its file and its heading path (`SECURITY.md: Installation and running › install.sh`).
 - **SPEC-08** If a model names a heading its file does not have, then the model check shall fail, naming the heading.
+- **SPEC-48** If a heading of REQUIREMENTS.md or SECURITY.md that directly holds at least one requirement is named by no model and is not on the exempt list (`spec/models/exempt.txt`), then the model check shall fail, naming each such heading.
+- **SPEC-49** If an entry of the exempt list names a heading its file does not have, names a heading a model names, or gives no reason, then the model check shall fail, naming the entry.
 - **SPEC-09** The installer's model shall name as its modelled sections REQUIREMENTS.md's Installation and running › install-host.sh, › install.sh, › Drivers, › Drivers › Systemd units, › The host services' environment and › Docker's build cache, and SECURITY.md's Installation and running › The host services' environment, › install-host.sh and › install.sh.
 - **SPEC-26** The sessions' model shall name as its modelled sections REQUIREMENTS.md's Installation and running › Sessions and › Host prerequisites.
 - **SPEC-27** The image build's model shall name as its modelled section REQUIREMENTS.md's Installation and running › Image build.
@@ -1650,7 +1652,8 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-43** The dev-server plugin's model shall name as its modelled sections REQUIREMENTS.md's Plugins › dev-server, › dev-server › In the sandbox, › The demo container, › Which roles get a demo, › One demo per branch and › Host access, and SECURITY.md's Plugins › dev-server.
 - **SPEC-44** The workspace plugins' model shall name as its modelled sections REQUIREMENTS.md's Plugins › git-workspace, › vs-code and › project-setup.
 - **SPEC-45** The small plugins' model shall name as its modelled sections REQUIREMENTS.md's Plugins › ca-certs, › netbird, › agent-status, › data-mounts and › virtualization, and SECURITY.md's Plugins › virtualization.
-- **SPEC-10** When a pull request changes REQUIREMENTS.md, SECURITY.md, a model, the model check's code or its workflow, CI shall run the model check, and on no other pull request.
+- **SPEC-47** The CI model shall name as its modelled section REQUIREMENTS.md's Tests in CI.
+- **SPEC-10** When a pull request, a draft one included, changes a file under `spec/` (REQUIREMENTS.md, SECURITY.md, ARCHITECTURE.md, FORMAL_MODEL.md, the models, the model check's code and its tests), a file that pins the solver's version (`pyproject.toml`, `uv.lock`) or the model check's workflow, CI shall run the model check's tests and the model check, and on no other pull request and on no push.
 - **SPEC-11** If the model check fails, then CI shall fail the pull request's check.
 - **SPEC-23** If the solver has not answered a query within 60 seconds, then the model check shall stop it and fail, naming the query's requirement IDs.
 - **SPEC-24** If the solver answers a query with unknown, then the model check shall fail, naming the query's requirement IDs and the solver's reason.
@@ -1681,7 +1684,26 @@ repositories may have integration branches for it).
 
 - **CI-01** The repository shall keep each component's tests in its `tests/` folder, split into `unit/`, `integration/` and `acceptance/` (the tests that check a requirement through the interface it names, ORC-133), a component being a layer (`src/<layer>`), a plugin (`plugins/<name>`), an agent (`agents/<name>`), a driver (`drivers/<name>`), the page (`web`) or the tests across components (the repository's own `tests/`).
 - **CI-02** The repository shall keep the image's tests in `tests/e2e/` and the pages' tests in a browser in `web/tests/e2e/`, as integration tests, each with its acceptance tests in an `acceptance/` folder there.
-- **CI-03** When a push changes a component's files outside its `acceptance/` folders, CI shall run on that push, whether or not its branch has a pull request, that component's unit tests; it shall run no unit tests of a component the push leaves unchanged.
-- **CI-04** When a push changes a file under an `acceptance/` folder, CI shall run on that push, whether or not its branch has a pull request, the tests of that `acceptance/` folder.
-- **CI-05** When a pull request that is not a draft is opened, reopened, pushed to or marked ready for review, CI shall run the integration and acceptance tests of each component the pull request changes and of each component whose tests depend on one it changes, and no unit tests; on a draft pull request it shall run none of them.
-- **CI-06** CI shall take what a push changes as what its branch changes against the default branch, and on the default branch as what the push changes.
+- **CI-06** CI shall take what a push changes, for the tests it runs on that push, as what its branch changes against its merge base with the default branch, and on the default branch as what the push changes against the branch's head before it.
+- **CI-07** CI shall take what a pull request changes as what it changes against its base branch.
+
+On a push, the unit tests and the acceptance folders it changes:
+
+- **CI-03** When a push changes a component's files outside its `acceptance/` folders, CI shall run on that push, whether or not its branch has a pull request, that component's unit tests and the unit tests across components (`tests/unit/`).
+- **CI-08** If every file a push changes lies in a component and none in the shared test harness (`tests/support/`, `tests/stubs/`), then CI shall run on that push no unit tests of a component whose files outside its `acceptance/` folders the push leaves unchanged, the unit tests across components excepted.
+- **CI-09** If every file a push changes lies under an `acceptance/` folder, then CI shall run no unit tests on that push.
+- **CI-04** When a push changes a file under an `acceptance/` folder that is still there after the push, CI shall run on that push, whether or not its branch has a pull request, the tests of that `acceptance/` folder.
+- **CI-10** When a branch is pushed to, the default branch included, CI shall run on that push no integration tests, and no acceptance tests but those of the `acceptance/` folders CI-04 names.
+
+On a pull request, the integration stage:
+
+- **CI-05** When a pull request that is not a draft is opened, reopened, pushed to or marked ready for review, CI shall run the integration and acceptance tests of each component the pull request changes and of each component whose tests depend on one it changes, and no unit tests.
+- **CI-12** When a pull request that is not a draft and changes the shared test harness (`conftest.py`, `tests/support/`, `tests/stubs/`), the dependency pins (`pyproject.toml`, `uv.lock`) or the tests' workflow (`.github/workflows/tests.yml`) is opened, reopened, pushed to or marked ready for review, CI shall run the integration and acceptance tests of every component.
+- **CI-11** While a pull request is a draft, when it is opened, reopened or pushed to, CI shall run for that pull request event no unit, integration or acceptance tests, the runs of the push itself (CI-03, CI-04) aside.
+
+On every push and pull request, the checks beside the tests:
+
+- **CI-13** When a branch is pushed to, or a pull request, a draft included, is opened, reopened, pushed to or marked ready for review, CI shall check the repository's Python code against the lint rules of `pyproject.toml`, and fail that run's check where a rule finds something.
+- **CI-14** When a push or a pull request, a draft included, changes a Markdown file, CI shall parse each Mermaid block of each Markdown file it changes and leaves in place with the Mermaid version the workflow pins, and fail that run's check where a block does not parse or a state diagram's transition label holds a `;`.
+- **CI-15** CI shall take what a push changes, for the Mermaid check, as what it changes against the branch's head before the push, or, where the branch is new, against its merge base with the default branch.
+- **CI-16** When a push or a pull request changes the Mermaid check's workflow, CI shall parse the Mermaid blocks of every model's `README.md` under `spec/models/` too.

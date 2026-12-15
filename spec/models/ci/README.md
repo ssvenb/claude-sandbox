@@ -1,0 +1,54 @@
+# The CI model
+
+`ci.smt2` models REQUIREMENTS.md's Tests in CI (SPEC-47): one CI run, a push's or a pull request
+event's, and which tests and checks it runs. What the run changes is taken as CI-06 and CI-07 say for the
+tests and as CI-15 says for the Mermaid check. The tests' layout (CI-01, CI-02) is not drawn.
+
+The diagram shows one run. Each transition is labelled with its condition and the requirements whose
+clauses give it. The model check itself (SPEC-10, SPEC-11) belongs to "The requirements' formal model"
+and is not drawn.
+
+```mermaid
+stateDiagram-v2
+    state "What the run changes is taken (CI-06, CI-07, CI-15)" as Taken
+    state "Push run" as Push
+    state "Pull request event, not a draft" as Ready
+    state "Pull request event, a draft" as Draft
+    state "Unit tests of the changed components and tests/unit" as Unit
+    state "No unit tests" as NoUnit
+    state "Unit tests open" as Open
+    state "Changed acceptance folders run, no integration tests" as Acc
+    state "Integration stage" as Integ
+    state "No unit, integration or acceptance tests" as Nothing
+    state "Lint and Mermaid checks" as Checks
+    state "Run's check failed" as Failed
+    state "Run's check passed" as Passed
+
+    [*] --> Taken
+    Taken --> Push : a branch pushed to, the trunk included
+    Taken --> Ready : opened, reopened, pushed to or marked ready for review
+    Taken --> Draft : opened, reopened or pushed to while a draft
+    Push --> Unit : a component's files outside acceptance changed (CI-03), no other component's unit tests (CI-08)
+    Push --> NoUnit : only acceptance folders changed (CI-09)
+    Push --> Open : shared harness or files of no component changed, gap waived
+    Unit --> Acc : changed acceptance folders still there (CI-04), nothing else (CI-10)
+    NoUnit --> Acc : (CI-04, CI-10)
+    Open --> Acc : (CI-04, CI-10)
+    Ready --> Integ : integration and acceptance tests of changed and dependent components (CI-05), of every component on shared files (CI-12), no unit tests (CI-05)
+    Draft --> Nothing : (CI-11)
+    Acc --> Checks
+    Integ --> Checks
+    Nothing --> Checks
+    Checks --> Failed : a lint finding (CI-13), or a changed Markdown file's Mermaid block that does not parse or has a semicolon in a transition label (CI-14, CI-16)
+    Checks --> Passed : no lint finding, every checked Mermaid block parses (CI-13, CI-14, CI-16)
+    Failed --> [*]
+    Passed --> [*]
+```
+
+The lint check runs on every push and pull request event, drafts included (CI-13). The Mermaid check
+parses the Mermaid blocks of each Markdown file the run changes (CI-14), and of every model's README
+when it changes the Mermaid check's workflow (CI-16).
+
+Which unit tests a push runs where it changes the shared test harness (`tests/support/`, `tests/stubs/`)
+or a file of no component (`examples/`, `run.sh`, `conftest.py`, `pyproject.toml`) is left open. Issues
+#365 and #367 are to settle it, and the model waives that gap. The state "Unit tests open" stands for it.

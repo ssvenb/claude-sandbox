@@ -1,0 +1,19 @@
+; The model check's exempt list (SPEC-48, SPEC-49): the headings of REQUIREMENTS.md and SECURITY.md that
+; directly hold requirements and that no model needs to name, each with its reason.
+; One entry per heading: (exempt "FILE: Heading › Subheading" "reason").
+
+(exempt "REQUIREMENTS.md: The requirements' formal model"
+  "the model check's own rules, tested by spec/tests/test_check.py")
+(exempt "REQUIREMENTS.md: The requirements' formal model › A requirement's text and hash"
+  "the model check's own rules, tested by spec/tests/test_check.py")
+(exempt "REQUIREMENTS.md: The requirements' formal model › Models and their sections"
+  "the model check's own rules, tested by spec/tests/test_check.py")
+(exempt "REQUIREMENTS.md: The requirements' formal model › Model and text in step"
+  "the model check's own rules, tested by spec/tests/test_check.py")
+(exempt "REQUIREMENTS.md: The requirements' formal model › What the model check finds"
+  "the model check's own rules, tested by spec/tests/test_check.py")
+
+; Temporary: the security model's branch (SPEC-46, SEC-79 onward) adds the model that names this
+; heading, and removes this entry with it (SPEC-49 fails while both are there).
+(exempt "SECURITY.md: Security model"
+  "temporary: no model yet, the security model's branch adds it and removes this entry")

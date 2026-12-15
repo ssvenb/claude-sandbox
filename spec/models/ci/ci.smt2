@@ -1,0 +1,101 @@
+; The CI model (SPEC-47): one CI run of the repository, a push's or a pull request event's, and which
+; tests and checks it runs, as clauses "condition over situation variables → outcome values".
+; FORMAL_MODEL.md says how it is read.
+;
+; A situation is one event (a push to a branch, the default branch included, or a pull request being
+; opened, reopened, pushed to or marked ready for review, draft or not) and the files it changes, taken
+; as CI-06 and CI-07 (the tests) and CI-15 (the Mermaid check) say. The files are seen through one
+; component c (any but the tests across components) with one of its `acceptance/` folders a, and what
+; lies elsewhere: other components, the tests across components, the shared test harness, the files of
+; no component. One Markdown file m with a Mermaid block stands for every such file.
+
+(sections
+  "REQUIREMENTS.md: Tests in CI")
+
+; --- the situation ---------------------------------------------------------------------------------------
+
+(declare-datatype Event ((e-push) (e-pr)))
+(declare-const event Event)
+(declare-const draft Bool)          ; the pull request is a draft
+
+; What the event changes (CI-06, CI-07).
+(declare-const c-code Bool)         ; c's files outside its acceptance/ folders
+(declare-const a-kept Bool)         ; a file under c's acceptance/ folder a, which is still there after it
+(declare-const acc-other Bool)      ; a file under another acceptance/ folder, or under one it removes
+(declare-const o-code Bool)         ; another component's files outside its acceptance/ folders
+(declare-const t-code Bool)         ; the tests across components' (tests/) outside acceptance/ and the harness
+(declare-const harness Bool)        ; the shared test harness in tests/ (tests/support/, tests/stubs/)
+(declare-const conftest Bool)       ; the root conftest.py (no component's)
+(declare-const pins Bool)           ; pyproject.toml, uv.lock (no component's)
+(declare-const tests-wf Bool)       ; .github/workflows/tests.yml (no component's)
+(declare-const other-nocomp Bool)   ; any other file of no component (run.sh, examples/, spec/, Dockerfile, …)
+(declare-const dep Bool)            ; a component c's tests depend on is among those it changes
+(declare-const lint-finding Bool)   ; a lint rule finds something in the repository's Python code
+(declare-const m-changed Bool)      ; m is among the Markdown files it changes and leaves in place (CI-15)
+(declare-const m-readme Bool)       ; m is a model's README.md under spec/models/
+(declare-const mermaid-wf Bool)     ; it changes the Mermaid check's workflow
+(declare-const m-bad Bool)          ; a Mermaid block of m does not parse or has a `;` in a transition label
+
+(define-fun push () Bool (= event e-push))
+(define-fun pr () Bool (= event e-pr))
+(define-fun ready () Bool (and pr (not draft)))
+(define-fun any-code () Bool (or c-code o-code t-code harness))      ; a component's files outside acceptance/
+(define-fun nocomp () Bool (or conftest pins tests-wf other-nocomp))  ; a file of no component
+(define-fun acc () Bool (or a-kept acc-other))
+(define-fun only-components () Bool (not nocomp))                     ; every file lies in a component
+(define-fun only-acceptance () Bool (and acc (not any-code) (not nocomp)))
+(define-fun shared () Bool (or conftest harness pins tests-wf))
+(define-fun c-changed () Bool (or c-code a-kept))
+(define-fun m-checked () Bool (or m-changed (and mermaid-wf m-readme)))
+
+(assert (=> draft pr))
+(assert (=> dep (or o-code t-code harness acc-other)))   ; another component it changes
+
+; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
+
+(outcome c-unit (runs none) true)                  ; c's unit tests
+(outcome cross-unit (runs none) true)              ; the unit tests across components (tests/unit/)
+(outcome c-integration (runs none) (or push draft (and ready (or c-changed dep shared))))
+(outcome a-acceptance (runs none) (or push draft (and ready (or c-changed dep shared))))  ; folder a's tests
+(outcome lint (runs) true)
+(outcome lint-check (failed) lint-finding)
+(outcome m-parse (runs) m-checked)                  ; m's Mermaid blocks parsed
+(outcome mermaid-check (failed) (and m-checked m-bad))
+
+; What a push changing the shared harness or files of no component runs of the unit tests is open:
+; issues #365 (examples/) and #367 (tests/support/, tests/stubs/) are to settle it.
+(waive gap c-unit (and push (not c-code) (or nocomp harness))
+  "open (#365, #367): which unit tests a push runs that changes the shared test harness or a file of no component")
+(waive gap cross-unit (and push (not any-code) (not only-acceptance))
+  "open (#365): a push that changes no component's files outside acceptance/ folders but files of no component (examples/, run.sh), or nothing")
+
+; --- REQUIREMENTS.md: Tests in CI ---------------------------------------------------------------------
+
+(not-modelled CI-01@5fc6cc2efc8e "the tests' layout: a standalone fact, cannot conflict")
+(not-modelled CI-02@30848788eed9 "the tests' layout: a standalone fact, cannot conflict")
+(not-modelled CI-06@639299d72992 "what a push changes: the situation's change variables, no outcome")
+(not-modelled CI-07@897ca60a97dc "what a pull request changes: the situation's change variables, no outcome")
+
+; On a push.
+(clause CI-03@23299eec2618 (and push c-code) (c-unit runs))
+(clause CI-03@23299eec2618 (and push any-code) (cross-unit runs))
+(clause CI-08@96c857df46cd (and push only-components (not harness) (not c-code)) (c-unit none))
+(clause CI-09@61812237f37a (and push only-acceptance) (c-unit none) (cross-unit none))
+(clause CI-04@adfe12247980 (and push a-kept) (a-acceptance runs))
+(clause CI-10@654e33310e91 push (c-integration none))
+(clause CI-10@654e33310e91 (and push (not a-kept)) (a-acceptance none))
+
+; On a pull request event.
+(clause CI-05@193a88195253 (and ready (or c-changed dep)) (c-integration runs) (a-acceptance runs))
+(clause CI-05@193a88195253 ready (c-unit none) (cross-unit none))
+(clause CI-12@2deceda33856 (and ready shared) (c-integration runs) (a-acceptance runs))
+(clause CI-11@277ff357c5d1 draft (c-unit none) (cross-unit none) (c-integration none) (a-acceptance none))
+
+; On every event.
+(clause CI-13@ac864d494ded true (lint runs))
+(clause CI-13@ac864d494ded lint-finding (lint-check failed))
+(clause CI-14@f689f2c2a627 m-changed (m-parse runs))
+(clause CI-14@f689f2c2a627 (and m-changed m-bad) (mermaid-check failed))
+(not-modelled CI-15@adce5137a742 "what a push changes for the Mermaid check: the situation's m-changed, no outcome")
+(clause CI-16@fd67c2c443cd (and mermaid-wf m-readme) (m-parse runs))
+(clause CI-16@fd67c2c443cd (and mermaid-wf m-readme m-bad) (mermaid-check failed))

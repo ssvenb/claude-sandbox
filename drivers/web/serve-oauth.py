@@ -8,7 +8,7 @@ NAME is the name the page is opened by (the OAuth client's redirect URI is https
 and *.NAME must reach the proxy too (DNS and the TLS certificate): the sessions' demo servers.
 oauth2-proxy reads its secrets from the environment: OAUTH2_PROXY_CLIENT_ID, OAUTH2_PROXY_CLIENT_SECRET,
 OAUTH2_PROXY_COOKIE_SECRET. Only the flags of ALLOWED go on to it, after -- or as their OAUTH2_PROXY_<FLAG>
-variables (SEC-77): anything else is refused. With --tls-cert and --tls-key it serves HTTPS alone (WEB-278).
+variables (SEC-77): anything else is refused. With --tls-cert and --tls-key it serves HTTPS alone (WEB-276).
 The server itself (serve.sh, beside this file) listens on 127.0.0.1:${SANDBOX_WEB_UPSTREAM_PORT:-8786}
 only: nothing but the proxy may reach it. Standard library only: it starts the server, which runs in
 the checkout's uv environment.
@@ -92,7 +92,7 @@ def main(argv: list[str]) -> int:
     # to them (plugins/dev-server): the sign-in's cookie is the whole domain's, its callback NAME's alone.
     # The cookie keeps the name the server takes it out by before a demo would see it.
     env = {**os.environ, "SANDBOX_WEB_SUBDOMAINS": "1"}
-    # HTTPS alone with the certificate given (WEB-278): no plain-HTTP listener beside it.
+    # HTTPS alone with the certificate given (WEB-276): no plain-HTTP listener beside it.
     listen = ([f"--https-address=0.0.0.0:{opts['port']}", f"--tls-cert-file={opts['tls-cert']}",
                f"--tls-key-file={opts['tls-key']}", "--http-address="] if opts["tls-cert"]
               else [f"--http-address=0.0.0.0:{opts['port']}"])

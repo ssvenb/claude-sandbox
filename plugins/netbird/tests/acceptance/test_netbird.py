@@ -1,4 +1,4 @@
-"""Acceptance tests of REQUIREMENTS.md's Plugins › netbird (NB-02, NB-05, NB-07..NB-13): the host
+"""Acceptance tests of REQUIREMENTS.md's Plugins › netbird (NB-02, NB-05..NB-14): the host
 stage (plugin.py) on the project's configuration and the authentication NB_AUTH names, against a
 stand-in management server (its REST API under /api); what it hands the sandbox; its exit hooks as
 the run ends, fails or is interrupted; and the container stages (root-init.sh enrolling the peer with
@@ -298,3 +298,38 @@ def test_NB_13_an_enrolled_peer_briefs_the_agent_on_its_name_and_the_meshs_hosts
     assert "reachable by their NetBird name" in brief, brief
     assert "access polic" in brief, brief
     assert "NOT reachable" not in brief
+
+
+# --- NB-06, NB-14 ----------------------------------------------------------------------------------
+
+@needs_tun
+def test_NB_06_a_netbird_setup_key_stops_the_run_saying_to_use_a_netbird_pat(sb):
+    """NB-06, SEC-09: auth names a netbird-setup-key (a key the user made): the run stops, saying it
+    would enter the container and to use a netbird-pat; the key is handed to no one."""
+    import json
+    (sb.tmp / "auth.json").write_text(json.dumps({"nb": {"type": "netbird-setup-key", "key": "USER-MADE-KEY"}}))
+    (sb.tmp / "auth.json").chmod(0o600)
+    sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)
+    configured(sb)
+    run = sb.plugin("netbird")
+    run.dies("netbird-pat")
+    assert "container" in run.err, run.err
+    assert not any("USER-MADE-KEY" in e for e in run.spec)
+
+
+@needs_tun
+def test_NB_14_SEC_10_the_minted_setup_key_is_a_file_of_its_own_in_run_credentials_never_a_variable(sb, api, nb_pat, hosted):
+    """NB-14, SEC-10: the setup key minted from the netbird-pat reaches the container only as a file
+    of its own in /run/credentials (mounted read-only), never as NB_SETUP_KEY or any variable."""
+    from support.plugins import credentials_of
+    nb_pat(api)
+    configured(sb, groups=["sandboxes"])
+    stage = hosted("netbird")
+    minted = [f"MINTED-KEY-{key_id}" for key_id in api.keys]
+    assert len(minted) == 1, minted
+    entries = stage.spec.entries
+    assert not any(e.startswith("env:") and minted[0] in e for e in entries), \
+        "NB-14: the setup key is handed over in a variable"
+    files = [n for n, v in credentials_of(stage).items() if v.strip() == minted[0]]
+    assert len(files) == 1, f"NB-14: no file of /run/credentials holds the setup key alone: {credentials_of(stage)}"
+    assert any(e.startswith("mount:ro:/run/credentials:") for e in entries)

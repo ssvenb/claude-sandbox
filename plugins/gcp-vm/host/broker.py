@@ -10,9 +10,9 @@ Usage: broker.py --state-dir DIR --run-id ID --project P --region R [options, se
 `up` tries the region's zones that are UP, in name order, and creates the VM in the first with room
 for the machine type; it answers "capacity" only when none has. The VM's zone is in `status`.
 
-DIR holds the broker's pid, its log and two SSH keys (made on first start, kept for a resumed
-run): broker_ed25519, the broker's own, which the agent never sees, and agent_ed25519, the
-agent's, handed over the socket; and known_hosts, the VM's SSH host keys, learnt from its guest
+DIR holds the broker's pid, its log and two SSH keys: broker_ed25519, the broker's own (made on
+first start, kept for a resumed run), which the agent never sees, and agent_ed25519, the agent's,
+made anew for each VM it creates (VM-73); and known_hosts, the VM's SSH host keys, learnt from its guest
 attributes before any login to it, which the broker's logins and the agent's `ssh vm` take alone.
 DIR/sandbox/vm.sock, which the container gets at /run/gcp-vm, takes one JSON request per
 connection, {"op": ...}, and answers one JSON line:
@@ -22,7 +22,7 @@ connection, {"op": ...}, and answers one JSON line:
   status  {"vm": {...} | null}
   quota   {"available": bool, "blocking": [...]}: whether a VM fits in the project's quota now
   down    deletes it: {"vm": null}; or {"error": "gce", ...}, the VM kept, where Google failed to delete it
-  key     {"key": "<the agent's private key>"}
+  key     {"key": "<the agent's private key>"}, the VM's; {"error": "request", ...} without a VM
   hostkeys  {"hostkeys": ["<type> <base64>", ...]}: the VM's host keys, none without a VM
   ssh     {"ok": true}, then the connection becomes a raw relay to the VM's SSH port
 
@@ -35,6 +35,10 @@ The VM is deleted
   - by Google itself after MAX_RUN (scheduling.maxRunDuration with instanceTerminationAction
     DELETE), whatever happens to this host;
   - by a later broker on this host, which deletes this host's VMs whose run has no broker left.
+
+With --credentials-dir (the run's, mounted read-only at /run/credentials), the agent's key is there
+as gcp-vm-agent-key (0600) from the VM's creation until its deletion, and nowhere else in the
+sandbox (VM-73); `ssh vm` logs in with it.
 
 With --items-file, the VM is also a chip on the run's session in the web UI while it exists (its source
 `vms` reads it every 2 s): the file holds every run's, rewritten under a lock (items-file.lock).
@@ -72,6 +76,7 @@ READY_TIMEOUT = 300    # for a new VM's SSH to take the broker's key
 TAG = "claude-sandbox-vm"  # the network tag a firewall rule lets the host's SSH in by
 RUN_LABEL, HOST_LABEL = "claude-sandbox-run", "claude-sandbox-host"
 AGENT_USER, BROKER_USER = "agent", "broker"
+CREDENTIAL = "gcp-vm-agent-key"  # the agent's key, as /run/credentials/<this> (VM-73)
 TIMEOUT = 60
 
 # Any process in the agent user's slice but its systemd --user manager (init.scope) is the agent's:
@@ -245,7 +250,7 @@ class Broker:
     def __init__(self, compute: Compute, *, run_id: str, region: str, machine_type: str, image: str,
                  disk_gb: int, disk_type: str, network: str, subnetwork: str, state_dir: str,
                  vm_service_account: str = "", service_account: str = "", ssh_port: int = 22, items_file: str = "",
-                 clock=time.monotonic):
+                 credentials_dir: str = "", clock=time.monotonic):
         self.compute, self.run_id, self.region = compute, run_id, region
         self.zone = ""                   # the zone the VM is in, once it is somewhere
         self.machine_type, self.image, self.disk_gb, self.disk_type = machine_type, image, disk_gb, disk_type
@@ -253,6 +258,7 @@ class Broker:
         self.vm_service_account, self.service_account = vm_service_account, service_account
         self.state_dir, self.ssh_port, self.clock = state_dir, ssh_port, clock
         self.items_file = items_file
+        self.credential = os.path.join(credentials_dir, CREDENTIAL) if credentials_dir else ""
         self.name = f"sandbox-vm-{run_id}"
         self.host = host_id()
         self.broker_key = os.path.join(state_dir, "broker_ed25519")
@@ -280,11 +286,40 @@ class Broker:
         self._vm = vm
         if not vm:
             self._forget_hostkeys()
+        self._hand_over_key(bool(vm))
         if self.items_file:
             try:
                 publish(self.items_file, self.run_id, self.item())
             except OSError as e:
                 log(f"publishing the VM to the web UI failed: {e}")
+
+    def _hand_over_key(self, present: bool) -> None:
+        """The agent's key in the run's credentials while there is a VM, gone with it (VM-73)."""
+        if not self.credential:
+            return
+        try:
+            if not present:
+                os.unlink(self.credential)
+                return
+            tmp = self.credential + ".tmp"
+            with open(self.agent_key, "rb") as src:
+                key = src.read()
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(key)
+            os.replace(tmp, self.credential)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            log(f"handing over the agent's key failed: {e}")
+
+    def _new_agent_key(self) -> None:
+        """A new key for the agent, for the VM about to be created (VM-73)."""
+        try:
+            os.unlink(self.agent_key)
+        except FileNotFoundError:
+            pass
+        self.agent_pub, _ = ed25519_pair(self.agent_key, AGENT_USER)
 
     def item(self) -> dict | None:
         """The VM as the web UI draws it (models.Item): a chip opening it in the Cloud console."""
@@ -313,6 +348,8 @@ class Broker:
             if op == "quota":
                 return self.quota()
             if op == "key":
+                if not self.vm:
+                    return {"error": "request", "message": "there is no VM: run `vm up` first"}
                 with open(self.agent_key) as fh:
                     return {"key": fh.read()}
         except GceError as e:
@@ -343,6 +380,7 @@ class Broker:
             if not check["available"]:
                 return {"error": "quota", "message": "the project's quota has no room for this VM now: "
                         + "; ".join(_blocking_text(b) for b in check["blocking"]), "blocking": check["blocking"]}
+            self._new_agent_key()
             full = []
             for zone in zones:
                 answer = self._create_in(zone)
@@ -809,6 +847,7 @@ def main(argv=None) -> int:
     p.add_argument("--credential-file", default="")
     p.add_argument("--vm-service-account", default="", help="attached to the VM (default: none)")
     p.add_argument("--owner-pid", type=int, default=0, help="the run's process (its host stage's): the run ends with it")
+    p.add_argument("--credentials-dir", default="", help="the run's credentials (/run/credentials): the agent's key goes there")
     p.add_argument("--items-file", default="", help="the web UI's live items file (plugin.py's source reads it) the VM is shown in")
     p.add_argument("--api", default=os.environ.get("GCP_VM_API", API), help=argparse.SUPPRESS)
     p.add_argument("--ssh-port", type=int, default=int(os.environ.get("GCP_VM_SSH_PORT", 22)), help=argparse.SUPPRESS)
@@ -826,7 +865,7 @@ def main(argv=None) -> int:
                     disk_type=args.disk_type, network=args.network, subnetwork=args.subnetwork,
                     state_dir=args.state_dir, vm_service_account=args.vm_service_account,
                     service_account=args.service_account, ssh_port=args.ssh_port,
-                    items_file=args.items_file)
+                    items_file=args.items_file, credentials_dir=args.credentials_dir)
     try:
         broker.resume()
     except GceError as e:

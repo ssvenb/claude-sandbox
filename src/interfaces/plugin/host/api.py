@@ -395,6 +395,13 @@ class Run(Helpers):
         `interval` seconds after (the credentials service's)."""
         credentials.register_credential(self, name, interval, mint)
 
+    def credentials_dir(self) -> str:
+        """The run's one directory of credentials (register_credential's), mounted read-only at
+        /run/credentials and removed with the run, made by the first that asks: its path on this
+        machine, for a plugin that writes and removes a credential of its own there as the run goes
+        on (the gcp-vm broker's agent key, VM-73)."""
+        return str(credentials.credentials_dir(self)[0])
+
     def credential_proxy_serve(self, instance: str, routes) -> str:
         """The core credential proxy for these routes (a list, or its JSON): its directory."""
         return credproxy.credential_proxy_serve(self, instance, routes)

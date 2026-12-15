@@ -2,8 +2,9 @@
 hands the container nothing but its socket: the identity that creates VMs stays in the broker, so
 the agent gets one VM, through `vm up`, and no way to make another or past the quota.
 
-    on_start      the run's broker, its socket mounted read-only at /run/gcp-vm; the exit hook stops
-                  it (it deletes the VM) and removes the run's directory, keys and all
+    on_start      the run's broker, its socket mounted read-only at /run/gcp-vm, and the agent's key
+                  for its VM in /run/credentials while the VM exists (VM-73); the exit hook stops it
+                  (it deletes the VM) and removes the run's directory, keys and all
     vms           each run's VM, while it exists, as a chip on its session (`live` items, every 2 s):
                   the file the broker writes
 
@@ -83,7 +84,9 @@ def start(run):
     sock.unlink(missing_ok=True)
 
     args = ["--state-dir", str(directory), "--run-id", env["RUN_ID"], "--project", project, "--region", region,
-            "--service-account", account, "--owner-pid", str(os.getpid()), "--items-file", str(items)]
+            "--service-account", account, "--owner-pid", str(os.getpid()), "--items-file", str(items),
+            # The agent's key for each VM goes there while the VM exists (VM-73), never into the sandbox otherwise.
+            "--credentials-dir", run.credentials_dir()]
     for flag, name in (("--credential-file", "GCP_VM_CREDENTIAL_FILE"), ("--machine-type", "GCP_VM_MACHINE_TYPE"),
                        ("--disk-gb", "GCP_VM_DISK_GB"), ("--image", "GCP_VM_IMAGE"), ("--network", "GCP_VM_NETWORK"),
                        ("--subnetwork", "GCP_VM_SUBNETWORK")):

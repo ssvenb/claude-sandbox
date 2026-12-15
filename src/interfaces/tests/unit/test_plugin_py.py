@@ -257,6 +257,20 @@ def test_a_plugin_pys_workspace_mirror_is_the_runs_one_whoever_asked_first(host,
     assert not os.path.exists(first)  # removed with the run
 
 
+def test_a_plugin_pys_credentials_dir_is_the_runs_one_mounted_read_only_and_shared(host):
+    """credentials_dir: the run's one directory of credentials, whoever asked first, register_credential's
+    too, mounted read-only at /run/credentials once, removed with the run."""
+    py = ('import os\ndef register(api):\n    api.on_start(lambda run: (open(os.environ["LOG"], "a").write(run.credentials_dir() + "\\n"),'
+          ' run.register_credential("t", 60, lambda: "x")))\n')
+    s = host({"a": {"json": {"priority": 10}, "py": py}, "b": {"json": {"priority": 20}, "py": py}})
+    first, second = lines(host.log)
+    assert first == second
+    assert [e for e in s.spec.entries if e.startswith("mount:")] == [f"mount:ro:/run/credentials:{first}"]
+    assert (Path(first) / "t").read_text() == "x"
+    s.finish()
+    assert not os.path.exists(first)
+
+
 def test_a_plugin_pys_services_are_the_services_own(host, monkeypatch):
     """credential_proxy_serve and delegation_serve are the services' (here: stand-ins of them),
     handed the plugin's run (its helpers, who it is) and what it asked for; agent_auth_provide is

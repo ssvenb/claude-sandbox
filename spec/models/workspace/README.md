@@ -39,7 +39,7 @@ stateDiagram-v2
     Clone --> Resumed : resumed, origin has its branch, briefed (GW-07)
     Clone --> Cut : new, or resumed with nothing pushed (GW-20)
     Cut --> Stopped : the branch to cut from is not on origin (GW-22)
-    Cut --> Setup : from baseBranch (GW-21), else the target branch or the default branch (GW-09)
+    Cut --> Setup : from the base given (run.sh --base, GW-40), else baseBranch (GW-21), else the target branch or the default branch (GW-09)
     Named --> Setup
     Resumed --> Setup
     Empty --> Setup

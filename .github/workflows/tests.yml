@@ -429,6 +429,13 @@ jobs:
     name: Requirements' model check (Z3)
     needs: changes
     if: needs.changes.outputs.spec == 'true'
+    # Each test_the_*_passes_on_the_repositorys_requirements runs the whole check (~40 s), so they are
+    # dealt round-robin over the shards (issue #419); shard 0 also runs every other test and the check
+    # itself. -vv: one line per test, so a slow run shows its progress.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -436,5 +443,14 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.13"
-      - run: uv run --frozen --group spec pytest -q -rs spec
-      - run: uv run --frozen --only-group spec python -I spec/check.py
+      - name: The check's tests, shard ${{ matrix.shard }} of 4
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          slow=$(uv run --frozen --group spec pytest --collect-only -q spec | sed -n 's/.*::\(test_the_[a-z_]*_passes_on_the_repositorys_requirements\)$/\1/p' \
+                 | awk -v i="$SHARD" '(NR - 1) % 4 == i' | paste -sd '|' | sed 's/|/ or /g')
+          if [ "$SHARD" = 0 ]; then k="not passes_on_the_repositorys_requirements${slow:+ or $slow}"; else k="${slow:-no_such_test}"; fi
+          echo "this shard: $k"
+          uv run --frozen --group spec pytest -q -rs spec -vv -k "$k"
+      - if: matrix.shard == 0
+        run: uv run --frozen --only-group spec python -I spec/check.py

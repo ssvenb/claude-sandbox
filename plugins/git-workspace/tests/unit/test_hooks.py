@@ -129,6 +129,25 @@ def test_an_existing_branch_is_compared_with_what_the_remote_has(tmp_path):
     assert push(work, env).returncode == 0  # src/x.py is the remote's already
 
 
+@pytest.mark.parametrize("bring_in", ["rebase", "merge"])
+def test_what_a_rebase_or_merge_of_the_base_brings_in_does_not_count(tmp_path, bring_in):
+    """GW-14: main's own change to a denied path is not the push's; the branch's own still is."""
+    work, env = paths_clone(tmp_path, [])
+    env = denied(env, ["src/**"])
+    commit(work, env, ("docs/b.md", "x"))
+    assert push(work, env).returncode == 0
+    git("switch", "-q", "main", cwd=work, env=BASE)
+    commit(work, BASE, ("src/x.py", "main's edit"))
+    git("push", "-q", "origin", "main", cwd=work, env=BASE)
+    git("switch", "-q", BRANCH, cwd=work, env=BASE)
+    git(bring_in, "-q", "main", cwd=work, env=BASE)
+    done = git("push", "-f", "origin", BRANCH, cwd=work, env=env, check=False)
+    assert done.returncode == 0, done.stderr
+    commit(work, env, ("src/y.py", "x"))
+    done = push(work, env)
+    assert done.returncode and "Denied: src/y.py" in done.stderr
+
+
 def test_every_path_outside_is_named(tmp_path):
     """GW-15."""
     work, env = paths_clone(tmp_path, ["docs/*.md", "*.txt"])

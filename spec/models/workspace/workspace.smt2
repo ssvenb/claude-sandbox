@@ -141,7 +141,7 @@
 (clause GW-23@9fc2ad1e0f23 (and push (not rejected) own-hook) (repo-hook runs))
 (clause GW-12@d29b38640b68 (and push outside) (push-result rejected))
 (not-modelled GW-13@87c60d929500 "what a changed path is: the situation's outside and denied-hit")
-(not-modelled GW-14@2ec6498d370b "what the changes are taken against: the situation's outside and denied-hit")
+(not-modelled GW-14@bf4ab753f3d5 "what the changes are taken against (remote tip and merge base, intersected): the situation's outside and denied-hit")
 (clause GW-15@c9c406a65595 (and push outside) (names-outside every-one))
 (clause GW-16@fc44eec8994c (and push denied-hit) (push-result rejected))
 (clause GW-17@ae6c10a61d2a (and push denied-hit) (names-denied every-one))

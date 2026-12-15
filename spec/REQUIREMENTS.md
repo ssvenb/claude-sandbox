@@ -444,7 +444,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 
 - **WEB-16** `serve-oauth.py` shall take the OAuth client from `OAUTH2_PROXY_CLIENT_ID`, `OAUTH2_PROXY_CLIENT_SECRET` and `OAUTH2_PROXY_COOKIE_SECRET`, the public host name from `--host`, the proxy port from `--port` (default `4180`), the permitted email domain from `--domain` (default `levatioai.com`).
 - **WEB-120** `serve-oauth.py` shall pass the arguments after `--` on to oauth2-proxy, which SEC-77 limits to those it allows.
-- **WEB-276** Where `--tls-cert FILE` and `--tls-key FILE` are both given, `serve-oauth.py` shall run oauth2-proxy at the proxy port over HTTPS with that certificate and key, and with no plain-HTTP listener.
+- **WEB-278** Where `--tls-cert FILE` and `--tls-key FILE` are both given, `serve-oauth.py` shall run oauth2-proxy at the proxy port over HTTPS with that certificate and key, and with no plain-HTTP listener.
 - **WEB-247** If `--host` is not given, only one of `--tls-cert` and `--tls-key` is given, or an argument before `--` is not one of `--host`, `--port`, `--domain`, `--tls-cert`, `--tls-key` with its value, then `serve-oauth.py` shall stop with an error message naming it, and exit status 2, starting neither server.
 - **WEB-248** If `oauth2-proxy` is not installed and neither WEB-247 nor SEC-77 has stopped `serve-oauth.py`, then `serve-oauth.py` shall stop with an error message naming where to get it, and exit status 1, starting neither server.
 - **WEB-256** If one of the three variables of WEB-16 is not set and none of WEB-247, SEC-77, WEB-248 has stopped `serve-oauth.py`, then `serve-oauth.py` shall stop with an error message naming the variable, and exit status 2, starting neither server.
@@ -452,7 +452,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-17** While behind `serve-oauth.py`, the web UI shall let through only accounts of the one configured email domain.
 - **WEB-18** The OAuth client shall be a Google Cloud *Web application* client with the redirect URI `https://<host>/oauth2/callback`, created in the Console (Google Auth Platform → Clients), since Google has no API, and so no Terraform resource, for these clients.
 - **WEB-121** Where the OAuth client's consent screen is of type **Internal**, Google's sign-in shall keep out every account outside the Workspace.
-- **WEB-19** Since oauth2-proxy sets its cookie `Secure`, the signed-in web UI shall be served over HTTPS, either behind a TLS proxy or by giving `serve-oauth.py` `--tls-cert` and `--tls-key` (WEB-276).
+- **WEB-19** Since oauth2-proxy sets its cookie `Secure`, the signed-in web UI shall be served over HTTPS, either behind a TLS proxy or by giving `serve-oauth.py` `--tls-cert` and `--tls-key` (WEB-278).
 
 ### Demo servers behind sign-in
 

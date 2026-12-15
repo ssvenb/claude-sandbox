@@ -1,6 +1,6 @@
 """upstream-proxy: when the sandbox runs the plugin, and which settings stop the run before its host
 proxy or its container starts (REQUIREMENTS.md › Plugins › upstream-proxy: UPX-01, UPX-02, UPX-31,
-UPX-32; SECURITY.md › Plugins › upstream-proxy: SEC-38)."""
+UPX-32, grants stopping a run with or without routes; SECURITY.md › Plugins › upstream-proxy: SEC-38)."""
 import pytest
 
 MOUNT = "/run/credential-proxy/upstream-proxy"
@@ -46,6 +46,35 @@ def test_upx_32_grants_stop_the_run_saying_where_they_go(proxy_sb, upx, grants):
     for word in ("auth", "allowMethods", "allowPaths", "route"):
         assert word in run.err, run.err
     assert upx.dirs(proxy_sb) == []  # no host proxy
+
+
+@pytest.mark.parametrize("settings", [
+    {"grants": [{"route": "api", "allowMethods": ["GET"]}]},
+    {"grants": [{"route": "api", "auth": {"credential": "k"}, "allowPaths": ["/v1/"]}], "routes": []},
+    {"grants": []},
+], ids=["no-routes", "empty-routes", "empty-grants"])
+def test_upx_02_upx_32_grants_stop_a_run_without_routes_too(run_sh, settings):
+    """UPX-02, UPX-32: settings holding grants and no routes (none, or an empty list): the run stops
+    all the same, saying to move each grant's auth, allowMethods and allowPaths onto the route it
+    names; no sandbox is created."""
+    done, create = run_sh("claude", settings)
+    said = done.stdout + done.stderr
+    assert done.returncode != 0, f"the run went on:\n{said[-2000:]}"
+    for word in ("grant", "auth", "allowMethods", "allowPaths", "route"):
+        assert word in said, said[-2000:]
+    assert create is None, "a sandbox was created"
+
+
+@pytest.mark.parametrize("agent", ["claude", "deepseek"])
+def test_upx_32_grants_beside_routes_stop_the_run_whichever_agent_runs(run_sh, agent):
+    """UPX-32: grants beside routes stop the run a session starts (run.sh's), whichever agent runs."""
+    done, create = run_sh(agent, {"routes": [{"name": "api", "port": 18080, "upstream": "http://127.0.0.1:9"}],
+                                  "grants": [{"route": "api", "allowMethods": ["GET"]}]})
+    said = done.stdout + done.stderr
+    assert done.returncode != 0, f"the run went on:\n{said[-2000:]}"
+    for word in ("auth", "allowMethods", "allowPaths", "route"):
+        assert word in said, said[-2000:]
+    assert create is None, "a sandbox was created"
 
 
 def _route(**fields):

@@ -110,10 +110,10 @@ CONTEXTS = {  # the dev-server settings besides port, and whether the run's role
 
 
 @pytest.mark.parametrize("context", CONTEXTS)
-@pytest.mark.parametrize("port", [0, 65536, 99999, "5173"])
+@pytest.mark.parametrize("port", [0, 65536, 99999, "5173", None, True, 5173.5, -1, [5173]])
 def test_DEV_97_a_port_that_is_not_a_whole_number_from_1_to_65535_refuses_the_run(run, capfd, docker, context, port):
-    """DEV-97: port 0, 65536, 99999 or the string "5173": the host stage refuses the run, naming
-    .plugins["dev-server"].port, whether or not the run has a demo."""
+    """DEV-97: port 0, 65536, 99999, the string "5173", null, true, 5173.5, -1 or a list: the host
+    stage refuses the run, naming .plugins["dev-server"].port, whether or not the run has a demo."""
     settings, demo = CONTEXTS[context]
     refused(run, capfd, {**settings, "port": port}, f"{SETTING}.port", demo=demo)
 

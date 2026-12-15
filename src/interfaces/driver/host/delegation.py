@@ -13,7 +13,7 @@ are. The sessions themselves a driver asks the driver interface's `sessions` for
     roles(env)              every role: {name: {label, description}}
     orchestrates(role)      the project groups a role has the orchestrator plugin enabled for
     orchestrators(env, group)   the roles that have it enabled for `group`: none it may start (ORC-65)
-    integration_branch(env, group, run_id, run_date)
+    integration_branch(env, group, run_id, run_date, agent)
                             an orchestrator run's integration branch on its group's projects (ORC-180)
 
 What a session the service starts runs with is the environment the open handed it: the run's
@@ -67,17 +67,17 @@ def orchestrators(env: dict, group: str) -> set[str]:
     return {name for name, r in found.items() if group in orchestrates(r)}
 
 
-def integration_branch(env: dict, group: str, run_id: str, run_date: str) -> str:
+def integration_branch(env: dict, group: str, run_id: str, run_date: str, agent: str = "") -> str:
     """The orchestrator run `run_id` (created on `run_date`, yyyymmdd)'s integration branch on each
     project of `group`: the name of the run's own branch (GW-04: <prefix>/<yyyymmdd>-<RUN_ID>), its
-    prefix the group's git-workspace branchPrefix, else its agent's (the manifest's, else its name),
-    as the git-workspace plugin names it (ORC-180)."""
+    prefix the group's git-workspace branchPrefix, else its agent's (`agent`, the run's, else the
+    group's: the manifest's branchPrefix, else its name), as the git-workspace plugin names it (ORC-180)."""
     try:
         section = (scopes.load_group(env, group).get("plugins") or {}).get("git-workspace") or {}
     except (Die, AttributeError):
         section = {}
     prefix = section.get("branchPrefix") if isinstance(section, dict) else None
     if not isinstance(prefix, str) or not prefix:
-        agent = resolve_agent({"AGENT": config.group_agent(env, group)})
-        prefix = str((agent.manifest.get("git") or {}).get("branchPrefix") or agent.name)
+        found = resolve_agent({"AGENT": agent or config.group_agent(env, group)})
+        prefix = str((found.manifest.get("git") or {}).get("branchPrefix") or found.name)
     return f"{prefix}/{run_date}-{run_id}"

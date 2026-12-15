@@ -12,7 +12,7 @@ The service, on service_socket(): one request a connection, a JSON line {"v": 1,
 one answer, a JSON line {"ok": …} or {"error": {"kind": …, "message": …}}:
 
     hello                                   {"pid": …}: it answers
-    open   {run_id, group, role, owner_pid, max_sessions, roles, env, run_date?}
+    open   {run_id, group, role, owner_pid, max_sessions, roles, env, run_date?, agent?}
                                             {"dir": …}: the run's directory, holding its socket
                                             (SOCKET); `env` is the environment the sessions it starts
                                             run with (its starter's, as the driver interface had it
@@ -20,7 +20,9 @@ one answer, a JSON line {"ok": …} or {"error": {"kind": …, "message": …}}:
                                             may start ([]: any but its own); a second open of a run
                                             replaces the first (a resumed run); `run_date` the day
                                             the run was created (yyyymmdd: its own branch's, which
-                                            names its integration branches), else env's RUN_DATE
+                                            names its integration branches), else env's RUN_DATE;
+                                            `agent` the run's agent (whose branchPrefix names them
+                                            where the group sets none)
     close  {run_id}                         its socket is gone; the sessions it started run on
 
 A run's socket, in the container: the same shape of request and answer, and nothing it sends is
@@ -253,8 +255,11 @@ def opening(args) -> dict:
     run_date = args.get("run_date") or env.get("RUN_DATE") or ""
     if not isinstance(run_date, str) or not re.fullmatch(r"([0-9]{8})?", run_date):
         raise Refused("run_date: the day the run was created, yyyymmdd", "invalid")
+    agent = args.get("agent") or ""
+    if not isinstance(agent, str) or not re.fullmatch(r"([a-z0-9-]{1,64})?", agent):
+        raise Refused("agent: the run's agent's name", "invalid")
     return {"run_id": run_id, "group": group, "role": role or "", "owner_pid": pid, "max_sessions": most,
-            "roles": list(roles), "env": env, "run_date": run_date}
+            "roles": list(roles), "env": env, "run_date": run_date, "agent": agent}
 
 
 def ask_service(op, args, env=None, start=None):

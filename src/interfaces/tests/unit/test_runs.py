@@ -421,6 +421,28 @@ def test_base_hands_the_stages_its_branch_over_the_projects_base_branch(orchestr
     assert "BASE_BRANCH" not in orchestrate.stages[0].env
 
 
+def test_a_resumed_run_keeps_the_day_it_was_created_as_run_created(sb, orchestrate, monkeypatch):
+    """ORC-180, GW-04: a run created on 2026-12-10 and resumed on 2026-12-11 hands its stages
+    RUN_CREATED 20261210 (an orchestrator's integration branch is named by it), RUN_DATE today's."""
+    class Day(datetime.datetime):
+        today_ = "2026-12-10"
+
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.datetime.fromisoformat(cls.today_ + "T12:00:00+00:00")
+    monkeypatch.setattr(runs.datetime, "datetime", Day)
+    assert orchestrate("--run-id", "0a1b2c", config=BASE) == 0
+    env = orchestrate.stages[0].env
+    assert (env["RUN_DATE"], env["RUN_CREATED"]) == ("20261210", "20261210")
+    assert config.read_pinned(sb._env({}), "0a1b2c")["created"] == "20261210"
+    Day.today_ = "2026-12-11"
+    assert orchestrate("--resume", "0a1b2c", config=BASE) == 0
+    env = orchestrate.stages[0].env
+    assert (env["RUN_DATE"], env["RUN_CREATED"]) == ("20261211", "20261210")
+    assert orchestrate("--resume", "0d0d0d", config=BASE) == 0  # one that kept nothing: today's
+    assert orchestrate.stages[0].env["RUN_CREATED"] == "20261211"
+
+
 def test_target_hands_the_stages_its_branch_as_target_branch_over_the_roles(orchestrate):
     """SET-76, SET-37: --target is the run's TARGET_BRANCH, the stages' and the container's, over
     whatever the configuration says (a role's targetBranch, roleTargetBranch off: SET-13, SET-17)."""

@@ -821,15 +821,15 @@ def asked(path, op, **args):
 
 
 def test_an_open_is_a_socket_of_the_runs_own_in_a_directory_holding_it_alone(service, short_tmp):
-    folder = main.Path(service.handle("open", opening(run_date="20261210"))["dir"])
+    folder = main.Path(service.handle("open", opening(run_date="20261210", agent="claude"))["dir"])
     assert folder == short_tmp / "abc123" and os.listdir(folder) == ["sessions.sock"]
     assert (folder.stat().st_mode & 0o777) == 0o700 and (os.stat(folder / "sessions.sock").st_mode & 0o077) == 0  # yours alone
     orch = service.runs["abc123"][0].orchestrator
     assert (orch.group, orch.role, orch.max, orch.allowed, orch.env) == ("work", "lead", 2, ("coder",), {"HOME": "/h"})
-    assert orch.run_date == "20261210"  # the day its run was created: its integration branches' (ORC-180)
+    assert (orch.run_date, orch.agent) == ("20261210", "claude")  # the day its run was created, its agent: its integration branches' (ORC-180)
     assert asked(folder / "sessions.sock", "list") == {"ok": []}  # the contract, served
     state = json.loads((short_tmp / "state/abc123.json").read_text())
-    assert state == opening(run_date="20261210") and (os.stat(short_tmp / "state/abc123.json").st_mode & 0o777) == 0o600
+    assert state == opening(run_date="20261210", agent="claude") and (os.stat(short_tmp / "state/abc123.json").st_mode & 0o777) == 0o600
 
 
 def test_a_second_open_of_a_run_replaces_the_first_in_the_same_directory(service, short_tmp):

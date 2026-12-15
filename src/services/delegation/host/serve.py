@@ -46,7 +46,8 @@ def delegation_serve(helpers, max_sessions=None, roles=None, how_to_start=None) 
             raise contract.Refused(f"the starter's environment ({starter}) cannot be read: {e}", "invalid") from None
         args = contract.opening({"run_id": env.get("RUN_ID"), "group": env["SANDBOX_GROUP"], "role": env.get("SANDBOX_ROLE") or "",
                                  "owner_pid": os.getpid(), "max_sessions": most, "roles": [r for r in roles or [] if r],
-                                 "env": started_with, "run_date": env.get("RUN_DATE") or ""})
+                                 "env": started_with, "run_date": env.get("RUN_CREATED") or env.get("RUN_DATE") or "",
+                                 "agent": env.get("AGENT") or ""})
         directory = contract.ask_service("open", args, env=env, start=how_to_start or None)["dir"]
     except contract.Refused as e:
         helpers.die(f"delegation: {e}")

@@ -75,9 +75,10 @@ class Orchestrator:
     """One orchestrator run's view of the sessions: what it may start, and the ones it started."""
 
     def __init__(self, held, *, run_id, group, role, env, max_sessions=MAX_SESSIONS, allowed=(), polling=polling,
-                 run_date=""):
+                 run_date="", agent=""):
         self.held, self.run_id, self.group, self.role = held, run_id, group, role
         self.run_date = run_date  # the day its run was created: its own branch's, which names its integration branches
+        self.agent = agent  # its run's agent, whose branchPrefix names them where the group sets none
         self.max, self.allowed = max_sessions, tuple(allowed)
         self.env = env  # its run's starter's: what the sessions it starts run with, and whose configuration it checks
         self.lock = threading.Lock()  # one start at a time: the limit holds
@@ -238,7 +239,7 @@ class Orchestrator:
         if not self.run_date:
             raise delegation.Refused("the day this orchestrator's run was created is not known here, so neither is "
                                      "its integration branch", "unavailable")
-        return delegation.integration_branch(self.env, self.group, self.run_id, self.run_date)
+        return delegation.integration_branch(self.env, self.group, self.run_id, self.run_date, self.agent)
 
     def _act(self, project, name, arg):
         """The github plugin's action `name` on `project` with `arg`, run by the polling service (ORC-183):
@@ -527,7 +528,8 @@ class Service:
             folder.mkdir(mode=0o700, exist_ok=True)
             (folder / delegation.SOCKET).unlink(missing_ok=True)
             orchestrator = Orchestrator(self.held, run_id=run_id, group=a["group"], role=a["role"], env=a["env"],
-                                        max_sessions=a["max_sessions"], allowed=a["roles"], run_date=a["run_date"])
+                                        max_sessions=a["max_sessions"], allowed=a["roles"], run_date=a["run_date"],
+                                        agent=a["agent"])
             old = os.umask(0o077)
             try:
                 server = Server(str(folder / delegation.SOCKET), orchestrator)

@@ -306,7 +306,8 @@ def check_agent_takes(env: dict, project: Project, owners) -> None:
 
 def pinned_file(env: dict, run_id: str) -> Path:
     """Where a run keeps the agent, the profile, the model and the effort it started with ({"agent",
-    "profile", "model", "effort"}, "" for none), and the model and effort last picked in its composer
+    "profile", "model", "effort"}, "" for none), the day it was created ("created", yyyymmdd: its
+    own branch's, GW-04), and the model and effort last picked in its composer
     ("picked": {"model"?, "effort"?}), for its resumption to take them again: until the run is gone
     for good (agents.forget_run)."""
     return Path(env.get("HOME") or Path.home()) / ".local/state/claude-sandbox/runs" / f"{run_id}.json"
@@ -361,13 +362,15 @@ def pick(env: dict, run_id: str, key: str, value: str) -> None:
 
 def pin(env: dict, run_id: str, project: Project) -> None:
     """Keeps the agent, the profile, the model and the effort a new run starts with (pinned_file),
-    and what its composer picked meanwhile, if anything."""
+    the day it is created (its RUN_DATE), and what its composer picked meanwhile, if anything."""
     path = pinned_file(env, run_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     config = project.config or {}
     taken = {s["key"]: tostring(config[s["key"]]) if s["key"] in config else "" for s in taken_settings(declared(env))}
     picked = read_picked(env, run_id)
-    path.write_text(json.dumps({"agent": project.agent, "profile": project.profile, **taken, **({"picked": picked} if picked else {})}))
+    path.write_text(json.dumps({"agent": project.agent, "profile": project.profile, **taken,
+                                **({"created": env["RUN_DATE"]} if env.get("RUN_DATE") else {}),
+                                **({"picked": picked} if picked else {})}))
 
 
 PROFILE_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")

@@ -248,7 +248,8 @@ OPEN = {"run_id": "abc123", "group": "work", "role": "lead", "owner_pid": 42, "m
 
 
 def test_an_open_is_checked_for_its_shape():
-    assert contract.opening(OPEN) == {**OPEN, "run_date": ""}
+    assert contract.opening(OPEN) == {**OPEN, "run_date": "", "agent": ""}
+    assert contract.opening({**OPEN, "agent": "copilot"})["agent"] == "copilot"
     assert contract.opening({**OPEN, "role": ""})["role"] == ""
 
 
@@ -263,7 +264,7 @@ def test_an_open_takes_the_day_its_run_was_created_else_its_environments():
     ({"run_id": "nope"}, "run_id"), ({"group": "../x"}, "group"), ({"role": "a b"}, "role"),
     ({"owner_pid": 0}, "owner_pid"), ({"owner_pid": True}, "owner_pid"), ({"max_sessions": 0}, "max_sessions"),
     ({"roles": "coder"}, "roles"), ({"roles": ["a b"]}, "roles"), ({"env": {"A": 1}}, "env"), ({"env": None}, "env"),
-    ({"run_date": "2026-12-10"}, "run_date"), ({"run_date": 20261210}, "run_date"),
+    ({"run_date": "2026-12-10"}, "run_date"), ({"run_date": 20261210}, "run_date"), ({"agent": "../x"}, "agent"),
 ])
 def test_an_open_that_is_none_is_refused(change, message):
     with pytest.raises(contract.Refused, match=message):
@@ -350,10 +351,14 @@ def test_delegation_serve_opens_the_runs_socket_with_its_starters_environment_an
     args = opened["args"]
     assert args == {"run_id": "abc123", "group": "work", "role": "lead", "max_sessions": 2, "roles": ["coder", "reviewer"],
                     "env": {"HOME": "/h", "PATH": "/bin"}, "owner_pid": os.getpid(),  # the run's process: its socket goes with it
-                    "run_date": ""}
+                    "run_date": "", "agent": ""}
     serving({"SANDBOX_DELEGATION_DIR": str(service.root), "SANDBOX_GROUP": "work", "SANDBOX_STARTER_ENV": str(starter),
-             "RUN_DATE": "20261210"})
-    assert service.asked[2]["args"]["run_date"] == "20261210"  # the day the run was created (ORC-180)
+             "RUN_DATE": "20261210", "AGENT": "claude"})
+    assert (service.asked[2]["args"]["run_date"], service.asked[2]["args"]["agent"]) == ("20261210", "claude")
+    # A resumed run: the day it was created (RUN_CREATED), not today's (ORC-180).
+    serving({"SANDBOX_DELEGATION_DIR": str(service.root), "SANDBOX_GROUP": "work", "SANDBOX_STARTER_ENV": str(starter),
+             "RUN_DATE": "20261211", "RUN_CREATED": "20261210"})
+    assert service.asked[4]["args"]["run_date"] == "20261210"
 
 
 def test_delegation_serve_takes_its_roles_as_a_list_and_three_sessions_by_default(service, starter):

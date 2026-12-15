@@ -26,6 +26,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -264,6 +265,10 @@ def run(opts: dict) -> int:
     # One that kept neither (SET-73) still runs on what its composer picked (SET-75).
     picked = read_picked(env, env["RUN_ID"]) if opts["resume"] and not pinned else None
     project = load_project(env, opts["role"], opts["group"], pinned, chat=bool(opts["chat"]), picked=picked)
+    # The day the run was created, a resumed one's as it kept it (its own branch's: GW-04), for a
+    # host stage that names something of the run by it (an orchestrator's integration branch, ORC-180).
+    created = (pinned or {}).get("created")
+    env["RUN_CREATED"] = created if isinstance(created, str) and re.fullmatch(r"[0-9]{8}", created) else env["RUN_DATE"]
     env["SANDBOX_ROLE"] = project.role
     # The run's project group, for every stage: the project's, or the one --group names.
     env["SANDBOX_GROUP"] = project.group

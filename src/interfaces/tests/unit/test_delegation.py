@@ -46,5 +46,7 @@ def test_an_orchestrators_integration_branch_is_its_runs_own_branchs_name(tmp_pa
     assert delegation.integration_branch(env, "work", "abc123", "20261210") == "lead/20261210-abc123"
     group.write_text(json.dumps({"agent": "copilot"}))
     assert delegation.integration_branch(env, "work", "abc123", "20261210") == "copilot/20261210-abc123"
+    # The run's own agent (a resumed run keeps it) over the group's current one.
+    assert delegation.integration_branch(env, "work", "abc123", "20261210", "claude") == "claude-code/20261210-abc123"
     group.unlink()  # no group file: claude's
     assert delegation.integration_branch(env, "work", "abc123", "20261210") == "claude-code/20261210-abc123"

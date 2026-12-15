@@ -26,4 +26,14 @@ describe('ItemSection', () => {
     // Resolve: the dashboard picks its role and what it starts (WEB-176..WEB-183).
     expect(actions.startItem.mock.calls).toEqual([['/p', { label: 'Resolve', task: 'Fix issue #7' }]]);
   });
+
+  it("offers Start from this branch on an open pull request of no run, but not where the project has no + (WEB-274, WEB-173)", () => {
+    const list = { title: 'x', items: [item({ branch: 'fix/a' })] };
+    const { actions, unmount } = onBoard(<ItemSection project="/p" list={list} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start from this branch' }));
+    expect(actions.openStart).toHaveBeenCalledWith('/p', 'fix/a');
+    unmount();
+    onBoard(<ItemSection project="/p" list={list} startable={false} />);
+    expect(screen.queryByRole('button', { name: 'Start from this branch' })).toBeNull();
+  });
 });

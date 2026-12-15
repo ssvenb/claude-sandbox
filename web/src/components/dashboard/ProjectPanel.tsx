@@ -34,7 +34,7 @@ export function ProjectPanel({ project, info, lists, ended, problem }: Props) {
       <div className="notes">
         {info ? info.notes.map((note, k) => <p key={k}>{note}</p>) : <Loading as="p" text="Loading" />}
       </div>
-      {lists.map(list => <ItemSection key={list.title} project={project} list={list} />)}
+      {lists.map(list => <ItemSection key={list.title} project={project} list={list} startable={!problem} />)}
       <EndedSessions ended={ended} />
     </section>
   );

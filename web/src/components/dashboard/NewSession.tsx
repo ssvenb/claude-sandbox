@@ -58,7 +58,8 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
     setGroup(at);
     setProject(pick.project);
     setBranch('');
-    setBase(pick.base);
+    // Its branch only on its own project: one the box cannot pick (in no group there is) gets none.
+    setBase((groups.includes(at) ? at : groups[0] ?? '') === at && projects.includes(pick.project) ? pick.base : '');
     text.current?.focus();
   }, [pick]);
   const [busy, setBusy] = useState(false);
@@ -75,6 +76,8 @@ export function NewSession({ projects, groups = [], projectGroups = {}, roles: o
     setBusy(true);
     try {
       const started = await start({ ...target, kind: 'run', task: task || undefined, images: images.length ? images : undefined, ...(as ? { role: as.name } : {}), ...(group === null && base ? { base } : group === null && branch ? { branch } : {}) });
+      // Started: the next one is not cut from that pull request's branch unless asked again.
+      if (started !== false) setBase('');
       // Refused (a branch's demo another session holds, DEV-85): the message stays, to start it again.
       if (started === false && !field.value && !pictures.count()) {
         field.value = task;

@@ -42,8 +42,7 @@
 (define-fun any-code () Bool (or c-code o-code t-code harness))      ; a component's files outside acceptance/
 (define-fun nocomp () Bool (or conftest pins tests-wf other-nocomp))  ; a file of no component
 (define-fun acc () Bool (or a-kept acc-other))
-(define-fun only-components () Bool (not nocomp))                     ; every file lies in a component
-(define-fun only-acceptance () Bool (and acc (not any-code) (not nocomp)))
+(define-fun only-acceptance () Bool (and (not any-code) (not nocomp)))   ; vacuously so where it changes nothing (CI-09)
 (define-fun shared () Bool (or conftest harness pins tests-wf))
 (define-fun c-changed () Bool (or c-code a-kept))
 (define-fun m-checked () Bool (or m-changed (and mermaid-wf m-readme)))
@@ -62,13 +61,6 @@
 (outcome m-parse (runs) m-checked)                  ; m's Mermaid blocks parsed
 (outcome mermaid-check (failed) (and m-checked m-bad))
 
-; What a push changing files of no component (beside the root conftest.py) runs of the unit tests is
-; open: issue #365 (examples/) is to settle it. The shared harness is settled by CI-17 (#367).
-(waive gap c-unit (and push (not c-code) (not harness) (not conftest) nocomp)
-  "open (#365): which unit tests a push runs that changes a file of no component")
-(waive gap cross-unit (and push (not any-code) (not conftest) (not only-acceptance))
-  "open (#365): a push that changes no component's files outside acceptance/ folders but files of no component (examples/, run.sh), or nothing")
-
 ; --- REQUIREMENTS.md: Tests in CI ---------------------------------------------------------------------
 
 (not-modelled CI-01@4a9f9629cf89 "the tests' layout: a standalone fact, cannot conflict")
@@ -79,8 +71,9 @@
 ; On a push.
 (clause CI-03@23299eec2618 (and push c-code) (c-unit runs))
 (clause CI-03@23299eec2618 (and push any-code) (cross-unit runs))
-(clause CI-08@fd4a6c1ac868 (and push only-components (not harness) (not c-code)) (c-unit none))
+(clause CI-08@60c52686870f (and push (not harness) (not conftest) (not c-code)) (c-unit none))
 (clause CI-17@353c934319b4 (and push (or harness conftest)) (c-unit runs) (cross-unit runs))
+(clause CI-18@779a376c1ad2 (and push (or pins tests-wf other-nocomp)) (cross-unit runs))
 (clause CI-09@61812237f37a (and push only-acceptance) (c-unit none) (cross-unit none))
 (clause CI-04@0c87a5789e53 (and push a-kept) (a-acceptance runs))
 (clause CI-10@654e33310e91 push (c-integration none))

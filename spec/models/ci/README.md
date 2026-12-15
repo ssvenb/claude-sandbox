@@ -16,7 +16,7 @@ stateDiagram-v2
     state "Pull request event, a draft" as Draft
     state "Unit tests of the changed components and tests/unit" as Unit
     state "No unit tests" as NoUnit
-    state "Unit tests open" as Open
+    state "Unit tests across components" as Cross
     state "Changed acceptance folders run, no integration tests" as Acc
     state "Integration stage" as Integ
     state "No unit, integration or acceptance tests" as Nothing
@@ -30,11 +30,11 @@ stateDiagram-v2
     Taken --> Draft : opened, reopened or pushed to while a draft
     Push --> Unit : a component's files outside acceptance changed (CI-03), no other component's unit tests (CI-08)
     Push --> Unit : the shared test harness changed, every component's unit tests (CI-17)
-    Push --> NoUnit : only acceptance folders changed (CI-09)
-    Push --> Open : shared harness or files of no component changed, gap waived
+    Push --> Cross : only files of no component beside the harness and acceptance folders changed, tests/unit (CI-18), no component's unit tests (CI-08)
+    Push --> NoUnit : only acceptance folders changed, or nothing (CI-09)
     Unit --> Acc : changed acceptance folders still there (CI-04), nothing else (CI-10)
     NoUnit --> Acc : (CI-04, CI-10)
-    Open --> Acc : (CI-04, CI-10)
+    Cross --> Acc : (CI-04, CI-10)
     Ready --> Integ : integration and acceptance tests of changed and dependent components (CI-05), of every component on shared files (CI-12), no unit tests (CI-05)
     Draft --> Nothing : (CI-11)
     Acc --> Checks
@@ -50,6 +50,7 @@ The lint check runs on every push and pull request event, drafts included (CI-13
 parses the Mermaid blocks of each Markdown file the run changes (CI-14), and of every model's README
 when it changes the Mermaid check's workflow (CI-16).
 
-Which unit tests a push runs where it changes the shared test harness (`tests/support/`, `tests/stubs/`)
-or a file of no component (`examples/`, `run.sh`, `conftest.py`, `pyproject.toml`) is left open. Issues
-#365 and #367 are to settle it, and the model waives that gap. The state "Unit tests open" stands for it.
+A push that changes a file of no component (`examples/`, `spec/`, `.github/`, `run.sh`, `pyproject.toml`, …)
+runs the unit tests across components (CI-18), and with it the unit tests of each component whose files
+outside acceptance folders it changes (CI-03), of no other (CI-08). One that changes the shared test
+harness (`conftest.py`, `tests/support/`, `tests/stubs/`) runs every component's unit tests (CI-17).

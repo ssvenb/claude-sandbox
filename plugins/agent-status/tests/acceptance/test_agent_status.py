@@ -160,4 +160,4 @@ def test_AST_04_the_generic_body(statuses):
         assert b["text"] == b["content"]
         assert "demo" in b["text"] and "0a1b2c" in b["text"] and PAGE in b["text"]
     assert "idle" in got[0][1]["text"]
-    assert got[0][1]["text"] != got[1][1]["text"]
+    assert "needs you" in got[1][1]["text"]  # the question, as the plugin words it

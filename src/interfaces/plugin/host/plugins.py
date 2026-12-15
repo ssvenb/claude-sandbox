@@ -134,7 +134,7 @@ def configured(p: Plugin, project) -> bool:
     unset, so a plugin of switches runs once one of them is switched on. One of this machine's
     (scope "system", github's resolveRole) is every project's, and runs it for none (PLG-04). A
     list of {kind, auth} entries counts only in the configuration it is for (AUTH-18): one marked
-    `withoutRole` (token-auth's pollTokens) only in the project's without a role, any other only in
+    `withoutRole` (token-auth's hostTokens) only in the project's without a role, any other only in
     a run (PLG-05, TOK-55)."""
     section = ((project.config or {}).get("plugins") or {}).get(p.name)
     if not isinstance(section, dict):

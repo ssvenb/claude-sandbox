@@ -199,7 +199,7 @@ def served(tmp_path, short_tmp):
 
 TOOLS = {  # ORC-55: each tool, its arguments, and those it needs
     "group": ([], []),
-    "start_session": (["project", "role", "task", "branch", "effort"], ["project", "role", "task"]),
+    "start_session": (["project", "role", "task", "branch", "base", "target", "effort"], ["project", "role", "task"]),
     "list_sessions": ([], []),
     "read_session": (["id", "after"], ["id"]),
     "send_message": (["id", "text"], ["id", "text"]),
@@ -209,6 +209,8 @@ TOOLS = {  # ORC-55: each tool, its arguments, and those it needs
     "resume_session": (["id"], ["id"]),
     "delete_session": (["id"], ["id"]),
     "wait_sessions": (["ids", "timeout"], []),
+    "create_branch": (["project"], ["project"]),
+    "merge_pull_request": (["project", "number"], ["project", "number"]),
 }
 
 
@@ -220,7 +222,8 @@ def ended(agent, sid):
 # --- ORC-55: the tools ---------------------------------------------------------------------------
 
 def test_ORC_55_the_mcp_server_orchestrator_has_the_tools_with_their_arguments(world):
-    """ORC-55."""
+    """ORC-55: start_session takes `base` and `target` too; create_branch {project} and
+    merge_pull_request {project, number} follow wait_sessions."""
     agent = world.open()
     assert agent.rpc("initialize", protocolVersion="2025-03-26")["result"]["serverInfo"]["name"] == "orchestrator"
     tools = {t["name"]: t["inputSchema"] for t in agent.rpc("tools/list")["result"]["tools"]}
@@ -557,3 +560,152 @@ def test_ORC_64_a_restarted_service_opens_again_the_sockets_of_running_runs_and_
     finally:
         living.send_signal(signal.SIGKILL)
         living.wait()
+
+
+# --- ORC-82, ORC-176..ORC-179: start_session's base and target -----------------------------------------
+
+RECORDER = """
+import json, os, sys
+with open(os.environ["ARGV_LOG"], "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+os.execv(sys.executable, [sys.executable, os.environ["ARGV_STUB"], *sys.argv[1:]])
+"""
+
+
+@pytest.fixture
+def argv(world, monkeypatch):
+    """The command line each session's run is started with (what run.sh is given), in order: a run
+    is the stand-in still, which records its arguments first."""
+    recorder = world.tmp / "recorder.py"
+    recorder.write_text(RECORDER)
+    log = world.tmp / "argv.jsonl"
+    world.env.update(ARGV_LOG=str(log), ARGV_STUB=str(STUB))
+    monkeypatch.setenv("ARGV_LOG", str(log))
+    monkeypatch.setenv("ARGV_STUB", str(STUB))
+    monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(recorder)])
+
+    def lines():
+        for _ in range(200):
+            if log.exists() and log.read_text().strip():
+                break
+            time.sleep(0.05)
+        return [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
+    return lines
+
+
+def given(args, flag):
+    """The value `args` gives `flag` (`--base X`), None where it gives none."""
+    return args[args.index(flag) + 1] if flag in args else None
+
+
+def test_ORC_176_a_start_with_a_base_cuts_its_own_branch_from_that_branch_as_run_sh_base_does(world, argv):
+    """ORC-176: start_session's `base` dev: the session's run is started on a branch of its own
+    (no --branch) with `--base dev`, as run.sh --base does (GW-40)."""
+    agent = world.open()
+    started, failed = agent.tool("start_session", project="app", role="coder", task="hi", base="dev")
+    assert not failed, started
+    [args] = argv()
+    assert given(args, "--base") == "dev", args
+    assert "--branch" not in args, args
+
+
+def test_ORC_177_a_start_with_a_target_has_that_branch_as_its_runs_target_branch(world, argv):
+    """ORC-177: start_session's `target` integration/x: the session's run is started with
+    `--target integration/x`, as run.sh --target does (SET-76)."""
+    agent = world.open()
+    started, failed = agent.tool("start_session", project="app", role="coder", task="hi", target="integration/x")
+    assert not failed, started
+    [args] = argv()
+    assert given(args, "--target") == "integration/x", args
+
+
+def test_ORC_176_ORC_177_a_start_with_both_a_base_and_a_target(world, argv):
+    """ORC-176, ORC-177: both given: the run gets both."""
+    agent = world.open()
+    started, failed = agent.tool("start_session", project="app", role="coder", task="hi", base="lead/x",
+                                 target="lead/x")
+    assert not failed, started
+    [args] = argv()
+    assert (given(args, "--base"), given(args, "--target")) == ("lead/x", "lead/x"), args
+
+
+def test_ORC_177_a_start_on_a_branch_with_a_target_takes_both(world, argv):
+    """ORC-177 (ORC-178 refuses a branch with a base only): a branch and a target are taken."""
+    agent = world.open()
+    started, failed = agent.tool("start_session", project="app", role="coder", task="hi", branch="fix/x",
+                                 target="lead/x")
+    assert not failed, started
+    [args] = argv()
+    assert (given(args, "--branch"), given(args, "--target")) == ("fix/x", "lead/x"), args
+
+
+def test_ORC_178_a_start_naming_both_a_branch_and_a_base_is_refused(world, argv):
+    """ORC-178: refused, nothing started."""
+    agent = world.open()
+    refusal, failed = agent.tool("start_session", project="app", role="coder", task="hi", branch="fix/x", base="dev")
+    assert failed, refusal
+    assert world.held.list() == []
+    answer = raw(agent.dir, line("start", project="app", role="coder", task="hi", branch="fix/x", base="dev"))
+    assert "error" in answer and "ok" not in answer, answer
+    assert world.held.list() == []
+
+
+NOT_BRANCHES = ["-x", "a..b", "../main", "/abs", "a b", "x.lock", "a//b", "a.", "a/", ".x", "x" * 201, ""]
+
+
+@pytest.mark.parametrize("field", ["base", "target"])
+@pytest.mark.parametrize("value", NOT_BRANCHES, ids=lambda v: repr(v[:12]))
+def test_ORC_82_a_start_whose_base_or_target_is_no_branch_name_is_refused(world, field, value):
+    """ORC-82: through the MCP server and straight on the run's socket: refused, nothing started."""
+    agent = world.open()
+    refusal, failed = agent.tool("start_session", project="app", role="coder", task="hi", **{field: value})
+    assert failed, refusal
+    answer = raw(agent.dir, line("start", project="app", role="coder", task="hi", **{field: value}))
+    assert "error" in answer and "ok" not in answer, answer
+    assert world.held.list() == []
+
+
+@pytest.mark.parametrize("field", ["base", "target"])
+def test_ORC_82_a_base_or_target_of_200_characters_is_a_branch_name(world, argv, field):
+    """ORC-82: at its limit, taken: the run is given it."""
+    agent = world.open()
+    started, failed = agent.tool("start_session", project="app", role="coder", task="hi", **{field: "b/" + "c" * 198})
+    assert not failed, started
+    [args] = argv()
+    assert given(args, f"--{field}") == "b/" + "c" * 198, args
+
+
+def test_ORC_179_a_resumed_session_runs_with_its_base_and_target_again(world, argv):
+    """ORC-179: started with base dev and target lead/x, ended, then resumed by the orchestrator:
+    the resumed run is given --base dev and --target lead/x again."""
+    agent = world.open()
+    started, failed = agent.tool("start_session", project="app", role="coder", task="hi", base="dev", target="lead/x")
+    assert not failed, started
+    agent.until(started["id"], lambda r: r["session"]["status"] == "idle")
+    ended(agent, started["id"])
+    resumed, failed = agent.tool("resume_session", id=started["run_id"])
+    assert not failed, resumed
+    for _ in range(100):
+        if len(argv()) >= 2:
+            break
+        time.sleep(0.05)
+    first, again = argv()[:2]
+    assert "--resume" in again and started["run_id"] in again, again
+    assert (given(again, "--base"), given(again, "--target")) == ("dev", "lead/x"), again
+
+
+def test_ORC_179_a_resumed_session_started_with_a_target_on_a_branch_keeps_its_target(world, argv):
+    """ORC-179: started on branch fix/x with target lead/x: resumed with --target lead/x again."""
+    agent = world.open()
+    started, failed = agent.tool("start_session", project="app", role="coder", task="hi", branch="fix/x", target="lead/x")
+    assert not failed, started
+    agent.until(started["id"], lambda r: r["session"]["status"] == "idle")
+    ended(agent, started["id"])
+    resumed, failed = agent.tool("resume_session", id=started["run_id"])
+    assert not failed, resumed
+    for _ in range(100):
+        if len(argv()) >= 2:
+            break
+        time.sleep(0.05)
+    again = argv()[1]
+    assert given(again, "--target") == "lead/x", again

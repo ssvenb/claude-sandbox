@@ -1,6 +1,6 @@
 """The github plugin's host side: what is GitHub's of a project, with the GitHub tokens it asks the
 token interface for (naming no plugin: an enabled one that provides github-app tokens answers,
-token-auth's role `tokens` in a run, its group `pollTokens` in the view).
+token-auth's role `tokens` in a run, its group `hostTokens` in the view).
 
     on_start      the run's github-token (its repo), github-token-all (every repo of the App) and
                   github-permissions (what the first is granted), minted once every host stage is
@@ -12,11 +12,16 @@ token-auth's role `tokens` in a run, its group `pollTokens` in the view).
     branches      the repo's branches, up to 5,000, newest first, for the start box; a note
                   where it has more (GH-13)
     close-pr      an open pull request commented on and closed, as the App's bot (GH-17)
+    create-branch an orchestrator's integration branch, made at the head of the repo's default branch
+                  where it is not there (the delegation service's create_branch: GH-26, ORC-181, ORC-182)
+    merge-pr      a pull request merged into that branch with a merge commit, at the head commit it
+                  checked, where it may be (merge_pull_request: GH-26, ORC-186..ORC-188)
 
 The sources run every minute (GH-18), with the project's token without a role; none, the view says
 why (GH-21). Only the run's tokens enter its container, never the view's (GH-22).
 """
 import importlib.util
+import json
 import re
 from functools import partial
 from pathlib import Path
@@ -30,6 +35,8 @@ FAILED = ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STAR
 RUNNING = ("PENDING", "EXPECTED")
 CLOSED_FROM = "Closed from the sandbox's web UI, with the session that worked on it."
 NUMBER = re.compile(r"[1-9][0-9]{0,9}")
+# A branch's name, as the delegation contract takes one (ORC-82).
+BRANCH = re.compile(r"(?![-./])(?!.*\.\.)(?!.*//)(?!.*\.lock$)[A-Za-z0-9._/-]{1,200}(?<![./])")
 
 
 def _github():
@@ -46,6 +53,8 @@ def register(api):
     api.source("issues", EVERY, issues)
     api.source("branches", EVERY, branches)
     api.action("close-pr", close_pr)
+    api.action("create-branch", create_branch)
+    api.action("merge-pr", merge_pr)
 
 
 # --- the run -------------------------------------------------------------------------------------
@@ -195,3 +204,97 @@ def close_pr(view, arg):
         project.github.close(project.api, project.token, *project.slug, int(arg), CLOSED_FROM)
     except project.github.GitHubError as e:
         raise ValueError(str(e)) from None
+
+
+# --- an orchestrator's integration branch (GH-26) ------------------------------------------------------
+
+def _acting(view):
+    """The project, to act on its repo as the App's bot: ValueError saying why it cannot (ORC-184)."""
+    project = Project(view, note=True)
+    if project.slug is None:
+        raise ValueError(f"the project has no repo on GitHub (its repo: {view.repo or 'none'})")
+    if project.token is None:
+        why = view.notes[-1] if view.notes else ""
+        raise ValueError(f"the project's configuration without a role has no {TOKEN} token (token-auth's hostTokens)"
+                         + (f": {why}" if why else ""))
+    return project
+
+
+def _ask(project, what: str, *args):
+    try:
+        return getattr(project.github, what)(project.api, project.token, *project.slug, *args)
+    except project.github.GitHubError as e:
+        raise ValueError(f"GitHub: {e}") from None
+
+
+def create_branch(view, arg):
+    """The integration branch `arg` (its name, data: the delegation service's), made at the head commit
+    of the repo's default branch where the repo does not have it; left as it is where it does
+    (ORC-181, ORC-182, ORC-191): {branch, created, message}."""
+    if not isinstance(arg, str) or not BRANCH.fullmatch(arg):
+        raise ValueError(f"not a branch's name: {arg!r}")
+    project = _acting(view)
+    if _ask(project, "head", arg) is not None:
+        return {"branch": arg, "created": False, "message": f"the branch {arg} existed already: nothing changed"}
+    default = _ask(project, "default_branch")
+    sha = _ask(project, "head", default)
+    if sha is None:
+        raise ValueError(f"GitHub: the repo's default branch {default} has no head commit")
+    _ask(project, "create_branch", arg, sha)
+    return {"branch": arg, "created": True, "message": f"created the branch {arg} at {sha}, the head commit of {default}"}
+
+
+def _latest_reviews(reviews: list) -> dict:
+    """Each reviewer's latest review that counts (approves, requests changes, or was dismissed): {login: state}."""
+    latest = {}
+    for r in reviews:
+        state = str(r.get("state") or "").upper()
+        if state in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            latest[str((r.get("user") or {}).get("login") or "")] = state
+    return latest
+
+
+def merge_pr(view, arg):
+    """Pull request `arg`'s number into the integration branch `arg`'s base (JSON {number, base}: the
+    delegation service's) with a merge commit, where it may be: its base is that branch (ORC-190),
+    open, no draft, CI passing on its head commit, an approving review and no reviewer whose latest
+    review requests changes (ORC-186, ORC-188); merged only while its head is the commit checked.
+    Merged already: said, with its merge commit (ORC-187). {number, merge_commit, merged, message}."""
+    try:
+        asked = json.loads(arg)
+        number, base = asked["number"], asked["base"]
+    except (TypeError, ValueError, KeyError):
+        raise ValueError(f"not a pull request's number and base: {arg!r}") from None
+    if isinstance(number, bool) or not isinstance(number, int) or not NUMBER.fullmatch(str(number)) \
+            or not isinstance(base, str) or not BRANCH.fullmatch(base):
+        raise ValueError(f"not a pull request's number and base: {arg!r}")
+    project = _acting(view)
+    pr = _ask(project, "pull", number)
+    into = str((pr.get("base") or {}).get("ref") or "")
+    if into != base:
+        raise ValueError(f"pull request #{number}'s base is {into}, not the integration branch {base}: "
+                         "only a pull request into the integration branch is merged")
+    if pr.get("merged"):
+        return {"number": number, "merge_commit": pr.get("merge_commit_sha"), "merged": True,
+                "message": f"pull request #{number} was merged already: nothing changed"}
+    why = []
+    if pr.get("state") != "open":
+        why.append("it is closed")
+    if pr.get("draft"):
+        why.append("it is a draft")
+    head = str((pr.get("head") or {}).get("sha") or "")
+    ci = _ask(project, "commit_ci", head) if head else None
+    if ci != "passing":
+        why.append(f"its CI on its head commit {head[:12]} is " + (ci or "not there (no checks or commit statuses)")
+                   + ", not passing")
+    latest = _latest_reviews(_ask(project, "reviews", number))
+    if "APPROVED" not in latest.values():
+        why.append("it has no approving review")
+    changes = sorted(who for who, state in latest.items() if state == "CHANGES_REQUESTED")
+    if changes:
+        why.append(f"changes are requested by {', '.join(changes)} (their latest review)")
+    if why:
+        raise ValueError(f"pull request #{number} is not merged: " + "; ".join(why))
+    sha = _ask(project, "merge", number, head)
+    return {"number": number, "merge_commit": sha, "merged": True,
+            "message": f"merged pull request #{number} into {base} at its head commit {head}: merge commit {sha}"}

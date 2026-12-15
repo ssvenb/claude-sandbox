@@ -201,7 +201,12 @@ def test_each_job_runs_its_acceptance_folders_on_a_push_and_its_integration_and_
         assert folder.startswith(whole + "/")
     else:
         assert f"ACCEPTANCE: ${{{{ needs.changes.outputs.{job}_acceptance }}}}" in text
-        assert f"set -- ${{ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- {roots})}}" in text
+        if job == "core":  # side by side, a part per matrix entry: together its roots, each the part's share of the folders
+            assert sorted(re.findall(r"^ +components: (.+)$", text, re.M)) == sorted(roots.split())
+            assert "set -- $(python3 -I .github/ci.py folders integration acceptance -- $COMPONENTS)" in text
+            assert 'case "$f" in $COMPONENTS/*) set -- "$@" "$f" ;; esac' in text
+        else:
+            assert f"set -- ${{ACCEPTANCE:-$(python3 -I .github/ci.py folders integration acceptance -- {roots})}}" in text
         assert any(folder.startswith(r.rstrip("*")) for r in roots.split()) or "." in roots.split()
     assert "tests/unit" not in text
 

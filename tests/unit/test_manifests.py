@@ -175,7 +175,7 @@ def test_an_agent_ties_nothing_to_a_plugin(name):
 def test_every_settings_variable_is_declared_by_exactly_one_owner():
     """The stages read a setting from its variable, so two owners must not share one. Within one, a
     kinds list for a run and its twin for the configuration without a role (`withoutRole`, AUTH-18:
-    token-auth's tokens and pollTokens) fill the same variables, never both in one configuration."""
+    token-auth's tokens and hostTokens) fill the same variables, never both in one configuration."""
     declared = []
     for _, path in OWNERS:
         settings = json.loads(path.read_text()).get("settings", [])
@@ -344,7 +344,7 @@ def test_the_example_orchestrator_waits_on_its_sessions_sees_ci_through_and_dele
     assert "Do not wait with `sleep` between reads" in steer and "; `sleep` between" not in briefing
     flat = " ".join(briefing.split())
     assert "not done until the pull request into its default branch has green CI on its head commit" in flat  # ORC-104
-    assert "mergeable,mergeStateStatus" in flat and "have the coder rebase the branch on the default branch" in flat  # ORC-107
+    assert "mergeable,mergeStateStatus" in flat and "have the coder rebase the branch on that base branch" in flat  # ORC-107
     finishing = briefing[briefing.index("## Finishing"):]
     assert "Right after giving that summary, delete every session you started (`delete_session`" in finishing  # ORC-106
 

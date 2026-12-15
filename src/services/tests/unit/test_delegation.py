@@ -25,13 +25,41 @@ def line(op, **args):
 def test_a_request_is_checked_for_its_shape_and_comes_back_as_its_op_and_arguments():
     assert contract.request(line("group")) == ("group", {})
     assert contract.request(line("start", project="app", role="coder", task="Fix #12")) == (
-        "start", {"project": "app", "role": "coder", "task": "Fix #12", "branch": None, "effort": None})
+        "start", {"project": "app", "role": "coder", "task": "Fix #12", "branch": None, "base": None, "target": None,
+                  "effort": None})
     assert contract.request(line("start", project="app", role="coder", task="Go on", branch="fix/login"))[1]["branch"] == "fix/login"
     assert contract.request(line("start", project="app", role="coder", task="Hard", effort="xhigh"))[1]["effort"] == "xhigh"
     assert contract.request(line("read", id="s1")) == ("read", {"id": "s1", "after": None})
     assert contract.request(line("read", id="s1", after=4)) == ("read", {"id": "s1", "after": 4})
     assert contract.request(line("answer", id="s1", question="q1", answers={"Which?": "A"}))[1]["answers"] == {"Which?": "A"}
-    assert set(contract.OPS) == {"group", "start", "list", "read", "send", "answer", "interrupt", "stop", "resume", "delete", "wait"}
+    assert set(contract.OPS) == {"group", "start", "list", "read", "send", "answer", "interrupt", "stop", "resume", "delete", "wait",
+                                 "branch", "merge"}
+
+
+def test_a_start_takes_a_base_and_a_target_but_not_a_branch_with_a_base():
+    """ORC-82, ORC-176..ORC-178: base and target are branch names; a branch and a base are not both."""
+    args = contract.request(line("start", project="app", role="coder", task="Go", base="lead/x", target="lead/x"))[1]
+    assert (args["base"], args["target"]) == ("lead/x", "lead/x")
+    assert contract.request(line("start", project="app", role="coder", task="Go", branch="fix/x", target="lead/x"))[1]["target"] == "lead/x"
+    with pytest.raises(contract.Refused, match="not both"):
+        contract.request(line("start", project="app", role="coder", task="Go", branch="fix/x", base="dev"))
+    for field in ("base", "target"):
+        for bad in ("", "a..b", "-x", "x.lock", "x" * 201, 5):
+            with pytest.raises(contract.Refused, match=field):
+                contract.request(line("start", project="app", role="coder", task="Go", **{field: bad}))
+
+
+def test_a_branch_names_a_project_and_a_merge_a_project_and_a_pull_requests_number():
+    """ORC-55, ORC-185: create_branch's op and merge_pull_request's; a number from 1 to 2,147,483,647."""
+    assert contract.request(line("branch", project="app")) == ("branch", {"project": "app"})
+    assert contract.request(line("merge", project="app", number=2_147_483_647)) == ("merge", {"project": "app", "number": 2_147_483_647})
+    for bad in (0, -1, 2_147_483_648, 1.5, "5", True):
+        with pytest.raises(contract.Refused, match="number"):
+            contract.request(line("merge", project="app", number=bad))
+    with pytest.raises(contract.Refused, match="needs number"):
+        contract.request(line("merge", project="app"))
+    with pytest.raises(contract.Refused, match="takes"):  # the base is the service's, never the socket's (ORC-190)
+        contract.request(line("merge", project="app", number=5, base="main"))
 
 
 def test_a_delete_names_a_session_and_a_wait_the_sessions_and_its_timeout_or_neither():
@@ -220,14 +248,23 @@ OPEN = {"run_id": "abc123", "group": "work", "role": "lead", "owner_pid": 42, "m
 
 
 def test_an_open_is_checked_for_its_shape():
-    assert contract.opening(OPEN) == OPEN
+    assert contract.opening(OPEN) == {**OPEN, "run_date": "", "agent": ""}
+    assert contract.opening({**OPEN, "agent": "copilot"})["agent"] == "copilot"
     assert contract.opening({**OPEN, "role": ""})["role"] == ""
+
+
+def test_an_open_takes_the_day_its_run_was_created_else_its_environments():
+    """ORC-180: the run's date names its integration branches."""
+    assert contract.opening({**OPEN, "run_date": "20261210"})["run_date"] == "20261210"
+    assert contract.opening({**OPEN, "env": {"RUN_DATE": "20261209"}})["run_date"] == "20261209"
+    assert contract.opening({**OPEN, "run_date": "20261210", "env": {"RUN_DATE": "20261209"}})["run_date"] == "20261210"
 
 
 @pytest.mark.parametrize("change, message", [
     ({"run_id": "nope"}, "run_id"), ({"group": "../x"}, "group"), ({"role": "a b"}, "role"),
     ({"owner_pid": 0}, "owner_pid"), ({"owner_pid": True}, "owner_pid"), ({"max_sessions": 0}, "max_sessions"),
     ({"roles": "coder"}, "roles"), ({"roles": ["a b"]}, "roles"), ({"env": {"A": 1}}, "env"), ({"env": None}, "env"),
+    ({"run_date": "2026-12-10"}, "run_date"), ({"run_date": 20261210}, "run_date"), ({"agent": "../x"}, "agent"),
 ])
 def test_an_open_that_is_none_is_refused(change, message):
     with pytest.raises(contract.Refused, match=message):
@@ -313,7 +350,15 @@ def test_delegation_serve_opens_the_runs_socket_with_its_starters_environment_an
     assert opened["op"] == "open" and closed == {"v": 1, "op": "close", "args": {"run_id": "abc123"}}
     args = opened["args"]
     assert args == {"run_id": "abc123", "group": "work", "role": "lead", "max_sessions": 2, "roles": ["coder", "reviewer"],
-                    "env": {"HOME": "/h", "PATH": "/bin"}, "owner_pid": os.getpid()}  # the run's process: its socket goes with it
+                    "env": {"HOME": "/h", "PATH": "/bin"}, "owner_pid": os.getpid(),  # the run's process: its socket goes with it
+                    "run_date": "", "agent": ""}
+    serving({"SANDBOX_DELEGATION_DIR": str(service.root), "SANDBOX_GROUP": "work", "SANDBOX_STARTER_ENV": str(starter),
+             "RUN_DATE": "20261210", "AGENT": "claude"})
+    assert (service.asked[2]["args"]["run_date"], service.asked[2]["args"]["agent"]) == ("20261210", "claude")
+    # A resumed run: the day it was created (RUN_CREATED), not today's (ORC-180).
+    serving({"SANDBOX_DELEGATION_DIR": str(service.root), "SANDBOX_GROUP": "work", "SANDBOX_STARTER_ENV": str(starter),
+             "RUN_DATE": "20261211", "RUN_CREATED": "20261210"})
+    assert service.asked[4]["args"]["run_date"] == "20261210"
 
 
 def test_delegation_serve_takes_its_roles_as_a_list_and_three_sessions_by_default(service, starter):

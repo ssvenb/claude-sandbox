@@ -81,9 +81,9 @@ def test_the_service_polls_a_project_and_composes_its_view(service, sb, polled):
 def test_an_action_runs_in_the_service_and_its_message_comes_back(service, polled):
     """POLL-18, POLL-19, PLG-27, PLG-28."""
     v = service()
-    assert v.action("project", "lister", "close", "7") == {"done": True, "message": ""}
-    assert v.action("project", "lister", "close", "8") == {"done": False, "message": "no pull request 8"}
-    assert v.action("project", "tier", "sweep", "a b") == {"done": True, "message": ""}
+    assert v.action("project", "lister", "close", "7") == {"done": True, "message": "", "result": {}}
+    assert v.action("project", "lister", "close", "8") == {"done": False, "message": "no pull request 8", "result": None}
+    assert v.action("project", "tier", "sweep", "a b") == {"done": True, "message": "", "result": {"swept": "a b"}}
     with pytest.raises(ValueError, match="Plugin 'broken' registered no action 'close'"):
         v.action("project", "broken", "close", "7")
     assert polled.log.read_text() == "closed 7\nswept a b\n"
@@ -172,21 +172,21 @@ def reader(sb, github, short_tmp, monkeypatch):
 def test_a_source_and_an_action_get_the_groups_poll_token_without_a_role(reader):
     """PLG-34, TOK-54, TOK-55: the polling service's jobs hand a plugin.py's source and action the
     token interface of the project's configuration without a role: token-auth's github-app, from
-    the group's pollTokens, never the role's tokens."""
-    v = reader({"pollTokens": [{"kind": "github-app", "auth": "coder", "access": "read"}],
+    the group's hostTokens, never the role's tokens."""
+    v = reader({"hostTokens": [{"kind": "github-app", "auth": "coder", "access": "read"}],
                 "tokens": [{"kind": "github-app", "auth": "coder"}]})
     view = v.refresh("project")
     assert "token: tok" in view["notes"] and view["plugins"][-1] == "reader"
-    assert v.action("project", "reader", "close", "7") == {"done": True, "message": ""}
+    assert v.action("project", "reader", "close", "7") == {"done": True, "message": "", "result": {}}
 
 
-def test_without_poll_tokens_a_source_gets_none_and_the_view_says_why(reader):
+def test_without_host_tokens_a_source_gets_none_and_the_view_says_why(reader):
     """PLG-35: a role's tokens are no view's (TOK-55): the source gets none, the view a note."""
     v = reader({"tokens": [{"kind": "github-app", "auth": "coder"}]})
     view = v.refresh("project")
     assert "token: None" in view["notes"]
     assert any(n.startswith("Plugin 'reader': no github-app token for the project: ") for n in view["notes"])
-    assert v.action("project", "reader", "close", "7") == {"done": False, "message": "no token to close 7 with"}
+    assert v.action("project", "reader", "close", "7") == {"done": False, "message": "no token to close 7 with", "result": None}
 
 
 def test_a_roles_file_that_cannot_be_read_is_no_matter_to_a_projects_view(service, sb, polled):
@@ -197,4 +197,4 @@ def test_a_roles_file_that_cannot_be_read_is_no_matter_to_a_projects_view(servic
     view = v.refresh("project")
     assert view["described"] is True and view["plugins"] == ["lister", "tier", "broken"]
     assert "hello" in view["notes"] and view["lists"] == [{"title": "Tier", "items": [{"title": "b", "url": "ub"}]}]
-    assert v.action("project", "lister", "close", "7") == {"done": True, "message": ""}
+    assert v.action("project", "lister", "close", "7") == {"done": True, "message": "", "result": {}}

@@ -224,3 +224,39 @@ def test_SET_22_with_no_prefix_either_they_are_the_agent_manifests_identity(star
     stage, ws = started({})
     stage.ok()
     assert identity(ws) == (git_of["userName"], git_of.get("userEmail") or "claude@sandbox.local")
+
+
+# --- SET-76, SET-20, GW-08: a target branch the run is given ---------------------------------------
+
+def test_SET_20_SET_76_a_target_given_is_where_the_runs_new_branch_is_cut_from(launched, origin):
+    """SET-20, SET-76: `run.sh --target dev`, no `--base`, no baseBranch, the role's target branch
+    trunk: the run's new branch is cut from dev, the target branch it was given."""
+    done, stage, ws = launched("--target", "dev", target="trunk")
+    assert done.env.get("TARGET_BRANCH") == "dev", done.env
+    stage.ok()
+    assert head(ws)[0] == origin["dev"], f"not cut from origin's dev:\n{stage.out}"
+
+
+def test_SET_20_SET_76_a_base_given_comes_before_a_target_given(launched, origin):
+    """SET-20: `--base main --target dev`: cut from main, the base given."""
+    done, stage, ws = launched("--base", "main", "--target", "dev")
+    assert done.env.get("TARGET_BRANCH") == "dev", done.env
+    stage.ok()
+    assert head(ws)[0] == origin["main"], f"not cut from origin's main:\n{stage.out}"
+
+
+def test_SET_20_SET_76_the_projects_base_branch_comes_before_a_target_given(launched, origin):
+    """SET-20: no `--base`, the project's baseBranch trunk and `--target dev`: cut from trunk."""
+    done, stage, ws = launched("--target", "dev", base="trunk")
+    assert done.env.get("TARGET_BRANCH") == "dev", done.env
+    stage.ok()
+    assert head(ws)[0] == origin["trunk"], f"not cut from origin's trunk:\n{stage.out}"
+
+
+def test_GW_08_SET_76_the_agent_is_told_its_work_lands_on_the_target_branch_it_was_given(launched):
+    """GW-08, SET-76: `run.sh --target dev` (the role's target branch trunk): the briefing says the
+    work lands on dev, and names no trunk."""
+    _, stage, _ = launched("--target", "dev", target="trunk")
+    stage.ok()
+    assert "lands on dev" in stage.prompt, stage.prompt
+    assert "trunk" not in stage.prompt, stage.prompt

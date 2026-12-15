@@ -37,7 +37,8 @@ The first request of every connection is `hello`; a refusal ends the connection:
                                         connection is open (POLL-06, POLL-07)
     refresh {project, plugin?, source?} the view once each source called has answered or been killed
                                         (POLL-17) and it has them; REBUILD s later, as it is, with a note
-    action {project, plugin, name, arg} {done, message}; then that plugin's sources are called
+    action {project, plugin, name, arg} {done, message, result}: `result` what the action returned
+                                        where it was done; then that plugin's sources are called
                                         (POLL-18); refused for a plugin not enabled, or an action it
                                         did not register (POLL-19)
     shutdown                            {}; it leaves (a client of newer code has it make way)
@@ -564,7 +565,7 @@ class Daemon:
                 if s.plugin == plugin:
                     s.again = True
             self.changed.notify_all()
-        return {"done": ok, "message": "" if ok else str(said)}
+        return {"done": ok, "message": "" if ok else str(said), "result": said if ok else None}
 
     def shutdown(self, conn, args):
         threading.Thread(target=self.close, daemon=True).start()

@@ -25,7 +25,7 @@ describe('EndedSessions', () => {
     expect(actions.openItem).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ ref: '#3' }), a);
   });
 
-  it('spins Delete and ignores clicks on it until the delete is done (WEB-276)', async () => {
+  it('spins Delete and ignores clicks on it until the delete is done (WEB-278)', async () => {
     const { actions } = onBoard(<EndedSessions ended={[{ session: session({ id: 'a', exit: 0 }), items: [], resumable: false }]} />);
     let done!: () => void;
     actions.remove.mockImplementationOnce(() => new Promise<void>(r => { done = r; }));

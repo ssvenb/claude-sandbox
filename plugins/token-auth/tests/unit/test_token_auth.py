@@ -236,7 +236,7 @@ def test_github_app_provides_the_runs_three_tokens_from_its_roles_entry(sb, root
     """TOK-21, TOK-33, TOK-60, TOK-04: the run's repo's token with its role's permissions, every
     repo's, what the first is granted; the token alone."""
     sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder", "access": "review"}],
-                                          "pollTokens": [{"kind": "github-app", "auth": "poller", "access": "read"}]}}})
+                                          "hostTokens": [{"kind": "github-app", "auth": "poller", "access": "read"}]}}})
     t = tokens(sb, root, False, GH_PRIVATE_KEY_FILE=key, **APP)
     assert t.gives("github-app") and not t.gives("gcp-service-account")
     assert t.token("github-app") == f"gh 7 {key} github.com review none https://github.com/o/r"
@@ -249,16 +249,16 @@ def test_github_app_provides_the_runs_three_tokens_from_its_roles_entry(sb, root
     assert tokens(sb, root, False, GH_PRIVATE_KEY_FILE=key, **{**APP, "GH_HOST": "ghe.example.com"}).token("github-app", "host") == "ghe.example.com"
 
 
-def test_a_view_takes_the_groups_poll_tokens_never_a_roles(sb, root, key):
+def test_a_view_takes_the_groups_host_tokens_never_a_roles(sb, root, key):
     """TOK-54, TOK-55, TOK-56: without a role, the group's entry, its own permissions (default write);
     a role's entry never answers a view, nor a group's a run."""
     sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder", "access": "read"}],
-                                          "pollTokens": [{"kind": "github-app", "auth": "poller", "permissions": {"issues": "read"}}]}}})
+                                          "hostTokens": [{"kind": "github-app", "auth": "poller", "permissions": {"issues": "read"}}]}}})
     t = tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP)
     assert t.token("github-app") == f'gh 7 {key} github.com write {{"issues": "read"}} https://github.com/o/r'
     sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}})
-    assert tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP).token("github-app") is None  # no pollTokens: none
-    sb.config({"plugins": {"token-auth": {"pollTokens": [{"kind": "github-app", "auth": "poller"}]}}})
+    assert tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP).token("github-app") is None  # no hostTokens: none
+    sb.config({"plugins": {"token-auth": {"hostTokens": [{"kind": "github-app", "auth": "poller"}]}}})
     assert tokens(sb, root, False, GH_PRIVATE_KEY_FILE=key, **APP).token("github-app") is None  # no tokens: none
 
 
@@ -266,7 +266,7 @@ def test_a_views_token_is_kept_forty_minutes_where_only_its_user_reaches(sb, roo
     """TOK-58: reused while it is younger than 40 minutes, then minted again; 0700, 0600."""
     mints = sb.tmp / "mints"
     (root / "token-auth/github-app/mint.py").write_text(f'#!/bin/sh\necho x >>"{mints}"\necho "ghs-$(wc -l <"{mints}" | tr -d " ")"\n')
-    sb.config({"plugins": {"token-auth": {"pollTokens": [{"kind": "github-app", "auth": "poller"}]}}})
+    sb.config({"plugins": {"token-auth": {"hostTokens": [{"kind": "github-app", "auth": "poller"}]}}})
     t = tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP)
     assert [t.token("github-app"), t.token("github-app")] == ["ghs-1", "ghs-1"]
     [kept] = (sb.home / ".cache/claude-sandbox/token-auth").iterdir()
@@ -285,7 +285,7 @@ def test_a_failed_mint_answers_the_minters_complaint(sb, root, key):
     """PLG-36: its first line the reason, all of it the message (TOK-11)."""
     (root / "token-auth/github-app/mint.py").write_text(
         '#!/bin/sh\necho "mint-gh-token: POST /app/installations/1/access_tokens failed: HTTP 401" >&2\necho "GH_APP_ID must be" >&2\nexit 1\n')
-    sb.config({"plugins": {"token-auth": {"pollTokens": [{"kind": "github-app", "auth": "poller"}]}}})
+    sb.config({"plugins": {"token-auth": {"hostTokens": [{"kind": "github-app", "auth": "poller"}]}}})
     with pytest.raises(TokenError) as e:
         tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP).token("github-app")
     assert e.value.reason == "mint-gh-token: POST /app/installations/1/access_tokens failed: HTTP 401"
@@ -293,8 +293,8 @@ def test_a_failed_mint_answers_the_minters_complaint(sb, root, key):
     assert not (sb.home / ".cache/claude-sandbox/token-auth").exists() or not list((sb.home / ".cache/claude-sandbox/token-auth").iterdir())
 
 
-def test_a_wrong_poll_tokens_entry_is_a_failed_mint_naming_it(sb, root, key):
-    sb.config({"plugins": {"token-auth": {"pollTokens": [{"kind": "github-app", "auth": "poller", "access": "admin"}]}}})
+def test_a_wrong_host_tokens_entry_is_a_failed_mint_naming_it(sb, root, key):
+    sb.config({"plugins": {"token-auth": {"hostTokens": [{"kind": "github-app", "auth": "poller", "access": "admin"}]}}})
     with pytest.raises(TokenError, match="access must be write, merge, review or read"):
         tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP).token("github-app")
 
@@ -316,10 +316,10 @@ def test_gcp_service_account_provides_its_token_and_never_one_for_another_reques
     [{"kind": "github-app"}],  # no authentication: config.py takes no GH_AUTH from it
     [{"kind": "gcp-service-account", "auth": "g"}, {"kind": "github-app", "auth": "poller", "access": "all"}],
 ])
-def test_a_malformed_poll_tokens_entry_mints_nothing_and_names_it(sb, root, key, poll):
-    """TOK-63: the view's token for a malformed pollTokens entry is a failure naming the entry."""
-    sb.config({"plugins": {"token-auth": {"pollTokens": poll}}})
-    at = f"pollTokens[{len(poll) - 1}]: "
+def test_a_malformed_host_tokens_entry_mints_nothing_and_names_it(sb, root, key, poll):
+    """TOK-63: the view's token for a malformed hostTokens entry is a failure naming the entry."""
+    sb.config({"plugins": {"token-auth": {"hostTokens": poll}}})
+    at = f"hostTokens[{len(poll) - 1}]: "
     with pytest.raises(TokenError, match=at.replace("[", r"\[").replace("]", r"\]")):
         tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP).token("github-app")
 
@@ -331,12 +331,12 @@ def test_a_malformed_tokens_entry_is_refused_naming_it(sb, hosted, root, key, ca
     assert "tokens[0]: " in capfd.readouterr().err
 
 
-def test_a_view_takes_the_well_formed_poll_tokens_entries_a_run_refuses_a_malformed_one(sb):
+def test_a_view_takes_the_well_formed_host_tokens_entries_a_run_refuses_a_malformed_one(sb):
     """TOK-63: without a role, a malformed entry fills nothing and the rest still do; a run's role's
     malformed entry stops it as before."""
     from interfaces.driver.host import config
     bad = [{"kind": "github-app"}, {"kind": "gcp-service-account", "auth": "g"}]
-    sb.config({"plugins": {"token-auth": {"pollTokens": bad, "tokens": bad}}})
+    sb.config({"plugins": {"token-auth": {"hostTokens": bad, "tokens": bad}}})
     env = sb._env({})
     config.apply_settings(env, config.load_project(env, without_role=True))
     assert env.get("GCP_AUTH") == "g" and "GH_AUTH" not in env

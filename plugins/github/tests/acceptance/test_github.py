@@ -44,9 +44,10 @@ def test_GH_03_TOK_69_a_project_groups_run_gets_its_github_tokens_mounted_too(ru
 
 @pytest.mark.parametrize("plugins", [
     {},  # no provider of github-app tokens enabled
-    {"token-auth": {"pollTokens": [{"kind": "github-app", "auth": "coder"}]}},  # the view's, never a run's
-], ids=["no-provider", "poll-tokens-only"])
+    {"token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}},  # the view's, never a run's
+], ids=["no-provider", "host-tokens-only"])
 def test_GH_11_without_a_github_app_token_for_the_run_no_github_token_is_mounted(run, plugins):
+    """GH-11; GH-22: a group's `hostTokens` (the configuration without a role's) never reach a run's container."""
     done = run(config(**plugins))
     assert done.returncode == 0, done.stderr
     assert not {"github-token", "github-token-all", "github-permissions"} & set(done.seen or {})
@@ -143,7 +144,7 @@ def test_GH_11_without_github_token_gh_and_git_get_nothing_and_the_agent_is_told
 
 # --- the project's view ---------------------------------------------------------------------------------
 
-POLL = {"token-auth": {"pollTokens": [{"kind": "github-app", "auth": "coder"}]}}
+POLL = {"token-auth": {"hostTokens": [{"kind": "github-app", "auth": "coder"}]}}
 OPEN = [{"number": 3, "title": "t", "url": "u3", "headRefName": "feature/x", "headRefOid": "c3", "isDraft": False,
          "statusCheckRollup": [{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "FAILURE"}]}]
 

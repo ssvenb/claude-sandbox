@@ -86,7 +86,7 @@ class Project:
 
     def takes(self, spec: dict) -> bool:
         """Whether a list setting declaring kinds counts in this configuration (AUTH-18): one marked
-        `withoutRole` (token-auth's pollTokens) only without a role, any other only in a run (with
+        `withoutRole` (token-auth's hostTokens) only without a role, any other only in a run (with
         its role's), so a run never takes the first and a view never the second (TOK-55)."""
         return bool(spec.get("withoutRole")) == self.without_role
 
@@ -306,7 +306,8 @@ def check_agent_takes(env: dict, project: Project, owners) -> None:
 
 def pinned_file(env: dict, run_id: str) -> Path:
     """Where a run keeps the agent, the profile, the model and the effort it started with ({"agent",
-    "profile", "model", "effort"}, "" for none), and the model and effort last picked in its composer
+    "profile", "model", "effort"}, "" for none), the day it was created ("created", yyyymmdd: its
+    own branch's, GW-04), and the model and effort last picked in its composer
     ("picked": {"model"?, "effort"?}), for its resumption to take them again: until the run is gone
     for good (agents.forget_run)."""
     return Path(env.get("HOME") or Path.home()) / ".local/state/claude-sandbox/runs" / f"{run_id}.json"
@@ -361,13 +362,15 @@ def pick(env: dict, run_id: str, key: str, value: str) -> None:
 
 def pin(env: dict, run_id: str, project: Project) -> None:
     """Keeps the agent, the profile, the model and the effort a new run starts with (pinned_file),
-    and what its composer picked meanwhile, if anything."""
+    the day it is created (its RUN_DATE), and what its composer picked meanwhile, if anything."""
     path = pinned_file(env, run_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     config = project.config or {}
     taken = {s["key"]: tostring(config[s["key"]]) if s["key"] in config else "" for s in taken_settings(declared(env))}
     picked = read_picked(env, run_id)
-    path.write_text(json.dumps({"agent": project.agent, "profile": project.profile, **taken, **({"picked": picked} if picked else {})}))
+    path.write_text(json.dumps({"agent": project.agent, "profile": project.profile, **taken,
+                                **({"created": env["RUN_DATE"]} if env.get("RUN_DATE") else {}),
+                                **({"picked": picked} if picked else {})}))
 
 
 PROFILE_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -636,7 +639,7 @@ def apply_settings(env: dict, project: Project, sets: dict | None = None) -> lis
     """Lays the project's settings over `env`, in place, as the variables the stages read them
     from, then this run's --set ones, before the agent and the plugins are resolved. A list of
     {kind, auth} entries fills its kinds' variables only in the configuration it is for
-    (Project.takes: a role's tokens in a run, a group's pollTokens in the view). Where each came
+    (Project.takes: a role's tokens in a run, a group's hostTokens in the view). Where each came
     from, sorted."""
     owners = declared(env)
     config = project.config or {}

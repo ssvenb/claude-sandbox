@@ -2,7 +2,7 @@
 never enters the container (a GitHub App's private key, your Google login).
 
 A run's tokens are its role's (`tokens`, per project group: TOK-04), the project's view's its
-group's (`pollTokens`: TOK-54), never the one for the other (TOK-55): run.sh fills each kind's
+group's (`hostTokens`: TOK-54), never the one for the other (TOK-55): run.sh fills each kind's
 variables (GH_AUTH → GH_APP_ID, GH_PRIVATE_KEY_FILE, GH_HOST; GCP_AUTH → GCP_SERVICE_ACCOUNT, …)
 from the list of the configuration a hook or a request is made in, and the entry's `access`,
 `permissions`, `allowedPaths` and `deniedPaths` are read from that same list.
@@ -123,15 +123,15 @@ def _user() -> str:
 
 def entry(config, without_role: bool):
     """The configuration's github-app entry: a run's of its role's `tokens`, a view's of its group's
-    `pollTokens`, never the one for the other (TOK-55); None without one."""
-    key = "pollTokens" if without_role else "tokens"
+    `hostTokens`, never the one for the other (TOK-55); None without one."""
+    key = "hostTokens" if without_role else "tokens"
     return config(f'[.{key}[]? | select(.kind == "github-app")][0]', None)
 
 
 def named_entry_permissions(config, without_role: bool) -> tuple:
     """entry_permissions of the configuration's github-app entry; its ValueError names the entry
-    (`pollTokens[i]`, `tokens[i]`: TOK-63), as does one for an entry without an authentication."""
-    key = "pollTokens" if without_role else "tokens"
+    (`hostTokens[i]`, `tokens[i]`: TOK-63), as does one for an entry without an authentication."""
+    key = "hostTokens" if without_role else "tokens"
     index = config(f'[.{key}[]? | type == "object" and .kind == "github-app"] | index(true)', None)
     found = entry(config, without_role)
     try:

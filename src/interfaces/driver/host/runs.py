@@ -26,6 +26,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -51,7 +52,7 @@ from .scopes import ROLE_NAME
 HERE = Path(__file__).resolve().parent
 
 USAGE = ("Usage: {} [--project NAME | --group NAME] [--role ROLE] [--resume <RUN_ID> | --run-id <RUN_ID>] "
-         "[--branch BRANCH | --base BRANCH] [--task TEXT] [--chat] [--parent <RUN_ID>] [--set NAME=VALUE]…   (RUN_ID is 6 hex chars)")
+         "[--branch BRANCH | --base BRANCH] [--target BRANCH] [--task TEXT] [--chat] [--parent <RUN_ID>] [--set NAME=VALUE]…   (RUN_ID is 6 hex chars)")
 
 
 class Usage(Exception):
@@ -62,7 +63,7 @@ class Usage(Exception):
 
 def parse(argv: list[str]) -> dict:
     opts = {"resume": False, "task": "", "chat": False, "run_id": None, "set": {}, "project": None,
-            "group": None, "role": "", "branch": "", "base": "", "parent": ""}
+            "group": None, "role": "", "branch": "", "base": "", "target": "", "parent": ""}
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -112,6 +113,13 @@ def parse(argv: list[str]) -> dict:
             i += 2
             if not BRANCH.fullmatch(opts["base"]):
                 raise Usage(f"--base needs a branch's name (got '{opts['base']}').")
+        # Where the run's work lands (SET-76): its target branch, over the role's targetBranch and
+        # whatever the project's roleTargetBranch says (SET-13, SET-17).
+        elif arg == "--target":
+            opts["target"] = argv[i + 1] if i + 1 < len(argv) else ""
+            i += 2
+            if not BRANCH.fullmatch(opts["target"]):
+                raise Usage(f"--target needs a branch's name (got '{opts['target']}').")
         # The agent's first message, so it starts working without anyone typing (Resolve).
         elif arg == "--task":
             opts["task"] = argv[i + 1] if i + 1 < len(argv) else ""
@@ -257,6 +265,10 @@ def run(opts: dict) -> int:
     # One that kept neither (SET-73) still runs on what its composer picked (SET-75).
     picked = read_picked(env, env["RUN_ID"]) if opts["resume"] and not pinned else None
     project = load_project(env, opts["role"], opts["group"], pinned, chat=bool(opts["chat"]), picked=picked)
+    # The day the run was created, a resumed one's as it kept it (its own branch's: GW-04), for a
+    # host stage that names something of the run by it (an orchestrator's integration branch, ORC-180).
+    created = (pinned or {}).get("created")
+    env["RUN_CREATED"] = created if isinstance(created, str) and re.fullmatch(r"[0-9]{8}", created) else env["RUN_DATE"]
     env["SANDBOX_ROLE"] = project.role
     # The run's project group, for every stage: the project's, or the one --group names.
     env["SANDBOX_GROUP"] = project.group
@@ -269,6 +281,8 @@ def run(opts: dict) -> int:
     applied = apply_settings(env, project, opts["set"])
     if opts["base"]:  # GW-40: the base the run is given wins over the project's baseBranch (SET-20)
         env["BASE_BRANCH"] = opts["base"]
+    if opts["target"]:  # SET-76: the target the run is given wins over the role's (SET-13, SET-17)
+        env["TARGET_BRANCH"] = opts["target"]
     if applied:
         say(f"⚙️  Project settings: {' '.join(applied)}")
     # The repo, for every stage (the core's, not a plugin's to work out for another): REPO_URL as the

@@ -16,7 +16,7 @@ stateDiagram-v2
     state "Configuration starts" as Start
     state "token-auth off, no token of any kind" as Off
     state "Run takes its role's tokens for its group" as RunEntries
-    state "View takes its group's pollTokens" as ViewEntries
+    state "View takes its group's hostTokens" as ViewEntries
     state "Run stopped with an error message" as Stopped
     state "token-auth's host stage" as HostStage
     state "First mint, once every host stage is done" as FirstMint
@@ -50,7 +50,7 @@ stateDiagram-v2
     Mounted --> Kept : refresh fails (TOK-16)
     Replaced --> Mounted
     Kept --> Mounted
-    ViewEntries --> PollWrong : a pollTokens entry not of a role's tokens entry's shape (TOK-63)
+    ViewEntries --> PollWrong : a hostTokens entry not of a role's tokens entry's shape (TOK-63)
     ViewEntries --> ViewAsk : github on, the project has a repo
     ViewAsk --> Listed : token kept under 40 minutes or minted, GitHub answers (TOK-58, TOK-56, GH-12, GH-13, GH-15)
     ViewAsk --> NoToken : no github-app entry, or its mint fails (GH-21, PLG-35, PLG-36)
@@ -72,7 +72,7 @@ permission's boxes. `metadata` stays at Read and cannot be changed (TOK-48).
 ```mermaid
 stateDiagram-v2
     state "Role's sheet, GitHub asked for the accepted permissions" as RoleSheet
-    state "Group's sheet, pollTokens, GitHub not asked" as GroupSheet
+    state "Group's sheet, hostTokens, GitHub not asked" as GroupSheet
     state "Union of accepted, token's and metadata listed" as Union
     state "Says why, token's permissions still listed" as Why
     state "Token's permissions and metadata alone listed" as Own
@@ -81,7 +81,7 @@ stateDiagram-v2
     state "Write" as Write
 
     [*] --> RoleSheet : a role's github-app token for a project group (TOK-41)
-    [*] --> GroupSheet : a group's pollTokens github-app entry (TOK-70)
+    [*] --> GroupSheet : a group's hostTokens github-app entry (TOK-70)
     RoleSheet --> Union : fetched (TOK-42, TOK-44 marks the repos lacking one)
     RoleSheet --> Why : some or all repos cannot be fetched (TOK-49)
     GroupSheet --> Own : says the accepted ones are listed on a role's sheet (TOK-70)
@@ -100,5 +100,5 @@ While the token's permissions are unset, the first change of a box saves all the
 `permissions` (TOK-52). While the contents permission is Write, the allowed and denied files are
 shown (TOK-51, TOK-62). While contents, pull requests, checks or statuses are below read, a warning
 is shown (TOK-50). On a group's sheet, the allowed and denied files carry a note that they have no
-effect without a role (TOK-64). Saving a group's settings with a wrongly shaped `pollTokens` entry is
+effect without a role (TOK-64). Saving a group's settings with a wrongly shaped `hostTokens` entry is
 refused (TOK-57), and so is saving a role's settings with a wrongly shaped `tokens` entry (TOK-65).

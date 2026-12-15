@@ -56,7 +56,7 @@
 (declare-const set-var Bool)      ; `--set` gave the setting's variable
 (declare-const set-fills Bool)    ; `--set` names a variable an authentication setting fills
 (declare-const list-set Bool)     ; the configuration's list of {kind, auth} entries names an entry
-(declare-const kind-wo Bool)      ; that list is marked `withoutRole` (token-auth's pollTokens)
+(declare-const kind-wo Bool)      ; that list is marked `withoutRole` (token-auth's hostTokens)
 
 (declare-const secret-set Bool)   ; an entry's secret field holds a value
 (declare-const upload Bool)       ; a File field's file is uploaded
@@ -149,8 +149,8 @@
 (not-modelled AUTH-17@aaea533cfe04 "what a setting may declare: a standalone fact of the manifests, no outcome of a run")
 (clause AUTH-23@aa37687969fc (and fills-one (= field f-value) field-has) (fill value))
 (clause AUTH-23@aa37687969fc (and fills-one (= field f-value) (not field-has)) (fill unset))
-(clause AUTH-18@2d93e64187ca (and run list-set (not kind-wo)) (kind-var entry-name))
-(clause AUTH-18@2d93e64187ca (and run list-set kind-wo) (kind-var unset))
+(clause AUTH-18@5bceb5f73e34 (and run list-set (not kind-wo)) (kind-var entry-name))
+(clause AUTH-18@5bceb5f73e34 (and run list-set kind-wo) (kind-var unset))
 (clause AUTH-19@97778f504290 (and named (not stops) (not has-fills)) (owner-reads itself))
 (clause AUTH-24@43c7a523e161 (and run (not stops)) (stage-env settings-dir))
 (clause AUTH-24@43c7a523e161 (= ctx c-suggest) (stage-env settings-dir))

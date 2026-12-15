@@ -34,3 +34,19 @@ def test_the_roles_are_named_and_described_and_none_without_a_readable_file(tmp_
     roles.write_text("[]")
     assert delegation.roles({"SANDBOX_SETTINGS_DIR": str(tmp_path)}) == {}
 
+
+
+def test_an_orchestrators_integration_branch_is_its_runs_own_branchs_name(tmp_path):
+    """ORC-180 (GW-04): <prefix>/<yyyymmdd>-<RUN_ID>, the prefix the group's branchPrefix, else its
+    agent's manifest's, else its agent's name."""
+    env = {"SANDBOX_SETTINGS_DIR": str(tmp_path)}
+    (tmp_path / "groups").mkdir()
+    group = tmp_path / "groups/work.json"
+    group.write_text(json.dumps({"plugins": {"git-workspace": {"branchPrefix": "lead"}}}))
+    assert delegation.integration_branch(env, "work", "abc123", "20261210") == "lead/20261210-abc123"
+    group.write_text(json.dumps({"agent": "copilot"}))
+    assert delegation.integration_branch(env, "work", "abc123", "20261210") == "copilot/20261210-abc123"
+    # The run's own agent (a resumed run keeps it) over the group's current one.
+    assert delegation.integration_branch(env, "work", "abc123", "20261210", "claude") == "claude-code/20261210-abc123"
+    group.unlink()  # no group file: claude's
+    assert delegation.integration_branch(env, "work", "abc123", "20261210") == "claude-code/20261210-abc123"

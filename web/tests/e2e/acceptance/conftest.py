@@ -127,7 +127,7 @@ def github(tmp_path):
 @pytest.fixture
 def settings(tmp_path, browser, ui_dist, github):
     """The page, its server serving this test's home: `settings.role(entry)` writes role coder's
-    github-app token entry for group work, `settings.group(entry)` the group's pollTokens entry;
+    github-app token entry for group work, `settings.group(entry)` the group's hostTokens entry;
     `settings.open_role()` / `settings.open_group()` open its sheet with the entry unfolded."""
     home = tmp_path / ".config/claude-sandbox"
     (home / "groups").mkdir(parents=True)
@@ -166,7 +166,7 @@ def settings(tmp_path, browser, ui_dist, github):
         roles_file.write_text(json.dumps({"coder": {"groupSettings": {"work": {"plugins": {"token-auth": {"tokens": [entry]}}}}}}))
 
     def group(entry):
-        group_file.write_text(json.dumps({"plugins": {"token-auth": {"pollTokens": [entry]}}}))
+        group_file.write_text(json.dumps({"plugins": {"token-auth": {"hostTokens": [entry]}}}))
 
     def open_role():
         page.click("button[aria-label='Roles']")
@@ -200,7 +200,7 @@ def settings(tmp_path, browser, ui_dist, github):
     leave(env)
 
 
-# The dashboard (`board`) of web/tests/e2e/test_ui.py, used as it is (test_poll_tokens_form.py).
+# The dashboard (`board`) of web/tests/e2e/test_ui.py, used as it is (test_host_tokens_form.py).
 def _test_ui():
     import importlib.util
     spec = importlib.util.spec_from_file_location("e2e_test_ui", Path(__file__).resolve().parents[1] / "test_ui.py")

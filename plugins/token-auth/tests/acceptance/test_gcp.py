@@ -93,7 +93,7 @@ def test_TOK_28_a_failed_gcp_mint_is_answered_as_failed_with_the_minters_first_l
     auth = json.loads((sb.tmp / "auth.json").read_text())
     auth["data"] = {"type": "gcp-service-account", "serviceAccount": SA}
     (sb.tmp / "auth.json").write_text(json.dumps(auth))
-    said, answers = run.view(run.tokens(**{"token-auth": {"pollTokens": [{"kind": "gcp-service-account", "auth": "data"}]}}),
+    said, answers = run.view(run.tokens(**{"token-auth": {"hostTokens": [{"kind": "gcp-service-account", "auth": "data"}]}}),
                              PROBE_ASK="gcp-service-account:repo", CLOUDSDK_CONFIG=str(sb.tmp / "no-gcloud"),
                              GOOGLE_APPLICATION_CREDENTIALS=str(sb.tmp / "no-adc.json"))
     assert answers == [{"kind": "gcp-service-account", "which": "repo", "token": None}]

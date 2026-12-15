@@ -1,10 +1,10 @@
-"""Acceptance: the settings form's `pollTokens` entry (a group's tokens without a role) notes that its
+"""Acceptance: the settings form's `hostTokens` entry (a group's tokens without a role) notes that its
 allowed and denied files have no effect without a role (TOK-64), in a real browser."""
 import json
 import re
 
 NOTE = re.compile(r"no effect[^.]*without a role|without a role[^.]*no effect", re.I | re.S)
-ENTRY = "plugins.token-auth.pollTokens.0"
+ENTRY = "plugins.token-auth.hostTokens.0"
 
 
 def open_group_tokens(board, permissions):
@@ -12,7 +12,7 @@ def open_group_tokens(board, permissions):
     (home / "auth.json").write_text(json.dumps({"coder": {"type": "github-app", "appId": "1"}}))
     (home / "auth.json").chmod(0o600)
     (home / "groups").mkdir(exist_ok=True)
-    (home / "groups/work.json").write_text(json.dumps({"plugins": {"token-auth": {"pollTokens": [
+    (home / "groups/work.json").write_text(json.dumps({"plugins": {"token-auth": {"hostTokens": [
         {"kind": "github-app", "auth": "coder", "permissions": permissions}]}}}))
     board.click("button[aria-label='Projects']")
     board.click("button[aria-label='Settings of group work']")
@@ -23,8 +23,8 @@ def open_group_tokens(board, permissions):
         toggle.click()
 
 
-def test_TOK_64_the_poll_tokens_allowed_and_denied_files_note_they_have_no_effect_without_a_role(board):
-    """TOK-64: while the form shows a pollTokens entry's allowed or denied files (contents: write,
+def test_TOK_64_the_host_tokens_allowed_and_denied_files_note_they_have_no_effect_without_a_role(board):
+    """TOK-64: while the form shows a hostTokens entry's allowed or denied files (contents: write,
     TOK-51, TOK-62), it notes with them that they have no effect without a role."""
     open_group_tokens(board, {"contents": "write"})
     card = "dialog[open] [data-card='plugin-token-auth']"

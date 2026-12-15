@@ -1,13 +1,16 @@
 """Acceptance tests: REQUIREMENTS.md › Web UI › Settings menu › General, the server's **Update and
-restart** (WEB-64, WEB-270, WEB-271) through its HTTP API (POST /api/server/sync, what the button
-calls), the web UI server in this process on a checkout of the test's own: its install.sh, and a git
-and a systemctl on PATH that log what they are asked."""
+restart** (WEB-64, WEB-236, WEB-241, WEB-270, WEB-271, WEB-280) through its HTTP API (POST
+/api/server/sync, what the button calls), the web UI server in this process on a checkout of the
+test's own: its install.sh, and a git and a systemctl on PATH that log what they are asked."""
 import json
 import os
+import socket
+import threading
 import time
+import urllib.request
 
 import pytest
-from support.web import api_server
+from support.web import api_server, configured, main
 
 LOGGED = '#!/bin/sh\necho "$(basename "$0") $*" >> "{log}"\n'
 # systemctl: the server's own unit (web.service, a user unit) and a driver's (a.service) run; the
@@ -31,8 +34,12 @@ def checkout(tmp_path, monkeypatch):
     (tmp_path / "cgroup").write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/web.service\n")
     monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "cgroup"))
 
-    def make(git="", install="", systemd=True, program="/bin/sh"):
+    def make(git="", install="", systemd=True, program="/bin/sh", cgroup=True, bind=None):
+        """`cgroup` False: the server's cgroup cannot be read (a file that is not there stands in
+        for /proc/self/cgroup); `bind`: the server listening there (its --bind), else as api_server."""
         monkeypatch.setenv("PROGRAM", program)
+        if not cgroup:
+            monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "no-such-cgroup"))
         for path, text in {bin_dir / "git": LOGGED.format(log=log) + git, root / "install.sh": LOGGED.format(log=log) + install,
                            bin_dir / "systemctl": SYSTEMCTL.format(log=log)}.items():
             path.write_text(text + "\n")
@@ -41,6 +48,8 @@ def checkout(tmp_path, monkeypatch):
             monkeypatch.setenv("INVOCATION_ID", "x")
         else:
             monkeypatch.delenv("INVOCATION_ID", raising=False)
+        if bind is not None:
+            return listening(tmp_path, monkeypatch, bind)
         call = api_server(tmp_path, monkeypatch)
         try:
             return call("POST", "/api/server/sync")
@@ -49,6 +58,28 @@ def checkout(tmp_path, monkeypatch):
     make.log = log
     make.calls = lambda: log.read_text().splitlines() if log.exists() else []
     return make
+
+
+def listening(tmp_path, monkeypatch, bind):
+    """POST /api/server/sync of the server listening on `bind`, asked there (Host: localhost):
+    (status, JSON)."""
+    try:
+        server = main.serve(0, configured(tmp_path, monkeypatch), bind)
+    except OSError as e:
+        pytest.fail(f"the server cannot listen on --bind {bind} (WEB-255): {e}")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    address = {"0.0.0.0": "127.0.0.1", "::1": "[::1]"}.get(bind, bind)
+    request = urllib.request.Request(f"http://{address}:{server.sock.getsockname()[1]}/api/server/sync", b"",
+                                     {"Content-Type": "application/json", "Host": "localhost"}, method="POST")
+    try:
+        try:
+            got = urllib.request.urlopen(request, timeout=30)
+        except urllib.error.HTTPError as e:
+            got = e
+        raw = got.read()
+        return got.status, json.loads(raw) if raw else None
+    finally:
+        server.shutdown()
 
 
 def settle(checkout, seconds=2.5):
@@ -116,3 +147,50 @@ def test_WEB_64_under_systemd_a_unit_whose_program_the_update_removed_is_not_res
     restarts = [c for c in settle(checkout) if c.startswith("systemctl") and " restart " in c]
     assert any(c.endswith("restart a.service") for c in restarts), restarts
     assert not any(c.endswith("restart web.service") for c in restarts), restarts
+
+
+# --- WEB-241: install.sh's --bind -------------------------------------------------------------------
+
+def has_ipv6_loopback():
+    try:
+        socket.create_server(("::1", 0), family=socket.AF_INET6).close()
+        return True
+    except OSError:
+        return False
+
+
+@pytest.mark.parametrize("bind", ["127.0.0.1", "localhost", pytest.param("::1", marks=pytest.mark.skipif(
+    not has_ipv6_loopback(), reason="this machine has no IPv6 loopback"))])
+def test_WEB_241_listening_on_loopback_install_sh_is_given_no_bind(checkout, bind):
+    """WEB-241: the server's --bind is 127.0.0.1, localhost or ::1 (loopback, ::1 included):
+    Update and restart runs install.sh without --bind (INST-109: its service listens on loopback)."""
+    status, body = checkout(systemd=False, bind=bind)
+    assert status == 200, body
+    installs = [c for c in checkout.calls() if c.startswith("install.sh")]
+    assert installs, checkout.calls()
+    assert "--bind" not in installs[0].split(), f"--bind {bind}: install.sh was run as `{installs[0]}`"
+
+
+def test_WEB_241_listening_off_loopback_install_sh_is_given_the_address_it_listens_on(checkout):
+    """WEB-241: the server's --bind is 0.0.0.0 (none of 127.0.0.1, ::1 and localhost): install.sh
+    is run with --bind 0.0.0.0 (INST-29)."""
+    status, body = checkout(systemd=False, bind="0.0.0.0")
+    assert status == 200, body
+    installs = [c for c in checkout.calls() if c.startswith("install.sh")]
+    assert installs and " --bind 0.0.0.0" in installs[0], checkout.calls()
+
+
+# --- WEB-280 (WEB-64, WEB-236): its own cgroup unreadable ----------------------------------------------
+
+def test_WEB_280_WEB_64_WEB_236_under_systemd_with_its_cgroup_unreadable_no_unit_is_restarted(checkout):
+    """WEB-280, WEB-64, WEB-236: under systemd, a.service and the server's web.service running, but
+    the server's own cgroup cannot be read, so which unit it runs in is unknown: main is pulled and
+    install.sh run; then no unit is restarted, the server's own included, and the answer is that it
+    does not restart."""
+    status, body, _ = checkout(cgroup=False)
+    assert status == 200, body
+    assert body["restarting"] is False, body
+    calls = settle(checkout)
+    assert any(c.startswith("git ") and " pull" in c for c in calls), calls
+    assert any(c.startswith("install.sh") for c in calls), calls
+    assert not [c for c in calls if c.startswith("systemctl") and " restart " in c], calls

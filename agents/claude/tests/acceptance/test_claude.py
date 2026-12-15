@@ -87,19 +87,20 @@ def test_agt06_with_no_auth_and_no_login_a_plugins_credentials_are_used(machine)
 def test_agt09_claude_code_is_launched_as_the_requirement_spells_it(machine, sb, briefing, task):
     """AGT-09: in a terminal, `claude --dangerously-skip-permissions --session-id <session> --effort
     <effort> --model <model> [--append-system-prompt <briefing>] [<task>]`, the briefing and the task
-    each only where there is one; the role's effort and model, else medium and opus."""
+    each only where there is one; the role's effort and model, else medium and claude-opus-5-5."""
     done = machine.run("--run-id", "0a1b2c", *(["--task", task] if task else [])).ok()
     argv = launched(sb, done.env, AGENT_PROMPT=briefing)
-    assert argv == ["--dangerously-skip-permissions", "--session-id", SESSION, "--effort", "medium", "--model", "opus",
-                    *(["--append-system-prompt", briefing] if briefing else []), *([task] if task else [])]
+    assert argv == ["--dangerously-skip-permissions", "--session-id", SESSION, "--effort", "medium", "--model", "claude-opus-5-5",
+                    *(["--append-system-prompt", briefing] if briefing else []), *([task] if task else [])], argv
 
 
 def test_agt09_the_roles_effort_and_model_are_launched(machine, sb):
-    """AGT-09 (SET-59, SET-60): the role's effort and model for the group are what Claude Code starts with."""
-    machine.roles = {"dev": {"groupSettings": {"work": {"model": "sonnet", "effort": "high"}}}}
+    """AGT-09 (SET-59, SET-60, SET-77): the role's effort and model for the group, as written, are what
+    Claude Code starts with."""
+    machine.roles = {"dev": {"groupSettings": {"work": {"model": "claude-sonnet-5-5", "effort": "high"}}}}
     done = machine.run("--run-id", "0a1b2c").ok()
     argv = launched(sb, done.env)
-    assert argv[3:7] == ["--effort", "high", "--model", "sonnet"]
+    assert argv[3:7] == ["--effort", "high", "--model", "claude-sonnet-5-5"]
 
 
 def test_agt84_the_session_id_is_derived_from_the_run_id_alone(machine, sb):

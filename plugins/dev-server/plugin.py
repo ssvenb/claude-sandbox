@@ -75,6 +75,17 @@ def start(run):
     on = run.config(".run", True)
     if not isinstance(on, bool):
         run.die(f"{SETTING}.run must be true or false.")
+    # Checked on every run, whether or not it gets a demo (DEV-95, DEV-97, DEV-98). As JSON, so that
+    # a string "5173" or "true" is refused, not taken for the number or the switch.
+    port = run.config(".port", None)
+    if port is not None and not (isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535):
+        run.die(f"{SETTING}.port must be a whole number from 1 to 65535 (got: {json.dumps(port)}).")
+    setup = run.config(".demoSetup", [])
+    if not (isinstance(setup, list) and all(isinstance(s, str) for s in setup)):
+        run.die(f"{SETTING}.demoSetup must be an array of strings.")
+    home = run.config(".agentHome", False)
+    if not isinstance(home, bool):
+        run.die(f"{SETTING}.agentHome must be true or false.")
     command = text(run.config(".command", ""))
     if not command:
         return
@@ -86,18 +97,11 @@ def start(run):
 
     # No port → no demo container: the server runs in the sandbox alone. Nor without a demo for the
     # run's role (DEV-75): a role whose `demo` is off or unset, or no role.
-    port = text(run.config(".port", ""))
-    if not port:
+    if port is None:
         return
-    if not re.fullmatch(r"[0-9]+", port):
-        run.die(f"{SETTING}.port must be a port number (got: '{port}').")
     if (run.env.get("SANDBOX_DEMO") or "0") != "1":
         print(f"⏭️  dev-server: no demo container (the role {run.env.get('SANDBOX_ROLE') or '<none>'} has no demo)", flush=True)
         return
-    port = int(port)
-    setup = run.config(".demoSetup", [])
-    if not (isinstance(setup, list) and all(isinstance(s, str) for s in setup)):
-        run.die(f"{SETTING}.demoSetup must be an array of strings.")
 
     # What the sibling plugins hand the sandbox (plugin_siblings: a proxy's sockets, certificates,
     # Sysbox and its Docker daemon): the demo container takes their spec entries and runs their
@@ -105,10 +109,6 @@ def start(run):
     # (AGENT_HOME_SPEC: Claude's copy of your ~/.claude, without your login: DEV-66).
     siblings = run.plugin_siblings()
     spec = list(run.plugin_spec(*siblings))
-    # As JSON, so that a string "true" (or "false") is refused, not taken for the switch (DEV-95).
-    home = run.config(".agentHome", False)
-    if not isinstance(home, bool):
-        run.die(f"{SETTING}.agentHome must be true or false.")
     if home:
         spec += run.agent_home_spec()
 

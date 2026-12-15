@@ -82,11 +82,30 @@ DEMO = {"plugins": {"dev-server": {"command": "npm run dev -- --host 0.0.0.0 --p
                                    "demoSetup": ["echo $DEMO_TOKEN >.token"]}}}
 
 
-def test_dev_server_demo_needs_a_port_number_and_valid_setup(sb, hosted, capfd):
-    sb.config({"plugins": {"dev-server": {"command": "make serve", "port": "web"}}})
-    dies(hosted, capfd, "port must be a port number (got: 'web')")
-    sb.config({"plugins": {"dev-server": {"command": "make serve", "port": 80, "demoSetup": "make creds"}}})
-    dies(hosted, capfd, "demoSetup must be an array of strings")
+@pytest.mark.parametrize("demo", ["1", "0"])
+@pytest.mark.parametrize("settings", [{"command": "make serve"}, {}, {"command": "make serve", "run": False}])
+@pytest.mark.parametrize("port", ["web", "5173", 0, 65536, -1, 80.5, True])
+def test_dev_server_refuses_a_port_that_is_not_a_whole_number_from_1_to_65535_on_every_run(sb, hosted, capfd, demo, settings, port):
+    """DEV-97: with a demo or without, with a command or none, run false: named, and what it was."""
+    sb.config({"plugins": {"dev-server": {**settings, "port": port}}})
+    dies(hosted, capfd, f'.plugins["dev-server"].port must be a whole number from 1 to 65535 (got: {json.dumps(port)})',
+         SANDBOX_DEMO=demo)
+
+
+@pytest.mark.parametrize("port", [1, 65535])
+def test_dev_server_takes_a_port_from_1_to_65535(sb, hosted, port):
+    sb.config({"plugins": {"dev-server": {"command": "make serve", "port": port}}})
+    assert passed(hosted("dev-server", SANDBOX_DEMO="0")) == {"DEV_SERVER_COMMAND": "make serve"}
+
+
+@pytest.mark.parametrize("demo", ["1", "0"])
+@pytest.mark.parametrize("settings", [{"command": "make serve", "port": 80}, {"command": "make serve"}, {"port": 80},
+                                      {"command": "make serve", "port": 80, "run": False}])
+@pytest.mark.parametrize("setup", ["make creds", [1], [["make"]], {"0": "make"}])
+def test_dev_server_refuses_a_demo_setup_that_is_not_a_list_of_strings_on_every_run(sb, hosted, capfd, demo, settings, setup):
+    """DEV-98: with a demo or without, with a port or none, a command or none, run false."""
+    sb.config({"plugins": {"dev-server": {**settings, "demoSetup": setup}}})
+    dies(hosted, capfd, '.plugins["dev-server"].demoSetup must be an array of strings', SANDBOX_DEMO=demo)
 
 
 PORTS = {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]}
@@ -103,7 +122,7 @@ def test_dev_server_starts_no_demo_for_a_run_whose_role_has_none(sb, hosted, cap
     assert "no demo container (the role <none> has no demo)" in capfd.readouterr().out
     assert docker.created() == [] and docker.calls("ps") == []
     sb.config({"plugins": {"dev-server": {"command": "make serve", "port": "web"}}})
-    dies(hosted, capfd, "port must be a port number", SANDBOX_DEMO=demo)  # still checked
+    dies(hosted, capfd, "port must be a whole number from 1 to 65535", SANDBOX_DEMO=demo)  # still checked
 
 
 def test_dev_server_starts_the_demo_once_the_runs_container_runs_not_once_it_is_created(sb, hosted):
@@ -360,6 +379,14 @@ def test_dev_server_demo_takes_the_agents_home_only_when_told_plainly(sb, hosted
     """DEV-66, DEV-95: a string "true" is not taken for on (nor "false" for off), naming the setting."""
     sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "agentHome": value}}})
     dies(hosted, capfd, '.plugins["dev-server"].agentHome must be true or false')
+
+
+@pytest.mark.parametrize("demo", ["1", "0"])
+@pytest.mark.parametrize("settings", [{"command": "make serve"}, {"port": 80}, {"command": "make serve", "port": 80, "run": False}])
+def test_dev_server_refuses_an_agent_home_that_is_not_true_or_false_on_every_run(sb, hosted, capfd, demo, settings):
+    """DEV-95: with no demo too: no port, no command, run false, the role's demo off."""
+    sb.config({"plugins": {"dev-server": {**settings, "agentHome": "true"}}})
+    dies(hosted, capfd, '.plugins["dev-server"].agentHome must be true or false', SANDBOX_DEMO=demo)
 
 
 def test_dev_server_shows_each_runs_demo_from_the_file_its_host_stage_writes(sb, viewed):

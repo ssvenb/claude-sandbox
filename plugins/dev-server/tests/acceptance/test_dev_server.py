@@ -1,0 +1,345 @@
+"""Acceptance tests of REQUIREMENTS.md's Plugins › dev-server (DEV-02, DEV-51, DEV-52, DEV-55, DEV-57,
+DEV-61, DEV-74, DEV-75, DEV-92, DEV-93, DEV-95, DEV-97, DEV-98, DEV-99, DEV-100). Through the
+interfaces they name: the plugin's host stage (plugin.py, as a run's host stage runs it: what it
+hands the sandbox, the demo container it asks Docker for, the run it refuses and what it says), its
+agent stage (agent-init.sh, as the boot sources it), the agent's tools (bin/mcp-server) and the
+demo container's entrypoint (bin/demo-server) run as processes."""
+import json
+import os
+import signal
+import subprocess
+import time
+
+import pytest
+from common.host import Die
+from support.harness import REPO
+
+PLUGIN = REPO / "plugins/dev-server"
+COMMAND = "npm run dev -- --host 0.0.0.0 --port 5173"
+PORTS = {"5173/tcp": [{"HostIp": "127.0.0.1", "HostPort": "49153"}]}
+SETTING = '.plugins["dev-server"]'
+
+
+def until(done, what, seconds=20):
+    for _ in range(int(seconds * 10)):
+        if done():
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"{what} never happened")
+
+
+def passed(stage) -> dict:
+    return dict(e[len("env:"):].split("=", 1) for e in stage.spec.entries if e.startswith("env:"))
+
+
+def items(sb):
+    path = sb.home / ".local/state/claude-sandbox/dev-server/items.json"
+    return json.loads(path.read_text()) if path.exists() else []
+
+
+@pytest.fixture
+def docker(sb):
+    """Docker with the run's own container (sandbox-abc123) running."""
+    fake = sb.docker(ports=PORTS)
+    fake.running("sandbox-abc123")
+    return fake
+
+
+@pytest.fixture
+def run(sb, hosted):
+    """`run(settings, demo=True, **env)`: the dev-server host stage on the project's dev-server
+    `settings`, for a run whose role has `demo` on (SANDBOX_DEMO 1) or off."""
+    def go(settings, demo=True, **env):
+        sb.config({"plugins": {"dev-server": settings}})
+        return hosted("dev-server", SANDBOX_DEMO="1" if demo else "0", **env)
+    return go
+
+
+def refused(run, capfd, settings, name, demo=True):
+    """The host stage refuses the run, naming `name`."""
+    capfd.readouterr()
+    with pytest.raises(Die):
+        run(settings, demo=demo)
+    err = capfd.readouterr().err
+    assert name in err, err
+
+
+def demo_started(docker, wait=3.0):
+    """Whether a demo container was asked for within `wait` seconds."""
+    end = time.time() + wait
+    while time.time() < end:
+        if docker.created():
+            return True
+        time.sleep(0.1)
+    return bool(docker.created())
+
+
+def agent_stage(sb, env, **more):
+    """agent-init.sh as the boot sources it, with what the host stage handed: (its Run, its MCP servers)."""
+    done = sb.sh(f'. {PLUGIN}/agent-init.sh\necho "MCP=${{AGENT_MCP_SERVERS:-}}"',
+                 PLUGIN_DIR=PLUGIN, **{**env, **more}).ok()
+    mcp = done.out.splitlines()[-1][len("MCP="):]
+    return done, json.loads(mcp) if mcp else {}
+
+
+@pytest.fixture
+def server_env(sb):
+    """Where bin/sandbox-server keeps its log and pid, and the directory standing for /workspace;
+    the server's processes killed after."""
+    work = sb.tmp / "work"
+    work.mkdir()
+    env = {"SANDBOX_SERVER_LOG": sb.tmp / "server.log", "SANDBOX_SERVER_PID": sb.tmp / "server.pid",
+           "SANDBOX_SERVER_DIR": work}
+    yield env
+    pid = sb.tmp / "server.pid"
+    if pid.exists():
+        try:
+            os.killpg(int(pid.read_text()), signal.SIGKILL)
+        except (OSError, ValueError):
+            pass
+
+
+# --- DEV-97: port ----------------------------------------------------------------------------------
+
+CONTEXTS = {  # the dev-server settings besides port, and whether the run's role has a demo
+    "with a demo": ({"command": COMMAND}, True),
+    "without a demo": ({"command": COMMAND}, False),
+    "without a command": ({}, True),
+    "with run false": ({"command": COMMAND, "run": False}, True),
+}
+
+
+@pytest.mark.parametrize("context", CONTEXTS)
+@pytest.mark.parametrize("port", [0, 65536, 99999, "5173"])
+def test_DEV_97_a_port_that_is_not_a_whole_number_from_1_to_65535_refuses_the_run(run, capfd, docker, context, port):
+    """DEV-97: port 0, 65536, 99999 or the string "5173": the host stage refuses the run, naming
+    .plugins["dev-server"].port, whether or not the run has a demo."""
+    settings, demo = CONTEXTS[context]
+    refused(run, capfd, {**settings, "port": port}, f"{SETTING}.port", demo=demo)
+
+
+@pytest.mark.parametrize("port", [1, 65535])
+def test_DEV_97_a_port_from_1_to_65535_is_taken(run, docker, port):
+    """DEV-97: the bounds themselves are whole numbers from 1 to 65535: the run goes on."""
+    assert passed(run({"command": COMMAND, "port": port}, demo=False)) == {"DEV_SERVER_COMMAND": COMMAND}
+
+
+# --- DEV-98: demoSetup -----------------------------------------------------------------------------
+
+SETUP_CONTEXTS = {
+    "without a demo": ({"command": COMMAND, "port": 5173}, False),
+    "without a port": ({"command": COMMAND}, True),
+    "without a command": ({"port": 5173}, True),
+    "with run false": ({"command": COMMAND, "port": 5173, "run": False}, True),
+}
+
+
+@pytest.mark.parametrize("context", SETUP_CONTEXTS)
+@pytest.mark.parametrize("setup", ["make creds", [1], [["make", "creds"]], {"0": "make creds"}])
+def test_DEV_98_a_demo_setup_that_is_not_a_list_of_strings_refuses_every_run(run, capfd, docker, context, setup):
+    """DEV-98: demoSetup a string, a list of a number or of a list, an object: the host stage
+    refuses the run, naming .plugins["dev-server"].demoSetup, on a run with no demo too."""
+    settings, demo = SETUP_CONTEXTS[context]
+    refused(run, capfd, {**settings, "demoSetup": setup}, f"{SETTING}.demoSetup", demo=demo)
+
+
+# --- DEV-95: agentHome -----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("context", SETUP_CONTEXTS)
+@pytest.mark.parametrize("value", ["true", "false", 1, []])
+def test_DEV_95_an_agent_home_that_is_not_true_or_false_refuses_every_run(run, capfd, docker, context, value):
+    """DEV-95: agentHome "true", "false", 1 or []: the host stage refuses the run, naming
+    .plugins["dev-server"].agentHome, on a run with no demo too."""
+    settings, demo = SETUP_CONTEXTS[context]
+    refused(run, capfd, {**settings, "agentHome": value}, f"{SETTING}.agentHome", demo=demo)
+
+
+# --- DEV-02, DEV-93: no server, no demo, no tools --------------------------------------------------
+
+@pytest.mark.parametrize("command", [None, ""])
+def test_DEV_02_no_command_starts_no_server_no_demo_and_gives_no_tools(sb, run, docker, server_env, command):
+    """DEV-02: command unset or empty (a port set, the role's demo on): no server in the sandbox, no
+    demo container, no dev-server MCP tools."""
+    settings = {"port": 5173, **({} if command is None else {"command": command})}
+    stage = run(settings)
+    assert "DEV_SERVER_COMMAND" not in passed(stage)
+    _, mcp = agent_stage(sb, passed(stage), **server_env)
+    assert "dev-server" not in mcp
+    assert not (server_env["SANDBOX_SERVER_PID"]).exists()
+    assert not demo_started(docker)
+
+
+def test_DEV_93_run_false_starts_no_server_no_demo_and_gives_no_tools(sb, run, docker, server_env):
+    """DEV-93: run false, with command and port, the role's demo on: neither the server in the
+    sandbox nor a demo container, and no dev-server MCP tools."""
+    stage = run({"command": COMMAND, "port": 5173, "run": False})
+    assert "DEV_SERVER_COMMAND" not in passed(stage)
+    _, mcp = agent_stage(sb, passed(stage), **server_env)
+    assert "dev-server" not in mcp
+    assert not (server_env["SANDBOX_SERVER_PID"]).exists()
+    assert not demo_started(docker)
+
+
+# --- DEV-51, DEV-52: the server in the sandbox, its tools -----------------------------------------
+
+def test_DEV_51_DEV_52_the_server_runs_at_boot_in_the_workspace_and_the_agent_gets_its_tools(sb, run, docker, server_env):
+    """DEV-51: command set, run not false: the host stage hands the sandbox the command, and the
+    boot starts it in /workspace (here the test's directory); DEV-52: the agent gets the dev-server
+    MCP server, whose tools are status, start, stop, restart and log."""
+    command = f"pwd >{sb.tmp}/where; exec sleep 60"
+    stage = run({"command": command}, demo=False)
+    assert passed(stage) == {"DEV_SERVER_COMMAND": command}
+    _, mcp = agent_stage(sb, passed(stage), **server_env)
+    until(lambda: (sb.tmp / "where").exists() and (sb.tmp / "where").read_text().strip(), "the server's start")
+    assert (sb.tmp / "where").read_text().strip() == str(server_env["SANDBOX_SERVER_DIR"])
+    assert mcp["dev-server"]["args"][-1] == f"{PLUGIN}/bin/mcp-server"
+    lines = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+             {"jsonrpc": "2.0", "method": "notifications/initialized"},
+             {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "status", "arguments": {}}}]
+    done = subprocess.run([mcp["dev-server"]["command"], *mcp["dev-server"]["args"]], capture_output=True, text=True,
+                          timeout=30, input="".join(json.dumps(m) + "\n" for m in lines),
+                          env=sb._env({**server_env, "DEV_SERVER_COMMAND": command, "SANDBOX_LIB": REPO / "src"}))
+    answers = {a["id"]: a for a in map(json.loads, done.stdout.splitlines())}
+    assert sorted(t["name"] for t in answers[1]["result"]["tools"]) == ["log", "restart", "start", "status", "stop"]
+    assert answers[2]["result"]["content"][0]["text"].startswith("Running (pid ")
+
+
+# --- DEV-74, DEV-75, DEV-100: which runs get a demo ------------------------------------------------
+
+def test_DEV_74_a_role_with_demo_on_command_and_port_gets_a_demo_container(sb, run, docker):
+    """DEV-74: the role's demo on, command and port set, run not false: the demo container
+    (sandbox-demo-<RUN_ID>) is started, its link published."""
+    stage = run({"command": COMMAND, "port": 5173})
+    until(lambda: items(sb), "the demo's link")
+    assert [c["name"] for c in docker.created()] == ["sandbox-demo-abc123"]
+    stage.finish()
+
+
+@pytest.mark.parametrize("demo", ["0", "", None])
+def test_DEV_75_a_role_without_demo_gets_no_demo_container(sb, hosted, docker, demo):
+    """DEV-75: the role's demo off, unset, or no role: no demo container, whatever the settings."""
+    sb.config({"plugins": {"dev-server": {"command": COMMAND, "port": 5173, "demoSetup": ["true"], "agentHome": True}}})
+    hosted("dev-server", SANDBOX_DEMO=demo)
+    assert not demo_started(docker)
+
+
+def test_DEV_100_no_port_gets_no_demo_container_whatever_the_role(run, docker):
+    """DEV-100: no port, the role's demo on: no demo container."""
+    stage = run({"command": COMMAND, "demoSetup": ["true"]})
+    assert passed(stage) == {"DEV_SERVER_COMMAND": COMMAND}
+    assert not demo_started(docker)
+
+
+# --- DEV-61, DEV-92: the demo goes with its run ---------------------------------------------------
+
+def test_DEV_61_when_the_runs_container_is_gone_the_demo_and_its_link_go(sb, run, docker):
+    """DEV-61: once the run's container is gone (its exit hooks run, PLG-20), the demo container is
+    removed and its button and tag (the published item) taken away."""
+    stage = run({"command": COMMAND, "port": 5173})
+    until(lambda: items(sb), "the demo's link")
+    stage.finish()
+    assert "sandbox-demo-abc123" in [c[-1] for c in docker.calls("rm")]
+    assert items(sb) == []
+
+
+def test_DEV_92_a_starting_demo_removes_the_demos_whose_runs_container_is_not_running(sb, run, docker):
+    """DEV-92: when a session with a demo starts, the demo containers of runs whose own container
+    is gone or stopped are removed; one whose run's container runs stays."""
+    for name in ("sandbox-demo-0a1b2c", "sandbox-111111", "sandbox-demo-111111", "sandbox-222222", "sandbox-demo-222222"):
+        docker.running(name)
+    path = docker.dir / "containers.json"
+    containers = json.loads(path.read_text())
+    for c in containers:
+        if c["Name"] == "/sandbox-222222":
+            c["State"] = {"Status": "exited", "Running": False}
+    path.write_text(json.dumps(containers))
+    stage = run({"command": COMMAND, "port": 5173})
+    until(lambda: items(sb), "the demo's link")
+    removed = [c[-1] for c in docker.calls("rm")]
+    stage.finish()
+    assert sorted(removed) == ["sandbox-demo-0a1b2c", "sandbox-demo-222222"]
+
+
+# --- DEV-55, DEV-57, DEV-99: the demo container's entrypoint ---------------------------------------
+
+@pytest.fixture
+def demo(sb):
+    """`demo(setup, command)`: bin/demo-server as the demo container runs it as node (its `watch`
+    part), on a checkout of the test's standing for /workspace (`demo.work`, no .git yet): its
+    output in `demo.out`. Killed after."""
+    procs = []
+    work = sb.tmp / "checkout"
+    work.mkdir()
+    out = sb.tmp / "demo.out"
+
+    def start(setup, command):
+        with open(out, "a") as f:
+            procs.append(subprocess.Popen([PLUGIN / "bin/demo-server", "watch"], start_new_session=True,
+                                          env=sb._env({"DEMO_SERVER_DIR": work, "DEMO_SERVER_PLUGINS": "",
+                                                       "CREDENTIAL_PROXY_ROOT": sb.tmp / "no-proxy",
+                                                       "SANDBOX_LIB": REPO / "src", "PLUGIN_ROOT": REPO / "plugins",
+                                                       "DEMO_SERVER_COMMAND": command,
+                                                       "DEMO_SERVER_SETUP": json.dumps(setup)}),
+                                          stdout=f, stderr=subprocess.STDOUT))
+    start.work, start.out = work, out
+    yield start
+    for p in procs:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def lines(path):
+    return path.read_text().split() if path.exists() else []
+
+
+def test_DEV_55_demo_setup_runs_in_order_in_the_checkout_once_it_is_there_before_the_server(sb, demo):
+    """DEV-55: the demoSetup commands run in order, in /workspace once the checkout (.git) is there,
+    before the server command first starts, and once each time the demo container starts."""
+    log = sb.tmp / "log"
+    demo([f"echo one-$(basename $PWD) >>{log}", f"echo two >>{log}"], f"echo server >>{log}; exec sleep 60")
+    time.sleep(1.5)
+    assert lines(log) == []  # no checkout yet
+    (demo.work / ".git").mkdir()
+    until(lambda: "server" in lines(log), "the server's start")
+    assert lines(log) == ["one-checkout", "two", "server"]
+    time.sleep(1.1)
+    (demo.work / "app.py").write_text("x")
+    until(lambda: lines(log).count("server") == 2, "the server's restart")
+    assert lines(log).count("two") == 1  # not again on a restart
+    demo([f"echo two >>{log}"], f"echo again >>{log}; exec sleep 60")  # the container starts again
+    until(lambda: "again" in lines(log), "the second container's server")
+    assert lines(log).count("two") == 2
+
+
+def test_DEV_99_a_failing_demo_setup_command_is_warned_and_the_rest_go_on(sb, demo):
+    """DEV-99: a demoSetup command that fails: a warning naming it in the demo container's output,
+    then the next command and the server command."""
+    log = sb.tmp / "log"
+    (demo.work / ".git").mkdir()
+    demo(["exit 7", f"echo next >>{log}"], f"echo server >>{log}; exec sleep 60")
+    until(lambda: "server" in lines(log), "the server's start")
+    assert lines(log) == ["next", "server"]
+    warned = [line for line in demo.out.read_text().splitlines() if "exit 7" in line and "fail" in line]
+    assert warned, demo.out.read_text()
+
+
+@pytest.mark.parametrize("ignored", [".git/x", "node_modules/x.js", "a/b/node_modules/x.js", "pkg/.venv/x",
+                                     "src/__pycache__/x.pyc", "web/dist/app.js"])
+def test_DEV_57_a_change_restarts_the_demo_server_but_not_under_tool_directories(sb, demo, ignored):
+    """DEV-57: a file under /workspace changes: the demo server restarts; a file under a directory
+    named .git, node_modules, .venv, __pycache__ or dist, at any depth, does not."""
+    log = sb.tmp / "log"
+    (demo.work / ".git").mkdir()
+    for d in ("a/b/node_modules", "node_modules", "pkg/.venv", "src/__pycache__", "web/dist", "src/deep"):
+        (demo.work / d).mkdir(parents=True, exist_ok=True)
+    demo([], f"echo server >>{log}; exec sleep 60")
+    until(lambda: "server" in lines(log), "the server's start")
+    time.sleep(1.1)
+    (demo.work / ignored).write_text("x")
+    time.sleep(4.5)
+    assert lines(log) == ["server"], ignored
+    (demo.work / "src/deep/app.py").write_text("x")
+    until(lambda: lines(log).count("server") == 2, "the server's restart")

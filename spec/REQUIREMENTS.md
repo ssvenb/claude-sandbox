@@ -1653,6 +1653,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-43** The dev-server plugin's model shall name as its modelled sections REQUIREMENTS.md's Plugins › dev-server, › dev-server › In the sandbox, › The demo container, › Which roles get a demo, › One demo per branch and › Host access, and SECURITY.md's Plugins › dev-server.
 - **SPEC-44** The workspace plugins' model shall name as its modelled sections REQUIREMENTS.md's Plugins › git-workspace, › vs-code and › project-setup.
 - **SPEC-45** The small plugins' model shall name as its modelled sections REQUIREMENTS.md's Plugins › ca-certs, › netbird, › agent-status, › data-mounts and › virtualization, and SECURITY.md's Plugins › virtualization.
+- **SPEC-46** The security model's model shall name as its modelled section SECURITY.md's Security model.
 - **SPEC-47** The CI model shall name as its modelled section REQUIREMENTS.md's Tests in CI.
 - **SPEC-10** When a pull request, a draft one included, changes a file under `spec/` (REQUIREMENTS.md, SECURITY.md, ARCHITECTURE.md, FORMAL_MODEL.md, the models, the model check's code and its tests), a file that pins the solver's version (`pyproject.toml`, `uv.lock`) or the model check's workflow, CI shall run the model check's tests and the model check, and on no other pull request and on no push.
 - **SPEC-11** If the model check fails, then CI shall fail the pull request's check.

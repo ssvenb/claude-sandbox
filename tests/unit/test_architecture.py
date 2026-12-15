@@ -331,7 +331,7 @@ def test_only_layer_two_reaches_the_broker():
 STAGE_ENV = frozenset("""
     HOME PATH TMPDIR PWD
     REPO_URL WORKSPACE_MIRROR WORKSPACE_MIRRORS RUN_ID RUN_DATE RESUME AGENT ENABLED_PLUGINS PROJECT_CONFIG_FILE PROJECT_CONFIG_JSON
-    SANDBOX_SETTINGS_DIR SANDBOX_ROLE SANDBOX_DEMO PLUGIN_ROOT PLUGIN_NAME PLUGIN_DIR AGENT_ROOT AGENT_DIR
+    SANDBOX_SETTINGS_DIR SANDBOX_ROLE SANDBOX_DEMO PLUGIN_NAME PLUGIN_DIR AGENT_DIR
     SANDBOX_SPEC BUILD_ARGS PLUGIN_SPEC CREDENTIAL_PROXY_DIR AGENT_HOME_SPEC
     SANDBOX_WEB_BIND SANDBOX_WEB_NAME SANDBOX_WEB_SUBDOMAINS
     HOST_UID RUN_BRANCH TARGET_BRANCH AGENT_UI AGENT_TASK AGENT_PROMPT AGENT_LAUNCH_CMD AGENT_MCP_SERVERS SANDBOX_LIB SANDBOX_NODE
@@ -911,3 +911,8 @@ HOOKED = "def register(api):\n    api.on_start(start)\n\n"
 ])
 def test_a_use_of_the_run_outside_the_plugin_api_is_reported_and_the_api_is_not(text, found):
     assert run_accesses(text, plugin_api()) == found
+
+
+def test_the_core_hands_no_stage_PLUGIN_ROOT_or_AGENT_ROOT():
+    """#384: the container side sets and reads neither, so no stage may count on them."""
+    assert not {"PLUGIN_ROOT", "AGENT_ROOT"} & STAGE_ENV

@@ -9,7 +9,7 @@ import time
 
 import pytest
 from common.host import Die
-from support.harness import REPO, load
+from support.harness import REPO, container_lib, load
 
 @pytest.fixture(autouse=True)
 def demo_role(sb):
@@ -346,8 +346,7 @@ def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_chang
     proc = subprocess.Popen([REPO / "plugins/dev-server/bin/demo-server", "watch"], start_new_session=True,
                             env=sb._env({"DEMO_SERVER_DIR": work, "DEMO_SERVER_PLUGINS": "a-proxy",
                                          "CREDENTIAL_PROXY_ROOT": short_tmp, "CREDENTIAL_PROXY_FORWARD": forward,
-                                         "SANDBOX_LIB": REPO / "src",
-                                         "PLUGIN_ROOT": sb.tmp / "plugins",
+                                         "SANDBOX_LIB": container_lib(sb.tmp, sb.tmp / "plugins", REPO / "agents"),
                                          "DEMO_SERVER_COMMAND": f"echo x >>{starts}; exec sleep 60",
                                          "DEMO_SERVER_SETUP": json.dumps(["echo set-up >.token"])}),
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

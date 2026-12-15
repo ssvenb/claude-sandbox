@@ -13,14 +13,12 @@ SANDBOX_LIB="${SANDBOX_LIB:-/usr/local/lib/sandbox}"
 # shellcheck source=src/services/credproxy/container/credential-proxy.sh
 . "$SANDBOX_LIB/services/credproxy/container/credential-proxy.sh"
 
-PLUGIN_ROOT="${PLUGIN_ROOT:-/opt/plugins}"
-
 # Run one lifecycle stage ("root-init" / "agent-init") across every enabled plugin, in order.
 # Scripts are SOURCED, so their exports reach the rest of the boot sequence.
 plugin_run_stage() {
   _stage="$1"
   for PLUGIN_NAME in ${ENABLED_PLUGINS:-}; do
-    PLUGIN_DIR="$PLUGIN_ROOT/$PLUGIN_NAME"
+    PLUGIN_DIR="/opt/plugins/$PLUGIN_NAME"
     if [ ! -d "$PLUGIN_DIR" ]; then
       echo "⚠️  Unknown plugin '$PLUGIN_NAME' — skipping" >&2
       continue
@@ -37,7 +35,7 @@ plugin_run_stage() {
 # The settings.json fragments contributed by enabled plugins, in order.
 plugin_settings_files() {
   for _name in ${ENABLED_PLUGINS:-}; do
-    [ -f "$PLUGIN_ROOT/$_name/settings.json" ] && echo "$PLUGIN_ROOT/$_name/settings.json"
+    [ -f "/opt/plugins/$_name/settings.json" ] && echo "/opt/plugins/$_name/settings.json"
   done
   unset _name
   return 0

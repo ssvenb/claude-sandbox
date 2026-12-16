@@ -5,8 +5,7 @@
 ; A situation is one route of the run's configuration (its credential, `containers`, `allowMethods` and
 ; `allowPaths`, `auth.header`, `auth.accessBoundary`), what the run finds at its start (whether the
 ; configuration is valid, the authentication file and the entry the route names, whether a GCP token can
-; be minted, whether another run already has the proxy running), whether another run still uses the proxy
-; as this one ends, and, where the run went on, one request on that route (its method and path against
+; be minted), and, where the run went on, one request on that route (its method and path against
 ; the lists, a dot segment, its body's size, whether the credential can be read then, the upstream's
 ; answer). "Stop with an error message" is a stop: the run's container does not start.
 
@@ -35,8 +34,6 @@
 (declare-datatype Side ((s-sandbox) (s-siblings) (s-both)))   ; `containers`, both where it is not set
 (declare-const side Side)
 
-(declare-const running Bool)      ; a run with the same routes, repository and authentication file has the proxy running
-(declare-const others-at-end Bool) ; as this run ends, another run still shares the proxy
 
 ; One request on the route, where the run went on.
 (declare-const request Bool)
@@ -64,8 +61,6 @@
 
 (assert (=> (not (= cred c-gcp)) (and mint-ok (not cred-file) (not boundary))))  ; only a GCP entry is minted
 (assert (=> (not named) (and fields-ok (not cred-fails))))
-; A running proxy was started for the same routes, so they were valid then (UPX-31, SEC-38 are of the routes).
-(assert (=> running (and (not routes-bad) (not auth-extra))))
 (assert (=> request up))
 (assert (=> (not methods-set) (not method-listed)))
 (assert (=> (not paths-set) (not path-listed)))
@@ -82,9 +77,9 @@
 
 (outcome plugin (runs idle) true)                      ; the sandbox runs the plugin
 (outcome startup (stops) false)                        ; the run stops with an error message at its start
-(outcome proxy (started shared none) up)               ; what this run does about the host proxy
-(outcome at-end (stops-proxy keeps-proxy) up)          ; what becomes of the proxy as this run ends
-(outcome proxy-env (starters) false)                   ; whose environment the proxy's upstreams take
+(outcome proxy (served none) up)                       ; whether the credential proxy serves the run's own route set
+(outcome at-end (stops-routes) up)                     ; what becomes of the run's route set as this run ends
+(outcome proxy-env (serving-run) false)                ; whose environment the route set's upstreams take
 (outcome sandbox-route (yes no) up)                    ; the sandbox gets the route's socket and variables
 (outcome siblings-route (yes no) up)                   ; the siblings get them
 (outcome separation (per-side) false)                  ; each side its own socket directory and variables
@@ -117,7 +112,7 @@
 (clause UPX-37@6d2cd0b14b51 (and relayed (= cred c-oauth2)) (sent token-bearer))
 (clause UPX-05@d5ac7d4e6558 up (container-env expanded))
 (clause UPX-06@1de75fec4e6e up (credential-env placeholder))
-(clause UPX-08@31efadcbf2aa (and runs cred-bad) (startup stops))
+(clause UPX-08@d33a2c0df8bd (and runs cred-bad) (startup stops))
 (clause UPX-09@eac9d65315a6 (and relayed (not named)) (sent nothing))
 (clause UPX-36@8ff981820380 relayed (own-auth dropped))
 (clause UPX-10@c334c48a6403 (and up (not (= side s-siblings))) (sandbox-route yes))
@@ -131,7 +126,7 @@
 (clause UPX-13@1e225a1ddaf5 (and relayed gcp) (sent token-bearer))
 (not-modelled UPX-14@27d6b866d269 "a precondition in Google Cloud's IAM, not the sandbox's behaviour; a missing grant is UPX-23's stop")
 (clause UPX-15@3801fdabe983 (and up gcp boundary) (downscoped yes))
-(clause UPX-23@f52c35537ec2 (and runs gcp (not mint-ok)) (startup stops))
+(clause UPX-23@adb5b231b72b (and runs gcp (not mint-ok)) (startup stops))
 (clause UPX-16@ee405656763b (and request lists permitted) (allowlist passes))
 (clause UPX-16@ee405656763b (and request lists (not permitted)) (allowlist refuses) (answer r403))
 (clause UPX-17@41291bbf347b (and request (not lists) (not dot)) (allowlist passes))
@@ -145,12 +140,10 @@
 (clause UPX-20@890df13fcb26 relayed (host upstream))
 (clause UPX-38@2641989f706f (and relayed (not unreachable)) (answer upstreams))
 (clause UPX-21@608ca1d5c30c (and relayed redirect) (follows no))
-(clause UPX-41@404b9854a034 (and relayed env-proxy) (via host-proxy))
-(clause UPX-24@5a32cdac32ed (and up (not running)) (proxy started))
-(clause UPX-24@5a32cdac32ed (and up running) (proxy shared))
-(clause UPX-24@5a32cdac32ed (and up (not others-at-end)) (at-end stops-proxy))
-(clause UPX-24@5a32cdac32ed (and up others-at-end) (at-end keeps-proxy))
-(clause UPX-25@8710ee6a3f0c up (proxy-env starters))
+(clause UPX-41@735171515b47 (and relayed env-proxy) (via host-proxy))
+(clause UPX-24@b48c81a0b1d9 up (proxy served))
+(clause UPX-24@b48c81a0b1d9 up (at-end stops-routes))
+(clause UPX-25@f06e0bb6f220 up (proxy-env serving-run))
 (clause UPX-29@28e3bae4a065 (and up named) (credential-read every-request))
 
 ; --- SECURITY.md: Plugins › upstream-proxy ---------------------------------------------------------------

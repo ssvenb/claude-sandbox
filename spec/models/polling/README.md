@@ -35,7 +35,7 @@ stateDiagram-v2
     Made --> Running : path in WORKSPACE_MIRROR (MIR-08)
     Reused --> Running : path in WORKSPACE_MIRROR (MIR-08)
     Running --> Removed : container gone, ended, failed or interrupted (MIR-04)
-    Running --> Left : the run's process killed with SIGKILL, no on_exit hook
+    Running --> Left : the run's job killed (SBX-05), no on_exit hook
     Removed --> Hint : not everything could be removed (MIR-05)
     NoMirror --> [*]
     Stopped --> [*]
@@ -86,7 +86,7 @@ stateDiagram-v2
     state "Request refused, naming which" as Refused
     state "Answered" as Answered
 
-    [*] --> Hello : the service started by the first client while none runs (POLL-01)
+    [*] --> Hello : a client connects to the user's one service, its systemd unit (POLL-01)
     Hello --> Ended : its settings directory is another (POLL-22)
     Hello --> Served : the same paths
     Served --> Ended : a request line over 1 MiB (SEC-44)
@@ -103,7 +103,7 @@ stateDiagram-v2
     Ended --> [*]
 ```
 
-The service exits once no client has been connected for 60 s (POLL-02). It refuses to start where
+The service runs as the user's systemd unit and does not exit when idle (POLL-01). It refuses to start where
 its directory is a link, no directory, not the user's own or open to others (POLL-23).
 
 The fourth diagram shows a page asking the web UI server for a plugin's page command for a run.

@@ -132,7 +132,7 @@
 (outcome cred-dir (user-only) false)                           ; the host directory the run's tokens are in
 
 (outcome host-runs (yes never) (not (= code x-none)))          ; whether the host runs the code
-(outcome process (run-host-stage own-per-call) false)          ; the host process that runs it
+(outcome process (run-host-stage own-per-call) false)          ; the host process that runs it (run-host-stage: the run's job, SBX-01)
 (outcome taken-as (hostile-input) (not (= out o-none)))        ; how the host takes what comes out of the container
 (outcome git-in (container nowhere) (not (= git g-none)))      ; where the git operation runs
 (outcome proxy-sockets (read-only) false)                      ; how the credential proxy's sockets are mounted
@@ -170,7 +170,7 @@
 (clause SEC-27@16a8fc3acbe9 (= git g-diff-unlisted) (git-in nowhere))
 (clause SEC-28@1452767727b4 (= code x-checkout) (host-runs yes))
 (clause SEC-28@1452767727b4 (or (= code x-env-named) (= code x-route-provider)) (host-runs never))
-(clause SEC-29@754c685f05fc (and (= code x-checkout) (= caller c-run-stage)) (process run-host-stage))
+(clause SEC-29@f720eb1724d4 (and (= code x-checkout) (= caller c-run-stage)) (process run-host-stage))
 (clause SEC-30@cba9bbb55def (and (= code x-checkout) (= caller c-poll-call)) (process own-per-call))
 
 ; Credentials.
@@ -207,8 +207,8 @@
 (clause NB-06@0dbbb6a0a889 nb-user-key (startup stops) (in-container no))
 (clause NB-14@bee802236226 (= cred k-nb-minted) (in-container credentials-file))
 (clause SEC-79@b39b6b89c267 exception (in-container credentials-file))
-(clause VM-73@ccd5eb88fce4 (= cred k-vm-agent-key) (in-container credentials-file))
-(clause VM-73@ccd5eb88fce4 (= cred k-vm-broker-key) (in-container no))
+(clause VM-73@cccfa430eb5a (= cred k-vm-agent-key) (in-container credentials-file))
+(clause VM-73@cccfa430eb5a (= cred k-vm-broker-key) (in-container no))
 
 ; Code the host runs (SEC-28).
 (clause SEC-38@18da1c48bf80 (= code x-route-provider) (startup stops) (host-runs never))
@@ -230,6 +230,6 @@
 (waive redundancy PERM-10@82f84bd3d215 "SEC-03 for the permissions plugin's grants, in its own section; kept so the two cannot part")
 (waive redundancy NB-14@bee802236226 "SEC-10 for the vpn plugin's minted NetBird setup key, in its own section; kept so the two cannot part")
 (waive redundancy SEC-79@b39b6b89c267 "SEC-10 names its own exception; SEC-79 states it in the vpn plugin's section, kept so the two cannot part")
-(waive redundancy VM-73@ccd5eb88fce4 "SEC-10 for the gcp-vm plugin's two SSH keys, in its own section; kept so the two cannot part")
+(waive redundancy VM-73@cccfa430eb5a "SEC-10 for the gcp-vm plugin's two SSH keys, in its own section; kept so the two cannot part")
 (waive redundancy SET-07@a59f1fa95e8c "where homeMount is on, SEC-13 for claude's home, in the settings' own section; kept so the two cannot part")
 (waive redundancy SET-11@402652e29ecc "where homeMount is on, SEC-13 for copilot's home, in the settings' own section; kept so the two cannot part")

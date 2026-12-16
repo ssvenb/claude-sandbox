@@ -211,18 +211,38 @@ def test_a_polling_jobs_token_is_its_projects_from_its_catalog_reused_apart_from
     assert e.value.kind == "bad_request"
 
 
-def test_a_projects_reused_token_is_not_its_configuration_once_that_has_changed(svc):
-    """CRED-12, CRED-15: the project's configuration changed (its files, as its catalog signs them, or
-    its providers): the token reused for the one before is not this one's."""
-    svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, "files": {"/p.json": "1"}}},
+def test_a_projects_reused_token_is_not_its_configuration_once_that_has_changed(svc, tmp_path):
+    """CRED-12, CRED-15: the project's configuration changed (its files' content, or its providers):
+    the token reused for the one before is not this one's."""
+    project = tmp_path / "p.json"
+    project.write_text("1")
+    files = {"files": {str(project): [1, 1, 1]}}
+    svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, **files}},
                  "view-provide proj a x repo": {"token": "v-1", "reuse": 2400}})
     view = svc.as_("plugin:c")
     assert view.token("x", project="proj", job=svc.job) == "v-1"
-    svc.answers({"catalog proj": {"ok": {"providers": [], "files": {"/p.json": "2"}}}})
+    svc.answers({"catalog proj": {"ok": {"providers": [], **files}}})
     assert view.token("x", project="proj", job=svc.job) is None
-    svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, "files": {"/p.json": "3"}}},
-                 "view-provide proj a x repo": {"token": "v-3", "reuse": 2400}})
-    assert view.token("x", project="proj", job=svc.job) == "v-3"
+    project.write_text("2")
+    svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, **files}},
+                 "view-provide proj a x repo": {"token": "v-2", "reuse": 2400}})
+    assert view.token("x", project="proj", job=svc.job) == "v-2"
+
+
+def test_a_projects_token_is_reused_when_its_files_are_written_again_unchanged(svc, tmp_path):
+    """CRED-12, TOK-73: the project's files written again with the same content (a new inode, a new
+    time of change, as the catalog signs them): the same configuration, its token reused."""
+    project = tmp_path / "p.json"
+    project.write_text("same")
+    svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, "files": {str(project): [1, 4, 1]}}},
+                 "view-provide proj a x repo": {"token": "v-1", "reuse": 2400}})
+    view = svc.as_("plugin:c")
+    assert view.token("x", project="proj", job=svc.job) == "v-1"
+    project.unlink()
+    project.write_text("same")
+    svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, "files": {str(project): [2, 4, 2]}}},
+                 "view-provide proj a x repo": {"token": "v-2", "reuse": 2400}})
+    assert view.token("x", project="proj", job=svc.job) == "v-1"
 
 
 def test_a_reused_token_is_kept_in_memory_alone(svc):

@@ -741,3 +741,9 @@ def test_only_spec_models_area_area_smt2_is_checked_and_stray_smt2_files_are_ign
     assert "spec/models/area/area.smt2" in err
     for stray in ["foo.smt2", "extra.smt2", "deep.smt2", "b.smt2"]:
         assert stray not in err
+
+
+def test_spec_49_an_exempt_entry_naming_a_heading_another_entry_names_fails(tmp_path):
+    out = coverage(tmp_path, '(exempt "REQUIREMENTS.md: Area › Other" "a")\n(exempt "REQUIREMENTS.md: Area › Other" "b")\n',
+                   {("REQUIREMENTS.md", "Area › Part")})
+    assert len(out) == 1 and "exempt.txt:2" in out[0] and "line 1" in out[0] and "SPEC-49" in out[0]

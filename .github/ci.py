@@ -87,7 +87,7 @@ def unit_folders(components, root: Path) -> tuple[list, list]:
 def push(paths, root: Path = Path(".")) -> dict:
     """What a push that changes `paths` runs: each name's folders, in the order first named."""
     acceptance, changed = {name: [] for name in NAMES}, []
-    for path in (p.strip() for p in paths):
+    for path in filter(None, (p.strip() for p in paths)):
         if harness(path):
             changed.extend(c for c in every_component(root) if c not in changed)
             continue
@@ -96,8 +96,8 @@ def push(paths, root: Path = Path(".")) -> dict:
             if component(f) and (root / f).is_dir() and f not in acceptance[job(f)]:
                 acceptance[job(f)].append(f)
             continue
-        c = component(path)
-        if c and c not in changed:
+        c = component(path) or "tests"  # a file of no component runs the tests across components (CI-18)
+        if c not in changed:
             changed.append(c)
     if changed and "tests" not in changed:
         changed.append("tests")  # the tests across components: every component's are theirs

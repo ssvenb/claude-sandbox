@@ -1664,7 +1664,7 @@ is added: [FORMAL_MODEL.md](FORMAL_MODEL.md).
 - **SPEC-07** The model check shall take as a model's modelled sections the headings the model names, each by its file and its heading path (`SECURITY.md: Installation and running › install.sh`).
 - **SPEC-08** If a model names a heading its file does not have, then the model check shall fail, naming the heading.
 - **SPEC-48** If a heading of REQUIREMENTS.md or SECURITY.md that directly holds at least one requirement is named by no model and is not on the exempt list (`spec/models/exempt.txt`), then the model check shall fail, naming each such heading.
-- **SPEC-49** If an entry of the exempt list names a heading its file does not have, names a heading a model names, or gives no reason, then the model check shall fail, naming the entry.
+- **SPEC-49** If an entry of the exempt list names a heading its file does not have, names a heading a model names, names a heading (file and heading path) that another entry already names, or gives no reason, then the model check shall fail, naming the entry.
 - **SPEC-09** The installer's model shall name as its modelled sections REQUIREMENTS.md's Installation and running › install-host.sh, › install.sh, › Drivers, › Drivers › Systemd units, › The host services' environment and › Docker's build cache, and SECURITY.md's Installation and running › The host services' environment, › install-host.sh and › install.sh.
 - **SPEC-26** The sessions' model shall name as its modelled sections REQUIREMENTS.md's Installation and running › Sessions and › Host prerequisites.
 - **SPEC-27** The image build's model shall name as its modelled section REQUIREMENTS.md's Installation and running › Image build.
@@ -1724,8 +1724,9 @@ repositories may have integration branches for it).
 On a push, the unit tests and the acceptance folders it changes:
 
 - **CI-03** When a push changes a component's files outside its `acceptance/` folders, CI shall run on that push, whether or not its branch has a pull request, that component's unit tests and the unit tests across components (`tests/unit/`).
-- **CI-08** If every file a push changes lies in a component and none in the shared test harness (`conftest.py`, `tests/support/**`, `tests/stubs/**`), then CI shall run on that push no unit tests of a component whose files outside its `acceptance/` folders the push leaves unchanged, the unit tests across components excepted.
+- **CI-08** If no file a push changes lies in the shared test harness (`conftest.py`, `tests/support/**`, `tests/stubs/**`), then CI shall run on that push no unit tests of a component whose files outside its `acceptance/` folders the push leaves unchanged, the unit tests across components excepted.
 - **CI-17** When a push changes the shared test harness (`conftest.py`, `tests/support/**`, `tests/stubs/**`), CI shall run on that push, whether or not its branch has a pull request, the unit tests of every component and the unit tests across components.
+- **CI-18** When a push changes a file that lies in no component (CI-01) and not in the shared test harness, such as one under `examples/`, `spec/` or `.github/`, `run.sh`, `install.sh` or `README.md`, CI shall run on that push, whether or not its branch has a pull request, the unit tests across components (`tests/unit/`).
 - **CI-09** If every file a push changes lies under an `acceptance/` folder, then CI shall run no unit tests on that push.
 - **CI-04** When a push changes a file under a component's `acceptance/` folder that is still there after the push, CI shall run on that push, whether or not its branch has a pull request, the tests of that `acceptance/` folder.
 - **CI-10** When a branch is pushed to, the default branch included, CI shall run on that push no integration tests, and no acceptance tests but those of the `acceptance/` folders CI-04 names.

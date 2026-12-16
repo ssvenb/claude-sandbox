@@ -7,7 +7,11 @@ gets through the sandbox service's stage helpers (layer 3).
         the mirrors of runs that are over removed (MIR-11), the agent's home hooks (agent.py's
         on_home), the plugins' host stages in priority order (each plugin.py's on_start hooks), the
         agent's host hooks (its on_start), then what they left for after every host stage
-        (after_host_stages, the credentials' minting among them)
+        (after_host_stages)
+
+Each hook's `run` reaches the credentials service as its plugin or agent of the run (put_credential,
+token, …): the run is opened there first (credentials.py's RunCredentials, which the stage's spec
+names under api.OPEN), and its timed credentials minted once every host stage is done.
 
 The stage's environment (stage.env) carries what runs.py resolved: RUN_ID, RUN_DATE, AGENT, the
 project's settings already applied, and what the stages alone are handed (STAGE_ONLY), which what
@@ -31,8 +35,8 @@ class AgentRun(plugin_api.Run):
     """What the agent's run hooks are handed (AGT-77): a plugin.py's run, the agent's name and
     directory its own, plus agent_auth_provided."""
 
-    def __init__(self, spec, agent, env: dict, tokens, plugins=()):
-        super().__init__(spec, agent.name, agent.dir, env, tokens, plugins, who=f"Agent '{agent.name}'")
+    def __init__(self, spec, agent, env: dict, plugins=()):
+        super().__init__(spec, agent.name, agent.dir, env, plugins, who=f"Agent '{agent.name}'", kind="agent")
 
     def agent_auth_provided(self) -> bool:
         """Whether a plugin of the run brings the agent's credentials (its agent_auth_provide): the
@@ -46,13 +50,12 @@ def host_stages(stage, agent, agent_api, enabled: list, loaded: dict, root: Path
     The agent's host stage comes last, so a plugin bringing credentials of its own (the agent
     service's agent_auth_provide) is already accounted for."""
     env = stage.env
-    tokens = plugin_api.tokens_of(loaded, root, env, without_role=False)
-    run = AgentRun(stage.spec, agent, dict(env), tokens, enabled)
+    run = AgentRun(stage.spec, agent, dict(env), enabled)
     running = running_runs()
     if running is not None:  # mirrors left by runs that are over, before any hook (MIR-11)
         mirror.sweep(run, running)
     agents.home_stage(agent_api, stage.spec, run)
-    plugin_api.plugins_host_stage(stage.spec, enabled, loaded, root, env, tokens)
+    plugin_api.plugins_host_stage(stage.spec, enabled, loaded, root, env)
     run.env["WORKSPACE_MIRROR"] = mirror.current(run)  # a plugin may have made it meanwhile
     agents.host_stage(agent_api, stage.spec, run)
     stage.after_host_stages()

@@ -11,7 +11,8 @@ environment exists, and install-host.sh as root from its own copy, which needs n
 
     installer.py args ROOT [ARG]...            install.sh's arguments: shell assignments, or why not
     installer.py help ROOT                     the drivers' flags, for install.sh --help
-    installer.py install ROOT [ARG]...         install.sh's part for the drivers: hooks, launchers, user units
+    installer.py install ROOT [ARG]...         install.sh's part for the drivers (hooks, launchers, user units)
+                                               and the services (their key and user units, SVC-03..SVC-06)
     installer.py system-units ROOT [CHECKOUT]  install-host.sh: the manifests checked; with CHECKOUT, the
                                                units it registers there, one a line: NAME<TAB>COMMAND
     installer.py system-unit ROOT UNIT CHECKOUT USER PATH   install-host.sh: that system unit's text
@@ -24,10 +25,13 @@ import os
 import posixpath
 import re
 import shlex
+import secrets
 import shutil
 import subprocess
 import sys
 import textwrap
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 # install.sh's own flags: a driver may not declare one (INST-60).
@@ -398,6 +402,33 @@ def restart(unit: str):
         systemctl("--user", "restart", unit)
 
 
+def unit_started(unit: str) -> float | None:
+    """When a running user unit's daemon started (its ActiveEnterTimestamp), None where it does not
+    run or systemctl does not say."""
+    try:
+        done = subprocess.run(["systemctl", "--user", "show", unit, "--property=ActiveState,ActiveEnterTimestamp",
+                               "--timestamp=unix"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    said = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+    if done.returncode or said.get("ActiveState") != "active":
+        return None
+    stamp = said.get("ActiveEnterTimestamp", "").strip()
+    if stamp.startswith("@"):
+        try:
+            return float(stamp[1:])
+        except ValueError:
+            return None
+    words = stamp.split()
+    try:  # "Wed 2026-12-16 10:00:00 UTC": the zone UTC, or this machine's
+        when = datetime.strptime(" ".join(words[1:3]), "%Y-%m-%d %H:%M:%S")
+    except (ValueError, IndexError):
+        return None
+    if len(words) > 3 and words[3] in ("UTC", "GMT"):
+        return when.replace(tzinfo=timezone.utc).timestamp()
+    return time.mktime(when.timetuple())
+
+
 def link(target: str, at: Path):
     """at → target, unless it is already; replaced in one step where it is not."""
     if at.is_symlink() and os.readlink(at) == target:
@@ -439,10 +470,105 @@ class Install:
         return posixpath.normpath(f"{self.root}/drivers/{d.name}/{command}")
 
     def run(self):
+        self.service_key()
+        systemd = self.systemd()
+        if systemd:
+            self.lingering()
         self.hooks()
         if self.args.launchers:
             self.launchers()
         self.services()
+        self.service_units(systemd)
+
+    # --- the sandbox's services (src/services/<name>/service.json) ---------------------------------
+
+    def systemd(self) -> bool:
+        """Whether systemd runs here, for this user (SVC-05: a container, WSL without it, does not)."""
+        return self.has_systemctl and (self.systemd_runs or systemctl("--user", "show-environment"))
+
+    def service_key(self):
+        """SVC-29: the user's service key, 32 random bytes for the user alone, where it is missing;
+        one that is there kept as it is."""
+        state = Path(os.environ["HOME"]) / ".local/state/claude-sandbox"
+        key = state / "service.key"
+        if key.exists() or key.is_symlink():
+            return
+        state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(secrets.token_bytes(32))
+        step("The services' key")
+        ok(str(key))
+
+    def lingering(self):
+        """SVC-04: lingering on for this user, or the services' daemons would stop at its logout."""
+        try:
+            said = subprocess.run(["loginctl", "show-user", self.user, "--property=Linger"], stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=30).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            said = ""
+        if not any(line.strip() in ("Linger=yes", "yes") for line in said.splitlines()):
+            raise Refused(f"lingering is not on for {self.user}: the sandbox's services would stop when you log out. "
+                          f"Run: sudo loginctl enable-linger {self.user}, then ./install.sh again")
+
+    def service_manifests(self) -> list[tuple[str, dict]]:
+        """Each service's unit (SVC-02): (its folder's name, its service.json)."""
+        found = []
+        for file in sorted((self.root / "src/services").glob("*/service.json")):
+            try:
+                data = json.loads(file.read_text())
+            except (OSError, ValueError) as e:
+                raise Refused(f"{file}: not JSON ({e})") from None
+            path = str(file.relative_to(self.root))
+            _keys(path, "the manifest", data, {"name", "description", "command"}, ("name", "description", "command"))
+            _match(path, "name", data["name"], UNIT, "a unit's name (NAME.service)")
+            _text(path, "description", data["description"])
+            _command(path, "command", data["command"])
+            found.append((file.parent.name, data))
+        return found
+
+    def service_units(self, systemd: bool):
+        """SVC-03: each service's unit, a user unit of this checkout, enabled and started, after the
+        drivers'; SVC-05: none without systemd; SVC-06: a running one whose files changed, restarted."""
+        services = self.service_manifests()
+        if not services:
+            return
+        step("The sandbox's services (systemd)")
+        if not systemd:
+            warn("no systemd here: the sandbox's services need systemd (a user manager for you), and no run will start "
+                 f"without them: {', '.join(d['name'] for _, d in services)} not registered.")
+            return
+        for name, data in services:
+            unit = {"name": data["name"], "description": data["description"], "after": []}
+            command = posixpath.normpath(f"{self.root}/src/services/{name}/{data['command']}")
+            file = self.units / unit["name"]
+            was = file.is_file() and systemctl("--user", "is-active", "--quiet", unit["name"])
+            changed = write(file, user_unit(unit, command, os.environ.get("PATH", "")))
+            if changed:
+                systemctl("--user", "daemon-reload")
+            if changed or not was:
+                if not systemctl("--user", "enable", "--now", unit["name"]):
+                    raise Refused(f"{unit['name']} did not start: see journalctl --user -u {unit['name']}")
+            if changed and was:  # another command than the one it runs (another checkout's, INST-70)
+                restart(unit["name"])
+            elif not changed and self.updated(name, unit["name"]):
+                restart(unit["name"])
+                ok(f"{unit['name']} (restarted: its files changed since it started)")
+                continue
+            ok(f"{unit['name']} (user service)")
+
+    def updated(self, service: str, unit: str) -> bool:
+        """SVC-06: whether the unit's daemon runs and a file it was started from (its service's, the
+        service interface's) changed since it started."""
+        started = unit_started(unit)
+        if started is None:
+            return False
+        newest = 0.0
+        for folder in (self.root / "src/services" / service, self.root / "src/services/interface"):
+            for f in folder.rglob("*"):
+                if f.is_file() and "__pycache__" not in f.parts and "tests" not in f.parts:
+                    newest = max(newest, f.stat().st_mtime)
+        return newest > started
 
     def hooks(self):
         """Each driver's install hook, as you, with its own flags alone (INST-65..67)."""

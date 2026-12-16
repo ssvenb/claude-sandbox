@@ -3,8 +3,9 @@ hands the container nothing but its socket: the identity that creates VMs stays 
 the agent gets one VM, through `vm up`, and no way to make another or past the quota.
 
     on_start      the run's broker, its socket mounted read-only at /run/gcp-vm, and the agent's key
-                  for its VM in /run/credentials while the VM exists (VM-73); the exit hook stops it
-                  (it deletes the VM) and removes the run's directory, keys and all
+                  for its VM in /run/credentials while the VM exists (VM-73: the broker puts it with the
+                  credentials service, as this plugin of the run); the exit hook stops it (it deletes
+                  the VM) and removes the run's directory, keys and all
     vms           each run's VM, while it exists, as a chip on its session (`live` items, every 2 s):
                   the file the broker writes
 
@@ -84,9 +85,7 @@ def start(run):
     sock.unlink(missing_ok=True)
 
     args = ["--state-dir", str(directory), "--run-id", env["RUN_ID"], "--project", project, "--region", region,
-            "--service-account", account, "--owner-pid", str(os.getpid()), "--items-file", str(items),
-            # The agent's key for each VM goes there while the VM exists (VM-73), never into the sandbox otherwise.
-            "--credentials-dir", run.credentials_dir()]
+            "--service-account", account, "--owner-pid", str(os.getpid()), "--items-file", str(items)]
     for flag, name in (("--credential-file", "GCP_VM_CREDENTIAL_FILE"), ("--machine-type", "GCP_VM_MACHINE_TYPE"),
                        ("--disk-gb", "GCP_VM_DISK_GB"), ("--image", "GCP_VM_IMAGE"), ("--network", "GCP_VM_NETWORK"),
                        ("--subnetwork", "GCP_VM_SUBNETWORK")):
@@ -95,10 +94,17 @@ def start(run):
     if vm_auth:
         args += ["--vm-service-account", env["GCP_VM_SERVICE_ACCOUNT_VM"]]
 
+    # The agent's key for each VM goes to the credentials service while the VM exists (VM-73), as this
+    # plugin of the run: its token on a descriptor the broker inherits, never on its command line (SVC-32).
+    token = run.token_fd()
+    args += ["--token-fd", str(token)]
     # Its log goes to a file: run.sh shares its terminal with the agent's TUI.
-    with open(log, "a") as out:
-        broker = subprocess.Popen([str(run.dir / "host/broker.py"), *args], stdin=subprocess.DEVNULL, stdout=out,
-                                  stderr=subprocess.STDOUT, env=env)
+    try:
+        with open(log, "a") as out:
+            broker = subprocess.Popen([str(run.dir / "host/broker.py"), *args], stdin=subprocess.DEVNULL, stdout=out,
+                                      stderr=subprocess.STDOUT, env=env, pass_fds=(token,))
+    finally:
+        os.close(token)
     pid_file.write_text(f"{broker.pid}\n")
 
     # Once the container is gone: the broker deletes the VM (it sends the delete and goes; Google

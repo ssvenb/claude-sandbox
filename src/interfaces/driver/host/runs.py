@@ -36,13 +36,14 @@ from pathlib import Path
 
 from interfaces.agent.host import agents
 from interfaces.agent.host.agents import resolve_agent, resolve_version
-from interfaces.plugin.host.api import load, tokens_of
+from interfaces.plugin.host.api import load
 from interfaces.plugin.host.plugins import discover, gives_demo, plugin_root, resolve, validate, workspace_mirrors
 from common.host import SANDBOX, Die, say
 from services.sandbox.host import sandbox
 from services.sandbox.host.stage import ENDING, Stage, with_python
 
 from . import BRANCH, RUN_ID, stages
+from .credentials import RunCredentials
 from .auth import apply_auth
 from . import scopes
 from .config import (apply_settings, declared, load_project, check_repo, pin, project_file, projects_dir, read_picked, read_pinned,
@@ -215,21 +216,11 @@ def demo(project: str = "", role: str = "", group: str = "", run_id: str = "", r
     return configured.demo and gives_demo(enabled, configured), configured.role
 
 
-def view_plugin(enabled: list, root: Path, env: dict, plugin):
-    """A plugin.py of the project's view loaded (its register(api); what fails raises), and the
-    view's token interface (PLG-34): the token providers of the enabled plugin.py ones, in the
-    configuration without a role (`env`). One whose register fails provides none: a token it would
-    have given is none. What the polling service's jobs (views.py) call one with."""
-    loaded = {}
-    for other in enabled:
-        if other is plugin:
-            loaded[other.name] = load(other, root)
-        elif other.python:
-            try:
-                loaded[other.name] = load(other, root)
-            except Die:
-                continue
-    return loaded[plugin.name], tokens_of(loaded, root, env, without_role=True)
+def view_plugin(plugin, root: Path):
+    """A plugin.py of the project's view loaded (its register(api); what fails raises): what the
+    polling service's jobs (views.py) call one with. Its tokens are the credentials service's, which
+    learns the view's providers from the catalog job (CRED-13)."""
+    return load(plugin, root)
 
 
 def run(opts: dict) -> int:
@@ -333,8 +324,16 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
     # The host stages, in this process: the agent's and every plugin's hooks (SEC-29). Their exit
     # hooks run once the container is gone, however the run ends (a refusal, a signal: PLG-41).
     stage = Stage(stage_env)
+    credentials = None
     try:
+        # The run on the credentials service first (SVC-09: one that does not answer stops it here,
+        # before any hook), its /run/credentials (CRED-01); its timed credentials minted once every
+        # host stage is done, before the image is built (TOK-09).
+        from . import views  # the jobs' command (views.JOB): views.py uses this module
+        credentials = RunCredentials(stage, agent_api, loaded, views.JOB)
+        credentials.open()
         stages.host_stages(stage, agent, agent_api, enabled, loaded, plugin_root())
+        credentials.mint()
         env = stages.stage_env_after(stage.env)
         # The host's Docker: install-host.sh's broker where there is one, this user's own otherwise.
         host = sandbox.Host(env)
@@ -380,10 +379,14 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
         file = "" if opts["group"] else str(Path(project.config_file).resolve())
         return host.run(env["RUN_ID"], agent=agent.name, kind=kind, name=name, file=file,
                         current=lambda k, n, f="": (k, n) == (kind, name) or still_there(env, k, n, f),
-                        build_args=build_args, spec=list(stage.spec.entries), env=core, tty=not opts["chat"],
-                        keep=("AGENT_VERSION",))  # no version named: the image's own (SET-72)
+                        build_args=build_args, spec=[*stage.spec.entries, credentials.mount()], env=core,
+                        tty=not opts["chat"], keep=("AGENT_VERSION",))  # no version named: the image's own (SET-72)
     finally:
-        stage.finish()
+        try:
+            stage.finish()
+        finally:
+            if credentials is not None:
+                credentials.close()
 
 
 def still_there(env: dict, kind: str, name: str, file: str = "") -> bool:

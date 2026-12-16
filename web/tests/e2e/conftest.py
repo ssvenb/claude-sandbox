@@ -1,9 +1,21 @@
-"""What every page test here shares (test_ui.py and acceptance/): no page load waits on Google's fonts.
+"""What every page test here shares (integration/ and acceptance/): the browser (`browser`), the dashboard
+(`board`) and no page load waiting on Google's fonts.
 
 web/index.html links a stylesheet from fonts.googleapis.com, and a page's load event waits for it; a
 slow or failed request there would fail a test. Every browser context the tests open serves it from a
 stand-in, an empty stylesheet: the pages fall back to their local fonts (#409)."""
+import json
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+
 import pytest
+from support.browser import DOCKER, RUN, tool
+from support.harness import REPO, host_environment
+from support.poll import leave, write_whole
+from support.web import FAKE_DOCKER, STUB, vscode_engine
 
 FONTS = "https://fonts.googleapis.com/**"
 
@@ -23,3 +35,138 @@ def _no_google_fonts(monkeypatch):
         return context
 
     monkeypatch.setattr(sync_api.Browser, "new_context", new_context)
+
+
+@pytest.fixture(scope="module")
+def browser():
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as p:
+        try:
+            b = p.chromium.launch()
+        except sync_api.Error:
+            exe = shutil.which("chromium") or shutil.which("chromium-browser")
+            if not exe:
+                pytest.skip("no browser: run `python -m playwright install chromium`")
+            b = p.chromium.launch(executable_path=exe)
+        yield b
+        b.close()
+
+
+@pytest.fixture
+def board(tmp_path, browser, ui_dist):
+    """The dashboard, in a page of its own.
+
+    The server runs from a copy of drivers/web with the built pages (web/dist, built first when
+    it is missing or older than its sources: see tests/support/web.py's build_ui), next to a stand-in run.sh
+    (tests/stubs/chat_run.py): a session is a sandbox that boots and then an agent behind a chat bridge,
+    whose turn depends on what it is asked ("ask", "long", …). The project's view is the polling
+    service's, which the server starts as it would, with a stand-in for the driver interface's jobs
+    (tests/stubs/poll_job.py): its one source answers the JSON below (what the plugins would describe,
+    tested on their own in plugins/github/tests/unit/test_github.py) every second, and an action is
+    logged to `actions`.
+    `docker` is support.browser's DOCKER. Skipped without Playwright (pip install playwright, then
+    `python -m playwright install chromium`, or a chromium on the PATH)."""
+    sandbox = tmp_path / "sandbox"
+    (sandbox / "web").mkdir(parents=True)  # the server and the built pages: not the app's sources or node_modules
+    shutil.copytree(REPO / "drivers/web", sandbox / "drivers/web", ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    shutil.copytree(ui_dist, sandbox / "web/dist")
+    shutil.copytree(REPO / "plugins", sandbox / "plugins")
+    shutil.copytree(REPO / "agents", sandbox / "agents")
+    # All the server uses of the core is the driver interface, which brings the layers below it.
+    shutil.copytree(REPO / "src", sandbox / "src", ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    shutil.copy(REPO / ".claude-sandbox.example.json", sandbox)
+    # A run as a process of its own (runs.command()) is the stand-in, which keeps its files in the checkout.
+    tool(sandbox / "src/interfaces/driver/host/__main__.py", STUB.read_text())
+    # The polling service's jobs (views.JOB) are the stand-in's, which answers from web.json beside it.
+    tool(sandbox / "poll_job.py", (REPO / "tests/stubs/poll_job.py").read_text())
+    views_py = sandbox / "src/interfaces/driver/host/views.py"
+    job = 'JOB = [sys.executable, "-I", str(Path(__file__).resolve()), "job"]'
+    assert job in views_py.read_text()
+    views_py.write_text(views_py.read_text().replace(job, f'JOB = [sys.executable, "-I", {str(sandbox / "poll_job.py")!r}]'))
+    tool(tmp_path / "bin/docker", DOCKER)
+    tool(tmp_path / "bin/fake-docker", FAKE_DOCKER)
+    project = tmp_path / "proj"
+    project.mkdir()
+    checkout = tmp_path / f"mirrors/proj-20261112-{RUN}"
+    checkout.mkdir(parents=True)
+    (tmp_path / ".config/claude-sandbox/projects").mkdir(parents=True)  # the settings directory, HOME's default (SET-31)
+    (tmp_path / ".config/claude-sandbox/projects/proj.json").write_text(json.dumps({"group": "work", "plugins": {"git-workspace": {"repo": "https://github.com/o/proj.git"}}}))
+    (tmp_path / ".config/claude-sandbox/settings.json").write_text(json.dumps({"groups": ["work", "home"]}))
+    env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "HOME": str(tmp_path),
+           "SHELL": "/bin/sh", "XDG_DATA_HOME": str(tmp_path / "data"), "STUB_BOOT": "0.02", "STUB_DIR": str(sandbox),
+           "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
+           "DOCKER_HOST": vscode_engine(tmp_path / "bin/fake-docker")}
+    host_environment(tmp_path, env)
+    proc = subprocess.Popen([sys.executable, sandbox / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / ".config/claude-sandbox/projects"],
+                            stdout=subprocess.PIPE, text=True, env=env)
+    base = proc.stdout.readline().split()[1]
+    # Items on another origin, as GitHub's are: localhost is the same server, another origin.
+    elsewhere = base.replace("127.0.0.1", "localhost")
+    (sandbox / "web.json").write_text(json.dumps({"notes": [], "agent": "claude", "checkout": f"{tmp_path}/mirrors/*-{{run_id}}",
+        "plugins": ["vs-code", "github", "git-workspace", "token-auth"],
+        "commands": {"git-workspace": {"changes": [str(sandbox / "plugins/git-workspace/host/changes.py")],
+                                       "diff": [str(sandbox / "plugins/git-workspace/host/changes.py"), "--diff", "", "{arg}"]}},
+        "servers": {"vs-code": [str(sandbox / "plugins/vs-code/host/vscode.py"), str(tmp_path / "mirrors")]},
+        "live": [],
+        "session_items": [{"run_id": RUN, "ref": "preview", "title": "The run's preview", "url": f"{elsewhere}/preview"}],
+        "run_items": [
+            {"ref": "#3", "title": "Agent's work", "url": f"{elsewhere}/pr/3", "run_id": RUN, "section": "Pull requests",
+             "status": "fail", "status_text": "CI: 1 of 2 checks failed",
+             "on_delete": {"plugin": "github", "action": "close-pr", "arg": "3", "ask": "Close #3 too?"}},
+            {"ref": "#2", "title": "Went in", "url": f"{elsewhere}/pr/2", "run_id": RUN,
+             "note": "Merged", "status": "done", "status_text": "Merged"},
+            {"ref": "#4", "title": "By hand", "url": f"{elsewhere}/pr/4", "branch": "fix/by-hand", "section": "Pull requests", "status": "ok", "status_text": "CI: 2 checks passed",
+             "on_delete": {"plugin": "github", "action": "close-pr", "arg": "4", "ask": "Close #4 too?"}}],
+        "lists": [
+        {"title": "Issues", "items": [{"ref": "#7", "title": "A bug", "url": f"{elsewhere}/issues/7",
+                                       "start": {"label": "Resolve", "task": "Fix issue #7 now"}}]}]}))
+
+    context = browser.new_context()
+    page = context.new_page()
+    answers = page.answers = []  # what to say to the "Close #3 too?" questions, in turn: yes if none left
+    asked = page.asked = []
+
+    def dialog(d):
+        if d.message.startswith("Close "):
+            asked.append(d.message)
+            return d.accept() if not answers or answers.pop(0) else d.dismiss()
+        d.accept()  # the "Stop …?" confirmations
+    page.on("dialog", dialog)
+    page.goto(base)
+    page.wait_for_selector("a .num")
+    page.evaluate("document.fonts.ready")  # the web fonts are in: nothing changes its width under a test that measures
+    page.actions = sandbox / "actions"
+    page.web_json = sandbox / "web.json"
+
+    def resume():
+        """A session of RUN, the way the PR's Resume button starts one."""
+        req = urllib.request.Request(base + "/api/sessions", json.dumps(
+            {"project": "proj", "kind": "resume", "run_id": RUN}).encode(), {"Content-Type": "application/json"})
+        s = json.load(urllib.request.urlopen(req))
+        page.wait_for_selector(".window")
+        return s
+    page.resume = resume
+    page.base, page.checkout = base, checkout
+
+    def publish(items):
+        """A plugin's source publishing `items` as `live` (dev-server's demo), written in one step."""
+        said = json.loads(page.web_json.read_text())
+        said["live"] = items
+        write_whole(page.web_json, json.dumps(said))
+    page.publish = publish
+    page.project, page.hold, page.commands = project, sandbox / "hold", sandbox / "commands"
+    yield page
+    context.close()
+    for s in json.load(urllib.request.urlopen(base + "/api/state"))["sessions"]:  # they would outlive the server
+        urllib.request.urlopen(urllib.request.Request(f"{base}/api/sessions/{s['id']}", method="DELETE"))
+    for _ in range(100):  # each one's folder goes once it has ended
+        if not any(tmp_path.glob(".local/state/claude-sandbox/sessions/*/meta.json")):
+            break
+        time.sleep(0.05)
+    proc.terminate()
+    proc.wait(10)
+    # The session daemon the server started outlives it, as it should: this test's goes with the test.
+    sys.path.insert(0, str(REPO / "src"))
+    from services.sandbox.host import client as session_client
+    session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
+    leave(env)  # and the polling service

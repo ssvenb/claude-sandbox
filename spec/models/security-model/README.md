@@ -2,7 +2,7 @@
 
 `security-model.smt2` models SECURITY.md's Security model (SPEC-46): the principles the sandbox's
 security rests on. It checks them together with area requirements that apply them, from sections that
-have models of their own: VIRT-04, PERM-10, TOK-18, GH-22, NB-06, NB-14, VM-73, SEC-38, SET-07, SET-11
+have models of their own: VIRT-04, PERM-10, TOK-18, GH-22, NB-06, NB-14, SEC-79, VM-73, SEC-38, SET-07, SET-11
 and DM-03. An area requirement that parts from a principle then fails the check as a contradiction. For
 example, a key that is not short-lived handed to the container contradicts SEC-10. An area requirement
 that only restates a principle for its own area is waived as a redundancy, with that reason.
@@ -39,8 +39,9 @@ stateDiagram-v2
     Container --> Boundary : the proxy's route rules, the Docker broker's checks, on the host (SEC-01)
     Container --> Outside : the forge's branch protection, what the token may do (SEC-06)
     Container --> CredFile : a short-lived credential, a run's token, the minted setup key, the agent's VM key (SEC-10, TOK-18, NB-14, VM-73)
-    Container --> CredHost : a long-lived key, a host token (hostTokens), the broker's VM key (SEC-09, SEC-10, SEC-23, GH-22, VM-73)
-    Container --> Stopped : netbird auth names a netbird-setup-key (NB-06)
+    Container --> CredFile : the AnyConnect session cookie, the one exception to short-lived (SEC-10, SEC-79)
+    Container --> CredHost : a long-lived key (an AnyConnect login among them), a host token (hostTokens), the broker's VM key (SEC-09, SEC-10, SEC-23, GH-22, VM-73)
+    Container --> Stopped : a NetBird service's auth names a netbird-setup-key (NB-06)
     Container --> Stopped : a route names a provider (SEC-38)
     Container --> Stopped : data-mounts with a project name empty, dot, dot-dot or holding a slash (DM-04)
     Container --> Hostile : files it writes, its output, its requests on a socket (SEC-08)

@@ -1,20 +1,25 @@
-; The small plugins' model (SPEC-45): one run of the sandbox with the ca-certs, netbird, agent-status,
+; The small plugins' model (SPEC-45): one run of the sandbox with the ca-certs, vpn, agent-status,
 ; data-mounts and virtualization plugins, each enabled or not: the checks their host stages make at the
 ; run's start, what the run's container then gets, and, as the run goes on, the agent's status changes,
-; the NetBird enrolment and the run's end. FORMAL_MODEL.md says how it is read.
+; the VPN services' connections and the run's end. FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is which of the plugins the run's configuration enables and their settings, what the host
-; has (the certificates directory, /dev/net/tun, Sysbox, /dev/kvm), what the NetBird management server
-; answers, and what happens in the run: the agent's last hook event and whether its terminal can be
-; written to, a change of a session's status the web UI sees, the enrolment, the Docker daemon's start,
-; the run's end. "Stop the run with an error message" is a stop: the run's container does not start.
+; has (the certificates directory, /dev/net/tun, openconnect, Sysbox, /dev/kvm), what the NetBird
+; management server and the AnyConnect server answer, and what happens in the run: the agent's last hook
+; event and whether its terminal can be written to, a change of a session's status the web UI sees, the
+; enrolment, the AnyConnect connection and the routes it declares, the Docker daemon's start, the run's
+; end. "Stop the run with an error message" is a stop at the start (`startup`): the run's container does
+; not start. AC-13's stop comes later, in the container before the agent starts (`in-container-stop`).
 
 (sections
   "REQUIREMENTS.md: Plugins › ca-certs"
-  "REQUIREMENTS.md: Plugins › netbird"
+  "REQUIREMENTS.md: Plugins › vpn"
+  "REQUIREMENTS.md: Plugins › vpn › NetBird"
+  "REQUIREMENTS.md: Plugins › vpn › AnyConnect"
   "REQUIREMENTS.md: Plugins › agent-status"
   "REQUIREMENTS.md: Plugins › data-mounts"
   "REQUIREMENTS.md: Plugins › virtualization"
+  "SECURITY.md: Plugins › vpn"
   "SECURITY.md: Plugins › virtualization")
 
 ; --- the situation: ca-certs ---------------------------------------------------------------------------------
@@ -23,11 +28,20 @@
 (declare-const ca-dir-ok Bool)       ; its certificates directory is a directory with a file openssl reads as a certificate
 (declare-const ca-junk Bool)         ; … and a file openssl reads as none
 
-; --- the situation: netbird ----------------------------------------------------------------------------------
+; --- the situation: vpn ---------------------------------------------------------------------------------------
 
-(declare-const nb Bool)              ; the run's configuration switches netbird on
+(declare-const vpn Bool)             ; `.plugins["vpn"].services` lists one or more services: the plugin runs
+(declare-const bad-entry Bool)       ; an entry of no known `type`, or a second of one type (VPN-03)
+(declare-const auth-bad Bool)        ; a service's `auth` names no authentication, or one of a type it does not take (VPN-04)
+(declare-const old-section Bool)     ; the project file has a `.plugins["netbird"]` (VPN-07)
 (declare-const tun Bool)             ; the host has /dev/net/tun
-(declare-datatype NbAuth ((a-pat) (a-key)))   ; NB_AUTH's type: a netbird-pat or a netbird-setup-key
+(declare-const nb Bool)              ; a NetBird service is listed
+(declare-const ac Bool)              ; an AnyConnect service is listed
+(assert (=> (or nb ac bad-entry auth-bad) vpn))
+
+; --- the situation: the NetBird service -----------------------------------------------------------------------
+
+(declare-datatype NbAuth ((a-pat) (a-key)))   ; the NetBird service's `auth` type: a netbird-pat or a netbird-setup-key
 (declare-const nb-auth NbAuth)
 (declare-const groups-ok Bool)       ; `groups` is a list of one or more group names or IDs
 (declare-const expiry-ok Bool)       ; `keyExpiry` is a whole number from 60 to 86400
@@ -40,6 +54,20 @@
 (assert (=> (not (= nb-auth a-pat)) (and groups-ok expiry-ok server-ok)))   ; a setup key asks no server
 (define-fun minted () Bool (and pat tun groups-ok expiry-ok server-ok))      ; the run's setup key is minted
 (assert (=> delete-fails (and minted run-ends)))
+
+; --- the situation: the AnyConnect service --------------------------------------------------------------------
+
+(declare-const ac-server-ok Bool)    ; `server` is a host name (optionally with a :port) or an https:// URL
+(declare-const ac-lists-ok Bool)     ; every `routes` entry is a CIDR network but a default route, every `domains` entry a domain name
+(declare-const openconnect Bool)     ; the host has openconnect
+(declare-datatype Login ((l-ok) (l-more) (l-failed)))   ; the host's login: done, the server asks for more, failed
+(declare-const ac-login Login)
+(declare-const ac-connect-fails Bool)   ; the container fails to connect on the session
+(declare-const ac-split Bool)        ; the server declares a split-include network other than a default route
+(declare-const ac-routes Bool)       ; the service's `routes` is not empty
+(declare-const logout-fails Bool)    ; the host's logout at the run's end fails
+
+(assert (=> (not ac) (and ac-server-ok ac-lists-ok openconnect (= ac-login l-ok) (not ac-routes))))
 
 ; --- the situation: agent-status -----------------------------------------------------------------------------
 
@@ -73,17 +101,25 @@
 
 ; --- the run --------------------------------------------------------------------------------------------------
 
-; Where the run stops at its start: CA-04, NB-06..NB-10, VIRT-03, VIRT-06.
+; Where the run stops at its start: CA-04, VPN-03, VPN-04, VPN-06, NB-06, NB-08..NB-10, AC-02, AC-06, AC-07,
+; AC-12, AC-17, VIRT-03, VIRT-06.
 (define-fun stops () Bool
   (or (and ca (not ca-dir-ok))
-      (and nb (not tun))
+      bad-entry
+      auth-bad
+      (and vpn (not tun))
       (and nb (= nb-auth a-key))
+      (and ac (or (not ac-server-ok) (not ac-lists-ok) (not openconnect) (not (= ac-login l-ok))))
       (and pat (or (not groups-ok) (not expiry-ok) (not server-ok)))
       (and docker (not sysbox))
       (and kvm (not kvm-dev))))
 (define-fun up () Bool (not stops))   ; the run's container starts
 
 (assert (=> enrol-fails (and nb up)))
+(assert (=> ac-connect-fails (and ac up)))
+(define-fun ac-connected () Bool (and ac up (not ac-connect-fails)))
+(define-fun ac-full () Bool (and (not ac-split) (not ac-routes)))     ; nothing to route but a full tunnel (AC-13)
+(assert (=> logout-fails (and ac up run-ends)))
 (assert (=> dockerd-fails up))
 (assert (=> (not up) (and (= hook h-none) (= change sc-none))))
 
@@ -104,6 +140,25 @@
 (outcome nb-run (goes-on) false)                         ; the run after a failed enrolment
 (outcome teardown (key-and-peers) false)                 ; what the host deletes at the run's end
 (outcome teardown-failure (warn-go-on) false)            ; what a failed deletion does
+
+(outcome services (each-on-its-own) false)               ; how the plugin connects its services
+(outcome tun-device (added) false)                       ; NET_ADMIN and /dev/net/tun in the container
+(outcome old-section-read (never) false)                 ; a project file's .plugins["netbird"]
+(outcome ac-connect (attempted) false)                   ; the container's AnyConnect connection
+(outcome ac-login-made (before-container) false)         ; the host's login to the server
+(outcome login-in-container (never) false)               ; whether the AnyConnect username and password enter it
+(outcome password-sent-to (server-alone) false)          ; where the password goes, and on no command line
+(outcome cookie-in (credentials-file) false)             ; how the session's cookie reaches the container
+(outcome ac-server (fingerprint-pinned) false)           ; which server the container connects to
+(outcome ac-routing (split-only) false)                  ; what goes through the tunnel
+(outcome ac-dns (split-only) false)                      ; which names the VPN's DNS resolves
+(outcome in-container-stop (stops) false)                ; the run stops in the container before the agent starts
+(outcome ac-tunnel (disconnected) false)                 ; the tunnel of a full-tunnel server with no routes
+(outcome ac-brief (routed unreachable) (and ac up (not (and ac-connected ac-full)))) ; what the agent is told of the VPN
+(outcome ac-run (goes-on) false)                         ; the run after a failed connection
+(outcome logout (session) false)                         ; what the host ends at the run's end
+(outcome logout-failure (warn-go-on) false)              ; what a failed logout does
+(outcome cookie-lifetime (beyond-24h-accepted) false)    ; SEC-79's exception to SEC-10
 
 (outcome ast-runs (no) false)                            ; agent-status for an agent other than claude
 (outcome terminal-var (working question idle) (and ast-on terminal-ok (not (= hook h-none)))) ; agent_status
@@ -129,23 +184,57 @@
 (clause CA-04@a7c096555da2 (and ca (not ca-dir-ok)) (startup stops))
 (clause CA-05@117ed3103f0d (and ca ca-junk) (non-certificate skipped-warned))
 
-; --- REQUIREMENTS.md: Plugins › netbird -------------------------------------------------------------------------
+; --- REQUIREMENTS.md: Plugins › vpn -----------------------------------------------------------------------------
 
-(not-modelled NB-01@001e34755b52 "off by default and for every agent: PLG-02 and PLG-08 in the configuration's model")
-(clause NB-02@dc3324dc332e (and nb up) (enrolment attempted))
-(clause NB-07@6f8f548a307a (and nb (not tun)) (startup stops))
-(clause NB-03@f21c1dd19ae0 (and pat up) (setup-key minted-single-use))
-(clause NB-08@6e6a8576af77 (and pat (not groups-ok)) (startup stops))
-(clause NB-09@87ac9d000ae2 (and pat (not expiry-ok)) (startup stops))
-(clause NB-10@173259847d40 (and pat (not server-ok)) (startup stops))
-(clause NB-04@6150c738a582 pat (pat-in-container never))
-(clause NB-11@f59f750e32cc pat (pat-sent-to api-alone))
-(clause NB-05@1bab070d7917 (and minted run-ends) (teardown key-and-peers))
-(clause NB-05@1bab070d7917 delete-fails (teardown-failure warn-go-on))
-(clause NB-06@151992a5d5e0 (and nb (= nb-auth a-key)) (startup stops))
-(clause NB-14@722989b47f1b (and minted up) (setup-key-in credentials-file))
-(clause NB-12@05001cd392a6 enrol-fails (nb-run goes-on) (nb-brief unreachable))
-(clause NB-13@bd61995183fe (and nb up (not enrol-fails)) (nb-brief peer-name))
+(not-modelled VPN-01@ced1b14d507b "when the plugin runs and for every agent: PLG-04, PLG-05 and PLG-08 in the configuration's model")
+(clause VPN-02@b8058456e359 (and vpn up) (services each-on-its-own))
+(clause VPN-03@332d806c5fad bad-entry (startup stops))
+(clause VPN-04@5e9a6582b774 auth-bad (startup stops))
+(clause VPN-05@ed7d99c0f0dc (and vpn up) (tun-device added))
+(clause VPN-06@6670a98ff250 (and vpn (not tun)) (startup stops))
+(clause VPN-07@9b0af954b2b9 old-section (old-section-read never))
+
+; --- REQUIREMENTS.md: Plugins › vpn › NetBird -------------------------------------------------------------------
+
+(clause NB-02@ccf832933fd8 (and nb up) (enrolment attempted))
+(clause NB-03@d5096f7a5706 (and pat up) (setup-key minted-single-use))
+(clause NB-08@9b330ae796a2 (and pat (not groups-ok)) (startup stops))
+(clause NB-09@2540e3b3ee75 (and pat (not expiry-ok)) (startup stops))
+(clause NB-10@95bf671e14d2 (and pat (not server-ok)) (startup stops))
+(clause NB-04@fbdff8744d34 pat (pat-in-container never))
+(clause NB-11@13730c9a4af5 pat (pat-sent-to api-alone))
+(clause NB-05@8d5123d5cdcd (and minted run-ends) (teardown key-and-peers))
+(clause NB-05@8d5123d5cdcd delete-fails (teardown-failure warn-go-on))
+(clause NB-06@0dbbb6a0a889 (and nb (= nb-auth a-key)) (startup stops))
+(clause NB-14@bee802236226 (and minted up) (setup-key-in credentials-file))
+(clause NB-12@4e1424f95f23 enrol-fails (nb-run goes-on) (nb-brief unreachable))
+(clause NB-13@43752123b9bb (and nb up (not enrol-fails)) (nb-brief peer-name))
+
+; --- REQUIREMENTS.md: Plugins › vpn › AnyConnect ----------------------------------------------------------------
+
+(clause AC-01@57ebe0c966fd (and ac up) (ac-connect attempted))
+(clause AC-02@40c7c4b3c2a5 (and ac (not ac-server-ok)) (startup stops))
+(clause AC-17@04ff4078fed0 (and ac (not openconnect)) (startup stops))
+(clause AC-03@39b988220085 (and ac up) (ac-login-made before-container))
+(clause AC-04@e8f344826909 ac (login-in-container never))
+(clause AC-05@34716ca35e8b ac (password-sent-to server-alone))
+(clause AC-06@c8d3bd109038 (and ac (= ac-login l-more)) (startup stops))
+(clause AC-07@c72c94c4c0de (and ac (= ac-login l-failed)) (startup stops))
+(clause AC-08@387f0b105dbf (and ac up) (cookie-in credentials-file))
+(clause AC-09@854de9472f9f (and ac up) (ac-server fingerprint-pinned))
+(clause AC-10@4c6a7b6f4361 ac-connected (ac-routing split-only))
+(clause AC-11@855edb4de1e2 ac-connected (ac-dns split-only))
+(clause AC-12@3a50dbc88d20 (and ac (not ac-lists-ok)) (startup stops))
+(clause AC-13@0a55524b414e (and ac-connected ac-full) (ac-tunnel disconnected) (in-container-stop stops))
+(clause AC-14@f244d9833a0d (and ac up ac-connect-fails) (ac-run goes-on) (ac-brief unreachable))
+(clause AC-15@922d69ec34a2 (and ac-connected (not ac-full)) (ac-brief routed))
+(clause AC-16@95031f4ad113 (and ac up run-ends) (logout session))
+(clause AC-16@95031f4ad113 logout-fails (logout-failure warn-go-on))
+
+; --- SECURITY.md: Plugins › vpn ---------------------------------------------------------------------------------
+
+(clause SEC-79@b39b6b89c267 (and ac up) (cookie-in credentials-file) (cookie-lifetime beyond-24h-accepted))
+(not-modelled SEC-80@ebb8d24bd119 "what the documentation says of an AnyConnect service: a standalone fact, cannot conflict")
 
 ; --- REQUIREMENTS.md: Plugins › agent-status --------------------------------------------------------------------
 
@@ -179,3 +268,7 @@
 ; --- SECURITY.md: Plugins › virtualization ----------------------------------------------------------------------
 
 (clause VIRT-04@38257186c5d3 (and docker up) (inside-limits none-relied-on))
+
+; --- waivers --------------------------------------------------------------------------------------------------
+
+(waive redundancy AC-08@387f0b105dbf "SEC-79 states the cookie's handover again, in SECURITY.md, as the exception to SEC-10; kept so the two cannot part")

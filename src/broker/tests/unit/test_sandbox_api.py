@@ -10,7 +10,7 @@ spec = importlib.util.spec_from_file_location("sandbox_api", Path(__file__).reso
 api = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(api)
 
-# What claude-sandbox sends: the run's sandbox with every plugin's part (netbird, permissions,
+# What claude-sandbox sends: the run's sandbox with every plugin's part (vpn, permissions,
 # the mounts), VS Code's container, dev-server's demo, vs-code's cleanup.
 SANDBOX = {"name": "sandbox-abc123", "image": "claude-agent:claude-1a2b", "interactive": True, "tty": True,
            "remove": True, "host_gateway": True, "features": ["tun", "kvm", "sysbox"],

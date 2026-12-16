@@ -1,11 +1,12 @@
-"""netbird's host side. The container gets only a setup key, which can do nothing but enrol a peer
-into the groups it was minted for — never the NetBird PAT, which can enumerate and manage every
-peer. The authentication NB_AUTH names (auth.json) must be a netbird-pat: the PAT, which stays here
-(NB-04), mints a key for this run alone (single-use, ephemeral, expiring after NB_KEY_EXPIRY
-seconds, joining .groups: NB-03), handed to the container in a file of its own,
-/run/credentials/netbird-setup-key (NB-14), and the exit hook deletes that key and the run's peer
-(NB-05). A netbird-setup-key (a key you made) is refused (NB-06): it would enter the container
-whole, where the agent could reuse it for as long as it is valid (SEC-09).
+"""The vpn plugin's NetBird service (a `"type": "netbird"` entry of .plugins["vpn"].services), host
+side. The container gets only a setup key, which can do nothing but enrol a peer into the groups it
+was minted for — never the NetBird PAT, which can enumerate and manage every peer. The service's
+`auth` must name a netbird-pat: the PAT, which stays here (NB-04), mints a key for this run alone
+(single-use, ephemeral, expiring after the service's keyExpiry seconds, joining its groups: NB-03),
+handed to the container in a file of its own, /run/credentials/netbird-setup-key (NB-14), and the
+exit hook deletes that key and the run's peer (NB-05). A netbird-setup-key (a key you made) is
+refused (NB-06): it would enter the container whole, where the agent could reuse it for as long as
+it is valid (SEC-09).
 
 A netbird-pat can manage every peer, key and policy of the account, so it never leaves this
 process: never in the stage's environment, never on a command line, never passed in. Teardown logs
@@ -16,7 +17,6 @@ ephemeral peer (NB-05; PLG-20's note).
 """
 import http.client
 import json
-import os
 import re
 import sys
 import urllib.error
@@ -24,90 +24,61 @@ import urllib.parse
 import urllib.request
 
 CLOUD_URL = "https://api.netbird.io"
-TUN = "/dev/net/tun"
 TIMEOUT = 30  # seconds a NetBird API call may take
 TOKEN = re.compile(r"[A-Za-z0-9_.-]+")  # what a NetBird token is made of
-TYPES = ("netbird-pat", "netbird-setup-key")
 CREDENTIAL = "netbird-setup-key"  # the run's key, as /run/credentials/<this> (NB-14)
+SERVICE = 'the netbird service of .plugins["vpn"].services'
 
 
-def register(api):
-    api.on_start(start)
+def check(run, service: dict, name: str, entry: dict) -> dict:
+    """The service's settings and its netbird-pat `name` (`entry`), checked before any service is
+    started: what start() takes. ValueError naming what is wrong (NB-06, NB-08, NB-09)."""
+    if entry.get("type") != "netbird-pat":
+        raise ValueError(f"the netbird service's auth '{name}' is a netbird-setup-key: a setup key you made would "
+                         "enter the container, where the agent could reuse it (SEC-09). Use a netbird-pat instead: "
+                         "the sandbox mints a single-use setup key for each run with it.")
+    key = text(entry.get("key"))
+    if not key:
+        raise ValueError(f"the netbird service's auth '{name}' lacks key.")
+    groups = service.get("groups")
+    if not isinstance(groups, list) or not groups or not all(isinstance(g, str) and g for g in groups):
+        raise ValueError(f"{SERVICE} needs groups: a list of the groups (names or IDs) the run's peer may join, "
+                         f"not {json.dumps(groups)}.")
+    expiry = service.get("keyExpiry", 600)
+    if expiry is None:
+        expiry = 600
+    if isinstance(expiry, bool) or not isinstance(expiry, int) or not 60 <= expiry <= 86400:
+        raise ValueError(f"the keyExpiry of {SERVICE} must be a whole number of seconds from 60 to 86400, "
+                         f"not {json.dumps(expiry)}.")
+    hostname = service.get("hostname")
+    if hostname in (None, ""):
+        if not run.env.get("RUN_ID"):
+            raise ValueError("RUN_ID: parameter null or not set")
+        hostname = f"sandbox-{run.env['RUN_ID']}"
+    if not isinstance(hostname, str):
+        raise ValueError(f"the hostname of {SERVICE} must be a peer name, not {json.dumps(hostname)}.")
+    return {"name": name, "key": key, "managementUrl": text(entry.get("managementUrl")), "groups": groups,
+            "expiry": expiry, "peer": hostname}
 
 
-def start(run):
-    # WireGuard needs a tun device and the capability to configure interfaces and routes. Bridge
-    # networking is deliberately kept (never --network host), so the peer lives in the container's
-    # own netns and cannot see the host's mesh traffic.
-    if not os.path.exists(TUN):
-        run.die(f"netbird needs {TUN} on the host (load the 'tun' kernel module).")
-    run.pass_feature("tun")
-    try:
-        kind, key, management_url = read_auth(run.env)
-    except ValueError as e:
-        run.die(str(e))
-    # Peer name, as root-init.sh names it: traceable back to this run, and what the teardown deletes.
-    if not run.env.get("NB_HOSTNAME") and not run.env.get("RUN_ID"):
-        run.die("RUN_ID: parameter null or not set")
-    peer = run.env.get("NB_HOSTNAME") or f"sandbox-{run.env['RUN_ID']}"
-
-    if kind != "netbird-pat":
-        run.die(f"authentication '{run.env.get('NB_AUTH', '')}' is a netbird-setup-key: a setup key you made would "
-                "enter the container, where the agent could reuse it (SEC-09). Use a netbird-pat instead: the "
-                "sandbox mints a single-use setup key for each run with it.")
-    expiry = run.env.get("NB_KEY_EXPIRY") or "600"
-    try:
-        api = Api(management_url, key, run.env.get("NB_AUTH", ""))
-        key_id, setup_key = mint_setup_key(api, run.config(".groups", []), expiry, peer)
-    except ValueError as e:
-        run.die(str(e))
+def start(run, checked: dict) -> None:
+    """The run's setup key minted (NB-03), handed to the container in /run/credentials (NB-14), its
+    teardown registered (NB-05). ValueError naming what failed (NB-10)."""
+    api = Api(checked["managementUrl"], checked["key"], checked["name"])
+    peer, expiry = checked["peer"], checked["expiry"]
+    key_id, setup_key = mint_setup_key(api, checked["groups"], expiry, peer)
     run.on_exit(lambda: teardown(api, key_id, peer))
     print(f"🔑 NetBird: setup key minted for peer {peer} (single-use, ephemeral, {expiry}s)", flush=True)
     # In a file of its own, never a variable (NB-14). It is single-use: the refresh writes the same key again.
     run.register_credential(CREDENTIAL, 86400, lambda: setup_key)
     # Self-hosted management server; unset means NetBird Cloud.
-    if management_url:
-        run.pass_value("NB_MANAGEMENT_URL", management_url)
+    if checked["managementUrl"]:
+        run.pass_value("NB_MANAGEMENT_URL", checked["managementUrl"])
     run.pass_value("NB_HOSTNAME", peer)
 
 
 def warn(text: str) -> None:
-    print(f"⚠️  netbird: {text}", file=sys.stderr, flush=True)
-
-
-# --- the authentication -----------------------------------------------------------------------------
-
-def read_auth(env) -> tuple:
-    """The entry NB_AUTH names, from auth.json in SANDBOX_SETTINGS_DIR (AUTH-19, AUTH-24) — this setting fills no variables (it takes
-    two types), so the plugin reads the entry itself: (type, key, managementUrl). ValueError naming
-    what is wrong (AUTH-05: a file others may read is not used)."""
-    name = env.get("NB_AUTH", "")
-    if not env.get("SANDBOX_SETTINGS_DIR"):
-        raise ValueError(f"NB_AUTH={name}, but SANDBOX_SETTINGS_DIR is not set: there are no authentications to read.")
-    file = os.path.join(env["SANDBOX_SETTINGS_DIR"], "auth.json")
-    if not os.access(file, os.R_OK):
-        raise ValueError(f"NB_AUTH={name}, but there are no authentications at '{file}'.")
-    if os.stat(file).st_mode & 0o077:
-        raise ValueError(f"authentications '{file}' hold keys and tokens: make the file readable by you alone (chmod 600 {file}).")
-    try:
-        with open(file) as f:
-            entries = json.load(f)
-        if not isinstance(entries, dict):
-            raise ValueError
-    except (ValueError, OSError):
-        raise ValueError(f"authentications '{file}' are not valid JSON.") from None
-    entry = entries.get(name)
-    if entry is None or entry is False:
-        raise ValueError(f"no authentication '{name}' in {file}.")
-    kind = entry.get("type") if isinstance(entry, dict) else None
-    kind = text(kind)
-    if kind not in TYPES:
-        raise ValueError(f"authentication '{name}' in {file} is a {kind or 'entry without a type'}, "
-                         "not a netbird-pat or a netbird-setup-key.")
-    key = text(entry.get("key"))
-    if not key:
-        raise ValueError(f"authentication '{name}' in {file} lacks key.")
-    return kind, key, text(entry.get("managementUrl"))
+    print(f"⚠️  vpn: netbird: {text}", file=sys.stderr, flush=True)
 
 
 def text(value) -> str:
@@ -168,13 +139,9 @@ class Api:
             raise ApiError(f"{method} {path}: its answer is not JSON") from None
 
 
-def mint_setup_key(api: Api, groups, expiry: str, name: str) -> tuple:
+def mint_setup_key(api: Api, groups: list, expiry: int, name: str) -> tuple:
     """This run's key: (its id, the key), single-use, ephemeral, expiring after `expiry` seconds,
-    joining `groups` (names or IDs) alone. ValueError naming what is wrong."""
-    if not re.fullmatch(r"[0-9]+", expiry) or not 60 <= int(expiry) <= 86400:
-        raise ValueError(f"NB_KEY_EXPIRY must be 60 to 86400 seconds, not '{expiry}'.")
-    if not isinstance(groups, list) or not groups or not all(isinstance(g, str) and g for g in groups):
-        raise ValueError("a netbird-pat needs .plugins[\"netbird\"].groups: the groups (names or IDs) the run's peer may join.")
+    joining `groups` (names or IDs, check()'s) alone. ValueError naming what is wrong."""
     # The key takes group IDs; the setting takes either, as the dashboard shows them.
     try:
         found = api("GET", "/groups")
@@ -190,7 +157,7 @@ def mint_setup_key(api: Api, groups, expiry: str, name: str) -> tuple:
     if no_id:
         raise ValueError(f"the group {', '.join(no_id)} at {api.base} has no id.")
     ids = sorted({g["id"] for g in found if g.get("id") in groups or g.get("name") in groups}, key=str)
-    body = {"name": name, "type": "one-off", "expires_in": int(expiry), "auto_groups": ids, "usage_limit": 1,
+    body = {"name": name, "type": "one-off", "expires_in": expiry, "auto_groups": ids, "usage_limit": 1,
             "ephemeral": True}
     try:
         created = api("POST", "/setup-keys", body)

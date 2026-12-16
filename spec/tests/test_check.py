@@ -355,10 +355,13 @@ def test_spec_45_the_small_plugins_model_names_the_small_plugins_sections():
     assert not errors
     assert [f"{f}: {h}" for f, h, _ in m.sections] == [
         "REQUIREMENTS.md: Plugins › ca-certs",
-        "REQUIREMENTS.md: Plugins › netbird",
+        "REQUIREMENTS.md: Plugins › vpn",
+        "REQUIREMENTS.md: Plugins › vpn › NetBird",
+        "REQUIREMENTS.md: Plugins › vpn › AnyConnect",
         "REQUIREMENTS.md: Plugins › agent-status",
         "REQUIREMENTS.md: Plugins › data-mounts",
         "REQUIREMENTS.md: Plugins › virtualization",
+        "SECURITY.md: Plugins › vpn",
         "SECURITY.md: Plugins › virtualization",
     ]
 

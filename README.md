@@ -72,6 +72,18 @@ How it works, how to configure it, its plugins, agents, web UI and security mode
 
 ## Release notes
 
+- **The netbird plugin is now the vpn plugin**, with a NetBird and a Cisco AnyConnect service. A
+  project's `.plugins["netbird"]` is no longer read, nor migrated: **move its settings by hand** into
+  a service of `.plugins["vpn"].services`, e.g.
+  `{"plugins": {"vpn": {"services": [{"type": "netbird", "auth": "mesh", "groups": ["sandboxes"]}]}}}`
+  (`auth`, `groups`, `keyExpiry` and `hostname` as before). An AnyConnect service
+  (`{"type": "anyconnect", "auth": "thm", "server": "vpn.thm.de", "routes": [...], "domains": [...]}`,
+  its `auth` an `anyconnect-password` with your username and password) logs in on the host, which
+  needs `openconnect`, and routes only the server's split-include networks and your `routes` through
+  the VPN. **Its session cookie enters the container**: the agent can reuse it, inside the container
+  or out of it, for as long as the server keeps the session valid, which may be beyond the run (where
+  the host could not log it out) and beyond 24 hours. List an AnyConnect service only for a VPN you
+  would let the agent use in your name.
 - **The session daemon is under `HOME` alone** (#381): its socket and the folders of the sessions it
   holds are now always in `$HOME/.local/state/claude-sandbox/sessions`, whatever `XDG_STATE_HOME`
   says, so every process with your `HOME` (run.sh, the web UI, the orchestrator service, a run's

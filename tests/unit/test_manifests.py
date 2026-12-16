@@ -501,10 +501,11 @@ def test_this_projects_demo_setup_writes_a_demo_of_its_own_layers(checked, tmp_p
 
 def test_the_plugins_run_by_their_settings_are_those_with_settings_to_say_so():
     """Git workspace and the authentication methods run once a project group or a role sets them up;
-    permissions, Docker and KVM, project setup and the proxy once one of their settings is set (a
-    switch on, a route): none of them has a switch of its own."""
+    permissions, Docker and KVM, project setup, the proxy and the VPNs once one of their settings is
+    set (a switch on, a route, a service): none of them has a switch of its own."""
     by = {p.parent.name for p in REPO.glob("plugins/*/plugin.json") if json.loads(p.read_text()).get("enabledBy") == "settings"}
-    assert by == {"git-workspace", "token-auth", "permissions", "virtualization", "project-setup", "upstream-proxy"}
+    assert by == {"git-workspace", "token-auth", "permissions", "virtualization", "project-setup", "upstream-proxy",
+                  "vpn"}
     for name in by:
         assert json.loads((REPO / f"plugins/{name}/plugin.json").read_text())["settings"], name
 

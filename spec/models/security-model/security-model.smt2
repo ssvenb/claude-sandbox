@@ -47,12 +47,13 @@
 ; key to a VM and the broker's own (VM-73), and the long-lived keys SEC-09 names: the GitHub App's private
 ; key, a service account's credentials, a route's credential and deepseek's API key (the proxies' keys),
 ; Claude's and Copilot's logins, the user's MCP servers' OAuth tokens, a NetBird PAT and a setup key the
-; user made. And any other: one handed to the container that stops working within 24 hours, and a key
+; user made, an AnyConnect username and password. The AnyConnect session cookie of the host's login (AC-08),
+; which the server may keep valid beyond 24 hours: SEC-10's one deliberate exception (SEC-79). And any other: one handed to the container that stops working within 24 hours, and a key
 ; that does not, which no area requirement names yet (the principles alone speak of them).
 (declare-datatype Cred ((k-none) (k-run-token) (k-host-token) (k-nb-minted) (k-vm-agent-key)
                         (k-vm-broker-key) (k-app-key) (k-sa-cred) (k-route-cred) (k-deepseek-key)
                         (k-claude-login) (k-copilot-login) (k-mcp-oauth) (k-nb-pat) (k-nb-user-key)
-                        (k-other-short) (k-other-key)))
+                        (k-ac-login) (k-ac-cookie) (k-other-short) (k-other-key)))
 (declare-const cred Cred)
 
 ; Short-lived: stops working on its own within 24 hours or after its single use (SEC-10): a token (1 hour),
@@ -62,12 +63,14 @@
   (or (= cred k-run-token) (= cred k-host-token) (= cred k-nb-minted) (= cred k-vm-agent-key)
       (= cred k-other-short)))
 (define-fun for-container () Bool
-  (or (= cred k-run-token) (= cred k-nb-minted) (= cred k-vm-agent-key) (= cred k-other-short)))
+  (or (= cred k-run-token) (= cred k-nb-minted) (= cred k-vm-agent-key) (= cred k-other-short)
+      (= cred k-ac-cookie)))
+(define-fun exception () Bool (= cred k-ac-cookie))   ; handed over though not short-lived (SEC-79)
 (define-fun long-lived () Bool
   (or (= cred k-app-key) (= cred k-sa-cred) (= cred k-route-cred) (= cred k-deepseek-key)
       (= cred k-claude-login) (= cred k-copilot-login) (= cred k-mcp-oauth) (= cred k-nb-pat)
-      (= cred k-nb-user-key)))
-(define-fun nb-user-key () Bool (= cred k-nb-user-key))   ; netbird's `auth` names a netbird-setup-key
+      (= cred k-nb-user-key) (= cred k-ac-login)))
+(define-fun nb-user-key () Bool (= cred k-nb-user-key))   ; a NetBird service's `auth` names a netbird-setup-key
 
 ; --- the situation: code the host might run ---------------------------------------------------------------
 
@@ -171,10 +174,10 @@
 (clause SEC-30@cba9bbb55def (and (= code x-checkout) (= caller c-poll-call)) (process own-per-call))
 
 ; Credentials.
-(clause SEC-09@35433cde82e8 long-lived (in-container no))
-(clause SEC-10@eb0ad64d6e8c for-container (in-container credentials-file))
-(clause SEC-10@eb0ad64d6e8c (and (not short-lived) (not (= cred k-none))) (in-container no))
-(clause SEC-23@157b4209332f (and (not short-lived) (not (= cred k-none))) (kept-in host-process))
+(clause SEC-09@3643235ff0d0 long-lived (in-container no))
+(clause SEC-10@ddc2d8bdbefd for-container (in-container credentials-file))
+(clause SEC-10@ddc2d8bdbefd (and (not short-lived) (not exception) (not (= cred k-none))) (in-container no))
+(clause SEC-23@c167bdb4fc88 (and (not short-lived) (not exception) (not (= cred k-none))) (kept-in host-process))
 
 ; The agent's home copy.
 (clause SEC-13@1f192b6db1ce (and home-agent home-on) (home per-run-copy) (home-credentials left-out))
@@ -201,8 +204,9 @@
 ; Credentials (SEC-09, SEC-10).
 (clause TOK-18@e7a55a21bf38 (= cred k-run-token) (in-container credentials-file) (cred-dir user-only))
 (clause GH-22@f0a5465484bf (= cred k-host-token) (in-container no))
-(clause NB-06@151992a5d5e0 nb-user-key (startup stops) (in-container no))
-(clause NB-14@722989b47f1b (= cred k-nb-minted) (in-container credentials-file))
+(clause NB-06@0dbbb6a0a889 nb-user-key (startup stops) (in-container no))
+(clause NB-14@bee802236226 (= cred k-nb-minted) (in-container credentials-file))
+(clause SEC-79@b39b6b89c267 exception (in-container credentials-file))
 (clause VM-73@ccd5eb88fce4 (= cred k-vm-agent-key) (in-container credentials-file))
 (clause VM-73@ccd5eb88fce4 (= cred k-vm-broker-key) (in-container no))
 
@@ -221,10 +225,11 @@
 ; --- waivers: area requirements that restate a principle for their area ------------------------------------
 
 (waive redundancy SEC-06@fa5911d8283c "its branch guard clause is SEC-03 for the branch guard; kept so that SEC-06 and SEC-03 cannot part")
-(waive redundancy SEC-09@35433cde82e8 "SEC-10's 'only' keeps every credential that is not short-lived out; SEC-09 names the long-lived ones, kept so that a key named there cannot be made short-lived by the model alone")
+(waive redundancy SEC-09@3643235ff0d0 "SEC-10's 'only' keeps every credential that is not short-lived out; SEC-09 names the long-lived ones, kept so that a key named there cannot be made short-lived by the model alone")
 (waive redundancy VIRT-04@38257186c5d3 "SEC-03 for a run with Docker on, in virtualization's own section; kept so the two cannot part")
 (waive redundancy PERM-10@82f84bd3d215 "SEC-03 for the permissions plugin's grants, in its own section; kept so the two cannot part")
-(waive redundancy NB-14@722989b47f1b "SEC-10 for the netbird plugin's minted setup key, in its own section; kept so the two cannot part")
+(waive redundancy NB-14@bee802236226 "SEC-10 for the vpn plugin's minted NetBird setup key, in its own section; kept so the two cannot part")
+(waive redundancy SEC-79@b39b6b89c267 "SEC-10 names its own exception; SEC-79 states it in the vpn plugin's section, kept so the two cannot part")
 (waive redundancy VM-73@ccd5eb88fce4 "SEC-10 for the gcp-vm plugin's two SSH keys, in its own section; kept so the two cannot part")
 (waive redundancy SET-07@a59f1fa95e8c "where homeMount is on, SEC-13 for claude's home, in the settings' own section; kept so the two cannot part")
 (waive redundancy SET-11@402652e29ecc "where homeMount is on, SEC-13 for copilot's home, in the settings' own section; kept so the two cannot part")

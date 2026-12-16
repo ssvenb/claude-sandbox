@@ -1,8 +1,9 @@
 # shellcheck shell=sh
-# Root stage: bring this sandbox's own NetBird client up before the agent starts; creating the
-# WireGuard interface needs root. The setup key the host minted for this run (single-use, ephemeral,
-# expiring, limited to the configured groups) is in a file of its own in /run/credentials, never in
-# a variable (NB-14), so it sits in no environment, to be printed or committed by mistake.
+# The vpn plugin's NetBird service, root stage (sourced by root-init.sh): bring this sandbox's own
+# NetBird client up before the agent starts; creating the WireGuard interface needs root. The setup
+# key the host minted for this run (single-use, ephemeral, expiring, limited to the configured
+# groups) is in a file of its own in /run/credentials, never in a variable (NB-14), so it sits in no
+# environment, to be printed or committed by mistake.
 
 # Peer name in the dashboard: traceable back to this run. DNS-safe, like RUN_ID.
 NB_PEER_NAME="${NB_HOSTNAME:-sandbox-${RUN_ID:-$(openssl rand -hex 3)}}"

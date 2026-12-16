@@ -240,7 +240,7 @@
 (clause PLG-03@46393ec04216 (and (not by-settings) (= sw sw-bad)) (run refused) (plugin off))
 (clause PLG-04@5d8f202c936d (and by-settings configured (= sw sw-unset) (not (= ra ra-other))) (plugin runs))
 (clause PLG-43@4e0f6f88bcc1 (and by-settings (not (= sw sw-unset))) (run refused) (plugin off))
-(not-modelled PLG-05@35e5475c8a25 "which plugins PLG-04 and PLG-02 apply to: the situation's by-settings, from the manifests")
+(not-modelled PLG-05@b0dcf7539bba "which plugins PLG-04 and PLG-02 apply to: the situation's by-settings, from the manifests")
 (not-modelled PLG-06@b54ce19220d3 "what the project's form saves: no outcome of a run")
 (not-modelled PLG-07@f9f33e69f1ca "what the project's form shows: no outcome of a run")
 (clause PLG-08@e8c7d49dc7a8 (and switched-on (= ra ra-other)) (plugin off))

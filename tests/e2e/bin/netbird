@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stands in for the NetBird client: the daemon is just its socket, `up` records its arguments and
+# Stands in for the NetBird client (the vpn plugin's NetBird service): the daemon is just its socket, `up` records its arguments and
 # succeeds unless E2E_NETBIRD_FAIL is set.
 case "$1" in
   service)

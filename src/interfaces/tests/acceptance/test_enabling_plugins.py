@@ -98,6 +98,7 @@ def test_PLG_04_a_setting_of_the_groups_file_runs_it_too(configured):
     ("git-workspace", {"baseBranch": None, "repo": " \t"}),
     ("upstream-proxy", {"routes": []}),
     ("project-setup", {"apt": [], "npm": []}),
+    ("vpn", {"services": []}),
 ])
 def test_PLG_04_settings_given_only_empty_values_run_nothing(configured, plugin, settings):
     """PLG-04: null, "" or only blanks, [] or {}: no value; the plugin does not run."""
@@ -123,12 +124,14 @@ def test_PLG_43_an_empty_switch_on_a_settings_enabled_plugin_is_no_matter(config
     assert "permissions" in ran(configured.run("--project", "p"))
 
 
-SETTINGS_ENABLED = {"git-workspace", "token-auth", "permissions", "virtualization", "project-setup", "upstream-proxy"}
+SETTINGS_ENABLED = {"git-workspace", "token-auth", "permissions", "virtualization", "project-setup", "upstream-proxy",
+                    "vpn"}
 
 
-def test_PLG_05_these_six_are_enabled_by_their_settings_every_other_plugin_by_its_switch(configured):
+def test_PLG_05_these_seven_are_enabled_by_their_settings_every_other_plugin_by_its_switch(configured):
     """PLG-05: a run with a setting of every other shipped plugin set (its first) but no switch runs
-    none of them; each of the six, given only `enabled: true`, is refused for having no switch."""
+    none of them; each of the seven (vpn by a service, VPN-01), given only `enabled: true`, is refused
+    for having no switch."""
     shipped = sorted(p.parent.name for p in (REPO / "plugins").glob("*/plugin.json"))
     others = [name for name in shipped if name not in SETTINGS_ENABLED]
     assert others, shipped

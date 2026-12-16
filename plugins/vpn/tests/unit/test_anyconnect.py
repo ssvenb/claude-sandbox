@@ -2,7 +2,6 @@
 (anyconnect.py); openconnect's script (anyconnect-script.sh: the split routes and split DNS), the root
 stage (anyconnect-root.sh) and the briefing."""
 import json
-import os
 import re
 import subprocess
 
@@ -342,7 +341,7 @@ def test_AC_01_AC_09_the_root_stage_connects_on_the_cookie_to_the_pinned_server(
     done.ok()
     assert stdin == "c00kie-1\n" and not any("c00kie" in a for a in argv)
     assert argv == ["--protocol=anyconnect", "--non-inter", "--cookie-on-stdin", "--servercert", "pin-sha256:AbC=",
-                    "--resolve", "vpn.example:10.0.0.1", "--script", "/opt/plugins/vpn/container/anyconnect-script.sh",
+                    "--resolve", "vpn.example:10.0.0.1", "--script", "/bin/sh /opt/plugins/vpn/container/anyconnect-script.sh",
                     "--pid-file", argv[argv.index("--pid-file") + 1], "--background", "--", "https://vpn.example/"]
     assert "CONNECTED=1 ROUTED=10.20.0.0/16" in done.out
 
@@ -385,6 +384,15 @@ def test_the_root_stage_runs_each_service_listed(sb, tmp_path):
     assert done.out == "ran anyconnect\nran netbird\n"
 
 
-def test_the_script_is_executable():
-    """openconnect runs its --script as a program."""
-    assert os.access(REPO / "plugins/vpn/container/anyconnect-script.sh", os.X_OK)
+def test_the_script_runs_read_only_as_the_image_ships_it(rooted, tmp_path):
+    """openconnect runs its --script with `/bin/sh -c`; in the image the script is mode 444 (only a
+    plugin's bin/ is executable), so what the root stage passes must run it all the same."""
+    _, argv, _ = rooted()
+    plugin = tmp_path / "plugin"
+    (plugin / "container").mkdir(parents=True)
+    copy = plugin / "container/anyconnect-script.sh"
+    copy.write_text("echo ran\n")
+    copy.chmod(0o444)
+    command = argv[argv.index("--script") + 1].replace("/opt/plugins/vpn", str(plugin))
+    done = subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True, timeout=30)
+    assert (done.returncode, done.stdout) == (0, "ran\n"), done.stderr

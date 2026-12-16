@@ -168,6 +168,19 @@ def test_an_anyconnect_service_that_cannot_connect_still_boots(image):
     assert "failed to connect to the AnyConnect VPN at vpn.example" in b.briefing and "10.99.0.0/16" in b.briefing
 
 
+def test_openconnects_script_runs_as_the_image_ships_it(image):
+    """openconnect runs the --script the AnyConnect root stage passes with `/bin/sh -c`: under the
+    image's permissions (a plugin's files 444 but bin/'s) it must still run (exit 0, not 126)."""
+    probe = r"""cmd=$(sed -n 's/.*--script "\([^"]*\)".*/\1/p' /opt/plugins/vpn/container/anyconnect-root.sh)
+PLUGIN_DIR=/opt/plugins/vpn
+eval "cmd=\"$cmd\""
+echo "cmd=$cmd"
+/bin/sh -c "$cmd" >/dev/null 2>&1; echo "exit=$?"
+"""
+    out = boot(image, "", probe).out
+    assert "exit=0" in out and "cmd=/bin/sh /opt/plugins/vpn/container/anyconnect-script.sh" in out, out
+
+
 GIT_PROBE = ("cd /workspace; git rev-parse --abbrev-ref HEAD; git config user.name; git config user.email; "
              "git log -1 --format=%s; stat -c %U .")
 

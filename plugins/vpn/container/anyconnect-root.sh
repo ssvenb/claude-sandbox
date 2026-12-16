@@ -6,6 +6,8 @@
 # (AC-09). anyconnect-script.sh, openconnect's script in place of the stock vpnc-script, routes only
 # the server's split-include networks and the service's routes through the tunnel (AC-10) and
 # resolves only the split-DNS domains and the service's domains through the server's DNS (AC-11).
+# openconnect runs --script with `/bin/sh -c`, and the image leaves files outside a plugin's bin/
+# read-only (444), so the script goes to /bin/sh rather than being run as a program.
 
 _vpn_ac_session=/run/credentials/anyconnect-session
 mkdir -p /run/vpn
@@ -19,7 +21,7 @@ if [ -n "$_vpn_ac_url" ] && [ -n "$_vpn_ac_fingerprint" ] \
    && sed -n 's/^COOKIE=//p' "$_vpn_ac_session" \
       | timeout 60 openconnect --protocol=anyconnect --non-inter --cookie-on-stdin \
           --servercert "$_vpn_ac_fingerprint" ${_vpn_ac_resolve:+--resolve "$_vpn_ac_resolve"} \
-          --script "$PLUGIN_DIR/container/anyconnect-script.sh" --pid-file /run/vpn/anyconnect.pid --background \
+          --script "/bin/sh $PLUGIN_DIR/container/anyconnect-script.sh" --pid-file /run/vpn/anyconnect.pid --background \
           -- "$_vpn_ac_url" >>/var/log/openconnect.log 2>&1; then
   if [ -f /run/vpn/anyconnect.full-tunnel ]; then
     # Nothing to route but everything (AC-13): disconnect, having routed nothing, and stop the run.

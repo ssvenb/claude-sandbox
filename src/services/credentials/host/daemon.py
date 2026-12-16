@@ -78,6 +78,17 @@ def check_data(data) -> bytes:
     return raw
 
 
+def with_stderr(e: Error, stderr: str) -> Error:
+    """A failed job's error with all it wrote to its standard error: that text where its first line
+    is the error's own (SVC-46), else the error's message followed by it; the error as it is where
+    the job wrote nothing."""
+    stderr = stderr.strip()
+    if not stderr:
+        return e
+    first = stderr.splitlines()[0].strip()
+    return Error(e.kind, stderr if first == e.message.strip() else f"{e.message}\n{stderr}")
+
+
 def contents(files) -> dict:
     """Each of a configuration's files (its catalog's `files`) and a digest of what it holds now, None
     where it cannot be read: what tells the configuration changed, however its files were written."""
@@ -250,8 +261,10 @@ class Credentials(Service):
             t.join()
         for d in declared:
             if d["name"] in failures:
-                e = failures[d["name"]]
-                raise Error(e.kind, f"{label(d['owner'])}: Could not mint credential '{d['name']}': {e.message}")
+                said = with_stderr(failures[d["name"]], "".join(told[d["name"]]))
+                where = f"{label(d['owner'])}: Could not mint credential '{d['name']}'"
+                # TOK-11: all the minter wrote to its standard error, its first line (SVC-46) first.
+                raise Error(said.kind, f"{where}:\n{said.message}" if "\n" in said.message else f"{where}: {said.message}")
         now = time.time()
         with found.lock:
             found.state["minted"] = True
@@ -346,7 +359,11 @@ class Credentials(Service):
             who = f"Plugin '{p['plugin']}'"
             argv = [*command, "view-provide", project, p["plugin"], type, which] if without_role else \
                 [*command, "provide", p["plugin"], type, which]
-            said = jobs.run(argv, env, wire.sign(f"plugin:{p['plugin']}{at}", self.key), PROVIDER_TIMEOUT, said=told)
+            before = len(told)
+            try:
+                said = jobs.run(argv, env, wire.sign(f"plugin:{p['plugin']}{at}", self.key), PROVIDER_TIMEOUT, said=told)
+            except Error as e:  # all it wrote to its stderr, for the mint that asked (TOK-11, PLG-36)
+                raise with_stderr(e, "".join(told[before:])) from None
             try:
                 token, reuse = tokens.answer(who, type, which, said)
             except ValueError as e:

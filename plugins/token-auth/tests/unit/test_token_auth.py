@@ -220,11 +220,17 @@ def test_what_a_minter_warns_of_is_shown_at_startup(hosted, root, sb, capfd):
     assert capfd.readouterr().err.count("⚠️  lacks checks: read") == 1  # the job's stderr: the service passes it on
 
 
-def test_a_failing_gcp_mint_fails_with_what_the_minter_said(root, sb):
-    """TOK-11: its first line is what the credentials service stops the run with (SVC-46)."""
-    (root / "token-auth/gcp-service-account/mint.py").write_text('#!/bin/sh\necho "mint-gcp-token: no Google login" >&2\nexit 1\n')
-    with pytest.raises(RuntimeError, match="^mint-gcp-token: no Google login$"):
-        gcp_minted(root, sb, GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA)
+def test_a_failing_gcp_mint_stops_the_run_with_what_the_minter_said(hosted, root, sb):
+    """TOK-11: the run stops with all the minter wrote to its standard error, its first line the
+    credentials service's answer (SVC-46)."""
+    (root / "token-auth/gcp-service-account/mint.py").write_text(
+        '#!/bin/sh\necho "mint-gcp-token: no Google login" >&2\necho "run gcloud auth login" >&2\nexit 1\n')
+    sb.own_checkout(plugins_dir=root)  # the mint job runs from the test's own checkout (SEC-28)
+    s = hosted("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA)
+    s.spec.state[api.OPEN]()  # the run on the credentials service, as runs.py opens every run's
+    with pytest.raises(Die) as e:
+        s.credentials.mint()  # its first mint, as runs.py has it after the host stages (TOK-09)
+    assert "Could not mint credential 'gcp-token':\nmint-gcp-token: no Google login\nrun gcloud auth login" in str(e.value)
 
 
 # --- the token providers ------------------------------------------------------------------------------

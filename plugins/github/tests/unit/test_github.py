@@ -139,13 +139,13 @@ def test_a_run_without_a_github_token_registers_none_and_goes_on(sb, hosted, git
 
 
 def test_a_runs_token_that_cannot_be_minted_stops_it_naming_github_and_what_the_minter_said(sb, hosted, github, capfd):
-    """TOK-11, PLG-36: the provider's first line of complaint (the job's answer, SVC-46)."""
+    """TOK-11, PLG-36: all the provider's minter wrote to its standard error, its first line first."""
     from common.host import Die
     github.mint.write_text('#!/bin/sh\necho "mint-gh-token: HTTP 401" >&2\necho "check the App ID" >&2\nexit 1\n')
     sb.config({"plugins": {"github": {"enabled": True}, "token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}})
     with pytest.raises(Die):
         hosted("token-auth github", GH_APP_ID="7", GH_PRIVATE_KEY_FILE=github.key)
-    assert "Plugin 'github': Could not mint credential 'github-token': mint-gh-token: HTTP 401\n" in capfd.readouterr().err
+    assert "Plugin 'github': Could not mint credential 'github-token':\nmint-gh-token: HTTP 401\ncheck the App ID" in capfd.readouterr().err
 
 
 # --- the project's view: sources and close-pr (the polling service's jobs) -----------------------------

@@ -150,6 +150,19 @@ def test_a_first_mint_that_fails_fails_naming_its_owner_and_credential(svc):
         svc.driver.mint(RUN)
 
 
+def test_a_first_mint_that_fails_stops_with_all_its_minter_wrote_to_its_stderr(svc):
+    """TOK-11: the failure holds everything the mint job wrote to its standard error, its first line
+    (the job's answer, SVC-46) first."""
+    svc.answers({"mint plugin p tok": {"fail": "the vault is sealed\nunseal it with vault operator unseal"},
+                 "mint agent a none": None})
+    opened(svc, credentials=DECLARED)
+    with pytest.raises(Error) as e:
+        svc.driver.mint(RUN)
+    assert e.value.message == ("Plugin 'p': Could not mint credential 'tok':\n"
+                               "the vault is sealed\nunseal it with vault operator unseal")
+    assert e.value.kind == "failed"
+
+
 def test_a_refresh_mints_those_due_and_keeps_a_failed_ones_file(svc):
     svc.answers({"mint plugin p tok": "t-1", "mint agent a none": None})
     said = opened(svc, credentials=DECLARED)
@@ -194,6 +207,17 @@ def test_a_failing_provider_is_a_token_error_with_its_first_line(svc):
     with pytest.raises(TokenError) as e:
         svc.as_(f"plugin:c@{RUN}").token("x")
     assert e.value.reason == "HTTP 401 Bad credentials"
+
+
+def test_a_failing_providers_token_error_holds_all_it_wrote_to_its_stderr(svc):
+    """TOK-11, PLG-36: a provider that fails: its reason the first line, its message all of it, so a
+    mint that asked for the token can stop the run with all of it."""
+    svc.answers({"provide a x repo": {"fail": "mint-gh-token: HTTP 401\ncheck the App ID"}})
+    opened(svc, providers=PROVIDERS)
+    with pytest.raises(TokenError) as e:
+        svc.as_(f"plugin:c@{RUN}").token("x")
+    assert e.value.reason == "mint-gh-token: HTTP 401"
+    assert str(e.value) == "mint-gh-token: HTTP 401\ncheck the App ID"
 
 
 def test_a_polling_jobs_token_is_its_projects_from_its_catalog_reused_apart_from_a_runs(svc):

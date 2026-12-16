@@ -40,7 +40,7 @@ TYPES = {"string": (str,), "integer": (int,), "number": (int, float), "boolean":
          "array": (list,), "null": (type(None),)}
 # A caller's identity (SVC-25): a run's plugin or agent, or a polling job of a plugin.
 NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
-RUN = r"[0-9a-f]{6}"
+RUN = r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}"  # a run's id: as RUN_ID has it (6 hex chars from run.sh), a name safe as a directory's
 IDENTITY = re.compile(rf"(?P<kind>plugin|agent):(?P<name>{NAME})(?:@(?P<run>{RUN}))?")
 RUN_ID = re.compile(RUN)
 

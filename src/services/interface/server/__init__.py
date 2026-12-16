@@ -353,7 +353,7 @@ class Service:
 
     def _open_run(self, call, run, pid, env, job=None, **args):
         if not wire.RUN_ID.fullmatch(run):
-            raise Error("bad_request", f"open_run: '{run}' is no run's id (6 lowercase hex characters)")
+            raise Error("bad_request", f"open_run: '{run}' is no run's id (letters, digits, '_' and '-')")
         if job is not None and not (job and all(isinstance(w, str) for w in job)):
             raise Error("bad_request", "open_run: job is a command, a list of strings")
         if not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
@@ -389,7 +389,7 @@ class Service:
 
     def _forget_run(self, call, run):
         if not wire.RUN_ID.fullmatch(run):
-            raise Error("bad_request", f"forget_run: '{run}' is no run's id (6 lowercase hex characters)")
+            raise Error("bad_request", f"forget_run: '{run}' is no run's id (letters, digits, '_' and '-')")
         found = self.runs.get(run)
         if found is not None:
             self.close(found)

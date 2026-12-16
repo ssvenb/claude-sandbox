@@ -1,0 +1,195 @@
+"""The service interface's job runner (REQUIREMENTS.md › Services › Jobs): plugin or agent code run
+for a service, each call a process of its own, so that no service daemon imports plugin or agent
+code (SVC-41, SEC-79).
+
+    value = run(argv, env, token, timeout)     the JSON value the job printed; Error where it failed
+
+The job is `argv` (the command the driver interface names for that kind of job, and its
+arguments), run in a session of its own, in a systemd scope of its own where the user's systemd
+answers (so that a stop or restart of the daemon's unit ends no job: SVC-38), with `env` (the run's
+environment, or the daemon's own: SVC-44) and the caller's `token` in SANDBOX_SERVICE_TOKEN, never on
+its command line (SVC-32, SVC-45). It answers by printing one JSON value and exiting 0; otherwise the
+call fails with the first line of what it wrote to its standard error (SVC-46). Past its timeout
+(SVC-42), or past 64 MiB of answer or of standard error (SVC-43), it is killed with every process it
+started.
+"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import selectors
+import shutil
+import signal
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from .. import wire
+from ..wire import Error
+
+LIMIT = 64 * 1024 * 1024  # bytes of answer, or of standard error, a job may write (SVC-43)
+FIRST_LINE = 2000  # characters of a failed job's first line of standard error kept for its message
+GRACE = 1.0  # seconds a job that exited has for what it started to let go of its pipes
+BUS = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")  # what systemd-run needs to reach the user's systemd
+
+_scopes: dict = {}
+_scopes_lock = threading.Lock()
+
+
+def scopes(environ=None) -> list[str] | None:
+    """systemd-run's words that start a command in a scope of its own of the user's systemd, where
+    that answers (asked once); None where it does not (a container, CI without a user manager)."""
+    environ = os.environ if environ is None else environ
+    with _scopes_lock:
+        if "words" not in _scopes:
+            found = shutil.which("systemd-run", path=environ.get("PATH"))
+            words = None
+            if found:
+                try:
+                    done = subprocess.run([found, "--user", "--scope", "--quiet", "--collect", "--", "true"],
+                                          env=dict(environ), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                          stderr=subprocess.DEVNULL, timeout=15)
+                    if done.returncode == 0:
+                        words = [found, "--user", "--scope", "--quiet", "--collect"]
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            _scopes["words"] = words
+        return _scopes["words"]
+
+
+def _processes() -> list[tuple[int, int, int, int]]:
+    """Every process: (pid, parent, group, session)."""
+    found = []
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            fields = stat.read_text().rsplit(")", 1)[1].split()
+            found.append((int(stat.parent.name), int(fields[1]), int(fields[2]), int(fields[3])))
+        except (OSError, IndexError, ValueError):
+            continue
+    return found
+
+
+def kill(pid: int, unit: str | None = None, environ=None) -> None:
+    """The job and every process it started: its process group, its session, its descendants, and
+    its scope where it has one."""
+    for _ in range(5):
+        table = _processes()
+        doomed = {pid}
+        grew = True
+        while grew:
+            grew = False
+            for p, parent, group, session in table:
+                if p not in doomed and (parent in doomed or group == pid or session == pid):
+                    doomed.add(p)
+                    grew = True
+        for p in doomed:
+            try:
+                os.kill(p, signal.SIGKILL)
+            except OSError:
+                pass
+        if len(doomed) == 1:
+            break
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        pass
+    if unit is not None:
+        systemctl = shutil.which("systemctl", path=(environ or os.environ).get("PATH"))
+        if systemctl:
+            subprocess.run([systemctl, "--user", "kill", "--signal=SIGKILL", unit], env=dict(environ or os.environ),
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+                           check=False)
+
+
+def first_line(text: bytes) -> str:
+    for line in text.decode("utf-8", "replace").splitlines():
+        if line.strip():
+            return line.strip()[:FIRST_LINE]
+    return ""
+
+
+def run(argv: list[str], env: dict, token: str | None, timeout: float, environ=None, said: list | None = None):
+    """Job `argv` with `env` and `token`, held to `timeout` seconds: the JSON value it printed. What
+    it wrote to its standard error (its first 64 KiB) is added to `said`, where given: a warning
+    its caller may pass on."""
+    environ = os.environ if environ is None else environ
+    job_env = {**env}
+    if token is not None:
+        job_env[wire.TOKEN_VARIABLE] = token
+    else:
+        job_env.pop(wire.TOKEN_VARIABLE, None)
+    words = scopes(environ)
+    unit = None
+    command = list(argv)
+    if words:
+        unit = f"claude-sandbox-job-{secrets.token_hex(6)}.scope"
+        command = [*words, f"--unit={unit}", "--", *argv]
+        for name in BUS:  # systemd-run's, to reach the user's systemd: the run's own where it has them
+            if name not in job_env and environ.get(name):
+                job_env[name] = environ[name]
+    try:
+        proc = subprocess.Popen(command, env=job_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, start_new_session=True, cwd="/")
+    except OSError as e:
+        raise Error("failed", f"the job could not start: {e.strerror or e}") from None
+    out, err, sizes = bytearray(), bytearray(), {"out": 0, "err": 0}
+    deadline = time.monotonic() + timeout
+    selector = selectors.DefaultSelector()
+    selector.register(proc.stdout, selectors.EVENT_READ, "out")
+    selector.register(proc.stderr, selectors.EVENT_READ, "err")
+    exited = None
+    why = None
+    try:
+        while selector.get_map():
+            now = time.monotonic()
+            if proc.poll() is not None and exited is None:
+                exited = now
+            if exited is not None and now - exited > GRACE:
+                break  # what it started holds its pipes: its answer is in
+            if now >= deadline:
+                why = Error("timeout", f"the job ran longer than {timeout:g} s, and was killed")
+                break
+            wait = min(deadline - now, 0.2)
+            for key, _ in selector.select(wait):
+                chunk = os.read(key.fileobj.fileno(), 1 << 16)
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    continue
+                sizes[key.data] += len(chunk)
+                if sizes[key.data] > LIMIT:
+                    what = "answered" if key.data == "out" else "wrote to its standard error"
+                    why = Error("too_large", f"the job {what} more than {LIMIT // (1024 * 1024)} MiB, and was killed")
+                    break
+                if key.data == "out":
+                    out += chunk
+                elif len(err) < 1 << 16:
+                    err += chunk
+            if why is not None:
+                break
+    finally:
+        selector.close()
+        if why is None:
+            try:
+                proc.wait(timeout=GRACE)
+            except subprocess.TimeoutExpired:
+                why = Error("failed", "the job closed its output but did not exit")
+        if why is not None:
+            kill(proc.pid, unit, environ)
+        proc.stdout.close()
+        proc.stderr.close()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            kill(proc.pid, unit, environ)
+    if said is not None and err.strip():
+        said.append(bytes(err).decode("utf-8", "replace"))
+    if why is not None:
+        raise why
+    if proc.returncode != 0:
+        raise Error("failed", first_line(err) or f"the job exited with status {proc.returncode}")
+    try:
+        return json.loads(bytes(out).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise Error("failed", first_line(err) or "the job printed no answer") from None

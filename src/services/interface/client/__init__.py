@@ -1,0 +1,164 @@
+"""The service interface's client half (REQUIREMENTS.md › Services › The client half): the one way
+the sandbox's code reaches a service (SVC-47), the standard library alone.
+
+    client = Client("credentials", token)     token: the caller's (SVC-25); None for the driver
+    client.call("put", name="vm-key", data="…")   the op's result, or Error (.kind, .message)
+
+Each call is a connection of its own: hello first, whose ops are checked against the call before
+anything else is sent (SVC-49), then the request and its answer. A service that does not answer at
+its socket within 10 s of the first try fails the call, naming the service and its systemd user unit;
+the client never starts a daemon itself (SVC-08). Each service offers typed wrappers on it, a
+function per op (SVC-48: services/<name>/host/client.py).
+
+    token = sign(identity)                    a caller's token, under the user's service key: what the
+                                              driver interface hands each plugin's and agent's code
+"""
+from __future__ import annotations
+
+import errno
+import json
+import os
+import socket
+import time
+from pathlib import Path
+
+from .. import wire
+from ..wire import Error
+
+WAIT = 10.0  # seconds a service has to answer at its socket from the first try (SVC-08)
+TIMEOUT = 600.0  # seconds a call's answer may take, at most
+SERVICES = Path(__file__).resolve().parents[2]  # src/services: each service's service.json
+
+
+def unit(service: str) -> str:
+    """The service's systemd user unit (its service.json's name, SVC-02)."""
+    try:
+        return str(json.loads((SERVICES / service / "service.json").read_text())["name"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return f"claude-sandbox-{service}.service"
+
+
+def unreachable(service: str, why: str = "") -> Error:
+    """SVC-08: the service does not answer, its unit named."""
+    name = unit(service)
+    return Error("failed", f"the {service} service does not answer at {wire.directory(service) / wire.SOCKET}"
+                           f"{f' ({why})' if why else ''}: see systemctl --user status {name}")
+
+
+def sign(identity: str, env=None) -> str:
+    """The token of the caller `identity` under the user's service key (SVC-29)."""
+    file = wire.key_file(env)
+    try:
+        key = file.read_bytes()
+    except OSError as e:
+        raise Error("failed", f"no service key at {file} ({e.strerror}): run ./install.sh") from None
+    if not key:
+        raise Error("failed", f"the service key {file} is empty: run ./install.sh")
+    return wire.sign(identity, key)
+
+
+def own_token(env=None) -> str | None:
+    """The token this process was handed (SVC-32): SANDBOX_SERVICE_TOKEN, else none."""
+    env = os.environ if env is None else env
+    return env.get(wire.TOKEN_VARIABLE) or None
+
+
+def _typed(value, kind: str) -> bool:
+    if isinstance(value, bool) and kind in ("integer", "number"):
+        return False
+    return isinstance(value, wire.TYPES.get(kind, ()))
+
+
+class Client:
+    """Service `service` as the caller `token` names (None: the driver), in `env`'s HOME."""
+
+    def __init__(self, service: str, token: str | None = None, env=None, wait: float = WAIT, timeout: float = TIMEOUT):
+        self.service, self.token, self.wait, self.timeout = service, token, wait, timeout
+        self.env = dict(os.environ if env is None else env)
+
+    def _dial(self) -> socket.socket:
+        """The service's socket, through its folder's descriptor (a path in an AF_UNIX address is at
+        most 108 bytes), tried for `wait` seconds (SVC-08)."""
+        folder = wire.directory(self.service, self.env)
+        deadline = time.monotonic() + self.wait
+        why = ""
+        while True:
+            conn = socket.socket(socket.AF_UNIX)
+            try:
+                fd = os.open(folder, os.O_PATH | os.O_DIRECTORY)
+                try:
+                    conn.settimeout(self.wait)
+                    conn.connect(f"/proc/self/fd/{fd}/{wire.SOCKET}")
+                finally:
+                    os.close(fd)
+                conn.settimeout(self.timeout)
+                return conn
+            except OSError as e:
+                conn.close()
+                why = e.strerror or str(e)
+                if e.errno not in (errno.ENOENT, errno.ECONNREFUSED, errno.EAGAIN, errno.ENOTDIR, errno.ETIMEDOUT, None):
+                    raise unreachable(self.service, why) from None
+            if time.monotonic() >= deadline:
+                raise unreachable(self.service, why)
+            time.sleep(0.2)
+
+    @staticmethod
+    def _answer(reader, what: str):
+        line = reader.readline()
+        if not line:
+            raise Error("failed", f"{what}: the service hung up without an answer")
+        try:
+            said = wire.decode(line)
+        except (ValueError, UnicodeDecodeError):
+            raise Error("failed", f"{what}: the service's answer is not JSON") from None
+        if isinstance(said, dict) and "ok" in said:
+            return said["ok"]
+        err = said.get("error") if isinstance(said, dict) else None
+        if isinstance(err, dict):
+            raise Error(str(err.get("kind")), str(err.get("message")))
+        raise Error("failed", f"{what}: the service's answer is of no form the wire gives: {line[:200]!r}")
+
+    def hello(self) -> dict:
+        conn = self._dial()
+        with conn, conn.makefile("rb") as reader:
+            conn.sendall(wire.encode({"v": wire.VERSION, "op": "hello", "args": {}}))
+            return self._answer(reader, f"the {self.service} service's hello")
+
+    def call(self, op: str, **args):
+        """Op `op` with `args` (None: left out): its result. Error with the service's kind and
+        message where it refused or failed; before anything is sent, where its hello does not list
+        the op with those args (SVC-49)."""
+        args = {k: v for k, v in args.items() if v is not None}
+        try:
+            conn = self._dial()
+        except Error:
+            raise
+        try:
+            with conn, conn.makefile("rb") as reader:
+                conn.sendall(wire.encode({"v": wire.VERSION, "op": "hello", "args": {}}))
+                said = self._answer(reader, f"the {self.service} service's hello")
+                self.check(said, op, args)
+                request = {"v": wire.VERSION, "op": op, "args": args}
+                if self.token is not None:
+                    request["token"] = self.token
+                conn.sendall(wire.encode(request))
+                return self._answer(reader, f"the {self.service} service's {op}")
+        except socket.timeout:
+            raise Error("timeout", f"the {self.service} service did not answer {op} within {self.timeout:g} s") from None
+        except OSError as e:
+            raise Error("failed", f"the {self.service} service's {op}: {e.strerror or e}") from None
+
+    def check(self, hello, op: str, args: dict) -> None:
+        """SVC-49: the op is among those hello lists, with these args (each it takes, of its type;
+        each it requires given)."""
+        ops = hello.get("ops") if isinstance(hello, dict) else None
+        found = ops.get(op) if isinstance(ops, dict) else None
+        if not isinstance(found, dict):
+            raise Error("failed", f"the {self.service} service has no op {op} (its hello does not list it): "
+                                  f"it is of another version than this checkout; restart {unit(self.service)}")
+        declared = found.get("args") or {}
+        wrong = [a for a, v in args.items() if a not in declared or not _typed(v, declared[a].get("type"))]
+        wrong += [a for a, d in declared.items() if d.get("required") and a not in args]
+        if wrong:
+            raise Error("failed", f"the {self.service} service's op {op} takes other args than this checkout's "
+                                  f"({', '.join(sorted(set(wrong)))}): restart {unit(self.service)}")

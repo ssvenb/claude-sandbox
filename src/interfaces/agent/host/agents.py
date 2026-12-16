@@ -20,6 +20,7 @@ An agent.py:
         api.on_exit(tidy)                # as a plugin.py's: once the run's container is gone
         api.after_sign_in(signed_in)     # fn(): after a sign-in of the agent on the dashboard (AGT-78)
         api.forget_run(forget)           # fn(run_id): once a run is deleted for good (AGT-79)
+        api.credential(name, interval, mint, timeout)   # a timed credential, as a plugin.py's (PLG-52)
 
 The run's hooks are handed `run`, the one a plugin.py's are, plus `agent_auth_provided()` (AGT-77):
 whoever composes the run makes it (the driver interface). They use the sandbox service's stage
@@ -39,6 +40,7 @@ from pathlib import Path
 
 from common.host import SANDBOX, Die, say
 from services.agent.host import service as agent_service
+from services.credentials.host.client import DEFAULT_TIMEOUT, wrong_declaration
 from services.sandbox.host.spec import Refused
 
 AGENT_PY = "agent.py"  # its host side
@@ -120,6 +122,7 @@ class AgentApi:
         self.exits: list = []
         self.sign_ins: list = []
         self.forgets: list = []
+        self.credentials: list = []  # [(name, interval, mint, timeout)]: its timed credentials (PLG-52)
 
     def on_home(self, fn):
         """`fn(run)` in the run's host stage, before every plugin's host stage (AGT-75): the agent's
@@ -155,6 +158,18 @@ class AgentApi:
         keeps of it on this machine goes too."""
         self.forgets.append(self._function("forget_run", fn))
         return fn
+
+    def credential(self, name: str, interval, mint, timeout=DEFAULT_TIMEOUT):
+        """A timed credential, as a plugin.py's `api.credential` (PLG-52, CRED-06): `mint(run)` run by
+        the credentials service as a job of the agent's for each run, its answer /run/credentials/<name>."""
+        wrong = wrong_declaration(name, interval, timeout)
+        if wrong:
+            raise Die(f"Agent '{self.name}': {wrong}.")
+        self._function(f"timed credential '{name}'", mint)
+        if any(n == name for n, *_ in self.credentials):
+            raise Die(f"Agent '{self.name}': declares the timed credential '{name}' twice.")
+        self.credentials.append((name, int(interval), mint, int(timeout)))
+        return mint
 
     def _function(self, what: str, fn):
         if not callable(fn):

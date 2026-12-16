@@ -26,6 +26,7 @@
 (declare-const kept-agent Agent)     ; the agent a resumed run kept
 
 (declare-const resumed Bool)
+(declare-const orc-effort Bool)     ; the orchestrator's start_session started it with an `effort` (ORC-86)
 ; What a resumed run kept: nothing (started before runs kept anything), its agent and profile alone
 ; (started before runs kept their model and effort), or those and its model and effort.
 (declare-datatype Kept ((k-nothing) (k-agent-profile) (k-all)))
@@ -134,20 +135,21 @@
 (clause SET-54@777121b74be2 keeps (agent-of kept))
 (clause SET-54@777121b74be2 (and keeps (not (= kept-profile p-missing))) (profile started))
 (clause SET-67@51dfa4a4f63c (and keeps (= kept-profile p-missing)) (profile none) (run refused))
-(clause SET-73@f40b902b33ec old-run (agent-of group))
-(clause SET-73@f40b902b33ec (and old-run (= group-profile p-found)) (profile named))
-(clause SET-73@f40b902b33ec (and old-run (= group-profile p-unset)) (profile defaults))
-(clause SET-73@f40b902b33ec (and old-run (= group-profile p-missing)) (profile none) (run refused))
+(clause SET-73@0557aaaaaa6d old-run (agent-of group))
+(clause SET-73@0557aaaaaa6d (and old-run (= group-profile p-found)) (profile named))
+(clause SET-73@0557aaaaaa6d (and old-run (= group-profile p-unset)) (profile defaults))
+(clause SET-73@0557aaaaaa6d (and old-run (= group-profile p-missing)) (profile none) (run refused))
 (clause SET-75@9ae759ce5597 (and resumed picked-model offered) (model picked))
 (clause SET-75@9ae759ce5597 (and resumed (not picked-model) (= kept k-all) offered) (model started))
 (clause SET-75@9ae759ce5597 (and resumed picked-effort) (effort picked))
 (clause SET-75@9ae759ce5597 (and resumed (not picked-effort) (= kept k-all)) (effort started))
-(clause SET-63@d17b78149ad5 (and resumed (not picked-model) (not (= kept k-all)) role-or-default) (model role))
-(clause SET-63@d17b78149ad5 (and resumed (not picked-model) (not (= kept k-all)) (not role-or-default) (= agent claude))
+(clause SET-63@c26257e93e9c (and resumed (not picked-model) (not (= kept k-all)) role-or-default) (model role))
+(clause SET-63@c26257e93e9c (and resumed (not picked-model) (not (= kept k-all)) (not role-or-default) (= agent claude))
   (model opus-5-5))
-(clause SET-63@d17b78149ad5 (and resumed (not picked-effort) (not (= kept k-all)) (not (= role-effort s-unset)))
+(clause SET-63@c26257e93e9c (and resumed (not picked-effort) (not (= kept k-all)) orc-effort) (effort started))
+(clause SET-63@c26257e93e9c (and resumed (not picked-effort) (not (= kept k-all)) (not orc-effort) (not (= role-effort s-unset)))
   (effort role))
-(clause SET-63@d17b78149ad5 (and resumed (not picked-effort) (not (= kept k-all)) (= role-effort s-unset) (= agent claude))
+(clause SET-63@c26257e93e9c (and resumed (not picked-effort) (not (= kept k-all)) (not orc-effort) (= role-effort s-unset) (= agent claude))
   (effort medium))
 ; Outside the modelled sections, given a clause for SET-75's exception (Web UI › Session chat).
 (clause WEB-219@5e22b596c9b8 (and resumed chat (not offered) role-or-default) (model role))

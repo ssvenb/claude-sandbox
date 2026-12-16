@@ -206,7 +206,7 @@
 
 ; --- Settings › Plugin settings ---------------------------------------------------------------------------
 
-(not-modelled SET-19@551d778e4e19 "the shape of a token entry: the tokens' model's (TOK-03, TOK-38)")
+(not-modelled SET-19@3ed3b1ccfe9f "the shape of a token entry: the tokens' model's (TOK-03, TOK-38)")
 (not-modelled SET-65@a94b65fe03b0 "the shape of a token entry: the tokens' model's (TOK-03, TOK-38)")
 (clause SET-20@ac2564979f06 (and has-repo new-branch gw-runs run-base) (cut run-base))
 (clause SET-20@ac2564979f06 (and has-repo new-branch gw-runs (not run-base) base-set) (cut base))

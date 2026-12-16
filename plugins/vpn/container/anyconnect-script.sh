@@ -57,8 +57,12 @@ connect() {
     : >"$STATE/anyconnect.full-tunnel"
     return 0
   fi
-  ip link set dev "$TUNDEV" up mtu "${INTERNAL_IP4_MTU:-1399}"
-  [ -n "${INTERNAL_IP4_ADDRESS:-}" ] && ip addr add "$INTERNAL_IP4_ADDRESS/32" dev "$TUNDEV"
+  # A tunnel not brought up routes nothing: the root stage takes it as not connected (AC-14).
+  if ! ip link set dev "$TUNDEV" up mtu "${INTERNAL_IP4_MTU:-1399}" \
+     || { [ -n "${INTERNAL_IP4_ADDRESS:-}" ] && ! ip addr add "$INTERNAL_IP4_ADDRESS/32" dev "$TUNDEV"; }; then
+    : >"$STATE/anyconnect.failed"
+    return 0
+  fi
   if [ -n "${INTERNAL_IP6_NETMASK:-}" ]; then
     ip -6 addr add "$INTERNAL_IP6_NETMASK" dev "$TUNDEV"
   elif [ -n "${INTERNAL_IP6_ADDRESS:-}" ]; then
@@ -79,8 +83,10 @@ connect() {
       *) ip route replace "$n" dev "$TUNDEV" ;;
     esac
   done
-  printf '%s\n' "$nets" >"$STATE/anyconnect.routed"
   split_dns
+  # Written last and in one step: the root stage waits for it (or the two above) to know how it went.
+  printf '%s\n' "$nets" >"$STATE/anyconnect.routed.new"
+  mv -f "$STATE/anyconnect.routed.new" "$STATE/anyconnect.routed"
 }
 
 split_dns() {

@@ -4,6 +4,7 @@ stage (anyconnect-root.sh) and the briefing."""
 import json
 import re
 import subprocess
+from pathlib import Path
 
 import pytest
 from support.harness import REPO, load, stage
@@ -334,6 +335,14 @@ def test_AC_13_connect_with_nothing_but_a_default_route_routes_nothing_and_says_
     assert (root / "etc/resolv.conf").read_text().startswith("nameserver 127.0.0.11")
 
 
+def test_AC_14_connect_that_cannot_bring_the_tunnel_up_routes_nothing_and_says_so(script, sb):
+    log = sb.tmp / "ip.log"
+    sb.stub("ip", f'printf "%s\\n" "$*" >>"{log}"\ncase "$*" in "link set"*) exit 2 ;; esac\n')
+    root, ip, dnsmasq = script("connect", **PUSHED)
+    assert (root / "run/vpn/anyconnect.failed").exists() and not (root / "run/vpn/anyconnect.routed").exists()
+    assert ip == [] and log.read_text().splitlines() == ["link set dev tun0 up mtu 1399"] and dnsmasq == []
+
+
 def test_connect_without_dns_servers_leaves_resolv_conf(script):
     root, _, dnsmasq = script("connect", VPN_AC_ROUTES="10.99.0.0/16", VPN_AC_DOMAINS="corp.example")
     assert dnsmasq == [] and not (root / "etc/dnsmasq-vpn.conf").exists()
@@ -363,16 +372,30 @@ def rooted(sb, tmp_path):
     copy = root / "anyconnect-root.sh"
     copy.write_text(relocated("container/anyconnect-root.sh", root))
 
-    def run(code=0, routed="10.20.0.0/16\n", full=False):
+    def run(code=0, routed="10.20.0.0/16\n", full=False, background_first=False, leaves=None, wait=None):
         state = root / "run/vpn"
         write = f'printf "%s" "{routed}" >"{state}/anyconnect.routed"' if not full else f': >"{state}/anyconnect.full-tunnel"'
-        sb.stub("openconnect", f"""printf '%s\\n' "$@" >"{root}/oc.argv"
+        if leaves is not None:
+            write = leaves.format(state=state)
+        if background_first:
+            # openconnect 9.x: --background exits 0 once the session is up, and only then does the
+            # process left behind create tun0 and run the script with reason=connect.
+            sb.stub("openconnect", f"""printf '%s\\n' "$@" >"{root}/oc.argv"
+cat >"{root}/oc.stdin"
+[ {code} = 0 ] || exit {code}
+sh -c 'sleep 1; {write}; exec sleep 10' </dev/null >/dev/null 2>&1 &
+echo $! >"{state}/anyconnect.pid"
+""")
+        else:
+            sb.stub("openconnect", f"""printf '%s\\n' "$@" >"{root}/oc.argv"
 cat >"{root}/oc.stdin"
 [ {code} = 0 ] || exit {code}
 {write}
 sleep 10 &
 echo $! >"{state}/anyconnect.pid"
 """)
+        if wait is not None:
+            copy.write_text(relocated("container/anyconnect-root.sh", root).replace("seq 1 150", f"seq 1 {wait}"))
         done = sb.sh(f". {copy}\necho CONNECTED=$VPN_AC_CONNECTED ROUTED=$VPN_AC_ROUTED", PLUGIN_DIR="/opt/plugins/vpn",
                      VPN_AC_SERVER="vpn.example")
         argv = (root / "oc.argv").read_text().splitlines() if (root / "oc.argv").exists() else None
@@ -394,6 +417,35 @@ def test_AC_14_a_failed_connection_goes_on(rooted):
     done, _, _ = rooted(code=1)
     done.ok()
     assert "CONNECTED=0 ROUTED=" in done.out and "could not connect to vpn.example" in done.out
+
+
+def test_AC_10_AC_15_the_root_stage_waits_for_the_script_openconnect_runs_once_in_the_background(rooted):
+    """#449: openconnect 9.x goes to the background (exit 0) before it runs the script with
+    reason=connect, so the routes it takes are only known once the script has run."""
+    done, _, _ = rooted(background_first=True)
+    done.ok()
+    assert "CONNECTED=1 ROUTED=10.20.0.0/16" in done.out
+
+
+@pytest.mark.parametrize("leaves", [
+    ": >{state}/anyconnect.failed",  # the script could not bring the tunnel up
+    "exit 1",  # openconnect gone without the script having configured anything
+    ": >{state}/anyconnect.routed",  # nothing routed
+], ids=["failed", "gone", "nothing-routed"])
+def test_AC_14_a_tunnel_the_script_did_not_configure_is_no_connection(rooted, leaves):
+    """#449: openconnect exits 0 whatever its script does; connected means routed through tun0."""
+    done, _, _ = rooted(background_first=True, leaves=leaves)
+    done.ok()
+    assert "CONNECTED=0 ROUTED=" in done.out and "could not connect to vpn.example" in done.out
+
+
+def test_AC_14_a_script_that_never_says_how_it_went_is_no_connection_and_openconnect_is_stopped(rooted, tmp_path):
+    done, _, _ = rooted(background_first=True, leaves="exec sleep 10", wait=10)
+    done.ok()
+    assert "CONNECTED=0 ROUTED=" in done.out and "could not connect to vpn.example" in done.out
+    pid = int((tmp_path / "root/run/vpn/anyconnect.pid").read_text())
+    stat = Path(f"/proc/{pid}/stat")
+    assert not stat.exists() or stat.read_text().rsplit(")", 1)[1].split()[0] == "Z"  # gone, or a zombie no one reaps
 
 
 def test_AC_13_a_full_tunnel_disconnects_and_stops_the_boot(rooted):

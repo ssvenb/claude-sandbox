@@ -11,26 +11,53 @@
 
 _vpn_ac_session=/run/credentials/anyconnect-session
 mkdir -p /run/vpn
-rm -f /run/vpn/anyconnect.full-tunnel /run/vpn/anyconnect.routed /run/vpn/anyconnect.domains /run/vpn/anyconnect.pid
+rm -f /run/vpn/anyconnect.full-tunnel /run/vpn/anyconnect.routed /run/vpn/anyconnect.domains /run/vpn/anyconnect.pid \
+  /run/vpn/anyconnect.failed
 _vpn_ac_url=$(sed -n 's/^CONNECT_URL=//p' "$_vpn_ac_session" 2>/dev/null || true)
 _vpn_ac_fingerprint=$(sed -n 's/^FINGERPRINT=//p' "$_vpn_ac_session" 2>/dev/null || true)
 _vpn_ac_resolve=$(sed -n 's/^RESOLVE=//p' "$_vpn_ac_session" 2>/dev/null || true)
 export VPN_AC_CONNECTED=0 VPN_AC_ROUTED="" VPN_AC_ROUTED_DOMAINS=""
+
+# Whether process $1 is up: a zombie no one reaps (openconnect's parent is gone) is not.
+_vpn_ac_alive() {
+  case "$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null)" in ""|Z*|X*) return 1 ;; esac
+}
+
+# Stop the openconnect left in the background (SIGTERM: it logs the session off, its script disconnects).
+_vpn_ac_stop() {
+  _vpn_ac_pid=$(cat /run/vpn/anyconnect.pid 2>/dev/null || true)
+  if [ -n "$_vpn_ac_pid" ]; then
+    kill -TERM "$_vpn_ac_pid" 2>/dev/null || true
+    for _ in $(seq 1 25); do _vpn_ac_alive "$_vpn_ac_pid" || break; sleep 0.2; done
+    kill -KILL "$_vpn_ac_pid" 2>/dev/null || true
+  fi
+}
+
+# openconnect (9.x) goes to the background, exiting 0, once the session is up, and only then creates
+# the tunnel and runs its script with reason=connect: wait (up to 30 s) for the script to leave how it
+# went (anyconnect.routed, .full-tunnel or .failed), while openconnect is still up.
+_vpn_ac_configured() {
+  _vpn_ac_pid=$(cat /run/vpn/anyconnect.pid 2>/dev/null || true)
+  for _ in $(seq 1 150); do
+    if [ -f /run/vpn/anyconnect.routed ] || [ -f /run/vpn/anyconnect.full-tunnel ] || [ -f /run/vpn/anyconnect.failed ]; then
+      break
+    fi
+    [ -n "$_vpn_ac_pid" ] && _vpn_ac_alive "$_vpn_ac_pid" || break
+    sleep 0.2
+  done
+  [ -f /run/vpn/anyconnect.full-tunnel ] || [ -s /run/vpn/anyconnect.routed ]
+}
 
 if [ -n "$_vpn_ac_url" ] && [ -n "$_vpn_ac_fingerprint" ] \
    && sed -n 's/^COOKIE=//p' "$_vpn_ac_session" \
       | timeout 60 openconnect --protocol=anyconnect --non-inter --cookie-on-stdin \
           --servercert "$_vpn_ac_fingerprint" ${_vpn_ac_resolve:+--resolve "$_vpn_ac_resolve"} \
           --script "/bin/sh $PLUGIN_DIR/container/anyconnect-script.sh" --pid-file /run/vpn/anyconnect.pid --background \
-          -- "$_vpn_ac_url" >>/var/log/openconnect.log 2>&1; then
+          -- "$_vpn_ac_url" >>/var/log/openconnect.log 2>&1 \
+   && { _vpn_ac_configured || { _vpn_ac_stop; false; }; }; then
   if [ -f /run/vpn/anyconnect.full-tunnel ]; then
     # Nothing to route but everything (AC-13): disconnect, having routed nothing, and stop the run.
-    _vpn_ac_pid=$(cat /run/vpn/anyconnect.pid 2>/dev/null || true)
-    if [ -n "$_vpn_ac_pid" ]; then
-      kill -TERM "$_vpn_ac_pid" 2>/dev/null || true
-      for _ in $(seq 1 25); do kill -0 "$_vpn_ac_pid" 2>/dev/null || break; sleep 0.2; done
-      kill -KILL "$_vpn_ac_pid" 2>/dev/null || true
-    fi
+    _vpn_ac_stop
     echo "❌ AnyConnect: the server $VPN_AC_SERVER pushes a full tunnel (no split-include network), and the AnyConnect service's routes are empty: list in routes the networks to reach through the VPN; the sandbox routes no other traffic through it." >&2
     exit 1
   fi
@@ -43,3 +70,4 @@ else
   echo "⚠️  AnyConnect could not connect to ${VPN_AC_SERVER:-its server} — see /var/log/openconnect.log (continuing without it)"
 fi
 unset _vpn_ac_session _vpn_ac_url _vpn_ac_fingerprint _vpn_ac_resolve _vpn_ac_pid
+unset -f _vpn_ac_alive _vpn_ac_stop _vpn_ac_configured

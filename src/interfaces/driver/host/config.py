@@ -236,7 +236,8 @@ def lay_pinned(env: dict, project: Project, pinned: dict | None, owners, chat: b
                picked: dict | None = None) -> None:
     """A resumed run's model and effort as it last ran with them (SET-75): those it started with
     (none: the agent's default), over what the role sets by now; one that kept none (started before
-    runs did) keeps the role's (SET-63). What was picked in its composer since wins, `picked` too for
+    runs did) keeps the role's (SET-63; one the orchestrator started at
+    an effort gets that effort again from sessions.py, ORC-86). What was picked in its composer since wins, `picked` too for
     a run that kept no agent and no profile (`pinned` None, SET-73).
 
     Behind the chat bridge the model it last ran with (picked, else started on: last_model) reaches

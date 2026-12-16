@@ -149,7 +149,7 @@ def started(bridge, tmp_path, script, **env):
 
 @needs_node
 def test_deepseek_starts_on_v4_pro(tmp_path, bridge):
-    """AGT-56 without a role's model. Its models and efforts are the composer's dropdowns too (WEB-213, WEB-214)."""
+    """AGT-56 without a run's model. Its models and efforts are the composer's dropdowns too (WEB-213, WEB-214)."""
     b = started(bridge, tmp_path, [])
     ready = b.events[-1]
     assert (ready["model"], ready["effort"]) == (V4_PRO, "high")
@@ -165,7 +165,7 @@ def test_deepseek_starts_on_v4_pro(tmp_path, bridge):
 
 @needs_node
 def test_deepseek_model_named_or_unknown(tmp_path, bridge):
-    """AGT-56, AGT-57: the role's model (as agent.py hands it on), or a warning on dsh's default."""
+    """AGT-56, AGT-57: the run's model (as agent.py hands it on), or a warning on dsh's default."""
     b = started(bridge, tmp_path, [], DEEPSEEK_MODEL="deepseek-v4-flash")
     assert b.events[-1]["model"] == FLASH and not any("set" in c for c in b.calls())
     b.close()

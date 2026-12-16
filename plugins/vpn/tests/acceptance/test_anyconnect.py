@@ -485,3 +485,26 @@ def test_SEC_80_the_cookies_reuse_beyond_the_run_and_24_hours_is_documented():
              if "AnyConnect" in text and "cookie" in text and "24 hours" in text and "reuse" in text
              and any(p in text.lower() for p in ("in your name", "in their name", "in the user's name", "on your behalf"))]
     assert found, f"SEC-80: none of {sorted(texts)} documents the AnyConnect cookie's reuse"
+
+
+# --- AC-08, CRED-02 --------------------------------------------------------------------------------
+
+def test_AC_08_CRED_02_the_session_cookie_is_put_with_the_credentials_service(sb, ac, ac_pass, services,
+                                                                            make_anyconnect, hosted):
+    """AC-08, CRED-02: the session's file is put with the credentials service: the /run/credentials
+    mounted read-only is the run's credentials directory under $HOME/.local/state/claude-sandbox/credentials,
+    and the cookie's file there is its owner's alone (mode 0600)."""
+    import os
+    from pathlib import Path
+    ac_pass()
+    services(make_anyconnect(ac))
+    stage = hosted("vpn")
+    [cookie] = logged_in(ac)
+    root = (Path(os.environ["HOME"]) / ".local/state/claude-sandbox/credentials").resolve()
+    mounts = [Path(e.rsplit(":", 1)[1]) for e in stage.spec.entries if e.startswith("mount:ro:/run/credentials:")]
+    assert mounts, f"AC-08: no /run/credentials is mounted read-only: {stage.spec.entries}"
+    served = [m for m in mounts if m.resolve().is_relative_to(root)]
+    assert served, f"CRED-02: /run/credentials is not the credentials service's directory under {root}: {mounts}"
+    files = [f for m in served for f in m.iterdir() if cookie in f.read_text()]
+    assert len(files) == 1, f"CRED-02: the credentials service's directory holds no single file of the cookie: {served}"
+    assert files[0].stat().st_mode & 0o777 == 0o600, f"CRED-02: {files[0]} is not mode 0600"

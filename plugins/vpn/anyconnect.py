@@ -155,17 +155,33 @@ def login(checked: dict) -> dict:
             try:
                 words = shlex.split(found.group(2))
             except ValueError:
-                continue
+                words = []
             session[found.group(1)] = words[0] if len(words) == 1 else ""
+    printed = list(session)
     if not session.get("CONNECT_URL"):
         session["CONNECT_URL"] = server if server.startswith("https://") else f"https://{server}/"
-    valid = {"COOKIE": r"[^\s']+", "CONNECT_URL": r"https://[^\s']+", "FINGERPRINT": r"[A-Za-z0-9:+/=_-]+",
-             "RESOLVE": r"[^\s']*"}  # one line each, nothing a shell or a sed could take apart
+    # One line each, nothing a shell or a sed could take apart. The cookie may be a list of cookies,
+    # "name=value; name=value": openconnect built with HPKE (as Debian's and Ubuntu's 9.x are) prints
+    # "openconnect_strapkey=<key>; webvpn=<session>", which --cookie-on-stdin splits again.
+    valid = {"COOKIE": r"[^\s';]+(?:; [^\s';]+)*", "CONNECT_URL": r"https://[^\s']+",
+             "FINGERPRINT": r"[A-Za-z0-9:+/=_-]+", "RESOLVE": r"[^\s']*"}
     for key, pattern in valid.items():
         if not re.fullmatch(pattern, session.get(key, "")):  # RESOLVE alone may be missing
+            why = (f"its {key} line is not in a form the sandbox takes" if key in printed
+                   else f"it printed no {key} line")
             raise ValueError(f"openconnect logged in to the AnyConnect server {server}, but gave no {key.lower()} "
-                             "the container could connect with.")
+                             f"the container could connect with: {why} (it printed "
+                             f"{', '.join(printed) or 'no KEY=value line'}).")
     return session
+
+
+def webvpn(cookie: str) -> str:
+    """The session's webvpn cookie out of what the login gave: the webvpn entry of a cookie list
+    ("openconnect_strapkey=<key>; webvpn=<session>"), else the cookie itself."""
+    for part in cookie.split("; "):
+        if part.startswith("webvpn="):
+            return part[len("webvpn="):]
+    return cookie
 
 
 def failure(server: str, said: list, code: int) -> str:
@@ -196,7 +212,7 @@ def logout(server: str, session: dict) -> None:
     try:
         connection = http.client.HTTPSConnection(url.hostname, url.port or 443, context=context, timeout=LOGOUT_TIMEOUT)
         connection.request("GET", "/+CSCOE+/logout.html", headers={
-            "Cookie": f"webvpn={session['COOKIE']}", "User-Agent": "Open AnyConnect VPN Agent", "X-Transcend-Version": "1"})
+            "Cookie": f"webvpn={webvpn(session['COOKIE'])}", "User-Agent": "Open AnyConnect VPN Agent", "X-Transcend-Version": "1"})
         answer = connection.getresponse()
         answer.read()
         if answer.status >= 400:

@@ -135,6 +135,24 @@ def test_AC_03_AC_05_the_login_sends_the_password_on_stdin_alone_and_gives_the_s
     assert (sb.tmp / "oc.stdin").read_text() == "s3cret\n"
 
 
+# What openconnect 9.x built with HPKE (Debian's and Ubuntu's are) prints on --authenticate (main.c):
+# each value in single quotes, unescaped, RESOLVE= without a newline where the server gave no unique
+# host name, and a cookie that is a list of cookies (auth.c: "openconnect_strapkey=<base64 DER>;
+# webvpn=<session>"), which --cookie-on-stdin splits again (http.c: internal_split_cookies).
+STRAP_COOKIE = "openconnect_strapkey=MHcCAQEEIBx+/k9Q==; webvpn=3E1A2B@12288@C0FE@A1B2C3D4E5F6"
+HPKE_LOGGED_IN = (f"COOKIE='{STRAP_COOKIE}'\nHOST='10.0.0.1'\nCONNECT_URL='https://vpn.example/'\n"
+                  "FINGERPRINT='pin-sha256:AbC+/='\nRESOLVE=")
+
+
+def test_AC_03_AC_08_the_login_takes_the_cookie_list_openconnect_with_hpke_prints(sb):
+    openconnect(sb, out=HPKE_LOGGED_IN)
+    session = ac.login(checked(sb))
+    assert session["COOKIE"] == STRAP_COOKIE and session["FINGERPRINT"] == "pin-sha256:AbC+/="
+    run = Run(dict(sb.env))
+    ac.start(run, checked(sb))
+    assert run.credentials["anyconnect-session"][1]().splitlines()[0] == f"COOKIE={STRAP_COOKIE}"
+
+
 @pytest.mark.parametrize("out, missing", [
     ("CONNECT_URL='https://vpn.example/'\nFINGERPRINT='pin-sha256:x'\n", "cookie"),
     ("COOKIE='a b'\nFINGERPRINT='pin-sha256:x'\n", "cookie"),
@@ -145,6 +163,24 @@ def test_a_login_without_what_the_container_needs_is_refused(sb, out, missing):
     openconnect(sb, out=out)
     with pytest.raises(ValueError, match=f"gave no {missing}"):
         ac.login(checked(sb))
+
+
+@pytest.mark.parametrize("out, why", [
+    ("CONNECT_URL='https://vpn.example/'\nFINGERPRINT='pin-sha256:x'\n",
+     "it printed no COOKIE line (it printed CONNECT_URL, FINGERPRINT)"),
+    ("COOKIE='s3cr3t-c00kie x'\nFINGERPRINT='pin-sha256:x'\n",
+     "its COOKIE line is not in a form the sandbox takes (it printed COOKIE, FINGERPRINT)"),
+    ("COOKIE='s3cr3t-c00kie'x'\nFINGERPRINT='pin-sha256:x'\n",
+     "its COOKIE line is not in a form the sandbox takes (it printed COOKIE, FINGERPRINT)"),
+    ("COOKIE='a;b'\nFINGERPRINT='pin-sha256:x'\n", "its COOKIE line is not in a form"),
+    ("COOKIE='a;  b'\nFINGERPRINT='pin-sha256:x'\n", "its COOKIE line is not in a form"),
+    ("Got CONNECT response\n", "it printed no COOKIE line (it printed no KEY=value line)"),
+])
+def test_a_refused_login_output_says_what_openconnect_printed_but_no_value(sb, out, why):
+    openconnect(sb, out=out)
+    with pytest.raises(ValueError, match=re.escape(why)) as e:
+        ac.login(checked(sb))
+    assert "s3cr3t-c00kie" not in str(e.value) and "pin-sha256:x" not in str(e.value)
 
 
 def test_a_login_without_a_connect_url_connects_to_the_server_given(sb):
@@ -205,6 +241,14 @@ def test_AC_16_the_logout_ends_the_session_on_the_server(server, capsys):
     session = session_at(server)
     ac.logout(server.host, session)
     assert server.logouts == [session["COOKIE"]] and not server.alive(session["COOKIE"])
+    assert "logged out of" in capsys.readouterr().out
+
+
+def test_AC_16_the_logout_sends_the_webvpn_cookie_of_a_cookie_list(server, capsys):
+    session = session_at(server)
+    session["COOKIE"] = f"openconnect_strapkey=MHcCAQEEIBx+/k9Q==; webvpn={session['COOKIE']}"
+    ac.logout(server.host, session)
+    assert server.logouts == ["COOKIE-unit"] and not server.alive("COOKIE-unit")
     assert "logged out of" in capsys.readouterr().out
 
 

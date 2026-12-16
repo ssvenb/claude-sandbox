@@ -122,6 +122,14 @@ def test_spec_49_an_exempt_entry_with_no_reason_fails_naming_it(tmp_path):
     assert "Area › Other" in out
 
 
+def test_spec_49_an_exempt_entry_naming_a_heading_another_entry_names_fails_naming_it(tmp_path):
+    status, out = run(tmp_path, ("REQUIREMENTS.md: Area › Part", "SECURITY.md: Guard"),
+                      exempt='(exempt "REQUIREMENTS.md: Area › Other" "checked elsewhere")\n'
+                             '(exempt "REQUIREMENTS.md: Area › Other" "and again")\n')
+    assert status == 1, out
+    assert "Area › Other" in out
+
+
 def test_spec_47_the_ci_model_names_tests_in_ci_and_passes():
     text = (REPO / "spec/models/ci/ci.smt2").read_text()
     assert '"REQUIREMENTS.md: Tests in CI"' in text

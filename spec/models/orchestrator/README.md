@@ -32,7 +32,7 @@ stateDiagram-v2
     Asked --> Stopped : --project as a role with the orchestrator for its group (ORC-157)
     Asked --> Starting : --group as such a role (ORC-50, ORC-51), or the start box (ORC-74), plugin on (ORC-03)
     Starting --> Stopped : maxSessions or roles invalid (ORC-160)
-    Starting --> Stopped : the service's directory in /tmp not the user's alone, not connected (ORC-87)
+    Starting --> Stopped : the service's directory (under HOME) not the user's alone, not connected (ORC-87)
     Starting --> Asking : otherwise (ORC-61)
     Asking --> Stopped : the service does not answer, how to start it named (ORC-63)
     Asking --> Running : it answers: the run's socket mounted (ORC-61, ORC-56)

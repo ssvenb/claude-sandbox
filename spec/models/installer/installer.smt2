@@ -299,18 +299,19 @@
 (clause INST-80@93dd8a5c4ca1 (and ih-reaches-units (not systemd)) (system-units as-was) (named-by-hand yes))
 (clause INST-96@d36a65eaaf35 (and ih-registers polkit) (polkit-rule written))
 (clause INST-98@4cb78e11fa46 (and ih-registers (not polkit)) (polkit-rule warned))
+(not-modelled INST-143@5e689765b3d2 "a system unit left from an earlier copy's manifests: the model's drivers are those of the one copy install-host.sh runs from, whose system units it registers")
 
 ; --- The host services' environment ----------------------------------------------------------------------
 
-(clause INST-88@4a3a43a50bc7 (and is-checks-pass (not env-newline)) (env-file written))
-(clause INST-88@4a3a43a50bc7 (and is-checks-pass (not env-newline) (not env-current)) (is-changes some))
-(clause INST-140@4596859ed58f (and is-checks-pass env-newline) (env-file as-was) (is-stops yes) (is-status one))
+(clause INST-88@f9b225507dcb (and is-checks-pass (not env-newline)) (env-file written))
+(clause INST-88@f9b225507dcb (and is-checks-pass (not env-newline) (not env-current)) (is-changes some))
+(clause INST-140@5f226cc6773e (and is-checks-pass env-newline) (env-file as-was) (is-stops yes) (is-status one))
 (not-modelled INST-89@c7bdaa023c7b "what the file holds, not whether it is written")
-(not-modelled INST-90@d51a3e4f6f31 "a service's start, not an installer run")
-(not-modelled INST-91@210e3c3c2460 "a service's start, not an installer run")
+(not-modelled INST-90@96cea7015401 "a service's start, not an installer run")
+(not-modelled INST-91@004981187808 "a service's start, not an installer run")
 (not-modelled INST-92@2148bd3aedc2 "run.sh's start, not an installer run")
 (not-modelled INST-93@15a83c175f6f "the file's mode, not whether it is written")
-(not-modelled INST-94@ce4d23d950cc "a service's start, not an installer run")
+(not-modelled INST-94@3f2ae8ca9d66 "a service's start, not an installer run")
 (not-modelled INST-95@98b1e10e3546 "how the services read the file, not an installer run")
 
 ; --- Docker's build cache --------------------------------------------------------------------------------

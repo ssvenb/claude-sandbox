@@ -74,7 +74,7 @@ def start(run):
 
 def test_CRED_01_CRED_02_CRED_03_SVC_40_SVC_13_a_runs_put_credentials_are_its_files_in_run_credentials(cred):
     """CRED-01, SVC-40 (SVC-13: and no more of the service's than that): the run's own directory in the credentials service's (0700), mounted read-only at
-    /run/credentials; CRED-02: each put credential a file of its name holding its data (0644), a second
+    /run/credentials; CRED-02: each put credential a file of its name holding its data (0600), a second
     put replacing the first, in place once put answers; CRED-03: a removed one gone, removing one never
     put no failure."""
     cred.plugin("keeper", KEEPER)
@@ -90,7 +90,7 @@ def test_CRED_01_CRED_02_CRED_03_SVC_40_SVC_13_a_runs_put_credentials_are_its_fi
         assert bound != own and bound not in own.parents and bound.name != "daemon.sock", f"SVC-13: {b} is mounted"
     assert seen["mode"] == oct(0o700) and seen["owner"] == os.getuid(), seen
     assert {n: f["text"] for n, f in seen["files"].items()} == {"alpha": "a-1", "gamma": "g-2"}, seen["files"]
-    assert {f["mode"] for f in seen["files"].values()} == {oct(0o644)}, seen["files"]
+    assert {f["mode"] for f in seen["files"].values()} == {oct(0o600)}, f"CRED-02: not mode 0600: {seen['files']}"
     [after] = entries(done, "after put")
     assert after["found"] == ["g-2"], f"CRED-02: put answered before its file was in place: {after}"
     [none] = entries(done, "removed none")
@@ -236,6 +236,7 @@ def test_PLG_52_CRED_06_a_declared_credential_is_minted_by_a_job_of_the_service_
     cred.plugin("minter", MINTER)
     done = cred.ok(cred("minter", RUN_VAR="xyz"))
     assert done.seen["files"].get("minted", {}).get("text") == "m-xyz", done.seen
+    assert done.seen["files"]["minted"]["mode"] == oct(0o600), f"CRED-02: a minted credential not mode 0600: {done.seen['files']}"
     [hook] = entries(done, "hook")
     mints = entries(done, "mint")
     assert mints, "CRED-06: the credential was never minted"

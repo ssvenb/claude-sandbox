@@ -397,4 +397,3 @@ def test_a_read_says_the_status_its_events_were_in_though_the_session_asks_its_q
     monkeypatch.setattr(world.held, "snapshot", once_asked)
     read, _ = world.tool("read_session", id=started["id"])
     assert read["question"] and read["session"]["status"] == "question"
-

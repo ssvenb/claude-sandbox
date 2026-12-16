@@ -1,11 +1,13 @@
 """Acceptance tests: REQUIREMENTS.md › Web UI › Project settings form (WEB-52, WEB-54, WEB-56, WEB-60,
-WEB-130), › Settings menu › General (WEB-64, WEB-270, WEB-271: what the page says), › Agents
-(WEB-72, WEB-134) and › Roles (WEB-74, WEB-191, WEB-275), in a real browser: conftest.py's
+WEB-130, WEB-146, WEB-184), › Settings menu › General (WEB-64, WEB-270, WEB-271, WEB-280: what the
+page says), › Agents (WEB-72, WEB-134) and › Roles (WEB-74, WEB-191, WEB-275), in a real browser: conftest.py's
 `settings` (the web UI's server on a home of the test's own: project group work of projects proj
 and other, role coder) and `board` (web/tests/e2e/test_ui.py's dashboard, its server a copy of the
 checkout's with the stand-in run.sh)."""
 import http.server
 import json
+import os
+import re
 import shutil
 import threading
 
@@ -334,3 +336,103 @@ def test_WEB_271_not_under_systemd_the_page_says_the_server_is_updated_and_to_re
     shown = " ".join(update(settings, (200, {"restarting": False, "failed": []}))).lower()
     assert "updated" in shown, shown
     assert "restart" in shown and ("yourself" in shown or "by hand" in shown), shown
+
+
+# --- WEB-146, WEB-184: a role no longer in roles.json ------------------------------------------------
+
+def test_WEB_146_a_list_of_roles_shows_a_role_roles_json_lacks_ticked_and_marked_so_it_can_be_taken_out(settings):
+    """WEB-146: role lead, an orchestrator of group work, may start coder and ghost (roles.json holds
+    lead, coder and reviewer): its section for work shows a checkbox for coder (ticked) and
+    reviewer (not), none for lead, and one for ghost, ticked and marked as no such role; unticked
+    and saved, ghost is gone from the list."""
+    lead = {"groupSettings": {"work": {"plugins": {"orchestrator": {"enabled": True, "roles": ["coder", "ghost"]}}}}}
+    settings.roles_file.write_text(json.dumps({"lead": lead, "coder": {}, "reviewer": {}}))
+    open_role(settings, "lead")
+    settings.click("[data-nav='group-work']")
+    name = "groupSettings.work.plugins.orchestrator.roles"
+    boxes = f"[data-card='group-work'] input[type=checkbox][name^='{name}.']"
+    settings.wait_for_selector(boxes)
+    shown = settings.eval_on_selector_all(boxes, """bs => bs.map(b => [b.name.slice(b.name.lastIndexOf('.') + 1),
+        b.checked, (b.closest('label') || b.parentElement).textContent])""")
+    by_role = {role: (ticked, text) for role, ticked, text in shown}
+    assert set(by_role) == {"coder", "reviewer", "ghost"}, shown
+    assert by_role["coder"][0] and not by_role["reviewer"][0], shown
+    assert by_role["ghost"][0], f"ghost, which the list names, is not ticked: {shown}"
+    assert "no such role" in by_role["ghost"][1].lower(), f"ghost is not marked as no such role: {shown}"
+    assert "no such role" not in by_role["coder"][1].lower(), shown
+    settings.click(f"[data-card='group-work'] input[name='{name}.ghost']")
+    save(settings)
+    assert json.loads(settings.roles_file.read_text())["lead"]["groupSettings"]["work"]["plugins"]["orchestrator"]["roles"] == ["coder"]
+
+
+def test_WEB_184_a_role_setting_naming_a_role_roles_json_lacks_shows_it_picked_and_marked(settings):
+    """WEB-184: this machine's settings name ghost (no role of roles.json) as the role Resolve runs
+    as (github's resolveRole, of type role): on the General sheet its dropdown has the roles by
+    label (coder) and ghost, picked and marked as no such role; another picked and saved replaces it."""
+    machine = settings.roles_file.parent / "settings.json"
+    machine.write_text(json.dumps({"groups": ["work"], "plugins": {"github": {"resolveRole": "ghost"}}}))
+    settings.roles_file.write_text(json.dumps({"coder": {"label": "Coder"}}))
+    settings.click("button[aria-label='General settings']")
+    settings.wait_for_selector("dialog[open] form h2:text-is('General')")
+    settings.click("dialog[open] [data-nav='plugin-github']")
+    select = "dialog[open] select[name$='resolveRole']"
+    settings.wait_for_selector(select)
+    options = settings.eval_on_selector(select, "s => [...s.options].map(o => [o.value, o.textContent, o.selected])")
+    picked = [o for o in options if o[2]]
+    assert picked and picked[0][0] == "ghost", f"ghost is not the role picked: {options}"
+    assert "no such role" in picked[0][1].lower(), f"ghost is not marked as no such role: {options}"
+    assert ["coder", "Coder", False] in options, options
+    settings.select_option(select, "coder")
+    save(settings)
+    assert json.loads(machine.read_text())["plugins"]["github"]["resolveRole"] == "coder"
+
+
+# --- WEB-280: what the page says when the server cannot tell which unit it runs in ---------------------
+
+def sync_answer_without_cgroup(tmp_path, monkeypatch):
+    """What the web UI server answers Update and restart (POST /api/server/sync) under systemd, its
+    own cgroup unreadable: the server in this process on a checkout of the test's own, with a
+    driver's a.service and the server's web.service running (a stand-in systemctl), and a git and an
+    install.sh that do nothing. (status, JSON)."""
+    from infra import paths
+    from support.web import api_server
+    root, bin_dir = tmp_path / "checkout", tmp_path / "sync-bin"
+    for name, unit in (("a", "a.service"), ("web", "web.service")):
+        (root / "drivers" / name).mkdir(parents=True)
+        (root / "drivers" / name / "driver.json").write_text(json.dumps({"name": name, "units": [{"name": unit, "command": "x.sh"}]}))
+    bin_dir.mkdir()
+    for path, text in {bin_dir / "git": "exit 0", root / "install.sh": "exit 0",
+                       bin_dir / "systemctl": 'case "$*" in *"is-active --quiet a.service"|*"is-active --quiet web.service") exit 0 ;; '
+                                              '*is-active*) exit 3 ;; esac'}.items():
+        path.write_text("#!/bin/sh\n" + text + "\n")
+        path.chmod(0o755)
+    monkeypatch.setattr(paths, "ROOT", root)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("INVOCATION_ID", "x")
+    monkeypatch.setenv("CLAUDE_SANDBOX_CGROUP", str(tmp_path / "no-such-cgroup"))
+    call = api_server(tmp_path / "sync-home", monkeypatch)
+    try:
+        status, body, _ = call("POST", "/api/server/sync")
+    finally:
+        call.server.shutdown()
+    return status, body
+
+
+def test_WEB_280_its_cgroup_unreadable_the_general_sheet_says_the_server_and_units_are_to_be_restarted_by_hand(
+        settings, tmp_path, monkeypatch):
+    """WEB-280: the server's answer when, under systemd, it cannot read its own cgroup (a.service
+    and its own unit running) is what the page gets: the General sheet, where WEB-238's report
+    appears, says the update was not applied in full, that the web UI server and the drivers' other
+    running units (a.service) were not restarted, and that they are to be restarted by hand."""
+    (tmp_path / "sync-home").mkdir()
+    answer = sync_answer_without_cgroup(tmp_path, monkeypatch)
+    said = update(settings, answer)
+    shown = " ".join(said + [settings.inner_text("dialog[open] [data-card='server']")])
+    low = shown.lower()
+    assert "not applied in full" in low, shown
+    assert "a.service" in shown, shown
+    assert "server" in low, shown
+    # What it asks of the user covers the units too, not the server alone ("restart it yourself").
+    asks = [s for s in re.split(r"[.\n]", low) if "by hand" in s or "yourself" in s]
+    assert any("units" in s or "them" in s for s in asks), \
+        f"not said that the server and the drivers' units are to be restarted by hand: {shown}"

@@ -13,7 +13,7 @@ def test_a_network_bind_admits_this_machines_own_names_only():
     names = main.local_names("0.0.0.0")
     assert {"127.0.0.1", "localhost", socket.gethostname()} <= names
     assert "evil.example" not in names
-    assert main.local_names("127.0.0.1") == {"127.0.0.1", "localhost"}
+    assert main.local_names("127.0.0.1") == main.local_names("::1") == main.local_names("localhost") == {"127.0.0.1", "localhost", "[::1]"}  # WEB-242
 
 
 def test_runs_learn_where_the_page_listens_as_an_address():
@@ -40,7 +40,7 @@ def test_a_bind_to_every_interface_admits_their_addresses_ipv4_only(monkeypatch)
     def none(*_, **__):
         raise OSError("no hostname")
     monkeypatch.setattr(main.subprocess, "run", none)
-    assert main.local_names("0.0.0.0") == {"127.0.0.1", "localhost", socket.gethostname(), f"{socket.gethostname()}.local"}
+    assert main.local_names("0.0.0.0") == {"127.0.0.1", "localhost", "[::1]", socket.gethostname(), f"{socket.gethostname()}.local"}
     assert "10.0.0.7" in main.local_names("10.0.0.7")  # one address: that one
 
 
@@ -68,7 +68,7 @@ def test_the_server_serves_the_api_behind_front_on_its_socket(uvicorn, tmp_path,
     try:
         assert "SANDBOX_PROJECTS_DIR" not in os.environ  # every run.sh it starts finds them in SANDBOX_SETTINGS_DIR (SET-31)
         app = server.uvicorn.config.app
-        assert isinstance(app, front.Front) and app.app is main.app and app.c.hosts == server.hosts == {"127.0.0.1", "localhost", "box.vpn.example"}
+        assert isinstance(app, front.Front) and app.app is main.app and app.c.hosts == server.hosts == {"127.0.0.1", "localhost", "[::1]", "box.vpn.example"}
         assert (app.c.subdomains, app.c.projects_file, app.c.bind) == (False, tmp_path / "projects", "127.0.0.1")
         assert server.uvicorn.config.lifespan == "off" and server.server_address[1] > 0
         server.serve_forever()
@@ -81,6 +81,20 @@ def test_the_server_serves_the_api_behind_front_on_its_socket(uvicorn, tmp_path,
     server = main.serve(0, tmp_path / "projects")
     server.server_close()
     assert server.uvicorn.config.app.c.subdomains is True
+
+
+def test_the_server_listens_on_ipv6_loopback(uvicorn, tmp_path):
+    """WEB-242: --bind ::1 is an IPv6 socket on ::1."""
+    try:
+        socket.create_server(("::1", 0), family=socket.AF_INET6).close()
+    except OSError:
+        pytest.skip("this machine has no IPv6 loopback")
+    server = main.serve(0, tmp_path / "projects", "::1")
+    try:
+        assert server.sock.family == socket.AF_INET6 and server.server_address[0] == "::1"
+        assert server.hosts == {"127.0.0.1", "localhost", "[::1]"}
+    finally:
+        server.server_close()
 
 
 def test_only_loopback_counts_as_loopback(monkeypatch):

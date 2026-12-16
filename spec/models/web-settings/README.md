@@ -2,8 +2,8 @@
 
 `web-settings.smt2` models REQUIREMENTS.md's Web UI › Project settings form, › Settings menu and its
 › General, › Projects, › Agents and › Roles, and SECURITY.md's Web UI › Settings menu › Roles
-(SPEC-42). A situation is one action in the settings: a file saved, a project, project group or
-profile deleted, **Update and restart**, or a role form's section for a project group drawn and saved.
+(SPEC-42). A situation is one action in the settings: a file saved, a project, project group,
+profile or role deleted, **Update and restart**, or a role form's section for a project group drawn and saved.
 
 Each transition is labelled with its trigger and the requirements whose clauses give it.
 
@@ -18,10 +18,12 @@ stateDiagram-v2
     state "Project file alone deleted" as ProjectGone
     state "Group and its settings deleted" as GroupGone
     state "Deletion refused" as Kept
+    state "Role deleted, the roles naming it left as they are" as RoleGone
 
     [*] --> Save
     Save --> Refused : a value not of its type (WEB-55)
-    Save --> Refused : a role setting names no role of roles.json, named (WEB-185)
+    Save --> Refused : a role setting or a list of roles names no role of roles.json, named (WEB-185)
+    Save --> Refused : a role's model for a group the agent's readable list lacks and roles.json does not already hold, named (WEB-281)
     Save --> Written : otherwise (WEB-56, WEB-57)
     [*] --> Delete
     Delete --> ProjectGone : a project with no sessions (WEB-66)
@@ -29,28 +31,32 @@ stateDiagram-v2
     Delete --> GroupGone : a group no project or role uses (WEB-68)
     Delete --> Kept : a group still used (WEB-69)
     Delete --> Kept : a profile a group's agentProfile names, groups listed (WEB-160)
+    Delete --> RoleGone : a role another role's role setting or list of roles names (WEB-279)
     Refused --> [*]
     Written --> [*]
     ProjectGone --> [*]
     GroupGone --> [*]
     Kept --> [*]
+    RoleGone --> [*]
 ```
 
 ## Update and restart
 
 ```mermaid
 stateDiagram-v2
-    state "Pull main, run install.sh, with --bind when off loopback" as Steps
+    state "Pull main, run install.sh, with --bind unless it listens on 127.0.0.1, ::1 or localhost" as Steps
     state "Failed step shown, nothing restarted" as StepFailed
     state "Running units restarted, others left" as Units
     state "Not applied in full, units named" as Partial
     state "Server restarts itself" as SelfRestart
     state "Restart by hand said" as ByHand
     state "Server not restarted, its unit and the program it runs named" as SelfStays
+    state "Nothing restarted: server and running units to be restarted by hand" as NoCgroup
 
     [*] --> Steps : clicked (WEB-64, WEB-241)
     Steps --> StepFailed : pull or install.sh fails (WEB-270)
-    Steps --> Units : under systemd (WEB-236, WEB-237)
+    Steps --> Units : under systemd, its own unit known (WEB-236, WEB-237)
+    Steps --> NoCgroup : under systemd, its own cgroup unreadable (WEB-280)
     Steps --> ByHand : not under systemd (WEB-271)
     Units --> Partial : a unit's restart refused or fails (WEB-238)
     Units --> SelfRestart : every restart done (WEB-64)
@@ -61,6 +67,7 @@ stateDiagram-v2
     SelfRestart --> [*]
     ByHand --> [*]
     SelfStays --> [*]
+    NoCgroup --> [*]
 ```
 
 ## A role's model for a project group

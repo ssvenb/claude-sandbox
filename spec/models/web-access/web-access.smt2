@@ -45,6 +45,7 @@
 (declare-const port-given Bool)   ; --port N
 (declare-const bind-given Bool)   ; --bind HOST
 (declare-const off-lo Bool)       ; HOST is not loopback (or a name that resolves to no address)
+(declare-const bind-other Bool)   ; HOST is none of 127.0.0.1, ::1 and localhost (WEB-242: ::1 counts as loopback)
 (declare-const insecure Bool)     ; --insecure-no-login
 (declare-const projects-given Bool) ; --projects DIR
 (declare-const projects-other Bool) ; DIR resolves to another directory than the environment file's
@@ -55,7 +56,7 @@
 
 ; One request to the running server: its Host (without its port), Origin and path.
 (declare-datatype HostKind (
-  (hk-local)     ; 127.0.0.1 or localhost
+  (hk-local)     ; 127.0.0.1, localhost or [::1]
   (hk-machine)   ; the host name, <host name>.local, the --bind name or address, an IPv4 address of 0.0.0.0's
   (hk-listed)    ; a name --allow-host gives
   (hk-under)     ; a name ending in .<host> of an --allow-host .<host>
@@ -119,7 +120,8 @@
 (define-fun bind-refused () Bool (and off-lo (not insecure)))
 (define-fun serving () Bool (and server-runs (not bind-refused) (not projects-other)))
 
-(assert (=> off-lo bind-given))
+(assert (=> off-lo bind-other))      ; 127.0.0.1, ::1 and localhost are loopback
+(assert (=> bind-other bind-given))
 (assert (=> projects-other projects-given))
 (assert (=> (not uv) (not sync-fails)))
 (assert (=> (= ev e-build) node-ok))   ; a build by hand, with the Node WEB-10 names
@@ -133,7 +135,7 @@
 (assert (not (and tls tls-half)))
 
 (define-fun accepted () Bool
-  (or (= hk hk-local) (and (= hk hk-machine) off-lo) (= hk hk-listed) (= hk hk-under) (= hk hk-demo)))
+  (or (= hk hk-local) (and (= hk hk-machine) bind-other) (= hk hk-listed) (= hk hk-under) (= hk hk-demo)))
 (define-fun relayed () Bool (and request subdomains (= hk hk-demo)))   ; WEB-20, WEB-22: before the guard
 (define-fun passes () Bool (and request (not relayed) accepted (not origin-bad)))
 
@@ -212,7 +214,7 @@
 (clause WEB-04@3788be3d3a57 (and serving projects-given) (projects-from dir))
 (clause WEB-235@032a629a2c21 (and server-runs projects-other) (start stops) (serve-exit s2))
 (clause WEB-05@8718c100a9ed (and request (= hk hk-listed)) (host-name accepted))
-(clause WEB-242@da722aefe62e (and request (or (= hk hk-local) (and (= hk hk-machine) off-lo))) (host-name accepted))
+(clause WEB-242@e21cde0380ec (and request (or (= hk hk-local) (and (= hk hk-machine) bind-other))) (host-name accepted))
 (not-modelled WEB-06@61eaba9f1c1e "which files are projects, a standalone fact: no outcome of the model")
 (not-modelled WEB-07@1db765855e12 "what the host needs, a standalone fact: no outcome of the model")
 (clause WEB-08@a515e3f69e57 (and serve uv (not sync-fails)) (sync synced))

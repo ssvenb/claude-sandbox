@@ -198,7 +198,7 @@ def test_the_kernel_offers_every_agent():
 
 
 def test_an_agent_takes_only_the_kernels_agent_settings_and_lists_the_models_it_takes():
-    """SET-57, SET-58, SET-64: claude takes a model and an effort, deepseek a model, copilot neither;
+    """SET-57, SET-77, SET-64: claude takes a model and an effort, deepseek a model, copilot neither;
     one that takes a model has a command to list them with (WEB-187)."""
     kernel = json.loads((REPO / "src/interfaces/driver/host/kernel.json").read_text())
     taken = {s["key"] for s in kernel["settings"] if s.get("agentTakes")}
@@ -471,7 +471,7 @@ def test_the_example_orchestrator_skips_the_requirements_and_quality_engineers_w
 
 
 def test_the_example_roles_run_fable_at_medium_effort_in_the_example_group():
-    """Every role's sessions of the group, its orchestrator's among them, on Fable at medium (SET-57, SET-58)."""
+    """Every role's sessions of the group, its orchestrator's among them, on Fable at medium (SET-57, SET-77)."""
     group = json.loads((EXAMPLES / "groups/personal.json").read_text())
     assert group["agent"] == "claude" and "agentProfile" not in group
     for path in EXAMPLES.glob("roles/*.json"):

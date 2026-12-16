@@ -119,11 +119,24 @@ def test_each_role_says_which_project_groups_it_orchestrates(home):
 
 
 def test_a_setting_of_type_role_names_a_role_there_is(home):
-    """WEB-185: one roles.json lacks is refused, named; a list of roles is the run's to check."""
+    """WEB-185: one roles.json lacks is refused, named, alone or in a list of roles."""
     roles.write_role("coder", {})
-    roles.write_role("lead", {"groupSettings": {"work": {"plugins": {"orchestrator": {"lead": "coder", "roles": ["gone"]}}}}})
+    roles.write_role("lead", {"groupSettings": {"work": {"plugins": {"orchestrator": {"lead": "coder", "roles": ["coder"]}}}}})
     with pytest.raises(ValueError, match=r"lead: no role 'ghost' in .*roles.json \(there: coder, lead\)"):
         roles.write_role("lead", {"groupSettings": {"work": {"plugins": {"orchestrator": {"lead": "ghost"}}}}})
+    with pytest.raises(ValueError, match=r"roles\[1\]: no role 'gone' in .*roles.json \(there: coder, lead\)"):
+        roles.write_role("lead", {"groupSettings": {"work": {"plugins": {"orchestrator": {"roles": ["coder", "gone"]}}}}})
+
+
+def test_a_role_another_names_is_deleted_and_the_other_left_as_it_is(home):
+    """WEB-279: deleting a role a list of another names goes through; that other one is refused until it is taken out."""
+    lead = {"groupSettings": {"work": {"plugins": {"orchestrator": {"roles": ["coder", "reviewer"]}}}}}
+    for name, role in (("coder", {}), ("reviewer", {}), ("lead", lead)):
+        roles.write_role(name, role)
+    roles.delete_role("reviewer")
+    assert roles.read_roles()["config"]["lead"] == lead
+    with pytest.raises(ValueError, match="no role 'reviewer'"):
+        roles.write_role("lead", lead)
 
 
 def test_the_role_resolve_runs_as_is_one_there_is(home):
@@ -313,7 +326,7 @@ def taking(home):
 
 
 def test_a_role_sets_the_model_and_the_effort_where_the_groups_agent_takes_them(taking):
-    """SET-57, SET-58, WEB-74: at the top of the group's part, as written."""
+    """SET-57, SET-77, WEB-74: at the top of the group's part, as written."""
     roles.write_role("coder", {"groupSettings": {"work": {"model": "claude-fable-5-2", "effort": "high"}}})
     assert roles.read_roles()["config"]["coder"] == {"groupSettings": {"work": {"model": "claude-fable-5-2", "effort": "high"}}}
     roles.write_role("coder", {"groupSettings": {"work": {"effort": "low"}}})  # WEB-191: the model left out is gone
@@ -360,3 +373,24 @@ def test_a_groups_models_are_its_agents_listed_or_why_not(taking, monkeypatch):
         roles.group_models("home")
     monkeypatch.setattr(agents, "models", refuse(Die("the profile 'gone' of the claude agent")))
     assert roles.group_models("work") == {"agent": "claude", "error": "the profile 'gone' of the claude agent"}
+
+
+def test_a_model_the_groups_agent_does_not_list_is_not_saved_unless_held_or_unlisted(taking, monkeypatch):
+    """WEB-281: refused naming the model and the group, unless roles.json already holds it for that
+    role and group, or the agent's models cannot be listed (WEB-189)."""
+    from interfaces.driver.host import Die, agents
+    listed = {"agent": "claude", "models": [{"id": "claude-fable-5-2", "name": "Fable"}]}
+    monkeypatch.setattr(agents, "models", lambda g: listed)
+    roles.write_role("coder", {"groupSettings": {"work": {"model": "claude-fable-5-2"}}})
+    for role in ("coder", "other"):
+        with pytest.raises(ValueError, match=r'\.groupSettings\["work"\]\.model: .* group work lists no model \'claude-gone\' \(there: claude-fable-5-2\)'):
+            roles.write_role(role, {"groupSettings": {"work": {"model": "claude-gone"}}})
+    (taking / "roles.json").write_text(json.dumps({"coder": {"groupSettings": {"work": {"model": "claude-gone"}}}}))
+    roles.write_role("coder", {"label": "Coder", "groupSettings": {"work": {"model": "claude-gone"}}})
+    monkeypatch.setattr(agents, "models", lambda g: {"agent": "claude", "error": "no credential"})
+    roles.write_role("other", {"groupSettings": {"work": {"model": "claude-gone"}}})
+
+    def refuse(g):
+        raise Die("the profile 'gone' of the claude agent")
+    monkeypatch.setattr(agents, "models", refuse)
+    roles.write_role("third", {"groupSettings": {"work": {"model": "claude-gone"}}})

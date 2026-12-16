@@ -35,7 +35,7 @@ def test_each_setting_has_the_scope_its_manifest_declares(owners):
     assert at("briefing") == at("label") == at("description") == at("groupSettings") == "role"
     assert at("agent") == at("agentProfile") == "group"  # which agent a group runs, with which profile (SET-48, SET-49)
     assert at("agentVersion") == at("agents", "claude", "env") == "profile"
-    assert at("model") == at("effort") == "role"  # the sandbox's own, a role's per group (SET-57, SET-58), no profile's any more
+    assert at("model") == at("effort") == "role"  # the sandbox's own, a role's per group (SET-57, SET-77), no profile's any more
     assert at("agents", "claude", "auth") == at("agents", "copilot", "auth") == at("agents", "deepseek", "apiUrl") == "profile"
     assert at("agents", "claude", "homeDir") == at("agents", "claude", "homeMount") == "system"  # a setting's own scope
     assert at("agents", "claude", "profiles") == at("agents", "deepseek", "profiles") == "system"  # SET-45
@@ -387,7 +387,7 @@ def role_sets(group="work", **part):
 
 
 def test_the_role_sets_the_model_and_the_effort_per_project_group(sb):
-    """SET-57, SET-58: at the top of the role's part for the group; the stages read AGENT_MODEL, AGENT_EFFORT."""
+    """SET-57, SET-77: at the top of the role's part for the group; the stages read AGENT_MODEL, AGENT_EFFORT."""
     files(sb, {"group": "work"}, {"coder": {"groupSettings": {"work": {"model": "claude-fable-5-2", "effort": "high"},
                                                                "home": {"model": "haiku", "effort": "low"}}}},
           {"groups": ["work", "home"]}, {"work": {"agent": "claude"}})

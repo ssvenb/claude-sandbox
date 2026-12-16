@@ -45,8 +45,8 @@ def test_claude_seeding_keeps_an_existing_config(sb):
 
 
 @pytest.mark.parametrize("prompt, effort, tail", [
-    ("", None, ["--effort", "medium", "--model", "opus"]),
-    ("Line one.\nLine two.", "max", ["--effort", "max", "--model", "opus", "--append-system-prompt", "Line one.\nLine two."]),
+    ("", None, ["--effort", "medium", "--model", "claude-opus-5-5"]),
+    ("Line one.\nLine two.", "max", ["--effort", "max", "--model", "claude-opus-5-5", "--append-system-prompt", "Line one.\nLine two."]),
 ])
 def test_claude_launch(sb, prompt, effort, tail):
     argv = stub_agent(sb)
@@ -182,15 +182,15 @@ def test_claude_takes_neither_effort_nor_model_from_anywhere_but_the_role(sb):
     assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, CLAUDE_EFFORT="max", CLAUDE_MODEL="haiku").ok().env == {}
 
 
-def test_claude_runs_on_the_roles_model_else_opus(sb):
-    """SET-58, SET-60. Not Claude Code's own default: behind the credential proxy it cannot see your
+def test_claude_runs_on_the_roles_model_else_claude_opus_5_5(sb):
+    """SET-77, SET-60. Not Claude Code's own default: behind the credential proxy it cannot see your
     plan, and starts on Sonnet."""
-    assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, AGENT_MODEL="sonnet").ok().env == {"CLAUDE_MODEL": "sonnet"}
+    assert sb.agent(CLAUDE_HOME_MOUNT="0", AGENT_AUTH_PROVIDED=1, AGENT_MODEL="claude-sonnet-5-5").ok().env == {"CLAUDE_MODEL": "claude-sonnet-5-5"}
     argv = stub_agent(sb)
-    sb.sh("agent_run_stage launch", AGENT_LAUNCH_CMD="fake-agent", CLAUDE_MODEL="sonnet", RUN_ID="0a1b2c").ok()
-    assert argv()[-4:] == ["--effort", "medium", "--model", "sonnet"]
+    sb.sh("agent_run_stage launch", AGENT_LAUNCH_CMD="fake-agent", CLAUDE_MODEL="claude-sonnet-5-5", RUN_ID="0a1b2c").ok()
+    assert argv()[-4:] == ["--effort", "medium", "--model", "claude-sonnet-5-5"]
     sb.sh("agent_run_stage launch", AGENT_LAUNCH_CMD="fake-agent", RUN_ID="0a1b2c").ok()
-    assert argv()[-4:] == ["--effort", "medium", "--model", "opus"]
+    assert argv()[-4:] == ["--effort", "medium", "--model", "claude-opus-5-5"]
 
 
 def test_claude_runs_with_the_profiles_environment_variables_over_its_settings(sb):

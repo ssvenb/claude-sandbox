@@ -339,7 +339,7 @@ prefix = run.config(".branchPrefix", "")
 - **SET-67** If a resumed run kept a profile that its agent no longer has, then run.sh shall refuse the run, naming the profile and the agent's profiles.
 - **SET-73** If a resumed run kept no agent and no profile (it was started before runs kept them), then the sandbox shall run it with the agent and the profile its group names by then, as a run that is not resumed (SET-48 to SET-51).
 - **SET-75** When a run is resumed, the sandbox shall run it on the model and at the reasoning effort it last ran with, whatever its role sets by then: the last picked in its composer (WEB-216), else those it was started with, where it kept them; a chat whose agent no longer offers that model aside (WEB-219).
-- **SET-63** If a resumed run kept no model or no reasoning effort (it was started before runs kept them, and none was picked in its composer since), then the sandbox shall run it with its role's current one (SET-57, SET-58), else with the agent's default.
+- **SET-63** If a resumed run kept no model or no reasoning effort (it was started before runs kept them, and none was picked in its composer since), then the sandbox shall run it with its role's current one (SET-57, SET-77), else with the agent's default.
 
 ```json
 // settings.json
@@ -364,9 +364,9 @@ prefix = run.config(".branchPrefix", "")
 ### Model and reasoning effort
 
 - **SET-57** The sandbox shall take a claude run's reasoning effort from the role's settings per project group (`groupSettings.<group>.effort`): one of `low`, `medium`, `high`, `xhigh`, `max`.
-- **SET-58** The sandbox shall take a claude or deepseek run's model from the role's settings per project group (`groupSettings.<group>.model`): an alias (`opus`) or a full id of a model of the group's agent.
+- **SET-77** The sandbox shall take a claude or deepseek run's model from the role's settings per project group (`groupSettings.<group>.model`) as it is written there: the full id of a model as the group's agent's API lists it (`claude-opus-5-5`; WEB-188, WEB-281), not an alias (`opus`).
 - **SET-59** When a claude run that is not resumed starts and `start_session` names no reasoning effort for it (ORC-84), the claude agent shall run Claude Code at the role's reasoning effort (SET-57), else at `medium`.
-- **SET-60** When a claude run that is not resumed starts, the claude agent shall start Claude Code on the role's model (SET-58), else on `opus`.
+- **SET-60** When a claude run that is not resumed starts, the claude agent shall start Claude Code on the role's model (SET-77), else on `claude-opus-5-5`.
 - **SET-61** If the role's `effort` for a project group is not one of `low`, `medium`, `high`, `xhigh`, `max`, then the web UI server shall refuse to save it and run.sh shall refuse the run, naming the allowed levels.
 - **SET-71** If the role's `model` for a project group is not 1 to 128 letters, digits, `.`, `_`, `:`, `/`, `[`, `]` or `-`, starting with a letter or a digit, then the web UI server shall refuse to save it and run.sh shall refuse the run, naming the setting.
 - **SET-62** If a profile in `settings.json` still sets `model` or `effort`, then the sandbox shall ignore both, with no warning, no refusal and no change to the file.
@@ -374,7 +374,7 @@ prefix = run.config(".branchPrefix", "")
 
 ```json
 // roles.json
-{"coder": {"groupSettings": {"work": {"targetBranch": "main", "model": "opus", "effort": "high"}}}}
+{"coder": {"groupSettings": {"work": {"targetBranch": "main", "model": "claude-opus-5-5", "effort": "high"}}}}
 ```
 
 ### Plugin settings
@@ -423,7 +423,7 @@ claude-sandbox-web        # http://127.0.0.1:8787  (--port N, --projects DIR: th
 - **WEB-04** Where `--projects DIR` is given, the web UI server shall read the projects from `DIR`, which must be the projects directory (`projects/`) of the settings directory of the host services' environment file (`SANDBOX_SETTINGS_DIR`, INST-90): the polling service's, which serves only clients of its own projects directory (POLL-22).
 - **WEB-235** If `--projects DIR` resolves to another directory than the projects directory of the host services' environment file, then the web UI server shall refuse to start, with an error message naming both directories and the environment file, and exit status 2.
 - **WEB-05** Where `--allow-host NAME` is given (once or more), the web UI server shall accept, besides its own names (WEB-242), requests whose Host, without its port, is `NAME`.
-- **WEB-242** The web UI server shall accept requests whose Host, without its port, is `127.0.0.1` or `localhost`, and, where `--bind` is not loopback, also the machine's host name, `<host name>.local` and the `--bind` name or address (for `0.0.0.0`, each IPv4 address of the machine).
+- **WEB-242** The web UI server shall accept requests whose Host, without its port, is `127.0.0.1`, `localhost` or `[::1]`, and, where `--bind` is none of `127.0.0.1`, `::1` and `localhost`, also the machine's host name, `<host name>.local` and the `--bind` name or address (for `0.0.0.0`, each IPv4 address of the machine).
 - **WEB-06** The web UI shall treat each `<name>.json` file in the projects directory (`projects/` in `SANDBOX_SETTINGS_DIR`, SET-31) as a project.
 - **WEB-07** The web UI server shall need only `python3` and [uv](https://docs.astral.sh/uv/) on the host, and shall not need `gh`.
 - **WEB-08** When `serve.sh` starts the web UI server and uv is installed, it shall first sync the checkout's uv environment with its lock file, and stop with exit status 1 if that fails.
@@ -570,9 +570,10 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-55** When settings are saved, the web UI server shall check every declared value against its type before writing.
 - **WEB-56** When settings are saved from the form, the web UI shall keep whatever the file holds that the form has no control for.
 - **WEB-57** When a settings file is saved, the next session shall read the file.
-- **WEB-146** Where a list setting's items are of type `role`, the settings form shall show a checkbox per role of `roles.json`, leaving out the role being edited.
-- **WEB-184** Where a setting (not a list) is of type `role`, the settings form shall show it as a dropdown of the roles of `roles.json`, by label, leaving out the role being edited.
-- **WEB-185** If a setting of type `role` is saved naming a role that `roles.json` does not hold, then the web UI server shall refuse to save it, naming the role.
+- **WEB-146** Where a list setting's items are of type `role`, the settings form shall show a checkbox per role of `roles.json`, leaving out the role being edited, and a ticked checkbox for each role the list names that `roles.json` does not hold, marked as no such role, so that it can be taken out (WEB-185).
+- **WEB-184** Where a setting (not a list) is of type `role`, the settings form shall show it as a dropdown of the roles of `roles.json`, by label, leaving out the role being edited, and, where the setting names a role that `roles.json` does not hold, that role too, marked as no such role, so that another can be picked (WEB-185).
+- **WEB-185** If a setting of type `role`, or a list setting whose items are of type `role`, is saved naming a role that `roles.json` does not hold, then the web UI server shall refuse to save it, naming the role.
+- **WEB-279** When a role is deleted that a setting of type `role` or a list setting of roles of another role still names, the web UI shall delete it and leave that other role's settings as they are, so that saving the other role is refused (WEB-185) until the deleted role is taken out of them.
 - **WEB-156** Where a list setting of checkboxes declares `"default": "all"`, the settings form shall show every box ticked while the setting is unset, and leave it unset when every box is ticked.
 
 ### Settings menu
@@ -586,14 +587,15 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 
 - **WEB-62** The **General** sheet shall hold this machine's settings: the user's [authentications](#authentications), an entry each with the fields of its type, saved readable by the user alone, and the rest of this machine's settings (`settings.json`: its CA certificates…).
 - **WEB-63** The **General** sheet's JSON view shall hold both files, under `auth` and `machine`.
-- **WEB-64** When the user clicks **Update and restart** under **Server**, the web UI server shall pull main, run `install.sh`, restart the drivers' units (WEB-236) and, while it runs under systemd, restart itself if the program its own unit's `ExecStart` runs exists; if that program no longer exists, the web UI server shall not restart itself, and the web UI shall show that the update was not applied in full, naming the unit and that program.
+- **WEB-64** When the user clicks **Update and restart** under **Server**, the web UI server shall pull main, run `install.sh`, restart the drivers' units (WEB-236) and, while it runs under systemd and can tell which unit it runs in (WEB-280), restart itself if the program its own unit's `ExecStart` runs exists; if that program no longer exists, the web UI server shall not restart itself, and the web UI shall show that the update was not applied in full, naming the unit and that program.
 - **WEB-270** If pulling main or running `install.sh` fails under **Update and restart**, then the web UI server shall restart nothing, and the web UI shall show the failing command and the last 2000 characters of its output.
-- **WEB-241** When **Update and restart** runs `install.sh` while the web UI server listens off loopback, the web UI server shall give install.sh `--bind` with the address it listens on (INST-29).
+- **WEB-241** When **Update and restart** runs `install.sh`, the web UI server shall give install.sh `--bind` with the address it listens on (INST-29) where its `--bind` is none of `127.0.0.1`, `::1` and `localhost`, and no `--bind` where it is one of them (INST-109).
 - **WEB-271** While the web UI server does not run under systemd, when **Update and restart** has run `install.sh` without error, the web UI shall say that the server is updated and is to be restarted by hand.
-- **WEB-236** While the web UI server runs under systemd, when **Update and restart** has pulled main and run `install.sh` without error, the web UI server shall restart each running unit a driver declares, other than the server's own, whether it runs as a user unit or as a system unit, before it answers and before it restarts itself.
+- **WEB-236** While the web UI server runs under systemd and can tell which unit it runs in (WEB-280), when **Update and restart** has pulled main and run `install.sh` without error, the web UI server shall restart each running unit a driver declares, other than the server's own, whether it runs as a user unit or as a system unit, before it answers and before it restarts itself.
 - **WEB-237** Where a unit a driver declares, other than the server's own, is not running (stopped, not registered, or systemd not running), **Update and restart** shall leave it as it is and report no failure for it.
 - **WEB-238** If restarting a unit under WEB-236 is refused or fails, then the web UI shall show that the update was not applied in full, naming each such unit and the message systemd gave, and not report the update as done.
 - **WEB-239** If restarting a unit under WEB-236 is refused or fails, then the web UI server shall still restart itself under systemd as WEB-64 says.
+- **WEB-280** If, under **Update and restart**, the web UI server runs under systemd but cannot read its own cgroup and so cannot tell which unit it runs in, then, once it has pulled main and run `install.sh` without error, the web UI server shall restart no unit, itself included, and the web UI shall show in the **General** sheet, next to the **Update and restart** result (where WEB-238's report appears), that the update was not applied in full: that the web UI server and the drivers' other running units were not restarted and are to be restarted by hand.
 
 #### Projects
 
@@ -620,10 +622,11 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-74** The **Roles** sheet shall list the roles (`roles.json`), added and deleted at once, each opening as a form of its label, description and briefing, a switch for whether its sessions get a demo (`demo`, DEV-74; off by default), and a section per project group with its authentication methods, model and reasoning effort there.
 - **WEB-275** The role form's section for each project group shall show a switch per plugin that a role enables for a project group (the orchestrator plugin, ORC-03), saved to the role's `groupSettings.<group>.plugins.<name>.enabled`.
 - **WEB-186** Where a project group's agent takes a reasoning effort (SET-57), the role form's section for that group shall offer the role's effort as a dropdown of `low`, `medium`, `high`, `xhigh`, `max`.
-- **WEB-187** Where a project group's agent takes a model (SET-58), the role form's section for that group shall offer the role's model as a dropdown of the models the agent's API lists (WEB-188), and take no model typed in.
+- **WEB-187** Where a project group's agent takes a model (SET-77), the role form's section for that group shall offer the role's model as a dropdown of the models the agent's API lists (WEB-188), and take no model typed in.
 - **WEB-189** If the group's agent's models cannot be listed (no credential, no answer, an error), then the role form shall say why and offer no change to the role's model for that group.
 - **WEB-190** If the role's saved model for a project group is not among the models the agent's API lists, then the role form's model dropdown shall show no model selected, with a note that the saved model is no longer offered.
 - **WEB-191** When the user saves the role form while a project group's model dropdown shows no model selected because the saved model is no longer listed (WEB-190), the web UI shall save the role without that group's `model` in `roles.json`, so that its runs start on the agent's default model (SET-60, AGT-56).
+- **WEB-281** If a role is saved, from the role form or its JSON view (WEB-54), with a project group's `model` that is not among the models the group's agent's API lists (WEB-188), while that list could be read (WEB-189) and that `model` is not the one `roles.json` already holds for that role and group, then the web UI server shall refuse to save it, naming the model and the group.
 
 ### Session chat
 
@@ -639,7 +642,7 @@ drivers/web/serve-oauth.py --host box.example.com [--port 4180] [--domain levati
 - **WEB-216** When the user picks a model or an effort in the composer, the session's agent shall run on it from its next turn on.
 - **WEB-217** A model or effort picked in the composer shall change only that session: the web UI shall write nothing of it to `roles.json` and change no other session's model or effort.
 - **WEB-218** If a model or effort pick names one the session's agent does not list, then the web UI server shall refuse it with answer 400 and leave the session's model and effort unchanged.
-- **WEB-219** If a resumed session's agent no longer offers the model the session last ran with (SET-75), then the chat shall show a warning naming that model, and the agent shall run on its role's current model (SET-58), else on its default.
+- **WEB-219** If a resumed session's agent no longer offers the model the session last ran with (SET-75), then the chat shall show a warning naming that model, and the agent shall run on its role's current model (SET-77), else on its default.
 - **WEB-82** When the user clicks the stop button or presses **Esc**, the web UI shall interrupt the agent.
 - **WEB-83** When the user clicks a session whose tab is already open, the web UI shall bring that tab to the front instead of opening a second one.
 - **WEB-84** Every session the web UI starts shall be a chat.
@@ -741,7 +744,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
 
 - **AGT-06** The claude agent shall run Claude Code with the first of these that applies: the `claude-token` authentication the run's profile's `auth` names (`CLAUDE_AUTH`, SET-03); the user's login on this machine, where `.agents["claude"].homeMount` (`CLAUDE_HOME_MOUNT`) is on (SET-43); the credentials a plugin supplies (`agent_auth_provide`, SET-70).
 - **AGT-08** The claude agent shall keep both kinds of credential on the host, behind the [credential proxy](ARCHITECTURE.md#the-credential-proxy).
-- **AGT-09** While the run is in a terminal (run.sh without `--chat`), the claude agent shall launch Claude Code as `claude --dangerously-skip-permissions (--session-id | --resume) <session> --effort <effort> --model <model> [--append-system-prompt <briefing>] [<task>]`, with the run's reasoning effort and model (SET-59, SET-60, SET-75; default `medium` and `opus`), the briefing appended only where there is one, and the task (`run.sh --task`) as its first message only where there is one.
+- **AGT-09** While the run is in a terminal (run.sh without `--chat`), the claude agent shall launch Claude Code as `claude --dangerously-skip-permissions (--session-id | --resume) <session> --effort <effort> --model <model> [--append-system-prompt <briefing>] [<task>]`, with the run's reasoning effort and model (SET-59, SET-60, SET-75; default `medium` and `claude-opus-5-5`), the briefing appended only where there is one, and the task (`run.sh --task`) as its first message only where there is one.
 - **AGT-84** The claude agent shall give a run's conversation a session id derived from its RUN_ID alone, in a terminal and a chat alike, and, when the run is resumed and its copy of `~/.claude` holds that conversation's transcript, carry it on, else start a new conversation under the same id.
 - **AGT-10** Where the claude agent runs Claude Code with a `claude-token` or the user's login (AGT-06), the claude agent shall declare an `anthropic` route for the credential proxy to Anthropic's API, allowing only the paths `/v1/messages` and `/v1/models` with the methods `GET` and `POST`.
 - **AGT-11** Where the run's profile's `auth` names a `claude-token`, the `anthropic` route shall add that token; where it names none and `homeMount` is on, the user's login, read from `.credentials.json` in the claude agent's config directory (`.agents["claude"].homeDir`, default `~/.claude`).
@@ -812,7 +815,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
 - **AGT-53** If the run's profile sets no `auth` and no plugin supplies the agent's credentials, then the deepseek agent shall stop the start with an error message saying to pick an `api-key`.
 - **AGT-54** The deepseek agent shall run only as a web chat: it shall start `dsh --profile acp` and drive it over the Agent Client Protocol.
 - **AGT-55** If the deepseek agent is started in a terminal (run.sh without `--chat`), then it shall stop with an error message and exit status 1.
-- **AGT-56** When the deepseek agent starts a new conversation, the deepseek agent shall start it on the role's model (SET-58), else on `deepseek-v4-pro`, where DeepSeek Harness offers a model of that name.
+- **AGT-56** When the deepseek agent starts a new conversation, the deepseek agent shall start it on the role's model (SET-77), else on `deepseek-v4-pro`, where DeepSeek Harness offers a model of that name.
 - **AGT-57** If DeepSeek Harness offers no model of the name AGT-56 gives, then the chat shall show a warning naming it and keep dsh's default model.
 - **AGT-58** The deepseek agent shall run DeepSeek Harness with every tool call approved (`DSH_PERMISSION_MODE=danger-full-access`) and its telemetry off.
 - **AGT-59** The deepseek agent shall give DeepSeek Harness the briefing as its user-global instructions (`~/.agents/AGENTS.md`).

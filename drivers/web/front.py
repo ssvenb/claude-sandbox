@@ -20,7 +20,7 @@ def guard(c, headers):
     host = headers.get("host", "")
     origin = headers.get("origin")
     # https too: behind a TLS proxy (serve-oauth.py) the page is https://<Host>, the same site.
-    if allowed(c.hosts, host.rsplit(":", 1)[0]) and origin in (None, f"http://{host}", f"https://{host}"):
+    if allowed(c.hosts, without_port(host)) and origin in (None, f"http://{host}", f"https://{host}"):
         state.page_origin = origin or f"{headers.get('x-forwarded-proto', 'http')}://{host}"
         return True
     return False
@@ -41,7 +41,7 @@ class Front:
         h = Headers(scope=scope)
         # Only the server serve-oauth.py starts relays subdomains: any other (this server as a run's
         # demo, behind that one's relay, which passes the Host header through) serves them itself.
-        if self.c.subdomains and (sub := PORT_HOST.fullmatch(h.get("host", "").rsplit(":", 1)[0])) and sub[3] in self.c.hosts:
+        if self.c.subdomains and (sub := PORT_HOST.fullmatch(without_port(h.get("host", "")))) and sub[3] in self.c.hosts:
             def open_port(ws=False, run_id=sub[1], port=int(sub[2])):
                 where = plugins.published(run_id, port)
                 return socket.create_connection(where, timeout=10) if ws else where
@@ -69,6 +69,11 @@ class Front:
         if scope["type"] == "http" and scope["method"] in ("GET", "HEAD") and (asset := static(scope["path"])):
             return await FileResponse(asset, media_type=STATIC[asset.suffix])(scope, receive, send)
         await self.app(scope, receive, send)
+
+
+def without_port(host):
+    """A Host header's name: what is before its port, an IPv6 address in its brackets ([::1])."""
+    return re.sub(r":[^:\]]*$", "", host)
 
 
 def allowed(hosts, name):

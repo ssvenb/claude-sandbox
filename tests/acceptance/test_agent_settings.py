@@ -803,29 +803,29 @@ def flag(argv, name):
 
 
 def test_set59_set60_a_new_claude_run_starts_at_the_roles_effort_on_the_roles_model(machine, sb):
-    """SET-59, SET-60: the role sets effort high and model sonnet for the group: Claude Code starts at
-    high, on sonnet."""
-    role(machine, model="sonnet", effort="high")
+    """SET-59, SET-60, SET-77: the role sets effort high and model claude-sonnet-5-5 for the group:
+    Claude Code starts at high, on claude-sonnet-5-5, as written."""
+    role(machine, model="claude-sonnet-5-5", effort="high")
     done = machine.run().ok()
     argv = launched(sb, done.env)
-    assert (flag(argv, "--effort"), flag(argv, "--model")) == ("high", "sonnet")
+    assert (flag(argv, "--effort"), flag(argv, "--model")) == ("high", "claude-sonnet-5-5")
 
 
-def test_set59_set60_without_the_roles_a_new_claude_run_starts_at_medium_on_opus(machine, sb):
+def test_set59_set60_without_the_roles_a_new_claude_run_starts_at_medium_on_claude_opus_5_5(machine, sb):
     """SET-59, SET-60: the role sets neither (or there is no role): Claude Code starts at medium, on
-    opus, whatever the user's own Claude settings say."""
+    claude-opus-5-5 (no alias), whatever the user's own Claude settings say."""
     done = machine.run().ok()
     argv = launched(sb, done.env)
-    assert (flag(argv, "--effort"), flag(argv, "--model")) == ("medium", "opus")
+    assert (flag(argv, "--effort"), flag(argv, "--model")) == ("medium", "claude-opus-5-5")
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")
-@pytest.mark.parametrize("settings, expected", [({"model": "sonnet", "effort": "high"}, ("high", "sonnet")),
-                                                ({}, ("medium", "opus"))])
-def test_set59_set60_a_new_claude_chat_starts_at_the_roles_effort_else_medium_on_its_model_else_opus(
+@pytest.mark.parametrize("settings, expected", [({"model": "claude-sonnet-5-5", "effort": "high"}, ("high", "claude-sonnet-5-5")),
+                                                ({}, ("medium", "claude-opus-5-5"))])
+def test_set59_set60_a_new_claude_chat_starts_at_the_roles_effort_else_medium_on_its_model_else_claude_opus_5_5(
         machine, sb, bridge, tmp_path, settings, expected):
     """SET-59, SET-60, behind the chat bridge (--chat): Claude Code is started at the role's effort,
-    else medium, on its model, else opus."""
+    else medium, on its model, else claude-opus-5-5."""
     role(machine, **settings)
     done = machine.run("--chat").ok()
     taken = {k: v for k, v in done.env.items() if k in ("CLAUDE_EFFORT", "CLAUDE_MODEL")}

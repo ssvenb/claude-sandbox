@@ -72,8 +72,9 @@ def test_sync_pulls_main_and_installs_without_restarting_outside_systemd(ran):
     steps, spawned = ran
     assert system.sync() == {"restarting": False, "failed": []} and not spawned
     assert steps[0][-4:] == ["pull", "--ff-only", "origin", "main"] and steps[1][0].endswith("install.sh") and "--bind" not in steps[1]
-    system.sync("localhost")
-    assert "--bind" not in steps[-1]
+    for bind in ("localhost", "::1"):  # loopback, IPv6's too (WEB-241)
+        system.sync(bind)
+        assert "--bind" not in steps[-1]
 
 
 @pytest.mark.parametrize("bind", ["claude-box.netbird.cloud", "100.64.0.7", "0.0.0.0"])
@@ -153,14 +154,15 @@ def test_web_236_the_servers_own_unit_is_found_without_asking_systemctl(monkeypa
 
 
 def test_web_236_an_unreadable_cgroup_restarts_no_unit_and_says_so(monkeypatch, tmp_path):
-    """WEB-236, WEB-238: where it cannot tell which unit it runs in, the server restarts none
+    """WEB-236, WEB-238, WEB-280: where it cannot tell which unit it runs in, the server restarts none
     (one may be its own), and names each running one as not restarted."""
     sd = Systemd(monkeypatch, tmp_path, active={"a.service": "user"})
     (tmp_path / "cgroup").unlink()
     done = system.sync()
     assert done["restarting"] is False and sd.restarts() == [] and sd.spawned == []
     assert [f["unit"] for f in done["failed"]] == ["a.service", WEB]
-    assert "could not tell which unit this server runs in" in done["failed"][0]["message"]
+    assert "could not tell which unit it runs in" in done["failed"][0]["message"]
+    assert "restart it and the drivers' other running units by hand" in done["failed"][0]["message"]  # WEB-280
 
 
 def test_web_236_in_no_declared_unit_every_running_unit_is_restarted_but_not_the_server(monkeypatch, tmp_path):

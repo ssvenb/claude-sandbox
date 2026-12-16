@@ -15,7 +15,7 @@ with warnings.catch_warnings():  # its httpx, which it would have be httpx2
     from starlette.testclient import TestClient
     from starlette.websockets import WebSocketDisconnect
 
-HOSTS = {"127.0.0.1", "localhost", "box.vpn.example"}
+HOSTS = {"127.0.0.1", "localhost", "[::1]", "box.vpn.example"}
 
 
 @pytest.mark.parametrize("host, origin, through", [
@@ -29,6 +29,9 @@ HOSTS = {"127.0.0.1", "localhost", "box.vpn.example"}
     ("127.0.0.1:1", "http://127.0.0.1:2", False),             # another port's page
     ("127.0.0.1", "https://evil.example", False),
     ("", None, False),
+    ("[::1]", None, True),                                    # IPv6 loopback, its port or not (WEB-242)
+    ("[::1]:8787", "http://[::1]:8787", True),
+    ("[::2]:8787", None, False),
 ])
 def test_only_our_own_page_gets_past_the_guard(monkeypatch, host, origin, through):
     monkeypatch.setattr(state, "page_origin", None)

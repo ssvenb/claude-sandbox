@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { startModel } from '../../model.mjs';
 
 describe('startModel', () => {
-  it("starts on the project's model, else on Opus, never on Claude Code's own default", () => {
-    expect(startModel({ CLAUDE_MODEL: 'sonnet' })).toBe('sonnet');
-    expect(startModel({})).toBe('opus');
-    expect(startModel({ CLAUDE_MODEL: '' })).toBe('opus');
+  it("starts on the role's model, else on claude-opus-5-5, never on Claude Code's own default (SET-60)", () => {
+    expect(startModel({ CLAUDE_MODEL: 'claude-sonnet-5-5' })).toBe('claude-sonnet-5-5');
+    expect(startModel({})).toBe('claude-opus-5-5');
+    expect(startModel({ CLAUDE_MODEL: '' })).toBe('claude-opus-5-5');
   });
 });

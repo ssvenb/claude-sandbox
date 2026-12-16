@@ -205,10 +205,37 @@ def loopback(server):
 
 
 def test_WEB_242_its_own_loopback_names_are_accepted_with_or_without_a_port(loopback):
-    """WEB-242: a Host, without its port, 127.0.0.1 or localhost is accepted."""
+    """WEB-242: a Host, without its port, 127.0.0.1 or localhost is accepted ([::1]: the next test)."""
     for host in ("127.0.0.1", f"127.0.0.1:{loopback}", "localhost", f"localhost:{loopback}", "localhost:1"):
         status, said, _ = ask(loopback, host=host)
         assert status == 200, (host, said)
+
+
+def test_WEB_242_its_own_ipv6_loopback_name_is_accepted_with_or_without_a_port(loopback):
+    """WEB-242: a Host, without its port, [::1] (as a browser puts http://[::1]:<port>/ in it) is
+    accepted."""
+    for host in ("[::1]", f"[::1]:{loopback}"):
+        status, said, _ = ask(loopback, host=host)
+        assert status == 200, (host, status, said[:300])
+
+
+def test_WEB_242_bind_ipv6_loopback_is_loopback_the_machines_host_name_not_accepted(server):
+    """WEB-242 (WEB-255): --bind ::1 is loopback: the server listens on ::1 (without
+    --insecure-no-login, WEB-13) and accepts [::1], 127.0.0.1 and localhost as the Host, not the
+    machine's host name."""
+    try:
+        socket.create_server(("::1", 0), family=socket.AF_INET6).close()
+    except OSError:
+        pytest.skip("this machine has no IPv6 loopback")
+    started = server("--port", 0, "--bind", "::1")
+    assert started.port, f"--bind ::1 did not start the server listening on ::1 (WEB-255): {started.said[-500:]}"
+    for host in ("[::1]", f"[::1]:{started.port}", "127.0.0.1", "localhost"):
+        status, said, _ = ask(started.port, host=host, address="::1")
+        assert status == 200, (host, status, said[:300])
+    name = socket.gethostname()
+    if name not in ("localhost", "127.0.0.1"):
+        for host in (name, f"{name}.local"):
+            assert ask(started.port, host=host, address="::1")[0] == 403, host
 
 
 def test_WEB_242_SEC_75_on_loopback_the_machines_host_name_is_not_accepted(loopback):

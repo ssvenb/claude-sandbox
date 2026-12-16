@@ -149,7 +149,7 @@ def start(run):
         run.pass_value("CLAUDE_MCP_SERVERS", _compact(plan["mcpServers"]))
 
     # The role's reasoning effort and model for the run's project group (the sandbox's AGENT_EFFORT
-    # and AGENT_MODEL), as launch.sh and chat.mjs read them: unset, medium and opus. An
+    # and AGENT_MODEL), as launch.sh and chat.mjs read them: unset, medium and claude-opus-5-5. An
     # orchestrator's start_session effort reaches the chat bridge over its stdin instead, and wins.
     effort = env.get("AGENT_EFFORT") or ""
     if effort and effort not in EFFORTS:

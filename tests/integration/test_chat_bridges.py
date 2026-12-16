@@ -79,13 +79,13 @@ def test_claude_is_started_as_the_terminal_would_and_its_messages_become_chat_ev
     assert (ready["version"], ready["effort"], ready["account"]) == ("1.2.3", "high", "someone@example.com")
     assert ready["models"] == [{"id": "test", "name": "Test", "description": "Test 1 · Everyday"}]  # no `default` row
     assert ready["efforts"] == ["low", "medium", "high", "xhigh", "max"]  # the composer's dropdowns (WEB-213, WEB-214)
-    assert ready["model"] == "opus"  # none set: Opus, not Claude Code's own default (it cannot see the plan)
+    assert ready["model"] == "claude-opus-5-5"  # none set: Opus, not Claude Code's own default (it cannot see the plan)
     assert ready["commands"] == [{"name": "compact", "description": "Summarise", "hint": "[instructions]"}]
     options = b.calls()[0]["options"]
     assert options | {"cwd": ""} == {  # every permission granted, the run's own conversation, the briefing appended
         "cwd": "", "pathToClaudeCodeExecutable": "/opt/claude", "permissionMode": "bypassPermissions",
         "allowDangerouslySkipPermissions": True, "includePartialMessages": True,
-        "agentProgressSummaries": True, "effort": "high", "model": "opus", "canUseTool": "function", "stderr": "function",
+        "agentProgressSummaries": True, "effort": "high", "model": "claude-opus-5-5", "canUseTool": "function", "stderr": "function",
         "systemPrompt": {"type": "preset", "preset": "claude_code", "append": "Brief."},
         "sessionId": "5a4db0c0-0000-4000-8000-0000000a1b2c",
         "env": ["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"]}  # or it never says a turn is over

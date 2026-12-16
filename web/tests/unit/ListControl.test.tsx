@@ -57,6 +57,18 @@ describe('ListControl', () => {
     expect(boxes.map(b => b.name.slice(name.length + 1))).toEqual(['homelead', 'reviewer', 'gone']);
   });
 
+  it("shows a role roles.json lacks ticked, marked as no such role, to be taken out (WEB-146)", () => {
+    const draft: JsonObject = { value: ['coder', 'ghost'] };
+    const form = { changed: () => {}, mark: () => {}, roles: ['lead', 'coder', 'reviewer'], role: 'lead' };
+    const spec = { key: 'value', type: 'list' as const, items: { type: 'role' as const } };
+    render(<FormContext value={form}><Field spec={spec} slot={slot(() => draft, 'value')} name="value" /></FormContext>);
+    const boxes = () => screen.getAllByRole('checkbox') as HTMLInputElement[];
+    expect(boxes().map(b => [b.name, b.checked, b.parentElement!.textContent])).toEqual([
+      ['value.coder', true, 'coder'], ['value.reviewer', false, 'reviewer'], ['value.ghost', true, 'ghost (no such role)']]);
+    fireEvent.click(boxes()[2]!);
+    expect(draft).toEqual({ value: ['coder'] });
+  });
+
   it('leaves a list with "default": "all" unset once every box is ticked again (WEB-156)', () => {
     const draft: JsonObject = { value: ['reviewer'] };
     const form = { changed: () => {}, mark: () => {}, roles: ['lead', 'coder', 'reviewer'], role: 'lead' };

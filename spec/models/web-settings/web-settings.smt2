@@ -4,11 +4,13 @@
 ;
 ; A situation is one action in the settings, with what it finds:
 ;   - a settings file saved: whether every declared value is of its type, whether a setting of type `role`
-;     names a role roles.json does not hold, and whether the form was saved from the form or the JSON view;
-;   - a project, a project group or an agent profile deleted: what still uses it;
+;     or a list of roles names a role roles.json does not hold, and, for a role, whether it sets a project
+;     group's model the agent's readable list lacks and roles.json does not already hold;
+;   - a project, a project group, an agent profile or a role deleted: what still uses it;
 ;   - Update and restart: whether pulling main and install.sh succeed, whether the server runs under
-;     systemd and off loopback, and one other unit a driver declares: running or not, and its restart;
-;     and whether the program the server's own unit runs is gone after the update;
+;     systemd and can read its own cgroup, which --bind it listens on, and one other unit a driver
+;     declares: running or not, and its restart; and whether the program the server's own unit runs is
+;     gone after the update;
 ;   - a role form's section for a project group drawn and saved: whether the group's agent takes a model,
 ;     whether its models can be listed, how their list answered, and whether the saved model is listed.
 
@@ -23,25 +25,31 @@
 
 ; --- the situation ---------------------------------------------------------------------------------------
 
-(declare-datatype Event ((e-save) (e-del-project) (e-del-group) (e-del-profile) (e-update) (e-role-form)
-                         (e-role-save) (e-list-off)))
+(declare-datatype Event ((e-save) (e-del-project) (e-del-group) (e-del-profile) (e-del-role) (e-update)
+                         (e-role-form) (e-role-save) (e-list-off)))
 (declare-const event Event)
 
 ; A settings file saved.
 (declare-const typed-ok Bool)        ; every declared value is of its type (WEB-55)
-(declare-const role-missing Bool)    ; a setting of type role names a role roles.json does not hold (WEB-185)
+(declare-const role-missing Bool)    ; a setting of type role, or a list of roles, names a role roles.json does not hold (WEB-185)
+(declare-const model-unlisted Bool)  ; a role's model for a group: the agent's list could be read and lacks it,
+                                     ; and it is not the one roles.json already holds for that role and group (WEB-281)
 (define-fun save () Bool (= event e-save))
-(define-fun saved () Bool (and save typed-ok (not role-missing)))
+(define-fun saved () Bool (and save typed-ok (not role-missing) (not model-unlisted)))
 
 ; Deleting.
 (declare-const has-sessions Bool)    ; the project has sessions
 (declare-const group-used Bool)      ; the group still contains a project or a role
 (declare-const profile-named Bool)   ; a group's agentProfile names the profile
+(declare-const role-named Bool)      ; another role's setting of type role or list of roles names the role (WEB-279)
 
 ; Update and restart.
 (declare-const step-fails Bool)      ; pulling main or install.sh fails
 (declare-const systemd Bool)         ; the server runs under systemd
-(declare-const off-loopback Bool)    ; the server listens off loopback
+(declare-datatype Bind ((b-v4) (b-v6) (b-localhost) (b-other)))   ; its --bind: 127.0.0.1, ::1, localhost, any other
+(declare-const listen Bind)
+(define-fun off-loopback () Bool (= listen b-other))   ; ::1 is loopback (WEB-241)
+(declare-const no-cgroup Bool)       ; it cannot read its own cgroup: which unit it runs in is unknown (WEB-280)
 (declare-const unit-running Bool)    ; another unit a driver declares runs (as a user or a system unit)
 (declare-const restart-fails Bool)   ; restarting it is refused or fails
 (declare-const program-gone Bool)    ; the program the server's own unit's ExecStart runs no longer exists (WEB-64)
@@ -49,11 +57,14 @@
 (assert (=> (not systemd) (not unit-running)))   ; without systemd no unit runs (WEB-237)
 (assert (=> (not unit-running) (not restart-fails)))
 (assert (=> step-fails (not restart-fails)))     ; no unit is restarted after a failed step
+(assert (=> no-cgroup systemd))                  ; a cgroup to read only under systemd
+(assert (=> no-cgroup (not restart-fails)))      ; no unit's restart is tried (WEB-280)
+(assert (=> no-cgroup (not program-gone)))       ; no unit of its own it knows of
 (define-fun update () Bool (= event e-update))
 (define-fun goes-on () Bool (and update (not step-fails)))
 
 ; A role form's section for a project group.
-(declare-const takes-model Bool)     ; the group's agent takes a model (SET-58)
+(declare-const takes-model Bool)     ; the group's agent takes a model (SET-77)
 (declare-const takes-effort Bool)    ; the group's agent takes a reasoning effort (SET-57)
 (declare-datatype Answer ((a-list) (a-redirect) (a-error)))   ; the model list's answer: the models, a 3xx, no credential, no answer or another error
 (declare-const answer Answer)
@@ -66,17 +77,21 @@
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -----------------------------------------------------
 
 (outcome write (refused) false)                      ; the file saved
-(outcome refusal-names (role) false)                 ; what a refusal names
+(outcome names-role (named) false)                    ; a refusal names the role
+(outcome names-model (named) false)                   ; a refusal names the model and the group
 (outcome kept (unknown-keys) false)                  ; what the form has no control for
 (outcome next-session (reads-file) false)
 (outcome deletes (project-file-only group-and-settings refused) (or (= event e-del-project) (= event e-del-group)))
 (outcome profile-deletion (refused) false)
+(outcome role-deletion (deleted) false)
+(outcome others-settings (as-they-are) false)  ; the settings of the roles that name it
 (outcome refusal-lists (groups) false)
 (outcome pull-install (run) false)                   ; pulling main and running install.sh
-(outcome bind (given) false)                         ; install.sh's --bind
+(outcome bind (given none) update)                   ; install.sh's --bind
 (outcome unit (restarted left) goes-on)              ; the other unit
 (outcome self (restarts stays) update)               ; the server itself
 (outcome report (not-in-full step-output restart-by-hand) false)
+(outcome by-hand (server-and-units) false)          ; what the report says is to be restarted by hand
 (outcome model-entry (dropdown-of-listed) false)     ; how a model is given in the form
 (outcome model-change (none) false)
 (outcome reason (said) false)
@@ -98,9 +113,10 @@
 (clause WEB-55@f858267d9c4b (and save (not typed-ok)) (write refused))
 (clause WEB-56@7dc2c4b96921 saved (kept unknown-keys))
 (clause WEB-57@882f8edffba1 saved (next-session reads-file))
-(not-modelled WEB-146@0ee04c37e78e "how a list of roles is drawn: a standalone fact, cannot conflict")
-(not-modelled WEB-184@8d58b6fda964 "how a role setting is drawn: a standalone fact, cannot conflict")
-(clause WEB-185@1175e4b0cd75 (and save role-missing) (write refused) (refusal-names role))
+(not-modelled WEB-146@a010eddd1c48 "how a list of roles is drawn, a role no longer there included: a standalone fact, cannot conflict")
+(not-modelled WEB-184@b48003774c26 "how a role setting is drawn, a role no longer there included: a standalone fact, cannot conflict")
+(clause WEB-185@bafb5999911a (and save role-missing) (write refused) (names-role named))
+(clause WEB-279@f6ce7cffd996 (and (= event e-del-role) role-named) (role-deletion deleted) (others-settings as-they-are))
 (not-modelled WEB-156@1750fc418b05 "how a list defaulting to all is drawn and saved: a standalone fact, cannot conflict")
 
 ; --- › Settings menu ---------------------------------------------------------------------------------------
@@ -114,17 +130,19 @@
 
 (not-modelled WEB-62@fb9b786e1855 "what the General sheet holds; how auth.json is saved is the authentications' model's")
 (not-modelled WEB-63@4a8c337321b0 "the General sheet's JSON view: a standalone fact, cannot conflict")
-(clause WEB-64@d732bcb773ee update (pull-install run))
-(clause WEB-64@d732bcb773ee (and goes-on systemd (not program-gone)) (self restarts))
-(clause WEB-64@d732bcb773ee (and goes-on systemd program-gone) (self stays) (report not-in-full))
+(clause WEB-64@ddd75f01c4a6 update (pull-install run))
+(clause WEB-64@ddd75f01c4a6 (and goes-on systemd (not no-cgroup) (not program-gone)) (self restarts))
+(clause WEB-64@ddd75f01c4a6 (and goes-on systemd (not no-cgroup) program-gone) (self stays) (report not-in-full))
 (clause WEB-270@bd0792789e73 (and update step-fails) (self stays) (report step-output))
-(clause WEB-241@61a4e754dd81 (and update off-loopback) (bind given))
+(clause WEB-241@9bd4fc4ca00b (and update off-loopback) (bind given))
+(clause WEB-241@9bd4fc4ca00b (and update (not off-loopback)) (bind none))
 (clause WEB-271@e6374e256032 (and goes-on (not systemd)) (report restart-by-hand) (self stays))
-(clause WEB-236@872a1862401b (and goes-on systemd unit-running) (unit restarted))
+(clause WEB-236@200d0851df05 (and goes-on systemd (not no-cgroup) unit-running) (unit restarted))
 (clause WEB-237@3ca563e72e11 (and goes-on (not unit-running)) (unit left))
 (clause WEB-238@16574c51fc35 (and goes-on restart-fails) (report not-in-full))
 (clause WEB-239@2e20e9ba0cb2 (and goes-on restart-fails (not program-gone)) (self restarts))
 (waive redundancy WEB-239@2e20e9ba0cb2 "WEB-64 restarts the server under systemd wherever its unit's program exists: WEB-239 spells out that a unit's failed restart does not stop that")
+(clause WEB-280@1db370c465a4 (and goes-on no-cgroup) (unit left) (self stays) (report not-in-full) (by-hand server-and-units))
 
 ; --- › Projects --------------------------------------------------------------------------------------------
 
@@ -151,10 +169,11 @@
 (not-modelled WEB-74@818c6a397307 "the Roles sheet and a role's form: a standalone fact, cannot conflict")
 (not-modelled WEB-275@f04d5e7dafa6 "a plugin's switch in a role's form: a standalone fact, cannot conflict")
 (clause WEB-186@7c7ca8b95e1a (and form takes-effort) (effort-entry dropdown-five))
-(clause WEB-187@a77141c52d96 (and form takes-model) (model-entry dropdown-of-listed))
+(clause WEB-187@ad080c6d86cf (and form takes-model) (model-entry dropdown-of-listed))
 (clause WEB-189@300f03f4d79d (and form takes-model (not (= answer a-list))) (reason said) (model-change none))
 (clause WEB-190@a2131f0d97c3 unlisted (selection none-with-note))
 (clause WEB-191@d7e51d629742 (and unlisted (= event e-role-save)) (saved-model removed))
+(clause WEB-281@c7b1c5fe41d7 (and save model-unlisted) (write refused) (names-model named))
 
 ; --- SECURITY.md: Web UI › Settings menu › Roles -----------------------------------------------------------
 

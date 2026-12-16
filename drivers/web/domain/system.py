@@ -26,7 +26,7 @@ def sync(bind="127.0.0.1"):
     what systemd said (WEB-238). `restarting`: whether this server restarts itself, which it can
     where it runs in a unit a driver declares."""
     root = paths.ROOT
-    install = [str(root / "install.sh"), "--yes"] + ([] if bind in ("127.0.0.1", "localhost") else ["--bind", bind])
+    install = [str(root / "install.sh"), "--yes"] + ([] if bind in ("127.0.0.1", "::1", "localhost") else ["--bind", bind])
     for step in (["git", "-C", str(root), "pull", "--ff-only", "origin", "main"], install):
         done = subprocess.run(step, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         if done.returncode:
@@ -37,7 +37,8 @@ def sync(bind="127.0.0.1"):
     try:
         mine = installer.own_unit()
     except OSError as e:  # which unit it runs in unknown: restarting one may kill this server before it answers
-        said = f"not restarted: could not tell which unit this server runs in ({e})"
+        said = (f"not restarted: this server could not tell which unit it runs in, so it restarted none, itself included:"
+                f" restart it and the drivers' other running units by hand (its cgroup: {e})")
         return {"restarting": False, "failed": [{"unit": u, "message": said} for u in names if scope(u) is not None]}
     if mine is not None and mine[0] not in names:
         mine = None  # a unit no driver declares (systemd-run, say): not one this server restarts itself by

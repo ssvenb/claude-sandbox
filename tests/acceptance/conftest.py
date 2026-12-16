@@ -7,3 +7,5 @@ from acceptance.installers import Host
 @pytest.fixture
 def host(tmp_path):
     return Host(tmp_path)
+
+from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME

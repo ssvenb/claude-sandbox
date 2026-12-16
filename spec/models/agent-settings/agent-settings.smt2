@@ -174,6 +174,5 @@
 
 ; --- Mounts and ownership --------------------------------------------------------------------------------
 
-(not-modelled SET-35@5b9e1d4b723c "a standalone fact: who adds the container's mounts; the home mount (SET-07, SET-11) is the agent's pass_mount")
 (clause SET-36@945f06d6cf71 (not root) (node-uid host-user))
 (clause SET-74@3bacf0a16333 root (node-uid image))

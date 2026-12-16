@@ -47,7 +47,7 @@ stateDiagram-v2
     NoMesh --> Tunnel : connected on the session (AC-01)
     Mesh --> NoVpn : connection fails, briefed, run goes on (AC-14)
     NoMesh --> NoVpn : connection fails, briefed, run goes on (AC-14)
-    Tunnel --> Split : split-include or configured routes, briefed; the rest outside the VPN (AC-10, AC-11, AC-15)
+    Tunnel --> Split : split-include or configured routes, briefed, the rest outside the VPN (AC-10, AC-11, AC-15)
     Tunnel --> Stopped : full tunnel and no routes: disconnected, routes named (AC-13)
     Split --> Told : hook event, terminal's agent_status (AST-02), silent without a terminal (AST-06)
     NoVpn --> Told : hook event (AST-02, AST-06)

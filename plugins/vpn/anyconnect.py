@@ -61,7 +61,7 @@ def start(run, checked: dict) -> None:
     run.on_exit(lambda: logout(server, session))
     print(f"🔑 AnyConnect: logged in to {server}", flush=True)
     credential = "".join(f"{k}={session[k]}\n" for k in ("COOKIE", "CONNECT_URL", "FINGERPRINT", "RESOLVE") if session.get(k))
-    run.register_credential(CREDENTIAL, 86400, lambda: credential)
+    run.put_credential(CREDENTIAL, credential)  # a file of its own, put with the credentials service (CRED-02)
     run.pass_value("VPN_AC_SERVER", server)
     run.pass_value("VPN_AC_ROUTES", " ".join(checked["routes"]))
     run.pass_value("VPN_AC_DOMAINS", " ".join(checked["domains"]))

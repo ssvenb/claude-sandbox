@@ -84,13 +84,35 @@ def orchestrate(sb, monkeypatch):
             run.calls.append((argv, self.env))
             return run.codes["build" if argv[0] == "build" else "run"]
 
+    class Credentials:
+        """The run on the credentials service, stood in for: what it was opened with and whether it
+        was minted and closed, in .credentials; /run/credentials from a directory of the test's."""
+
+        def __init__(self, stage, agent_api, loaded, job):
+            self.record = types.SimpleNamespace(run=stage.env["RUN_ID"], job=job, opened=False, minted=False, closed=False)
+            run.credentials.append(self.record)
+
+        def open(self):
+            self.record.opened = True
+            return {"credentials": str(sb.tmp / "credentials")}
+
+        def mount(self):
+            return f"mount:ro:/run/credentials:{sb.tmp / 'credentials'}"
+
+        def mint(self):
+            self.record.minted = True
+
+        def close(self):
+            self.record.closed = True
+
     monkeypatch.setattr(runs, "Stage", Stage)
+    monkeypatch.setattr(runs, "RunCredentials", Credentials)
     monkeypatch.setattr(runs.stages, "host_stages", host_stages)
     monkeypatch.setattr(sandbox, "connect", lambda env: Docker(env))
     monkeypatch.setattr(runs, "resolve_version", lambda agent, env: env.get("AGENT_VERSION", ""))
 
     def run(*argv, config=BASE, prog="run.sh", **env):
-        run.stages, run.calls, run.inspected, run.listed = [], [], [], []
+        run.stages, run.calls, run.inspected, run.listed, run.credentials = [], [], [], [], []
         if config is not None:
             sb.config(config)
         for k in list(os.environ):
@@ -188,6 +210,25 @@ def test_help_is_the_usage_and_success(orchestrate, capsys):
 
 
 # --- a run -----------------------------------------------------------------------------------
+
+def test_a_run_is_opened_on_the_credentials_service_minted_and_closed_and_gets_run_credentials(sb, orchestrate):
+    """SVC-09, CRED-01, SVC-40: the run opened on the credentials service, its timed credentials minted
+    once the host stages are done, closed once it is over; its credentials directory mounted
+    read-only at /run/credentials in its container, whatever its hooks mounted."""
+    assert orchestrate() == 0
+    [opened] = orchestrate.credentials
+    [create] = docker(orchestrate, "create")
+    assert opened.run == env_of(create)["RUN_ID"] and opened.opened and opened.minted and opened.closed
+    assert f"{sb.tmp / 'credentials'}:/run/credentials:ro" in create[2]["HostConfig"]["Binds"]
+
+
+def test_a_run_its_host_stages_refuse_is_closed_on_the_credentials_service_unminted(orchestrate):
+    """A refusing host stage: nothing minted, the run closed on the credentials service all the same."""
+    orchestrate.refuse = "no"
+    assert orchestrate() == 1
+    [opened] = orchestrate.credentials
+    assert opened.opened and not opened.minted and opened.closed
+
 
 def test_a_run_builds_the_agents_image_and_runs_it_with_what_the_stage_handed_over(sb, orchestrate, capsys):
     assert orchestrate() == 0

@@ -1,6 +1,6 @@
 """The service interface's job runner (REQUIREMENTS.md › Services › Jobs): plugin or agent code run
 for a service, each call a process of its own, so that no service daemon imports plugin or agent
-code (SVC-41, SEC-79).
+code (SVC-41, SEC-81).
 
     value = run(argv, env, token, timeout)     the JSON value the job printed; Error where it failed
 

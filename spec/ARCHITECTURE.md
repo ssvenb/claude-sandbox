@@ -100,8 +100,8 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
  ║ │    stage.py: a run's host stage as one Python process, alive while the run is (the agent.py and     │ ║
  ║ │      plugin.py hooks in it; no shell)                                                               │ ║
  ║ │    sandbox.py: the run's image and container, built · started · removed                             │ ║
- ║ │    the session daemon (daemon.py · sessions.py · client.py · holder.py): one process per user,      │ ║
- ║ │      every held run and its conversation, for whichever driver asks                                 │ ║
+ ║ │    the session daemon (daemon.py · sessions.py · client.py · holder.py): one process per            │ ║
+ ║ │      user and HOME, every held run and its conversation, for whichever driver asks                  │ ║
  ║ └─────────────────────────────────────────────────────────────────────────────────────────────────────┘ ║
  ║ ┌────────────────┐ ┌──────────────────┐ ┌─────────────────────┐ ┌────────────────┐ ┌──────────────────┐ ║
  ║ │ agent          │ │ credentials      │ │ credproxy           │ │ delegation     │ │ poll             │ ║
@@ -159,9 +159,9 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
    │                               │      ▲ /run/delegation/<run>: a run's own   │ (in a terminal:
    │                               │      │ socket, mounted into its container   │  its shell's env)
    ▼                               ▼      │                                      ▼
- session daemon   ~/.local/state/claude-sandbox/sessions/daemon.sock ─── holder.py, one per session
+ session daemon   $HOME/.local/state/claude-sandbox/sessions/daemon.sock (fixed, not XDG_STATE_HOME) ─── holder.py, one per session
    └─ a run as a process of its own: its host stage (stage.py), its image, its container
- polling service  ~/.local/state/claude-sandbox/poll/daemon.sock
+ polling service  ~/.local/state/claude-sandbox/poll/daemon.sock (still follows XDG_STATE_HOME)
    └─ one process per call: the driver interface's job (a project's catalog; one source; one action)
       on the project's configuration without a role, under its plugin's timeout
 ```
@@ -174,7 +174,7 @@ The session daemon and the polling service are started on demand and exit a minu
  driver (the web UI's server, run.sh)                the driver interface's sessions.py, terminal.py
       │  start · list · attach · prompt · tell · stop · remove · watch
       ▼                                             one JSON line a request, on
- session daemon   daemon.py, sessions.py           ~/.local/state/claude-sandbox/sessions/daemon.sock
+ session daemon   daemon.py, sessions.py           $HOME/.local/state/claude-sandbox/sessions/daemon.sock (fixed, not XDG_STATE_HOME)
       │  every session: who it is (its run, its starter's project, role and branch),
       │  and a chat's conversation: its events folded, the prompts typed before its agent
       │  was ready, the question that is open, its side chats

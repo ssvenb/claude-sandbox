@@ -11,7 +11,7 @@ import urllib.request
 
 import pytest
 
-from support.harness import REPO, fake_engine
+from support.harness import REPO, fake_engine, host_environment
 
 sys.path.insert(0, str(REPO / "drivers/web"))
 import main
@@ -49,6 +49,9 @@ def configured(tmp_path, monkeypatch, name="proj", repo=None):
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(tmp_path))  # the settings directory (SET-31): projects/ is the listing
     # A deleted run's agent home copies go (their agent.py's forget_run): this test's, never yours.
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    # The session daemon is HOME's alone (INST-141): this test's, never yours.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    host_environment(tmp_path / "home", os.environ)
     return listing
 
 

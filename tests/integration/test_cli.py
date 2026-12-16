@@ -68,13 +68,14 @@ def test_a_daemon_that_cannot_be_reached_is_a_refusal(monkeypatch, capsys):
 
 
 @pytest.fixture
-def state(tmp_path, monkeypatch):
-    """A state directory of this test's own, and its session daemon gone again afterwards: in a
-    home of the test's own, with the host services' environment file the daemon reads."""
-    monkeypatch.setenv("HOME", str(tmp_path / "daemon-home"))
-    host_environment(tmp_path / "daemon-home", os.environ)
-    yield tmp_path / "state"
-    quiet = sessions.connect(tmp_path / "state/claude-sandbox/sessions")
+def state(sb, monkeypatch):
+    """The state directory of a session daemon of this test's own, and that daemon gone again
+    afterwards: under the test's HOME (sb.home), which alone isolates it (INST-141), with the host
+    services' environment file the daemon reads."""
+    monkeypatch.setenv("HOME", str(sb.home))
+    host_environment(sb.home, os.environ)
+    yield sb.home / ".local/state"
+    quiet = sessions.connect(sb.home / ".local/state/claude-sandbox/sessions")
     quiet.spawn = False
     for s in quiet.list() if (quiet.dir / "daemon.sock").exists() else []:
         quiet.remove(s["id"])
@@ -83,7 +84,7 @@ def state(tmp_path, monkeypatch):
 
 def test_run_sh_lists_what_another_driver_started(state, tmp_path):
     """The whole of it: run.sh, the session daemon it starts or finds, a session held under it."""
-    env = {**os.environ, "XDG_STATE_HOME": str(state), "SANDBOX_SESSIONS_IDLE": "30"}
+    env = {**os.environ, "SANDBOX_SESSIONS_IDLE": "30"}  # HOME the test's own (state)
     empty = subprocess.run([REPO / "run.sh", "--list"], env=env, capture_output=True, text=True, timeout=60)
     assert (empty.returncode, empty.stdout, empty.stderr) == (0, "No sessions.\n", "")
     held = sessions.connect(state / "claude-sandbox/sessions")  # the web UI's server, say
@@ -176,7 +177,7 @@ def terminals(sb, state):
     auth = sb.tmp / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    sb.env.update(SANDBOX_SETTINGS_DIR=str(sb.tmp), XDG_STATE_HOME=str(state), SANDBOX_SESSIONS_IDLE="30", TERM="xterm")
+    sb.env.update(SANDBOX_SETTINGS_DIR=str(sb.tmp), SANDBOX_SESSIONS_IDLE="30", TERM="xterm")
     host_environment(sb.home, sb.env)
     sb.config(BASE)
     opened = []

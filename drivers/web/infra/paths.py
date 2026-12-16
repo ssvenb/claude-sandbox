@@ -2,15 +2,14 @@
 config, the built pages), and where this server keeps what it knows between restarts. What the sandbox ships (plugins, agents, its
 own manifest) is the driver interface's to say (catalog).
 """
-import os
 from pathlib import Path
 
 from interfaces.driver.host import runs
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent  # the checkout
-# Beside the sessions' own folders (the session daemon's): what this server keeps of its own (offers.json).
-STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "claude-sandbox/sessions"
+# Beside the sessions' own folders (the session daemon's, under HOME alone: INST-141): what this server keeps of its own (offers.json).
+STATE = Path.home() / ".local/state/claude-sandbox/sessions"
 # A run as a process of its own (the driver interface's): its argv, before the run's arguments.
 RUN = runs.command()
 EXAMPLE = ROOT / ".claude-sandbox.example.json"  # what each plugin's section may hold

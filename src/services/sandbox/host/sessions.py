@@ -59,9 +59,10 @@ class Conflict(Exception):
 
 
 def state_dir(env=None) -> Path:
-    """Where the sessions are kept, each in a folder of its own beside the daemon's socket."""
+    """Where the sessions are kept, each in a folder of its own beside the daemon's socket: under
+    HOME alone, whatever XDG_STATE_HOME says, so every process of a HOME reaches one daemon (INST-141)."""
     env = os.environ if env is None else env
-    return Path(env.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "claude-sandbox/sessions"
+    return Path(env.get("HOME") or Path.home()) / ".local/state/claude-sandbox/sessions"
 
 
 def current(meta: dict) -> dict:

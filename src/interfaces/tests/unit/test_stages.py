@@ -251,9 +251,8 @@ def test_without_a_daemon_a_kept_session_that_cannot_be_read_makes_the_running_r
 def test_a_host_stage_keeps_the_mirror_of_a_held_session_while_no_daemon_answers(sb, staged, monkeypatch):
     """MIR-11: no session daemon answers, but a session of run 0f0f0f runs on under its holder: its
     mirror stays; one of a run that is over goes."""
-    state = sb.tmp / "state"
-    monkeypatch.setenv("XDG_STATE_HOME", str(state))
-    held(state / "claude-sandbox/sessions", "s1", "0f0f0f")
+    monkeypatch.setenv("HOME", str(sb.home))  # the session daemon's folder is HOME's alone (INST-141)
+    held(sb.home / ".local/state/claude-sandbox/sessions", "s1", "0f0f0f")
     kept, gone = sb.home / ".agent-workspaces/widget-20200101-0f0f0f", sb.home / ".agent-workspaces/widget-20200101-1e1e1e"
     for d in (kept, gone):
         d.mkdir(parents=True)

@@ -69,3 +69,13 @@ whoever starts them, and refuse to start without it: run `./install.sh` again af
 
 How it works, how to configure it, its plugins, agents, web UI and security model:
 [ARCHITECTURE.md](spec/ARCHITECTURE.md).
+
+## Release notes
+
+- **The session daemon is under `HOME` alone** (#381): its socket and the folders of the sessions it
+  holds are now always in `$HOME/.local/state/claude-sandbox/sessions`, whatever `XDG_STATE_HOME`
+  says, so every process with your `HOME` (run.sh, the web UI, the orchestrator service, a run's
+  host stages) reaches the same one. The polling service, the agents' homes and the build lock still
+  follow `XDG_STATE_HOME`. Nothing is moved over: **if you set `XDG_STATE_HOME`, stop your running
+  sessions (`claude-sandbox --list`, then `--stop <id>`) before you update**, since the new session
+  daemon no longer sees the sessions kept under `$XDG_STATE_HOME/claude-sandbox/sessions`.

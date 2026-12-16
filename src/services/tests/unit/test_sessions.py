@@ -893,9 +893,19 @@ def test_a_session_that_is_no_runs_has_no_container_to_remove(monkeypatch):
     assert removed == []
 
 
-def test_where_the_sessions_are_kept_follows_xdg_state_home(tmp_path):
-    assert sessions.state_dir({"XDG_STATE_HOME": str(tmp_path)}) == tmp_path / "claude-sandbox/sessions"
+def test_where_the_sessions_are_kept_follows_home_alone(tmp_path):
+    """INST-141: under HOME, whatever XDG_STATE_HOME says."""
+    kept = tmp_path / ".local/state/claude-sandbox/sessions"
+    assert sessions.state_dir({"HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "xdg")}) == kept
+    assert sessions.state_dir({"HOME": str(tmp_path)}) == kept
     assert sessions.state_dir({}) == Path.home() / ".local/state/claude-sandbox/sessions"
+
+
+def test_the_sessions_are_kept_under_the_processes_home_by_default(tmp_path, monkeypatch):
+    """INST-141: without an env given, this process's HOME, not its XDG_STATE_HOME."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    assert sessions.state_dir() == tmp_path / ".local/state/claude-sandbox/sessions"
 
 
 @pytest.fixture

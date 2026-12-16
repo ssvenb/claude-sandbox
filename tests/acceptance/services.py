@@ -13,7 +13,7 @@ and the service interface's wire spoken as any client would (SVC-14, SVC-23): on
 conftest.py) has the credentials service's daemon answer in the HOME of a test that uses `sb`, as
 install.sh and systemd have it answer on a user's machine (SVC-03): its environment file and service
 key written where install.sh writes them (INST-88, SVC-29), the daemon started just before the test's
-body runs (with the test's environment as its fixtures left it) and stopped after it. A checkout without
+body runs (with the test's environment as its fixtures left it), answering by then, and stopped after it. A checkout without
 the service yet (no service.json) starts none.
 """
 from __future__ import annotations
@@ -300,4 +300,9 @@ def pytest_runtest_call(item):
     pending = item.stash.get(PENDING, None)
     if pending is not None:
         pending.start()
+        # Answering before the body runs, which may rearrange HOME (its environment file among it):
+        # a daemon that does not start is the test's to find, not this hook's.
+        d = pending.daemon
+        if d is not None:
+            until(lambda: d.proc.poll() is not None or d.answers(), 20, 0.1)
     yield

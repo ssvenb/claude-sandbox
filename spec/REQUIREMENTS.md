@@ -403,7 +403,6 @@ prefix = run.config(".branchPrefix", "")
 
 ### Mounts and ownership
 
-- **SET-35** The sandbox's core shall add no volume mounts to the container; mounts shall come only from the agent's and the plugins' host hooks via `pass_mount`.
 - **SET-36** Where whoever runs the sandbox's run is not root, the sandbox shall give the agent's user, `node`, that user's uid, so that what is mounted from the host is the agent's own and what the agent writes in `/workspace` belongs to the user.
 - **SET-74** Where root (uid 0) runs the sandbox's run, the sandbox shall leave the agent's user, `node`, at the image's uid.
 
@@ -950,7 +949,7 @@ interface (PLG-33), running each provider as a job. The rules of name, mode and 
 are the service's alone.
 
 - **CRED-01** When a run opens on the credentials service, the credentials service shall make the run's credentials directory (in its directory, mode 0700), which the driver interface mounts read-only at `/run/credentials` in the run's container (SVC-40).
-- **CRED-02** When a run's plugin or agent puts a credential (`run.put_credential(name, data)`), the credentials service shall write `data` as the file `name` of the run's credentials directory, readable in the container (mode 0644), replacing one of that name atomically, and answer only once it is in place.
+- **CRED-02** When a run's plugin or agent puts a credential (`run.put_credential(name, data)`), the credentials service shall write `data` as the file `name` of the run's credentials directory, readable and writable by its owner alone (mode 0600; the container's user has the host user's uid, so it reads it), as it shall write each timed credential it mints (CRED-06), replacing one of that name atomically, and answer only once it is in place.
 - **CRED-03** When a run's plugin or agent removes a credential (`run.remove_credential(name)`), the credentials service shall remove the file `name` from the run's credentials directory; where there is none, it shall change nothing and answer as for a removal.
 - **CRED-04** If a credential's name is not 1 to 64 letters, digits, `_`, `.` and `-`, or starts with `.` or `-`, or its data is not text of at most 64 KiB, then the credentials service shall refuse the request with the kind `bad_request`, naming which.
 - **CRED-05** If a run's plugin or agent puts or removes a credential that another plugin or the agent of the run put or declared (CRED-06), then the credentials service shall refuse the request with the kind `conflict`, naming the plugin or agent it belongs to.

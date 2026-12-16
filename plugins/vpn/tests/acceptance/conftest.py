@@ -394,3 +394,5 @@ def vpn_plugin_or_fail(sb, monkeypatch):
             pytest.fail("no vpn plugin (plugins/vpn/plugin.json)")
         return plugin(name, *args, **kwargs)
     monkeypatch.setattr(sb, "plugin", checked)
+
+from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME

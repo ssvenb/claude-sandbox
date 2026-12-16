@@ -335,12 +335,25 @@ def test_AC_13_connect_with_nothing_but_a_default_route_routes_nothing_and_says_
     assert (root / "etc/resolv.conf").read_text().startswith("nameserver 127.0.0.11")
 
 
-def test_AC_14_connect_that_cannot_bring_the_tunnel_up_routes_nothing_and_says_so(script, sb):
+@pytest.mark.parametrize("fails, called", [
+    ("link set", ["link set dev tun0 up mtu 1399"]),
+    ("addr add", ["link set dev tun0 up mtu 1399", "addr add 192.168.200.7/32 dev tun0"]),
+])
+def test_AC_14_connect_that_cannot_bring_the_tunnel_up_routes_nothing_and_says_so(script, sb, fails, called):
     log = sb.tmp / "ip.log"
-    sb.stub("ip", f'printf "%s\\n" "$*" >>"{log}"\ncase "$*" in "link set"*) exit 2 ;; esac\n')
+    sb.stub("ip", f'printf "%s\\n" "$*" >>"{log}"\ncase "$*" in "{fails}"*) exit 2 ;; esac\n')
     root, ip, dnsmasq = script("connect", **PUSHED)
     assert (root / "run/vpn/anyconnect.failed").exists() and not (root / "run/vpn/anyconnect.routed").exists()
-    assert ip == [] and log.read_text().splitlines() == ["link set dev tun0 up mtu 1399"] and dnsmasq == []
+    assert ip == [] and log.read_text().splitlines() == called and dnsmasq == []
+
+
+def test_AC_15_connect_says_it_is_done_only_once_the_split_dns_is_set_up(script, sb, tmp_path):
+    """The root stage reads anyconnect.domains as soon as anyconnect.routed is there (#449)."""
+    routed = tmp_path / "root/run/vpn/anyconnect.routed"
+    seen = sb.tmp / "dnsmasq.seen"
+    sb.stub("dnsmasq", f'[ -e "{routed}" ] && echo routed-already >>"{seen}"; echo called >>"{seen}"\n')
+    root, _, _ = script("connect", **PUSHED)
+    assert seen.read_text() == "called\n" and routed.exists()
 
 
 def test_connect_without_dns_servers_leaves_resolv_conf(script):

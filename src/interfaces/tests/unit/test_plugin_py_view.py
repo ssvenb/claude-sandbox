@@ -15,9 +15,7 @@ import pytest
 
 from common.host import Die
 from interfaces.plugin.host import api, plugins
-from services.credentials.host.tokens import Tokens
-
-NONE = Tokens(without_role=True)  # a view's token interface with no provider in it
+from services.interface.wire import Error
 
 
 @pytest.fixture
@@ -211,7 +209,7 @@ def test_a_sources_view_is_the_projects_without_a_run(loaded):
     """CFG-14: view.config is the plugin's own section, any JSON value; view.env has no RUN_ID;
     view.note adds a note."""
     a = loaded("def register(api): pass\n")
-    view = api.view_env(a, env(), NONE)
+    view = api.view_env(a, env())
     assert [view.config(".host"), view.config(".n"), view.config(".none", "dflt"), view.repo, view.name, view.dir,
             "RUN_ID" in view.env, "RUN_DATE" in view.env, view.env["PLUGIN_NAME"]] == [
         "ghe", [1], "dflt", "https://github.com/o/r", "p", loaded.root / "p", False, False, "p"]
@@ -566,42 +564,50 @@ def test_prctl_is_nothing_where_there_is_none(fake_libc, missing):
 
 # --- the token interface: the view's -------------------------------------------------------------
 
-def test_a_sources_view_token_is_the_projects_without_a_role_from_an_enabled_provider(loaded, sb):
-    """PLG-33, PLG-34: tokens_of hands the providers of the plugins loaded (the enabled ones) the
-    project's configuration without a role; a source asks, naming no plugin."""
-    provider = loaded("""
-        def mint(request):
-            return f"{request.type}-{request.which}-{request.without_role}-{request.config('.host')}-{'RUN_ID' in request.env}"
-        def register(api):
-            api.provide_token("x", mint, answers=("repo", "granted"))
-    """, name="token")
+class FakeCredentials:
+    """The credentials service as a view's token request reaches it: what it was asked ({token,
+    kind, which, project, job}) and what it answers (`answers`: kind → its answer, or an Error)."""
+    asked: list = []
+    answers: dict = {}
+
+    def __init__(self, token, env):
+        self.token_ = token
+
+    def answer(self, kind, which="repo", project=None, job=None):
+        FakeCredentials.asked.append({"token": self.token_, "kind": kind, "which": which, "project": project, "job": job})
+        said = FakeCredentials.answers.get(kind)
+        if isinstance(said, Exception):
+            raise said
+        return said or {"token": None, "why": f"no plugin enabled for the project without a role provides {kind} tokens"}
+
+
+@pytest.fixture
+def service(monkeypatch):
+    FakeCredentials.asked, FakeCredentials.answers = [], {}
+    monkeypatch.setattr(api, "Credentials", FakeCredentials)
+    monkeypatch.setattr(api, "sign", lambda identity, env=None: identity + ".mac")
+    return FakeCredentials
+
+
+def test_a_sources_view_token_is_asked_of_the_credentials_service_as_the_plugins_polling_job(loaded, service):
+    """PLG-33, CRED-11: a source asks the credentials service, as `plugin:<name>` (SVC-25), naming its
+    project and the driver interface's job command; none: None, and a note says why (PLG-35)."""
     p = loaded("def register(api): pass\n", name="p")
-    env_ = env(PROJECT_CONFIG_JSON=json.dumps({"plugins": {"token": {"host": "ghe"}}}))
-    view = api.view_env(p, env_, api.tokens_of({"token": provider, "p": p}, loaded.root, env_, without_role=True))
-    assert [view.token("x"), view.token("x", "granted"), view.token("y")] == ["x-repo-True-ghe-False", "x-granted-True-ghe-False", None]
+    service.answers["x"] = {"token": "tok-x", "why": None}
+    view = api.view_env(p, env(), "proj", ["python", "views.py", "job"])
+    assert [view.token("x"), view.token("x", "granted"), view.token("y")] == ["tok-x", "tok-x", None]
+    assert service.asked[0] == {"token": "plugin:p.mac", "kind": "x", "which": "repo", "project": "proj",
+                                "job": ["python", "views.py", "job"]}
+    assert service.asked[1]["which"] == "granted"
     assert view.notes == ["Plugin 'p': no y token for the project: no plugin enabled for the project without a role provides y tokens"]
-    # Not loaded (not enabled): no provider.
-    alone = api.view_env(p, env_, api.tokens_of({"p": p}, loaded.root, env_, without_role=True))
-    assert alone.token("x") is None and alone.notes[0].endswith("provides x tokens")
+    with pytest.raises(ValueError):
+        view.token("x", "every")
 
 
-def test_a_view_token_whose_provider_fails_is_none_with_its_first_line_as_the_note(loaded):
+def test_a_view_token_whose_provider_fails_is_none_with_its_first_line_as_the_note(loaded, service):
     """PLG-36: the source goes on without; the note says why, the provider's first line."""
-    provider = loaded("""
-        def register(api):
-            api.provide_token("x", lambda request: (_ for _ in ()).throw(RuntimeError("HTTP 401 Bad credentials\\nhint")))
-    """, name="token")
     p = loaded("def register(api): pass\n", name="p")
-    view = api.view_env(p, env(), api.tokens_of({"token": provider, "p": p}, loaded.root, env(), without_role=True))
+    service.answers["x"] = Error("failed", "HTTP 401 Bad credentials\nhint")
+    view = api.view_env(p, env(), "proj", ["job"])
     assert [view.token("x"), view.token("x", note=False)] == [None, None]
     assert view.notes == ["Plugin 'p': no x token for the project: HTTP 401 Bad credentials"]
-
-
-@pytest.mark.parametrize("tokens, error", [
-    (None, TypeError), ("tokens", TypeError), (Tokens(without_role=False), ValueError)])
-def test_a_view_is_handed_the_token_interface_of_its_configuration_or_refused(loaded, tokens, error):
-    """No stand-in: a source or an action without the view's token interface (one without a role)
-    would answer "no token" where an enabled provider would give one (#274 review)."""
-    a = loaded("def register(api): pass\n")
-    with pytest.raises(error):
-        api.view_env(a, env(), tokens)

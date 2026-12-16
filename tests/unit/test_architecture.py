@@ -53,6 +53,14 @@ INTERFACE = {"plugins": "interfaces/plugin", "agents": "interfaces/agent", "driv
 FLAT_MODULES = {"sandbox_docker": "orchestration", "sandbox_api": "broker", "broker": "broker"}
 # Beside the layers: layers 3, 4 and 5 may use it, and it uses nothing.
 COMMON = "common"
+# The service interface: the base every service is built on, not a component of layer 3 (rule 8):
+# every service, and whatever may use a service, may use it.
+SERVICE_INTERFACE = "services/interface"
+# Its parts, in place of a component's host/ and container/ sides: the server half, the client half
+# (which runs on the host and, in time, in the image), the wire they share.
+INTERFACE_PARTS = {"server", "client", "wire.py", "__init__.py"}
+# What a service declares of its unit beside its sides (SVC-02).
+SERVICE_MANIFEST = "service.json"
 # The sandbox service's stage helpers, by file; the rest of it is the sandbox itself (SANDBOX_API).
 SANDBOX_SERVICE = "services/sandbox"
 SANDBOX_API = "services/sandbox:sandbox"
@@ -85,6 +93,10 @@ def allowed(user: str, used: str) -> bool:
         return a >= SERVICE_LAYER
     if used == SANDBOX_API:  # the sandbox itself: the driver interface's alone
         return user == "interfaces/driver"
+    if used == SERVICE_INTERFACE:  # the base of layer 3: every service's, and what may use a service
+        return a >= SERVICE_LAYER
+    if user == SERVICE_INTERFACE:  # it uses no service: they are built on it
+        return False
     b = layer(used)
     if b is None:  # nothing in the core uses a plugin, an agent or a driver
         return False
@@ -282,7 +294,10 @@ def test_every_core_component_keeps_its_host_side_apart_from_its_container_side(
     def side(p):
         return p.split("/")[len(component_of(p).split("/")) + 1]
     core = [p for p in tracked() if p.startswith("src/") and component_of(p)]
-    misplaced = [p for p in core if component_of(p) not in HOST_ONLY and side(p) not in ("host", "container", "__init__.py")]
+    parts = {SERVICE_INTERFACE: INTERFACE_PARTS}
+    misplaced = [p for p in core if component_of(p) not in HOST_ONLY
+                 and side(p) not in parts.get(component_of(p), ("host", "container", "__init__.py"))
+                 and not (component_of(p).startswith("services/") and side(p) == SERVICE_MANIFEST)]
     assert not misplaced, f"neither under host/ nor under container/: {misplaced}"
     split = [p for p in core if component_of(p) in HOST_ONLY and side(p) in ("host", "container")]
     assert not split, f"a component that only runs on the host, with a side: {split}"
@@ -562,6 +577,14 @@ def test_a_driver_named_in_code_is_seen_and_in_a_comment_is_not(path, text, foun
     ("services/sandbox", "orchestration", True),
     ("services/credproxy", "broker", False),            # strict: only layer 2
     ("services/credproxy", "services/agent", False),    # no service another service,
+    ("services/credentials", SERVICE_INTERFACE, True),  # but every one is built on the service interface,
+    ("interfaces/plugin", SERVICE_INTERFACE, True),     # and what may use a service may use its client half
+    ("interfaces/driver", SERVICE_INTERFACE, True),
+    ("plugins/gcp-vm", SERVICE_INTERFACE, True),
+    ("plugins/gcp-vm", "services/credentials", True),   # the broker a plugin starts: the credentials service's wrappers
+    (SERVICE_INTERFACE, "services/credentials", False),  # it uses no service
+    ("orchestration", SERVICE_INTERFACE, False),
+    ("drivers/web", SERVICE_INTERFACE, False),          # a driver: its interface alone
     ("services/credproxy", SANDBOX_SERVICE, True),      # but for the sandbox service's stage helpers
     ("services/credproxy", SANDBOX_API, False),         # and never the sandbox itself
     ("services/sandbox", "services/credproxy", False),
@@ -904,7 +927,7 @@ HOOKED = "def register(api):\n    api.on_start(start)\n\n"
      ["start: ctx.stage"]),
     ("def register(plugin):\n    @plugin.on_start\n    def start(ctx):\n        return ctx.tokens\n", ["start: ctx.tokens"]),
     (HOOKED + "def start(run):\n    run.pass_value('X', run.config('.x', 1))\n    run.env['Y'] = run.name + str(run.dir)\n"
-              "    if run.has_token('t'):\n        run.register_credential('c', 60, lambda: run.token('t'))\n", []),
+              "    if run.has_token('t'):\n        run.put_credential('c', run.token('t'))\n", []),
     (HOOKED + 'def start(run):\n    """Never run.stage."""\n    # nor run._current\n    run.die("run.stage")\n', []),
     (HOOKED + "def start(run):\n    other(run.env)\n\ndef other(env):\n    return env.stage\n", []),
     (HOOKED + "def start(run):\n    p = run.dir / 'x'\n    def tidy(path=p):\n        path.unlink()\n    run.on_exit(tidy)\n", []),
@@ -916,3 +939,62 @@ def test_a_use_of_the_run_outside_the_plugin_api_is_reported_and_the_api_is_not(
 def test_the_core_hands_no_stage_PLUGIN_ROOT_or_AGENT_ROOT():
     """#384: the container side sets and reads neither, so no stage may count on them."""
     assert not {"PLUGIN_ROOT", "AGENT_ROOT"} & STAGE_ENV
+
+
+# --- SVC-51: a service alone writes its files (part 1: the credentials service's) ----------------------
+
+# What writes a file: opens one to write, replaces, removes or renames one, makes a directory or a
+# link, changes a mode.
+WRITES = re.compile(r"""(?x)
+    \bopen\(.*,\s*["'][wax+]  |  \.write_(?:text|bytes)\(  |  \bos\.(?:replace|rename|unlink|remove|mkdir|makedirs|chmod|symlink|link)\(
+    |  \.(?:unlink|mkdir|chmod|symlink_to|rename|replace|touch)\(  |  \bshutil\.(?:rmtree|copy\w*|move)\(""")
+# What names the credentials service's place: /run/credentials's files on the host (its directory,
+# credentials/), which the credentials service alone writes (SVC-50).
+CREDENTIALS_PLACE = re.compile(r"claude-sandbox/credentials|credentials_dir|/run/credentials|credentials-dir")
+
+
+def host_code() -> list[str]:
+    """The host code SVC-51 holds: a plugin's or an agent's plugin.py, agent.py and host/ modules, and
+    the interfaces' and services' modules on the host."""
+    found = []
+    for path in tracked():
+        parts = path.split("/")
+        if not path.endswith(".py") or "tests" in parts or "container" in parts:
+            continue
+        if parts[0] in ("plugins", "agents") and (parts[-1] in ("plugin.py", "agent.py") or "host" in parts):
+            found.append(path)
+        elif parts[0] == "src" and parts[1] in ("interfaces", "services") and "host" in parts:
+            found.append(path)
+    return found
+
+
+def credential_writes(path: str, text: str) -> list[str]:
+    """Each line of `path` that writes a file in the credentials service's place, as "path:line"."""
+    if path.startswith("src/services/credentials/"):
+        return []
+    found = []
+    for i, line in enumerate(text.splitlines(), 1):
+        stripped = line.split("#", 1)[0]
+        if WRITES.search(stripped) and CREDENTIALS_PLACE.search(stripped):
+            found.append(f"{path}:{i}")
+    return found
+
+
+def test_SVC_51_no_host_code_but_the_credentials_service_writes_a_runs_credentials():
+    """SVC-50, SVC-51 (part 1): the credentials a run's container gets go through the credentials
+    service; no plugin, agent, interface or other service writes a file in its place."""
+    wrong = [w for path in host_code() for w in credential_writes(path, (REPO / path).read_text())]
+    assert not wrong, f"written in the credentials service's place by another than it (SVC-50): {wrong}"
+
+
+@pytest.mark.parametrize("path, text, found", [
+    ("plugins/gcp-vm/host/broker.py", 'open(os.path.join(args.credentials_dir, "key"), "w").write(k)\n', ["plugins/gcp-vm/host/broker.py:1"]),
+    ("plugins/netbird/plugin.py", 'x = 1\nPath(home, ".local/state/claude-sandbox/credentials", "k").write_text(k)\n',
+     ["plugins/netbird/plugin.py:2"]),
+    ("agents/claude/agent.py", 'os.replace(tmp, "/run/credentials/token")\n', ["agents/claude/agent.py:1"]),
+    ("plugins/netbird/plugin.py", 'run.put_credential("netbird-setup-key", key)\n', []),
+    ("plugins/netbird/plugin.py", '# open(credentials_dir, "w")\nprint("/run/credentials")\n', []),
+    ("src/services/credentials/host/daemon.py", 'os.replace(tmp, "/run/credentials/x")\n', []),
+])
+def test_SVC_51_a_write_in_the_credentials_services_place_is_reported_naming_file_and_line(path, text, found):
+    assert credential_writes(path, text) == found

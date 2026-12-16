@@ -19,9 +19,9 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **SEC-07** The sandbox shall pin the agent version at image build time.
 - **SEC-22** The sandbox shall disable the agent's self-update (`DISABLE_AUTOUPDATER=1`, `COPILOT_AUTO_UPDATE=false`).
 - **SEC-08** The host shall treat everything that comes out of the container (the files it writes, its output, its requests on the sockets it is given) as hostile input: the host stores, shows or checks it, and acts on a request only through the service that receives and checks it, never running it or following it as configuration (SEC-11).
-- **SEC-09** The host shall never let long-lived keys enter the container: the GitHub App private key, service-account credentials, the proxies' keys, Claude's and Copilot's logins and tokens, the user's MCP servers' OAuth tokens, and the NetBird personal access tokens and setup keys the user made.
-- **SEC-10** The sandbox shall hand the container a credential only as a short-lived one (one that stops working on its own within 24 hours, or after its single use), each in a file of its own in `/run/credentials`, mounted read-only.
-- **SEC-23** The sandbox shall keep every credential other than SEC-10's short-lived ones in a host process, which adds it to the container's requests (the [credential proxy](ARCHITECTURE.md#the-credential-proxy)) or uses it for the container (the netbird plugin's host side minting a setup key, NB-03; the gcp-vm broker, VM-59).
+- **SEC-09** The host shall never let long-lived keys enter the container: the GitHub App private key, service-account credentials, the proxies' keys, Claude's and Copilot's logins and tokens, the user's MCP servers' OAuth tokens, the NetBird personal access tokens and setup keys the user made, and the AnyConnect usernames and passwords.
+- **SEC-10** The sandbox shall hand the container a credential only as a short-lived one (one that stops working on its own within 24 hours, or after its single use), each in a file of its own in `/run/credentials`, mounted read-only, an AnyConnect service's session cookie, the one deliberate exception to short-lived, aside (SEC-79).
+- **SEC-23** The sandbox shall keep every credential other than SEC-10's short-lived ones and an AnyConnect service's session cookie (SEC-79) in a host process, which adds it to the container's requests (the [credential proxy](ARCHITECTURE.md#the-credential-proxy)) or uses it for the container (the vpn plugin's host side minting a NetBird setup key, NB-03, or logging in to an AnyConnect server, AC-03; the gcp-vm broker, VM-59).
 - **SEC-11** The host shall never run what the container wrote.
 - **SEC-12** The host shall list the changes a run made with git inside its container (`docker exec`), never in the run's mirror on the host, whose `.git/config` is the agent's.
 - **SEC-26** The host shall produce a changed file's diff with git inside the run's container (`docker exec`), never in the run's mirror on the host.
@@ -191,6 +191,15 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **SEC-72** If the broker cannot learn the VM's host keys within the 5 minutes of VM-119, or the VM presents another host key at `vm up`'s first login, then the broker shall delete the VM and have `vm up` exit 1 with an error message naming the problem.
 - **SEC-73** The gcp-vm plugin shall keep the run's SSH keys, the VM's host keys, the broker's log and its socket in the run's directory `$TMPDIR/gcp-vm-<uid>/<RUN_ID>`, which only the user can enter, and delete that directory in the run's exit hook.
 - **SEC-74** If `$TMPDIR/gcp-vm-<uid>` is a symbolic link, not a directory or not the user's, then the run shall stop with an error message saying to remove it, before anything is written in it.
+
+## Plugins › vpn
+
+An AnyConnect service's session cookie is the one credential the container gets that need not stop working
+within 24 hours: the server, not the sandbox, decides how long it is valid. The user has accepted that the
+agent can reuse it while it is valid, beyond the run where the host cannot log the session out (AC-16).
+
+- **SEC-79** Where an AnyConnect service is listed, the sandbox shall hand the container the session cookie of the host's login (AC-08), which may stay valid beyond 24 hours and is not single-use, as the one deliberate exception to SEC-10's short-lived credentials, in a file of its own in `/run/credentials`, mounted read-only.
+- **SEC-80** The sandbox shall document that an AnyConnect service lets the agent reuse its session cookie, inside the container or out of it, for as long as the server keeps the session valid, which may be beyond the run and beyond 24 hours, a risk the user accepts by listing the service, and that it should be listed only for a VPN the user would let the agent use in their name.
 
 ## Plugins › virtualization
 

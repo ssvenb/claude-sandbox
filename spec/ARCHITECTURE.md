@@ -39,7 +39,7 @@ How the sandbox is built. What it must do is in [REQUIREMENTS.md](REQUIREMENTS.m
 
 21. **A plugin's host side is `plugin.py` alone, an agent's `agent.py` alone.** A plugin with `host.sh` or `web.sh`, or an agent with `home.sh`, `host.sh`, `after-sign-in.sh` or `forget-run.sh`, is refused.
 22. **What a plugin has for the agent goes through the agent service** (`src/services/agent`).
-23. **Long-lived credentials never enter the container.** Short-lived tokens are minted on the host and mounted read-only (`/run/credentials`).
+23. **Long-lived credentials never enter the container.** Short-lived tokens are minted on the host and mounted read-only (`/run/credentials`). The one deliberate exception is the vpn plugin's AnyConnect session cookie, which the server may keep valid beyond 24 hours (SEC-79); the login it comes from stays on the host.
 24. **A plugin gets another's tokens only through the token interface**, which names neither plugin; with no provider it goes on without.
 25. **Plugin files are root-owned and read-only in the image** (`/opt/plugins`; `bin/` 555, the rest 444). They are guardrails, not a boundary.
 26. **Never set an agent's `userEmail` to an address you don't control.**
@@ -390,3 +390,4 @@ Resources are `state`, `projects`, `sessions` (with `events`, `messages`, `model
 | Demo lock per branch (DEV-80..92) | session daemon, `sessions.demo_locks` |
 | Orchestrator tools | `plugins/orchestrator/bin/orchestrator-mcp` → `src/services/delegation` |
 | gcp-vm broker | `plugins/gcp-vm/host/broker.py`, one per run |
+| VPN services (NetBird, AnyConnect) | `plugins/vpn`: the host mints NetBird's setup key and logs in to AnyConnect (`openconnect --authenticate`), handing the container a key or a cookie in `/run/credentials`; the container's `openconnect` routes only the split networks |

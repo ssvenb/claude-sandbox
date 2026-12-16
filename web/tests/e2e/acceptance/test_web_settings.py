@@ -2,7 +2,7 @@
 WEB-130, WEB-146, WEB-184), › Settings menu › General (WEB-64, WEB-270, WEB-271, WEB-280: what the
 page says), › Agents (WEB-72, WEB-134) and › Roles (WEB-74, WEB-191, WEB-275), in a real browser: conftest.py's
 `settings` (the web UI's server on a home of the test's own: project group work of projects proj
-and other, role coder) and `board` (web/tests/e2e/test_ui.py's dashboard, its server a copy of the
+and other, role coder) and `board` (web/tests/e2e/conftest.py's dashboard, its server a copy of the
 checkout's with the stand-in run.sh)."""
 import http.server
 import json

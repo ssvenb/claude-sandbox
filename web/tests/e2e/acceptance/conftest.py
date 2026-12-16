@@ -205,14 +205,3 @@ def settings(tmp_path, browser, ui_dist, github):
     session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
     leave(env)
 
-
-# The dashboard (`board`) of web/tests/e2e/test_ui.py, used as it is (test_host_tokens_form.py).
-def _test_ui():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("e2e_test_ui", Path(__file__).resolve().parents[1] / "test_ui.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-board = _test_ui().board

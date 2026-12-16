@@ -1,5 +1,5 @@
 """Acceptance: REQUIREMENTS.md › Web UI › Claude sign-in state (WEB-47, WEB-48, WEB-49, WEB-250), in a
-real browser on the dashboard (`board`, web/tests/e2e/test_ui.py's, as it is). The server's Claude is
+real browser on the dashboard (`board`, web/tests/e2e/conftest.py's, as it is). The server's Claude is
 a stand-in `claude` on the server's PATH: `claude auth status` exits 0 (signed in) or 1 (signed out)."""
 import os
 

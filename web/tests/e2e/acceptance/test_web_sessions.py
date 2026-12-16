@@ -1,6 +1,6 @@
 """Acceptance: REQUIREMENTS.md › Web UI › Dashboard (starting a session, running sessions and projects,
 plugin-provided project content), › Session chat, › Session start-up, › Side chats, › Layout and
-appearance and › Session lifecycle, in a real browser: the dashboard of web/tests/e2e/test_ui.py
+appearance and › Session lifecycle, in a real browser: the dashboard of web/tests/e2e/conftest.py
 (`board`, conftest.py), its project proj of group work beside group home, served with the stand-in
 run.sh and the stand-in polling job (web.json).
 
@@ -10,9 +10,9 @@ import json
 import subprocess
 import urllib.request
 
+from support.browser import RUN
 from support.poll import write_whole
 
-RUN = "abc123"  # test_ui.py's: the run the fixture's pull requests #3 (open) and #2 (merged) belong to
 OWN = f"claude-code/20261112-{RUN}"  # that run's own branch
 
 

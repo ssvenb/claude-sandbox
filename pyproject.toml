@@ -17,7 +17,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=8",
-    "playwright>=1.45",  # web/tests/e2e/test_ui.py; then `uv run playwright install chromium`
+    "playwright>=1.45",  # web/tests/e2e/integration; then `uv run playwright install chromium`
     "ruff==0.17.7",  # CI lints with it (the lint job)
 ]
 # The requirements' model check (spec/, FORMAL_MODEL.md): the Z3 solver, its version pinned here and its

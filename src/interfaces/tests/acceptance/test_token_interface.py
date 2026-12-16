@@ -93,9 +93,14 @@ def test_PLG_36_a_provider_that_fails_is_answered_as_failed_with_its_first_line_
     assert "token" not in found
 
 
-def test_PLG_36_the_projects_view_says_the_provider_failed_with_its_first_line(sb, sandbox):
+def test_PLG_36_the_projects_view_says_the_provider_failed_with_its_first_line(sb, sandbox, credentials_service):
+    """PLG-36. A view's provider mints as a job of the credentials service with the daemon's own
+    environment (SVC-44): the provider's switch, PROVIDER_FAILS, is the daemon's (and the view's, for a
+    checkout whose view still mints in its own job)."""
     sandbox.plugin("consumer", CONSUMER)
     sandbox.plugin("provider", PROVIDER, priority=20)
+    if credentials_service is not None:
+        credentials_service.restart(PROVIDER_FAILS="1")
     said = sandbox.view(on("consumer", "provider"), ASK="widget-key", PROVIDER_FAILS="1")
     assert 'answer {"kind": "widget-key", "token": null}' in said["notes"]
     why = [n for n in said["notes"] if not n.startswith("answer") and "widget-key" in n]

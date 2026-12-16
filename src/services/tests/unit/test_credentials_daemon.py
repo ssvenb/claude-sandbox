@@ -89,7 +89,7 @@ def test_put_replaces_and_remove_removes_in_the_runs_directory(svc):
     p = svc.as_(f"plugin:p@{RUN}")
     p.put("a", "1")
     p.put("a", "2")
-    assert (directory / "a").read_text() == "2" and stat.S_IMODE((directory / "a").stat().st_mode) == 0o644
+    assert (directory / "a").read_text() == "2" and stat.S_IMODE((directory / "a").stat().st_mode) == 0o600
     p.remove("a")
     p.remove("never")
     assert list(directory.iterdir()) == []

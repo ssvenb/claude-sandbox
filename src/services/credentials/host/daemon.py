@@ -148,12 +148,14 @@ class Credentials(Service):
 
     def place(self, run: Run, name: str, raw: bytes) -> None:
         """`raw` as the credential `name`, replacing one of that name in one step (CRED-02): written
-        beside the run's credentials directory, then renamed into it, readable in the container."""
+        beside the run's credentials directory, then renamed into it, mode 0600: readable in the
+        container by the agent's user, which takes the host user's uid (an SSH key as ssh wants it)."""
         tmp = run.dir / f".put-{name}-{threading.get_ident()}"
         try:
-            with open(tmp, "wb") as f:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as f:
                 f.write(raw)
-            tmp.chmod(0o644)
+            tmp.chmod(0o600)
             tmp.replace(run.dir / CREDENTIALS / name)
         except BaseException:
             tmp.unlink(missing_ok=True)

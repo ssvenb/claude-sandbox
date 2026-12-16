@@ -3,6 +3,7 @@ service interface's runs and jobs seen through it (SVC-34..SVC-46), PLG-21 and P
 SVC-32, SVC-43 and CRED-15's run side: a run end to end (as a session starts it) of a checkout of the
 test's own, whose plugins put, remove and declare credentials and provide and ask for tokens; the
 container stood in for reads /run/credentials as a container would (conftest.py's `cred`)."""
+import hashlib
 import json
 import os
 import signal
@@ -246,6 +247,13 @@ def test_PLG_52_CRED_06_a_declared_credential_is_minted_by_a_job_of_the_service_
     assert hook["time"] < first["time"] < done.built, "TOK-09: not minted between the host stages and the build"
 
 
+def service_run(sb):
+    """The run's id on the services (SVC-45's `<run>`): its RUN_ID, `-` and the first 8 hex digits of
+    the SHA-256 of what else makes it the run (INST-01): here, without --project or --group, the
+    directory it was started in."""
+    key = os.path.realpath(sb.cwd)
+    return f"{sb.env['RUN_ID']}-{hashlib.sha256(key.encode()).hexdigest()[:8]}"
+
 def test_SVC_44_SVC_45_SVC_32_a_mint_job_has_the_runs_environment_and_its_callers_token_in_it(cred):
     """SVC-44: the run's environment (the starter's RUN_VAR), not the daemon's own (DAEMON_ONLY);
     SVC-45: SANDBOX_SERVICE_TOKEN is `plugin:minter@<run>`'s token under the service key; SVC-32: in its
@@ -259,8 +267,7 @@ def test_SVC_44_SVC_45_SVC_32_a_mint_job_has_the_runs_environment_and_its_caller
     first = mints[0]
     assert first["env_var"] == "xyz" and first["run_env_var"] == "xyz", first
     assert first["daemon_only"] is None, f"SVC-44: the mint job has the daemon's own environment: {first}"
-    run_id = cred.sb.env["RUN_ID"]
-    assert first["identity"] == f"plugin:minter@{run_id}", first
+    assert first["identity"] == f"plugin:minter@{service_run(cred.sb)}", first
     assert first["token"] == token(cred.sb.home, first["identity"]), "SVC-45: the job's token is not valid"
     assert not first["token_on_command_line"], "SVC-32: the token is on the job's command line"
 
@@ -558,7 +565,7 @@ def test_CRED_11_SVC_41_a_runs_token_is_minted_by_the_provider_as_a_job_of_its_o
     p = providers[0]
     assert p["pid"] != asked["pid"] and p["ppid"] != asked["pid"] and p["sid"] == p["pid"], \
         f"CRED-11: the provider's mint is no job of its own: {p} (the asking hook's: {asked['pid']})"
-    assert p["identity"] == f"plugin:vault@{cred.sb.env['RUN_ID']}", p
+    assert p["identity"] == f"plugin:vault@{service_run(cred.sb)}", p
     assert p["token"] == token(cred.sb.home, p["identity"]) and not p["token_on_command_line"], p
 
 

@@ -30,6 +30,7 @@ is a job of the driver interface's command (SVC-41). The standard library alone.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -309,18 +310,22 @@ class Credentials(Service):
         if which not in tokens.WHICH:
             raise Error("bad_request", f"token: which is one of {', '.join(tokens.WHICH)}, not {which!r}")
         key, providers, env, command, at, without_role = self.configuration(call, project, job)
+        if providers is None:  # a project's: what its catalog job names (CRED-13), asked each time
+            catalog = jobs.run([*command, "catalog", project], env, None, CATALOG_TIMEOUT)
+            if not isinstance(catalog, dict) or "ok" not in catalog:
+                why = catalog.get("error") if isinstance(catalog, dict) else None
+                raise Error("failed", f"the project's catalog: {why or 'no answer'}")
+            found = catalog["ok"] or {}
+            providers = found.get("providers") or []
+            # The configuration as it is now (its files' signatures, its providers): a token reused
+            # for it before it changed is not its own (CRED-15).
+            key = (*key, json.dumps([found.get("files"), providers], sort_keys=True))
         cached = (key, type, which)
         with self.reuse_lock:
             found = self.reused.get(cached)
             if found is not None and time.time() < found[1]:
                 return {"token": found[0], "why": None}
             self.reused.pop(cached, None)
-        if providers is None:  # a project's: what its catalog job names (CRED-13)
-            catalog = jobs.run([*command, "catalog", project], env, None, CATALOG_TIMEOUT)
-            if not isinstance(catalog, dict) or "ok" not in catalog:
-                why = catalog.get("error") if isinstance(catalog, dict) else None
-                raise Error("failed", f"the project's catalog: {why or 'no answer'}")
-            providers = (catalog["ok"] or {}).get("providers") or []
         told: list = []
         for p in providers:
             if p.get("type") != type or which not in (p.get("answers") or ["repo"]):

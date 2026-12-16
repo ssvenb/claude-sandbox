@@ -173,6 +173,8 @@ def hosted(sb):
                 agents.home_stage(agent_api, s.spec, driver_stages.AgentRun(s.spec, real, dict(s.env), enabled))
             api.plugins_host_stage(s.spec, enabled, loaded, root, s.env)
             s.after_host_stages()
+            if credentials.opened is not None:  # the first mints, as runs.py has them (TOK-09)
+                credentials.mint()
             support_stages.minted(s, credentials)
         except Die as e:
             print(f"❌ {e}", file=sys.stderr, flush=True)

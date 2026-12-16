@@ -43,3 +43,5 @@ stateDiagram-v2
 ```
 
 A closed terminal may take `run.sh` with it; the requirements give no exit status there.
+
+Every call above reaches the one session daemon of its `HOME`, at `$HOME/.local/state/claude-sandbox/sessions/daemon.sock`, whatever `XDG_STATE_HOME` says (INST-141), and starts no second one while that one answers (INST-142). Neither has a transition of its own: the model takes the session daemon as one.

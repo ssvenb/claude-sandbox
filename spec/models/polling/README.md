@@ -26,7 +26,7 @@ stateDiagram-v2
     Start --> Stopped : an enabled plugin has a host.sh or web.sh (PLG-39)
     Start --> Stopped : register raises, a bad interval or timeout among it (PLG-16, PLG-24, PLG-26)
     Start --> Loaded : every register returns (PLG-14)
-    Loaded --> Staged : mirrors of runs with no running session removed (MIR-11, MIR-05)
+    Loaded --> Staged : mirrors of runs with no running session in the same HOME's session daemon removed (MIR-11, MIR-05)
     Staged --> Stopped : a host hook raises or calls die (PLG-22)
     Staged --> NoMirror : no plugin asks (MIR-02)
     Staged --> Made : a plugin asks, no resumed run's directory (MIR-01, MIR-02)

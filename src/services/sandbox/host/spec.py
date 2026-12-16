@@ -155,7 +155,7 @@ class Helpers:
 
     def pass_feature(self, name: str) -> None:
         """What the container may do beyond the ordinary, from a closed list: tun (a tun device and
-        NET_ADMIN: netbird's WireGuard), net_admin, kvm (/dev/kvm), sysbox (the Sysbox runtime: a
+        NET_ADMIN: the vpn plugin's tunnels), net_admin, kvm (/dev/kvm), sysbox (the Sysbox runtime: a
         Docker daemon of its own)."""
         if name not in FEATURES:
             raise Refused(f"{self.who} wants the feature '{name}': there are tun, net_admin, kvm and sysbox.")

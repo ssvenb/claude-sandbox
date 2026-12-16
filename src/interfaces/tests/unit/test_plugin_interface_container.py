@@ -43,7 +43,7 @@ def test_PLUGIN_ROOT_and_AGENT_ROOT_in_the_containers_environment_are_ignored(sb
 
 
 def test_settings_fragments_of_enabled_plugins(sb):
-    run = sb.sh("plugin_settings_files", ENABLED_PLUGINS="token-auth agent-status netbird").ok()
+    run = sb.sh("plugin_settings_files", ENABLED_PLUGINS="token-auth agent-status vpn").ok()
     assert run.out == f"{REPO}/plugins/agent-status/settings.json\n"
     assert sb.sh("plugin_settings_files", ENABLED_PLUGINS="").ok().out == ""
 

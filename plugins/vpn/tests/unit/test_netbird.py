@@ -1,5 +1,5 @@
-"""plugins/netbird: the tun device, the authentication NB_AUTH names, the setup key minted with a
-netbird-pat and its teardown (plugin.py), the briefing."""
+"""plugins/vpn's NetBird service (netbird.py): its settings, the setup key minted with a netbird-pat
+and its teardown, what start() hands the container; the briefing and the root stage."""
 import http.server
 import json
 import os
@@ -10,8 +10,9 @@ import threading
 import pytest
 from support.harness import load, stage
 
-fake = load("plugins/netbird/tests/fake_netbird.py")
-nb = load("plugins/netbird/plugin.py")
+fake = load("plugins/vpn/tests/acceptance/fake_netbird.py")
+nb = load("plugins/vpn/netbird.py")
+vpn = load("plugins/vpn/plugin.py")
 PAT = fake.PAT
 
 
@@ -34,10 +35,10 @@ def pat(sb, api, **more):
     auth_file(sb, {"nb": {"type": "netbird-pat", "key": PAT, "managementUrl": api.url + "/", **more}})
 
 
-def mint(sb, groups, expiry="300"):
+def mint(sb, groups, expiry=300):
     """The run's key minted as start() mints it, with the PAT of the authentication "nb": (Api, id, key)."""
-    _, key, url = nb.read_auth({**sb.env, "NB_AUTH": "nb"})
-    netbird = nb.Api(url, key, "nb")
+    _, entries = vpn.read_auth(sb.env)
+    netbird = nb.Api(entries["nb"]["managementUrl"], entries["nb"]["key"], "nb")
     return (netbird, *nb.mint_setup_key(netbird, groups, expiry, "sandbox-abc123"))
 
 
@@ -76,73 +77,59 @@ class Run:
 
 @pytest.fixture
 def started(sb, monkeypatch, tmp_path):
-    """start(run) with `config` (netbird's section) and `env`, a tun device there (TUN): its Run."""
+    """The vpn plugin's start(run) with one NetBird service (`service`, its auth "nb") and `env`, a
+    tun device there (TUN): its Run."""
     tun = tmp_path / "tun"
     tun.write_text("")
-    monkeypatch.setattr(nb, "TUN", str(tun))
+    monkeypatch.setattr(vpn, "TUN", str(tun))
 
-    def run(config, **env):
-        r = Run({**sb.env, "NB_AUTH": "nb", **env}, config)
-        nb.start(r)
+    def run(service, **env):
+        r = Run({**sb.env, **env}, {"services": [{"type": "netbird", "auth": "nb", **service}]})
+        vpn.start(r)
         return r
     return run
 
 
-# --- the authentication ---------------------------------------------------------------------
+# --- the service's settings -------------------------------------------------------------------
 
-@pytest.mark.parametrize("kind", ["netbird-pat", "netbird-setup-key"])
-def test_reads_either_type(sb, kind):
-    auth_file(sb, {"nb": {"type": kind, "key": "k-1", "managementUrl": "https://nb.example"}})
-    assert nb.read_auth({**sb.env, "NB_AUTH": "nb"}) == (kind, "k-1", "https://nb.example")
-
-
-def test_AUTH_19_reads_the_entry_from_auth_json_in_the_settings_directory_not_SANDBOX_AUTH_FILE(sb):
-    """AUTH-02, AUTH-19: the file is auth.json in SANDBOX_SETTINGS_DIR; no other variable names it."""
-    auth_file(sb, {"nb": {"type": "netbird-setup-key", "key": "from-the-settings-dir"}})
-    decoy = sb.tmp / "decoy.json"
-    decoy.write_text(json.dumps({"nb": {"type": "netbird-setup-key", "key": "decoy"}}))
-    decoy.chmod(0o600)
-    assert nb.read_auth({**sb.env, "NB_AUTH": "nb", "SANDBOX_AUTH_FILE": str(decoy)})[1] == "from-the-settings-dir"
-
-
-@pytest.mark.parametrize("entries, message", [
-    ({}, "no authentication 'nb'"),
-    ({"nb": {"type": "api-key", "key": "x"}}, "is a api-key, not a netbird-pat or a netbird-setup-key"),
-    ({"nb": {"key": "x"}}, "is a entry without a type, not a netbird-pat"),
-    ({"nb": {"type": "netbird-pat"}}, "lacks key"),
+@pytest.mark.parametrize("service, message", [
+    ({}, "needs groups"),
+    ({"groups": []}, "needs groups"),
+    ({"groups": ["ci", ""]}, "needs groups"),
+    ({"groups": "ci"}, "needs groups"),
+    ({"groups": ["ci"], "keyExpiry": 59}, "keyExpiry .* from 60 to 86400, not 59"),
+    ({"groups": ["ci"], "keyExpiry": 86401}, "keyExpiry .* not 86401"),
+    ({"groups": ["ci"], "keyExpiry": "600"}, "keyExpiry .* not \"600\""),
+    ({"groups": ["ci"], "keyExpiry": True}, "keyExpiry .* not true"),
+    ({"groups": ["ci"], "keyExpiry": 1.5}, "keyExpiry .* not 1.5"),
+    ({"groups": ["ci"], "hostname": 7}, "hostname .* not 7"),
 ])
-def test_refuses_a_wrong_entry(sb, entries, message):
-    auth_file(sb, entries)
+def test_check_refuses_settings_that_would_make_a_wider_or_wrong_key(sb, service, message):
+    """NB-08, NB-09: the groups and the key's lifetime, checked before anything is asked."""
     with pytest.raises(ValueError, match=message):
-        nb.read_auth({**sb.env, "NB_AUTH": "nb"})
+        nb.check(Run(sb.env, {}), service, "nb", {"type": "netbird-pat", "key": PAT})
 
 
-def test_refuses_an_auth_file_others_can_read(sb):
-    auth_file(sb, {"nb": {"type": "netbird-pat", "key": PAT}}, mode=0o644)
-    with pytest.raises(ValueError, match="chmod 600"):
-        nb.read_auth({**sb.env, "NB_AUTH": "nb"})
+def test_check_takes_the_defaults(sb):
+    """NB-02, NB-03: no keyExpiry is 600 s, no hostname sandbox-<RUN_ID>."""
+    checked = nb.check(Run(sb.env, {}), {"groups": ["ci"]}, "nb", {"type": "netbird-pat", "key": PAT, "managementUrl": "u"})
+    assert {k: checked[k] for k in ("expiry", "peer", "groups", "managementUrl")} == {
+        "expiry": 600, "peer": "sandbox-abc123", "groups": ["ci"], "managementUrl": "u"}
 
 
-@pytest.mark.parametrize("text, message", [(None, "there are no authentications at"), ("{", "are not valid JSON"),
-                                           ("[]", "are not valid JSON")])
-def test_refuses_a_missing_or_broken_auth_file(sb, text, message):
-    path = sb.tmp / "auth.json"
-    if text is not None:
-        path.write_text(text)
-        path.chmod(0o600)
+def test_check_needs_a_run_id_without_a_hostname(sb):
+    env = {k: v for k, v in sb.env.items() if k != "RUN_ID"}
+    with pytest.raises(ValueError, match="RUN_ID"):
+        nb.check(Run(env, {}), {"groups": ["ci"]}, "nb", {"type": "netbird-pat", "key": PAT})
+
+
+@pytest.mark.parametrize("entry, message", [
+    ({"type": "netbird-setup-key", "key": "k"}, "would enter the container.*Use a netbird-pat"),
+    ({"type": "netbird-pat"}, "lacks key"),
+])
+def test_check_refuses_a_setup_key_or_a_pat_without_its_key(sb, entry, message):
     with pytest.raises(ValueError, match=message):
-        nb.read_auth({**sb.env, "SANDBOX_SETTINGS_DIR": str(path.parent), "NB_AUTH": "nb"})
-
-
-def test_refuses_without_a_settings_dir_rather_than_falling_back_to_home(sb, tmp_path):
-    home = tmp_path / "home"
-    (home / ".config/claude-sandbox").mkdir(parents=True)
-    fallback = home / ".config/claude-sandbox/auth.json"
-    fallback.write_text(json.dumps({"nb": {"type": "netbird-pat", "key": PAT}}))
-    fallback.chmod(0o600)
-    env = {k: v for k, v in sb.env.items() if k != "SANDBOX_SETTINGS_DIR"}
-    with pytest.raises(ValueError, match="SANDBOX_SETTINGS_DIR is not set"):
-        nb.read_auth({**env, "HOME": str(home), "NB_AUTH": "nb"})
+        nb.check(Run(sb.env, {}), {"groups": ["ci"]}, "nb", entry)
 
 
 # --- a netbird-pat: the key it mints ----------------------------------------------------------
@@ -157,22 +144,6 @@ def test_mints_a_single_use_ephemeral_short_lived_key_for_the_groups(sb, api):
         "name": "sandbox-abc123", "type": "one-off", "expires_in": 300, "auto_groups": ["g-ci", "g-sbx"],
         "usage_limit": 1, "ephemeral": True}
     assert {r["auth"] for r in api.requests} == {f"Token {PAT}"}
-
-
-@pytest.mark.parametrize("groups, expiry, message", [
-    ([], "300", "needs .plugins\\[\"netbird\"\\].groups"),
-    (["ci", ""], "300", "needs .plugins\\[\"netbird\"\\].groups"),
-    ("ci", "300", "needs .plugins\\[\"netbird\"\\].groups"),
-    (["sandboxes", "nope"], "300", "no group nope"),
-    (["ci"], "0", "NB_KEY_EXPIRY must be 60 to 86400"),
-    (["ci"], "86401", "NB_KEY_EXPIRY must be 60 to 86400"),
-    (["ci"], "5m", "NB_KEY_EXPIRY must be 60 to 86400"),
-])
-def test_refuses_what_would_make_a_wider_key(sb, api, groups, expiry, message):
-    pat(sb, api)
-    with pytest.raises(ValueError, match=message):
-        mint(sb, groups, expiry)
-    assert not api.keys
 
 
 @pytest.mark.parametrize("group", [{"name": "noid"}, {"name": "noid", "id": None}, {"name": "noid", "id": ""}])
@@ -259,7 +230,7 @@ def test_teardown_logs_what_fails_and_still_succeeds(sb, api, capsys, failing):
     netbird, key_id, _ = mint(sb, ["ci"])
     nb.teardown(netbird, key_id, "sandbox-abc123")  # raises nothing
     err = capsys.readouterr().err
-    assert "⚠️  netbird: could not" in err and "HTTP Error 500" in err and PAT not in err
+    assert "⚠️  vpn: netbird: could not" in err and "HTTP Error 500" in err and PAT not in err
     # what did not fail was still done
     assert bool(api.keys) == (failing == "DELETE /api/setup-keys")
 
@@ -357,9 +328,9 @@ def test_a_pat_hands_the_container_only_the_minted_key_and_tears_down_on_exit(sb
     """NB-03..NB-05: the PAT stays in this process, handed to nothing."""
     pat(sb, api)
     api.peers.append({"id": "p-run", "name": "sandbox-abc123"})
-    run = started({"groups": ["sandboxes"]}, NB_KEY_EXPIRY="120")
+    run = started({"groups": ["sandboxes"], "keyExpiry": 120})
     assert run.spec == ["feature:tun", "credential:netbird-setup-key", f"env:NB_MANAGEMENT_URL={api.url}/",
-                        "env:NB_HOSTNAME=sandbox-abc123"]
+                        "env:NB_HOSTNAME=sandbox-abc123", "env:VPN_SERVICES=netbird"]
     assert PAT not in "".join(run.spec) and PAT not in json.dumps(run.env)
     assert api.requests[1]["body"]["expires_in"] == 120
     [exit_hook] = run.exits
@@ -369,10 +340,10 @@ def test_a_pat_hands_the_container_only_the_minted_key_and_tears_down_on_exit(sb
 
 def test_a_pats_key_lives_600_seconds_by_default_and_the_peer_takes_its_name(sb, api, started):
     pat(sb, api)
-    run = started({"groups": ["ci"]}, NB_HOSTNAME="peer")
+    run = started({"groups": ["ci"], "hostname": "peer"})
     assert api.requests[1]["body"] == {"name": "peer", "type": "one-off", "expires_in": 600, "auto_groups": ["g-ci"],
                                        "usage_limit": 1, "ephemeral": True}
-    assert run.spec[-1] == "env:NB_HOSTNAME=peer"
+    assert "env:NB_HOSTNAME=peer" in run.spec
 
 
 def test_NB_14_the_minted_key_is_a_credential_of_its_own_never_a_variable(sb, api, started):
@@ -387,31 +358,17 @@ def test_NB_14_the_minted_key_is_a_credential_of_its_own_never_a_variable(sb, ap
 def test_NB_06_a_setup_key_is_refused_saying_to_use_a_netbird_pat_and_nothing_asked(sb, api, started):
     """NB-06: a key the user made would enter the container (SEC-09): the run stops, handing it to no one."""
     auth_file(sb, {"nb": {"type": "netbird-setup-key", "key": "setup-key"}})
-    run = Run({**sb.env, "NB_AUTH": "nb", "NB_HOSTNAME": "peer"}, {})
     with pytest.raises(Died, match="container.*Use a netbird-pat"):
-        nb.start(run)
-    assert not any("setup-key" in e and e.startswith("env:") for e in run.spec)
-    assert not run.credentials and not run.exits and not api.requests
+        started({"hostname": "peer"})
+    assert not api.requests
 
 
-@pytest.mark.parametrize("groups, message", [([], "needs .plugins"), (["nope"], "no group nope")])
+@pytest.mark.parametrize("groups, message", [([], "needs groups"), (["nope"], "no group nope")])
 def test_start_refuses_a_wider_key(sb, api, started, groups, message):
     pat(sb, api)
     with pytest.raises(Died, match=message):
         started({"groups": groups})
     assert not api.keys
-
-
-def test_start_refuses_a_wrong_authentication(sb, started):
-    auth_file(sb, {"nb": {"type": "api-key", "key": "x"}})
-    with pytest.raises(Died, match="is a api-key"):
-        started({})
-
-
-def test_start_needs_a_tun_device(sb, monkeypatch, tmp_path):
-    monkeypatch.setattr(nb, "TUN", str(tmp_path / "none"))
-    with pytest.raises(Died, match="needs .*/none on the host"):
-        nb.start(Run({**sb.env, "NB_AUTH": "nb"}, {}))
 
 
 # --- the host stage ---------------------------------------------------------------------------
@@ -422,11 +379,11 @@ needs_tun = pytest.mark.skipif(not os.path.exists("/dev/net/tun"), reason="no /d
 @needs_tun
 def test_a_pat_hands_the_container_only_the_minted_key_and_cleans_up_on_exit(sb, api):
     pat(sb, api)
-    sb.config({"plugins": {"netbird": {"auth": "nb", "groups": ["sandboxes"], "keyExpiry": 120}}})
+    sb.config({"plugins": {"vpn": {"services": [{"type": "netbird", "auth": "nb", "groups": ["sandboxes"], "keyExpiry": 120}]}}})
     api.peers.append({"id": "p-run", "name": "sandbox-abc123"})
-    run = sb.plugin("netbird").ok()
+    run = sb.plugin("vpn").ok()
     assert run.features == ["tun"]
-    assert run.env == {"NB_MANAGEMENT_URL": api.url + "/", "NB_HOSTNAME": "sandbox-abc123"}
+    assert run.env == {"NB_MANAGEMENT_URL": api.url + "/", "NB_HOSTNAME": "sandbox-abc123", "VPN_SERVICES": "netbird"}
     assert PAT not in "".join(run.spec) and PAT not in run.out + run.err
     assert api.requests[1]["body"]["expires_in"] == 120
     # The stage ended, so its exit hooks ran.
@@ -437,8 +394,8 @@ def test_a_pat_hands_the_container_only_the_minted_key_and_cleans_up_on_exit(sb,
 @needs_tun
 def test_NB_06_a_setup_key_stops_the_host_stage(sb, api):
     auth_file(sb, {"nb": {"type": "netbird-setup-key", "key": "setup-key"}})
-    sb.config({"plugins": {"netbird": {"auth": "nb", "hostname": "peer"}}})
-    run = sb.plugin("netbird")
+    sb.config({"plugins": {"vpn": {"services": [{"type": "netbird", "auth": "nb", "hostname": "peer"}]}}})
+    run = sb.plugin("vpn")
     run.dies("netbird-pat")
     assert not api.requests
 
@@ -446,13 +403,8 @@ def test_NB_06_a_setup_key_stops_the_host_stage(sb, api):
 @needs_tun
 def test_a_refused_pat_stops_the_run_naming_the_plugin(sb, api):
     auth_file(sb, {"nb": {"type": "netbird-pat", "key": "nbp_wrong", "managementUrl": api.url}})
-    sb.config({"plugins": {"netbird": {"auth": "nb", "groups": ["ci"]}}})
-    sb.plugin("netbird").dies("Plugin 'netbird': could not list the groups")
-
-
-@pytest.mark.skipif(os.path.exists("/dev/net/tun"), reason="this host has /dev/net/tun")
-def test_netbird_needs_a_tun_device(sb):
-    sb.plugin("netbird", NB_AUTH="nb").dies("needs /dev/net/tun")
+    sb.config({"plugins": {"vpn": {"services": [{"type": "netbird", "auth": "nb", "groups": ["ci"]}]}}})
+    sb.plugin("vpn").dies("Plugin 'vpn': could not list the groups")
 
 
 # --- the briefing -----------------------------------------------------------------------------
@@ -460,10 +412,14 @@ def test_netbird_needs_a_tun_device(sb):
 @pytest.mark.parametrize("enrolled, phrase", [("1", "NetBird peer named sandbox-abc123"),
                                               ("0", "failed to join its NetBird mesh")])
 def test_netbird_briefing(sb, enrolled, phrase):
-    assert phrase in stage(sb, "netbird", NB_ENROLLED=enrolled, NB_PEER_NAME="sandbox-abc123").prompt
+    assert phrase in stage(sb, "vpn", VPN_SERVICES="netbird", NB_ENROLLED=enrolled, NB_PEER_NAME="sandbox-abc123").prompt
 
 
-# --- root-init.sh -----------------------------------------------------------------------------
+def test_no_netbird_service_no_netbird_briefing(sb):
+    assert "NetBird" not in stage(sb, "vpn", VPN_SERVICES="", NB_ENROLLED="1", NB_PEER_NAME="p").prompt
+
+
+# --- the root stage -----------------------------------------------------------------------------
 
 def test_NB_14_the_root_stage_enrols_with_the_key_in_run_credentials_not_a_variable(sb, short_tmp):
     """NB-14: root-init.sh takes the setup key from /run/credentials/netbird-setup-key; a
@@ -478,7 +434,7 @@ def test_NB_14_the_root_stage_enrols_with_the_key_in_run_credentials_not_a_varia
     sock.bind(str(sock_path))
     argv = sb.tmp / "up.argv"
     sb.stub("netbird", f'[ "$1" = up ] && printf "%s\\n" "$@" >"{argv}"\nexit 0\n')
-    script = (REPO / "plugins/netbird/root-init.sh").read_text().replace("/run/credentials", str(creds)) \
+    script = (REPO / "plugins/vpn/container/netbird-root.sh").read_text().replace("/run/credentials", str(creds)) \
         .replace("/var/run/netbird.sock", str(sock_path)).replace("/var/log/netbird.log", str(sb.tmp / "nb.log"))
     copy = sb.tmp / "root-init.sh"
     copy.write_text(script)

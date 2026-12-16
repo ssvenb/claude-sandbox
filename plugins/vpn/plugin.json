@@ -1,0 +1,94 @@
+{
+  "name": "vpn",
+  "title": "VPN services",
+  "description": "Connects the container to private networks through VPN services, each listed in Services with its type: a NetBird mesh (the container enrols as a peer of its own with a single-use setup key minted on the host from a netbird-pat, which never enters the sandbox) or a Cisco AnyConnect server such as vpn.thm.de (the host logs in with an anyconnect-password and hands the container only the session cookie; split tunnel only, the session logged out when the run ends).",
+  "scope": "project",
+  "priority": 5,
+  "enabledBy": "settings",
+  "requiredEnv": [],
+  "authTypes": {
+    "netbird-pat": {"required": ["key"], "optional": ["managementUrl"], "secrets": ["key"]},
+    "netbird-setup-key": {"required": ["key"], "optional": ["managementUrl"], "secrets": ["key"]},
+    "anyconnect-password": {"required": ["username", "password"], "optional": [], "secrets": ["password"]}
+  },
+  "settings": [
+    {
+      "key": "services",
+      "type": "list",
+      "label": "Services",
+      "description": "The VPN services the container connects to, at most one of each type. A service that fails to connect leaves the others connected. An AnyConnect service hands the container its session cookie, which the agent can reuse, inside the container or out of it, for as long as the server keeps the session valid: beyond the run (where the host cannot log it out) and beyond 24 hours. List one only for a VPN you would let the agent use in your name.",
+      "items": {
+        "type": "object",
+        "title": "type",
+        "fields": [
+          {
+            "key": "type",
+            "type": "enum",
+            "choices": ["netbird", "anyconnect"],
+            "label": "Type",
+            "required": true,
+            "description": "netbird: a NetBird mesh, the container a peer of its own. anyconnect: a Cisco AnyConnect server that takes a username and password."
+          },
+          {
+            "key": "auth",
+            "type": "auth",
+            "auth": ["netbird-pat", "netbird-setup-key", "anyconnect-password"],
+            "label": "Credential",
+            "required": true,
+            "description": "NetBird: a netbird-pat, a personal access token of a service user allowed to manage setup keys and peers, that stays on the host, which mints a setup key for each run with it (single-use, ephemeral, expiring after Key lifetime, limited to Groups) and deletes it and the run's peer when the run ends; its managementUrl names a self-hosted server (default: NetBird Cloud). A netbird-setup-key is refused: it would enter the container. AnyConnect: an anyconnect-password (THM's: your THM username and network password), which stays on the host."
+          },
+          {
+            "key": "groups",
+            "type": "list",
+            "items": {"type": "string", "placeholder": "sandboxes"},
+            "label": "Groups",
+            "description": "Required: the NetBird groups (names or IDs) the run's peer joins, and so the access policies it falls under. Give it groups whose policies allow no more than the agent should reach.",
+            "when": {"type": ["netbird"]}
+          },
+          {
+            "key": "keyExpiry",
+            "type": "integer",
+            "label": "Key lifetime (seconds)",
+            "description": "How long the setup key minted for a run is valid. It is minted before the image is built, so a long build counts against it.",
+            "default": 600,
+            "min": 60,
+            "max": 86400,
+            "when": {"type": ["netbird"]}
+          },
+          {
+            "key": "hostname",
+            "type": "string",
+            "label": "Peer name",
+            "description": "Name in the NetBird dashboard; the peer of this name is deleted when the run ends.",
+            "placeholder": "sandbox-<RUN_ID>",
+            "when": {"type": ["netbird"]}
+          },
+          {
+            "key": "server",
+            "type": "string",
+            "label": "Server",
+            "placeholder": "vpn.thm.de",
+            "description": "The AnyConnect server: a host name, optionally with :port, or an https:// URL. Its certificate must be trusted by this machine.",
+            "when": {"type": ["anyconnect"]}
+          },
+          {
+            "key": "routes",
+            "type": "list",
+            "items": {"type": "string", "placeholder": "10.0.0.0/8", "monospace": true},
+            "label": "Routes",
+            "description": "Networks (CIDR, IPv4 or IPv6, no default route) routed through the VPN besides those the server declares split-include. All other traffic leaves by the container's own route, even where the server pushes a full tunnel; with a full tunnel and no routes, the run stops.",
+            "when": {"type": ["anyconnect"]}
+          },
+          {
+            "key": "domains",
+            "type": "list",
+            "items": {"type": "string", "placeholder": "thm.de"},
+            "label": "Domains",
+            "description": "Domains (with their subdomains) resolved through the VPN's DNS servers besides those the server declares split-DNS. Every other name resolves as without the VPN.",
+            "when": {"type": ["anyconnect"]}
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -35,7 +35,7 @@ HOST_IP = re.compile(r"(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[0-9A-Fa-f:]{2,39})\Z")
 
 # What a plugin may add to a container, by name, and the HostConfig each one is.
 FEATURES = {
-    "tun": {"CapAdd": ["NET_ADMIN"], "Devices": ["/dev/net/tun"]},  # netbird's WireGuard, in its own netns
+    "tun": {"CapAdd": ["NET_ADMIN"], "Devices": ["/dev/net/tun"]},  # the vpn plugin's tunnels, in its own netns
     "net_admin": {"CapAdd": ["NET_ADMIN"]},
     "kvm": {"Devices": ["/dev/kvm"]},  # permissions' kvm option
     "sysbox": {"Runtime": "sysbox-runc"},  # permissions' docker option: a Docker daemon of its own

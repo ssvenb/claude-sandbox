@@ -107,7 +107,7 @@ def test_a_chat_only_agents_cli_runs_on_the_sandboxs_node(image):
 
 def test_the_agent_cli_and_every_plugins_tools_are_installed(image):
     tools = ["/usr/bin/gh", "docker", "gcloud", "qemu-img", "cloud-localds", "sudo",
-             "terraform", "ruff", "chromium", "/usr/local/bin/netbird", "ssh", "vm", AGENT]
+             "terraform", "ruff", "chromium", "/usr/local/bin/netbird", "openconnect", "dnsmasq", "ip", "ssh", "vm", AGENT]
     if AGENT == "claude":
         tools.append("playwright-mcp")
     probe = (f"for t in {' '.join(tools)}; do command -v $t >/dev/null || echo missing $t; done\n"
@@ -147,7 +147,7 @@ rm -f {MANAGED} 2>/dev/null; [ -f {MANAGED} ] || echo policy removed
 
 
 def test_NB_14_netbird_enrols_with_the_setup_key_in_run_credentials(image):
-    b = boot(image, "netbird", "cat /var/log/netbird-up.args", NB_MANAGEMENT_URL="https://nb.example")
+    b = boot(image, "vpn", "cat /var/log/netbird-up.args", VPN_SERVICES="netbird", NB_MANAGEMENT_URL="https://nb.example")
     assert not any("e2e-setup-key" in v for v in b.env.values())
     assert b.out.strip() == ("up --setup-key e2e-setup-key --hostname sandbox-abc123 "
                              "--management-url https://nb.example")
@@ -155,8 +155,17 @@ def test_NB_14_netbird_enrols_with_the_setup_key_in_run_credentials(image):
 
 
 def test_a_failed_netbird_enrolment_still_boots(image):
-    b = boot(image, "netbird", E2E_NETBIRD_FAIL=1)
+    b = boot(image, "vpn", VPN_SERVICES="netbird", E2E_NETBIRD_FAIL=1)
     assert b.env["NB_ENROLLED"] == "0" and "failed to join its NetBird mesh" in b.briefing
+
+
+def test_an_anyconnect_service_that_cannot_connect_still_boots(image):
+    """AC-14 in the image: no session to connect on (none in /run/credentials), the boot goes on and
+    the agent is told what is not reachable."""
+    b = boot(image, "vpn", VPN_SERVICES="anyconnect", VPN_AC_SERVER="vpn.example", VPN_AC_ROUTES="10.99.0.0/16",
+             VPN_AC_DOMAINS="corp.example")
+    assert b.env["VPN_AC_CONNECTED"] == "0"
+    assert "failed to connect to the AnyConnect VPN at vpn.example" in b.briefing and "10.99.0.0/16" in b.briefing
 
 
 GIT_PROBE = ("cd /workspace; git rev-parse --abbrev-ref HEAD; git config user.name; git config user.email; "

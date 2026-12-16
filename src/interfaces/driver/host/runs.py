@@ -43,7 +43,7 @@ from services.sandbox.host import sandbox
 from services.sandbox.host.stage import ENDING, Stage, with_python
 
 from . import BRANCH, RUN_ID, stages
-from .credentials import RunCredentials
+from .credentials import RunCredentials, service_run
 from .auth import apply_auth
 from . import scopes
 from .config import (apply_settings, declared, load_project, check_repo, pin, project_file, projects_dir, read_picked, read_pinned,
@@ -242,6 +242,9 @@ def run(opts: dict) -> int:
         env["PROJECT_CONFIG_FILE"] = str(project_file(env, opts["project"]))
     elif opts["group"]:
         env.pop("PROJECT_CONFIG_FILE", None)  # a group's run has no project's file, whatever your shell says (ORC-52)
+    # What makes it the run besides its id (INST-01): its project group, its project, or (without
+    # either) the directory it was started in; its id on the services carries it (credentials.service_run).
+    opts = {**opts, "key": f"@{opts['group']}" if opts["group"] else (opts["project"] or os.getcwd())}
     os.chdir(SANDBOX)
     # One id and date key the run; --resume and --run-id bring their own. 6 lowercase hex chars,
     # DNS-safe. Both are core, so any plugin's host stage can name its per-run artifacts the same way.
@@ -330,7 +333,8 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
         # before any hook), its /run/credentials (CRED-01); its timed credentials minted once every
         # host stage is done, before the image is built (TOK-09).
         from . import views  # the jobs' command (views.JOB): views.py uses this module
-        credentials = RunCredentials(stage, agent_api, loaded, views.JOB)
+        # Its id there: its RUN_ID, and its project, project group or directory (INST-01).
+        credentials = RunCredentials(stage, agent_api, loaded, views.JOB, service_run(stage_env["RUN_ID"], opts["key"]))
         credentials.open()
         stages.host_stages(stage, agent, agent_api, enabled, loaded, plugin_root())
         credentials.mint()

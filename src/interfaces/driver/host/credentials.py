@@ -18,6 +18,7 @@ answer as one JSON value, or its complaint on stderr and exiting 1 (SVC-46):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -59,14 +60,23 @@ def check_declarations(declared: list[dict]) -> None:
         seen[d["name"]] = d["owner"]
 
 
+def service_run(run_id: str, key: str) -> str:
+    """The run's id on the services: its RUN_ID and a digest of what else makes it the run (its
+    project, its project group, or without either its directory: INST-01), so that two runs of one
+    RUN_ID are two runs there too, each with its own credentials and identities."""
+    return f"{run_id}-{hashlib.sha256(key.encode()).hexdigest()[:8]}"
+
+
 class RunCredentials:
     """The run (its stage's environment `stage.env`: RUN_ID) on the credentials service, as the
     driver: what its plugins (`loaded`) and agent (`agent_api`) declare, its token providers, and the
-    driver interface's job command `job` the service runs their code with."""
+    driver interface's job command `job` the service runs their code with. `run`: the run's id on
+    the service (service_run), its RUN_ID where none is given; its hooks' identities name it."""
 
-    def __init__(self, stage, agent_api, loaded: dict, job: list[str]):
+    def __init__(self, stage, agent_api, loaded: dict, job: list[str], run: str | None = None):
         self.stage, self.env = stage, dict(stage.env)
-        self.run = self.env["RUN_ID"]
+        self.run = run or self.env["RUN_ID"]
+        stage.spec.state[plugin_api.SERVICE_RUN] = self.run
         self.declared = declarations(agent_api, loaded)
         check_declarations(self.declared)
         self.providers = plugin_api.providers_of(loaded)

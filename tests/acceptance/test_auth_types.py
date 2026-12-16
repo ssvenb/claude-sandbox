@@ -14,6 +14,7 @@ TYPES = {
     "oauth2-client": ({"tokenUrl", "clientId", "clientSecret"}, {"audience"}, {"clientSecret"}),
     "netbird-pat": ({"key"}, {"managementUrl"}, {"key"}),
     "netbird-setup-key": ({"key"}, {"managementUrl"}, {"key"}),
+    "anyconnect-password": ({"username", "password"}, set(), {"password"}),
     "claude-token": ({"token"}, set(), {"token"}),
     "copilot-token": ({"token"}, set(), {"token"}),
 }
@@ -25,8 +26,10 @@ NAMED_BY = {
                             ("gcp-vm", "auth"), ("gcp-vm", "vmAuth")},
     "api-key": {("upstream-proxy", "routes"), ("deepseek", "auth")},
     "oauth2-client": {("upstream-proxy", "routes")},
-    "netbird-pat": {("netbird", "auth")},
-    "netbird-setup-key": {("netbird", "auth")},
+    # A vpn service's auth (.plugins["vpn"].services): the list setting `services` takes them.
+    "netbird-pat": {("vpn", "services")},
+    "netbird-setup-key": {("vpn", "services")},
+    "anyconnect-password": {("vpn", "services")},
     "claude-token": {("claude", "auth")},
     "copilot-token": {("copilot", "auth")},
 }

@@ -68,7 +68,10 @@ def test_AUTH_07_the_settings_form_offers_the_names_of_the_authentications_of_th
     form = settings_form(ui)
     assert form["gcp-vm/GCP_VM_AUTH"]["choices"] == ["g1", "g2"]
     assert form["gcp-vm/GCP_VM_VM_AUTH"]["choices"] == ["g1", "g2"]
-    assert sorted(form["netbird/NB_AUTH"]["choices"]) == ["pat", "setup"]
+    # A vpn service's auth (its list's items): the netbird-pat and netbird-setup-key entries.
+    vpn = [s for k, s in form.items() if k.startswith("vpn/") and "netbird-pat" in s["authTypes"]]
+    assert vpn, sorted(form)
+    assert sorted(vpn[0]["choices"]) == ["pat", "setup"]
     assert form["claude/CLAUDE_AUTH"]["choices"] == ["tok"]
     credential = [s for k, s in form.items() if k.startswith("upstream-proxy/")]
     assert credential and sorted(credential[0]["choices"]) == ["g1", "g2", "key", "oauth"]

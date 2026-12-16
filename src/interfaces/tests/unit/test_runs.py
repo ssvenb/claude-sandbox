@@ -8,6 +8,8 @@ import subprocess
 import types
 
 import pytest
+
+from interfaces.driver.host.credentials import service_run
 from support.harness import REPO, git
 
 from interfaces.driver.host import config, runs
@@ -88,8 +90,8 @@ def orchestrate(sb, monkeypatch):
         """The run on the credentials service, stood in for: what it was opened with and whether it
         was minted and closed, in .credentials; /run/credentials from a directory of the test's."""
 
-        def __init__(self, stage, agent_api, loaded, job):
-            self.record = types.SimpleNamespace(run=stage.env["RUN_ID"], job=job, opened=False, minted=False, closed=False)
+        def __init__(self, stage, agent_api, loaded, job, run_=None):
+            self.record = types.SimpleNamespace(run=run_, job=job, opened=False, minted=False, closed=False)
             run.credentials.append(self.record)
 
         def open(self):
@@ -218,8 +220,23 @@ def test_a_run_is_opened_on_the_credentials_service_minted_and_closed_and_gets_r
     assert orchestrate() == 0
     [opened] = orchestrate.credentials
     [create] = docker(orchestrate, "create")
-    assert opened.run == env_of(create)["RUN_ID"] and opened.opened and opened.minted and opened.closed
+    assert opened.run == service_run(env_of(create)["RUN_ID"], str(sb.cwd))  # no --project: its directory
+    assert opened.opened and opened.minted and opened.closed
     assert f"{sb.tmp / 'credentials'}:/run/credentials:ro" in create[2]["HostConfig"]["Binds"]
+
+
+def test_two_runs_of_one_run_id_are_two_runs_on_the_services_by_their_directory_or_project(sb, orchestrate, tmp_path):
+    """INST-01: a run is its id and its project, project group or (without either) directory: two of
+    one RUN_ID are opened on the services under two ids, each its RUN_ID and its key's digest."""
+    ids = []
+    for where in (tmp_path / "a", tmp_path / "b"):
+        where.mkdir()
+        os.chdir(where)
+        assert orchestrate("--run-id", "0a1b2c") == 0
+        ids += [r.run for r in orchestrate.credentials]
+    assert ids == [service_run("0a1b2c", str(tmp_path / "a")), service_run("0a1b2c", str(tmp_path / "b"))]
+    assert all(i.startswith("0a1b2c-") and len(i) == 15 for i in ids) and ids[0] != ids[1]
+    assert service_run("0a1b2c", "@work") != service_run("0a1b2c", "work")  # a group is no project of its name
 
 
 def test_a_run_its_host_stages_refuse_is_closed_on_the_credentials_service_unminted(orchestrate):

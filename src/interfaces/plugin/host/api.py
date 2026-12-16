@@ -82,6 +82,7 @@ SOURCE_SECONDS, SOURCE_TIMEOUT = (2, 3600), (1, 120)  # a source's interval and 
 TIMEOUT = 30  # seconds a source's call has unless it says otherwise (PLG-25), and an action's
 PART = ("lists", "run_items", "session_items", "live", "branches", "branches_error", "notes", "on_status")  # what a source returns
 OPEN = "credentials.open"  # in a run's spec's state: what opens the run on the credentials service, where it is not yet
+SERVICE_RUN = "credentials.run"  # in a run's spec's state: the run's id on the services (its RUN_ID and its key's digest)
 
 
 class Api:
@@ -348,7 +349,7 @@ class Run(Helpers):
     # --- the credentials service, as the plugin (or the agent) of the run --------------------------
 
     def _identity(self) -> str:
-        return f"{self.kind}:{self.name}@{self.env.get('RUN_ID', '')}"
+        return f"{self.kind}:{self.name}@{self.spec.state.get(SERVICE_RUN) or self.env.get('RUN_ID', '')}"
 
     def _credentials(self) -> Credentials:
         """The credentials service as this plugin of the run (SVC-25), the run opened on it first

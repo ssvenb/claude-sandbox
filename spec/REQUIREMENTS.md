@@ -1260,6 +1260,7 @@ The plugin runs the project's server (`.plugins["dev-server"].command`) in the s
 - **DEV-65** The dev-server plugin shall give the demo container what the [sibling plugins](ARCHITECTURE.md#sibling-plugins) hand the sandbox and run their container stages: `upstream-proxy`'s routes whose `containers` is `siblings` or `both`, `ca-certs`' certificates, and `permissions`' sudo, Sysbox and Docker daemon, so that what the demo starts stays inside it.
 - **DEV-66** Where `.agentHome` is true (default false), the dev-server plugin shall mount the agent's home (Claude's copy of your `~/.claude`: its settings and conversations, no login) in the demo container.
 - **DEV-95** If the project's `.plugins["dev-server"].agentHome` is set to anything but `true` or `false`, then the dev-server plugin's host stage shall refuse the run and the web UI server shall refuse to save the project, naming `.plugins["dev-server"].agentHome`.
+- **DEV-103** Where the run has a demo (DEV-74) and the data-mounts plugin is enabled, the dev-server plugin shall mount the project's data directory (DM-01) at `/data` in the demo container, read-only whatever data-mounts' `readOnly` says (DM-02), since the demo restarts on every change and runs the agent's code.
 - **DEV-72** The dev-server plugin shall never bring hooks or settings written in the demo container's agent home back to the user's own `~/.claude`.
 
 #### Which roles get a demo

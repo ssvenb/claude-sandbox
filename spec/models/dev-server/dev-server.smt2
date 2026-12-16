@@ -45,6 +45,7 @@
 (declare-const driver Driver)
 (declare-datatype Launch ((l-terminal) (l-web) (l-oauth)))  ; started from a terminal, the web UI, the web UI behind serve-oauth.py
 (declare-const launch Launch)
+(declare-const dm-on Bool)         ; the data-mounts plugin is enabled for the run (DEV-103)
 (declare-const leftovers Bool)     ; demo containers exist whose run's own container is not running (DEV-92)
 
 ; A branch of its own is not known before the session runs: nobody else can be on it (DEV-82).
@@ -102,7 +103,8 @@
 (outcome bind (web-bind loopback) demo)              ; the address the demo's port is published on
 (outcome link (shown) false)                         ; the demo's button and tag
 (outcome demo-gets (siblings) false)                 ; what the demo container is given of the sibling plugins'
-(outcome agent-home (mounted) false)                 ; the agent's home in the demo container
+(outcome agent-home (mounted) false)
+(outcome demo-data (read-only) false)                ; the project's data directory at /data in the demo container                 ; the agent's home in the demo container
 (outcome demo-secrets (none) false)                  ; Claude's login route, the App key, the host's Docker socket
 (outcome agent-code (demo-only) false)               ; where the agent's code runs
 (outcome at-end (removed) false)                     ; the demo container and its link once the run's container is gone
@@ -145,6 +147,7 @@
 (clause DEV-65@a8d4f5c21bbe demo (demo-gets siblings))
 (clause DEV-66@1ede15c151ef (and demo (= home-setting sw-true)) (agent-home mounted))
 (clause DEV-95@dc3d515bcf69 (and enabled (not refused) (= home-setting sw-bad)) (startup stops))
+(clause DEV-103@5c512e41e5bf (and demo dm-on) (demo-data read-only))
 (not-modelled DEV-72@2e10db56b06f "nothing is taken back from the demo's copy of the home: a standalone property of the copy, no outcome of a run")
 
 ; --- Which roles get a demo -------------------------------------------------------------------------------------

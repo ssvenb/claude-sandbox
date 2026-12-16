@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › dev-server (DEV-02, DEV-51, DEV-52, DEV-55, DEV-57,
-DEV-61, DEV-74, DEV-75, DEV-92, DEV-93, DEV-95, DEV-97, DEV-98, DEV-99, DEV-100). Through the
+DEV-61, DEV-74, DEV-75, DEV-92, DEV-93, DEV-95, DEV-97, DEV-98, DEV-99, DEV-100, DEV-103). Through the
 interfaces they name: the plugin's host stage (plugin.py, as a run's host stage runs it: what it
 hands the sandbox, the demo container it asks Docker for, the run it refuses and what it says), its
 agent stage (agent-init.sh, as the boot sources it), the agent's tools (bin/mcp-server) and the
@@ -343,3 +343,23 @@ def test_DEV_57_a_change_restarts_the_demo_server_but_not_under_tool_directories
     assert lines(log) == ["server"], ignored
     (demo.work / "src/deep/app.py").write_text("x")
     until(lambda: lines(log).count("server") == 2, "the server's restart")
+
+
+# --- DEV-103: the project's data in the demo container --------------------------------------------
+
+@pytest.mark.parametrize("data_settings, sandbox_mode", [({}, "rw"), ({"readOnly": False}, "rw"), ({"readOnly": True}, "ro")],
+                         ids=["readOnly unset", "readOnly false", "readOnly true"])
+def test_DEV_103_the_demo_mounts_the_projects_data_read_only_whatever_read_only_says(sb, hosted, docker, data_settings, sandbox_mode):
+    """DEV-103: a run with a demo (DEV-74) and data-mounts enabled: the demo container mounts the
+    project's data directory (DM-01) at /data read-only, whether data-mounts' readOnly is unset,
+    false or true; the sandbox's own /data keeps the mode DM-02 gives it."""
+    sb.config({"plugins": {"dev-server": {"command": COMMAND, "port": 5173}, "data-mounts": data_settings}})
+    stage = hosted("data-mounts dev-server", SANDBOX_DEMO="1")
+    until(lambda: items(sb), "the demo's link")
+    stage.finish()
+    data = sb.home / ".local/share/claude-sandbox/data/project"
+    assert f"mount:{sandbox_mode}:/data:{data}" in stage.spec.entries, stage.spec.entries
+    [created] = docker.created()
+    binds = created["HostConfig"].get("Binds") or []
+    at_data = [b for b in binds if b.split(":")[1:2] == ["/data"]]
+    assert at_data == [f"{data}:/data:ro"], binds

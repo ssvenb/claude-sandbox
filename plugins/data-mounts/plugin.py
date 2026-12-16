@@ -4,7 +4,8 @@ session (SEC-18):
     ${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data/<project>  →  /data
 
 <project> is the project file's name (`--project my-app` → my-app), else the repo's name.
-Read-write unless the project sets .plugins["data-mounts"].readOnly = true.
+Read-write unless the project sets .plugins["data-mounts"].readOnly = true. A sibling (the
+dev-server demo, DEV-103) gets it read-only whatever readOnly says: the demo runs the agent's code.
 """
 import os
 
@@ -25,6 +26,7 @@ def start(run):
     read_only = run.config(".readOnly", False)
     mode = "ro" if read_only is True or read_only == "true" else "rw"
     run.pass_mount(data, "/data", mode)
+    run.sibling_pass(run.pass_mount, data, "/data", "ro")
     print(f"📁 data-mounts: {data} → /data ({mode})", flush=True)
 
 

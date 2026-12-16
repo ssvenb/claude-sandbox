@@ -224,7 +224,7 @@ def test_a_run_is_opened_kept_on_disk_closed_and_forgotten(served):
 
 
 def test_open_run_refuses_what_is_no_run(served):
-    said = lines(served, HELLO, req("open_run", {"run": "nope", "pid": os.getpid(), "env": {}}),
+    said = lines(served, HELLO, req("open_run", {"run": "../x", "pid": os.getpid(), "env": {}}),
                  req("open_run", {"run": "0a1b2c", "pid": 999999999, "env": {}}),
                  req("open_run", {"run": "0a1b2c", "pid": os.getpid(), "env": {"A": 1}}))
     assert [s["error"]["kind"] for s in said[1:]] == ["bad_request"] * 3

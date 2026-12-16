@@ -4,8 +4,6 @@ are the github plugin's)."""
 import json
 import os
 import shutil
-import stat
-import time
 
 import pytest
 from support.harness import REPO, stage

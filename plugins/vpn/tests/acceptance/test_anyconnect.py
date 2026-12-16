@@ -494,7 +494,6 @@ def test_AC_08_CRED_02_the_session_cookie_is_put_with_the_credentials_service(sb
     """AC-08, CRED-02: the session's file is put with the credentials service: the /run/credentials
     mounted read-only is the run's credentials directory under $HOME/.local/state/claude-sandbox/credentials,
     and the cookie's file there is its owner's alone (mode 0600)."""
-    import os
     from pathlib import Path
     ac_pass()
     services(make_anyconnect(ac))

@@ -374,7 +374,6 @@ def test_NB_14_CRED_02_the_setup_key_is_put_with_the_credentials_service(sb, api
     """NB-14, CRED-02: the minted setup key is put with the credentials service: the /run/credentials
     mounted read-only is the run's credentials directory under $HOME/.local/state/claude-sandbox/credentials,
     and the key's file there is its owner's alone (mode 0600)."""
-    import os
     from pathlib import Path
     nb_pat(api)
     services(make_netbird())

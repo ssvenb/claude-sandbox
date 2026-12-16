@@ -315,7 +315,7 @@ jobs:
           if [ $# -gt 0 ]; then uv run pytest -q -rs "$@"; fi
 
   # Three parts side by side, the tests of the one job they were split from, none twice and none left
-  # out: the server's tests, the pages' web/tests/e2e/test_ui.py (minutes in a browser, the longest),
+  # out: the server's tests, the pages' web/tests/e2e/integration (minutes in a browser, the longest),
   # and the pages' other tests (`take` empty: what the other pages part does not take). Each part
   # installs for itself and is there only where its tests are to run, so a part never installs for
   # nothing; the broker's check (a pull request's) is the server part's alone.
@@ -333,12 +333,12 @@ jobs:
           ${{ fromJSON(
           ((needs.changes.outputs.server == 'true' || needs.changes.outputs.server_acceptance != '')
           && (needs.changes.outputs.browser == 'true' || needs.changes.outputs.browser_acceptance != '')
-          && '[{"part": "server", "server": true}, {"part": "the pages'' test_ui.py", "take": "web/tests/e2e/test_ui.py"}, {"part": "the pages'' other tests", "take": ""}]')
+          && '[{"part": "server", "server": true}, {"part": "the pages'' integration tests", "take": "web/tests/e2e/integration"}, {"part": "the pages'' other tests", "take": ""}]')
           || ((needs.changes.outputs.server == 'true' || needs.changes.outputs.server_acceptance != '')
           && '[{"part": "server", "server": true}]')
-          || '[{"part": "the pages'' test_ui.py", "take": "web/tests/e2e/test_ui.py"}, {"part": "the pages'' other tests", "take": ""}]') }}
+          || '[{"part": "the pages'' integration tests", "take": "web/tests/e2e/integration"}, {"part": "the pages'' other tests", "take": ""}]') }}
     env:
-      TAKEN: web/tests/e2e/test_ui.py  # the pages parts' takes
+      TAKEN: web/tests/e2e/integration  # the pages parts' takes
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6

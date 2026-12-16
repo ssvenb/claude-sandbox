@@ -1,7 +1,7 @@
 """Acceptance: REQUIREMENTS.md › Web UI › Claude sign-in state, WEB-277: an agent's after-sign-in hook
 that fails (AGT-81) after the user signed in on the dashboard leaves the sign-in signed in and shows
 on the dashboard a warning naming the agent and the hook's failure message. In a real browser on the
-dashboard (`board`, web/tests/e2e/test_ui.py's, as it is), whose server runs from a copy of the
+dashboard (`board`, web/tests/e2e/conftest.py's, as it is), whose server runs from a copy of the
 checkout (tmp_path/sandbox): its claude agent's agent.py is given an after-sign-in hook that raises,
 and the server's `claude` is a stand-in that signs in on any code."""
 import json

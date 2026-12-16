@@ -1,13 +1,8 @@
 """Acceptance: REQUIREMENTS.md › Web UI › VS Code (WEB-108, WEB-251, WEB-254), in a real browser: the
-VS Code button among a session's buttons, on the dashboard of web/tests/e2e/test_ui.py (`board`, as it
+VS Code button among a session's buttons, on the dashboard of web/tests/e2e/conftest.py (`board`, as it
 is: the vs-code plugin enabled, the run's mirror there, and a stand-in VS Code server that answers
 each request with its head)."""
-import importlib.util
-from pathlib import Path
-
-_spec = importlib.util.spec_from_file_location("e2e_test_ui_vscode", Path(__file__).resolve().parents[1] / "test_ui.py")
-ui = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(ui)
+import support.browser as ui
 
 BUTTON = "button[aria-label='VS Code']"
 

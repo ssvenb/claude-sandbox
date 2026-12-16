@@ -49,7 +49,7 @@
 (declare-const empty-fails Bool)   ; that directory cannot be emptied
 (declare-const sigkill Bool)       ; the run's process is killed with SIGKILL: no on_exit hook runs
 (declare-const remove-fails Bool)  ; the mirror cannot be removed in full when the container is gone
-(declare-const orphan Bool)        ; at the run's start, a mirror of a run with no running session exists
+(declare-const orphan Bool)        ; at the run's start, a mirror of a run with no running session in the session daemon of the same HOME exists
 (declare-const orphan-fails Bool)  ; that mirror cannot be removed in full
 (assert (=> (not in-run)
   (not (or hook-fails asks resumed existing empty-fails sigkill remove-fails orphan orphan-fails))))
@@ -220,7 +220,7 @@
 (clause MIR-03@9d4ff4cc9fdc reuses (mirror reused) (emptied yes))
 (clause MIR-10@b897ee863151 (and staged empty-fails) (run-stops yes))
 (clause MIR-04@744e8d0b8506 (and mirrored (not sigkill)) (removed yes))
-(clause MIR-11@303288248fba (and staged orphan) (orphans removed))
+(clause MIR-11@9f2ae0de6eb4 (and staged orphan) (orphans removed))
 (clause MIR-05@ab43a8cbd728 (or (and staged empty-fails) remove-fails orphan-fails) (sudo-hint said))
 (not-modelled MIR-06@0742f48eae21 "where mirrors are (no setting): a standalone fact, no outcome of the model")
 (clause MIR-07@6d51ab19082e page-runs (page-cmd runs))

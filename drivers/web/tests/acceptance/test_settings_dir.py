@@ -33,7 +33,9 @@ def home():
         env.update(line.split("=", 1) for line in file.read_text().splitlines() if "=" in line)
     state = path / "state/claude-sandbox"  # XDG_STATE_HOME, as serve() sets it
     for stop in (lambda: views.connect(state / "poll", env=env).shutdown(),
-                 lambda: session_client.Client(state / "sessions", spawn=False).shutdown()):
+                 lambda: session_client.Client(state / "sessions", spawn=False).shutdown(),
+                 # the session daemon is HOME's, whatever XDG_STATE_HOME says (INST-141)
+                 lambda: session_client.Client(path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()):
         try:
             stop()
         except Exception:  # noqa: BLE001 - none started, or gone already

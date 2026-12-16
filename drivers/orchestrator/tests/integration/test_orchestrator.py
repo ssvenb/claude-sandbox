@@ -357,8 +357,8 @@ def test_the_service_serves_where_the_environment_file_says_over_its_own(tmp_pat
     finally:
         proc.terminate()
         proc.wait(10)
-        if (tmp_path / "state/claude-sandbox/sessions/daemon.sock").exists():  # one it started outlives it
-            sessions.connect(tmp_path / "state/claude-sandbox/sessions").shutdown()
+        if (tmp_path / ".local/state/claude-sandbox/sessions/daemon.sock").exists():  # one it started outlives it
+            sessions.connect(tmp_path / ".local/state/claude-sandbox/sessions").shutdown()
 
 
 @pytest.mark.parametrize("unsafe", ["missing", "link", "writable"])

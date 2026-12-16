@@ -81,6 +81,8 @@
 
 ; --- Host prerequisites ----------------------------------------------------------------------------------
 
+(not-modelled INST-141@e5c806631377 "a standalone fact (where the session daemon's socket and session folders are, fixed under HOME): no outcome of a run.sh call")
+(not-modelled INST-142@c55fc081eed5 "which session daemon a call reaches (the one answering for its HOME, never a second): the model takes the session daemon as one, no outcome of a run.sh call tells them apart")
 (not-modelled INST-08@bf47f58966c4 "a standalone fact (what the host needs): no outcome of a run.sh call")
 (not-modelled INST-99@5b8ecd8bda8e "a standalone fact (no bash needed): what the host side is written in, not what a call does")
 (not-modelled INST-100@e437e91b7613 "a standalone fact (which shell scripts the host side has), not what a call does")

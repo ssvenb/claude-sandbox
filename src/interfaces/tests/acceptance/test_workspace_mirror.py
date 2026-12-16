@@ -10,9 +10,10 @@ import json
 import os
 import re
 import subprocess
+import sys
 
 import pytest
-from support.harness import FakeDocker
+from support.harness import REPO, FakeDocker, host_environment
 
 
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
@@ -194,6 +195,58 @@ def register(api):
     done = run(enabled("looker"), "--run-id", "a1b2c9")
     assert done.saw.get("left") == "[]", (done.saw, done.stderr[-2000:])
     assert not any(os.path.lexists(o) for o in orphans)
+
+
+# A process of the user's that asks the driver interface for its session daemon (as the web UI server
+# does): `start CWD RUN_ID` a chat session of that run that runs on; `stop FOLDER` the session daemon
+# of that folder, its sessions removed, where one answers.
+HELD = r"""
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from interfaces.driver.host import sessions
+if sys.argv[2] == "start":
+    cwd, run_id = sys.argv[3], sys.argv[4]
+    s = sessions.connect().start(argv=[sys.executable, "-c", "import time; time.sleep(300)"], cwd=cwd, ui="chat",
+                                 run_id=run_id, key=f"{cwd}/{run_id}", meta={"project": "", "role": "coder"})["session"]
+    print(json.dumps(s))
+else:
+    held = sessions.connect(sys.argv[3]); held.spawn = False
+    try:
+        [held.remove(s["id"]) for s in held.list()]
+        held.shutdown()
+    except Exception:
+        pass
+"""
+
+
+@pytest.mark.parametrize("theirs", ["xdg-a", None], ids=["started-with-another-XDG_STATE_HOME", "started-without-XDG_STATE_HOME"])
+def test_MIR_11_a_mirror_of_a_run_live_in_the_same_HOMEs_session_daemon_is_kept_whatever_XDG_STATE_HOME_says(run, theirs):
+    """MIR-11 (INST-141): a run that runs in the session daemon of the same HOME, started by a process
+    whose XDG_STATE_HOME is another folder (or unset), keeps its mirror when another run's host
+    stages start with XDG_STATE_HOME set to a folder of their own; a mirror of a run with no running
+    session is removed all the same."""
+    sb = run.sb
+    if not (sb.home / ".config/claude-sandbox/environment").exists():
+        host_environment(sb.home, sb.env)  # what the session daemon reads before it starts
+    held_env = sb._env({"SANDBOX_SESSIONS_IDLE": "60", "XDG_STATE_HOME": sb.tmp / theirs if theirs else None})
+    live, orphan = run.mirrors / "widget-20200101-0d0d0d", run.mirrors / "repo-20200102-1e1e1e"
+    for m in (live, orphan):
+        (m / "src").mkdir(parents=True)
+        (m / "src/file").write_text("x")
+    try:
+        started = subprocess.run([sys.executable, "-c", HELD, str(REPO / "src"), "start", str(sb.cwd), "0d0d0d"],
+                                 env=held_env, cwd=sb.cwd, capture_output=True, text=True, timeout=90)
+        assert started.returncode == 0, started.stderr[-3000:]
+        done = run(enabled(), "--run-id", "a1b2c9", XDG_STATE_HOME=sb.tmp / "xdg-run")
+        assert not os.path.lexists(orphan), done.stderr[-2000:]  # the sweep ran
+        assert (live / "src/file").exists(), ("the mirror of run 0d0d0d, live in HOME's session daemon, was removed",
+                                              done.stderr[-2000:])
+    finally:
+        for folder in {sb.home / ".local/state/claude-sandbox/sessions", sb.tmp / "xdg-a/claude-sandbox/sessions",
+                       sb.tmp / "xdg-run/claude-sandbox/sessions"}:
+            if (folder / "daemon.sock").exists():
+                subprocess.run([sys.executable, "-c", HELD, str(REPO / "src"), "stop", str(folder)], env=held_env,
+                               capture_output=True, timeout=60, check=False)
 
 
 # --- PLG-16, PLG-22, PLG-24, PLG-26, PLG-39 -------------------------------------------------------------

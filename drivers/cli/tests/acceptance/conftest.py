@@ -67,11 +67,13 @@ class Terminal:
 
 
 @pytest.fixture
-def state(tmp_path, monkeypatch):
+def state(sb, tmp_path, monkeypatch):
+    """The state folder of the session daemon run.sh reaches: under the test's HOME (sb.home), which
+    alone isolates it (INST-141), never under XDG_STATE_HOME."""
     monkeypatch.setenv("HOME", str(tmp_path / "daemon-home"))
     host_environment(tmp_path / "daemon-home", os.environ)
-    yield tmp_path / "state"
-    quiet = sessions.connect(tmp_path / "state/claude-sandbox/sessions")
+    yield sb.home / ".local/state"
+    quiet = sessions.connect(sb.home / ".local/state/claude-sandbox/sessions")
     quiet.spawn = False
     for s in quiet.list() if (quiet.dir / "daemon.sock").exists() else []:
         quiet.remove(s["id"])
@@ -86,7 +88,7 @@ def cli(sb, state):
     auth = sb.tmp / "auth.json"
     auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
     auth.chmod(0o600)
-    sb.env.update(SANDBOX_SETTINGS_DIR=str(sb.tmp), XDG_STATE_HOME=str(state), SANDBOX_SESSIONS_IDLE="30", TERM="xterm")
+    sb.env.update(SANDBOX_SETTINGS_DIR=str(sb.tmp), SANDBOX_SESSIONS_IDLE="30", TERM="xterm")
     host_environment(sb.home, sb.env)
     sb.config(BASE)
     opened = []

@@ -190,10 +190,12 @@ def served(tmp_path, short_tmp):
         if proc.poll() is None:
             proc.terminate()
             proc.wait(10)
-    held = sessions.connect(tmp_path / "svc-state/claude-sandbox/sessions")
-    held.spawn = False
-    if (held.dir / "daemon.sock").exists():
-        held.shutdown()
+    # The session daemon is HOME's whatever XDG_STATE_HOME says (INST-141); either is stopped.
+    for folder in (home / ".local/state/claude-sandbox/sessions", tmp_path / "svc-state/claude-sandbox/sessions"):
+        held = sessions.connect(folder)
+        held.spawn = False
+        if (held.dir / "daemon.sock").exists():
+            held.shutdown()
 
 
 

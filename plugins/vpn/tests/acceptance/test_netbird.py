@@ -381,7 +381,7 @@ def test_NB_14_CRED_02_the_setup_key_is_put_with_the_credentials_service(sb, api
     stage = hosted("vpn")
     minted = [f"MINTED-KEY-{key_id}" for key_id in api.keys]
     assert len(minted) == 1, minted
-    root = (Path(os.environ["HOME"]) / ".local/state/claude-sandbox/credentials").resolve()
+    root = (Path(sb.env["HOME"]) / ".local/state/claude-sandbox/credentials").resolve()
     mounts = [Path(e.rsplit(":", 1)[1]) for e in stage.spec.entries if e.startswith("mount:ro:/run/credentials:")]
     assert mounts, f"NB-14: no /run/credentials is mounted read-only: {stage.spec.entries}"
     served = [m for m in mounts if m.resolve().is_relative_to(root)]

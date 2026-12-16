@@ -204,11 +204,25 @@ def test_a_polling_jobs_token_is_its_projects_from_its_catalog_reused_apart_from
     assert view.token("x", project="proj", job=svc.job) == "v-1"
     assert svc.as_(f"plugin:c@{RUN}").token("x") == "r-1"  # CRED-15: never the view's
     assert view.token("x", project="proj", job=svc.job) == "v-1"
-    assert [e["argv"][0] for e in svc.log()] == ["catalog", "view-provide", "provide"]
+    assert [e["argv"][0] for e in svc.log()] == ["catalog", "view-provide", "provide", "catalog"]  # reused: its catalog alone
     assert [e["token"] for e in svc.log()][1] == wire.sign("plugin:a", KEY)
     with pytest.raises(Error, match="project, job") as e:
         view.token("x")
     assert e.value.kind == "bad_request"
+
+
+def test_a_projects_reused_token_is_not_its_configuration_once_that_has_changed(svc):
+    """CRED-12, CRED-15: the project's configuration changed (its files, as its catalog signs them, or
+    its providers): the token reused for the one before is not this one's."""
+    svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, "files": {"/p.json": "1"}}},
+                 "view-provide proj a x repo": {"token": "v-1", "reuse": 2400}})
+    view = svc.as_("plugin:c")
+    assert view.token("x", project="proj", job=svc.job) == "v-1"
+    svc.answers({"catalog proj": {"ok": {"providers": [], "files": {"/p.json": "2"}}}})
+    assert view.token("x", project="proj", job=svc.job) is None
+    svc.answers({"catalog proj": {"ok": {"providers": PROVIDERS, "files": {"/p.json": "3"}}},
+                 "view-provide proj a x repo": {"token": "v-3", "reuse": 2400}})
+    assert view.token("x", project="proj", job=svc.job) == "v-3"
 
 
 def test_a_reused_token_is_kept_in_memory_alone(svc):

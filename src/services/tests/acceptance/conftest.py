@@ -1,0 +1,144 @@
+"""Fixtures of the services' acceptance tests (REQUIREMENTS.md › Services; SECURITY.md › Services).
+
+    home        a HOME with a short path, as install.sh leaves it for the services: the environment
+                file and the service key (acceptance/services.py's prepare)
+    daemon      the credentials service's daemon in `home`, answering (acceptance/services.py's Daemon)
+    ops         the ops the daemon's hello lists: {op: {"args", "stream", "callers"}}
+    args_for    args_for(op): a value of its declared JSON type for each arg the op requires
+
+The credentials service is the one service part 1 of the services' redesign moves onto the service
+interface: the interface's wire, callers, runs and jobs are seen through it.
+"""
+import os
+import shutil
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from acceptance.services import Daemon, credentials_service, prepare, pytest_runtest_call  # noqa: F401
+
+SAMPLE = {"string": "a", "integer": 60, "number": 1, "boolean": False, "object": {}, "array": [], "null": None}
+
+
+@pytest.fixture
+def home():
+    path = Path(tempfile.mkdtemp(prefix="sbs-", dir="/tmp"))
+    prepare(path, {"PATH": os.environ["PATH"]})
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
+
+
+@pytest.fixture
+def daemon(home):
+    d = Daemon(home)
+    yield d.start()
+    d.stop()
+
+
+@pytest.fixture
+def ops(daemon):
+    with daemon.wire() as w:
+        said = w.call("hello")
+    assert isinstance(said, dict) and isinstance(said.get("ok"), dict), f"SVC-15: hello answered {said}"
+    found = said["ok"].get("ops")
+    assert isinstance(found, dict) and found, f"SVC-15: hello lists no ops: {said}"
+    return found
+
+
+@pytest.fixture
+def args_for(ops):
+    def make(op):
+        args = ops[op].get("args") or {}
+        return {name: SAMPLE[a["type"]] for name, a in args.items() if a.get("required")}
+    return make
+
+
+# --- a run end to end, with plugins of the test's own --------------------------------------------------
+
+BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
+
+# The sandbox's container, stood in for: what the run mounted at /run/credentials as the container
+# finds it (the bind, each file's text and mode, the directory's mode and owner), into $SEEN; then,
+# where $HOLD is set, it lasts until that file is there, having said so in $UP.
+SEEN = r"""
+import json, os, stat, sys, time
+[c] = json.load(open(os.path.join(os.environ["FAKE_DOCKER"], "containers.json")))[-1:]
+binds = c["create"]["HostConfig"]["Binds"] if isinstance(c.get("create"), dict) else []
+seen = {"binds": binds}
+for b in binds:
+    source, target, *mode = b.split(":")
+    if target == "/run/credentials":
+        seen.update(source=source, ro=mode == ["ro"], mode=oct(stat.S_IMODE(os.stat(source).st_mode)),
+                    owner=os.stat(source).st_uid,
+                    files={f: {"text": open(os.path.join(source, f)).read(),
+                               "mode": oct(stat.S_IMODE(os.stat(os.path.join(source, f)).st_mode))}
+                           for f in sorted(os.listdir(source))})
+json.dump(seen, open(os.environ["SEEN"], "w"))
+if os.environ.get("HOLD"):
+    open(os.environ["UP"], "w").write(str(os.getppid()))
+    while not os.path.exists(os.environ["HOLD"]):
+        time.sleep(0.2)
+"""
+
+
+@pytest.fixture
+def cred(sb, short_tmp, credentials_service, monkeypatch):  # noqa: F811  the fixture, by name
+    """A run of a checkout of the test's own, its plugins added with `cred.plugin(name, plugin_py,
+    priority)`, switched on with `cred(*names, **env)`, which returns the run done (or, with
+    popen=True, running): .log (each JSON line its plugins wrote to $LOG), .seen (the container's
+    /run/credentials), .created (whether the sandbox was created), .built (when the image was built).
+    The credentials daemon is the checkout's (credentials_service)."""
+    import json
+    import subprocess
+    import sys
+    from support.harness import FakeDocker
+
+    from acceptance.checkout import checkout
+    from interfaces.driver.host import views
+    copy = checkout(sb.tmp / "checkout")
+    if credentials_service is not None:
+        credentials_service.root = copy.root
+    monkeypatch.setattr(views, "JOB", copy.job)
+    (sb.tmp / "seen.py").write_text(SEEN)
+    sb.env.update(TMPDIR=str(short_tmp), SANDBOX_SETTINGS_DIR=str(sb.tmp), LOG=str(sb.tmp / "log.jsonl"),
+                  SEEN=str(sb.tmp / "seen.json"), UP=str(sb.tmp / "up"))
+    auth = sb.tmp / "auth.json"
+    auth.write_text(json.dumps({"tok": {"type": "claude-token", "token": "t"}}))
+    auth.chmod(0o600)
+    sb.docker(on_start=f'"{sys.executable}" -I "{sb.tmp / "seen.py"}"\n',
+              on_build=f'date +%s.%N >"{sb.tmp / "built"}"\n')
+
+    def go(*names, popen=False, config=None, **env):
+        for name in ("log.jsonl", "seen.json", "built", "up"):
+            (sb.tmp / name).unlink(missing_ok=True)
+        sb.config({**BASE, "plugins": {n: {"enabled": True} for n in names}, **(config or {})})
+        if popen:
+            return subprocess.Popen(copy.command, cwd=sb.cwd, env=sb._env(env), stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True, start_new_session=True)
+        done = subprocess.run(copy.command, cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
+                              timeout=180, check=False)
+        return finished(done)
+
+    def finished(done):
+        done.said = done.stdout + done.stderr
+        done.log = go.log()
+        seen = sb.tmp / "seen.json"
+        done.seen = json.loads(seen.read_text()) if seen.exists() else {}
+        done.created = bool([c for c in FakeDocker(sb.tmp / "fake-docker").calls() if c[0] == "create"])
+        built = sb.tmp / "built"
+        done.built = float(built.read_text()) if built.exists() else None
+        return done
+
+    def log():
+        file = sb.tmp / "log.jsonl"
+        return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
+
+    def ok(done):
+        assert done.returncode == 0, f"exit {done.returncode}\n{done.said}"
+        return done
+
+    go.plugin = lambda name, code, priority=50: copy.plugin(name, {"priority": priority, "scope": "project"}, code)
+    go.finished, go.log, go.ok, go.sb, go.copy = finished, log, ok, sb, copy
+    go.service = credentials_service
+    return go

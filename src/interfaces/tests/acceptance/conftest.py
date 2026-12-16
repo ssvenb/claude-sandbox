@@ -34,11 +34,13 @@ def kill_proxies(tmp: Path) -> None:
 
 
 @pytest.fixture
-def sandbox(sb, short_tmp, monkeypatch):
+def sandbox(sb, short_tmp, monkeypatch, credentials_service):  # noqa: F811  the fixture, by name
     """`.plugin(name, plugin_py, priority)` adds a plugin (switched on in the project's file) to the
     test's checkout; `.command` a run of that checkout's argv; `.run(config)` a run of that checkout, done (its docker calls in .calls);
     `.view(config)` the project's view, its jobs that checkout's."""
     copy = checkout(sb.tmp / "checkout")
+    if credentials_service is not None:  # its jobs (the view's catalog among them) are that checkout's
+        credentials_service.root = copy.root
     sb.docker()
     sb.env["TMPDIR"] = str(short_tmp)
     # The settings directory (SET-31) is where sb.config writes the sandbox's files: auth.json beside them.
@@ -155,7 +157,13 @@ def configured(sb, short_tmp):
 
 
 @pytest.fixture
-def own_checkout(sb):
-    """A checkout of the test's own (acceptance/checkout.py), to add plugins and agents to."""
-    return checkout(sb.tmp / "checkout")
+def own_checkout(sb, credentials_service):  # noqa: F811  the fixture, by name
+    """A checkout of the test's own (acceptance/checkout.py), to add plugins and agents to; the
+    credentials service's daemon runs in it."""
+    copy = checkout(sb.tmp / "checkout")
+    if credentials_service is not None:
+        credentials_service.root = copy.root
+    return copy
 
+
+from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME

@@ -9,7 +9,9 @@ End to end, per repository, from the requirements to the merge. The `lead` role 
 narrows the task down with the user, starts each session in this order, hands each one's result to
 the next, leaves the review cycle to the coder and the reviewer, and only reads (it files issues for
 what lies outside the task). A task that changes no requirement (a bug fix) skips steps 1 and 2: the
-coder works on a branch of its own. The roles' briefings in `roles/` are binding; this overview only
+coder works on a branch of its own. Only where it needs a deeper technical analysis does the lead
+also start a `researcher`, which writes an LLM wiki under research/ and takes its pull request
+through the same review. The roles' briefings in `roles/` are binding; this overview only
 sums them up.
 
 ```

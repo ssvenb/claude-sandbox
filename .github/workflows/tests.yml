@@ -105,6 +105,7 @@ jobs:
               - install-host.sh
               - tests/integration/**
               - tests/acceptance/**
+              - examples/roles/**  # the example roles' acceptance tests (tests/acceptance/test_example_role*.py)
             # The web server, which goes through the driver interface (and with it the layers below)
             # and reads the plugins' and agents' manifests; its job runs the installers for real.
             server:

@@ -11,12 +11,16 @@
 ;     a draft, is CI still running on its head commit);
 ;   - verdict: the reviewer reviews the head commit (draft or not, its CI, a blocking finding other than
 ;     red CI, how many times it requested changes before);
-;   - coder-review: the coder reads the reviewer's latest review of its head commit;
-;   - coder-ci: CI has finished on the coder's head commit;
-;   - lead-report: the coder has reported its draft pull request with green CI;
+;   - coder-review: the pull request's author (a coder, or a researcher, ORC-207) reads the reviewer's
+;     latest review of its head commit;
+;   - coder-ci: CI has finished on the author's head commit;
+;   - lead-report: the author has reported its draft pull request with green CI;
 ;   - lead-watch: the lead watches its sessions while the cycle runs (is it stuck);
+;   - lead-watch also stands for the lead before the approval of a researcher's pull request (ORC-214);
 ;   - lead-approved: the reviewer has approved the pull request (into the default branch, or into an
 ;     integration branch, merged already by the repository's own workflow or not);
+; A researcher's pull request whose head commit no check started on counts as green CI (ORC-208): the
+; situation's ci is that count.
 ;   - lead-all-merged: every part's pull request is merged into the repository's integration branch.
 ; Every other briefing instruction bears on none of these steps: it is not modelled, with its reason.
 
@@ -51,6 +55,10 @@
                                    ; unreadable diff, ORC-116's list, ORC-141, ORC-142)
 (declare-const rounds Int)         ; how many times the reviewer requested changes before this review
 (declare-const rereview Bool)      ; it requested changes before, or the coder turned it back into a draft since
+(declare-datatype Author ((a-coder) (a-researcher)))
+(declare-const author Author)      ; who opened the pull request: a coder, or a researcher (ORC-207)
+(define-fun by-coder () Bool (= author a-coder))
+(define-fun by-researcher () Bool (= author a-researcher))
 (declare-const after-comment Bool) ; it said no blocking finding on the draft, and the coder marked it ready since
 (assert (and (>= rounds 0) (<= rounds 2)))   ; after a third request of changes it reviews no more (ORC-153)
 (assert (not (and rereview after-comment)))
@@ -96,7 +104,8 @@
 (outcome steps-in (yes no) lead-watch)                   ; the lead steps into the cycle, asking the user
 (outcome int-branch (create) false)                      ; the lead creates an integration branch first
 (outcome lead-merges (yes no) (and pr-int (or lead-report lead-watch lead-approved)))   ; the lead merges the part's pull request
-(outcome final (coder-then-reviewer) lead-all-merged)    ; the lead's sessions for the pull request into the default branch
+(outcome final (coder-then-reviewer) lead-all-merged)
+(outcome uses-research (no) false)                       ; the lead uses a researcher's results    ; the lead's sessions for the pull request into the default branch
 
 ; --- REQUIREMENTS.md: Plugins › orchestrator › Example roles --------------------------------------------
 
@@ -110,7 +119,7 @@
 (clause ORC-151@5713f422f42a (and look rereview (not (= ci pending))) (look-does review))
 (clause ORC-119@ff2088eff2dc (and look after-comment (= ci pending)) (look-does wait))
 (clause ORC-119@ff2088eff2dc (and look after-comment (not (= ci pending))) (look-does review))
-(clause ORC-116@6e021932ea76 (and verdict request-now) (review request))
+(clause ORC-116@f00237cc7756 (and verdict request-now) (review request))
 (clause ORC-119@ff2088eff2dc (and verdict approve-now) (review approve))
 (clause ORC-119@ff2088eff2dc (and verdict draft (not findings) (= ci green)) (review comment))
 (clause ORC-153@38920dfe32bb (and verdict request-now) (round counts))
@@ -119,25 +128,36 @@
 (clause ORC-151@5713f422f42a (and verdict approve-now) (reviewer-next done))
 
 ; The coder.
-(clause ORC-152@db06fac6c677 (and coder-review (= seen v-request) (<= n 2)) (coder-does fix))
-(clause ORC-153@38920dfe32bb (and coder-review (= seen v-request) (= n 3)) (coder-does stop))
-(clause ORC-145@4b8e5e18f172 (and coder-review (= seen v-comment)) (coder-does mark-ready))
-(clause ORC-152@db06fac6c677 (and coder-review (= seen v-approve)) (coder-does finish))
-(clause ORC-175@4fe60923c79d (and coder-ci (= ci red)) (ci-does fix))
-(clause ORC-162@675470b1f2cd (and coder-ci draft (= ci green)) (ci-does report))
-(clause ORC-146@c7dfa574456a (and coder-ci (not draft) (= ci red)) (undo-ready yes))
+(clause ORC-152@db06fac6c677 (and by-coder coder-review (= seen v-request) (<= n 2)) (coder-does fix))
+(clause ORC-153@38920dfe32bb (and by-coder coder-review (= seen v-request) (= n 3)) (coder-does stop))
+(clause ORC-145@4b8e5e18f172 (and by-coder coder-review (= seen v-comment)) (coder-does mark-ready))
+(clause ORC-152@db06fac6c677 (and by-coder coder-review (= seen v-approve)) (coder-does finish))
+(clause ORC-175@4fe60923c79d (and by-coder coder-ci (= ci red)) (ci-does fix))
+(clause ORC-162@675470b1f2cd (and by-coder coder-ci draft (= ci green)) (ci-does report))
+(clause ORC-146@c7dfa574456a (and by-coder coder-ci (not draft) (= ci red)) (undo-ready yes))
+
+; The researcher: its pull request through CI and review as the coder's (ORC-207).
+(clause ORC-207@f8625347e200 (and by-researcher coder-review (= seen v-request) (<= n 2)) (coder-does fix))
+(clause ORC-207@f8625347e200 (and by-researcher coder-review (= seen v-request) (= n 3)) (coder-does stop))
+(clause ORC-207@f8625347e200 (and by-researcher coder-review (= seen v-comment)) (coder-does mark-ready))
+(clause ORC-207@f8625347e200 (and by-researcher coder-review (= seen v-approve)) (coder-does finish))
+(clause ORC-207@f8625347e200 (and by-researcher coder-ci (= ci red)) (ci-does fix))
+(clause ORC-207@f8625347e200 (and by-researcher coder-ci draft (= ci green)) (ci-does report))
+(clause ORC-207@f8625347e200 (and by-researcher coder-ci (not draft) (= ci red)) (undo-ready yes))
 
 ; The lead.
-(clause ORC-121@fbccf39d3d46 lead-report (lead-does start-reviewer) (lead-checks-ci no))
+(clause ORC-121@fbccf39d3d46 (and by-coder lead-report) (lead-does start-reviewer) (lead-checks-ci no))
+(clause ORC-213@4c830d4d9d05 (and by-researcher lead-report) (lead-does start-reviewer) (lead-checks-ci no))
+(clause ORC-214@81022a4dcbfc (and by-researcher (or lead-report lead-watch)) (uses-research no))
 (clause ORC-104@9b9a67a6b602 lead-watch (lead-checks-ci no))
 (clause ORC-104@9b9a67a6b602 lead-approved (lead-checks-ci yes))
 (clause ORC-104@9b9a67a6b602 (and lead-approved (not (= ci green))) (lead-finishes no))
 (clause ORC-147@a35f10c90588 (and lead-watch stuck) (steps-in yes))
 (clause ORC-147@a35f10c90588 (and lead-watch (not stuck)) (steps-in no))
 (clause ORC-193@6294baa69d0e (and plan split) (int-branch create))
-(clause ORC-194@29ee59c74dc7 (and pr-int (or lead-report lead-watch)) (lead-merges no))
-(clause ORC-194@29ee59c74dc7 (and pr-int lead-approved (= ci green) (not merged)) (lead-merges yes))
-(clause ORC-194@29ee59c74dc7 (and pr-int lead-approved (or (not (= ci green)) merged)) (lead-merges no))
+(clause ORC-194@0fcdb6782930 (and pr-int (or lead-report lead-watch)) (lead-merges no))
+(clause ORC-194@0fcdb6782930 (and pr-int lead-approved (= ci green) (not merged)) (lead-merges yes))
+(clause ORC-194@0fcdb6782930 (and pr-int lead-approved (or (not (= ci green)) merged)) (lead-merges no))
 (clause ORC-195@2526d035a540 lead-all-merged (final coder-then-reviewer))
 
 ; Briefing instructions that bear on none of the steps above.
@@ -184,3 +204,18 @@
 (not-modelled ORC-172@3b4a5575b18d "the requirements engineer keeping the models in step: a standalone fact, cannot conflict")
 (not-modelled ORC-173@b9c1b5b487bc "a missing document: a standalone fact, cannot conflict")
 (not-modelled ORC-174@5073dc574afa "what the requirements engineer's final message holds: a standalone fact, cannot conflict")
+(not-modelled ORC-197@6041c5d4f073 "the researcher's task and where its results go: no step of the cycle")
+(not-modelled ORC-198@e4887c3a244d "the researcher's push paths: a standalone fact, the tokens' model (SPEC-32) holds allowedPaths")
+(not-modelled ORC-199@054afda04d7c "the gist the researcher fetches and follows: a standalone fact, cannot conflict")
+(not-modelled ORC-200@90278cea0c85 "what the researcher reads first: no step of the cycle")
+(not-modelled ORC-201@aaa251811597 "how the researcher scopes its question: no step of the cycle")
+(not-modelled ORC-202@38b54389c713 "the researcher's plan: no step of the cycle")
+(not-modelled ORC-203@16f5c9ab5e31 "which sources the researcher prefers: no step of the cycle")
+(not-modelled ORC-204@20062415ac17 "how the researcher validates: no step of the cycle")
+(not-modelled ORC-205@51acb798b5f3 "how the researcher cites and checks claims: no step of the cycle")
+(not-modelled ORC-206@664135c5da1d "the researcher's web content as data: a standalone fact, cannot conflict")
+(not-modelled ORC-208@b9050ac96475 "what counts as green CI on a researcher's pull request: the situation's ci")
+(not-modelled ORC-209@69af5dc048ba "what the researcher's final message holds: no step of the cycle")
+(not-modelled ORC-210@d0e1f83a8365 "what the reviewer counts as blocking on a researcher's pull request: the situation's findings")
+(not-modelled ORC-211@9f298265c5d5 "the lead's roles list: a fact of the lead's file")
+(not-modelled ORC-212@67b2373c00d5 "when and on which branch the lead starts a researcher: no step of the cycle")

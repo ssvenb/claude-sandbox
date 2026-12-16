@@ -43,7 +43,7 @@ stateDiagram-v2
     Creds --> Version : agentVersion pinned, else the registry's latest (SET-02)
     Creds --> Version : registry silent 10 s, the image's version with a warning (SET-72)
     Version --> ModelEffort : not resumed, role's model else claude-opus-5-5 (SET-60), start_session's effort (ORC-84), else role's, else medium (SET-59)
-    Version --> ModelEffort : resumed, last picked, else kept (SET-75), else role's current, else the defaults (SET-63, WEB-219)
+    Version --> ModelEffort : resumed, last picked, else kept (SET-75), else role's current, else the effort the orchestrator started it with (ORC-86), else the defaults (SET-63, WEB-219)
     ModelEffort --> Running : node takes the uid of who runs it, root aside (SET-36, SET-74)
     Running --> [*]
     Refused --> [*]

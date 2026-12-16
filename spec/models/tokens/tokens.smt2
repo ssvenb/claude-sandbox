@@ -217,7 +217,7 @@
 (clause TOK-04@272934a9e713 (and in-run (not grouped)) (takes-role no))
 (clause TOK-05@4640e25b0c11 (and in-run (not gcp-kind)) (gcp-tools out))
 (clause TOK-06@a18f4ebff817 (not tok-on) (token-auth off) (gcp-tools out))
-(not-modelled TOK-07@4444d3ed69d5 "how an entry's authentication fills its kind's variables (AUTH-18's): the model's situation is the kinds that are filled")
+(not-modelled TOK-07@acaefe77e950 "how an entry's authentication fills its kind's variables (AUTH-18's): the model's situation is the kinds that are filled")
 (clause TOK-08@5472a3456063 (and in-run tok-on (or set-gh set-gcp)) (auth-from set))
 (not-modelled TOK-09@08ba85ab2416 "when the first mint is (the order of a run's steps), which TOK-11's stop follows")
 (clause TOK-10@fb4c6a6e3b3d (and gh-ok gh-mints has-repo) (installation owner))

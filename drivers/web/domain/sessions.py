@@ -303,7 +303,8 @@ def start(project, kind, run_id, task=None, images=None, role=None, branch=None,
     without one: named here, so resuming it takes the same); a resumed one the role it ran as.
     A new run on `branch` (a pull request's) works on that existing branch instead of one of its
     own; one given `base` on a branch of its own cut from that one (GW-40), as is a resumed one again.
-    A resumed one goes back to the branch it ran on. With `group` (and project ""), a project
+    A resumed one goes back to the branch it ran on, and stays the session of the run that started
+    it (its parent, an orchestrator's), if one did. With `group` (and project ""), a project
     group's run: an orchestrator, which starts sessions on the group's projects; it has no branch."""
     images = held.pictures(images)  # checked before a run is started for them
     project, group = project or "", group or ""
@@ -338,12 +339,15 @@ def start(project, kind, run_id, task=None, images=None, role=None, branch=None,
             branch = ended.branch if ended else ""
         if base is None:
             base = ended.base if ended else ""
+        # One an orchestrator started stays its own, however it is resumed here (issue #444).
+        parent = ended.parent if ended else ""
         role = projects.session_role(role, resumed=kind == "resume")
         # The daemon forgets the ended ones of this run as it starts the new one, which takes over
         # from them: its name, what was typed and picked but never reached its agent.
         started = daemon.ask("run", project, kind, run_id, role=role, branch=branch,
                              info=plugins.agent_offers().get(project, {}) if project else {}, task=task, images=images,
-                             **({"group": group} if group else {}), **({"base": base} if base else {}))
+                             **({"group": group} if group else {}), **({"base": base} if base else {}),
+                             **({"parent": parent} if parent else {}))
         for s in list(state.sessions.values()):
             if (s.project, s.group, s.run_id) == (project, group, run_id) and s.id != started["session"]["id"]:
                 del state.sessions[s.id]

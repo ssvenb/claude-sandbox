@@ -327,3 +327,24 @@ def test_a_job_past_its_timeout_is_killed_with_what_it_started(monkeypatch, tmp_
     assert e.value.kind == "timeout" and time.monotonic() - began < 15
     for pid in map(int, pids.read_text().split()):
         assert started(pid) is None
+
+
+def test_the_user_systemd_is_reached_at_the_runtime_directory_where_the_environment_names_none(monkeypatch):
+    """SVC-38: a daemon started without a login's variables still reaches the user's systemd, at
+    /run/user/<uid> where that is there; the environment's own wins."""
+    monkeypatch.setattr(jobs.os.path, "isdir", lambda path: path == f"/run/user/{os.getuid()}")
+    assert jobs.bus({}) == {"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
+    assert jobs.bus({"XDG_RUNTIME_DIR": "/r", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/r/bus"}) == \
+        {"XDG_RUNTIME_DIR": "/r", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/r/bus"}
+    monkeypatch.setattr(jobs.os.path, "isdir", lambda path: False)
+    assert jobs.bus({}) == {}
+
+
+def test_a_job_in_a_scope_is_handed_the_runtime_directory_to_reach_the_user_systemd(monkeypatch):
+    """SVC-38: systemd-run, which starts the job in its scope, gets the runtime directory: the job's
+    command is systemd-run's words, its unit and the job's argv."""
+    monkeypatch.setattr(jobs, "scopes", lambda environ=None: [sys.executable, "-c", "import json, os, sys; "
+                        "print(json.dumps([os.environ.get('XDG_RUNTIME_DIR'), sys.argv[1:3]]))"])
+    monkeypatch.setattr(jobs, "bus", lambda environ=None: {"XDG_RUNTIME_DIR": "/run/user/7"})
+    runtime, words = jobs.run(["the-job", "arg"], {"PATH": os.environ["PATH"]}, None, 30)
+    assert runtime == "/run/user/7" and words[0].startswith("--unit=claude-sandbox-job-") and words[1] == "--"

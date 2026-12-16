@@ -38,6 +38,19 @@ _scopes: dict = {}
 _scopes_lock = threading.Lock()
 
 
+def bus(environ=None) -> dict:
+    """What systemd-run and systemctl need to reach the user's systemd: the environment's
+    XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS, the runtime directory /run/user/<uid> where the
+    environment names none (a daemon started without a login's variables) and that is there."""
+    environ = os.environ if environ is None else environ
+    found = {name: environ[name] for name in BUS if environ.get(name)}
+    if "XDG_RUNTIME_DIR" not in found:
+        runtime = f"/run/user/{os.getuid()}"
+        if os.path.isdir(runtime):
+            found["XDG_RUNTIME_DIR"] = runtime
+    return found
+
+
 def scopes(environ=None) -> list[str] | None:
     """systemd-run's words that start a command in a scope of its own of the user's systemd, where
     that answers (asked once); None where it does not (a container, CI without a user manager)."""
@@ -49,7 +62,7 @@ def scopes(environ=None) -> list[str] | None:
             if found:
                 try:
                     done = subprocess.run([found, "--user", "--scope", "--quiet", "--collect", "--", "true"],
-                                          env=dict(environ), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                          env={**environ, **bus(environ)}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                           stderr=subprocess.DEVNULL, timeout=15)
                     if done.returncode == 0:
                         words = [found, "--user", "--scope", "--quiet", "--collect"]
@@ -98,7 +111,7 @@ def kill(pid: int, unit: str | None = None, environ=None) -> None:
     if unit is not None:
         systemctl = shutil.which("systemctl", path=(environ or os.environ).get("PATH"))
         if systemctl:
-            subprocess.run([systemctl, "--user", "kill", "--signal=SIGKILL", unit], env=dict(environ or os.environ),
+            subprocess.run([systemctl, "--user", "kill", "--signal=SIGKILL", unit], env={**(environ or os.environ), **bus(environ)},
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
                            check=False)
 
@@ -126,9 +139,8 @@ def run(argv: list[str], env: dict, token: str | None, timeout: float, environ=N
     if words:
         unit = f"claude-sandbox-job-{secrets.token_hex(6)}.scope"
         command = [*words, f"--unit={unit}", "--", *argv]
-        for name in BUS:  # systemd-run's, to reach the user's systemd: the run's own where it has them
-            if name not in job_env and environ.get(name):
-                job_env[name] = environ[name]
+        for name, value in bus(environ).items():  # systemd-run's, to reach the user's systemd: the run's own where it has them
+            job_env.setdefault(name, value)
     try:
         proc = subprocess.Popen(command, env=job_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, start_new_session=True, cwd="/")

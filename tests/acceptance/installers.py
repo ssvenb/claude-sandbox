@@ -165,6 +165,19 @@ class Host:
             return None
 
 
+def service_units(root=REPO) -> set:
+    """The services' user units (SVC-02, SVC-03): the names src/services/*/service.json give."""
+    return {json.loads(f.read_text()).get("name") for f in Path(root).glob("src/services/*/service.json")}
+
+
+def drivers_units(folder: Path, root=REPO) -> list:
+    """The names in a folder of units (and their drop-in folders) but the services' (SVC-03): the
+    drivers' alone, sorted."""
+    services = service_units(root)
+    found = folder.iterdir() if folder.exists() else []
+    return sorted(p.name for p in found if p.name not in services and p.name.removesuffix(".d") not in services)
+
+
 def calls(done, *prefixes):
     """The stubs' calls in a run that start with any of `prefixes`."""
     return [c for c in done.log if c.startswith(prefixes)]

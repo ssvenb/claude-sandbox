@@ -7,7 +7,7 @@ import re
 import pytest
 from support.harness import REPO
 
-from acceptance.installers import ME, A, B, calls, drivers, file_hosts
+from acceptance.installers import ME, A, B, calls, drivers, drivers_units, file_hosts
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 
@@ -23,7 +23,7 @@ def test_inst_57_inst_58_install_sh_installs_of_each_driver_what_its_manifest_de
     assert done.returncode == 0, done.stdout + done.stderr
     assert {p.name: os.readlink(p) for p in host.bin().iterdir()} == {
         "a-cmd": f"{root}/drivers/a/run.sh", "b-cmd": f"{root}/drivers/b/b.sh"}
-    assert sorted(p.name for p in host.user_units().iterdir()) == ["a.service", "b.service"]
+    assert drivers_units(host.user_units(), root) == ["a.service", "b.service"]  # the services' aside (SVC-03)
     assert sorted(c.split()[1] for c in calls(done, "hook ")) == ["a", "b"]
 
 

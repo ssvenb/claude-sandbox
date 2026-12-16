@@ -321,3 +321,84 @@ def test_install_host_s_polkit_rule_names_the_units_it_registers(tmp_path, capsy
     assert installer.main(["polkit-rule", str(root), "svc"]) == 0
     out = capsys.readouterr().out
     assert '["o.service"]' in out and "u.service" not in out
+
+
+# --- the sandbox's services (SVC-02..SVC-06, SVC-29) ---------------------------------------------------
+
+class Completed:
+    def __init__(self, stdout="", returncode=0):
+        self.stdout, self.returncode = stdout, returncode
+
+
+@pytest.mark.parametrize("said, started", [
+    ("ActiveState=active\nActiveEnterTimestamp=@1700000000\n", 1700000000.0),
+    ("ActiveState=active\nActiveEnterTimestamp=Tue 2023-11-14 22:13:20 UTC\n", 1700000000.0),
+    ("ActiveState=inactive\nActiveEnterTimestamp=@1700000000\n", None),
+    ("ActiveState=active\nActiveEnterTimestamp=\n", None),
+    ("", None),
+])
+def test_a_units_start_is_read_from_systemctl_show(monkeypatch, said, started):
+    """SVC-06: when the running daemon started, as `systemctl --user show` says it (unix or its own words)."""
+    monkeypatch.setattr(installer.subprocess, "run", lambda *a, **k: Completed(said))
+    assert installer.unit_started("x.service") == started
+
+
+def install_of(tmp_path, monkeypatch, services):
+    """An Install over a checkout of tmp_path whose src/services/<name>/service.json are `services`."""
+    for name, manifest in services.items():
+        (tmp_path / "src/services" / name).mkdir(parents=True)
+        (tmp_path / "src/services" / name / "service.json").write_text(json.dumps(manifest))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    return installer.Install(tmp_path, [], installer.parse([], []))
+
+
+def test_the_services_manifests_are_read_and_checked(tmp_path, monkeypatch):
+    """SVC-02: {name, description, command}, the command a path in the service's folder."""
+    i = install_of(tmp_path, monkeypatch, {"credentials": {"name": "c.service", "description": "d", "command": "host/daemon.py"}})
+    assert i.service_manifests() == [("credentials", {"name": "c.service", "description": "d", "command": "host/daemon.py"})]
+    for bad in ({"name": "c", "description": "d", "command": "x"}, {"name": "c.service", "command": "x"},
+                {"name": "c.service", "description": "d", "command": "../x"}, {"name": "c.service", "description": "d", "command": "x", "more": 1}):
+        (tmp_path / "src/services/credentials/service.json").write_text(json.dumps(bad))
+        with pytest.raises(installer.Refused, match="service.json"):
+            i.service_manifests()
+
+
+def test_the_service_key_is_32_random_bytes_for_the_user_alone_and_kept(tmp_path, monkeypatch):
+    """SVC-29."""
+    i = install_of(tmp_path, monkeypatch, {})
+    i.service_key()
+    key = tmp_path / "home/.local/state/claude-sandbox/service.key"
+    first = key.read_bytes()
+    assert len(first) == 32 and oct(key.stat().st_mode)[-3:] == "600"
+    i.service_key()
+    assert key.read_bytes() == first
+
+
+@pytest.mark.parametrize("said, on", [("Linger=yes\n", True), ("Linger=no\n", False), ("", False)])
+def test_lingering_off_stops_the_install_naming_enable_linger(tmp_path, monkeypatch, said, on):
+    """SVC-04."""
+    i = install_of(tmp_path, monkeypatch, {})
+    i.user = "me"
+    monkeypatch.setattr(installer.subprocess, "run", lambda *a, **k: Completed(said))
+    if on:
+        i.lingering()
+    else:
+        with pytest.raises(installer.Refused, match="sudo loginctl enable-linger me"):
+            i.lingering()
+
+
+def test_a_running_daemon_is_updated_when_its_or_the_interfaces_files_are_newer_than_its_start(tmp_path, monkeypatch):
+    """SVC-06."""
+    import os
+    i = install_of(tmp_path, monkeypatch, {"credentials": {"name": "c.service", "description": "d", "command": "x"}})
+    (tmp_path / "src/services/interface").mkdir()
+    code = tmp_path / "src/services/interface/wire.py"
+    code.write_text("")
+    os.utime(code, (1000, 1000))
+    os.utime(tmp_path / "src/services/credentials/service.json", (1000, 1000))
+    monkeypatch.setattr(installer, "unit_started", lambda unit: 2000.0)
+    assert not i.updated("credentials", "c.service")
+    os.utime(code, (3000, 3000))
+    assert i.updated("credentials", "c.service")
+    monkeypatch.setattr(installer, "unit_started", lambda unit: None)
+    assert not i.updated("credentials", "c.service")

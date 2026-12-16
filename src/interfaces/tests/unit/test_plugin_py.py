@@ -257,20 +257,6 @@ def test_a_plugin_pys_workspace_mirror_is_the_runs_one_whoever_asked_first(host,
     assert not os.path.exists(first)  # removed with the run
 
 
-def test_a_plugin_pys_credentials_dir_is_the_runs_one_mounted_read_only_and_shared(host):
-    """credentials_dir: the run's one directory of credentials, whoever asked first, register_credential's
-    too, mounted read-only at /run/credentials once, removed with the run."""
-    py = ('import os\ndef register(api):\n    api.on_start(lambda run: (open(os.environ["LOG"], "a").write(run.credentials_dir() + "\\n"),'
-          ' run.register_credential("t", 60, lambda: "x")))\n')
-    s = host({"a": {"json": {"priority": 10}, "py": py}, "b": {"json": {"priority": 20}, "py": py}})
-    first, second = lines(host.log)
-    assert first == second
-    assert [e for e in s.spec.entries if e.startswith("mount:")] == [f"mount:ro:/run/credentials:{first}"]
-    assert (Path(first) / "t").read_text() == "x"
-    s.finish()
-    assert not os.path.exists(first)
-
-
 def test_a_plugin_pys_services_are_the_services_own(host, monkeypatch):
     """credential_proxy_serve and delegation_serve are the services' (here: stand-ins of them),
     handed the plugin's run (its helpers, who it is) and what it asked for; agent_auth_provide is
@@ -368,41 +354,6 @@ def test_an_exit_hook_that_raises_is_said_and_the_others_run(host, capfd):
     assert lines(host.log) == ["after it"] and "⚠️  Plugin 'p': division by zero" in capfd.readouterr().err
 
 
-# --- credentials ----------------------------------------------------------------------------------
-
-def test_a_plugin_pys_credentials_are_minted_after_the_host_stages_beside_the_agents(host):
-    """register_credential: minted once every host stage ran (a later one's value counts), into the
-    run's one directory of credentials, mounted once, removed with the run."""
-    py = '''
-        state = {"value": "early"}
-        def register(api):
-            api.on_start(lambda run: run.register_credential("py-token", 60, lambda: "py-" + state["value"]))
-            api.after_host_stages(lambda run: state.update(value="late"))
-        '''
-    agent_py = 'def register(api):\n    api.on_start(lambda run: run.register_credential("agent-token", 60, lambda: b"agent-token\\n"))\n'
-    s = host({"a": {"json": {"priority": 10}, "py": py}}, agent_py=agent_py)
-    [mount] = [e for e in s.spec.entries if e.startswith("mount:")]
-    directory = mount.rsplit(":", 1)[1]
-    assert mount == f"mount:ro:/run/credentials:{directory}"
-    assert {f.name: f.read_text() for f in Path(directory).iterdir()} == {
-        "py-token": "py-late", "agent-token": "agent-token\n"}
-    s.finish()
-    assert not os.path.exists(directory)
-
-
-@pytest.mark.parametrize("call, message", [
-    ('run.register_credential("Bad Name", 60, str)', "❌ Plugin 'p': credential name 'Bad Name' must be lowercase letters, digits, '.' and '-'."),
-    ('run.register_credential("t", 59, str)', "❌ Plugin 'p': credential 't' needs a refresh interval of at least 60 seconds."),
-    ('run.register_credential("t", 60, "mint")', "❌ Plugin 'p': credential 't' names 'mint', which is not a function."),
-    ('run.register_credential("t", 60, lambda: "")', "❌ Plugin 'p': Could not mint credential 't':\nit minted nothing"),
-    ('run.register_credential("t", 60, lambda: 1 / 0)', "❌ Plugin 'p': Could not mint credential 't':\ndivision by zero"),
-])
-def test_a_credential_that_cannot_be_registered_or_minted_stops_the_run(host, capfd, call, message):
-    with pytest.raises(Die):
-        host({"p": {"py": f"def register(api):\n    api.on_start(lambda run: {call})\n"}})
-    assert message in capfd.readouterr().err
-
-
 # The interrupted hook: the run's process gets the signal while one of its hooks runs (a Ctrl-C, the
 # web UI's SIGHUP to the session's process group), which raises there (run.sh's handler: SystemExit;
 # Python's for SIGINT: KeyboardInterrupt).
@@ -434,17 +385,6 @@ def test_a_signal_during_a_plugin_pys_hook_still_runs_every_exit_hook(host, sb, 
             signal.signal(each, handler)
 
 
-def test_a_credential_that_cannot_be_minted_names_the_plugin_that_registered_it(host, capfd):
-    """Regression: the run's credentials are minted together, and a failure named whichever
-    plugin.py registered the run's first one."""
-    good = 'def register(api):\n    api.on_start(lambda run: run.register_credential("first", 60, lambda: "ok"))\n'
-    bad = 'def register(api):\n    api.on_start(lambda run: run.register_credential("second", 60, lambda: 1 / 0))\n'
-    with pytest.raises(Die):
-        host({"a-good": {"json": {"priority": 10}, "py": good}, "b-bad": {"json": {"priority": 20}, "py": bad}})
-    err = capfd.readouterr().err
-    assert "❌ Plugin 'b-bad': Could not mint credential 'second':\ndivision by zero" in err and "a-good" not in err
-
-
 def test_a_plugin_pys_later_hooks_see_the_workspace_mirror_as_it_is_then(host, sb):
     """Regression: run.env was the plugin's turn's, so a mirror a later plugin asked for was ""
     in its after_host_stages and on_exit hooks (registered by register(api), or by a hook)."""
@@ -463,65 +403,165 @@ def test_a_plugin_pys_later_hooks_see_the_workspace_mirror_as_it_is_then(host, s
     assert lines(host.log) == ["start=", f"after={mirror}", f"exit={mirror}", f"exit-2={mirror}"]
 
 
-# --- the token interface: a run's ------------------------------------------------------------------
+# --- the credentials service, as the plugin of the run (PLG-21, CRED-02, CRED-03, CRED-11) -----------
 
-PROVIDER = '''
+class FakeService:
+    """The credentials service as a run's hooks reach it: who asked what ([identity, op, args…])."""
+    asked: list = []
+
+    def __init__(self, token, env):
+        self.identity = token.rsplit(".", 1)[0]
+        self.client = type("C", (), {"token": token})()
+
+    def put(self, name, data):
+        FakeService.asked.append([self.identity, "put", name, data])
+
+    def remove(self, name):
+        FakeService.asked.append([self.identity, "remove", name])
+
+    def token(self, kind, which="repo"):
+        FakeService.asked.append([self.identity, "token", kind, which])
+        return None if kind == "none" else f"{kind}-{which}"
+
+    def has_token(self, kind):
+        FakeService.asked.append([self.identity, "has_token", kind])
+        return kind == "x"
+
+
+def test_a_hooks_credentials_and_tokens_are_the_credentials_services_as_its_plugin_or_agent(host, monkeypatch):
+    """PLG-21: put_credential, remove_credential, token, has_token ask the credentials service as
+    `plugin:<name>@<run>` (the agent's hooks as `agent:<name>@<run>`), the run opened there first
+    (api.OPEN); token_fd hands the plugin's token on a descriptor (SVC-32)."""
+    FakeService.asked = []
+    monkeypatch.setattr(api, "Credentials", FakeService)
+    monkeypatch.setattr(api, "sign", lambda identity, env=None: identity + ".mac")
+    py = """
+        import json, os
+        def register(api):
+            api.on_start(start)
+        def start(run):
+            run.put_credential("k", "v")
+            run.remove_credential("k")
+            fd = run.token_fd()
+            open(os.environ["LOG"], "a").write(json.dumps([run.token("x"), run.token("none"), run.token("x", "all"),
+                                                           run.has_token("x"), os.read(fd, 100).decode()]) + "\\n")
+            os.close(fd)
+        """
+    agent_py = 'def register(api):\n    api.on_start(lambda run: run.put_credential("a", "b"))\n'
+    opened = []
+    orig = stages.host_stages
+
+    def with_opener(stage, *a, **k):
+        stage.spec.state[api.OPEN] = lambda: opened.append(1)
+        return orig(stage, *a, **k)
+    monkeypatch.setattr(stages, "host_stages", with_opener)
+    host({"p": {"py": py}}, agent_py=agent_py).finish()
+    run = "abc123"
+    assert lines(host.log) == [json.dumps(["x-repo", None, "x-all", True, f"plugin:p@{run}.mac"])]
+    assert FakeService.asked == [[f"plugin:p@{run}", "put", "k", "v"], [f"plugin:p@{run}", "remove", "k"],
+                                 [f"plugin:p@{run}", "token", "x", "repo"], [f"plugin:p@{run}", "token", "none", "repo"],
+                                 [f"plugin:p@{run}", "token", "x", "all"], [f"plugin:p@{run}", "has_token", "x"],
+                                 [f"agent:a@{run}", "put", "a", "b"]]
+    assert len(opened) == len(FakeService.asked) + 1  # before each call, token_fd's too
+
+
+@pytest.mark.parametrize("declared, message", [
+    ('"Bad Name", 60, m', "Plugin 'p': timed credential 'Bad Name': its name is"),
+    ('"t", 59, m', "Plugin 'p': timed credential 't': its interval is 59"),
+    ('"t", 60, m, timeout=121', "Plugin 'p': timed credential 't': its timeout is 121"),
+    ('"t", 60, "m"', "Plugin 'p': timed credential 't' takes a function"),
+    ('"t", 60, m); api.credential("t", 60, m', "Plugin 'p': declares the timed credential 't' twice"),
+])
+def test_a_timed_credential_out_of_bounds_fails_register_naming_plugin_and_credential(sb, declared, message):
+    """PLG-52, CRED-07, PLG-16."""
+    root = sb.tmp / "plugins"
+    (root / "p").mkdir(parents=True)
+    (root / "p/plugin.json").write_text("{}")
+    (root / "p/plugin.py").write_text(f"def m(run):\n    return 'x'\ndef register(api):\n    api.credential({declared})\n")
+    [p] = plugins.discover(root)
+    with pytest.raises(Die, match=message.replace("(", r"\(").replace(")", r"\)")):
+        api.load(p, root)
+
+
+def test_timed_credentials_are_declared_by_plugins_and_the_agent_and_handed_the_service(sb):
+    """PLG-52, CRED-13: what register(api) declares, as open_run hands it (credentials.declarations),
+    its providers too (providers_of); two declaring one name stop the run (CRED-08)."""
+    from interfaces.driver.host import credentials
+    a, b = api.Api("a"), api.Api("b")
+    a.credential("x", 60, lambda run: "1")
+    a.provide_token("t", lambda r: "t", gives=lambda r: True, answers=("repo", "all"))
+    b.credential("y", 3600, lambda run: "2", timeout=5)
+    agent = agents.AgentApi("claude", sb.tmp)
+    agent.credential("z", 120, lambda run: "3")
+    assert credentials.declarations(agent, {"a": a, "b": b}) == [
+        {"owner": "plugin:a", "name": "x", "interval": 60, "timeout": 30},
+        {"owner": "plugin:b", "name": "y", "interval": 3600, "timeout": 5},
+        {"owner": "agent:claude", "name": "z", "interval": 120, "timeout": 30}]
+    assert api.providers_of({"a": a, "b": b}) == [{"plugin": "a", "type": "t", "answers": ["repo", "all"], "gives": True}]
+    b.credential("x", 60, lambda run: "dup")
+    with pytest.raises(Die, match="Plugin 'a' and Plugin 'b' both declare the timed credential 'x'"):
+        credentials.check_declarations(credentials.declarations(None, {"a": a, "b": b}))
+
+
+# --- the jobs the credentials service runs plugin code in (credentials.py) -----------------------------
+
+PROVIDER = """
 def mint(request):
     if request.config(".off"):
         return None
     return "-".join([request.type, request.which, str(request.without_role), request.config(".k", "none"),
                      request.env["PLUGIN_NAME"], request.repo or "norepo"])
+def minted(run):
+    return run.env["PLUGIN_NAME"] + "-" + str(run.config(".k"))
 def register(api):
     api.provide_token("x", mint, gives=lambda request: not request.config(".off"), answers=["repo", "all", "granted"])
-'''
-CONSUMER = '''
-import json, os
-def register(api):
-    api.on_start(start)
-def start(run):
-    open(os.environ["LOG"], "a").write(json.dumps([run.has_token("x"), run.has_token("y")]) + "\\n")
-    if run.has_token("x"):
-        for which in ("repo", "all", "granted"):
-            run.register_credential(f"x-{which}", 60, lambda which=which: run.token("x", which))
-    open(os.environ["LOG"], "a").write(json.dumps(run.token("y")) + "\\n")
-'''
+    api.credential("c", 60, minted)
+"""
 
 
-def credentials_of(s):
-    [mount] = [e for e in s.spec.entries if e.startswith("mount:")]
-    return {f.name: f.read_text() for f in Path(mount.rsplit(":", 1)[1]).iterdir()}
+@pytest.fixture
+def job_env(sb, monkeypatch):
+    """Plugin "provider" in this checkout (sb.roots), and this process's environment the run's, as a
+    job of the credentials service's has it."""
+    root = sb.tmp / "plugins"
+    (root / "provider").mkdir(parents=True)
+    (root / "provider/plugin.json").write_text("{}")
+    (root / "provider/plugin.py").write_text(PROVIDER)
+    sb.roots(plugins_dir=root)
+
+    def make(config):
+        for k, v in {"PROJECT_CONFIG_JSON": json.dumps(config), "REPO_URL": "https://github.com/o/r", "RUN_ID": "abc123"}.items():
+            monkeypatch.setenv(k, v)
+    return make
 
 
-def test_a_run_asks_the_token_interface_and_an_enabled_provider_answers_naming_neither(host):
-    """PLG-33, PLG-34: the consumer names a type, the provider answers with the run's configuration
-    (its own section, the core's REPO_URL, a run's: with a role); the token alone reaches the
-    credential (TOK-59). A type no plugin provides is none, failing nothing (PLG-35)."""
-    s = host({"provider": {"json": {"priority": 10}, "py": PROVIDER}, "consumer": {"json": {"priority": 20}, "py": CONSUMER}},
-             config={"plugins": {"provider": {"k": "v"}}}, REPO_URL="https://github.com/o/r")
-    assert lines(host.log) == ["[true, false]", "null"]
-    assert credentials_of(s) == {f"x-{w}": f"x-{w}-False-v-provider-https://github.com/o/r" for w in ("repo", "all", "granted")}
-    s.finish()
+def test_the_provide_gives_and_mint_jobs_run_the_plugins_code_in_the_runs_configuration(job_env):
+    """CRED-11, CRED-06: a provider's mint handed the run's request (its own section, the core's
+    REPO_URL, with a role); its gives; a timed credential's mint handed a JobRun."""
+    from interfaces.driver.host import credentials
+    job_env({"plugins": {"provider": {"k": "v"}}})
+    assert credentials.provide("provider", "x", "all") == {"token": "x-all-False-v-provider-https://github.com/o/r"}
+    assert credentials.gives("provider", "x") is True
+    assert credentials.mint("plugin", "provider", "c") == "provider-v"
+    job_env({"plugins": {"provider": {"off": True}}})
+    assert credentials.provide("provider", "x", "repo") is None and credentials.gives("provider", "x") is False
+    with pytest.raises(Die, match="provides no y tokens"):
+        credentials.provide("provider", "y", "repo")
+    with pytest.raises(Die, match="declares no timed credential 'nope'"):
+        credentials.mint("plugin", "provider", "nope")
 
 
-def test_a_provider_that_gives_none_in_the_runs_configuration_is_no_provider(host):
-    """PLG-35 (GH-11): nothing is registered, and the run goes on."""
-    s = host({"provider": {"json": {"priority": 10}, "py": PROVIDER}, "consumer": {"json": {"priority": 20}, "py": CONSUMER}},
-             config={"plugins": {"provider": {"off": True}}})
-    assert lines(host.log) == ["[false, false]", "null"]
-    assert not [e for e in s.spec.entries if e.startswith("mount:")]
-    s.finish()
+def test_a_jobs_answer_is_one_json_value_and_a_failure_its_complaint_and_status_1(capfd):
+    """SVC-46: what the plugin's code prints goes to stderr; the answer alone to stdout."""
+    from interfaces.driver.host import credentials
 
-
-@pytest.mark.parametrize("answer, message", [
-    ('raise RuntimeError("mint-gh-token: HTTP 401\\nGH_APP_ID must be the App ID")',
-     "❌ Plugin 'consumer': Could not mint credential 'x-repo':\nmint-gh-token: HTTP 401\nGH_APP_ID must be the App ID"),
-    ('return "a\\nkey"', "Plugin 'provider' answered a x token request with what is not a token."),
-    ('return {"token": "t", "key": "k"}', "Plugin 'provider' answered a x token request with what is not a token."),
-])
-def test_a_provider_that_fails_stops_the_run_with_what_it_said(host, capfd, answer, message):
-    """PLG-36, TOK-11: the first mint fails with the provider's complaint; TOK-59: what is not a
-    token alone is refused."""
-    provider = f"def mint(request):\n    {answer}\ndef register(api):\n    api.provide_token('x', mint)\n"
-    with pytest.raises(Die):
-        host({"provider": {"json": {"priority": 10}, "py": provider}, "consumer": {"json": {"priority": 20}, "py": CONSUMER}})
-    assert message in capfd.readouterr().err
+    def noisy():
+        print("chatter")
+        return {"token": "t"}
+    assert credentials.answer_job(noisy) == 0
+    out, err = capfd.readouterr()
+    assert out == '{"token": "t"}\n' and "chatter" in err
+    assert credentials.answer_job(lambda: 1 / 0) == 1
+    out, err = capfd.readouterr()
+    assert out == "" and err == "division by zero\n"
+    assert credentials.run_job(["nope"]) == 2

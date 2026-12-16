@@ -19,6 +19,7 @@ from interfaces.agent.host import agents
 from interfaces.driver.host import runs, stages as driver_stages, views
 from interfaces.plugin.host import api, plugins as plugin_interface
 from services.poll.host import daemon
+from support import stages as support_stages
 
 
 @pytest.fixture
@@ -163,23 +164,26 @@ def hosted(sb):
                                  enabled=[p.name for p in enabled], resume="0")
         loaded = {p.name: api.load(p, root) for p in enabled if p.python}
         s = Stage(stage_env)
-        stages.append(s)
-        tokens = api.tokens_of(loaded, root, s.env, without_role=False)
+        real = agents.resolve_agent(env) if agent_home else None
+        agent_api = agents.load(real) if agent_home else None
+        credentials = support_stages.on_the_service(s, agent_api, loaded)
+        stages.append((s, credentials))
         try:
             if agent_home:
-                real = agents.resolve_agent(env)
-                agents.home_stage(agents.load(real), s.spec, driver_stages.AgentRun(s.spec, real, dict(s.env), tokens, enabled))
-            api.plugins_host_stage(s.spec, enabled, loaded, root, s.env, tokens)
+                agents.home_stage(agent_api, s.spec, driver_stages.AgentRun(s.spec, real, dict(s.env), enabled))
+            api.plugins_host_stage(s.spec, enabled, loaded, root, s.env)
             s.after_host_stages()
+            support_stages.minted(s, credentials)
         except Die as e:
             print(f"❌ {e}", file=sys.stderr, flush=True)
-            s.finish()
+            support_stages.finished(s, credentials)
             raise
+        s.credentials = credentials
         return s
     yield run
-    for s in stages:
+    for s, credentials in stages:
         try:
-            s.finish()
+            support_stages.finished(s, credentials)
         except Exception:  # noqa: BLE001 - finished by the test already
             pass
 

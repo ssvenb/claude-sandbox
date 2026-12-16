@@ -8,7 +8,7 @@ demo: a file changes, its server is not running, a demoSetup command fails, or t
 
 The diagram shows one session from its start to its end. Each transition is labelled with its
 condition and the requirements whose clauses give it. What the demo container is given (DEV-54,
-DEV-56, DEV-65, DEV-66, DEV-67), where its port is published (DEV-59), what the agent's code runs in
+DEV-56, DEV-65, DEV-66, DEV-67, DEV-103), where its port is published (DEV-59), what the agent's code runs in
 (DEV-64) and what the sandbox publishes (DEV-50) hold wherever the run goes, and are not drawn.
 
 ```mermaid

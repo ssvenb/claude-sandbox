@@ -365,3 +365,27 @@ def test_NB_13_an_enrolled_peer_briefs_the_agent_on_its_name_and_the_meshs_hosts
     assert "reachable by their NetBird name" in brief, brief
     assert "access polic" in brief, brief
     assert "not reachable" not in brief.lower()
+
+
+# --- NB-14, CRED-02 --------------------------------------------------------------------------------
+
+@needs_tun
+def test_NB_14_CRED_02_the_setup_key_is_put_with_the_credentials_service(sb, api, nb_pat, services, make_netbird, hosted):
+    """NB-14, CRED-02: the minted setup key is put with the credentials service: the /run/credentials
+    mounted read-only is the run's credentials directory under $HOME/.local/state/claude-sandbox/credentials,
+    and the key's file there is its owner's alone (mode 0600)."""
+    import os
+    from pathlib import Path
+    nb_pat(api)
+    services(make_netbird())
+    stage = hosted("vpn")
+    minted = [f"MINTED-KEY-{key_id}" for key_id in api.keys]
+    assert len(minted) == 1, minted
+    root = (Path(os.environ["HOME"]) / ".local/state/claude-sandbox/credentials").resolve()
+    mounts = [Path(e.rsplit(":", 1)[1]) for e in stage.spec.entries if e.startswith("mount:ro:/run/credentials:")]
+    assert mounts, f"NB-14: no /run/credentials is mounted read-only: {stage.spec.entries}"
+    served = [m for m in mounts if m.resolve().is_relative_to(root)]
+    assert served, f"CRED-02: /run/credentials is not the credentials service's directory under {root}: {mounts}"
+    files = [f for m in served for f in m.iterdir() if f.read_text().strip() == minted[0]]
+    assert len(files) == 1, f"CRED-02: the credentials service's directory holds no file of the setup key alone: {served}"
+    assert files[0].stat().st_mode & 0o777 == 0o600, f"CRED-02: {files[0]} is not mode 0600"

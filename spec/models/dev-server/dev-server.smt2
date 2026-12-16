@@ -157,6 +157,7 @@
 (not-modelled DEV-78@2e50edb360a6 "a fact of the example coding role's file")
 (not-modelled DEV-79@a9cd724b399b "a fact of the example roles' files")
 (not-modelled DEV-96@d33b44bb2696 "a fact of the example quality-engineer role's file")
+(not-modelled DEV-102@f53e934a6edb "a fact of the example researcher role's file")
 
 ; --- One demo per branch ----------------------------------------------------------------------------------------
 

@@ -140,8 +140,12 @@ def test_SVC_29_install_sh_writes_a_service_key_of_32_random_bytes_for_the_user_
     assert len(first) == 32 and first != bytes(32)
     assert host.install(root=root).returncode == 0
     assert key.read_bytes() == first, "SVC-29: a second run replaced the key"
-    other = host.tmp / "home2"
+    other = host.tmp / "home2"  # another user's HOME (Host.env's HOME is host.home): a key of its own
     other.mkdir()
-    done = host.run(root / "install.sh", "--yes", env={"HOME": str(other)})
+    first_home, host.home = host.home, other
+    try:
+        done = host.install(root=root)
+    finally:
+        host.home = first_home
     assert done.returncode == 0, done.stdout + done.stderr
     assert (other / ".local/state/claude-sandbox/service.key").read_bytes() != first, "the key is not random"

@@ -30,6 +30,7 @@ is a job of the driver interface's command (SVC-41). The standard library alone.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -75,6 +76,18 @@ def check_data(data) -> bytes:
     if len(raw) > DATA_MAX:
         raise Error("bad_request", f"a credential's data is text of at most 64 KiB, not {len(raw)} bytes")
     return raw
+
+
+def contents(files) -> dict:
+    """Each of a configuration's files (its catalog's `files`) and a digest of what it holds now, None
+    where it cannot be read: what tells the configuration changed, however its files were written."""
+    digests = {}
+    for path in sorted(files):
+        try:
+            digests[path] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        except OSError:
+            digests[path] = None
+    return digests
 
 
 class Credentials(Service):
@@ -317,9 +330,9 @@ class Credentials(Service):
                 raise Error("failed", f"the project's catalog: {why or 'no answer'}")
             found = catalog["ok"] or {}
             providers = found.get("providers") or []
-            # The configuration as it is now (its files' signatures, its providers): a token reused
-            # for it before it changed is not its own (CRED-15).
-            key = (*key, json.dumps([found.get("files"), providers], sort_keys=True))
+            # The configuration as it is now (its files' content, its providers): a token reused
+            # for it before it changed is not its own (CRED-15); the same content written again is.
+            key = (*key, json.dumps([contents(found.get("files") or {}), providers], sort_keys=True))
         cached = (key, type, which)
         with self.reuse_lock:
             found = self.reused.get(cached)

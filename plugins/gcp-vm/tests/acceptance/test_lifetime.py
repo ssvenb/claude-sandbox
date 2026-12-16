@@ -137,7 +137,15 @@ enabled = [p for p in plugins.discover(root) if p.name == "gcp-vm"]
 stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=sys.argv[2], enabled=["gcp-vm"], resume="0")
 loaded = {p.name: api.load(p, root) for p in enabled}
 stage = Stage(stage_env)
-api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env, api.tokens_of(loaded, root, stage.env, without_role=False))
+try:  # the run opened on the credentials service (open_run, SVC-34), its tokens and credentials the service's
+    from interfaces.driver.host import views
+    from interfaces.driver.host.credentials import RunCredentials
+except ImportError:  # a checkout whose token interface is still in-process
+    api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env, api.tokens_of(loaded, root, stage.env, without_role=False))
+else:
+    credentials = RunCredentials(stage, None, loaded, views.JOB)
+    credentials.open()
+    api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env)
 stage.after_host_stages()
 print("staged", flush=True)
 time.sleep(600)

@@ -113,10 +113,11 @@ def cred(sb, short_tmp, credentials_service, monkeypatch):  # noqa: F811  the fi
         for name in ("log.jsonl", "seen.json", "built", "up"):
             (sb.tmp / name).unlink(missing_ok=True)
         sb.config({**BASE, "plugins": {n: {"enabled": True} for n in names}, **(config or {})})
+        argv = [*copy.command, "--run-id", sb.env["RUN_ID"]]  # the run's id, which its callers' identities name
         if popen:
-            return subprocess.Popen(copy.command, cwd=sb.cwd, env=sb._env(env), stdout=subprocess.PIPE,
+            return subprocess.Popen(argv, cwd=sb.cwd, env=sb._env(env), stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True, start_new_session=True)
-        done = subprocess.run(copy.command, cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
+        done = subprocess.run(argv, cwd=sb.cwd, env=sb._env(env), capture_output=True, text=True,
                               timeout=180, check=False)
         return finished(done)
 

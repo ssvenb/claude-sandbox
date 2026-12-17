@@ -65,16 +65,26 @@ def manifest(name: str = "credentials", root: Path = REPO) -> dict | None:
     return json.loads(file.read_text()) if file.is_file() else None
 
 
+def job_command(root: Path = REPO) -> list[str]:
+    """The driver interface's job command of the checkout `root` (views.JOB of its own), which the
+    installer adds to the unit's command of a service that runs jobs (service.json's `"jobs": true`)."""
+    return [sys.executable, "-I", str(Path(root) / "src/interfaces/driver/host/views.py"), "job"]
+
+
 def command(name: str = "credentials", root: Path = REPO) -> list[str]:
     """The service's command, as its unit runs it in the checkout `root`: service.json's `command`, a
-    path in the service's folder (as a driver.json unit's command is in the driver's)."""
+    path in the service's folder (as a driver.json unit's command is in the driver's), followed, where
+    service.json says `"jobs": true`, by the driver interface's job command (job_command(); the
+    installer's service_command(), layer 5: no service names a path of layer 5's, ARCHITECTURE rule 7)."""
     found = manifest(name, root)
     assert found is not None, f"SVC-02: {manifest_file(name, root)} is missing"
     words = shlex.split(found["command"]) if isinstance(found["command"], str) else list(found["command"])
     program = Path(root) / "src/services" / name / words[0]
     if program.is_file() and not os.access(program, os.X_OK) and program.suffix == ".py":
-        return [sys.executable, str(program), *words[1:]]
-    return [str(program) if program.exists() else words[0], *words[1:]]
+        argv = [sys.executable, str(program), *words[1:]]
+    else:
+        argv = [str(program) if program.exists() else words[0], *words[1:]]
+    return [*argv, *job_command(root)] if found.get("jobs") is True else argv
 
 
 def state_dir(home, name: str = "credentials") -> Path:

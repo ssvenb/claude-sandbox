@@ -119,6 +119,13 @@ def test_SVC_03_POLL_01_CPX_01_install_sh_registers_the_polling_service_and_cred
     lines = unit.read_text().splitlines()
     [start] = [it for it in lines if it.startswith("ExecStart=")]
     assert f"{root}/src/services/{folder}/" in start, start
+    # POLL-31, SVC-41, CPX-05: its jobs run the command the driver interface names, which the installer
+    # (layer 5) adds to the unit's command; service.json says only that it runs jobs, naming no path of
+    # the driver interface's (ARCHITECTURE rule 7).
+    assert found.get("jobs") is True and "src/interfaces" not in manifest_file(folder).read_text(), \
+        f"the service's jobs: service.json declares \"jobs\": true and names no path of the driver interface: {found}"
+    assert f"{root}/src/interfaces/driver/host/views.py job" in start.replace('"', ""), \
+        f"POLL-31, SVC-41: the unit's command is not followed by the driver interface's job command: {start}"
     [env] = [it for it in lines if it.startswith("Environment=")]
     assert systemd_value(env, "Environment") == f"PATH={path}"
     enables = calls(done, "systemctl --user enable")

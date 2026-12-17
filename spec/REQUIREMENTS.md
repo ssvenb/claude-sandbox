@@ -873,7 +873,7 @@ The work is done in five parts, each a pull request with acceptance tests of its
 | 2 | The plugin data service; dev-server's and gcp-vm's web UI items moved onto it | DATA-01..DATA-09, DATA-11, DATA-12, PLG-53 |
 | 3 | The sandbox service as one daemon (the sessions and every run's host stage, the hooks as the run's job, a plugin's sockets), the agent service as a daemon; the agents' home copies and gcp-vm's run directory moved | SBX-01..SBX-08, AGS-01..AGS-07, AGS-10, DATA-10, PLG-41, PLG-42, PLG-54, SEC-29, SEC-73, SEC-74 (removed), SEC-82, VM-58, VM-84, VM-106, INST-142, AGT-38, AGT-62 |
 | 4 | The polling service, the delegation service and the credential proxy onto the service interface and under systemd; the credential proxy's providers as jobs; one long-lived job worker per poll source instead of a process per call, and the run's container with an init process as its PID 1 (issue #454); the claude agent's login file written by the agent service | CPX-01..CPX-05, AGS-08, AGS-09, SEC-30, SEC-81, SVC-41, SVC-43, POLL-01, POLL-02 (removed), POLL-10, POLL-11, POLL-23, POLL-31..POLL-38, ORC-58, ORC-59, ORC-63, ORC-76, ORC-87, ORC-215, INST-88, INST-90, INST-140, INST-143, UPX-24, UPX-25, UPX-41, AGT-12, AGT-29, AGT-89 |
-| 5 | The rule that a service alone writes its files, checked by `tests/unit/test_architecture.py` | SVC-50, SVC-51, SBX-09, DM-01, DM-04, DEV-103 |
+| 5 | The rule that a service alone writes its files, checked by `tests/unit/test_architecture.py` | SVC-50, SVC-51, SBX-09, DM-01, DM-04, DEV-103, SEC-18 |
 
 Part 1 builds the service interface and holds every service the parts move onto it to it: the
 requirements of every service (SVC-01, SVC-10, SVC-38 among them) hold of each service from the part

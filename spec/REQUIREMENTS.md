@@ -873,7 +873,7 @@ The work is done in five parts, each a pull request with acceptance tests of its
 | 2 | The plugin data service; dev-server's and gcp-vm's web UI items moved onto it | DATA-01..DATA-09, DATA-11, DATA-12, PLG-53 |
 | 3 | The sandbox service as one daemon (the sessions and every run's host stage, the hooks as the run's job, a plugin's sockets), the agent service as a daemon; the agents' home copies and gcp-vm's run directory moved | SBX-01..SBX-08, AGS-01..AGS-07, AGS-10, DATA-10, PLG-41, PLG-42, PLG-54, SEC-29, SEC-73, SEC-74 (removed), SEC-82, VM-58, VM-84, VM-106, INST-142, AGT-38, AGT-62 |
 | 4 | The polling service, the delegation service and the credential proxy onto the service interface and under systemd; the credential proxy's providers as jobs; one long-lived job worker per poll source instead of a process per call, and the run's container with an init process as its PID 1 (issue #454); the claude agent's login file written by the agent service | CPX-01..CPX-05, AGS-08, AGS-09, SEC-30, SEC-81, SVC-41, SVC-43, POLL-01, POLL-02 (removed), POLL-10, POLL-11, POLL-23, POLL-31..POLL-38, ORC-58, ORC-59, ORC-63, ORC-76, ORC-87, ORC-215, INST-88, INST-90, INST-140, INST-143, UPX-24, UPX-25, UPX-41, AGT-12, AGT-29, AGT-89 |
-| 5 | The rule that a service alone writes its files, checked by `tests/unit/test_architecture.py` | SVC-50, SVC-51 |
+| 5 | The rule that a service alone writes its files, checked by `tests/unit/test_architecture.py` | SVC-50, SVC-51, SBX-09, DM-01 |
 
 Part 1 builds the service interface and holds every service the parts move onto it to it: the
 requirements of every service (SVC-01, SVC-10, SVC-38 among them) hold of each service from the part
@@ -940,7 +940,7 @@ what it moved; part 5 extends them to all host code and removes the last excepti
 ### Files belong to their service
 
 - **SVC-50** Each service alone shall write the files it keeps (its directory, SVC-10), and plugins and agents shall write no file on the host themselves: the credentials a run's container gets go through the credentials service, the web UI's items and a plugin's own state (its known hosts, pid files, logs, caches) through the plugin data service, the agent's home copies and the user's agent login file through the agent service; the one named exception is the vs-code plugin's per-run data directory (`~/.local/share/claude-sandbox/vscode/<RUN_ID>`, with the `settings.json` it writes there), which is mounted read-write into the VS Code sibling container as its working directory and which the plugin data service cannot offer; this exception is to be revisited later (DATA-10).
-- **SVC-51** If code on the host (a plugin's or agent's `plugin.py`, `agent.py`, their `host/` modules and the programs they start, or a service's modules) writes a file in a place SVC-50 gives another owner (opening a file to write, replacing, removing or renaming one, making a directory or a link, changing a mode), then `tests/unit/test_architecture.py` shall fail, naming the file and the line.
+- **SVC-51** If code on the host writes a file in a place SVC-50 gives another owner (opening a file to write, replacing, removing or renaming one, making a directory or a link, changing a mode or owner), then `tests/unit/test_architecture.py` shall fail, naming the file and the line; the check covers a plugin's or agent's own host code (`plugin.py`, `agent.py`, their `host/` modules and the programs they ship and start) as well as every file-writing command that code starts (`mkdir`, `rm`, `ln`, `chmod`, `chown`, `mv`, `cp`, `touch`, `tee`, `install` and the like, through `subprocess`, `os.system`, `os.exec*` or a shell), and a service's modules.
 
 ### The credentials service
 
@@ -995,6 +995,7 @@ in the run's job.
 - **SBX-06** When a run's hook asks for a socket (`run.pass_socket(name, container_dir)`), the sandbox service shall make a listening unix socket `name` (mode 0600) in a directory of the run's own in its directory, have that directory mounted read-only at `container_dir` in the run's container (SVC-39), and hand the hook the listening socket as a file descriptor, which the processes it starts may inherit; it shall close the socket and remove its directory when the run closes.
 - **SBX-07** The sandbox service's daemon shall be the session daemon: one systemd user unit (SVC-03) holding every session, whose start, attach, prompt, stop and the rest are ops of the service interface the driver alone may call.
 - **SBX-08** The sandbox service's helpers for a run's hooks (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `pass_socket`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`) shall be ops a plugin or the agent of that run may call, and its sessions' ops ones only the driver may call (SVC-27).
+- **SBX-09** When a run's hook passes a mount asking for its host directory to be made where it is missing (`run.pass_mount(host_dir, container_dir, create=True)`), the sandbox service shall make that directory (with its missing parents, mode 0700, owned by the user) before the run's container starts; if the directory lies outside `${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/`, or a path component on the way is a symbolic link, then it shall refuse the mount and make nothing, and the hook stops with an error message.
 
 ### The agent service
 
@@ -1895,7 +1896,7 @@ resource.name.extract("/disks/{name}").startsWith("sandbox-vm-")
 
 ### data-mounts
 
-- **DM-01** Where the data-mounts plugin is enabled, it shall mount the project's persistent data directory `${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data/<project>` on the host, made where it is missing, at `/data`, so files survive from one session to the next; `<project>` is the project file's name without `.json`, else the repo's name without `.git`, else `repo`.
+- **DM-01** Where the data-mounts plugin is enabled, it shall have the sandbox service mount the project's persistent data directory `${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data/<project>` on the host at `/data`, asking for it to be made where it is missing (SBX-09) rather than making it itself (SVC-50), so files survive from one session to the next; `<project>` is the project file's name without `.json`, else the repo's name without `.git`, else `repo`.
 - **DM-02** Where `readOnly` is `true` (default `false`), the data-mounts plugin shall let the agent read `/data` but not change it.
 - **DM-03** While `readOnly` is off, anything the agent writes to `/data` shall land on the host as the user.
 

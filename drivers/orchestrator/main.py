@@ -337,9 +337,19 @@ class Orchestrator:
             watch.close()
 
     def _state(self, s):
-        """What of a session counts for a wait (ORC-97): which one it is, its events, its status, its
-        pull request's CI."""
-        return (s["id"], s.get("events"), self.view(s)["status"], self._pull(s))
+        """What of a session counts for a wait (ORC-97): which one it is, its status, its open question,
+        its pull request's CI; not its events alone."""
+        return (s["id"], self.view(s)["status"], self._question(s), self._pull(s))
+
+    def _question(self, s):
+        """The id of the question a session waits on an answer to, if any: a new one is a change."""
+        if self.view(s)["status"] != "question":
+            return None
+        try:
+            asked = open_question(self.held.snapshot(s["id"]).get("events") or [])
+        except (sessions.Failed, OSError):
+            return None
+        return asked and asked["id"]
 
     def mark(self, listed):
         """How these sessions are now: what the next wait compares with."""
@@ -352,7 +362,7 @@ class Orchestrator:
         if before is None:
             return True  # started since
         if before[3] is UNKNOWN and now[3] is not UNKNOWN:  # its CI known now: seen as it is, not as a change
-            before = self.seen[s["run_id"]] = (*before[:3], now[3])
+            before = self.seen[s["run_id"]] = (*before[:3], now[3])  # (id, status, question, CI)
         return before[:3] != now[:3] or (now[3] is not UNKNOWN and before[3] != now[3])
 
     def _next(self, s):

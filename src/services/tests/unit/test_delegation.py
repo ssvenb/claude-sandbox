@@ -365,14 +365,14 @@ def test_a_run_opens_its_socket_once(service, tmp_path):
 def test_without_the_service_the_run_is_refused_naming_its_unit_and_install_sh(service, tmp_path):
     """ORC-63: it does not answer (SVC-08), or the run was not opened on it (it did not answer then)."""
     service.answer = lambda args: client.Unreachable("failed", "the delegation service does not answer")
-    with pytest.raises(Refused, match=f"does not answer at .*daemon.sock: start its systemd user unit {client.UNIT}, "
+    with pytest.raises(Refused, match="does not answer at .*daemon.sock: start the delegation service's systemd user unit, "
                                       "which ./install.sh registers$"):
         serving({"HOME": str(tmp_path)})
     with pytest.raises(Refused, match="does not answer at .*: start it: run serve.sh$"):
         serving({"HOME": str(tmp_path)}, how_to_start="start it: run serve.sh")
     service.answer = lambda args: client.Error("refused", "plugin:x@abc123 may not call delegation_serve: its run is not "
                                                           "open on the delegation service")
-    with pytest.raises(Refused, match=f"did not answer when the run started: start its systemd user unit {client.UNIT}"):
+    with pytest.raises(Refused, match="did not answer when the run started: start the delegation service's systemd user unit"):
         serving({"HOME": str(tmp_path)})
 
 

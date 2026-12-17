@@ -18,7 +18,7 @@ from __future__ import annotations
 from services.delegation.host import client, contract
 
 STATE = "delegation"  # the run whose socket is open, in the run's spec's state
-START = f"start its systemd user unit {client.UNIT}, which ./install.sh registers"
+START = "start the delegation service's systemd user unit, which ./install.sh registers"  # its caller names the unit
 
 
 def delegation_serve(helpers, max_sessions=None, roles=None, how_to_start=None) -> None:

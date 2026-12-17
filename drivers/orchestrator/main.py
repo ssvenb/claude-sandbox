@@ -56,8 +56,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from interfaces.driver.host import agents, delegation, sessions, views  # noqa: E402
-from services.interface import wire  # noqa: E402
-from services.interface.server import Error, Refused, Service  # noqa: E402
+
+wire = delegation.wire
+Error, Refused, Service = delegation.server.Error, delegation.server.Refused, delegation.server.Service
 
 MAX_SESSIONS = 3
 STATUS = ("starting", "working", "idle", "question")

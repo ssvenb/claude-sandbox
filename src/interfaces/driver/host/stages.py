@@ -41,6 +41,8 @@ from common.host import Die
 from interfaces.agent.host import agents
 from interfaces.plugin.host import api as plugin_api, mirror
 from interfaces.plugin.host.plugins import discover, plugin_root
+
+from . import credentials
 from services.agent.host import service as agent_service
 from services.interface import wire
 from services.interface.client import Error, Unreachable, sign
@@ -178,13 +180,30 @@ class RunJob:
                     r.started()
         return self.opened
 
+    def declarations(self) -> dict:
+        """What the run's agent.py and plugin.py ones declare for the credentials service, once the run's
+        job has loaded them ({credentials, providers}: CRED-13): this process loads none (SEC-28: the
+        run's code runs in its job alone). Die with why one could not be loaded (AGT-80, PLG-16, CRED-08)."""
+        return self._waiting(self.service.declarations)
+
+    def go(self) -> None:
+        """The run open on the services its hooks call: the job's hooks may run now."""
+        try:
+            self.service.go(self.run)
+        except Error as e:
+            raise Die(e.message) from None
+
     def spec(self) -> dict:
         """What the run's hooks handed the sandbox once its host stages are done (SBX-03): {entries,
         build}. Die with what stopped them."""
+        return self._waiting(self.service.stage)
+
+    def _waiting(self, ask) -> dict:
+        """`ask(run, wait)`'s answer once it has one; Die with what the service failed with."""
         away = None
         while True:
             try:
-                said = self.service.stage(self.run, WAIT)
+                said = ask(self.run, WAIT)
                 away = None
             except Unreachable as e:
                 away = away or time.monotonic()  # the service restarts: its job and the run went on (SVC-38)
@@ -283,13 +302,25 @@ def job(argv: list[str]) -> int:
     signal.signal(signal.SIGINT, signal.default_int_handler)
     threading.Thread(target=_told_to_end, args=(own, pid), daemon=True, name="exit").start()
     try:
-        try:
+        try:  # the run's code, loaded here alone (SEC-28): what it declares for the credentials service said first
             agent = agents.resolve_agent(env)
             agent_api = agents.load(agent)
             root = plugin_root()
             found = {p.name: p for p in discover(root)}
             enabled = [found[name] for name in env.get("ENABLED_PLUGINS", "").split() if name in found]
             loaded = {p.name: plugin_api.load(p, root) for p in enabled if p.python}
+            declared = credentials.declarations(agent_api, loaded)
+            credentials.check_declarations(declared)
+        except Die as e:
+            _say(own.declared, error=str(e))
+            return 1
+        _say(own.declared, credentials=declared, providers=plugin_api.providers_of(loaded))
+        try:  # until the run's process has opened the run on the services its hooks call
+            while not own.go_wait(WAIT):
+                pass
+        except Error:  # the run is over before its hooks ran
+            return 1
+        try:
             host_stages(stage, agent, agent_api, enabled, loaded, root)
         except Die as e:
             _staged(own, str(e))
@@ -332,9 +363,15 @@ class Tolerant:
 
 
 def _staged(own: RunSandbox, error: str | None) -> None:
+    _say(own.staged, error=error)
+
+
+def _say(op, **args) -> None:
+    """The job's word to the service; the run over already, or the service gone: its process hears
+    of it its own way."""
     try:
-        own.staged(error)
-    except Error:  # the run is over already, or the service went: its process hears of it its own way
+        op(**args)
+    except Error:
         pass
 
 

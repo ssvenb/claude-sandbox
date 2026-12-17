@@ -1,7 +1,8 @@
 """Layer 5, the driver interface's side of the credentials service (REQUIREMENTS.md › Services › The
 credentials service): a run opened on it, and the jobs it runs plugin and agent code in.
 
-    service = RunCredentials(stage, agent_api, loaded, job)
+    service = RunCredentials(stage, agent_api, loaded, job)     (or declared={credentials, providers}:
+                            what the run's job learnt of them, the run's process loading none)
     service.open()          the run opened on the service (open_run): the timed credentials its plugins
                             and agent declare and its token providers (CRED-13); its credentials
                             directory, which the run's container gets at /run/credentials (CRED-01)
@@ -73,13 +74,16 @@ class RunCredentials:
     driver interface's job command `job` the service runs their code with. `run`: the run's id on
     the service (service_run), its RUN_ID where none is given; its hooks' identities name it."""
 
-    def __init__(self, stage, agent_api, loaded: dict, job: list[str], run: str | None = None):
+    def __init__(self, stage, agent_api, loaded: dict, job: list[str], run: str | None = None, declared=None):
         self.stage, self.env = stage, dict(stage.env)
         self.run = run or self.env["RUN_ID"]
         stage.spec.state[plugin_api.SERVICE_RUN] = self.run
-        self.declared = declarations(agent_api, loaded)
+        if declared is not None:  # what the run's job learnt of them (stages.RunJob.declarations): {credentials, providers}
+            self.declared, self.providers = list(declared["credentials"]), list(declared["providers"])
+        else:
+            self.declared = declarations(agent_api, loaded)
+            self.providers = plugin_api.providers_of(loaded)
         check_declarations(self.declared)
-        self.providers = plugin_api.providers_of(loaded)
         self.job = list(job)
         self.opened: dict | None = None
         self.service = Credentials(None, self.env)

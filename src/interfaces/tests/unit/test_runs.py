@@ -14,7 +14,7 @@ from support.harness import REPO, git
 
 from interfaces.agent.host import agents
 from interfaces.driver.host import config, runs
-from interfaces.plugin.host.api import load as api_load
+from interfaces.plugin.host.api import load as api_load, providers_of as api_providers
 from services.sandbox.host import sandbox, stage
 from services.sandbox.host.spec import Refused
 import sandbox_docker  # noqa: E402  (the sandbox service put layer 2's flat module on the path)
@@ -93,8 +93,8 @@ def orchestrate(sb, monkeypatch):
         """The run on the credentials service, stood in for: what it was opened with and whether it
         was minted and closed, in .credentials; /run/credentials from a directory of the test's."""
 
-        def __init__(self, stage, agent_api, loaded, job, run_=None):
-            self.record = types.SimpleNamespace(run=run_, job=job, opened=False, minted=False, closed=False)
+        def __init__(self, stage, agent_api, loaded, job, run_=None, declared=None):
+            self.record = types.SimpleNamespace(run=run_, job=job, opened=False, minted=False, closed=False, declared=declared)
             run.credentials.append(self.record)
 
         def open(self):
@@ -137,11 +137,22 @@ def orchestrate(sb, monkeypatch):
         def open(self):
             self.stage.record.job.opened = True
 
-        def spec(self):
+        def declarations(self):
+            """The job loads the agent's agent.py and the plugin.py ones (what fails raises: Die), and says what they declare."""
+            from interfaces.driver.host import credentials as driver_credentials
             from interfaces.plugin.host.plugins import plugin_root
-            root = plugin_root()
-            loaded = {p.name: api_load(p, root) for p in self.enabled if p.python}
-            runs.stages.host_stages(self.stage, self.agent, agents.load(self.agent), self.enabled, loaded, root)
+            self.root = plugin_root()
+            self.agent_api = agents.load(self.agent)
+            self.loaded = {p.name: api_load(p, self.root) for p in self.enabled if p.python}
+            found = driver_credentials.declarations(self.agent_api, self.loaded)
+            driver_credentials.check_declarations(found)
+            return {"credentials": found, "providers": api_providers(self.loaded)}
+
+        def go(self):
+            self.stage.record.job.went = True
+
+        def spec(self):
+            runs.stages.host_stages(self.stage, self.agent, self.agent_api, self.enabled, self.loaded, self.root)
             return {"entries": list(self.stage.spec.entries), "build": list(self.stage.spec.build)}
 
         def close(self):
@@ -677,7 +688,10 @@ def test_an_agent_py_whose_register_fails_stops_the_run_before_its_stage(sb, orc
     sb.roots(agents_dir=sb.tmp / "agents")
     assert orchestrate(config={"agent": "broken"}) == 1
     assert "❌ Agent 'broken': register(api) failed: no CLI" in capsys.readouterr().err
-    assert (orchestrate.stages, orchestrate.calls) == ([], [])
+    # Loaded in the run's job alone (SEC-28): no hook ran, the run opened on no other service, nothing started.
+    [stage_] = orchestrate.stages
+    assert not hasattr(stage_, "host") and not hasattr(stage_.job, "went") and stage_.job.closed
+    assert (orchestrate.credentials, orchestrate.calls) == ([], [])
 
 
 def test_the_stages_are_handed_the_agents_registrations_and_the_loaded_plugins(sb, orchestrate):

@@ -104,7 +104,7 @@ def test_AGS_01_SVC_31_a_caller_of_a_run_not_open_is_refused_each_op_naming_call
     ops = hello(agent_service)["ops"]
     kind = identity.split(":")[0]
     for name, op in ops.items():
-        if kind not in op["callers"]:
+        if name in ("hello", "ping") or kind not in op["callers"]:  # they answer every caller (SVC-15, SVC-16)
             continue
         args = {a: SAMPLE[d["type"]] for a, d in (op.get("args") or {}).items() if d.get("required")}
         err = error(ask(agent_service.home, name, args, identity, name=AGENT[1]), "refused")

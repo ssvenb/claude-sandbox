@@ -3,7 +3,6 @@ test's own standing for the driver interface's (the service knows no plugin): it
 scheduling, its views and its directory (POLL-02..POLL-20, POLL-22, POLL-23, POLL-25, POLL-26)."""
 import json
 import os
-import stat
 import threading
 import time
 import tempfile

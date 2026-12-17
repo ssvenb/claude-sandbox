@@ -341,9 +341,11 @@ def test_the_example_orchestrator_waits_on_its_sessions_sees_ci_through_and_dele
     """ORC-104..ORC-107."""
     briefing = json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]["briefing"]
     steer = " ".join(briefing[briefing.index("## Steer your sessions"):briefing.index("## Finishing")].split())
-    assert "`wait_sessions`" in steer and "very regular intervals" in steer  # ORC-105
-    assert "Do not wait with `sleep` between reads" in steer and "; `sleep` between" not in briefing
+    assert "`wait_sessions` throughout, with no `ids` and no `timeout`" in steer and "not with `sleep`" in steer  # ORC-105
+    assert "Call `read_session` only on a session whose status or question changed" in steer  # ORC-105
+    assert "very regular intervals" not in steer and "; `sleep` between" not in briefing
     flat = " ".join(briefing.split())
+    assert "(`gh pr checks`, `gh run`); before that, learn of its CI changes from `wait_sessions` alone" in flat  # ORC-104
     assert "not done until the pull request into its default branch has green CI on its head commit" in flat  # ORC-104
     assert "mergeable,mergeStateStatus" in flat and "have the coder rebase the branch on that base branch" in flat  # ORC-107
     finishing = briefing[briefing.index("## Finishing"):]

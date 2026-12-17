@@ -451,15 +451,37 @@ def later(seconds, do):
     return t
 
 
-def test_a_wait_answers_once_a_session_has_new_events_with_its_status_and_where_to_read_from(orch, quick):
+def test_a_wait_answers_once_a_session_has_another_status_with_it_and_where_to_read_from(orch, quick):
     """ORC-96, ORC-97, ORC-98."""
-    orch.held.add("s1", "111111", status="idle", events=4)
+    orch.held.add("s1", "111111", status="working", events=4)
     orch.held.add("s2", "222222", status="idle", events=2)
     settled(orch)
-    later(0.1, lambda: orch.held.sessions["s1"].update(events=6))
+    later(0.1, lambda: orch.held.sessions["s1"].update(status="idle", events=6))
     began = time.monotonic()
     assert ask(orch, "wait", timeout=5) == [{"id": "s1", "run_id": "111111", "status": "idle", "next": 6}]
     assert time.monotonic() - began < 2
+
+
+def test_new_events_alone_are_no_change(orch, quick):
+    """ORC-97 (#456): tool calls, results and text of a session still working do not end a wait."""
+    orch.held.add("s1", "111111", status="working", events=4)
+    settled(orch)
+    later(0.1, lambda: orch.held.sessions["s1"].update(events=9))
+    began = time.monotonic()
+    assert ask(orch, "wait", timeout=1) == []
+    assert time.monotonic() - began >= 1
+
+
+def test_a_new_question_while_the_status_stays_question_is_a_change(orch, quick):
+    """ORC-97: another open question counts, though the status reads `question` before and after."""
+    orch.held.add("s1", "111111", status="question", events=1)
+    orch.held.events["s1"] = [{"type": "ask", "id": "q1", "questions": []}]
+    settled(orch)
+    assert ask(orch, "wait", timeout=0) == []
+    orch.held.events["s1"] = [{"type": "ask", "id": "q1", "questions": [], "done": True},
+                              {"type": "ask", "id": "q2", "questions": []}]
+    orch.held.sessions["s1"].update(events=2)
+    assert [c["id"] for c in ask(orch, "wait", timeout=0)] == ["s1"]
 
 
 def test_a_wait_with_no_change_answers_an_empty_list_once_its_timeout_has_passed(orch, quick):
@@ -515,9 +537,9 @@ def test_a_wait_on_some_sessions_answers_for_them_alone_and_the_others_changes_w
     orch.held.add("s1", "111111", events=1)
     orch.held.add("s2", "222222", events=1)
     settled(orch)
-    orch.held.sessions["s2"].update(events=5)
+    orch.held.sessions["s2"].update(status="idle", events=5)
     assert ask(orch, "wait", ids=["s1"], timeout=0) == []
-    later(0.1, lambda: orch.held.sessions["s1"].update(events=2))
+    later(0.1, lambda: orch.held.sessions["s1"].update(status="idle", events=2))
     assert [c["id"] for c in ask(orch, "wait", ids=["111111"], timeout=5)] == ["s1"]
     assert [c["id"] for c in ask(orch, "wait", timeout=0)] == ["s2"]
 
@@ -536,7 +558,7 @@ def test_a_run_has_one_wait_open_at_a_time_a_new_one_replacing_it(orch, quick):
     second.start()
     first.join(5)
     assert answers and answers[0][0] == "first" and answers[0][1] == [] and answers[0][2] - began < 1
-    orch.held.sessions["s1"].update(events=2)
+    orch.held.sessions["s1"].update(status="idle", events=2)
     second.join(5)
     assert [(who, [c["id"] for c in said]) for who, said, _ in answers] == [("first", []), ("second", ["s1"])]
 
@@ -552,9 +574,9 @@ def test_a_second_wait_right_after_an_answer_answers_at_once_with_that_answers_e
     orch.held.add("s1", "111111", status="idle", events=4)
     orch.held.add("s2", "222222", status="idle", events=2)
     settled(orch)
-    later(0.1, lambda: orch.held.sessions["s1"].update(events=6))
+    later(0.1, lambda: orch.held.sessions["s1"].update(status="question", events=6))
     first = ask(orch, "wait", timeout=5)
-    assert first == [{"id": "s1", "run_id": "111111", "status": "idle", "next": 6}]
+    assert first == [{"id": "s1", "run_id": "111111", "status": "question", "next": 6}]
     began = time.monotonic()
     assert ask(orch, "wait", timeout=30) == first
     assert ask(orch, "wait", ids=["s1"], timeout=30) == first
@@ -577,9 +599,9 @@ def test_a_change_since_the_answer_is_answered_rather_than_the_answer_again(orch
     orch.held.add("s1", "111111", events=1)
     orch.held.add("s2", "222222", events=1)
     settled(orch)
-    orch.held.sessions["s1"].update(events=2)
+    orch.held.sessions["s1"].update(status="idle", events=2)
     assert [c["id"] for c in ask(orch, "wait", timeout=0)] == ["s1"]
-    orch.held.sessions["s2"].update(events=3)
+    orch.held.sessions["s2"].update(status="idle", events=3)
     assert [c["id"] for c in ask(orch, "wait", timeout=30)] == ["s2"]
 
 
@@ -587,7 +609,7 @@ def test_another_tool_asked_between_two_waits_has_the_second_wait_block(orch, sa
     """ORC-112: a wait after another tool call is one that could read the answer: it waits."""
     orch.held.add("s1", "111111", events=1)
     settled(orch)
-    orch.held.sessions["s1"].update(events=2)
+    orch.held.sessions["s1"].update(status="idle", events=2)
     assert [c["id"] for c in ask(orch, "wait", timeout=0)] == ["s1"]
     ask(orch, "list")
     began = time.monotonic()
@@ -601,7 +623,7 @@ def test_the_2_seconds_count_from_the_last_real_answer_not_from_one_given_again(
     monkeypatch.setattr(main, "AGAIN", 0.5)
     orch.held.add("s1", "111111", events=1)
     settled(orch)
-    orch.held.sessions["s1"].update(events=2)
+    orch.held.sessions["s1"].update(status="idle", events=2)
     assert [c["id"] for c in ask(orch, "wait", timeout=0)] == ["s1"]
     time.sleep(0.3)
     assert [c["id"] for c in ask(orch, "wait", timeout=30)] == ["s1"]  # answered again: the window stays
@@ -648,7 +670,7 @@ def test_a_wait_replaced_while_it_answers_a_change_leaves_the_newer_waits_answer
     first = threading.Thread(name="first", target=lambda: answers.update(first=ask(orch, "wait", ids=["s1"], timeout=30)))
     first.start()
     assert looking.wait(5)
-    orch.held.sessions["s1"].update(events=2)
+    orch.held.sessions["s1"].update(status="idle", events=2)
     second = threading.Thread(target=lambda: answers.update(second=ask(orch, "wait", ids=["s2"], timeout=1)))
     second.start()
     time.sleep(0.2)  # the newer wait is open, replacing the first

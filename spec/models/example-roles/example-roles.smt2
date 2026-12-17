@@ -149,9 +149,9 @@
 (clause ORC-121@fbccf39d3d46 (and by-coder lead-report) (lead-does start-reviewer) (lead-checks-ci no))
 (clause ORC-213@4c830d4d9d05 (and by-researcher lead-report) (lead-does start-reviewer) (lead-checks-ci no))
 (clause ORC-214@81022a4dcbfc (and by-researcher (or lead-report lead-watch)) (uses-research no))
-(clause ORC-104@9b9a67a6b602 lead-watch (lead-checks-ci no))
-(clause ORC-104@9b9a67a6b602 lead-approved (lead-checks-ci yes))
-(clause ORC-104@9b9a67a6b602 (and lead-approved (not (= ci green))) (lead-finishes no))
+(clause ORC-104@2c19f58cc7ce lead-watch (lead-checks-ci no))
+(clause ORC-104@2c19f58cc7ce lead-approved (lead-checks-ci yes))
+(clause ORC-104@2c19f58cc7ce (and lead-approved (not (= ci green))) (lead-finishes no))
 (clause ORC-147@a35f10c90588 (and lead-watch stuck) (steps-in yes))
 (clause ORC-147@a35f10c90588 (and lead-watch (not stuck)) (steps-in no))
 (clause ORC-193@6294baa69d0e (and plan split) (int-branch create))
@@ -161,7 +161,7 @@
 (clause ORC-195@2526d035a540 lead-all-merged (final coder-then-reviewer))
 
 ; Briefing instructions that bear on none of the steps above.
-(not-modelled ORC-105@3c9028ccb692 "how the lead watches its sessions (wait_sessions, no sleep): no step of the cycle")
+(not-modelled ORC-105@db8c2db06966 "how the lead waits for and reads its sessions (wait_sessions, no sleep): no step of the cycle")
 (not-modelled ORC-106@02ca4af55072 "the lead deleting its sessions after its summary: no step of the cycle")
 (not-modelled ORC-107@e953d36dccd3 "the lead's check for merge conflicts and a rebase: no step of the cycle")
 (not-modelled ORC-196@6a5e6fd211ee "what the reviewer reviews of a pull request from an integration branch: the situation's findings")

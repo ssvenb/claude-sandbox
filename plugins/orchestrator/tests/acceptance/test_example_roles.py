@@ -2,6 +2,7 @@
 (`examples/roles/*.json`) brief their agents to do, read in the briefing's text (whitespace folded,
 lower case), as test_example_lead_waits.py does."""
 import json
+import re
 from pathlib import Path
 
 ROLES = Path(__file__).resolve().parents[4] / "examples/roles"
@@ -81,6 +82,35 @@ def test_orc_104_no_repository_is_done_before_green_ci_on_the_head_commit():
     green CI on its head commit."""
     b = _briefing("lead")
     assert "the pull request into its default branch has green ci on its head commit" in b
+
+
+def test_orc_104_the_example_lead_learns_of_ci_before_approval_from_wait_sessions_alone():
+    """ORC-104: checking CI itself means `gh pr checks` or `gh run`, and only after approval; before
+    that it learns of CI changes from `wait_sessions` alone."""
+    b = _briefing("lead")
+    said = near(b, "check a pull request's ci yourself", 400)
+    assert "gh pr checks" in said and "gh run" in said, said
+    assert "wait_sessions" in said, said
+
+
+def test_orc_105_the_example_lead_waits_with_wait_sessions_naming_no_ids_and_no_timeout():
+    """ORC-105: wait with `wait_sessions` throughout, naming no `ids` and no `timeout`, not with `sleep`."""
+    b = _briefing("lead")
+    said = near(b, "wait_sessions", 300)
+    assert re.search(r"(no|without) `?ids`?", said), said
+    assert re.search(r"(no|without)( `?ids`? and( no)?)? `?timeout`?", said), said
+    assert "sleep" in said
+    assert "at very regular intervals" not in b
+
+
+def test_orc_105_the_example_lead_reads_only_a_session_whose_status_question_or_ci_changed():
+    """ORC-105: `read_session` only on a session whose status or question changed, or whose pull
+    request's CI changed where it acts on that; not on every changed one."""
+    b = _briefing("lead")
+    assert "read each changed one" not in b
+    said = near(b, "read_session", 300)
+    assert re.search(r"read_session`? only", said), said
+    assert "status" in said and "question" in said and "ci" in said, said
 
 
 def test_orc_147_the_example_lead_steps_in_at_the_third_round():

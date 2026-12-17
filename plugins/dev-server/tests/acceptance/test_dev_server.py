@@ -413,19 +413,50 @@ def test_DEV_57_a_change_restarts_the_demo_server_but_not_under_tool_directories
 
 # --- DEV-103: the project's data in the demo container --------------------------------------------
 
-@pytest.mark.parametrize("data_settings, sandbox_mode", [({}, "rw"), ({"readOnly": False}, "rw"), ({"readOnly": True}, "ro")],
+@pytest.mark.parametrize("data_settings", [{}, {"readOnly": False}, {"readOnly": True}],
                          ids=["readOnly unset", "readOnly false", "readOnly true"])
-def test_DEV_103_the_demo_mounts_the_projects_data_read_only_whatever_read_only_says(sb, hosted, docker, data_settings, sandbox_mode):
-    """DEV-103: a run with a demo (DEV-74) and data-mounts enabled: the demo container mounts the
-    project's data directory (DM-01) at /data read-only, whether data-mounts' readOnly is unset,
-    false or true; the sandbox's own /data keeps the mode DM-02 gives it."""
+def test_DEV_103_the_demo_gets_the_projects_data_read_only_whatever_read_only_says(sb, hosted, docker, data_settings):
+    """DEV-103, SBX-09, SEC-18: a run with a demo (DEV-74) and data-mounts enabled: the demo container
+    gets the project's data directory (DM-01) at /data read-only, whether data-mounts' readOnly is
+    unset, false or true, and nothing else at /data. (What the run's own container gets, and the mode
+    DM-02 gives it, is src/services/tests/acceptance/test_data_dir.py's: the sandbox service mounts it.)"""
     sb.config({"plugins": {"dev-server": {"command": COMMAND, "port": 5173}, "data-mounts": data_settings}})
     stage = hosted("data-mounts dev-server", SANDBOX_DEMO="1")
     until(lambda: items(sb), "the demo's link")
     stage.finish()
     data = sb.home / ".local/share/claude-sandbox/data/project"
-    assert f"mount:{sandbox_mode}:/data:{data}" in stage.spec.entries, stage.spec.entries
     [created] = docker.created()
     binds = created["HostConfig"].get("Binds") or []
     at_data = [b for b in binds if b.split(":")[1:2] == ["/data"]]
     assert at_data == [f"{data}:/data:ro"], binds
+
+
+PASSES_DATA = """
+def register(api):
+    api.on_start(lambda run: run.pass_data_dir("/elsewhere", False))
+"""
+
+
+def test_DEV_103_SBX_09_the_demo_gets_the_data_directory_through_the_sandbox_services_sibling_mount(sb, hosted, docker, tmp_path):
+    """DEV-103, SBX-09: the demo's data mount is the sandbox service's, not dev-server's: a plugin of the
+    run that is no sibling and not data-mounts calls run.pass_data_dir("/elsewhere", False) (read-write
+    for the run's container); the demo container gets the project's data directory read-only at
+    /elsewhere, and nothing at /data (dev-server mounts nothing of it itself)."""
+    import shutil
+    root = tmp_path / "plugins"
+    shutil.copytree(PLUGIN, root / "dev-server", ignore=shutil.ignore_patterns("tests", "__pycache__", "node_modules"))
+    (root / "asks-data").mkdir()
+    (root / "asks-data/plugin.json").write_text(json.dumps({"name": "asks-data", "title": "asks-data", "scope": "project",
+                                                             "priority": 15}))
+    (root / "asks-data/plugin.py").write_text(PASSES_DATA)
+    sb.roots(root)
+    sb.config({"plugins": {"dev-server": {"command": COMMAND, "port": 5173}, "asks-data": {"enabled": True}}})
+    stage = hosted("asks-data dev-server", SANDBOX_DEMO="1")
+    until(lambda: items(sb), "the demo's link")
+    stage.finish()
+    data = sb.home / ".local/share/claude-sandbox/data/project"
+    [created] = docker.created()
+    binds = created["HostConfig"].get("Binds") or []
+    assert [b for b in binds if b.split(":")[1:2] == ["/elsewhere"]] == [f"{data}:/elsewhere:ro"], \
+        f"SBX-09: the demo container does not get the project's data directory read-only at /elsewhere: {binds}"
+    assert [b for b in binds if b.split(":")[1:2] == ["/data"]] == [], f"DEV-103: dev-server mounts /data itself: {binds}"

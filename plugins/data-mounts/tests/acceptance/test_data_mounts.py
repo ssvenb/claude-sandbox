@@ -1,54 +1,89 @@
-"""Acceptance tests of REQUIREMENTS.md's Plugins › data-mounts (DM-01, DM-02): what its host stage
-mounts at /data, on the project's configuration and the host's environment."""
+"""Acceptance tests of REQUIREMENTS.md's Plugins › data-mounts (DM-01, DM-02), through the plugin
+interface it is written against: its plugin.py's register(api) and the start hook it registers, handed
+a run that records each call of the plugin API. DM-01: it asks the sandbox service for the project's
+data directory with `run.pass_data_dir("/data", read_only)` (SBX-09), passing no host path and making no
+directory itself (SVC-50). What the sandbox service then makes and mounts, and a bad project name it
+refuses (DM-04), are src/services/tests/acceptance/test_data_dir.py's."""
 import pytest
+from support.harness import REPO, load
+
+PLUGIN = REPO / "plugins/data-mounts"
 
 
-def test_DM_01_the_projects_directory_is_made_and_mounted_at_data(sb):
-    """DM-01: the project file project.json, no XDG_DATA_HOME: ~/.local/share/claude-sandbox/data/project,
-    made since it is missing, mounted at /data."""
-    sb.config({"plugins": {"data-mounts": {}}})
-    data = sb.home / ".local/share/claude-sandbox/data/project"
-    assert not data.exists()
-    assert sb.plugin("data-mounts").ok().mounts == [f"{data}:/data"]
-    assert data.is_dir()
+class Calls:
+    """A run of the plugin API that records what the hook calls of it: `env`, `name`, `dir` and
+    `config` answer; every other attribute is a call recorded, answering None."""
+
+    def __init__(self, env: dict, settings: dict):
+        self.env, self.name, self.dir = env, "data-mounts", str(PLUGIN)
+        self._settings, self.calls = settings, []
+
+    def config(self, key, default=None):
+        self.calls.append(("config", (key, default), {}))
+        return self._settings.get(key.lstrip("."), default)
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+
+        def call(*args, **kwargs):
+            self.calls.append((name, args, kwargs))
+        return call
+
+    def made(self) -> list:
+        return [c for c in self.calls if c[0] != "config"]
 
 
-def test_DM_01_under_xdg_data_home_where_set(sb):
-    """DM-01: XDG_DATA_HOME set: the directory is under it."""
-    sb.config({"plugins": {"data-mounts": {}}})
-    xdg = sb.tmp / "xdg"
-    data = xdg / "claude-sandbox/data/project"
-    assert sb.plugin("data-mounts", XDG_DATA_HOME=xdg).ok().mounts == [f"{data}:/data"]
-    assert data.is_dir()
+def started(tmp_path, settings: dict, **env) -> Calls:
+    """data-mounts' start hook, as register(api) hands it, run with a recording run; HOME and
+    XDG_DATA_HOME in tmp_path."""
+    hooks = {}
+
+    class Api:
+        def __getattr__(self, name):
+            return lambda fn, *a, **k: hooks.setdefault(name, fn)
+    load("plugins/data-mounts/plugin.py").register(Api())
+    assert "on_start" in hooks, f"data-mounts registers no start hook: {sorted(hooks)}"
+    home = tmp_path / "home"
+    home.mkdir()
+    run = Calls({"HOME": str(home), "RUN_ID": "abc123", "PROJECT_CONFIG_FILE": str(tmp_path / "project.json"),
+                 **{k: str(v) for k, v in env.items()}}, settings)
+    hooks["on_start"](run)
+    return run
 
 
-def test_DM_01_files_survive_from_one_session_to_the_next(sb):
-    """DM-01: the same directory every session, what it holds kept."""
-    sb.config({"plugins": {"data-mounts": {}}})
-    first = sb.plugin("data-mounts").ok().mounts
-    data = sb.home / ".local/share/claude-sandbox/data/project"
-    (data / "kept").write_text("x")
-    assert sb.plugin("data-mounts").ok().mounts == first
-    assert (data / "kept").read_text() == "x"
+def read_only_of(call) -> bool:
+    _, args, kwargs = call
+    return kwargs["read_only"] if "read_only" in kwargs else args[1]
 
 
-@pytest.mark.parametrize("repo, name", [("https://github.com/me/my-repo.git", "my-repo"),
-                                        ("git@github.com:me/other", "other")])
-def test_DM_01_without_a_project_file_the_repos_name(sb, repo, name):
-    """DM-01: no project file: the repo's name without .git."""
-    data = sb.home / f".local/share/claude-sandbox/data/{name}"
-    assert sb.plugin("data-mounts", REPO_URL=repo).ok().mounts == [f"{data}:/data"]
+@pytest.mark.parametrize("settings, read_only", [({}, False), ({"readOnly": False}, False), ({"readOnly": True}, True),
+                                                 ({"readOnly": "true"}, True)])
+def test_DM_01_DM_02_data_mounts_asks_the_sandbox_service_for_data_with_pass_data_dir(tmp_path, settings, read_only):
+    """DM-01, DM-02, SBX-09: data-mounts' hook calls run.pass_data_dir("/data", read_only) once, read_only
+    true where readOnly is true, and calls nothing else of the plugin API that hands the sandbox a mount
+    (no pass_mount, no sibling_pass: the sandbox service mounts it, in the siblings too)."""
+    run = started(tmp_path, settings)
+    asked = [c for c in run.made() if c[0] == "pass_data_dir"]
+    assert len(asked) == 1, f"DM-01: data-mounts did not call run.pass_data_dir once: {run.made()}"
+    _, args, kwargs = asked[0]
+    target = kwargs.get("container_dir", args[0] if args else None)
+    assert target == "/data", f"DM-01: pass_data_dir at {target!r}, not /data"
+    assert read_only_of(asked[0]) is read_only, f"DM-02: readOnly {settings}: read_only {read_only_of(asked[0])!r}"
+    others = [c for c in run.made() if c[0] in ("pass_mount", "sibling_pass")]
+    assert others == [], f"DM-01: data-mounts mounts something itself: {others}"
 
 
-def test_DM_01_with_neither_repo(sb):
-    """DM-01: neither a project file nor a repo: `repo`."""
-    data = sb.home / ".local/share/claude-sandbox/data/repo"
-    assert sb.plugin("data-mounts").ok().mounts == [f"{data}:/data"]
-
-
-@pytest.mark.parametrize("settings, read_only", [({}, False), ({"readOnly": False}, False), ({"readOnly": True}, True)])
-def test_DM_02_read_only_where_read_only_is_true(sb, settings, read_only):
-    """DM-02: readOnly true: /data mounted read-only; false or unset (the default): read-write."""
-    sb.config({"plugins": {"data-mounts": settings}})
-    data = sb.home / ".local/share/claude-sandbox/data/project"
-    assert sb.plugin("data-mounts").ok().mounts == [f"{data}:/data" + (":ro" if read_only else "")]
+@pytest.mark.parametrize("env", [{}, {"XDG_DATA_HOME": "xdg"}, {"REPO_URL": "https://github.com/me/my-repo.git"}])
+def test_DM_01_data_mounts_passes_no_host_path_and_makes_no_directory(tmp_path, env):
+    """DM-01, SVC-50: the hook passes no host path (no argument of any call names the data directory or
+    anything under HOME or XDG_DATA_HOME) and makes no directory: nothing appears on the host."""
+    env = {k: (str(tmp_path / v) if k == "XDG_DATA_HOME" else v) for k, v in env.items()}
+    before = sorted(p for p in tmp_path.rglob("*"))
+    run = started(tmp_path, {}, **env)
+    after = sorted(p for p in tmp_path.rglob("*") if p != tmp_path / "home")
+    assert after == [p for p in before if p != tmp_path / "home"], \
+        f"DM-01, SVC-50: data-mounts made on the host: {sorted(set(after) - set(before))}"
+    host_paths = [c for c in run.made() for a in (*c[1], *c[2].values())
+                  if isinstance(a, str) and (a.startswith(str(tmp_path)) or "claude-sandbox/data" in a)]
+    assert host_paths == [], f"DM-01: data-mounts passes a host path: {host_paths}"

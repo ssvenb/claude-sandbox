@@ -637,9 +637,8 @@ class Delegation(Service):
             self.held = sessions.connect()
         super().start(environ)
 
-    def serve(self):
-        print(f"orchestrator: serving the delegation contract at {self.dir / wire.SOCKET}", flush=True)
-        super().serve()
+    def listening(self):
+        return f"orchestrator: serving the delegation contract at {self.dir / wire.SOCKET}"
 
 
 def service(held=None) -> Delegation:

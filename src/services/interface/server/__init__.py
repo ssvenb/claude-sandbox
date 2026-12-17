@@ -766,6 +766,10 @@ class Service:
                 pass
             self.server.close()
 
+    def listening(self) -> str:
+        """The line the daemon says once it listens, its first on its standard output."""
+        return f"the {self.name} service: listening on {self.dir / wire.SOCKET}"
+
     def main(self) -> int:
         """The daemon: refuses to start (exit status 1, saying why) or serves until SIGTERM or SIGINT.
         Its environment is the environment file's (SVC-07): where that differs from what it was
@@ -783,6 +787,6 @@ class Service:
             return 1
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: threading.Thread(target=self.stop, daemon=True).start())
-        print(f"the {self.name} service: listening on {self.dir / wire.SOCKET}", flush=True)
+        print(self.listening(), flush=True)
         self.serve()
         return 0

@@ -380,6 +380,17 @@ def test_the_services_manifests_are_read_and_checked(tmp_path, monkeypatch):
             i.service_manifests()
 
 
+def test_a_services_manifest_may_name_its_job_command(tmp_path, monkeypatch):
+    """POLL-31: `job`, the driver interface's job command a service runs its jobs with where no run
+    hands it one (the polling service's), text; nothing else besides name, description and command."""
+    poll = {"name": "p.service", "description": "d", "command": "host/daemon.py", "job": "src/interfaces/driver/host/views.py job"}
+    i = install_of(tmp_path, monkeypatch, {"poll": poll})
+    assert i.service_manifests() == [("poll", poll)]
+    (tmp_path / "src/services/poll/service.json").write_text(json.dumps({**poll, "job": ["views.py"]}))
+    with pytest.raises(installer.Refused, match="service.json"):
+        i.service_manifests()
+
+
 def test_the_service_key_is_32_random_bytes_for_the_user_alone_and_kept(tmp_path, monkeypatch):
     """SVC-29."""
     i = install_of(tmp_path, monkeypatch, {})

@@ -1,5 +1,6 @@
 {
   "name": "claude-sandbox-poll.service",
   "description": "claude-sandbox polling service (each project's view: its plugins' sources, one job worker per source)",
-  "command": "host/daemon.py"
+  "command": "host/daemon.py",
+  "job": "src/interfaces/driver/host/views.py job"
 }

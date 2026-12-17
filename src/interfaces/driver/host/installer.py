@@ -522,7 +522,11 @@ class Install:
             except (OSError, ValueError) as e:
                 raise Refused(f"{file}: not JSON ({e})") from None
             path = str(file.relative_to(self.root))
-            _keys(path, "the manifest", data, {"name", "description", "command"}, ("name", "description", "command"))
+            # `job`: the driver interface's job command a service runs its jobs with where no run hands it
+            # one (the polling service's, POLL-31), a path in this checkout and its arguments.
+            _keys(path, "the manifest", data, {"name", "description", "command", "job"}, ("name", "description", "command"))
+            if "job" in data:
+                _text(path, "job", data["job"])
             _match(path, "name", data["name"], UNIT, "a unit's name (NAME.service)")
             _text(path, "description", data["description"])
             _command(path, "command", data["command"])

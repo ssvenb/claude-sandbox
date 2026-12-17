@@ -3,7 +3,7 @@
 on the service interface (src/services/interface), which runs the sources of the enabled plugins of
 every project its clients ask about, and keeps each project's view, in its memory alone (POLL-20).
 It knows no plugin and runs nothing of one itself (SEC-30, SEC-81): every catalog, source call and
-action is the driver interface's job command (job_command(): views.py job …), run by the service
+action is the driver interface's job command (its service.json's `job`: views.py job …), run by the service
 interface's job runner (POLL-31, SVC-41) with this daemon's environment, which the job takes the
 sandbox's settings out of (POLL-21), and a source's or an action's as its plugin (`plugin:<name>`,
 POLL-32):
@@ -49,6 +49,7 @@ agent, plugins and repo, and `described`: whether a source of the project has an
 """
 from __future__ import annotations
 
+import json
 import os
 import queue
 import re
@@ -79,11 +80,14 @@ REBUILD = 15         # seconds a refresh waits for the view to have its calls' r
 
 
 def job_command(root: Path = CHECKOUT) -> list[str]:
-    """The driver interface's job command (POLL-31): views.py job, of this checkout, run by its
-    Python environment where it has one (the plugins' packages), else by this Python."""
+    """The job command the driver interface names for the polling service's jobs (POLL-31), as its
+    service.json declares it (`job`: a script in the checkout and its arguments), run by the
+    checkout's Python environment where it has one (the plugins' packages), else by this Python."""
+    manifest = json.loads((Path(__file__).resolve().parents[1] / "service.json").read_text())
+    script, *args = str(manifest["job"]).split()
     python = root / ".venv/bin/python"
     executable = str(python) if os.access(python, os.X_OK) else sys.executable
-    return [executable, "-I", str(root / "src/interfaces/driver/host/views.py"), "job"]
+    return [executable, "-I", str(root / script), *args]
 
 
 def state_dir(env=None) -> Path:

@@ -125,28 +125,30 @@ def test_the_command_line_prints_the_routes_or_says_what_is_wrong(tmp_path, monk
 
 # --- strip-config.py --------------------------------------------------------------------------
 
-def strip(src, dst):
+def strip(src, dst="-"):
     return subprocess.run([sys.executable, REPO / "agents/copilot/host/strip-config.py", src, dst],
                           capture_output=True, text=True)
 
 
 def test_the_runs_config_keeps_your_settings_and_none_of_your_tokens(tmp_path):
-    src, dst = tmp_path / "config.json", tmp_path / "copy.json"
+    src = tmp_path / "config.json"
     src.write_text(json.dumps({"theme": "dark", "lastLoggedInUser": USER, "copilotTokens": {"a:b": "1"},
                                "copilot_tokens": {"a:b": "2"}, "authTokens": {"m": "3"}}))
-    assert strip(src, dst).returncode == 0
-    assert json.loads(dst.read_text()) == {"theme": "dark", "lastLoggedInUser": USER}
-    assert dst.stat().st_mode & 0o777 == 0o600
+    done = strip(src)
+    assert done.returncode == 0
+    assert json.loads(done.stdout) == {"theme": "dark", "lastLoggedInUser": USER}
 
 
 def test_a_config_it_cannot_read_is_not_copied(tmp_path):
-    src, dst = tmp_path / "config.json", tmp_path / "copy.json"
+    src = tmp_path / "config.json"
     src.write_text("{nope")
-    assert strip(src, dst).returncode == 1 and not dst.exists()
+    done = strip(src)
+    assert done.returncode == 1 and done.stdout == ""
 
 
-def test_it_writes_through_no_link_left_where_the_copy_goes(tmp_path):
-    src, dst, outside = tmp_path / "config.json", tmp_path / "copy.json", tmp_path / "outside"
+def test_it_writes_no_file_its_json_goes_to_stdout_alone(tmp_path):
+    """SVC-50: the agent service puts the copy's config.json; strip-config.py writes no file."""
+    src, dst = tmp_path / "config.json", tmp_path / "copy.json"
     src.write_text("{}")
-    dst.symlink_to(outside)
-    assert strip(src, dst).returncode != 0 and not outside.exists()
+    done = strip(src, dst)
+    assert done.returncode == 2 and not dst.exists() and done.stdout == ""

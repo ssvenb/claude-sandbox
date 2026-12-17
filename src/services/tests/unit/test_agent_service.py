@@ -189,6 +189,27 @@ def test_a_runs_home_copy_is_made_written_through_no_link_and_forgotten_with_the
     assert not os.path.exists(copy)  # AGS-05
 
 
+def test_forget_run_drops_the_runs_copy_an_agent_kept_before_the_service_whichever_agents(served, tmp_path):
+    """AGS-05, SVC-50: the run deleted for good (as the driver says it: one of its ids on the services,
+    or its RUN_ID where it was opened on none): its copy where an agent kept it before (AGS-07's
+    place) goes too, whichever agent's; another run's stays, and a link is dropped, not followed."""
+    import os
+    from pathlib import Path
+
+    from services.agent.host.client import AgentService
+    state = Path(served.env["HOME"]) / ".local/state/claude-sandbox"
+    for agent in ("claude", "copilot", "deepseek"):
+        (state / f"{agent}-home/0a1b2c/projects").mkdir(parents=True)
+        (state / f"{agent}-home/ffffff").mkdir()
+    (tmp_path / "kept").write_text("x")
+    os.symlink(tmp_path, state / "claude-home/0d1e2f")
+    AgentService(None, served.env).forget_run(RUN)
+    assert {a: sorted(os.listdir(state / f"{a}-home")) for a in ("claude", "copilot", "deepseek")} == \
+        {"claude": ["0d1e2f", "ffffff"], "copilot": ["ffffff"], "deepseek": ["ffffff"]}
+    AgentService(None, served.env).forget_run("0d1e2f")
+    assert sorted(os.listdir(state / "claude-home")) == ["ffffff"] and (tmp_path / "kept").read_text() == "x"
+
+
 # --- the tools it is given -----------------------------------------------------------------------
 
 def test_mcp_servers_are_collected_for_the_agents_launch(tmp_path):

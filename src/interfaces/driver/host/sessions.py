@@ -3,7 +3,9 @@ does not live in the driver's process: it is a process of its own (runs.command(
 sandbox service's session daemon, which keeps its conversation, so it outlives the driver and any
 other driver sees it and may talk to it.
 
-    held = connect()                    the session daemon of this user (started when none answers)
+    held = connect()                    the session daemon of this user: the sandbox service's
+                                        daemon, its systemd user unit, which nothing here starts
+                                        (INST-142): Failed, naming the unit, where it does not answer
     held.run(project, kind, run_id, …)  a chat session of a run: {"session": summary, "new": …}
     held.terminal(args, …)              the same run on a terminal of its own, to attach one's
                                         own to (terminal.py): what run.sh is in a terminal
@@ -24,13 +26,12 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 from pathlib import Path
 
 from services.sandbox.host import client as _client
 from services.sandbox.host.sessions import RUN_ID, Conflict, NotFound, pictures  # noqa: F401  what a driver hears a refusal as, and checks a first message with
 
-from . import BRANCH, config, environment, runs
+from . import BRANCH, config, runs
 from .scopes import ROLE_NAME
 
 Failed = _client.Failed
@@ -76,11 +77,6 @@ def key(project, run_id, group=""):
 class Sessions(_client.Client):
     """The session daemon, as a driver asks it."""
     NotFound, Conflict, Failed = NotFound, Conflict, Failed
-
-    def _command(self, script):
-        """A daemon started here reads the host services' environment file itself before it is one
-        (INST-90, INST-91, INST-94), and refuses to start without a safe one."""
-        return [sys.executable, "-I", str(Path(environment.__file__).resolve()), "session daemon", *script]
 
     def run(self, project, kind, run_id, role="", branch="", info=None, task=None, images=None, group="", parent="", env=None,
             effort="", base="", target=""):

@@ -93,6 +93,14 @@ def host_environment(home, env) -> Path:
     names = ("PATH", "SANDBOX_SETTINGS_DIR", "SANDBOX_DELEGATION_DIR")
     file.write_text("".join(f"{n}={env[n]}\n" for n in names if n in env))
     file.chmod(0o600)
+    # And the service key beside it (SVC-29), which install.sh writes too: every service daemon reads it.
+    key = Path(home) / ".local/state/claude-sandbox/service.key"
+    if not key.exists() and not key.is_symlink():
+        import secrets
+        key.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        key.parent.chmod(0o700)
+        key.write_bytes(secrets.token_bytes(32))
+        key.chmod(0o600)
     return file
 
 
@@ -221,9 +229,14 @@ class Sandbox:
             (fake.dir / "ports.json").write_text(json.dumps(ports))
         self.env["FAKE_DOCKER"] = str(fake.dir)
         # A create goes to Docker's API, not the CLI: the engine keeps it where fake_docker.py finds it.
+        fake_engine.stop(self.env.get("DOCKER_HOST", ""))  # the one asked for before, if any: a fresh Docker
         self.env["DOCKER_HOST"] = fake_engine.serve(lambda name, body: fake_engine.fake_docker_create(fake.dir, name, body))
         self.stub("docker", f'exec "{sys.executable}" "{REPO}/tests/stubs/fake_docker.py" "$@"\n')
         return fake
+
+    def close(self) -> None:
+        """What the sandbox's stand-ins hold in this process let go of (the Docker engine's socket)."""
+        fake_engine.stop(self.env.get("DOCKER_HOST", ""))
 
     def _env(self, env: dict) -> dict:
         merged = {**self.env, **env}

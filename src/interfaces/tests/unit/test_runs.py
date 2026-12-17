@@ -12,7 +12,9 @@ import pytest
 from interfaces.driver.host.credentials import service_run
 from support.harness import REPO, git
 
+from interfaces.agent.host import agents
 from interfaces.driver.host import config, runs
+from interfaces.plugin.host.api import load as api_load, providers_of as api_providers
 from services.sandbox.host import sandbox, stage
 from services.sandbox.host.spec import Refused
 import sandbox_docker  # noqa: E402  (the sandbox service put layer 2's flat module on the path)
@@ -43,6 +45,7 @@ def orchestrate(sb, monkeypatch):
             super().__init__(env)
             self.record = types.SimpleNamespace(env=self.env, finished=False, spec=self.spec)
             run.stages.append(self.record)
+            run.made.append(self)
 
         def finish(self):
             self.record.finished = True
@@ -90,8 +93,8 @@ def orchestrate(sb, monkeypatch):
         """The run on the credentials service, stood in for: what it was opened with and whether it
         was minted and closed, in .credentials; /run/credentials from a directory of the test's."""
 
-        def __init__(self, stage, agent_api, loaded, job, run_=None):
-            self.record = types.SimpleNamespace(run=run_, job=job, opened=False, minted=False, closed=False)
+        def __init__(self, stage, agent_api, loaded, job, run_=None, declared=None):
+            self.record = types.SimpleNamespace(run=run_, job=job, opened=False, minted=False, closed=False, declared=declared)
             run.credentials.append(self.record)
 
         def open(self):
@@ -122,15 +125,60 @@ def orchestrate(sb, monkeypatch):
         def close(self):
             self.record.closed = True
 
+    class Job:
+        """The run's job on the sandbox service, stood in for: its host stages run here, on the run's
+        Stage (as the job runs them: stages.host_stages, the agent and plugins loaded anew), its exit
+        hooks once the run closes it."""
+
+        def __init__(self, env, run_, enabled, agent, job):
+            self.stage, self.enabled, self.agent, self.job = run.made[-1], enabled, agent, job
+            self.stage.record.job = types.SimpleNamespace(run=run_, job=job, opened=False, closed=False)
+
+        def open(self):
+            self.stage.record.job.opened = True
+
+        def declarations(self):
+            """The job loads the agent's agent.py and the plugin.py ones (what fails raises: Die), and says what they declare."""
+            from interfaces.driver.host import credentials as driver_credentials
+            from interfaces.plugin.host.plugins import plugin_root
+            self.root = plugin_root()
+            self.agent_api = agents.load(self.agent)
+            self.loaded = {p.name: api_load(p, self.root) for p in self.enabled if p.python}
+            found = driver_credentials.declarations(self.agent_api, self.loaded)
+            driver_credentials.check_declarations(found)
+            return {"credentials": found, "providers": api_providers(self.loaded)}
+
+        def go(self):
+            self.stage.record.job.went = True
+
+        def spec(self):
+            runs.stages.host_stages(self.stage, self.agent, self.agent_api, self.enabled, self.loaded, self.root)
+            return {"entries": list(self.stage.spec.entries), "build": list(self.stage.spec.build)}
+
+        def close(self):
+            self.stage.record.job.closed = True
+            self.stage.finish()
+
     monkeypatch.setattr(runs, "Stage", Stage)
     monkeypatch.setattr(runs, "RunCredentials", Credentials)
     monkeypatch.setattr(runs, "RunPluginData", PluginData)
+    class Agent(PluginData):
+        """The run on the agent service, stood in for, in .agents."""
+
+        def __init__(self, stage, run_):
+            self.record = types.SimpleNamespace(run=run_, opened=False, closed=False)
+            run.agents.append(self.record)
+
+    monkeypatch.setattr(runs, "RunAgent", Agent)
+    monkeypatch.setattr(runs.stages, "RunJob", Job)
+    monkeypatch.setattr(runs.stages, "sweep", lambda env: None)
+    monkeypatch.setattr(runs.plugin_data, "ready", lambda env, run_, job: run.ready.append(run_))
     monkeypatch.setattr(runs.stages, "host_stages", host_stages)
     monkeypatch.setattr(sandbox, "connect", lambda env: Docker(env))
     monkeypatch.setattr(runs, "resolve_version", lambda agent, env: env.get("AGENT_VERSION", ""))
 
     def run(*argv, config=BASE, prog="run.sh", **env):
-        run.stages, run.calls, run.inspected, run.listed, run.credentials, run.data = [], [], [], [], [], []
+        run.stages, run.calls, run.inspected, run.listed, run.credentials, run.data, run.made, run.agents, run.ready = [], [], [], [], [], [], [], [], []
         if config is not None:
             sb.config(config)
         for k in list(os.environ):
@@ -252,6 +300,11 @@ def test_a_run_is_opened_and_closed_on_the_plugin_data_service_under_its_id_kept
     assert opened.run == credentials.run == service_run(env_of(create)["RUN_ID"], str(sb.cwd))
     assert opened.opened and opened.closed
     assert config.service_runs(sb._env({}), env_of(create)["RUN_ID"]) == [opened.run]
+    # And on the agent service (AGS-01) and the sandbox service, whose job ran its hooks (SBX-01), under that id.
+    [agent] = orchestrate.agents
+    [stage_] = orchestrate.stages
+    assert agent.run == stage_.job.run == opened.run and agent.opened and agent.closed
+    assert stage_.job.opened and stage_.job.closed and stage_.job.job[-1] == "job"  # the driver interface's job command (views.JOB)
 
 
 def test_a_run_the_services_do_not_answer_keeps_no_id_to_forget(sb, orchestrate, monkeypatch):
@@ -636,7 +689,10 @@ def test_an_agent_py_whose_register_fails_stops_the_run_before_its_stage(sb, orc
     sb.roots(agents_dir=sb.tmp / "agents")
     assert orchestrate(config={"agent": "broken"}) == 1
     assert "❌ Agent 'broken': register(api) failed: no CLI" in capsys.readouterr().err
-    assert (orchestrate.stages, orchestrate.calls) == ([], [])
+    # Loaded in the run's job alone (SEC-28): no hook ran, the run opened on no other service, nothing started.
+    [stage_] = orchestrate.stages
+    assert not hasattr(stage_, "host") and not hasattr(stage_.job, "went") and stage_.job.closed
+    assert (orchestrate.credentials, orchestrate.calls) == ([], [])
 
 
 def test_the_stages_are_handed_the_agents_registrations_and_the_loaded_plugins(sb, orchestrate):

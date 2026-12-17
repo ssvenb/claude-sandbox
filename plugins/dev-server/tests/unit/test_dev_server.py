@@ -46,6 +46,16 @@ def items_of(sb) -> list:
     return [i for (_, key), text in sorted(found.items()) if key == "items" for i in json.loads(text)]
 
 
+def demo_log(sb) -> str:
+    """The demo's log: the runs' entries `demo.log` in the plugin data service (DATA-10)."""
+    from acceptance.services import run_entries
+    try:
+        found = run_entries(sb.home, "dev-server")
+    except OSError:  # its daemon stopped with the run's stage (no run asked it for anything since)
+        return ""
+    return "".join(text for (_, key), text in sorted(found.items()) if key == "demo.log")
+
+
 def published(sb) -> bool:
     """Whether the run's demo is in the entry its source reads: it came up."""
     return any(i.get("run_id") == "abc123" for i in items_of(sb))
@@ -224,7 +234,7 @@ def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb, hos
     assert env_of(both)["DEMO_SERVER_PLUGINS"] == "virtualization"
     assert not any(".claude" in a for a in binds(both))  # the agent's home only with .agentHome
     sb.config({"plugins": {"dev-server": {**DEMO["plugins"]["dev-server"], "agentHome": True}}})
-    copy = sb.home / ".local/state/claude-sandbox/claude-home/abc123"
+    copy = sb.home / ".local/state/claude-sandbox/agent/homes/claude/abc123"  # the agent service's (AGS-02)
     # The agent's home stage (claude's agent.py on_home) before the plugins'.
     assert f"{copy}:/home/node/.claude:rw" in binds(demo_run("dev-server", agent_home=True))  # the run's copy, never ~/.claude
     sb.config(DEMO)
@@ -310,8 +320,7 @@ def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(s
     s = hosted("dev-server", SANDBOX_WEB_BIND=bind, SANDBOX_WEB_NAME=name, SANDBOX_WEB_SUBDOMAINS=via_web)
     until(lambda: published(sb), "the demo")
     [item] = items_of(sb)
-    log = sb.home / ".local/state/claude-sandbox/dev-server/abc123.log"
-    assert f"🧪 dev-server: {url}" in log.read_text()
+    assert f"🧪 dev-server: {url}" in demo_log(sb)  # the run's entry of the plugin data service (DATA-10)
     s.finish()
     assert passed(s) == {"DEV_SERVER_COMMAND": DEMO["plugins"]["dev-server"]["command"]}  # the sandbox's own
     assert item == {"run_id": "abc123", "ref": "demo", "demo": True, "url": url, "port": 5173,  # marked: the dashboard puts it on the branch (WEB-229)
@@ -327,7 +336,7 @@ def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(s
     assert create["Image"] == "sha256:" + "a" * 64  # the run's own image
     assert "Runtime" not in create["HostConfig"] and not any("docker.sock" in a or ".claude" in a for a in binds(create))
     assert [c[-1] for c in docker.calls("rm")] == ["sandbox-demo-abc123"]  # gone with the run
-    assert items_of(sb) == [] and not log.exists()
+    assert items_of(sb) == [] and demo_log(sb) == ""
 
 
 def test_dev_server_run_that_ends_before_its_container_runs_starts_no_demo(sb, hosted):

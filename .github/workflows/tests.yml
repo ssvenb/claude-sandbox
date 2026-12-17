@@ -14,6 +14,12 @@ permissions:
   contents: read
   pull-requests: read  # the changes job lists the pull request's files
 
+# A new push cancels the older run of the same kind (push, or pull request) still going for the same
+# pull request or branch: only its newest commit's results count, and the runners' queue stays short.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 # Each component's tests live beside it, split into unit/, integration/ and acceptance/ (CI-01:
 # src/<layer>/tests, plugins/<name>/tests, agents/<name>/tests, drivers/<name>/tests, web/tests); tests/
 # holds the shared harness and the tests that span components (tests/unit/test_architecture.py among

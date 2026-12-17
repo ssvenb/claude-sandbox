@@ -21,6 +21,7 @@ import pytest
 from support.harness import REPO, host_environment
 
 from acceptance.checkout import checkout
+from acceptance.services import SANDBOX, service_daemon
 from support.poll import leave
 from support.web import vscode_engine
 
@@ -73,6 +74,9 @@ def pages(tmp_path, ui_dist):
            "CLAUDE_SANDBOX_BROKER": "",
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/docker")}
     host_environment(tmp_path, env)
+    # The sandbox service's daemon (the session daemon) of this HOME, of the server's checkout, as its
+    # unit has it answer (INST-142: no process of the sandbox starts one).
+    sandbox = service_daemon(tmp_path, SANDBOX, env, root=own.root)
     mirror = tmp_path / ".agent-workspaces/proj-20261112-0a1b2c"
     mirror.mkdir(parents=True)
     proc = subprocess.Popen([sys.executable, own.root / "drivers/web/main.py", "--port", "0", "--projects", listing],
@@ -116,7 +120,10 @@ def pages(tmp_path, ui_dist):
         call(f"/api/sessions/{s['id']}", method="DELETE")
     proc.terminate()
     proc.wait(10)
-    session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
+    if sandbox is not None:
+        sandbox.stop()
+    else:  # a checkout whose clients start the session daemon (before part 3)
+        session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
     leave(env)
 
 

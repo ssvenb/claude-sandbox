@@ -4,7 +4,15 @@ hook of it handed the sandbox, whose each entry is, what it handed a container b
 and what it left for later (after_host_stages) and for once the run is over (on_exit). Nothing here
 knows a plugin, an agent or another service: they call these helpers, and whoever hands them out
 says who is adding (`who`, "Plugin 'netbird'") and what its environment is (`env`). This file is all
-of the sandbox service they may use, with docker.py (tests/unit/test_architecture.py).
+of the sandbox service they may use, with docker.py and client.py (tests/unit/test_architecture.py).
+
+The sandbox service keeps a run's spec (SBX-03): its daemon holds a Spec per run, and each helper is
+an op of it (SBX-08). The run's job (SBX-01), where the hooks run, holds a RemoteSpec: every helper
+does there what it does here (so the job knows what it handed, and a refusal is said the same) and
+is then the service's op, called as the hook's plugin or agent (`Helpers.identity()`); whose turn it
+is (own) the service is told too. Its later hooks (after_host_stages, on_exit) are the job's own. A
+Spec of a process of its own (a test's) holds it all itself; its pass_socket asks the sandbox service
+as the hook's caller where its state names a client (SANDBOX).
 
     spec = Spec()
     with spec.own("netbird", "Plugin 'netbird'"):       # what is handed meanwhile is netbird's
@@ -24,7 +32,7 @@ import json
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import orchestration.host  # where layer 2's sandbox_docker.py is, which sandbox_docker runs
@@ -32,6 +40,7 @@ from common.host import Die
 
 _SANDBOX_DOCKER = Path(orchestration.host.__file__).resolve().parent / "sandbox_docker.py"
 PASS_HELPERS = ("pass_env", "pass_value", "pass_mount", "pass_feature", "pass_port")
+SANDBOX = "sandbox.client"  # in a spec's state: client(identity), the sandbox service as that caller of the run
 FEATURES = ("tun", "net_admin", "kvm", "sysbox")  # the broker's sandbox_api.FEATURES
 _PORT = re.compile(r"[0-9]+")
 
@@ -66,23 +75,68 @@ class Spec:
         self._spans: dict = {}     # key: (from, to) in entries, once its turn is over
         self._sibling_spans: dict = {}
         self._sibling_own: set = set()  # owners that called sibling_pass: a sibling takes only what came through it
+        self._turn = (0, 0)  # where the owner's turn began: (in entries, in siblings)
+
+    def remote(self, helpers):
+        """Where a helper of `helpers` is also the sandbox service's op: its client as the helper's
+        caller; None for a spec that holds it all itself."""
+        return None
+
+    def client(self, helpers):
+        """The sandbox service as `helpers`'s caller of the run, where this spec's holder named one
+        (state SANDBOX); None otherwise."""
+        remote = self.remote(helpers)
+        if remote is not None:
+            return remote
+        connect = self.state.get(SANDBOX)
+        return connect(helpers.identity()) if connect is not None else None
 
     # --- whose entries are whose -------------------------------------------------------------------
 
-    @contextlib.contextmanager
-    def own(self, key: str, label: str, siblings: bool = True):
-        """What is handed meanwhile is `key`'s, and a refusal names `label`. `siblings`: whether it may
-        hand a container beside the sandbox anything (sibling_pass). A key that owns again starts
-        afresh."""
-        start, sibling_start = len(self.entries), len(self.siblings)
+    def begin(self, key: str, label: str, siblings: bool = True) -> None:
+        """`key`'s turn: what is handed from now is its, and a refusal names `label`. `siblings`:
+        whether it may hand a container beside the sandbox anything (sibling_pass). A key that owns
+        again starts afresh."""
         self.owner = Owner(key, label, siblings)
         self._spans.pop(key, None)
+        self._turn = (len(self.entries), len(self.siblings))
+
+    def end(self) -> None:
+        """The owner's turn over."""
+        if self.owner is None:
+            return
+        key, (start, sibling_start) = self.owner.key, self._turn
+        self.owner = None
+        self._spans[key] = (start, len(self.entries))
+        self._sibling_spans[key] = (sibling_start, len(self.siblings))
+
+    @contextlib.contextmanager
+    def own(self, key: str, label: str, siblings: bool = True):
+        """What is handed meanwhile is `key`'s (begin), until the block is done (end)."""
+        self.begin(key, label, siblings)
         try:
             yield self.owner
         finally:
-            self.owner = None
-            self._spans[key] = (start, len(self.entries))
-            self._sibling_spans[key] = (sibling_start, len(self.siblings))
+            self.end()
+
+    def dump(self) -> dict:
+        """What a restarted daemon takes the spec back from (SVC-37): all but its state and its later
+        hooks, which are the run's job's."""
+        return {"entries": self.entries, "build": self.build, "siblings": self.siblings,
+                "owner": asdict(self.owner) if self.owner else None, "spans": self._spans,
+                "sibling_spans": self._sibling_spans, "sibling_own": sorted(self._sibling_own), "turn": list(self._turn)}
+
+    @classmethod
+    def load(cls, data: dict) -> "Spec":
+        spec = cls()
+        spec.entries, spec.build, spec.siblings = list(data["entries"]), list(data["build"]), list(data["siblings"])
+        spec._into = spec.entries
+        spec.owner = Owner(**data["owner"]) if data.get("owner") else None
+        spec._spans = {k: tuple(v) for k, v in data["spans"].items()}
+        spec._sibling_spans = {k: tuple(v) for k, v in data["sibling_spans"].items()}
+        spec._sibling_own = set(data["sibling_own"])
+        spec._turn = tuple(data["turn"])
+        return spec
 
     def staged(self, key: str) -> bool:
         """Whether `key`'s turn is over."""
@@ -117,6 +171,38 @@ class Spec:
             self._into = self.entries
 
 
+class RemoteSpec(Spec):
+    """A run's spec as its job holds it (SBX-01, SBX-03): what the hooks handed, as here, and each
+    helper then the sandbox service's op too, called with the client `connect(identity)` gives (the
+    job's own for None); whose turn it is the service is told too."""
+
+    def __init__(self, connect):
+        super().__init__()
+        self.connect = connect
+
+    def remote(self, helpers):
+        return self.connect(helpers.identity())
+
+    def begin(self, key: str, label: str, siblings: bool = True) -> None:
+        super().begin(key, label, siblings)
+        tell(self.connect(None), "turn", owner=key, label=label, siblings=siblings)
+
+    def end(self) -> None:
+        if self.owner is not None:
+            super().end()
+            tell(self.connect(None), "turn")
+
+
+def tell(client, op: str, /, **args):
+    """Op `op` of the sandbox service, called with `client`: its result; what it refuses raises
+    Refused with its message, which names the caller."""
+    from services.interface.client import Error
+    try:
+        return client.call(op, **args)
+    except Error as e:
+        raise Refused(e.message) from None
+
+
 class Helpers:
     """The stage helpers for one owner's hooks, in the run's spec `spec`: `who` names it in a
     refusal, `env` is its environment."""
@@ -125,21 +211,42 @@ class Helpers:
         self.spec = spec
         self.who = who
         self.env = env
+        self._quiet = False  # within sibling_pass: what it hands goes to the service as the sibling_pass
+
+    def identity(self) -> str | None:
+        """The caller the hook's helpers call the services as (`plugin:<name>@<run>`); None: the
+        job's own."""
+        return None
+
+    def _tell(self, op: str, /, **args):
+        """Op `op` of the sandbox service, where the spec is the service's (RemoteSpec), as this caller."""
+        if self._quiet:
+            return None
+        remote = self.spec.remote(self)
+        return tell(remote, op, **args) if remote is not None else None
 
     # --- what the sandbox gets -----------------------------------------------------------------
 
     def pass_env(self, *names: str) -> None:
         """The environment's variables (`env`) into the container, each that is set and not empty."""
+        values = {}
         for name in names:
             if self.env.get(name):
-                self.pass_value(name, self.env[name])
+                self._value(name, self.env[name])
+                values[str(name)] = str(self.env[name])
+        self._tell("pass_env", values=values)
 
     def pass_value(self, name: str, value) -> None:
         """A value the host has, as the container's variable `name`."""
+        name, value = self._value(name, value)
+        self._tell("pass_value", name=name, value=value)
+
+    def _value(self, name, value) -> tuple[str, str]:
         name, value = str(name), str(value)
         if "\0" in name or "\0" in value:
             raise Refused(f"{self.who}: a value handed the sandbox holds no NUL.")
         self.spec.add(f"env:{name}={value}")
+        return name, value
 
     def pass_mount(self, host_path, container_path: str, mode: str = "rw") -> None:
         """`host_path` mounted at `container_path` (ro or rw). Where the broker runs, the host path
@@ -152,6 +259,7 @@ class Helpers:
         if not container_path.startswith("/") or ":" in container_path:
             raise Refused(f"{self.who}: '{container_path}' is not an absolute path without ':'.")
         self.spec.add(f"mount:{mode}:{container_path}:{host_path}")
+        self._tell("pass_mount", host_path=host_path, container_path=container_path, mode=mode)
 
     def pass_feature(self, name: str) -> None:
         """What the container may do beyond the ordinary, from a closed list: tun (a tun device and
@@ -160,6 +268,7 @@ class Helpers:
         if name not in FEATURES:
             raise Refused(f"{self.who} wants the feature '{name}': there are tun, net_admin, kvm and sysbox.")
         self.spec.add(f"feature:{name}")
+        self._tell("pass_feature", name=name)
 
     def pass_port(self, container_port, host_port="", host_ip: str = "") -> None:
         """Published on this machine: on 127.0.0.1 unless `host_ip` says otherwise, on a port Docker
@@ -168,11 +277,38 @@ class Helpers:
         if not _PORT.fullmatch(container_port) or not _PORT.fullmatch(host_port or "0"):
             raise Refused(f"{self.who}: pass_port takes port numbers, got '{' '.join(filter(None, [container_port, host_port, host_ip]))}'.")
         self.spec.add(f"port:{container_port}:{host_port}:{host_ip or '127.0.0.1'}")
+        self._tell("pass_port", container_port=container_port, host_port=host_port, host_ip=str(host_ip or ""))
 
     def pass_build_arg(self, name: str, value) -> None:
         """For the image build (it must match an ARG in the Dockerfile): never a secret, build args
         are in the image's history."""
         self.spec.build += ["--build-arg", f"{name}={value}"]
+        self._tell("pass_build_arg", name=str(name), value=str(value))
+
+    def pass_socket(self, name: str, container_dir: str) -> int:
+        """A listening unix socket `name` the sandbox service makes for the run (mode 0600, in a
+        directory of the run's own there, mounted read-only at `container_dir` in the container):
+        its descriptor, the hook's to hand a process it starts (pass_fds) and to close (SBX-06). The
+        hook binds no socket on the host itself."""
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name):
+            raise Refused(f"{self.who}: pass_socket's name is 1 to 64 letters, digits, '.', '_' and '-', not {name!r}.")
+        container_dir = str(container_dir)
+        if not container_dir.startswith("/") or ":" in container_dir:
+            raise Refused(f"{self.who}: '{container_dir}' is not an absolute path without ':'.")
+        client = self.spec.client(self)
+        if client is None:
+            raise Refused(f"{self.who}: pass_socket needs the sandbox service, and the run is not open on it.")
+        from services.interface.client import Error
+        try:
+            said, fds = client.exchange("pass_socket", {"name": name, "container_dir": container_dir})
+        except Error as e:
+            raise Refused(e.message) from None
+        if len(fds) != 1:
+            for fd in fds:
+                _close(fd)
+            raise Refused(f"{self.who}: the sandbox service handed no socket for {name}.")
+        self.spec.add(f"mount:ro:{container_dir}:{said['dir']}")
+        return fds[0]
 
     def sibling_pass(self, helper=None, *args) -> None:
         """What `helper` (one of the pass_ helpers, or its name) would hand the sandbox, handed a
@@ -184,13 +320,23 @@ class Helpers:
             raise Refused("sibling_pass is for a plugin's host stage.")
         self.spec._sibling_own.add(owner.key)
         if helper is None:
+            self._tell("sibling_pass")
             return
         name = helper if isinstance(helper, str) else getattr(helper, "__name__", repr(helper))
         if name not in PASS_HELPERS:
             raise Refused(f"{self.who}: sibling_pass takes a pass_ helper (pass_env, pass_value, pass_mount, "
                           f"pass_feature, pass_port), not '{name}'.")
-        with self.spec.for_siblings():
-            getattr(Helpers, name)(self, *args)
+        quiet, self._quiet = self._quiet, True
+        try:
+            with self.spec.for_siblings():
+                getattr(Helpers, name)(self, *args)
+        finally:
+            self._quiet = quiet
+        if name == "pass_env":  # the values, as this hook's environment has them
+            for a in [a for a in map(str, args) if self.env.get(a)]:
+                self._tell("sibling_pass", helper="pass_value", args=[a, str(self.env[a])])
+            return
+        self._tell("sibling_pass", helper=name, args=[None if a is None else str(a) for a in args])
 
     # --- the host's Docker ---------------------------------------------------------------------
 
@@ -200,6 +346,13 @@ class Helpers:
         then sandbox.start (attached, or with "detach": true printing the id); `spec` makes spec
         entries sandbox.create's fields. `payload` (the op's JSON, or for `spec` the entries) goes on
         stdin, never on the command line every user on this machine can read."""
+        remote = self.spec.remote(self)
+        if remote is not None:
+            if payload is None:
+                return tell(remote, "sandbox_docker", op=op)
+            if op == "spec":
+                return tell(remote, "sandbox_docker", op=op, entries=[str(e) for e in payload])
+            return tell(remote, "sandbox_docker", op=op, payload=payload if isinstance(payload, str) else json.dumps(payload))
         if payload is None:
             argv, stdin = [op], None
         elif op == "spec":
@@ -246,3 +399,11 @@ class Helpers:
     def die(self, message: str):
         """Stops the run with `message`, the caller named."""
         raise Refused(f"{self.who}: {message}")
+
+
+def _close(fd: int) -> None:
+    import os
+    try:
+        os.close(fd)
+    except OSError:
+        pass

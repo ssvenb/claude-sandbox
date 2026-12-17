@@ -8,6 +8,7 @@ GitHub's API is an HTTPS host of the test's, behind an HTTPS proxy of its own (c
 """
 import json
 import shutil
+import stat
 from pathlib import Path
 
 import pytest
@@ -150,16 +151,40 @@ def test_agt87_a_resumed_chat_carries_on_its_session_or_starts_one_under_its_nam
         assert len(created) == 1 and created[0].get("sessionId") == SESSION, calls
 
 
+COPY = ".local/state/claude-sandbox/agent/homes/copilot/0a1b2c"  # the run's home copy (AGS-02)
+
+
 # --- AGT-38, AGT-39: the run's copy of the config directory -----------------------------------------
 
 def test_agt38_the_runs_copy_of_homedir_is_mounted_at_home_copilot(machine, sb):
-    """AGT-38: homeMount on: the copy of the config directory (homeDir) kept at
-    ~/.local/state/claude-sandbox/copilot-home/<RUN_ID> is mounted at /home/node/.copilot."""
+    """AGT-38: homeMount on: the copy of the config directory (homeDir), kept by the agent service as
+    the run's home copy (AGS-02: ~/.local/state/claude-sandbox/agent/homes/copilot/<RUN_ID>, mode
+    0700), is mounted at /home/node/.copilot."""
     home = copilot(machine, home_dir=sb.tmp / "my-copilot")
     done = machine.run("--run-id", "0a1b2c").ok()
-    copy = sb.home / ".local/state/claude-sandbox/copilot-home/0a1b2c"
+    copy = sb.home / COPY
     assert done.bind_of("/home/node/.copilot") == str(copy), done.binds
     assert (done.while_running(copy) / "marker").read_text() == str(home)
+    assert stat.S_IMODE(copy.stat().st_mode) == 0o700, oct(copy.stat().st_mode)
+    assert not (sb.home / ".local/state/claude-sandbox/copilot-home").exists(), "AGT-38: a copy where the agent kept it before"
+
+
+def test_agt38_ags07_a_runs_copy_where_copilot_kept_it_before_is_moved_to_the_agent_service(machine, sb):
+    """AGT-38, AGS-07: a run resumed after the update, whose copy is still at
+    ~/.local/state/claude-sandbox/copilot-home/<RUN_ID>: its sessions (session-state/) are in the
+    agent service's home copy of the run, and the old place is gone."""
+    copilot(machine)
+    machine.run("--run-id", "0a1b2c").ok()
+    shutil.rmtree(sb.home / COPY, ignore_errors=True)  # the run as it was before the update
+    old = sb.home / ".local/state/claude-sandbox/copilot-home/0a1b2c"
+    shutil.rmtree(old, ignore_errors=True)
+    (old / "session-state").mkdir(parents=True)
+    (old / "session-state/s.json").write_text("the run's session")
+    done = machine.run("--resume", "0a1b2c").ok()
+    copy = sb.home / COPY
+    assert done.bind_of("/home/node/.copilot") == str(copy), done.binds
+    assert (done.while_running(copy) / "session-state/s.json").read_text() == "the run's session"
+    assert not old.exists(), "AGS-07: the old copy was not moved"
 
 
 def test_agt39_sessions_are_kept_across_starts_and_everything_else_taken_afresh(machine, sb):
@@ -170,7 +195,8 @@ def test_agt39_sessions_are_kept_across_starts_and_everything_else_taken_afresh(
     (home / "settings-a").write_text("one")
     (home / "settings-b").write_text("b")
     machine.run("--run-id", "0a1b2c").ok()
-    copy = sb.home / ".local/state/claude-sandbox/copilot-home/0a1b2c"
+    copy = sb.home / COPY
+    assert copy.is_dir(), f"AGT-38, AGS-02: no home copy of the run's at {copy}"
     (copy / "session-state").mkdir(exist_ok=True)
     (copy / "session-state/s.json").write_text("the run's session")
     (copy / "added-by-agent").write_text("x")
@@ -187,7 +213,8 @@ def test_agt39_the_sessions_go_once_the_run_is_deleted_for_good(machine, sb):
     """AGT-39 (AGT-79): the run deleted for good: its copy, sessions and all, is gone."""
     copilot(machine)
     machine.run("--run-id", "0a1b2c").ok()
-    copy = sb.home / ".local/state/claude-sandbox/copilot-home/0a1b2c"
+    copy = sb.home / COPY
+    assert copy.is_dir(), f"AGT-38, AGS-02: no home copy of the run's at {copy}"
     (copy / "session-state").mkdir(exist_ok=True)
     (copy / "session-state/s.json").write_text("the run's session")
     assert forget(sb, "0a1b2c") == []
@@ -206,7 +233,8 @@ def test_agt41_config_json_is_copied_without_any_token_comment_lines_and_all(mac
         "copilot_tokens": {"https://github.com:old": "gho_old-secret"},
         "authTokens": {"https://mcp.example.com": "mcp-secret"}}, indent=2) + "\n")
     done = machine.run("--run-id", "0a1b2c").ok()
-    seen = done.while_running(sb.home / ".local/state/claude-sandbox/copilot-home/0a1b2c")
+    seen = done.while_running(sb.home / COPY)
+    assert seen.is_dir(), f"AGT-38, AGS-02: no home copy of the run's at {sb.home / COPY}"
     text = (seen / "config.json").read_text()
     config = json.loads(text)
     assert config["theme"] == "dark"
@@ -222,7 +250,7 @@ def test_agt42_a_config_json_that_is_not_a_json_object_is_left_out_with_a_warnin
     home = sb.home / ".copilot"
     (home / "config.json").write_text(text)
     done = machine.run("--run-id", "0a1b2c").ok()
-    seen = done.while_running(sb.home / ".local/state/claude-sandbox/copilot-home/0a1b2c")
+    seen = done.while_running(sb.home / COPY)
     assert not (seen / "config.json").exists()
     warned = [line for line in done.out.splitlines() if "⚠️" in line and "config.json" in line]
     assert warned and "settings" in warned[0], done.out

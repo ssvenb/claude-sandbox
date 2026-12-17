@@ -51,13 +51,14 @@ def test_SEC_70_up_learns_the_host_keys_from_the_guest_attributes_before_any_ssh
     assert all(login.get("checked") for login in logins), logins
 
 
-def test_SEC_70_SEC_73_the_learnt_host_keys_are_kept_in_the_runs_directory(gcp):
-    """SEC-70, SEC-73: the VM's host keys, once learnt, are in the run's directory."""
+def test_SEC_70_SEC_73_the_learnt_host_keys_are_kept_as_the_runs_entries_of_the_plugin_data_service(gcp):
+    """SEC-70, SEC-73: the VM's host keys, once learnt, are among the run's entries of the plugin data service."""
     gcp.start()
     assert gcp.vm("up").returncode == 0
     blob = gcp.gce.hostkeys[0].split()[1]
-    files = [p for p in gcp.run_dir().rglob("*") if p.is_file() and not p.is_symlink()]
-    assert any(blob in p.read_text(errors="replace") for p in files), [p.name for p in files]
+    entries = gcp.entries()
+    assert any(blob in str(data) for data in entries.values()), \
+        f"SEC-73: the VM's host key is not among the run's entries of the plugin data service: {sorted(entries)}"
 
 
 # --- SEC-71: the broker's logins and `ssh vm` take those keys alone -----------------------------

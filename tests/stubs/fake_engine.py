@@ -52,7 +52,26 @@ def serve(on_create):
     path = os.path.join(tempfile.mkdtemp(prefix="engine-", dir="/tmp"), "docker.sock")  # short: AF_UNIX's 108
     server = _Server(path, Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    _serving[f"unix://{path}"] = server
     return f"unix://{path}"
+
+
+_serving: dict = {}  # each engine serving, by its DOCKER_HOST
+
+
+def stop(host: str) -> None:
+    """The engine at DOCKER_HOST `host` stopped: its socket closed and its directory gone (none: nothing)."""
+    server = _serving.pop(host, None)
+    if server is None:
+        return
+    server.shutdown()
+    server.server_close()
+    path = host.removeprefix("unix://")
+    try:
+        os.unlink(path)
+        os.rmdir(os.path.dirname(path))
+    except OSError:
+        pass
 
 
 def fake_docker_create(directory, name, body):

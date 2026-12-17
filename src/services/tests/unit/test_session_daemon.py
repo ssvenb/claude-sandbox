@@ -1,29 +1,53 @@
-"""src/services/sandbox/host/daemon.py and client.py: the sessions served on a socket and asked
-over it, the daemon in this process and its sessions held by no holder."""
+"""src/services/sandbox/host/daemon.py and client.py: the sandbox service's sessions (SBX-07) served on
+its socket and asked over it, the daemon in this process and its sessions held by no holder."""
 import base64
 import json
+import os
+import shutil
 import socket
-import sys
+import tempfile
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
+from acceptance.services import prepare
+from services.interface import wire
 from services.sandbox.host import client, daemon, sessions
 
 
 @pytest.fixture
-def served(monkeypatch, tmp_path):
+def home():
+    """A HOME (a short path: a socket's is at most 108 bytes) as install.sh leaves it for the services:
+    the environment file and the service key."""
+    path = Path(tempfile.mkdtemp(prefix="sd-", dir="/tmp"))
+    prepare(path, {"PATH": os.environ["PATH"]})
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def serve(home):
+    """The sandbox service's daemon in this process, in `home`: `.all` its sessions, `.client` the driver's."""
+    env = {"HOME": str(home), "PATH": os.environ["PATH"]}
+    served = daemon.Sandbox()
+    served.start(dict(env))
+    threading.Thread(target=served.serve, daemon=True).start()
+    served.all, served.client = served.sessions, client.Client(env=env)
+    served.client.service.wait = 0.5
+    return served
+
+
+@pytest.fixture
+def served(monkeypatch, home):
     """A daemon in this process over sessions of no holder: `served.all`, and `served.client`."""
     monkeypatch.setattr(sessions, "hold", lambda folder, argv, cwd, env=None, size=None: None)
     monkeypatch.setattr(sessions.Session, "_attach", lambda self, start, tries=100: setattr(self, "pid", 4242))
     monkeypatch.setattr(sessions.Session, "_ctl", lambda self, message: self.__dict__.setdefault("ctl", []).append(message))
     monkeypatch.setattr(daemon, "SETTLE", 0.01)
-    served = daemon.Daemon(sessions.Sessions(tmp_path / "state"))
-    served.all, served.client = served.sessions, client.Client(tmp_path / "state", spawn=False)
-    threading.Thread(target=served.serve, daemon=True).start()
+    served = serve(home)
     yield served
-    served.close()
+    served.stop()
 
 
 def say(s, *events):
@@ -65,9 +89,9 @@ def test_a_refusal_is_the_sessions_own_whoever_asks(served, monkeypatch):
         served.client.prompt(s.id, "  ")
     with pytest.raises(ValueError, match="a command is an object with its type"):
         served.client.tell(s.id, "interrupt")
-    with pytest.raises(ValueError, match="no such op"):
+    with pytest.raises(client.Failed, match="no op exec"):  # SVC-49: not sent
         served.client.call("exec")
-    with pytest.raises(ValueError, match="missing 'id'"):
+    with pytest.raises(client.Failed, match="takes other args"):
         served.client.call("get")
 
     def fail(*a, **kw):
@@ -86,19 +110,28 @@ def test_a_start_refused_for_a_lock_another_session_holds_is_a_conflict_over_the
     assert [s["id"] for s in served.client.list()] == [holder.id]
 
 
-def raw(served, line):
-    conn = served.client._dial()
-    conn.sendall(line + b"\n")
-    answer = conn.makefile("rb").readline()
-    conn.close()
-    return json.loads(answer)
+def raw(served, *lines):
+    """The answers to `lines` on one connection to the daemon's socket."""
+    conn = socket.socket(socket.AF_UNIX)
+    fd = os.open(served.dir, os.O_PATH)
+    conn.connect(f"/proc/self/fd/{fd}/{wire.SOCKET}")
+    os.close(fd)
+    with conn, conn.makefile("rb") as f:
+        out = []
+        for line in lines:
+            conn.sendall(line + b"\n")
+            out.append(json.loads(f.readline()))
+        return out
 
 
-def test_a_request_that_is_none_is_answered_with_why(served):
-    assert raw(served, b"not json")["error"]["kind"] == "ValueError"
-    assert "speaks version 1" in raw(served, b'{"v": 2, "op": "list"}')["error"]["message"]
-    assert "args are an object" in raw(served, b'{"v": 1, "op": "list", "args": []}')["error"]["message"]
-    assert raw(served, b'{"v": 1, "op": "list"}') == {"ok": []}
+def test_the_sessions_ops_are_the_drivers_alone(served, home):
+    """SBX-07, SVC-27: a run's plugin (a valid token) calling list is refused, naming it and the op."""
+    hello = b'{"v": 1, "op": "hello", "args": {}}'
+    token = wire.sign("plugin:p@0a1b2c-00000000", (home / wire.STATE / wire.KEY).read_bytes())
+    said = raw(served, hello, json.dumps({"v": 1, "op": "list", "args": {}, "token": token}).encode())[1]
+    assert said["error"]["kind"] == "refused" and "plugin:p@0a1b2c-00000000 may not call list" in said["error"]["message"]
+    assert raw(served, hello, b'{"v": 1, "op": "list"}')[1] == {"ok": []}
+    assert raw(served, b'{"v": 1, "op": "list"}')[0]["error"]["kind"] == "bad_request"  # hello first (SVC-15)
 
 
 def test_an_attached_client_gets_the_conversation_then_each_event_until_it_ends(served):
@@ -137,16 +170,6 @@ def test_a_client_that_hangs_up_is_let_go_of_at_once(served):
     until(lambda: not s.listeners and not served.all.watchers)
 
 
-def test_pings_keep_a_quiet_stream_and_are_not_the_clients_to_see(served, monkeypatch):
-    monkeypatch.setattr(daemon, "PING", 0.02)
-    _, s = started(served)
-    stream = iter(served.client.attach(s.id))
-    next(stream)
-    time.sleep(0.1)  # several pings' worth
-    say(s, {"type": "notice", "text": "after a while"})
-    assert next(stream) == {"event": {"type": "notice", "text": "after a while"}}
-
-
 def test_a_watcher_gets_every_summary_then_each_change_gathered_and_what_went(served):
     told, s = started(served)
     watching = iter(served.client.watch())
@@ -177,82 +200,64 @@ def test_a_stopped_session_is_stopped_and_a_removed_one_forgotten(served, monkey
     assert served.client.remove(s.id) == {} and served.client.list() == [] and not s.dir.exists()
 
 
-def test_hello_says_which_code_the_daemon_is(served):
+def test_hello_names_the_sandbox_service(served):
     hello = served.client.call("hello")
-    assert hello == {"v": 1, "stamp": daemon.stamp(), "pid": daemon.os.getpid()}
+    assert hello["service"] == "sandbox" and hello["v"] == 1 and hello["ops"]["attach"]["stream"] is True
 
 
-def test_a_daemon_leaves_its_socket_and_saves_what_it_knows_as_it_closes(served):
+def test_a_daemon_saves_what_it_knows_as_it_stops(served):
     _, s = started(served)
     s.title = "Kept"
-    served.close()
-    assert not (served.dir / daemon.SOCKET).exists()
+    served.stop()
     assert json.loads((s.dir / "state.json").read_text())["title"] == "Kept"
-    with pytest.raises(client.Failed, match="no session daemon answers"):
+    with pytest.raises(client.Failed, match="systemctl --user status claude-sandbox-sandbox.service"):
         served.client.list()
-    served.close()  # twice is once
+    served.stop()  # twice is once
 
 
-def test_a_daemon_takes_the_place_of_a_socket_one_left_behind(tmp_path):
-    folder = tmp_path / "state"
-    folder.mkdir()
+def test_a_daemon_takes_the_place_of_a_socket_one_left_behind(home):
+    folder = home / wire.STATE / "sessions"
+    folder.mkdir(mode=0o700)
     stale = socket.socket(socket.AF_UNIX)
-    stale.bind(str(folder / daemon.SOCKET))
+    stale.bind(str(folder / wire.SOCKET))
     stale.close()  # its file stays, nobody listens
-    d = daemon.Daemon(sessions.Sessions(folder))
-    threading.Thread(target=d.serve, daemon=True).start()
-    assert client.Client(folder, spawn=False).list() == []
-    assert (folder / daemon.SOCKET).stat().st_mode & 0o777 == 0o600  # yours alone
-    d.close()
+    d = serve(home)
+    try:
+        assert d.client.list() == []
+        assert (folder / wire.SOCKET).stat().st_mode & 0o777 == 0o600  # yours alone
+    finally:
+        d.stop()
 
 
-def test_an_idle_daemon_leaves_once_nothing_runs_and_nobody_asks(monkeypatch, tmp_path):
-    monkeypatch.setattr(sessions, "hold", lambda folder, argv, cwd, env=None, size=None: None)
-    monkeypatch.setattr(sessions.Session, "_attach", lambda self, start, tries=100: setattr(self, "pid", 4242))
-    d = daemon.Daemon(sessions.Sessions(tmp_path / "state"), idle=0.1)
-    thread = threading.Thread(target=d.serve, daemon=True)
-    thread.start()
-    c = client.Client(tmp_path / "state", spawn=False)
-    s = d.sessions.get(c.start(argv=["x"], cwd="/")["session"]["id"])
-    time.sleep(0.4)
-    assert c.list()  # something runs: it stays
-    with d.sessions.lock:
-        s._end(0)
-    watching = c.watch()
-    time.sleep(0.4)
-    assert c.list()  # somebody watches: it stays
-    watching.close()
-    thread.join(5)
-    assert not thread.is_alive() and d.closing.is_set()
+def test_a_session_daemon_of_before_the_service_gives_way_to_it(home):
+    """INST-142: a session daemon a client started (before the sandbox service's unit) is asked to
+    leave as the service starts at its socket; its sessions run on, for the service to take back."""
+    folder = home / wire.STATE / "sessions"
+    folder.mkdir(mode=0o700)
+    old = socket.socket(socket.AF_UNIX)
+    old.bind(str(folder / wire.SOCKET))
+    old.listen(4)
+    asked = []
 
-
-def test_a_main_without_its_folder_says_how_it_is_called(capsys):
-    assert daemon.main([]) == 2 and "usage: daemon.py DIR" in capsys.readouterr().err
-
-
-def test_a_daemon_that_went_as_it_was_asked_is_asked_once_more(served, monkeypatch):
-    """Regression: a daemon killed that moment still took the connection, and the request failed
-    (connection reset) instead of reaching the daemon started in its place."""
-    c = client.Client(served.dir)
-    c.checked = True
-    real, dialled = c._connect, []
-
-    def dying():
-        conn = real()
-        dialled.append(conn)
-        if len(dialled) == 1:
-            conn.close()  # the first answers nothing: sending on it fails
-        return conn
-    monkeypatch.setattr(c, "_connect", dying)
-    assert c.list() == [] and len(dialled) == 2
-    dialled.clear()
-    monkeypatch.setattr(c, "_connect", lambda: (_ for _ in ()).throw(ConnectionRefusedError("gone")))
-    with pytest.raises(client.Failed, match="the session daemon: .*gone"):
-        c.list()
-    quiet = client.Client(served.dir, spawn=False)  # one that starts none says so at once
-    served.close()
-    with pytest.raises(client.Failed):
-        quiet.list()
+    def answer():
+        while True:
+            try:
+                conn, _ = old.accept()
+            except OSError:
+                return
+            with conn, conn.makefile("rb") as f:
+                op = json.loads(f.readline())["op"]
+                asked.append(op)
+                conn.sendall(json.dumps({"ok": {"v": 1, "stamp": "1", "pid": 1} if op == "hello" else {}}).encode() + b"\n")
+            if op == "shutdown":
+                old.close()
+                return
+    threading.Thread(target=answer, daemon=True).start()
+    d = serve(home)
+    try:
+        assert asked == ["hello", "shutdown"] and d.client.list() == []
+    finally:
+        d.stop()
 
 
 def test_a_terminal_session_is_attached_to_both_ways(served):
@@ -296,20 +301,9 @@ def test_a_daemon_that_closes_hangs_up_on_whoever_is_attached(served):
     stream = served.client.attach(s.id)
     messages = iter(stream)
     next(messages)
-    served.close()
+    served.stop()
     assert list(messages) == []  # it ends, without a word: what the session prints from here on is its holder's to keep
     until(lambda: not s.listeners)
-
-
-def test_a_daemon_that_gives_up_at_its_start_is_a_failure_saying_what_it_said_at_once(tmp_path):
-    class GivesUp(client.Client):
-        def _command(self, script):
-            return [sys.executable, "-c", "import sys; print('earlier', flush=True); sys.exit('❌ session daemon: it will not')"]
-    began = time.monotonic()
-    with pytest.raises(client.Failed) as failed:
-        GivesUp(tmp_path / "sessions").list()
-    assert str(failed.value) == f"the session daemon did not start: ❌ session daemon: it will not (see {tmp_path / 'sessions/daemon.log'})"
-    assert time.monotonic() - began < client.STARTING  # not the whole wait
 
 
 def gated(monkeypatch):
@@ -341,7 +335,7 @@ def test_a_daemon_that_closes_hands_on_the_keys_its_client_already_sent(served, 
     assert stream.send(key(b"a")) and stream.send(key(b"b")) and stream.send({"size": [40, 120]}) and stream.send(key(b"c"))
     assert typing.wait(5)  # "a" is being typed, the rest unread
     threading.Timer(0.2, go.set).start()
-    served.close()
+    served.stop()
     assert s.ctl == [key(b"a"), key(b"b"), {"size": [40, 120]}, key(b"c")]  # all of it, in order, once, before it closed
     assert list(messages) == []  # and its client is hung up on, to attach to the next daemon
 
@@ -355,13 +349,13 @@ def test_what_a_client_sends_once_the_daemon_is_closing_fails_to_be_sent_again(s
     next(iter(stream))
     assert stream.send(key(b"a"))
     assert typing.wait(5)
-    closing = threading.Thread(target=served.close)
+    closing = threading.Thread(target=served.stop)
     closing.start()
     went = 0
     while stream.send(key(b"z")):  # until the daemon takes no more, while it still drains what it has
         went += 1
         assert went < 10000 and closing.is_alive()
-    assert closing.is_alive() and not served.closed.is_set()  # it failed while the connection was still open
+    assert closing.is_alive()  # it failed while the connection was still open
     go.set()
     closing.join(5)
     assert s.ctl == [key(b"a")] + [key(b"z")] * went

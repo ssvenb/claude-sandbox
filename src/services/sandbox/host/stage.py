@@ -1,10 +1,11 @@
-"""A run's host stage, in the run's own process: one Python process, no shell, alive as long as the
+"""A run's host stage, in the run's job (SBX-01): one Python process, no shell, alive as long as the
 run is. Whoever composes a run (the driver interface, layer 5) runs its hooks (an agent.py's and the
-plugin.py ones', SEC-29) with the stage's spec (spec.py's Spec: what they hand the sandbox), then
-what they left for after every host stage (after_host_stages), and once the run's container is gone
-(or the run failed, or was interrupted) has the stage finish(): its exit hooks run, once each.
+plugin.py ones', SEC-29) with the stage's spec (spec.py's Spec, or in the run's job the RemoteSpec
+whose helpers are the sandbox service's ops: what they hand the sandbox), then what they left for
+after every host stage (after_host_stages), and once the run's container is gone (or the run failed,
+or was interrupted) has the stage finish(): its exit hooks run, once each.
 
-    stage = Stage(env)
+    stage = Stage(env, spec)
     try:
         ...the hooks, with stage.spec...
         stage.after_host_stages()
@@ -46,9 +47,9 @@ def with_python(env: dict) -> dict:
 class Stage:
     """A run's host stage: its environment (`env`, what its hooks are handed) and its one spec."""
 
-    def __init__(self, env: dict):
+    def __init__(self, env: dict, spec: Spec | None = None):
         self.env = dict(env)
-        self.spec = Spec()
+        self.spec = spec if spec is not None else Spec()
         self._finished = False
 
     def after_host_stages(self) -> None:

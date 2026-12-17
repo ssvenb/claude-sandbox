@@ -48,11 +48,40 @@ class Probe(Service):
             lambda call, text, n=1: {"text": text * n, "caller": call.caller.identity, "run": call.run.id})
         self.op("poll_only", callers=("poll",))(lambda call: call.caller.identity)
         self.op("count", args={"to": "integer"}, callers=("driver",), stream=True)(self.count)
+        self.op("hand", callers=("driver",))(self.hand)
+        self.op("take", args={"text": "string"}, callers=("driver",))(self.take)
+        self.op("echoes", callers=("driver",), stream=True)(self.echoes)
 
     def count(self, call, to):
         yield 0
         for i in range(1, to + 1):
             yield i
+
+    def hand(self, call):
+        """A pipe's read end handed, "handed" in it."""
+        r, w = os.pipe()
+        os.write(w, b"handed")
+        os.close(w)
+        return wire.Handed("here", [r])
+
+    def take(self, call, text):
+        """`text` written to the descriptor that came with the request, which it keeps (and closes)."""
+        fd = call.fds.pop(0)
+        os.write(fd, text.encode())
+        os.close(fd)
+        return len(call.fds)
+
+    def echoes(self, call):
+        """What its client sends after the request, each line an event, until it says "stop"."""
+        import queue
+        q = queue.Queue()
+        call.said = q.put
+        yield "ready"
+        while True:
+            said = q.get(timeout=10)
+            if said == "stop":
+                return
+            yield said
 
     def closing(self, run):
         self.closed_runs.append(run.id)
@@ -275,6 +304,96 @@ def test_the_client_sends_nothing_for_an_op_hello_does_not_list_with_those_args(
     for op, args in (("nope", {}), ("count", {"to": "x"}), ("count", {}), ("count", {"to": 1, "more": 2})):
         with pytest.raises(Error, match=rf"probe service.*{op}"):
             client.call(op, **args)
+
+
+def test_descriptors_go_with_a_request_and_with_an_answer(served):
+    """A request's descriptors reach its op (those it does not take closed), and an answer's the
+    client (SCM_RIGHTS beside the line)."""
+    client = Client("probe", None, served.env)
+    value, fds = client.exchange("hand", {})
+    assert value == "here" and len(fds) == 1
+    with os.fdopen(fds[0], "rb") as f:
+        assert f.read() == b"handed"
+    r, w = os.pipe()
+    try:
+        assert client.exchange("take", {"text": "taken"}, [w])[0] == 0
+    finally:
+        os.close(w)
+    assert os.read(r, 100) == b"taken"
+    os.close(r)
+
+
+def fds_open() -> int:
+    return len(os.listdir("/proc/self/fd"))
+
+
+def test_no_call_or_stream_leaves_a_descriptor_open_in_the_client(served):
+    """Calls whose answers hand descriptors (the caller's to close), streams read to their end, dropped
+    half-read or never read, and refused calls: the client holds no descriptor of theirs after."""
+    import gc
+    client = Client("probe", None, served.env)
+    client.call("ping")
+    gc.collect()
+    before = fds_open()
+    for _ in range(20):
+        _, fds = client.exchange("hand", {})
+        for fd in fds:
+            os.close(fd)
+        list(client.stream("count", to=2))  # to its end
+        half = iter(client.stream("count", to=5))
+        next(half), next(half)  # dropped half-read
+        del half
+        client.stream("count", to=1)  # never read
+        with client.stream("count", to=3):
+            pass
+        with pytest.raises(Error):
+            client.call("echo", text="x")  # refused: the driver may not call it
+    gc.collect()
+    time.sleep(0.2)
+    assert fds_open() <= before
+
+
+def test_descriptors_no_op_takes_are_closed_by_the_server(served):
+    """Descriptors sent with a request whose op takes none (or with one it refuses) are closed by the
+    service once it has answered, none kept per call."""
+    client = Client("probe", None, served.env)
+    client.call("ping")
+    before = fds_open()
+    for _ in range(20):
+        r, w = os.pipe()
+        client.exchange("ping", {}, [w])
+        with pytest.raises(Error):
+            client.exchange("nope", {}, [r])  # not listed by its hello: nothing sent, the caller's still
+        os.close(r)
+        os.close(w)
+    time.sleep(0.2)
+    assert fds_open() <= before
+
+
+def test_a_stream_takes_what_its_client_sends_after_its_request(served):
+    """A stream op that sets `said` is handed each line its client sends (SVC-17's events after it)."""
+    stream = Client("probe", None, served.env).stream("echoes")
+    messages = iter(stream)
+    assert next(messages) == {"ok": "ready"}
+    assert stream.send({"in": "a"}) and stream.send("b")
+    assert next(messages) == {"event": {"in": "a"}} and next(messages) == {"event": "b"}
+    stream.send("stop")
+    assert next(messages) == {"end": True}
+
+
+def test_a_detached_job_runs_on_with_the_descriptors_it_was_given(monkeypatch, tmp_path):
+    """A run's job (start): its own session, the given standard output, left to run."""
+    monkeypatch.setattr(jobs, "scopes", lambda environ=None: None)
+    out = tmp_path / "out"
+    with open(out, "wb") as f:
+        pid, unit = jobs.start(job("import os; print(os.getsid(0) == os.getpid(), os.environ['SANDBOX_SERVICE_TOKEN'])"),
+                               {"PATH": os.environ["PATH"]}, "agent:a@r.mac", f.fileno(), f.fileno())
+    assert unit is None
+    for _ in range(100):
+        if started(pid) is None and out.read_text():
+            break
+        time.sleep(0.05)
+    assert out.read_text() == "True agent:a@r.mac\n"
 
 
 def test_a_service_that_does_not_answer_fails_naming_it_and_its_unit(home):

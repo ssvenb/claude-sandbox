@@ -9,6 +9,7 @@ import sys
 import time
 
 import pytest
+from acceptance.services import ask
 from support.harness import REPO, load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
@@ -137,15 +138,14 @@ enabled = [p for p in plugins.discover(root) if p.name == "gcp-vm"]
 stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=sys.argv[2], enabled=["gcp-vm"], resume="0")
 loaded = {p.name: api.load(p, root) for p in enabled}
 stage = Stage(stage_env)
-try:  # the run opened on the credentials service (open_run, SVC-34), its tokens and credentials the service's
-    from interfaces.driver.host import views
-    from interfaces.driver.host.credentials import RunCredentials
-except ImportError:  # a checkout whose token interface is still in-process
-    api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env, api.tokens_of(loaded, root, stage.env, without_role=False))
-else:
-    credentials = RunCredentials(stage, None, loaded, views.JOB)
-    credentials.open()
-    api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env)
+# The run opened on the services gcp-vm's start needs, as the tests' in-process stage opens it
+# (support/stages.py): the credentials service (its agent key), the plugin data service (its keys,
+# broker.json, broker.log: SEC-73, DATA-10) and the sandbox service (its socket: SEC-82, SBX-06),
+# this process being the run's, whose end the broker notices (VM-81).
+sys.path.insert(0, sys.argv[3])
+from support.stages import on_the_service
+on_the_service(stage, None, loaded)
+api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env)
 stage.after_host_stages()
 print("staged", flush=True)
 time.sleep(600)
@@ -157,7 +157,8 @@ def test_VM_81_the_broker_finds_within_10_s_that_the_runs_process_is_gone(gcp, s
     script, agent = sb.tmp / "run.py", sb.tmp / "agent-dir"
     script.write_text(RUN)
     agent.mkdir()
-    run = subprocess.Popen([sys.executable, str(script), str(REPO / "src"), str(agent)], stdout=subprocess.PIPE,
+    run = subprocess.Popen([sys.executable, str(script), str(REPO / "src"), str(agent), str(REPO / "tests")],
+                           stdout=subprocess.PIPE,
                            text=True, env=sb._env(gcp.settings()))
     try:
         next(line for line in run.stdout if line.startswith("staged"))
@@ -206,10 +207,20 @@ def test_VM_83_a_starting_broker_deletes_this_hosts_vms_whose_run_has_no_broker(
 
 # --- VM-84: a resumed run's VM ------------------------------------------------------------------
 
-def files(directory):
-    """Each file's content under the run's directory, but the broker's log, its pid and the socket."""
-    return {p: p.read_bytes() for p in directory.rglob("*")
-            if p.is_file() and not p.is_symlink() and p.name not in ("broker.log", "broker.pid")}
+NOT_KEYS = ("broker.log", "broker.json", "items")  # the run's entries that are no keys: its log, its broker, its chip
+
+
+def keys(gcp) -> dict:
+    """gcp-vm's entries of the run in the plugin data service, but its log, its broker and its chip."""
+    return {k: data for k, data in gcp.entries().items() if k not in NOT_KEYS}
+
+
+def remove(gcp, *entries):
+    """The run's entries removed from the plugin data service, as gcp-vm's polling job may (DATA-05)."""
+    run = gcp.service_run()
+    for key in entries:
+        said = ask(gcp.sb.home, "remove", {"scope": "run", "key": key, "run": run}, "plugin:gcp-vm")
+        assert isinstance(said, dict) and "ok" in said, f"DATA-05: removing {run}'s {key}: {said}"
 
 
 def test_VM_84_a_resumed_run_keeps_its_running_vm_and_its_host_keys(gcp):
@@ -240,29 +251,27 @@ def test_VM_84_a_resumed_runs_vm_that_is_not_running_is_deleted(gcp):
 
 
 def test_VM_84_a_resumed_runs_vm_whose_ssh_keys_are_gone_is_deleted(gcp):
-    """VM-84: the run's SSH keys no longer in the run's directory."""
+    """VM-84: the run's SSH keys no longer among the run's entries of the plugin data service."""
     gcp.start()
-    keys = files(gcp.run_dir())
-    assert keys, "the run's directory holds no SSH keys"
+    ssh_keys = keys(gcp)
+    assert ssh_keys, f"VM-84: the run's entries hold no SSH keys: {sorted(gcp.entries())}"
     up(gcp)
     gcp.kill_broker()
-    for path in keys:
-        path.unlink(missing_ok=True)
+    remove(gcp, *ssh_keys)
     gcp.start()
     assert gcp.until(lambda: any(NAME in d for d in gcp.gce.deletes()), 10)
     assert gcp.status() == {"vm": None}
 
 
 def test_VM_84_a_resumed_runs_vm_whose_host_keys_are_gone_is_deleted(gcp):
-    """VM-84: the VM's host keys from its creation no longer in the run's directory."""
+    """VM-84: the VM's host keys from its creation no longer among the run's entries of the plugin data service."""
     gcp.start()
-    before = files(gcp.run_dir())
+    before = keys(gcp)
     up(gcp)
-    learnt = [p for p, content in files(gcp.run_dir()).items() if before.get(p) != content]
-    assert learnt, "`vm up` kept no host keys in the run's directory"
+    learnt = [k for k, data in keys(gcp).items() if before.get(k) != data]
+    assert learnt, f"VM-84: `vm up` kept no host keys among the run's entries: {sorted(gcp.entries())}"
     gcp.kill_broker()
-    for path in learnt:
-        path.unlink()
+    remove(gcp, *learnt)
     gcp.start()
     assert gcp.until(lambda: any(NAME in d for d in gcp.gce.deletes()), 10), "kept without its host keys"
     assert gcp.status() == {"vm": None}

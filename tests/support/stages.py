@@ -13,10 +13,14 @@ import tempfile
 from interfaces.agent.host import agents
 from interfaces.driver.host import stages, views
 from interfaces.driver.host.credentials import RunCredentials, service_run
-from interfaces.driver.host.plugin_data import RunPluginData
+from interfaces.driver.host.plugin_data import RunAgent, RunPluginData
 from interfaces.plugin.host import api, plugins
 from common.host import Die
+from services.agent.host import service as agent_service
+from services.interface.client import Error, sign
 from services.plugin_data.host.client import SERVICE as DATA
+from services.sandbox.host import spec as spec_module
+from services.sandbox.host.client import RunSandbox
 from services.sandbox.host.stage import Stage
 
 
@@ -58,47 +62,85 @@ def run(env: dict, *, plugin_names=(), home=False, host=False, during=None):
 
 
 def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:
-    """The run on the credentials service and the plugin data service, as runs.py has it
-    (credentials.py's RunCredentials, plugin_data.py's RunPluginData: `.data` of what this returns),
-    with its id on the services as runs.py names it (its RUN_ID and a digest of its project file, or
-    of the directory it was started in); but opened on each only once a hook needs it (its
-    put_credential, token, has_token; its run.data, its token_fd): a stage that needs neither runs
-    without them, its spec without /run/credentials; and its timed credentials are not minted (a real
-    run's are: runs.py, the acceptance tests). Where no daemon of the service answers in the stage's
-    HOME (a unit test's), one is started there for the stage, as install.sh and systemd would have it
-    answer (acceptance/services.py), and stopped with it."""
+    """The run on the credentials service, the plugin data service, the agent service and the sandbox
+    service, as runs.py has it (credentials.py's RunCredentials, plugin_data.py's RunPluginData and
+    RunAgent: `.data`, `.agent` of what this returns; the sandbox service's run without a job: this
+    process is the run's job), with its id on the services as runs.py names it (its RUN_ID and a
+    digest of its project file, or of the directory it was started in); but opened on each only once a
+    hook needs it (its put_credential, token, has_token; its run.data, its token_fd; what it says to or
+    of the agent, the agent's home copy; its pass_socket): a stage that needs none runs without them,
+    its spec without /run/credentials; and its timed credentials are not minted (a real run's are:
+    runs.py, the acceptance tests). Where no daemon of a service answers in the stage's HOME (a unit
+    test's), one is started there for the stage, as install.sh and systemd would have it answer
+    (acceptance/services.py), and stopped with it."""
     run = service_run(stage.env["RUN_ID"], stage.env.get("PROJECT_CONFIG_FILE") or os.getcwd())
     credentials = RunCredentials(stage, agent_api, loaded, views.JOB, run)
     credentials.daemon = None
     data = credentials.data = RunPluginData(stage, run)
     data.daemon = None
+    agent = credentials.agent = RunAgent(stage, run)
+    agent.daemon = None
+    sandbox = credentials.sandbox = Opened(RunSandbox(None, stage.env), run, stage.env)
+    sandbox.daemon = None
 
-    def opener():
-        if credentials.opened is None and credentials.daemon is None:
-            credentials.daemon = ensure_daemon(stage.env)
-        credentials.open()
+    def opening(service, name):
+        def opener():
+            if service.opened is None and service.daemon is None:
+                service.daemon = ensure_daemon(stage.env, name)
+            service.open()
+        return opener
+    stage.spec.state[api.OPEN] = opening(credentials, "credentials")
+    stage.spec.state[api.DATA_OPEN] = opening(data, DATA)
+    stage.spec.state[agent_service.OPEN] = opening(agent, "agent")
+    open_sandbox = opening(sandbox, "sandbox")
 
-    def data_opener():
-        if data.opened is None and data.daemon is None:
-            data.daemon = ensure_daemon(stage.env, DATA)
-        data.open()
-    stage.spec.state[api.OPEN] = opener
-    stage.spec.state[api.DATA_OPEN] = data_opener
+    def sandbox_client(identity):
+        open_sandbox()
+        return RunSandbox(sign(identity, stage.env), stage.env)
+    stage.spec.state[spec_module.SANDBOX] = sandbox_client
     return credentials
+
+
+class Opened:
+    """A run opened on the sandbox service as runs.py opens it, but without its job (this process is
+    the run's job): what pass_socket asks the service for."""
+
+    def __init__(self, service, run: str, env: dict):
+        self.service, self.run, self.env, self.opened = service, run, env, None
+
+    def open(self):
+        if self.opened is None:
+            try:
+                self.opened = self.service.open_run(self.run, os.getpid(), self.env)
+            except Error as e:
+                raise Die(e.message) from None
+        return self.opened
+
+    def close(self):
+        if self.opened is not None:
+            try:
+                self.service.close_run(self.run)
+            except Error:
+                pass
+
+
+# Each service: (its name on the wire, its directory, its folder in src/services).
+SERVICES = {"credentials": ("credentials", "credentials", "credentials"), DATA: (DATA, DATA, None),
+            "agent": ("agent", "agent", "agent"), "sandbox": ("sandbox", "sessions", "sandbox")}
 
 
 def ensure_daemon(env: dict, name: str = "credentials"):
     """A daemon of the service `name` answering in `env`'s HOME: None where one does, else the one started."""
     from acceptance.services import Daemon, data_folder, prepare
-    from services.interface.client import Client, Error
+    from services.interface.client import Client, Error as ClientError
+    service, directory, folder = SERVICES[name]
     try:
-        Client(name, None, env, wait=0).hello()
+        Client(service, None, env, wait=0).hello()
         return None
-    except Error:
+    except ClientError:
         pass
     prepare(env["HOME"], env)
-    folder = data_folder() if name == DATA else name
-    return Daemon(env["HOME"], {**os.environ, **env}, name=name, folder=folder).start()
+    return Daemon(env["HOME"], {**os.environ, **env}, name=directory, folder=folder or data_folder()).start()
 
 
 def minted(stage, credentials) -> None:
@@ -111,14 +153,23 @@ def finished(stage, credentials) -> None:
     try:
         stage.finish()
     finally:
-        if credentials is not None:
-            for service in (credentials, getattr(credentials, "data", None)):
-                if service is None:
-                    continue
-                service.close()
-                if getattr(service, "daemon", None) is not None:
-                    service.daemon.stop()
-                    service.daemon = None
+        closed(credentials)
+
+
+def closed(credentials) -> None:
+    """The run closed on every service it was opened on (SVC-35), as runs.py closes it once its
+    job's exit hooks ran, and the daemons started for it stopped."""
+    if credentials is None or getattr(credentials, "closed", False):
+        return  # once: a stage the test finished is closed on the services already, their daemons stopped
+    credentials.closed = True
+    for service in (getattr(credentials, "sandbox", None), credentials, getattr(credentials, "data", None),
+                    getattr(credentials, "agent", None)):
+        if service is None:
+            continue
+        service.close()
+        if getattr(service, "daemon", None) is not None:
+            service.daemon.stop()
+            service.daemon = None
 
 
 class _Captured:

@@ -241,6 +241,10 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     daemon = request.getfixturevalue("credentials_service")
     if daemon is not None:  # the credentials daemon (its service key) in the HOME these tests run with
         daemon.extra.update({n: os.environ[n] for n in ("HOME", "SANDBOX_SETTINGS_DIR", "GITHUB_API_URL")})
+        # Answering before this fixture connects to HOME's session daemon (the sandbox service's,
+        # INST-142), not only once the test's body runs: else the delegation service's first call
+        # waits out the client's 10 s for a service that does not answer (SVC-08).
+        daemon.start(wait=True)
 
     w = types.SimpleNamespace(github=gh, answers=[])
     w.group = {"plugins": {"github": {"enabled": True}, "git-workspace": {"branchPrefix": PREFIX},
@@ -260,7 +264,9 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     w.write = write
     write()
 
-    held = sessions.connect(sb.tmp / "sessions")
+    # The session daemon of HOME (INST-141), which no process of the sandbox starts (INST-142): the sandbox
+    # service's, which the autouse fixture starts in this HOME where the checkout declares it.
+    held = sessions.connect()
     service = main.Service(held, short_tmp)
     control = main.Control(str(short_tmp / delegation.SERVICE), service)
     threading.Thread(target=control.serve_forever, daemon=True).start()

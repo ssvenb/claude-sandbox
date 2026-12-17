@@ -114,8 +114,11 @@ def test_deepseeks_home_is_kept_per_run_and_forgotten_with_it(proxied):
     file = auth_file(sb, {"ds": {"type": "api-key", "key": "k"}})
     state = sb.tmp / "state"
     run = deepseek(sb, DEEPSEEK_AUTH="ds", SANDBOX_SETTINGS_DIR=file.parent, XDG_STATE_HOME=state).ok()
+    copy = sb.home / ".local/state/claude-sandbox/agent/homes/deepseek/abc123"  # the agent service's (AGS-02)
+    assert f"{copy}:/home/node/.dsh" in run.mounts and copy.is_dir()
+    # One it kept itself before the agent service did, never moved there: forget_run removes it.
     homes = state / "claude-sandbox/deepseek-home"
-    assert f"{homes}/abc123:/home/node/.dsh" in run.mounts
+    (homes / "abc123").mkdir(parents=True)
     (homes / "def456").mkdir()  # another run's
     # AGT-79: agent.py's forget_run, as the driver interface runs it (the agent interface's hooks.py).
     subprocess.run([sys.executable, str(REPO / "src/interfaces/agent/host/hooks.py"), str(REPO / "agents/deepseek"),

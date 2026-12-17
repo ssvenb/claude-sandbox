@@ -172,12 +172,25 @@ def scope():
     return scoped[0]
 
 
+def holder_scope():
+    """What starts a session's holder outside the sandbox service's unit: a systemd scope of its own
+    of the user's systemd, where that answers (the service interface's job runner asks it once), so
+    that a stop or restart of the unit ends no session (SVC-38); nothing where there is no systemd."""
+    from services.interface.server import jobs
+    words = jobs.scopes()
+    return list(words) if words else []
+
+
 def hold(folder, argv, cwd, env=None, size=None):
     """Starts a session's process under holder.py, which outlives this daemon, in a scope of its
     own: on pipes, or with `size` (rows, columns) on a terminal of its own."""
     terminal = ["--pty", f"{size[0]}x{size[1]}"] if size else []
+    words = holder_scope()
+    if words:  # systemd-run's, to reach the user's systemd: the session's own where it has them
+        from services.interface.server import jobs
+        env = {**jobs.bus(), **(os.environ if env is None else env)}
     with open(folder / "log", "ab") as log:  # what the holder itself says, should it fail
-        subprocess.Popen(scope() + [sys.executable, str(HOLDER), str(folder), *terminal, "--", *argv], cwd=cwd, env=env,
+        subprocess.Popen(words + [sys.executable, str(HOLDER), str(folder), *terminal, "--", *argv], cwd=cwd, env=env,
                          start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
 
 

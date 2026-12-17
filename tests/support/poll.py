@@ -251,3 +251,9 @@ class Served:
     def stop(self):
         """The service leaves (as one stopped, or killed, would); none answers until start()."""
         self.daemon.stop()
+
+
+def leave(env):
+    """What a test did before part 4 to have a polling service a server under test started leave:
+    now no client starts one (POLL-01), so there is none of a client's to stop; a test's own
+    (Daemon, Served, acceptance.services' service_daemon) is stopped by the test."""

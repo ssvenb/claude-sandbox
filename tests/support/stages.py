@@ -13,10 +13,11 @@ import tempfile
 from interfaces.agent.host import agents
 from interfaces.driver.host import stages, views
 from interfaces.driver.host.credentials import RunCredentials, service_run
-from interfaces.driver.host.plugin_data import RunAgent, RunPluginData
+from interfaces.driver.host.plugin_data import RunAgent, RunCredentialProxy, RunPluginData
 from interfaces.plugin.host import api, plugins
 from common.host import Die
 from services.agent.host import service as agent_service
+from services.credproxy.host import serve as credproxy
 from services.interface.client import Error, sign
 from services.plugin_data.host.client import SERVICE as DATA
 from services.sandbox.host import spec as spec_module
@@ -62,13 +63,13 @@ def run(env: dict, *, plugin_names=(), home=False, host=False, during=None):
 
 
 def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:
-    """The run on the credentials service, the plugin data service, the agent service and the sandbox
-    service, as runs.py has it (credentials.py's RunCredentials, plugin_data.py's RunPluginData and
-    RunAgent: `.data`, `.agent` of what this returns; the sandbox service's run without a job: this
+    """The run on the credentials service, the plugin data service, the agent service, the credential
+    proxy and the sandbox service, as runs.py has it (credentials.py's RunCredentials, plugin_data.py's
+    RunPluginData, RunAgent and RunCredentialProxy: `.data`, `.agent`, `.credproxy` of what this returns; the sandbox service's run without a job: this
     process is the run's job), with its id on the services as runs.py names it (its RUN_ID and a
     digest of its project file, or of the directory it was started in); but opened on each only once a
     hook needs it (its put_credential, token, has_token; its run.data, its token_fd; what it says to or
-    of the agent, the agent's home copy; its pass_socket): a stage that needs none runs without them,
+    of the agent, the agent's home copy; its credential_proxy_serve; its pass_socket): a stage that needs none runs without them,
     its spec without /run/credentials; and its timed credentials are not minted (a real run's are:
     runs.py, the acceptance tests). Where no daemon of a service answers in the stage's HOME (a unit
     test's), one is started there for the stage, as install.sh and systemd would have it answer
@@ -82,6 +83,8 @@ def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:
     agent.daemon = None
     sandbox = credentials.sandbox = Opened(RunSandbox(None, stage.env), run, stage.env)
     sandbox.daemon = None
+    proxy = credentials.credproxy = RunCredentialProxy(stage, run, views.JOB)
+    proxy.daemon = None
 
     def opening(service, name):
         def opener():
@@ -92,6 +95,7 @@ def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:
     stage.spec.state[api.OPEN] = opening(credentials, "credentials")
     stage.spec.state[api.DATA_OPEN] = opening(data, DATA)
     stage.spec.state[agent_service.OPEN] = opening(agent, "agent")
+    stage.spec.state[credproxy.OPEN] = opening(proxy, "credproxy")
     open_sandbox = opening(sandbox, "sandbox")
 
     def sandbox_client(identity):
@@ -126,7 +130,8 @@ class Opened:
 
 # Each service: (its name on the wire, its directory, its folder in src/services).
 SERVICES = {"credentials": ("credentials", "credentials", "credentials"), DATA: (DATA, DATA, None),
-            "agent": ("agent", "agent", "agent"), "sandbox": ("sandbox", "sessions", "sandbox")}
+            "agent": ("agent", "agent", "agent"), "sandbox": ("sandbox", "sessions", "sandbox"),
+            "credproxy": ("credproxy", "credproxy", "credproxy")}
 
 
 def ensure_daemon(env: dict, name: str = "credentials"):
@@ -163,7 +168,7 @@ def closed(credentials) -> None:
         return  # once: a stage the test finished is closed on the services already, their daemons stopped
     credentials.closed = True
     for service in (getattr(credentials, "sandbox", None), credentials, getattr(credentials, "data", None),
-                    getattr(credentials, "agent", None)):
+                    getattr(credentials, "agent", None), getattr(credentials, "credproxy", None)):
         if service is None:
             continue
         service.close()

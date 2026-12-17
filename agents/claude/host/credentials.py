@@ -8,11 +8,15 @@ source "token"   a claude-token authentication (`claude setup-token`), by name (
                  sent as it is, read from your authentications on every request.
 source "login"   your Claude login, the `claudeAiOauth` of `credentials` (~/.claude/.credentials.json):
                  its access token, refreshed HERE, under a lock on its directory, when it is about to
-                 lapse, and written back, so your own Claude Code on this machine goes on with it.
+                 lapse, and written back by the agent service (core.put_login: AGS-08, AGS-09; this
+                 writes no file itself), so your own Claude Code on this machine goes on with it.
 source "mcp"     a remote MCP server of your Claude config (`config`, ~/.claude.json, its
                  mcpServers[`server`] at `url`): the headers configured for it, and the access token
                  your Claude Code keeps for it in `credentials` (`mcpOAuth`), refreshed here once it
-                 lapsed, where its authorization server says how.
+                 lapsed, where its authorization server says how (written back as a login is).
+
+The proxy runs it as a job of the run's (CPX-03), each answer's headers reused for what `reuse()`
+says: until the token lapses, or a file it read changes (a new sign-in: AGT-13).
 """
 from __future__ import annotations
 
@@ -43,26 +47,34 @@ def read_json(path: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def write_json(path: str, data: dict) -> None:
-    """Replaced at once, readable by you alone, as Claude Code keeps it."""
-    tmp = f"{path}.sandbox.tmp"
-    with contextlib.suppress(FileNotFoundError):
-        os.unlink(tmp)
-    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2)
-    os.replace(tmp, path)
+def write_back(core, path: str, key: str, value: dict, entry: str | None, lock) -> None:
+    """What was refreshed, written into the login file by the agent service, under the lock this
+    holds (core.put_login, AGS-08); where it cannot be, said, and the token used all the same."""
+    try:
+        core.put_login(path, key, value, entry=entry, lock=lock)
+    except Exception as e:  # noqa: BLE001 - the request goes on with the new token
+        core.log(f"could not write the refreshed login back to {path}: {getattr(e, 'message', None) or e}")
 
 
 @contextlib.contextmanager
 def locked(path: str):
     """The file's directory locked (flock): one refresh at a time among the proxies of this machine.
-    The directory, not the file, which a refresh replaces."""
+    The directory, not the file, which a refresh replaces. Its descriptor, which the write hands over."""
     fd = os.open(os.path.dirname(os.path.abspath(path)) or ".", os.O_RDONLY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        yield fd
     finally:
         os.close(fd)
+
+
+def left(entry: dict, now: float) -> float | None:
+    """Seconds until the entry's token is to be renewed (its MARGIN before it lapses), None where it
+    does not say."""
+    expires = entry.get("expiresAt")
+    if not isinstance(expires, (int, float)) or isinstance(expires, bool):
+        return None
+    return max(expires / 1000 - MARGIN - now, 0)
 
 
 def post(url: str, data: bytes, content_type: str, timeout: float) -> dict:
@@ -99,6 +111,9 @@ class Token:
     def headers(self) -> dict:
         return {"Authorization": f"Bearer {self.token()}"}
 
+    def reuse(self) -> dict:
+        return {"seconds": 300, "files": [self.core.AUTH_FILE] if self.core.AUTH_FILE else []}
+
 
 class Login:
     """Your Claude login, refreshed here."""
@@ -109,6 +124,7 @@ class Login:
         if not isinstance(self.path, str) or not self.path:
             raise ValueError("source login names your Claude credentials file (credentials)")
         self._lock = threading.Lock()
+        self.used = {}  # the login whose token was last sent
         if self.login(read_json(self.path)) is None:
             raise ValueError(f"there is no Claude login in {self.path}: sign in to Claude on this machine "
                              "(`claude auth login`, or the dashboard's Sign in), or pick a claude-token "
@@ -127,14 +143,16 @@ class Login:
         if login is None:
             raise RuntimeError(f"the Claude login in {self.path} is gone")
         if fresh(login, time.time()):
+            self.used = login
             return login["accessToken"]
-        with self._lock, locked(self.path):
+        with self._lock, locked(self.path) as lock:
             # Another proxy, or your own Claude Code, may have refreshed it while this one waited.
             data = read_json(self.path)
             login = self.login(data)
             if login is None:
                 raise RuntimeError(f"the Claude login in {self.path} is gone")
             if fresh(login, time.time()):
+                self.used = login
                 return login["accessToken"]
             scopes = login.get("scopes") if isinstance(login.get("scopes"), list) and login.get("scopes") else SCOPES
             body = post(TOKEN_URL, json.dumps({"grant_type": "refresh_token", "refresh_token": login["refreshToken"],
@@ -145,12 +163,18 @@ class Login:
                      "expiresAt": int((time.time() + int(body.get("expires_in", 3600))) * 1000)}
             if isinstance(body.get("scope"), str) and body["scope"]:
                 login["scopes"] = body["scope"].split()
-            write_json(self.path, {**read_json(self.path), "claudeAiOauth": login})
+            write_back(self.core, self.path, "claudeAiOauth", login, None, lock)
             self.core.log(f"refreshed the Claude login in {self.path}")
+            self.used = login
             return login["accessToken"]
 
     def headers(self) -> dict:
         return {"Authorization": f"Bearer {self.token()}"}
+
+    def reuse(self) -> dict:
+        """Until the token sent lapses (its MARGIN before), or the login file changes (AGT-13)."""
+        seconds = left(self.used, time.time())
+        return {"seconds": 300 if seconds is None else seconds, "files": [self.path]}
 
 
 def metadata_url(issuer: str) -> str:
@@ -170,6 +194,7 @@ class McpServer:
         if not all(isinstance(v, str) and v for v in (self.credentials, self.config, self.server, self.url)):
             raise ValueError("source mcp names the credentials, the config, the server and its url")
         self._lock = threading.Lock()
+        self.used = {}  # the entry whose token was last sent
 
     def configured(self) -> dict:
         """The headers your config gives the server, while it is still the server at that url."""
@@ -192,28 +217,31 @@ class McpServer:
         return None
 
     def token(self) -> str | None:
+        self.used = {}
         found = self.entry(read_json(self.credentials))
         if found is None:
             return None
         if fresh(found[1], time.time()) or not isinstance(found[1].get("refreshToken"), str):
+            self.used = found[1] if fresh(found[1], time.time()) else {"expiresAt": 0}
             return found[1]["accessToken"]
-        with self._lock, locked(self.credentials):
+        with self._lock, locked(self.credentials) as lock:
             data = read_json(self.credentials)
             found = self.entry(data)
             if found is None:
                 return None
             key, entry = found
             if fresh(entry, time.time()):
+                self.used = entry
                 return entry["accessToken"]
             try:
                 entry = self.refresh(entry)
             except Exception as e:  # the upstream answers the stale one with a 401, which says enough
                 self.core.log(f"MCP server '{self.server}': could not refresh its token: {e}")
+                self.used = {"expiresAt": 0}  # tried again with the next request
                 return entry["accessToken"]
-            data = read_json(self.credentials)
-            tokens = data.get("mcpOAuth") if isinstance(data.get("mcpOAuth"), dict) else {}
-            write_json(self.credentials, {**data, "mcpOAuth": {**tokens, key: entry}})
+            write_back(self.core, self.credentials, "mcpOAuth", entry, key, lock)
             self.core.log(f"refreshed the token of MCP server '{self.server}'")
+            self.used = entry
             return entry["accessToken"]
 
     def refresh(self, entry: dict) -> dict:
@@ -240,6 +268,11 @@ class McpServer:
             headers = {k: v for k, v in headers.items() if k.lower() != "authorization"}
             headers["Authorization"] = f"Bearer {token}"
         return headers
+
+    def reuse(self) -> dict:
+        """Until the token sent lapses (its MARGIN before), or the login or the config file changes."""
+        seconds = left(self.used, time.time())
+        return {"seconds": 300 if seconds is None else seconds, "files": [self.credentials, self.config]}
 
 
 SOURCES = {"token": Token, "login": Login, "mcp": McpServer}

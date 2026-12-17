@@ -143,6 +143,18 @@ def viewed(sb):
     return view
 
 
+class Hosted(Stage):
+    """A run's stage as `hosted` runs it: its finish() runs its exit hooks, then closes the run on the
+    services, as runs.py closes it once its job's exit hooks ran (SBX-04: its sockets go)."""
+    credentials = None
+
+    def finish(self):
+        try:
+            super().finish()
+        finally:
+            support_stages.closed(self.credentials)
+
+
 @pytest.fixture
 def hosted(sb):
     """`hosted(names, **env)`: the run's host stage over those plugins (each enabled, from the
@@ -163,10 +175,10 @@ def hosted(sb):
         stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=agent,
                                  enabled=[p.name for p in enabled], resume="0")
         loaded = {p.name: api.load(p, root) for p in enabled if p.python}
-        s = Stage(stage_env)
+        s = Hosted(stage_env)
         real = agents.resolve_agent(env) if agent_home else None
         agent_api = agents.load(real) if agent_home else None
-        credentials = support_stages.on_the_service(s, agent_api, loaded)
+        credentials = s.credentials = support_stages.on_the_service(s, agent_api, loaded)
         stages.append((s, credentials))
         try:
             if agent_home:

@@ -91,36 +91,102 @@ def test_sourcing_it_twice_keeps_what_was_said(tmp_path):
 
 # --- the host's half -----------------------------------------------------------------------------
 
-def helpers(env=None):
-    return Helpers(Spec(), "Plugin 'demo'", env or {})
+@pytest.fixture
+def served():
+    """The agent service's daemon in this process, in a HOME of its own (a short path) as install.sh
+    leaves it: `served.env`; `served.open(run)` opens a run on it as the driver."""
+    import os
+    import shutil
+    import tempfile
+    import threading
+    from pathlib import Path
+
+    from acceptance.services import prepare
+    from services.agent.host import daemon
+    from services.agent.host.client import AgentService
+    home = Path(tempfile.mkdtemp(prefix="ag-", dir="/tmp"))
+    prepare(home, {"PATH": os.environ["PATH"]})
+    env = {"HOME": str(home), "PATH": os.environ["PATH"]}
+    d = daemon.Agent()
+    d.start(dict(env))
+    threading.Thread(target=d.serve, daemon=True).start()
+    d.env = env
+    d.open = lambda run: AgentService(None, env).open_run(run, os.getpid(), {**env, "RUN_ID": run[:6]})
+    yield d
+    d.stop()
+    shutil.rmtree(home, ignore_errors=True)
 
 
-def test_the_agents_home_is_kept_for_a_plugin_to_take():
-    h = helpers()
-    assert service.agent_home_spec(h) == []
-    service.agent_home_handed(h, ["mount:rw:/home/node:/h", "env:X=a b"])
-    taken = service.agent_home_spec(h)
+class Hook(Helpers):
+    """A hook's helpers, as `identity` (plugin:<name>@<run>, agent:<name>@<run>)."""
+
+    def __init__(self, identity, env):
+        super().__init__(Spec(), "Plugin 'demo'", env)
+        self.who_am_i = identity
+
+    def identity(self):
+        return self.who_am_i
+
+
+RUN, OTHER = "0a1b2c-00000000", "0d1e2f-00000000"
+
+
+def test_the_agents_home_is_kept_for_a_plugin_of_the_run_to_take(served):
+    """AGS-01: what the agent's home stage handed is what a plugin of the run takes, a copy."""
+    served.open(RUN)
+    agent, plugin = Hook(f"agent:a@{RUN}", served.env), Hook(f"plugin:p@{RUN}", served.env)
+    assert service.agent_home_spec(plugin) == []
+    service.agent_home_handed(agent, ["mount:rw:/home/node:/h", "env:X=a b"])
+    taken = service.agent_home_spec(plugin)
     assert taken == ["mount:rw:/home/node:/h", "env:X=a b"]
     taken.append("env:PLANTED=1")  # a copy: what a plugin does with it is not the agent's home
-    assert service.agent_home_spec(h) == ["mount:rw:/home/node:/h", "env:X=a b"]
-    service.agent_home_handed(h, [])
-    assert service.agent_home_spec(h) == [] and h.spec.entries == []
+    assert service.agent_home_spec(plugin) == ["mount:rw:/home/node:/h", "env:X=a b"]
+    service.agent_home_handed(agent, [])
+    assert service.agent_home_spec(plugin) == []
 
 
-def test_the_agents_home_is_the_runs_own():
-    one, other = helpers(), helpers()
-    service.agent_home_handed(one, ["env:X=1"])
-    assert service.agent_home_spec(other) == []
+def test_the_agents_home_is_the_runs_own(served):
+    served.open(RUN)
+    served.open(OTHER)
+    service.agent_home_handed(Hook(f"agent:a@{RUN}", served.env), ["env:X=1"])
+    assert service.agent_home_spec(Hook(f"plugin:p@{OTHER}", served.env)) == []
 
 
-def test_a_plugin_may_bring_the_agents_credentials():
-    """What an agent's agent.py asks before it demands credentials of its own (AGT-50)."""
-    h = helpers()
-    assert not service.agent_auth_provided(h)
-    service.agent_auth_provide(h)
-    assert service.agent_auth_provided(h)
-    assert service.agent_auth_provided(helpers({"AGENT_AUTH_PROVIDED": "1"}))  # or the stage's environment says so
-    assert not service.agent_auth_provided(helpers({"AGENT_AUTH_PROVIDED": "0"}))
+def test_a_plugin_may_bring_the_agents_credentials(served):
+    """What an agent's agent.py asks before it demands credentials of its own (AGT-50), within the run (AGS-01)."""
+    served.open(RUN)
+    served.open(OTHER)
+    agent = Hook(f"agent:a@{RUN}", served.env)
+    assert not service.agent_auth_provided(agent)
+    service.agent_auth_provide(Hook(f"plugin:p@{RUN}", served.env))
+    assert service.agent_auth_provided(agent)
+    assert not service.agent_auth_provided(Hook(f"agent:a@{OTHER}", served.env))
+    assert service.agent_auth_provided(Hook(f"agent:a@{OTHER}", {**served.env, "AGENT_AUTH_PROVIDED": "1"}))  # or the stage's environment says so
+
+
+def test_a_runs_home_copy_is_made_written_through_no_link_and_forgotten_with_the_run(served, tmp_path):
+    """AGS-02..AGS-05, AGS-10, over the daemon's ops."""
+    import os
+    from services.agent.host.client import AgentService, Error
+    served.open(RUN)
+    agent = service.service(Hook(f"agent:a@{RUN}", served.env))
+    copy = agent.agent_home()
+    assert copy.endswith("/agent/homes/a/0a1b2c") and oct(os.stat(copy).st_mode & 0o777) == "0o700"
+    agent.agent_home_put("d/f.txt", "x")
+    os.symlink(tmp_path, os.path.join(copy, "out"))  # what a container of the run left
+    for path in ("/abs", "a/../../b", "out/f.txt"):
+        with pytest.raises(Error) as refused:
+            agent.agent_home_put(path, "pwned")
+        assert refused.value.kind == "bad_request"
+    assert list(tmp_path.iterdir()) == []
+    agent.agent_home_put("out", "now a file")  # the link replaced, not written through
+    assert open(os.path.join(copy, "out")).read() == "now a file" and list(tmp_path.iterdir()) == []
+    agent.agent_home_prune(["d"])
+    assert os.listdir(copy) == ["d"]
+    AgentService(None, served.env).close_run(RUN)
+    assert os.path.isdir(copy)  # kept past the run (AGS-06)
+    AgentService(None, served.env).forget_run(RUN)
+    assert not os.path.exists(copy)  # AGS-05
 
 
 # --- the tools it is given -----------------------------------------------------------------------

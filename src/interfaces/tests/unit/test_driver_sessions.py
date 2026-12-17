@@ -270,37 +270,14 @@ def daemon_environment(pid):
     return dict(e.split("=", 1) for e in Path(f"/proc/{pid}/environ").read_text().split("\0") if "=" in e)
 
 
-def test_a_daemon_started_for_a_driver_takes_the_environment_file_over_its_starters(tmp_path, monkeypatch):
+def test_a_driver_starts_no_session_daemon_and_hears_which_unit_does_not_answer(tmp_path, monkeypatch):
+    """INST-142, SVC-08: no sandbox service answers for HOME: the driver's sessions fail naming its
+    unit (systemctl --user status), and no daemon is started."""
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("SANDBOX_SETTINGS_DIR", "/inherited/settings")
-    path = f"{tmp_path}/env-bin:{os.environ['PATH']}"
-    host_environment(home, {"PATH": path, "SANDBOX_DELEGATION_DIR": "/from/the/file"})
-    held = sessions.connect(tmp_path / "sessions")
-    try:
-        theirs = daemon_environment(held.call("hello")["pid"])
-    finally:
-        held.shutdown()
-    assert theirs["PATH"] == path and theirs["SANDBOX_DELEGATION_DIR"] == "/from/the/file"
-    assert "SANDBOX_SETTINGS_DIR" not in theirs  # the file lacks it: unset, not the starter's (INST-90)
-
-
-@pytest.mark.parametrize("unsafe", ["missing", "link", "writable"])
-def test_a_daemon_refuses_to_start_without_a_safe_environment_file_and_the_driver_hears_why(tmp_path, monkeypatch, unsafe):
-    home = tmp_path / "home"
-    monkeypatch.setenv("HOME", str(home))
-    file = home / ".config/claude-sandbox/environment"
-    home.mkdir()
-    if unsafe != "missing":
-        real = host_environment(tmp_path / "elsewhere", os.environ)
-        file.parent.mkdir(parents=True)
-        if unsafe == "link":
-            file.symlink_to(real)
-        else:
-            file.write_text(real.read_text())
-            file.chmod(0o666)
-    with pytest.raises(sessions.Failed, match="the session daemon did not start: ") as refused:
-        sessions.connect(tmp_path / "sessions").list()
-    said = str(refused.value)
-    assert f"session daemon: {file}" in said and "./install.sh" in said
-    assert not (tmp_path / "sessions/daemon.sock").exists()
+    host_environment(home, os.environ)
+    held = sessions.connect()
+    held.service.wait = 0.5
+    with pytest.raises(sessions.Failed, match=r"systemctl --user status claude-sandbox-sandbox\.service"):
+        held.list()
+    assert not (home / ".local/state/claude-sandbox/sessions/daemon.sock").exists()

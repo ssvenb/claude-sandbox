@@ -153,15 +153,22 @@ def finished(stage, credentials) -> None:
     try:
         stage.finish()
     finally:
-        if credentials is not None:
-            for service in (getattr(credentials, "sandbox", None), credentials, getattr(credentials, "data", None),
-                            getattr(credentials, "agent", None)):
-                if service is None:
-                    continue
-                service.close()
-                if getattr(service, "daemon", None) is not None:
-                    service.daemon.stop()
-                    service.daemon = None
+        closed(credentials)
+
+
+def closed(credentials) -> None:
+    """The run closed on every service it was opened on (SVC-35), as runs.py closes it once its
+    job's exit hooks ran, and the daemons started for it stopped."""
+    if credentials is None:
+        return
+    for service in (getattr(credentials, "sandbox", None), credentials, getattr(credentials, "data", None),
+                    getattr(credentials, "agent", None)):
+        if service is None:
+            continue
+        service.close()
+        if getattr(service, "daemon", None) is not None:
+            service.daemon.stop()
+            service.daemon = None
 
 
 class _Captured:

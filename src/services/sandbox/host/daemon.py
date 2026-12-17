@@ -39,6 +39,7 @@ run on a restart (SVC-37); a stop or restart of its unit ends no session, no job
 from __future__ import annotations
 
 import base64
+import builtins
 import os
 import queue
 import re
@@ -65,6 +66,7 @@ WAIT = 60  # seconds stage and exit_wait wait at most, per call
 LIVE = 1.0  # seconds between two looks of a stream at whether its client is still there
 SOCKETS = "sockets"  # in a run's directory: the directories of its sockets (SBX-06)
 SOCKET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+DRAIN = 2.0  # seconds a daemon that stops waits, at most, for what its streams' clients sent before
 SETTLE = 0.2  # seconds a watcher's changes are gathered for: streamed text changes a summary with every word
 
 
@@ -97,6 +99,7 @@ class Sandbox(Service):
         self.staged: dict[str, threading.Event] = {}
         self.ended: dict[str, threading.Event] = {}
         self.handed: dict[str, list] = {}  # a run's standard output and error, from its open_run to its job
+        self.streams: dict = {}  # the calls of the streams being served: drained as the daemon stops
         session = dict(callers=("driver",))
         self.op("start", args={"argv": "array", "cwd": "string", "env": ("object", False), "ui": ("string", False),
                                "run_id": ("string", False), "key": ("string", False), "meta": ("object", False),
@@ -157,6 +160,19 @@ class Sandbox(Service):
         self.sessions.restore()
 
     def stop(self, *_):
+        """No more requests; the sessions run on, what is known of them saved for the next daemon. What
+        a stream's client already sent is read and handed on first (keys typed as it goes, #316), and
+        it can send nothing more: that fails, for it to send it to the next daemon (terminal.py)."""
+        with self.lock:
+            streams = list(self.streams.values())
+        for call in streams:
+            try:
+                call.conn.shutdown(socket.SHUT_RD)
+            except OSError:
+                pass
+        deadline = time.monotonic() + DRAIN
+        for call in streams:
+            call.closed.wait(max(0.0, deadline - time.monotonic()))
         super().stop()
         if self.sessions is not None:
             self.sessions.save()
@@ -214,6 +230,8 @@ class Sandbox(Service):
             elif "size" in message:
                 s.resize(*message["size"])
         call.said = said
+        with self.lock:
+            self.streams[builtins.id(call)] = call
         try:
             yield first
             while not self.stopping.is_set() and not call.closed.is_set():
@@ -228,11 +246,15 @@ class Sandbox(Service):
                 else:
                     yield {"event": event}
         finally:
+            with self.lock:
+                self.streams.pop(builtins.id(call), None)
             self.sessions.unlisten(s, q)
 
     def watch_sessions(self, call):
         """Every session's summary, then each that changed, or went (a stream)."""
         first, q = self.sessions.watch()
+        with self.lock:
+            self.streams[builtins.id(call)] = call
         try:
             yield first
             while not self.stopping.is_set() and not call.closed.is_set():
@@ -250,6 +272,8 @@ class Sandbox(Service):
                     summary = self.sessions.summary(sid)
                     yield {"session": summary} if summary else {"gone": sid}
         finally:
+            with self.lock:
+                self.streams.pop(builtins.id(call), None)
             self.sessions.unwatch(q)
 
     # --- a run: its job (SBX-01, SBX-04, SBX-05) -------------------------------------------------------

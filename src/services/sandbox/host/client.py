@@ -113,6 +113,8 @@ class Client:
         return self.call("prompt", id=sid, text=text, images=images, files=files, nonce=nonce)
 
     def tell(self, sid, command):
+        if not isinstance(command, dict):
+            raise ValueError("a command is an object with its type")
         return self.call("tell", id=sid, command=command)
 
     def side(self, sid, side, text, close=False):

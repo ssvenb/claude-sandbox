@@ -120,6 +120,7 @@ class Call:
     closed: threading.Event | None = None  # a stream's: set once its client is gone (SVC-21)
     fds: list = field(default_factory=list)
     said: object = None
+    conn: object = None  # a stream's connection
 
 
 def _type_of(value) -> str:
@@ -577,7 +578,7 @@ class Service:
     def _stream(self, conn, reader, op: Op, call: Call, args: dict) -> None:
         """SVC-17, SVC-21: {"ok": snapshot}, an {"event"} a change, {"end": true}; the client gone,
         the stream ends (call.closed), and what the op kept for it goes with its generator."""
-        call.closed = threading.Event()
+        call.closed, call.conn = threading.Event(), conn
 
         def hangup():
             """What the client sends after its request, each line handed to the op's `said` (where
@@ -606,7 +607,8 @@ class Service:
                 if call.closed.is_set():
                     return
                 self._send(conn, {"event": event})
-            self._send(conn, {"end": True})
+            if not call.closed.is_set():  # a client gone is sent nothing more
+                self._send(conn, {"end": True})
         except Error as e:
             self._send(conn, e.answer())
         finally:

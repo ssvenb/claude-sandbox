@@ -181,8 +181,11 @@ said["sockets"] = socks
 def ask(path, request):
     s = socket.socket(socket.AF_UNIX)
     s.settimeout(30)
+    # Through its directory's descriptor: the host path of HOME's run directory (ORC-59, ORC-61) may be
+    # longer than AF_UNIX's 108 bytes, as the container's /run/delegation never is.
+    fd = os.open(os.path.dirname(path), os.O_PATH)
     try:
-        s.connect(path)
+        s.connect(f"/proc/self/fd/{fd}/{os.path.basename(path)}")
         f = s.makefile("rb")
         out = []
         for line in request:
@@ -194,6 +197,7 @@ def ask(path, request):
     except Exception as e:
         return [f"{type(e).__name__}: {e}"]
     finally:
+        os.close(fd)
         s.close()
 for path in socks:
     hello = {"v": 1, "op": "hello", "args": {}}

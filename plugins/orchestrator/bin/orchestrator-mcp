@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The orchestrator's tools (agent-init.sh gives the agent them): each a request of the delegation
-contract, asked through the delegation service's container side, on the run's socket. What answers
+contract, an op of the delegation service of its name (ORC-215), asked through the delegation
+service's container side, on the run's socket. What answers
 it on the host, and what it checks there, this knows nothing of."""
 import json
 import os
@@ -16,11 +17,11 @@ MARGIN = 15   # seconds a wait's answer may take beyond its timeout, and over to
 
 ID = {"type": "string", "description": "The session's id (or its run's), as list_sessions gives it."}
 
-# name: (the contract's op, what it does, its parameters, which of them it needs)
+# name (the delegation service's op, ORC-215): (what it does, its parameters, which of them it needs)
 TOOLS = {
-    "group": ("group", "The project group: its projects, the roles you may start sessions as, how many sessions "
+    "group": ("The project group: its projects, the roles you may start sessions as, how many sessions "
               "may run at once and how many of yours run now.", {}, []),
-    "start_session": ("start", "Start a session: an agent in a sandbox of its own on one of the group's projects, as a "
+    "start_session": ("Start a session: an agent in a sandbox of its own on one of the group's projects, as a "
                       "role, with `task` as its first message. Returns the session.",
                       {"project": {"type": "string", "description": "One of the group's projects."},
                        "role": {"type": "string", "description": "One of the roles you may start."},
@@ -34,26 +35,26 @@ TOOLS = {
                        "effort": {"type": "string", "enum": list(EFFORTS), "description": "Its reasoning effort. Leave it "
                                   "out for its profile's (the group's agent profile; medium by default)."}},
                       ["project", "role", "task"]),
-    "list_sessions": ("list", "The sessions you started, running and ended, with their status.", {}, []),
-    "read_session": ("read", "A session's status, its conversation from the event index `after` on (what it said, the "
+    "list_sessions": ("The sessions you started, running and ended, with their status.", {}, []),
+    "read_session": ("A session's status, its conversation from the event index `after` on (what it said, the "
                      "tools it ran, its questions), its open question, and `next`: the `after` to read only what is new.",
                      {"id": ID, "after": {"type": "integer", "minimum": 0, "description": "Read from this event on (0: all)."}},
                      ["id"]),
-    "send_message": ("send", "Send a session a message, as its user would.",
+    "send_message": ("Send a session a message, as its user would.",
                      {"id": ID, "text": {"type": "string"}}, ["id", "text"]),
-    "answer_question": ("answer", "Answer the question a session waits on (read_session's `question`): one answer, an "
+    "answer_question": ("Answer the question a session waits on (read_session's `question`): one answer, an "
                         "option's label or your own words, per question asked.",
                         {"id": ID, "question": {"type": "string", "description": "The question's id."},
                          "answers": {"type": "object", "additionalProperties": {"type": "string"},
                                      "description": "{the question's text: your answer}"}},
                         ["id", "question", "answers"]),
-    "interrupt_session": ("interrupt", "Interrupt what a session is doing (it stays running, waiting for a message).",
+    "interrupt_session": ("Interrupt what a session is doing (it stays running, waiting for a message).",
                           {"id": ID}, ["id"]),
-    "stop_session": ("stop", "Stop a session: its sandbox ends, it stays listed, to resume.", {"id": ID}, ["id"]),
-    "resume_session": ("resume", "Start a stopped session again, where it left off.", {"id": ID}, ["id"]),
-    "delete_session": ("delete", "Delete a session: stopped if it still runs, and gone from the session list. Its "
+    "stop_session": ("Stop a session: its sandbox ends, it stays listed, to resume.", {"id": ID}, ["id"]),
+    "resume_session": ("Start a stopped session again, where it left off.", {"id": ID}, ["id"]),
+    "delete_session": ("Delete a session: stopped if it still runs, and gone from the session list. Its "
                        "branch and its pull request stay as they are.", {"id": ID}, ["id"]),
-    "wait_sessions": ("wait", "Wait until one of your sessions changes (new events, another status, a new question, or "
+    "wait_sessions": ("Wait until one of your sessions changes (new events, another status, a new question, or "
                       "another CI status of the open pull request on its branch) since the last answer to a wait, or "
                       "until `timeout` seconds have passed. Returns each changed session's id, status and `next` (the "
                       "`after` for read_session), and the pull request's CI where it has one; [] when none changed. "
@@ -64,11 +65,11 @@ TOOLS = {
                        "timeout": {"type": "integer", "minimum": 0, "maximum": 600,
                                    "description": "Seconds to wait at most (0 to 600; 600 when left out)."}},
                       []),
-    "create_branch": ("branch", "Create your integration branch on a project's repo (one per project: your run's own "
+    "create_branch": ("Create your integration branch on a project's repo (one per project: your run's own "
                       "branch's name), at the head commit of its default branch. Returns the branch's name, and whether it "
                       "was created now or existed already.",
                       {"project": {"type": "string", "description": "One of the group's projects."}}, ["project"]),
-    "merge_pull_request": ("merge", "Merge a pull request into your integration branch on a project's repo, with a merge "
+    "merge_pull_request": ("Merge a pull request into your integration branch on a project's repo, with a merge "
                            "commit: only one whose base is that branch, open, not a draft, with passing CI on its head "
                            "commit, an approving review and no reviewer whose latest review requests changes. Returns the "
                            "merge commit (also where it was merged already).",
@@ -88,13 +89,13 @@ def most(agent_limit=None):
     return max(0, min(WAIT, agent_limit - MARGIN))
 
 
-def call(op, props, longest=WAIT):
+def call(op, props, longest=WAIT):  # op: the tool's name, the service's op (ORC-215)
     """A tool's handler: the request, with the arguments it declares alone; a refusal is an error result.
     A wait's timeout is at most `longest`, and that when it names none and `longest` is less than the
     contract's default."""
     def handler(arguments):
         args = {k: v for k, v in (arguments or {}).items() if k in props}
-        if op == "wait" and longest < WAIT:
+        if op == "wait_sessions" and longest < WAIT:
             timeout = args.get("timeout")
             args["timeout"] = longest if not isinstance(timeout, int) or isinstance(timeout, bool) or timeout > longest else timeout
         try:  # cancelled, the call hangs up: the service ends a wait unanswered (ORC-108)
@@ -108,12 +109,12 @@ def call(op, props, longest=WAIT):
 def tools(agent_limit=None):
     longest = most(agent_limit)
     found = []
-    for name, (op, text, props, needed) in TOOLS.items():
-        if op == "wait" and longest < WAIT:
+    for name, (text, props, needed) in TOOLS.items():
+        if name == "wait_sessions" and longest < WAIT:
             props = {**props, "timeout": {**props["timeout"], "maximum": longest,
                                           "description": f"Seconds to wait at most (0 to {longest}; {longest} when left out)."}}
             text = text + f" This agent waits {longest} s at most."
-        found.append(Tool(name, text, props, call(op, props, longest), needed))
+        found.append(Tool(name, text, props, call(name, props, longest), needed))
     return found
 
 

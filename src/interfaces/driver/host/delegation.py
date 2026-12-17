@@ -1,14 +1,10 @@
-"""The delegation contract, for a driver that serves it (drivers/orchestrator): what an orchestrator's
-agent may ask of the sessions of its project group, as the delegation service defines it (its
-host side's contract.py: the service's socket and the runs' sockets, the requests and their answers),
-and what of the configuration a server needs to check them: the group's projects, the roles there
-are. The sessions themselves a driver asks the driver interface's `sessions` for.
+"""The delegation contract, for a driver that serves it (drivers/orchestrator, the delegation
+service): what an orchestrator's agent may ask of the sessions of its project group, as the
+delegation service defines it (its host side's contract.py: the tools and their arguments), and what
+of the configuration a server needs to check them: the group's projects, the roles there are. The
+sessions themselves a driver asks the driver interface's `sessions` for.
 
-    request(line)           a run's request, checked for its shape: (op, args); Refused otherwise
-    opening(args)           an open's arguments, checked: what the service takes
-    ok(value), refusal(e)   an answer's line
-    root(env), service_socket(env)   where the service listens, and keeps its runs' directories
-    ask_service(op, args, env)       what the service answers (one asking whether another answers)
+    check(op, args)         a tool's arguments, checked for their shape; Refused otherwise
     projects(env, group)    the projects of a project group, by name
     roles(env)              every role: {name: {label, description}}
     orchestrates(role)      the project groups a role has the orchestrator plugin enabled for
@@ -16,14 +12,25 @@ are. The sessions themselves a driver asks the driver interface's `sessions` for
     integration_branch(env, group, run_id, run_date, agent)
                             an orchestrator run's integration branch on its group's projects (ORC-180)
 
-What a session the service starts runs with is the environment the open handed it: the run's
+    service = RunDelegation(env, run)   a run on the delegation service, where it answers:
+    service.open()          open_run (SVC-34), with the environment its sessions run with (its starter's,
+                            ORC-67); nothing where the service does not answer, or where its directory
+                            is unsafe (ORC-87): a run that delegates is refused then by its plugin (ORC-63)
+    service.close()         close_run (SVC-35): the run's socket closed with it
+
+What a session the service starts runs with is the environment the run's open handed it: the run's
 starter's, as the driver interface had it before it added anything of the run.
 """
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path
+
+from services.delegation.host.client import SOCKET, Delegation, directory, unsafe  # noqa: F401
 from services.delegation.host.contract import (  # noqa: F401  the contract, as a driver speaks it
-    CONTAINER_DIR, OPS, SERVICE, SOCKET, TEXT, VERSION, Refused, ask_service, ok, opening, refusal, request, root,
-    service_socket)
+    CONTAINER_DIR, OPS, TEXT, VERSION, Refused, check, declared)
+from services.interface.wire import Error
 
 from . import config, scopes
 from common.host import Die
@@ -81,3 +88,48 @@ def integration_branch(env: dict, group: str, run_id: str, run_date: str, agent:
         found = resolve_agent({"AGENT": agent or config.group_agent(env, group)})
         prefix = str((found.manifest.get("git") or {}).get("branchPrefix") or found.name)
     return f"{prefix}/{run_date}-{run_id}"
+
+
+class RunDelegation:
+    """The run on the delegation service (ORC-61, ORC-215), where the service answers: an optional
+    service, whose unit is the orchestrator driver's (ORC-76). The driver opens every run on it, so
+    that a run's plugin may ask it for the run's socket (delegation_serve)."""
+
+    def __init__(self, env: dict, run: str):
+        self.env, self.run = env, run
+        self.opened = None
+
+    def starter(self) -> dict:
+        """The run's starter's environment (SANDBOX_STARTER_ENV, a file): what its sessions run with."""
+        file = self.env.get("SANDBOX_STARTER_ENV") or ""
+        try:
+            found = json.loads(Path(file).read_text()) if file else None
+        except (OSError, ValueError):
+            found = None
+        if isinstance(found, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in found.items()):
+            return found
+        return {k: v for k, v in self.env.items() if isinstance(v, str)}
+
+    def open(self) -> dict | None:
+        """open_run, once, where the service's socket is there in a safe directory (ORC-87: none is
+        connected to in an unsafe one) and it answers at once; None otherwise."""
+        if self.opened is None:
+            if unsafe(self.env) is not None or not (directory(self.env) / "daemon.sock").is_socket():
+                return None
+            try:
+                self.opened = Delegation(None, self.env, wait=1.0).open_run(self.run, os.getpid(), dict(self.env),
+                                                                            self.starter())
+            except Error:
+                return None
+        return self.opened
+
+    def close(self) -> None:
+        """close_run: the run's socket gone; where the service cannot be reached, it notices the run's
+        process ending itself (SVC-34)."""
+        if self.opened is None:
+            return
+        try:
+            Delegation(None, self.env, wait=1.0).close_run(self.run)
+        except Error:
+            pass
+        self.opened = None

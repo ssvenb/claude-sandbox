@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""The orchestrator driver: one long-running service of this user's that serves the delegation
-contract to every orchestrator run on this machine. It is started by hand or by its systemd user unit
-(install.sh registers claude-sandbox-orchestrator.service), never by a run: a run's host stage asks
-it, on its socket, for a socket of the run's own (the delegation service's delegation_serve), mounts
-that read-only into the run's container, and asks it to close it once the run is over.
+"""The orchestrator driver: the delegation service, one daemon per user on the service interface
+(ORC-58, ORC-215), which serves the delegation contract to every orchestrator run on this machine. Its
+systemd user unit claude-sandbox-orchestrator.service (install.sh registers it, ORC-76) starts it,
+never a run (ORC-60). The driver opens every run on it (open_run, with the environment the run's
+sessions run with: its starter's); a run's host stage asks it, as the plugin of the run, for a socket
+of the run's own (delegation_serve), mounts that read-only into the run's container, and asks it to
+close it once the run is over (delegation_serve with close).
 
-    main.py [--root DIR]          DIR: where it listens (service.sock) and keeps each run's directory
-                                  (the delegation service's root(): /tmp/claude-sandbox-delegation-UID, by default)
+    main.py                       its socket and every run's directory in
+                                  $HOME/.local/state/claude-sandbox/delegation, whatever else the
+                                  environment names (ORC-59); a run's socket in run-<its id>/
 
 On a run's socket, its agent starts sessions on the projects of its project group, as any role but
 its own, and talks to them: reads them, sends them messages, answers their questions, interrupts
@@ -31,21 +34,20 @@ by the github plugin's actions, which the polling service runs on the project in
 without a role, with that configuration's github-token (`hostTokens`): this runs no plugin code and
 holds no token, and answers with branch names, commits and GitHub's messages alone (ORC-183, ORC-192).
 
-What it opened it keeps in its root's state/, so a restart of the service (an update) opens the
-runs' sockets again where their containers have them; a run whose host stage is gone is closed.
+What it opened it keeps with the run (the server half's runs/<id>), so a restart of the service (an
+update) opens the runs' sockets again where their containers have them (ORC-64); a run whose host
+stage is gone is closed within 10 s (ORC-77).
 """
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import re
 import secrets
 import select
 import shutil
-import signal
 import socket
-import socketserver
+import stat
 import sys
 import threading
 import time
@@ -53,7 +55,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from interfaces.driver.host import RUN_ID, agents, delegation, environment, sessions, views  # noqa: E402
+from interfaces.driver.host import agents, delegation, sessions, views  # noqa: E402
+from services.interface import wire  # noqa: E402
+from services.interface.server import Error, Refused, Service  # noqa: E402
 
 MAX_SESSIONS = 3
 STATUS = ("starting", "working", "idle", "question")
@@ -112,20 +116,20 @@ class Orchestrator:
 
     def _may(self, project, role):
         if project not in self.projects():
-            raise delegation.Refused(f"'{project}' is not a project of the group '{self.group}'", "forbidden")
+            raise delegation.Refused(f"'{project}' is not a project of the group '{self.group}'", "refused")
         if role == self.role:
-            raise delegation.Refused(f"'{role}' is this orchestrator's own role: it hands out any other", "forbidden")
+            raise delegation.Refused(f"'{role}' is this orchestrator's own role: it hands out any other", "refused")
         if role in delegation.orchestrators(self.env, self.group):
             raise delegation.Refused(f"'{role}' has the orchestrator plugin enabled for the group '{self.group}': "
-                                     "an orchestrator starts no other orchestrator", "forbidden")
+                                     "an orchestrator starts no other orchestrator", "refused")
         if role not in self.roles():
-            raise delegation.Refused(f"'{role}' is not a role it may start: {', '.join(self.roles()) or 'none'}", "forbidden")
+            raise delegation.Refused(f"'{role}' is not a role it may start: {', '.join(self.roles()) or 'none'}", "refused")
 
     def _room(self):
         running = sum(1 for s in self.mine() if s["exit"] is None)
         if running >= self.max:
             raise delegation.Refused(f"{running} of its sessions run already, the most it may have at once: "
-                                     "wait for one to end, or stop one", "limit")
+                                     "wait for one to end, or stop one", "refused")
 
     # --- the sessions it started -----------------------------------------------------------------
 
@@ -138,7 +142,7 @@ class Orchestrator:
         for s in sorted(self.mine(), key=lambda s: s["exit"] is not None):
             if sid in (s["id"], s["run_id"]):
                 return s
-        raise delegation.Refused(f"no session {sid!r} of this orchestrator's: `list` says which there are", "not-found")
+        raise delegation.Refused(f"no session {sid!r} of this orchestrator's: `list` says which there are", "not_found")
 
     @staticmethod
     def view(s):
@@ -156,7 +160,7 @@ class Orchestrator:
 
     def start(self, project, role, task, branch=None, effort=None, base=None, target=None):
         if branch and base:
-            raise delegation.Refused("`branch` works on an existing branch, `base` cuts a new one: not both", "invalid")
+            raise delegation.Refused("`branch` works on an existing branch, `base` cuts a new one: not both", "bad_request")
         with self.lock:
             self._may(project, role)
             self._room()
@@ -238,20 +242,20 @@ class Orchestrator:
         run's record here (ORC-180, ORC-190)."""
         if not self.run_date:
             raise delegation.Refused("the day this orchestrator's run was created is not known here, so neither is "
-                                     "its integration branch", "unavailable")
+                                     "its integration branch", "failed")
         return delegation.integration_branch(self.env, self.group, self.run_id, self.run_date, self.agent)
 
     def _act(self, project, name, arg):
         """The github plugin's action `name` on `project` with `arg`, run by the polling service (ORC-183):
         what it returned. Refused, in one line, where it failed or was refused (ORC-184, ORC-189)."""
         if project not in self.projects():
-            raise delegation.Refused(f"'{project}' is not a project of the group '{self.group}'", "forbidden")
+            raise delegation.Refused(f"'{project}' is not a project of the group '{self.group}'", "refused")
         try:
             done = self.polling(self.env).action(project, GITHUB, name, arg)
         except views.Refused as e:  # the github plugin not enabled for it, say
             raise delegation.Refused(one_line(str(e)), "refused") from None
         except views.Failed as e:
-            raise delegation.Refused(one_line(f"the polling service: {e}"), "unavailable") from None
+            raise delegation.Refused(one_line(f"the polling service: {e}"), "failed") from None
         if not isinstance(done, dict) or not done.get("done"):
             message = done.get("message") if isinstance(done, dict) else None
             raise delegation.Refused(one_line(str(message or "the github plugin's action failed")), "refused")
@@ -420,7 +424,7 @@ class Orchestrator:
         except (sessions.NotFound, sessions.Conflict, ValueError) as e:
             raise delegation.Refused(str(e), "conflict") from None
         except sessions.Failed as e:
-            raise delegation.Refused(f"the session daemon: {e}", "unavailable") from None
+            raise delegation.Refused(f"the session daemon: {e}", "failed") from None
 
 
 def one_line(text):
@@ -479,215 +483,178 @@ def hung_up(conn):
         return True
 
 
-class Server(socketserver.ThreadingUnixStreamServer):
-    daemon_threads = True
-
-    def __init__(self, path, orchestrator):
-        self.orchestrator = orchestrator
-        super().__init__(path, Handler)
-
-
-class Handler(socketserver.StreamRequestHandler):
-    def handle(self):
-        line = self.rfile.readline(delegation.TEXT * 4 + 1)
-        try:
-            op, args = delegation.request(line)
-            answer = delegation.ok(self.server.orchestrator.handle(op, args, gone=lambda: hung_up(self.connection)))
-        except delegation.Refused as e:
-            answer = delegation.refusal(e)
-        except Exception as e:  # noqa: BLE001  the server stays up for the next request
-            print(f"orchestrator: {e!r}", file=sys.stderr, flush=True)
-            answer = delegation.refusal(delegation.Refused("the server failed at that; see its log", "failed"))
-        try:
-            self.wfile.write(answer)
-        except OSError:
-            pass
+# The tools of ORC-55, each an op of the service's on a run's socket (ORC-215), and the Orchestrator's
+# method each is.
+TOOLS = {"group": "group", "start_session": "start", "list_sessions": "list", "read_session": "read",
+         "send_message": "send", "answer_question": "answer", "interrupt_session": "interrupt", "stop_session": "stop",
+         "resume_session": "resume", "delete_session": "delete", "wait_sessions": "wait", "create_branch": "branch",
+         "merge_pull_request": "merge"}
+RUN_DIR = "run-"  # a run's socket's directory in the service's: run-<its id on the services> (SVC-39)
+GROUP = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
 
 
-class Service:
-    """Every orchestrator run's socket, opened and closed as their host stages ask (`handle`)."""
+class Delegation(Service):
+    """The delegation service (ORC-58, ORC-215): the runs the driver opens on it (open_run, with the
+    environment their sessions run with: `starter`, ORC-67), each one's socket made where its plugin
+    (or the driver) asks (delegation_serve), on which its container asks the tools of ORC-55, as
+    container@<run> (SVC-26). `held`: the session daemon's client."""
 
-    def __init__(self, held, root, every=5):
-        self.held, self.root, self.every = held, Path(root), every
-        self.runs = {}  # run id: (its server, its owner's pid)
-        self.lock = threading.Lock()
+    def __init__(self, held=None):
+        super().__init__("delegation", run_args={"starter": ("object", False)})
+        self.held = held
+        self.orchestrators = {}  # a run's id on the services: its Orchestrator, while its socket is open
+        self.op("delegation_serve", args={"run": ("string", False), "max_sessions": ("integer", False),
+                                          "roles": ("array", False), "close": ("boolean", False)},
+                callers=("driver", "plugin"))(self._serve_op)
+        for tool in TOOLS:
+            self.op(tool, args=delegation.declared(tool), callers=("container",))(self._tool(tool))
 
-    def _state(self, run_id):
-        return self.root / "state" / f"{run_id}.json"
+    # --- a run's socket ---------------------------------------------------------------------------
 
-    def open(self, args):
-        """A run's socket, in a directory of its own that holds nothing else (its container gets
-        it): {"dir": …}. Another of that run's goes first (a resumed run)."""
-        a = delegation.opening(args)
-        run_id = a["run_id"]
+    def folder(self, run_id: str) -> Path:
+        return self.dir / f"{RUN_DIR}{run_id}"
+
+    def _serve_op(self, call, run=None, max_sessions=None, roles=None, close=None):
+        """delegation_serve (ORC-61, ORC-62): the run's socket made anew ({"dir": its directory}),
+        or with `close` closed ({})."""
+        if call.run is None:  # the driver's: it names the run
+            if run is None:
+                raise Error("bad_request", "delegation_serve: the driver names the run (run)")
+            found = self.runs.get(run)
+            if found is None:
+                raise Error("not_found", f"delegation_serve: run {run} is not open on the delegation service")
+        else:
+            found = call.run
+        if close:
+            self.unserve(found)
+            with found.lock:
+                found.state.pop("serving", None)
+            self.save(found)
+            return {}
+        most = 3 if max_sessions is None else max_sessions
+        if most < 1:
+            raise Error("bad_request", f"delegation_serve: max_sessions is a number from 1 on, not {most}")
+        roles = list(roles or [])
+        if not all(isinstance(r, str) and GROUP.fullmatch(r) for r in roles):
+            raise Error("bad_request", "delegation_serve: roles is a list of role names")
+        serving = {"max_sessions": most, "roles": roles}
+        path = self.serve_run(found, serving)
+        with found.lock:
+            found.state["serving"] = serving
+        self.save(found)
+        return {"dir": str(path.parent)}
+
+    def serve_run(self, run, serving) -> Path:
+        """The run's socket in its directory (made anew where there is one: a resumed run, a restart),
+        answered by an Orchestrator of the run's with these limits."""
+        env = run.args["env"]
+        group = env.get("SANDBOX_GROUP") or ""
+        if not GROUP.fullmatch(group):
+            raise Error("bad_request", f"run {run.id} has no project group to delegate in (SANDBOX_GROUP)")
+        role = env.get("SANDBOX_ROLE") or ""
+        run_date = env.get("RUN_CREATED") or env.get("RUN_DATE") or ""
+        if not re.fullmatch(r"([0-9]{8})?", run_date):
+            run_date = ""
+        agent = env.get("AGENT") or ""
+        if not re.fullmatch(r"([a-z0-9-]{1,64})?", agent):
+            agent = ""
+        starter = run.args.get("starter") or env
+        if not all(isinstance(k, str) and isinstance(v, str) for k, v in starter.items()):
+            raise Error("bad_request", "open_run: starter maps names to strings")
+        # Its sessions' parent, and its integration branches' name: the run's own id (RUN_ID), not its
+        # id on the services.
+        orchestrator = Orchestrator(self.held, run_id=env.get("RUN_ID") or run.id, group=group, role=role, env=starter,
+                                    max_sessions=serving["max_sessions"], allowed=serving["roles"], run_date=run_date,
+                                    agent=agent)
         with self.lock:
-            # Its directory stays: a container that runs already has it mounted (a restart of the
-            # service), and finds the socket made anew in it.
-            self._close(run_id, keep=True)
-            folder = self.root / run_id
-            folder.mkdir(mode=0o700, exist_ok=True)
-            (folder / delegation.SOCKET).unlink(missing_ok=True)
-            orchestrator = Orchestrator(self.held, run_id=run_id, group=a["group"], role=a["role"], env=a["env"],
-                                        max_sessions=a["max_sessions"], allowed=a["roles"], run_date=a["run_date"],
-                                        agent=a["agent"])
-            old = os.umask(0o077)
-            try:
-                server = Server(str(folder / delegation.SOCKET), orchestrator)
-            finally:
-                os.umask(old)
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            self.runs[run_id] = (server, a["owner_pid"])
-            state = self._state(run_id)
-            state.parent.mkdir(mode=0o700, exist_ok=True)
-            fd = os.open(state, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as f:
-                json.dump(a, f)
-        print(f"orchestrator: opened run {run_id} of group {a['group']} as {a['role'] or 'no role'}", flush=True)
-        return {"dir": str(folder)}
+            self.orchestrators[run.id] = orchestrator
+        path = self.listen(run, self.folder(run.id), delegation.SOCKET)
+        print(f"orchestrator: serving run {run.id} of group {group} as {role or 'no role'}", flush=True)
+        return path
 
-    def close(self, run_id):
-        if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
-            raise delegation.Refused("run_id: a run's id, 6 hex chars", "invalid")
+    def unserve(self, run) -> None:
+        """The run's socket closed, and its directory gone (ORC-62)."""
         with self.lock:
-            self._close(run_id)
-        return {}
+            self.orchestrators.pop(run.id, None)
+        folder = self.folder(run.id)
+        self.unlisten(run, folder / delegation.SOCKET)
+        shutil.rmtree(folder, ignore_errors=True)
 
-    def _close(self, run_id, keep=False):
-        """Its socket goes, and (unless it is opened again: `keep`) its directory and its state.
-        Caller holds `lock`."""
-        server, _ = self.runs.pop(run_id, (None, None))
-        if server is not None:
-            server.shutdown()
-            server.server_close()
-            print(f"orchestrator: closed run {run_id}", flush=True)
-        if not keep:
-            shutil.rmtree(self.root / run_id, ignore_errors=True)
-            self._state(run_id).unlink(missing_ok=True)
+    def _tool(self, tool):
+        method = TOOLS[tool]
 
-    def restore(self):
-        """Opens again what was open when the service last went, of the runs still going."""
-        for state in sorted((self.root / "state").glob("*.json")):
+        def answer(call, **args):
+            """A tool asked on the run's socket (ORC-215): its arguments checked for their shape
+            (ORC-159: bad_request), then asked of the run's Orchestrator."""
             try:
-                a = json.loads(state.read_text())
-                if not alive(a["owner_pid"]):
-                    raise ValueError("its run is over")
-                self.open(a)
-            except (OSError, ValueError, KeyError, TypeError, delegation.Refused):
+                checked = delegation.check(tool, args)
                 with self.lock:
-                    self._close(state.stem)
+                    orchestrator = self.orchestrators.get(call.run.id)
+                if orchestrator is None:
+                    raise delegation.Refused("the run's socket is closed", "refused")
+                conn = call.conn
+                return orchestrator.handle(method, checked, gone=lambda: hung_up(conn))
+            except delegation.Refused as e:
+                raise Error(e.kind, str(e)) from None
+        return answer
 
-    def reap(self):
-        """Closes the runs whose host stage is gone, however it went."""
-        with self.lock:
-            gone = [run_id for run_id, (_, pid) in self.runs.items() if not alive(pid)]
-            for run_id in gone:
-                self._close(run_id)
+    # --- the runs (SVC-34..SVC-37) ----------------------------------------------------------------
 
-    def watch(self, stop):
-        while not stop.wait(self.every):
-            self.reap()
+    def opened(self, run, restored):
+        """A run taken back after a restart whose socket was open: its socket made again in the
+        directory its container has mounted (ORC-64)."""
+        serving = run.state.get("serving")
+        if restored and isinstance(serving, dict):
+            self.serve_run(run, serving)
+        return None
 
-    def handle(self, op, args):
-        if op == "hello":
-            return {"pid": os.getpid()}
-        if op == "open":
-            return self.open(args)
-        if op == "close":
-            return self.close((args or {}).get("run_id") if isinstance(args, dict) else None)
-        raise delegation.Refused(f"no op {op!r}: there are hello, open, close", "invalid")
+    def closing(self, run):
+        """The run closed (its process ended, ORC-77; the driver's close_run): its socket gone. The
+        sessions it started run on (ORC-71)."""
+        self.unserve(run)
 
+    # --- the daemon -------------------------------------------------------------------------------
 
-def alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-class Control(socketserver.ThreadingUnixStreamServer):
-    """The service's own socket: what the runs' host stages ask."""
-    daemon_threads = True
-
-    def __init__(self, path, service):
-        self.service = service
-        super().__init__(path, ControlHandler)
-
-
-class ControlHandler(socketserver.StreamRequestHandler):
-    def handle(self):
-        line = self.rfile.readline(delegation.TEXT * 64)
+    def start(self, environ=None):
+        """SEC-59: a directory of the service's that is a link or not the user's own stops it,
+        naming `sudo rm -r` of it; then the server half's checks, its socket (ORC-161: another one
+        answering there stops it) and its runs taken back (ORC-64)."""
+        folder = wire.directory(self.name, environ)
         try:
-            try:
-                request = json.loads(line)
-            except ValueError:
-                raise delegation.Refused("a request is a JSON line", "invalid") from None
-            if not isinstance(request, dict) or request.get("v") != delegation.VERSION:
-                raise delegation.Refused(f"a request is {{\"v\": {delegation.VERSION}, \"op\": …, \"args\": …}}", "invalid")
-            answer = delegation.ok(self.server.service.handle(request.get("op"), request.get("args")))
-        except delegation.Refused as e:
-            answer = delegation.refusal(e)
-        except Exception as e:  # noqa: BLE001  the service stays up for the next request
-            print(f"orchestrator: {e!r}", file=sys.stderr, flush=True)
-            answer = delegation.refusal(delegation.Refused("the service failed at that; see its log", "failed"))
-        try:
-            self.wfile.write(answer)
-        except OSError:
-            pass
+            st = os.lstat(folder)
+        except FileNotFoundError:
+            st = None
+        except OSError as e:
+            raise Refused(f"{folder}: {e.strerror}") from None
+        if st is not None and (stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid()):
+            what = "a link" if stat.S_ISLNK(st.st_mode) else "not a directory" if not stat.S_ISDIR(st.st_mode) \
+                else f"not yours (owner uid {st.st_uid})"
+            raise Refused(f"{folder} is {what} (another user may have made it first): have it removed "
+                          f"(sudo rm -r {folder}) and start the service again")
+        if self.held is None:
+            self.held = sessions.connect()
+        super().start(environ)
+
+    def serve(self):
+        print(f"orchestrator: serving the delegation contract at {self.dir / wire.SOCKET}", flush=True)
+        super().serve()
 
 
-def own_root(root: Path):
-    """The service's root, yours alone: made if missing, refused if it is not yours."""
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if root.is_symlink() or root.stat().st_uid != os.getuid():
-        raise SystemExit(f"orchestrator: {root} is not yours (another user may have made it first); have it removed (sudo rm -r {root}) and start again")
-    os.chmod(root, 0o700)
-
-
-def parse(argv):
-    p = argparse.ArgumentParser(prog="orchestrator", description="Serves the delegation contract to this user's orchestrator runs.")
-    p.add_argument("--root", type=Path, default=None, help="where it listens and keeps the runs' directories")
-    opts = p.parse_args(argv)
-    opts.root = opts.root or delegation.root()
-    return opts
+def service(held=None) -> Delegation:
+    """The delegation service, for a process that serves it itself: start(environ), then serve() (a
+    thread's), then stop(). `held`: the session daemon's client (HOME's, by default)."""
+    return Delegation(held)
 
 
 def main(argv=None):
-    opts = parse(sys.argv[1:] if argv is None else argv)
-    own_root(opts.root)
-    path = opts.root / delegation.SERVICE
-    try:
-        delegation.ask_service("hello", {}, {"SANDBOX_DELEGATION_DIR": str(opts.root)})
-        print(f"orchestrator: another one answers at {path} already", file=sys.stderr, flush=True)
-        return 1
-    except delegation.Refused:
-        path.unlink(missing_ok=True)
-    service = Service(sessions.connect(), opts.root)
-    old = os.umask(0o077)
-    try:
-        control = Control(str(path), service)
-    finally:
-        os.umask(old)
-    service.restore()
-    stop = threading.Event()
-    threading.Thread(target=service.watch, args=(stop,), daemon=True).start()
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, lambda *_: threading.Thread(target=control.shutdown, daemon=True).start())
-    print(f"orchestrator: serving the delegation contract at {path}", flush=True)
-    try:
-        control.serve_forever()
-    finally:
-        stop.set()
-        control.server_close()
-        path.unlink(missing_ok=True)
-        # The runs' sockets go with it, their state stays: the next service opens them again.
-        for server, _ in list(service.runs.values()):
-            server.server_close()
-    return 0
+    """The daemon, as its systemd user unit starts it (serve.sh, ORC-76): HOME's directory, whatever
+    else its environment names (ORC-59)."""
+    if argv:
+        print("usage: main.py   (the delegation service takes no arguments: its directory is "
+              f"$HOME/{wire.STATE}/delegation)", file=sys.stderr)
+        return 2
+    return service().main()
 
 
 if __name__ == "__main__":
-    environment.start("orchestrator")  # PATH and the sandbox's settings, from install.sh's file (INST-90)
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

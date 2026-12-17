@@ -267,7 +267,7 @@ def test_a_session_is_stopped_and_forgotten_from_anywhere(terminals):
 def test_without_a_terminal_a_run_is_refused_and_no_session(terminals, state):
     done = terminals.run("--task", "from a script")
     assert done.returncode == 1 and "needs a terminal" in done.stderr and "agent up" not in done.stdout
-    assert not (state / "claude-sandbox/sessions/daemon.sock").exists()  # nobody was asked to hold it
+    assert sessions.connect().list() == []  # nobody was asked to hold it (the session daemon is its unit's: INST-142)
     refused = terminals.run("--attach", "0a1b2c")
     assert refused.returncode == 1  # nothing to attach: no session, and no terminal either
 

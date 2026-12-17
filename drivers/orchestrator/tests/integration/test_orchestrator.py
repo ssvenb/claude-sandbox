@@ -11,6 +11,7 @@ import threading
 import time
 
 import pytest
+from acceptance.services import SANDBOX, service_daemon
 from support.harness import REPO, host_environment, load
 from support.poll import Served
 
@@ -40,7 +41,9 @@ def world(tmp_path, short_tmp, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))  # the session daemon's, with its environment file
     host_environment(tmp_path / "home", os.environ)
     monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])  # a run: the stand-in
-    held = sessions.connect(tmp_path / "sessions")
+    # HOME's session daemon: the sandbox service's, as its unit has it answer (INST-142).
+    daemon = service_daemon(tmp_path / "home", SANDBOX, dict(os.environ))
+    held = sessions.connect()
     env = {**os.environ, "SANDBOX_SETTINGS_DIR": str(tmp_path),  # projects/, roles.json, settings.json, groups/ (SET-31)
            "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
     service = main.Service(held, short_tmp)
@@ -88,12 +91,12 @@ def world(tmp_path, short_tmp, monkeypatch):
         for s in held.list():
             held.remove(s["id"])
         for _ in range(250):
-            if not any((tmp_path / "sessions").glob("*/pid")):
+            if not any(held.dir.glob("*/pid")):
                 break
             time.sleep(0.02)
     finally:
-        held.spawn = False
-        held.shutdown()
+        if daemon is not None:
+            daemon.stop()
 
 
 def test_an_orchestrator_starts_a_session_reads_it_answers_its_question_and_stops_and_resumes_it(world):
@@ -357,8 +360,6 @@ def test_the_service_serves_where_the_environment_file_says_over_its_own(tmp_pat
     finally:
         proc.terminate()
         proc.wait(10)
-        if (tmp_path / ".local/state/claude-sandbox/sessions/daemon.sock").exists():  # one it started outlives it
-            sessions.connect(tmp_path / ".local/state/claude-sandbox/sessions").shutdown()
 
 
 @pytest.mark.parametrize("unsafe", ["missing", "link", "writable"])

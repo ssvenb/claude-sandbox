@@ -156,7 +156,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 
 ## Services › Jobs
 
-- **SVC-43** If a job answers or writes to its standard error more than 64 MiB, then the job runner shall kill it and every process it started, and the service shall answer the call it ran for with the kind `too_large`.
+- **SVC-43** If a job answers or writes to its standard error more than 64 MiB (a source's job worker, POLL-10: during one call, counted anew from its next call; any other job: over its whole life), then the job runner shall kill it and every process it started, and the service shall answer the call it ran for with the kind `too_large`.
 - **SEC-81** No service daemon shall import plugin or agent code or call it in its own process: it shall run each such call as a job (SVC-41), so that a plugin's call can neither hold the service nor read another run's or project's state or tokens from its memory.
 
 ## Services › The credentials service

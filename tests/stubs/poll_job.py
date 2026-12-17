@@ -2,8 +2,8 @@
 """Stands in for the driver interface's polling jobs (views.py job …) under the web UI's browser
 tests: the project's view is web.json from next to it, as one source of one plugin ("github",
 every second), the other plugins of its `plugins` declaring what it says of them (commands,
-servers), its catalog made again each time web.json changes (POLL-05); an action is logged to
-`actions` next to it and done."""
+servers), its catalog made again each time web.json changes (POLL-05), its source's calls in a job
+worker (POLL-10); an action is logged to `actions` next to it and done."""
 import json
 import os
 import sys
@@ -23,6 +23,17 @@ def signature(path):  # as the polling service tells a file changed (daemon.sign
     return [st.st_ino, st.st_size, st.st_mtime_ns]
 
 
+if kind == "worker":  # the source's job worker (POLL-10): ready, then each call a line, answered as `source` is
+    out = os.fdopen(os.dup(1), "w")
+    out.write(json.dumps({"ready": True}) + "\n")
+    out.flush()
+    for _ in sys.stdin:
+        said = json.loads(WEB.read_text()) if WEB.exists() else None
+        answer = {"error": "no web.json yet"} if said is None else \
+            {"ok": {k: v for k, v in said.items() if k not in ("agent", "plugins", "checkout", "repo", "commands", "servers", "on_status")}}
+        out.write(json.dumps(answer) + "\n")
+        out.flush()
+    sys.exit(0)
 sign = signature(WEB)
 said = json.loads(WEB.read_text()) if kind in ("catalog", "source") and WEB.exists() else {}
 DECLARED = ("commands", "servers", "on_status")

@@ -15,7 +15,7 @@ import pytest
 from support.browser import DOCKER, RUN, tool
 from acceptance.services import SANDBOX, service_daemon
 from support.harness import REPO, host_environment
-from support.poll import leave, write_whole
+from support.poll import Daemon, write_whole
 from support.web import FAKE_DOCKER, STUB, vscode_engine
 
 FONTS = "https://fonts.googleapis.com/**"
@@ -100,6 +100,8 @@ def board(tmp_path, browser, ui_dist):
     host_environment(tmp_path, env)
     # HOME's session daemon: the sandbox service's, of this checkout, as its unit has it answer (INST-142).
     daemon = service_daemon(tmp_path, SANDBOX, env, root=sandbox)
+    # HOME's polling service, as its unit has it answer (POLL-01), its jobs the stand-in's.
+    polling = Daemon(tmp_path, env, job=[sys.executable, "-I", str(sandbox / "poll_job.py")], root=sandbox).start()
     proc = subprocess.Popen([sys.executable, sandbox / "drivers/web/main.py", "--port", "0", "--projects", tmp_path / ".config/claude-sandbox/projects"],
                             stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
@@ -171,4 +173,4 @@ def board(tmp_path, browser, ui_dist):
     # The session daemon outlives the server, as it should: this test's goes with the test.
     if daemon is not None:
         daemon.stop()
-    leave(env)  # and the polling service
+    polling.stop()  # and the polling service

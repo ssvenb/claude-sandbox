@@ -6,9 +6,12 @@ import os
 import stat
 import threading
 import time
+import tempfile
 import types
+from pathlib import Path
 
 import pytest
+from acceptance.services import prepare
 
 from services.poll.host import client as poll_client
 from services.poll.host import daemon
@@ -21,27 +24,24 @@ def world(short_tmp, monkeypatch):
 
 @pytest.fixture
 def service(world, monkeypatch):
-    """`service(idle=None)`: the service in this process, serving world's projects; .client() a
+    """`service()`: the service in this process (the daemon its unit runs, its job command the
+    world's), in a HOME of its own as install.sh leaves it, serving world's projects; .client() a
     client of it."""
-    monkeypatch.setattr(daemon, "GRACE", 0.5)
     monkeypatch.setattr(daemon, "TICK", 0.1)
     started = []
 
-    def start(idle=None):
-        folder = world.tmp / "poll"
-        fd = daemon.open_dir(folder, create=True)
-        try:
-            d = daemon.Daemon(folder, fd, daemon.Jobs(world.job), world.data["paths"], idle=idle)
-        finally:
-            os.close(fd)
-        d.thread = threading.Thread(target=d.serve, daemon=True)
-        d.thread.start()
-        d.client = lambda **hello: poll_client.Client(folder, spawn=False, hello={**world.data["paths"], **hello})
+    def start():
+        home = Path(tempfile.mkdtemp(prefix="ph-", dir=world.tmp))
+        prepare(home, {"PATH": os.environ["PATH"]})
+        d = daemon.Poll(world.job)
+        d.start({"HOME": str(home), "PATH": os.environ["PATH"]})
+        threading.Thread(target=d.serve, daemon=True).start()
+        d.client = lambda **hello: poll_client.Client(d.dir, hello={**world.data["paths"], **hello})
         started.append(d)
         return d
     yield start
     for d in started:
-        d.close()
+        d.stop()
 
 
 @pytest.mark.parametrize("fails", ["write", "replace"])
@@ -76,23 +76,51 @@ def test_the_world_a_job_reads_is_never_half_written(world, monkeypatch, fails):
 def test_a_client_of_another_settings_directory_is_refused_naming_both(service, world):
     """POLL-22: the settings directory alone is held to; a client's projects directory is not."""
     d = service()
-    with pytest.raises(daemon.Refused, match=f"its settings directory is /elsewhere, this polling service's {world.tmp}/settings"):
+    with pytest.raises(poll_client.Refused, match=f"settings directory is /elsewhere, the polling service's {world.tmp}/settings"):
         d.client(settings_dir="/elsewhere").get("p")
     world.project()
     assert isinstance(d.client(projects_dir="/elsewhere").get("p"), dict)
 
 
 def test_a_connection_says_hello_first(service, world):
+    """SVC-15: a first request that is not hello is refused, and nothing is polled."""
     import socket
-    service()
+    d = service()
     world.project()
     conn = socket.socket(socket.AF_UNIX)
-    conn.connect(str(world.tmp / "poll" / daemon.SOCKET))
+    conn.connect(f"/proc/self/fd/{os.open(d.dir, os.O_PATH)}/daemon.sock")
     conn.sendall(b'{"v": 1, "op": "get", "args": {"project": "p"}}\n')
-    reader = conn.makefile("rb")
-    assert json.loads(reader.readline())["error"]["kind"] == "Refused" and reader.readline() == b""
-    conn.close()
+    with conn, conn.makefile("rb") as reader:
+        assert json.loads(reader.readline())["error"]["kind"] == "bad_request"
     assert world.calls("catalog") == []
+
+
+def test_a_client_of_another_settings_directory_is_refused_and_its_connection_ended(service, world):
+    """POLL-22: the refusal (kind refused, naming both directories), then the connection's end."""
+    import socket
+    d = service()
+    conn = socket.socket(socket.AF_UNIX)
+    folder = os.open(d.dir, os.O_PATH)
+    try:
+        conn.connect(f"/proc/self/fd/{folder}/daemon.sock")
+    finally:
+        os.close(folder)
+    conn.sendall(b'{"v": 1, "op": "hello", "args": {"settings_dir": "/elsewhere"}}\n')
+    with conn, conn.makefile("rb") as reader:
+        said = json.loads(reader.readline())["error"]
+        assert said["kind"] == "refused" and "/elsewhere" in said["message"] and str(world.tmp / "settings") in said["message"]
+        assert reader.readline() == b""
+
+
+def test_hello_takes_the_clients_directories_and_its_ops_are_the_drivers_alone(service):
+    """POLL-01, SVC-15: hello takes settings_dir and projects_dir, neither required; get, subscribe
+    (a stream), want, refresh and action are the driver's alone."""
+    d = service()
+    hello = d.hello()["ops"]
+    assert hello["hello"]["args"] == {"settings_dir": {"type": "string", "required": False},
+                                      "projects_dir": {"type": "string", "required": False}}
+    for op in ("get", "subscribe", "want", "refresh", "action"):
+        assert hello[op]["callers"] == ["driver"] and hello[op]["stream"] is (op == "subscribe"), (op, hello[op])
 
 
 # --- views ----------------------------------------------------------------------------------------
@@ -148,14 +176,14 @@ def test_a_failed_call_keeps_the_last_result_and_says_why(service, world):
 
 
 def test_a_call_past_its_timeout_is_killed_and_said(service, world):
-    """POLL-11, POLL-12: the job held to its source's timeout (2 s), killed here GRACE after."""
+    """POLL-11, POLL-12: the source's job worker killed at its source's timeout (2 s)."""
     d = service()
     world.project()
     world.answer("p", "lister", "pulls", {"lists": []}, sleep=30)
     began = time.monotonic()
     d.client().refresh("p")
     assert time.monotonic() - began < 6
-    assert d.client().get("p")["notes"][0] == "Plugin 'lister': source 'pulls': timed out after 2 s"
+    assert d.client().get("p")["notes"][0] == "Plugin 'lister': source 'pulls': the job worker did not answer within 2 s, and was killed"
     assert world.calls("source", "end") == []
 
 
@@ -290,30 +318,18 @@ def test_an_action_is_run_answered_and_its_plugins_sources_refreshed(service, wo
         c.action("p", "lister", "merge", "7")
     with pytest.raises(ValueError, match="Plugin 'nope' is not enabled for project 'p'."):
         c.action("p", "nope", "close", "7")
-    with pytest.raises(ValueError, match="an action's argument is a string"):
+    with pytest.raises(ValueError, match="action's arg 'arg' is string, not array"):
         c.call("action", project="p", plugin="lister", name="close", arg=["-rf"])
 
 
 # --- the service ----------------------------------------------------------------------------------
-
-def test_it_leaves_once_no_client_was_connected_for_its_idle_time(service, world):
-    """POLL-02: a held connection keeps it; its closing starts the count."""
-    d = service(idle=0.5)
-    world.project()
-    held = d.client().hold()
-    time.sleep(1.5)
-    assert d.thread.is_alive()
-    held.close()
-    d.thread.join(5)
-    assert not d.thread.is_alive() and not (world.tmp / "poll" / daemon.SOCKET).exists()
-
 
 def test_a_service_started_anew_knows_no_view(service, world):
     """POLL-20."""
     d = service()
     world.project()
     d.client().refresh("p")
-    d.close()
+    d.stop()
     d = service()
     assert d.client().get("p")["described"] is False
 
@@ -324,27 +340,33 @@ def test_a_service_started_anew_knows_no_view(service, world):
     (lambda f: f.mkdir(mode=0o700) or f.chmod(0o710), "is open to others \\(mode 0710\\)"),
     (lambda f: f.write_text(""), "is not a directory"),
 ])
-def test_its_directory_is_refused_unless_only_the_user_can_reach_it(short_tmp, make, message):
-    """POLL-23."""
+def test_a_client_refuses_a_directory_only_the_user_cannot_reach(short_tmp, make, message):
+    """POLL-23: the client connects to no socket in such a directory."""
     folder = short_tmp / "poll"
     make(folder)
-    with pytest.raises(daemon.Refused, match=message):
-        daemon.open_dir(folder, create=True)
+    with pytest.raises(poll_client.Refused, match=message):
+        poll_client.Client(folder).get("p")
 
 
 def test_a_directory_not_the_users_own_is_refused(short_tmp, monkeypatch):
     folder = short_tmp / "poll"
     folder.mkdir(mode=0o700)
     monkeypatch.setattr(os, "geteuid", lambda: os.getuid() + 1)
-    with pytest.raises(daemon.Refused, match=f"{folder} is not yours"):
-        daemon.open_dir(folder)
+    with pytest.raises(poll_client.Refused, match=f"{folder} is not yours"):
+        poll_client.open_dir(folder)
 
 
-def test_a_missing_directory_is_made_for_the_user_alone(short_tmp):
-    folder = short_tmp / "state/claude-sandbox/poll"
-    os.close(daemon.open_dir(folder, create=True))
-    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-    assert daemon.state_dir({"HOME": "/h"}) == daemon.Path("/h/.local/state/claude-sandbox/poll")
+def test_no_service_answering_fails_naming_its_unit_and_starts_none(short_tmp, monkeypatch):
+    """SVC-08, POLL-01: HOME's directory, whatever XDG_STATE_HOME says; tried for its wait, then a
+    failure naming the unit; nothing started there."""
+    monkeypatch.setattr(poll_client, "WAIT", 0.5)
+    home = short_tmp / "home"
+    assert daemon.state_dir({"HOME": str(home), "XDG_STATE_HOME": "/x"}) == home / ".local/state/claude-sandbox/poll"
+    began = time.monotonic()
+    with pytest.raises(poll_client.Failed, match="systemctl --user status claude-sandbox-poll.service"):
+        poll_client.Client(env={"HOME": str(home)}).get("p")
+    assert 0.5 <= time.monotonic() - began < 5
+    assert not home.exists()
 
 
 # --- what a plugin may hand it (#273 review) ------------------------------------------------------
@@ -415,7 +437,8 @@ def test_a_view_that_cannot_be_composed_keeps_its_last_and_says_why(service, wor
 
 
 def test_a_job_answering_more_than_its_cap_is_killed_and_said(service, world, monkeypatch):
-    monkeypatch.setattr(daemon, "ANSWER", 1 << 20)
+    """SEC-46, SVC-43: the source's job worker answering past its cap (64 MiB; here 1) is killed."""
+    monkeypatch.setattr(daemon.jobs, "LIMIT", 1 << 20)
     d = service()
     world.project()
     world.data["source"]["p/lister/pulls"] = {"raw": 3 << 20}
@@ -423,7 +446,7 @@ def test_a_job_answering_more_than_its_cap_is_killed_and_said(service, world, mo
     began = time.monotonic()
     d.client().refresh("p")
     assert time.monotonic() - began < 5
-    assert d.client().get("p")["notes"][0] == "Plugin 'lister': source 'pulls': answered more than 1 MiB"
+    assert d.client().get("p")["notes"][0] == "Plugin 'lister': source 'pulls': the job worker answered more than 1 MiB, and was killed"
 
 
 def test_an_action_past_its_timeout_is_killed_and_said(service, world, monkeypatch):
@@ -436,7 +459,7 @@ def test_an_action_past_its_timeout_is_killed_and_said(service, world, monkeypat
     c = d.client()
     c.refresh("p")
     began = time.monotonic()
-    assert c.action("p", "lister", "close", "7") == {"done": False, "message": "timed out after 1 s", "result": None}
+    assert c.action("p", "lister", "close", "7") == {"done": False, "message": "the job ran longer than 1 s, and was killed", "result": None}
     assert time.monotonic() - began < 5 and world.calls("action", "end") == []
 
 
@@ -452,26 +475,11 @@ def test_a_sources_interval_is_the_catalogs_unless_a_want_asks_for_less():
     s = daemon.Source("tier", "s", 300, 30)
     s.result = {"poll": 2}
     assert s.interval([]) == 300
-    assert s.interval([daemon.Want(None, "tier", None, 5.0)]) == 5
-    assert s.interval([daemon.Want(None, "other", None, 5.0), daemon.Want(None, None, None, None)]) == 300
+    assert s.interval([daemon.Want("tier", None, 5.0)]) == 5
+    assert s.interval([daemon.Want("other", None, 5.0), daemon.Want(None, None, None)]) == 300
 
 
 # --- its connections ------------------------------------------------------------------------------
-
-def test_a_connection_that_is_not_read_holds_nothing_and_is_hung_up_on(short_tmp):
-    """Each connection's writes are its own thread's: send() never blocks, and a client that falls
-    QUEUE messages behind is hung up on."""
-    import socket
-    ours, theirs = socket.socketpair()
-    conn = daemon.Conn(ours)
-    big = {"x": "y" * (1 << 16)}
-    began = time.monotonic()
-    sent = [conn.send(big) for _ in range(daemon.Conn.QUEUE + 50)]
-    assert time.monotonic() - began < 2
-    assert sent[0] is True and sent[-1] is False and conn.dead
-    conn.close()
-    theirs.close()
-
 
 def test_a_subscriber_that_does_not_read_keeps_no_other_client_waiting(service, world):
     import socket
@@ -479,7 +487,9 @@ def test_a_subscriber_that_does_not_read_keeps_no_other_client_waiting(service, 
     world.project()
     world.answer("p", "lister", "pulls", {"lists": [{"title": "big", "items": [{"title": "x" * 100, "url": "u"}] * 20000}]})
     stuck = socket.socket(socket.AF_UNIX)
-    stuck.connect(str(world.tmp / "poll" / daemon.SOCKET))
+    folder = os.open(d.dir, os.O_PATH)
+    stuck.connect(f"/proc/self/fd/{folder}/daemon.sock")
+    os.close(folder)
     stuck.sendall(json.dumps({"v": 1, "op": "hello", "args": world.data["paths"]}).encode() + b"\n"
                   + json.dumps({"v": 1, "op": "subscribe", "args": {"project": "p"}}).encode() + b"\n")
     c = d.client()
@@ -538,8 +548,8 @@ def test_an_unchanged_answer_composes_nothing_anew(service, world, monkeypatch):
     c = d.client()
     c.refresh("p")
     composed = []
-    real = daemon.Daemon.compose_from
-    monkeypatch.setattr(daemon.Daemon, "compose_from", staticmethod(lambda *a, **k: composed.append(1) or real(*a, **k)))
+    real = daemon.Poll.compose_from
+    monkeypatch.setattr(daemon.Poll, "compose_from", staticmethod(lambda *a, **k: composed.append(1) or real(*a, **k)))
     c.refresh("p")
     c.refresh("p")
     assert composed == [] and len(world.calls()) == 3
@@ -550,31 +560,10 @@ def test_a_filters_jq_is_killed_and_reaped_when_the_service_leaves(service, worl
     endless(world)
     d.client().get("p")
     [jq] = until(lambda: jq_of(os.getpid()))
-    d.close()
+    d.stop()
     assert not jq_of(os.getpid())
     with pytest.raises(ChildProcessError):
         os.waitpid(jq, os.WNOHANG)  # reaped too
-
-
-# --- what the sweep spares ---------------------------------------------------------------------
-
-def test_the_sweep_kills_a_left_child_of_another_session_alone(monkeypatch):
-    """A running job (another session's, but known) and what the service runs itself (jq, of its
-    own session) are spared; a child of another session that is no job is killed and reaped."""
-    jobs = daemon.Jobs(["job"], reaper=True)
-    jobs.pids = {101}
-    mine = os.getsid(0)
-    monkeypatch.setattr(daemon, "children", lambda: {101: 101, 102: mine, 103: 555})
-    killed, reaped = [], []
-    monkeypatch.setattr(daemon.os, "kill", lambda pid, sig: killed.append((pid, sig)))
-    monkeypatch.setattr(daemon.os, "waitpid", lambda pid, flags: reaped.append(pid) or (pid, 0))
-    jobs.sweep()
-    assert killed == [(103, daemon.signal.SIGKILL)] and reaped == [103]
-    jobs.reaper = False
-    killed.clear()
-    jobs.sweep()
-    assert killed == []  # where it is no subreaper, it kills nothing
-
 
 
 def test_a_view_whose_build_failed_is_built_again_on_the_next_answer_and_on_refresh(service, world, monkeypatch):
@@ -645,8 +634,8 @@ def blocked(service, world, monkeypatch):
     world.answer("p", "a", "s", {"lists": [{"title": "s", "items": [{"title": "x", "url": "u"}]}]})
     assert c.refresh("p")["notes"] == ["b's map filter failed: jq could not start"]  # its last build failed
     builds = []
-    compose_from = daemon.Daemon.compose_from
-    monkeypatch.setattr(daemon.Daemon, "compose_from", staticmethod(lambda *a, **k: builds.append(1) or compose_from(*a, **k)))
+    compose_from = daemon.Poll.compose_from
+    monkeypatch.setattr(daemon.Poll, "compose_from", staticmethod(lambda *a, **k: builds.append(1) or compose_from(*a, **k)))
     mode.update(failing=False, hold=True)
     world.answer("p", "a", "s", {"lists": [{"title": "s", "items": [{"title": "y", "url": "u"}]}]})
     wanted = d.client().hold()
@@ -694,16 +683,21 @@ def test_a_failing_catalog_is_logged_once_per_reason(tmp_path, capsys):
     """POLL-26: the project's name and why on standard error, unless its previous catalog failed
     for the same reason."""
     answers = []
+
+    def job(args, plugin):
+        ok, said = answers.pop(0)
+        if not ok:
+            raise daemon.Error("failed", said)
+        return said
     stub = types.SimpleNamespace(
-        jobs=types.SimpleNamespace(run=lambda args, timeout: answers.pop(0)),
-        lock=threading.Lock(), changed=types.SimpleNamespace(notify_all=lambda: None),
-        projects_dir=str(tmp_path), _compose=lambda p: None)
-    stub._take_catalog = lambda p, catalog: daemon.Daemon._take_catalog(stub, p, catalog)
+        _job=job, plock=threading.Lock(), changed=types.SimpleNamespace(notify_all=lambda: None),
+        projects_dir=str(tmp_path), _compose=lambda p: None, _retire=lambda w: None)
+    stub._take_catalog = lambda p, catalog: daemon.Poll._take_catalog(stub, p, catalog)
     p = daemon.Project("p")
 
     def catalog(ok, said):
         answers.append((ok, said))
-        daemon.Daemon._run_catalog(stub, p)
+        daemon.Poll._run_catalog(stub, p)
         return capsys.readouterr().err
 
     assert catalog(False, "Project config is not JSON") == "❌ polling service: Project 'p': Project config is not JSON\n"

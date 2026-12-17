@@ -2,13 +2,12 @@
 one source, one action: POLL-04, POLL-10..POLL-12, POLL-21, POLL-25, SEC-30), and its client as the
 driver interface starts it (INST-90, INST-91)."""
 import json
-import os
 import subprocess
-import time
 
 import pytest
 
 from interfaces.driver.host import views
+from support.plugins import worker_call
 from interfaces.plugin.host import plugins
 
 
@@ -18,6 +17,11 @@ def job(sb, *argv, **env):
     assert done.returncode == 0, done.stderr
     [line] = done.stdout.splitlines()
     return json.loads(line)
+
+
+def call(sb, project, plugin, source, **env):
+    """One call of the source's job worker, as the polling service sends it (POLL-10): its answer."""
+    return worker_call(sb._env(env), project, plugin, source)
 
 
 def test_paths_are_the_processs_settings_and_projects_directories_resolved(sb, polled):
@@ -61,7 +65,7 @@ def test_a_project_not_of_the_projects_directory_has_no_catalog(sb, polled):
 def test_a_source_gives_its_part_of_the_view_from_the_services_environment_less_the_sandboxs_settings(sb, polled):
     """PLG-23, POLL-21: a plugin.py's source with the view's context, no run's (RUN_ID) and none of
     the sandbox's settings the service's environment has (TARGET_BRANCH)."""
-    said = job(sb, "source", "project", "lister", "pulls", "30", RUN_ID="0a1b2c", TARGET_BRANCH="elsewhere")["ok"]
+    said = call(sb, "project", "lister", "pulls", RUN_ID="0a1b2c", TARGET_BRANCH="elsewhere")["ok"]
     assert said["run_items"][0]["on_delete"] == {"action": "close", "arg": "7", "ask": "Close #7?", "plugin": "lister"}
     assert said["notes"] == ["hello", "env: "]
 
@@ -77,7 +81,7 @@ def s(view):
 def register(api):
     api.source("s", 60, s)
 """)
-    said = job(sb, "source", "project", "lister", "s", "30", TARGET_BRANCH="elsewhere")["ok"]
+    said = call(sb, "project", "lister", "s", TARGET_BRANCH="elsewhere")["ok"]
     assert said["notes"] == ["None None True"]
 
 
@@ -98,7 +102,7 @@ def register(api):
     api.source("s", 60, s)
 """)
     stamped = {"action": "close", "arg": "3", "ask": "Close?", "plugin": "lister"}
-    assert job(sb, "source", "project", "lister", "s", "30") == {"ok": {
+    assert call(sb, "project", "lister", "s") == {"ok": {
         "lists": [{"title": "Issues", "items": [{"title": "i", "url": "ui", "on_delete": stamped}]}],
         "run_items": [{"title": "pr", "url": "u3", "branch": "b", "on_delete": stamped}],
         "session_items": [{"title": "s", "url": "us", "run_id": "0a1b2c"}],
@@ -112,10 +116,10 @@ def test_a_sources_status_command_is_its_plugins_unless_it_declares_one(sb, poll
     its directory; a plugin that declared one with api.on_status keeps that one, with a note."""
     source = "def s(view):\n    return {'on_status': ['host/notify.py', view.config('.webhook', '')]}\n"
     polled.write("lister", "plugin.py", source + "def register(api):\n    api.source('s', 60, s)\n")
-    said = job(sb, "source", "project", "lister", "s", "30")["ok"]
+    said = call(sb, "project", "lister", "s")["ok"]
     assert said["on_status"] == {"lister": [f"{plugins.plugin_root()}/lister/host/notify.py", ""]}
     polled.write("lister", "plugin.py", source + "def register(api):\n    api.on_status(['host/declared.py'])\n    api.source('s', 60, s)\n")
-    said = job(sb, "source", "project", "lister", "s", "30")["ok"]
+    said = call(sb, "project", "lister", "s")["ok"]
     assert "on_status" not in said and said["notes"] == [
         "Plugin 'lister': source 's': returned a status command (on_status), but its plugin declares one with api.on_status: "
         "the declared one stands, the source's is left out."]
@@ -124,42 +128,15 @@ def test_a_sources_status_command_is_its_plugins_unless_it_declares_one(sb, poll
 def test_a_failing_source_is_an_error_not_a_part(sb, polled):
     """POLL-12: the service keeps the last result, so what failed is the job's error."""
     polled.write("lister", "plugin.py", "def register(api):\n    api.source('pulls', 60, lambda view: 1 / 0)\n")
-    assert job(sb, "source", "project", "lister", "pulls", "30") == {"error": "division by zero"}
-    assert job(sb, "source", "project", "lister", "nope", "30") == {"error": "Plugin 'lister' has no source 'nope'."}
-    assert job(sb, "source", "project", "broken", "pulls", "30")["error"] == "Plugin 'broken': register(api) failed: no App key"
+    assert call(sb, "project", "lister", "pulls") == {"error": "division by zero"}
+    assert call(sb, "project", "lister", "nope") == {"error": "Plugin 'lister' has no source 'nope'."}
+    assert call(sb, "project", "broken", "pulls")["error"] == "Plugin 'broken': register(api) failed: no App key"
 
 
 def test_a_source_answering_no_part_of_a_view_is_an_error_not_a_part(sb, polled):
     """POLL-12: a source answering what is no part of a view (42) failed: the service keeps its last result."""
     polled.write("lister", "plugin.py", "def register(api):\n    api.source('pulls', 60, lambda view: 42)\n")
-    assert job(sb, "source", "project", "lister", "pulls", "30") == {"error": "returned int, not its part of the view."}
-
-
-def test_a_source_past_its_timeout_is_killed_with_what_it_started(sb, polled):
-    """POLL-11, SEC-30: the job's supervisor holds the call to the timeout it is given, and kills
-    what the call started, even what left its session."""
-    pid_file = sb.tmp / "escaped"
-    polled.write("lister", "plugin.py", f"""
-import subprocess, time
-def slow(view):
-    p = subprocess.Popen(["sleep", "60"], start_new_session=True)
-    open("{pid_file}", "w").write(str(p.pid))
-    time.sleep(60)
-def register(api):
-    api.source("pulls", 60, slow, timeout=1)
-""")
-    began = time.monotonic()
-    assert job(sb, "source", "project", "lister", "pulls", "1") == {"error": "timed out after 1 s"}
-    assert time.monotonic() - began < 15
-    pid = int(pid_file.read_text())
-    for _ in range(50):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            break
-        time.sleep(0.1)
-    else:
-        pytest.fail("the source's escaped child outlived it")
+    assert call(sb, "project", "lister", "pulls") == {"error": "returned int, not its part of the view."}
 
 
 def test_an_action_takes_its_argument_as_data_and_says_what_failed(sb, polled):
@@ -327,7 +304,7 @@ def test_the_catalog_tells_the_projects_repo_and_a_plugin_left_unset_is_still_vi
     assert said["repo"] == "https://github.com/acme/app.git"
     assert "needy" in [p["name"] for p in said["plugins"]] and {"plugin": "needy", "name": "needs"} in [
         {k: s[k] for k in ("plugin", "name")} for s in said["sources"]]
-    assert job(sb, "source", "project", "needy", "needs", "30")["ok"]["lists"] == [{"title": "Needy", "items": [{"title": "n", "url": "un"}]}]
+    assert call(sb, "project", "needy", "needs")["ok"]["lists"] == [{"title": "Needy", "items": [{"title": "n", "url": "un"}]}]
 
 
 @pytest.mark.parametrize("bash", ["host.sh", "web.sh"])

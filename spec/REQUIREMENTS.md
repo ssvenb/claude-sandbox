@@ -1626,7 +1626,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-183** The delegation service shall run no plugin code for `create_branch` and `merge_pull_request`: it shall have the polling service run the github plugin's actions for them on the project (GH-26, POLL-18).
 - **ORC-184** If the project `create_branch` or `merge_pull_request` names has no repo, the github plugin is not enabled for its group, or its configuration without a role has no github-app token (`hostTokens`, TOK-56), then the delegation service shall refuse the request, saying which.
 - **ORC-185** If `merge_pull_request`'s `number` is not a whole number from 1 to 2,147,483,647, then the delegation service shall refuse the request.
-- **ORC-215** The delegation service's ops shall be ops of the service interface: opening and closing a run's socket (`delegation_serve`, ORC-61, ORC-62) callable by a plugin of that run and by the driver, and the tools of ORC-55 callable on the run's socket alone, as `container@<run>` (SVC-26), each refused as ORC-159 says with the kind `bad_request`.
+- **ORC-215** The delegation service's ops shall be ops of the service interface: opening and closing a run's socket (`delegation_serve`, ORC-61, ORC-62) callable by a plugin of that run and by the driver, and the tools of ORC-55 callable on the run's socket alone, as `container@<run>` (SVC-26), each refused as ORC-159 says: a request naming no tool of ORC-55 with the kind `unknown_op` (SVC-20), every other refusal of ORC-159 with the kind `bad_request`.
 
 #### Sessions it starts
 

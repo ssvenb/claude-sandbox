@@ -132,7 +132,7 @@
 (outcome cred-dir (user-only) false)                           ; the host directory the run's tokens are in
 
 (outcome host-runs (yes never) (not (= code x-none)))          ; whether the host runs the code
-(outcome process (run-host-stage own-per-call) false)          ; the host process that runs it (run-host-stage: the run's job, SBX-01)
+(outcome process (run-host-stage apart-per-plugin) false)      ; the host process that runs it (run-host-stage: the run's job, SBX-01; apart-per-plugin: a catalog's or action's own job, a source's job worker, POLL-10)
 (outcome taken-as (hostile-input) (not (= out o-none)))        ; how the host takes what comes out of the container
 (outcome git-in (container nowhere) (not (= git g-none)))      ; where the git operation runs
 (outcome proxy-sockets (read-only) false)                      ; how the credential proxy's sockets are mounted
@@ -171,7 +171,7 @@
 (clause SEC-28@1452767727b4 (= code x-checkout) (host-runs yes))
 (clause SEC-28@1452767727b4 (or (= code x-env-named) (= code x-route-provider)) (host-runs never))
 (clause SEC-29@f720eb1724d4 (and (= code x-checkout) (= caller c-run-stage)) (process run-host-stage))
-(clause SEC-30@cba9bbb55def (and (= code x-checkout) (= caller c-poll-call)) (process own-per-call))
+(clause SEC-30@fbf470b73a44 (and (= code x-checkout) (= caller c-poll-call)) (process apart-per-plugin))
 
 ; Credentials.
 (clause SEC-09@3643235ff0d0 long-lived (in-container no))

@@ -15,7 +15,7 @@ happens, and are not drawn: the server has no login (WEB-12), and the sign-in pr
 whole domain's (WEB-21). Under that proxy, demos are published on 127.0.0.1 (WEB-23) and only accounts
 of the one domain get through (WEB-17). A started VS Code runs in a container of the run's own, as
 the user, with no capabilities and no network. It sees only the run's mirror (WEB-109, WEB-111,
-WEB-142, WEB-113), opens in restricted mode (WEB-114), has its AI chat off (WEB-115) and listens on
+WEB-142, WEB-113) and, read-only, the project's data directory, opens in restricted mode (WEB-114), has its AI chat off (WEB-115) and listens on
 a socket only the user can reach (WEB-116). The development server listens on loopback with no login
 (WEB-119, WEB-145).
 

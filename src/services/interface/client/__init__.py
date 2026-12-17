@@ -146,7 +146,7 @@ class Client:
             request["token"] = self.token
         wire.send(conn, request, fds)
 
-    def call(self, op: str, **args):
+    def call(self, op: str, /, **args):
         """Op `op` with `args` (None: left out): its result. Error with the service's kind and
         message where it refused or failed; before anything is sent, where its hello does not list
         the op with those args (SVC-49)."""
@@ -172,7 +172,7 @@ class Client:
                 raise Error("failed", f"the {self.service} service's {op}: {e.strerror or e}") from None
             raise
 
-    def stream(self, op: str, **args) -> "Stream":
+    def stream(self, op: str, /, **args) -> "Stream":
         """Stream op `op` (SVC-17): its snapshot read (Error where it refused), the rest to come
         from the Stream."""
         args = {k: v for k, v in args.items() if v is not None}

@@ -296,3 +296,55 @@ def test_the_sweep_removes_the_mirrors_of_runs_that_are_over_but_the_runs_own(sb
         d.mkdir(parents=True)
     stages.sweep(sb._env({"RUN_ID": "abc123", "WORKSPACE_MIRRORS": str(sb.home / ".agent-workspaces")}))
     assert not left.exists() and own.exists()
+
+
+# --- the run's job and the run's process's side of it (SBX-01, SBX-04) -------------------------------
+
+def test_what_the_runs_job_prints_is_relayed_to_the_runs_output_until_the_run_is_over(tmp_path):
+    """The job writes into a pipe of the run's process (not its output itself: what a hook started
+    would hold that open past the run), whose every byte reaches the run's output before close."""
+    out = os.open(tmp_path / "out", os.O_WRONLY | os.O_CREAT, 0o600)
+    relay = stages.Relay(out)
+    writer = os.dup(relay.write)
+    relay.started()
+    os.write(writer, b"from a hook\n")
+    held_open = os.dup(writer)  # a process a hook started, holding the pipe past the run
+    os.close(writer)
+    relay.stop()
+    assert (tmp_path / "out").read_text() == "from a hook\n" and not relay.thread.is_alive()
+    os.close(held_open)
+    os.close(out)
+
+
+def test_the_jobs_output_whose_reader_went_goes_nowhere_rather_than_failing_a_hook(tmp_path):
+    r, w = os.pipe()
+    fd = os.dup(w)
+    stream = stages.Tolerant(open(fd, "w", buffering=1), fd)
+    os.close(r)  # the run's process killed
+    assert stream.write("said\n") == 5
+    stream.write("and more\n")
+    stream.flush()
+    os.close(w)
+
+
+def test_the_job_is_told_to_end_when_the_run_closes_or_its_process_goes(monkeypatch):
+    """SBX-04: exit_wait answering true, the run no longer open (refused), or the service away and the
+    run's process gone: a SIGTERM to the job, which runs its exit hooks."""
+    from services.interface.client import Error
+    sent = []
+    monkeypatch.setattr(stages.os, "kill", lambda pid, sig: sent.append(sig))
+    monkeypatch.setattr(stages.time, "sleep", lambda s: None)
+
+    class Own:
+        def __init__(self, *said):
+            self.said = list(said)
+
+        def exit_wait(self, wait):
+            said = self.said.pop(0)
+            if isinstance(said, Exception):
+                raise said
+            return said
+    stages._told_to_end(Own(False, False, True), os.getpid())
+    stages._told_to_end(Own(Error("refused", "its run is not open")), os.getpid())
+    stages._told_to_end(Own(Error("failed", "does not answer"), Error("failed", "does not answer")), 2 ** 22 + 1)
+    assert sent == [stages.signal.SIGTERM] * 3

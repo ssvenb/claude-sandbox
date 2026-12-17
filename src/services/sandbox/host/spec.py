@@ -193,7 +193,7 @@ class RemoteSpec(Spec):
             tell(self.connect(None), "turn")
 
 
-def tell(client, op: str, **args):
+def tell(client, op: str, /, **args):
     """Op `op` of the sandbox service, called with `client`: its result; what it refuses raises
     Refused with its message, which names the caller."""
     from services.interface.client import Error
@@ -218,7 +218,7 @@ class Helpers:
         job's own."""
         return None
 
-    def _tell(self, op: str, **args):
+    def _tell(self, op: str, /, **args):
         """Op `op` of the sandbox service, where the spec is the service's (RemoteSpec), as this caller."""
         if self._quiet:
             return None

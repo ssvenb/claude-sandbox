@@ -147,7 +147,7 @@ class RunSandbox:
     def __init__(self, token: str | None = None, env=None):
         self.client = interface.Client(SERVICE, token, env)
 
-    def call(self, op: str, **args):
+    def call(self, op: str, /, **args):
         return self.client.call(op, **args)
 
     def exchange(self, op: str, args: dict, fds=()):

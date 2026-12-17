@@ -58,6 +58,11 @@ class Refused(Exception):
     """Why a service daemon does not start (SVC-07, SVC-11, SVC-30)."""
 
 
+class Ending(Error):
+    """An error the connection ends with: answered, then nothing more is read from it (the polling
+    service's client of another settings directory, POLL-22)."""
+
+
 @dataclass
 class Caller:
     """Who sends a request (SVC-24..SVC-26): its kind (of CALLERS), its identity as a refusal names
@@ -122,6 +127,7 @@ class Call:
     fds: list = field(default_factory=list)
     said: object = None
     conn: object = None  # the request's connection (a long one may look whether its client hung up)
+    closing: list = field(default_factory=list)  # what is called once its connection has ended (a want's end, POLL-07)
 
 
 def _type_of(value) -> str:
@@ -529,6 +535,7 @@ class Service:
             peer_uid = None
         helloed = False
         reader = wire.Lines(conn)
+        closing: list = []  # what the ops asked to be called once the connection ends (Call.closing)
         try:
             while not self.stopping.is_set():
                 line, fds = reader.readline(wire.MAX_LINE + 2)
@@ -544,13 +551,14 @@ class Service:
                     return
                 call = None
                 handed = []
+                ending = False
                 try:
                     try:
                         request = wire.decode(line)
                     except (ValueError, UnicodeDecodeError):
                         raise Error("bad_request", "a request is one line of JSON in UTF-8") from None
                     op, call, args = self.handle(request, peer_uid, helloed, on_run)
-                    call.fds, call.conn = fds, conn
+                    call.fds, call.conn, call.closing = fds, conn, closing
                     if op.stream:
                         self._stream(conn, reader, op, call, args)
                         return
@@ -561,7 +569,7 @@ class Service:
                         helloed = True
                     answer = {"ok": result}
                 except Error as e:
-                    answer = e.answer()
+                    answer, ending = e.answer(), isinstance(e, Ending)
                 except Exception as e:  # noqa: BLE001 - whatever it was, the client hears of it
                     answer = Error("failed", f"{type(e).__name__}: {e}").answer()
                 finally:
@@ -572,9 +580,16 @@ class Service:
                 finally:
                     for fd in handed:
                         wire.close_fd(fd)
+                if ending:
+                    return
         except OSError:
             return
         finally:
+            for fn in closing:
+                try:
+                    fn()
+                except Exception as e:  # noqa: BLE001 - said; the others are called all the same
+                    print(f"⚠️  {self.name}: a connection's end: {e}", file=sys.stderr, flush=True)
             reader.close_fds()
             try:
                 conn.close()

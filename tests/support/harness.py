@@ -229,9 +229,14 @@ class Sandbox:
             (fake.dir / "ports.json").write_text(json.dumps(ports))
         self.env["FAKE_DOCKER"] = str(fake.dir)
         # A create goes to Docker's API, not the CLI: the engine keeps it where fake_docker.py finds it.
+        fake_engine.stop(self.env.get("DOCKER_HOST", ""))  # the one asked for before, if any: a fresh Docker
         self.env["DOCKER_HOST"] = fake_engine.serve(lambda name, body: fake_engine.fake_docker_create(fake.dir, name, body))
         self.stub("docker", f'exec "{sys.executable}" "{REPO}/tests/stubs/fake_docker.py" "$@"\n')
         return fake
+
+    def close(self) -> None:
+        """What the sandbox's stand-ins hold in this process let go of (the Docker engine's socket)."""
+        fake_engine.stop(self.env.get("DOCKER_HOST", ""))
 
     def _env(self, env: dict) -> dict:
         merged = {**self.env, **env}

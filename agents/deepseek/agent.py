@@ -9,14 +9,12 @@ Search and Fetch APIs of its web tools. The container gets DEEPSEEK_BASE_URL poi
 DEEPSEEK_API_KEY set to the placeholder.
 
 And a per-run DSH_HOME (~/.dsh: its sessions), the run's home copy in the agent service (AGT-62), so a
-resumed run carries on its conversation; the service removes it once the run is deleted for good (AGS-05).
+resumed run carries on its conversation; the service removes it once the run is deleted for good (AGS-05),
+and one this agent kept itself before with it: this agent writes no file on the host itself (SVC-50).
 """
 from __future__ import annotations
 
-import os
 import re
-import shutil
-from pathlib import Path
 
 PROXY_PORT = 47940
 API_URL = "https://api.deepseek.com"
@@ -25,12 +23,6 @@ URL = re.compile(r"https?://[^\s/]+(/\S*)?")
 
 def register(api):
     api.on_start(start)
-    api.forget_run(forget)
-
-
-def _homes(env) -> Path:
-    """Where every run's DSH_HOME was on this machine before the agent service kept them."""
-    return Path(env.get("XDG_STATE_HOME") or f"{env.get('HOME', '')}/.local/state") / "claude-sandbox/deepseek-home"
 
 
 def start(run):
@@ -55,13 +47,3 @@ def start(run):
     # The role's model for the run's project group (the sandbox's AGENT_MODEL); unset: deepseek-v4-pro (chat.mjs).
     if env.get("AGENT_MODEL"):
         run.pass_value("DEEPSEEK_MODEL", env["AGENT_MODEL"])
-
-
-def forget(run_id):
-    """The run is gone for good: the agent service removes its DSH_HOME (AGS-05); one this agent kept
-    itself before, never moved there, goes too."""
-    home = _homes(os.environ) / run_id
-    if home.is_symlink() or (home.exists() and not home.is_dir()):
-        home.unlink()
-    elif home.exists():
-        shutil.rmtree(home)

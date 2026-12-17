@@ -26,8 +26,7 @@ never `docker run` flags:
     env:NAME=VALUE   mount:ro|rw:TARGET:SOURCE   feature:NAME   port:CONTAINER:HOST_PORT:HOST_IP
 
 The project's data directory (SBX-09) is the service's alone to name, make and mount: a hook asks for
-it with pass_data_dir, handing no host path; project_data_dir names it (making nothing) for a
-container beside the run that is not made from its spec (VS Code's, WEB-142).
+it with pass_data_dir, handing no host path.
 """
 from __future__ import annotations
 
@@ -69,20 +68,6 @@ def data_home(env: dict) -> Path:
     """${XDG_DATA_HOME:-~/.local/share} of `env` (an XDG_DATA_HOME that is not absolute is not one)."""
     xdg = env.get("XDG_DATA_HOME") or ""
     return Path(xdg) if xdg.startswith("/") else Path(env.get("HOME") or Path.home()) / ".local/share"
-
-
-def project_data_dir(env: dict) -> str | None:
-    """The project's data directory as SBX-09 names it, where it is there (made by an earlier run's
-    pass_data_dir) and no part of it under the data home is a symbolic link: its path; None
-    otherwise, and for a bad project name (DM-04). Makes nothing."""
-    name = project_name(env)
-    if bad_project_name(name):
-        return None
-    path = data_home(env).joinpath(*DATA, name)
-    for part in (path.parent.parent, path.parent, path):
-        if part.is_symlink() or not part.is_dir():
-            return None
-    return str(path)
 
 
 class Refused(Die):

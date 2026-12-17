@@ -1,5 +1,5 @@
 """SBX-09, DM-04: the project's data directory, as the sandbox service names, makes and mounts it
-(spec.py's project_name, project_data_dir, Spec.add_data_dir, Helpers.pass_data_dir; the daemon's
+(spec.py's project_name, Spec.add_data_dir, Helpers.pass_data_dir; the daemon's
 pass_data_dir op and make_data_dir)."""
 import os
 import stat
@@ -11,7 +11,7 @@ import pytest
 from services.interface.server import Error
 from services.sandbox.host import daemon
 from services.sandbox.host.spec import Helpers, Refused, RemoteSpec, Spec, bad_project_name, data_home, \
-    project_data_dir, project_name
+    project_name
 
 
 @pytest.mark.parametrize("env, name", [
@@ -71,18 +71,6 @@ def test_make_data_dir_leaves_no_descriptor_open(tmp_path):
     with pytest.raises(Error):
         daemon.make_data_dir(tmp_path, "q")
     assert len(os.listdir("/proc/self/fd")) == before
-
-
-def test_project_data_dir_names_one_that_is_there_and_makes_nothing(tmp_path):
-    env = {"HOME": str(tmp_path), "PROJECT_CONFIG_FILE": "/p/proj.json"}
-    data = tmp_path / ".local/share/claude-sandbox/data/proj"
-    assert project_data_dir(env) is None and not (tmp_path / ".local").exists()
-    data.mkdir(parents=True)
-    assert project_data_dir(env) == str(data)
-    assert project_data_dir({**env, "PROJECT_CONFIG_FILE": "/p/.json"}) is None  # DM-04
-    data.rmdir()
-    data.symlink_to(tmp_path)
-    assert project_data_dir(env) is None
 
 
 def test_the_data_directory_is_the_run_containers_as_asked_and_every_siblings_read_only(tmp_path):

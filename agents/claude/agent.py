@@ -9,8 +9,8 @@ agent may write anything into what it is given, and hooks, plugins or settings i
 The copy is the run's own, so a resumed run finds its conversation in it again; nothing else of
 what the agent changed comes back to yours. The agent service keeps it (AGS-02: its homes/claude/<RUN_ID>),
 and removes it once the run is deleted for good (AGS-05); one this agent kept itself before
-(claude-sandbox/claude-home/<RUN_ID>) the service moves to its place (AGS-07), and forget_run
-removes one it never got to.
+(claude-sandbox/claude-home/<RUN_ID>) the service moves to its place (AGS-07), and removes one it
+never got to once the run is deleted (AGS-05): this agent writes no file on the host itself (SVC-50).
 
 Its host stage (on_start, after the plugins', so that one bringing its own credentials, the agent
 service's agent_auth_provided, has had its say): Claude Code's credentials stay on this machine. The
@@ -27,7 +27,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -46,7 +45,6 @@ SANDBOX_VARIABLES = ("DISABLE_AUTOUPDATER", "ENABLE_CLAUDEAI_MCP_SERVERS")
 def register(api):
     api.on_home(home)
     api.on_start(start)
-    api.forget_run(forget)
 
 
 def _home_mount(run) -> bool:
@@ -61,11 +59,6 @@ def _home_mount(run) -> bool:
 
 def _config_dir(env) -> Path:
     return Path(env.get("CLAUDE_HOME_DIR") or f"{env.get('HOME', '')}/.claude")
-
-
-def _copies(env) -> Path:
-    """Where every run's copy of your Claude config was on this machine before the agent service kept them."""
-    return Path(env.get("XDG_STATE_HOME") or f"{env.get('HOME', '')}/.local/state") / "claude-sandbox/claude-home"
 
 
 def home(run):
@@ -165,13 +158,3 @@ def _routes(run, args) -> str:
 def _compact(value) -> str:
     """As jq -c writes it."""
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
-
-
-def forget(run_id):
-    """The run is gone for good: the agent service removes its copy (AGS-05); one this agent kept
-    itself before the service did, never moved there (the run not resumed since), goes too."""
-    old = _copies(os.environ) / run_id
-    if old.is_symlink() or (old.exists() and not old.is_dir()):
-        old.unlink()
-    elif old.exists():
-        shutil.rmtree(old)

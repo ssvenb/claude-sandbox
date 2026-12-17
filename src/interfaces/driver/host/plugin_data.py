@@ -106,12 +106,22 @@ def ready(env: dict, run: str, job: list) -> None:
 
 def forget(env: dict, run_id: str) -> list[str]:
     """SVC-36: each service told that the run of `run_id` is deleted for good, with each id it was
-    opened with there. What failed, as "<service>: why"."""
+    opened with there; the agent service, for a run opened on none, with `run_id` itself (AGS-05).
+    What failed, as "<service>: why"."""
     failed = []
-    for service_run in config.service_runs(env, run_id):
+    service_runs = config.service_runs(env, run_id)
+    for service_run in service_runs:
         for name, service in SERVICES:
             try:
                 service(None, env).forget_run(service_run)
             except Error as e:
                 failed.append(f"{name}: {e.message}")
+    if not service_runs:
+        # A run never opened on the services (one of before them): nothing of theirs to forget, but the
+        # copy an agent kept of it before the agent service did, which the service drops (AGS-05). Where
+        # the service is not there, that copy stays: no failure of the run's deletion.
+        try:
+            AgentService(None, env).forget_run(run_id)
+        except Error:
+            pass
     return failed

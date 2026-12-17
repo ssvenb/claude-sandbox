@@ -8,16 +8,14 @@ end (conftest.py's `cred`) whose agent (`mine`, conftest.py's) asks for the run'
 agent interface's helpers (`run.agent_home()`, `agent_home_copy`, `agent_home_put`,
 `agent_home_remove`, `agent_home_prune`) and logs what each answered; the copy is then looked at where
 AGS-02 puts it, `$HOME/.local/state/claude-sandbox/agent/homes/mine/<RUN_ID>`."""
-import json
 import os
 import shutil
 import stat
-import time
 from pathlib import Path
 
 import pytest
 
-from acceptance.services import AGENT, STATE, Daemon, ask, manifest, manifest_file, until
+from acceptance.services import AGENT, STATE, Daemon, ask, manifest, manifest_file
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 

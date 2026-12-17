@@ -260,7 +260,9 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     w.write = write
     write()
 
-    held = sessions.connect(sb.tmp / "sessions")
+    # The session daemon of HOME (INST-141), which no process of the sandbox starts (INST-142): the sandbox
+    # service's, which the autouse fixture starts in this HOME where the checkout declares it.
+    held = sessions.connect()
     service = main.Service(held, short_tmp)
     control = main.Control(str(short_tmp / delegation.SERVICE), service)
     threading.Thread(target=control.serve_forever, daemon=True).start()

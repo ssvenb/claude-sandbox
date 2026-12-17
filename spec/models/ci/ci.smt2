@@ -93,3 +93,4 @@
 (not-modelled CI-15@adce5137a742 "what a push changes for the Mermaid check: the situation's m-changed, no outcome")
 (clause CI-16@fd67c2c443cd (and mermaid-wf m-readme) (m-parse runs))
 (clause CI-16@fd67c2c443cd (and mermaid-wf m-readme m-bad) (mermaid-check failed))
+(not-modelled CI-19@9dff16a5b402 "which of two runs goes on: the model is one run, its event's outcomes hold for the run left going")

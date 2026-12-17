@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 from support.harness import REPO
 
-from acceptance.services import SANDBOX, STATE, alive, ask, manifest, manifest_file, token, until
+from acceptance.services import SANDBOX, STATE, alive, ask, manifest, manifest_file, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the services run as a user that is not root")
 

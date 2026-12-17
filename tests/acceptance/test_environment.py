@@ -15,6 +15,7 @@ import pytest
 from support.harness import REPO, host_environment
 
 from acceptance.installers import drivers
+from acceptance.services import SANDBOX, Daemon, manifest, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh and the services run as a user that is not root")
 
@@ -172,6 +173,8 @@ def start(service: str, home: Path, inherited: dict, greet=None) -> dict:
             if proc.poll() is None:
                 proc.terminate()
                 proc.wait(10)
+    if service == "session daemon" and manifest(SANDBOX[0]) is not None:
+        return unit_started(home, env)
     folder = home / ("sessions" if service == "session daemon" else "poll")
     done = subprocess.run([sys.executable, "-c", CLIENT, str(REPO / "src"), service, str(folder), json.dumps(greet or {})], env=env,
                           capture_output=True, text=True, timeout=60)
@@ -179,6 +182,23 @@ def start(service: str, home: Path, inherited: dict, greet=None) -> dict:
     if "error" in got:
         return {"status": 1, "said": got["error"]}
     return {"env": environ_of(got["pid"])}
+
+
+def unit_started(home: Path, env: dict) -> dict:
+    """The session daemon, the sandbox service's, started as its unit starts it (INST-142, SVC-07: no
+    process of the sandbox starts it): {"env": its environment (or that of the process its command
+    execs)} once it answers, {"status", "said"} where it does not start."""
+    d = Daemon(home, env, name=SANDBOX[1], folder=SANDBOX[0])
+    d.start(wait=False)
+    try:
+        until(lambda: d.proc.poll() is not None or d.answers(), 20, 0.2)
+        if d.proc.poll() is not None:
+            return {"status": d.proc.returncode, "said": d.said()}
+        children = Path(f"/proc/{d.proc.pid}/task/{d.proc.pid}/children").read_text().split()
+        envs = [environ_of(int(p)) for p in [d.proc.pid, *children]]
+        return {"env": envs[-1]}  # the process its command execs, where it execs one
+    finally:
+        d.stop()
 
 
 def environment_file(home: Path, env: dict) -> Path:

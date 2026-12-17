@@ -23,6 +23,7 @@ import time
 import pytest
 from support.harness import REPO, host_environment, load
 
+from acceptance.services import SANDBOX, service_daemon
 from interfaces.driver.host import delegation, sessions
 
 main = load("drivers/orchestrator/main.py")
@@ -82,7 +83,7 @@ class Agent:
 
 
 @pytest.fixture
-def world(tmp_path, short_tmp, monkeypatch):
+def world(tmp_path, short_tmp, monkeypatch, request):
     """`world.open(run_id=…, role=…, roles=…, max_sessions=…)`: a run's socket opened by the service
     (group work), and its agent (an Agent) on it; `world.close(run_id)` closes it as a run's host stage
     does at its end; `world.held`: the session daemon's client; `world.root`: the service's root."""
@@ -105,7 +106,12 @@ def world(tmp_path, short_tmp, monkeypatch):
     host_environment(tmp_path / "home", os.environ)
     monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])
     monkeypatch.setattr(main, "LOOK", 0.05)
-    held = sessions.connect(tmp_path / "sessions")
+    # HOME's session daemon (INST-141): the sandbox service's, started as its unit would (INST-142: no
+    # process of the sandbox starts one) where the checkout declares it.
+    daemon = service_daemon(tmp_path / "home", SANDBOX, dict(os.environ))
+    if daemon is not None:
+        request.addfinalizer(daemon.stop)
+    held = sessions.connect()
     env = {**os.environ, "SANDBOX_SETTINGS_DIR": str(tmp_path), "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
     service = main.Service(held, short_tmp)
     control = main.Control(str(short_tmp / delegation.SERVICE), service)
@@ -170,6 +176,9 @@ def served(tmp_path, short_tmp):
     host_environment(home, os.environ)
     env = {**os.environ, "HOME": str(home), "XDG_STATE_HOME": str(tmp_path / "svc-state")}
     started = []
+    # HOME's session daemon, which the delegation service uses (INST-142: it starts none): the sandbox
+    # service's, started as its unit would where the checkout declares it.
+    daemon = service_daemon(home, SANDBOX, env)
 
     def start(root):
         proc = subprocess.Popen([REPO / "drivers/orchestrator/serve.sh", "--root", root], stdout=subprocess.PIPE,
@@ -191,6 +200,9 @@ def served(tmp_path, short_tmp):
             proc.terminate()
             proc.wait(10)
     # The session daemon is HOME's whatever XDG_STATE_HOME says (INST-141); either is stopped.
+    if daemon is not None:
+        daemon.stop()
+        return
     for folder in (home / ".local/state/claude-sandbox/sessions", tmp_path / "svc-state/claude-sandbox/sessions"):
         held = sessions.connect(folder)
         held.spawn = False

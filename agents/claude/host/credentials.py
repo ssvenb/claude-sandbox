@@ -10,6 +10,9 @@ source "login"   your Claude login, the `claudeAiOauth` of `credentials` (~/.cla
                  its access token, refreshed HERE, under a lock on its directory, when it is about to
                  lapse, and written back by the agent service (core.put_login: AGS-08, AGS-09; this
                  writes no file itself), so your own Claude Code on this machine goes on with it.
+                 Where there is no agent service to write it through (the models list, the settings
+                 form's suggestions), it is not refreshed, but used until it lapses: a refresh there
+                 would lose the refresh token the server rotates.
 source "mcp"     a remote MCP server of your Claude config (`config`, ~/.claude.json, its
                  mcpServers[`server`] at `url`): the headers configured for it, and the access token
                  your Claude Code keeps for it in `credentials` (`mcpOAuth`), refreshed here once it
@@ -87,6 +90,17 @@ def post(url: str, data: bytes, content_type: str, timeout: float) -> dict:
     return body
 
 
+def writes_back(core) -> bool:
+    """Whether what is refreshed here can be written back to the login file: by the agent service, in a
+    provider's job of the credential proxy (core.put_login, AGS-08), and nowhere else."""
+    return callable(getattr(core, "put_login", None))
+
+
+def lapsed(entry: dict, now: float) -> bool:
+    expires = entry.get("expiresAt")
+    return isinstance(expires, (int, float)) and not isinstance(expires, bool) and expires / 1000 <= now
+
+
 def fresh(entry: dict, now: float) -> bool:
     expires = entry.get("expiresAt")
     if not isinstance(expires, (int, float)) or isinstance(expires, bool):
@@ -143,6 +157,15 @@ class Login:
         if login is None:
             raise RuntimeError(f"the Claude login in {self.path} is gone")
         if fresh(login, time.time()):
+            self.used = login
+            return login["accessToken"]
+        if not writes_back(self.core):
+            # No agent service to write a refreshed login back through (the models list, the settings
+            # form's suggestions, a run's plan): not refreshed here, or the refresh token the server
+            # rotates would be lost to your own Claude Code (AGT-12). The token, while it has not lapsed.
+            if lapsed(login, time.time()):
+                raise RuntimeError(f"the Claude login in {self.path} has lapsed: a run's credential proxy, or "
+                                   "Claude Code on this machine, refreshes it")
             self.used = login
             return login["accessToken"]
         with self._lock, locked(self.path) as lock:
@@ -221,7 +244,8 @@ class McpServer:
         found = self.entry(read_json(self.credentials))
         if found is None:
             return None
-        if fresh(found[1], time.time()) or not isinstance(found[1].get("refreshToken"), str):
+        if fresh(found[1], time.time()) or not isinstance(found[1].get("refreshToken"), str) or not writes_back(self.core):
+            # (Without an agent service to write a refreshed token back through, not refreshed here: AGT-29.)
             self.used = found[1] if fresh(found[1], time.time()) else {"expiresAt": 0}
             return found[1]["accessToken"]
         with self._lock, locked(self.credentials) as lock:

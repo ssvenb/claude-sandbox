@@ -1,6 +1,6 @@
 """Acceptance tests of REQUIREMENTS.md › Services › The sandbox service (SBX-01..SBX-08), PLG-41, PLG-42
-and PLG-54, SECURITY.md's SEC-29, and the service-wide requirements as they hold of the sandbox service
-(SVC-02, SVC-10, SVC-15, SVC-27, SVC-37, SVC-38).
+and PLG-54, AGT-89 (the run's container with an init process), SECURITY.md's SEC-29, and the
+service-wide requirements as they hold of the sandbox service (SVC-02, SVC-10, SVC-15, SVC-27, SVC-37, SVC-38).
 
 Its daemon started as its unit starts it (src/services/sandbox/service.json's command, its directory
 `sessions`) and spoken to on its socket as any client would (acceptance/services.py); a session started
@@ -655,3 +655,17 @@ def test_SVC_38_a_runs_job_runs_in_a_systemd_scope_of_its_own(cred):
     theirs = cgroup(daemon.proc.pid) if daemon and daemon.proc else ""
     assert start["cgroup"] != theirs and start["cgroup"].endswith(".scope"), \
         f"SVC-38: the job's cgroup {start['cgroup']!r} is no scope of its own (the daemon's: {theirs!r})"
+
+
+# --- AGT-89: an init process as the container's PID 1 -------------------------------------------------
+
+def test_AGT_89_the_runs_container_is_created_with_an_init_process_as_its_pid_1(cred):
+    """AGT-89: the run's container is created with Docker's HostConfig.Init set, so that an init
+    process is its PID 1 and reaps every process whose parent has exited (no zombie while the run goes on)."""
+    from support.harness import FakeDocker
+    done = cred.ok(cred())
+    [create] = FakeDocker(cred.sb.tmp / "fake-docker").created()[-1:] or [None]
+    assert create is not None, f"the run created no container:\n{done.said}"
+    host = create.get("HostConfig") or {}
+    assert host.get("Init") is True, \
+        f"AGT-89: the run's container was created without HostConfig.Init (no init process as its PID 1): {host}"

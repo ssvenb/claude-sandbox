@@ -11,7 +11,8 @@ and the service interface's wire spoken as any client would (SVC-14, SVC-23): on
 
 `credentials_service` (an autouse fixture each acceptance folder whose tests run runs imports into its
 conftest.py) has the credentials service's daemon, and the plugin data service's, the sandbox
-service's and the agent service's where the checkout has them (DATA_FOLDERS, SANDBOX, AGENT), answer
+service's, the agent service's, the polling service's and the credential proxy's where the checkout
+has them (DATA_FOLDERS, SANDBOX, AGENT, POLL, CREDPROXY), answer
 in the HOME of a test that uses `sb`, as
 install.sh and systemd have it answer on a user's machine (SVC-03): its environment file and service
 key written where install.sh writes them (INST-88, SVC-29), the daemon started just before the test's
@@ -44,6 +45,8 @@ DATA = "plugin-data"  # the plugin data service's directory (SVC-10)
 DATA_FOLDERS = ("plugin_data", "plugin-data")  # its folder in src/services/ (SVC-02): the first is expected
 SANDBOX = ("sandbox", "sessions")  # the sandbox service (part 3): its folder in src/services/, its directory (SVC-10)
 AGENT = ("agent", "agent")  # the agent service (part 3): its folder, its directory
+POLL = ("poll", "poll")  # the polling service (part 4): its folder in src/services/, its directory (POLL-23)
+CREDPROXY = ("credproxy", "credproxy")  # the credential proxy (part 4): its folder, its directory (CPX-01)
 
 
 def data_folder(root: Path = REPO) -> str:
@@ -272,17 +275,20 @@ class Wire:
 
 class Pending:
     """The test's credentials daemon, started just before its body (`daemon`, once it runs), and the
-    plugin data service's, the sandbox service's and the agent service's where the checkout has them
-    (`data`, `sandbox`, `agent`, once they run)."""
+    plugin data service's, the sandbox service's, the agent service's, the polling service's and the
+    credential proxy's where the checkout has them (`data`, `sandbox`, `agent`, `poll`, `credproxy`,
+    once they run)."""
 
     def __init__(self, sb):
         self.sb, self.daemon, self.data, self.sandbox, self.agent = sb, None, None, None, None
+        self.poll, self.credproxy = None, None
         self.root = REPO  # the checkout it runs in: a test may name its own (acceptance/checkout.py's)
         self.extra: dict = {}  # what its environment has besides the test's (a test may add to it)
 
     @property
     def daemons(self) -> list:
-        return [d for d in (self.daemon, self.data, self.sandbox, self.agent) if d is not None]
+        return [d for d in (self.daemon, self.data, self.sandbox, self.agent, self.poll, self.credproxy)
+                if d is not None]
 
     def start(self, wait: bool = False) -> None:
         env = self.sb._env(self.extra)
@@ -291,7 +297,7 @@ class Pending:
         if self.data is None and manifest(folder, self.root) is not None:
             prepare(home, env)
             self.data = Daemon(home, env, name=DATA, root=self.root, folder=folder).start(wait=wait)
-        for attr, (folder, name) in (("sandbox", SANDBOX), ("agent", AGENT)):
+        for attr, (folder, name) in (("sandbox", SANDBOX), ("agent", AGENT), ("poll", POLL), ("credproxy", CREDPROXY)):
             if getattr(self, attr) is None and manifest(folder, self.root) is not None:
                 prepare(home, env)
                 setattr(self, attr, Daemon(home, env, name=name, root=self.root, folder=folder).start(wait=wait))
@@ -395,7 +401,7 @@ def data_daemon(home, env: dict | None = None, root: Path = REPO) -> Daemon | No
 
 
 def service_daemon(home, which: tuple, env: dict | None = None, root: Path = REPO) -> Daemon | None:
-    """The service `which` (SANDBOX or AGENT: its folder in src/services/, its directory) started in
+    """The service `which` (SANDBOX, AGENT, POLL or CREDPROXY: its folder in src/services/, its directory) started in
     `home` (prepared as install.sh leaves it), where none answers there yet and the checkout has it:
     the Daemon to stop, or None."""
     folder, name = which

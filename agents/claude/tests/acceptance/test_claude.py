@@ -1,7 +1,9 @@
 """Acceptance tests: REQUIREMENTS.md › Agents › claude and › claude › MCP servers (AGT-06, AGT-09..AGT-16,
-AGT-18, AGT-21, AGT-22, AGT-25, AGT-27, AGT-29, AGT-31, AGT-84..AGT-86), through the sandbox's run
-(the run process every driver starts), the container's stages as the boot runs them (agent-init.sh,
-launch.sh), the chat bridge (chat.mjs) and the credential proxy started on the routes the run declared.
+AGT-18, AGT-21, AGT-22, AGT-25, AGT-27, AGT-29, AGT-31, AGT-84..AGT-86), and › Services › The agent
+service as the claude agent's login is written (AGS-08, AGS-09), through the sandbox's run (the run
+process every driver starts), the container's stages as the boot runs them (agent-init.sh,
+launch.sh), the chat bridge (chat.mjs) and the credential proxy's daemon serving the routes the run
+declared (conftest.py: `proxy`).
 
 Anthropic's API, claude.ai's OAuth endpoint and an MCP server's authorization server are HTTPS hosts
 of the test's, behind an HTTPS proxy of its own (conftest.py: `https`).
@@ -10,6 +12,7 @@ import fcntl
 import json
 import os
 import shutil
+import stat
 import threading
 import time
 from pathlib import Path
@@ -241,8 +244,9 @@ TOKEN = ("platform.claude.com", "POST", "/v1/oauth/token")
 
 @pytest.mark.parametrize("expires_in", [-60, 240])
 def test_agt12_a_login_lapsed_or_lapsing_within_5_minutes_is_refreshed_and_written_back(machine, proxy, https, expires_in):
-    """AGT-12: the login's access token has lapsed (or lapses within 5 minutes): the credential proxy
-    refreshes it on the host, sends the new one, and writes it back to .credentials.json."""
+    """AGT-12 (AGS-08): the login's access token has lapsed (or lapses within 5 minutes): the claude
+    agent's provider, a job of the credential proxy, refreshes it on the host, the route sends the new
+    one, and the agent service writes it back to .credentials.json."""
     home, done = login_run(machine)
     write_login(home, expires_in=expires_in, token="old-access", refresh="old-refresh")
     https.answer[TOKEN] = (200, {"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 28800})
@@ -251,7 +255,8 @@ def test_agt12_a_login_lapsed_or_lapsing_within_5_minutes_is_refreshed_and_writt
     assert len(https.requests(*TOKEN[::2])) == 1, https.seen
     assert json.loads(https.requests(*TOKEN[::2])[0]["body"])["refresh_token"] == "old-refresh"
     assert proxy.upstream.seen[-1]["headers"]["authorization"] == "Bearer new-access"
-    saved = json.loads((home / ".credentials.json").read_text())["claudeAiOauth"]
+    saved = until(lambda: (s := json.loads((home / ".credentials.json").read_text())["claudeAiOauth"])
+                  ["accessToken"] == "new-access" and s)
     assert (saved["accessToken"], saved["refreshToken"]) == ("new-access", "new-refresh")
 
 
@@ -265,9 +270,39 @@ def test_agt12_a_login_good_for_more_than_5_minutes_is_not_refreshed(machine, pr
     assert proxy.upstream.seen[-1]["headers"]["authorization"] == "Bearer still-good"
 
 
-def test_agt12_the_refresh_waits_for_the_lock_on_the_credentials_directory(machine, proxy, https):
-    """AGT-12: while another holds a lock (flock) on the directory of .credentials.json, the proxy does
-    not refresh; once it is released, it does."""
+def until(check, within: float = 15):
+    end = time.monotonic() + within
+    while time.monotonic() < end:
+        if found := check():
+            return found
+        time.sleep(0.1)
+    return check()
+
+
+def test_ags08_the_refreshed_login_is_written_replacing_the_file_atomically_and_keeping_its_other_keys(machine, proxy, https):
+    """AGS-08 (AGT-12): the agent service writes the refreshed login into .credentials.json by
+    replacing the file (a new file renamed over it: another inode), readable by the user alone, its
+    other keys (another login's MCP tokens, keys of the user's Claude Code) kept as they were."""
+    home, done = login_run(machine)
+    write_login(home, expires_in=-60, token="old-access", refresh="old-refresh",
+                mcpOAuth={"docs|1": {"accessToken": "kept"}}, other={"a": [1, 2]})
+    before = os.stat(home / ".credentials.json").st_ino
+    https.answer[TOKEN] = (200, {"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 28800})
+    p = proxy([done.routes["anthropic"]], proxy_env(machine, https))
+    assert p.request("anthropic", "POST", "/v1/messages")[0] == 200
+    file = home / ".credentials.json"
+    assert until(lambda: json.loads(file.read_text())["claudeAiOauth"]["accessToken"] == "new-access"), file.read_text()
+    saved = json.loads(file.read_text())
+    assert saved["mcpOAuth"] == {"docs|1": {"accessToken": "kept"}} and saved["other"] == {"a": [1, 2]}, saved
+    assert os.stat(file).st_ino != before, "AGS-08: the file was written in place, not replaced"
+    assert stat.S_IMODE(os.stat(file).st_mode) == 0o600
+    assert not [f for f in os.listdir(home) if f not in (".credentials.json",) and f.startswith(".credentials")], \
+        os.listdir(home)
+
+
+def test_ags08_the_login_is_written_under_a_lock_on_its_directory(machine, proxy, https):
+    """AGS-08: while another holds a lock (flock) on the directory of .credentials.json, the refreshed
+    login is not written; once it is released, it is."""
     home, done = login_run(machine)
     write_login(home, expires_in=-60, token="old-access")
     https.answer[TOKEN] = (200, {"access_token": "new-access", "expires_in": 28800})
@@ -276,17 +311,34 @@ def test_agt12_the_refresh_waits_for_the_lock_on_the_credentials_directory(machi
     fcntl.flock(fd, fcntl.LOCK_EX)
     result = {}
     asking = threading.Thread(target=lambda: result.update(status=p.request("anthropic", "POST", "/v1/messages")[0]))
+    file = home / ".credentials.json"
     try:
         asking.start()
-        time.sleep(2)
-        assert not https.requests("platform.claude.com"), "refreshed while the directory was locked"
-        assert "status" not in result
+        time.sleep(3)
+        assert json.loads(file.read_text())["claudeAiOauth"]["accessToken"] == "old-access", \
+            "AGS-08: written while its directory was locked"
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
-    asking.join(30)
-    assert result.get("status") == 200 and len(https.requests("platform.claude.com")) == 1
-    assert json.loads((home / ".credentials.json").read_text())["claudeAiOauth"]["accessToken"] == "new-access"
+    asking.join(60)
+    assert result.get("status") == 200
+    assert until(lambda: json.loads(file.read_text())["claudeAiOauth"]["accessToken"] == "new-access"), file.read_text()
+
+
+def test_ags09_the_claude_agent_writes_the_users_login_only_through_the_agent_service(machine, proxy, https, credentials_service):
+    """AGS-09 (AGS-08, AGT-12): the agent service is not running when the login is refreshed: the
+    claude agent's provider writes no file on the host itself, so .credentials.json is left as it was."""
+    home, done = login_run(machine)
+    write_login(home, expires_in=-60, token="old-access", refresh="old-refresh")
+    file = home / ".credentials.json"
+    before = file.read_text()
+    https.answer[TOKEN] = (200, {"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 28800})
+    p = proxy([done.routes["anthropic"]], proxy_env(machine, https))
+    assert credentials_service is not None and credentials_service.agent is not None, "no agent service runs"
+    credentials_service.agent.stop()
+    p.request("anthropic", "POST", "/v1/messages")
+    time.sleep(2)
+    assert file.read_text() == before, "AGS-09: the login was written with no agent service to write it"
 
 
 def test_agt13_every_request_reads_the_login_afresh(machine, proxy):
@@ -449,8 +501,9 @@ def mcp_run(machine, sb, expires_in=-60, refresh="mcp-refresh"):
 @pytest.mark.parametrize("expires_in", [-60, 240])
 def test_agt29_a_lapsing_mcp_token_is_refreshed_at_the_https_endpoint_and_written_back(machine, sb, https, proxy, expires_in):
     """AGT-29: the server's token has lapsed (or lapses within 5 minutes) and there is a refresh token:
-    the host refreshes it at the https token endpoint its authorization server's metadata names,
-    sends the new one, and writes it back to .credentials.json."""
+    the claude agent's provider (a job of the credential proxy) refreshes it at the https token endpoint
+    its authorization server's metadata names, the route sends the new one, and the agent service
+    writes it back to .credentials.json (AGS-08)."""
     home, done = mcp_run(machine, sb, expires_in)
     https.answer[METADATA] = (200, {"issuer": "https://auth.example.com", "token_endpoint": "https://auth.example.com/token"})
     https.answer[MCP_TOKEN] = (200, {"access_token": "mcp-new", "refresh_token": "mcp-refresh-2", "expires_in": 3600})
@@ -458,8 +511,10 @@ def test_agt29_a_lapsing_mcp_token_is_refreshed_at_the_https_endpoint_and_writte
     assert p.request("mcp-docs", "POST", "/mcp")[0] == 200, p.said
     assert proxy.upstream.seen[-1]["headers"]["authorization"] == "Bearer mcp-new"
     assert len(https.requests(*MCP_TOKEN[::2])) == 1
+    assert until(lambda: json.loads((home / ".credentials.json").read_text())["mcpOAuth"]["docs|1"]["accessToken"] == "mcp-new")
     saved = json.loads((home / ".credentials.json").read_text())["mcpOAuth"]["docs|1"]
     assert (saved["accessToken"], saved["refreshToken"]) == ("mcp-new", "mcp-refresh-2")
+    assert saved["serverUrl"] == "https://mcp.example.com/mcp", "AGS-08: its other keys kept"
 
 
 def test_agt29_an_mcp_token_good_for_more_than_5_minutes_is_not_refreshed(machine, sb, https, proxy):

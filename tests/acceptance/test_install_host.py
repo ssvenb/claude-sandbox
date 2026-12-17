@@ -189,12 +189,14 @@ def test_inst_18_a_second_run_with_the_same_arguments_changes_nothing(host):
     host.stub("apt-get", f'case "$*" in *sysbox.deb*) cp "{host.stubs}/gpasswd" "{host.stubs}/sysbox-runc"; '
                          f'echo "0.7.1.linux" >"{host.sysbox}" ;; '
                          f'*" jq"*) ln -s /usr/bin/jq "{host.stubs}/jq" ;; esac\nexit 0\n')
-    args = ("--checkout", REPO, "--sysbox-version", "0.7.1", "--sysbox-sha256", deb_sha256(), "--remove-from-docker-group")
-    first = host.install_host(*args)
+    copy = drivers(host, name="root-copy")  # b's unit a system unit (the repository's drivers declare none, ORC-76)
+    args = ("--checkout", copy, "--sysbox-version", "0.7.1", "--sysbox-sha256", deb_sha256(), "--remove-from-docker-group")
+    first = host.install_host(*args, root=copy)
     assert first.returncode == 0, first.stdout + first.stderr
+    assert (host.units / "b.service").exists()
     assert (host.polkit / "50-claude-sandbox.rules").exists() and host.keep() == "40GB"
     before = file_hosts(host)
-    again = host.install_host(*args)
+    again = host.install_host(*args, root=copy)
     assert again.returncode == 0, again.stdout + again.stderr
     assert changes(again) == [] and calls(again, "curl") == []
     assert file_hosts(host) == before

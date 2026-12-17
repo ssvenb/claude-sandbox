@@ -277,7 +277,8 @@ def test_ORC_189_github_not_answering_is_said_in_one_line(orchestrator, monkeypa
     closed.bind(("127.0.0.1", 0))
     port = closed.getsockname()[1]
     closed.close()
-    monkeypatch.setenv("GITHUB_API_URL", f"http://127.0.0.1:{port}")  # the polling service starts with it
+    monkeypatch.setenv("GITHUB_API_URL", f"http://127.0.0.1:{port}")
+    o.restart_polling()  # HOME's polling service, whose actions reach GitHub, started again with it
     answer, failed = o.agent.tool(tool, project="app", **args)
     assert failed, answer
     assert "\n" not in o.said(answer).strip(), answer

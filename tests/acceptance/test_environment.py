@@ -4,6 +4,7 @@ web UI server, the delegation service, the session daemon, the polling service) 
 each started as its driver or the driver interface starts it."""
 import json
 import os
+import secrets
 import shutil
 import stat
 import subprocess
@@ -15,7 +16,7 @@ import pytest
 from support.harness import REPO, host_environment
 
 from acceptance.installers import drivers
-from acceptance.services import SANDBOX, Daemon, manifest, until
+from acceptance.services import KEY, SANDBOX, Daemon, manifest, until
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh and the services run as a user that is not root")
 
@@ -188,6 +189,12 @@ def unit_started(home: Path, env: dict) -> dict:
     """The session daemon, the sandbox service's, started as its unit starts it (INST-142, SVC-07: no
     process of the sandbox starts it): {"env": its environment (or that of the process its command
     execs)} once it answers, {"status", "said"} where it does not start."""
+    key = home / KEY  # the service key install.sh writes (SVC-29), whatever the environment file is
+    if not key.exists():
+        key.parent.mkdir(parents=True, exist_ok=True)
+        key.parent.chmod(0o700)
+        key.write_bytes(secrets.token_bytes(32))
+        key.chmod(0o600)
     d = Daemon(home, env, name=SANDBOX[1], folder=SANDBOX[0])
     d.start(wait=False)
     try:

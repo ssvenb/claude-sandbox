@@ -1122,3 +1122,29 @@ def test_a_pick_once_ready_reaches_the_agent_and_shows_at_once():
     s._end(0)
     s.tell({"type": "model", "id": "haiku"})  # an ended one takes none
     assert s.info["model"] == "opus"
+
+
+@pytest.fixture
+def systemd(monkeypatch):
+    """systemd-run on the PATH, answering each manager with the exit codes given; scope() asked anew."""
+    units = {"--user": 0, "": 0}
+    monkeypatch.setattr(sessions, "scoped", [])
+    monkeypatch.setattr(sessions.shutil, "which", lambda _: "/usr/bin/systemd-run")
+    monkeypatch.setattr(sessions.subprocess, "run", lambda cmd, **_: NS(returncode=units["--user" if "--user" in cmd else ""]))
+    return units
+
+
+def test_what_runs_under_a_unit_starts_outside_it_in_a_scope_of_its_manager(systemd, monkeypatch, capsys):
+    """scope(), what the polling service's client starts it with (a driver's unit: its own scope, the user's
+    manager, else the system's; none outside a unit, and none where neither answers, said)."""
+    monkeypatch.delenv("INVOCATION_ID", raising=False)
+    assert sessions.scope() == []
+    monkeypatch.setattr(sessions, "scoped", [])
+    monkeypatch.setenv("INVOCATION_ID", "x")
+    assert sessions.scope() == ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--"]
+    monkeypatch.setattr(sessions, "scoped", [])
+    systemd["--user"] = 1
+    assert sessions.scope()[:2] == ["systemd-run", "--scope"]
+    monkeypatch.setattr(sessions, "scoped", [])
+    systemd[""] = 1
+    assert sessions.scope() == [] and "KillMode=process" in capsys.readouterr().err

@@ -12,9 +12,11 @@ import tempfile
 
 from interfaces.agent.host import agents
 from interfaces.driver.host import stages, views
-from interfaces.driver.host.credentials import RunCredentials
+from interfaces.driver.host.credentials import RunCredentials, service_run
+from interfaces.driver.host.plugin_data import RunPluginData
 from interfaces.plugin.host import api, plugins
 from common.host import Die
+from services.plugin_data.host.client import SERVICE as DATA
 from services.sandbox.host.stage import Stage
 
 
@@ -56,34 +58,47 @@ def run(env: dict, *, plugin_names=(), home=False, host=False, during=None):
 
 
 def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:
-    """The run on the credentials service, as runs.py has it (credentials.py's RunCredentials), but
-    opened only once a hook needs the service (its put_credential, token, has_token): a stage that
-    needs none runs without it, its spec without /run/credentials; and its timed credentials are not
-    minted (a real run's are: runs.py, the acceptance tests). Where no credentials daemon answers in
-    the stage's HOME (a unit test's), one is started there for the stage, as install.sh and systemd
-    would have it answer (acceptance/services.py), and stopped with it."""
-    credentials = RunCredentials(stage, agent_api, loaded, views.JOB)
+    """The run on the credentials service and the plugin data service, as runs.py has it
+    (credentials.py's RunCredentials, plugin_data.py's RunPluginData: `.data` of what this returns),
+    with its id on the services as runs.py names it (its RUN_ID and a digest of its project file, or
+    of the directory it was started in); but opened on each only once a hook needs it (its
+    put_credential, token, has_token; its run.data, its token_fd): a stage that needs neither runs
+    without them, its spec without /run/credentials; and its timed credentials are not minted (a real
+    run's are: runs.py, the acceptance tests). Where no daemon of the service answers in the stage's
+    HOME (a unit test's), one is started there for the stage, as install.sh and systemd would have it
+    answer (acceptance/services.py), and stopped with it."""
+    run = service_run(stage.env["RUN_ID"], stage.env.get("PROJECT_CONFIG_FILE") or os.getcwd())
+    credentials = RunCredentials(stage, agent_api, loaded, views.JOB, run)
     credentials.daemon = None
+    data = credentials.data = RunPluginData(stage, run)
+    data.daemon = None
 
     def opener():
         if credentials.opened is None and credentials.daemon is None:
             credentials.daemon = ensure_daemon(stage.env)
         credentials.open()
+
+    def data_opener():
+        if data.opened is None and data.daemon is None:
+            data.daemon = ensure_daemon(stage.env, DATA)
+        data.open()
     stage.spec.state[api.OPEN] = opener
+    stage.spec.state[api.DATA_OPEN] = data_opener
     return credentials
 
 
-def ensure_daemon(env: dict):
-    """A credentials daemon answering in `env`'s HOME: None where one does, else the one started."""
-    from acceptance.services import Daemon, prepare
+def ensure_daemon(env: dict, name: str = "credentials"):
+    """A daemon of the service `name` answering in `env`'s HOME: None where one does, else the one started."""
+    from acceptance.services import Daemon, data_folder, prepare
     from services.interface.client import Client, Error
     try:
-        Client("credentials", None, env, wait=0).hello()
+        Client(name, None, env, wait=0).hello()
         return None
     except Error:
         pass
     prepare(env["HOME"], env)
-    return Daemon(env["HOME"], {**os.environ, **env}).start()
+    folder = data_folder() if name == DATA else name
+    return Daemon(env["HOME"], {**os.environ, **env}, name=name, folder=folder).start()
 
 
 def minted(stage, credentials) -> None:
@@ -97,10 +112,13 @@ def finished(stage, credentials) -> None:
         stage.finish()
     finally:
         if credentials is not None:
-            credentials.close()
-            if getattr(credentials, "daemon", None) is not None:
-                credentials.daemon.stop()
-                credentials.daemon = None
+            for service in (credentials, getattr(credentials, "data", None)):
+                if service is None:
+                    continue
+                service.close()
+                if getattr(service, "daemon", None) is not None:
+                    service.daemon.stop()
+                    service.daemon = None
 
 
 class _Captured:

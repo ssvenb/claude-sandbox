@@ -369,9 +369,34 @@ def pin(env: dict, run_id: str, project: Project) -> None:
     config = project.config or {}
     taken = {s["key"]: tostring(config[s["key"]]) if s["key"] in config else "" for s in taken_settings(declared(env))}
     picked = read_picked(env, run_id)
+    services = service_runs(env, run_id)
     path.write_text(json.dumps({"agent": project.agent, "profile": project.profile, **taken,
                                 **({"created": env["RUN_DATE"]} if env.get("RUN_DATE") else {}),
-                                **({"picked": picked} if picked else {})}))
+                                **({"picked": picked} if picked else {}),
+                                **({"services": services} if services else {})}))
+
+
+def service_runs(env: dict, run_id: str) -> list[str]:
+    """The ids on the services (its RUN_ID and its key's digest: credentials.service_run) a run of
+    this RUN_ID was opened with there (keep_service_run): [] for none."""
+    found = (_read(pinned_file(env, run_id)) or {}).get("services")
+    return [s for s in found if isinstance(s, str)] if isinstance(found, list) else []
+
+
+def keep_service_run(env: dict, run_id: str, service_run: str) -> None:
+    """Keeps the run's id on the services beside what it started with (pinned_file), once it opened
+    there, for the drivers' delete path to tell each service the run is deleted for good with that
+    very id (forget_run, SVC-36): two runs of one RUN_ID from two directories are two runs there."""
+    ids = service_runs(env, run_id)
+    if service_run in ids:
+        return
+    path = pinned_file(env, run_id)
+    found = _read(path) or {}
+    found["services"] = [*ids, service_run]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(found))
+    tmp.replace(path)
 
 
 PROFILE_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")

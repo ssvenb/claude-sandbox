@@ -6,6 +6,7 @@ import signal
 import socket
 import subprocess
 import time
+from types import SimpleNamespace
 
 import pytest
 from common.host import Die
@@ -34,13 +35,43 @@ def until(done, what: str, seconds: float = 20):
     raise AssertionError(f"{what} never happened")
 
 
-def items_of(sb):
-    return sb.home / ".local/state/claude-sandbox/dev-server/items.json"
+def items_of(sb) -> list:
+    """Every run's items, as dev-server keeps them: the runs' entries `items` in the plugin data
+    service (DATA-09); none where its daemon does not answer (no run asked it for anything yet)."""
+    from acceptance.services import run_entries
+    try:
+        found = run_entries(sb.home, "dev-server")
+    except OSError:
+        return []
+    return [i for (_, key), text in sorted(found.items()) if key == "items" for i in json.loads(text)]
 
 
 def published(sb) -> bool:
-    """Whether the run's demo is in the file its source reads: it came up."""
-    return items_of(sb).exists() and "abc123" in items_of(sb).read_text()
+    """Whether the run's demo is in the entry its source reads: it came up."""
+    return any(i.get("run_id") == "abc123" for i in items_of(sb))
+
+
+class FakeData:
+    """A plugin's `data` (run.data, view.data) over a dict: {(run, key): text}; `run` the run a run's
+    hooks have, None for a view's."""
+
+    def __init__(self, entries=None, run=None):
+        self.entries, self.run = dict(entries or {}), run
+
+    def put(self, scope, key, data, run=None):
+        self.entries[(run or self.run, key)] = data
+
+    def remove(self, scope, key, run=None):
+        self.entries.pop((run or self.run, key), None)
+
+    def get(self, scope, key, run=None):
+        return self.entries.get((run or self.run, key))
+
+    def list(self, scope, prefix=None, run=None):
+        found = {}
+        for r, k in sorted(self.entries):
+            found.setdefault(r, []).append(k)
+        return found
 
 
 # --- dev-server ------------------------------------------------------
@@ -182,7 +213,6 @@ def test_dev_server_demo_takes_what_the_sibling_plugins_hand_the_sandbox(sb, hos
     def demo_run(plugins, agent_home=False):
         docker = sb.docker(runtimes="runc sysbox-runc", ports=PORTS)
         docker.running("sandbox-abc123")
-        items_of(sb).unlink(missing_ok=True)
         s = hosted(plugins, agent_home=agent_home, VIRTUALIZATION_DOCKER="1")
         until(lambda: published(sb), "the demo")
         s.finish()
@@ -279,7 +309,7 @@ def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(s
     # The container comes up in the background: wait for its link, then the run ends (exit hooks).
     s = hosted("dev-server", SANDBOX_WEB_BIND=bind, SANDBOX_WEB_NAME=name, SANDBOX_WEB_SUBDOMAINS=via_web)
     until(lambda: published(sb), "the demo")
-    [item] = json.loads(items_of(sb).read_text())
+    [item] = items_of(sb)
     log = sb.home / ".local/state/claude-sandbox/dev-server/abc123.log"
     assert f"🧪 dev-server: {url}" in log.read_text()
     s.finish()
@@ -297,7 +327,7 @@ def test_dev_server_demo_runs_the_checkout_in_a_sibling_container_and_links_it(s
     assert create["Image"] == "sha256:" + "a" * 64  # the run's own image
     assert "Runtime" not in create["HostConfig"] and not any("docker.sock" in a or ".claude" in a for a in binds(create))
     assert [c[-1] for c in docker.calls("rm")] == ["sandbox-demo-abc123"]  # gone with the run
-    assert json.loads(items_of(sb).read_text()) == [] and not log.exists()
+    assert items_of(sb) == [] and not log.exists()
 
 
 def test_dev_server_run_that_ends_before_its_container_runs_starts_no_demo(sb, hosted):
@@ -308,23 +338,24 @@ def test_dev_server_run_that_ends_before_its_container_runs_starts_no_demo(sb, h
     until(lambda: docker.calls("inspect"), "a look at the run's container")
     s.finish()
     time.sleep(2.5)
-    assert docker.created() == [] and json.loads(items_of(sb).read_text()) == []
+    assert docker.created() == [] and items_of(sb) == []
 
 
-def test_dev_server_keeps_the_other_runs_demos(sb):
-    """One file for every run: a run's own item replaced or removed, the others' left as they are."""
+def test_dev_server_keeps_a_runs_demo_as_its_entry_items_and_shows_every_runs():
+    """DATA-09: a run's item is its entry `items` (a JSON list), put whole and removed with the run's
+    demo; the source lists each run's, skipping what is not a list of items."""
     plugin = load("plugins/dev-server/plugin.py")
-    state = items_of(sb).parent
-    state.mkdir(parents=True)
-    plugin.publish(state, "0a1b2c", {"run_id": "0a1b2c", "url": "u1"})
-    plugin.publish(state, "abc123", {"run_id": "abc123", "url": "u2"})
-    plugin.publish(state, "0a1b2c", {"run_id": "0a1b2c", "url": "u3"})
-    assert json.loads(items_of(sb).read_text()) == [{"run_id": "abc123", "url": "u2"}, {"run_id": "0a1b2c", "url": "u3"}]
-    plugin.publish(state, "abc123")
-    assert json.loads(items_of(sb).read_text()) == [{"run_id": "0a1b2c", "url": "u3"}]
-    items_of(sb).write_text("[{\"run_id\": \"0a1b")  # not JSON: started afresh
-    plugin.publish(state, "abc123", {"run_id": "abc123"})
-    assert json.loads(items_of(sb).read_text()) == [{"run_id": "abc123"}]
+    mine, theirs = SimpleNamespace(data=FakeData(run="abc123-00000000")), SimpleNamespace(data=FakeData(run="0a1b2c-00000000"))
+    plugin.publish(mine, {"run_id": "abc123", "url": "u1"})
+    plugin.publish(mine, {"run_id": "abc123", "url": "u2"})
+    assert mine.data.entries == {("abc123-00000000", "items"): json.dumps([{"run_id": "abc123", "url": "u2"}])}
+    plugin.publish(theirs, {"run_id": "0a1b2c", "url": "u3"})
+    view = SimpleNamespace(data=FakeData({**mine.data.entries, **theirs.data.entries, ("0a1b2c-00000000", "other"): "x",
+                                          ("ffffff-00000000", "items"): "{not json", ("eeeeee-00000000", "items"): '[3, {"run_id": "e"}]'}))
+    assert plugin.demos(view) == {"live": [{"run_id": "0a1b2c", "url": "u3"}, {"run_id": "abc123", "url": "u2"}, {"run_id": "e"}]}
+    plugin.publish(mine)
+    assert mine.data.entries == {}
+    assert plugin.demos(SimpleNamespace(data=FakeData())) == {"live": []}
 
 
 def test_dev_server_demo_runs_shared_stages_and_its_setup_then_restarts_on_changes(sb, short_tmp):
@@ -388,16 +419,24 @@ def test_dev_server_refuses_an_agent_home_that_is_not_true_or_false_on_every_run
     dies(hosted, capfd, '.plugins["dev-server"].agentHome must be true or false', SANDBOX_DEMO=demo)
 
 
-def test_dev_server_shows_each_runs_demo_from_the_file_its_host_stage_writes(sb, viewed):
+def test_dev_server_shows_each_runs_demo_from_the_entry_its_host_stage_keeps(sb, viewed):
     """The runs' demos, as `live` items of a source every 2 s: a
-    button in the run's chat, a demo tag on its branch's heading in the dashboard (WEB-229)."""
+    button in the run's chat, a demo tag on its branch's heading in the dashboard (WEB-229), read back
+    from the runs' entries `items` in the plugin data service (DATA-09)."""
+    from acceptance.services import ask, data_daemon
     sb.config({"plugins": {"dev-server": {"enabled": True}}})
-    assert viewed()["live"] == []  # no demo yet
-    demo = {"run_id": "abc123", "ref": "demo", "demo": True, "url": "http://{host}:49153/", "port": 5173,
-            "upstream": ["127.0.0.1", 49153], "title": "The run's checkout, served by sandbox-demo-abc123"}
-    items_of(sb).parent.mkdir(parents=True)
-    items_of(sb).write_text(json.dumps([demo, 3]))
-    said = viewed()
+    daemon = data_daemon(sb.home, sb._env({}))
+    try:
+        assert viewed()["live"] == []  # no demo yet
+        demo = {"run_id": "abc123", "ref": "demo", "demo": True, "url": "http://{host}:49153/", "port": 5173,
+                "upstream": ["127.0.0.1", 49153], "title": "The run's checkout, served by sandbox-demo-abc123"}
+        run = "abc123-00000000"
+        assert "ok" in ask(sb.home, "open_run", {"run": run, "pid": os.getpid(), "env": {"HOME": str(sb.home)}})
+        assert "ok" in ask(sb.home, "put", {"scope": "run", "key": "items", "data": json.dumps([demo, 3])}, f"plugin:dev-server@{run}")
+        said = viewed()
+    finally:
+        if daemon is not None:
+            daemon.stop()
     assert said["live"] == [demo]
     assert {"plugin": "dev-server", "name": "demos", "seconds": 2, "timeout": 30} in said["catalog"]["sources"]
 

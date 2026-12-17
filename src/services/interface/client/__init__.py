@@ -31,9 +31,10 @@ SERVICES = Path(__file__).resolve().parents[2]  # src/services: each service's s
 
 
 def unit(service: str) -> str:
-    """The service's systemd user unit (its service.json's name, SVC-02)."""
+    """The service's systemd user unit (its service.json's name, SVC-02; the folder of a service whose
+    name has a '-' has a '_' there: plugin-data's is plugin_data)."""
     try:
-        return str(json.loads((SERVICES / service / "service.json").read_text())["name"])
+        return str(json.loads((SERVICES / service.replace("-", "_") / "service.json").read_text())["name"])
     except (OSError, ValueError, KeyError, TypeError):
         return f"claude-sandbox-{service}.service"
 

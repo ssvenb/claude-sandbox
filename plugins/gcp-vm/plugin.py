@@ -7,7 +7,7 @@ the agent gets one VM, through `vm up`, and no way to make another or past the q
                   credentials service, as this plugin of the run); the exit hook stops it (it deletes
                   the VM) and removes the run's directory, keys and all
     vms           each run's VM, while it exists, as a chip on its session (`live` items, every 2 s):
-                  the file the broker writes
+                  the run's entry `items` in the plugin data service, which the broker puts (DATA-09)
 
 GCP_VM_SERVICE_ACCOUNT, GCP_VM_AUTH_PROJECT and GCP_VM_CREDENTIAL_FILE are filled from the
 gcp-service-account authentication GCP_VM_AUTH names; GCP_VM_SERVICE_ACCOUNT_VM, the VM's own, from
@@ -27,16 +27,13 @@ LIVE = 2  # seconds between two looks at the runs' VMs: what comes and goes with
 SERVICE_ACCOUNT = re.compile(r"[^@\s]+@[^@\s]+\.gserviceaccount\.com")
 REGION = re.compile(r"[a-z]+-[a-z]+[0-9]+")
 MACHINE_TYPE = "n2-standard-4"
+ITEMS = "items"  # the run's entry in the plugin data service the broker keeps its VM's chip in (DATA-09)
+BROKER_ENTRY = "broker.json"  # the run's entry naming its broker's process: {"pid", "start"}
 
 
 def register(api):
     api.on_start(start)
     api.source("vms", LIVE, vms)
-
-
-def items_file(env) -> Path:
-    """Where the broker shows the run's VM to the web UI while it exists, one file for every run."""
-    return Path(env.get("HOME") or Path.home()) / ".local/state/claude-sandbox/gcp-vm/items.json"
 
 
 # --- the run ---------------------------------------------------------------------------------------
@@ -78,14 +75,12 @@ def start(run):
     directory = root / env["RUN_ID"]
     (directory / "sandbox").mkdir(mode=0o700, parents=True, exist_ok=True)
     pid_file, log, sock = directory / "broker.pid", directory / "broker.log", directory / "sandbox/vm.sock"
-    items = items_file(env)
-    items.parent.mkdir(parents=True, exist_ok=True)
 
     _stop_earlier(pid_file)
     sock.unlink(missing_ok=True)
 
     args = ["--state-dir", str(directory), "--run-id", env["RUN_ID"], "--project", project, "--region", region,
-            "--service-account", account, "--owner-pid", str(os.getpid()), "--items-file", str(items)]
+            "--service-account", account, "--owner-pid", str(os.getpid())]
     for flag, name in (("--credential-file", "GCP_VM_CREDENTIAL_FILE"), ("--machine-type", "GCP_VM_MACHINE_TYPE"),
                        ("--disk-gb", "GCP_VM_DISK_GB"), ("--image", "GCP_VM_IMAGE"), ("--network", "GCP_VM_NETWORK"),
                        ("--subnetwork", "GCP_VM_SUBNETWORK")):
@@ -94,8 +89,9 @@ def start(run):
     if vm_auth:
         args += ["--vm-service-account", env["GCP_VM_SERVICE_ACCOUNT_VM"]]
 
-    # The agent's key for each VM goes to the credentials service while the VM exists (VM-73), as this
-    # plugin of the run: its token on a descriptor the broker inherits, never on its command line (SVC-32).
+    # The agent's key for each VM goes to the credentials service while the VM exists (VM-73), and its
+    # chip to the plugin data service (the run's entry items, DATA-09), as this plugin of the run: its
+    # token on a descriptor the broker inherits, never on its command line (SVC-32).
     token = run.token_fd()
     args += ["--token-fd", str(token)]
     # Its log goes to a file: run.sh shares its terminal with the agent's TUI.
@@ -153,11 +149,38 @@ def _stop_earlier(pid_file: Path) -> None:
 
 # --- the project's view ----------------------------------------------------------------------------
 
-def vms(view):
-    """Each run's VM while it exists, on its session: what the broker last wrote (whole: it replaces
-    the file), each item with its `run_id`."""
+def started(pid) -> str | None:
+    """When process `pid` started (its stat's starttime), None where it does not run."""
     try:
-        found = json.loads(items_file(view.env).read_text())
-    except (OSError, ValueError):  # no VM yet
-        return {}
-    return {"live": [i for i in found if isinstance(i, dict)] if isinstance(found, list) else []}
+        fields = Path(f"/proc/{int(pid)}/stat").read_text().rsplit(")", 1)[1].split()
+    except (OSError, IndexError, TypeError, ValueError):
+        return None
+    return None if fields[0] in ("Z", "X") else fields[19]
+
+
+def broker_gone(view, run: str, keys: list) -> bool:
+    """Whether the run's broker, as its entry broker.json names it, no longer runs: it no longer has
+    the VM (VM-72), whatever the entry items still says (a run whose process was killed is closed on
+    the plugin data service before its broker could take its chip away)."""
+    if BROKER_ENTRY not in keys:
+        return False
+    try:
+        named = json.loads(view.data.get("run", BROKER_ENTRY, run=run) or "{}")
+    except ValueError:
+        return False
+    return not isinstance(named, dict) or started(named.get("pid")) != named.get("start")
+
+
+def vms(view):
+    """Each run's VM while it exists, on its session: the runs' entries `items`, as the brokers last
+    put them (DATA-09), each item with its `run_id`; none of a run whose broker no longer runs."""
+    found = []
+    for run, keys in view.data.list("run").items():
+        if ITEMS not in keys or broker_gone(view, run, keys):
+            continue
+        try:
+            listed = json.loads(view.data.get("run", ITEMS, run=run) or "[]")
+        except ValueError:  # not ours to read
+            continue
+        found += [i for i in listed if isinstance(i, dict)] if isinstance(listed, list) else []
+    return {"live": found}

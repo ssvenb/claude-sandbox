@@ -43,7 +43,7 @@ stateDiagram-v2
     Container --> CredHost : a long-lived key (an AnyConnect login among them), a host token (hostTokens), the broker's VM key (SEC-09, SEC-10, SEC-23, GH-22, VM-73)
     Container --> Stopped : a NetBird service's auth names a netbird-setup-key (NB-06)
     Container --> Stopped : a route names a provider (SEC-38)
-    Container --> Stopped : data-mounts with a project name empty, dot, dot-dot or holding a slash (DM-04)
+    Container --> Stopped : data-mounts with a project name empty, dot, dot-dot or holding a slash or NUL, refused by the sandbox service (DM-04)
     Container --> Hostile : files it writes, its output, its requests on a socket (SEC-08)
     Hostile --> Never : what the container wrote or names (SEC-11)
     Container --> GitContainer : the run's change list, a changed file's diff (SEC-12, SEC-26)

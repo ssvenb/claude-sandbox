@@ -1,4 +1,4 @@
-"""Acceptance tests of REQUIREMENTS.md's Plugins › dev-server and DATA-09 (DEV-02, DEV-51, DEV-52, DEV-55, DEV-57,
+"""Acceptance tests of REQUIREMENTS.md's Plugins › dev-server, DATA-09 and DATA-10 (DEV-02, DEV-51, DEV-52, DEV-55, DEV-57,
 DEV-61, DEV-74, DEV-75, DEV-92, DEV-93, DEV-95, DEV-97, DEV-98, DEV-99, DEV-100, DEV-103). Through the
 interfaces they name: the plugin's host stage (plugin.py, as a run's host stage runs it: what it
 hands the sandbox, the demo container it asks Docker for, the run it refuses and what it says), its
@@ -296,6 +296,33 @@ def test_DATA_09_the_demos_item_is_the_runs_entry_items_in_the_plugin_data_servi
     left = {run: json.loads(text) for (run, key), text in run_entries(sb.home, "dev-server").items() if key == "items"}
     assert not [i for listed in left.values() for i in listed], f"DEV-61, DATA-09: the item is still kept: {left}"
     assert not list(sb.home.rglob("items.json*")), "DATA-09: dev-server wrote an items file of its own"
+
+
+def test_DATA_10_the_demos_log_is_a_runs_entry_of_the_plugin_data_service_no_file_of_dev_servers_own(sb, run, docker):
+    """DATA-10 (SVC-50): what dev-server keeps on the host (its demo's log, what the demo's start says)
+    is kept in the plugin data service, as dev-server's entry of the run (found by its polling job,
+    DATA-05): no file of its own under ~/.local/state/claude-sandbox (its old dev-server/<RUN_ID>.log)
+    or anywhere else in HOME outside the services' directories, while the run lasts and after."""
+    from acceptance.services import STATE, run_entries
+    services = [sb.home / STATE / d for d in ("plugin-data", "credentials", "sessions", "agent")]
+    before = {p for p in sb.home.rglob("*") if p.is_file()}
+    stage = run({"command": COMMAND, "port": 5173})
+    until(lambda: items(sb), "the demo's link")
+    [item] = items(sb)
+
+    def own_files():
+        return sorted(str(p) for p in sb.home.rglob("*") if p.is_file() and p not in before
+                      and not any(d == p or d in p.parents for d in services)
+                      and not {"projects", ".agent-workspaces"} & set(p.relative_to(sb.home).parts))
+    assert not (sb.home / STATE / "dev-server").exists(), \
+        f"DATA-10: dev-server keeps a directory of its own: {sorted(map(str, (sb.home / STATE / 'dev-server').rglob('*')))}"
+    assert own_files() == [], "DATA-10: dev-server wrote files of its own on the host"
+    logs = {key: text for (r, key), text in run_entries(sb.home, "dev-server").items()
+            if r.startswith("abc123-") and key != "items"}
+    assert any(item["url"] in text for text in logs.values()), \
+        f"DATA-10: the demo's log (its link said) is no entry of the run's in the plugin data service: {logs}"
+    stage.finish()
+    assert own_files() == [], "DATA-10: dev-server wrote files of its own on the host"
 
 
 # --- DEV-55, DEV-57, DEV-99: the demo container's entrypoint ---------------------------------------

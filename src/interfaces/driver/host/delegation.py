@@ -101,16 +101,17 @@ class RunDelegation:
         self.env, self.run = env, run
         self.opened = None
 
-    def starter(self) -> dict:
-        """The run's starter's environment (SANDBOX_STARTER_ENV, a file): what its sessions run with."""
+    def starter(self) -> dict | None:
+        """The run's starter's environment (SANDBOX_STARTER_ENV, a file): what its sessions run with;
+        None where it cannot be had, never the run's own (ORC-67)."""
         file = self.env.get("SANDBOX_STARTER_ENV") or ""
         try:
             found = json.loads(Path(file).read_text()) if file else None
         except (OSError, ValueError):
             found = None
-        if isinstance(found, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in found.items()):
+        if isinstance(found, dict) and found and all(isinstance(k, str) and isinstance(v, str) for k, v in found.items()):
             return found
-        return {k: v for k, v in self.env.items() if isinstance(v, str)}
+        return None
 
     def open(self) -> dict | None:
         """open_run, once, where the service's socket is there in a safe directory (ORC-87: none is

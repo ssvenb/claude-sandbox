@@ -90,7 +90,7 @@ def copilot(sb, during=None, routes=False, **env):
 
     def meanwhile(stage):
         if routes:
-            [found] = glob.glob(f"{stage.env['TMPDIR']}/credential-proxy-*/routes.json")
+            [found] = glob.glob(f"{stage.env['HOME']}/.local/state/claude-sandbox/credproxy/runs/*/*/routes.json")  # the run's route set (CPX-01)
             seen.append(json.loads(open(found).read()))
         if during is not None:
             during(stage)

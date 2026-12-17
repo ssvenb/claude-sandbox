@@ -116,9 +116,9 @@ def test_host_proxy_runs_exactly_as_long_as_the_container(sb, run_sh, short_tmp)
     [run] = calls(done, "run")
     targets = [b.split(":")[1] for b in run["HostConfig"]["Binds"]]
     assert {"/run/credential-proxy/upstream-proxy", "/run/credential-proxy/claude"} <= set(targets)
-    proxy_dirs = glob.glob(f"{short_tmp}/credential-proxy-*")
-    assert len(proxy_dirs) == 2  # upstream-proxy's, and the claude agent's
-    assert all(os.listdir(d) == ["lock"] for d in proxy_dirs), "a proxy outlived run.sh"
+    sources = [b.split(":")[0] for b in run["HostConfig"]["Binds"] if b.split(":")[1].startswith("/run/credential-proxy/")]
+    assert len(sources) == 2  # upstream-proxy's route set, and the claude agent's (CPX-01)
+    assert not any(os.path.exists(s) for s in sources), "a route set outlived its run"
 
 
 def viewed(sb, config=BASE, **env):
@@ -220,11 +220,11 @@ def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tm
             time.sleep(0.1)
         else:
             raise AssertionError((sb.tmp / "err").read_text())
-        proxy_dirs = glob.glob(f"{short_tmp}/credential-proxy-*")
-        assert proxy_dirs and all("proxy.pid" in os.listdir(d) for d in proxy_dirs)
+        route_sets = glob.glob(f"{sb.home}/.local/state/claude-sandbox/credproxy/runs/*/*/routes.json")
+        assert route_sets  # the run's route sets, served (CPX-01)
         os.killpg(proc.pid, signal.SIGHUP)
         assert proc.wait(timeout=30) == 128 + signal.SIGHUP, (sb.tmp / "err").read_text()
-        assert all(os.listdir(d) == ["lock"] for d in proxy_dirs)  # the stage's exit hooks stopped the proxies
+        assert not any(os.path.exists(f) for f in route_sets)  # the stage's exit hooks stopped them
         os.kill(int(started.read_text()), 0)  # the docker client is still there
     finally:
         if started.exists() and started.read_text().strip():

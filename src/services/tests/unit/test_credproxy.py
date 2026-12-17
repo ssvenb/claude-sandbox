@@ -594,6 +594,26 @@ def test_each_route_is_served_on_its_own_socket_that_root_can_reach(monkeypatch,
     assert up.headers(0)["authorization"] == "Bearer real-key" and "authorization" not in up.headers(1)
 
 
+def test_a_socket_whose_path_is_past_af_unixs_108_bytes_is_served(monkeypatch, short_tmp):
+    """Bound through its directory's descriptor: a socket directory deep in HOME serves all the same."""
+    up = Upstream()
+    monkeypatch.setattr(proxy, "_open", up)
+    deep = short_tmp / ("d" * 120)
+    deep.mkdir()
+    asked = []
+
+    def while_up():
+        sock = deep / "sandbox" / ("n" * 64 + ".sock")
+        assert len(str(sock).encode()) > 108 and sock.is_socket()
+        folder = os.open(sock.parent, os.O_PATH | os.O_DIRECTORY)
+        try:
+            asked.append(unix_request(f"/proc/self/fd/{folder}/{sock.name}", "GET", "/x")[0].status)
+        finally:
+            os.close(folder)
+    assert run_proxy(monkeypatch, deep, [{"name": "n" * 64, "upstream": "https://a.example"}], while_up) == 0
+    assert asked == [200]
+
+
 def test_a_routes_containers_decide_which_socket_directories_serve_it(monkeypatch, short_tmp):
     """sandbox/ is mounted into the sandbox, siblings/ into the containers beside it: a route is
     served only in the directories of the containers it is for (both by default)."""
@@ -622,8 +642,8 @@ def test_a_routes_containers_decide_which_socket_directories_serve_it(monkeypatc
     ([{"name": "api", "upstream": "http://x", "containers": "demo"}],
      "route 'api': containers is sandbox, siblings or both, not 'demo'"),
     ([{"name": "api", "upstream": "http://x", "allowMethods": []}], "route 'api': route 'api': allowMethods is empty"),
-    ([{"name": "x" * 120, "upstream": "http://x"}], "socket path too long"),
-    ([{"name": "a b", "upstream": "http://x"}], "route 'a b': a name takes letters"),
+    ([{"name": "x" * 65, "upstream": "http://x"}], "a name takes 1 to 64 letters"),
+    ([{"name": "a b", "upstream": "http://x"}], "route 'a b': a name takes 1 to 64 letters"),
     ([{"name": "api", "upstream": "http://x", "port": "eighty"}], "route 'api': port must be a number"),
     ([{"name": "api", "upstream": "http://x", "auth": {"credential": "nobody"}}],
      "route 'api': auth.credential 'nobody' needs the authentications file"),

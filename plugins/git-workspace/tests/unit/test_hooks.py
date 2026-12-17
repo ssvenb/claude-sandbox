@@ -148,6 +148,29 @@ def test_what_a_rebase_or_merge_of_the_base_brings_in_does_not_count(tmp_path, b
     assert done.returncode and "Denied: src/y.py" in done.stderr
 
 
+@pytest.mark.parametrize("pushed_before", [True, False])
+def test_what_main_brings_in_does_not_count_while_the_base_branch_lags(tmp_path, pushed_before):
+    """GW-14: with $BASE_BRANCH behind main, a rebase onto main brings in nothing either."""
+    work, env = paths_clone(tmp_path, [])
+    git("push", "-q", "origin", "main:integration", cwd=work, env=BASE)
+    git("remote", "set-head", "origin", "main", cwd=work, env=BASE)
+    env = denied({**env, "BASE_BRANCH": "integration"}, ["src/**"])
+    commit(work, env, ("docs/b.md", "x"))
+    if pushed_before:
+        assert push(work, env).returncode == 0
+    git("switch", "-q", "main", cwd=work, env=BASE)
+    commit(work, BASE, ("src/x.py", "main's edit"))
+    git("push", "-q", "origin", "main", cwd=work, env=BASE)
+    git("switch", "-q", BRANCH, cwd=work, env=BASE)
+    git("rebase", "-q", "main", cwd=work, env=BASE)
+    done = git("push", "-f", "origin", BRANCH, cwd=work, env=env, check=False)
+    assert done.returncode == 0, done.stderr
+    commit(work, env, ("src/y.py", "x"))
+    done = push(work, env)
+    assert done.returncode and "Denied: src/y.py" in done.stderr
+    assert "src/x.py" not in done.stderr
+
+
 def test_every_path_outside_is_named(tmp_path):
     """GW-15."""
     work, env = paths_clone(tmp_path, ["docs/*.md", "*.txt"])

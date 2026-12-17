@@ -474,6 +474,79 @@ def test_GW_14_the_branchs_own_change_to_a_denied_path_is_still_refused(tmp_path
     assert "secret/k" not in done.stderr and "src/x.py" not in done.stderr, done.stderr
 
 
+# GW-14: the branch it was cut from (an integration branch) lags behind origin's default branch
+
+LAGGING = {**DENIED, "BASE_BRANCH": "integration"}
+
+
+def lagging_integration(tmp_path):
+    """As pushed_then_main_moves, and origin's integration branch at main's older commit, the one
+    the run's branch was cut from: it lacks main's later change to secret/k and src/x.py."""
+    work = pushed_then_main_moves(tmp_path)
+    old = g("merge-base", BRANCH, "origin/main", cwd=work, env=BASE).stdout.strip()
+    g("push", "-q", "origin", f"{old}:refs/heads/integration", cwd=work, env=BASE)
+    g("fetch", "-q", "origin", cwd=work, env=BASE)
+    return work
+
+
+def test_GW_14_a_rebase_onto_main_ahead_of_a_lagging_base_branch_does_not_count(tmp_path):
+    """GW-14: BASE_BRANCH integration lags behind main; the branch, rebased onto the newer main,
+    brings in main's secret/k (denied) and src/x.py: they changed against the remote branch and
+    against the merge base with integration, but not against the merge base with main, so the
+    push is allowed."""
+    work = lagging_integration(tmp_path)
+    g("rebase", "-q", "origin/main", cwd=work, env=BASE)
+    (work / "docs/c.md").write_text("more")
+    g("add", ".", cwd=work, env=BASE)
+    g("commit", "-qm", "more docs", cwd=work, env=BASE)
+    done = g("push", "--force", "origin", BRANCH, cwd=work, env={**GUARDED, **LAGGING}, check=False)
+    assert done.returncode == 0, done.stderr
+
+
+def test_GW_14_with_a_lagging_base_branch_the_branchs_own_denied_change_is_refused(tmp_path):
+    """GW-14, GW-16, GW-17: same lagging integration branch and rebase onto main; the branch's own
+    change to secret/own is still refused and named, main's secret/k and src/x.py are not."""
+    work = lagging_integration(tmp_path)
+    g("rebase", "-q", "origin/main", cwd=work, env=BASE)
+    own_secret_change(work)
+    done = g("push", "--force", "origin", BRANCH, cwd=work, env={**GUARDED, **LAGGING}, check=False)
+    assert done.returncode and "secret/own" in done.stderr, done.stderr
+    assert "secret/k" not in done.stderr and "src/x.py" not in done.stderr, done.stderr
+
+
+def new_branch_on_newer_main(tmp_path):
+    """A lagging integration branch (main's older commit) and a new run's branch (not on the
+    remote) cut from the newer main, which changed secret/k and src/x.py since integration."""
+    work = lagging_integration(tmp_path)
+    g("push", "-q", "origin", "--delete", BRANCH, cwd=work, env=BASE)
+    g("switch", "-q", "--detach", "origin/main", cwd=work, env=BASE)
+    g("branch", "-q", "-D", BRANCH, cwd=work, env=BASE)
+    g("switch", "-q", "-c", BRANCH, "origin/main", cwd=work, env=BASE)
+    (work / "docs/b.md").write_text("new")
+    g("add", ".", cwd=work, env=BASE)
+    g("commit", "-qm", "docs", cwd=work, env=BASE)
+    return work
+
+
+def test_GW_14_a_new_branch_on_main_ahead_of_a_lagging_base_branch_is_allowed(tmp_path):
+    """GW-14: a new branch, cut from main ahead of the lagging BASE_BRANCH integration, changing
+    docs only: main's secret/k and src/x.py changed against the merge base with integration but
+    not against the one with main, so the push is allowed."""
+    work = new_branch_on_newer_main(tmp_path)
+    done = g("push", "origin", BRANCH, cwd=work, env={**GUARDED, **LAGGING}, check=False)
+    assert done.returncode == 0, done.stderr
+
+
+def test_GW_14_a_new_branchs_own_denied_change_with_a_lagging_base_branch_is_refused(tmp_path):
+    """GW-14, GW-16, GW-17: the same new branch with its own change to secret/own is refused,
+    naming it and not main's secret/k nor src/x.py."""
+    work = new_branch_on_newer_main(tmp_path)
+    own_secret_change(work)
+    done = g("push", "origin", BRANCH, cwd=work, env={**GUARDED, **LAGGING}, check=False)
+    assert done.returncode and "secret/own" in done.stderr, done.stderr
+    assert "secret/k" not in done.stderr and "src/x.py" not in done.stderr, done.stderr
+
+
 def own_hook(directory, name, body):
     directory.mkdir(parents=True, exist_ok=True)
     (directory / name).write_text("#!/bin/sh\n" + body)

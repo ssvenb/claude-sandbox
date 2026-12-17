@@ -22,7 +22,7 @@ import pytest
 from support.harness import REPO, checkout, host_environment
 from support.web import FAKE_DOCKER
 
-from acceptance.services import SANDBOX, service_daemon
+from acceptance.services import POLL, SANDBOX, service_daemon
 from interfaces.driver.host import views
 from services.sandbox.host import client as session_client
 
@@ -45,9 +45,12 @@ def home():
     # The sandbox service's daemon (the session daemon) of this HOME, as its unit has it answer
     # (INST-142: no process of the sandbox starts one).
     sandbox = service_daemon(path, SANDBOX, {**os.environ, "HOME": str(path)})
+    # And its polling service's, where the checkout has its unit (POLL-01: no client starts one).
+    poll = service_daemon(path, POLL, {**os.environ, "HOME": str(path)})
     yield path
-    if sandbox is not None:
-        sandbox.stop()
+    for d in (sandbox, poll):
+        if d is not None:
+            d.stop()
     state = path / ".local/state/claude-sandbox"
     for stop in (lambda: views.connect(state / "poll", env={"HOME": str(path)}).shutdown(),
                  lambda: session_client.Client(state / "sessions", spawn=False).shutdown()):

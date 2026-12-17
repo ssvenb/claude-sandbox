@@ -12,6 +12,7 @@ did, it writes to a folder of the test's (`marks`)."""
 import json
 import shutil
 import socket
+import tempfile
 import time
 from pathlib import Path
 
@@ -165,6 +166,8 @@ def poll(sb, short_tmp, monkeypatch, credentials_service):
             return [line.split()[2] for line in Poll.log() if line.startswith(f"call {plugin} ")]
 
     Poll.marks, Poll.root, Poll.sb = marks, root, sb
+    if as_unit():  # HOME's daemon's directory, whatever XDG_STATE_HOME says (POLL-23)
+        Poll.folder = sb.home / ".local/state/claude-sandbox/poll"
     yield Poll
     if as_unit():
         return  # HOME's daemon, stopped with the test by the services' autouse fixture
@@ -612,7 +615,14 @@ def test_POLL_22_a_client_of_another_settings_directory_is_refused_naming_both_a
     assert str(mine) in str(refused.value) and str(theirs) in str(refused.value), str(refused.value)
     # The connection ends with the refusal: a request after it is answered by no one.
     conn = socket.socket(socket.AF_UNIX)
-    conn.connect(str(poll.folder / "daemon.sock"))
+    # Through a short link to its folder: AF_UNIX paths are capped near 108 bytes, and HOME's is deep.
+    link = Path(tempfile.mkdtemp(prefix="w-", dir="/tmp")) / "d"
+    link.symlink_to(poll.folder)
+    try:
+        conn.connect(str(link / "daemon.sock"))
+    finally:
+        link.unlink()
+        link.parent.rmdir()
     conn.settimeout(10)
     reader = conn.makefile("rb")
     conn.sendall(json.dumps({"v": 1, "op": "hello", "args": views.identity(other_env)}).encode() + b"\n")
@@ -622,6 +632,7 @@ def test_POLL_22_a_client_of_another_settings_directory_is_refused_naming_both_a
     except OSError:
         pass
     assert ended(reader)
+    reader.close()  # the socket's descriptor goes once its file is closed too
     conn.close()
 
 
@@ -800,7 +811,14 @@ def test_SEC_44_a_request_line_over_1_MiB_is_refused_and_the_connection_ended(po
     c = poll.start(["a"])
     c.get(poll.project)
     conn = socket.socket(socket.AF_UNIX)
-    conn.connect(str(poll.folder / "daemon.sock"))
+    # Through a short link to its folder: AF_UNIX paths are capped near 108 bytes, and HOME's is deep.
+    link = Path(tempfile.mkdtemp(prefix="w-", dir="/tmp")) / "d"
+    link.symlink_to(poll.folder)
+    try:
+        conn.connect(str(link / "daemon.sock"))
+    finally:
+        link.unlink()
+        link.parent.rmdir()
     conn.settimeout(20)
     reader = conn.makefile("rb")
     conn.sendall(json.dumps({"v": 1, "op": "hello", "args": views.identity()}).encode() + b"\n")
@@ -817,6 +835,7 @@ def test_SEC_44_a_request_line_over_1_MiB_is_refused_and_the_connection_ended(po
     except OSError:
         pass
     assert ended(reader)
+    reader.close()  # the socket's descriptor goes once its file is closed too
     conn.close()
 
 

@@ -29,6 +29,9 @@ has ended.
     sandbox_docker(op, payload?, entries?)          a run's plugin's or agent's (spec.py's Helpers)
     pass_socket(name, container_dir)    a listening socket in runs/<run>/sockets/<n>/, mounted
                                         read-only, handed beside the answer (SBX-06)
+    pass_data_dir(container_dir, read_only?)   {dir}: the project's data directory, named after the
+                                        run's project, made where missing (0700), mounted there and
+                                        read-only in every sibling (SBX-09); a bad name refused (DM-04)
     turn(owner?, label?, siblings?), staged(error?), exit_wait(wait)   the run's job's own, as the agent
     stage(run, wait)                    the driver's: the spec once staged ({entries, build}), None
                                         until then (within `wait` s), failed with why where a hook stopped it
@@ -56,7 +59,7 @@ from services.interface import wire  # noqa: E402
 from common.host import Die  # noqa: E402
 from services.interface.server import Error, Service, jobs, started  # noqa: E402
 from services.sandbox.host import sessions as held  # noqa: E402
-from services.sandbox.host.spec import Helpers, Spec  # noqa: E402
+from services.sandbox.host.spec import DATA, Helpers, Spec, bad_project_name, data_home, project_name  # noqa: E402
 
 SERVICE = "sandbox"  # its name (its directory: sessions, SVC-10)
 RUNNERS = ("plugin", "agent")  # a run's plugins and its agent: the helpers' callers (SBX-08)
@@ -135,6 +138,8 @@ class Sandbox(Service):
         self.op("pass_build_arg", args={"name": "string", "value": "string"}, **helper)(
             self._helper(lambda h, name, value: h.pass_build_arg(name, value)))
         self.op("pass_socket", args={"name": "string", "container_dir": "string"}, **helper)(self.pass_socket)
+        self.op("pass_data_dir", args={"container_dir": "string", "read_only": ("boolean", False)}, **helper)(
+            self.pass_data_dir)
         self.op("sibling_pass", args={"helper": ("string", False), "args": ("array", False)}, **helper)(
             self._helper(lambda h, helper=None, args=(): h.sibling_pass(helper, *args)))
         self.op("plugin_siblings", **helper)(self.plugin_siblings)
@@ -529,6 +534,24 @@ class Sandbox(Service):
             raise Error("bad_request", str(e)) from None
         return wire.Handed({"dir": str(folder)}, [server.detach()])  # the server half closes its own once handed
 
+    def pass_data_dir(self, call, container_dir, read_only=False):
+        """SBX-09: the run's project's data directory made where it is missing (with its missing
+        parents, 0700), an existing one left as it is, and mounted at `container_dir` (read-only
+        where `read_only`), read-only in every sibling. A bad project name (DM-04), or a symbolic link
+        on the way under the data home: refused, nothing made or mounted."""
+        run, spec = self._run(call, "pass_data_dir")
+        if not container_dir.startswith("/") or ":" in container_dir:
+            raise Error("bad_request", f"{who(call)}: '{container_dir}' is not an absolute path without ':'.")
+        env = {"HOME": str(self.home), **(run.args.get("env") or {})}
+        name = project_name(env)
+        if bad_project_name(name):
+            raise Error("refused", f"{who(call)}: cannot name a data directory after the project '{name}' (DM-04)")
+        with run.lock:
+            path = make_data_dir(data_home(env), name)
+            spec.add_data_dir(path, container_dir, bool(read_only))
+            self._keep(run, spec)
+        return {"dir": path}
+
     def plugin_siblings(self, call):
         run, spec = self._run(call, "plugin_siblings")
         with run.lock:
@@ -560,6 +583,45 @@ class Sandbox(Service):
             return Helpers(spec, who(call), run.args["env"]).sandbox_docker(op, entries if op == "spec" else payload)
         except Die as e:
             raise Error("failed", str(e)) from None
+
+
+def make_data_dir(home: Path, name: str) -> str:
+    """SBX-09: `home`/claude-sandbox/data/`name` (`home` and its missing parents made 0700 where it
+    is missing), each of its last three parts made 0700 where missing and entered without following a
+    link: its path. One of them a symbolic link: refused, nothing made through it."""
+    path = home.joinpath(*DATA, name)
+    missing = []
+    at = home
+    while not os.path.lexists(at):
+        missing.append(at)
+        at = at.parent
+    try:
+        for folder in reversed(missing):
+            try:
+                os.mkdir(folder, 0o700)
+            except FileExistsError:
+                pass
+        fd = os.open(home, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as e:
+        raise Error("failed", f"pass_data_dir: cannot make {home}: {e.strerror}") from None
+    try:
+        for part in (*DATA, name):
+            try:
+                os.mkdir(part, 0o700, dir_fd=fd)
+            except FileExistsError:
+                pass
+            except OSError as e:
+                raise Error("failed", f"pass_data_dir: cannot make {path}: {e.strerror}") from None
+            try:
+                inner = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except OSError:
+                raise Error("refused", f"pass_data_dir: {path} leads through a symbolic link or no directory "
+                                       f"({part}): nothing made or mounted (SBX-09)") from None
+            os.close(fd)
+            fd = inner
+    finally:
+        os.close(fd)
+    return str(path)
 
 
 def old_daemon(sock: Path) -> None:

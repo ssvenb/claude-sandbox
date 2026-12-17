@@ -876,7 +876,7 @@ The work is done in five parts, each a pull request with acceptance tests of its
 Part 1 builds the service interface and holds every service the parts move onto it to it: the
 requirements of every service (SVC-01, SVC-10, SVC-38 among them) hold of each service from the part
 that moves it. Each part also adds to `tests/unit/test_architecture.py` the checks of SVC-51 for
-what it moved; part 5 extends them to all host code and removes the last exceptions.
+what it moved; part 5 extends them to all host code and removes the last exceptions, all but the vs-code plugin's data directory named in DATA-10 and SVC-50.
 
 ### Service daemons
 
@@ -937,7 +937,7 @@ what it moved; part 5 extends them to all host code and removes the last excepti
 
 ### Files belong to their service
 
-- **SVC-50** Each service alone shall write the files it keeps (its directory, SVC-10), and plugins and agents shall write no file on the host themselves: the credentials a run's container gets go through the credentials service, the web UI's items and a plugin's own state (its known hosts, pid files, logs, caches) through the plugin data service, the agent's home copies and the user's agent login file through the agent service.
+- **SVC-50** Each service alone shall write the files it keeps (its directory, SVC-10), and plugins and agents shall write no file on the host themselves: the credentials a run's container gets go through the credentials service, the web UI's items and a plugin's own state (its known hosts, pid files, logs, caches) through the plugin data service, the agent's home copies and the user's agent login file through the agent service; the one named exception is the vs-code plugin's per-run data directory (`~/.local/share/claude-sandbox/vscode/<RUN_ID>`, with the `settings.json` it writes there), which is mounted read-write into the VS Code sibling container as its working directory and which the plugin data service cannot offer; this exception is to be revisited later (DATA-10).
 - **SVC-51** If code on the host (a plugin's or agent's `plugin.py`, `agent.py`, their `host/` modules and the programs they start, or a service's modules) writes a file in a place SVC-50 gives another owner (opening a file to write, replacing, removing or renaming one, making a directory or a link, changing a mode), then `tests/unit/test_architecture.py` shall fail, naming the file and the line.
 
 ### The credentials service
@@ -977,7 +977,7 @@ caches), each plugin's apart, scoped to a run or to the plugin.
 - **DATA-07** If a put or an append would make an entry larger than 16 MiB, then the plugin data service shall refuse it with the kind `too_large`, leaving the entry as it was.
 - **DATA-08** The plugin data service shall keep a run's entries across the run's resumes and the service's restarts until the run is deleted for good (SVC-36), and the plugin's own until the plugin removes them.
 - **DATA-09** Where the dev-server or the gcp-vm plugin lists a run's web UI items (DEV-60, VM-72), it shall keep them as entries of the run in the plugin data service and read them back in its source, writing no `items.json` of its own.
-- **DATA-10** Every plugin under `plugins/` shall keep what it keeps on the host (its web UI items, keys, known hosts, pid files, logs, caches) in the plugin data service, and write no file on the host itself (SVC-50).
+- **DATA-10** Every plugin under `plugins/` shall keep what it keeps on the host (its web UI items, keys, known hosts, pid files, logs, caches) in the plugin data service, and write no file on the host itself (SVC-50), except, as a named exception, the vs-code plugin's per-run data directory (`~/.local/share/claude-sandbox/vscode/<RUN_ID>`, with the `settings.json` it writes there), which is mounted read-write into the VS Code sibling container as its working directory and which the plugin data service cannot offer; this exception is to be revisited later.
 
 ### The sandbox service
 

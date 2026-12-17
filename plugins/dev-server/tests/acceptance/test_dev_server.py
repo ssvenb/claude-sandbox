@@ -305,8 +305,10 @@ def test_DATA_10_the_demos_log_is_a_runs_entry_of_the_plugin_data_service_no_fil
     or anywhere else in HOME outside the services' directories, while the run lasts and after."""
     from acceptance.services import STATE, run_entries
     services = [sb.home / STATE / d for d in ("plugin-data", "credentials", "sessions", "agent")]
+    settings = {"command": COMMAND, "port": 5173}
+    sb.config({"plugins": {"dev-server": settings}})  # the settings files run() writes first, the test's own: before
     before = {p for p in sb.home.rglob("*") if p.is_file()}
-    stage = run({"command": COMMAND, "port": 5173})
+    stage = run(settings)
     until(lambda: items(sb), "the demo's link")
     [item] = items(sb)
 

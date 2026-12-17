@@ -112,11 +112,15 @@ def test_a_run_is_opened_where_the_service_listens_with_its_starters_environment
     assert delegation.Delegation.wait <= 2  # one try: no 10 s of a service that may not run
 
 
-def test_a_starter_that_cannot_be_read_is_the_runs_environment(tmp_path):
+def test_a_starter_that_cannot_be_had_is_none_never_the_runs_environment(tmp_path):
+    """ORC-67: missing, unreadable, empty or not a map of strings: None (the service then serves the
+    run no socket), never the run's own environment."""
     env = {"HOME": str(tmp_path), "SANDBOX_STARTER_ENV": str(tmp_path / "none"), "A": "1"}
-    assert delegation.RunDelegation(env, "r").starter() == env
-    (tmp_path / "bad").write_text('{"A": 1}')
-    assert delegation.RunDelegation({**env, "SANDBOX_STARTER_ENV": str(tmp_path / "bad")}, "r").starter()["A"] == "1"
+    assert delegation.RunDelegation(env, "r").starter() is None
+    assert delegation.RunDelegation({"HOME": str(tmp_path)}, "r").starter() is None
+    for bad in ('{"A": 1}', "{}", "[]", "not json"):
+        (tmp_path / "bad").write_text(bad)
+        assert delegation.RunDelegation({**env, "SANDBOX_STARTER_ENV": str(tmp_path / "bad")}, "r").starter() is None
 
 
 @pytest.mark.parametrize("how", ["no socket", "open to others", "does not answer"])

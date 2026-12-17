@@ -573,7 +573,12 @@ class Delegation(Service):
         agent = env.get("AGENT") or ""
         if not re.fullmatch(r"([a-z0-9-]{1,64})?", agent):
             agent = ""
-        starter = run.args.get("starter") or env
+        # What its sessions run with: its starter's environment, which open_run hands over; never the
+        # run's own (its group, role and settings: ORC-67), so a run opened without one is served nothing.
+        starter = run.args.get("starter")
+        if not starter:
+            raise Error("refused", f"run {run.id}'s starter's environment was not handed over with open_run: the "
+                                   "sessions it starts would run with the orchestrator run's own (ORC-67)")
         if not all(isinstance(k, str) and isinstance(v, str) for k, v in starter.items()):
             raise Error("bad_request", "open_run: starter maps names to strings")
         # Its sessions' parent, and its integration branches' name: the run's own id (RUN_ID), of which

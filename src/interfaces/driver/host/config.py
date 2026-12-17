@@ -384,7 +384,7 @@ def service_runs(env: dict, run_id: str) -> list[str]:
 
 
 def keep_service_run(env: dict, run_id: str, service_run: str) -> None:
-    """Keeps the run's id on the services beside what it started with (pinned_file), before it opens
+    """Keeps the run's id on the services beside what it started with (pinned_file), once it opened
     there, for the drivers' delete path to tell each service the run is deleted for good with that
     very id (forget_run, SVC-36): two runs of one RUN_ID from two directories are two runs there."""
     ids = service_runs(env, run_id)

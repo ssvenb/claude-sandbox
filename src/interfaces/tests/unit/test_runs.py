@@ -254,6 +254,15 @@ def test_a_run_is_opened_and_closed_on_the_plugin_data_service_under_its_id_kept
     assert config.service_runs(sb._env({}), env_of(create)["RUN_ID"]) == [opened.run]
 
 
+def test_a_run_the_services_do_not_answer_keeps_no_id_to_forget(sb, orchestrate, monkeypatch):
+    """SVC-09: the run stopped before it opened anywhere: no id kept, so its deletion asks no service."""
+    def refuse(self):
+        raise runs.Die("the credentials service does not answer")
+    monkeypatch.setattr(runs.RunCredentials, "open", refuse)
+    assert orchestrate("--run-id", "0a1b2c") == 1
+    assert config.service_runs(sb._env({}), "0a1b2c") == []
+
+
 def test_two_runs_of_one_run_id_are_two_runs_on_the_services_by_their_directory_or_project(sb, orchestrate, tmp_path):
     """INST-01: a run is its id and its project, project group or (without either) directory: two of
     one RUN_ID are opened on the services under two ids, each its RUN_ID and its key's digest."""

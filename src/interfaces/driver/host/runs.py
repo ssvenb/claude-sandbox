@@ -335,11 +335,11 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
         # host stage is done, before the image is built (TOK-09).
         from . import views  # the jobs' command (views.JOB): views.py uses this module
         # Its id there: its RUN_ID, and its project, project group or directory (INST-01), kept
-        # with the run's record for its deletion for good to name (forget_run, SVC-36).
+        # with the run's record once it is open there, for its deletion for good to name (forget_run, SVC-36).
         run = service_run(stage_env["RUN_ID"], opts["key"])
-        keep_service_run(env, env["RUN_ID"], run)
         credentials = RunCredentials(stage, agent_api, loaded, views.JOB, run)
         credentials.open()
+        keep_service_run(env, env["RUN_ID"], run)
         # Then on the plugin data service: its plugins' entries of the run (DATA-05), kept past it (DATA-08).
         data = RunPluginData(stage, run)
         data.open()

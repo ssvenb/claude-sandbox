@@ -4,7 +4,6 @@ driver interface starts it (INST-90, INST-91)."""
 import json
 import os
 import subprocess
-import sys
 import time
 
 import pytest

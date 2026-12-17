@@ -415,3 +415,61 @@ def test_a_restart_of_the_sandbox_service_while_the_job_waits_to_go_ends_no_job(
     assert got == {"go": True}
     driver.close_run(run)
     assert stages._wait_to_go(own, os.getpid()) is False  # its run closed: no hook to run
+
+
+def test_a_run_job_leaves_no_descriptor_open_opened_or_not(sandbox_home, tmp_path, monkeypatch):
+    """The relays of what a run's job prints, and the service's calls: none left open once the run's
+    process closed the run, nor where its open failed (the service away), whether it closes it or not."""
+    from services.interface.client import Client
+    monkeypatch.setattr(Client, "__init__", lambda self, service, token=None, env=None, wait=0.2, timeout=600.0, _real=Client.__init__:
+                        _real(self, service, token, env, wait, timeout))
+    agent = type("Agent", (), {"name": "a"})()
+
+    def fds():
+        time.sleep(0.3)
+        return len(os.listdir("/proc/self/fd"))
+    env = sandbox_home.env_of_runs
+    before = fds()
+    for i in range(5):
+        job = stages.RunJob(env, f"0a1b2c-0000000{i}", [], agent, [sys.executable, "-c", "print('a job')"])
+        job.open()
+        job.close()
+    assert fds() <= before
+    away = {**env, "HOME": str(tmp_path)}  # no service answers there
+    for i in range(5):
+        job = stages.RunJob(away, f"0a1b2c-1000000{i}", [], agent, [sys.executable, "-c", "pass"])
+        with pytest.raises(Die):
+            job.open()
+        if i % 2:
+            job.close()
+    assert fds() <= before
+
+
+def test_the_tests_in_process_stage_leaves_no_descriptor_open_per_run(sandbox_home):
+    """tests/support/stages.py: a stage opened on every service (its openers) and closed, run after run,
+    with the services' daemons answering (started once): no descriptor left open per run."""
+    from acceptance.services import AGENT, DATA, Daemon, data_folder
+    from interfaces.plugin.host import api as plugin_api
+    from services.agent.host import service as agent_service
+    from services.sandbox.host import spec as spec_module
+    env = sandbox_home.env_of_runs
+    started = [Daemon(env["HOME"], {**os.environ, **env}, name=n, folder=f).start()
+               for n, f in (("credentials", "credentials"), (DATA, data_folder()), (AGENT[1], AGENT[0]))]
+    try:
+        def once(i):
+            stage = Stage({**env, "RUN_ID": f"0a1b2{i}"})
+            services = support_stages.on_the_service(stage, None, {})
+            for key in (plugin_api.OPEN, plugin_api.DATA_OPEN, agent_service.OPEN):
+                stage.spec.state[key]()
+            stage.spec.state[spec_module.SANDBOX](f"plugin:p@{services.run}")
+            support_stages.finished(stage, services)
+        once(0)
+        time.sleep(0.3)
+        before = len(os.listdir("/proc/self/fd"))
+        for i in range(1, 6):
+            once(i)
+        time.sleep(0.3)
+        assert len(os.listdir("/proc/self/fd")) <= before
+    finally:
+        for d in started:
+            d.stop()

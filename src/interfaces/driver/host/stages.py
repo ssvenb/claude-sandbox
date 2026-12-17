@@ -219,6 +219,8 @@ class RunJob:
         """close_run (SVC-35): answered once the job's exit hooks ran (SBX-04); what it printed is
         relayed to the last."""
         if self.opened is None:
+            for r in getattr(self, "relays", ()):  # an open that failed: its relays end too
+                r.stop()
             return
         try:
             with signals_deferred():  # a signal meanwhile (a stop after a hang-up) waits for the exit hooks (PLG-42)

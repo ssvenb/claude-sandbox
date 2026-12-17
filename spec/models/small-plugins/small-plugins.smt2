@@ -250,7 +250,7 @@
 
 ; --- REQUIREMENTS.md: Plugins › data-mounts ---------------------------------------------------------------------
 
-(clause DM-01@ea54a24eb1f9 (and dm up) (data mounted))
+(clause DM-01@f93ebef55e99 (and dm up) (data mounted))
 (clause DM-02@98e0423613ff (and dm up read-only) (data-mode read-only))
 (clause DM-03@5451e1973243 (and dm up (not read-only)) (data-mode read-write-as-user))
 

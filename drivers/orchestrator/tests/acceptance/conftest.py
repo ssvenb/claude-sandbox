@@ -50,8 +50,9 @@ from support.harness import REPO, host_environment, load
 
 from acceptance.services import SANDBOX, STATE, Wire, prepare, service_daemon
 from acceptance.services import until as waiting
+from acceptance.delegation_service import InProcess, run_env
 
-from interfaces.driver.host import delegation, sessions
+from interfaces.driver.host import sessions
 
 main = load("drivers/orchestrator/main.py")
 MCP = REPO / "plugins/orchestrator/bin/orchestrator-mcp"
@@ -233,7 +234,7 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     gh = FakeGitHub()
     github.mint.write_text(f"#!/bin/sh\necho {HOST_TOKEN}\n")
     settings = sb.tmp  # the settings directory (SET-31), auth.json's "coder" there (the github fixture's)
-    home = sb.tmp / "orch-home"
+    home = short_tmp / "orch-home"  # short: the run's socket under it (ORC-59) is a path the MCP server connects to
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("SANDBOX_SETTINGS_DIR", str(settings))
@@ -274,14 +275,10 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     # The session daemon of HOME (INST-141), which no process of the sandbox starts (INST-142): the sandbox
     # service's, which the autouse fixture starts in this HOME where the checkout declares it.
     held = sessions.connect()
-    service = main.Service(held, short_tmp)
-    control = main.Control(str(short_tmp / delegation.SERVICE), service)
-    threading.Thread(target=control.serve_forever, daemon=True).start()
-    where = {"SANDBOX_DELEGATION_DIR": str(short_tmp)}
-    # The run's host stage's environment, as it opens the run's socket: the run's id and the day it was created among it.
-    env = {**os.environ, "RUN_ID": RUN_ID, "RUN_DATE": RUN_DATE, "AGENT": "claude"}
-    opened = delegation.ask_service("open", {"run_id": RUN_ID, "group": "work", "role": "lead", "owner_pid": os.getpid(),
-                                             "max_sessions": 3, "roles": [], "env": env}, where)
+    service = InProcess(main, held, home)
+    # The run's host stage's environment, as its driver opens the run: the run's id and the day it was created among it.
+    env = run_env(os.environ, RUN_ID=RUN_ID, RUN_DATE=RUN_DATE, AGENT="claude")
+    opened = {"dir": service.driver.open(RUN_ID, env)}
     import subprocess
     proc = subprocess.Popen([sys.executable, str(MCP)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                             env={**os.environ, "SANDBOX_LIB": str(REPO / "src"), "DELEGATION_DIR": opened["dir"]})
@@ -324,10 +321,7 @@ def orchestrator(sb, github, short_tmp, monkeypatch, request):
     yield w
     proc.stdin.close()
     proc.wait(10)
-    for run_id in list(service.runs):
-        delegation.ask_service("close", {"run_id": run_id}, where)
-    control.shutdown()
-    control.server_close()
+    service.stop()
     leave(dict(os.environ))
     held.spawn = False
     try:
@@ -424,7 +418,6 @@ def delegation_home():
     if sandbox is not None:
         sandbox.stop()
     shutil.rmtree(path, ignore_errors=True)
-
 
 
 def said(answer) -> str:

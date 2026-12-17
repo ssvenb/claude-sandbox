@@ -266,6 +266,19 @@ def test_ORC_215_ORC_159_a_malformed_tool_request_is_refused_with_the_kind_bad_r
         assert answer["error"].get("kind") == "bad_request", f"ORC-215: {what}: {answer}"
 
 
+def test_ORC_215_SVC_20_a_request_naming_no_tool_is_refused_with_the_kind_unknown_op(container, run_sh, service):
+    """ORC-215, SVC-20, ORC-159: on the run's socket, a request naming no tool of ORC-55 is refused
+    with the kind unknown_op (not bad_request)."""
+    container.ask([{"op": "no_such_tool", "args": {}}])
+    done = run_sh("--group", "test", config=orchestrator())
+    assert done.returncode == 0, done.stderr
+    said = container.said()
+    assert len(said.get("sockets", [])) == 1, f"SVC-39: the run's directory holds no one socket: {said}"
+    answer = said["answers"][0][0][-1]
+    assert isinstance(answer, dict) and isinstance(answer.get("error"), dict), f"ORC-159: no_such_tool: {answer}"
+    assert answer["error"].get("kind") == "unknown_op", f"ORC-215, SVC-20: a request naming no tool: {answer}"
+
+
 def test_ORC_215_delegation_serve_asked_on_the_runs_socket_is_refused(container, run_sh, service):
     """ORC-215, SVC-26, SVC-27: the container (whatever token it sends) may not call delegation_serve:
     refused with the kind `refused`."""

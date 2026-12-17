@@ -28,6 +28,7 @@ SERVICE_ACCOUNT = re.compile(r"[^@\s]+@[^@\s]+\.gserviceaccount\.com")
 REGION = re.compile(r"[a-z]+-[a-z]+[0-9]+")
 MACHINE_TYPE = "n2-standard-4"
 ITEMS = "items"  # the run's entry in the plugin data service the broker keeps its VM's chip in (DATA-09)
+BROKER_ENTRY = "broker.json"  # the run's entry naming its broker's process: {"pid", "start"}
 
 
 def register(api):
@@ -148,12 +149,34 @@ def _stop_earlier(pid_file: Path) -> None:
 
 # --- the project's view ----------------------------------------------------------------------------
 
+def started(pid) -> str | None:
+    """When process `pid` started (its stat's starttime), None where it does not run."""
+    try:
+        fields = Path(f"/proc/{int(pid)}/stat").read_text().rsplit(")", 1)[1].split()
+    except (OSError, IndexError, TypeError, ValueError):
+        return None
+    return None if fields[0] in ("Z", "X") else fields[19]
+
+
+def broker_gone(view, run: str, keys: list) -> bool:
+    """Whether the run's broker, as its entry broker.json names it, no longer runs: it no longer has
+    the VM (VM-72), whatever the entry items still says (a run whose process was killed is closed on
+    the plugin data service before its broker could take its chip away)."""
+    if BROKER_ENTRY not in keys:
+        return False
+    try:
+        named = json.loads(view.data.get("run", BROKER_ENTRY, run=run) or "{}")
+    except ValueError:
+        return False
+    return not isinstance(named, dict) or started(named.get("pid")) != named.get("start")
+
+
 def vms(view):
     """Each run's VM while it exists, on its session: the runs' entries `items`, as the brokers last
-    put them (DATA-09), each item with its `run_id`."""
+    put them (DATA-09), each item with its `run_id`; none of a run whose broker no longer runs."""
     found = []
     for run, keys in view.data.list("run").items():
-        if ITEMS not in keys:
+        if ITEMS not in keys or broker_gone(view, run, keys):
             continue
         try:
             listed = json.loads(view.data.get("run", ITEMS, run=run) or "[]")

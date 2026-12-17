@@ -79,6 +79,9 @@ TAG = "claude-sandbox-vm"  # the network tag a firewall rule lets the host's SSH
 RUN_LABEL, HOST_LABEL = "claude-sandbox-run", "claude-sandbox-host"
 AGENT_USER, BROKER_USER = "agent", "broker"
 ITEMS = "items"  # the run's entry in the plugin data service its web UI items are kept in (DATA-09)
+# The run's entry naming the broker's process ({"pid", "start"}): its chip is shown only while that
+# process runs (VM-72), since one the run's process outlived (SIGKILL) cannot remove it any more.
+BROKER_ENTRY = "broker.json"
 CREDENTIAL = "gcp-vm-agent-key"  # the agent's key, as /run/credentials/<this> (VM-73)
 TIMEOUT = 60
 
@@ -234,6 +237,16 @@ def host_id() -> str:
     return hashlib.sha256(f"{socket.gethostname()}:{os.getuid()}".encode()).hexdigest()[:12]
 
 
+def process_start(pid: int) -> str | None:
+    """When process `pid` started (its stat's starttime), None where it does not run: a pid taken
+    again by another process is not the broker's."""
+    try:
+        fields = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
+    except (OSError, IndexError):
+        return None
+    return None if fields[0] in ("Z", "X") else fields[19]
+
+
 def broker_alive(state_root: str, run_id: str) -> bool:
     try:
         with open(os.path.join(state_root, run_id, "broker.pid")) as fh:
@@ -289,6 +302,18 @@ class Broker:
                 publish(self.data, self.run_id, self.item())
             except Exception as e:  # noqa: BLE001 - the service's error or its socket's: said, the VM kept
                 log(f"publishing the VM to the web UI failed: {getattr(e, 'message', None) or e}")
+
+    def announce(self) -> None:
+        """The broker's process as the run's entry broker.json, before it shows any VM: the source
+        shows the run's chip only while this process runs (VM-72). A run whose process is gone (a
+        SIGKILL) is closed on the plugin data service before the broker sees it (SVC-34, VM-81), so
+        the broker's removal of the chip is refused then; its exit ends the chip all the same."""
+        if self.data is None:
+            return
+        try:
+            self.data.put("run", BROKER_ENTRY, json.dumps({"pid": os.getpid(), "start": process_start(os.getpid())}))
+        except Exception as e:  # noqa: BLE001 - said; the chip then shows while the entry items says so
+            log(f"announcing the broker to the web UI failed: {getattr(e, 'message', None) or e}")
 
     def _hand_over_key(self, present: bool) -> None:
         """The agent's key in the run's credentials while there is a VM, gone with it (VM-73): put with
@@ -879,6 +904,7 @@ def main(argv=None) -> int:
                     state_dir=args.state_dir, vm_service_account=args.vm_service_account,
                     service_account=args.service_account, ssh_port=args.ssh_port,
                     credentials=credentials, data=data)
+    broker.announce()
     try:
         broker.resume()
     except GceError as e:

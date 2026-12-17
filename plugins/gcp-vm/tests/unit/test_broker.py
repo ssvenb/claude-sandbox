@@ -463,6 +463,17 @@ def test_a_plugin_data_service_that_refuses_is_logged_and_the_vm_kept(make, caps
     assert b.vm and "publishing the VM to the web UI failed: the plugin data service does not answer" in capsys.readouterr().err
 
 
+def test_the_broker_names_its_process_in_the_runs_entry_broker_json(make, capsys):
+    """VM-72: the source shows the run's chip only while this process runs: its pid and start time."""
+    data = Data()
+    make(data=data).announce()
+    assert json.loads(data.entries[("run", "broker.json")]) == {"pid": os.getpid(), "start": broker.process_start(os.getpid())}
+    assert broker.process_start(os.getpid()) and broker.process_start(2 ** 22 + 1) is None
+    make(data=Data(fails=True)).announce()
+    assert "announcing the broker to the web UI failed: the plugin data service does not answer" in capsys.readouterr().err
+    make().announce()  # no service: nothing to say
+
+
 def test_without_the_plugin_data_service_nothing_is_published(make, tmp_path):
     b = make()
     b.up()

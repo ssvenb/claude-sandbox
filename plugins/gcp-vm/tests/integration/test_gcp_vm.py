@@ -12,15 +12,19 @@ import time
 import pytest
 from support.harness import REPO, load
 
+from acceptance import services
+
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
 BROKER = REPO / "plugins/gcp-vm/host/broker.py"
 VM = REPO / "plugins/gcp-vm/bin/vm"
+RUN = "abc123-00000000"  # the run's id on the services
 
 
 @pytest.fixture
 def running(tmp_path, short_tmp, request):
-    """A broker for run abc123, its socket, the fake project's state, and `vm`; with
-    indirect parametrization, the broker's extra arguments."""
+    """A broker for run abc123, its socket, the fake project's state, and `vm`; with indirect
+    parametrization "services", the run open on the plugin data service and the credentials service
+    in a HOME of its own (`vm.home`), the broker their plugin of the run (--token-fd)."""
     gce = fake.GceState()
     server = fake.Server(gce)
     sshd = socket.create_server(("127.0.0.1", 0))
@@ -46,11 +50,24 @@ def running(tmp_path, short_tmp, request):
     state.mkdir()
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GCP_VM_API": server.url,
            "GCP_VM_SSH_PORT": str(sshd.getsockname()[1]), "PYTHONPATH": str(fake.google_stub(tmp_path / "stub"))}
+    extra, fds, daemons = [], (), []
+    if getattr(request, "param", None) == "services":  # the run open on the services, the broker their plugin of it
+        home = short_tmp / "home"
+        home.mkdir()
+        env["HOME"] = str(home)
+        daemons = [services.data_daemon(home, env), services.Daemon(home, env).start()]
+        for name in ("plugin-data", "credentials"):
+            assert "ok" in services.ask(home, "open_run", {"run": RUN, "pid": os.getpid(), "env": {"HOME": str(home)}}, name=name)
+        r, w = os.pipe()
+        os.write(w, services.token(home, f"plugin:gcp-vm@{RUN}").encode())
+        os.close(w)
+        extra, fds = ["--token-fd", str(r)], (r,)
     proc = subprocess.Popen([sys.executable, str(BROKER), "--state-dir", str(state), "--run-id", "abc123",
                              "--project", fake.PROJECT, "--region", fake.REGION, "--service-account", "vms@p.iam.gserviceaccount.com",
-                             "--owner-pid", str(os.getpid()),
-                             *(a.replace("{items}", str(short_tmp / "items.json")) for a in getattr(request, "param", ()))],
-                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                             "--owner-pid", str(os.getpid()), *extra],
+                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, pass_fds=fds)
+    for fd in fds:
+        os.close(fd)
     sock = state / "sandbox" / "vm.sock"
     for _ in range(100):
         if sock.exists() or proc.poll() is not None:
@@ -61,10 +78,13 @@ def running(tmp_path, short_tmp, request):
     def vm(*args, stdin=b""):
         return subprocess.run([sys.executable, str(VM), *args], input=stdin, capture_output=True, timeout=30,
                               env={**os.environ, "GCP_VM_SOCKET": str(sock)})
-    vm.gce, vm.proc = gce, proc
+    vm.gce, vm.proc, vm.home = gce, proc, env["HOME"]
     yield vm
     proc.kill()
     proc.wait()
+    for d in daemons:
+        if d is not None:
+            d.stop()
     sshd.close()
     server.shutdown()
 
@@ -81,20 +101,21 @@ def test_up_ssh_down(running):
     assert json.loads(running("status").stdout) == {"vm": None}
 
 
-@pytest.fixture
-def items_file(short_tmp):
-    return short_tmp / "items.json"
+def items(running) -> list:
+    """The run's entry `items` of gcp-vm in the plugin data service (DATA-09): the items it lists."""
+    return json.loads(services.run_entries(running.home, "gcp-vm").get((RUN, "items"), "[]"))
 
 
-@pytest.mark.parametrize("running", [("--items-file", "{items}")], indirect=True)
-def test_the_vm_is_on_the_web_uis_session_while_it_exists(running, items_file):
+@pytest.mark.parametrize("running", ["services"], indirect=True)
+def test_the_vm_is_on_the_web_uis_session_while_it_exists(running):
+    """DATA-09: the broker keeps its chip as the run's entry items, as the plugin of the run its token names."""
     assert running("up").returncode == 0
-    [item] = json.loads(items_file.read_text())
+    [item] = items(running)
     assert (item["run_id"], item["ref"], item["icon"]) == ("abc123", "VM", "vm")
-    assert running("down").returncode == 0 and json.loads(items_file.read_text()) == []
-    assert running("up").returncode == 0 and json.loads(items_file.read_text())
+    assert running("down").returncode == 0 and items(running) == []
+    assert running("up").returncode == 0 and items(running)
     running.proc.send_signal(signal.SIGTERM)  # the run ends
-    assert running.proc.wait(timeout=20) == 0 and json.loads(items_file.read_text()) == []
+    assert running.proc.wait(timeout=20) == 0 and items(running) == []
 
 
 def test_up_where_an_organization_policy_requires_os_login(running):

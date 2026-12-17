@@ -83,19 +83,27 @@ def test_starts_the_runs_broker_and_hands_over_its_socket_alone(vm_sb, hosted, c
     assert "one n2-standard-4 VM on demand in p/europe-west4" in capfd.readouterr().out
 
 
-def test_the_broker_shows_the_vm_to_the_web_ui_in_the_file_its_source_reads(vm_sb, hosted, viewed):
-    """The runs' VMs, as `live` items of a source every 2 s."""
-    items = vm_sb.home / ".local/state/claude-sandbox/gcp-vm/items.json"
+def test_the_broker_shows_the_vm_to_the_web_ui_in_the_entry_its_source_reads(vm_sb, hosted, viewed):
+    """The runs' VMs, as `live` items of a source every 2 s: each run's entry `items` in the plugin data
+    service (DATA-09), which the broker keeps as the plugin of the run (its token, no file of its own)."""
+    from acceptance.services import ask, data_daemon
     hosted("gcp-vm", **settings())
-    assert f"--items-file {items}" in broker_argv(vm_sb)
+    assert "--items-file" not in broker_argv(vm_sb) and "--token-fd" in broker_argv(vm_sb)
     vm_sb.config({"plugins": {"gcp-vm": {"enabled": True}}})
-    vm = {"run_id": "abc123", "ref": "vm", "icon": "vm", "title": "n2-standard-4 in europe-west4-a", "url": ""}
-    items.write_text(json.dumps([vm, "not an item"]))
-    said = viewed(**settings())
-    assert said["live"] == [vm]
-    assert {"plugin": "gcp-vm", "name": "vms", "seconds": 2, "timeout": 30} in said["catalog"]["sources"]
-    items.unlink()
-    assert viewed(**settings())["live"] == []  # no VM yet
+    daemon = data_daemon(vm_sb.home, vm_sb._env({}))
+    try:
+        assert viewed(**settings())["live"] == []  # no VM yet
+        vm = {"run_id": "abc123", "ref": "vm", "icon": "vm", "title": "n2-standard-4 in europe-west4-a", "url": ""}
+        run = "0a1b2c-00000000"
+        assert "ok" in ask(vm_sb.home, "open_run", {"run": run, "pid": os.getpid(), "env": {"HOME": str(vm_sb.home)}})
+        assert "ok" in ask(vm_sb.home, "put", {"scope": "run", "key": "items", "data": json.dumps([vm, "not an item"])},
+                           f"plugin:gcp-vm@{run}")
+        said = viewed(**settings())
+        assert said["live"] == [vm]
+        assert {"plugin": "gcp-vm", "name": "vms", "seconds": 2, "timeout": 30} in said["catalog"]["sources"]
+    finally:
+        if daemon is not None:
+            daemon.stop()
 
 
 def test_the_project_and_machine_type_come_from_the_settings(vm_sb, hosted):

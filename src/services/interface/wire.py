@@ -9,6 +9,11 @@ value a line, in UTF-8 (SVC-23):
 A connection's first request is `hello` (SVC-15), which names the service, the wire's version and
 its ops: {"service", "v", "ops": {<op>: {"args": {<arg>: {"type", "required"}}, "stream", "callers"}}}.
 
+A line may carry open file descriptors beside it (SCM_RIGHTS, never in the JSON): a request those
+its op takes (the run's standard output and error, which a run hands the sandbox service with its
+open_run), an answer those it hands (a listening socket: pass_socket, SBX-06). `Lines` reads a
+connection a line at a time with what came with it; `send` writes one so.
+
 Where a service is (SVC-10): $HOME/.local/state/claude-sandbox/<directory>/daemon.sock, whatever
 XDG_STATE_HOME says. A caller's token (SVC-29): its identity, ".", and the HMAC-SHA256 of the
 identity under the user's service key ($HOME/.local/state/claude-sandbox/service.key), in lowercase
@@ -23,6 +28,8 @@ import hmac
 import json
 import os
 import re
+import socket
+import struct
 from pathlib import Path
 
 VERSION = 1
@@ -31,6 +38,7 @@ MAX_LINE = 1024 * 1024  # a request's line, at most (SVC-22)
 STATE = ".local/state/claude-sandbox"  # under $HOME, whatever XDG_STATE_HOME says (SVC-10)
 SOCKET = "daemon.sock"
 KEY = "service.key"  # the user's service key (SVC-29), in STATE
+MAX_FDS = 8  # descriptors a line may carry, at most
 TOKEN_VARIABLE = "SANDBOX_SERVICE_TOKEN"  # where a job, or a process a plugin starts, finds its token (SVC-32)
 # Each service's directory (SVC-10), by its name.
 DIRECTORIES = {"sandbox": "sessions", "agent": "agent", "credentials": "credentials", "plugin-data": "plugin-data",
@@ -100,3 +108,83 @@ def encode(value) -> bytes:
 def decode(line: bytes):
     """One line of the wire as its value: ValueError where it is not JSON in UTF-8."""
     return json.loads(line.decode("utf-8"))
+
+
+class Handed:
+    """An op's result with open descriptors handed beside it (SCM_RIGHTS): the server half sends them
+    with the answer's line, then closes its own."""
+
+    def __init__(self, value, fds):
+        self.value, self.fds = value, list(fds)
+
+
+def send(conn: socket.socket, value, fds=()) -> None:
+    """One value as one line on `conn`, `fds` handed with it."""
+    data = encode(value)
+    if fds:
+        sent = conn.sendmsg([data], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, struct.pack(f"{len(fds)}i", *fds))])
+        data = data[sent:]
+    if data:
+        conn.sendall(data)
+
+
+class Lines:
+    """A connection read a line at a time, with the descriptors that came with it (MSG_CMSG_CLOEXEC:
+    none leaks into what this process starts). A descriptor that came with no line it reads is the
+    next line's; those nobody takes are the reader's to close (close_fds)."""
+
+    def __init__(self, conn: socket.socket):
+        self.conn = conn
+        self.buffer = bytearray()
+        self.fds: list[int] = []
+
+    def _more(self, size: int = 1 << 16) -> bytes:
+        data, ancillary, _, _ = self.conn.recvmsg(size, socket.CMSG_SPACE(MAX_FDS * 4), socket.MSG_CMSG_CLOEXEC)
+        for level, kind, payload in ancillary:
+            if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+                whole = len(payload) - len(payload) % 4
+                self.fds += struct.unpack(f"{whole // 4}i", payload[:whole])
+        return data
+
+    def readline(self, limit: int = -1) -> tuple[bytes, list[int]]:
+        """The next line (its newline kept; at most `limit` bytes where given, as a file's readline;
+        b"" at the end) and the descriptors that came before its end."""
+        while True:
+            end = self.buffer.find(b"\n")
+            if end >= 0 or (0 <= limit <= len(self.buffer)):
+                size = end + 1 if end >= 0 else limit
+                if 0 <= limit < size:
+                    size = limit
+                line = bytes(self.buffer[:size])
+                del self.buffer[:size]
+                fds, self.fds = self.fds, []
+                return line, fds
+            data = self._more()
+            if not data:
+                line = bytes(self.buffer)
+                self.buffer.clear()
+                fds, self.fds = self.fds, []
+                return line, fds
+            self.buffer += data
+
+    def read1(self, size: int = 1 << 16) -> bytes:
+        """What is there to read (b"" at the end), descriptors dropped."""
+        if self.buffer:
+            data = bytes(self.buffer[:size])
+            del self.buffer[:size]
+            return data
+        data = self._more(size)
+        self.close_fds()
+        return data
+
+    def close_fds(self) -> None:
+        for fd in self.fds:
+            close_fd(fd)
+        self.fds = []
+
+
+def close_fd(fd: int) -> None:
+    try:
+        os.close(fd)
+    except OSError:
+        pass

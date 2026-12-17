@@ -104,8 +104,18 @@ class Client:
             time.sleep(0.2)
 
     @staticmethod
-    def _answer(reader, what: str):
-        line = reader.readline()
+    def _answer(reader, what: str, fds: list | None = None):
+        """The next answer's result (Error where it is one); the descriptors that came with it added
+        to `fds` where given, closed otherwise."""
+        if isinstance(reader, wire.Lines):
+            line, came = reader.readline()
+            if fds is not None:
+                fds += came
+            else:
+                for fd in came:
+                    wire.close_fd(fd)
+        else:
+            line = reader.readline()
         if not line:
             raise Error("failed", f"{what}: the service hung up without an answer")
         try:
@@ -125,29 +135,58 @@ class Client:
             conn.sendall(wire.encode({"v": wire.VERSION, "op": "hello", "args": {}}))
             return self._answer(reader, f"the {self.service} service's hello")
 
+    def _request(self, conn, reader, op: str, args: dict, fds=()) -> None:
+        """Hello, the op checked against it (SVC-49), then the request, `fds` handed with it."""
+        conn.sendall(wire.encode({"v": wire.VERSION, "op": "hello", "args": {}}))
+        said = self._answer(reader, f"the {self.service} service's hello")
+        self.check(said, op, args)
+        request = {"v": wire.VERSION, "op": op, "args": args}
+        if self.token is not None:
+            request["token"] = self.token
+        wire.send(conn, request, fds)
+
     def call(self, op: str, **args):
         """Op `op` with `args` (None: left out): its result. Error with the service's kind and
         message where it refused or failed; before anything is sent, where its hello does not list
         the op with those args (SVC-49)."""
+        return self.exchange(op, args)[0]
+
+    def exchange(self, op: str, args: dict, fds=()) -> tuple:
+        """As call(), `fds` handed with the request: (its result, the descriptors handed with the
+        answer: the caller's to close)."""
         args = {k: v for k, v in args.items() if v is not None}
+        conn = self._dial()
+        received: list = []
         try:
-            conn = self._dial()
-        except Error:
+            with conn:
+                reader = wire.Lines(conn)
+                self._request(conn, reader, op, args, fds)
+                return self._answer(reader, f"the {self.service} service's {op}", received), received
+        except BaseException as e:
+            for fd in received:
+                wire.close_fd(fd)
+            if isinstance(e, socket.timeout):
+                raise Error("timeout", f"the {self.service} service did not answer {op} within {self.timeout:g} s") from None
+            if isinstance(e, OSError):
+                raise Error("failed", f"the {self.service} service's {op}: {e.strerror or e}") from None
             raise
+
+    def stream(self, op: str, **args) -> "Stream":
+        """Stream op `op` (SVC-17): its snapshot read (Error where it refused), the rest to come
+        from the Stream."""
+        args = {k: v for k, v in args.items() if v is not None}
+        conn = self._dial()
         try:
-            with conn, conn.makefile("rb") as reader:
-                conn.sendall(wire.encode({"v": wire.VERSION, "op": "hello", "args": {}}))
-                said = self._answer(reader, f"the {self.service} service's hello")
-                self.check(said, op, args)
-                request = {"v": wire.VERSION, "op": op, "args": args}
-                if self.token is not None:
-                    request["token"] = self.token
-                conn.sendall(wire.encode(request))
-                return self._answer(reader, f"the {self.service} service's {op}")
-        except socket.timeout:
-            raise Error("timeout", f"the {self.service} service did not answer {op} within {self.timeout:g} s") from None
-        except OSError as e:
-            raise Error("failed", f"the {self.service} service's {op}: {e.strerror or e}") from None
+            conn.settimeout(None)
+            reader = wire.Lines(conn)
+            self._request(conn, reader, op, args)
+            first = self._answer(reader, f"the {self.service} service's {op}")
+        except BaseException as e:
+            conn.close()
+            if isinstance(e, OSError):
+                raise Error("failed", f"the {self.service} service's {op}: {e.strerror or e}") from None
+            raise
+        return Stream(conn, reader, first)
 
     def check(self, hello, op: str, args: dict) -> None:
         """SVC-49: the op is among those hello lists, with these args (each it takes, of its type;
@@ -163,3 +202,45 @@ class Client:
         if wrong:
             raise Error("failed", f"the {self.service} service's op {op} takes other args than this checkout's "
                                   f"({', '.join(sorted(set(wrong)))}): restart {unit(self.service)}")
+
+
+class Stream:
+    """A stream op's answer (SVC-17): iterated, {"ok": snapshot} first, then {"event": change} each,
+    then {"end": true} where the service ended it; it stops where the connection ends without one
+    (the daemon went). send() writes a line of the client's own to a stream that takes them (a
+    terminal's keys): whether it went."""
+
+    def __init__(self, conn, reader, first):
+        self.conn, self.reader, self.first = conn, reader, first
+
+    def send(self, value) -> bool:
+        try:
+            self.conn.sendall(wire.encode(value))
+            return True
+        except OSError:
+            return False
+
+    def __iter__(self):
+        yield {"ok": self.first}
+        try:
+            while True:
+                line, fds = self.reader.readline()
+                for fd in fds:
+                    wire.close_fd(fd)
+                if not line:
+                    return
+                said = wire.decode(line)
+                yield said
+                if isinstance(said, dict) and ("end" in said or "error" in said):
+                    return
+        except (OSError, ValueError, UnicodeDecodeError):  # the daemon went: whoever reads says what that means
+            return
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        try:
+            self.conn.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.conn.close()

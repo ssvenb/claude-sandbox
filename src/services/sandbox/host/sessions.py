@@ -154,11 +154,28 @@ def fold(e, events, blocks, tools):
 
 # --- a session's process, under its holder ---------------------------------------------------------
 
+scoped = []
+
+
 def scope():
-    """What starts a process outside the unit this one runs in: a systemd scope of its own of the
-    user's systemd, where that answers (the service interface's job runner asks it once), so that a
-    stop or restart of the sandbox service's unit ends no session (SVC-38); nothing where there is
-    no systemd."""
+    """What starts a process outside the unit this one runs in: under systemd, a scope of its own
+    (restarting the unit a driver runs in stops everything in its cgroup), from the manager this
+    runs under: the user's, or the system's for a system unit. Nothing where there is no systemd."""
+    if not scoped:
+        units = [["systemd-run", *user, "--scope", "--quiet", "--collect", "--"] for user in (["--user"], [])]
+        under = os.environ.get("INVOCATION_ID") and shutil.which("systemd-run")
+        ok = next((u for u in units if under and subprocess.run(u + ["true"], capture_output=True).returncode == 0), [])
+        if under and not ok:
+            print("  no systemd scope for sessions: a restart of this unit stops them all"
+                  " (give its unit KillMode=process)", file=sys.stderr, flush=True)
+        scoped.append(ok)
+    return scoped[0]
+
+
+def holder_scope():
+    """What starts a session's holder outside the sandbox service's unit: a systemd scope of its own
+    of the user's systemd, where that answers (the service interface's job runner asks it once), so
+    that a stop or restart of the unit ends no session (SVC-38); nothing where there is no systemd."""
     from services.interface.server import jobs
     words = jobs.scopes()
     return list(words) if words else []
@@ -168,7 +185,7 @@ def hold(folder, argv, cwd, env=None, size=None):
     """Starts a session's process under holder.py, which outlives this daemon, in a scope of its
     own: on pipes, or with `size` (rows, columns) on a terminal of its own."""
     terminal = ["--pty", f"{size[0]}x{size[1]}"] if size else []
-    words = scope()
+    words = holder_scope()
     if words:  # systemd-run's, to reach the user's systemd: the session's own where it has them
         from services.interface.server import jobs
         env = {**jobs.bus(), **(os.environ if env is None else env)}

@@ -127,3 +127,5 @@ def cli(sb, state):
             t.proc.kill()
         if t.ours is not None:
             os.close(t.ours)
+
+from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME

@@ -858,44 +858,7 @@ def test_set71_a_role_model_that_is_a_models_name_runs(machine, model):
     assert machine.run().ok().env["CLAUDE_MODEL"] == model
 
 
-# --- SET-35, SET-36: mounts and the agent's user ------------------------------------------------
-
-def bare_agent(machine) -> None:
-    """`bare` added to the run's checkout beside the shipped agents: an agent whose host side registers nothing."""
-    machine.own().agent("bare", {"name": "bare", "title": "Bare", "scope": "project", "section": "agents",
-                                 "git": {"branchPrefix": "bare", "userName": "Bare"}}, "def register(api):\n    pass\n")
-
-
-def mounting_plugin(machine) -> None:
-    """`mounter` added to the run's checkout: a plugin whose host hook passes one mount."""
-    sb = machine.sb
-    (sb.tmp / "mounted").mkdir(exist_ok=True)
-    machine.own().plugin("mounter", {"name": "mounter", "description": "Mounts one directory."},
-                         f"def register(api):\n    api.on_start(lambda run: run.pass_mount({str(sb.tmp / 'mounted')!r}, '/mnt/mine', 'ro'))\n")
-
-
-def test_set35_the_core_adds_no_mounts(machine, sb):
-    """SET-35: an agent whose host hooks mount nothing, no plugin: the container has no volume mount at
-    all (not the project's checkout, nor the home, nor Docker's socket)."""
-    bare_agent(machine)
-    machine.settings["agents"] = {}
-    machine.groups["work"] = {"agent": "bare"}
-    done = machine.run().ok()
-    assert done.creates[-1]["HostConfig"].get("Binds") in (None, []), done.creates[-1]["HostConfig"]
-    assert not done.creates[-1]["HostConfig"].get("Mounts"), done.creates[-1]["HostConfig"]
-
-
-def test_set35_mounts_come_only_from_the_hooks_pass_mount(machine, sb):
-    """SET-35: that agent, and a plugin whose host hook passes one mount: that mount is the container's
-    only one."""
-    bare_agent(machine)
-    mounting_plugin(machine)
-    machine.settings["agents"] = {}
-    machine.groups["work"] = {"agent": "bare"}
-    machine.project["plugins"] = {"mounter": {"enabled": True}}
-    done = machine.run().ok()
-    assert [b.split(":")[:2] for b in done.binds] == [[str(sb.tmp / "mounted"), "/mnt/mine"]], done.binds
-
+# --- SET-36: the agent's user ------------------------------------------------
 
 def test_set36_the_agents_user_is_given_the_uid_of_whoever_runs_the_run(machine):
     """SET-36 (the run's part; the image's is tests/e2e/acceptance's): the run, not root's, hands the

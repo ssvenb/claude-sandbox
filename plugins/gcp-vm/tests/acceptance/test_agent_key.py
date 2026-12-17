@@ -77,3 +77,20 @@ def test_VM_73_ssh_vm_logs_in_with_the_key_in_run_credentials_and_none_is_in_dot
     fake_ssh.read_config(f"{home}/.ssh/config", "vm", options, home)
     assert options.get("identityfile", "").startswith("/run/credentials/"), options.get("identityfile")
     assert not (gcp.agent_home / ".ssh/gcp-vm").exists(), "VM-73: the agent's key was written to ~/.ssh/gcp-vm"
+
+
+def test_VM_73_the_agents_key_is_put_with_the_credentials_service_and_removed_with_it(gcp, sb):
+    """VM-73: the broker hands the agent's key over through the credentials service (put_credential,
+    CRED-02): /run/credentials is the run's directory in the credentials service's
+    ($HOME/.local/state/claude-sandbox/credentials, CRED-01), where the key is from `vm up` and gone
+    after `vm down` (remove_credential, CRED-03)."""
+    from pathlib import Path
+    stage = gcp.start()
+    assert gcp.vm("up").returncode == 0
+    agent_key(gcp, stage)
+    sources = [Path(e.rsplit(":", 1)[1]) for e in stage.spec.entries if e.startswith("mount:ro:/run/credentials:")]
+    service = Path(sb.env["HOME"]) / ".local/state/claude-sandbox/credentials"
+    assert sources and all(service in s.parents for s in sources), \
+        f"VM-73: /run/credentials is {sources}, not the run's directory in the credentials service's {service}"
+    assert gcp.vm("down").returncode == 0
+    assert gcp.until(lambda: not private_keys(stage), 15), "VM-73: the deleted VM's key is still there"

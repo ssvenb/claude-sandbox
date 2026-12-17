@@ -10,7 +10,7 @@ from support.harness import REPO
 BASE = {"agentVersion": "1.2.3", "agents": {"claude": {"homeMount": False, "auth": "tok"}}}
 # INST-08: what the host may need, the options that need more being off; docker is the stand-in.
 ALLOWED = ("git", "jq", "curl", "python3", "uv", "node", "bash", "sh",
-           "sed", "grep", "find", "tar", "getent", "gpasswd", "hostname", "systemctl", "systemd-run")
+           "sed", "grep", "find", "tar", "getent", "gpasswd", "hostname", "systemctl", "systemd-run", "loginctl")
 # GNU coreutils: all of them may be on the PATH (INST-08 names readlink, dirname, id, uname, mktemp,
 # sha256sum, cut, tr, wc, tail among them).
 COREUTILS = ("arch", "base64", "basename", "cat", "chgrp", "chmod", "chown", "cp", "cut", "date", "dd", "df", "dirname",
@@ -36,8 +36,9 @@ def chat(sb, path=None):
 
 def test_INST_08_a_run_needs_no_program_on_the_host_but_docker_and_the_listed_ones(sb):
     """INST-08: run.sh starts and runs a run with nothing on PATH but docker, git, jq, curl, python3,
-    bash, sh, uv, node, GNU
-    coreutils, sed, grep, find, tar, getent, gpasswd, hostname and systemd's tools."""
+    bash, sh, uv, node, GNU coreutils, sed, grep, find, tar, getent, gpasswd, hostname and systemd's
+    tools (systemctl, systemd-run, loginctl), the credentials service's daemon answering as its unit
+    has it (acceptance/services.py)."""
     setup(sb, BASE)
     only = sb.tmp / "only-bin"
     only.mkdir()

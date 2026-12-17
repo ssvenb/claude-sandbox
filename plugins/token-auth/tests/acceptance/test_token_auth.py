@@ -74,7 +74,8 @@ def test_TOK_06_without_a_token_entry_token_auth_does_not_run_builds_nothing_and
     assert "token-auth" not in done.build_args["ENABLED_PLUGINS"].split()
     assert "TOKEN_AUTH_KINDS" not in done.build_args and "TOKEN_AUTH_KINDS" not in done.env
     assert github_api.requests == [] and run.answer(done, "repo")["token"] is None
-    assert not any(b.endswith(":/run/credentials:ro") for b in done.binds)
+    # Nothing minted: /run/credentials, which every run has mounted (CRED-01, SVC-40), holds no file.
+    assert not (done.seen or {}).get("files"), f"TOK-06: minted {sorted(done.seen['files'])}"
 
 
 def test_TOK_06_a_role_with_tokens_for_another_group_only_has_none_in_this_one(run, sb, github_api):

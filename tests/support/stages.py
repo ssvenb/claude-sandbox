@@ -11,7 +11,8 @@ import sys
 import tempfile
 
 from interfaces.agent.host import agents
-from interfaces.driver.host import stages
+from interfaces.driver.host import stages, views
+from interfaces.driver.host.credentials import RunCredentials
 from interfaces.plugin.host import api, plugins
 from common.host import Die
 from services.sandbox.host.stage import Stage
@@ -27,6 +28,7 @@ def run(env: dict, *, plugin_names=(), home=False, host=False, during=None):
     found = {p.name: p for p in plugins.discover(root)}
     with captured() as (out, err):
         stage = Stage(env)
+        credentials = None
         code = 0
         try:
             try:
@@ -34,22 +36,71 @@ def run(env: dict, *, plugin_names=(), home=False, host=False, during=None):
                 agent = agents.resolve_agent(env)
                 agent_api = agents.load(agent) if (home or host) else agents.AgentApi(agent.name, agent.dir)
                 loaded = {p.name: api.load(p, root) for p in enabled if p.python}
-                tokens = api.tokens_of(loaded, root, stage.env, without_role=False)
-                agent_run = stages.AgentRun(stage.spec, agent, dict(stage.env), tokens, enabled)
+                credentials = on_the_service(stage, agent_api if (home or host) else None, loaded)
+                agent_run = stages.AgentRun(stage.spec, agent, dict(stage.env), enabled)
                 if home:
                     agents.home_stage(agent_api, stage.spec, agent_run)
-                api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env, tokens)
+                api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env)
                 if host:
                     agents.host_stage(agent_api, stage.spec, agent_run)
                 stage.after_host_stages()
+                minted(stage, credentials)
                 if during is not None:
                     during(stage)
             finally:
-                stage.finish()
+                finished(stage, credentials)
         except Die as e:
             print(f"❌ {e}", file=sys.stderr, flush=True)
             code = 1
     return Run(code, out.text, err.text, list(stage.spec.entries), list(stage.spec.build))
+
+
+def on_the_service(stage, agent_api, loaded: dict) -> RunCredentials:
+    """The run on the credentials service, as runs.py has it (credentials.py's RunCredentials), but
+    opened only once a hook needs the service (its put_credential, token, has_token): a stage that
+    needs none runs without it, its spec without /run/credentials; and its timed credentials are not
+    minted (a real run's are: runs.py, the acceptance tests). Where no credentials daemon answers in
+    the stage's HOME (a unit test's), one is started there for the stage, as install.sh and systemd
+    would have it answer (acceptance/services.py), and stopped with it."""
+    credentials = RunCredentials(stage, agent_api, loaded, views.JOB)
+    credentials.daemon = None
+
+    def opener():
+        if credentials.opened is None and credentials.daemon is None:
+            credentials.daemon = ensure_daemon(stage.env)
+        credentials.open()
+    stage.spec.state[api.OPEN] = opener
+    return credentials
+
+
+def ensure_daemon(env: dict):
+    """A credentials daemon answering in `env`'s HOME: None where one does, else the one started."""
+    from acceptance.services import Daemon, prepare
+    from services.interface.client import Client, Error
+    try:
+        Client("credentials", None, env, wait=0).hello()
+        return None
+    except Error:
+        pass
+    prepare(env["HOME"], env)
+    return Daemon(env["HOME"], {**os.environ, **env}).start()
+
+
+def minted(stage, credentials) -> None:
+    """Once every host stage is done: /run/credentials mounted, where the run was opened."""
+    if credentials is not None and credentials.opened is not None:
+        stage.spec.entries.append(credentials.mount())
+
+
+def finished(stage, credentials) -> None:
+    try:
+        stage.finish()
+    finally:
+        if credentials is not None:
+            credentials.close()
+            if getattr(credentials, "daemon", None) is not None:
+                credentials.daemon.stop()
+                credentials.daemon = None
 
 
 class _Captured:

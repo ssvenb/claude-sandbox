@@ -4,15 +4,13 @@ are the github plugin's)."""
 import json
 import os
 import shutil
-import stat
-import time
 
 import pytest
 from support.harness import REPO, stage
-from support.plugins import credentials_of
 
+from interfaces.driver.host import credentials
 from interfaces.plugin.host import api, plugins
-from services.credentials.host.tokens import TokenError
+from services.credentials.host.tokens import TokenError, answer
 from common.host import Die
 
 
@@ -69,6 +67,23 @@ def key(sb):
     return key
 
 
+def gcp_minted(root, sb, **env):
+    """What token-auth's timed credential gcp-token mints for a run of `env` (CRED-06: a job of the
+    credentials service's, the run handed as a JobRun)."""
+    [p] = [p for p in plugins.discover(root) if p.name == "token-auth"]
+    [mint] = [fn for name, _, fn, _ in api.load(p, root).credentials if name == "gcp-token"]
+    return mint(api.JobRun("token-auth", root / "token-auth", sb._env({k: str(v) for k, v in env.items()})))
+
+
+def test_token_auth_declares_its_gcp_token_a_timed_credential_minted_only_for_a_service_account(root, sb):
+    """CRED-06: gcp-token, every 40 minutes, a run's service account's token; None (no file) without one."""
+    [p] = [p for p in plugins.discover(root) if p.name == "token-auth"]
+    [(name, interval, _, timeout)] = api.load(p, root).credentials
+    assert (name, interval, timeout) == ("gcp-token", 2400, 90)
+    assert gcp_minted(root, sb) is None
+    assert gcp_minted(root, sb, GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA) == f"ya29 {SA} none"
+
+
 def test_token_auth_without_tokens_installs_and_mints_nothing(hosted, root):
     """TOK-06."""
     s = hosted("token-auth")
@@ -82,9 +97,8 @@ def test_token_auth_builds_in_and_sets_up_only_the_configured_kinds(hosted, root
     assert s.spec.build == ["--build-arg", "TOKEN_AUTH_KINDS=github-app gcp-service-account"]
     assert [e for e in s.spec.entries if e.startswith("env:")] == [
         "env:TOKEN_AUTH_KINDS=github-app gcp-service-account", f"env:GCP_SERVICE_ACCOUNT={SA}", "env:GCP_PROJECT=my-proj"]
-    assert credentials_of(s) == {"gcp-token": f"ya29 {SA} none"}
     s = hosted("token-auth", GH_AUTH="coder", GH_APP_ID=1, GH_PRIVATE_KEY_FILE=key)
-    assert s.spec.build == ["--build-arg", "TOKEN_AUTH_KINDS=github-app"] and credentials_of(s) == {}
+    assert s.spec.build == ["--build-arg", "TOKEN_AUTH_KINDS=github-app"]
 
 
 def test_github_app_never_passes_the_key(hosted, root, key):
@@ -172,7 +186,7 @@ def test_gcp_service_account_hands_the_credential_file_to_the_minter(hosted, roo
     cred = sb.tmp / "wif.json"
     cred.write_text("{}")
     s = hosted("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA, GCP_CREDENTIAL_FILE=str(cred))
-    assert credentials_of(s) == {"gcp-token": f"ya29 {SA} {cred}"}
+    assert gcp_minted(root, sb, GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA, GCP_CREDENTIAL_FILE=cred) == f"ya29 {SA} {cred}"
     assert not any("GCP_CREDENTIAL_FILE" in e for e in s.spec.entries)
 
 
@@ -202,17 +216,21 @@ def test_what_a_minter_warns_of_is_shown_at_startup(hosted, root, sb, capfd):
     """#166, TOK-12: a minter that mints and says something besides (the App lacks a permission)
     is heard once, as the run starts, its credential minted all the same."""
     (root / "token-auth/gcp-service-account/mint.py").write_text('#!/bin/sh\necho "lacks checks: read" >&2\necho ya29\n')
+    assert gcp_minted(root, sb, GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA) == "ya29"
+    assert capfd.readouterr().err.count("⚠️  lacks checks: read") == 1  # the job's stderr: the service passes it on
+
+
+def test_a_failing_gcp_mint_stops_the_run_with_what_the_minter_said(hosted, root, sb):
+    """TOK-11: the run stops with all the minter wrote to its standard error, its first line the
+    credentials service's answer (SVC-46)."""
+    (root / "token-auth/gcp-service-account/mint.py").write_text(
+        '#!/bin/sh\necho "mint-gcp-token: no Google login" >&2\necho "run gcloud auth login" >&2\nexit 1\n')
+    sb.own_checkout(plugins_dir=root)  # the mint job runs from the test's own checkout (SEC-28)
     s = hosted("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA)
-    assert credentials_of(s) == {"gcp-token": "ya29"}
-    assert capfd.readouterr().err.count("⚠️  lacks checks: read") == 1
-
-
-def test_a_failing_gcp_mint_stops_the_run_with_what_the_minter_said(hosted, root, capfd):
-    """TOK-11."""
-    (root / "token-auth/gcp-service-account/mint.py").write_text('#!/bin/sh\necho "mint-gcp-token: no Google login" >&2\nexit 1\n')
-    with pytest.raises(Die):
-        hosted("token-auth", GCP_AUTH="data", GCP_SERVICE_ACCOUNT=SA)
-    assert "Could not mint credential 'gcp-token':\nmint-gcp-token: no Google login" in capfd.readouterr().err
+    s.spec.state[api.OPEN]()  # the run on the credentials service, as runs.py opens every run's
+    with pytest.raises(Die) as e:
+        s.credentials.mint()  # its first mint, as runs.py has it after the host stages (TOK-09)
+    assert "Could not mint credential 'gcp-token':\nmint-gcp-token: no Google login\nrun gcloud auth login" in str(e.value)
 
 
 # --- the token providers ------------------------------------------------------------------------------
@@ -226,7 +244,35 @@ def tokens(sb, root, without_role, **env):
     config.apply_settings(env, project)
     env["PROJECT_CONFIG_JSON"] = json.dumps(project.config or {})
     [p] = [p for p in plugins.discover(root) if p.name == "token-auth"]
-    return api.tokens_of({"token-auth": api.load(p, root)}, root, env, without_role=without_role)
+    return Provided(api.load(p, root), root, env, without_role)
+
+
+class Provided:
+    """token-auth's providers asked as the credentials service asks them (CRED-11): each mint handed
+    its request in the configuration, its answer checked (tokens.answer); `reuse`, the last answer's
+    reuse time (CRED-12)."""
+
+    def __init__(self, loaded, root, env, without_role):
+        self.api, self.root, self.env, self.without_role, self.reuse = loaded, root, env, without_role, None
+
+    def request(self, kind, which):
+        return credentials.request("token-auth", self.root / "token-auth", kind, which, self.env, self.without_role)
+
+    def token(self, kind, which="repo"):
+        for k, mint, _, answers in self.api.providers:
+            if k != kind or which not in answers:
+                continue
+            try:
+                said = credentials.provided(mint(self.request(kind, which)))
+            except Exception as e:  # noqa: BLE001 - the job's failure, its message the service's
+                raise TokenError("Plugin 'token-auth'", str(e)) from e
+            token, self.reuse = answer("Plugin 'token-auth'", kind, which, said)
+            return token
+        return None
+
+    def gives(self, kind):
+        return any(k == kind and "repo" in answers and (gives is None or gives(self.request(kind, "repo")))
+                   for k, _, gives, answers in self.api.providers)
 
 
 APP = {"GH_APP_ID": "7", "GH_HOST": "github.com", "REPO_URL": "https://github.com/o/r"}
@@ -262,23 +308,16 @@ def test_a_view_takes_the_groups_host_tokens_never_a_roles(sb, root, key):
     assert tokens(sb, root, False, GH_PRIVATE_KEY_FILE=key, **APP).token("github-app") is None  # no tokens: none
 
 
-def test_a_views_token_is_kept_forty_minutes_where_only_its_user_reaches(sb, root, key):
-    """TOK-58: reused while it is younger than 40 minutes, then minted again; 0700, 0600."""
-    mints = sb.tmp / "mints"
-    (root / "token-auth/github-app/mint.py").write_text(f'#!/bin/sh\necho x >>"{mints}"\necho "ghs-$(wc -l <"{mints}" | tr -d " ")"\n')
+def test_a_views_token_is_answered_with_a_reuse_time_of_40_minutes_and_kept_nowhere(sb, root, key):
+    """TOK-73, TOK-58: a view's token is reused 40 minutes by the credentials service (its answer's
+    reuse time); a run's, none (each request minted); token-auth keeps no token itself."""
     sb.config({"plugins": {"token-auth": {"hostTokens": [{"kind": "github-app", "auth": "poller"}]}}})
     t = tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **APP)
-    assert [t.token("github-app"), t.token("github-app")] == ["ghs-1", "ghs-1"]
-    [kept] = (sb.home / ".cache/claude-sandbox/token-auth").iterdir()
-    assert stat.S_IMODE(kept.stat().st_mode) == 0o600 and stat.S_IMODE(kept.parent.stat().st_mode) == 0o700
-    old = time.time() - 41 * 60
-    os.utime(kept, (old, old))
-    assert t.token("github-app") == "ghs-2"
-    assert tokens(sb, root, True, GH_PRIVATE_KEY_FILE=key, **{**APP, "GH_APP_ID": "8"}).token("github-app") == "ghs-3"  # another App
-    # A run's is never kept: each mint, and every refresh, asks GitHub.
+    assert t.token("github-app") and t.reuse == 2400
     sb.config({"plugins": {"token-auth": {"tokens": [{"kind": "github-app", "auth": "coder"}]}}})
     run = tokens(sb, root, False, GH_PRIVATE_KEY_FILE=key, **APP)
-    assert [run.token("github-app"), run.token("github-app")] == ["ghs-4", "ghs-5"]
+    assert run.token("github-app") and run.reuse == 0
+    assert not (sb.home / ".cache/claude-sandbox/token-auth").exists()
 
 
 def test_a_failed_mint_answers_the_minters_complaint(sb, root, key):

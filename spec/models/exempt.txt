@@ -12,3 +12,45 @@
   "the model check's own rules, tested by spec/tests/test_check.py")
 (exempt "REQUIREMENTS.md: The requirements' formal model › What the model check finds"
   "the model check's own rules, tested by spec/tests/test_check.py")
+
+; The new layer-3 services (REQUIREMENTS.md and SECURITY.md: Services), not modelled yet.
+(exempt "REQUIREMENTS.md: Services › Callers"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "REQUIREMENTS.md: Services › Files belong to their service"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "REQUIREMENTS.md: Services › Jobs"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "REQUIREMENTS.md: Services › Runs"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "REQUIREMENTS.md: Services › Service daemons"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "REQUIREMENTS.md: Services › The agent service"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "REQUIREMENTS.md: Services › The client half"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "REQUIREMENTS.md: Services › The credential proxy"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "REQUIREMENTS.md: Services › The credentials service"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "REQUIREMENTS.md: Services › The plugin data service"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "REQUIREMENTS.md: Services › The sandbox service"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "REQUIREMENTS.md: Services › The service interface's wire"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "SECURITY.md: Services › Callers"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "SECURITY.md: Services › Jobs"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "SECURITY.md: Services › Service daemons"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "SECURITY.md: Services › The agent service"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "SECURITY.md: Services › The credentials service"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "SECURITY.md: Services › The plugin data service"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "SECURITY.md: Services › The sandbox service"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "SECURITY.md: Services › The service interface's wire"
+  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")

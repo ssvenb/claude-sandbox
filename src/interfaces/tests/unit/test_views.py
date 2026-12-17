@@ -204,16 +204,17 @@ def test_an_authentication_that_cannot_be_applied_is_a_note_of_the_project(sb, p
     assert views.catalog("project", sb._env({}))["notes"] == []
 
 
-def test_a_view_plugin_is_loaded_with_the_providers_of_the_others_that_load(sb, polled):
-    """runs.view_plugin, which the jobs use: another plugin whose register
-    fails provides nothing and stops nothing; the one asked for failing raises."""
+def test_a_view_plugin_is_loaded_alone_and_one_whose_register_fails_raises(sb, polled):
+    """runs.view_plugin, which the jobs use: the plugin asked for loaded alone (its tokens are the
+    credentials service's, CRED-13), another's failing register stopping nothing; the one asked for
+    failing raises."""
     from common.host import Die
     from interfaces.driver.host import runs
     ctx = views.Context("project", sb._env({}))
-    api, tokens = runs.view_plugin(ctx.enabled, ctx.root, ctx.env, ctx.plugin("lister"))
-    assert api.name == "lister" and tokens.without_role and not tokens.gives("github-app")
+    api = runs.view_plugin(ctx.plugin("lister"), ctx.root)
+    assert api.name == "lister"
     with pytest.raises(Die, match="Plugin 'broken': register\\(api\\) failed: no App key"):
-        runs.view_plugin(ctx.enabled, ctx.root, ctx.env, ctx.plugin("broken"))
+        runs.view_plugin(ctx.plugin("broken"), ctx.root)
 
 
 def test_a_views_context_has_no_push_paths_of_the_services_environment(sb, polled):

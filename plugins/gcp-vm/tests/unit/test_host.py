@@ -71,7 +71,10 @@ def test_starts_the_runs_broker_and_hands_over_its_socket_alone(vm_sb, hosted, c
     mounts = [e for e in s.spec.entries if e.startswith("mount:")]
     [creds] = [m.rsplit(":", 1)[1] for m in mounts if m.startswith("mount:ro:/run/credentials:")]
     assert sorted(mounts) == sorted([f"mount:ro:/run/gcp-vm:{run_dir(vm_sb)}/sandbox", f"mount:ro:/run/credentials:{creds}"])
-    assert f"--credentials-dir {creds} " in broker_argv(vm_sb) + " "  # VM-73: the agent's key goes there, while a VM exists
+    # VM-73, SVC-32: the agent's key goes to the credentials service, with the plugin's token on a
+    # descriptor the broker inherits, never on its command line.
+    assert "--token-fd " in broker_argv(vm_sb) and "plugin:gcp-vm@" not in broker_argv(vm_sb)
+    assert "--credentials-dir" not in broker_argv(vm_sb)
     assert os.listdir(creds) == []
     assert passed(s) == {"GCP_VM_MACHINE_TYPE": "n2-standard-4"}
     assert not any(SA in entry or "ed25519" in entry for entry in s.spec.entries)
@@ -188,7 +191,8 @@ def test_a_broker_the_run_left_running_is_stopped_before_its_new_one_starts(vm_s
 RUN = """
 import os, sys, time
 sys.path.insert(0, sys.argv[1])
-from interfaces.driver.host import config, runs
+from interfaces.driver.host import config, runs, views
+from interfaces.driver.host.credentials import RunCredentials
 from interfaces.plugin.host import api, plugins
 from services.sandbox.host.stage import Stage
 env = dict(os.environ)
@@ -199,7 +203,8 @@ enabled = [p for p in plugins.discover(root) if p.name == "gcp-vm"]
 stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=sys.argv[2], enabled=["gcp-vm"], resume="0")
 loaded = {p.name: api.load(p, root) for p in enabled}
 stage = Stage(stage_env)
-api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env, api.tokens_of(loaded, root, stage.env, without_role=False))
+RunCredentials(stage, None, loaded, views.JOB).open()
+api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env)
 stage.after_host_stages()
 print("staged", flush=True)
 time.sleep(600)
@@ -209,9 +214,11 @@ time.sleep(600)
 def test_the_broker_ends_with_the_runs_process(vm_sb):
     """Its --owner-pid is the run's process, whose death (a SIGKILL: no exit hook runs, stage.py)
     the broker watches: it goes, its VM with it, once the run's process is gone, and not before."""
+    from support.stages import ensure_daemon
     script, agent = vm_sb.tmp / "run.py", vm_sb.tmp / "agent"
     script.write_text(RUN)
     agent.mkdir()
+    daemon = ensure_daemon(vm_sb._env({}))  # the credentials service the run opens on
     run = subprocess.Popen([sys.executable, str(script), str(REPO / "src"), str(agent)], stdout=subprocess.PIPE, text=True,
                            env=vm_sb._env(settings()))
     try:
@@ -230,6 +237,8 @@ def test_the_broker_ends_with_the_runs_process(vm_sb):
     finally:
         run.kill()
         run.wait()
+        if daemon is not None:
+            daemon.stop()
 
 
 def test_where_the_vms_run_is_the_groups_and_what_vm_the_projects(vm_sb, hosted):

@@ -1,0 +1,350 @@
+"""The service interface (src/services/interface): its wire (tokens), its server half (the checks
+before it listens, a request's answer, callers, runs), its client half (SVC-08, SVC-48, SVC-49) and
+its job runner (SVC-41..SVC-46), over a service of the test's own, served in this process."""
+import json
+import os
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from services.interface import wire
+from services.interface.client import Client, unit, unreachable
+from services.interface.server import (Error, Op, Refused, Service, caller_of, check_args, prepare_directories,
+                                       read_environment, read_key, started)
+from services.interface.server import jobs
+
+KEY = b"k" * 32
+
+
+@pytest.fixture
+def home():
+    path = Path(tempfile.mkdtemp(prefix="si-", dir="/tmp"))
+    (path / ".config/claude-sandbox").mkdir(parents=True)
+    (path / ".config/claude-sandbox/environment").write_text(f"PATH={os.environ['PATH']}\n")
+    (path / ".config/claude-sandbox/environment").chmod(0o600)
+    state = path / wire.STATE
+    state.mkdir(parents=True, mode=0o700)
+    (state / wire.KEY).write_bytes(KEY)
+    (state / wire.KEY).chmod(0o600)
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
+
+
+class Probe(Service):
+    """A service of the test's own: `echo` for a run's plugin or agent, `poll_only` for a polling job."""
+
+    def __init__(self):
+        super().__init__("probe", run_args={"extra": ("string", False)})
+        self.closed_runs, self.forgotten = [], []
+        self.op("echo", args={"text": "string", "n": ("integer", False)}, callers=("plugin", "agent"))(
+            lambda call, text, n=1: {"text": text * n, "caller": call.caller.identity, "run": call.run.id})
+        self.op("poll_only", callers=("poll",))(lambda call: call.caller.identity)
+        self.op("count", args={"to": "integer"}, callers=("driver",), stream=True)(self.count)
+
+    def count(self, call, to):
+        yield 0
+        for i in range(1, to + 1):
+            yield i
+
+    def closing(self, run):
+        self.closed_runs.append(run.id)
+
+    def forgetting(self, run_id):
+        self.forgotten.append(run_id)
+
+
+@pytest.fixture
+def served(home):
+    service = Probe()
+    env = {"HOME": str(home), "PATH": os.environ["PATH"]}
+    service.start(env)
+    threading.Thread(target=service.serve, daemon=True).start()
+    service.env = env
+    yield service
+    service.stop()
+
+
+def connect(service) -> socket.socket:
+    sock = socket.socket(socket.AF_UNIX)
+    fd = os.open(service.dir, os.O_PATH)
+    sock.connect(f"/proc/self/fd/{fd}/{wire.SOCKET}")
+    os.close(fd)
+    return sock
+
+
+def lines(service, *requests):
+    """The answers to `requests` on one connection (each a dict, or bytes as they are)."""
+    sock = connect(service)
+    with sock, sock.makefile("rb") as f:
+        out = []
+        for r in requests:
+            sock.sendall(r if isinstance(r, bytes) else wire.encode(r))
+            out.append(json.loads(f.readline()))
+        return out
+
+
+def req(op, args=None, token=None):
+    r = {"v": 1, "op": op, "args": args or {}}
+    if token is not None:
+        r["token"] = token
+    return r
+
+
+HELLO = req("hello")
+
+
+# --- the wire ----------------------------------------------------------------------------------------
+
+def test_a_token_is_its_identity_and_its_hmac_and_only_that_verifies():
+    good = wire.sign("plugin:p@0a1b2c", KEY)
+    assert good.startswith("plugin:p@0a1b2c.") and len(good.rsplit(".", 1)[1]) == 64
+    assert wire.verify(good, KEY) == "plugin:p@0a1b2c"
+    for bad in (good.upper(), "plugin:q@0a1b2c." + good.rsplit(".", 1)[1], wire.sign("plugin:p@0a1b2c", b"x" * 32),
+                "plugin:p@0a1b2c", "x", "nobody:p." + "0" * 64, None):
+        assert wire.verify(bad, KEY) is None
+
+
+@pytest.mark.parametrize("identity, kind, run", [
+    ("plugin:p@0a1b2c", "plugin", "0a1b2c"), ("agent:claude@0a1b2c", "agent", "0a1b2c"), ("plugin:p", "poll", None)])
+def test_a_tokens_identity_is_its_caller(identity, kind, run):
+    c = caller_of(identity)
+    assert (c.kind, c.run, c.identity) == (kind, run, identity)
+
+
+def test_args_are_checked_against_the_ops_declaration():
+    op = Op("o", None, {"a": ("string", True), "n": ("integer", False), "x": ("number", False)}, ("driver",))
+    check_args(op, {"a": "s", "n": 1, "x": 1.5})
+    for args, named in (({}, "'a'"), ({"a": 1}, "'a'"), ({"a": "s", "n": True}, "'n'"), ({"a": "s", "n": 1.5}, "'n'"),
+                        ({"a": "s", "zz": 1}, "'zz'")):
+        with pytest.raises(Error, match=named) as e:
+            check_args(op, args)
+        assert e.value.kind == "bad_request"
+
+
+# --- the checks before it listens (SVC-07, SVC-11, SVC-30) --------------------------------------------
+
+def test_the_environment_file_is_read_and_refused_where_unsafe(home):
+    file = home / ".config/claude-sandbox/environment"
+    file.write_text("PATH=/a:/b\nSANDBOX_SETTINGS_DIR=/s\nOTHER=x\n")
+    assert read_environment(home) == {"PATH": "/a:/b", "SANDBOX_SETTINGS_DIR": "/s"}
+    file.chmod(0o620)
+    with pytest.raises(Refused, match="writable"):
+        read_environment(home)
+    file.unlink()
+    with pytest.raises(Refused, match=r"missing.*\./install\.sh"):
+        read_environment(home)
+
+
+def test_the_directories_are_made_0700_and_an_unsafe_one_refused(home):
+    own = prepare_directories(home, "credentials")
+    assert own == home / wire.STATE / "credentials" and stat.S_IMODE(own.stat().st_mode) == 0o700
+    own.chmod(0o750)
+    with pytest.raises(Refused, match=str(own)):
+        prepare_directories(home, "credentials")
+
+
+def test_the_key_is_read_and_refused_where_unsafe(home):
+    assert read_key(home) == KEY
+    (home / wire.STATE / wire.KEY).chmod(0o640)
+    with pytest.raises(Refused, match=r"service\.key.*\./install\.sh"):
+        read_key(home)
+
+
+# --- a request's answer --------------------------------------------------------------------------------
+
+def test_hello_lists_each_op_with_its_args_stream_and_callers(served):
+    [said] = lines(served, HELLO)
+    ops = said["ok"]["ops"]
+    assert said["ok"]["service"] == "probe" and said["ok"]["v"] == 1
+    assert ops["echo"] == {"args": {"text": {"type": "string", "required": True}, "n": {"type": "integer", "required": False}},
+                           "stream": False, "callers": ["plugin", "agent"]}
+    assert ops["open_run"]["callers"] == ["driver"] and ops["open_run"]["args"]["extra"]["required"] is False
+    assert ops["count"]["stream"] is True
+
+
+def test_requests_before_hello_and_malformed_ones_are_bad_requests_and_the_connection_goes_on(served):
+    said = lines(served, req("ping"), HELLO, b"nope\n", b'{"v":2,"op":"ping","args":{}}\n', req("nope"), req("ping"))
+    assert [s.get("error", {}).get("kind") for s in said] == ["bad_request", None, "bad_request", "bad_request", "unknown_op", None]
+    assert said[-1] == {"ok": "pong"}
+
+
+def test_callers_by_token_and_what_their_ops_allow(served):
+    lines(served, HELLO, req("open_run", {"run": "0a1b2c", "pid": os.getpid(), "env": {}}))
+    plugin = wire.sign("plugin:p@0a1b2c", KEY)
+    other = wire.sign("plugin:p@ffffff", KEY)
+    said = lines(served, HELLO, req("echo", {"text": "ab", "n": 2}, plugin), req("echo", {"text": "a"}, other),
+                 req("forget_run", {"run": "0a1b2c"}, plugin), req("poll_only", {}, wire.sign("plugin:p", KEY)),
+                 req("echo", {"text": "a"}, "plugin:p@0a1b2c.bad"), req("echo", {"text": "a"}))
+    assert said[1] == {"ok": {"text": "abab", "caller": "plugin:p@0a1b2c", "run": "0a1b2c"}}
+    assert said[2]["error"]["kind"] == "refused" and "not open" in said[2]["error"]["message"]  # SVC-31
+    assert said[3]["error"] == {"kind": "refused", "message": "plugin:p@0a1b2c may not call forget_run"}  # SVC-27
+    assert said[4] == {"ok": "plugin:p"}
+    assert said[5]["error"]["kind"] == "refused" and "not valid" in said[5]["error"]["message"]  # SVC-28
+    assert said[6]["error"] == {"kind": "refused", "message": "the driver may not call echo"}
+
+
+def test_a_line_longer_than_1_MiB_is_too_large_and_ends_the_connection(served):
+    sock = connect(served)
+    with sock, sock.makefile("rb") as f:
+        sock.sendall(wire.encode(HELLO))
+        f.readline()
+        sock.sendall(b"x" * (wire.MAX_LINE + 10) + b"\n")
+        assert json.loads(f.readline())["error"]["kind"] == "too_large"
+        assert f.readline() == b""
+
+
+def test_a_stream_answers_its_snapshot_then_each_event_then_its_end(served):
+    sock = connect(served)
+    with sock, sock.makefile("rb") as f:
+        sock.sendall(wire.encode(HELLO) + wire.encode(req("count", {"to": 2})))
+        f.readline()
+        assert [json.loads(f.readline()) for _ in range(4)] == [{"ok": 0}, {"event": 1}, {"event": 2}, {"end": True}]
+
+
+# --- runs (SVC-34..SVC-37) ---------------------------------------------------------------------------
+
+def test_a_run_is_opened_kept_on_disk_closed_and_forgotten(served):
+    [_, opened] = lines(served, HELLO, req("open_run", {"run": "0a1b2c", "pid": os.getpid(), "env": {"A": "1"}, "extra": "e"}))
+    directory = Path(opened["ok"]["dir"])
+    assert directory == served.dir / "runs/0a1b2c" and stat.S_IMODE(directory.stat().st_mode) == 0o700
+    saved = json.loads((directory / "run.json").read_text())
+    assert saved["args"] == {"env": {"A": "1"}, "job": None, "extra": "e"} and saved["pid"] == os.getpid()
+    lines(served, HELLO, req("close_run", {"run": "0a1b2c"}))
+    assert served.closed_runs == ["0a1b2c"] and not directory.exists() and "0a1b2c" not in served.runs
+    lines(served, HELLO, req("forget_run", {"run": "0a1b2c"}))
+    assert served.forgotten == ["0a1b2c"]
+
+
+def test_open_run_refuses_what_is_no_run(served):
+    said = lines(served, HELLO, req("open_run", {"run": "../x", "pid": os.getpid(), "env": {}}),
+                 req("open_run", {"run": "0a1b2c", "pid": 999999999, "env": {}}),
+                 req("open_run", {"run": "0a1b2c", "pid": os.getpid(), "env": {"A": 1}}))
+    assert [s["error"]["kind"] for s in said[1:]] == ["bad_request"] * 3
+
+
+def test_a_run_whose_process_ended_is_closed_and_one_taken_back_on_a_restart(home, monkeypatch):
+    proc = subprocess.Popen(["sleep", "30"])
+    service = Probe()
+    service.start({"HOME": str(home), "PATH": os.environ["PATH"]})
+    service._open_run(None, "0a1b2c", proc.pid, {})
+    service._open_run(None, "0b1b2c", os.getpid(), {})
+    service.stop()
+    proc.kill()
+    proc.wait()
+    again = Probe()
+    again.start({"HOME": str(home), "PATH": os.environ["PATH"]})  # SVC-37
+    try:
+        assert sorted(again.runs) == ["0b1b2c"] and again.closed_runs == ["0a1b2c"]
+        assert not (again.dir / "runs/0a1b2c").exists()
+        monkeypatch.setattr("services.interface.server.WATCH", 0.05)
+        again.runs["0b1b2c"].start = "0"  # its process is another one now: as one that ended
+        threading.Thread(target=again.watch, daemon=True).start()
+        deadline = time.monotonic() + 5
+        while again.runs and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert again.runs == {}  # SVC-34
+    finally:
+        again.stop()
+
+
+def test_started_is_none_for_a_process_that_does_not_run():
+    assert started(os.getpid()) and started(999999999) is None
+
+
+# --- the client half ---------------------------------------------------------------------------------
+
+def test_the_client_calls_an_op_and_raises_the_services_error(served):
+    client = Client("probe", wire.sign("plugin:p", KEY), served.env)
+    assert client.call("poll_only") == "plugin:p"
+    with pytest.raises(Error) as e:
+        client.call("echo", text="x")
+    assert (e.value.kind, e.value.message) == ("refused", "plugin:p may not call echo")
+
+
+def test_the_client_sends_nothing_for_an_op_hello_does_not_list_with_those_args(served):
+    """SVC-49."""
+    client = Client("probe", None, served.env)
+    for op, args in (("nope", {}), ("count", {"to": "x"}), ("count", {}), ("count", {"to": 1, "more": 2})):
+        with pytest.raises(Error, match=rf"probe service.*{op}"):
+            client.call(op, **args)
+
+
+def test_a_service_that_does_not_answer_fails_naming_it_and_its_unit(home):
+    """SVC-08: within its wait, and no daemon started."""
+    began = time.monotonic()
+    with pytest.raises(Error, match=r"systemctl --user status claude-sandbox-credentials\.service"):
+        Client("credentials", None, {"HOME": str(home)}, wait=0.5).call("ping")
+    assert time.monotonic() - began < 5
+    assert not (home / wire.STATE / "credentials" / wire.SOCKET).exists()
+    assert unit("credentials") == "claude-sandbox-credentials.service" and unit("nothing") == "claude-sandbox-nothing.service"
+    assert "nothing" in unreachable("nothing").message
+
+
+# --- the job runner -----------------------------------------------------------------------------------
+
+def job(code: str) -> list[str]:
+    return [sys.executable, "-c", code]
+
+
+def test_a_job_answers_with_the_json_value_it_prints_and_has_its_token_in_its_environment(monkeypatch):
+    monkeypatch.setattr(jobs, "scopes", lambda environ=None: None)
+    said = []
+    value = jobs.run(job("import json, os, sys; sys.stderr.write('a warning\\n'); "
+                         "print(json.dumps([os.environ.get('SANDBOX_SERVICE_TOKEN'), os.environ.get('X'), os.getsid(0) == os.getpid()]))"),
+                     {"X": "1", "PATH": os.environ["PATH"]}, "plugin:p.mac", 30, said=said)
+    assert value == ["plugin:p.mac", "1", True] and said == ["a warning\n"]
+
+
+@pytest.mark.parametrize("code, kind, message", [
+    ("import sys; sys.stderr.write('\\nthe vault is sealed\\nmore\\n'); sys.exit(3)", "failed", "the vault is sealed"),
+    ("print('not json')", "failed", "printed no answer"),
+    ("import sys; sys.exit(4)", "failed", "status 4"),
+    ("import sys; [sys.stderr.write('x' * 1048576) for _ in range(70)]", "too_large", "64 MiB"),
+])
+def test_a_job_that_fails_is_answered_with_its_kind_and_first_line(monkeypatch, code, kind, message):
+    monkeypatch.setattr(jobs, "scopes", lambda environ=None: None)
+    with pytest.raises(Error, match=message) as e:
+        jobs.run(job(code), {"PATH": os.environ["PATH"]}, None, 30)
+    assert e.value.kind == kind
+
+
+def test_a_job_past_its_timeout_is_killed_with_what_it_started(monkeypatch, tmp_path):
+    monkeypatch.setattr(jobs, "scopes", lambda environ=None: None)
+    pids = tmp_path / "pids"
+    code = (f"import subprocess, os, time; c = subprocess.Popen(['sleep', '60']); "
+            f"open({str(pids)!r}, 'w').write(f'{{os.getpid()}} {{c.pid}}'); time.sleep(60)")
+    began = time.monotonic()
+    with pytest.raises(Error) as e:
+        jobs.run(job(code), {"PATH": os.environ["PATH"]}, None, 1.5)
+    assert e.value.kind == "timeout" and time.monotonic() - began < 15
+    for pid in map(int, pids.read_text().split()):
+        assert started(pid) is None
+
+
+def test_the_user_systemd_is_reached_at_the_runtime_directory_where_the_environment_names_none(monkeypatch):
+    """SVC-38: a daemon started without a login's variables still reaches the user's systemd, at
+    /run/user/<uid> where that is there; the environment's own wins."""
+    monkeypatch.setattr(jobs.os.path, "isdir", lambda path: path == f"/run/user/{os.getuid()}")
+    assert jobs.bus({}) == {"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
+    assert jobs.bus({"XDG_RUNTIME_DIR": "/r", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/r/bus"}) == \
+        {"XDG_RUNTIME_DIR": "/r", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/r/bus"}
+    monkeypatch.setattr(jobs.os.path, "isdir", lambda path: False)
+    assert jobs.bus({}) == {}
+
+
+def test_a_job_in_a_scope_is_handed_the_runtime_directory_to_reach_the_user_systemd(monkeypatch):
+    """SVC-38: systemd-run, which starts the job in its scope, gets the runtime directory: the job's
+    command is systemd-run's words, its unit and the job's argv."""
+    monkeypatch.setattr(jobs, "scopes", lambda environ=None: [sys.executable, "-c", "import json, os, sys; "
+                        "print(json.dumps([os.environ.get('XDG_RUNTIME_DIR'), sys.argv[1:3]]))"])
+    monkeypatch.setattr(jobs, "bus", lambda environ=None: {"XDG_RUNTIME_DIR": "/run/user/7"})
+    runtime, words = jobs.run(["the-job", "arg"], {"PATH": os.environ["PATH"]}, None, 30)
+    assert runtime == "/run/user/7" and words[0].startswith("--unit=claude-sandbox-job-") and words[1] == "--"

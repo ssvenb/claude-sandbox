@@ -36,6 +36,18 @@ def test_GH_03_the_runs_github_tokens_are_minted_as_its_credentials_and_mounted_
     assert "🔑 Credentials: github-token github-token-all github-permissions" in done.stdout  # refreshed as the run's (TOK-14)
 
 
+def test_GH_03_CRED_01_CRED_06_the_runs_github_tokens_are_the_credentials_services(run, sb):
+    """GH-03 on the credentials service (CRED-06): the github plugin's tokens are timed credentials the
+    service mints, in the run's directory of the credentials service's own
+    ($HOME/.local/state/claude-sandbox/credentials, CRED-01), mounted read-only at /run/credentials."""
+    from pathlib import Path
+    done = run(config(**TOKENS))
+    assert done.returncode == 0, done.stderr
+    [source] = [Path(b.split(":")[0]) for b in done.binds if b.split(":")[1] == "/run/credentials"]
+    service = Path(sb.env["HOME"]) / ".local/state/claude-sandbox/credentials"
+    assert service in source.parents, f"CRED-01: /run/credentials is {source}, not a run's directory in {service}"
+
+
 def test_GH_03_TOK_69_a_project_groups_run_gets_its_github_tokens_mounted_too(run):
     done = run(config(repo="", **TOKENS), "--group", "test")
     assert done.returncode == 0, done.stderr

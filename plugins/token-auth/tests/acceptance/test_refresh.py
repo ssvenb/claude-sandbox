@@ -1,5 +1,6 @@
 """Acceptance tests of REQUIREMENTS.md's Plugins › token-auth: a run's tokens refreshed while it lasts
-(TOK-14, TOK-15, TOK-16, TOK-17, TOK-19). The run's process runs under libfaketime (conftest.py's
+(TOK-14, TOK-15, TOK-16, TOK-17, TOK-19), by the credentials service (CRED-06). The run's process, and
+the credentials service's daemon that mints its tokens, run under libfaketime (conftest.py's
 `faketime`), whose clock the test moves forward as a host that slept finds it on waking. The run's
 "container" lasts until the test is done with it; the test reads the run's directory of tokens and
 its refresh log on this machine meanwhile."""
@@ -53,8 +54,19 @@ class Watched:
             time.sleep(0.003)
 
 
+def refresh_log(directory: Path, home: Path):
+    """The run's refresh log: beside its directory of tokens, or in the credentials service's directory."""
+    beside = directory.parent / "refresh.log"
+    if beside.exists():
+        return beside
+    found = sorted((home / ".local/state/claude-sandbox/credentials").rglob("refresh.log"))
+    return found[0] if found else None
+
+
 def test_TOK_14_TOK_15_TOK_16_TOK_17_TOK_19_a_runs_tokens_are_minted_again_every_40_minutes_while_it_lasts(
-        run, sb, github_api, faketime):
+        run, sb, github_api, faketime, credentials_service):
+    if credentials_service is not None:
+        credentials_service.restart(**faketime.env)  # its mints' deadlines are its clock's
     done_file = sb.tmp / "container-done"
     sb.docker(on_start=f'while [ ! -e "{done_file}" ]; do sleep 1; done\n')
     proc = run(config=run.tokens(GH, github=True), popen=True, PROBE_ASK="", **faketime.env)
@@ -71,7 +83,8 @@ def test_TOK_14_TOK_15_TOK_16_TOK_17_TOK_19_a_runs_tokens_are_minted_again_every
             return None
         directory = until(tokens_dir, 60)
         assert directory, f"the run never started its container:\n{proc.poll()}"
-        log = directory.parent / "refresh.log"
+        log = until(lambda: refresh_log(directory, sb.home), 30)
+        assert log, "TOK-17: no refresh log"
         watched = Watched(directory / "github-token")
         until(lambda: watched.seen, 5)
         first = watched.seen[0][0]

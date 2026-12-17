@@ -440,3 +440,5 @@ def run_sh(sb, short_tmp):
         created = FakeDocker(sb.tmp / "fake-docker").created()
         return done, (created[-1] if created else None)
     return run
+
+from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME

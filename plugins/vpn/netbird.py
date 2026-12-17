@@ -69,8 +69,8 @@ def start(run, checked: dict) -> None:
     key_id, setup_key = mint_setup_key(api, checked["groups"], expiry, peer)
     run.on_exit(lambda: teardown(api, key_id, peer))
     print(f"🔑 NetBird: setup key minted for peer {peer} (single-use, ephemeral, {expiry}s)", flush=True)
-    # In a file of its own, never a variable (NB-14). It is single-use: the refresh writes the same key again.
-    run.register_credential(CREDENTIAL, 86400, lambda: setup_key)
+    # In a file of its own, never a variable (NB-14), put with the credentials service (CRED-02).
+    run.put_credential(CREDENTIAL, setup_key)
     # Self-hosted management server; unset means NetBird Cloud.
     if checked["managementUrl"]:
         run.pass_value("NB_MANAGEMENT_URL", checked["managementUrl"])

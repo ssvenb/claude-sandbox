@@ -38,12 +38,12 @@ A run's arguments are those `run.sh` takes to start or resume a run (`--project`
 - **INST-112** If `run.sh --attach <id>` or `run.sh --stop <id>` is given an `<id>` that is neither the id of a session the session daemon holds nor its run's id, then run.sh shall stop with an error message and exit status 1.
 - **INST-113** If `run.sh`, in a terminal, would attach the terminal to a session started from the web UI (named by `--attach <id>`, or a running session of the run its arguments name), then run.sh shall stop with an error message saying to open the session in the web UI, and exit status 1.
 - **INST-141** The session daemon shall keep its socket (`daemon.sock`) and the folders of the sessions it holds in `$HOME/.local/state/claude-sandbox/sessions` (mode 0700), whatever `XDG_STATE_HOME` or any other variable of the environment says, so that every process of the user with that `HOME` (run.sh, the web UI server, the delegation service, a run's host stages) reaches the same session daemon.
-- **INST-142** While a session daemon answers at the socket of INST-141, a process of the user that needs the session daemon shall use that one and start no second session daemon for that `HOME` (an update's new session daemon starts only once the old one has left).
+- **INST-142** No process of the sandbox shall start a session daemon: the session daemon is the sandbox service's daemon, its systemd user unit (SBX-07, SVC-03), and every process of the user that needs it uses the one answering at the socket of INST-141 (SVC-08).
 
 ### Host prerequisites
 
-- **INST-08** The sandbox shall need on the host no program but: Docker, git, jq, curl and python3 (which `install-host.sh` installs, INST-11); uv (which `install.sh` installs for its user, INST-19) and Node (which the web driver's install hook installs for its user); bash and a POSIX `sh`; GNU coreutils (`readlink`, `dirname`, `id`, `uname`, `mktemp`, `sha256sum`, `cut`, `tr`, `wc`, `tail` among them), `sed`, `grep`, `find`, `tar`, `getent`, `gpasswd` and `hostname`; the system's package manager (`apt-get`, `dnf`, `pacman` or `zypper`) for `install-host.sh`; `systemctl` and `systemd-run` where systemd runs; and, only where what needs it is on: Docker's Sysbox runtime for the virtualization plugin's `docker` option (INST-09), `openssl` for the ca-certs plugin, `ssh` for the gcp-vm plugin, `openconnect` for the vpn plugin's AnyConnect service and oauth2-proxy for the web UI's Google sign-in (WEB-15).
-- **INST-99** The sandbox shall need no bash on the host to start, resume, attach to or stop a session, or to run the web UI server, the delegation service, the session daemon or the polling service: bash is needed only by the installation (INST-100).
+- **INST-08** The sandbox shall need on the host no program but: Docker, git, jq, curl and python3 (which `install-host.sh` installs, INST-11); uv (which `install.sh` installs for its user, INST-19) and Node (which the web driver's install hook installs for its user); bash and a POSIX `sh`; GNU coreutils (`readlink`, `dirname`, `id`, `uname`, `mktemp`, `sha256sum`, `cut`, `tr`, `wc`, `tail` among them), `sed`, `grep`, `find`, `tar`, `getent`, `gpasswd` and `hostname`; the system's package manager (`apt-get`, `dnf`, `pacman` or `zypper`) for `install-host.sh`; systemd with a user manager for NAME and lingering on for NAME (SVC-04), with its `systemctl`, `systemd-run` and `loginctl`, to run the sandbox's services (SVC-03); and, only where what needs it is on: Docker's Sysbox runtime for the virtualization plugin's `docker` option (INST-09), `openssl` for the ca-certs plugin, `ssh` for the gcp-vm plugin, `openconnect` for the vpn plugin's AnyConnect service and oauth2-proxy for the web UI's Google sign-in (WEB-15).
+- **INST-99** The sandbox shall need no bash on the host to start, resume, attach to or stop a session, or to run the web UI server or a service daemon (SVC-01): bash is needed only by the installation (INST-100).
 - **INST-100** The host side of the sandbox shall contain no shell script other than the installation's (`install.sh`, `install-host.sh`, a driver's install hook such as `drivers/web/setup.sh`, and `src/orchestration/host/configure-build-cache.sh`) and the launchers `run.sh` (`drivers/cli/run.sh`), `drivers/web/serve.sh` and `drivers/orchestrator/serve.sh`: everything else that runs on the host is Python.
 - **INST-101** The launchers `drivers/cli/run.sh`, `drivers/web/serve.sh` and `drivers/orchestrator/serve.sh` shall run under POSIX `sh` (no bash) and do nothing but start their program in the sandbox's Python environment.
 - **INST-09** Where the virtualization plugin's `docker` option is on (off by default), the sandbox shall need Docker's [Sysbox](https://github.com/nestybox/sysbox) runtime (`sysbox-runc`) on the host, listed among the runtimes of the host's Docker (VIRT-03 refuses a run without it).
@@ -118,16 +118,17 @@ install hook of its own does what cannot be declared.
 - **INST-80** Where `--checkout DIR` is given and systemd does not run, install-host.sh shall register no unit and name each command for NAME to start by hand.
 - **INST-96** When `sudo ./install-host.sh --user NAME --checkout DIR` registers system units and polkit reads rules from `/etc/polkit-1/rules.d`, install-host.sh shall write there a polkit rule letting NAME restart those units without a password, so that **Update and restart** (WEB-236) restarts them.
 - **INST-98** If install-host.sh registers system units and finds no `/etc/polkit-1/rules.d` (no polkit, or one older than 0.106), then install-host.sh shall warn that NAME cannot restart them, naming the `sudo systemctl restart` command to run after an update.
+- **INST-143** When `sudo ./install-host.sh --user NAME --checkout DIR` runs and finds a system unit it registered before whose driver no longer declares that it may run as a system unit (the delegation service's, ORC-76), install-host.sh shall stop it, disable it and remove it, saying so, so that its user unit (SVC-03) takes over.
 
 ### The host services' environment
 
-The host services (the web UI server, the delegation service, the session daemon and the polling
-service) all run with one environment, which install.sh writes.
+The host services (the web UI server and every service daemon of layer 3, [Services](#services)) all
+run with one environment, which install.sh writes.
 
-- **INST-88** When install.sh runs without `--help` and none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61, INST-140 has stopped it, install.sh shall write `~/.config/claude-sandbox/environment` with `PATH` and, where its own environment sets them, `SANDBOX_SETTINGS_DIR` and `SANDBOX_DELEGATION_DIR`, one `NAME=VALUE` line each, each character as it is.
+- **INST-88** When install.sh runs without `--help` and none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61, INST-140 has stopped it, install.sh shall write `~/.config/claude-sandbox/environment` with `PATH` and, where its own environment sets it, `SANDBOX_SETTINGS_DIR`, one `NAME=VALUE` line each, each character as it is.
 - **INST-89** When install.sh writes the environment file, install.sh shall keep no line of the file it replaces.
-- **INST-90** When the web UI server, the delegation service, the session daemon or the polling service starts, it shall take `PATH`, `SANDBOX_SETTINGS_DIR` and `SANDBOX_DELEGATION_DIR` from the environment file over those it inherited, and leave unset each of the last two the file lacks.
-- **INST-91** If the environment file is missing, then the web UI server, the delegation service, the session daemon and the polling service shall each refuse to start, naming the file and `./install.sh`.
+- **INST-90** When the web UI server or a service daemon (SVC-01: the session daemon, the polling service, the delegation service and the others) starts, it shall take `PATH` and `SANDBOX_SETTINGS_DIR` from the environment file over those it inherited, and leave `SANDBOX_SETTINGS_DIR` unset where the file lacks it.
+- **INST-91** If the environment file is missing, then the web UI server and each service daemon (SVC-01) shall each refuse to start, naming the file and `./install.sh`.
 - **INST-92** run.sh shall not read the environment file: a run started in a terminal takes its shell's environment.
 
 See [SECURITY.md](SECURITY.md) for how the file is written and read (INST-93..INST-95).
@@ -402,7 +403,6 @@ prefix = run.config(".branchPrefix", "")
 
 ### Mounts and ownership
 
-- **SET-35** The sandbox's core shall add no volume mounts to the container; mounts shall come only from the agent's and the plugins' host hooks via `pass_mount`.
 - **SET-36** Where whoever runs the sandbox's run is not root, the sandbox shall give the agent's user, `node`, that user's uid, so that what is mounted from the host is the agent's own and what the agent writes in `/workspace` belongs to the user.
 - **SET-74** Where root (uid 0) runs the sandbox's run, the sandbox shall leave the agent's user, `node`, at the image's uid.
 
@@ -751,7 +751,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
 - **AGT-84** The claude agent shall give a run's conversation a session id derived from its RUN_ID alone, in a terminal and a chat alike, and, when the run is resumed and its copy of `~/.claude` holds that conversation's transcript, carry it on, else start a new conversation under the same id.
 - **AGT-10** Where the claude agent runs Claude Code with a `claude-token` or the user's login (AGT-06), the claude agent shall declare an `anthropic` route for the credential proxy to Anthropic's API, allowing only the paths `/v1/messages` and `/v1/models` with the methods `GET` and `POST`.
 - **AGT-11** Where the run's profile's `auth` names a `claude-token`, the `anthropic` route shall add that token; where it names none and `homeMount` is on, the user's login, read from `.credentials.json` in the claude agent's config directory (`.agents["claude"].homeDir`, default `~/.claude`).
-- **AGT-12** When the user's login's access token has lapsed or lapses within 5 minutes, the credential proxy shall refresh it on the host, under a lock on the directory of its `.credentials.json`, and write it back there, so that the user's own Claude Code on the host keeps working with it.
+- **AGT-12** When the user's login's access token has lapsed or lapses within 5 minutes, the claude agent's provider (a job of the credential proxy, CPX-03) shall refresh it on the host and have the agent service write it back to its `.credentials.json` (AGS-08), so that the user's own Claude Code on the host keeps working with it.
 - **AGT-13** The `anthropic` route shall read the user's login from its `.credentials.json` for every request, so that after a sign-in on the dashboard or on this machine the runs already going use the new login from their next request on.
 - **AGT-14** Where the claude agent declares its `anthropic` route, the claude agent's container shall get `ANTHROPIC_BASE_URL=http://127.0.0.1:47920` and `CLAUDE_CODE_OAUTH_TOKEN=proxied-on-the-host`.
 - **AGT-15** Where a plugin supplies Claude's credentials itself (`agent_auth_provide`), the run's profile sets no `auth` and `homeMount` is off, the claude agent shall declare no `anthropic` route, and its container shall get neither `ANTHROPIC_BASE_URL` nor `CLAUDE_CODE_OAUTH_TOKEN` from the claude agent.
@@ -771,7 +771,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
 - **AGT-26** The claude agent in the container shall list no claude.ai connectors itself (`ENABLE_CLAUDEAI_MCP_SERVERS=false`).
 - **AGT-27** The `servers` list shall name MCP servers of the user's Claude config (`claude mcp add --scope user`): the `.claude.json` in the claude agent's config directory where it has one, else `~/.claude.json`.
 - **AGT-28** Where an allowed server is remote (`http`, `sse`), the claude agent shall give it a credential-proxy route of its own, `mcp-<name>`, on a port from 47922 on, to its origin (for an `http` server, its path alone), with the headers the user's config gives it and the OAuth token the user's Claude Code keeps for it (`mcpOAuth`).
-- **AGT-29** When a remote MCP server's OAuth access token has lapsed or lapses within 5 minutes and the user's Claude Code keeps a refresh token for it, the host shall refresh it on the host at the `https` token endpoint its authorization server's metadata names, and write it back to `.credentials.json`; where the refresh fails, the route shall send the token it has.
+- **AGT-29** When a remote MCP server's OAuth access token has lapsed or lapses within 5 minutes and the user's Claude Code keeps a refresh token for it, the claude agent's provider (a job of the credential proxy, CPX-03) shall refresh it on the host at the `https` token endpoint its authorization server's metadata names, and have the agent service write it back to `.credentials.json` (AGS-08); where the refresh fails, the route shall send the token it has.
 - **AGT-30** Where an allowed server is `stdio`, the claude agent shall run it in the container as configured.
 - **AGT-51** Where an allowed server is `stdio`, the claude agent shall give the agent whatever the server's `env` holds.
 - **AGT-31** The run's `~/.claude.json` shall contain the allowed connectors and servers, Playwright's and the MCP servers the enabled plugins hand the agent (DEV-52, ORC-55, VM-52), and no others.
@@ -800,7 +800,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
 - **AGT-36** The copilot agent shall keep both kinds of credential on the host, behind the [credential proxy](ARCHITECTURE.md#the-credential-proxy).
 - **AGT-37** While the run is in a terminal (run.sh without `--chat`), the copilot agent shall launch Copilot CLI as `copilot --allow-all [--additional-mcp-config <plugins' MCP servers>] (--resume= | --name=)sandbox-<RUN_ID> [-i <first message>]`, the first message being the briefing followed by the task (`run.sh --task`) where there is one, else by a request to wait for the user's task, and passed only where there is a briefing or a task.
 - **AGT-87** When a copilot run is resumed, the copilot agent shall carry on the run's session (`sandbox-<RUN_ID>`), in a terminal and a chat alike, and, where Copilot CLI has no session of that name, start a new one under that name.
-- **AGT-38** While `.agents["copilot"].homeMount` is on, the copilot agent shall mount the run's copy of its config directory (SET-11, SET-12) at `/home/node/.copilot`, kept at `~/.local/state/claude-sandbox/copilot-home/<RUN_ID>`.
+- **AGT-38** While `.agents["copilot"].homeMount` is on, the copilot agent shall mount the run's copy of its config directory (SET-11, SET-12) at `/home/node/.copilot`, kept by the agent service as the run's home copy (AGS-02).
 - **AGT-39** The copilot agent shall keep the run's sessions (`session-state/`) in the run's copy across its starts until the run is deleted for good (AGT-79), and take every other file of the copy afresh from the user's config directory at each start.
 - **AGT-40** The copilot agent shall copy nothing of the per-run home back to the user's `~/.copilot`.
 - **AGT-42** If the user's `config.json` is not a JSON object (its `//` comment lines aside), then the copilot agent shall leave it out of the run's copy, warn that the run starts without the user's settings, and go on.
@@ -826,7 +826,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
 - **AGT-66** If the profile's `apiUrl` (`DEEPSEEK_API_URL`) is not an `http` or `https` URL, then the deepseek agent shall stop the start with an error message.
 - **AGT-61** Where the deepseek agent declares its `deepseek` route, the deepseek agent's container shall get `DEEPSEEK_BASE_URL=http://127.0.0.1:47940/anthropic` and `DEEPSEEK_API_KEY=proxied-on-the-host`.
 - **AGT-88** Where a plugin supplies the agent's credentials itself (`agent_auth_provide`) and the run's profile sets no `auth`, the deepseek agent shall declare no `deepseek` route, and its container shall get neither `DEEPSEEK_BASE_URL` nor `DEEPSEEK_API_KEY` from the deepseek agent.
-- **AGT-62** The deepseek agent shall keep the run's DeepSeek Harness home (`~/.dsh`) on the host at `~/.local/state/claude-sandbox/deepseek-home/<RUN_ID>`, until the run is deleted for good (AGT-79).
+- **AGT-62** The deepseek agent shall keep the run's DeepSeek Harness home (`~/.dsh`) on the host as the run's home copy in the agent service (AGS-02), until the run is deleted for good (AGT-79).
 - **AGT-63** When a deepseek run is resumed, the deepseek agent shall carry on the run's conversation, and start a new one if DeepSeek Harness no longer has it.
 - **AGT-64** When a deepseek run is resumed, the chat shall start without the earlier messages: DeepSeek Harness's ACP agent cannot replay them.
 
@@ -846,6 +846,182 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#agentpy--registerapi).
 - **MIR-12** If a page command cannot be started, runs longer than 20 s or prints no JSON, then the web UI server shall answer it with no result.
 - **MIR-13** If a page asks for a page command its plugin did not declare, gives a command an argument where its argv does not end in `{arg}`, or gives none where it does, then the web UI server shall run none and answer with no result.
 
+## Services
+
+Layer 3 of the sandbox ([ARCHITECTURE.md](ARCHITECTURE.md#layers)) is its services: the sandbox
+service (the sessions, which these requirements call the session daemon, and every run's host
+stage), the agent service, the credentials service, the plugin data service, the credential proxy,
+the delegation service and the polling service. Each is one daemon per user under systemd, built on
+one common base, the **service interface**: its server half, which every service daemon is built
+on; its client half, the one way any process reaches a service; and the wire between them. The
+Docker broker (layer 1) is no service of layer 3 and stays as it is.
+
+A **caller** is whoever sends a service a request: the **driver** (the driver interface, layer 5, in
+run.sh's run, the web UI server or the delegation service), a plugin's or an agent's code for a run
+(its hooks, its credentials' mints, its token provider, a process it starts), a plugin's polling job,
+or a run's container. A **job** is a process a service runs plugin or agent code in. A run is
+**open** on a service from the driver's `open_run` until its `close_run` or the end of the run's
+process; it is **deleted for good** once its last session is deleted (AGT-79).
+
+The work is done in five parts, each a pull request with acceptance tests of its own, in this order:
+
+| Part | What | Requirements |
+|---|---|---|
+| 1 | The service interface (wire, server and client halves, callers, runs, jobs), the services' systemd units, the credentials service (put and remove on demand, timed credentials and token providers as jobs); netbird, github, token-auth and gcp-vm's agent key moved onto it (issue #422) | SVC-01..SVC-49 (SVC-11..SVC-13, SVC-22, SVC-29..SVC-33 and SVC-43 in [SECURITY.md](SECURITY.md)), CRED-01..CRED-13, CRED-15, PLG-21, PLG-52, TOK-58, TOK-73, VM-73, INST-08, INST-91, INST-94, INST-99 |
+| 2 | The plugin data service; dev-server's and gcp-vm's web UI items moved onto it | DATA-01..DATA-09, DATA-11, DATA-12, PLG-53 |
+| 3 | The sandbox service as one daemon (the sessions and every run's host stage, the hooks as the run's job, a plugin's sockets), the agent service as a daemon; the agents' home copies and gcp-vm's run directory moved | SBX-01..SBX-08, AGS-01..AGS-07, AGS-10, DATA-10, PLG-41, PLG-42, PLG-54, SEC-29, SEC-73, SEC-74 (removed), SEC-82, VM-58, VM-84, VM-106, INST-142, AGT-38, AGT-62 |
+| 4 | The polling service, the delegation service and the credential proxy onto the service interface and under systemd; the credential proxy's providers as jobs; the claude agent's login file written by the agent service | CPX-01..CPX-05, AGS-08, AGS-09, SEC-81, POLL-01, POLL-02 (removed), POLL-23, POLL-31, POLL-32, ORC-58, ORC-59, ORC-63, ORC-76, ORC-87, ORC-215, INST-88, INST-90, INST-140, INST-143, UPX-24, UPX-25, UPX-41, AGT-12, AGT-29 |
+| 5 | The rule that a service alone writes its files, checked by `tests/unit/test_architecture.py` | SVC-50, SVC-51 |
+
+Part 1 builds the service interface and holds every service the parts move onto it to it: the
+requirements of every service (SVC-01, SVC-10, SVC-38 among them) hold of each service from the part
+that moves it. Each part also adds to `tests/unit/test_architecture.py` the checks of SVC-51 for
+what it moved; part 5 extends them to all host code and removes the last exceptions.
+
+### Service daemons
+
+- **SVC-01** Each service of layer 3 (the sandbox service, the agent service, the credentials service, the plugin data service, the credential proxy, the delegation service and the polling service) shall run as exactly one daemon per user, which serves every run, session and project of that user, and shall call no other service.
+- **SVC-02** Each service but the delegation service (whose unit the orchestrator driver declares, ORC-76) shall declare its systemd user unit in a manifest of its own, `src/services/<name>/service.json`, giving the unit's name, description and command.
+- **SVC-03** When install.sh runs without `--help` and none of INST-21, INST-51, INST-53, INST-59, INST-60, INST-61, INST-140 and SVC-04 has stopped it, install.sh shall register each service's unit as a systemd user unit, enabled and started, that runs the service's command in this checkout with the `PATH` install.sh runs with (as INST-69), after the drivers' units (INST-68), unless systemd does not run (SVC-05).
+- **SVC-04** If systemd runs and lingering is not on for NAME (`loginctl show-user NAME --property=Linger` does not say `yes`), then install.sh shall stop with an error message naming `sudo loginctl enable-linger NAME`, and exit status 1, before it registers any service's unit: without it the service daemons stop when NAME logs out.
+- **SVC-05** Where systemd does not run (a container, WSL without systemd), install.sh shall register no service unit, say that the sandbox's services need systemd and that no run will start without them, and go on.
+- **SVC-06** When install.sh runs and the checkout's files a running service daemon was started from have changed since it started (an update), install.sh shall restart that service's unit, unless install.sh itself runs in that unit.
+- **SVC-07** Each service daemon shall take its environment from the environment file as INST-90, INST-91 and INST-94 say of the host services.
+- **SVC-08** If a service does not answer at its socket within 10 s of a client's first try, then the client half shall fail with an error message naming the service and its systemd user unit (`systemctl --user status <unit>`), and start no service daemon itself.
+- **SVC-09** If a service a run needs does not answer when the run starts (SVC-08), then the run shall stop with that error message and exit status 1, before its container starts.
+- **SVC-10** Each service daemon shall keep its socket (`daemon.sock`) and every file it writes in a directory of its own under `$HOME/.local/state/claude-sandbox` (mode 0700), whatever `XDG_STATE_HOME` or any other variable of the environment says: `sessions` for the sandbox service (INST-141), `agent`, `credentials`, `plugin-data`, `credproxy`, `delegation` (ORC-59) and `poll` (POLL-23) for the others.
+
+### The service interface's wire
+
+- **SVC-14** When a client sends a service a request, one line holding the JSON object `{"v":1,"op":<name>,"args":{…},"token":<token>}` (`token` left out by the driver, SVC-24), the service daemon shall answer it on the same connection with one line holding `{"ok":<result>}` or `{"error":{"kind":<kind>,"message":<text>}}`, answering a connection's requests in the order they came.
+- **SVC-15** The service daemon shall answer a connection's first request only where its op is `hello`, answering it with the service's name, the wire's version (1) and each of its ops: its args (each with its name, its JSON type and whether it is required), whether it streams, and the callers that may call it (SVC-27); it shall refuse any other first request with the kind `bad_request`.
+- **SVC-16** When a client sends `ping`, the service daemon shall answer `{"ok":"pong"}`.
+- **SVC-17** When a client calls a stream op, the service daemon shall answer `{"ok":<snapshot>}`, then send one line `{"event":<change>}` for each change while the client's connection is open, and `{"end":true}` once the stream ends on the service's side; the connection shall carry nothing else after it.
+- **SVC-18** The service daemon shall give each error one of the kinds `bad_request`, `unknown_op`, `refused`, `not_found`, `conflict`, `too_large`, `timeout` and `failed`, and no other.
+- **SVC-19** If a request is not one JSON object of the form SVC-14 gives, names a `v` other than 1, lacks an arg its op requires, gives an arg of another JSON type than its op declares, or gives an arg its op does not take, then the service daemon shall answer with the kind `bad_request`, naming what is wrong, and go on serving the connection's later requests.
+- **SVC-20** If a request names an op the service does not have, then the service daemon shall answer with the kind `unknown_op`, naming the op, and go on serving the connection's later requests.
+- **SVC-21** When the client of a stream closes its connection, the service daemon shall end the stream and drop whatever it kept for it (a want, POLL-07).
+- **SVC-23** The wire shall carry only JSON values in UTF-8, one per line, so that a service daemon or a client in any language speaks it from the op descriptions `hello` gives alone.
+
+### Callers
+
+- **SVC-24** The service daemon shall take a request that carries no token, on its own socket (`daemon.sock`), from a process of the daemon's own user (the peer's uid), as the driver's.
+- **SVC-25** The service daemon shall take a request that carries a valid token (SVC-29) as the caller the token names: `plugin:<name>@<run>` or `agent:<name>@<run>` (a plugin's or the agent's code for a run: its hooks, its mints, its token provider, a process it started), or `plugin:<name>` (a polling job of the plugin, in a configuration without a role).
+- **SVC-26** The service daemon shall take every request that arrives on a run socket (SVC-39) as `container@<run>`, the run's container, whatever token it carries.
+- **SVC-27** Each op of a service shall declare which callers may call it (the driver, a plugin of the run, the agent of the run, a polling job, the run's container); if a caller the op does not declare calls it, then the service daemon shall refuse the request with the kind `refused` and an error message naming the caller and the op.
+- **SVC-28** If a request carries a token that is not valid (SVC-29), then the service daemon shall refuse it with the kind `refused` and an error message naming the op and saying that the token is not valid.
+
+### Runs
+
+- **SVC-34** When the driver opens a run on a service (`open_run`: the run's id, its process, and what that service needs of the run), the service shall keep the run's state from then until the driver closes the run (`close_run`) or the run's process has ended, which the service shall notice within 10 s.
+- **SVC-35** When a run closes on a service, the service shall end the run's jobs, close the run's sockets and remove the run's state, all but what it keeps until the run is deleted for good (a plugin's data of the run, DATA-08; the agent's home copy, AGS-06).
+- **SVC-36** When the driver tells a service that a run is deleted for good (`forget_run`), the service shall remove everything it keeps of the run.
+- **SVC-37** When a service daemon starts again (a restart, an update, a crash), it shall take back, with its state, every run open on it whose process still runs, and close the others as SVC-35 says.
+- **SVC-38** A stop or restart of a service daemon's unit shall end no run's job (SBX-01), no session's holder and no run: the daemon shall start each of them in a systemd scope of its own, outside its unit.
+- **SVC-39** Where a service opens a socket for a run's container (a run socket), the service shall make it in a directory of the run's own in its directory, and the driver interface shall mount that directory read-only in the run's container where the service names (`/run/delegation`, ORC-56).
+- **SVC-40** Where a service hands a run's container files, the service shall keep them in a directory of the run's own in its directory, and the driver interface shall mount that directory read-only in the run's container where the service names (`/run/credentials`, CRED-01).
+
+### Jobs
+
+- **SVC-41** The service interface's job runner shall run each job as a process of its own, in a session of its own, with the command the driver interface names for that kind of job (the polling service's catalog, source and action calls; the credentials service's mints and token providers; the credential proxy's providers; the sandbox service's run jobs), so that no service daemon imports plugin or agent code (SEC-81).
+- **SVC-42** If a job runs longer than its timeout, then the job runner shall kill it and every process it started, and the service shall answer the call it ran for with the kind `timeout`.
+- **SVC-44** The job runner shall run a run's job (a plugin's or the agent's code for a run) with the run's environment, which the driver hands the service with `open_run` (the environment of the run's starter, as the run has it), and a polling job with the daemon's own (INST-90) less every setting of the sandbox's (POLL-21), never with another run's.
+- **SVC-45** The job runner shall hand each job the token of the caller it runs as (SVC-25): a run's job of a plugin or the agent that of `plugin:<name>@<run>` or `agent:<name>@<run>`, a polling job that of `plugin:<name>`.
+- **SVC-46** If a job exits with a status other than 0, or prints no JSON value as its answer, then the service shall answer the call it ran for with the kind `failed` and the first line of what the job wrote to its standard error.
+
+### The client half
+
+- **SVC-47** The service interface's client half shall be the one way the sandbox's code reaches a service: the driver interface, the web UI server, the delegation service, a run's hooks, a job, a process a plugin or an agent starts (the gcp-vm broker) and the container side; it shall use Python's standard library alone.
+- **SVC-48** Each service shall offer its ops through typed wrappers on the client half: a function per op, taking the op's args as its parameters and returning its result, or raising an error that carries the error's kind and message.
+- **SVC-49** If the service's `hello` does not list an op a client calls, or lists it with other args, then the client half shall fail with an error message naming the service and the op, sending nothing.
+
+### Files belong to their service
+
+- **SVC-50** Each service alone shall write the files it keeps (its directory, SVC-10), and plugins and agents shall write no file on the host themselves: the credentials a run's container gets go through the credentials service, the web UI's items and a plugin's own state (its known hosts, pid files, logs, caches) through the plugin data service, the agent's home copies and the user's agent login file through the agent service.
+- **SVC-51** If code on the host (a plugin's or agent's `plugin.py`, `agent.py`, their `host/` modules and the programs they start, or a service's modules) writes a file in a place SVC-50 gives another owner (opening a file to write, replacing, removing or renaming one, making a directory or a link, changing a mode), then `tests/unit/test_architecture.py` shall fail, naming the file and the line.
+
+### The credentials service
+
+The credentials service hands a run's container its short-lived credentials (SEC-10) as files in
+`/run/credentials`, mounted read-only. A plugin or the agent puts and removes one at any time, or
+declares a timed one that the service mints and refreshes; the service also answers the token
+interface (PLG-33), running each provider as a job. The rules of name, mode and atomic replacement
+are the service's alone.
+
+- **CRED-01** When a run opens on the credentials service, the credentials service shall make the run's credentials directory (in its directory, mode 0700), which the driver interface mounts read-only at `/run/credentials` in the run's container (SVC-40).
+- **CRED-02** When a run's plugin or agent puts a credential (`run.put_credential(name, data)`), the credentials service shall write `data` as the file `name` of the run's credentials directory, readable and writable by its owner alone (mode 0600; the container's user has the host user's uid, so it reads it), as it shall write each timed credential it mints (CRED-06), replacing one of that name atomically, and answer only once it is in place.
+- **CRED-03** When a run's plugin or agent removes a credential (`run.remove_credential(name)`), the credentials service shall remove the file `name` from the run's credentials directory; where there is none, it shall change nothing and answer as for a removal.
+- **CRED-04** If a credential's name is not 1 to 64 letters, digits, `_`, `.` and `-`, or starts with `.` or `-`, or its data is not text of at most 64 KiB, then the credentials service shall refuse the request with the kind `bad_request`, naming which.
+- **CRED-05** If a run's plugin or agent puts or removes a credential that another plugin or the agent of the run put or declared (CRED-06), then the credentials service shall refuse the request with the kind `conflict`, naming the plugin or agent it belongs to.
+- **CRED-06** Where a plugin or an agent declares a timed credential in its `register(api)` (`api.credential(name, interval, mint, timeout)`), the credentials service shall mint it for each run the plugin or agent runs in, first as TOK-09 and TOK-11 say and then every `interval` seconds as TOK-14..TOK-17 and TOK-19 say, each mint a job of its own (SVC-41) as `plugin:<name>@<run>` or `agent:<name>@<run>`, handed a `run` of the run (its configuration, its environment and `token`).
+- **CRED-07** If a timed credential's `interval` is not a whole number of seconds from 60 to 86400, its `timeout` is not one from 1 to 120 (default 30), or its name breaks CRED-04, then the plugin's or agent's `register(api)` shall raise an exception naming the plugin or agent and the credential (PLG-16).
+- **CRED-08** If two of a run's plugins, or a plugin and the agent, declare a timed credential of the same name, then the run shall stop with an error message naming both and the credential, before any host stage runs.
+- **CRED-09** If a mint runs longer than its `timeout`, then the credentials service shall kill it (SVC-42) and take it as failed: a first mint as TOK-11 says, a refresh as TOK-16 says.
+- **CRED-10** When a run closes, the credentials service shall stop the run's mints and remove the run's credentials directory.
+- **CRED-11** When a caller asks the credentials service for a token (`token(type, which)`: a run's plugin or agent for its run, a polling job for a project's configuration without a role), the credentials service shall answer it from a provider enabled in that configuration (PLG-34), running the provider's mint as a job of its own (SVC-41) as `plugin:<provider>@<run>` or `plugin:<provider>`, killed after 30 s, unless CRED-12 reuses a token.
+- **CRED-12** Where a provider's answer gives a reuse time (at most 3300 s), the credentials service shall answer each later request of the same type and `which` in the same configuration with that token until the reuse time is up, keeping it in its memory alone.
+- **CRED-13** The credentials service shall learn which plugins of a configuration provide tokens, and which timed credentials a run's plugins and agent declare, from the driver interface (its `open_run` for a run, its catalog job for a project's configuration without a role), reading no manifest and importing no `plugin.py` itself.
+
+### The plugin data service
+
+The plugin data service keeps what plugins keep on the host: the web UI's items they list (what
+dev-server's and gcp-vm's `items.json` held) and their private state (known hosts, pid files, logs,
+caches), each plugin's apart, scoped to a run or to the plugin.
+
+- **DATA-01** The plugin data service shall keep a plugin's data as entries, each a key and its data, in one of two scopes: the plugin's entries for one run (`run`), or the plugin's own across runs and projects (`plugin`).
+- **DATA-02** When a plugin's code puts an entry (`data.put(scope, key, data)`), the plugin data service shall keep `data` under `key` in that scope, replacing an entry of that key atomically, and answer once it is kept; and when it asks for an entry (`get`), the entries of a scope (`list`, optionally those whose key starts with a prefix) or the removal of an entry (`remove`), the plugin data service shall answer the entry's data, the keys, or remove it (a key it has no entry of: changing nothing).
+- **DATA-03** When a plugin's code appends a line to an entry (`data.append(scope, key, line)`), the plugin data service shall add it at the entry's end, making the entry where it has none (a log).
+- **DATA-04** When a plugin's code asks for an entry's path (`data.path(scope, key)`), the plugin data service shall answer the path of the file it keeps the entry in, for a host program that reads a file (ssh's key and known hosts), which the plugin only reads.
+- **DATA-05** The plugin data service shall let a run's plugin code (`plugin:<name>@<run>`) reach its plugin's entries of that run and its plugin's own, and a polling job of the plugin (`plugin:<name>`) its plugin's entries of every run and its plugin's own.
+- **DATA-06** If a key is not 1 to 200 letters, digits, `_`, `.`, `-` and `/`, starts with `.`, `-` or `/`, or holds `..` or `//`, then the plugin data service shall refuse the request with the kind `bad_request`, naming the key.
+- **DATA-07** If a put or an append would make an entry larger than 16 MiB, then the plugin data service shall refuse it with the kind `too_large`, leaving the entry as it was.
+- **DATA-08** The plugin data service shall keep a run's entries across the run's resumes and the service's restarts until the run is deleted for good (SVC-36), and the plugin's own until the plugin removes them.
+- **DATA-09** Where the dev-server or the gcp-vm plugin lists a run's web UI items (DEV-60, VM-72), it shall keep them as entries of the run in the plugin data service and read them back in its source, writing no `items.json` of its own.
+- **DATA-10** Every plugin under `plugins/` shall keep what it keeps on the host (its web UI items, keys, known hosts, pid files, logs, caches) in the plugin data service, and write no file on the host itself (SVC-50).
+
+### The sandbox service
+
+The sandbox service is one daemon per user. It holds every session (what these requirements call
+the session daemon: INST-01..INST-142, WEB-36, ORC-68) and every run's host stage, whose hooks run
+in the run's job.
+
+- **SBX-01** When a run's process (the run, held by its session's holder) opens the run on the sandbox service, the sandbox service shall start the run's job: one process for the run, which runs the agent's home hooks, each enabled plugin's host stage, the agent's host hooks and the functions registered with `after_host_stages`, in the order AGT-75, PLG-18, AGT-76 and PLG-19 give.
+- **SBX-02** The run's job shall hand each plugin's and the agent's hooks a `run` whose helpers reach the services over the service interface as that plugin or that agent (`plugin:<name>@<run>`, `agent:<name>@<run>`).
+- **SBX-03** The sandbox service shall keep what a run's hooks pass the sandbox (the run's spec: `pass_env`, `pass_mount` and the rest) and hand it to the run's process once the functions registered with `after_host_stages` have returned, which builds the image and starts the container with it.
+- **SBX-04** When a run's container is gone, the run closes, or the run's process has ended (SVC-34), the sandbox service shall have the run's job run its `on_exit` hooks (PLG-20) and then end the job.
+- **SBX-05** If a run's `on_exit` hooks have not all returned 60 s after they started, then the sandbox service shall kill the run's job and every process it started.
+- **SBX-06** When a run's hook asks for a socket (`run.pass_socket(name, container_dir)`), the sandbox service shall make a listening unix socket `name` (mode 0600) in a directory of the run's own in its directory, have that directory mounted read-only at `container_dir` in the run's container (SVC-39), and hand the hook the listening socket as a file descriptor, which the processes it starts may inherit; it shall close the socket and remove its directory when the run closes.
+- **SBX-07** The sandbox service's daemon shall be the session daemon: one systemd user unit (SVC-03) holding every session, whose start, attach, prompt, stop and the rest are ops of the service interface the driver alone may call.
+- **SBX-08** The sandbox service's helpers for a run's hooks (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `pass_socket`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`) shall be ops a plugin or the agent of that run may call, and its sessions' ops ones only the driver may call (SVC-27).
+
+### The agent service
+
+The agent service is one daemon per user: what a plugin has for the agent and the agent for a
+plugin, per run, and the files an agent keeps on the host (its per-run home copies and the user's login
+file it refreshes).
+
+- **AGS-01** The agent service shall keep, for each open run, what a plugin says for the agent and what the agent says for the plugins (`agent_auth_provide` and `agent_auth_provided`, the agent's home as handed for `agent_home_spec`), and answer it only to a plugin or the agent of that run.
+- **AGS-02** When the agent's home hook asks for the run's home copy (`run.agent_home()`), the agent service shall make the copy in its directory (`homes/<agent>/<RUN_ID>`, mode 0700) where there is none, and answer its path, which the agent mounts in the run's container (`pass_mount`).
+- **AGS-03** When the agent's code asks to copy a path of the user's into the run's home copy (`run.agent_home_copy(source, target, exclude)`), the agent service shall copy it as `cp -a` does (a link as a link, a directory with all it holds, each with its modes and times), leaving out the names `exclude` lists and replacing what `target` held.
+- **AGS-04** When the agent's code puts a file into the run's home copy (`run.agent_home_put(path, data)`), removes one (`run.agent_home_remove(path)`) or prunes the copy to the names it keeps (`run.agent_home_prune(keep)`), the agent service shall do so in the run's home copy.
+- **AGS-05** When the driver tells the agent service that a run is deleted for good (SVC-36), the agent service shall remove the run's home copy, whatever the agent's `forget_run` hooks do (AGT-79).
+- **AGS-06** The agent service shall keep a run's home copy across the run's resumes and the service's restarts until the run is deleted for good.
+- **AGS-07** When the agent service makes a run's home copy and the run has one where the agent kept it before (`${XDG_STATE_HOME:-~/.local/state}/claude-sandbox/<agent>-home/<RUN_ID>`), the agent service shall move that one to its place first, so that a run resumed after the update keeps its conversations.
+- **AGS-08** When an agent's credential provider (a job of the credential proxy, CPX-03) has refreshed the user's login, the agent service shall write it into the agent's login file of the user (`.credentials.json` in the claude agent's config directory), under a lock on the file's directory, replacing the file atomically and keeping its other keys.
+- **AGS-09** Every agent under `agents/` shall keep its files on the host (its home copies, the user's login it refreshes) through the agent service, and write no file on the host itself (SVC-50).
+
+### The credential proxy
+
+The credential proxy is one daemon for every project: its data plane stays HTTP over the run's unix
+sockets (UPX-03, AGT-10), its control (`serve`, `stop`) is on the service interface.
+
+- **CPX-01** When a run's plugin or agent asks the credential proxy to serve routes (`credential_proxy_serve(name, routes)`), the credential proxy shall serve them as a route set of the run's own, on unix sockets in a run directory of its own (SVC-39), mounted read-only at `/run/credential-proxy/<name>` in the run's containers, until the run stops them (`stop`) or closes.
+- **CPX-02** The credential proxy shall take a route set's `${VAR}`s and its proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, and their lower-case names) from the environment of the run that serves it, handed with `serve`, never from its own.
+- **CPX-03** Where a route names a provider (an agent's or a plugin's code that gives the route its credential: claude's and copilot's logins, AGT-11, AGT-46), the credential proxy shall run it as a job (SVC-41), as the agent or plugin of the run that served the route, only to obtain the credential, and reuse that credential for the time the job's answer gives, but not once a file the answer names (the user's login file) has changed, so that a new login takes effect with the next request (AGT-13).
+- **CPX-04** If a route's provider job fails or runs longer than 30 s, then the credential proxy shall answer each request that needs its credential with 502 without relaying it (UPX-34), and run the provider again for the next such request.
+- **CPX-05** The credential proxy shall run no provider in its own process: each runs as a job (SVC-41).
+
+
 ## Polling service
 
 One service per user runs the sources of the enabled plugins of every project its clients ask
@@ -855,8 +1031,7 @@ a project before it calls any of its sources: the project's configuration withou
 enabled plugins, and what each one's `plugin.py` registered. See
 [ARCHITECTURE.md](ARCHITECTURE.md#the-polling-service).
 
-- **POLL-01** The polling service shall run as one process per user, started through the driver interface by the first client (the web UI server, the delegation service) that asks for it while none runs.
-- **POLL-02** When no client has been connected to it for 60 s, the polling service shall exit.
+- **POLL-01** The polling service shall run as one process per user, its systemd user unit (SVC-03), whose ops (`get`, `subscribe`, `want`, `refresh`, `action`) are ops of the service interface that the driver alone may call (the web UI server, the delegation service).
 - **POLL-03** When a client first asks about a project of its projects directory (`get`, `subscribe`, `want`, `refresh`, `action`), the polling service shall make the project's catalog, call each of the project's sources once it is in, and from then on call them as often as POLL-06 says, until the project's file is gone or the service exits.
 - **POLL-27** When the file of a project the polling service polls is gone, the polling service shall drop the project's view and tell every client subscribed to the project that it is gone.
 - **POLL-04** The polling service shall take a project's enabled plugins and their configuration from the project's configuration without a role: this machine's settings, its project group's and its own.
@@ -881,6 +1056,8 @@ enabled plugins, and what each one's `plugin.py` registered. See
 - **POLL-22** If a client's settings directory (`SANDBOX_SETTINGS_DIR`, by default `~/.config/claude-sandbox`) resolves to another path than the polling service's, then the polling service shall refuse the client, naming both paths, and end its connection.
 - **POLL-26** If a project's catalog fails, then the polling service shall write to its log (its standard error) the project's name and why, unless the project's previous catalog failed for the same reason: a retry that fails the same way writes nothing.
 - **POLL-30** If a project's catalog fails, then the polling service shall keep the project's view with a note naming the project and why, and make the catalog again 60 s later, or as soon as a file it was read from changes.
+- **POLL-31** The polling service shall run each catalog, source and action call as a job of the service interface's job runner (SVC-41), with the command the driver interface names for it, so that the polling service imports no plugin code (SEC-30).
+- **POLL-32** The polling service shall run each source and action call of a plugin as the caller `plugin:<name>` (SVC-25), so that it reaches the credentials service's token interface (CRED-11) and its plugin's data (DATA-05) for the project's configuration without a role.
 
 ## Plugins
 
@@ -915,17 +1092,20 @@ stays shell (`install.sh`, `root-init.sh`, `agent-init.sh`). See
 - **PLG-19** When every host stage is done, the sandbox shall run the functions registered with `after_host_stages` (by a `plugin.py` or an agent's `agent.py`) in the order they were registered, before the image is built.
 - **PLG-20** When the run's container is gone, the sandbox shall run the functions registered with `on_exit`, whether the run ended, failed or was interrupted.
 
-  Note: every `on_exit` hook, a `plugin.py`'s or an `agent.py`'s, runs in the run's own process: there is no
-  bash stage beside it. They run when the run ends, fails or is interrupted (SIGINT, SIGTERM, SIGHUP; PLG-41,
-  PLG-42), but not when that process is killed with SIGKILL: then no exit hook runs (the claude and copilot agents'
-  prune of the run's home copy included, which the next start or forget-run makes up for), and the run's container
-  keeps running (the Docker client only detaches) until the session is stopped (the session daemon removes it) or
-  it is removed by hand. An exit hook is therefore best-effort: a plugin or agent shall leave only bounded or
-  self-expiring leftovers where it does not run (the vpn plugin's NetBird service NB-05, dev-server DEV-61; gcp-vm's broker watches the
-  run's process instead, VM-81).
-- **PLG-41** When the run's host stage receives SIGHUP, SIGINT or SIGTERM, the sandbox shall start running the `on_exit` hooks within 5 s, whatever the stage was doing (a hook, a write to the stage's spec, the wait for the container): no signal waits for an unfinished step.
-- **PLG-42** When the run's last `on_exit` hook after a SIGHUP, SIGINT or SIGTERM has returned, the sandbox shall end the run's host-stage process within 5 s.
-- **PLG-21** The sandbox shall give a `plugin.py`'s host hooks the host stage's helpers (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`, `register_credential`, `credentials_dir`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `plugin_config`, `die`), each with the effect [ARCHITECTURE.md](ARCHITECTURE.md#pluginpy--registerapi) gives it.
+  Note: every `on_exit` hook, a `plugin.py`'s or an `agent.py`'s, runs in the run's job (SBX-01), the one
+  process the sandbox service runs the run's hooks in: there is no bash stage beside it. They run when the run
+  ends, fails or is interrupted (SIGINT, SIGTERM, SIGHUP; PLG-41, PLG-42), and also when the run's process is
+  killed with SIGKILL, which the sandbox service notices within 10 s (SVC-34, SBX-04). They do not run when the
+  run's job itself is killed (SBX-05, or by hand): then the run's container may keep running (the Docker client
+  only detaches) until the session is stopped (the session daemon removes it) or it is removed by hand. An exit
+  hook is therefore best-effort: a plugin or agent shall leave only bounded or self-expiring leftovers where it
+  does not run (the vpn plugin's NetBird service NB-05, dev-server DEV-61; gcp-vm's broker watches the run's process too, VM-81).
+- **PLG-41** When the run's process receives SIGHUP, SIGINT or SIGTERM, the sandbox shall start running the `on_exit` hooks in the run's job (SBX-04) within 5 s, whatever the job was doing (a hook, a pass to the run's spec, the wait for the container): no signal waits for an unfinished step.
+- **PLG-42** When the run's last `on_exit` hook after a SIGHUP, SIGINT or SIGTERM has returned, the sandbox shall end the run's job and the run's process within 5 s.
+- **PLG-21** The sandbox shall give a `plugin.py`'s host hooks the host stage's helpers (`pass_env`, `pass_value`, `pass_mount`, `pass_feature`, `pass_port`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror`, `sandbox_docker`, `put_credential`, `remove_credential`, `credential_proxy_serve`, `delegation_serve`, `agent_auth_provide`, `plugin_config`, `die`), each with the effect [ARCHITECTURE.md](ARCHITECTURE.md#pluginpy--registerapi) gives it, and no `register_credential` and no `credentials_dir`: a plugin puts and removes its credentials through the credentials service (CRED-02, CRED-03), or declares a timed one (PLG-52).
+- **PLG-52** The sandbox shall let a `plugin.py`'s or an agent's `agent.py`'s `register(api)` declare a timed credential (`api.credential(name, interval, mint, timeout)`), whose `mint(run)` the credentials service runs as a job for each run (CRED-06).
+- **PLG-53** The sandbox shall give a `plugin.py`'s host hooks (`run.data`) and its sources and actions (`view.data`) the plugin data service's helpers `put`, `get`, `list`, `remove`, `append` and `path` (DATA-02..DATA-04), each for the plugin's own entries alone.
+- **PLG-54** The sandbox shall give a `plugin.py`'s host hooks `pass_socket(name, container_dir)`, which hands the hook a listening unix socket that the sandbox service makes and mounts read-only into the run's container (SBX-06).
 - **PLG-22** If a `plugin.py`'s host hook raises an exception or calls `die`, then the sandbox shall stop the run with an error message naming the plugin and the exception's message or what `die` was given.
 - **PLG-23** A plugin's source (`api.source(name, seconds, fn)`) shall give its part of the project's view: sections of items, run items, session items, live items, the repo's branches or why they could not be listed, and notes, and its own plugin's status command (`on_status`), by that plugin's name alone, each with the meaning [ARCHITECTURE.md](ARCHITECTURE.md#the-projects-view) gives it.
 - **PLG-24** If a source's interval is not a whole number of seconds from 2 to 3600, then the plugin's `register(api)` shall raise an exception naming the plugin and the source (PLG-16, PLG-17).
@@ -1081,6 +1261,7 @@ may stay valid beyond 24 hours, a deliberate exception to SEC-10 that the user a
 - **TOK-61** Where a run's github-app token entry asks for write on contents (TOK-35, TOK-36), the token-auth plugin shall hand the run the entry's non-empty `deniedPaths` patterns as the paths a push may not change (`PUSH_DENIED_PATHS`, GW-16), and none where it has none.
 - **TOK-54** The token-auth plugin shall take the tokens of a project's configuration without a role (the polling service's, POLL-04, in which the delegation service's actions run too, GH-26) from its project group's `.plugins["token-auth"].hostTokens` (`groups/<name>.json`): a list of entries shaped as a role's `tokens` (SET-19), one per kind, default none; a project in no group has none.
 - **TOK-56** Where a project's configuration without a role has a github-app `hostTokens` entry and a repo, the token-auth plugin shall answer a request through the token interface for its `github-token` with an App installation token scoped to the project's repo, asking for the permissions TOK-35..TOK-37 give the entry, unless the mint fails (PLG-36).
+- **TOK-73** The token-auth plugin shall answer a request for a configuration without a role's `github-token` (TOK-56) with a reuse time of 40 minutes (CRED-12), and a request for a run's token with none, so that a run's tokens are minted on each request (TOK-21).
 - **TOK-57** If a project group's `hostTokens` entry is not of a role's `tokens` entry's shape (TOK-03, TOK-38), then the web UI server shall refuse to save the group's settings, naming the entry.
 - **TOK-63** If a `hostTokens` entry in the group's file is not of a role's `tokens` entry's shape (TOK-03, TOK-38), then the token-auth plugin shall mint no token from it for the configuration without a role, without stopping the polling service, and the project's view shall say so, naming the entry.
 - **TOK-65** If a role's `tokens` entry is not of the shape TOK-03 and TOK-38 describe, then the web UI server shall refuse to save the role's settings, naming the entry.
@@ -1175,7 +1356,7 @@ says how the proxy authenticates (UPX-04, UPX-37, UPX-13):
   `CLOUDSDK_API_ENDPOINT_OVERRIDES_STORAGE` (`gcloud storage`) to its `/storage/v1/`. Plain
   `curl http://127.0.0.1:<port>/storage/v1/b/my-bucket/o` works without either.
 - **UPX-06** The upstream-proxy plugin shall set each variable a route's `credentialEnv` names to the placeholder `proxied-on-the-host` in each container the route is for.
-- **UPX-08** If a route's `auth.credential` names an authentication the authentication file lacks, one of a type other than `api-key`, `oauth2-client` and `gcp-service-account`, or one without a field its type requires, or the authentication file is missing or gives its group or other users any permission, then the sandbox's run shall stop with an error message before its container starts, whether it starts the host proxy or shares a running one.
+- **UPX-08** If a route's `auth.credential` names an authentication the authentication file lacks, one of a type other than `api-key`, `oauth2-client` and `gcp-service-account`, or one without a field its type requires, or the authentication file is missing or gives its group or other users any permission, then the sandbox's run shall stop with an error message before its container starts, before the credential proxy serves its routes (CPX-01).
 - **UPX-09** Where a route has no `auth.credential`, the proxy shall add no credential to the requests it relays.
 - **UPX-36** The proxy shall not relay a request's own `Authorization`, `api-key`, `x-api-key` and `Host` headers.
 - **UPX-10** The upstream-proxy plugin shall hand a route to the containers its `containers` names: the sandbox for `sandbox`, the siblings (the run's containers beside the sandbox, e.g. dev-server's demo) for `siblings`, and both for `both` or where it is not set.
@@ -1194,7 +1375,7 @@ says how the proxy authenticates (UPX-04, UPX-37, UPX-13):
 - **UPX-13** Where a route's `auth.credential` names a `gcp-service-account`, the host proxy shall mint an access token itself, with the entry's `credentialFile` where it is in place and with the user's application default credentials otherwise, impersonating the entry's `serviceAccount` where it names one, send it as `Authorization: Bearer <token>`, and mint a new one 10 minutes before it expires.
 - **UPX-14** Where a `gcp-service-account` entry a route names has a `serviceAccount`, the identity the host proxy mints with shall need `roles/iam.serviceAccountTokenCreator` on that service account.
 - **UPX-15** Where a `gcp-service-account` route sets `auth.accessBoundary`, the host proxy shall exchange each token it mints at `sts.googleapis.com` for one downscoped by that [Credential Access Boundary](https://cloud.google.com/iam/docs/downscoping-short-lived-credentials) (Cloud Storage only), and send that one.
-- **UPX-23** If a `gcp-service-account` route's token cannot be minted (the login is missing or expired, the `roles/iam.serviceAccountTokenCreator` grant is missing, or the access-boundary exchange is refused), then the sandbox's run shall stop with an error message before its container starts, whether it starts the host proxy or shares a running one.
+- **UPX-23** If a `gcp-service-account` route's token cannot be minted (the login is missing or expired, the `roles/iam.serviceAccountTokenCreator` grant is missing, or the access-boundary exchange is refused), then the sandbox's run shall stop with an error message before its container starts, before the credential proxy serves its routes (CPX-01).
 - **UPX-16** Where a route sets `allowMethods`, `allowPaths` or both, the proxy shall relay only a request whose method is one of `allowMethods` and whose path lies under a prefix of `allowPaths` (each where set) and that UPX-19 does not refuse, and answer any other with 403 without relaying it.
 - **UPX-17** Where a route sets neither `allowMethods` nor `allowPaths`, the proxy shall refuse no request for its method or its path, but one UPX-19 refuses.
 - **UPX-18** The proxy shall take a request's path, its query left out, as lying under an `allowPaths` prefix where the prefix's segments, each percent-decoded, begin the path's (`/v1/models` covers `/v1/models` and `/v1/models/x`, not `/v1/modelsX`).
@@ -1202,14 +1383,14 @@ says how the proxy authenticates (UPX-04, UPX-37, UPX-13):
 - **UPX-33** If a request the route's `allowMethods` and `allowPaths` permit has a body larger than the route's `maxBodyBytes` (8 MiB where it is not set), then the proxy shall answer it with 413 without relaying it.
 - **UPX-39** When the proxy relays a request, it shall send the upstream the request's whole body, whether the client framed it by `Content-Length` or sent it chunked (`Transfer-Encoding: chunked`).
 - **UPX-40** If a request that UPX-16, UPX-19 and UPX-33 do not refuse has a body that ends before the length its `Content-Length` gives, or a chunked body that is framed wrong or ends before its last chunk, then the proxy shall answer it with 400 without relaying any of it.
-- **UPX-41** Where the environment the host proxy was started in sets `HTTPS_PROXY` or `HTTP_PROXY` (or their lower-case names), the host proxy shall send each request it relays to an `https` or `http` upstream respectively through that proxy, unless `NO_PROXY` names the upstream's host, the upstream's host remaining the request's only destination (UPX-20).
+- **UPX-41** Where the environment of the run that serves a route set (CPX-02) sets `HTTPS_PROXY` or `HTTP_PROXY` (or their lower-case names), the credential proxy shall send each request it relays for that route set to an `https` or `http` upstream respectively through that proxy, unless `NO_PROXY` names the upstream's host, the upstream's host remaining the request's only destination (UPX-20).
 - **UPX-34** If the proxy cannot read a route's credential, or cannot obtain its token, for a request it would relay, then the proxy shall answer the request with 502 without relaying it.
 - **UPX-35** If the proxy cannot reach a route's upstream, or the upstream sends nothing for 120 seconds (600 where the route sets `stream`) before its answer, then the proxy shall answer the request with 502.
 - **UPX-20** The proxy shall send each request it relays, and the credential with it, to the host of its route's `upstream` alone, whatever host the request's target, its headers or its body name.
 - **UPX-38** When the upstream answers a relayed request, the proxy shall hand the answer back with the upstream's status, headers and body, the upstream's address in the headers and in a text body (JSON, XML, `text/…`) replaced by the route's local URL (its `localUrl`, else `http://127.0.0.1:<port>`), unless the route sets `rewriteUrls` to `false` or sets `stream`.
 - **UPX-21** When the upstream answers a relayed request with a 3xx, the proxy shall not follow it but hand it back as UPX-38 says, its `Location` rewritten like any other header, so that the credential goes to no host the `Location` names.
-- **UPX-24** The sandbox's runs with the same routes, the same repository (`REPO_URL`, or none) and the same authentication file shall share one host proxy: the first of them starts it, each later one shares it, and the last of them to end stops it.
-- **UPX-25** The host proxy shall take the environment its routes' `upstream`s expand their `${VAR}`s from once, from the run that starts it, so that a changed variable takes effect only once no run sharing the proxy is left.
+- **UPX-24** Each run's routes shall be a route set of the run's own in the one credential proxy (CPX-01), served from the run's `serve` until the run stops them or closes: no two runs share a route set.
+- **UPX-25** The credential proxy shall take a route set's `upstream`s' `${VAR}`s from the environment of the run that serves it, at its `serve` (CPX-02), so that a changed variable takes effect from the run's next start.
 - **UPX-29** The host proxy shall read a route's credential from the authentication file anew for each request it relays, so that a changed `api-key` takes effect with the next request.
 
 ### git-workspace
@@ -1420,15 +1601,15 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 
 #### Delegation service
 
-- **ORC-58** The delegation service shall run as one long-running service per user, `claude-sandbox-orchestrator.service`, or started by hand with `drivers/orchestrator/serve.sh`.
+- **ORC-58** The delegation service shall run as one long-running service per user, the systemd user unit `claude-sandbox-orchestrator.service` (ORC-76).
 - **ORC-161** If another delegation service answers in the delegation service's directory (ORC-59) already, then the delegation service shall stop with an error message and exit status 1, leaving that one running.
-- **ORC-76** The orchestrator driver shall declare the delegation service as its unit `claude-sandbox-orchestrator.service`, which runs `drivers/orchestrator/serve.sh` and may run as a system unit (INST-73, INST-77).
-- **ORC-59** The delegation service shall listen in `/tmp/claude-sandbox-delegation-<uid>`, whatever environment it and the runs are started in (a systemd service, a login shell), or where `$SANDBOX_DELEGATION_DIR` is set, in that directory.
+- **ORC-76** The orchestrator driver shall declare the delegation service as its user unit `claude-sandbox-orchestrator.service`, which runs `drivers/orchestrator/serve.sh` and may not run as a system unit (SVC-01, INST-143).
+- **ORC-59** The delegation service shall keep its socket and its runs' sockets in `$HOME/.local/state/claude-sandbox/delegation` (SVC-10), whatever environment it and the runs are started in.
 - **ORC-60** A run shall never start the delegation service.
 - **ORC-61** When an orchestrator run starts and none of ORC-157, ORC-160 and ORC-87 has stopped it, the orchestrator plugin shall ask the delegation service to open a socket of the run's own, and, where the service answers, mount the directory it answers with into the container.
 - **ORC-62** When an orchestrator run is over, the orchestrator plugin shall ask the delegation service to close the run's socket.
 - **ORC-77** If an orchestrator run's host stage is gone, then the delegation service shall close the run's socket by itself within 10 s.
-- **ORC-63** If the delegation service does not answer when an orchestrator run starts, then the orchestrator plugin shall stop the run with an error message naming the systemd service `claude-sandbox-orchestrator` and `sudo ./install-host.sh --user NAME --checkout DIR`, before the run's container starts.
+- **ORC-63** If the delegation service does not answer when an orchestrator run starts, then the orchestrator plugin shall stop the run with an error message naming the systemd user unit `claude-sandbox-orchestrator.service` and `./install.sh`, before the run's container starts.
 - **ORC-160** If the orchestrator's `maxSessions` is not a whole number from 1 on, or its `roles` is not a list, then the orchestrator plugin shall stop the run with an error message before the run's container starts.
 - **ORC-64** When the delegation service starts again and neither ORC-161 nor SEC-59 has stopped it, it shall open again the socket of each run it had opened whose host stage still runs, in the directory that run's container has mounted, and close those of the others.
 - **ORC-65** The delegation service shall check every request on the host and refuse it unless: the project is one of the group's; the role is not the orchestrator's own, has not the orchestrator plugin enabled for the group, and is one of `roles` unless `roles` is not set or empty; a session asked about (`delete_session`'s `id` and `wait_sessions`' `ids` included) is one this orchestrator started (its `parent`); and a `start_session` or `resume_session` would not make more than `maxSessions` (default 3) of its sessions run at once.
@@ -1437,6 +1618,7 @@ claude-sandbox --group work --role lead          # or pick the role lead and the
 - **ORC-183** The delegation service shall run no plugin code for `create_branch` and `merge_pull_request`: it shall have the polling service run the github plugin's actions for them on the project (GH-26, POLL-18).
 - **ORC-184** If the project `create_branch` or `merge_pull_request` names has no repo, the github plugin is not enabled for its group, or its configuration without a role has no github-app token (`hostTokens`, TOK-56), then the delegation service shall refuse the request, saying which.
 - **ORC-185** If `merge_pull_request`'s `number` is not a whole number from 1 to 2,147,483,647, then the delegation service shall refuse the request.
+- **ORC-215** The delegation service's ops shall be ops of the service interface: opening and closing a run's socket (`delegation_serve`, ORC-61, ORC-62) callable by a plugin of that run and by the driver, and the tools of ORC-55 callable on the run's socket alone, as `container@<run>` (SVC-26), each refused as ORC-159 says with the kind `bad_request`.
 
 #### Sessions it starts
 
@@ -1576,7 +1758,7 @@ the `status` tool says so, and says when it has room again.
 
 #### Broker
 
-- **VM-58** When a run starts that none of VM-111..VM-115, VM-97 and SEC-74 has stopped, the gcp-vm plugin shall stop a broker of the same run that still runs (which deletes its VM, VM-81) and start one broker for the run on the host.
+- **VM-58** When a run starts that none of VM-111..VM-115 and VM-97 has stopped, the gcp-vm plugin shall stop a broker of the same run that still runs (which deletes its VM, VM-81) and start one broker for the run on the host.
 - **VM-60** The gcp-vm plugin shall put a `vm` command on the agent's PATH that asks the broker.
 - **VM-111** If the authentication `auth` names has no `serviceAccount` of the form `…@….gserviceaccount.com`, then the run shall stop with an error message naming the authentication, before it starts the broker.
 - **VM-112** If `region` is not a region's name (letters, a `-`, letters and then digits, as `europe-west4`), then the run shall stop with an error message saying to set it in the project group's settings, before it starts the broker.
@@ -1626,7 +1808,7 @@ the `status` tool says so, and says when it has room again.
 - **VM-81** When the run ends (its exit hook stopping the broker, or the broker finding within 10 s that the run's process is gone), the broker shall send the VM's deletion and exit without waiting for Compute Engine to finish it.
 - **VM-82** The gcp-vm plugin shall have Google delete the VM 5 hours after it started, whatever happens to the host (`scheduling.maxRunDuration` with `instanceTerminationAction: DELETE`).
 - **VM-83** When a broker starts on the host, it shall delete the VMs labelled with this host and user whose run has no running broker (after a reboot, say).
-- **VM-84** When a run is resumed and Compute Engine has its VM (found by an aggregated list by the run's label), the broker shall keep it as the run's VM where it is running and the run's SSH keys and the VM's host keys from its creation are still in the run's directory, and delete it otherwise.
+- **VM-84** When a run is resumed and Compute Engine has its VM (found by an aggregated list by the run's label), the broker shall keep it as the run's VM where it is running and the run's SSH keys and the VM's host keys from its creation are still among the run's entries of the plugin data service (DATA-08), and delete it otherwise.
 - **VM-85** The gcp-vm plugin shall create the VM's boot disk to be deleted with the VM.
 
 #### VM service account
@@ -1693,7 +1875,7 @@ resource.name.extract("/disks/{name}").startsWith("sandbox-vm-")
 - **VM-104** The gcp-vm plugin shall require the VM image to have systemd and Google's guest agent (which runs the startup script that installs the SSH keys, and publishes the VM's host keys as guest attributes).
 - **VM-96** The gcp-vm plugin shall require a machine type that supports nested virtualization (N1, N2, N2D, C2, C3, …; not E2 or Arm).
 - **VM-105** The gcp-vm plugin shall require the organization policy `constraints/compute.disableNestedVirtualization` not to be enforced.
-- **VM-106** The broker shall log to `$TMPDIR/gcp-vm-<uid>/<RUN_ID>/broker.log` (`/tmp` where `TMPDIR` is unset), which is deleted with the run's directory (SEC-73).
+- **VM-106** The broker shall log to the run's entry `broker.log` of the plugin data service (DATA-03), which is removed with the run's other entries (SEC-73).
 
 ### agent-status
 

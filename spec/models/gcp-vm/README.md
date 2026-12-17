@@ -26,7 +26,6 @@ stateDiagram-v2
 
     [*] --> Checks : plugin enabled (VM-01)
     Checks --> Stopped : no serviceAccount, bad region, no project, credentialFile unreadable, bad vmAuth, no ssh (VM-111..VM-115, VM-97)
-    Checks --> Stopped : run root not the user's directory (SEC-74)
     Checks --> Starting : earlier broker of the run stopped, broker started (VM-58), token as auth (VM-59)
     Starting --> Stopped : no token, Compute Engine refuses, socket not there in 30 s, error holds the log (VM-116, VM-117)
     Starting --> NoVM : socket mounted, sweep of orphans (VM-83), VM from before deleted (VM-84)
@@ -56,7 +55,7 @@ stateDiagram-v2
     Up --> NoVM : probe login fails, VM gone or stopping (VM-126)
     Up --> Deleting : run ends (VM-81)
     NoVM --> Ended : run ends (VM-81)
-    Deleting --> Ended : deletion sent, broker exits, exit hook deletes the run's directory (SEC-73)
+    Deleting --> Ended : deletion sent, broker exits, exit hook removes the run's plugin data entries (SEC-73)
     Ended --> [*]
     Stopped --> [*]
 ```

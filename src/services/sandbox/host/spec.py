@@ -24,6 +24,10 @@ The spec's entries are typed, the fields of the broker's sandbox.create (sandbox
 never `docker run` flags:
 
     env:NAME=VALUE   mount:ro|rw:TARGET:SOURCE   feature:NAME   port:CONTAINER:HOST_PORT:HOST_IP
+
+The project's data directory (SBX-09) is the service's alone to name, make and mount: a hook asks for
+it with pass_data_dir, handing no host path; project_data_dir names it (making nothing) for a
+container beside the run that is not made from its spec (VS Code's, WEB-142).
 """
 from __future__ import annotations
 
@@ -43,6 +47,42 @@ PASS_HELPERS = ("pass_env", "pass_value", "pass_mount", "pass_feature", "pass_po
 SANDBOX = "sandbox.client"  # in a spec's state: client(identity), the sandbox service as that caller of the run
 FEATURES = ("tun", "net_admin", "kvm", "sysbox")  # the broker's sandbox_api.FEATURES
 _PORT = re.compile(r"[0-9]+")
+DATA = ("claude-sandbox", "data")  # under ${XDG_DATA_HOME:-~/.local/share}: every project's data directory (SBX-09)
+
+
+def project_name(env: dict) -> str:
+    """SBX-09: the run's project name: its project file's name without .json, else its repo's name
+    without .git, else `repo` (as basename(1) has the last part of a path)."""
+    path = env.get("PROJECT_CONFIG_FILE") or env.get("REPO_URL") or "repo"
+    stripped = path.rstrip("/")
+    name = stripped.rsplit("/", 1)[-1] if stripped else ("/" if path else "")
+    return name.removesuffix(".json").removesuffix(".git")
+
+
+def bad_project_name(name: str) -> bool:
+    """DM-04: a name that would make the data directory data/ itself, a path outside it or one in
+    another project's: empty, `.`, `..`, or holding a `/` or a NUL."""
+    return name in ("", ".", "..") or "/" in name or "\0" in name
+
+
+def data_home(env: dict) -> Path:
+    """${XDG_DATA_HOME:-~/.local/share} of `env` (an XDG_DATA_HOME that is not absolute is not one)."""
+    xdg = env.get("XDG_DATA_HOME") or ""
+    return Path(xdg) if xdg.startswith("/") else Path(env.get("HOME") or Path.home()) / ".local/share"
+
+
+def project_data_dir(env: dict) -> str | None:
+    """The project's data directory as SBX-09 names it, where it is there (made by an earlier run's
+    pass_data_dir) and no part of it under the data home is a symbolic link: its path; None
+    otherwise, and for a bad project name (DM-04). Makes nothing."""
+    name = project_name(env)
+    if bad_project_name(name):
+        return None
+    path = data_home(env).joinpath(*DATA, name)
+    for part in (path.parent.parent, path.parent, path):
+        if part.is_symlink() or not part.is_dir():
+            return None
+    return str(path)
 
 
 class Refused(Die):
@@ -76,6 +116,8 @@ class Spec:
         self._sibling_spans: dict = {}
         self._sibling_own: set = set()  # owners that called sibling_pass: a sibling takes only what came through it
         self._turn = (0, 0)  # where the owner's turn began: (in entries, in siblings)
+        self.data: list[str] = []          # the project's data directory as the run's container has it (SBX-09)
+        self.data_siblings: list[str] = []  # and as every sibling has it: read-only
 
     def remote(self, helpers):
         """Where a helper of `helpers` is also the sandbox service's op: its client as the helper's
@@ -124,7 +166,8 @@ class Spec:
         hooks, which are the run's job's."""
         return {"entries": self.entries, "build": self.build, "siblings": self.siblings,
                 "owner": asdict(self.owner) if self.owner else None, "spans": self._spans,
-                "sibling_spans": self._sibling_spans, "sibling_own": sorted(self._sibling_own), "turn": list(self._turn)}
+                "sibling_spans": self._sibling_spans, "sibling_own": sorted(self._sibling_own), "turn": list(self._turn),
+                "data": self.data, "data_siblings": self.data_siblings}
 
     @classmethod
     def load(cls, data: dict) -> "Spec":
@@ -136,6 +179,7 @@ class Spec:
         spec._sibling_spans = {k: tuple(v) for k, v in data["sibling_spans"].items()}
         spec._sibling_own = set(data["sibling_own"])
         spec._turn = tuple(data["turn"])
+        spec.data, spec.data_siblings = list(data.get("data") or []), list(data.get("data_siblings") or [])
         return spec
 
     def staged(self, key: str) -> bool:
@@ -145,7 +189,8 @@ class Spec:
     def spec_of(self, *keys: str) -> list[str]:
         """What those owners hand a container beside the sandbox: the entries each passed through
         sibling_pass, or, one that never called it, those it handed the sandbox. Only owners whose
-        turn is over (staged)."""
+        turn is over (staged). And, whoever asked for it, the project's data directory read-only
+        (SBX-09), never as the run's container has it."""
         out = []
         for key in keys:
             if not self.staged(key):
@@ -156,7 +201,17 @@ class Spec:
             else:
                 start, end = self._spans[key]
                 out += self.entries[start:end]
-        return out
+        return [e for e in out if e not in self.data] + self.data_siblings
+
+    def add_data_dir(self, path: str, container_dir: str, read_only: bool) -> None:
+        """SBX-09: the project's data directory at `container_dir` in the run's container (read-only
+        where `read_only`), and read-only there in every sibling (spec_of)."""
+        entry = f"mount:{'ro' if read_only else 'rw'}:{container_dir}:{path}"
+        self.add(entry)
+        self.data.append(entry)
+        sibling = f"mount:ro:{container_dir}:{path}"
+        if sibling not in self.data_siblings:
+            self.data_siblings.append(sibling)
 
     def add(self, entry: str) -> None:
         self._into.append(entry)
@@ -309,6 +364,28 @@ class Helpers:
             raise Refused(f"{self.who}: the sandbox service handed no socket for {name}.")
         self.spec.add(f"mount:ro:{container_dir}:{said['dir']}")
         return fds[0]
+
+    def pass_data_dir(self, container_dir: str, read_only: bool = False) -> str:
+        """The project's data directory (${XDG_DATA_HOME:-~/.local/share}/claude-sandbox/data/<project>),
+        which the sandbox service names after the run's project, makes where it is missing (0700) and
+        mounts at `container_dir`, read-only where `read_only` is true, and read-only in every
+        sibling container of the run (SBX-09): its path. The hook hands no host path and makes
+        nothing itself. A bad project name (DM-04) or a symbolic link on the way: refused (`.kind`)."""
+        container_dir = str(container_dir)
+        if not container_dir.startswith("/") or ":" in container_dir:
+            raise Refused(f"{self.who}: '{container_dir}' is not an absolute path without ':'.")
+        client = self.spec.client(self)
+        if client is None:
+            raise Refused(f"{self.who}: pass_data_dir needs the sandbox service, and the run is not open on it.")
+        from services.interface.client import Error
+        try:
+            said = client.call("pass_data_dir", container_dir=container_dir, read_only=read_only is True)
+        except Error as e:
+            refused = Refused(e.message)
+            refused.kind = e.kind
+            raise refused from None
+        self.spec.add_data_dir(said["dir"], container_dir, read_only is True)
+        return said["dir"]
 
     def sibling_pass(self, helper=None, *args) -> None:
         """What `helper` (one of the pass_ helpers, or its name) would hand the sandbox, handed a

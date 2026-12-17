@@ -110,7 +110,7 @@
 
 (declare-const dm Bool)               ; data-mounts is switched on
 (declare-const read-only Bool)        ; its `readOnly` is true
-(declare-const name-bad Bool)         ; the project's name is empty, `.` or `..`, or holds a `/` (DM-04)
+(declare-const name-bad Bool)         ; the project's name is empty, `.` or `..`, or holds a `/` or a NUL (DM-04)
 (define-fun data-up () Bool (and dm (not name-bad)))
 
 ; --- outcomes: (outcome NAME (VALUES) DECIDED-WHEN) -------------------------------------------------------------
@@ -191,7 +191,7 @@
 ; data-mounts.
 (clause SEC-18@854ceb2d78a5 data-up (data project-dir-only))
 (clause SEC-18@854ceb2d78a5 (and data-up read-only) (data-mode read-only))
-(clause DM-04@e02608b557d1 (and dm name-bad) (startup stops))
+(clause DM-04@14145730fced (and dm name-bad) (startup stops))
 (clause SEC-19@d6bbd422e422 (not dm) (data none))
 (not-modelled SEC-20@8f9bda4d4ef4 "what the documentation says of data-mounts: a standalone fact, cannot conflict")
 

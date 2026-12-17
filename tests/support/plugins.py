@@ -23,7 +23,7 @@ from support import stages as support_stages
 
 
 @pytest.fixture
-def github(sb):
+def github(sb, request):
     """A fake GitHub API for the github plugin's github.py (GITHUB_API_URL), and a GitHub App whose minter
     (.mint, token-auth's github-app/mint.py in a copy of the plugins, sb.tmp/plugins, the test's
     checkout's: Sandbox.own_checkout) says token "tok":
@@ -87,6 +87,11 @@ def github(sb):
     api.key = key
     sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and where sb.config writes the sandbox's files (SET-31)
     api.checkout = sb.own_checkout(plugins_dir=plugins)
+    # HOME's services (the polling service's jobs among them) run from the test's checkout, whose
+    # token-auth mints the stand-in's token (SEC-28: a job runs plugin code from its daemon's checkout).
+    pending = request.getfixturevalue("credentials_service") if "credentials_service" in request.fixturenames else None
+    if pending is not None:
+        pending.root = api.checkout.root
     yield api
     server.shutdown()
 

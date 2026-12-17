@@ -20,7 +20,7 @@ is served from the run's `serve` until its `stop` or the run's close (UPX-24): n
 A route's `auth.credential` is read from the run's authentications file (SANDBOX_SETTINGS_DIR's
 auth.json, of `env`) for each request (UPX-29); its `auth.provider`, an agent's or a plugin's code, is
 run as a job (SVC-41) as the caller that served it, with the run's environment and the job command
-open_run handed (else this service's proxy.py --provide), never in this process (CPX-03, CPX-05):
+open_run handed (else the one its service.json names), never in this process (CPX-03, CPX-05):
 the job answers {headers, reuse?, files?}, and its headers are added to each request for `reuse`
 seconds, but not once a file `files` names has changed (a new login: AGT-13). A job that fails or runs
 longer than 30 s answers the request 502, nothing relayed, and runs again for the next one (CPX-04).
@@ -52,8 +52,18 @@ KINDS = ("sandbox", "siblings")  # the containers a route is for, each a directo
 PROVIDER_TIMEOUT = 30  # seconds a provider's job may take (CPX-04)
 REUSE_MAX = 24 * 3600  # seconds a provider's credential is reused, at most
 SNAPSHOT_MAX = 1 << 20  # bytes of a file the provider names that are compared, at most
-# A provider's job where open_run names no job command: this service's own proxy.py, a process apart.
-PROVIDE = [sys.executable, "-I", str(Path(proxy.__file__).resolve()), "--provide"]
+CHECKOUT = Path(__file__).resolve().parents[4]
+
+
+def job_command(root: Path = CHECKOUT) -> list[str]:
+    """The job command the driver interface names for the credential proxy's providers (SVC-41), as
+    its service.json declares it (`job`: a script in the checkout and its arguments), run by the
+    checkout's Python environment where it has one, else by this Python: where open_run names none."""
+    manifest = json.loads((Path(__file__).resolve().parents[1] / "service.json").read_text())
+    script, *args = str(manifest["job"]).split()
+    python = root / ".venv/bin/python"
+    executable = str(python) if os.access(python, os.X_OK) else sys.executable
+    return [executable, "-I", str(root / script), *args]
 
 
 def snapshot(path) -> tuple | None:
@@ -194,9 +204,8 @@ class CredentialProxy(Service):
                 raise ValueError(f"auth.provider {path!r} is not a provider of an agent's or a plugin's (a .py file)")
 
             def ask(path, options):
-                job = run.args.get("job")
-                command = [*job, "credential-provider"] if job else PROVIDE
-                return jobs.run([*command, path, json.dumps(options)], run.args.get("env") or {},
+                command = run.args.get("job") or job_command()
+                return jobs.run([*command, "credential-provider", path, json.dumps(options)], run.args.get("env") or {},
                                 wire.sign(caller, self.key), PROVIDER_TIMEOUT)
             return Provided(path, options, ask)
         return make

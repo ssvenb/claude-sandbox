@@ -594,11 +594,11 @@ def test_WEB_110_WEB_142_WEB_116_WEB_112_a_runs_vs_code_container(ui, deleted_by
     assert ui("/plugins/vs-code/0a1b2c/").status == 502  # not started again for a run that is gone
 
 
-def test_WEB_142_SBX_09_SEC_18_the_vs_code_container_gets_the_projects_data_directory_read_only_at_project_data(ui):
-    """WEB-142, SBX-09, SEC-18: a run of a project with data-mounts switched on has a project data
-    directory (~/.local/share/claude-sandbox/data/<project>, there from an earlier run, another project's
-    beside it): the run's VS Code container gets that directory read-only at /project-data (its /data
-    stays its own data directory), and nothing else of data/."""
+def test_WEB_142_SBX_09_SEC_18_the_vs_code_container_gets_no_project_data_directory(ui):
+    """WEB-142, SBX-09, SEC-18: even for a run of a project with data-mounts switched on and a project
+    data directory (~/.local/share/claude-sandbox/data/<project>, there from an earlier run, another
+    project's beside it), the run's VS Code container gets no bind at /project-data and no bind of
+    anything under data/ (its /data stays its own data directory)."""
     listing = ui.tmp / ".config/claude-sandbox/projects/proj.json"
     config = json.loads(listing.read_text())
     config.setdefault("plugins", {})["data-mounts"] = {"enabled": True}
@@ -615,9 +615,10 @@ def test_WEB_142_SBX_09_SEC_18_the_vs_code_container_gets_the_projects_data_dire
     assert got.status == 200, got.read()
     created = json.loads(Path(f"{docker}.create").read_text())
     binds = created["HostConfig"]["Binds"]
+    at_project_data = [b for b in binds if b.split(":")[1:2] == ["/project-data"]]
+    assert not at_project_data, f"WEB-142, SBX-09: the VS Code container has a /project-data bind: {binds}"
     under = [b for b in binds if os.path.realpath(b.split(":")[0]).startswith(os.path.realpath(data))]
-    assert under == [f"{data / 'proj'}:/project-data:ro"], \
-        f"WEB-142, SBX-09: the VS Code container does not get the project's data directory read-only at /project-data alone: {binds}"
+    assert not under, f"WEB-142, SBX-09, SEC-18: the VS Code container gets a bind of the project data directory: {binds}"
     store = ui.tmp / ".local/share/claude-sandbox/vscode/0a1b2c"
     at_data = [b for b in binds if b.split(":")[1:2] == ["/data"]]
     assert [b.split(":")[0] for b in at_data] == [f"{store}/data"], f"WEB-142: /data is not the container's own data directory: {binds}"

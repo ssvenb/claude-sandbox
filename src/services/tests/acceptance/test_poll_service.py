@@ -372,10 +372,10 @@ def test_POLL_31_SVC_41_a_job_worker_is_the_driver_interfaces_job_command_in_a_s
     poll.start()
     worker = lasting(poll, "a")
     assert os.getsid(worker) == worker, f"SVC-41: the job worker {worker} is not in a session of its own"
-    argv = Path(f"/proc/{worker}/cmdline").read_bytes().split(b"\0")
-    driver = str(poll.copy.root / "src/interfaces/driver")
-    assert any(a.decode(errors="replace").startswith(driver) for a in argv), \
-        f"POLL-31: the job worker is not the driver interface's job command ({driver}): {argv}"
+    argv = [a.decode(errors="replace") for a in Path(f"/proc/{worker}/cmdline").read_bytes().split(b"\0")]
+    job = str(poll.copy.root / "src/interfaces/driver/host/views.py")  # the daemon's checkout's (job_command())
+    assert job in argv and argv[argv.index(job) + 1:argv.index(job) + 2] == ["job"], \
+        f"POLL-31: the job worker is not the driver interface's job command ({job} job): {argv}"
 
 
 def test_POLL_32_a_sources_call_runs_as_plugin_name_and_reaches_its_plugins_data(poll):

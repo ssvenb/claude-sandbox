@@ -54,7 +54,7 @@ def _config_dir(env) -> Path:
 
 
 def _copies(env) -> Path:
-    """Where every run's copy of your Copilot config is on this machine."""
+    """Where every run's copy of your Copilot config was on this machine before the agent service kept them."""
     return Path(env.get("XDG_STATE_HOME") or f"{env.get('HOME', '')}/.local/state") / "claude-sandbox/copilot-home"
 
 
@@ -64,39 +64,26 @@ def home(run):
     source = _config_dir(run.env)
     if not source.is_dir():
         run.die(f"there is no Copilot config directory at {source} (COPILOT_HOME_DIR), or turn COPILOT_HOME_MOUNT off.")
-    copy = _copies(run.env) / run.env["RUN_ID"]
-
-    copy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # A real directory, whatever a previous container of the run left there.
-    if copy.is_symlink() or (copy.exists() and not copy.is_dir()):
-        copy.unlink()
-    copy.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _prune(copy)
-    try:
-        for entry in sorted(source.iterdir()):
-            if entry.name not in KEPT_OUT:
-                _copy(entry, copy / entry.name)
-    except OSError:
-        run.die(f"could not copy {source} to {copy}")
+    # The run's copy is the agent service's (AGS-02, AGT-38): it makes it, and writes in it, through no link.
+    copy = run.agent_home()
+    run.agent_home_prune(["session-state"])  # all but the run's own sessions: the rest copied afresh (AGT-39)
+    for entry in sorted(source.iterdir()):
+        if entry.name not in KEPT_OUT:
+            run.agent_home_copy(entry, entry.name)
     # Your settings, without the tokens a plain-text login keeps in them. One that cannot be read as
     # JSON is left out rather than copied whole.
     config = source / "config.json"
     if config.is_file():
-        done = subprocess.run([sys.executable, str(HERE / "host/strip-config.py"), str(config), str(copy / "config.json")],
-                              env=run.env, stdin=subprocess.DEVNULL, check=False)
+        done = subprocess.run([sys.executable, str(HERE / "host/strip-config.py"), str(config), "-"], env=run.env,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
         if done.returncode:
             print(f"⚠️  copilot: {config} is not JSON this can read; the run starts without your settings.",
                   file=sys.stderr, flush=True)
+        else:
+            run.agent_home_put("config.json", done.stdout)
 
     run.pass_mount(copy, "/home/node/.copilot")
-    run.on_exit(lambda: _prune(copy))
-
-
-def _prune(copy: Path) -> None:
-    """All but the run's own sessions goes, so the next start copies it afresh."""
-    for entry in copy.iterdir():
-        if entry.name != "session-state":
-            _remove(entry)
+    run.on_exit(lambda: run.agent_home_prune(["session-state"]))
 
 
 def _remove(path: Path) -> None:
@@ -104,16 +91,6 @@ def _remove(path: Path) -> None:
         path.unlink()
     elif path.exists():
         shutil.rmtree(path)
-
-
-def _copy(source: Path, target: Path) -> None:
-    """As `cp -a`: a link as a link, a directory with all it holds, each with its modes and times."""
-    if source.is_symlink():
-        os.symlink(os.readlink(source), target)
-    elif source.is_dir():
-        shutil.copytree(source, target, symlinks=True)
-    else:
-        shutil.copy2(source, target, follow_symlinks=False)
 
 
 def start(run):
@@ -140,6 +117,7 @@ def start(run):
 
 
 def forget(run_id):
-    """The run is gone for good: its copy of your Copilot config, with its sessions, goes too.
-    Nothing else keeps it, and it would pile up run after run."""
+    """The run is gone for good: the agent service removes its copy, sessions and all (AGS-05); one
+    this agent kept itself before the service did, never moved there (the run not resumed since),
+    goes too."""
     _remove(_copies(os.environ) / run_id)

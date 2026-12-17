@@ -138,15 +138,14 @@ enabled = [p for p in plugins.discover(root) if p.name == "gcp-vm"]
 stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=sys.argv[2], enabled=["gcp-vm"], resume="0")
 loaded = {p.name: api.load(p, root) for p in enabled}
 stage = Stage(stage_env)
-try:  # the run opened on the credentials service (open_run, SVC-34), its tokens and credentials the service's
-    from interfaces.driver.host import views
-    from interfaces.driver.host.credentials import RunCredentials
-except ImportError:  # a checkout whose token interface is still in-process
-    api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env, api.tokens_of(loaded, root, stage.env, without_role=False))
-else:
-    credentials = RunCredentials(stage, None, loaded, views.JOB)
-    credentials.open()
-    api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env)
+# The run opened on the services gcp-vm's start needs, as the tests' in-process stage opens it
+# (support/stages.py): the credentials service (its agent key), the plugin data service (its keys,
+# broker.json, broker.log: SEC-73, DATA-10) and the sandbox service (its socket: SEC-82, SBX-06),
+# this process being the run's, whose end the broker notices (VM-81).
+sys.path.insert(0, sys.argv[3])
+from support.stages import on_the_service
+on_the_service(stage, None, loaded)
+api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env)
 stage.after_host_stages()
 print("staged", flush=True)
 time.sleep(600)
@@ -158,7 +157,8 @@ def test_VM_81_the_broker_finds_within_10_s_that_the_runs_process_is_gone(gcp, s
     script, agent = sb.tmp / "run.py", sb.tmp / "agent-dir"
     script.write_text(RUN)
     agent.mkdir()
-    run = subprocess.Popen([sys.executable, str(script), str(REPO / "src"), str(agent)], stdout=subprocess.PIPE,
+    run = subprocess.Popen([sys.executable, str(script), str(REPO / "src"), str(agent), str(REPO / "tests")],
+                           stdout=subprocess.PIPE,
                            text=True, env=sb._env(gcp.settings()))
     try:
         next(line for line in run.stdout if line.startswith("staged"))

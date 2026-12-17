@@ -150,7 +150,7 @@ def test_one_image_build_at_a_time(sb, run_sh, tmp_path):
     """Regression (#146): two sessions starting at once built at once, starving the host and each other."""
     import fcntl
     lock = sb.home / ".local/state/claude-sandbox/build.lock"
-    lock.parent.mkdir(parents=True)
+    lock.parent.mkdir(parents=True, exist_ok=True)
     held = open(lock, "w")
     fcntl.flock(held, fcntl.LOCK_EX)
     sb.config(BASE)
@@ -331,12 +331,12 @@ def register(api):
     api.on_start(start)
     api.after_host_stages(lambda run: run.pass_value("SETTLED", run.config(".greeting", "none")))
     api.on_exit(lambda run: open(run.env["LOG"], "a").write("py-exit\\n"))
+    api.credential("py-token", 60, lambda run: "minted-on-the-host")
 
 def start(run):
     open(run.env["LOG"], "a").write("py-start\\n")
     run.pass_value("FROM_PY", "a b")
     run.pass_build_arg("PY_ARG", "1")
-    run.register_credential("py-token", 60, lambda: "minted-on-the-host")
 '''
 
 

@@ -22,8 +22,8 @@ class Run:
     def on_exit(self, fn):
         self.exits.append(fn)
 
-    def register_credential(self, name, interval, mint):
-        self.credentials[name] = (interval, mint)
+    def put_credential(self, name, data):
+        self.credentials[name] = data
 
 
 CONTAINER_PATHS = re.compile(r"(?<![\w.$}/-])/(run|var|etc)(?=/|\b)")
@@ -175,12 +175,12 @@ def test_AC_08_start_hands_the_container_the_session_in_a_file_and_the_settings_
     openconnect(sb, out=LOGGED_IN)
     run = Run(dict(sb.env))
     ac.start(run, checked(sb, routes=["10.1.0.0/16"], domains=["corp.example", "thm.de"]))
-    interval, mint = run.credentials["anyconnect-session"]
-    assert mint() == ("COOKIE=c00kie-1\nCONNECT_URL=https://vpn.example/\nFINGERPRINT=pin-sha256:AbC+/=\n"
-                      "RESOLVE=vpn.example:10.0.0.1\n") and interval >= 60
+    session = run.credentials["anyconnect-session"]  # put with the credentials service (CRED-02)
+    assert session == ("COOKIE=c00kie-1\nCONNECT_URL=https://vpn.example/\nFINGERPRINT=pin-sha256:AbC+/=\n"
+                       "RESOLVE=vpn.example:10.0.0.1\n")
     assert run.spec == ["env:VPN_AC_SERVER=vpn.example", "env:VPN_AC_ROUTES=10.1.0.0/16",
                         "env:VPN_AC_DOMAINS=corp.example thm.de"]
-    assert len(run.exits) == 1 and "alice" not in "".join(run.spec) + mint()
+    assert len(run.exits) == 1 and "alice" not in "".join(run.spec) + session
 
 
 # --- the logout ------------------------------------------------------------------------------

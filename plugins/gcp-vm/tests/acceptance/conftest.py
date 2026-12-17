@@ -393,3 +393,5 @@ def mcp(gcp, short_tmp):
     for s in servers:
         s.proc.kill()
         s.proc.wait()
+
+from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME

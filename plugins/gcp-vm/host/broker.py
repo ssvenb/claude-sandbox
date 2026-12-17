@@ -36,9 +36,10 @@ The VM is deleted
     DELETE), whatever happens to this host;
   - by a later broker on this host, which deletes this host's VMs whose run has no broker left.
 
-With --credentials-dir (the run's, mounted read-only at /run/credentials), the agent's key is there
-as gcp-vm-agent-key (0600) from the VM's creation until its deletion, and nowhere else in the
-sandbox (VM-73); `ssh vm` logs in with it.
+With --token-fd (the descriptor its run's plugin.py hands it the plugin's token on: SVC-32), the
+agent's key is put with the credentials service (put_credential, CRED-02) as /run/credentials/
+gcp-vm-agent-key from the VM's creation, and removed (CRED-03) at its deletion; nowhere else in the
+sandbox (VM-73). `ssh vm` logs in with it.
 
 With --items-file, the VM is also a chip on the run's session in the web UI while it exists (its source
 `vms` reads it every 2 s): the file holds every run's, rewritten under a lock (items-file.lock).
@@ -254,7 +255,7 @@ class Broker:
     def __init__(self, compute: Compute, *, run_id: str, region: str, machine_type: str, image: str,
                  disk_gb: int, disk_type: str, network: str, subnetwork: str, state_dir: str,
                  vm_service_account: str = "", service_account: str = "", ssh_port: int = 22, items_file: str = "",
-                 credentials_dir: str = "", clock=time.monotonic):
+                 credentials=None, clock=time.monotonic):
         self.compute, self.run_id, self.region = compute, run_id, region
         self.zone = ""                   # the zone the VM is in, once it is somewhere
         self.machine_type, self.image, self.disk_gb, self.disk_type = machine_type, image, disk_gb, disk_type
@@ -262,7 +263,7 @@ class Broker:
         self.vm_service_account, self.service_account = vm_service_account, service_account
         self.state_dir, self.ssh_port, self.clock = state_dir, ssh_port, clock
         self.items_file = items_file
-        self.credential = os.path.join(credentials_dir, CREDENTIAL) if credentials_dir else ""
+        self.credentials = credentials  # the credentials service, as the run's gcp-vm plugin: put, remove
         self.name = f"sandbox-vm-{run_id}"
         self.host = host_id()
         self.broker_key = os.path.join(state_dir, "broker_ed25519")
@@ -298,24 +299,21 @@ class Broker:
                 log(f"publishing the VM to the web UI failed: {e}")
 
     def _hand_over_key(self, present: bool) -> None:
-        """The agent's key in the run's credentials while there is a VM, gone with it (VM-73)."""
-        if not self.credential:
+        """The agent's key in the run's credentials while there is a VM, gone with it (VM-73): put with
+        the credentials service, and removed."""
+        if self.credentials is None:
             return
         try:
             if not present:
-                os.unlink(self.credential)
+                self.credentials.remove(CREDENTIAL)
                 return
-            tmp = self.credential + ".tmp"
-            with open(self.agent_key, "rb") as src:
+            with open(self.agent_key) as src:
                 key = src.read()
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(key)
-            os.replace(tmp, self.credential)
+            self.credentials.put(CREDENTIAL, key)
         except FileNotFoundError:
             pass
-        except OSError as e:
-            log(f"handing over the agent's key failed: {e}")
+        except Exception as e:  # noqa: BLE001 - the service's refusal, or its being out of reach: said
+            log(f"handing over the agent's key failed: {getattr(e, 'message', None) or e}")
 
     def _new_agent_key(self) -> None:
         """A new key for the agent, for the VM about to be created (VM-73)."""
@@ -838,6 +836,18 @@ def serve(broker: Broker, path: str) -> socketserver.ThreadingUnixStreamServer:
     return server
 
 
+def credentials_of(fd: int):
+    """The credentials service as the plugin of the run, its token read from descriptor `fd` (SVC-32),
+    through the service interface's client half (this checkout's); None without one."""
+    if fd < 0:
+        return None
+    with os.fdopen(fd, "rb") as f:
+        token = f.read().decode().strip()
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "src"))
+    from services.credentials.host.client import Credentials
+    return Credentials(token)
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--state-dir", required=True)
@@ -854,7 +864,8 @@ def main(argv=None) -> int:
     p.add_argument("--credential-file", default="")
     p.add_argument("--vm-service-account", default="", help="attached to the VM (default: none)")
     p.add_argument("--owner-pid", type=int, default=0, help="the run's process (its host stage's): the run ends with it")
-    p.add_argument("--credentials-dir", default="", help="the run's credentials (/run/credentials): the agent's key goes there")
+    p.add_argument("--token-fd", type=int, default=-1, help="a descriptor the plugin's token is on: the agent's key goes to "
+                                                             "the credentials service with it (/run/credentials)")
     p.add_argument("--items-file", default="", help="the web UI's live items file (plugin.py's source reads it) the VM is shown in")
     p.add_argument("--api", default=os.environ.get("GCP_VM_API", API), help=argparse.SUPPRESS)
     p.add_argument("--ssh-port", type=int, default=int(os.environ.get("GCP_VM_SSH_PORT", 22)), help=argparse.SUPPRESS)
@@ -872,7 +883,7 @@ def main(argv=None) -> int:
                     disk_type=args.disk_type, network=args.network, subnetwork=args.subnetwork,
                     state_dir=args.state_dir, vm_service_account=args.vm_service_account,
                     service_account=args.service_account, ssh_port=args.ssh_port,
-                    items_file=args.items_file, credentials_dir=args.credentials_dir)
+                    items_file=args.items_file, credentials=credentials_of(args.token_fd))
     try:
         broker.resume()
     except GceError as e:

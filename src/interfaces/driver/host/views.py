@@ -17,6 +17,11 @@ it meets a plugin (SEC-30).
                                                        declarations; the files they were read from
     python -I views.py job source P PLUGIN NAME SECONDS   one source's part of the view
     python -I views.py job action P PLUGIN NAME ARG    one action, ARG as data (POLL-25)
+    python -I views.py job view-provide P PLUGIN TYPE WHICH   a token of P's configuration without a role
+                                                       from PLUGIN's provider (CRED-11), for the
+                                                       credentials service
+    python -I views.py job mint|provide|gives …        a run's job of the credentials service's, with
+                                                       the run's environment (credentials.py)
 
 A job prints one JSON line, {"ok": …} or {"error": why}. It works on project P's configuration
 without a role (POLL-04), from the service's own environment less every setting of the sandbox's
@@ -41,9 +46,10 @@ from interfaces.driver.host.auth import apply_auth  # noqa: E402
 from interfaces.driver.host.scopes import settings_dir  # noqa: E402
 from interfaces.driver.host.config import (apply_settings, check_repo, declared, load_project, project_file,  # noqa: E402
                                            project_group, projects_dir, without_settings)
+from interfaces.driver.host import credentials  # noqa: E402
 from interfaces.driver.host.runs import environ, view_plugin  # noqa: E402
 from interfaces.driver.host.scopes import group_file, system_file  # noqa: E402
-from interfaces.plugin.host.api import TIMEOUT, in_process, load, part, view_env  # noqa: E402
+from interfaces.plugin.host.api import TIMEOUT, in_process, load, part, providers_of, view_env  # noqa: E402
 from interfaces.plugin.host.plugins import discover, plugin_root, resolve, workspace_mirrors  # noqa: E402
 from services.poll.host import client as _client  # noqa: E402
 from services.poll.host.daemon import signature  # noqa: E402
@@ -259,17 +265,16 @@ class Context:
         return found
 
     def loaded(self, name: str):
-        """Plugin `name`'s plugin.py loaded and the view's token interface (runs.view_plugin); (None,
-        None) for a plugin without one."""
+        """Plugin `name`'s plugin.py loaded (runs.view_plugin); None for a plugin without one."""
         p = self.plugin(name)
-        return view_plugin(self.enabled, self.root, self.env, p) if p.python else (None, None)
+        return view_plugin(p, self.root) if p.python else None
 
 
 def catalog(name: str, environ_: dict | None = None) -> dict:
     """Project `name`'s enabled plugins in priority order: a plugin.py's registrations (a register
     that raises is a note naming the plugin: PLG-17)."""
     ctx = Context(name, environ_)
-    plugins, sources = [], []
+    plugins, sources, loaded = [], [], {}
     for p in ctx.enabled:
         entry = {"name": p.name, "declarations": {}, "filters": [], "notes": [], "actions": []}
         if p.python:
@@ -278,11 +283,14 @@ def catalog(name: str, environ_: dict | None = None) -> dict:
             except Die as e:
                 entry["notes"].append(str(e))
             else:
+                loaded[p.name] = api
                 entry.update(declarations=api.declarations(), filters=api.filters, actions=sorted(api.actions))
                 sources += [{"plugin": p.name, "name": n, "seconds": s.seconds, "timeout": s.timeout}
                             for n, s in api.sources.items()]
         plugins.append(entry)
     return {"agent": ctx.agent.name, "repo": ctx.repo, "plugins": plugins, "sources": sources, "files": ctx.files, "notes": ctx.notes,
+            # The token providers of the configuration without a role, for the credentials service (CRED-13).
+            "providers": providers_of(loaded),
             # Where a run's /workspace is on this machine (its mirror), `{run_id}` standing for the run.
             "checkout": f"{workspace_mirrors(ctx.env)}/*-{{run_id}}"}
 
@@ -290,10 +298,10 @@ def catalog(name: str, environ_: dict | None = None) -> dict:
 def source(name: str, plugin: str, source_: str, environ_: dict | None = None) -> dict:
     """One source of project `name`'s plugin: its part of the view (PLG-23). What fails raises."""
     ctx = Context(name, environ_)
-    api, tokens = ctx.loaded(plugin)
+    api = ctx.loaded(plugin)
     if api is None or source_ not in api.sources:
         raise Die(f"Plugin '{plugin}' has no source '{source_}'.")
-    view = view_env(api, ctx.env, tokens)
+    view = view_env(api, ctx.env, name, JOB)
     result = api.sources[source_].fn(view)
     if result is not None and not isinstance(result, dict):  # no part of a view: failed (POLL-12)
         raise Die(f"returned {type(result).__name__}, not its part of the view.")
@@ -306,11 +314,26 @@ def action(name: str, plugin: str, action_: str, arg: str, environ_: dict | None
     """One action of project `name`'s plugin with `arg`, as data (PLG-27): returns where it did
     it, with what the action returned (JSON, None for nothing), raises with what failed (PLG-28)."""
     ctx = Context(name, environ_)
-    api, tokens = ctx.loaded(plugin)
+    api = ctx.loaded(plugin)
     fn = api and api.actions.get(action_)
     if fn is None:
         raise Die(f"Plugin '{plugin}' registered no action '{action_}'.")
-    return fn(view_env(api, ctx.env, tokens), arg)
+    return fn(view_env(api, ctx.env, name, JOB), arg)
+
+
+def view_provide(name: str, plugin: str, kind: str, which: str):
+    """A token of project `name`'s configuration without a role from `plugin`'s provider of type
+    `kind` (CRED-11): what the credentials service runs for a polling job's token request."""
+    ctx = Context(name)
+    found = ctx.plugin(plugin)
+    if not found.python:
+        raise Die(f"Plugin '{plugin}' provides no {kind} tokens.")
+    api = load(found, ctx.root)
+    fn = next((mint for k, mint, _, _ in api.providers if k == kind), None)
+    if fn is None:
+        raise Die(f"Plugin '{plugin}' provides no {kind} tokens.")
+    env = {k: v for k, v in ctx.env.items() if k not in ("RUN_ID", "RUN_DATE", "RESUME")}
+    return credentials.provided(fn(credentials.request(plugin, ctx.root / plugin, kind, which, env, without_role=True)))
 
 
 def job(argv: list[str]) -> dict:
@@ -341,6 +364,13 @@ def main(argv: list[str]) -> int:
         print("usage: views.py job paths | catalog P | source P PLUGIN NAME SECONDS | action P PLUGIN NAME ARG", file=sys.stderr)
         return 2
     os.chdir(SANDBOX)
+    if argv[1:2] and argv[1] in credentials.RUN_JOBS:  # a run's job: the run's environment, as it is
+        return credentials.run_job(argv[1:])
+    if argv[1:2] == ["view-provide"] and len(argv) == 6:  # the configuration without a role (POLL-21)
+        bare = without_settings(dict(os.environ), declared(os.environ))
+        os.environ.clear()
+        os.environ.update(bare)
+        return credentials.answer_job(lambda: view_provide(*argv[2:]))
     sys.stdout.write(json.dumps(job(argv[1:]), separators=(",", ":"), ensure_ascii=False) + "\n")
     sys.stdout.flush()
     return 0

@@ -217,7 +217,7 @@ class FakeGitHub:
 
 
 @pytest.fixture
-def orchestrator(sb, github, short_tmp, monkeypatch):
+def orchestrator(sb, github, short_tmp, monkeypatch, request):
     """The whole way (the module's docstring): `.agent.tool(name, **args)` → (its answer, whether it
     is an error); `.github` the stand-in GitHub, project app (group work) its repo o/app; `.group`
     the group's file's settings, `.project` app's, `.write()` writes them again; `.answers` every
@@ -238,6 +238,9 @@ def orchestrator(sb, github, short_tmp, monkeypatch):
     for name in ("PROJECT_CONFIG_FILE", "RUN_ID", "RUN_DATE", "RESUME"):
         monkeypatch.delenv(name, raising=False)
     host_environment(home, os.environ)
+    daemon = request.getfixturevalue("credentials_service")
+    if daemon is not None:  # the credentials daemon (its service key) in the HOME these tests run with
+        daemon.extra.update({n: os.environ[n] for n in ("HOME", "SANDBOX_SETTINGS_DIR", "GITHUB_API_URL")})
 
     w = types.SimpleNamespace(github=gh, answers=[])
     w.group = {"plugins": {"github": {"enabled": True}, "git-workspace": {"branchPrefix": PREFIX},
@@ -333,3 +336,5 @@ def until(check, within=10.0):
             return True
         time.sleep(0.05)
     return check()
+
+from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME

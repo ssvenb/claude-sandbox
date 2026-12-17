@@ -47,9 +47,9 @@ class Died(Exception):
 
 
 class Run:
-    """A stand-in for the run's context, start()'s: what it is handed (spec), the credentials it
-    registers (credentials: {name: (interval, mint)}), the exit hooks it registers (exits), its
-    refusal (Died)."""
+    """A stand-in for the run's context, start()'s: what it is handed (spec), the credentials it puts
+    with the credentials service (credentials: {name: data}), the exit hooks it registers (exits),
+    its refusal (Died)."""
 
     def __init__(self, env, config):
         self.env, self._config, self.spec, self.exits, self.credentials = env, config, [], [], {}
@@ -70,9 +70,9 @@ class Run:
     def on_exit(self, fn):
         self.exits.append(fn)
 
-    def register_credential(self, name, interval, mint):
+    def put_credential(self, name, data):
         self.spec.append(f"credential:{name}")
-        self.credentials[name] = (interval, mint)
+        self.credentials[name] = data
 
 
 @pytest.fixture
@@ -347,11 +347,11 @@ def test_a_pats_key_lives_600_seconds_by_default_and_the_peer_takes_its_name(sb,
 
 
 def test_NB_14_the_minted_key_is_a_credential_of_its_own_never_a_variable(sb, api, started):
-    """NB-14: /run/credentials/netbird-setup-key holds the minted key alone; no variable holds it."""
+    """NB-14, CRED-02: /run/credentials/netbird-setup-key holds the minted key alone, put with the
+    credentials service; no variable holds it."""
     pat(sb, api)
     run = started({"groups": ["sandboxes"]})
-    interval, mint = run.credentials["netbird-setup-key"]
-    assert mint() == "MINTED-KEY-k1" and interval >= 60
+    assert run.credentials == {"netbird-setup-key": "MINTED-KEY-k1"}
     assert not any("MINTED-KEY-k1" in e for e in run.spec)
 
 

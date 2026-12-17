@@ -48,7 +48,7 @@ stateDiagram-v2
     Hostile --> Never : what the container wrote or names (SEC-11)
     Container --> GitContainer : the run's change list, a changed file's diff (SEC-12, SEC-26)
     Container --> GitRefused : the diff of a path not among the changes (SEC-27)
-    [*] --> Runs : plugin.py or agent.py of the checkout, in the run's host stage or a poll call's own process (SEC-28, SEC-29, SEC-30)
+    [*] --> Runs : plugin.py or agent.py of the checkout, in the run's job (one per run, SBX-01) or a poll call's own process (SEC-28, SEC-29, SEC-30)
     [*] --> Never : code an environment variable names (SEC-28)
     Container --> HomeCopy : homeMount on, nothing copied back (SEC-13, SEC-24, SET-07, SET-11)
     Container --> Data : data-mounts on, read-only or written as the user (SEC-18, DM-03), none while off (SEC-19)

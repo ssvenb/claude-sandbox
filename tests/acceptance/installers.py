@@ -17,7 +17,7 @@ from support.harness import REPO
 # What the tests stand in for or take away; every other command is the system's.
 CONTROLLED = {"sudo", "git", "jq", "curl", "docker", "sysbox-runc", "uv", "apt-get", "dnf", "pacman", "zypper",
               "brew", "dpkg", "dpkg-query", "systemctl", "usermod", "gpasswd", "service", "id", "getent",
-              "node", "npm"}
+              "node", "npm", "loginctl"}
 ME = subprocess.run(["id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
 SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -65,6 +65,7 @@ class Host:
         self.stub("systemctl", f'case "$1" in is-active) [ -e "{tmp_path}/active-$3" ] ;; '
                                f'enable) touch "{tmp_path}/active-$3" ;; esac\n')
         self.stub("uv", '[ "$1" != --version ] || echo "uv 0.0.0"\n')
+        self.linger("yes")
         # sudo refusing as it does for a user without it, without a terminal.
         self.stub("sudo", 'echo "sudo: a password is required" >&2\nexit 1\n')
         self.cache("40GB")
@@ -89,6 +90,11 @@ class Host:
         """A systemd user session (systemctl --user answers), without any unit registered yet,
         and no system unit of any name."""
         self.stub("systemctl", 'case "$1 $2" in "--user cat") [ -e "$HOME/.config/systemd/user/$3" ] ;; cat*) exit 1 ;; esac\n')
+
+    def linger(self, on: str):
+        """loginctl, saying of every user that lingering is `on` (yes or no: SVC-04)."""
+        self.stub("loginctl", f'case "$*" in *show-user*--value*|*--value*show-user*) echo "{on}" ;; '
+                              f'*show-user*) echo "Linger={on}" ;; esac\n')
 
     def node(self):
         """Node and npm that build nothing (the web driver's install hook)."""
@@ -157,6 +163,19 @@ class Host:
             return json.loads(self.daemon.read_text())["builder"]["gc"]["defaultKeepStorage"]
         except (ValueError, KeyError, TypeError, OSError):
             return None
+
+
+def service_units(root=REPO) -> set:
+    """The services' user units (SVC-02, SVC-03): the names src/services/*/service.json give."""
+    return {json.loads(f.read_text()).get("name") for f in Path(root).glob("src/services/*/service.json")}
+
+
+def drivers_units(folder: Path, root=REPO) -> list:
+    """The names in a folder of units (and their drop-in folders) but the services' (SVC-03): the
+    drivers' alone, sorted."""
+    services = service_units(root)
+    found = folder.iterdir() if folder.exists() else []
+    return sorted(p.name for p in found if p.name not in services and p.name.removesuffix(".d") not in services)
 
 
 def calls(done, *prefixes):

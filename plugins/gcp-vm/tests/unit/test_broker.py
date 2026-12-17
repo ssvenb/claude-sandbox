@@ -513,17 +513,45 @@ def test_VM_73_each_vm_gets_a_new_agent_key_which_its_startup_script_authorizes(
     assert b.agent_pub.split()[1] in script and first_pub.split()[1] not in script
 
 
-def test_VM_73_the_agents_key_is_in_the_runs_credentials_while_the_vm_exists(make, tmp_path):
-    creds = tmp_path / "credentials"
-    creds.mkdir()
-    b = make(credentials_dir=str(creds))
-    assert list(creds.iterdir()) == []
+class Service:
+    """The credentials service as the broker reaches it (as the run's gcp-vm plugin): what it holds."""
+
+    def __init__(self, fails=False):
+        self.held, self.fails = {}, fails
+
+    def put(self, name, data):
+        if self.fails:
+            raise RuntimeError("the credentials service does not answer")
+        self.held[name] = data
+
+    def remove(self, name):
+        self.held.pop(name, None)
+
+
+def test_VM_73_the_agents_key_is_put_with_the_credentials_service_while_the_vm_exists(make):
+    service = Service()
+    b = make(credentials=service)
+    assert service.held == {}
     b.up()
-    handed = creds / "gcp-vm-agent-key"
-    assert handed.read_text() == b.handle({"op": "key"})["key"] and stat.S_IMODE(handed.stat().st_mode) == 0o600
-    assert [f.name for f in creds.iterdir()] == ["gcp-vm-agent-key"]
+    assert service.held == {"gcp-vm-agent-key": b.handle({"op": "key"})["key"]}
     b.down("asked to")
-    assert list(creds.iterdir()) == []
+    assert service.held == {}
+
+
+def test_VM_73_a_credentials_service_that_refuses_is_logged_and_the_vm_kept(make, capsys):
+    b = make(credentials=Service(fails=True))
+    b.up()
+    assert b.vm and "handing over the agent's key failed: the credentials service does not answer" in capsys.readouterr().err
+
+
+def test_VM_73_the_token_comes_on_a_descriptor_never_the_command_line():
+    """SVC-32: --token-fd: the plugin's token read from it, for the credentials service's client."""
+    r, w = os.pipe()
+    os.write(w, b"plugin:gcp-vm@abc123.mac\n")
+    os.close(w)
+    service = broker.credentials_of(r)
+    assert service.client.token == "plugin:gcp-vm@abc123.mac" and service.client.service == "credentials"
+    assert broker.credentials_of(-1) is None
 
 
 def test_key_hands_over_the_agents_key_never_the_brokers(make, tmp_path):

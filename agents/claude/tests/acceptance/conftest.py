@@ -246,3 +246,5 @@ def proxy(short_tmp):
     for p in started:
         p.stop()
     upstream.shutdown()
+
+from acceptance.services import credentials_service, pytest_runtest_call  # noqa: E402,F401  the credentials service's daemon in a test's HOME

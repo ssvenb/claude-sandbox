@@ -2,10 +2,12 @@
 token interface for (naming no plugin: an enabled one that provides github-app tokens answers,
 token-auth's role `tokens` in a run, its group `hostTokens` in the view).
 
-    on_start      the run's github-token (its repo), github-token-all (every repo of the App) and
-                  github-permissions (what the first is granted), minted once every host stage is
-                  done and every 40 minutes after, mounted read-only at /run/credentials (GH-03), for
-                  agent-init.sh's gh, git and briefing. No such token for the run: nothing (GH-11)
+    on_start      the host the run's tokens are for (GITHUB_HOST), where an enabled plugin provides them
+    credentials   the run's github-token (its repo), github-token-all (every repo of the App) and
+                  github-permissions (what the first is granted): timed credentials the credentials
+                  service mints once every host stage is done and every 40 minutes after, mounted
+                  read-only at /run/credentials (GH-03, CRED-06), for agent-init.sh's gh, git and
+                  briefing. No such token for the run: none of them (GH-11)
     pulls         the project's open pull requests with their CI (GH-12, GH-14), each offering to be
                   closed with its run's last session (GH-16), and the merged ones (GH-15)
     issues        its open issues, each with a Resolve as resolveRole where that is set (GH-19)
@@ -49,6 +51,8 @@ def _github():
 
 def register(api):
     api.on_start(start)
+    for name, which in CREDENTIALS:
+        api.credential(name, REFRESH, partial(_token, which))
     api.source("pulls", EVERY, pulls)
     api.source("issues", EVERY, issues)
     api.source("branches", EVERY, branches)
@@ -60,20 +64,19 @@ def register(api):
 # --- the run -------------------------------------------------------------------------------------
 
 def start(run):
-    """The run's GitHub tokens, as the token interface gives them (GH-03): asked again at the first
-    mint and at every refresh, so a failed one stops the run or is retried as any credential."""
+    """The host the run's GitHub tokens are for (a GitHub Enterprise Server's), for gh where the run
+    has no repo to tell it (a project group's run); no token for the run, nothing (GH-11)."""
     if not run.has_token(TOKEN):  # GH-11: no gh login, no git credentials, no briefing
         return
-    # The host its tokens are for (a GitHub Enterprise Server's), for gh where the run has no repo
-    # to tell it (a project group's run).
     run.pass_value("GITHUB_HOST", run.token(TOKEN, "host") or "github.com")
-    for name, which in CREDENTIALS:
-        run.register_credential(name, REFRESH, partial(_token, run, which))
 
 
-def _token(run, which):
+def _token(which, run):
+    """A timed credential's mint (a job of the credentials service's): the run's token as the token
+    interface gives it (GH-03), asked at the first mint and at every refresh, so a failed one stops the
+    run or is retried as any credential; None, the run has none (GH-11)."""
     token = run.token(TOKEN, which)
-    if token is None:
+    if token is None and run.has_token(TOKEN):
         raise RuntimeError(f"no {TOKEN} token for the run any more")
     return token
 

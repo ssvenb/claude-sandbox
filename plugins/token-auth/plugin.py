@@ -9,21 +9,21 @@ from the list of the configuration a hook or a request is made in, and the entry
 
     on_start            checks each configured kind's authentication, hands the container the
                         kinds it sets up (TOKEN_AUTH_KINDS: gcp-service-account's identity), the
-                        paths a push may change (PUSH_PATHS) and those it may not (PUSH_DENIED_PATHS),
-                        and registers gcp-token
+                        paths a push may change (PUSH_PATHS) and those it may not (PUSH_DENIED_PATHS)
+    gcp-token           a timed credential (CRED-06): the run's service account's token, minted by
+                        the credentials service, where the run has one
     provide_token       github-app (the run's repo's token, every repo's, what the first is granted:
                         for whoever asks, the github plugin among them, TOK-21, TOK-33, TOK-60) and
                         gcp-service-account: the token alone, never the key (TOK-59)
 
-A view's github-app token is kept 40 minutes (TOK-58), as the dashboard has always kept it.
+A view's github-app token is answered with a reuse time of 40 minutes (TOK-73): the credentials
+service keeps it that long, in its memory alone; this plugin keeps no token (TOK-58).
 """
-import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -31,7 +31,8 @@ GITHUB = HERE / "github-app"
 GCP = HERE / "gcp-service-account"
 KNOWN = json.loads((GITHUB / "permissions.json").read_text())
 REFRESH = 2400  # seconds: tokens live an hour; 40 minutes leaves room for failed attempts
-KEEP = 40 * 60  # seconds a view's github-app token is reused (TOK-58)
+KEEP = 40 * 60  # seconds a view's github-app token may be reused for (TOK-73)
+GCP_TIMEOUT = 90  # seconds the gcp-token's mint has: its minter's MINT_TIMEOUT, and room
 MINT_TIMEOUT = 60
 SERVICE_ACCOUNT = re.compile(r"[^@\s]+@[^@\s]+\.gserviceaccount\.com")
 FLAGS = {"repo": [], "all": ["--all"], "granted": ["--granted"]}
@@ -43,6 +44,8 @@ def register(api):
                       answers=("repo", "all", "granted", "host"))
     # A service account's token is one alone: "repo" (it is never asked for another).
     api.provide_token("gcp-service-account", gcp_service_account, gives=lambda request: bool(request.env.get("GCP_AUTH")))
+    # Tokens live 1h; every token the container's metadata server hands out has at least 20 min left.
+    api.credential("gcp-token", REFRESH, gcp_token, timeout=GCP_TIMEOUT)
 
 
 # --- the run's host stage -----------------------------------------------------------------------
@@ -103,9 +106,6 @@ def gcp_start(run):
     credential = run.env.get("GCP_CREDENTIAL_FILE") or ""
     if credential and not os.access(credential, os.R_OK):
         run.die(f"the credentialFile of authentication '{name}' is not readable: upload it in the sandbox settings again.")
-    env = dict(run.env)
-    # Tokens live 1h; every token the container's metadata server hands out has at least 20 min left.
-    run.register_credential("gcp-token", REFRESH, lambda: mint_gcp(env))
     run.pass_value("GCP_SERVICE_ACCOUNT", account)
     run.pass_value("GCP_PROJECT", project)
     print(f"☁️  token-auth: {account} (project {project})" + (f" via {credential}" if credential else ""), flush=True)
@@ -184,30 +184,7 @@ def github_app(request):
     argv = [str(GITHUB / "mint.py"), *FLAGS[request.which]]
     if not request.without_role:
         return _mint(argv, mint_env)
-    key = [env["GH_APP_ID"], mint_env["GH_HOST"], request.repo, request.which, access, json.dumps(permissions, sort_keys=True)]
-    return kept(env, key, lambda: _mint(argv, mint_env))
-
-
-def kept(env, key: list, mint) -> str:
-    """A view's token, reused for 40 minutes (tokens live 60; the page asks every minute and minting
-    is two API calls), in a directory only this user can reach: 0700, the token's file 0600 (TOK-58)."""
-    directory = Path(env.get("XDG_CACHE_HOME") or Path(env.get("HOME") or Path.home()) / ".cache") / "claude-sandbox/token-auth"
-    file = directory / hashlib.sha256("\0".join(map(str, key)).encode()).hexdigest()[:32]
-    try:
-        found = file.stat()
-        if time.time() - found.st_mtime < KEEP and found.st_size:
-            return file.read_text()
-    except OSError:
-        pass
-    token = mint()
-    directory.mkdir(parents=True, exist_ok=True)
-    os.chmod(directory, 0o700)
-    tmp = directory / f".{file.name}.{os.getpid()}"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(token)
-    os.replace(tmp, file)
-    return token
+    return {"token": _mint(argv, mint_env), "reuse": KEEP}  # a view's: reused for 40 minutes (TOK-73)
 
 
 # --- the gcp-service-account kind -----------------------------------------------------------------
@@ -217,6 +194,14 @@ def gcp_service_account(request):
     if not request.env.get("GCP_AUTH"):
         return None
     return mint_gcp(request.env)
+
+
+def gcp_token(run):
+    """The gcp-token credential's mint, for each run (a job of the credentials service's): the run's
+    service account's token, None where the run has none (CRED-06)."""
+    if not run.env.get("GCP_AUTH"):
+        return None
+    return mint_gcp(run.env)
 
 
 def mint_gcp(env) -> str:

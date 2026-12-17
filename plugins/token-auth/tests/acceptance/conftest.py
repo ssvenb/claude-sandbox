@@ -33,6 +33,7 @@ from cryptography.x509.oid import NameOID
 from support.harness import FakeDocker
 
 from acceptance.checkout import checkout
+from acceptance.services import credentials_service, pytest_runtest_call  # noqa: F401  the credentials service's daemon
 from interfaces.driver.host import views
 
 # The agent runs on a token of auth.json; plugins off unless a test switches them on.
@@ -211,21 +212,24 @@ def github_api(sb):
 
 
 @pytest.fixture
-def own_checkout(sb, monkeypatch):
+def own_checkout(sb, monkeypatch, credentials_service):  # noqa: F811  the fixture, by name
     """A checkout of the test's own (acceptance/checkout.py: the repo's plugins, unchanged) with the
-    probe beside them: runs and the view's jobs start from it, since the sandbox runs plugin code
-    only from the checkout it runs from (SEC-28)."""
+    probe beside them: runs, the view's jobs and the credentials service's daemon start from it, since
+    the sandbox runs plugin code only from the checkout it runs from (SEC-28)."""
     copy = checkout(sb.tmp / "checkout")
     copy.plugin("probe", {"priority": 90, "scope": "group"}, PROBE)
     monkeypatch.setattr(views, "JOB", copy.job)
+    if credentials_service is not None:
+        credentials_service.root = copy.root
     return copy
 
 
 # The sandbox's container, stood in for: what the run mounted at /run/credentials, as the container
-# would find it (each file's content and mode, the directory's mode, the mount's), and the refresh log
-# beside it, copied to $SEEN before the "container" ends.
+# would find it (each file's content and mode, the directory's mode, the mount's), and the run's
+# refresh log on this machine (beside it, or in the credentials service's directory),
+# copied to $SEEN before the "container" ends.
 SEEN = r"""
-import json, os, stat, sys
+import glob, json, os, stat, sys
 [c] = json.load(open(os.path.join(os.environ["FAKE_DOCKER"], "containers.json")))[-1:]
 binds = c["create"]["HostConfig"]["Binds"] if "create" in c and isinstance(c["create"], dict) else []
 seen = {"binds": binds}
@@ -236,8 +240,11 @@ for b in binds:
         seen["owner"] = os.stat(source).st_uid
         seen["files"] = {f: {"text": open(os.path.join(source, f)).read(), "mode": oct(stat.S_IMODE(os.stat(os.path.join(source, f)).st_mode))}
                          for f in sorted(os.listdir(source))}
-        log = os.path.join(os.path.dirname(source), "refresh.log")
-        seen["log"] = open(log).read() if os.path.exists(log) else None
+        logs = [os.path.join(os.path.dirname(source), "refresh.log")] + glob.glob(
+            os.path.join(os.environ["HOME"], ".local/state/claude-sandbox/credentials/**/refresh.log"), recursive=True)
+        logs = [log for log in logs if os.path.exists(log)]
+        seen["log"] = open(logs[0]).read() if logs else None
+        seen["log_path"] = logs[0] if logs else None
 json.dump(seen, open(os.environ["SEEN"], "w"))
 """
 

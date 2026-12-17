@@ -21,7 +21,7 @@ import pytest
 from support.harness import REPO, host_environment
 
 from acceptance.checkout import checkout
-from acceptance.services import SANDBOX, service_daemon
+from acceptance.services import POLL, SANDBOX, service_daemon
 from support.poll import leave
 from support.web import vscode_engine
 
@@ -77,6 +77,9 @@ def pages(tmp_path, ui_dist):
     # The sandbox service's daemon (the session daemon) of this HOME, of the server's checkout, as its
     # unit has it answer (INST-142: no process of the sandbox starts one).
     sandbox = service_daemon(tmp_path, SANDBOX, env, root=own.root)
+    # And its polling service's, which makes the project's catalog the page commands come from (POLL-01:
+    # no client starts one), of the server's checkout, whose plugins it runs (SEC-28).
+    polling = service_daemon(tmp_path, POLL, env, root=own.root)
     mirror = tmp_path / ".agent-workspaces/proj-20261112-0a1b2c"
     mirror.mkdir(parents=True)
     proc = subprocess.Popen([sys.executable, own.root / "drivers/web/main.py", "--port", "0", "--projects", listing],
@@ -120,6 +123,9 @@ def pages(tmp_path, ui_dist):
         call(f"/api/sessions/{s['id']}", method="DELETE")
     proc.terminate()
     proc.wait(10)
+    proc.stdout.close()
+    if polling is not None:
+        polling.stop()
     if sandbox is not None:
         sandbox.stop()
     else:  # a checkout whose clients start the session daemon (before part 3)

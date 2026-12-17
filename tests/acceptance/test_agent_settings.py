@@ -189,7 +189,9 @@ class Machine:
         proc = subprocess.run([*command, *args], cwd=self.sb.cwd, env=self.sb._env(env),
                               capture_output=True, text=True, timeout=timeout, check=False)
         routes = {}
-        for f in seen.glob("*.json"):
+        # A host proxy's routes.json (before the credential proxy's daemon), or one a route set of the
+        # run's keeps in its run directory in the credential proxy's (CPX-01), as the container ran.
+        for f in [*seen.glob("*.json"), *sorted((seen / "state/credproxy").rglob("routes.json"))]:
             for route in json.loads(f.read_text()):
                 routes.setdefault(route["name"], route)
         done = Done(proc, fake.calls(), routes)

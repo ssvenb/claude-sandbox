@@ -1,19 +1,44 @@
 """What the polling service's tests share: a job command of their own standing for the driver
 interface's (the service knows no plugin), and the world it answers from."""
 import json
+import os
 import queue
+import signal
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
+from services.poll.host import client as poll_client
 from services.poll.host import daemon
 
 # The job command: what it answers is the world file's, each call logged as "kind args… start|end".
 FAKE_JOB = r'''
 import json, os, sys, time
-world = json.load(open(os.environ["FAKE_WORLD"]))
 kind, args = sys.argv[1], sys.argv[2:]
 log = open(os.environ["FAKE_LOG"], "a")
+if kind == "worker":  # a source's job worker (POLL-10): ready, then a call a line, each as a source job answers it
+    log.write(" ".join(["worker", *args[:3], os.environ.get("SANDBOX_SERVICE_TOKEN", "").split(".")[0], str(os.getpid())]) + "\n"); log.flush()
+    out = os.fdopen(os.dup(1), "w")
+    os.dup2(2, 1)
+    out.write(json.dumps({"ready": True}) + "\n"); out.flush()
+    for _ in sys.stdin:
+        import subprocess
+        world = json.load(open(os.environ["FAKE_WORLD"]))
+        log.write(" ".join(["source", *args[:3], "start"]) + "\n"); log.flush()
+        said = world.get("source", {}).get("/".join(args[:3]), {"error": "nothing for " + "/".join(args[:3])})
+        if "escape" in said:
+            open(said.pop("escape"), "w").write(str(subprocess.Popen(["sleep", "60"], start_new_session=True).pid))
+        if "raw" in said:
+            out.write("x" * said["raw"]); out.flush(); time.sleep(30)
+        time.sleep(said.pop("sleep", 0))
+        if said.pop("vary", False):
+            said["ok"] = {**said["ok"], "notes": [str(time.time())]}
+        log.write(" ".join(["source", *args[:3], "end"]) + "\n"); log.flush()
+        out.write(json.dumps(said) + "\n"); out.flush()
+    sys.exit(0)
+world = json.load(open(os.environ["FAKE_WORLD"]))
 log.write(" ".join([kind, *args[:3], "start"]) + "\n"); log.flush()
 key = "/".join(args[:3]) if kind in ("source", "action") else (args[0] if args else "")
 said = world.get(kind, {}) if kind == "paths" else world.get(kind, {}).get(key, {"error": "nothing for " + key})
@@ -149,48 +174,91 @@ def pushed(held, test, within=5.0):
     return None
 
 
+class Daemon:
+    """HOME `home`'s polling service as its systemd user unit starts it (src/services/poll/service.json's
+    command, POLL-01), with `env` over this process's environment, its environment file and service
+    key written as install.sh writes them; its job command `job` (a test's stand-in), else the driver
+    interface's of the checkout `root`. `.start()` and `.stop()` (SIGTERM, as systemd stops it)."""
+
+    def __init__(self, home, env: dict | None = None, job: list | None = None, root: Path | None = None):
+        from support.harness import REPO
+        self.home, self.job, self.root = Path(home), list(job or []), Path(root or REPO)
+        self.env = {**os.environ, **(env or {}), "HOME": str(home)}
+        self.folder = daemon.state_dir(self.env)
+        self.proc = None
+        fd, log = tempfile.mkstemp(prefix="poll-", suffix=".log")
+        os.close(fd)
+        self.log = Path(log)
+
+    def start(self) -> "Daemon":
+        from acceptance.services import prepare
+        prepare(self.home, self.env)
+        with open(self.log, "w") as out:
+            from interfaces.driver.host import installer
+            # As its unit runs it (SVC-03): its command and the driver interface's job command, which the
+            # installer gives it (service.json's `jobs`); a test's stand-in job command in its place.
+            command = ([str(self.root / "src/services/poll/host/daemon.py"), *self.job] if self.job
+                       else installer.unit_command(self.root, "poll"))
+            self.proc = subprocess.Popen([sys.executable, *command],
+                                         env=self.env, cwd="/", stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                         start_new_session=True)
+        c = poll_client.Client(self.folder)
+        c.wait = 20
+        try:
+            c.call("ping")
+        except (poll_client.Failed, poll_client.Refused, ValueError) as e:
+            self.stop()
+            raise AssertionError(f"the polling service did not start: {e}\n{self.log.read_text(errors='replace')}") from None
+        return self
+
+    def stop(self) -> None:
+        if self.proc is not None and self.proc.poll() is None:
+            try:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+                self.proc.wait(15)
+            except (ProcessLookupError, subprocess.TimeoutExpired):
+                try:
+                    os.killpg(self.proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                self.proc.wait(10)
+        self.proc = None
+
+
 class Served:
-    """A world in `tmp` and a polling service of its own process over it, in `folder` (started by
-    the first client's first ask): `client()` a client of it, as a driver's views.connect() is one."""
+    """A world in `tmp` and a polling service of its own process over it (Daemon: as its unit starts
+    it, with the world's job), in a HOME of the test's own, or `env`'s HOME (a driver's, whose
+    views.connect() reaches it): `client()` a client of it, as a driver's views.connect() is one;
+    `stop()` and `start()` it."""
 
     def __init__(self, tmp, monkeypatch, folder=None, env=None):
-        """With `env`, a service of that environment's projects directory and authentications file
-        (a driver's), in its HOME's polling service folder: the one a driver under test reaches."""
         from interfaces.driver.host import views
-        from services.poll.host import client as poll_client
         self.world = World.made(tmp, monkeypatch)
         if env is not None:
             from interfaces.driver.host import config as host_config
             self.world.projects, self.world.keep_files = host_config.projects_dir(env), True
             self.world.data["paths"] = views.identity(env)
             self.world.save()
-            folder = folder or daemon.state_dir(env)
-        self.folder = Path(folder or tmp / "poll")
+        home = Path(env["HOME"]) if env is not None else Path(tempfile.mkdtemp(prefix="ph-", dir=tmp))
+        self.daemon = Daemon(home, {k: v for k, v in (env or {}).items() if k != "PATH"}, job=self.world.job)
+        self.folder = self.daemon.folder
         self.clients = []
-        self._client = poll_client
-        monkeypatch.setenv("SANDBOX_POLL_IDLE", "30")
+        self.start()
+
+    def start(self):
+        self.daemon.start()
 
     def client(self):
-        c = self._client.Client(self.folder, job=self.world.job, hello=self.world.data["paths"])
+        c = poll_client.Client(self.folder, hello=self.world.data["paths"])
         self.clients.append(c)
         return c
 
     def stop(self):
-        """The service leaves (as one replaced, or killed, would); the next ask starts another."""
-        c = self._client.Client(self.folder, spawn=False, hello=self.world.data["paths"])
-        try:
-            c.shutdown()
-        except self._client.Failed:
-            pass
+        """The service leaves (as one stopped, or killed, would); none answers until start()."""
+        self.daemon.stop()
 
 
 def leave(env):
-    """Has the polling service of `env`'s HOME leave, as a client of `env`'s projects directory and
-    authentications file asks it (POLL-22): one a server under test started outlives it otherwise."""
-    from interfaces.driver.host import views
-    from services.poll.host import client as poll_client
-    c = poll_client.Client(daemon.state_dir(env), spawn=False, hello=views.identity(env))
-    try:
-        c.shutdown()
-    except (poll_client.Failed, daemon.Refused, OSError):
-        pass
+    """What a test did before part 4 to have a polling service a server under test started leave:
+    now no client starts one (POLL-01), so there is none of a client's to stop; a test's own
+    (Daemon, Served, acceptance.services' service_daemon) is stopped by the test."""

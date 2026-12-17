@@ -54,7 +54,8 @@ stateDiagram-v2
     state "Catalog failed, view noted" as CatFailed
     state "Polled, not described yet" as Undescribed
     state "Polled, described" as Described
-    state "Source call" as Call
+    state "Source call in the source's job worker" as Call
+    state "Worker ended" as WorkerEnded
     state "Dropped, subscribers told it is gone" as Gone
 
     [*] --> Idle
@@ -62,15 +63,22 @@ stateDiagram-v2
     Cataloging --> CatFailed : a host.sh or web.sh (PLG-50), longer than 30 s (POLL-11), over 64 MiB (SEC-46), or another failure
     CatFailed --> Cataloging : 60 s later or a file changed (POLL-30), logged once per reason (POLL-26)
     Cataloging --> Undescribed : catalog in, a plugin whose register raised left out with a note (PLG-17)
-    Undescribed --> Call : each source at once (POLL-03)
-    Described --> Call : due at the shortest of its interval and the open wants, clamped to 2..3600 s (POLL-06, POLL-07, POLL-08)
+    Undescribed --> Call : each source at once, a new worker where none runs (POLL-03, POLL-10, POLL-33)
+    Described --> Call : due at the shortest of its interval and the open wants, clamped to 2..3600 s, a new worker where none runs (POLL-06, POLL-07, POLL-08, POLL-33)
     Call --> Described : answered, its part composed in priority order, then the filters (PLG-23, POLL-13, PLG-31)
-    Call --> Described : failed, killed at its timeout or over 64 MiB, last result kept with a note (POLL-11, POLL-12, SEC-46)
-    Described --> Cataloging : its file, its group's or this machine's settings changed (POLL-05)
-    Described --> Gone : its file is gone (POLL-03, POLL-27)
-    Undescribed --> Gone : its file is gone (POLL-27)
+    Call --> Described : failed, its worker dead, killed at its timeout or over 64 MiB (that worker alone), last result kept with a note, next call to a new worker (POLL-11, POLL-12, POLL-35, SEC-46)
+    Described --> WorkerEnded : no open want names a source whose worker runs no call (POLL-37)
+    WorkerEnded --> Described
+    Described --> Cataloging : its file, its group's or this machine's settings changed, later calls going to new workers, old ones ending once their calls return (POLL-05, POLL-34)
+    Described --> Gone : its file is gone, its sources' workers ended (POLL-03, POLL-27, POLL-38)
+    Undescribed --> Gone : its file is gone, its sources' workers ended (POLL-27, POLL-38)
     Gone --> [*]
 ```
+
+A catalog and an action each run in a job of their own that ends when it returns; a source's calls
+run one at a time in that source's long-lived job worker (POLL-10). The service reads the host's
+process table for what was left behind only when a job or worker ends or is killed (POLL-36), and
+ends every worker when its daemon exits (POLL-38).
 
 A project with no source is described once its catalog is in (POLL-15). A filter that fails leaves
 its items as they were, with a note (PLG-51). A status command declared with `api.on_status` wins

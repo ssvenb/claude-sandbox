@@ -116,9 +116,9 @@ def test_host_proxy_runs_exactly_as_long_as_the_container(sb, run_sh, short_tmp)
     [run] = calls(done, "run")
     targets = [b.split(":")[1] for b in run["HostConfig"]["Binds"]]
     assert {"/run/credential-proxy/upstream-proxy", "/run/credential-proxy/claude"} <= set(targets)
-    proxy_dirs = glob.glob(f"{short_tmp}/credential-proxy-*")
-    assert len(proxy_dirs) == 2  # upstream-proxy's, and the claude agent's
-    assert all(os.listdir(d) == ["lock"] for d in proxy_dirs), "a proxy outlived run.sh"
+    sources = [b.split(":")[0] for b in run["HostConfig"]["Binds"] if b.split(":")[1].startswith("/run/credential-proxy/")]
+    assert len(sources) == 2  # upstream-proxy's route set, and the claude agent's (CPX-01)
+    assert not any(os.path.exists(s) for s in sources), "a route set outlived its run"
 
 
 def viewed(sb, config=BASE, **env):
@@ -220,11 +220,11 @@ def test_a_hangup_cleans_up_and_leaves_the_docker_client_be(sb, run_sh, short_tm
             time.sleep(0.1)
         else:
             raise AssertionError((sb.tmp / "err").read_text())
-        proxy_dirs = glob.glob(f"{short_tmp}/credential-proxy-*")
-        assert proxy_dirs and all("proxy.pid" in os.listdir(d) for d in proxy_dirs)
+        route_sets = glob.glob(f"{sb.home}/.local/state/claude-sandbox/credproxy/runs/*/*/routes.json")
+        assert route_sets  # the run's route sets, served (CPX-01)
         os.killpg(proc.pid, signal.SIGHUP)
         assert proc.wait(timeout=30) == 128 + signal.SIGHUP, (sb.tmp / "err").read_text()
-        assert all(os.listdir(d) == ["lock"] for d in proxy_dirs)  # the stage's exit hooks stopped the proxies
+        assert not any(os.path.exists(f) for f in route_sets)  # the stage's exit hooks stopped them
         os.kill(int(started.read_text()), 0)  # the docker client is still there
     finally:
         if started.exists() and started.read_text().strip():
@@ -282,34 +282,37 @@ def test_token_auth_mints_a_token_and_mounts_it_for_the_run(sb, run_sh):
 
 def test_an_orchestrator_is_a_project_groups_run_with_a_socket_the_users_service_opens_for_it(sb, run_sh, short_tmp):
     """run.sh --group, the orchestrator plugin switched on by the role for the group: the user's
-    orchestrator service (drivers/orchestrator, started on its own, as its systemd unit starts it)
-    opens the run's socket, which the container gets read-only, and closes it with the run."""
-    root = short_tmp / "d"
+    delegation service (drivers/orchestrator, started on its own, as its systemd unit starts it, in
+    HOME's directory: ORC-59) opens the run's socket, which the container gets read-only, and closes it
+    with the run."""
     host_environment(sb.home, os.environ)  # install.sh's, which the service reads at its start (INST-90)
-    service = subprocess.Popen([REPO / "drivers/orchestrator/serve.sh", "--root", root], stdout=subprocess.PIPE, text=True,
+    root = sb.home / ".local/state/claude-sandbox/delegation"
+    service = subprocess.Popen([REPO / "drivers/orchestrator/serve.sh"], stdout=subprocess.PIPE, text=True,
                                env={**os.environ, "HOME": str(sb.home), "XDG_STATE_HOME": str(sb.tmp / "state")})
     try:
         assert "serving the delegation contract" in service.stdout.readline()
         done = run_sh("--group", "test", config={**BASE, "plugins": {**BASE["plugins"], "orchestrator": {"enabled": True, "maxSessions": 2}}},
-                      SANDBOX_DELEGATION_DIR=str(root), SOMETHING_OF_YOURS="kept")
+                      SOMETHING_OF_YOURS="kept")
         assert done.returncode == 0, done.stderr
         [run] = calls(done, "run")
         env = env_of(run)
         assert env["ENABLED_PLUGINS"] == "orchestrator"  # the project's plugins are not a group's run's
-        assert f"{root}/{env['RUN_ID']}:/run/delegation:ro" in run["HostConfig"]["Binds"]
+        [source] = [b.split(":")[0] for b in run["HostConfig"]["Binds"] if b.split(":")[1:] == ["/run/delegation", "ro"]]
+        assert os.path.dirname(source) == str(root) and os.path.basename(source).startswith(f"run-{env['RUN_ID']}-")
         assert "🗂️  Project group: test" in done.stdout and "🎼 orchestrator: up to 2 sessions at once in the project group test" in done.stdout
-        assert not (root / env["RUN_ID"]).exists() and list((root / "state").iterdir()) == []  # closed with the run
+        assert not os.path.exists(source) and list((root / "runs").iterdir()) == []  # closed with the run
         assert list(short_tmp.glob("claude-sandbox-starter-*")) == []  # and its starter's environment gone
     finally:
         service.terminate()
         service.wait(10)
-    assert not (root / "service.sock").exists()
+        service.stdout.close()
 
 
-def test_without_the_orchestrator_service_an_orchestrator_does_not_start_and_says_why(sb, run_sh, short_tmp):
-    done = run_sh("--group", "test", config={**BASE, "plugins": {"orchestrator": {"enabled": True}}},
-                  SANDBOX_DELEGATION_DIR=str(short_tmp / "none"))
+def test_without_the_orchestrator_service_an_orchestrator_does_not_start_and_says_why(sb, run_sh):
+    """ORC-63: its unit and ./install.sh named."""
+    done = run_sh("--group", "test", config={**BASE, "plugins": {"orchestrator": {"enabled": True}}})
     assert done.returncode == 1 and "the delegation service does not answer" in done.stderr
+    assert "claude-sandbox-orchestrator.service" in done.stderr and "./install.sh" in done.stderr
     assert calls(done, "run") == []
 
 
@@ -677,8 +680,9 @@ def test_the_mirrors_place_is_no_setting_whatever_run_sh_is_exported(sb, run_sh,
 def test_a_run_mounts_nothing_of_the_polling_service(sb, run_sh):
     """POLL-24: neither its socket nor its directory, nor a directory holding them, reaches a container."""
     poll = sb.home / ".local/state/claude-sandbox/poll"
-    poll.mkdir(parents=True, mode=0o700)
-    (poll / "daemon.sock").write_text("")
+    poll.mkdir(parents=True, mode=0o700, exist_ok=True)  # HOME's polling service's, where it runs (POLL-01)
+    if not (poll / "daemon.sock").exists():
+        (poll / "daemon.sock").write_text("")
     (sb.home / ".claude").mkdir()
     done = run_sh(config={**BASE, "agents": {"claude": {"homeMount": True, "auth": "tok"}}})
     assert done.returncode == 0, done.stderr

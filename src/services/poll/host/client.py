@@ -1,38 +1,40 @@
 """The polling service's client: how the driver interface (layer 5) reaches the projects' views,
-whichever driver asks. Every connection says hello first, with the client's projects directory and
-authentications file, which must be the service's (POLL-22); daemon.py says what goes over it.
+whichever driver asks, over the service interface's wire (src/services/interface/wire.py), the
+standard library alone. Every connection says hello first, with the client's settings and projects
+directories, which must be the service's (POLL-22); daemon.py says what goes over it. It never starts
+a service: the one of its systemd user unit answers (POLL-01, SVC-08).
 
-    c = Client(job=[…], hello={settings_dir, projects_dir})
-                                     the service of this user: started with the job command `job`
-                                     when none answers, and one running other code made to give way
+    c = Client(folder=None, hello={settings_dir, projects_dir})
+                                     the service of this user (its socket in `folder`, else HOME's
+                                     $HOME/.local/state/claude-sandbox/poll)
     c.get(P)                         the view as last composed (POLL-14)
     c.refresh(P, plugin=, source=)   the view, once those sources' calls ended (POLL-17)
     c.action(P, plugin, name, arg)   {done, message, result} (POLL-18)
     h = c.hold()                     a connection held open, on which
       h.want(P, plugin=, source=, seconds=)   lasts until h.close() (POLL-06, POLL-07)
-      h.subscribe(P)                 the view now; then, from `for push in h`, {project, view} each
-                                     time it changes, {project, gone: true} once its file is gone
+      h.subscribe(P)                 the view now (a stream of its own); then, from `for push in h`,
+                                     {project, view} each time it changes, {project, gone: true} once
+                                     its file is gone
 
 A refusal is Refused (the service will not serve this client, or its directory is unsafe),
 ValueError (a request it refused) or Failed (it could not be reached, or failed).
 """
 from __future__ import annotations
 
-import fcntl
+import errno
 import json
 import os
 import queue
 import socket
-import subprocess
-import sys
+import stat
 import threading
 import time
 from pathlib import Path
 
-from . import daemon
-from .daemon import Refused
+from services.interface import wire
 
-STARTING = 15  # seconds a service may take to answer
+WAIT = 10.0  # seconds the service has to answer at its socket from the first try (SVC-08)
+UNIT = "claude-sandbox-poll.service"  # its systemd user unit (service.json)
 
 
 class Failed(Exception):
@@ -43,49 +45,90 @@ class Hung(Failed):
     """It hung up before it answered."""
 
 
-ERRORS = {"Refused": Refused, "ValueError": ValueError}
+class Refused(Exception):
+    """What the service will not do: serve a client of another settings directory (POLL-22), or be
+    reached in an unsafe directory (POLL-23)."""
 
 
-def _line(op, args) -> bytes:
-    return json.dumps({"v": daemon.VERSION, "op": op, "args": args}, separators=(",", ":")).encode() + b"\n"
+def error(kind: str, message: str) -> Exception:
+    """The exception an error of the wire's `kind` is raised as."""
+    if kind == "refused":
+        return Refused(message)
+    if kind in ("failed", "timeout"):
+        return Failed(message)
+    return ValueError(message)
 
 
 def _answer(line):
     """What an answer line says: its `ok`, or its error raised."""
     if not line:
         raise Hung("it hung up")
-    answer = json.loads(line)
-    if "error" in answer:
-        error = answer["error"]
-        raise ERRORS.get(error.get("kind"), Failed)(error.get("message", ""))
-    return answer.get("ok")
+    try:
+        answer = json.loads(line)
+    except ValueError:
+        raise Failed("the polling service's answer is not JSON") from None
+    if isinstance(answer, dict) and "ok" in answer:
+        return answer["ok"]
+    err = answer.get("error") if isinstance(answer, dict) else None
+    if isinstance(err, dict):
+        raise error(str(err.get("kind")), str(err.get("message", "")))
+    raise Failed("the polling service's answer is of no form the wire gives")
+
+
+def _line(op, args) -> bytes:
+    return wire.encode({"v": wire.VERSION, "op": op, "args": args})
 
 
 def _given(**args):
     return {k: v for k, v in args.items() if v is not None}
 
 
-class Held:
-    """A connection held open: its wants and subscriptions last until it closes. What the service
-    pushes is read by iterating it."""
+def open_dir(folder) -> int:
+    """A descriptor (O_PATH) of the service's directory, once it is one only the user can reach
+    (POLL-23): Refused where it is a link, not a directory, not the user's own or open to others;
+    FileNotFoundError where it is missing."""
+    fd = os.open(folder, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        st = os.fstat(fd)
+        if stat.S_ISLNK(st.st_mode):
+            raise Refused(f"{folder} is a symbolic link: remove it")
+        if not stat.S_ISDIR(st.st_mode):
+            raise Refused(f"{folder} is not a directory: remove it")
+        if st.st_uid != os.geteuid():
+            raise Refused(f"{folder} is not yours (owner uid {st.st_uid}): remove it")
+        if st.st_mode & 0o077:
+            raise Refused(f"{folder} is open to others (mode {stat.S_IMODE(st.st_mode):04o}): chmod 700 it")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
-    def __init__(self, conn, reader):
-        self.conn, self.reader = conn, reader
+
+class Held:
+    """A connection held open: its wants last until it closes; each subscription a stream of its
+    own, which ends with it. What the service pushes is read by iterating it, which ends once the
+    service is gone."""
+
+    def __init__(self, client: "Client", conn, reader):
+        self.client, self.conn, self.reader = client, conn, reader
         self.lock = threading.Lock()  # one request at a time
         self.answers: queue.Queue = queue.Queue()
         self.pushes: queue.Queue = queue.Queue()
+        self.streams: list = []
+        self.closed = False
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
         try:
             for line in self.reader:
-                message = json.loads(line)
-                (self.answers if "ok" in message or "error" in message else self.pushes).put(line)
+                self.answers.put(line)
         except (OSError, ValueError):
             pass
         finally:
             self.answers.put(None)
             self.pushes.put(None)
+            self.reader.close()  # its descriptor goes with the socket's own
+            self.conn.close()
 
     def ask(self, op, **args):
         with self.lock:
@@ -102,7 +145,49 @@ class Held:
         return self.ask("want", project=project, **_given(plugin=plugin, source=source, seconds=seconds))
 
     def subscribe(self, project):
-        return self.ask("subscribe", project=project)
+        """The project's view; its changes pushed from then on (a connection of its own)."""
+        conn, reader = self.client._connect()
+        try:
+            conn.sendall(_line("subscribe", {"project": project}))
+            view = _answer(reader.readline())
+        except BaseException:
+            reader.close()
+            conn.close()
+            raise
+        with self.lock:
+            if self.closed:
+                reader.close()
+                conn.close()
+                raise Failed("the polling service: closed")
+            self.streams.append((conn, reader))
+        threading.Thread(target=self._stream, args=(conn, reader), daemon=True).start()
+        return view
+
+    def _stream(self, conn, reader):
+        """A subscription's events, pushed; its connection lost without the stream's end (the
+        service went), the held connection with it."""
+        ended = False
+        try:
+            for line in reader:
+                said = json.loads(line)
+                if "event" in said:
+                    self.pushes.put(json.dumps(said["event"]))
+                elif "end" in said or "error" in said:
+                    ended = True
+                    break
+        except (OSError, ValueError):
+            pass
+        finally:
+            reader.close()
+            conn.close()
+        if not ended:
+            self._hangup()
+
+    def _hangup(self):
+        try:
+            self.conn.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
     def __iter__(self):
         while (line := self.pushes.get()) is not None:
@@ -110,148 +195,91 @@ class Held:
         self.pushes.put(None)
 
     def close(self):
-        try:
-            self.conn.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-        self.conn.close()
+        with self.lock:
+            self.closed = True
+            streams, self.streams = self.streams, []
+        for conn, _ in streams:  # each reader sees its end, and closes it
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        self._hangup()
 
 
 class Client:
-    def __init__(self, folder=None, spawn=True, job=None, hello=None):
-        self.dir = Path(folder) if folder else daemon.state_dir()
+    """The polling service of this user: its socket in `folder`, else in `env`'s HOME's directory
+    (SVC-10), greeted with `hello` ({settings_dir, projects_dir}: POLL-22). `spawn` and `job` are
+    what clients took before part 4, when they started the service: taken, and left unused."""
+
+    def __init__(self, folder=None, spawn=False, job=None, hello=None, env=None):
+        self.dir = Path(folder) if folder else wire.directory("poll", env)
         self.spawn, self.job, self.hello = spawn, list(job or []), dict(hello or {})
-        self.checked = False
+        self.wait = WAIT
 
     # --- reaching it -------------------------------------------------------------------------------
 
     def _dial(self):
         """A connection to the service's socket, by its folder's descriptor (a socket's path is at
-        most 108 bytes), once the folder is one only the user can reach (POLL-23)."""
-        folder = daemon.open_dir(self.dir)
-        conn = socket.socket(socket.AF_UNIX)
-        try:
-            conn.connect(f"/proc/self/fd/{folder}/{daemon.SOCKET}")
-        except OSError:
-            conn.close()
-            raise
-        finally:
-            os.close(folder)
-        return conn
+        most 108 bytes), once the folder is one only the user can reach (POLL-23); tried for `wait`
+        seconds (SVC-08)."""
+        deadline = time.monotonic() + self.wait
+        why = ""
+        while True:
+            try:
+                folder = open_dir(self.dir)
+            except FileNotFoundError:
+                folder, why = None, "no such directory"
+            if folder is not None:
+                conn = socket.socket(socket.AF_UNIX)
+                try:
+                    conn.connect(f"/proc/self/fd/{folder}/{wire.SOCKET}")
+                    return conn
+                except OSError as e:
+                    conn.close()
+                    why = e.strerror or str(e)
+                    if e.errno not in (errno.ENOENT, errno.ECONNREFUSED, errno.EAGAIN):
+                        raise Failed(self._unreachable(why)) from None
+                finally:
+                    os.close(folder)
+            if time.monotonic() >= deadline:
+                raise Failed(self._unreachable(why))
+            time.sleep(0.2)
 
-    def _greet(self, conn):
-        """(The connection's reader, what the service said) once it said hello; the connection
-        closed where it did not."""
-        try:
-            conn.sendall(_line("hello", self.hello))
-            reader = conn.makefile("rb")
-            return reader, _answer(reader.readline())
-        except BaseException:
-            conn.close()
-            raise
+    def _unreachable(self, why: str) -> str:
+        return (f"the polling service does not answer at {self.dir / wire.SOCKET} ({why}): "
+                f"see systemctl --user status {UNIT}")
 
     def _connect(self):
-        """A greeted connection to a service of this code, and its reader: the one there, or one started now."""
-        if self.checked or not self.spawn:
-            try:
-                conn = self._dial()
-            except OSError:
-                if not self.spawn:
-                    raise Failed(f"no polling service answers in {self.dir}") from None
-            else:
-                return conn, self._greet(conn)[0]
-        os.close(daemon.open_dir(self.dir, create=True))
-        with open(self.dir / "daemon.lock", "w") as lock:  # one client at a time starts or replaces it
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            try:
-                conn = self._dial()
-                _, theirs = self._greet(conn)
-                conn.close()
-                if theirs.get("stamp") != daemon.stamp():  # other code than this (an update): it makes way
-                    self._leave()
-                    raise ConnectionRefusedError
-            except (OSError, Hung):
-                self._start()
-            self.checked = True
-        conn = self._dial()
-        return conn, self._greet(conn)[0]
-
-    def _leave(self):
-        """Has the service there leave, and waits until it has."""
+        """A greeted connection and its reader. Failed where it cannot be reached."""
         try:
             conn = self._dial()
-            self._ask(conn, self._greet(conn)[0], "shutdown", {})
-        except (OSError, Failed, ValueError):  # gone already, or as it answered (a refusal: not ours to stop)
-            pass
-        for _ in range(STARTING * 20):
-            try:
-                self._dial().close()
-            except OSError:
-                return
-            time.sleep(0.05)
-        raise Failed("the polling service of another version does not make way")
+        except OSError as e:
+            raise Failed(self._unreachable(e.strerror or str(e))) from None
+        reader = conn.makefile("rb")
+        try:
+            conn.sendall(_line("hello", self.hello))
+            _answer(reader.readline())
+        except OSError as e:
+            reader.close()
+            conn.close()
+            raise Failed(f"the polling service: {e}") from None
+        except BaseException:
+            reader.close()
+            conn.close()
+            raise
+        return conn, reader
 
-    def _start(self):
-        """A service of its own process, which outlives this one: in a session of its own (under
-        systemd, a scope of its own), and what it says in its folder's log."""
-        if not self.job:
-            raise Failed("no polling service answers, and this client has no job command to start one with")
-        with open(self.dir / "daemon.log", "ab") as log:
-            at = log.tell()
-            started = subprocess.Popen(self._prefix() + self._command([str(Path(daemon.__file__).resolve()), str(self.dir), *self.job]),
-                                       cwd=Path.home(), start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-        threading.Thread(target=started.wait, daemon=True).start()  # one that leaves while we run is not left a zombie
-        for _ in range(STARTING * 20):
-            try:
-                self._dial().close()
-                return
-            except OSError:
-                if started.poll() is not None:  # it gave up: what it said, rather than a wait
-                    break
-                time.sleep(0.05)
-        with open(self.dir / "daemon.log", "rb") as log:
-            log.seek(at)
-            said = log.read().decode(errors="replace").strip().splitlines()
-        where = f"see {self.dir / 'daemon.log'}"
-        raise Failed(f"the polling service did not start: {f'{said[-1]} ({where})' if said else where}")
-
-    def _prefix(self):
-        """What starts it outside this process's unit (a driver's: the session daemon's scope)."""
-        return []
-
-    def _command(self, script):
-        """What runs the service's `script` (its path and arguments): this Python."""
-        return [sys.executable, *script]
-
-    @staticmethod
-    def _ask(conn, reader, op, args):
+    def call(self, op, **args):
+        """Op `op` on a connection of its own: its result."""
+        conn, reader = self._connect()
         try:
             conn.sendall(_line(op, args))
             return _answer(reader.readline())
+        except OSError as e:
+            raise Failed(f"the polling service: {e}") from None
         finally:
+            reader.close()
             conn.close()
-
-    def _reach(self, ask):
-        """What `ask` makes of a greeted connection. A service that went as it was asked (it was
-        killed, or left that moment) is asked once more, which starts a new one."""
-        for again in (True, False):
-            try:
-                conn, reader = self._connect()
-            except OSError as e:
-                raise Failed(f"the polling service: {e}") from None
-            try:
-                return ask(conn, reader)
-            except (OSError, Hung) as e:
-                conn.close()
-                self.checked = False
-                if not (again and self.spawn):
-                    raise Failed(f"the polling service: {e}") from None
-            except BaseException:
-                conn.close()
-                raise
-
-    def call(self, op, **args):
-        return self._reach(lambda conn, reader: self._ask(conn, reader, op, args))
 
     # --- what it is asked --------------------------------------------------------------------------
 
@@ -265,9 +293,5 @@ class Client:
         return self.call("action", project=project, plugin=plugin, name=name, arg=arg)
 
     def hold(self) -> Held:
-        return self._reach(lambda conn, reader: Held(conn, reader))
-
-    def shutdown(self):
-        """Has the service leave; the next request starts one anew, with no views (POLL-20)."""
-        self._leave()
-        self.checked = False
+        conn, reader = self._connect()
+        return Held(self, conn, reader)

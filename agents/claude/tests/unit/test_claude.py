@@ -2,6 +2,7 @@
 (seeding, launch, resume)."""
 import glob
 import json
+import re
 import os
 import shutil
 import signal
@@ -133,7 +134,7 @@ class Routes:
         self.routes = None
 
     def __call__(self, stage):
-        [found] = glob.glob(f"{stage.env['TMPDIR']}/credential-proxy-*/routes.json")
+        [found] = glob.glob(f"{stage.env['HOME']}/.local/state/claude-sandbox/credproxy/runs/*/*/routes.json")  # the run's route set (CPX-01)
         self.routes = json.loads(open(found).read())
 
 
@@ -174,7 +175,7 @@ def test_claude_token_stays_on_the_host_behind_the_proxy(proxied):
     assert anthropic["stream"] and not anthropic["brief"]
     # An entry that is not there stops the start, saying so.
     died = claude(sb, CLAUDE_HOME_MOUNT="0", CLAUDE_AUTH="nobody", SANDBOX_SETTINGS_DIR=file.parent) \
-        .dies("❌ Agent 'claude': the proxy exited during startup")
+        .dies("❌ Agent 'claude': the routes cannot be served")
     assert "has no authentication of that name" in died.err
 
 
@@ -276,7 +277,7 @@ def test_claude_home_mounts_a_copy_per_run_not_the_host_config(sb, claude_home):
     run = claude(sb, routes=True).ok()
     copy = sb.home / COPY
     assert run.mounts[0] == f"{copy}:/home/node/.claude"
-    assert run.mounts[1].endswith("/sockets/sandbox:/run/credential-proxy/claude:ro")
+    assert re.search(r"/claude-[0-9a-f]{8}/sandbox:/run/credential-proxy/claude:ro$", run.mounts[1]), run.mounts[1]  # its route set's (CPX-01)
     assert run.env == PLACEHOLDER  # your login, through the proxy
     [anthropic] = proxy_routes(sb, run)
     assert anthropic["auth"]["options"] == {"source": "login", "credentials": str(claude_home / ".credentials.json")}
@@ -289,7 +290,7 @@ def test_claude_home_mounts_a_copy_per_run_not_the_host_config(sb, claude_home):
 
 def test_claude_home_without_a_login_stops_the_start(sb, claude_home):
     (claude_home / ".credentials.json").write_text(json.dumps({"mcpOAuth": {}}))
-    died = claude(sb).dies("❌ Agent 'claude': the proxy exited during startup")
+    died = claude(sb).dies("❌ Agent 'claude': the routes cannot be served")
     assert "there is no Claude login in" in died.err
 
 

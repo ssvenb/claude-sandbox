@@ -45,7 +45,8 @@ from services.sandbox.host.stage import ENDING, Stage, with_python
 from . import BRANCH, RUN_ID, stages
 from .credentials import RunCredentials, service_run
 from . import plugin_data
-from .plugin_data import RunAgent, RunPluginData
+from .plugin_data import RunAgent, RunCredentialProxy, RunPluginData
+from .delegation import RunDelegation
 from .auth import apply_auth
 from . import scopes
 from .config import (apply_settings, declared, keep_service_run, load_project, check_repo, pin, project_file, projects_dir, read_picked, read_pinned,
@@ -330,7 +331,7 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env) -> int:
     # (SBX-01, SEC-29). Their exit hooks run there once the container is gone, however the run ends
     # (a refusal, a signal: PLG-41), before the run is closed on the other services.
     stage = Stage(stage_env)
-    credentials = data = agent_service = staged = None
+    credentials = data = agent_service = proxy_service = staged = delegating = None
     try:
         from . import views  # the jobs' command (views.JOB): views.py uses this module
         # Its id on the services: its RUN_ID, and its project, project group or directory (INST-01), kept
@@ -354,6 +355,12 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env) -> int:
         # And on the agent service: what its plugins say for its agent and the agent's home copy (AGS-01, AGS-02).
         agent_service = RunAgent(stage, run)
         agent_service.open()
+        # And on the credential proxy: its plugins' and agent's route sets (CPX-01), their providers as jobs (CPX-03).
+        proxy_service = RunCredentialProxy(stage, run, views.JOB)
+        proxy_service.open()
+        # And on the delegation service where it answers (ORC-61, ORC-215): its plugins may ask it for the run's socket.
+        delegating = RunDelegation(stage.env, run)
+        delegating.open()
         # The mirrors of runs that are over, before any hook (MIR-11); then the run's hooks, in its job.
         stages.sweep(stage.env)
         staged.go()
@@ -413,7 +420,7 @@ def _run_staged(opts, project, agent, enabled, names, env, stage_env) -> int:
         finally:
             if credentials is not None:
                 credentials.close()
-            for service in (data, agent_service):
+            for service in (data, agent_service, proxy_service, delegating):
                 if service is not None:
                     service.close()
 

@@ -58,12 +58,13 @@ has the web UI's service listen on HOST without a login, and a later run without
 on loopback, with its login). `install.sh` never runs `install-host.sh`: it names what is missing,
 with the command. Where NAME has no
 systemd user session (the web UI a system service, say), add `--checkout DIR` (NAME's checkout):
-it registers as system units run as NAME the units the drivers declare may run as one (the
-orchestrator service), which `install.sh` cannot.
+it registers as system units run as NAME the units a driver declares may run as one, which
+`install.sh` cannot. The orchestrator's delegation service is a user unit alone: a system unit of
+it an older `install-host.sh` registered is stopped, disabled and removed.
 
 `install.sh` also writes `~/.config/claude-sandbox/environment` (yours alone) from the shell you run it
 in: its `PATH`, and `SANDBOX_SETTINGS_DIR` (the directory of the sandbox's settings, projects and
-authentications; default `~/.config/claude-sandbox`) and `SANDBOX_DELEGATION_DIR` where set. The web UI's server, the orchestrator service and the session daemon take those from it
+authentications; default `~/.config/claude-sandbox`) where set. The web UI's server, the orchestrator service and the session daemon take those from it
 whoever starts them, and refuse to start without it: run `./install.sh` again after changing them.
 `run.sh` in a terminal reads no such file: its runs take that terminal's environment.
 

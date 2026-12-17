@@ -1,9 +1,11 @@
 """Acceptance tests of REQUIREMENTS.md › Polling service (POLL-03..POLL-30), the polling service's part
 of › Plugins › The plugin interface (PLG-17, PLG-24, PLG-26, PLG-31, PLG-32, PLG-40, PLG-50, PLG-51)
-and SECURITY.md › Polling service (POLL-22, POLL-23, SEC-44..SEC-46).
+and SECURITY.md › Polling service (POLL-22, SEC-44..SEC-46). Part 4's POLL-01, POLL-10, POLL-23 and
+POLL-31..POLL-38: src/services/tests/acceptance/test_poll_service.py.
 
 Through the polling service as a driver reaches it: the driver interface's client (views.connect()),
-which starts the service of its own process with the driver interface's job command, and its
+on HOME's daemon started as its unit starts it where the checkout has the unit (POLL-01; else the
+client starts it of its own process with the driver interface's job command, as before), and its
 requests (`get`, `subscribe`, `want`, `refresh`, `action`); the plugins are plugin.py ones of the
 test's own beside the repo's, enabled in project "project"'s configuration. What a plugin's code
 did, it writes to a folder of the test's (`marks`)."""
@@ -11,9 +13,7 @@ import json
 import os
 import shutil
 import socket
-import stat
-import subprocess
-import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -67,8 +67,16 @@ def until(check, timeout=15.0, every=0.1):
     raise AssertionError(f"never came to be (last: {last!r})")
 
 
+def as_unit() -> bool:
+    """Whether the checkout has the polling service as a systemd user unit (POLL-01, part 4 of the
+    services' redesign): then HOME's daemon, which the services' autouse fixture starts as its unit
+    does (acceptance/services.py), serves the driver interface's client, which starts none (SVC-08);
+    else the client starts one of its own process, as before."""
+    return (REPO / "src/services/poll/service.json").is_file()
+
+
 @pytest.fixture
-def poll(sb, short_tmp, monkeypatch):
+def poll(sb, short_tmp, monkeypatch, credentials_service):
     """`.plugin(name, code, priority)` a plugin.py plugin (its code after PRELUDE, formatted with
     `marks`); `.lister(name, seconds)` a LISTER; `.start(plugins=[…], **config)` the project's
     configuration with those plugins enabled and a client of the polling service (started on its
@@ -81,7 +89,9 @@ def poll(sb, short_tmp, monkeypatch):
     for p in (REPO / "plugins").iterdir():
         if (p / "plugin.json").is_file():
             shutil.copytree(p, root / p.name, ignore=shutil.ignore_patterns("tests", "__pycache__", "node_modules"))
-    sb.own_checkout(plugins_dir=root)
+    made = sb.own_checkout(plugins_dir=root)
+    if credentials_service is not None:  # HOME's services run from the test's checkout (SEC-28)
+        credentials_service.root = made.root
     marks = sb.tmp / "marks"
     marks.mkdir()
     # The settings directory (SET-31): projects/project.json, auth.json, and where sb.config writes the
@@ -139,7 +149,16 @@ def poll(sb, short_tmp, monkeypatch):
             for name, value in sb._env({}).items():
                 monkeypatch.setenv(name, value)
             host_environment(sb.home, sb._env({}))
-            c = views.connect(folder or Poll.folder)
+            if as_unit() and credentials_service is not None:
+                # HOME's polling daemon started again now, as its unit starts it: with the environment
+                # the test made by now (os.environ, as a client starting it gave it before) and the
+                # environment file just written, whose settings directory it serves (INST-90, POLL-22).
+                from acceptance.services import POLL, Daemon
+                if credentials_service.poll is not None:
+                    credentials_service.poll.stop()
+                credentials_service.poll = Daemon(sb.home, dict(os.environ), name=POLL[1], root=credentials_service.root,
+                                                  folder=POLL[0]).start()
+            c = views.connect() if as_unit() else views.connect(folder or Poll.folder)
             started.append(c)
             return c
 
@@ -157,7 +176,11 @@ def poll(sb, short_tmp, monkeypatch):
             return [line.split()[2] for line in Poll.log() if line.startswith(f"call {plugin} ")]
 
     Poll.marks, Poll.root, Poll.sb = marks, root, sb
+    if as_unit():  # HOME's daemon's directory, whatever XDG_STATE_HOME says (POLL-23)
+        Poll.folder = sb.home / ".local/state/claude-sandbox/poll"
     yield Poll
+    if as_unit():
+        return  # HOME's daemon, stopped with the test by the services' autouse fixture
     for c in started:
         c.spawn = False
         try:
@@ -314,24 +337,7 @@ def test_POLL_06_a_want_naming_neither_wants_every_source_and_one_without_an_int
     assert rate(poll, "b", 5) == 0, poll.log()
 
 
-# --- POLL-10, POLL-11: a process of its own, killed with what it started -----------------------------
-
-def test_POLL_10_each_catalog_and_each_call_runs_in_a_process_of_its_own(poll):
-    """POLL-10: the catalog (register) and two calls of a source each ran in another process."""
-    poll.plugin("a", LISTER.format(name="a", seconds=3600) + '''
-def register(api, _register=register):
-    mark("catalog " + str(os.getpid()))
-    _register(api)
-''')
-    c = poll.start(["a"])
-    c.refresh(poll.project)
-    c.refresh(poll.project)
-    catalogs = [line.split()[1] for line in poll.log() if line.startswith("catalog ")]
-    calls = poll.calls("a")
-    assert len(calls) >= 2 and catalogs
-    pids = [*catalogs[:1], *calls[:2]]
-    assert len(set(pids)) == len(pids), poll.log()
-
+# --- POLL-11: killed with what it started (POLL-10's job workers: src/services/tests/acceptance/test_poll_service.py)
 
 def test_POLL_11_a_call_past_its_timeout_is_killed_with_every_process_it_started(poll):
     """POLL-11 (POLL-12): a source of timeout 1 s that started a process and sleeps: once the
@@ -619,7 +625,14 @@ def test_POLL_22_a_client_of_another_settings_directory_is_refused_naming_both_a
     assert str(mine) in str(refused.value) and str(theirs) in str(refused.value), str(refused.value)
     # The connection ends with the refusal: a request after it is answered by no one.
     conn = socket.socket(socket.AF_UNIX)
-    conn.connect(str(poll.folder / "daemon.sock"))
+    # Through a short link to its folder: AF_UNIX paths are capped near 108 bytes, and HOME's is deep.
+    link = Path(tempfile.mkdtemp(prefix="w-", dir="/tmp")) / "d"
+    link.symlink_to(poll.folder)
+    try:
+        conn.connect(str(link / "daemon.sock"))
+    finally:
+        link.unlink()
+        link.parent.rmdir()
     conn.settimeout(10)
     reader = conn.makefile("rb")
     conn.sendall(json.dumps({"v": 1, "op": "hello", "args": views.identity(other_env)}).encode() + b"\n")
@@ -629,6 +642,7 @@ def test_POLL_22_a_client_of_another_settings_directory_is_refused_naming_both_a
     except OSError:
         pass
     assert ended(reader)
+    reader.close()  # the socket's descriptor goes once its file is closed too
     conn.close()
 
 
@@ -799,47 +813,7 @@ def register(api):
     assert any("'a'" in n and "'s'" in n for n in view["notes"]), view["notes"]
 
 
-# --- SECURITY.md: POLL-23, SEC-44..SEC-46 ----------------------------------------------------------------
-
-def test_POLL_23_the_socket_is_0600_in_a_0700_directory_under_XDG_STATE_HOME(poll, short_tmp, monkeypatch):
-    """POLL-23: started by a client with no folder of its own: its socket is
-    $XDG_STATE_HOME/claude-sandbox/poll/daemon.sock, mode 0600, its directory 0700."""
-    state = short_tmp / "st"
-    poll.sb.env["XDG_STATE_HOME"] = str(state)
-    poll.lister("a")
-    poll.folder = state / "claude-sandbox/poll"
-    c = poll.start(["a"])
-    c.get(poll.project)
-    folder = state / "claude-sandbox/poll"
-    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-    socks = [p for p in folder.iterdir() if stat.S_ISSOCK(p.lstat().st_mode)]
-    assert socks and all(stat.S_IMODE(s.lstat().st_mode) == 0o600 for s in socks), socks
-
-
-def unsafe_folder(kind, tmp):
-    folder = tmp / "poll"
-    if kind == "link":
-        (tmp / "real").mkdir(mode=0o700)
-        folder.symlink_to(tmp / "real")
-    elif kind == "file":
-        folder.write_text("")
-    else:
-        folder.mkdir()
-        folder.chmod(0o750 if kind == "group" else 0o707)
-    return folder
-
-
-@pytest.mark.parametrize("kind, what", [("link", "link"), ("file", "not a directory"), ("group", "open"), ("others", "open")])
-def test_POLL_23_the_service_refuses_to_start_in_an_unsafe_directory_naming_it_with_exit_status_1(short_tmp, kind, what):
-    """POLL-23: the service's directory a link, not a directory, or open to others: it does not
-    start, names the directory and what is wrong, exit status 1."""
-    folder = unsafe_folder(kind, short_tmp)
-    done = subprocess.run([sys.executable, str(REPO / "src/services/poll/host/daemon.py"), str(folder), *views.JOB],
-                          capture_output=True, text=True, timeout=30, env={**os.environ, "SANDBOX_POLL_IDLE": "1"})
-    assert done.returncode == 1, done
-    assert str(folder) in done.stderr and what in done.stderr.lower(), done.stderr
-    assert not (short_tmp / "real/daemon.sock").exists()
-
+# --- SECURITY.md: SEC-44..SEC-46 (POLL-23: src/services/tests/acceptance/test_poll_service.py) ----------------------------------------------------------------
 
 def test_SEC_44_a_request_line_over_1_MiB_is_refused_and_the_connection_ended(poll):
     """SEC-44: a greeted client sends a line of more than 1 MiB: refused, its connection ended."""
@@ -847,7 +821,14 @@ def test_SEC_44_a_request_line_over_1_MiB_is_refused_and_the_connection_ended(po
     c = poll.start(["a"])
     c.get(poll.project)
     conn = socket.socket(socket.AF_UNIX)
-    conn.connect(str(poll.folder / "daemon.sock"))
+    # Through a short link to its folder: AF_UNIX paths are capped near 108 bytes, and HOME's is deep.
+    link = Path(tempfile.mkdtemp(prefix="w-", dir="/tmp")) / "d"
+    link.symlink_to(poll.folder)
+    try:
+        conn.connect(str(link / "daemon.sock"))
+    finally:
+        link.unlink()
+        link.parent.rmdir()
     conn.settimeout(20)
     reader = conn.makefile("rb")
     conn.sendall(json.dumps({"v": 1, "op": "hello", "args": views.identity()}).encode() + b"\n")
@@ -864,6 +845,7 @@ def test_SEC_44_a_request_line_over_1_MiB_is_refused_and_the_connection_ended(po
     except OSError:
         pass
     assert ended(reader)
+    reader.close()  # the socket's descriptor goes once its file is closed too
     conn.close()
 
 

@@ -261,7 +261,7 @@
 (clause ORC-184@531bd2db1c52 (and create shape-ok in-group (not forge-ok)) (request refused) (branch-op none))
 (clause ORC-184@531bd2db1c52 (and merge shape-ok in-group (not forge-ok)) (request refused) (merge-op none))
 (clause ORC-185@98dd7738cb6e (and merge shape-ok (not number-ok)) (request refused) (merge-op none))
-(not-modelled ORC-215@8c8a727f7f70 "which callers may call the service's ops and the kind a refusal carries: every request of the model arrives on the run's socket, whose refusals are ORC-159's")
+(not-modelled ORC-215@8d7c73f7df9f "which callers may call the service's ops and the kind a refusal carries: every request of the model arrives on the run's socket, whose refusals are ORC-159's")
 
 ; --- › Sessions it starts -----------------------------------------------------------------------------
 

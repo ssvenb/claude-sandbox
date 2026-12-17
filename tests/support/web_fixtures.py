@@ -15,13 +15,12 @@ from support.harness import REPO, host_environment
 sys.path.insert(0, str(REPO / "drivers/web"))
 from domain import sessions, state
 from infra import paths
-from support.poll import leave
 from support.web import STUB, UI, build_ui, vscode_engine  # noqa: F401
 
 from interfaces.driver.host import runs
 from interfaces.driver.host import sessions as held
 from services.sandbox.host import daemon as session_daemon_
-from acceptance.services import SANDBOX, prepare, service_daemon
+from acceptance.services import POLL, SANDBOX, prepare, service_daemon
 
 
 @pytest.fixture(scope="session")
@@ -47,6 +46,8 @@ def ui(tmp_path, ui_dist):
     host_environment(tmp_path, env)
     # The sandbox service's daemon (the session daemon) of this HOME, as its unit has it answer (INST-142).
     sandbox = service_daemon(tmp_path, SANDBOX, env)
+    # And its polling service, as its unit has it answer (POLL-01: no client starts one).
+    polling = service_daemon(tmp_path, POLL, env)
     proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", listing,
                              ], stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
@@ -78,9 +79,9 @@ def ui(tmp_path, ui_dist):
     proc.terminate()
     proc.wait(5)
     # The session daemon and the polling service outlive the server, as they should: this test's go with the test.
-    if sandbox is not None:
-        sandbox.stop()
-    leave(env)
+    for daemon in (sandbox, polling):
+        if daemon is not None:
+            daemon.stop()
 
 
 @pytest.fixture

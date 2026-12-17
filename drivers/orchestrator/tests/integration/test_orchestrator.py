@@ -38,20 +38,25 @@ def world(tmp_path, short_tmp, monkeypatch):
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
     monkeypatch.setenv("CLAUDE_SANDBOX_BROKER", "")
     monkeypatch.setenv("SANDBOX_SESSIONS_IDLE", "30")
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # the session daemon's, with its environment file
-    host_environment(tmp_path / "home", os.environ)
+    home = short_tmp / "h"  # short: the run's socket is under it
+    monkeypatch.setenv("HOME", str(home))  # the session daemon's and the delegation service's, with its environment file
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    host_environment(home, os.environ)
     monkeypatch.setattr(sessions.runs, "command", lambda: [sys.executable, str(STUB)])  # a run: the stand-in
     # HOME's session daemon: the sandbox service's, as its unit has it answer (INST-142).
-    daemon = service_daemon(tmp_path / "home", SANDBOX, dict(os.environ))
+    daemon = service_daemon(home, SANDBOX, dict(os.environ))
     held = sessions.connect()
     env = {**os.environ, "SANDBOX_SETTINGS_DIR": str(tmp_path),  # projects/, roles.json, settings.json, groups/ (SET-31)
            "STUB_BOOT": "0.01", "STUB_DIR": str(tmp_path)}
-    service = main.Service(held, short_tmp)
-    control = main.Control(str(short_tmp / delegation.SERVICE), service)
-    threading.Thread(target=control.serve_forever, daemon=True).start()
-    opened = delegation.ask_service("open", {"run_id": "abc123", "group": "work", "role": "lead", "owner_pid": os.getpid(),
-                                             "max_sessions": 1, "roles": [], "env": env},
-                                    {"SANDBOX_DELEGATION_DIR": str(short_tmp)})
+    # HOME's delegation service, in this process (the stand-in run's command holds in it), the run
+    # opened on it by the driver and its socket served (ORC-61, ORC-215).
+    service = main.service(held)
+    service.start(dict(os.environ))
+    serving = threading.Thread(target=service.serve, daemon=True)
+    serving.start()
+    driver = delegation.Delegation(None, dict(os.environ))
+    driver.open_run("abc123", os.getpid(), {**env, "SANDBOX_GROUP": "work", "SANDBOX_ROLE": "lead"}, starter=env)
+    opened = driver.delegation_serve(run="abc123", max_sessions=1, roles=[])
     mcp = subprocess.Popen([sys.executable, str(REPO / "plugins/orchestrator/bin/orchestrator-mcp")], stdin=subprocess.PIPE,
                            stdout=subprocess.PIPE, text=True, env={**os.environ, "SANDBOX_LIB": str(REPO / "src"),
                                                                     "DELEGATION_DIR": opened["dir"]})
@@ -84,9 +89,9 @@ def world(tmp_path, short_tmp, monkeypatch):
     yield world
     mcp.stdin.close()
     mcp.wait(10)
-    delegation.ask_service("close", {"run_id": "abc123"}, {"SANDBOX_DELEGATION_DIR": str(short_tmp)})
-    control.shutdown()
-    control.server_close()
+    driver.close_run("abc123")
+    service.stop()
+    serving.join(10)
     try:
         for s in held.list():
             held.remove(s["id"])
@@ -109,7 +114,7 @@ def test_an_orchestrator_starts_a_session_reads_it_answers_its_question_and_stop
     assert (group["projects"], [r["name"] for r in group["roles"]], group["max"]) == (["app"], ["coder"], 1)
 
     refusal, failed = world.tool("start_session", project="blog", role="coder", task="x")
-    assert failed and refusal == "Refused (forbidden): 'blog' is not a project of the group 'work'"
+    assert failed and refusal == "Refused (refused): 'blog' is not a project of the group 'work'"
     started, _ = world.tool("start_session", project="app", role="coder", task="ask which database")
     sid = started["id"]
     # The session daemon's like any other session: the dashboard and run.sh --list see whose it is.
@@ -351,33 +356,38 @@ def serve(home, **env):
                             env={**os.environ, "HOME": str(home), "XDG_STATE_HOME": str(home / "state"), **env})
 
 
-def test_the_service_serves_where_the_environment_file_says_over_its_own(tmp_path, short_tmp):
-    host_environment(tmp_path, {"PATH": os.environ["PATH"], "SANDBOX_DELEGATION_DIR": str(short_tmp / "theirs")})
-    proc = serve(tmp_path, SANDBOX_DELEGATION_DIR=str(short_tmp / "inherited"))
+def test_the_service_serves_in_homes_directory_whatever_the_environment_file_or_its_own_says(short_tmp):
+    """ORC-59: SANDBOX_DELEGATION_DIR, in the file or inherited, names nothing of it."""
+    home = short_tmp / "h"
+    host_environment(home, {"PATH": os.environ["PATH"], "SANDBOX_DELEGATION_DIR": str(short_tmp / "theirs")})
+    proc = serve(home, SANDBOX_DELEGATION_DIR=str(short_tmp / "inherited"))
     try:
-        assert proc.stdout.readline() == f"orchestrator: serving the delegation contract at {short_tmp / 'theirs' / delegation.SERVICE}\n"
-        assert not (short_tmp / "inherited").exists()
+        socket_ = home / ".local/state/claude-sandbox/delegation/daemon.sock"
+        assert proc.stdout.readline().endswith(f"serving the delegation contract at {socket_}\n")
+        assert not (short_tmp / "inherited").exists() and not (short_tmp / "theirs").exists()
     finally:
         proc.terminate()
         proc.wait(10)
+        proc.stdout.close()
+        proc.stderr.close()
 
 
 @pytest.mark.parametrize("unsafe", ["missing", "link", "writable"])
-def test_the_service_refuses_to_start_without_a_safe_environment_file_naming_it(tmp_path, short_tmp, unsafe):
+def test_the_service_refuses_to_start_without_a_safe_environment_file_naming_it(tmp_path, unsafe):
     file = tmp_path / ".config/claude-sandbox/environment"
     if unsafe != "missing":
-        real = host_environment(tmp_path / "elsewhere", {"PATH": os.environ["PATH"], "SANDBOX_DELEGATION_DIR": str(short_tmp)})
+        real = host_environment(tmp_path / "elsewhere", {"PATH": os.environ["PATH"]})
         file.parent.mkdir(parents=True)
         if unsafe == "link":
             file.symlink_to(real)
         else:
             file.write_text(real.read_text())
             file.chmod(0o660)
-    proc = serve(tmp_path, SANDBOX_DELEGATION_DIR=str(short_tmp))
+    proc = serve(tmp_path)
     out, err = proc.communicate(timeout=30)
     assert proc.returncode == 1 and out == ""
-    assert err.startswith(f"❌ orchestrator: {file}") and "./install.sh" in err
-    assert not (short_tmp / delegation.SERVICE).exists()
+    assert err.startswith(f"❌ the delegation service: {file}") and "./install.sh" in err
+    assert not (tmp_path / ".local/state/claude-sandbox/delegation/daemon.sock").exists()
 
 
 def test_a_read_says_the_status_its_events_were_in_though_the_session_asks_its_question_during_it(world, monkeypatch):

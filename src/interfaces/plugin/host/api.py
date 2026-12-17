@@ -587,7 +587,11 @@ class View:
     def data(self) -> Data:
         """The plugin's entries in the plugin data service, as its polling job (`plugin:<name>`):
         those of every run, naming the run, and its own (PLG-53, DATA-05)."""
-        return Data(lambda: PluginData(sign(f"plugin:{self.name}", self.env), self.env))
+        return Data(lambda: PluginData(self._token(), self.env))
+
+    def _token(self) -> str:
+        """Its polling job's token: the one the job runner handed it (SVC-45), else signed anew."""
+        return own_token(self.env) or sign(f"plugin:{self.name}", self.env)
 
     def token(self, kind: str, which: str = "repo", note: bool = True) -> str | None:
         """A token of the authentication type `kind` for the project's configuration without a role,
@@ -597,7 +601,7 @@ class View:
         if which not in WHICH:
             raise ValueError(f"a token is one of {', '.join(WHICH)}, not {which!r}")
         try:
-            said = Credentials(sign(f"plugin:{self.name}", self.env), self.env).answer(kind, which, self.project, self.job)
+            said = Credentials(self._token(), self.env).answer(kind, which, self.project, self.job)
             token, why = said["token"], said.get("why") or ""
         except ServiceError as e:
             token, why = None, TokenError(self.name, e.message).reason

@@ -252,24 +252,21 @@ def test_dev_server_demo_takes_the_upstream_routes_meant_for_it_and_the_sandbox_
         {**route, "name": "demo", "containers": "siblings", "containerEnv": {"API_URL": "demo"}}]}}})
     docker = sb.docker(ports=PORTS)
     docker.running("sandbox-abc123")
-    try:
-        s = hosted("upstream-proxy dev-server", TMPDIR=str(short_tmp))
-        until(lambda: published(sb), "the demo")
-        [proxy_dir] = short_tmp.glob("credential-proxy-*")
-        routes = [(proxy_dir / f"sockets/{side}/routes").read_text() for side in ("sandbox", "siblings")]
-        s.finish()
-    finally:
-        for pid_file in short_tmp.glob("credential-proxy-*/proxy.pid"):
-            os.kill(int(pid_file.read_text()), signal.SIGKILL)
+    s = hosted("upstream-proxy dev-server", TMPDIR=str(short_tmp))
+    until(lambda: published(sb), "the demo")
+    # The run's route set in the credential proxy (CPX-01).
+    [proxy_dir] = (sb.home / ".local/state/claude-sandbox/credproxy/runs").glob("*/upstream-proxy-*")
+    routes = [(proxy_dir / f"{side}/routes").read_text() for side in ("sandbox", "siblings")]
+    s.finish()
     [create] = docker.created()
     assert (passed(s)["API_URL"], env_of(create)["API_URL"]) == ("agent", "demo")
     # The sandbox's /workspace mirrored on this machine, which the demo serves: the core's, no other plugin's.
     mirror = sb.home / ".agent-workspaces/repo-20260102-abc123"
-    assert mounts(s) == [f"mount:ro:/run/credential-proxy/upstream-proxy:{proxy_dir}/sockets/sandbox", f"mount:rw:/workspace:{mirror}"]
-    assert f"{proxy_dir}/sockets/siblings:/run/credential-proxy/upstream-proxy:ro" in binds(create)
+    assert mounts(s) == [f"mount:ro:/run/credential-proxy/upstream-proxy:{proxy_dir}/sandbox", f"mount:rw:/workspace:{mirror}"]
+    assert f"{proxy_dir}/siblings:/run/credential-proxy/upstream-proxy:ro" in binds(create)
     # Which port is which socket: the routes file beside them, each side its own.
     assert routes == ["18080 agent 1\n", "18080 demo 1\n"]
-    assert not any("sockets/sandbox" in a for a in binds(create))
+    assert not any(f"{proxy_dir}/sandbox" in a for a in binds(create))
     assert env_of(create)["DEMO_SERVER_PLUGINS"] == "upstream-proxy"
 
 
@@ -297,8 +294,6 @@ def test_dev_server_demo_hands_its_env_to_docker_on_no_command_line(sb, hosted, 
         s.finish()
     finally:
         subprocess.Popen.__init__ = real_popen
-        for pid_file in short_tmp.glob("credential-proxy-*/proxy.pid"):
-            os.kill(int(pid_file.read_text()), signal.SIGKILL)
     [create] = docker.created()
     assert env_of(create)["API_KEY"] == "s3cret-value"  # it got there
     assert any("sandbox_docker.py run" in a for a in seen)  # the log saw the calls

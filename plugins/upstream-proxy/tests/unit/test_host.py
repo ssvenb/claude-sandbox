@@ -1,10 +1,9 @@
 """plugins/upstream-proxy/plugin.py: the project's routes, served by the core credential proxy
-(src/services/credproxy/host/serve.py): the proxy it starts, shares and sweeps, and what it hands the sandbox."""
+(src/services/credproxy/host/serve.py) as a route set of the run's own (CPX-01, UPX-24), and what it
+hands the sandbox."""
 import glob
 import importlib.util
 import json
-import os
-import signal
 import subprocess
 
 import pytest
@@ -14,19 +13,21 @@ from support.harness import REPO
 
 @pytest.fixture
 def proxy_sb(sb, short_tmp):
-    """The credential proxy's shared dirs live under TMPDIR; keep them away from any real sandbox's."""
     sb.env["TMPDIR"] = str(short_tmp)
     sb.env["SANDBOX_SETTINGS_DIR"] = str(sb.tmp)  # auth.json, and the sandbox's files sb.config writes (AUTH-01)
-    yield sb
-    for pid_file in glob.glob(f"{short_tmp}/credential-proxy-*/proxy.pid"):
-        try:
-            os.kill(int(open(pid_file).read()), signal.SIGKILL)
-        except (OSError, ValueError):
-            pass
+    return sb
 
 
 def proxy_dirs(sb):
-    return glob.glob(f"{sb.env['TMPDIR']}/credential-proxy-{os.getuid()}-*")
+    """The route sets the credential proxy serves now (CPX-01): one directory each, of its run's."""
+    return glob.glob(f"{sb.env['HOME']}/.local/state/claude-sandbox/credproxy/runs/*/upstream-proxy-*")
+
+
+def mounted(run) -> str:
+    [mount] = run.mounts
+    source, target, mode = mount.split(":")
+    assert (target, mode) == ("/run/credential-proxy/upstream-proxy", "ro")
+    return source
 
 
 def routes(port=18080, **extra):
@@ -52,14 +53,15 @@ def test_upstream_proxy_starts_a_proxy_and_hands_over_only_sockets_and_env(proxy
         auth={"credential": "api"},
         containerEnv={"API_URL": "http://127.0.0.1:18080", "FROM_HOST": "${HOST_ONLY}", "MISSING": "x${NOPE}y"},
         credentialEnv=["API_KEY"])}}})
-    run = proxy_sb.plugin("upstream-proxy", HOST_ONLY="h").ok()
-    [proxy_dir] = proxy_dirs(proxy_sb)
-    assert run.mounts == [f"{proxy_dir}/sockets/sandbox:/run/credential-proxy/upstream-proxy:ro"]
+    seen = []
+    run = proxy_sb.plugin("upstream-proxy", during=lambda stage: seen.extend(proxy_dirs(proxy_sb)), HOST_ONLY="h").ok()
+    [proxy_dir] = seen
+    assert mounted(run) == f"{proxy_dir}/sandbox"
     assert run.env == {"API_URL": "http://127.0.0.1:18080",
                        "FROM_HOST": "h", "MISSING": "xy", "API_KEY": "proxied-on-the-host"}
     assert not any("hunter2" in a for a in run.spec)
-    # The last run.sh to leave stops the proxy and clears everything but the lock.
-    assert os.listdir(proxy_dir) == ["lock"]
+    # The run's end stops its route set: its directory gone.
+    assert proxy_dirs(proxy_sb) == []
 
 
 def test_upstream_proxy_reads_a_routes_named_credential_itself(proxy_sb):
@@ -70,51 +72,29 @@ def test_upstream_proxy_reads_a_routes_named_credential_itself(proxy_sb):
     file.chmod(0o600)
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes(auth={"credential": "openai"})}}})
     run = proxy_sb.plugin("upstream-proxy").ok()
-    assert run.env == {} and run.mounts == [f"{proxy_dirs(proxy_sb)[0]}/sockets/sandbox:/run/credential-proxy/upstream-proxy:ro"]
+    assert run.env == {} and mounted(run).endswith("/sandbox")
     assert not any("hunter2" in a for a in run.spec)
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes(auth={"credential": "nobody"})}}})
     died = proxy_sb.plugin("upstream-proxy").dies("route 'api': auth.credential 'nobody'")
     assert "has no authentication of that name" in died.err and "Traceback" not in died.err
 
 
-def test_upstream_proxy_is_shared_while_another_run_uses_it(proxy_sb):
+def test_upstream_proxy_runs_each_get_a_route_set_of_their_own(proxy_sb):
+    """UPX-24: a run of the project while another still goes, with the same routes: its own route set."""
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes()}}})
-    # A second, still-running run of the project: a process of the test's stands in for it (the stage
-    # runs in this one).
-    other = subprocess.Popen(["sleep", "60"])
+    seen = {}
 
-    def another_run(stage):
-        [proxy_dir] = proxy_dirs(proxy_sb)
-        open(f"{proxy_dir}/users/{other.pid}", "w").close()
-    try:
-        run = proxy_sb.plugin("upstream-proxy", during=another_run).ok()
-        [proxy_dir] = proxy_dirs(proxy_sb)
-        pid = int(open(f"{proxy_dir}/proxy.pid").read())
-        os.kill(pid, 0)  # still running
-        again = proxy_sb.plugin("upstream-proxy").ok()
-        assert "sharing the proxy" in again.out
-        assert again.mounts == run.mounts
-        assert int(open(f"{proxy_dir}/proxy.pid").read()) == pid
-    finally:
-        other.kill()
-        other.wait()
+    def second(stage):
+        seen["first"] = proxy_dirs(proxy_sb)
+        seen["second"] = proxy_sb.plugin("upstream-proxy", RUN_ID="def456").ok()
+    first = proxy_sb.plugin("upstream-proxy", during=second).ok()
+    assert len(seen["first"]) == 1
+    assert mounted(first) != mounted(seen["second"])
 
 
-def test_upstream_proxy_sweeps_orphans_of_other_configs(proxy_sb):
-    orphan = f"{proxy_sb.env['TMPDIR']}/credential-proxy-{os.getuid()}-deadbeef0000"
-    os.makedirs(f"{orphan}/users")
-    open(f"{orphan}/users/999999999", "w").close()  # a run.sh killed before its exit hook
-    stale = subprocess.Popen(["sleep", "60"])
-    open(f"{orphan}/proxy.pid", "w").write(str(stale.pid))
-    proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes()}}})
-    proxy_sb.plugin("upstream-proxy").ok()
-    assert stale.wait(timeout=5) == -signal.SIGTERM
-    assert os.listdir(orphan) == ["lock"]
-
-
-def test_upstream_proxy_reports_a_proxy_that_cannot_start(proxy_sb):
+def test_upstream_proxy_reports_routes_that_cannot_be_served(proxy_sb):
     proxy_sb.config({"plugins": {"upstream-proxy": {"routes": routes(allowMethods=[])}}})
-    proxy_sb.plugin("upstream-proxy").dies("the proxy exited during startup")
+    proxy_sb.plugin("upstream-proxy").dies("the routes cannot be served")
 
 
 def test_upstream_proxy_hands_each_container_only_its_own_routes(proxy_sb):
@@ -127,12 +107,12 @@ def test_upstream_proxy_hands_each_container_only_its_own_routes(proxy_sb):
         {"name": "demo", "port": 18080, "upstream": "http://127.0.0.1:9", "containers": "siblings",
          "containerEnv": {"API_URL": "demo"}, "credentialEnv": ["DEMO_KEY"]}]}}})
     run = proxy_sb.plugin("upstream-proxy", during=lambda stage: print(*stage.spec.spec_of("upstream-proxy"), sep="\n")).ok()
-    [proxy_dir] = proxy_dirs(proxy_sb)
-    assert run.mounts == [f"{proxy_dir}/sockets/sandbox:/run/credential-proxy/upstream-proxy:ro"]
+    proxy_dir = mounted(run).removesuffix("/sandbox")
+    assert mounted(run) == f"{proxy_dir}/sandbox"
     assert run.env == {"S": "1", "API_URL": "agent",
                        "AGENT_KEY": "proxied-on-the-host"}
     assert run.out.splitlines()[-4:] == [
-        f"mount:ro:/run/credential-proxy/upstream-proxy:{proxy_dir}/sockets/siblings",
+        f"mount:ro:/run/credential-proxy/upstream-proxy:{proxy_dir}/siblings",
         "env:S=1", "env:API_URL=demo",
         "env:DEMO_KEY=proxied-on-the-host"]
 

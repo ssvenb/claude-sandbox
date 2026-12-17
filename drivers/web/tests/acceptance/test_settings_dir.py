@@ -83,9 +83,14 @@ def listed(line: str) -> list[str]:
 
 @pytest.fixture
 def server():
-    started = []
+    started, daemons = [], []
 
     def start(home, *args, **kw):
+        # HOME's polling service, as its unit has it answer where the checkout has the unit (POLL-01:
+        # no client starts one), its environment the file the test wrote (INST-90).
+        from acceptance.services import POLL, service_daemon
+        if not daemons:
+            daemons.append(service_daemon(home, POLL, {**os.environ, "HOME": str(home)}))
         proc, line = serve(home, *args, **kw)
         started.append(proc)
         return proc, line
@@ -94,6 +99,9 @@ def server():
         if proc.poll() is None:
             proc.terminate()
             proc.wait(10)
+    for d in daemons:
+        if d is not None:
+            d.stop()
 
 
 def test_WEB_06_SET_31_the_projects_are_the_files_of_projects_in_SANDBOX_SETTINGS_DIR(home, server):

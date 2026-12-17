@@ -8,10 +8,12 @@ plugin data service): a run opened on it, and a run deleted for good on every se
 
     service = RunAgent(stage, run)     the same on the agent service: what a plugin says for the
                             agent and the agent for a plugin (AGS-01), its home copy kept past it (AGS-06)
+    service = RunCredentialProxy(stage, run, job)   the same on the credential proxy: the run's route
+                            sets (CPX-01), its providers run with the job command `job` (CPX-03)
 
     forget(env, run_id)     the run deleted for good (its last session gone): forget_run (SVC-36) on
-                            the credentials service, the plugin data service, the agent service and
-                            the sandbox service, for each id on the services a run of that RUN_ID was
+                            the credentials service, the plugin data service, the agent service, the
+                            sandbox service and the credential proxy, for each id on the services a run of that RUN_ID was
                             opened with (config.service_runs)
 """
 from __future__ import annotations
@@ -22,6 +24,7 @@ import sys
 from common.host import Die
 from services.agent.host.client import AgentService
 from services.credentials.host.client import Credentials
+from services.credproxy.host.client import CredentialProxy
 from services.plugin_data.host.client import Error, PluginData
 from services.sandbox.host.client import RunSandbox
 
@@ -63,18 +66,37 @@ class RunAgent(RunPluginData):
     SERVICE = "AgentService"
 
 
+class RunCredentialProxy(RunPluginData):
+    """The run on the credential proxy, as the driver (CPX-01): its plugins' and agent's route sets
+    served from then until it closes; `job` the command its providers' jobs run (SVC-41, CPX-03)."""
+    SERVICE = "CredentialProxy"
+
+    def __init__(self, stage, run: str, job: list):
+        super().__init__(stage, run)
+        self.job = list(job)
+
+    def open(self) -> dict:
+        if self.opened is None:
+            try:
+                self.opened = self.service.open_run(self.run, os.getpid(), self.env, self.job)
+            except Error as e:
+                raise Die(e.message) from None
+        return self.opened
+
+
 SERVICES = (("credentials service", Credentials), ("plugin data service", PluginData), ("agent service", AgentService),
-            ("sandbox service", RunSandbox))
+            ("sandbox service", RunSandbox), ("credential proxy", CredentialProxy))
 
 
 def ready(env: dict, run: str, job: list) -> None:
     """SVC-08, SVC-09, SVC-49: every service the run needs answers and takes the run's open_run, each
     asked in turn (its hello alone) before any is opened: the credentials service, the plugin data
-    service, the agent service, the sandbox service (whose job loads the run's code first). Die with
+    service, the agent service, the credential proxy, the sandbox service (whose job loads the run's
+    code first). Die with
     the first that does not, naming it and its unit, before anything of the run is done."""
     args = {"run": run, "pid": os.getpid(), "env": dict(env), "job": list(job)}
     for service, more in ((Credentials, {"credentials": [], "providers": []}), (PluginData, {}), (AgentService, {}),
-                          (RunSandbox, {"plugins": [], "agent": "a"})):
+                          (CredentialProxy, {}), (RunSandbox, {"plugins": [], "agent": "a"})):
         client = service(None, env).client
         try:
             client.check(client.hello(), "open_run", {**args, **more})

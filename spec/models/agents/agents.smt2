@@ -176,6 +176,7 @@
 (not-modelled AGT-03@6fc3db2c8530 "the agents shipped, a standalone fact, cannot conflict")
 (not-modelled AGT-04@a5b6485d70e9 "what the image holds, the image build's (SPEC-27): no outcome of a run's start")
 (not-modelled AGT-05@9c737c03f577 "a consequence of INST-33's tags, in the image build's model")
+(not-modelled AGT-89@8405b74d1e6c "how the run's container is started (an init process as its PID 1): a standalone fact, no outcome of a run's start")
 
 ; --- REQUIREMENTS.md: Agents › The agent interface -------------------------------------------------------
 

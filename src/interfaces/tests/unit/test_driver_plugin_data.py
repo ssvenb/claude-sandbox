@@ -18,9 +18,13 @@ class Service:
     asked: list = []
     fails: dict = {}
 
+    made: list = []
+
     def __init__(self, token, env):
         assert token is None  # the driver's
         self.env = env
+        self.client = types.SimpleNamespace(wait=10.0)
+        Service.made.append(self)
 
     def call(self, op, *args):
         Service.asked.append([type(self).__name__, op, *args])
@@ -115,6 +119,7 @@ def test_a_run_opened_on_no_service_is_forgotten_on_the_agent_service_by_its_run
     services.fails["AgentService"] = "no agent service"
     assert plugin_data.forget(env, "0a1b2c") == []
     assert services.asked == [["AgentService", "forget_run", "0a1b2c"]]
+    assert Service.made[-1].client.wait == 1.0  # not waited for as a run's start waits (SVC-08)
 
 
 def test_agents_forget_run_forgets_the_run_on_the_services_before_its_record_goes(services, tmp_path, monkeypatch):

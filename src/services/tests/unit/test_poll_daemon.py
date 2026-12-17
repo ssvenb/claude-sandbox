@@ -705,3 +705,16 @@ def test_a_failing_catalog_is_logged_once_per_reason(tmp_path, capsys):
     assert catalog(False, "no such plugin") == "❌ polling service: Project 'p': no such plugin\n"
     assert catalog(True, {"sources": [], "plugins": []}) == "" and p.error is None
     assert catalog(False, "no such plugin") == "❌ polling service: Project 'p': no such plugin\n"
+
+
+def test_its_job_command_is_the_one_its_service_json_names_in_its_checkout(tmp_path):
+    """POLL-31: the driver interface's job command, as service.json's `job` names it in the checkout,
+    run by the checkout's Python environment where it has one, else by this Python."""
+    import json as json_
+    import sys
+    script, *args = json_.loads((Path(daemon.__file__).parents[1] / "service.json").read_text())["job"].split()
+    assert daemon.job_command(tmp_path) == [sys.executable, "-I", str(tmp_path / script), *args]
+    (tmp_path / ".venv/bin").mkdir(parents=True)
+    (tmp_path / ".venv/bin/python").symlink_to(sys.executable)
+    assert daemon.job_command(tmp_path)[0] == str(tmp_path / ".venv/bin/python")
+    assert script == "src/interfaces/driver/host/views.py" and args == ["job"]

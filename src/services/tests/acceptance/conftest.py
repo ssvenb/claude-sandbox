@@ -3,6 +3,7 @@
     home        a HOME with a short path, as install.sh leaves it for the services: the environment
                 file and the service key (acceptance/services.py's prepare)
     daemon      the credentials service's daemon in `home`, answering (acceptance/services.py's Daemon)
+    data        the plugin data service's daemon in `home`, answering
     ops         the ops the daemon's hello lists: {op: {"args", "stream", "callers"}}
     args_for    args_for(op): a value of its declared JSON type for each arg the op requires
 
@@ -143,3 +144,17 @@ def cred(sb, short_tmp, credentials_service, monkeypatch):  # noqa: F811  the fi
     go.finished, go.log, go.ok, go.sb, go.copy = finished, log, ok, sb, copy
     go.service = credentials_service
     return go
+
+
+# --- the plugin data service (part 2) ------------------------------------------------------------------
+
+@pytest.fixture
+def data(home):
+    """The plugin data service's daemon in `home`, answering (its folder in src/services/: data_folder());
+    not started where the checkout has none (no service.json): the test's first call fails on it."""
+    from acceptance.services import DATA, data_folder, manifest
+    d = Daemon(home, name=DATA, folder=data_folder())
+    if manifest(data_folder()) is not None:
+        d.start()
+    yield d
+    d.stop()

@@ -1,5 +1,5 @@
 """The services' systemd user units and the service key, as install.sh installs them (REQUIREMENTS.md ›
-Services › Service daemons: SVC-03..SVC-06; SECURITY.md: SVC-29), over a host of stand-ins
+Services › Service daemons: SVC-03..SVC-06, the sandbox service's SBX-07; SECURITY.md: SVC-29), over a host of stand-ins
 (installers.py): the unit files install.sh writes and the systemctl and loginctl calls it makes."""
 import os
 import shutil
@@ -10,7 +10,7 @@ import pytest
 from support.harness import REPO
 
 from acceptance.installers import ME, calls, drivers, systemd_value
-from acceptance.services import data_folder, manifest
+from acceptance.services import AGENT, SANDBOX, data_folder, manifest, manifest_file
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
 
@@ -66,6 +66,34 @@ def test_SVC_03_install_sh_registers_the_plugin_data_services_user_unit_enabled_
     enables = calls(done, "systemctl --user enable")
     assert f"systemctl --user enable --now {DATA_UNIT}" in enables, enables
     assert enables.index(f"systemctl --user enable --now {DATA_UNIT}") > enables.index("systemctl --user enable --now a.service"), \
+        f"SVC-03: the service's unit before the drivers': {enables}"
+
+
+@pytest.mark.parametrize("folder", [SANDBOX[0], AGENT[0]], ids=["sandbox", "agent"])
+def test_SVC_03_SBX_07_install_sh_registers_the_sandbox_and_agent_services_user_units_enabled_and_started(host, folder):
+    """SVC-03, SVC-02 (part 3), SBX-07: the sandbox service's unit (the session daemon's) and the agent
+    service's, as their service.json names them, each running its command in this checkout with
+    install.sh's PATH, enabled and started after the drivers' units."""
+    found = manifest(folder)
+    assert found is not None, f"SVC-02: {manifest_file(folder)} is missing"
+    name = found["name"]
+    others = {(manifest(f) or {}).get("name") for f in ("credentials", data_folder(), SANDBOX[0], AGENT[0]) if f != folder}
+    assert name not in others, f"SVC-02: {name} is another service's unit too"
+    host.session()
+    root = drivers(host)
+    path = f"{host.stubs}:{host.system}:/opt/odd $HOME/%h"
+    done = host.install(root=root, env={"PATH": path})
+    assert done.returncode == 0, done.stdout + done.stderr
+    unit = host.user_units() / name
+    assert unit.is_file(), f"SVC-03: no {unit}"
+    lines = unit.read_text().splitlines()
+    [start] = [it for it in lines if it.startswith("ExecStart=")]
+    assert f"{root}/src/services/{folder}/" in start, start
+    [env] = [it for it in lines if it.startswith("Environment=")]
+    assert systemd_value(env, "Environment") == f"PATH={path}"
+    enables = calls(done, "systemctl --user enable")
+    assert f"systemctl --user enable --now {name}" in enables, enables
+    assert enables.index(f"systemctl --user enable --now {name}") > enables.index("systemctl --user enable --now a.service"), \
         f"SVC-03: the service's unit before the drivers': {enables}"
 
 
@@ -155,6 +183,30 @@ def test_SVC_06_the_plugin_data_daemon_whose_files_changed_is_restarted_and_the_
     done = host.install(root=root)
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"systemctl --user restart {DATA_UNIT}" in done.log, done.log
+    assert calls(done, f"systemctl --user restart {UNIT}") == [], done.log
+
+
+def test_SVC_06_the_sandbox_daemon_whose_files_changed_is_restarted_and_the_others_not(host):
+    """SVC-06 (part 3): an update changes the sandbox service's files alone: its unit (the session
+    daemon's) restarted, the credentials service's left running."""
+    found = manifest(SANDBOX[0])
+    assert found is not None, f"SVC-02: {manifest_file(SANDBOX[0])} is missing"
+    host.session()
+    root = drivers(host)
+    own_src(root)
+    assert host.install(root=root).returncode == 0
+    running_since(host, time.time() - 3600)
+    time.sleep(1.1)
+    folder = root / "src/services" / SANDBOX[0]
+    changed = list(folder.rglob("*.py"))
+    for f in changed:
+        f.write_text(f.read_text() + "\n# changed\n")
+    for f in (root / "src/services").rglob("*"):
+        if f.is_file() and folder not in f.parents:
+            os.utime(f, (time.time() - 7200, time.time() - 7200))
+    done = host.install(root=root)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"systemctl --user restart {found['name']}" in done.log, done.log
     assert calls(done, f"systemctl --user restart {UNIT}") == [], done.log
 
 

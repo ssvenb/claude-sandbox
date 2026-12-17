@@ -200,6 +200,27 @@ def test_a_restarted_daemon_serves_an_open_runs_route_sets_again_where_they_were
     assert get(said["sandbox"] + "/api.sock")[0] == 200
 
 
+def test_a_restart_keeps_the_directory_a_running_container_has_mounted(svc, upstream):
+    """SVC-37: a container's bind mount holds the directory itself, not its path: across a restart its
+    route set is bound anew in the very directory it had (held here by a descriptor, as a mount holds
+    it), its routes file still there."""
+    svc.open()
+    said = svc.as_(f"plugin:up@{RUN}").serve("upstream-proxy", [route(upstream.url)], svc.env)
+    mounted = os.open(said["sandbox"], os.O_PATH | os.O_DIRECTORY)
+    try:
+        old = svc.service
+        old.stop()
+        for kept in old.sets.values():
+            for server in kept.servers:
+                server.shutdown()
+                server.server_close()
+        svc.start()
+        assert get(f"/proc/self/fd/{mounted}/api.sock")[0] == 200
+        assert (Path(f"/proc/self/fd/{mounted}") / "routes").read_text() == "18080 api 1\n"
+    finally:
+        os.close(mounted)
+
+
 @pytest.mark.parametrize("name, routes, message", [
     ("Up", [{"name": "api"}], "is no route set's name"),
     ("up", [], "a non-empty array of routes"),

@@ -113,6 +113,21 @@ class RouteSet:
         shutil.rmtree(self.directory, ignore_errors=True)
 
 
+def _write(path: Path, text: str, mode: int) -> None:
+    """`text` as the file `path` (mode `mode`), replacing one there atomically: a container reading
+    it (its forwarder, the routes file) never finds it half written."""
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 class CredentialProxy(Service):
     def __init__(self, job: list[str] | None = None):
         super().__init__(SERVICE)
@@ -222,35 +237,35 @@ class CredentialProxy(Service):
             old = self.sets.pop((run.id, name), None)
         if old is not None:
             old.close()
-        if folder is None or not re.fullmatch(rf"{re.escape(name)}-[0-9a-f]{{8}}", folder):
+        # A route set taken back after a restart keeps its directories (SVC-37): a running container has
+        # them bind-mounted, which holds the directory itself, not its path; its sockets are bound anew in them.
+        fresh = folder is None or not re.fullmatch(rf"{re.escape(name)}-[0-9a-f]{{8}}", folder)
+        if fresh:
             folder = f"{name}-{secrets.token_hex(4)}"
         directory = run.dir / folder
-        shutil.rmtree(directory, ignore_errors=True)
-        directory.mkdir(mode=0o700, parents=True)
+        if fresh:
+            shutil.rmtree(directory, ignore_errors=True)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=not fresh)
         servers = []
         made = {}
         try:
-            fd = os.open(directory / "routes.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(routes, f)
+            _write(directory / "routes.json", json.dumps(routes), 0o600)
             for kind in KINDS:
                 mine = [r for r in parsed if kind in r.containers]
                 if not mine:
                     continue
                 folder = directory / kind
-                folder.mkdir(mode=0o755)
+                folder.mkdir(mode=0o755, exist_ok=not fresh)
                 folder.chmod(0o755)  # whatever the umask: the agent's uid need not be yours
-                listing = "".join(f"{r.port} {r.name} {int(r.brief)}\n" for r in mine if r.port)
-                fd = os.open(folder / "routes", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    f.write(listing)
+                _write(folder / "routes", "".join(f"{r.port} {r.name} {int(r.brief)}\n" for r in mine if r.port), 0o644)
                 for route in mine:
                     servers.append(proxy.bind(str(folder), f"{route.name}.sock", proxy._handler_for(route)))
                 made[kind] = str(folder)
         except BaseException:
             for s in servers:
                 s.server_close()
-            shutil.rmtree(directory, ignore_errors=True)
+            if fresh:
+                shutil.rmtree(directory, ignore_errors=True)
             raise
         for s in servers:
             threading.Thread(target=s.serve_forever, daemon=True, name=f"credproxy-{run.id}-{name}").start()

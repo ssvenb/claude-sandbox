@@ -8,8 +8,8 @@ sandbox's own directory.
 
 This is where the layers are put together: the project's configuration (config.py, scopes.py,
 auth.py), which agent and plugins run (the agent and plugin interfaces), their host stages
-(stages.py, in the sandbox service's Stage: this process), and the image and container (the sandbox
-service's too: layer 3, the only one to use layer 2).
+(stages.py, in the run's job of the sandbox service: SBX-01), and the image and container (the
+sandbox service's too: layer 3, the only one to use layer 2).
 
 A driver uses it in one of two ways:
 
@@ -325,10 +325,11 @@ def run(opts: dict) -> int:
 
 def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, stage_env) -> int:
     """The run once its configuration is resolved: its host stages, its image, its container."""
-    # The host stages, in this process: the agent's and every plugin's hooks (SEC-29). Their exit
-    # hooks run once the container is gone, however the run ends (a refusal, a signal: PLG-41).
+    # The host stages, in the run's job of the sandbox service: the agent's and every plugin's hooks
+    # (SBX-01, SEC-29). Their exit hooks run there once the container is gone, however the run ends
+    # (a refusal, a signal: PLG-41), before the run is closed on the other services.
     stage = Stage(stage_env)
-    credentials = data = None
+    credentials = data = staged = None
     try:
         # The run on the credentials service first (SVC-09: one that does not answer stops it here,
         # before any hook), its /run/credentials (CRED-01); its timed credentials minted once every
@@ -343,7 +344,11 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
         # Then on the plugin data service: its plugins' entries of the run (DATA-05), kept past it (DATA-08).
         data = RunPluginData(stage, run)
         data.open()
-        stages.host_stages(stage, agent, agent_api, enabled, loaded, plugin_root())
+        # The mirrors of runs that are over, before any hook (MIR-11); then the run's job, its hooks.
+        stages.sweep(stage.env)
+        staged = stages.RunJob(stage.env, run, enabled, agent, views.JOB)
+        staged.open()
+        spec = staged.spec()
         credentials.mint()
         env = stages.stage_env_after(stage.env)
         # The host's Docker: install-host.sh's broker where there is one, this user's own otherwise.
@@ -356,7 +361,7 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
         # one of them changes and is fully cached otherwise. Each variant has a tag of its own.
         version = resolve_version(agent, env)
         build_args = ["--build-arg", f"AGENT={agent.name}", "--build-arg", f"AGENT_VERSION={version}",
-                      "--build-arg", f"ENABLED_PLUGINS={' '.join(names)}", *stage.spec.build]
+                      "--build-arg", f"ENABLED_PLUGINS={' '.join(names)}", *spec["build"]]
         core = {"RUN_ID": env["RUN_ID"], "RUN_DATE": env["RUN_DATE"], "RESUME": "1" if opts["resume"] else "0",
                 "AGENT": agent.name,
                 # Whose the host's mounts are (Claude's ~/.claude): the agent's user takes that uid.
@@ -390,11 +395,12 @@ def _run_staged(opts, project, agent, agent_api, enabled, loaded, names, env, st
         file = "" if opts["group"] else str(Path(project.config_file).resolve())
         return host.run(env["RUN_ID"], agent=agent.name, kind=kind, name=name, file=file,
                         current=lambda k, n, f="": (k, n) == (kind, name) or still_there(env, k, n, f),
-                        build_args=build_args, spec=[*stage.spec.entries, credentials.mount()], env=core,
+                        build_args=build_args, spec=[*spec["entries"], credentials.mount()], env=core,
                         tty=not opts["chat"], keep=("AGENT_VERSION",))  # no version named: the image's own (SET-72)
     finally:
         try:
-            stage.finish()
+            if staged is not None:
+                staged.close()  # the job's exit hooks, run (SBX-04)
         finally:
             if credentials is not None:
                 credentials.close()

@@ -78,7 +78,7 @@ from services.credentials.host.tokens import WHICH, TokenError
 from services.credproxy.host import serve as credproxy
 from services.delegation.host import serve as delegation
 from services.plugin_data.host.client import PluginData
-from services.sandbox.host.spec import Helpers, Refused
+from services.sandbox.host.spec import Helpers, Refused, tell
 
 from . import mirror
 from .plugins import PLUGIN_PY, Plugin
@@ -396,6 +396,10 @@ class Run(Helpers):
     def _identity(self) -> str:
         return f"{self.kind}:{self.name}@{self.spec.state.get(SERVICE_RUN) or self.env.get('RUN_ID', '')}"
 
+    def identity(self) -> str:
+        """The caller its hooks' helpers are on the services: `plugin:<name>@<run>` (or the agent's)."""
+        return self._identity()
+
     def _credentials(self) -> Credentials:
         """The credentials service as this plugin of the run (SVC-25), the run opened on it first
         where it is not yet."""
@@ -498,12 +502,18 @@ class Run(Helpers):
 
     def plugin_siblings(self) -> list[str]:
         """The enabled plugins that declare "sibling": true and whose host stage ran already."""
+        remote = self.spec.remote(self)
+        if remote is not None:  # the sandbox service's op (SBX-08)
+            return tell(remote, "plugin_siblings")
         return [p.name for p in self.plugins if p.sibling and self.spec.staged(p.name)]
 
     def plugin_spec(self, *names: str) -> list[str]:
         """What those plugins' host stages hand a sibling: the entries they passed through
         sibling_pass, or, a plugin that never called it, those it handed the sandbox. Only a plugin
         whose host stage ran already (an enabled one of a lower priority)."""
+        remote = self.spec.remote(self)
+        if remote is not None:  # the sandbox service's op (SBX-08)
+            return tell(remote, "plugin_spec", names=[str(n) for n in names])
         for name in names:
             if not self.spec.staged(name):
                 raise Refused(f"{self.who} wants what '{name}' hands the sandbox, but '{name}' is not enabled or comes after it.")
@@ -519,6 +529,8 @@ class Run(Helpers):
         """The run's mirror of /workspace on this machine, made (and mounted) by the first that asks:
         its path, in env["WORKSPACE_MIRROR"] too."""
         self.env["WORKSPACE_MIRROR"] = mirror.workspace_mirror(self)
+        if self.spec.remote(self) is not None:  # the run's, as the sandbox service keeps it (SBX-08)
+            self._tell("workspace_mirror", path=self.env["WORKSPACE_MIRROR"])
         return self.env["WORKSPACE_MIRROR"]
 
     def credential_proxy_serve(self, instance: str, routes) -> str:

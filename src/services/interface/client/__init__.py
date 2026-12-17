@@ -76,11 +76,12 @@ class Client:
     def __init__(self, service: str, token: str | None = None, env=None, wait: float = WAIT, timeout: float = TIMEOUT):
         self.service, self.token, self.wait, self.timeout = service, token, wait, timeout
         self.env = dict(os.environ if env is None else env)
+        self.folder: Path | None = None  # its directory, where not its own under the env's HOME (SVC-10)
 
     def _dial(self) -> socket.socket:
         """The service's socket, through its folder's descriptor (a path in an AF_UNIX address is at
         most 108 bytes), tried for `wait` seconds (SVC-08)."""
-        folder = wire.directory(self.service, self.env)
+        folder = self.folder or wire.directory(self.service, self.env)
         deadline = time.monotonic() + self.wait
         why = ""
         while True:

@@ -4,9 +4,10 @@ HOME's service on its socket ($HOME/.local/state/claude-sandbox/delegation/daemo
 driver's ops, and the service run in the test's own process where what the test stands in for must
 hold in it.
 
-    open_run {run, pid, env, job?, starter?}       the driver's: the run's group, role, day and agent from
+    open_run {run, pid, env, job?, starter}        the driver's: the run's group, role, day and agent from
                                                    env (SANDBOX_GROUP, SANDBOX_ROLE, RUN_CREATED or RUN_DATE,
-                                                   AGENT); `starter` the environment its sessions get (ORC-67)
+                                                   AGENT); `starter` the environment its sessions get (ORC-67):
+                                                   a run opened without it is served no socket
     delegation_serve {run?, max_sessions?, roles?, close?}
                                                    {dir}: the run's socket (delegation.SOCKET) in it, which the
                                                    container has at /run/delegation; close: true closes it
@@ -33,6 +34,13 @@ class Driver:
         self.opened: list[str] = []
 
     def call(self, op: str, args: dict):
+        """The op's answer's `ok`, asserted to be one."""
+        answer = self.ask(op, args)
+        assert isinstance(answer, dict) and "ok" in answer, f"ORC-215: the driver's {op} {args.get('run')} answered {answer}"
+        return answer["ok"]
+
+    def ask(self, op: str, args: dict):
+        """The op's answer as it is ({"ok"} or {"error"})."""
         try:
             w = Wire(self.socket, timeout=30)
         except OSError as e:
@@ -40,9 +48,7 @@ class Driver:
         with w:
             hello = w.call("hello")
             assert isinstance(hello, dict) and "ok" in hello, f"SVC-15: hello answered {hello}"
-            answer = w.call(op, args)
-        assert isinstance(answer, dict) and "ok" in answer, f"ORC-215: the driver's {op} {args.get('run')} answered {answer}"
-        return answer["ok"]
+            return w.call(op, args)
 
     def answers(self) -> bool:
         try:
@@ -54,7 +60,7 @@ class Driver:
     def open(self, run: str, env: dict, pid: int | None = None, max_sessions: int = 3, roles=()) -> str:
         """The run opened on the service (once) and its socket served (ORC-61): the directory answered."""
         if run not in self.opened:
-            self.call("open_run", {"run": run, "pid": pid or os.getpid(), "env": dict(env)})
+            self.call("open_run", {"run": run, "pid": pid or os.getpid(), "env": dict(env), "starter": starter_of(env)})
             self.opened.append(run)
         return self.call("delegation_serve", {"run": run, "max_sessions": max_sessions, "roles": list(roles)})["dir"]
 
@@ -69,6 +75,15 @@ class Driver:
             except (AssertionError, OSError):
                 pass
         self.opened.clear()
+
+
+RUNS_OWN = ("SANDBOX_GROUP", "SANDBOX_ROLE")  # what of a run's environment its sessions never get (ORC-67)
+
+
+def starter_of(env: dict) -> dict:
+    """The run's starter's environment, as its driver hands it with open_run (`starter`): the one its
+    sessions get (ORC-67), without the run's group and role."""
+    return {k: v for k, v in env.items() if k not in RUNS_OWN}
 
 
 def run_env(base: dict, group: str = "work", role: str = "lead", **more) -> dict:

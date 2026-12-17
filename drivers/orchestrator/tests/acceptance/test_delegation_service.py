@@ -22,7 +22,7 @@ import time
 import pytest
 from support.harness import REPO, host_environment, load
 
-from acceptance.delegation_service import Driver, InProcess, run_env
+from acceptance.delegation_service import Driver, InProcess, run_env, starter_of
 from acceptance.services import POLL, SANDBOX, prepare, service_daemon
 from interfaces.driver.host import delegation, sessions
 
@@ -569,7 +569,8 @@ def test_ORC_77_a_runs_socket_is_closed_within_10_s_once_its_host_stage_is_gone(
     """ORC-77: the run opened by the driver with its host stage's process (open_run's pid), its socket served."""
     serving(served.start())
     stage = owner()
-    served.driver.call("open_run", {"run": "abc123", "pid": stage.pid, "env": opening(tmp_path)})
+    served.driver.call("open_run", {"run": "abc123", "pid": stage.pid, "env": opening(tmp_path),
+                                    "starter": starter_of(opening(tmp_path))})
     opened = served.driver.call("delegation_serve", {"run": "abc123", "max_sessions": 1, "roles": []})
     sock = os.path.join(opened["dir"], delegation.SOCKET)
     assert os.path.exists(sock)
@@ -579,6 +580,27 @@ def test_ORC_77_a_runs_socket_is_closed_within_10_s_once_its_host_stage_is_gone(
     while os.path.exists(sock) and time.monotonic() - gone < 10:
         time.sleep(0.1)
     assert not os.path.exists(sock)
+
+
+def test_ORC_67_a_run_opened_without_its_starters_environment_is_served_no_socket(served, tmp_path):
+    """ORC-67: a run the driver opened without its starter's environment (open_run's `starter`) would
+    have sessions run with the run's own (its role, its group): delegation_serve refuses it with the
+    kind `refused`, naming the starter's environment, and makes no socket for it."""
+    serving(served.start())
+    stage = owner()
+    try:
+        served.driver.call("open_run", {"run": "abc123", "pid": stage.pid, "env": opening(tmp_path)})
+        answer = served.driver.ask("delegation_serve", {"run": "abc123", "max_sessions": 1, "roles": []})
+        assert isinstance(answer, dict) and isinstance(answer.get("error"), dict), \
+            f"ORC-67: a run opened without its starter's environment was served: {answer}"
+        assert answer["error"].get("kind") == "refused", answer
+        assert "starter" in answer["error"].get("message", ""), answer
+        state = served.home / ".local/state/claude-sandbox/delegation"
+        socks = [p for p in state.rglob("*") if p.is_socket() and p.name != "daemon.sock"]
+        assert socks == [], f"ORC-67: a socket was made for the run: {socks}"
+    finally:
+        stage.kill()
+        stage.wait()
 
 
 def test_ORC_64_a_restarted_service_opens_again_the_sockets_of_running_runs_and_closes_the_others(served, tmp_path):
@@ -591,7 +613,8 @@ def test_ORC_64_a_restarted_service_opens_again_the_sockets_of_running_runs_and_
     try:
         dirs = {}
         for run, stage in (("aaa111", living), ("bbb222", dying)):
-            served.driver.call("open_run", {"run": run, "pid": stage.pid, "env": opening(tmp_path)})
+            served.driver.call("open_run", {"run": run, "pid": stage.pid, "env": opening(tmp_path),
+                                                "starter": starter_of(opening(tmp_path))})
             dirs[run] = served.driver.call("delegation_serve", {"run": run, "max_sessions": 1, "roles": []})["dir"]
         kept, lost = dirs["aaa111"], dirs["bbb222"]
         served.stop(first)

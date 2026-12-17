@@ -30,7 +30,6 @@ import json
 import os
 import re
 import threading
-from pathlib import Path
 
 LIVE = 2  # seconds between two looks at the runs' demos: what comes and goes within seconds
 SETTING = '.plugins["dev-server"]'
@@ -48,8 +47,7 @@ def text(value) -> str:
     return value if isinstance(value, str) else json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
-def state_dir(env) -> Path:
-    return Path(env.get("HOME") or Path.home()) / ".local/state/claude-sandbox/dev-server"
+LOG = "demo.log"  # the run's entry of the plugin data service the demo's start is said in (DATA-10)
 
 
 def publish(run, item: dict | None = None) -> None:
@@ -120,8 +118,6 @@ def start(run):
     via_web = run.env.get("SANDBOX_WEB_SUBDOMAINS") or ""
     bind = "127.0.0.1" if via_web else run.env.get("SANDBOX_WEB_BIND") or "127.0.0.1"
     host = "{host}" if bind in ("0.0.0.0", "127.0.0.1") else run.env.get("SANDBOX_WEB_NAME") or bind
-    state = state_dir(run.env)
-    state.mkdir(parents=True, exist_ok=True)
     run_id = run.env["RUN_ID"]
     name = f"sandbox-demo-{run_id}"
 
@@ -136,43 +132,48 @@ def start(run):
                        "DEMO_SERVER_SETUP": json.dumps(setup, separators=(",", ":"), ensure_ascii=False)}}
 
     # In the background: the image is built and the container started only after the host stages.
-    log = state / f"{run_id}.log"
+    # Its log is the run's entry LOG of the plugin data service (DATA-10): no file of the plugin's own.
     stop = threading.Event()
 
     def demo():
-        with open(log, "a") as out:
-            def say(line):
-                print(line, file=out, flush=True)
+        def say(line):
             try:
-                leftovers(run, say)
-                while True:
-                    image = running_image(run, f"sandbox-{run_id}")
-                    if image or stop.wait(2):
-                        break
-                if stop.is_set():
-                    return
-                run.sandbox_docker("run", {**request, "image": image, "detach": True})
-                if stop.is_set():  # the run ended meanwhile: its exit hook may have looked already
-                    remove(run, name)
-                    return
-                ports = json.loads(run.sandbox_docker("sandbox.inspect", {"id": name})).get("ports") or []
-                published = next((p["host_port"] for p in ports if p.get("container") == port and p.get("host_port")), None)
-                url = f"//{run_id}-{port}.{{hostport}}/" if via_web else f"http://{host}:{'null' if published is None else published}/"
-                publish(run, {"run_id": run_id, "ref": "demo", "demo": True, "url": url, "port": port,
-                                        "upstream": ["127.0.0.1", published], "title": f"The run's checkout, served by {name}"})
-                say(f"🧪 dev-server: {url}")
-            except Exception as e:  # noqa: BLE001 - said in its log, as the bash one's failures were
-                say(f"dev-server: {e or type(e).__name__}")
+                run.data.append("run", LOG, line)
+            except Exception:  # noqa: BLE001 - the service gone (the run's process killed): nowhere to say it
+                pass
+        try:
+            leftovers(run, say)
+            while True:
+                image = running_image(run, f"sandbox-{run_id}")
+                if image or stop.wait(2):
+                    break
+            if stop.is_set():
+                return
+            run.sandbox_docker("run", {**request, "image": image, "detach": True})
+            if stop.is_set():  # the run ended meanwhile: its exit hook may have looked already
+                remove(run, name)
+                return
+            ports = json.loads(run.sandbox_docker("sandbox.inspect", {"id": name})).get("ports") or []
+            published = next((p["host_port"] for p in ports if p.get("container") == port and p.get("host_port")), None)
+            url = f"//{run_id}-{port}.{{hostport}}/" if via_web else f"http://{host}:{'null' if published is None else published}/"
+            publish(run, {"run_id": run_id, "ref": "demo", "demo": True, "url": url, "port": port,
+                          "upstream": ["127.0.0.1", published], "title": f"The run's checkout, served by {name}"})
+            say(f"🧪 dev-server: {url}")
+        except Exception as e:  # noqa: BLE001 - said in its log, as the bash one's failures were
+            say(f"dev-server: {e or type(e).__name__}")
 
     thread = threading.Thread(target=demo, name=f"dev-server-{run_id}", daemon=True)
     thread.start()
-    print(f"🧪 dev-server: starts with the container (log: {log})", flush=True)
+    print(f"🧪 dev-server: starts with the container (log: the run's entry {LOG} of the plugin data service)", flush=True)
 
     def tidy():
         stop.set()
         thread.join(30)
         remove(run, name)
-        log.unlink(missing_ok=True)
+        try:
+            run.data.remove("run", LOG)
+        except Exception:  # noqa: BLE001 - the service may be gone; the entry goes with the run (forget_run)
+            pass
         try:
             publish(run)
         except Exception as e:  # noqa: BLE001 - the service may be gone; its item goes with the run (forget_run)

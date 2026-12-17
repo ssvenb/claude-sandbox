@@ -25,6 +25,7 @@ from domain import (
 from interfaces.driver.host import config
 from interfaces.driver.host import sessions as held
 from services.sandbox.host import client as session_client
+from acceptance.services import SANDBOX, service_daemon
 from support.harness import REPO, host_environment
 from support.web import FAKE_DOCKER, UI, api_server, configured
 
@@ -447,7 +448,7 @@ def test_a_chat_streams_its_events_and_takes_answers_interrupts_and_picks(chat, 
         server.shutdown()
 
 
-def test_serve_oauth_runs_the_server_behind_the_proxy_and_ends_with_it(tmp_path):
+def test_serve_oauth_runs_the_server_behind_the_proxy_and_ends_with_it(tmp_path, request):
     # A stand-in oauth2-proxy: says how it was started, then answers until killed.
     stub = tmp_path / "bin/oauth2-proxy"
     stub.parent.mkdir()
@@ -461,6 +462,9 @@ def test_serve_oauth_runs_the_server_behind_the_proxy_and_ends_with_it(tmp_path)
            "OAUTH2_PROXY_CLIENT_ID": "x", "OAUTH2_PROXY_CLIENT_SECRET": "s", "OAUTH2_PROXY_COOKIE_SECRET": "c" * 32,
            "HOME": str(tmp_path)}
     host_environment(tmp_path, env)
+    sandbox = service_daemon(tmp_path, SANDBOX, env)  # the session daemon of this HOME, its unit's (INST-142)
+    if sandbox is not None:
+        request.addfinalizer(sandbox.stop)
     script = [str(REPO / "drivers/web/serve-oauth.py"), "--host", "box.example.com"]
     missing = {k: v for k, v in env.items() if k != "OAUTH2_PROXY_COOKIE_SECRET"}
     assert subprocess.run(script, env=missing, capture_output=True).returncode == 2

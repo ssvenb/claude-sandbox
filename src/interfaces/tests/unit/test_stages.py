@@ -3,6 +3,7 @@ stand-in plugins and a stand-in agent (its agent.py); and the environment runs.p
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from interfaces.agent.host import agents
 from interfaces.driver.host import runs, stages
 from interfaces.plugin.host import api, plugins as plugin_interface
 from services.sandbox.host.stage import Stage
+from support import stages as support_stages
 
 
 def test_the_environ_is_everything_resolved_with_this_python_first_on_path(tmp_path):
@@ -65,7 +67,8 @@ def staged(sb):
         agent_api = agents.load(agent)
         loaded = {p.name: api.load(p, root) for p in on if p.python}
         stage = Stage(resolved)
-        made.append(stage)
+        # The run on the services, as runs.py opens it (a daemon of each started in sb's HOME where a hook needs it).
+        made.append((stage, support_stages.on_the_service(stage, agent_api, loaded)))
         try:
             stages.host_stages(stage, agent, agent_api, on, loaded, root)
         except BaseException:
@@ -73,8 +76,8 @@ def staged(sb):
             raise
         return stage
     yield run
-    for stage in made:
-        stage.finish()
+    for stage, services in made:
+        support_stages.finished(stage, services)
 
 
 def logging(log, what: str) -> str:
@@ -224,48 +227,51 @@ def held(folder, sid, run_id, *, exit_file=False, saved=None):
         (folder / sid / "exit").write_text("0")
 
 
-def test_the_running_runs_are_none_where_no_session_daemon_answers_and_none_is_kept(tmp_path):
+def test_the_running_runs_are_none_where_no_session_daemon_answers_and_none_is_kept(tmp_path, monkeypatch):
     """MIR-11: no daemon and no session folder (or none at all): no running session."""
+    monkeypatch.setattr(stages, "SWEEP_WAIT", 0)
     assert stages.running_runs(tmp_path) == set()
     assert stages.running_runs(tmp_path / "none") == set()
 
 
-def test_without_a_daemon_the_running_runs_are_the_kept_sessions_not_ended(tmp_path):
+def test_without_a_daemon_the_running_runs_are_the_kept_sessions_not_ended(tmp_path, monkeypatch):
     """MIR-11: a session's process is its holder's, so it runs on while no daemon answers: every
     kept session that has not ended (no exit file, none saved) counts as running."""
     held(tmp_path, "s1", "0f0f0f")
     held(tmp_path, "s2", "1e1e1e", saved={"exit": None})
     held(tmp_path, "s3", "2d2d2d", exit_file=True)
     held(tmp_path, "s4", "3c3c3c", saved={"exit": 0})
+    monkeypatch.setattr(stages, "SWEEP_WAIT", 0)
     assert stages.running_runs(tmp_path) == {"0f0f0f", "1e1e1e"}
 
 
-def test_without_a_daemon_a_kept_session_that_cannot_be_read_makes_the_running_runs_unknown(tmp_path):
+def test_without_a_daemon_a_kept_session_that_cannot_be_read_makes_the_running_runs_unknown(tmp_path, monkeypatch):
     """MIR-11, fail safe: where it cannot tell which runs run, None (nothing is swept)."""
+    monkeypatch.setattr(stages, "SWEEP_WAIT", 0)
     held(tmp_path, "s1", "0f0f0f")
     (tmp_path / "s2").mkdir()
     (tmp_path / "s2/meta.json").write_text("{ broken")
     assert stages.running_runs(tmp_path) is None
 
 
-def test_a_host_stage_keeps_the_mirror_of_a_held_session_while_no_daemon_answers(sb, staged, monkeypatch):
+def test_the_sweep_keeps_the_mirror_of_a_held_session_while_no_daemon_answers(sb, monkeypatch):
     """MIR-11: no session daemon answers, but a session of run 0f0f0f runs on under its holder: its
-    mirror stays; one of a run that is over goes."""
-    monkeypatch.setenv("HOME", str(sb.home))  # the session daemon's folder is HOME's alone (INST-141)
+    mirror stays; one of a run that is over goes (stages.sweep, before the run's job: runs.py)."""
     held(sb.home / ".local/state/claude-sandbox/sessions", "s1", "0f0f0f")
     kept, gone = sb.home / ".agent-workspaces/widget-20200101-0f0f0f", sb.home / ".agent-workspaces/widget-20200101-1e1e1e"
     for d in (kept, gone):
         d.mkdir(parents=True)
-    staged()
+    monkeypatch.setattr(stages, "SWEEP_WAIT", 0)
+    stages.sweep(sb._env({"RUN_ID": "abc123", "WORKSPACE_MIRRORS": str(sb.home / ".agent-workspaces")}))
     assert kept.exists() and not gone.exists()
 
 
 def test_the_running_runs_are_the_session_daemons_sessions_not_yet_exited(tmp_path, monkeypatch):
     """MIR-11: a session's run id while it has no exit; unknown (None) where the daemon cannot say."""
     import socket
-    from services.sandbox.host import client, daemon
+    from services.sandbox.host import client
     server = socket.socket(socket.AF_UNIX)
-    server.bind(str(tmp_path / daemon.SOCKET))
+    server.bind(str(tmp_path / "daemon.sock"))
     server.listen()
     monkeypatch.setattr(client.Client, "list", lambda self: [{"run_id": "0a0a0a", "exit": None}, {"run_id": "1b1b1b", "exit": 0}])
     assert stages.running_runs(tmp_path) == {"0a0a0a"}
@@ -274,15 +280,196 @@ def test_the_running_runs_are_the_session_daemons_sessions_not_yet_exited(tmp_pa
         raise client.Failed("no answer")
     monkeypatch.setattr(client.Client, "list", failing)
     assert stages.running_runs(tmp_path) is None
+    held(tmp_path, "s1", "0f0f0f")
+
+    def away(self):
+        raise client.Failed("the sandbox service does not answer at …")
+    monkeypatch.setattr(client.Client, "list", away)
+    assert stages.running_runs(tmp_path) == {"0f0f0f"}  # its folders say
     server.close()
 
 
-def test_a_host_stage_removes_the_mirrors_of_runs_that_are_over_before_any_hook(sb, staged, monkeypatch):
-    """MIR-11: before the agent's on_home, a mirror of a run with no running session is gone."""
-    monkeypatch.setattr(stages, "running_runs", lambda: set())
-    left = sb.home / ".agent-workspaces/widget-20200101-0f0f0f"
-    left.mkdir(parents=True)
-    log = sb.tmp / "log"
-    exists = f"__import__('os').path.exists({str(left)!r})"
-    staged(f"def register(api):\n    api.on_home(lambda run: {logging(log, exists)})\n")
-    assert log.read_text() == "False\n"
+def test_the_sweep_removes_the_mirrors_of_runs_that_are_over_but_the_runs_own(sb, monkeypatch):
+    """MIR-11: a mirror of a run with no running session is gone; the run's own stays."""
+    monkeypatch.setattr(stages, "running_runs", lambda env=None: set())
+    left, own = sb.home / ".agent-workspaces/widget-20200101-0f0f0f", sb.home / ".agent-workspaces/widget-20200101-abc123"
+    for d in (left, own):
+        d.mkdir(parents=True)
+    stages.sweep(sb._env({"RUN_ID": "abc123", "WORKSPACE_MIRRORS": str(sb.home / ".agent-workspaces")}))
+    assert not left.exists() and own.exists()
+
+
+# --- the run's job and the run's process's side of it (SBX-01, SBX-04) -------------------------------
+
+def test_what_the_runs_job_prints_is_relayed_to_the_runs_output_until_the_run_is_over(tmp_path):
+    """The job writes into a pipe of the run's process (not its output itself: what a hook started
+    would hold that open past the run), whose every byte reaches the run's output before close."""
+    out = os.open(tmp_path / "out", os.O_WRONLY | os.O_CREAT, 0o600)
+    relay = stages.Relay(out)
+    writer = os.dup(relay.write)
+    relay.started()
+    os.write(writer, b"from a hook\n")
+    held_open = os.dup(writer)  # a process a hook started, holding the pipe past the run
+    os.close(writer)
+    relay.stop()
+    assert (tmp_path / "out").read_text() == "from a hook\n" and not relay.thread.is_alive()
+    os.close(held_open)
+    os.close(out)
+
+
+def test_the_jobs_output_whose_reader_went_goes_nowhere_rather_than_failing_a_hook(tmp_path):
+    r, w = os.pipe()
+    fd = os.dup(w)
+    stream = stages.Tolerant(open(fd, "w", buffering=1), fd)
+    os.close(r)  # the run's process killed
+    assert stream.write("said\n") == 5
+    stream.write("and more\n")
+    stream.flush()
+    os.close(w)
+
+
+def test_the_job_is_told_to_end_when_the_run_closes_or_its_process_goes(monkeypatch):
+    """SBX-04: exit_wait answering true, the run no longer open (refused), or the service away and the
+    run's process gone: a SIGTERM to the job, which runs its exit hooks."""
+    from services.interface.client import Error
+    sent = []
+    monkeypatch.setattr(stages.os, "kill", lambda pid, sig: sent.append(sig))
+    monkeypatch.setattr(stages.time, "sleep", lambda s: None)
+
+    class Own:
+        def __init__(self, *said):
+            self.said = list(said)
+
+        def exit_wait(self, wait):
+            said = self.said.pop(0)
+            if isinstance(said, Exception):
+                raise said
+            return said
+    stages._told_to_end(Own(False, False, True), os.getpid())
+    stages._told_to_end(Own(Error("refused", "its run is not open")), os.getpid())
+    stages._told_to_end(Own(Error("failed", "does not answer"), Error("failed", "does not answer")), 2 ** 22 + 1)
+    assert sent == [stages.signal.SIGTERM] * 3
+
+
+# --- SVC-38: a restart of the sandbox service's unit while the run or its job waits on it --------------
+
+@pytest.fixture
+def sandbox_home():
+    """A HOME of its own (a short path) as install.sh leaves it, and `.daemon`: the sandbox service's
+    daemon there, a process of its own as its unit runs it (stop() and start(): a restart of the unit,
+    its runs taken back)."""
+    import shutil
+    import tempfile
+    from acceptance.services import SANDBOX, Daemon, prepare
+    home = Path(tempfile.mkdtemp(prefix="rs-", dir="/tmp"))
+    prepare(home, {"PATH": os.environ["PATH"]})
+    env = {"HOME": str(home), "PATH": os.environ["PATH"]}
+    d = Daemon(home, {**os.environ, **env}, name=SANDBOX[1], folder=SANDBOX[0]).start()
+    d.env_of_runs = env
+    yield d
+    d.stop()
+    shutil.rmtree(home, ignore_errors=True)
+
+
+def test_a_restart_of_the_sandbox_service_while_the_run_waits_for_its_spec_ends_no_run(sandbox_home, monkeypatch):
+    """SVC-38: the run's process waits for its spec (stage, held open by the daemon) as the unit is
+    restarted: the call hung up on is asked again of the next daemon, which took the run back (SVC-37)."""
+    import threading
+    from services.interface.client import sign
+    monkeypatch.setattr(stages, "WAIT", 2)
+    env, run = sandbox_home.env_of_runs, "0a1b2c-00000000"
+    job = stages.RunJob(env, run, [], type("Agent", (), {"name": "a"})(), [])
+    job.service.open_run(run, os.getpid(), env)
+    job.opened = {}
+    got = {}
+    waiting = threading.Thread(target=lambda: got.update(spec=job.spec()), daemon=True)
+    waiting.start()
+    time.sleep(0.5)  # the run's process in its stage call
+    sandbox_home.stop()  # the unit restarted
+    sandbox_home.start()
+    from services.sandbox.host.client import RunSandbox
+    RunSandbox(sign(f"agent:a@{run}", env), env).staged(None)  # its job, which ran on, says its host stages are done
+    waiting.join(30)
+    assert got == {"spec": {"entries": [], "build": []}}
+
+
+def test_a_restart_of_the_sandbox_service_while_the_job_waits_to_go_ends_no_job(sandbox_home, monkeypatch):
+    """SVC-38: the run's job waits to run its hooks (go_wait) as the unit is restarted: it asks the next
+    daemon, and goes once the run's process says so; a run no longer open ends the wait (False)."""
+    import threading
+    from services.interface.client import sign
+    from services.sandbox.host.client import RunSandbox
+    monkeypatch.setattr(stages, "WAIT", 2)
+    env, run = sandbox_home.env_of_runs, "0a1b2c-00000000"
+    driver = RunSandbox(None, env)
+    driver.open_run(run, os.getpid(), env)
+    own = RunSandbox(sign(f"agent:a@{run}", env), env)
+    got = {}
+    waiting = threading.Thread(target=lambda: got.update(go=stages._wait_to_go(own, os.getpid())), daemon=True)
+    waiting.start()
+    time.sleep(0.5)  # the job in its go_wait call
+    sandbox_home.stop()  # the unit restarted
+    sandbox_home.start()
+    driver.go(run)
+    waiting.join(30)
+    assert got == {"go": True}
+    driver.close_run(run)
+    assert stages._wait_to_go(own, os.getpid()) is False  # its run closed: no hook to run
+
+
+def test_a_run_job_leaves_no_descriptor_open_opened_or_not(sandbox_home, tmp_path, monkeypatch):
+    """The relays of what a run's job prints, and the service's calls: none left open once the run's
+    process closed the run, nor where its open failed (the service away), whether it closes it or not."""
+    from services.interface.client import Client
+    monkeypatch.setattr(Client, "__init__", lambda self, service, token=None, env=None, wait=0.2, timeout=600.0, _real=Client.__init__:
+                        _real(self, service, token, env, wait, timeout))
+    agent = type("Agent", (), {"name": "a"})()
+
+    def fds():
+        time.sleep(0.3)
+        return len(os.listdir("/proc/self/fd"))
+    env = sandbox_home.env_of_runs
+    before = fds()
+    for i in range(5):
+        job = stages.RunJob(env, f"0a1b2c-0000000{i}", [], agent, [sys.executable, "-c", "print('a job')"])
+        job.open()
+        job.close()
+    assert fds() <= before
+    away = {**env, "HOME": str(tmp_path)}  # no service answers there
+    for i in range(5):
+        job = stages.RunJob(away, f"0a1b2c-1000000{i}", [], agent, [sys.executable, "-c", "pass"])
+        with pytest.raises(Die):
+            job.open()
+        if i % 2:
+            job.close()
+    assert fds() <= before
+
+
+def test_the_tests_in_process_stage_leaves_no_descriptor_open_per_run(sandbox_home):
+    """tests/support/stages.py: a stage opened on every service (its openers) and closed, run after run,
+    with the services' daemons answering (started once): no descriptor left open per run."""
+    from acceptance.services import AGENT, DATA, Daemon, data_folder
+    from interfaces.plugin.host import api as plugin_api
+    from services.agent.host import service as agent_service
+    from services.sandbox.host import spec as spec_module
+    env = sandbox_home.env_of_runs
+    started = [Daemon(env["HOME"], {**os.environ, **env}, name=n, folder=f).start()
+               for n, f in (("credentials", "credentials"), (DATA, data_folder()), (AGENT[1], AGENT[0]))]
+    try:
+        def once(i):
+            stage = Stage({**env, "RUN_ID": f"0a1b2{i}"})
+            services = support_stages.on_the_service(stage, None, {})
+            for key in (plugin_api.OPEN, plugin_api.DATA_OPEN, agent_service.OPEN):
+                stage.spec.state[key]()
+            stage.spec.state[spec_module.SANDBOX](f"plugin:p@{services.run}")
+            support_stages.finished(stage, services)
+        once(0)
+        time.sleep(0.3)
+        before = len(os.listdir("/proc/self/fd"))
+        for i in range(1, 6):
+            once(i)
+        time.sleep(0.3)
+        assert len(os.listdir("/proc/self/fd")) <= before
+    finally:
+        for d in started:
+            d.stop()

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Copilot CLI's config.json without its credentials, for the run's copy of ~/.copilot (agent.py's home):
 
-    strip-config.py ~/.copilot/config.json RUN_COPY/config.json
+    strip-config.py ~/.copilot/config.json -          (the JSON on stdout: the agent service puts it)
 
 Drops the tokens a plain-text login keeps there (copilotTokens, copilot_tokens) and those of MCP
 servers (authTokens). Exits 1, writing nothing, when the file is not JSON it can read.
@@ -22,6 +22,9 @@ def main(src: str, dst: str) -> int:
     if not data and Path(src).read_text(encoding="utf-8", errors="replace").strip() not in ("", "{}"):
         return 1
     kept = {k: v for k, v in data.items() if k not in SECRETS}
+    if dst == "-":
+        json.dump(kept, sys.stdout, indent=2)
+        return 0
     with open(os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w", encoding="utf-8") as fh:
         json.dump(kept, fh, indent=2)
     return 0

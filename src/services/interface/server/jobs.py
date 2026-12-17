@@ -205,3 +205,34 @@ def run(argv: list[str], env: dict, token: str | None, timeout: float, environ=N
         return json.loads(bytes(out).decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         raise Error("failed", first_line(err) or "the job printed no answer") from None
+
+
+def start(argv: list[str], env: dict, token: str | None, stdout: int | None = None, stderr: int | None = None,
+          environ=None) -> tuple[int, str | None]:
+    """Job `argv` started and left to run: a run's job, which lasts as long as its run, whatever
+    becomes of the daemon (SVC-38). As run() starts one (a session of its own, a systemd scope of its
+    own where the user's systemd answers, `env`, `token` in SANDBOX_SERVICE_TOKEN), its standard
+    output and error `stdout` and `stderr` (descriptors: the run's own) or nowhere, its standard
+    input nothing. (Its pid, its scope's unit or None.) Error where it cannot start."""
+    environ = os.environ if environ is None else environ
+    job_env = {**env}
+    if token is not None:
+        job_env[wire.TOKEN_VARIABLE] = token
+    else:
+        job_env.pop(wire.TOKEN_VARIABLE, None)
+    words = scopes(environ)
+    unit = None
+    command = list(argv)
+    if words:
+        unit = f"claude-sandbox-job-{secrets.token_hex(6)}.scope"
+        command = [*words, f"--unit={unit}", "--", *argv]
+        for name, value in bus(environ).items():
+            job_env.setdefault(name, value)
+    try:
+        proc = subprocess.Popen(command, env=job_env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL if stdout is None else stdout,
+                                stderr=subprocess.DEVNULL if stderr is None else stderr, start_new_session=True, cwd="/")
+    except OSError as e:
+        raise Error("failed", f"the job could not start: {e.strerror or e}") from None
+    threading.Thread(target=proc.wait, daemon=True).start()  # reaped as it ends: no zombie while the daemon runs
+    return proc.pid, unit

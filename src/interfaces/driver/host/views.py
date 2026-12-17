@@ -22,6 +22,8 @@ it meets a plugin (SEC-30).
                                                        credentials service
     python -I views.py job mint|provide|gives …        a run's job of the credentials service's, with
                                                        the run's environment (credentials.py)
+    python -I views.py job stage RUN PID               the run's job of the sandbox service's: its
+                                                       hooks, with the run's environment (stages.py)
 
 A job prints one JSON line, {"ok": …} or {"error": why}. It works on project P's configuration
 without a role (POLL-04), from the service's own environment less every setting of the sandbox's
@@ -46,7 +48,7 @@ from interfaces.driver.host.auth import apply_auth  # noqa: E402
 from interfaces.driver.host.scopes import settings_dir  # noqa: E402
 from interfaces.driver.host.config import (apply_settings, check_repo, declared, load_project, project_file,  # noqa: E402
                                            project_group, projects_dir, without_settings)
-from interfaces.driver.host import credentials  # noqa: E402
+from interfaces.driver.host import credentials, stages  # noqa: E402
 from interfaces.driver.host.runs import environ, view_plugin  # noqa: E402
 from interfaces.driver.host.scopes import group_file, system_file  # noqa: E402
 from interfaces.plugin.host.api import TIMEOUT, in_process, load, part, providers_of, view_env  # noqa: E402
@@ -366,6 +368,8 @@ def main(argv: list[str]) -> int:
     os.chdir(SANDBOX)
     if argv[1:2] and argv[1] in credentials.RUN_JOBS:  # a run's job: the run's environment, as it is
         return credentials.run_job(argv[1:])
+    if argv[1:2] == ["stage"]:  # the run's job of the sandbox service (SBX-01): its hooks, with the run's environment
+        return stages.job(argv[2:])
     if argv[1:2] == ["view-provide"] and len(argv) == 6:  # the configuration without a role (POLL-21)
         bare = without_settings(dict(os.environ), declared(os.environ))
         os.environ.clear()

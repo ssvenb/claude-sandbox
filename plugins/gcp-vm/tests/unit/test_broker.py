@@ -8,6 +8,7 @@ import shlex
 import socket
 import stat
 import subprocess
+import sys
 import threading
 
 import pytest
@@ -31,17 +32,42 @@ def gce():
     return fake.GceState()
 
 
+class Files:
+    """What the broker keeps (broker.Entries: the run's entries in the plugin data service), stood in
+    for by a directory: an entry a file of its own, 0600, as the service keeps it (DATA-12)."""
+
+    def __init__(self, directory):
+        self.dir = directory
+        self.dir.mkdir(exist_ok=True)
+
+    def get(self, key):
+        path = self.dir / key
+        return path.read_text() if path.is_file() else None
+
+    def put(self, key, text):
+        tmp = self.dir / f".{key}.tmp"
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+            fh.write(text)
+        os.replace(tmp, self.dir / key)
+
+    def remove(self, key):
+        (self.dir / key).unlink(missing_ok=True)
+
+    def path(self, key):
+        path = self.dir / key
+        return str(path) if path.is_file() else None
+
+
 @pytest.fixture
 def make(tmp_path, gce, monkeypatch):
-    """make(**kw): a Broker on the fake project; its ssh answers what .probe says (None: no login)."""
+    """make(**kw): a Broker on the fake project, what it keeps in tmp_path/<run_id> (Files); its ssh
+    answers what .probe says (None: no login)."""
     monkeypatch.setattr(broker.time, "sleep", lambda s: None)
 
-    def build(state_dir=None, run_id="abc123", **kw):
-        d = state_dir or tmp_path / run_id
-        d.mkdir(exist_ok=True)
+    def build(run_id="abc123", **kw):
         args = dict(run_id=run_id, region=fake.REGION, machine_type="n2-standard-4",
                     image="projects/debian-cloud/global/images/family/debian-12", disk_gb=50, disk_type="pd-balanced",
-                    network="default", subnetwork="", state_dir=str(d), clock=Clock())
+                    network="default", subnetwork="", keep=Files(tmp_path / run_id), clock=Clock())
         b = broker.Broker(fake.InMemory(gce, broker.GceError), **{**args, **kw})
         b.probe = "0"
         b.ssh = lambda ip, command: b.probe if command == broker.PROBE else ("" if b.probe is not None else None)
@@ -509,25 +535,64 @@ def test_a_vm_left_from_before_without_its_keys_is_deleted(make, gce, tmp_path):
     assert again.vm is None and gce.instances == {}
 
 
-def test_sweep_deletes_this_hosts_vms_whose_run_has_no_broker(make, gce, tmp_path):
+def test_sweep_deletes_this_hosts_vms_whose_run_has_no_broker(make, gce, tmp_path, monkeypatch):
     for run in ("dead00", "live00", "abc123"):
         make(run_id=run).up()
     gce.instances["other-host"] = {**gce.instances["sandbox-vm-dead00"], "name": "other-host",
                                    "labels": {"claude-sandbox-run": "x", "claude-sandbox-host": "elsewhere"}}
-    (tmp_path / "live00" / "broker.pid").write_text(str(os.getpid()))
-    (tmp_path / "dead00" / "broker.pid").write_text("999999999")
-    make().sweep(str(tmp_path))
+    monkeypatch.setattr(broker, "broker_alive", lambda run: run == "live00")
+    make().sweep()
     assert sorted(gce.instances) == ["other-host", "sandbox-vm-abc123", "sandbox-vm-live00"]
 
 
 # --- the socket's other ops and the keys ----------------------------------------------------
 
-def test_keys_are_made_once_and_readable_by_you_alone(tmp_path):
-    path = tmp_path / "k"
-    first, made = broker.ed25519_pair(str(path), "agent")
-    again, made_again = broker.ed25519_pair(str(path), "agent")
+def test_keys_are_made_once_and_kept_where_the_broker_keeps_them(tmp_path):
+    """SEC-73: a key is the run's entry (Entries; here Files), made where there is none, kept after."""
+    keep = Files(tmp_path / "keep")
+    first, made = broker.ed25519_pair(keep, "k", "agent")
+    again, made_again = broker.ed25519_pair(keep, "k", "agent")
     assert first == again and made and not made_again and first.startswith("ssh-ed25519 ")
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert "PRIVATE KEY" in keep.get("k") and stat.S_IMODE((tmp_path / "keep/k").stat().st_mode) == 0o600
+
+
+def test_a_broker_is_alive_while_a_process_runs_it_for_the_run(tmp_path):
+    """VM-83: another run's broker found by its process (host/broker.py --run-id <run>), no pid file."""
+    script = tmp_path / "broker.py"
+    script.write_text("import time; time.sleep(60)\n")
+    proc = subprocess.Popen([sys.executable, str(script), "--run-id", "live00"])
+    try:
+        assert broker.broker_alive("live00") and not broker.broker_alive("dead00")
+    finally:
+        proc.kill()
+        proc.wait()
+    assert not broker.broker_alive("live00")
+
+
+def test_entries_are_the_runs_in_the_plugin_data_service():
+    """SEC-73, DATA-04: Entries keeps each key as the run's entry, and hands ssh its file's path."""
+    calls = []
+
+    class Service:
+        def get(self, scope, key):
+            calls.append(("get", scope, key))
+            return "text"
+
+        def put(self, scope, key, data):
+            calls.append(("put", scope, key, data))
+
+        def remove(self, scope, key):
+            calls.append(("remove", scope, key))
+
+        def path(self, scope, key):
+            calls.append(("path", scope, key))
+            return "/the/file"
+    keep = broker.Entries(Service())
+    assert keep.get("known_hosts") == "text" and keep.path("broker_ed25519") == "/the/file"
+    keep.put("agent_ed25519", "pem")
+    keep.remove("agent_ed25519")
+    assert calls == [("get", "run", "known_hosts"), ("path", "run", "broker_ed25519"), ("put", "run", "agent_ed25519", "pem"),
+                     ("remove", "run", "agent_ed25519")]
 
 
 def test_VM_73_key_hands_over_nothing_without_a_vm(make):
@@ -621,7 +686,10 @@ def test_ssh_on_the_socket_relays_to_the_vm_and_counts_the_connection(make, shor
     threading.Thread(target=echo, daemon=True).start()
     b = make(ssh_port=port)
     path = str(short_tmp / "vm.sock")
-    server = broker.serve(b, path)
+    listening = socket.socket(socket.AF_UNIX)  # the sandbox service's, listening already (SBX-06)
+    listening.bind(path)
+    listening.listen(16)
+    server = broker.serve(b, listening)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         with socket.socket(socket.AF_UNIX) as c:
@@ -642,8 +710,7 @@ def test_ssh_on_the_socket_relays_to_the_vm_and_counts_the_connection(make, shor
             if b.connections == 0:
                 break
             threading.Event().wait(0.02)
-        assert b.connections == 0
-        assert stat.S_IMODE(os.stat(path).st_mode) == 0o666
+        assert b.connections == 0  # its mode is the sandbox service's (0600, SBX-06): the broker makes no socket
     finally:
         server.shutdown()
         server.server_close()

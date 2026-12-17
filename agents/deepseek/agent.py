@@ -8,8 +8,8 @@ names as `x-api-key`: its Anthropic-compatible Messages API, which dsh speaks, t
 Search and Fetch APIs of its web tools. The container gets DEEPSEEK_BASE_URL pointed at the route and
 DEEPSEEK_API_KEY set to the placeholder.
 
-And a per-run DSH_HOME (~/.dsh: its sessions), kept on this machine, so a resumed run carries on its
-conversation; it goes once the run is deleted (forget_run).
+And a per-run DSH_HOME (~/.dsh: its sessions), the run's home copy in the agent service (AGT-62), so a
+resumed run carries on its conversation; the service removes it once the run is deleted for good (AGS-05).
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def register(api):
 
 
 def _homes(env) -> Path:
-    """Where every run's DSH_HOME is on this machine."""
+    """Where every run's DSH_HOME was on this machine before the agent service kept them."""
     return Path(env.get("XDG_STATE_HOME") or f"{env.get('HOME', '')}/.local/state") / "claude-sandbox/deepseek-home"
 
 
@@ -49,9 +49,8 @@ def start(run):
         run.die("DeepSeek needs an API key: pick an api-key authentication (from platform.deepseek.com) as the API key "
                 "of the deepseek agent")
 
-    dsh_home = _homes(env) / env["RUN_ID"]
-    dsh_home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    run.pass_mount(dsh_home, "/home/node/.dsh")
+    # The run's home copy, the agent service's (AGS-02, AGT-62); one this agent kept itself before is moved there (AGS-07).
+    run.pass_mount(run.agent_home(), "/home/node/.dsh")
 
     # The role's model for the run's project group (the sandbox's AGENT_MODEL); unset: deepseek-v4-pro (chat.mjs).
     if env.get("AGENT_MODEL"):
@@ -59,8 +58,8 @@ def start(run):
 
 
 def forget(run_id):
-    """The run is gone for good: its DSH_HOME, with its conversation, goes too. Nothing else keeps
-    it, and it would pile up run after run."""
+    """The run is gone for good: the agent service removes its DSH_HOME (AGS-05); one this agent kept
+    itself before, never moved there, goes too."""
     home = _homes(os.environ) / run_id
     if home.is_symlink() or (home.exists() and not home.is_dir()):
         home.unlink()

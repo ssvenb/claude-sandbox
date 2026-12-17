@@ -20,9 +20,8 @@ from support.web import STUB, UI, build_ui, vscode_engine  # noqa: F401
 
 from interfaces.driver.host import runs
 from interfaces.driver.host import sessions as held
-from services.sandbox.host import client as session_client
 from services.sandbox.host import daemon as session_daemon_
-from services.sandbox.host import sessions as held_sessions
+from acceptance.services import SANDBOX, prepare, service_daemon
 
 
 @pytest.fixture(scope="session")
@@ -46,6 +45,8 @@ def ui(tmp_path, ui_dist):
            "CLAUDE_SANDBOX_BROKER": "",  # the stand-in docker, never a host's broker
            "DOCKER_HOST": vscode_engine(tmp_path / "bin/docker")}
     host_environment(tmp_path, env)
+    # The sandbox service's daemon (the session daemon) of this HOME, as its unit has it answer (INST-142).
+    sandbox = service_daemon(tmp_path, SANDBOX, env)
     proc = subprocess.Popen([sys.executable, REPO / "drivers/web/main.py", "--port", "0", "--projects", listing,
                              ], stdout=subprocess.PIPE, text=True, env=env)
     base = proc.stdout.readline().split()[1]
@@ -76,28 +77,36 @@ def ui(tmp_path, ui_dist):
         time.sleep(0.05)
     proc.terminate()
     proc.wait(5)
-    # The session daemon and the polling service the server started outlive it, as they should: this test's go with the test.
-    session_client.Client(tmp_path / ".local/state/claude-sandbox/sessions", spawn=False).shutdown()
+    # The session daemon and the polling service outlive the server, as they should: this test's go with the test.
+    if sandbox is not None:
+        sandbox.stop()
     leave(env)
 
 
 @pytest.fixture
-def session_daemon(tmp_path, monkeypatch):
-    """The session daemon in this process, its sessions in tmp_path/state, and the server asking
-    that one (never yours): `.all` are its sessions, `.of(s)` the one a server's session mirrors."""
-    folder = tmp_path / "state"
-    monkeypatch.setattr(paths, "STATE", folder)
+def session_daemon(monkeypatch):
+    """The sandbox service's daemon (the session daemon) in this process, in a HOME of its own (a short
+    path), and the server asking that one (never yours): `.all` are its sessions, `.of(s)` the one a
+    server's session mirrors."""
+    import os
+    import tempfile
+    from pathlib import Path
+    home = Path(tempfile.mkdtemp(prefix="wd-", dir="/tmp"))
+    prepare(home, {"PATH": os.environ["PATH"]})
     monkeypatch.setattr(session_daemon_, "SETTLE", 0.01)
-    served = session_daemon_.Daemon(held_sessions.Sessions(folder))
+    served = session_daemon_.Sandbox()
+    served.start({"HOME": str(home), "PATH": os.environ["PATH"]})
+    monkeypatch.setattr(paths, "STATE", served.dir)
     served.all = served.sessions
     served.of = lambda s: served.all.get(s.id)
     threading.Thread(target=served.serve, daemon=True).start()
-    monkeypatch.setattr(sessions.daemon, "client", held.Sessions(folder, spawn=False))
+    monkeypatch.setattr(sessions.daemon, "client", held.Sessions(env={**os.environ, "HOME": str(home)}))
     monkeypatch.setattr(state, "sessions", {})
     sessions.following.clear()
     yield served
     sessions.following.set()  # a server that followed it (restore()) stops
-    served.close()
+    served.stop()
+    shutil.rmtree(home, ignore_errors=True)
 
 
 @pytest.fixture

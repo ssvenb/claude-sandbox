@@ -23,10 +23,12 @@ RUN = "abc123-00000000"  # the run's id on the services
 
 @pytest.fixture
 def running(tmp_path, short_tmp, request):
-    """A broker for run abc123, its socket, the fake project's state, and `vm`; with indirect
-    parametrization, the broker's extra arguments, or "services": the run open on the plugin data service and the credentials service
-    in a HOME of its own (`vm.home`), the broker their plugin of the run (--token-fd); "owned": that,
-    the run's process one of its own (`vm.owner`)."""
+    """A broker for run abc123, its socket, the fake project's state, and `vm`: the run open on the
+    plugin data service and the credentials service in a HOME of its own (`vm.home`), the broker their
+    plugin of the run (--token-fd), which keeps its keys, known hosts and log there (SEC-73, DATA-10);
+    its socket one listening already, as the sandbox service hands it (--socket-fd, SBX-06). With
+    indirect parametrization, the broker's extra arguments, or "owned": the run's process one of its
+    own (`vm.owner`)."""
     gce = fake.GceState()
     server = fake.Server(gce)
     sshd = socket.create_server(("127.0.0.1", 0))
@@ -48,40 +50,38 @@ def running(tmp_path, short_tmp, request):
     bin_dir.mkdir()
     (bin_dir / "ssh").write_text("#!/bin/sh\necho 0\n")  # the broker's own login: in, nothing of the agent's running
     (bin_dir / "ssh").chmod(0o755)
-    state = short_tmp / "abc123"
-    state.mkdir()
-    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GCP_VM_API": server.url,
+    home = short_tmp / "home"
+    home.mkdir()
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GCP_VM_API": server.url, "HOME": str(home),
            "GCP_VM_SSH_PORT": str(sshd.getsockname()[1]), "PYTHONPATH": str(fake.google_stub(tmp_path / "stub"))}
-    extra, fds, daemons, owner = [], (), [], None
+    daemons = [services.data_daemon(home, env), services.Daemon(home, env).start()]
     param = getattr(request, "param", None)
-    if param in ("services", "owned"):  # the run open on the services, the broker their plugin of it
-        home = short_tmp / "home"
-        home.mkdir()
-        env["HOME"] = str(home)
-        daemons = [services.data_daemon(home, env), services.Daemon(home, env).start()]
-        # "owned": the run's process one of its own (not this one), for a test to kill.
-        owner = subprocess.Popen(["sleep", "600"]) if param == "owned" else None
-        pid = owner.pid if owner else os.getpid()
-        for name in ("plugin-data", "credentials"):
-            assert "ok" in services.ask(home, "open_run", {"run": RUN, "pid": pid, "env": {"HOME": str(home)}}, name=name)
-        r, w = os.pipe()
-        os.write(w, services.token(home, f"plugin:gcp-vm@{RUN}").encode())
-        os.close(w)
-        extra, fds = ["--token-fd", str(r)], (r,)
-    elif param:  # the broker's extra arguments
-        extra = list(param)
-    proc = subprocess.Popen([sys.executable, str(BROKER), "--state-dir", str(state), "--run-id", "abc123",
-                             "--project", fake.PROJECT, "--region", fake.REGION, "--service-account", "vms@p.iam.gserviceaccount.com",
-                             "--owner-pid", str(owner.pid if owner else os.getpid()), *extra],
-                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, pass_fds=fds)
-    for fd in fds:
-        os.close(fd)
-    sock = state / "sandbox" / "vm.sock"
+    # "owned": the run's process one of its own (not this one), for a test to kill.
+    owner = subprocess.Popen(["sleep", "600"]) if param == "owned" else None
+    pid = owner.pid if owner else os.getpid()
+    for name in ("plugin-data", "credentials"):
+        assert "ok" in services.ask(home, "open_run", {"run": RUN, "pid": pid, "env": {"HOME": str(home)}}, name=name)
+    r, w = os.pipe()
+    os.write(w, services.token(home, f"plugin:gcp-vm@{RUN}").encode())
+    os.close(w)
+    sock = short_tmp / "sandbox" / "vm.sock"
+    sock.parent.mkdir()
+    listening = socket.socket(socket.AF_UNIX)
+    listening.bind(str(sock))
+    listening.listen(16)
+    extra = list(param) if param and param != "owned" else []
+    proc = subprocess.Popen([sys.executable, str(BROKER), "--socket-fd", str(listening.fileno()), "--token-fd", str(r),
+                             "--run-id", "abc123", "--project", fake.PROJECT, "--region", fake.REGION,
+                             "--service-account", "vms@p.iam.gserviceaccount.com", "--owner-pid", str(pid), *extra],
+                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                            pass_fds=(r, listening.fileno()))
+    os.close(r)
+    listening.close()
     for _ in range(100):
-        if sock.exists() or proc.poll() is not None:
+        if "serving" in services.run_entries(home, "gcp-vm").get((RUN, "broker.log"), "") or proc.poll() is not None:
             break
         time.sleep(0.05)
-    assert sock.exists(), proc.stderr.read() if proc.poll() is not None else "no socket"
+    assert proc.poll() is None, proc.stderr.read()
 
     def vm(*args, stdin=b""):
         return subprocess.run([sys.executable, str(VM), *args], input=stdin, capture_output=True, timeout=30,
@@ -138,7 +138,6 @@ def test_the_chip_goes_once_the_broker_deleted_the_vm_of_a_run_whose_process_was
     assert shown(running) == []
 
 
-@pytest.mark.parametrize("running", ["services"], indirect=True)
 def test_the_vm_is_on_the_web_uis_session_while_it_exists(running):
     """DATA-09: the broker keeps its chip as the run's entry items, as the plugin of the run its token names."""
     assert running("up").returncode == 0

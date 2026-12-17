@@ -231,8 +231,8 @@ class Poll(Service):
             self.changed.notify_all()
         for w in workers:
             w.kill()
+        self.runner.stop()  # the composers' jq, killed and reaped: before the socket goes, which ends the process
         super().stop()
-        self.runner.stop()  # the composers' jq, killed and reaped
 
     # --- jobs ------------------------------------------------------------------------------------
 

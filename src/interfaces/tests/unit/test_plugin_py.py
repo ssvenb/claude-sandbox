@@ -464,6 +464,69 @@ def test_a_hooks_credentials_and_tokens_are_the_credentials_services_as_its_plug
     assert len(opened) == len(FakeService.asked) + 1  # before each call, token_fd's too
 
 
+# --- the plugin data service, as the plugin of the run or its polling job (PLG-53) --------------------
+
+class FakeData:
+    """The plugin data service as a plugin's code reaches it: who asked what ([identity, op, args…])."""
+    asked: list = []
+
+    def __init__(self, token, env):
+        self.identity = token.rsplit(".", 1)[0]
+
+    def __getattr__(self, op):
+        def call(*args):
+            FakeData.asked.append([self.identity, op, *args])
+            return f"{op}-said"
+        return call
+
+
+def test_a_hooks_run_data_is_the_plugin_data_service_as_its_plugin_the_run_opened_there_first(host, monkeypatch):
+    """PLG-53: run.data's put, get, list, remove, append and path ask the plugin data service as
+    `plugin:<name>@<run>`, the run opened there first (api.DATA_OPEN); token_fd opens it too, for
+    the process it starts (the gcp-vm broker's items)."""
+    FakeData.asked = []
+    monkeypatch.setattr(api, "PluginData", FakeData)
+    monkeypatch.setattr(api, "Credentials", FakeService)
+    monkeypatch.setattr(api, "sign", lambda identity, env=None: identity + ".mac")
+    py = """
+        import json, os
+        def register(api):
+            api.on_start(start)
+        def start(run):
+            d = run.data
+            said = [d.put("run", "k", "v"), d.get("plugin", "k"), d.list("run", "p/"), d.remove("run", "k"),
+                    d.append("run", "log", "l"), d.path("run", "k"), d.get("run", "k", run="other")]
+            os.close(run.token_fd())
+            open(os.environ["LOG"], "a").write(json.dumps(said) + "\\n")
+        """
+    opened = []
+    orig = stages.host_stages
+
+    def with_opener(stage, *a, **k):
+        stage.spec.state[api.DATA_OPEN] = lambda: opened.append(1)
+        return orig(stage, *a, **k)
+    monkeypatch.setattr(stages, "host_stages", with_opener)
+    host({"p": {"py": py}}).finish()
+    me = "plugin:p@abc123"
+    assert lines(host.log) == [json.dumps([None, "get-said", "list-said", None, None, "path-said", "get-said"])]
+    assert FakeData.asked == [[me, "put", "run", "k", "v", None], [me, "get", "plugin", "k", None],
+                              [me, "list", "run", "p/", None], [me, "remove", "run", "k", None],
+                              [me, "append", "run", "log", "l", None], [me, "path", "run", "k", None],
+                              [me, "get", "run", "k", "other"]]
+    assert len(opened) == len(FakeData.asked) + 1  # before each call, token_fd's too
+
+
+def test_a_views_data_is_the_plugin_data_service_as_the_plugins_polling_job(monkeypatch, tmp_path):
+    """PLG-53, DATA-05: view.data asks as `plugin:<name>`, naming a run where it is given."""
+    FakeData.asked = []
+    monkeypatch.setattr(api, "PluginData", FakeData)
+    monkeypatch.setattr(api, "sign", lambda identity, env=None: identity + ".mac")
+    view = api.View("p", tmp_path, {"HOME": str(tmp_path)}, "project")
+    assert view.data.list("run") == "list-said"
+    assert view.data.get("run", "items", run="0a1b2c-00000000") == "get-said"
+    assert FakeData.asked == [["plugin:p", "list", "run", None, None], ["plugin:p", "get", "run", "items", "0a1b2c-00000000"]]
+
+
 @pytest.mark.parametrize("declared, message", [
     ('"Bad Name", 60, m', "Plugin 'p': timed credential 'Bad Name': its name is"),
     ('"t", 59, m', "Plugin 'p': timed credential 't': its interval is 59"),

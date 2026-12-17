@@ -107,14 +107,30 @@ def orchestrate(sb, monkeypatch):
         def close(self):
             self.record.closed = True
 
+    class PluginData:
+        """The run on the plugin data service, stood in for: what it was opened with and whether it
+        was opened and closed, in .data."""
+
+        def __init__(self, stage, run_):
+            self.record = types.SimpleNamespace(run=run_, opened=False, closed=False)
+            run.data.append(self.record)
+
+        def open(self):
+            self.record.opened = True
+            return {"dir": str(sb.tmp / "data")}
+
+        def close(self):
+            self.record.closed = True
+
     monkeypatch.setattr(runs, "Stage", Stage)
     monkeypatch.setattr(runs, "RunCredentials", Credentials)
+    monkeypatch.setattr(runs, "RunPluginData", PluginData)
     monkeypatch.setattr(runs.stages, "host_stages", host_stages)
     monkeypatch.setattr(sandbox, "connect", lambda env: Docker(env))
     monkeypatch.setattr(runs, "resolve_version", lambda agent, env: env.get("AGENT_VERSION", ""))
 
     def run(*argv, config=BASE, prog="run.sh", **env):
-        run.stages, run.calls, run.inspected, run.listed, run.credentials = [], [], [], [], []
+        run.stages, run.calls, run.inspected, run.listed, run.credentials, run.data = [], [], [], [], [], []
         if config is not None:
             sb.config(config)
         for k in list(os.environ):
@@ -225,6 +241,19 @@ def test_a_run_is_opened_on_the_credentials_service_minted_and_closed_and_gets_r
     assert f"{sb.tmp / 'credentials'}:/run/credentials:ro" in create[2]["HostConfig"]["Binds"]
 
 
+def test_a_run_is_opened_and_closed_on_the_plugin_data_service_under_its_id_kept_with_its_record(sb, orchestrate):
+    """SVC-34, DATA-05: the run opened on the plugin data service under the id the credentials service
+    has it by, and closed once it is over (SVC-35); that id kept with the run's record (its pinned
+    file), for its deletion for good to name (SVC-36)."""
+    assert orchestrate() == 0
+    [opened] = orchestrate.data
+    [credentials] = orchestrate.credentials
+    [create] = docker(orchestrate, "create")
+    assert opened.run == credentials.run == service_run(env_of(create)["RUN_ID"], str(sb.cwd))
+    assert opened.opened and opened.closed
+    assert config.service_runs(sb._env({}), env_of(create)["RUN_ID"]) == [opened.run]
+
+
 def test_two_runs_of_one_run_id_are_two_runs_on_the_services_by_their_directory_or_project(sb, orchestrate, tmp_path):
     """INST-01: a run is its id and its project, project group or (without either) directory: two of
     one RUN_ID are opened on the services under two ids, each its RUN_ID and its key's digest."""
@@ -236,6 +265,7 @@ def test_two_runs_of_one_run_id_are_two_runs_on_the_services_by_their_directory_
         ids += [r.run for r in orchestrate.credentials]
     assert ids == [service_run("0a1b2c", str(tmp_path / "a")), service_run("0a1b2c", str(tmp_path / "b"))]
     assert all(i.startswith("0a1b2c-") and len(i) == 15 for i in ids) and ids[0] != ids[1]
+    assert config.service_runs(sb._env({}), "0a1b2c") == ids  # each kept, for forget_run to name (SVC-36)
     assert service_run("0a1b2c", "@work") != service_run("0a1b2c", "work")  # a group is no project of its name
 
 

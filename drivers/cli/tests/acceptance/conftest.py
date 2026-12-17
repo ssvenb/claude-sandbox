@@ -75,9 +75,12 @@ def state(sb, tmp_path, monkeypatch):
     yield sb.home / ".local/state"
     quiet = sessions.connect(sb.home / ".local/state/claude-sandbox/sessions")
     quiet.spawn = False
-    for s in quiet.list() if (quiet.dir / "daemon.sock").exists() else []:
-        quiet.remove(s["id"])
-    quiet.shutdown()
+    try:
+        for s in quiet.list() if (quiet.dir / "daemon.sock").exists() else []:
+            quiet.remove(s["id"])
+        quiet.shutdown()  # a session daemon a client started (before INST-142); the sandbox service's unit is the autouse fixture's
+    except Exception:  # noqa: BLE001 - nothing to stop
+        pass
 
 
 @pytest.fixture

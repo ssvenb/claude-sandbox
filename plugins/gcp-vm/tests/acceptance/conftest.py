@@ -14,10 +14,12 @@ time.monotonic and time.time).
 """
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -25,6 +27,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+from acceptance.services import STATE, run_entries
 from support.harness import REPO, load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
@@ -36,6 +39,8 @@ MCP_SERVER = REPO / "plugins/gcp-vm/bin/mcp-server"
 SA = "vms@p.iam.gserviceaccount.com"
 VM_SA = "reader@p.iam.gserviceaccount.com"
 NAME = "sandbox-vm-abc123"
+BROKER_ENTRY = "broker.json"  # the run's entry of gcp-vm naming its broker's process: {"pid", "start"}
+SESSIONS = f"{STATE}/sessions"  # the sandbox service's directory, under HOME (SVC-10)
 
 CLOCK = '''
 import os, subprocess, threading, queue, selectors, time  # theirs keep the real clock
@@ -68,6 +73,22 @@ def gone(pid: int) -> bool:
         return open(f"/proc/{pid}/stat").read().rsplit(") ", 1)[1][0] == "Z"
     except OSError:
         return True
+
+
+def running(run_id: str) -> list[int]:
+    """The brokers of the run that run, by their command line (host/broker.py … --run-id <run_id>): for
+    a run whose stage opened it on no plugin data service (test_lifetime.py's run process of its own),
+    where no entry broker.json names its broker."""
+    found = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if any(a.endswith(b"broker.py") for a in args) and b"--run-id" in args \
+                and args[args.index(b"--run-id") + 1:][:1] == [run_id.encode()] and not gone(int(pid)):
+            found.append(int(pid))
+    return found
 
 
 class Gce(fake.GceState):
@@ -187,25 +208,56 @@ class Gcp:
         self.ssh_dir = sb.tmp / "fake-ssh"
         self.clock_file = sb.tmp / "clock"
         self.offset = 0.0
-        self.root = Path(short_tmp) / f"gcp-vm-{os.getuid()}"
+        self.tmp = Path(short_tmp)
+        self.stages: dict = {}  # each run id's latest stage start() returned
+        self.pids: set[int] = set()  # each broker's process learnt from its entry broker.json
+        self.links = Path(tempfile.mkdtemp(prefix="gv-", dir="/tmp"))  # short links to long socket directories
         self.agent_home = sb.tmp / "agent-home"
         self.agent_home.mkdir()
 
-    def run_dir(self, run_id="abc123") -> Path:
-        return self.root / run_id
+    def mount(self, run_id="abc123") -> tuple[str, Path] | None:
+        """The read-only mount at /run/gcp-vm of the latest stage start() returned for the run:
+        (its mode, its source directory), or None (no stage of the run started here)."""
+        stage = self.stages.get(run_id)
+        found = [e.split(":", 3)[1:] for e in stage.spec.entries if e.startswith("mount:")] if stage else []
+        found = [(mode, Path(source)) for mode, target, source in found if target == "/run/gcp-vm"]
+        return found[-1] if found else None
 
     def socket(self, run_id="abc123") -> Path:
-        return self.run_dir(run_id) / "sandbox" / "vm.sock"
+        """The broker's socket `vm.sock` in the source of the run's mount at /run/gcp-vm, wherever that
+        is (a short link to it where its path is too long for AF_UNIX); for a run's stage this process
+        did not start, the newest vm.sock under TMPDIR or the sandbox service's sessions."""
+        mounted = self.mount(run_id)
+        if mounted is not None:
+            sock = mounted[1] / "vm.sock"
+        else:
+            found = [p for root in (self.tmp, self.sb.home / SESSIONS) if root.is_dir() for p in root.rglob("vm.sock")]
+            found.sort(key=lambda p: (run_id in str(p), p.lstat().st_mtime))
+            if not found:
+                return self.tmp / "no-broker.sock"
+            sock = found[-1]
+        if len(str(sock)) < 100:
+            return sock
+        link = self.links / str(len(list(self.links.iterdir())))
+        link.symlink_to(sock.parent)
+        return link / sock.name
+
+    def entries(self, run_id="abc123") -> dict:
+        """gcp-vm's entries of the run in the plugin data service, as its polling job reaches them
+        (DATA-05; the run's id on the services starts with `<RUN_ID>-`): {key: data}."""
+        return {key: data for (run, key), data in run_entries(self.sb.home, "gcp-vm").items()
+                if run.startswith(f"{run_id}-")}
+
+    def service_run(self, run_id="abc123") -> str | None:
+        """The run's id on the services, where gcp-vm has entries of it."""
+        runs = {run for run, _ in run_entries(self.sb.home, "gcp-vm") if run.startswith(f"{run_id}-")}
+        assert len(runs) <= 1, runs
+        return next(iter(runs), None)
 
     def start(self, **env):
         """The run's host stage. A broker of before that it stops is reaped here, as its run's process
         (this one: the stage ran in it) would be: no zombie for the new start to wait 10 s on."""
-        earlier = []
-        for pid_file in self.root.glob("*/broker.pid") if self.root.is_dir() and not self.root.is_symlink() else []:
-            try:
-                earlier.append(int(pid_file.read_text()))
-            except (OSError, ValueError):
-                pass
+        earlier = list(self.pids | set(self._announced().values()))
         done = threading.Event()
 
         def reap():
@@ -220,10 +272,29 @@ class Gcp:
         reaper = threading.Thread(target=reap, daemon=True)
         reaper.start()
         try:
-            return self.hosted("gcp-vm", **settings(**env))
+            stage = self.hosted("gcp-vm", **settings(**env))
         finally:
             done.set()
             reaper.join()
+        run_id = stage.env.get("RUN_ID") or "abc123"
+        self.stages[run_id] = stage
+        self.pids.update(pid for run, pid in self._announced().items() if run.startswith(f"{run_id}-"))
+        return stage
+
+    def _announced(self) -> dict:
+        """Each run's broker as gcp-vm's run entry broker.json names it: {run on the services: pid}."""
+        try:
+            found = run_entries(self.sb.home, "gcp-vm")
+        except Exception:  # noqa: BLE001 - no plugin data service answering: no broker it names
+            return {}
+        pids = {}
+        for (run, key), data in found.items():
+            try:
+                if key == BROKER_ENTRY:
+                    pids[run] = int(json.loads(data)["pid"])
+            except (TypeError, ValueError, KeyError):
+                pass
+        return pids
 
     def vm_env(self, run_id="abc123", **env):
         return {**os.environ, "GCP_VM_SOCKET": str(self.socket(run_id)), "HOME": str(self.agent_home),
@@ -268,7 +339,11 @@ class Gcp:
             path.unlink(missing_ok=True)
 
     def broker_pid(self, run_id="abc123") -> int:
-        return int((self.run_dir(run_id) / "broker.pid").read_text())
+        """The run's broker's process, as gcp-vm's run entry broker.json names it."""
+        found = [pid for run, pid in self._announced().items() if run.startswith(f"{run_id}-")] or running(run_id)
+        assert found, f"no entry {BROKER_ENTRY} of run {run_id} names its broker: {sorted(run_entries(self.sb.home, 'gcp-vm'))}"
+        self.pids.add(found[0])
+        return found[0]
 
     def kill_broker(self, run_id="abc123"):
         """The broker gone at once, as on a host's reboot: no exit hook, no delete."""
@@ -340,11 +415,13 @@ def gcp(sb, hosted, short_tmp):
     if gce.hold_listing is not None:
         gce.hold_listing.set()
     gce.hold_deletes = False
-    for pid_file in g.root.glob("*/broker.pid"):
+    for pid in g.pids | set(g._announced().values()):
         try:
-            os.kill(int(pid_file.read_text()), signal.SIGKILL)
-        except (OSError, ValueError):
+            if b"broker" in Path(f"/proc/{pid}/cmdline").read_bytes():
+                os.kill(pid, signal.SIGKILL)
+        except OSError:
             pass
+    shutil.rmtree(g.links, ignore_errors=True)
     try:
         sshd.close()
     except OSError:

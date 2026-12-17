@@ -9,6 +9,7 @@ import sys
 import time
 
 import pytest
+from acceptance.services import ask
 from support.harness import REPO, load
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
@@ -206,10 +207,20 @@ def test_VM_83_a_starting_broker_deletes_this_hosts_vms_whose_run_has_no_broker(
 
 # --- VM-84: a resumed run's VM ------------------------------------------------------------------
 
-def files(directory):
-    """Each file's content under the run's directory, but the broker's log, its pid and the socket."""
-    return {p: p.read_bytes() for p in directory.rglob("*")
-            if p.is_file() and not p.is_symlink() and p.name not in ("broker.log", "broker.pid")}
+NOT_KEYS = ("broker.log", "broker.json", "items")  # the run's entries that are no keys: its log, its broker, its chip
+
+
+def keys(gcp) -> dict:
+    """gcp-vm's entries of the run in the plugin data service, but its log, its broker and its chip."""
+    return {k: data for k, data in gcp.entries().items() if k not in NOT_KEYS}
+
+
+def remove(gcp, *entries):
+    """The run's entries removed from the plugin data service, as gcp-vm's polling job may (DATA-05)."""
+    run = gcp.service_run()
+    for key in entries:
+        said = ask(gcp.sb.home, "remove", {"scope": "run", "key": key, "run": run}, "plugin:gcp-vm")
+        assert isinstance(said, dict) and "ok" in said, f"DATA-05: removing {run}'s {key}: {said}"
 
 
 def test_VM_84_a_resumed_run_keeps_its_running_vm_and_its_host_keys(gcp):
@@ -240,29 +251,27 @@ def test_VM_84_a_resumed_runs_vm_that_is_not_running_is_deleted(gcp):
 
 
 def test_VM_84_a_resumed_runs_vm_whose_ssh_keys_are_gone_is_deleted(gcp):
-    """VM-84: the run's SSH keys no longer in the run's directory."""
+    """VM-84: the run's SSH keys no longer among the run's entries of the plugin data service."""
     gcp.start()
-    keys = files(gcp.run_dir())
-    assert keys, "the run's directory holds no SSH keys"
+    ssh_keys = keys(gcp)
+    assert ssh_keys, f"VM-84: the run's entries hold no SSH keys: {sorted(gcp.entries())}"
     up(gcp)
     gcp.kill_broker()
-    for path in keys:
-        path.unlink(missing_ok=True)
+    remove(gcp, *ssh_keys)
     gcp.start()
     assert gcp.until(lambda: any(NAME in d for d in gcp.gce.deletes()), 10)
     assert gcp.status() == {"vm": None}
 
 
 def test_VM_84_a_resumed_runs_vm_whose_host_keys_are_gone_is_deleted(gcp):
-    """VM-84: the VM's host keys from its creation no longer in the run's directory."""
+    """VM-84: the VM's host keys from its creation no longer among the run's entries of the plugin data service."""
     gcp.start()
-    before = files(gcp.run_dir())
+    before = keys(gcp)
     up(gcp)
-    learnt = [p for p, content in files(gcp.run_dir()).items() if before.get(p) != content]
-    assert learnt, "`vm up` kept no host keys in the run's directory"
+    learnt = [k for k, data in keys(gcp).items() if before.get(k) != data]
+    assert learnt, f"VM-84: `vm up` kept no host keys among the run's entries: {sorted(gcp.entries())}"
     gcp.kill_broker()
-    for path in learnt:
-        path.unlink()
+    remove(gcp, *learnt)
     gcp.start()
     assert gcp.until(lambda: any(NAME in d for d in gcp.gce.deletes()), 10), "kept without its host keys"
     assert gcp.status() == {"vm": None}

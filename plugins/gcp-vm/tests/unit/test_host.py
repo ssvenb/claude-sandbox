@@ -30,10 +30,10 @@ def vm_sb(sb, short_tmp):
                   PATH=f"{sb.bin}:{os.path.dirname(sys.executable)}:{os.environ['PATH']}")
     sb.gce = gce
     yield sb
-    for pid_file in glob.glob(f"{short_tmp}/gcp-vm-*/*/broker.pid"):
+    for pid in brokers():
         try:
-            os.kill(int(open(pid_file).read()), signal.SIGKILL)
-        except (OSError, ValueError):
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
             pass
     server.shutdown()
 
@@ -42,8 +42,39 @@ def settings(**extra):
     return {"GCP_VM_AUTH": "vms", "GCP_VM_SERVICE_ACCOUNT": SA, "GCP_VM_REGION": fake.REGION, **extra}
 
 
-def run_dir(sb):
-    return f"{sb.env['TMPDIR']}/gcp-vm-{os.getuid()}/abc123"
+def brokers(run_id="abc123") -> list[int]:
+    """The run's brokers that run, by their command line (host/broker.py … --run-id <run_id>), oldest first."""
+    found = []
+    for pid in sorted(filter(str.isdigit, os.listdir("/proc")), key=int):
+        try:
+            args = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+        except OSError:
+            continue
+        if any(a.endswith(b"broker.py") for a in args) and args[args.index(b"--run-id") + 1:][:1] == [run_id.encode()] \
+                if b"--run-id" in args else False:
+            if not gone(int(pid)):
+                found.append(int(pid))
+    return found
+
+
+def entries(sb, run_id="abc123") -> dict:
+    """gcp-vm's entries of the run in the plugin data service (DATA-05): {key: data}."""
+    from acceptance.services import run_entries
+    try:
+        found = run_entries(sb.home, "gcp-vm")
+    except OSError:
+        return {}
+    return {key: data for (run, key), data in found.items() if run.startswith(f"{run_id}-")}
+
+
+def broker_pid(sb) -> int:
+    """The run's broker, as its entry broker.json names it (VM-58)."""
+    for _ in range(50):
+        named = entries(sb).get("broker.json")
+        if named:
+            return int(json.loads(named)["pid"])
+        time.sleep(0.1)
+    raise AssertionError(f"no entry broker.json: {sorted(entries(sb))}")
 
 
 def passed(stage) -> dict:
@@ -53,8 +84,7 @@ def passed(stage) -> dict:
 
 def broker_argv(sb) -> str:
     """The run's broker's command line, as /proc has it."""
-    pid = int(open(f"{run_dir(sb)}/broker.pid").read())
-    return open(f"/proc/{pid}/cmdline").read().replace("\0", " ")
+    return open(f"/proc/{broker_pid(sb)}/cmdline").read().replace("\0", " ")
 
 
 def gone(pid: int) -> bool:
@@ -70,7 +100,10 @@ def test_starts_the_runs_broker_and_hands_over_its_socket_alone(vm_sb, hosted, c
     assert f"--owner-pid {os.getpid()} " in broker_argv(vm_sb) + " "  # the run's process: here, the hosted stage's
     mounts = [e for e in s.spec.entries if e.startswith("mount:")]
     [creds] = [m.rsplit(":", 1)[1] for m in mounts if m.startswith("mount:ro:/run/credentials:")]
-    assert sorted(mounts) == sorted([f"mount:ro:/run/gcp-vm:{run_dir(vm_sb)}/sandbox", f"mount:ro:/run/credentials:{creds}"])
+    [sock] = [m.rsplit(":", 1)[1] for m in mounts if m.startswith("mount:ro:/run/gcp-vm:")]
+    assert len(mounts) == 2, mounts
+    # SEC-82, SBX-06: its socket is the sandbox service's, in its directory; the broker serves on it.
+    assert sock.startswith(f"{vm_sb.home}/.local/state/claude-sandbox/sessions/") and "--socket-fd " in broker_argv(vm_sb)
     # VM-73, SVC-32: the agent's key goes to the credentials service, with the plugin's token on a
     # descriptor the broker inherits, never on its command line.
     assert "--token-fd " in broker_argv(vm_sb) and "plugin:gcp-vm@" not in broker_argv(vm_sb)
@@ -78,8 +111,8 @@ def test_starts_the_runs_broker_and_hands_over_its_socket_alone(vm_sb, hosted, c
     assert os.listdir(creds) == []
     assert passed(s) == {"GCP_VM_MACHINE_TYPE": "n2-standard-4"}
     assert not any(SA in entry or "ed25519" in entry for entry in s.spec.entries)
-    assert os.listdir(f"{run_dir(vm_sb)}/sandbox") == ["vm.sock"]
-    assert oct(os.stat(os.path.dirname(run_dir(vm_sb))).st_mode)[-3:] == "700"
+    assert os.listdir(sock) == ["vm.sock"] and "--state-dir" not in broker_argv(vm_sb)
+    assert not glob.glob(f"{vm_sb.env['TMPDIR']}/gcp-vm-*")  # DATA-10: nothing of its own on the host
     assert "one n2-standard-4 VM on demand in p/europe-west4" in capfd.readouterr().out
 
 
@@ -110,7 +143,7 @@ def test_the_project_and_machine_type_come_from_the_settings(vm_sb, hosted):
     s = hosted("gcp-vm", **settings(GCP_VM_MACHINE_TYPE="n2-standard-8"))
     assert passed(s) == {"GCP_VM_MACHINE_TYPE": "n2-standard-8"}
     for _ in range(50):
-        log = open(f"{run_dir(vm_sb)}/broker.log").read()
+        log = entries(vm_sb).get("broker.log") or ""  # VM-106: the run's entry broker.log
         if "n2-standard-8 in europe-west4, project p" in log:
             break
         time.sleep(0.1)
@@ -143,14 +176,12 @@ def test_refuses_what_it_cannot_run_with(vm_sb, hosted, capfd, env, message):
     assert "Plugin 'gcp-vm': " in err and message in err
 
 
-def test_refuses_a_directory_for_the_runs_that_is_not_its_own(vm_sb, hosted, capfd, tmp_path):
-    """The runs' keys go in a directory no one else can enter: a link planted in its place is refused."""
-    (tmp_path / "elsewhere").mkdir()
-    os.symlink(tmp_path / "elsewhere", os.path.dirname(run_dir(vm_sb)))
-    with pytest.raises(Die):
-        hosted("gcp-vm", **settings())
-    assert "is not yours; remove it and run again" in capfd.readouterr().err
-    assert os.listdir(tmp_path / "elsewhere") == []
+def test_the_runs_keys_are_its_entries_of_the_plugin_data_service(vm_sb, hosted):
+    """SEC-73, DATA-10: the broker's key and the agent's are the run's entries, no file of gcp-vm's own."""
+    hosted("gcp-vm", **settings())
+    found = entries(vm_sb)
+    assert "PRIVATE KEY" in found["broker_ed25519"] and "PRIVATE KEY" in found["agent_ed25519"]
+    assert not glob.glob(f"{vm_sb.env['TMPDIR']}/gcp-vm-*")
 
 
 def test_needs_ssh_on_this_machine(vm_sb, hosted, capfd, tmp_path):
@@ -172,26 +203,27 @@ def test_a_broker_that_cannot_reach_compute_engine_fails_the_start_with_its_log(
     err = capfd.readouterr().err
     assert "the broker exited during startup" in err
     assert "Compute Engine is not reachable" in err and "Traceback" not in err
-    assert not os.path.exists(run_dir(vm_sb))  # its exit hook ran all the same
+    assert entries(vm_sb) == {}  # its exit hook ran all the same (SEC-73)
 
 
 def test_the_exit_hook_stops_the_broker_and_removes_the_runs_keys(vm_sb, hosted):
     s = hosted("gcp-vm", **settings())
-    pid = int(open(f"{run_dir(vm_sb)}/broker.pid").read())
+    pid = broker_pid(vm_sb)
+    assert "agent_ed25519" in entries(vm_sb)
     s.finish()
-    assert gone(pid) and not os.path.exists(run_dir(vm_sb))
+    assert gone(pid) and entries(vm_sb) == {}  # SEC-73: the run's entries, keys and log and all
 
 
 def test_a_broker_the_run_left_running_is_stopped_before_its_new_one_starts(vm_sb, hosted):
     """A run resumed after its run.sh was killed: the broker of before ends, and its VM with it."""
     hosted("gcp-vm", **settings())
-    before = int(open(f"{run_dir(vm_sb)}/broker.pid").read())
+    before = broker_pid(vm_sb)
     hosted("gcp-vm", **settings())
     for _ in range(50):
         if gone(before):
             break
         time.sleep(0.1)
-    assert gone(before) and int(open(f"{run_dir(vm_sb)}/broker.pid").read()) != before
+    assert gone(before) and broker_pid(vm_sb) != before  # VM-58: as the run's entry broker.json named it
 
 
 # A run's host stage over gcp-vm, in a process of its own (the run's), which then waits: what the
@@ -199,10 +231,11 @@ def test_a_broker_the_run_left_running_is_stopped_before_its_new_one_starts(vm_s
 RUN = """
 import os, sys, time
 sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[3])
 from interfaces.driver.host import config, runs, views
-from interfaces.driver.host.credentials import RunCredentials
 from interfaces.plugin.host import api, plugins
 from services.sandbox.host.stage import Stage
+from support.stages import on_the_service
 env = dict(os.environ)
 project = config.load_project(env)
 config.apply_settings(env, project)
@@ -211,7 +244,7 @@ enabled = [p for p in plugins.discover(root) if p.name == "gcp-vm"]
 stage_env = runs.environ(env, config=project.config or {"plugins": {}}, agent_dir=sys.argv[2], enabled=["gcp-vm"], resume="0")
 loaded = {p.name: api.load(p, root) for p in enabled}
 stage = Stage(stage_env)
-RunCredentials(stage, None, loaded, views.JOB).open()
+on_the_service(stage, None, loaded)  # the run opened on the services as a hook needs them, as runs.py has it
 api.plugins_host_stage(stage.spec, enabled, loaded, root, stage.env)
 stage.after_host_stages()
 print("staged", flush=True)
@@ -222,17 +255,15 @@ time.sleep(600)
 def test_the_broker_ends_with_the_runs_process(vm_sb):
     """Its --owner-pid is the run's process, whose death (a SIGKILL: no exit hook runs, stage.py)
     the broker watches: it goes, its VM with it, once the run's process is gone, and not before."""
-    from support.stages import ensure_daemon
     script, agent = vm_sb.tmp / "run.py", vm_sb.tmp / "agent"
     script.write_text(RUN)
     agent.mkdir()
-    daemon = ensure_daemon(vm_sb._env({}))  # the credentials service the run opens on
-    run = subprocess.Popen([sys.executable, str(script), str(REPO / "src"), str(agent)], stdout=subprocess.PIPE, text=True,
-                           env=vm_sb._env(settings()))
+    run = subprocess.Popen([sys.executable, str(script), str(REPO / "src"), str(agent), str(REPO / "tests")],
+                           stdout=subprocess.PIPE, text=True, env=vm_sb._env(settings()))
     try:
         next(line for line in run.stdout if line.startswith("staged"))
         assert f"--owner-pid {run.pid} " in broker_argv(vm_sb) + " "
-        broker = int(open(f"{run_dir(vm_sb)}/broker.pid").read())
+        broker = broker_pid(vm_sb)
         time.sleep(12)  # past the broker's beat (its TICK, 10 s)
         assert not gone(broker)
         run.kill()
@@ -245,8 +276,6 @@ def test_the_broker_ends_with_the_runs_process(vm_sb):
     finally:
         run.kill()
         run.wait()
-        if daemon is not None:
-            daemon.stop()
 
 
 def test_where_the_vms_run_is_the_groups_and_what_vm_the_projects(vm_sb, hosted):
